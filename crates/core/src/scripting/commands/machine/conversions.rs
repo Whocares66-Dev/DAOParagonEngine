@@ -1,8 +1,8 @@
 //! The conversion script commands' handlers (IntToFloat to FloatToString, GetStringLength), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::{Functions, float_to_string};
-use crate::scripting::strings::text;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings::text;
 use crate::scripting::value::Value;
 
 impl Functions<'_> {
@@ -57,20 +57,18 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
     use crate::math::Vec3;
-    use crate::scripting::commands::machine::tests_support::tests::Table;
     use crate::scripting::commands::names::{
         ADD_COMMAND, COMMAND_PLAY_ANIMATION, COMMAND_WAIT, GET_COMMAND_QUEUE_SIZE, GET_CURRENT_EVENT,
         GET_EVENT_INTEGER, INT_TO_STRING, PRINT_STRING,
     };
+    use crate::scripting::contract_tests::{Book, action, calling};
     use crate::scripting::events::dispatch;
     use crate::scripting::events::{EventData, Queued};
-    use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::Value;
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::Value::{Float as F, Int as I};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
 
     #[test]
     fn commands_queued_carried_out_and_completed() {
@@ -80,81 +78,30 @@ mod tests {
         world.script_state_mut(creature).unwrap().script = "creature_core".into();
         // AddCommand(OBJECT_SELF, CommandPlayAnimation(640, 1, 0, 1)); then
         // AddCommand(OBJECT_SELF, CommandWait(2.5)); then print the queue's size.
-        let creature_core = Script::assemble(
-            "creature_core",
-            vec![
-                Op::Const(Value::Int(-1)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(1)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(1)),
-                Op::Const(Value::Int(640)),
-                Op::Action {
-                    command: COMMAND_PLAY_ANIMATION,
-                    args: 4,
-                },
-                Op::SelfObject,
-                Op::Action {
-                    command: ADD_COMMAND,
-                    args: 5,
-                },
-                Op::MovSp(-4),
-                Op::Const(Value::Int(-1)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Float(2.5)),
-                Op::Action {
-                    command: COMMAND_WAIT,
-                    args: 1,
-                },
-                Op::SelfObject,
-                Op::Action {
-                    command: ADD_COMMAND,
-                    args: 5,
-                },
-                Op::MovSp(-4),
-                Op::Const(Value::Int(0)),
-                Op::SelfObject,
-                Op::Action {
-                    command: GET_COMMAND_QUEUE_SIZE,
-                    args: 1,
-                },
-                Op::Action {
-                    command: INT_TO_STRING,
-                    args: 1,
-                },
-                Op::Action {
-                    command: PRINT_STRING,
-                    args: 2,
-                },
-                // The event's integer 0 and 1, as COMMAND_COMPLETE carries them.
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(0)),
-                Op::Action {
-                    command: GET_CURRENT_EVENT,
-                    args: 0,
-                },
-                Op::Action {
-                    command: GET_EVENT_INTEGER,
-                    args: 2,
-                },
-                Op::Action {
-                    command: INT_TO_STRING,
-                    args: 1,
-                },
-                Op::Action {
-                    command: PRINT_STRING,
-                    args: 2,
-                },
-                Op::Retn,
-            ],
-        );
-        let scripts = Table(
-            [("creature_core".to_owned(), Arc::new(creature_core))]
-                .into_iter()
-                .collect(),
-        );
+        let added = |command: Vec<Op>| {
+            let mut ops = vec![Op::Const(I(-1)), Op::Const(I(0)), Op::Const(I(0))];
+            ops.extend(command);
+            ops.extend([Op::SelfObject, action(ADD_COMMAND, 5), Op::MovSp(-4)]);
+            ops
+        };
+        let mut creature_core = added(calling(COMMAND_PLAY_ANIMATION, 4, &[I(640), I(1), I(0), I(1)]));
+        creature_core.extend(added(calling(COMMAND_WAIT, 1, &[F(2.5)])));
+        creature_core.extend([
+            Op::Const(I(0)),
+            Op::SelfObject,
+            action(GET_COMMAND_QUEUE_SIZE, 1),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            // The event's integer 0 and 1, as COMMAND_COMPLETE carries them.
+            Op::Const(I(0)),
+            Op::Const(I(0)),
+            action(GET_CURRENT_EVENT, 0),
+            action(GET_EVENT_INTEGER, 2),
+            action(INT_TO_STRING, 1),
+            action(PRINT_STRING, 2),
+            Op::Retn,
+        ]);
+        let scripts = Book::default().with("creature_core", creature_core);
         let installed = crate::test_support::install_scripts(&mut world, scripts, None);
         let mut scripts = installed.scripts();
         let mut spawn = EventData::new(3);

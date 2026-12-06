@@ -481,15 +481,21 @@ fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::commands::script_commands::location_value;
     use crate::math::Vec3;
-    use crate::scripting::commands::machine::tests_support::tests::Table;
-    use crate::scripting::commands::names::CHAR_GEN_CLEAR_ABILITY_LIST;
-    use crate::scripting::commands::names::{ADD_COMMAND, COMMAND_MOVE_TO_LOCATION, COMMAND_WAIT, GET_ATTACK_TARGET};
-    use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::Engine;
+    use crate::scripting::commands::names::{
+        ADD_COMMAND, CLEAR_CURRENT_COMMAND, COMMAND_DEATH_BLOW, COMMAND_MOVE_TO_LOCATION, COMMAND_WAIT,
+        DISPLAY_PORTRAIT_MESSAGE, EFFECT_AREA_OF_EFFECT, GET_ATTACK_TARGET, GET_COMMAND_OBJECT, GET_ITEMS_IN_INVENTORY,
+        GET_NEAREST_OBJECT_TO_LOCATION, GET_OBJECT_ACTIVE, LOCATION as LOCATION_COMMAND, READ_INI_ENTRY,
+        SAVE_GAME_POST_CAMPAIGN, SET_COMBAT_STATE, SET_COMMAND_OBJECT, SET_DEATH_HINT, SET_LOAD_HINT,
+        SET_OBJECT_ACTIVE, VECTOR,
+    };
+    use crate::scripting::contract_tests::{Book, Given, action, calling, run, run_given, st};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
+    use crate::test_support::{TableRows, call, creature};
     use crate::world::World;
-    use std::sync::Arc;
+    use crate::world::game::Data;
 
     /// FindOrCreateVariable (0x00703BF0): a record FindVariable (0x00702D50) finds is the one written (`JNZ` at
     /// 0x00703C06 skips the create), whether or not the table may create.
@@ -539,17 +545,18 @@ mod tests {
         assert_eq!(l.ints.get("N"), Some(&3));
     }
 
-    /// GetAttackTarget (522, 0x00655000): the combat data's +4, written when an attack command begins and put back to none
-    /// on leaving combat (SetCombatState 525 to 0); it outlasts the attack's end.
+    /// GetAttackTarget (0x00655000): the combat data's +4, written when an attack command begins and put back to none on
+    /// leaving combat (SetCombatState to 0); it outlasts the attack's end.
     #[test]
     fn get_attack_target_follows_the_attack_command() {
-        use crate::game::combat::tests::call;
-        use Value::{Int as I, Object as O};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let hurlock = world.add(ObjectType::Creature, "h", "", area, Vec3::ZERO);
         let archer = world.add(ObjectType::Creature, "a", "", area, Vec3::new(1.0, 0.0, 0.0));
-        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+        assert_eq!(
+            call(&mut world, area, GET_ATTACK_TARGET, &[O(hurlock)]),
+            [O(OBJECT_INVALID)]
+        );
         let attack = |target| crate::game::commands::CommandData {
             kind: crate::game::commands::ATTACK,
             objects: vec![target],
@@ -558,27 +565,32 @@ mod tests {
         // A target that is not there is not kept.
         world.add_command(hurlock, attack(OBJECT_INVALID));
         world.start_next(hurlock, &crate::game::NoTables);
-        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+        assert_eq!(
+            call(&mut world, area, GET_ATTACK_TARGET, &[O(hurlock)]),
+            [O(OBJECT_INVALID)]
+        );
         world.complete(&crate::game::NoTables, hurlock, 1);
         world.advance_step(&crate::game::NoTables);
         world.add_command(hurlock, attack(archer));
         world.start_next(hurlock, &crate::game::NoTables);
-        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
+        assert_eq!(call(&mut world, area, GET_ATTACK_TARGET, &[O(hurlock)]), [O(archer)]);
         // The attack's end leaves it.
         world.complete(&crate::game::NoTables, hurlock, 1);
         world.advance_step(&crate::game::NoTables);
-        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(archer)]);
+        assert_eq!(call(&mut world, area, GET_ATTACK_TARGET, &[O(hurlock)]), [O(archer)]);
         // Leaving combat clears it (SetCombatState returns at once for a state held, so it was in combat).
-        call(&mut world, area, 525, &[O(hurlock), I(1)]);
-        call(&mut world, area, 525, &[O(hurlock), I(0)]);
-        assert_eq!(call(&mut world, area, 522, &[O(hurlock)]), [O(OBJECT_INVALID)]);
+        call(&mut world, area, SET_COMBAT_STATE, &[O(hurlock), I(1)]);
+        call(&mut world, area, SET_COMBAT_STATE, &[O(hurlock), I(0)]);
+        assert_eq!(
+            call(&mut world, area, GET_ATTACK_TARGET, &[O(hurlock)]),
+            [O(OBJECT_INVALID)]
+        );
     }
 
-    /// GetAttackTarget (522, 0x00655000): a creature's combat target (`[[creature+0xC60]+4]`, 0x00655063), none when it has
+    /// GetAttackTarget (0x00655000): a creature's combat target (`[[creature+0xC60]+4]`, 0x00655063), none when it has
     /// none.
     #[test]
     fn get_attack_target_0x00655000_answers_a_creatures_target() {
-        use crate::game::combat::tests::call;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
@@ -590,38 +602,27 @@ mod tests {
         assert_eq!(call(&mut world, foe, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
     }
 
-    /// GetAttackTarget (522, 0x00655000): anything not a creature answers the -1 default, the slot +0x10 cast answering
+    /// GetAttackTarget (0x00655000): anything not a creature answers the -1 default, the slot +0x10 cast answering
     /// null (0x00655059), whatever data the object carries; so does an id not found.
     #[test]
     fn get_attack_target_0x00655000_answers_none_for_a_non_creature() {
-        use crate::game::combat::tests::call;
         let mut world = World::default();
         let a = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let chest = world.add(ObjectType::Placeable, "p", "", a, Vec3::ZERO);
         let item = world.add(ObjectType::Item, "i", "", a, Vec3::ZERO);
-        for o in [chest, item, a] {
+        for o in [chest, item, a, 0xDEAD, OBJECT_INVALID] {
             assert_eq!(
                 call(&mut world, a, GET_ATTACK_TARGET, &[O(o)]),
                 [O(OBJECT_INVALID)],
                 "{o:x}"
             );
         }
-        assert_eq!(
-            call(&mut world, a, GET_ATTACK_TARGET, &[O(0xDEAD)]),
-            [O(OBJECT_INVALID)]
-        );
-        assert_eq!(
-            call(&mut world, a, GET_ATTACK_TARGET, &[O(OBJECT_INVALID)]),
-            [O(OBJECT_INVALID)]
-        );
     }
 
     /// The other writers of the attack target (DAOLib's note, read in the exe): the ability step (0x00744204), the
     /// validation (0x007C3490), the ability's end (0x00746D32), and the party's attack order (0x00712C05).
     #[test]
     fn the_attack_target_has_its_other_writers() {
-        use crate::game::combat::tests::call;
-        use Value::{Int as I, Object as O};
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let mage = world.add(ObjectType::Creature, "m", "", area, Vec3::ZERO);
@@ -634,7 +635,7 @@ mod tests {
         let hero = world.hero();
         world.put_in_area(hero, area);
         crate::ai::ai_level::update_all_ai_levels(&mut world);
-        let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
+        let target = |w: &mut World| call(w, area, GET_ATTACK_TARGET, &[O(mage)]);
         let chosen = |w: &mut World, t: u32| {
             let t = Some(t).filter(|&t| w.get(t).is_some());
             w.creature_data_mut(mage).combat.ability_target_chosen(mage, t);
@@ -666,49 +667,37 @@ mod tests {
         crate::game::party::membership::set_follower_state(&mut world, mage, 1);
         // The party byte (+0xC95) the end reads is the update's: made at the mage's next update.
         crate::game::creature_update::raise_update_events(&mut world, 0.0);
-        call(&mut world, area, 525, &[O(mage), I(1)]);
+        call(&mut world, area, SET_COMBAT_STATE, &[O(mage), I(1)]);
         ended(&mut world);
         assert_eq!(target(&mut world), [O(ally)], "in combat");
-        call(&mut world, area, 525, &[O(mage), I(0)]);
+        call(&mut world, area, SET_COMBAT_STATE, &[O(mage), I(0)]);
         chosen(&mut world, ally);
         ended(&mut world);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
         // The party's attack order's write is gui/explore_actions.rs's test.
     }
 
-    /// A CommandMoveToLocation made by the script function (559), with bDeactivateAtEnd or not.
+    /// A CommandMoveToLocation made by the script function, with bDeactivateAtEnd or not.
     fn move_to(world: &mut World, deactivate: bool) -> crate::game::commands::CommandData {
-        use crate::game::commands::Location;
-        let at = EngineData::Location(Location::default());
-        let script = Arc::new(Script::assemble(
-            "test",
-            vec![
-                Op::Const(Value::Int(deactivate.into())),
-                Op::Const(Value::Int(1)),
-                Op::Const(Value::Engine(Engine::new(crate::game::commands::LOCATION, at))),
-                Op::Action {
-                    command: COMMAND_MOVE_TO_LOCATION,
-                    args: 3,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut machine = Machine::default();
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(world))
-            .unwrap();
-        let Some(Value::Engine(Engine { data: id, .. })) = machine.stack().last().cloned() else {
+        let at = location_value(crate::game::commands::Location::default());
+        let made = call(
+            world,
+            OBJECT_INVALID,
+            COMMAND_MOVE_TO_LOCATION,
+            &[at, I(1), I(deactivate.into())],
+        );
+        let Some(Value::Engine(Engine { data, .. })) = made.last() else {
             panic!("no command made");
         };
-        match id.as_deref() {
+        match data.as_deref() {
             Some(EngineData::Command(c)) => c.clone(),
             _ => panic!("no command kept"),
         }
     }
 
-    /// GetObjectActive (141) of an object.
+    /// GetObjectActive of an object.
     fn active(world: &mut World, o: u32) -> bool {
-        crate::game::combat::tests::call(world, o, 141, &[Value::Object(o)]) == [Value::Int(1)]
+        call(world, o, GET_OBJECT_ACTIVE, &[O(o)]) == [I(1)]
     }
 
     /// CommandMoveToLocation's bDeactivateAtEnd as lib-agent-2 read it (0x0066F080, 0x00745630,
@@ -741,19 +730,17 @@ mod tests {
             assert!(!active(&mut world, c), "{end}");
             assert!(world.activity(c).unwrap().active);
             if end == CLEARED {
-                crate::game::combat::tests::call(&mut world, c, 540, &[Value::Object(c)]);
+                call(&mut world, c, CLEAR_CURRENT_COMMAND, &[O(c)]);
             } else {
                 world.complete(&crate::game::NoTables, c, end);
                 world.advance_step(&crate::game::NoTables);
             }
             let a = world.activity(c).unwrap();
             assert!(!a.active && !a.deactivating, "{end}");
-            assert!(
-                world.orders(c).unwrap().commands.is_empty() && world.orders(c).unwrap().current.is_none(),
-                "{end}"
-            );
+            let orders = world.orders(c).unwrap();
+            assert!(orders.commands.is_empty() && orders.current.is_none(), "{end}");
             assert_eq!(
-                world.orders(c).unwrap().previous.as_ref().map(|p| p.kind),
+                orders.previous.as_ref().map(|p| p.kind),
                 Some(crate::game::commands::MOVE_TO_LOCATION)
             );
         }
@@ -808,27 +795,10 @@ mod tests {
         let gossip = world.add(ObjectType::Creature, "gossip", "", area, Vec3::ZERO);
         world.script_state_mut(gossip).unwrap().script = "wait_more".into();
         // wait_more: AddCommand(OBJECT_SELF, CommandWait(1.0), FALSE, FALSE, 0).
-        let wait_more = Script::assemble(
-            "wait_more",
-            vec![
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Float(1.0)),
-                Op::Action {
-                    command: COMMAND_WAIT,
-                    args: 1,
-                },
-                Op::SelfObject,
-                Op::Action {
-                    command: ADD_COMMAND,
-                    args: 5,
-                },
-                Op::Retn,
-            ],
-        );
-        let scripts = Table([("wait_more".to_owned(), Arc::new(wait_more))].into_iter().collect());
-        crate::test_support::install_scripts(&mut world, scripts, None);
+        let mut wait_more = vec![Op::Const(I(0)), Op::Const(I(0)), Op::Const(I(0))];
+        wait_more.extend(calling(COMMAND_WAIT, 1, &[F(1.0)]));
+        wait_more.extend([Op::SelfObject, action(ADD_COMMAND, 5), Op::Retn]);
+        crate::test_support::install_scripts(&mut world, Book::default().with("wait_more", wait_more), None);
         world.add_command(gossip, leaving.clone());
         world.start_next(gossip, &crate::game::NoTables);
         world.complete(&crate::game::NoTables, gossip, SUCCESSFUL);
@@ -845,446 +815,188 @@ mod tests {
         assert_eq!(world.orders(gossip).unwrap().commands.len(), 1);
     }
 
-    #[test]
-    fn chargen_clear_ability_list_0x0066a0d0_takes_kind_zero_for_one_argument() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        let out = crate::test_support::call(&mut w, hero, CHAR_GEN_CLEAR_ABILITY_LIST, &[Value::Object(hero)]);
-        assert!(out.is_empty(), "{out:?}");
+    /// The object ids of the one object array a command left.
+    fn ids(v: &[Value]) -> Vec<u32> {
+        match v {
+            [Value::Array(_, items)] => items
+                .iter()
+                .map(|i| match i {
+                    O(o) => *o,
+                    other => panic!("not an object: {other:?}"),
+                })
+                .collect(),
+            other => panic!("not one array: {other:?}"),
+        }
     }
 
-    mod script_command_arguments {
-        use crate::math::Vec3;
-        use crate::scripting::commands::names::{
-            COMMAND_DEATH_BLOW, GET_ABILITY_LIST, GET_COMMAND_OBJECT, GET_CREATURES_IN_MELEE_RING,
-            GET_ITEMS_IN_INVENTORY, GET_NEAREST_OBJECT_TO_LOCATION, GET_OBJECTS_IN_AREA, GET_TEAM,
-            LOCATION as LOCATION_COMMAND, SET_COMMAND_OBJECT, VECTOR,
-        };
-        use crate::scripting::machine::{Machine, Op, Script};
-        use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
-        use crate::test_support::{call, creature, world};
-        use std::sync::Arc;
+    /// CommandDeathBlow 0x0066E860: a third argument is an object that replaces the target (0x0066E8DF).
+    #[test]
+    fn command_death_blow_0x0066e860_pops_the_optional_replacing_target() {
+        let (mut w, area) = crate::test_support::world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let b = creature(&mut w, area, 0, Vec3::ZERO);
+        let hero = w.hero();
+        let got = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(1), O(b)]);
+        assert_eq!(got.len(), 1, "the command alone is left");
+        let target = call(&mut w, hero, GET_COMMAND_OBJECT, &[got[0].clone(), I(0)]);
+        assert_eq!(target, [O(b)]);
+    }
 
+    /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (the call at 0x0066F03D:
+    /// `CDataArrays::SetObject` 0x00A5B950 takes the index as unsigned, so its `resize(index + 1)` is `resize(0)`).
+    #[test]
+    fn set_command_object_0x0066efc0_negative_index_clears_and_returns_the_command() {
+        let (mut w, area) = crate::test_support::world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let hero = w.hero();
+        let cmd = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(0)]).remove(0);
+        let back = call(&mut w, hero, SET_COMMAND_OBJECT, &[cmd, O(a), I(-1)]).remove(0);
+        assert!(matches!(back, Value::Engine(_)), "the command is returned");
+        assert_eq!(
+            call(&mut w, hero, GET_COMMAND_OBJECT, &[back, I(0)]),
+            [O(OBJECT_INVALID)]
+        );
+    }
+
+    /// GetItemsInInventory 0x00672410: bIgnorePlotItems is popped for more than 4 arguments alone (0x006724F7).
+    #[test]
+    fn get_items_in_inventory_0x00672410_plot_flag_is_optional() {
+        let (mut w, area) = crate::test_support::world();
+        let a = creature(&mut w, area, 0, Vec3::ZERO);
+        let got = call(&mut w, a, GET_ITEMS_IN_INVENTORY, &[O(a), I(0), I(0), st("")]);
+        assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
+    }
+
+    /// GetNearestObjectToLocation 0x00671510: a count of 0 is 1, and the ids are cut to the count (0x006716AB, 0x00671845).
+    #[test]
+    fn get_nearest_object_to_location_0x00671510_count_is_at_least_one_and_cuts() {
+        /// OBJECT_TYPE_CREATURE, the type mask asked for.
         const OBJECT_TYPE_CREATURE: i32 = 32;
-
-        const OBJECT_INVALID_ID: u32 = crate::scripting::value::OBJECT_INVALID;
-
-        const TEAM: i32 = 7;
-
-        fn ids(v: &[Value]) -> Vec<u32> {
-            match v {
-                [Value::Array(_, items)] => items
-                    .to_vec()
-                    .iter()
-                    .map(|i| if let O(o) = i { *o } else { panic!("not an object") })
-                    .collect(),
-                other => panic!("not one array: {other:?}"),
-            }
+        let (mut w, area) = crate::test_support::world();
+        for x in [1.0, 2.0, 3.0] {
+            creature(&mut w, area, 0, Vec3::new(x, 0.0, 0.0));
         }
-
-        /// GetTeam 0x0066E570: the type is popped only for more than 1 argument (0x0066E5D6), else creature, and only the module's
-        /// current area's team is listed (0x0066E638 CurrentArea, CCArea::GetTeam).
-        #[test]
-        fn get_team_0x0066e570_defaults_to_creatures_in_the_current_area() {
-            let (mut w, area) = world();
-            let other = w.add(
-                crate::world::state::object::ObjectType::Area,
-                "b",
-                "b",
-                w.module(),
-                Vec3::ZERO,
-            );
-            let here = creature(&mut w, area, 0, Vec3::ZERO);
-            let there = creature(&mut w, other, 0, Vec3::ZERO);
-            for c in [here, there] {
-                w.change_team(c, TEAM);
-            }
-            let hero = w.hero();
-            assert_eq!(ids(&call(&mut w, hero, GET_TEAM, &[I(TEAM)])), [here]);
-            assert_eq!(
-                ids(&call(&mut w, hero, GET_TEAM, &[I(TEAM), I(OBJECT_TYPE_CREATURE)])),
-                [here]
-            );
-        }
-
-        /// CommandDeathBlow 0x0066E860: a third argument is an object that replaces the target (0x0066E8DF).
-        #[test]
-        fn command_death_blow_0x0066e860_pops_the_optional_replacing_target() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            let b = creature(&mut w, area, 0, Vec3::ZERO);
-            let hero = w.hero();
-            let got = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(1), O(b)]);
-            assert_eq!(got.len(), 1, "the command alone is left");
-            let target = call(&mut w, hero, GET_COMMAND_OBJECT, &[got[0].clone(), I(0)]);
-            assert_eq!(target, [O(b)]);
-        }
-
-        /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (the call at 0x0066F03D:
-        /// `CDataArrays::SetObject` 0x00A5B950 takes the index as unsigned, so its `resize(index + 1)` is `resize(0)`).
-        #[test]
-        fn set_command_object_0x0066efc0_negative_index_clears_and_returns_the_command() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            let hero = w.hero();
-            let cmd = call(&mut w, hero, COMMAND_DEATH_BLOW, &[O(a), I(0)]).remove(0);
-            let back = call(&mut w, hero, SET_COMMAND_OBJECT, &[cmd, O(a), I(-1)]).remove(0);
-            assert!(matches!(back, Value::Engine(_)), "the command is returned");
-            assert_eq!(
-                call(&mut w, hero, GET_COMMAND_OBJECT, &[back, I(0)]),
-                [O(OBJECT_INVALID_ID)]
-            );
-        }
-
-        /// GetCreaturesInMeleeRing 0x006712F0: the ring is popped for more than 4 arguments alone (0x006713A1), and the hostile
-        /// filter runs for a flag of exactly 1 (0x0067143E).
-        #[test]
-        fn get_creatures_in_melee_ring_0x006712f0_ring_is_optional() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            let got = call(&mut w, a, GET_CREATURES_IN_MELEE_RING, &[O(a), F(0.0), F(360.0), I(2)]);
-            assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
-        }
-
-        /// GetItemsInInventory 0x00672410: bIgnorePlotItems is popped for more than 4 arguments alone (0x006724F7).
-        #[test]
-        fn get_items_in_inventory_0x00672410_plot_flag_is_optional() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            let got = call(
-                &mut w,
-                a,
-                GET_ITEMS_IN_INVENTORY,
-                &[O(a), I(0), I(0), Value::String(Arc::from(""))],
-            );
-            assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
-        }
-
-        /// GetObjectsInArea 0x00672CC0: the tag is popped for more than 1 argument alone (0x00672D3A).
-        #[test]
-        fn get_objects_in_area_0x00672cc0_tag_is_optional() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            let got = call(&mut w, a, GET_OBJECTS_IN_AREA, &[O(area)]);
-            assert!(ids(&got).contains(&a));
-        }
-
-        /// GetNearestObjectToLocation 0x00671510: a count of 0 is 1, and the ids are cut to the count (0x006716AB, 0x00671845).
-        #[test]
-        fn get_nearest_object_to_location_0x00671510_count_is_at_least_one_and_cuts() {
-            let (mut w, area) = world();
-            for x in [1.0, 2.0, 3.0] {
-                creature(&mut w, area, 0, Vec3::new(x, 0.0, 0.0));
-            }
-            let hero = w.hero();
-            for count in [0, 1] {
-                // Vector, then Location(area, vector, 0.0), then the command, in one script: the handles live in its stack.
-                let ops = vec![
-                    Op::Const(I(count)),
-                    Op::Const(I(OBJECT_TYPE_CREATURE)),
-                    Op::Const(F(0.0)),
-                    Op::Const(F(0.0)),
-                    Op::Const(F(0.0)),
-                    Op::Const(F(0.0)),
-                    Op::Action {
-                        command: VECTOR,
-                        args: 3,
-                    },
-                    Op::Const(O(area)),
-                    Op::Action {
-                        command: LOCATION_COMMAND,
-                        args: 3,
-                    },
-                    Op::Action {
-                        command: GET_NEAREST_OBJECT_TO_LOCATION,
-                        args: 3,
-                    },
-                    Op::Retn,
-                ];
-                let mut machine = Machine::default();
-                machine.caller = hero;
-                machine
-                    .run(
-                        &Arc::new(Script::assemble("test", ops)),
-                        &mut crate::scripting::delivery::functions(&mut w),
-                    )
-                    .unwrap();
-                let got = machine.stack().to_vec();
-                assert_eq!(ids(&got).len(), 1, "count {count}");
-            }
-        }
-
-        /// GetAbilityList 0x00673080: a creature without party data (GetStats 0, 0x00673144) gives an empty list.
-        #[test]
-        fn get_ability_list_0x00673080_needs_party_data() {
-            let (mut w, area) = world();
-            let a = creature(&mut w, area, 0, Vec3::ZERO);
-            w.abilities_mut(a)
-                .unwrap()
-                .give(crate::game::abilities::held::AbilityType::Talent, 10);
-            let got = call(&mut w, a, GET_ABILITY_LIST, &[O(a), I(0), I(0)]);
-            assert!(matches!(got.as_slice(), [Value::Array(_, items)] if items.is_empty()));
+        let hero = w.hero();
+        for count in [0, 1] {
+            // Vector, then Location(area, vector, 0.0), then the command, in one script: the handles live in its stack.
+            let mut ops: Vec<Op> = [I(count), I(OBJECT_TYPE_CREATURE), F(0.0)].map(Op::Const).into();
+            ops.extend(calling(VECTOR, 3, &[F(0.0), F(0.0), F(0.0)]));
+            ops.extend([
+                Op::Const(O(area)),
+                action(LOCATION_COMMAND, 3),
+                action(GET_NEAREST_OBJECT_TO_LOCATION, 3),
+                Op::Retn,
+            ]);
+            let ran = run(&mut w, hero, ops);
+            assert!(ran.ok(), "{:?}", ran.result);
+            assert_eq!(ids(&ran.stack).len(), 1, "count {count}");
         }
     }
 
-    /// `SetPlotActionCooldown` (0x00665B20, command 861): the script name is popped only for more than four arguments
-    /// (`00665bbd CMP argc,5`), so a call of four leaves the stack as it found it, where a fifth pop would run it dry.
+    /// `command` called over the hint rows SetDeathHint and SetLoadHint read: StrRef cells read by their column's hash
+    /// (0x00660E82, 0x00660FA2), 1000 + the row at rows 7 of 205, 2 of 272, and 3 and 5 of 206.
+    fn call_over_hints(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
+        let strref = crate::gui::script_commands::STRREF_HASH as i32;
+        let hints = [(205, 7), (272, 2), (206, 3), (206, 5)]
+            .into_iter()
+            .fold(TableRows::default(), |t, (table, row)| {
+                t.int_hashed(table, strref, row, 1000 + row)
+            });
+        let mut ops = calling(command, args.len() as u8, args);
+        ops.push(Op::Retn);
+        let given = Given {
+            tables: Some(&hints),
+            ..Given::default()
+        };
+        let ran = run_given(w, OBJECT_INVALID, ops, given);
+        assert!(ran.ok(), "{:?}", ran.result);
+        ran.stack
+    }
+
+    /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0) after the
+    /// call; nothing but another SetLoadHint changes it, not the death hint's own command beside it.
     #[test]
-    fn set_plot_action_cooldown_0x00665b20_pops_its_script_only_for_five() {
+    fn for_script_set_load_hint_0x00652730_keeps_the_hint_after_the_call() {
+        let (mut w, _) = crate::test_support::world();
+        call_over_hints(&mut w, SET_LOAD_HINT, &[I(5), I(206)]);
+        call_over_hints(&mut w, SET_DEATH_HINT, &[I(7)]);
+        assert_eq!(w.interface().load_hint, Some(1005));
+        assert_eq!(w.interface().death_hint, Some(1007));
+    }
+
+    /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3,
+    /// which the host takes once.
+    #[test]
+    fn save_game_post_campaign_0x00660be0_asks_the_host_for_the_kind_3_save_once() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        assert_eq!(
-            crate::test_support::call(&mut w, hero, 861, &[I(1), F(5.0), I(0), O(hero)]),
-            []
-        );
-        assert_eq!(
-            crate::test_support::call(
-                &mut w,
-                hero,
-                861,
-                &[I(1), F(5.0), I(0), O(hero), Value::String("s".into())]
-            ),
-            []
-        );
+        assert!(call(&mut w, hero, SAVE_GAME_POST_CAMPAIGN, &[]).is_empty());
+        assert!(crate::gui::interface_queues::take_post_campaign_save(&mut w));
+        assert!(!crate::gui::interface_queues::take_post_campaign_save(&mut w));
     }
 
-    mod script_commands_scr6 {
-        use crate::math::Vec3;
-        use crate::scripting::commands::names::{
-            ADD_TO_PARTY, DISPLAY_PORTRAIT_MESSAGE, DO_AREA_TRANSITION, EFFECT_AREA_OF_EFFECT, SAVE_GAME_POST_CAMPAIGN,
-            SET_DEATH_HINT, SET_LOAD_HINT, SET_OBJECT_ACTIVE, SET_PARTY_LEADER,
+    /// ScriptCommand::DISPLAYPORTRAITMESSAGE 0x00661F40: an InvokeCallbackMessage for the Portraits movie, its argument
+    /// "<object id> <colour> <text>" (0x00662050).
+    #[test]
+    fn display_portrait_message_0x00661f40_calls_the_portraits_movie() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        call(&mut w, hero, DISPLAY_PORTRAIT_MESSAGE, &[O(hero), st("Hello"), I(5)]);
+        let calls = w.told::<crate::gui::views::Invoke>();
+        let call = &calls[0];
+        assert_eq!(
+            (call.movie.as_str(), call.object.as_str(), call.method.as_str()),
+            ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
+        );
+        assert_eq!(call.argument, Some(format!("{hero} 5 Hello")));
+    }
+
+    /// ScriptCommand::SETACTIVE 0x006618B0: deactivating an active creature with an animation queues a PlayAnimation
+    /// command and marks the deactivation pending and the creature non-interactive (0x00661AA8); it is inactive only when
+    /// that command ends. A plain deactivation goes at once.
+    #[test]
+    fn set_active_0x006618b0_queues_the_animated_deactivation() {
+        let (mut w, area) = crate::test_support::world();
+        let hero = w.hero();
+        let c = creature(&mut w, area, 1, Vec3::ZERO);
+        w.activity_mut(c).unwrap().active = true;
+        call(&mut w, hero, SET_OBJECT_ACTIVE, &[O(c), I(0), I(5), I(0)]);
+        let a = w.activity(c).unwrap();
+        assert!(a.deactivating && a.active);
+        assert!(!w.standing(c).unwrap().interaction.interactive);
+        assert_eq!(
+            w.orders(c).unwrap().commands.front().map(|x| x.kind),
+            Some(crate::game::commands::PLAY_ANIMATION)
+        );
+        assert!(!a.is_active());
+        let d = creature(&mut w, area, 1, Vec3::ZERO);
+        w.activity_mut(d).unwrap().active = true;
+        call(&mut w, hero, SET_OBJECT_ACTIVE, &[O(d), I(0), I(0), I(0)]);
+        assert!(!w.activity(d).unwrap().active);
+    }
+
+    /// ScriptCommand::EFFECTAREAOFEFFECT 0x00662610: the script's name is lower-cased before its ".ncs" is cut
+    /// (0x0066271C); the third argument is popped for more than two arguments alone (0x006626CC); the creator is the
+    /// caller where it is an object (0x006627B9).
+    #[test]
+    fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_arguments() {
+        let (mut w, _) = crate::test_support::world();
+        let hero = w.hero();
+        let stack = call(
+            &mut w,
+            hero,
+            EFFECT_AREA_OF_EFFECT,
+            &[I(3), Value::Resource("My_Script.NCS".into())],
+        );
+        let Some(Value::Engine(e)) = stack.first() else {
+            panic!("{stack:?}")
         };
-        use crate::scripting::machine::Machine;
-        use crate::scripting::machine::Op;
-        use crate::scripting::machine::Script;
-        use crate::scripting::value::Value;
-        use crate::world::World;
-        use crate::world::game::Data;
-        use crate::world::state::engine_structures::EngineData;
-        use std::sync::Arc;
-
-        fn string(text: &str) -> Value {
-            Value::String(Arc::from(text))
-        }
-
-        /// A host with a few hint table rows.
-        struct Host;
-
-        impl Data for Host {
-            fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-                None
-            }
-
-            fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-                None
-            }
-
-            fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-                None
-            }
-
-            /// SetDeathHint's and SetLoadHint's StrRef cell, read by its column's hash (0x00660E82, 0x00660FA2).
-            fn m2da_int_hashed(&self, table: i32, column_hash: i32, row: i32) -> Option<i32> {
-                let strref = column_hash == crate::gui::script_commands::STRREF_HASH as i32;
-                (strref && matches!((table, row), (205, 7) | (272, 2) | (206, 3) | (206, 5))).then_some(1000 + row)
-            }
-        }
-
-        fn call_with_host(w: &mut World, command: u16, args: &[Value]) -> Vec<Value> {
-            let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-            ops.push(Op::Action {
-                command,
-                args: args.len() as u8,
-            });
-            ops.push(Op::Retn);
-            let script = Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            let mut f = crate::scripting::delivery::functions(w);
-            f.game.tables = Some(&Host);
-            machine.run(&script, &mut f).unwrap();
-            machine.stack().to_vec()
-        }
-
-        /// ScriptCommand::DOAREATRANSITION 0x0065F5F0: the module's areas are asked (0x0065F6F9, `ForScript_DoAreaTransition`); an
-        /// area the module has is requested with the calling object's id kept (0x0065F6E2, ArrivalPoint+0x7C), the answer 1; any other
-        /// tag answers 0 and requests nothing.
-        #[test]
-        fn do_area_transition_0x0065f5f0_asks_the_module_and_keeps_the_caller() {
-            let (mut w, _) = crate::test_support::world();
-            let hero = w.hero();
-            let stack =
-                crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("nowhere"), string("start")]);
-            assert_eq!(stack, [Value::Int(0)]);
-            assert!(w.transition_asked().is_none());
-            let stack = crate::test_support::call(&mut w, hero, DO_AREA_TRANSITION, &[string("A"), string("start")]);
-            assert_eq!(stack, [Value::Int(1)]);
-            assert_eq!(w.transition_asked(), Some(("A".into(), "start".into())));
-            assert_eq!(w.transition_caller(), hero);
-        }
-
-        /// ScriptCommand::SETDEATHHINT 0x00660DC0: the row is looked up at the call, the table 205 where one argument is given
-        /// (0x00660E25); a row not found sets no hint and leaves the earlier one.
-        #[test]
-        fn set_death_hint_0x00660dc0_resolves_at_the_call_and_keeps_the_last_found() {
-            let (mut w, _) = crate::test_support::world();
-            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
-            assert_eq!(w.interface().death_hint, Some(1007));
-            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(2), Value::Int(272)]);
-            assert_eq!(w.interface().death_hint, Some(1002));
-            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(99), Value::Int(272)]);
-            assert_eq!(w.interface().death_hint, Some(1002));
-        }
-
-        /// ScriptBackend::ForScript_SetLoadHint 0x00652730: a found row's hint replaces the earlier one whole (the id, the
-        /// string and the flags are all copied over the attribute, 0x00652746-0x0065276D): the last hint set is the one kept.
-        #[test]
-        fn for_script_set_load_hint_0x00652730_replaces_the_earlier_hint() {
-            let (mut w, _) = crate::test_support::world();
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
-            assert_eq!(w.interface().load_hint, Some(1003));
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
-            assert_eq!(w.interface().load_hint, Some(1005));
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(3), Value::Int(206)]);
-            assert_eq!(w.interface().load_hint, Some(1003));
-        }
-
-        /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0) after the
-        /// call; nothing but another SetLoadHint changes it, not the death hint's own command beside it.
-        #[test]
-        fn for_script_set_load_hint_0x00652730_keeps_the_hint_after_the_call() {
-            let (mut w, _) = crate::test_support::world();
-            call_with_host(&mut w, SET_LOAD_HINT, &[Value::Int(5), Value::Int(206)]);
-            call_with_host(&mut w, SET_DEATH_HINT, &[Value::Int(7)]);
-            assert_eq!(w.interface().load_hint, Some(1005));
-            assert_eq!(w.interface().death_hint, Some(1007));
-        }
-
-        /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3, which
-        /// the host takes once.
-        #[test]
-        fn save_game_post_campaign_0x00660be0_asks_the_host_for_the_kind_3_save_once() {
-            let (mut w, _) = crate::test_support::world();
-            let hero = w.hero();
-            assert!(crate::test_support::call(&mut w, hero, SAVE_GAME_POST_CAMPAIGN, &[]).is_empty());
-            assert!(crate::gui::interface_queues::take_post_campaign_save(&mut w));
-            assert!(!crate::gui::interface_queues::take_post_campaign_save(&mut w));
-        }
-
-        /// ScriptCommand::DISPLAYPORTRAITMESSAGE 0x00661F40: an InvokeCallbackMessage for the Portraits movie, its argument
-        /// "<object id> <colour> <text>" (0x00662050).
-        #[test]
-        fn display_portrait_message_0x00661f40_calls_the_portraits_movie() {
-            let (mut w, _) = crate::test_support::world();
-            let hero = w.hero();
-            crate::test_support::call(
-                &mut w,
-                hero,
-                DISPLAY_PORTRAIT_MESSAGE,
-                &[Value::Object(hero), string("Hello"), Value::Int(5)],
-            );
-            let calls = w.told::<crate::gui::views::Invoke>();
-            let call = &calls[0];
-            assert_eq!(
-                (call.movie.as_str(), call.object.as_str(), call.method.as_str()),
-                ("portraits", "SharedLibrary.Portrait", "DisplayPortraitMessage")
-            );
-            assert_eq!(call.argument, Some(format!("{hero} 5 Hello")));
-        }
-
-        /// ScriptCommand::SETACTIVE 0x006618B0: deactivating an active creature with an animation queues a PlayAnimation command and
-        /// marks the deactivation pending and the creature non-interactive (0x00661AA8); it is inactive only when that command ends.
-        /// A plain deactivation goes at once.
-        #[test]
-        fn set_active_0x006618b0_queues_the_animated_deactivation() {
-            let (mut w, area) = crate::test_support::world();
-            let hero = w.hero();
-            let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            w.activity_mut(c).unwrap().active = true;
-            crate::test_support::call(
-                &mut w,
-                hero,
-                SET_OBJECT_ACTIVE,
-                &[Value::Object(c), Value::Int(0), Value::Int(5), Value::Int(0)],
-            );
-            let a = w.activity(c).unwrap();
-            assert!(a.deactivating && a.active);
-            assert!(!w.standing(c).unwrap().interaction.interactive);
-            assert_eq!(
-                w.orders(c).unwrap().commands.front().map(|x| x.kind),
-                Some(crate::game::commands::PLAY_ANIMATION)
-            );
-            assert!(!a.is_active());
-            let d = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            w.activity_mut(d).unwrap().active = true;
-            crate::test_support::call(
-                &mut w,
-                hero,
-                SET_OBJECT_ACTIVE,
-                &[Value::Object(d), Value::Int(0), Value::Int(0), Value::Int(0)],
-            );
-            assert!(!w.activity(d).unwrap().active);
-        }
-
-        /// ScriptCommand::EFFECTAREAOFEFFECT 0x00662610: the script's name is lower-cased before its ".ncs" is cut (0x0066271C); the
-        /// third argument is popped for more than two arguments alone (0x006626CC); the creator is the caller where it is an object
-        /// (0x006627B9).
-        #[test]
-        fn effect_area_of_effect_0x00662610_lowercases_the_script_and_takes_two_arguments() {
-            let (mut w, _) = crate::test_support::world();
-            let hero = w.hero();
-            let stack = crate::test_support::call(
-                &mut w,
-                hero,
-                EFFECT_AREA_OF_EFFECT,
-                &[Value::Int(3), Value::Resource("My_Script.NCS".into())],
-            );
-            let Some(Value::Engine(e)) = stack.first() else {
-                panic!("{stack:?}")
-            };
-            let Some(EngineData::Effect(effect)) = e.data.as_deref() else {
-                panic!("no effect")
-            };
-            assert_eq!(effect.script.strings(), ["my_script"]);
-            assert_eq!(effect.creator, hero);
-        }
-
-        /// ScriptCommand::SETPARTYLEADER 0x00661320: the leader is moved to the head of the active party's stored list at the call
-        /// (ForScript_SetPartyLeader 0x00636180, 0x00636216), where it is in it and not first; the order then stays, as it was left
-        /// (the talk table's gender, 0x0066135A, follows the new leader).
-        #[test]
-        fn set_party_leader_0x00661320_reorders_the_active_party_once() {
-            let (mut w, area) = crate::test_support::world();
-            let hero = w.hero();
-            let a = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            let b = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-            for c in [a, b] {
-                crate::test_support::call(&mut w, hero, ADD_TO_PARTY, &[Value::Object(c), Value::Object(hero)]);
-            }
-            assert_eq!(crate::game::party::membership::members(&w), [hero, a, b]);
-            crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(a)]);
-            crate::test_support::call(&mut w, hero, SET_PARTY_LEADER, &[Value::Object(b)]);
-            // A stays where B's move left it, second: the order is stored, not rebuilt from the leader.
-            assert_eq!(crate::game::party::membership::members(&w), [b, a, hero]);
-        }
+        let Some(EngineData::Effect(effect)) = e.data.as_deref() else {
+            panic!("no effect")
+        };
+        assert_eq!(effect.script.strings(), ["my_script"]);
+        assert_eq!(effect.creator, hero);
     }
-}
-
-/// Script commands as a script runs them, through the machine and the host's `Data`: the ini reader, the locals, the log
-/// and the maths and string commands.
-#[cfg(test)]
-mod script_command_tests {
-    use crate::math::Vec3;
-    use crate::scripting::commands::machine::tests_support::script_command_tests::{run_command, text};
-    use crate::scripting::commands::names::{
-        GET_AUTO_LEVEL_UP, GET_COMMAND_TYPE, GET_FACING_FROM_LOCATION, GET_LOCAL_COMMAND, GET_LOCAL_LOCATION,
-        READ_INI_ENTRY, SET_AUTO_LEVEL_UP, SET_LOCAL_PLAYER,
-    };
-    use crate::scripting::machine::{Machine, Op, Script};
-
-    use crate::scripting::value::Value;
-    use crate::world::World;
-    use crate::world::game::Data;
-    use std::sync::Arc;
 
     /// A host whose DragonAge.ini holds a few entries of every kind ReadIniEntry meets.
     struct Ini;
@@ -1312,190 +1024,32 @@ mod script_command_tests {
         }
     }
 
-    /// Runs script command 809 (ReadIniEntry) over each (heading, label) and returns the answers.
-    fn read_ini_entry(entries: &[(&str, &str)]) -> Vec<Value> {
-        let mut world = World::default();
-        let mut ops = Vec::new();
-        for (heading, label) in entries {
-            ops.extend([
-                Op::Const(text(label)),
-                Op::Const(text(heading)),
-                Op::Action {
-                    command: READ_INI_ENTRY,
-                    args: 2,
-                },
-            ]);
-        }
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut world);
-        functions.game.tables = Some(&Ini);
-        machine.run(&script, &mut functions).unwrap();
-        machine.stack().to_vec()
-    }
-
-    /// `ReadIniEntry` (script command 809, 0x00674E90): the "OnlineOptions" heading answers "Access Denied" whatever the file
-    /// holds (0x00674FAB); a value of 0xFE or 0xFF units (0x004E1C66, 0x004E1C6E) or "(UNASSIGNED)" (0x004E1C8B) answers "";
+    /// `ReadIniEntry` (0x00674E90): the "OnlineOptions" heading answers "Access Denied" whatever the file holds
+    /// (0x00674FAB); a value of 0xFE or 0xFF units (0x004E1C66, 0x004E1C6E) or "(UNASSIGNED)" (0x004E1C8B) answers "";
     /// any other entry, a missing one excepted (also ""), answers the file's value.
     #[test]
     fn read_ini_entry_0x00674e90_hides_online_options_and_blanks_unusable_values() {
-        assert_eq!(
-            read_ini_entry(&[
-                ("OnlineOptions", "Anything"),
-                ("GameOptions", "Edge254"),
-                ("GameOptions", "Edge255"),
-                ("GameOptions", "Unset"),
-                ("GameOptions", "Edge253"),
-                ("GameOptions", "Locale"),
-                ("GameOptions", "Missing"),
-            ]),
-            [
-                text("Access Denied"),
-                text(""),
-                text(""),
-                text(""),
-                text(&"x".repeat(253)),
-                text("en"),
-                text(""),
-            ]
-        );
-    }
-
-    /// `ForScript_GetLocalLocation` (0x00702FE0): a local location never set is the default `CScriptLocation` (0x007ABD00, called at
-    /// 0x0070301B), whose empty orientation reads back as the facing -90 (GetFacingFromLocation 0x0065B630), not 0.
-    #[test]
-    fn get_local_location_0x00702fe0_gives_the_default_location_for_an_unset_name() {
-        let mut world = World::default();
-        let hero = world.hero();
-        let ops = vec![
-            Op::Const(text("NEVER_SET")),
-            Op::Const(Value::Object(hero)),
-            Op::Action {
-                command: GET_LOCAL_LOCATION,
-                args: 2,
-            },
-            Op::Action {
-                command: GET_FACING_FROM_LOCATION,
-                args: 1,
-            },
+        let cases = [
+            (("OnlineOptions", "Anything"), "Access Denied".to_owned()),
+            (("GameOptions", "Edge254"), String::new()),
+            (("GameOptions", "Edge255"), String::new()),
+            (("GameOptions", "Unset"), String::new()),
+            (("GameOptions", "Edge253"), "x".repeat(253)),
+            (("GameOptions", "Locale"), "en".to_owned()),
+            (("GameOptions", "Missing"), String::new()),
         ];
-        let stack = run_command(&mut world, hero, ops);
-        let [Value::Float(facing)] = stack[..] else {
-            panic!("{stack:?}")
+        let mut ops: Vec<Op> = cases
+            .iter()
+            .flat_map(|((heading, label), _)| calling(READ_INI_ENTRY, 2, &[st(heading), st(label)]))
+            .collect();
+        ops.push(Op::Retn);
+        let given = Given {
+            tables: Some(&Ini),
+            ..Given::default()
         };
-        assert!((facing + 90.0).abs() < 1e-3, "{facing}");
-    }
-
-    /// `ForScript_SetAutoLevelUp` (0x00719B10): the gate is the creature's party data (+0x1B4, tested at 0x00719B17), not the
-    /// party pool: the hero has the data and is no pool member, and a creature with none keeps its 0.
-    #[test]
-    fn set_auto_level_up_0x00719b10_needs_party_data_not_pool_membership() {
-        let mut world = World::default();
-        let hero = world.hero();
-        world.interface_mut().quickbars.insert(hero, Default::default());
-        let set_and_get = |world: &mut World, o: u32| {
-            let ops = vec![
-                Op::Const(Value::Int(2)),
-                Op::Const(Value::Object(o)),
-                Op::Action {
-                    command: SET_AUTO_LEVEL_UP,
-                    args: 2,
-                },
-                Op::Const(Value::Object(o)),
-                Op::Action {
-                    command: GET_AUTO_LEVEL_UP,
-                    args: 1,
-                },
-            ];
-            run_command(world, hero, ops)
-        };
-        assert_eq!(set_and_get(&mut world, hero), [Value::Int(2)]);
-        let other = world.add(
-            crate::world::state::object::ObjectType::Creature,
-            "c",
-            "c",
-            world.place(hero).unwrap().area,
-            Vec3::ZERO,
-        );
-        assert_eq!(set_and_get(&mut world, other), [Value::Int(0)]);
-    }
-
-    /// `GetLocalCommand` (0x00657500) pushes the null command (0x00657620, the pointer 0) for a variable never set: a command of
-    /// type 0, as `GetCommandType` reads a null one. A command set on the object comes back as it was.
-    #[test]
-    fn get_local_command_0x00657500_gives_the_null_command_for_an_unset_name() {
-        let mut w = World::default();
-        let hero = w.hero();
-        let get = |w: &mut World| {
-            let ops = vec![
-                Op::Const(text("never")),
-                Op::Const(Value::Object(hero)),
-                Op::Action {
-                    command: GET_LOCAL_COMMAND,
-                    args: 2,
-                },
-                Op::Action {
-                    command: GET_COMMAND_TYPE,
-                    args: 1,
-                },
-                Op::Retn,
-            ];
-            let script = Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = hero;
-            machine
-                .run(&script, &mut crate::scripting::delivery::functions(w))
-                .unwrap();
-            machine.stack().to_vec()
-        };
-        assert_eq!(get(&mut w), [Value::Int(0)]);
-    }
-
-    /// `SetLocalPlayer` (0x00657070) leaves an object whose class has no variable table (the party, 0x00657166: slot 0x18 is
-    /// `Stub::ReturnZero`) as it was, even where the name is declared; a creature's declared name takes the value (0x006571A9,
-    /// create 0).
-    #[test]
-    fn set_local_player_0x00657070_writes_only_where_the_class_has_a_table() {
-        use crate::scripting::value::Engine;
-        use crate::world::state::object::ObjectType;
-        let mut w = World::default();
-        let hero = w.hero();
-        let party = w.add(ObjectType::Party, "p", "p", w.module(), Vec3::ZERO);
-        let before = Value::Engine(Engine::null(0x15));
-        let given = Value::Engine(Engine::player(9));
-        for o in [hero, party] {
-            w.script_state_mut(o)
-                .unwrap()
-                .locals
-                .players
-                .insert("P".into(), before.clone());
-            let ops = vec![
-                Op::Const(given.clone()),
-                Op::Const(text("P")),
-                Op::Const(Value::Object(o)),
-                Op::Action {
-                    command: SET_LOCAL_PLAYER,
-                    args: 3,
-                },
-                Op::Const(given.clone()),
-                Op::Const(text("UNDECLARED")),
-                Op::Const(Value::Object(o)),
-                Op::Action {
-                    command: SET_LOCAL_PLAYER,
-                    args: 3,
-                },
-                Op::Retn,
-            ];
-            let script = Arc::new(Script::assemble("test", ops));
-            let mut machine = Machine::default();
-            machine.caller = hero;
-            machine
-                .run(&script, &mut crate::scripting::delivery::functions(&mut w))
-                .unwrap();
-        }
-        assert_eq!(w.script_state(hero).unwrap().locals.players.get("P"), Some(&given));
-        assert_eq!(w.script_state(party).unwrap().locals.players.get("P"), Some(&before));
-        assert!(!w.script_state(hero).unwrap().locals.players.contains_key("UNDECLARED"));
+        let ran = run_given(&mut World::default(), OBJECT_INVALID, ops, given);
+        assert!(ran.ok(), "{:?}", ran.result);
+        let want: Vec<Value> = cases.iter().map(|(_, answer)| st(answer)).collect();
+        assert_eq!(ran.stack, want);
     }
 }

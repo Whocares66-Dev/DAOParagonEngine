@@ -8,5 +8,3 @@ mod object_identity;
 mod printing;
 mod scripts;
 mod strings;
-#[cfg(test)]
-pub(crate) mod tests_support;
