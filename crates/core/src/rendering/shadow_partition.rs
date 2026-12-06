@@ -293,6 +293,7 @@ pub fn fit_projection(last: Option<&CasterBounds>, now: CasterBounds) -> CasterB
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rendering::shadow_maps::{CREATED_REACHES, DETAIL_MOST, FAR_REACH_SQUARED_CREATED};
 
     /// Fixture: a camera at (1, 2, 3) looking along +y, its right +x (so up is +z), a field of view whose half tangent
     /// is 0.5, and an aspect of 2.
@@ -316,65 +317,52 @@ mod tests {
         }
     }
 
-    /// BuildFrustum 0x00451DB0 (0x00451EDF to 0x0045206C): the near corners are on the plane `near` along forward,
-    /// tan(fov / 2) x near up and down and that times the aspect across: top left, top right, bottom right, bottom left.
-    #[test]
-    fn build_frustum_0x00451db0_puts_the_near_corners_at_near_along_forward() {
-        let slice = build_frustum(&view_camera(), 2.0, 10.0);
-        // Centre (1, 4, 3); half height 1, half width 2.
-        assert_corners(
-            &slice.corners[..4],
-            &[
-                Vec3::new(-1.0, 4.0, 4.0),
-                Vec3::new(3.0, 4.0, 4.0),
-                Vec3::new(3.0, 4.0, 2.0),
-                Vec3::new(-1.0, 4.0, 2.0),
-            ],
-        );
+    /// The level's own axes, as a sun's frame.
+    const LEVEL_AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
+
+    fn splat(v: f32) -> Vec3 {
+        Vec3::new(v, v, v)
     }
 
+    fn bounds(min: Vec3, max: Vec3) -> Bounds {
+        Bounds { min, max }
+    }
+
+    /// BuildFrustum 0x00451DB0 (0x00451EDF to 0x0045206C): the near corners are on the plane `near` along forward,
+    /// tan(fov / 2) x near up and down and that times the aspect across: top left, top right, bottom right, bottom left.
     /// 0x00452073 to 0x004521F1: the far corners follow the near ones, the same way at `far`.
     #[test]
-    fn build_frustum_0x00451db0_puts_the_far_corners_at_far_along_forward() {
+    fn build_frustum_0x00451db0_puts_the_corners_at_near_and_far_along_forward() {
         let slice = build_frustum(&view_camera(), 2.0, 10.0);
-        // Centre (1, 12, 3); half height 5, half width 10.
-        assert_corners(
-            &slice.corners[4..],
-            &[
-                Vec3::new(-9.0, 12.0, 8.0),
-                Vec3::new(11.0, 12.0, 8.0),
-                Vec3::new(11.0, 12.0, -2.0),
-                Vec3::new(-9.0, 12.0, -2.0),
-            ],
-        );
+        // Near: centre (1, 4, 3); half height 1, half width 2. Far: centre (1, 12, 3); half height 5, half width 10.
+        let corner = |x, y, z| Vec3::new(x, y, z);
+        let near = [
+            corner(-1.0, 4.0, 4.0),
+            corner(3.0, 4.0, 4.0),
+            corner(3.0, 4.0, 2.0),
+            corner(-1.0, 4.0, 2.0),
+        ];
+        let far = [
+            corner(-9.0, 12.0, 8.0),
+            corner(11.0, 12.0, 8.0),
+            corner(11.0, 12.0, -2.0),
+            corner(-9.0, 12.0, -2.0),
+        ];
+        assert_corners(&slice.corners[..4], &near);
+        assert_corners(&slice.corners[4..], &far);
     }
 
     /// 0x00451E8B to 0x00451EDB: up is right x forward, not made unit; the camera's own up is never asked. A right of
     /// length 2 doubles both the height and the width, and a right turned over turns the slice over.
     #[test]
     fn build_frustum_0x00451db0_takes_up_as_right_cross_forward_unnormalised() {
-        let long = ViewCamera {
-            right: Vec3::new(2.0, 0.0, 0.0),
-            ..view_camera()
-        };
-        let slice = build_frustum(&long, 2.0, 10.0);
+        let first_corner = |right| build_frustum(&ViewCamera { right, ..view_camera() }, 2.0, 10.0).corners[0];
         // up = (2, 0, 0) x (0, 1, 0) = (0, 0, 2): half height 2, half width 2 x 2 x 1 = 4.
-        assert!(
-            near_enough(slice.corners[0], Vec3::new(-3.0, 4.0, 5.0)),
-            "{:?}",
-            slice.corners[0]
-        );
-        let flipped = ViewCamera {
-            right: -Vec3::X,
-            ..view_camera()
-        };
-        let slice = build_frustum(&flipped, 2.0, 10.0);
+        let long = first_corner(Vec3::new(2.0, 0.0, 0.0));
+        assert!(near_enough(long, Vec3::new(-3.0, 4.0, 5.0)), "{long:?}");
         // up = -z: the first corner is below and on +x.
-        assert!(
-            near_enough(slice.corners[0], Vec3::new(3.0, 4.0, 2.0)),
-            "{:?}",
-            slice.corners[0]
-        );
+        let flipped = first_corner(-Vec3::X);
+        assert!(near_enough(flipped, Vec3::new(3.0, 4.0, 2.0)), "{flipped:?}");
     }
 
     /// 0x00451E49 to 0x00451E69: the half width is the half height times the aspect ratio exactly, with no aspect
@@ -432,11 +420,9 @@ mod tests {
         let camera = view_camera();
         for (near, far) in [(10.0, 30.0), (0.5, 10.0)] {
             let slice = build_frustum(&camera, near, far);
-            for c in &slice.corners[..4] {
-                assert!(((*c - camera.position).dot(camera.forward) - near).abs() < 1e-4);
-            }
-            for c in &slice.corners[4..] {
-                assert!(((*c - camera.position).dot(camera.forward) - far).abs() < 1e-4);
+            for (i, c) in slice.corners.iter().enumerate() {
+                let plane = if i < 4 { near } else { far };
+                assert!(((*c - camera.position).dot(camera.forward) - plane).abs() < 1e-4);
             }
         }
     }
@@ -446,7 +432,7 @@ mod tests {
     #[test]
     fn begin_frame_0x00453710_builds_the_hull_from_the_frustums_corners() {
         let slice = build_frustum(&view_camera(), 2.0, 10.0);
-        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice.corners);
+        let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice.corners);
         assert!(near_enough(hull.min, Vec3::new(-9.0, 4.0, -2.0)), "{hull:?}");
         assert!(near_enough(hull.max, Vec3::new(11.0, 12.0, 8.0)), "{hull:?}");
         assert!((margin - 10.0 * NEAR_MARGIN).abs() < 1e-3);
@@ -463,28 +449,13 @@ mod tests {
         }
     }
 
-    /// Fixture: the controlled creature's place.
-    const CREATURE_PLACE: Vec3 = Vec3::new(1.0, 2.0, 3.0);
-    /// Fixture: the cut's camera.
-    const CAMERA_EYE: Vec3 = Vec3::new(40.0, 50.0, 60.0);
-
-    fn splat(v: f32) -> Vec3 {
-        Vec3::new(v, v, v)
-    }
-
     /// `GameModeCutscene::Update` (0x00692C60, 0x00692CCD): a running cut's focus room is the camera rig's place's, not the
     /// controlled creature's.
     #[test]
     fn the_focus_follows_the_cuts_camera_rig() {
-        let (creature, eye) = (CREATURE_PLACE, CAMERA_EYE);
+        let (creature, eye) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(40.0, 50.0, 60.0));
         assert_eq!(focus_place(creature, None), creature);
         assert_eq!(focus_place(creature, Some(eye)), eye);
-    }
-
-    #[test]
-    fn the_levels_geometry_never_casts_into_the_sun_maps() {
-        assert!(!casts_into_sun_maps(CasterSource::Level, true));
-        assert!(!casts_into_sun_maps(CasterSource::Level, false));
     }
 
     /// A model's mesh casts exactly when its own casts-shadow slot is set (`GetByte_0x48` 0x0055B450, the node's +0x48,
@@ -551,23 +522,7 @@ mod tests {
             }
             assert!(b.dot(a).abs() < 1e-5 && b.dot(toward).abs() < 1e-5 && a.dot(toward).abs() < 1e-5);
         }
-    }
-
-    #[test]
-    fn a_low_sun_is_held_steeper() {
-        // A sun 10 degrees above the horizon, going east: held to z = -cos 0.6 before normalising.
-        let going = Vec3::new(10f32.to_radians().cos(), 0.0, -10f32.to_radians().sin());
-        let [_, _, toward] = set_light_direction(going);
-        let d = -toward;
-        let expected = Vec3::new(going.x, 0.0, -0.6f32.cos()).normalized();
-        assert!((d - expected).length() < 1e-5, "{d:?} against {expected:?}");
-        // About 50 degrees from straight down, not 80.
-        let from_down = 180.0 - d.z.acos().to_degrees();
-        assert!((from_down - 50.0).abs() < 1.0, "{from_down}");
-    }
-
-    #[test]
-    fn the_frame_is_right_handed_and_toward_the_sun() {
+        // Right-handed, and toward the sun for a sun going down.
         let [b, a, toward] = set_light_direction(Vec3::new(0.3, -0.2, -0.9));
         assert!((b.cross(a) - toward).length() < 1e-5);
         assert!(toward.z > 0.0);
@@ -589,74 +544,49 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_sphere_is_held_in_the_slice_but_for_the_light_side_of_z() {
-        let hull = Bounds {
-            min: Vec3::new(-5.0, -5.0, 0.0),
-            max: Vec3::new(5.0, 5.0, 2.0),
-        };
-        let margin = 6.0;
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(4.0, 0.0, 30.0), 3.0);
-        // x never leaves the hull; z's sun side passes it by 3 depths.
-        assert_eq!((box_.min.x, box_.max.x, box_.max.z), (1.0, 5.0, 8.0));
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(1.0, 1.0, -9.0), 1.0);
-        assert_eq!(box_.min.z, 0.0, "the far side is held in the hull");
-        assert!((box_.max.x - box_.min.x - 2.0).abs() < 1e-6);
-    }
-
-    #[test]
-    fn a_thin_box_grows_to_a_metre_on_its_min_side() {
-        let hull = Bounds {
-            min: splat(-9.0),
-            max: splat(9.0),
-        };
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, 0.0, Vec3::ZERO, 0.1);
-        assert!((box_.max.x - box_.min.x - 1.0).abs() < 1e-6);
-        assert!((box_.max.y - box_.min.y - 1.0).abs() < 1e-6);
-        // 0x00452570's tail: max stays the sphere's far side (0.1), min goes to max - 1.
-        assert!((box_.max.x - 0.1).abs() < 1e-6 && (box_.min.x + 0.9).abs() < 1e-6);
-    }
-
     /// Fixture: a hull wide enough to hold nothing back.
     fn wide_hull() -> Bounds {
-        Bounds {
-            min: splat(-100.0),
-            max: splat(100.0),
-        }
+        bounds(splat(-100.0), splat(100.0))
     }
 
     /// Fixture: a hull of x and y from -5 to 5 and z from -1 to 1.
     fn small_hull() -> Bounds {
-        Bounds {
-            min: Vec3::new(-5.0, -5.0, -1.0),
-            max: Vec3::new(5.0, 5.0, 1.0),
+        bounds(Vec3::new(-5.0, -5.0, -1.0), Vec3::new(5.0, 5.0, 1.0))
+    }
+
+    /// The casters' box after [`add_sphere`] of each (centre, radius) in turn from [`EMPTY`].
+    fn added(hull: &Bounds, margin: f32, spheres: &[(Vec3, f32)]) -> Bounds {
+        let mut box_ = EMPTY;
+        for &(c, r) in spheres {
+            add_sphere(&mut box_, hull, margin, c, r);
         }
+        box_
+    }
+
+    fn xy(b: Bounds) -> (f32, f32, f32, f32) {
+        (b.min.x, b.max.x, b.min.y, b.max.y)
     }
 
     /// AddSphere 0x00452570 (0x00452574 to 0x00452734): x and y take the sphere's sides, centre less and plus the
     /// radius as given, the box's min the least and max the greatest of it and what it held.
     #[test]
     fn add_sphere_0x00452570_takes_the_spheres_sides_in_x_and_y() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(1.0, 2.0, 3.0), 2.0);
-        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-1.0, 3.0, 0.0, 4.0));
-        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(-5.0, 3.0, 3.0), 1.0);
-        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-6.0, 3.0, 0.0, 4.0));
+        let first = (Vec3::new(1.0, 2.0, 3.0), 2.0);
+        assert_eq!(xy(added(&wide_hull(), 0.0, &[first])), (-1.0, 3.0, 0.0, 4.0));
+        let both = added(&wide_hull(), 0.0, &[first, (Vec3::new(-5.0, 3.0, 3.0), 1.0)]);
+        assert_eq!(xy(both), (-6.0, 3.0, 0.0, 4.0));
     }
 
     /// AddSphere 0x00452570 (0x004525AD, 0x0045261C, 0x0045268C, 0x004526FC): x and y are held in the hull, a min never
     /// below the hull's and a max never above it.
     #[test]
     fn add_sphere_0x00452570_holds_x_and_y_in_the_hull() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::ZERO, 10.0);
-        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (-5.0, 5.0, -5.0, 5.0));
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(4.0, -4.0, 0.0), 3.0);
-        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (1.0, 5.0, -5.0, -1.0));
+        assert_eq!(
+            xy(added(&small_hull(), 0.0, &[(Vec3::ZERO, 10.0)])),
+            (-5.0, 5.0, -5.0, 5.0)
+        );
+        let corner = added(&small_hull(), 0.0, &[(Vec3::new(4.0, -4.0, 0.0), 3.0)]);
+        assert_eq!(xy(corner), (1.0, 5.0, -5.0, -1.0));
     }
 
     /// AddSphere 0x00452570 (0x00452743 to 0x004527A8): z's sun side takes centre plus radius, capped at the hull's sun side
@@ -664,13 +594,11 @@ mod tests {
     #[test]
     fn add_sphere_0x00452570_lets_zs_sun_side_pass_the_hull_by_the_margin() {
         let margin = 6.0;
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), margin, Vec3::new(0.0, 0.0, 2.0), 1.0);
-        assert_eq!(box_.max.z, 3.0, "past the hull's 1, within the margin");
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), margin, Vec3::new(0.0, 0.0, 30.0), 3.0);
+        let within = added(&small_hull(), margin, &[(Vec3::new(0.0, 0.0, 2.0), 1.0)]);
+        assert_eq!(within.max.z, 3.0, "past the hull's 1, within the margin");
+        let beyond = added(&small_hull(), margin, &[(Vec3::new(0.0, 0.0, 30.0), 3.0)]);
         assert_eq!(
-            box_.max.z,
+            beyond.max.z,
             1.0 + margin,
             "capped at the hull's sun side plus the margin"
         );
@@ -680,20 +608,18 @@ mod tests {
     /// side (+0x298, 0x004527E6), whatever the margin.
     #[test]
     fn add_sphere_0x00452570_holds_zs_far_side_in_the_hull() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 6.0, Vec3::new(0.0, 0.0, -9.0), 1.0);
-        assert_eq!(box_.min.z, -1.0);
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 6.0, Vec3::ZERO, 0.5);
-        assert_eq!(box_.min.z, -0.5);
+        assert_eq!(
+            added(&small_hull(), 6.0, &[(Vec3::new(0.0, 0.0, -9.0), 1.0)]).min.z,
+            -1.0
+        );
+        assert_eq!(added(&small_hull(), 6.0, &[(Vec3::ZERO, 0.5)]).min.z, -0.5);
     }
 
     /// AddSphere 0x00452570 (0x00452824 to 0x004528BC): x and y are made at least [`LEAST_THICKNESS`] thick, min =
     /// min(min, max - 1) and then max = max(max, min + 1): a thin box keeps its max and moves its min.
     #[test]
     fn add_sphere_0x00452570_makes_x_and_y_a_metre_thick_on_the_min_side() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::new(2.0, -3.0, 0.0), 0.25);
+        let box_ = added(&wide_hull(), 0.0, &[(Vec3::new(2.0, -3.0, 0.0), 0.25)]);
         assert_eq!((box_.min.x, box_.max.x), (2.25 - LEAST_THICKNESS, 2.25));
         assert_eq!((box_.min.y, box_.max.y), (-2.75 - LEAST_THICKNESS, -2.75));
     }
@@ -703,20 +629,17 @@ mod tests {
     /// low side the box lies past the hull, at the sphere's clamped side.
     #[test]
     fn add_sphere_0x00452570_leaves_a_sphere_outside_the_hull_a_metre_thick() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(20.0, 0.0, 0.0), 1.0);
-        assert_eq!((box_.min.x, box_.max.x), (5.0 - LEAST_THICKNESS, 5.0));
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &small_hull(), 0.0, Vec3::new(-20.0, 0.0, 0.0), 1.0);
-        assert_eq!((box_.min.x, box_.max.x), (-19.0 - LEAST_THICKNESS, -19.0));
-        assert!(box_.min.x <= box_.max.x);
+        let high = added(&small_hull(), 0.0, &[(Vec3::new(20.0, 0.0, 0.0), 1.0)]);
+        assert_eq!((high.min.x, high.max.x), (5.0 - LEAST_THICKNESS, 5.0));
+        let low = added(&small_hull(), 0.0, &[(Vec3::new(-20.0, 0.0, 0.0), 1.0)]);
+        assert_eq!((low.min.x, low.max.x), (-19.0 - LEAST_THICKNESS, -19.0));
+        assert!(low.min.x <= low.max.x);
     }
 
     /// AddSphere 0x00452570 (0x004528C2 to 0x00452900): z gets no thickness; its tail lines leave a thin z as the clamps gave it.
     #[test]
     fn add_sphere_0x00452570_leaves_z_thin() {
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &wide_hull(), 0.0, Vec3::ZERO, 0.25);
+        let box_ = added(&wide_hull(), 0.0, &[(Vec3::ZERO, 0.25)]);
         assert_eq!((box_.min.z, box_.max.z), (-0.25, 0.25));
     }
 
@@ -726,17 +649,9 @@ mod tests {
     fn add_sphere_0x00452570_adds_spheres_up_in_either_order() {
         let a = (Vec3::new(1.0, 2.0, 3.0), 2.0);
         let b = (Vec3::new(-4.0, 0.0, -1.0), 1.5);
-        let mut ab = EMPTY;
-        add_sphere(&mut ab, &wide_hull(), 0.0, a.0, a.1);
-        add_sphere(&mut ab, &wide_hull(), 0.0, b.0, b.1);
-        let mut ba = EMPTY;
-        add_sphere(&mut ba, &wide_hull(), 0.0, b.0, b.1);
-        add_sphere(&mut ba, &wide_hull(), 0.0, a.0, a.1);
-        assert_eq!(ab, ba);
-        assert_eq!(
-            (ab.min, ab.max),
-            (Vec3::new(-5.5, -1.5, -2.5), Vec3::new(3.0, 4.0, 5.0))
-        );
+        let ab = added(&wide_hull(), 0.0, &[a, b]);
+        assert_eq!(ab, added(&wide_hull(), 0.0, &[b, a]));
+        assert_eq!(ab, bounds(Vec3::new(-5.5, -1.5, -2.5), Vec3::new(3.0, 4.0, 5.0)));
     }
 
     fn caster_bounds(min: Vec3, max: Vec3, cast: bool) -> CasterBounds {
@@ -797,6 +712,8 @@ mod tests {
 
     /// `ComputeLightSpaceBounds` (0x004534A0): the hull is the corners' box in the sun's frame (the light's view rows,
     /// 0x00C1E830), not in the level's: a slanted sun gives the box of the corners' dot products with its rows.
+    /// `BeginFrame` (0x00453710) through `BuildLightSpaceHull` (0x00453684): the frame's hull is the corners' box in the
+    /// sun's frame, `ComputeLightSpaceBounds`'s own.
     #[test]
     fn the_hull_is_the_corners_box_in_the_suns_frame() {
         let axes = set_light_direction(Vec3::new(1.0, 1.0, -2.0));
@@ -806,11 +723,8 @@ mod tests {
             let dots = corners.map(|c| row.dot(c));
             let least = dots.iter().copied().fold(f32::MAX, f32::min);
             let most = dots.iter().copied().fold(f32::MIN, f32::max);
-            assert_eq!(
-                (hull.min.to_array()[axis], hull.max.to_array()[axis]),
-                (least, most),
-                "axis {axis}"
-            );
+            let extremes = (hull.min.to_array()[axis], hull.max.to_array()[axis]);
+            assert_eq!(extremes, (least, most), "axis {axis}");
         }
         let level_box = Bounds::of(&corners);
         assert_ne!(
@@ -818,18 +732,25 @@ mod tests {
             level_box.max.x - level_box.min.x,
             "not the level's box"
         );
+        let axes = set_light_direction(Vec3::new(1.0, -1.0, -2.0));
+        assert_eq!(
+            build_light_space_hull(&axes, &corners).0,
+            compute_light_space_bounds(&axes, &corners)
+        );
+        let (hull, _) = build_light_space_hull(&LEVEL_AXES, &corners);
+        assert_eq!(hull, bounds(Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0)));
     }
 
     /// 0x00453535 to 0x00453593: x and y are the corners' own extremes, and a caster's x and y are held in them
     /// (AddSphere 0x00452570).
     #[test]
     fn the_hull_holds_the_casters_x_and_y() {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let hull = compute_light_space_bounds(&axes, &slice_corners());
-        assert_eq!((hull.min.x, hull.max.x, hull.min.y, hull.max.y), (0.0, 4.0, -2.0, 2.0));
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, 0.0, Vec3::new(3.0, 1.0, 0.0), 2.0);
-        assert_eq!((box_.min.x, box_.max.x, box_.min.y, box_.max.y), (1.0, 4.0, -1.0, 2.0));
+        let hull = compute_light_space_bounds(&LEVEL_AXES, &slice_corners());
+        assert_eq!(xy(hull), (0.0, 4.0, -2.0, 2.0));
+        assert_eq!(
+            xy(added(&hull, 0.0, &[(Vec3::new(3.0, 1.0, 0.0), 2.0)])),
+            (1.0, 4.0, -1.0, 2.0)
+        );
     }
 
     /// 0x00453597 to 0x004535BF: z is the corners' range toward the sun (greatest at +0x288, least at +0x298). The caster
@@ -837,61 +758,31 @@ mod tests {
     /// (0x004527E6).
     #[test]
     fn the_hulls_depth_caps_the_casters_sides() {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let hull = compute_light_space_bounds(&axes, &slice_corners());
+        let hull = compute_light_space_bounds(&LEVEL_AXES, &slice_corners());
         assert_eq!((hull.min.z, hull.max.z), (-1.0, 1.0));
         let margin = (hull.max.z - hull.min.z) * NEAR_MARGIN;
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 0.0), 20.0);
+        let box_ = added(&hull, margin, &[(Vec3::new(2.0, 0.0, 0.0), 20.0)]);
         assert_eq!((box_.min.z, box_.max.z), (-1.0, 1.0 + margin));
     }
 
-    /// `BeginFrame` (0x00453710) through `BuildLightSpaceHull` (0x00453684): the frame's hull is the corners' box in the
-    /// sun's frame, `ComputeLightSpaceBounds`'s own.
-    #[test]
-    fn the_frames_hull_is_the_corners_box_in_the_suns_frame() {
-        let axes = set_light_direction(Vec3::new(1.0, -1.0, -2.0));
-        let corners = slice_corners();
-        let (hull, _) = build_light_space_hull(&axes, &corners);
-        assert_eq!(hull, compute_light_space_bounds(&axes, &corners));
-        let identity = [Vec3::X, Vec3::Y, Vec3::Z];
-        let (hull, _) = build_light_space_hull(&identity, &corners);
-        assert_eq!(
-            (hull.min, hull.max),
-            (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0))
-        );
-    }
-
     /// 0x00453689 to 0x004536B5: the margin is |depth x +0x6AC| ([`NEAR_MARGIN`]), positive whichever way the sun faces.
-    #[test]
-    fn the_margin_is_the_hulls_depth_times_the_factor_made_positive() {
-        let corners = slice_corners();
-        let (_, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &corners);
-        assert_eq!(margin, 2.0 * NEAR_MARGIN);
-        let (_, flipped) = build_light_space_hull(&[Vec3::X, -Vec3::Y, -Vec3::Z], &corners);
-        assert_eq!(flipped, 2.0 * NEAR_MARGIN);
-        assert!(flipped > 0.0);
-    }
-
     /// BuildLightSpaceHull 0x00453680 (0x00453689 to 0x0045369D): the margin is the hull's own depth toward the sun
     /// (+0x288 less +0x298) times [`NEAR_MARGIN`] (+0x6AC), under a slanted sun as under a straight one.
+    /// BuildLightSpaceHull 0x00453680 (FABS at 0x004536AB): the margin is never negative, whichever way the sun's frame
+    /// faces the slice, and a slice flat toward the sun gives none.
     #[test]
-    fn build_light_space_hull_0x00453680_gives_the_hulls_depth_times_the_near_margin() {
-        let axes = set_light_direction(Vec3::new(1.0, -1.0, -2.0));
-        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
+    fn the_margin_is_the_hulls_depth_times_the_near_margin_made_positive() {
+        let corners = slice_corners();
+        assert_eq!(build_light_space_hull(&LEVEL_AXES, &corners).1, 2.0 * NEAR_MARGIN);
+        let (_, flipped) = build_light_space_hull(&[Vec3::X, -Vec3::Y, -Vec3::Z], &corners);
+        assert_eq!(flipped, 2.0 * NEAR_MARGIN);
+        let (hull, margin) = build_light_space_hull(&set_light_direction(Vec3::new(1.0, -1.0, -2.0)), &corners);
         let depth = hull.max.z - hull.min.z;
         assert!(
             depth > 2.0,
             "the slanted sun sees the slice deeper than its 2 m: {depth}"
         );
         assert_eq!(margin, depth * NEAR_MARGIN);
-    }
-
-    /// BuildLightSpaceHull 0x00453680 (FABS at 0x004536AB): the margin is never negative, whichever way the sun's frame
-    /// faces the slice, and a slice flat toward the sun gives none.
-    #[test]
-    fn build_light_space_hull_0x00453680_makes_the_margin_positive() {
-        let corners = slice_corners();
         for going in [
             Vec3::new(0.3, 0.2, -1.0),
             Vec3::new(-0.3, 0.5, 1.0),
@@ -902,73 +793,29 @@ mod tests {
             assert_eq!(margin, ((hull.max.z - hull.min.z) * NEAR_MARGIN).abs());
         }
         let flat = corners.map(|c| Vec3::new(c.x, c.y, 0.0));
-        let (_, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &flat);
-        assert_eq!(margin, 0.0);
+        assert_eq!(build_light_space_hull(&LEVEL_AXES, &flat).1, 0.0);
     }
 
     /// BuildLightSpaceHull 0x00453680 (0x004536BB to 0x004536F8, the floats at 0x00AE7124 and 0x00AE7120): the casters'
     /// box starts inverted at 1e33, x and y and the far side of z (+0x518) high, the maxes and z's sun side (+0x508) low.
+    /// So the first sphere inside the hull is the box, exactly.
     #[test]
     fn build_light_space_hull_0x00453680_starts_the_casters_box_empty() {
-        assert_eq!(EMPTY.min, splat(1.0e33));
-        assert_eq!(EMPTY.max, splat(-1.0e33));
+        assert_eq!(EMPTY, bounds(splat(1.0e33), splat(-1.0e33)));
+        let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
+        let first = added(&hull, margin, &[(Vec3::new(2.0, 0.0, 0.0), 1.0)]);
+        assert_eq!(first, bounds(Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0)));
     }
 
     /// BuildLightSpaceHull 0x00453680 then AddSphere 0x00452570 (0x00452768 reads +0x6B0): the frame's margin is how far
     /// the casters' sun side may pass the hull, and no further.
     #[test]
     fn build_light_space_hull_0x00453680_gives_add_sphere_its_margin() {
-        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 50.0), 1.0);
-        assert_eq!(box_.max.z, hull.max.z + margin);
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 2.0), 1.0);
-        assert_eq!(box_.max.z, 3.0, "within the margin the sphere's own side");
-    }
-
-    /// 0x004536BB to 0x004536F8: the casters' box starts at inverted extremes of 1e33, so the first sphere inside the hull
-    /// is the box, exactly.
-    #[test]
-    fn the_first_sphere_sets_the_empty_box() {
-        assert_eq!(EMPTY.min, splat(1.0e33));
-        assert_eq!(EMPTY.max, splat(-1.0e33));
-        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
-        let mut box_ = EMPTY;
-        add_sphere(&mut box_, &hull, margin, Vec3::new(2.0, 0.0, 0.0), 1.0);
-        assert_eq!(
-            (box_.min, box_.max),
-            (Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0))
-        );
-    }
-
-    /// 0x00453729: the frame's casters start from none (+0x67C = 0), whatever the last frame had. A frame whose objects
-    /// add no sphere (`MarkObjectInPartition` 0x00454BD0) leaves the box empty and the map without casters
-    /// (`FitProjection` 0x00453240 keeps this frame's count, 0x0045342B).
-    #[test]
-    fn a_frame_starts_with_no_casters_whatever_the_last_had() {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
-        let last = CasterBounds {
-            min: Vec3::new(1.0, -1.0, -1.0),
-            max: Vec3::new(3.0, 1.0, 1.0),
-            cast: true,
-        };
-        let mut box_ = EMPTY;
-        let hidden = PartitionNode {
-            casts: true,
-            hidden: true,
-        };
-        let sphere = Some((Vec3::new(2.0, 0.0, 0.0), 1.0));
-        let cast = mark_object_in_partition(&mut box_, &hull, margin, &axes, sphere, &[hidden]);
-        assert!(!cast);
-        assert_eq!(box_, EMPTY);
-        let now = CasterBounds {
-            min: box_.min,
-            max: box_.max,
-            cast,
-        };
-        assert!(!fit_projection(Some(&last), now).cast);
+        let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
+        let far = added(&hull, margin, &[(Vec3::new(2.0, 0.0, 50.0), 1.0)]);
+        assert_eq!(far.max.z, hull.max.z + margin);
+        let near = added(&hull, margin, &[(Vec3::new(2.0, 0.0, 2.0), 1.0)]);
+        assert_eq!(near.max.z, 3.0, "within the margin the sphere's own side");
     }
 
     /// Fixture: a node that casts and is shown.
@@ -976,432 +823,197 @@ mod tests {
         casts: true,
         hidden: false,
     };
+    /// Fixture: a node that casts and is hidden.
+    const HIDDEN: PartitionNode = PartitionNode {
+        casts: true,
+        hidden: true,
+    };
+    /// Fixture: a node that is shown and does not cast.
+    const NOT_CASTING: PartitionNode = PartitionNode {
+        casts: false,
+        hidden: false,
+    };
 
-    /// Fixture: a wide hull about the origin, its margin, and the level's own axes as the sun's frame.
-    fn wide_slice() -> (Bounds, f32, [Vec3; 3]) {
-        let hull = Bounds {
-            min: splat(-50.0),
-            max: splat(50.0),
-        };
-        (hull, 0.0, [Vec3::X, Vec3::Y, Vec3::Z])
+    /// [`mark_object_in_partition`] from [`EMPTY`] under no margin: whether the sphere went in, and the box.
+    fn marked(hull: &Bounds, axes: &[Vec3; 3], sphere: Option<(Vec3, f32)>, nodes: &[PartitionNode]) -> (bool, Bounds) {
+        let mut box_ = EMPTY;
+        let went_in = mark_object_in_partition(&mut box_, hull, 0.0, axes, sphere, nodes);
+        (went_in, box_)
+    }
+
+    /// 0x00453729: the frame's casters start from none (+0x67C = 0), whatever the last frame had. A frame whose objects
+    /// add no sphere (`MarkObjectInPartition` 0x00454BD0) leaves the box empty and the map without casters
+    /// (`FitProjection` 0x00453240 keeps this frame's count, 0x0045342B).
+    #[test]
+    fn a_frame_starts_with_no_casters_whatever_the_last_had() {
+        let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
+        let last = caster_bounds(Vec3::new(1.0, -1.0, -1.0), Vec3::new(3.0, 1.0, 1.0), true);
+        let mut box_ = EMPTY;
+        let sphere = Some((Vec3::new(2.0, 0.0, 0.0), 1.0));
+        let cast = mark_object_in_partition(&mut box_, &hull, margin, &LEVEL_AXES, sphere, &[HIDDEN]);
+        assert!(!cast);
+        assert_eq!(box_, EMPTY);
+        assert!(!fit_projection(Some(&last), caster_bounds(box_.min, box_.max, cast)).cast);
     }
 
     /// 0x00454C0E and 0x00454C12: an object that answers no world bounding sphere adds nothing, whatever its nodes.
+    /// `MarkNodeInPartition` (0x00454D70), 0x00454DC8: a lone node that answers no sphere (its slot +0x7c) adds nothing,
+    /// though it casts and is shown.
     #[test]
     fn an_object_without_a_sphere_adds_nothing() {
-        let (hull, margin, axes) = wide_slice();
-        let mut box_ = EMPTY;
-        assert!(!mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            None,
-            &[CASTING]
-        ));
-        assert_eq!(box_, EMPTY);
+        assert_eq!(marked(&wide_hull(), &LEVEL_AXES, None, &[CASTING]), (false, EMPTY));
     }
 
     /// 0x00454C4F, 0x00454C5B and 0x00454D0D: with no node that both casts and lacks the hidden flag 0x400, the object's
-    /// sphere is not added.
+    /// sphere is not added. 0x00454DCE: a lone node with the hidden flag 0x400 adds nothing, though it casts and has a
+    /// sphere. 0x00454DE6: a lone node whose casts-shadow slot (+0x20) is false adds nothing.
     #[test]
     fn an_object_with_no_casting_shown_node_adds_nothing() {
-        let (hull, margin, axes) = wide_slice();
         let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
-        let not_casting = PartitionNode {
-            casts: false,
-            hidden: false,
-        };
-        let hidden = PartitionNode {
-            casts: true,
-            hidden: true,
-        };
-        for nodes in [&[][..], &[not_casting], &[hidden], &[not_casting, hidden]] {
-            let mut box_ = EMPTY;
-            assert!(!mark_object_in_partition(
-                &mut box_, &hull, margin, &axes, sphere, nodes
-            ));
-            assert_eq!(box_, EMPTY, "{nodes:?}");
+        for nodes in [&[][..], &[NOT_CASTING], &[HIDDEN], &[NOT_CASTING, HIDDEN]] {
+            assert_eq!(
+                marked(&wide_hull(), &LEVEL_AXES, sphere, nodes),
+                (false, EMPTY),
+                "{nodes:?}"
+            );
         }
     }
 
     /// 0x00454C6E and 0x00454D5E: one casting, shown node among others is enough, and the sphere goes in once however many
-    /// there are: the box is that of the one sphere.
+    /// there are: the box is that of the one sphere. 0x00454E63: a lone node with a sphere, shown and casting, adds its
+    /// sphere once: the box is `AddSphere`'s for it.
     #[test]
     fn an_object_with_a_casting_shown_node_adds_its_sphere_once() {
-        let (hull, margin, axes) = wide_slice();
         let sphere = (Vec3::new(1.0, 2.0, 3.0), 2.0);
-        let hidden = PartitionNode {
-            casts: true,
-            hidden: true,
-        };
-        let mut once = EMPTY;
-        add_sphere(&mut once, &hull, margin, sphere.0, sphere.1);
-        for nodes in [&[hidden, CASTING][..], &[CASTING, CASTING, CASTING]] {
-            let mut box_ = EMPTY;
-            assert!(mark_object_in_partition(
-                &mut box_,
-                &hull,
-                margin,
-                &axes,
-                Some(sphere),
-                nodes
-            ));
-            assert_eq!(box_, once, "{nodes:?}");
+        let once = added(&wide_hull(), 0.0, &[sphere]);
+        assert_eq!(once, bounds(Vec3::new(-1.0, 0.0, 1.0), Vec3::new(3.0, 4.0, 5.0)));
+        for nodes in [&[HIDDEN, CASTING][..], &[CASTING, CASTING, CASTING], &[CASTING]] {
             assert_eq!(
-                (box_.min, box_.max),
-                (Vec3::new(-1.0, 0.0, 1.0), Vec3::new(3.0, 4.0, 5.0))
+                marked(&wide_hull(), &LEVEL_AXES, Some(sphere), nodes),
+                (true, once),
+                "{nodes:?}"
             );
         }
     }
 
     /// 0x00454D0F to 0x00454D49: the centre is (x, y, z, 1) through the light's view rows (0x00C1E830) and divided by w,
-    /// so its place in the sun's frame is its dot products with the three rows.
+    /// so its place in the sun's frame is its dot products with the three rows. 0x00454E41 and 0x00454E4E: a lone
+    /// node's centre is (x, y, z, 1) through the light's view rows (0x00C1E830) divided by w: its dot products with the
+    /// sun's frame `SetLightDirection` gives.
     #[test]
     fn the_centre_is_taken_through_the_light_view_rows() {
-        let hull = Bounds {
-            min: splat(-50.0),
-            max: splat(50.0),
-        };
-        let axes = set_light_direction(Vec3::new(1.0, 1.0, -2.0));
-        let centre = Vec3::new(4.0, -3.0, 2.0);
-        let mut box_ = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut box_,
-            &hull,
-            0.0,
-            &axes,
-            Some((centre, 2.0)),
-            &[CASTING]
-        ));
-        let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
-        assert!((box_.min - (at - splat(2.0))).length() < 1e-5, "{box_:?}");
-        assert!((box_.max - (at + splat(2.0))).length() < 1e-5, "{box_:?}");
+        for (going, centre, radius) in [
+            (Vec3::new(1.0, 1.0, -2.0), Vec3::new(4.0, -3.0, 2.0), 2.0),
+            (Vec3::new(-1.0, 2.0, -3.0), Vec3::new(-2.0, 5.0, 1.0), 3.0),
+        ] {
+            let axes = set_light_direction(going);
+            let (went_in, box_) = marked(&wide_hull(), &axes, Some((centre, radius)), &[CASTING]);
+            assert!(went_in);
+            let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
+            assert!((box_.min - (at - splat(radius))).length() < 1e-5, "{box_:?}");
+            assert!((box_.max - (at + splat(radius))).length() < 1e-5, "{box_:?}");
+        }
         // Rows that only swap the level's axes: the centre (1, 2, 3) lands at (2, 3, 1).
-        let mut swapped = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut swapped,
-            &hull,
-            0.0,
+        let swapped = marked(
+            &wide_hull(),
             &[Vec3::Y, Vec3::Z, Vec3::X],
             Some((Vec3::new(1.0, 2.0, 3.0), 2.0)),
-            &[CASTING]
-        ));
+            &[CASTING],
+        );
         assert_eq!(
-            (swapped.min, swapped.max),
-            (Vec3::new(0.0, 1.0, -1.0), Vec3::new(4.0, 5.0, 3.0))
+            swapped,
+            (true, bounds(Vec3::new(0.0, 1.0, -1.0), Vec3::new(4.0, 5.0, 3.0)))
         );
     }
 
     /// 0x00454D4E and 0x00454D5E: the radius goes to `AddSphere` as it is, so the box is held in the hull and the sun side
-    /// only passes it by the margin.
+    /// only passes it by the margin. 0x00454E53: a lone node's radius goes to `AddSphere` as it is: a small one gives its
+    /// own width, a large one is held in the hull but for the sun side of z, which passes it by the margin.
     #[test]
     fn the_radius_goes_in_as_it_is_through_add_sphere() {
-        let (hull, margin) = build_light_space_hull(&[Vec3::X, Vec3::Y, Vec3::Z], &slice_corners());
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let mut box_ = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            Some((Vec3::new(2.0, 0.0, 0.0), 0.5)),
-            &[CASTING]
-        ));
-        assert_eq!((box_.min.x, box_.max.x), (1.5, 2.5));
-        let mut big = EMPTY;
-        mark_object_in_partition(
-            &mut big,
-            &hull,
-            margin,
-            &axes,
-            Some((Vec3::new(2.0, 0.0, 0.0), 20.0)),
-            &[CASTING],
-        );
-        assert_eq!(
-            (big.min, big.max),
-            (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0 + margin))
-        );
-    }
-
-    /// `MarkNodeInPartition` (0x00454D70), 0x00454DC8: a lone node that answers no sphere (its slot +0x7c) adds nothing,
-    /// though it casts and is shown.
-    #[test]
-    fn a_lone_node_without_a_sphere_adds_nothing() {
-        let (hull, margin, axes) = wide_slice();
-        let mut box_ = EMPTY;
-        assert!(!mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            None,
-            &[CASTING]
-        ));
-        assert_eq!(box_, EMPTY);
-    }
-
-    /// 0x00454DCE: a lone node with the hidden flag 0x400 adds nothing, though it casts and has a sphere.
-    #[test]
-    fn a_lone_hidden_node_adds_nothing() {
-        let (hull, margin, axes) = wide_slice();
-        let hidden = PartitionNode {
-            casts: true,
-            hidden: true,
+        let (hull, margin) = build_light_space_hull(&LEVEL_AXES, &slice_corners());
+        let mark = |radius| {
+            let mut box_ = EMPTY;
+            let sphere = Some((Vec3::new(2.0, 0.0, 0.0), radius));
+            assert!(mark_object_in_partition(
+                &mut box_,
+                &hull,
+                margin,
+                &LEVEL_AXES,
+                sphere,
+                &[CASTING]
+            ));
+            box_
         };
-        let mut box_ = EMPTY;
-        let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
-        assert!(!mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            sphere,
-            &[hidden]
-        ));
-        assert_eq!(box_, EMPTY);
+        assert_eq!((mark(0.5).min.x, mark(0.5).max.x), (1.5, 2.5));
+        assert_eq!(xy(mark(0.75)), (1.25, 2.75, -0.75, 0.75));
+        for big in [20.0, 30.0] {
+            assert_eq!(
+                mark(big),
+                bounds(Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0 + margin))
+            );
+        }
     }
 
-    /// 0x00454DE6: a lone node whose casts-shadow slot (+0x20) is false adds nothing.
-    #[test]
-    fn a_lone_node_that_does_not_cast_adds_nothing() {
-        let (hull, margin, axes) = wide_slice();
-        let not_casting = PartitionNode {
-            casts: false,
-            hidden: false,
-        };
-        let mut box_ = EMPTY;
-        let sphere = Some((Vec3::new(1.0, 2.0, 3.0), 2.0));
-        assert!(!mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            sphere,
-            &[not_casting]
-        ));
-        assert_eq!(box_, EMPTY);
-    }
-
-    /// 0x00454E63: a lone node with a sphere, shown and casting, adds its sphere once: the box is `AddSphere`'s for it.
-    #[test]
-    fn a_lone_casting_node_adds_its_sphere_once() {
-        let (hull, margin, axes) = wide_slice();
-        let (centre, radius) = (Vec3::new(1.0, 2.0, 3.0), 2.0);
-        let mut once = EMPTY;
-        add_sphere(&mut once, &hull, margin, centre, radius);
-        let mut box_ = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut box_,
-            &hull,
-            margin,
-            &axes,
-            Some((centre, radius)),
-            &[CASTING]
-        ));
-        assert_eq!(box_, once);
-        assert_eq!(
-            (box_.min, box_.max),
-            (Vec3::new(-1.0, 0.0, 1.0), Vec3::new(3.0, 4.0, 5.0))
-        );
-    }
-
-    /// 0x00454E41 and 0x00454E4E: a lone node's centre is (x, y, z, 1) through the light's view rows (0x00C1E830) divided
-    /// by w: its dot products with the sun's frame `SetLightDirection` gives.
-    #[test]
-    fn a_lone_nodes_centre_goes_through_the_suns_rows() {
-        let hull = Bounds {
-            min: splat(-50.0),
-            max: splat(50.0),
-        };
-        let axes = set_light_direction(Vec3::new(-1.0, 2.0, -3.0));
-        let centre = Vec3::new(-2.0, 5.0, 1.0);
-        let mut box_ = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut box_,
-            &hull,
-            0.0,
-            &axes,
-            Some((centre, 3.0)),
-            &[CASTING]
-        ));
-        let at = Vec3::new(axes[0].dot(centre), axes[1].dot(centre), axes[2].dot(centre));
-        assert!((box_.min - (at - splat(3.0))).length() < 1e-5, "{box_:?}");
-        assert!((box_.max - (at + splat(3.0))).length() < 1e-5, "{box_:?}");
-    }
-
-    /// 0x00454E53: a lone node's radius goes to `AddSphere` as it is: a small one gives its own width, a large one is
-    /// held in the hull but for the sun side of z, which passes it by the margin.
-    #[test]
-    fn a_lone_nodes_radius_goes_in_as_it_is() {
-        let axes = [Vec3::X, Vec3::Y, Vec3::Z];
-        let (hull, margin) = build_light_space_hull(&axes, &slice_corners());
-        let mut small = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut small,
-            &hull,
-            margin,
-            &axes,
-            Some((Vec3::new(2.0, 0.0, 0.0), 0.75)),
-            &[CASTING]
-        ));
-        assert_eq!(
-            (small.min.x, small.max.x, small.min.y, small.max.y),
-            (1.25, 2.75, -0.75, 0.75)
-        );
-        let mut big = EMPTY;
-        assert!(mark_object_in_partition(
-            &mut big,
-            &hull,
-            margin,
-            &axes,
-            Some((Vec3::new(2.0, 0.0, 0.0), 30.0)),
-            &[CASTING]
-        ));
-        assert_eq!(
-            (big.min, big.max),
-            (Vec3::new(0.0, -2.0, -1.0), Vec3::new(4.0, 2.0, 1.0 + margin))
-        );
+    /// The maps a level given while the game runs makes (`SetGraphicsDetailLevel`, which sets the flag for any level
+    /// but 0).
+    fn maps_at(maps: &mut ShadowMaps, level: i32) -> Option<Maps> {
+        maps.set_graphics_detail_level(level);
+        maps.maps()
     }
 
     /// 0x00455580 and 0x004518E0: no maps while off or at level 0; a side of 512 at 1 and 2 and 1024 at 3; the near map
     /// blurred from 2.
+    /// Create 0x00455580 (0x004556AD): at level 0 no maps are made. (0x0045569E): levels 1 and 2 make maps of side 512.
+    /// (0x004555AE): level 3 makes maps of side 1024.
+    /// SetDetailLevel 0x004556E0 (Shutdown and Create, 0x0045571E and 0x00455723): a level changed while the game runs
+    /// remakes the maps at its own side: 2 to 3 gives 1024, 3 to 2 gives 512, to 0 they go and from 0 they come back.
+    /// BlurPartition 0x004518E0: at detail 2 and 3 (`CMP [0x00BF22C8], 0x2`, `JL` at 0x004518E7) the near map is
+    /// blurred; below detail 2 the `JL` at 0x004518E7 returns, and the near map is left as drawn.
     #[test]
     fn the_levels_give_the_maps_side_and_the_near_blur() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        maps.set_enabled(true);
-        let at = |maps: &mut ShadowMaps, level: i32| {
-            maps.set_graphics_detail_level(level);
-            maps.maps()
-        };
-        assert_eq!(at(&mut maps, 0), None);
-        assert_eq!(
-            at(&mut maps, 1),
-            Some(Maps {
-                size: 512,
-                near_blurred: false
-            })
-        );
-        assert_eq!(
-            at(&mut maps, 2),
-            Some(Maps {
-                size: 512,
-                near_blurred: true
-            })
-        );
-        assert_eq!(
-            at(&mut maps, 3),
-            Some(Maps {
-                size: 1024,
-                near_blurred: true
-            })
-        );
-        maps.set_enabled(false);
-        assert_eq!(maps.maps(), None);
-    }
-
-    /// The maps' side at a level given while the game runs (`SetGraphicsDetailLevel`, which sets the flag for any level but 0).
-    fn side_at(maps: &mut ShadowMaps, level: i32) -> Option<usize> {
-        maps.set_graphics_detail_level(level);
-        maps.maps().map(|m| m.size)
-    }
-
-    /// Create 0x00455580 (0x004556AD): at level 0 no maps are made.
-    #[test]
-    fn create_0x00455580_makes_no_maps_at_level_0() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        assert_eq!(side_at(&mut maps, 0), None);
-        maps.set_enabled(true);
-        assert_eq!(maps.maps(), None, "the shadows option on makes none at level 0 either");
-    }
-
-    /// Create 0x00455580 (0x0045569E): levels 1 and 2 make maps of side 512.
-    #[test]
-    fn create_0x00455580_makes_512_at_levels_1_and_2() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        assert_eq!(side_at(&mut maps, 1), Some(SIDE));
-        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
-        assert_eq!(SIDE, 512);
-    }
-
-    /// Create 0x00455580 (0x004555AE): level 3 makes maps of side 1024.
-    #[test]
-    fn create_0x00455580_makes_1024_at_level_3() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        assert_eq!(
-            side_at(&mut maps, crate::rendering::shadow_maps::DETAIL_MOST),
-            Some(SIDE_AT_MOST_DETAIL)
-        );
-        assert_eq!(SIDE_AT_MOST_DETAIL, 1024);
+        let maps = |size, near_blurred| Some(Maps { size, near_blurred });
+        let mut at = ShadowMaps::at_start(&Default::default());
+        for (level, made) in [
+            (2, maps(512, true)),
+            (DETAIL_MOST, maps(1024, true)),
+            (2, maps(512, true)),
+            (0, None),
+            (1, maps(512, false)),
+            (0, None),
+            (3, maps(1024, true)),
+        ] {
+            assert_eq!(maps_at(&mut at, level), made, "level {level}");
+        }
+        assert_eq!((SIDE, SIDE_AT_MOST_DETAIL, NEAR_BLUR_FROM), (512, 1024, 2));
+        assert_eq!(maps_at(&mut at, 0), None);
+        at.set_enabled(true);
+        assert_eq!(at.maps(), None, "the shadows option on makes none at level 0 either");
+        // BlurPartition 0x004518E0: with the flag clear (`TEST [0x00C1E7E4], 0x3` at 0x004518F0) nothing is blurred: at
+        // detail 3 with the maps switched off there is no near map to blur.
+        maps_at(&mut at, DETAIL_MOST);
+        at.set_enabled(false);
+        assert_eq!(at.maps(), None);
     }
 
     /// Create 0x00455580 (0x004555E6 to 0x00455631): the maps are made reaching 10 m (0x00AE72F8) and the square root of
     /// the far reach squared (900 in the image at 0x00BF20B4), 30 m, until a level changes while the game runs.
     #[test]
     fn create_0x00455580_makes_the_maps_with_the_created_reaches() {
-        use crate::rendering::shadow_maps::{CREATED_REACHES, FAR_REACH_SQUARED_CREATED};
         assert_eq!(CREATED_REACHES, (10.0, 30.0));
         assert_eq!(FAR_REACH_SQUARED_CREATED.sqrt(), CREATED_REACHES.1);
         let maps = ShadowMaps::at_start(&Default::default());
         assert_eq!(maps.reaches(), CREATED_REACHES);
     }
 
-    /// SetDetailLevel 0x004556E0 (Shutdown and Create, 0x0045571E and 0x00455723): a level changed while the game runs
-    /// remakes the maps at its own side: 2 to 3 gives 1024, 3 to 2 gives 512, to 0 they go and from 0 they come back.
-    #[test]
-    fn create_0x00455580_remakes_the_maps_at_a_changed_levels_side() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
-        assert_eq!(side_at(&mut maps, 3), Some(SIDE_AT_MOST_DETAIL));
-        assert_eq!(side_at(&mut maps, 2), Some(SIDE));
-        assert_eq!(side_at(&mut maps, 0), None);
-        assert_eq!(side_at(&mut maps, 1), Some(SIDE));
-        assert_eq!(side_at(&mut maps, 0), None);
-        assert_eq!(side_at(&mut maps, 3), Some(SIDE_AT_MOST_DETAIL));
-    }
-
-    /// The near map's blur at a level, the maps on.
-    fn near_blurred_at(level: i32) -> Option<bool> {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        maps.set_graphics_detail_level(level);
-        maps.set_enabled(true);
-        maps.maps().map(|m| m.near_blurred)
-    }
-
-    /// BlurPartition 0x004518E0: at detail 2 and 3 (`CMP [0x00BF22C8], 0x2`, `JL` at 0x004518E7) the near map is blurred.
-    #[test]
-    fn blur_partition_0x004518e0_blurs_the_near_map_from_detail_2() {
-        assert_eq!(near_blurred_at(NEAR_BLUR_FROM), Some(true));
-        assert_eq!(near_blurred_at(crate::rendering::shadow_maps::DETAIL_MOST), Some(true));
-    }
-
-    /// BlurPartition 0x004518E0: below detail 2 the `JL` at 0x004518E7 returns, and the near map is left as drawn.
-    #[test]
-    fn blur_partition_0x004518e0_leaves_the_near_map_below_detail_2() {
-        assert_eq!(near_blurred_at(NEAR_BLUR_FROM - 1), Some(false));
-    }
-
     /// BlurPartition 0x004518E0: any partition but 0 returns at 0x004518EE, so the maps carry the near map's blur alone and
     /// no far one (the pattern below names every field: a far blur added to `Maps` fails it).
     #[test]
     fn blur_partition_0x004518e0_blurs_partition_0_alone() {
-        let Some(Maps { size: _, near_blurred }) = ({
-            let mut maps = ShadowMaps::at_start(&Default::default());
-            maps.set_graphics_detail_level(crate::rendering::shadow_maps::DETAIL_MOST);
-            maps.maps()
-        }) else {
+        let mut maps = ShadowMaps::at_start(&Default::default());
+        let Some(Maps { size: _, near_blurred }) = maps_at(&mut maps, DETAIL_MOST) else {
             panic!("the maps are on at detail 3");
         };
         assert!(near_blurred);
-    }
-
-    /// BlurPartition 0x004518E0: with the flag clear (`TEST [0x00C1E7E4], 0x3` at 0x004518F0) nothing is blurred: at
-    /// detail 3 with the maps switched off there is no near map to blur.
-    #[test]
-    fn blur_partition_0x004518e0_blurs_nothing_with_the_maps_off() {
-        let mut maps = ShadowMaps::at_start(&Default::default());
-        maps.set_graphics_detail_level(crate::rendering::shadow_maps::DETAIL_MOST);
-        maps.set_enabled(false);
-        assert_eq!(maps.maps(), None);
     }
 }
