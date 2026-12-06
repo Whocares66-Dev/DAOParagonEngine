@@ -196,6 +196,45 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     assert_eq!(g.creature_stamp(target), Some(&stamp));
 }
 
+/// When the path request moves a creature whose start is not free to the spot NearestFree finds, the path request shall
+/// put the creature's stamp back at that spot, not where it was lifted. [RequestPath 0x0073EA80: SetPosition at
+/// daodecomp CCObjectPath.cpp:101 before LiftObstacle, PlaceObstacle 0x006A3BC0 at :149 after the search]
+#[test]
+fn a_creature_moved_to_a_free_start_is_stamped_there() {
+    /// Fixture: a cell off the walk grid's ground.
+    const OFF: u8 = 9;
+    let mut g = WalkGrid::test_grid(vec![OFF; 6400], 80);
+    let (start, goal) = (g.centre(40, 20).xy(), g.centre(40, 40).xy());
+    // A pocket past the fan's 5 m, across the way: NearestFree's rows reach it.
+    let pocket = start + Vec2::new(1.5, 6.0);
+    for middle in [g.cell_of(pocket), g.cell_of(goal)] {
+        for r in middle.0 - 1..=middle.0 + 1 {
+            for c in middle.1 - 1..=middle.1 + 1 {
+                g.set_kind(r, c, 0);
+            }
+        }
+    }
+    let (mut w, area) = crate::test_support::world();
+    let mover = crate::test_support::creature(&mut w, area, 0, start.extend(0.0));
+    g.place_creature(mover, stamp_at(start));
+    let ctx = walk_context(&nowhere);
+    let call = PathCall {
+        object: mover,
+        follower: 0,
+        level: None,
+        from: start,
+        to: goal,
+    };
+    request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
+    let moved = w.place(mover).expect("the mover").position.xy();
+    assert_eq!(g.cell_of(moved), g.cell_of(pocket), "moved to the pocket");
+    assert_eq!(
+        g.creature_stamp(mover).map(|s| s.position),
+        Some(moved),
+        "stamped where it was moved"
+    );
+}
+
 /// A world with an area and a creature in it at (-3, 0, 0): (world, area, creature).
 fn area_with_creature() -> (World, u32, u32) {
     let mut w = World::default();

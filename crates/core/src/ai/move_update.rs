@@ -129,16 +129,6 @@ pub fn request_path(
     let _search = world.slice().time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.remove_path_blocker(object);
-    let target = world
-        .orders(object)
-        .and_then(|o| o.current.as_ref())
-        .and_then(|c| c.objects.first().copied())
-        .filter(|&t| {
-            t != object
-                && world
-                    .get(t)
-                    .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
-        });
     // The path's walk target (+0x94) as the move update leaves it before the call: zeroed with the path's `Reset` where
     // the walk settles a new search (0x00A628CB), then written from the sub-action's object 0 where that is not invalid
     // (0x007A92BB-0x007A92DA), a creature or not. It stays through the walk's stop.
@@ -156,6 +146,14 @@ pub fn request_path(
         }
         None => {}
     }
+    // RequestPath lifts the stamp of `GetCreatureById(path->targetId)` beside the mover's (daodecomp `CCObjectPath.cpp:106-108`):
+    // the walk target just written, which a search under way keeps whatever the order now holds.
+    let target = world.path_target(object).filter(|&t| {
+        t != object
+            && world
+                .get(t)
+                .is_some_and(|t| t.kind == crate::world::state::object::ObjectType::Creature)
+    });
     let lift = world.slice().time_part(object, "lift");
     let lifted: Vec<(u32, CreatureStamp)> = {
         let Some(grid) = world.walk_grid_of_mut(object) else {
@@ -203,6 +201,15 @@ pub fn request_path(
     let lift = world.slice().time_part(object, "lift");
     if let Some(grid) = world.walk_grid_of_mut(object) {
         for (id, stamp) in lifted {
+            // `creature->PlaceObstacle()` (0x006A3BC0, daodecomp `CCObjectPath.cpp:149`) stamps the mover where it stands
+            // then: at the start NearestFree moved it to (`SetPosition`, `CCObjectPath.cpp:101`), not where it was lifted.
+            let stamp = match request.moved_start {
+                Some(start) if id == object => CreatureStamp {
+                    position: start,
+                    ..stamp
+                },
+                _ => stamp,
+            };
             grid.place_creature(id, stamp);
         }
     }
