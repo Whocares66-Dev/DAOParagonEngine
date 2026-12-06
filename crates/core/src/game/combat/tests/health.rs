@@ -374,3 +374,48 @@ fn set_current_health_0x006a7dd0_without_stats_does_nothing() {
     assert_eq!(w.health_of(c), 50);
     assert_eq!(death_effects(&w, c), 0);
 }
+
+/// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health
+/// property's own `SetCurrent` (slot +0x2C, 0x0079C8D0), not `CCCreatureStats::SetCurrent` 0x0071B320, so
+/// `NotifyPropertyChanged` does not run and a health set to 0 is no death (no death effect); `SetCreatureProperty`
+/// (0x00669890), which does notify with its flag 1, kills.
+#[test]
+fn set_max_health_0x0065a330_does_not_notify_a_health_change_as_set_creature_property_does() {
+    use crate::scripting::commands::names::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};
+    use crate::scripting::value::Value::{Float, Int, Object};
+    use crate::test_support::{creature, set_health, world};
+    /// Fixture: `PROPERTY_VALUE_CURRENT`, the value kind of a depletable's current.
+    const CURRENT: crate::world::properties::PropertyValue = crate::world::properties::CURRENT;
+    /// Fixture: the health before, and where the two creatures stand.
+    const HEALTH_BEFORE: f32 = 25.0;
+    const QUIET_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
+    const KILLED_AT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
+    let (mut w, area) = world();
+    let hero = w.hero();
+    let quiet = creature(&mut w, area, 0, QUIET_AT);
+    set_health(&mut w, quiet, HEALTH_BEFORE);
+    call(&mut w, hero, SET_MAX_HEALTH, &[Object(quiet), Int(0)]);
+    assert_eq!(w.health_of(quiet), 0);
+    assert!(
+        w.effects(quiet).unwrap().is_empty(),
+        "no OnHealthChanged: no death effect"
+    );
+    let killed = creature(&mut w, area, 0, KILLED_AT);
+    set_health(&mut w, killed, HEALTH_BEFORE);
+    call(
+        &mut w,
+        hero,
+        SET_CREATURE_PROPERTY,
+        &[
+            Object(killed),
+            Int(crate::game::combat::HEALTH),
+            Float(0.0),
+            Int(CURRENT.number()),
+        ],
+    );
+    assert_eq!(w.health_of(killed), 0);
+    assert!(
+        !w.effects(killed).unwrap().is_empty(),
+        "SetCreatureProperty notifies: the death effect"
+    );
+}
