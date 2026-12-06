@@ -113,7 +113,8 @@ pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
 /// [`crate::game::items::loot::lootable_body_bag`]). A living one glows when it is the controlled creature
 /// (`IsControlled` 0x006A7D30), its cached IsHostile byte is set (+0x4E8,
 /// [`crate::interface::explore_actions::is_hostile`](crate::gui::explore_actions::is_hostile)), it is in the party
-/// (+0x4F8, [`crate::game::party::membership::in_party`]), the game mode (`CClientExoApp::GetGameMode` 0x005D5E70) is
+/// (the `isInParty` attribute at +0x4F8, whose value is the byte +0x504 its other readers name, `Attribute<bool>::Get`
+/// 0x00838210 reading +0xC; [`crate::game::party::membership::in_party`]), the game mode (`CClientExoApp::GetGameMode` 0x005D5E70) is
 /// not combat (the CMP with 1 at 0x006AD27E), or its combat word (`[[+0xC60]]`, the state `combat_state`) is not 0: in
 /// combat a creature out of the fight, not hostile and not of the party, does not. The two bytes are read a second time
 /// at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads having found both clear, nothing
