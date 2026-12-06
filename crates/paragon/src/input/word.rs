@@ -167,33 +167,21 @@ mod tests {
         input
     }
 
+    /// No modifier down is none; either Shift is Shift, either Ctrl Ctrl, either Alt Alt, each by its scancode.
     #[test]
-    fn no_modifier_down_is_none() {
+    fn either_key_of_a_pair_is_its_modifier() {
         assert_eq!(held(&down(&[])), Modifiers::NONE);
-    }
-
-    #[test]
-    fn either_shift_is_shift() {
-        assert_eq!(held(&down(&[KeyCode::ShiftLeft])), Modifiers::SHIFT);
-        assert_eq!(held(&down(&[KeyCode::ShiftRight])), Modifiers::SHIFT);
-        assert_eq!(scancode(KeyCode::ShiftLeft), Some(0x2A));
-        assert_eq!(scancode(KeyCode::ShiftRight), Some(0x36));
-    }
-
-    #[test]
-    fn either_ctrl_is_ctrl() {
-        assert_eq!(held(&down(&[KeyCode::ControlLeft])), Modifiers::CTRL);
-        assert_eq!(held(&down(&[KeyCode::ControlRight])), Modifiers::CTRL);
-        assert_eq!(scancode(KeyCode::ControlLeft), Some(0x1D));
-        assert_eq!(scancode(KeyCode::ControlRight), Some(0x9D));
-    }
-
-    #[test]
-    fn either_alt_is_alt() {
-        assert_eq!(held(&down(&[KeyCode::AltLeft])), Modifiers::ALT);
-        assert_eq!(held(&down(&[KeyCode::AltRight])), Modifiers::ALT);
-        assert_eq!(scancode(KeyCode::AltLeft), Some(0x38));
-        assert_eq!(scancode(KeyCode::AltRight), Some(0xB8));
+        for (key, modifier, code) in [
+            (KeyCode::ShiftLeft, Modifiers::SHIFT, 0x2A),
+            (KeyCode::ShiftRight, Modifiers::SHIFT, 0x36),
+            (KeyCode::ControlLeft, Modifiers::CTRL, 0x1D),
+            (KeyCode::ControlRight, Modifiers::CTRL, 0x9D),
+            (KeyCode::AltLeft, Modifiers::ALT, 0x38),
+            (KeyCode::AltRight, Modifiers::ALT, 0xB8),
+        ] {
+            assert_eq!(held(&down(&[key])), modifier, "{key:?}");
+            assert_eq!(scancode(key), Some(code), "{key:?}");
+        }
     }
 
     #[test]
