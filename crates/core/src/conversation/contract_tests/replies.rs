@@ -428,7 +428,7 @@ fn a_line_drawn_by_paragon_shows_the_markup_taken() {
 #[test]
 fn a_line_drawn_by_paragon_gives_the_partys_names() {
     let mut world = World::default();
-    let names = &mut world.party_state.names;
+    let names = &mut world.party_state_mut().names;
     names.first = "Ana".to_owned();
     names.last = "Cousland".to_owned();
     names.dog = "Rex".to_owned();
@@ -574,7 +574,7 @@ fn a_lines_voice_follows_the_party_leaders_gender() {
     let leader = world.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
     let hero = world.hero();
     assert!(!voice_female(&world), "no leader object");
-    world.party_state.leader = leader;
+    world.party_state_mut().leader = leader;
     // (case, the leader's gender, the hero's, female voice)
     let cases = [
         ("a female leader", FEMALE, 1, true),

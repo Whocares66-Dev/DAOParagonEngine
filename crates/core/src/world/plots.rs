@@ -19,3 +19,61 @@ pub mod told;
 
 #[cfg(test)]
 mod contract_tests;
+
+use crate::world::World;
+use crate::world::objects::plot_actions::PlotActions;
+use crate::world::plots::journal::Journal;
+use crate::world::plots::manager::PlotManager;
+
+/// The story's plots as the world keeps them: one resource of the Bevy world under [`World`], the plots' concern of
+/// what `WorldState` held (#532, the objects' plan, section 3: the world's fields that are no object's become
+/// resources, one per concern). The rules reach it through [`World::plots`] and [`World::plots_mut`], a host through
+/// `Res<Plots>`; a new world has the default ([`World::install`]), a world moved in or a module unloaded brings its
+/// own.
+#[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
+pub struct Plots {
+    /// The party's plot manager: every plot of the install's files and the party's stored flags of it (manager.rs).
+    pub manager: PlotManager,
+    /// The plot actions control (world/objects/plot_actions.rs).
+    pub actions: PlotActions,
+    /// The journal: what the player has been told of the story, which a flag set TRUE tells (journal.rs, told.rs) and a
+    /// save keeps.
+    pub journal: Journal,
+}
+
+impl World {
+    /// The story's plots: the plot manager, the plot actions control and the journal ([`Plots`]).
+    pub fn plots(&self) -> &Plots {
+        self.ecs().resource::<Plots>()
+    }
+
+    /// [`World::plots`], to change them.
+    pub fn plots_mut(&mut self) -> &mut Plots {
+        self.ecs_mut().resource_mut::<Plots>().into_inner()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fixture: the active quest each world keeps.
+    const MADE: &str = "made_quest";
+    const NEXT: &str = "next_quest";
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), the plots it kept shall be the
+    /// rules' world's; when a module is unloaded for the next, the next module's plots shall stand in their place.
+    #[test]
+    fn the_plots_come_with_the_world_moved_in_and_the_next_module() {
+        let mut made = World::default();
+        made.plots_mut().journal.active_quest = MADE.to_owned();
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.plots().journal.active_quest, MADE);
+        let mut next = World::default();
+        next.plots_mut().journal.active_quest = NEXT.to_owned();
+        world.unload_module(next);
+        assert_eq!(world.plots().journal.active_quest, NEXT);
+    }
+}

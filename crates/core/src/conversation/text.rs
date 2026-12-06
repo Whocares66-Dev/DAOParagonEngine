@@ -22,7 +22,7 @@ pub fn plain_line(tags: &[(String, String)], world: &World, text: &str) -> Strin
     // `GetFullNameString` 0x0062ECC0, `GetDogNameString` 0x0062ED50). With no party `ExpandDesignerTag` (0x0051D620) gives the
     // tag back as it is (0x0051D667), which the movie's htmlText then drops.
     let party = world.get(world.party()).is_some();
-    let names = &world.party_state.names;
+    let names = &world.party_state().names;
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
     while let Some(open) = rest.find('<') {

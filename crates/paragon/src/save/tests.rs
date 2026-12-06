@@ -7,9 +7,9 @@ use paragon_core::world::World;
 #[test]
 fn party_load_applies_a_flag_only_where_the_save_has_it() {
     let mut world = World::default();
-    world.party_state.hold = true;
-    world.party_state.run = true;
-    world.party_state.quickbar_locked = true;
+    world.party_state_mut().hold = true;
+    world.party_state_mut().run = true;
+    world.party_state_mut().quickbar_locked = true;
     let saved = daolib_sys::save::SavedParty {
         hold_positions: Some(false),
         run_in_drive_mode: None,
@@ -18,10 +18,10 @@ fn party_load_applies_a_flag_only_where_the_save_has_it() {
         ..Default::default()
     };
     super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state.hold, "present and false sets it");
-    assert!(world.party_state.run, "absent leaves the party's value");
-    assert!(world.party_state.quickbar_locked, "absent leaves the party's value");
-    assert!(world.party_state.auto_level_default, "present and true sets it");
+    assert!(!world.party_state().hold, "present and false sets it");
+    assert!(world.party_state().run, "absent leaves the party's value");
+    assert!(world.party_state().quickbar_locked, "absent leaves the party's value");
+    assert!(world.party_state().auto_level_default, "present and true sets it");
 }
 
 /// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags present and false
@@ -29,10 +29,10 @@ fn party_load_applies_a_flag_only_where_the_save_has_it() {
 #[test]
 fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
     let mut world = World::default();
-    world.party_state.run = true;
-    world.party_state.hold = true;
-    world.party_state.quickbar_locked = true;
-    world.party_state.auto_level_default = true;
+    world.party_state_mut().run = true;
+    world.party_state_mut().hold = true;
+    world.party_state_mut().quickbar_locked = true;
+    world.party_state_mut().auto_level_default = true;
     let saved = daolib_sys::save::SavedParty {
         run_in_drive_mode: Some(false),
         hold_positions: Some(false),
@@ -41,16 +41,16 @@ fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
         ..Default::default()
     };
     super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-    assert!(!world.party_state.run);
-    assert!(!world.party_state.hold);
-    assert!(!world.party_state.quickbar_locked);
-    assert!(!world.party_state.auto_level_default);
+    assert!(!world.party_state().run);
+    assert!(!world.party_state().hold);
+    assert!(!world.party_state().quickbar_locked);
+    assert!(!world.party_state().auto_level_default);
     let saved = daolib_sys::save::SavedParty {
         run_in_drive_mode: Some(true),
         ..Default::default()
     };
     super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-    assert!(world.party_state.run);
+    assert!(world.party_state().run);
 }
 
 /// 0x00638159-0x00638182: the picker's status is set from the save with no presence test, whatever the party had.
@@ -78,8 +78,8 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
         slot: 2,
         weapon_set: 0,
     };
-    world.party_state.stored_items.insert(10, old);
-    world.party_state.stored_items.insert(11, old);
+    world.party_state_mut().stored_items.insert(10, old);
+    world.party_state_mut().stored_items.insert(11, old);
     let record = |item, owner, slot, weapon_set| daolib_sys::save::SavedStoredItem {
         item,
         owner,
@@ -91,7 +91,7 @@ fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
         ..Default::default()
     };
     super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-    let at = |item| world.party_state.stored_items.get(&item).copied();
+    let at = |item| world.party_state().stored_items.get(&item).copied();
     assert_eq!(
         at(10),
         Some(paragon_core::game::party::stored_items::StoredItem {

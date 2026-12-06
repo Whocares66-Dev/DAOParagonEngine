@@ -101,7 +101,7 @@ pub(super) fn subtitle_text(
     let world = seam::rules(world);
     let script = cutscenes.playing.as_ref().filter(|p| p.line.is_none());
     let wanted = script
-        .and_then(|_| world.cutscene_mode.subtitle().shown(1))
+        .and_then(|_| world.conversation_state().cutscene_mode.subtitle().shown(1))
         .filter(|_| real.is_none());
     if *shown == wanted {
         return Some(None);

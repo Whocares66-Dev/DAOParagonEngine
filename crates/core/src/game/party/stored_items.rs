@@ -13,5 +13,5 @@ pub struct StoredItem {
 /// An item forgotten by the party (`CCParty::ForgetStoredItem` 0x00636250): its entry in the stored-items map erased if
 /// it has one.
 pub fn forget_stored_item(world: &mut World, item: u32) {
-    world.party_state.stored_items.remove(&item);
+    world.party_state_mut().stored_items.remove(&item);
 }

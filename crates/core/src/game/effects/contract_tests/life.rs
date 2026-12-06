@@ -1440,13 +1440,13 @@ fn movement_rate_effects_multiply_the_creatures_speed() {
         crate::game::effects::life::hold_effect(&mut f.game, c, rate(TYPE_MOVEMENT_RATE_DEBUFF, 2, 0.5))
     });
     assert!(near(moves(&w), RUN * 1.5 * 0.5), "a haste and a slow: {}", moves(&w));
-    w.party_state.catch_up.insert(c, CATCH_UP);
+    w.party_state_mut().catch_up.insert(c, CATCH_UP);
     assert!(
         near(moves(&w), (RUN + CATCH_UP) * 1.5 * 0.5),
         "the catch-up before the product: {}",
         moves(&w)
     );
-    w.party_state.catch_up.remove(&c);
+    w.party_state_mut().catch_up.remove(&c);
     rule(&mut w, None, |f| {
         crate::game::effects::life::remove_effect(&mut f.game, c, 1)
     });

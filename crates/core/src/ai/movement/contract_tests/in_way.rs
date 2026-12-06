@@ -177,7 +177,7 @@ fn the_in_the_way_tests_round_their_sums_once() {
 fn walker_world() -> (World, u32) {
     let mut w = World::default();
     let a = creature(&mut w, Vec3::ZERO);
-    w.party_state.selection.put(&[a]);
+    w.party_state_mut().selection.put(&[a]);
     (w, a)
 }
 
@@ -792,7 +792,7 @@ fn every_entry_is_judged_in_the_lists_order_ghosts_passed_over() {
 /// creature trees rebuilt.
 fn walker_and_member_ahead(w: &mut World) -> (u32, u32) {
     let walker = member(w, Vec3::ZERO);
-    w.party_state.selection.put(&[walker]);
+    w.party_state_mut().selection.put(&[walker]);
     let ahead = member(w, Vec3::new(0.0, 0.3, 0.0));
     rebuild_trees(w);
     (walker, ahead)
@@ -836,7 +836,7 @@ fn out_of_combat_the_list_is_judged_and_in_combat_it_goes_to_the_reaction() {
     // In combat a stranger meeting a stranger takes the reaction's roll, exactly as the streams draw it.
     let mut w = World::default();
     let walker = creature(&mut w, Vec3::ZERO);
-    w.party_state.selection.put(&[walker]);
+    w.party_state_mut().selection.put(&[walker]);
     creature(&mut w, Vec3::new(0.0, 0.3, 0.0));
     rebuild_trees(&mut w);
     let (want, streams) = rolled(&w, 1);
@@ -892,7 +892,7 @@ fn a_ghost_walker_minds_its_way_only_in_combat() {
     for case in cases {
         let mut w = World::default();
         let walker = creature(&mut w, Vec3::ZERO);
-        w.party_state.selection.put(&[walker]);
+        w.party_state_mut().selection.put(&[walker]);
         make_ghost(&mut w, walker);
         let ahead = member(&mut w, Vec3::new(0.0, 0.3, 0.0));
         rebuild_trees(&mut w);

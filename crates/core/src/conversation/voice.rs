@@ -19,7 +19,7 @@ const VOICE_FEMALE_GENDER: i32 = 2;
 /// creature's gender is 2 (0x007F2C2A); the voice is the `_f` event where it exists (0x007F2C5E), else `_m`. The speaker's own
 /// gender is never read, so a bark's voice follows the leader as a conversation's does.
 pub fn voice_female(world: &World) -> bool {
-    is_female(world, world.party_state.leader)
+    is_female(world, world.party_state().leader)
 }
 
 /// The suffix of a line's voice for a female party leader (the wide string at 0x00B2466C).

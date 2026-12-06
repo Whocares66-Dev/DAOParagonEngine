@@ -44,8 +44,8 @@ impl Scripts for Log {
         self.steps.push(Step::Ran {
             name: name.into(),
             owner,
-            globals: world.conversation_globals,
-            seen: world.lines_spoken.clone(),
+            globals: world.conversation_state().globals,
+            seen: world.conversation_state().lines_spoken.clone(),
             active,
         });
         match name {
@@ -217,7 +217,7 @@ fn a_spoken_line_is_recorded_by_its_visibility() {
             ..FileLine::default()
         };
         spoken(&mut world, &mut once, 4, &l);
-        assert_eq!(world.lines_spoken, seen, "{case}");
+        assert_eq!(world.conversation_state().lines_spoken, seen, "{case}");
         assert_eq!(once.into_iter().collect::<Vec<_>>(), used, "{case}");
     }
 }
@@ -289,7 +289,11 @@ fn a_line_is_recorded_before_its_action_runs() {
             log.steps
         );
         assert_eq!(used(&said), recorded, "{case}");
-        assert_eq!(world.lines_spoken.contains(&40), visibility == 2, "{case}");
+        assert_eq!(
+            world.conversation_state().lines_spoken.contains(&40),
+            visibility == 2,
+            "{case}"
+        );
         assert_eq!(
             first_available(&mut world, &mut log, OWNER, &lines, &[1], true, &said),
             None,
@@ -340,7 +344,7 @@ fn an_action_sets_the_two_globals_before_its_script() {
     for Case(case, name, parameter, bark, seen, left) in CASES {
         let mut world = World::default();
         // What an earlier line left, overwritten.
-        world.conversation_globals = ConversationGlobals {
+        world.conversation_state_mut().globals = ConversationGlobals {
             parameter: 9,
             ambient: !bark,
         };
@@ -360,7 +364,7 @@ fn an_action_sets_the_two_globals_before_its_script() {
             })
             .collect();
         assert_eq!(saw, seen.into_iter().collect::<Vec<_>>(), "{case}");
-        let g = world.conversation_globals;
+        let g = world.conversation_state().globals;
         assert_eq!((g.parameter, g.ambient), left, "{case}: not put back");
     }
 
@@ -381,14 +385,14 @@ fn an_action_sets_the_two_globals_before_its_script() {
     };
     walk_on(&mut world, &mut log, OWNER, &taking(reply), Answer::Reply(1));
     assert!(matches!(&log.steps[..], [Step::Ran { globals, .. }] if globals.parameter == 42));
-    assert_eq!(world.conversation_globals.parameter, 42);
+    assert_eq!(world.conversation_state().globals.parameter, 42);
 
     // A bark's walk acts the reply it takes with DialogIsAmbient 1.
     let mut world = World::default();
     let lines = taking(acting(FileLine::default(), script("yes")));
     let (next, _) = walk_on(&mut world, &mut log, OWNER, &lines, Answer::ByItself);
     assert_eq!(next, None, "no NPC child");
-    assert!(world.conversation_globals.ambient);
+    assert!(world.conversation_state().globals.ambient);
 }
 
 /// When an action names a script, the conversation shall immediately run it on the owner and answer whether it could be
@@ -619,7 +623,10 @@ fn a_reply_goes_on_to_its_first_available_npc_child() {
         let (next, said) = walk_on(&mut world, &mut log, OWNER, &lines, Answer::Reply(1));
         assert_eq!(next, goes_to, "{case}");
         assert_eq!(log.ran(), ran, "{case}");
-        assert!(said.used.is_empty() && world.lines_spoken.is_empty(), "{case}");
+        assert!(
+            said.used.is_empty() && world.conversation_state().lines_spoken.is_empty(),
+            "{case}"
+        );
     }
 }
 
@@ -680,7 +687,7 @@ fn a_reply_whose_action_cannot_run_ends_the_conversation() {
     s.update(0.0);
     assert!(!s.mode.is_playing());
     assert!(s.book.calls.contains(&"set r 1 true".to_owned()));
-    assert!(s.world.lines_spoken.contains(&11));
+    assert!(s.world.conversation_state().lines_spoken.contains(&11));
     assert!(!s.journal().iter().any(|l| l[1] == 12), "line 2 never shown");
 }
 
@@ -759,7 +766,7 @@ fn a_barks_walk_takes_its_first_available_reply_by_itself() {
         assert_eq!(next, goes_to, "{case}");
         assert_eq!(used(&said), recorded, "{case}");
         assert_eq!(log.ran(), ran, "{case}");
-        assert!(world.lines_spoken.is_empty(), "{case}");
+        assert!(world.conversation_state().lines_spoken.is_empty(), "{case}");
     }
 }
 

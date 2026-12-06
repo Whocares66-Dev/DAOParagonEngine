@@ -194,7 +194,13 @@ fn a_held_guid_is_taken_again_only_from_its_own_file() {
 #[test]
 fn a_new_game_holds_every_plot_at_its_files_words() {
     let (w, _) = game();
-    let written: BTreeSet<String> = w.plots.write_to_save().into_iter().map(|(guid, _)| guid).collect();
+    let written: BTreeSet<String> = w
+        .plots()
+        .manager
+        .write_to_save()
+        .into_iter()
+        .map(|(guid, _)| guid)
+        .collect();
     let files: BTreeSet<String> = plots().into_iter().map(|p| p.guid).collect();
     assert_eq!(written, files);
     assert_eq!(flag_words(&w, PLAIN), Some([1, 0, 0, 0]));
@@ -230,7 +236,13 @@ fn a_load_puts_each_saved_guids_words_back() {
         Some([0; 4]),
         "a GUID in another case is another plot"
     );
-    let written: Vec<String> = w.plots.write_to_save().into_iter().map(|(guid, _)| guid).collect();
+    let written: Vec<String> = w
+        .plots()
+        .manager
+        .write_to_save()
+        .into_iter()
+        .map(|(guid, _)| guid)
+        .collect();
     assert_eq!(written.iter().filter(|g| *g == QUEST).count(), 1);
     assert_eq!(written.len(), plots().len() + 2);
 }
@@ -239,9 +251,9 @@ fn a_load_puts_each_saved_guids_words_back() {
 /// [`CODEX_KIND`], an article for each resref.
 fn codex_world(resrefs: &[&str]) -> World {
     let mut w = World::default();
-    w.journal.codex = Codex::with_groups([CODEX_KIND]);
+    w.plots_mut().journal.codex = Codex::with_groups([CODEX_KIND]);
     for r in resrefs {
-        w.journal.codex.add_codex_entry(CODEX_KIND, r, 1);
+        w.plots_mut().journal.codex.add_codex_entry(CODEX_KIND, r, 1);
     }
     w
 }
@@ -337,8 +349,8 @@ fn a_load_marks_unread_only_what_the_save_names_and_tells_nothing() {
     );
     let marks = ["cod_a", "cod_b", "cod_c"].map(|r| (article(&w, r).locked, article(&w, r).updated));
     assert_eq!(marks, [(false, true), (false, false), (false, false)]);
-    assert_eq!(w.journal.codex.get_unread_codex_entry_names(), ["cod_a"]);
-    assert!(w.journal.codex.updated && w.journal.codex.groups[0].updated);
+    assert_eq!(w.plots().journal.codex.get_unread_codex_entry_names(), ["cod_a"]);
+    assert!(w.plots().journal.codex.updated && w.plots().journal.codex.groups[0].updated);
     assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
     assert!(queued(&w, CODEX_UPDATED_EVENT).is_empty());
 }
@@ -434,9 +446,9 @@ fn a_saves_journal_is_replayed_through_the_journals_rules() {
         let mut w = World::default();
         read_journal(&mut w, case.lists, u32::MAX, "");
         let after = [
-            w.journal.in_progress.clone(),
-            w.journal.completed.clone(),
-            w.journal.orphans.clone(),
+            w.plots().journal.in_progress.clone(),
+            w.plots().journal.completed.clone(),
+            w.plots().journal.orphans.clone(),
         ];
         assert_eq!(after, case.after, "{}", case.name);
         assert!(completions(&w).is_empty(), "{}: no event", case.name);
@@ -466,7 +478,7 @@ fn a_saves_active_quest_is_made_active_last() {
             u32::MAX,
             case.active,
         );
-        assert_eq!(w.journal.active_quest, case.after, "{}", case.name);
+        assert_eq!(w.plots().journal.active_quest, case.after, "{}", case.name);
     }
 }
 
@@ -477,7 +489,7 @@ fn a_saves_story_text_is_put_back() {
     const STORY: u32 = 345_678;
     let mut w = World::default();
     read_journal(&mut w, [vec![], vec![], vec![]], STORY, "");
-    assert_eq!(w.journal.story_text, STORY);
+    assert_eq!(w.plots().journal.story_text, STORY);
 }
 
 /// When a save's headings are read, the journal shall immediately raise the heading counter to the highest saved number,
@@ -487,13 +499,21 @@ fn a_saves_story_text_is_put_back() {
 fn a_saves_headings_raise_the_heading_counter() {
     const NONE: u16 = crate::world::plots::journal::PLOT_GROUP_UNSET;
     let mut w = World::default();
-    w.journal.read_plot_group_from_save("high", 7, false, true);
-    w.journal.read_plot_group_from_save("low", 3, true, false);
-    w.journal.read_plot_group_from_save("unset", NONE, true, true);
-    assert_eq!(w.journal.plot_group_last_id, 7);
-    w.journal.add_plot_group("new_group", 1);
+    w.plots_mut().journal.read_plot_group_from_save("high", 7, false, true);
+    w.plots_mut().journal.read_plot_group_from_save("low", 3, true, false);
+    w.plots_mut()
+        .journal
+        .read_plot_group_from_save("unset", NONE, true, true);
+    assert_eq!(w.plots().journal.plot_group_last_id, 7);
+    w.plots_mut().journal.add_plot_group("new_group", 1);
     functions(&mut w, &Install, None).update_entry(child("new_quest", "new_group"));
-    let new = w.journal.groups.iter().find(|g| g.resref == "new_group").unwrap();
+    let new = w
+        .plots()
+        .journal
+        .groups
+        .iter()
+        .find(|g| g.resref == "new_group")
+        .unwrap();
     assert_eq!(new.priority, 8);
 }
 
@@ -558,8 +578,8 @@ fn open_item_1_a_completed_part_is_back_in_progress_after_a_load() {
     set(&mut w, QUEST, 0, true);
     set(&mut w, PART, 0, true);
     set(&mut w, QUEST, 1, true);
-    let completed = w.journal.completed.clone();
+    let completed = w.plots().journal.completed.clone();
     read_journal(&mut w, [vec![], completed, vec![]], u32::MAX, "");
     assert_eq!((done(&w), listed(&w)), (vec!["quest"], vec!["part"]));
-    assert!(w.journal.in_progress[0].completed && w.journal.in_progress[0].updated);
+    assert!(w.plots().journal.in_progress[0].completed && w.plots().journal.in_progress[0].updated);
 }

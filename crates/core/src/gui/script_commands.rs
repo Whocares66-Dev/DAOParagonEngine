@@ -215,7 +215,7 @@ impl Functions<'_> {
         let Some(area) = self
             .game
             .world
-            .place(crate::game::party::selection::controlled(self.game.world))
+            .place(crate::game::party::selection::controlled(self.game.world.party_state()))
             .map(|o| o.area)
         else {
             return Vec::new();
@@ -303,7 +303,7 @@ impl Functions<'_> {
             self.game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
         }
         self.game.world.interface_mut().training_mode = mode; // 0x00692FD0
-        let controlled = crate::game::party::selection::controlled(self.game.world);
+        let controlled = crate::game::party::selection::controlled(self.game.world.party_state());
         if self.game.world.get(controlled).is_some() {
             let mut event = crate::scripting::events::EventData::new(TRAINING_BEGIN);
             event.data.set_ints(vec![mode]);
@@ -383,7 +383,7 @@ mod atmosphere_tests {
     #[test]
     fn set_atmosphere_0x00664a10_tests_the_area_before_the_parameter() {
         let (mut w, _area) = world();
-        w.party_state.selection.put(&[]); // nobody controlled: no area
+        w.party_state_mut().selection.put(&[]); // nobody controlled: no area
         assert!(
             run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_ok(),
             "no area: a bad id returns"
@@ -394,7 +394,7 @@ mod atmosphere_tests {
         );
         assert!(w.interface().atmosphere.is_empty());
         let hero = w.hero();
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_err());
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).is_ok());
@@ -407,10 +407,10 @@ mod atmosphere_tests {
         let (mut w, _area) = world();
         let hero = w.hero();
         run(&mut w, SET_ATMOSPHERE, &[I(3), F(1.0)]).unwrap();
-        w.party_state.selection.put(&[]); // nobody controlled: no area
+        w.party_state_mut().selection.put(&[]); // nobody controlled: no area
         run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
         assert_eq!(w.interface().atmosphere.len(), 1, "kept: no area, nothing reset");
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         run(&mut w, RESET_ATMOSPHERE, &[]).unwrap();
         assert!(w.interface().atmosphere.is_empty());
     }
@@ -458,7 +458,7 @@ mod atmosphere_tests {
     #[test]
     fn set_atmosphere_0x00664a10_no_area_sets_nothing() {
         let (mut w, _area) = world();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         for id in [0, 3, 29, 8, 30, -1] {
             assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_ok(), "id {id}");
         }
@@ -650,7 +650,7 @@ mod atmosphere_tests {
     #[test]
     fn set_atmosphere_rgb_0x00664d60_no_area_sets_nothing() {
         let (mut w, _area) = world();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         for id in [SUN_COLOUR, CLOUD_COLOUR, FOG_COLOUR, 22, -1] {
             assert!(rgb(&mut w, id, [1.0, 1.0, 1.0]).is_ok(), "id {id}");
         }
@@ -731,7 +731,7 @@ mod atmosphere_tests {
         assert_eq!(stack.len(), 2);
         assert!(stack.contains(&I(5)) && stack.contains(&F(1.5)));
         assert!(w.interface().atmosphere.is_empty());
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert!(run(&mut w, RESET_ATMOSPHERE, &[]).is_ok(), "no area: still 0");
     }
 }

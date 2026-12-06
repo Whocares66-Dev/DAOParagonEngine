@@ -111,8 +111,8 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     // DefaultEffectFlags, read from the data), whatever its caller.
     let flags = crate::game::effects::queries::effects_flags(world, data, id);
     // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
-    if crate::game::party::selection::controlled(world) == id {
-        world.party_state.selection.ask_input_group_refresh(id);
+    if crate::game::party::selection::controlled(world.party_state()) == id {
+        world.party_state_mut().selection.ask_input_group_refresh(id);
     }
     if let Some(bar) = world.interface_mut().quickbars.get_mut(&id) {
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
@@ -669,7 +669,7 @@ mod tests {
     fn pool_world() -> (World, u32, u32) {
         let (mut w, other) = setup();
         let hero = w.hero();
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
         w.interface_mut().quickbars.insert(hero, Default::default());
         mark_effects_dirty(&mut w, hero);
@@ -1437,7 +1437,7 @@ mod tests {
         let hero = w.hero();
         crate::game::party::selection::take_input_group_refreshes(&mut w);
         // Nobody controlled (-1): the pool member's refresh does not ask.
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         mark_effects_dirty(&mut w, hero);
         refresh_pool_member_state(&mut w, None, hero);
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
@@ -1514,8 +1514,8 @@ mod tests {
             1,
             crate::math::Vec3::ZERO,
         );
-        w.party_state.selection.put(&[member]);
-        let controlled = crate::game::party::selection::controlled(&w);
+        w.party_state_mut().selection.put(&[member]);
+        let controlled = crate::game::party::selection::controlled(w.party_state());
         assert!(!build_foot_down_sound_key(
             member == controlled,
             FOOT_DOWN_SILENT_APPEARANCE,

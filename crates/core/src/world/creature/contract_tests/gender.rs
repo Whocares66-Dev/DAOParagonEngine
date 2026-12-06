@@ -156,9 +156,9 @@ fn the_leaders_gender_orders_the_talk_tables() {
             join_party(&mut w, other);
             call(&mut w, hero, SET_PARTY_LEADER, &[O(other)]);
         }
-        let before = w.party_state.talk_female;
+        let before = w.party_state().talk_female;
         set_gender(&mut w, id(c.on), c.value);
-        assert_eq!(w.party_state.talk_female, c.female.or(before), "{}", c.name);
+        assert_eq!(w.party_state().talk_female, c.female.or(before), "{}", c.name);
     }
 }
 
@@ -174,5 +174,5 @@ fn a_gender_of_no_creature_changes_nothing() {
     }
     assert!(w.creature(p).is_none_or(|c| c.identity.gender == 0));
     assert!(crate::game::items::equipment::stuck_removals_told(&w).is_empty());
-    assert_eq!(w.party_state.talk_female, None);
+    assert_eq!(w.party_state().talk_female, None);
 }

@@ -368,9 +368,9 @@ mod tests {
             let before = w.object_records(other).unwrap();
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(other)]);
             assert_eq!(w.object_records(other).unwrap(), before, "not in the list: no effect");
-            assert_eq!(w.party_state.membership.non_party(), [listed]);
+            assert_eq!(w.party_state().membership.non_party(), [listed]);
             call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(listed)]);
-            assert!(w.party_state.membership.non_party().is_empty());
+            assert!(w.party_state().membership.non_party().is_empty());
         }
 
         /// `Effect` (0x0065C460, command 19): the effect's creator is the caller where it is a game object, else -1 (0x0065C510);

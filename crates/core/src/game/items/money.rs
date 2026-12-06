@@ -44,7 +44,7 @@ impl World {
         if let Some(p) = self.holdings_mut(purse) {
             p.purse.money = coppers;
             // The attribute's change byte (+0x5C), set by every write, equal value or not.
-            self.party_state.money_changed.insert(purse);
+            self.party_state_mut().money_changed.insert(purse);
         }
     }
 

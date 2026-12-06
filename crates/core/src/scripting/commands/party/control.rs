@@ -14,7 +14,7 @@ impl Functions<'_> {
         // party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00660AF1 and 0x00660AF7: `get_party`); with none,
         // the -1 set up front (`OR EAX,-1` at 0x00660AEC), OBJECT_INVALID.
         let o = if get_party(self.game.world).is_some() {
-            controlled(self.game.world)
+            controlled(self.game.world.party_state())
         } else {
             OBJECT_INVALID
         };
@@ -76,7 +76,7 @@ impl Functions<'_> {
     // GetAutoLevelFollowers 0x00666300: handler (DAOLib dev/script_commands)
     pub(crate) fn get_auto_level_followers(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetAutoLevelFollowers (0x00666300): the party's AutoLevelDefault (+0x84, getter 0x00838210), 0 or 1.
-        m.push(Value::Int(i32::from(self.game.world.party_state.auto_level_default)));
+        m.push(Value::Int(i32::from(self.game.world.party_state().auto_level_default)));
         Ok(())
     }
 
@@ -162,7 +162,7 @@ mod tests {
         let (r, stack) = set_party_leader_on(&mut w, &[I(7), O(a)]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(7)]);
-        assert_eq!(leader(&w), a);
+        assert_eq!(leader(w.party_state()), a);
         assert_eq!(members(&w), [a, hero]);
     }
 
@@ -176,9 +176,9 @@ mod tests {
         assert!(r.is_err());
         let (r, _) = set_party_leader_on(&mut w, &[I(a as i32)]);
         assert!(r.is_err());
-        assert_eq!(leader(&w), hero);
+        assert_eq!(leader(w.party_state()), hero);
         assert_eq!(members(&w), [hero, a]);
-        assert_eq!(w.party_state.talk_female, None);
+        assert_eq!(w.party_state().talk_female, None);
     }
 
     /// 0x0066134B-0x00661352: with no party ForScript_SetPartyLeader is not called: leader, order and talk gender stay.
@@ -195,9 +195,9 @@ mod tests {
         let (r, stack) = set_party_leader_on(&mut w, &[O(a)]);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
-        assert_eq!(leader(&w), hero);
+        assert_eq!(leader(w.party_state()), hero);
         assert_eq!(members(&w), [hero, a]);
-        assert_eq!(w.party_state.talk_female, None);
+        assert_eq!(w.party_state().talk_female, None);
     }
 
     /// 0x0066135A to 0x00636180: a creature outside the active party is made the leader too; the active list is not
@@ -209,7 +209,7 @@ mod tests {
         let a = tagged_follower(&mut w, "a", ACTIVE);
         let outside = w.add(ObjectType::Creature, "o", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, SET_PARTY_LEADER, &[O(outside)]);
-        assert_eq!(leader(&w), outside);
+        assert_eq!(leader(w.party_state()), outside);
         assert_eq!(members(&w), [hero, a]);
     }
 
@@ -224,9 +224,9 @@ mod tests {
         w.creature_data_mut(a).identity.gender = GENDER_FEMALE;
         w.creature_data_mut(b).identity.gender = 1;
         call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
-        assert_eq!(w.party_state.talk_female, Some(true));
+        assert_eq!(w.party_state().talk_female, Some(true));
         call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);
-        assert_eq!(w.party_state.talk_female, Some(false));
+        assert_eq!(w.party_state().talk_female, Some(false));
     }
 
     /// JZ at 0x00636199 through the command: a placeable, OBJECT_INVALID or an id of nothing changes no leader, order or
@@ -240,9 +240,9 @@ mod tests {
         for o in [thing, OBJECT_INVALID, 9999] {
             let (r, _) = set_party_leader_on(&mut w, &[O(o)]);
             assert_eq!(r, Ok(()), "{o}");
-            assert_eq!(leader(&w), hero, "{o}");
+            assert_eq!(leader(w.party_state()), hero, "{o}");
             assert_eq!(members(&w), [hero, a], "{o}");
-            assert_eq!(w.party_state.talk_female, None, "{o}");
+            assert_eq!(w.party_state().talk_female, None, "{o}");
         }
     }
 
@@ -274,9 +274,9 @@ mod tests {
     #[test]
     fn get_auto_level_followers_0x00666300_pushes_the_auto_level_default() {
         let mut w = World::default();
-        w.party_state.auto_level_default = false;
+        w.party_state_mut().auto_level_default = false;
         assert_eq!(auto_level_on(&mut w, &[]).1, [I(0)]);
-        w.party_state.auto_level_default = true;
+        w.party_state_mut().auto_level_default = true;
         assert_eq!(auto_level_on(&mut w, &[]).1, [I(1)]);
     }
 
@@ -286,10 +286,10 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         for on in [true, false, true] {
-            w.party_state.auto_level_default = on;
+            w.party_state_mut().auto_level_default = on;
             assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
             assert_eq!(call(&mut w, hero, GET_AUTO_LEVEL_FOLLOWERS, &[]), [I(on.into())]);
-            assert_eq!(w.party_state.auto_level_default, on);
+            assert_eq!(w.party_state().auto_level_default, on);
         }
     }
 
@@ -300,7 +300,7 @@ mod tests {
         let (mut w, hero, f) = hero_and_follower();
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
         set_selection(&mut w, f, false);
-        assert_eq!(controlled(&w), f);
+        assert_eq!(controlled(w.party_state()), f);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
         set_selection(&mut w, hero, false);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(hero)]);
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn get_controlled_0x00660ae0_answers_invalid_with_none_controlled() {
         let (mut w, hero, _) = hero_and_follower();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert!(get_party(&w).is_some());
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
     }
@@ -355,11 +355,11 @@ mod tests {
     fn get_controlled_0x00660ae0_changes_nothing() {
         let (mut w, hero, f) = hero_and_follower();
         set_selection(&mut w, f, false);
-        let before = (selection(&w), leader(&w), members(&w));
+        let before = (selection(&w), leader(w.party_state()), members(&w));
         for _ in 0..2 {
             assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(f)]);
         }
-        assert_eq!((selection(&w), leader(&w), members(&w)), before);
+        assert_eq!((selection(&w), leader(w.party_state()), members(&w)), before);
     }
 
     /// ISPARTYAIENABLED (0x0066AC60): the pushed int is the tactics' Enabled as it stands: 0 once the AI is switched off,

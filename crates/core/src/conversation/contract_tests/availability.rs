@@ -26,7 +26,8 @@ struct Probe {
 impl Scripts for Probe {
     fn run(&mut self, world: &mut World, name: &str, owner: u32) -> Result<Option<i32>, String> {
         self.log.push(format!("run {name}"));
-        self.runs.push((name.to_owned(), owner, world.conversation_globals));
+        self.runs
+            .push((name.to_owned(), owner, world.conversation_state().globals));
         match name {
             "yes" => Ok(Some(1)),
             "no" => Ok(Some(0)),
@@ -136,7 +137,7 @@ fn a_line_tested_runs_its_script_then_asks_its_plot_without_short_circuit() {
     ];
     for (case, script, test, visibility, passed, available) in CASES {
         let mut world = World::default();
-        world.lines_spoken = vec![20];
+        world.conversation_state_mut().lines_spoken = vec![20];
         let mut probe = Probe::default();
         let l = FileLine {
             visibility,
@@ -283,7 +284,7 @@ fn a_condition_sets_the_parameter_and_the_ambient_flag_its_script_reads() {
     ];
     for (case, before, ambient, script, parameter, seen, after) in CASES {
         let mut world = World::default();
-        world.conversation_globals = g(before);
+        world.conversation_state_mut().globals = g(before);
         let mut probe = Probe::default();
         let l = FileLine {
             ambient,
@@ -296,13 +297,13 @@ fn a_condition_sets_the_parameter_and_the_ambient_flag_its_script_reads() {
         };
         script_holds(&mut world, &mut probe, OWNER, &l);
         assert_eq!(probe.runs.first().map(|r| r.2), seen.map(g), "{case}");
-        assert_eq!(world.conversation_globals, g(after), "{case}");
+        assert_eq!(world.conversation_state().globals, g(after), "{case}");
     }
     let mut world = World::default();
-    world.conversation_globals = g((9, true));
+    world.conversation_state_mut().globals = g((9, true));
     script_holds(&mut world, &mut Probe::default(), OWNER, &FileLine::default());
     assert_eq!(
-        world.conversation_globals,
+        world.conversation_state().globals,
         g((0, false)),
         "a line with no condition at all"
     );
@@ -403,7 +404,7 @@ fn a_once_line_is_refused_once_used_or_seen() {
     ];
     for (case, visibility, text, index, used, seen, available) in CASES {
         let mut world = World::default();
-        world.lines_spoken = seen.to_vec();
+        world.conversation_state_mut().lines_spoken = seen.to_vec();
         let l = FileLine {
             visibility,
             text,
@@ -419,7 +420,7 @@ fn a_once_line_is_refused_once_used_or_seen() {
     let mut once = npc(10, &[]);
     once.as_mut().unwrap().visibility = 2;
     let mut s = Stage::new(file(vec![once, npc(11, &[])], &[0, 1]));
-    s.world.lines_spoken.push(10);
+    s.world.conversation_state_mut().lines_spoken.push(10);
     s.ask();
     s.take();
     assert_eq!(
@@ -466,7 +467,7 @@ fn a_line_played_is_recorded_by_its_visibility() {
         let mut marked: Vec<u32> = once.into_iter().collect();
         marked.sort_unstable();
         assert_eq!(marked, used, "{case}");
-        assert_eq!(world.lines_spoken, seen, "{case}");
+        assert_eq!(world.conversation_state().lines_spoken, seen, "{case}");
         assert_eq!(
             crate::game::party::membership::write_to_save(&world).seen_lines,
             seen,

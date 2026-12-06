@@ -249,7 +249,7 @@ fn an_item_entering_the_pack_gives_its_ability_to_the_pool() {
             );
             assert_eq!(held(&w, who, POULTICE), 1, "{case}: held once");
             assert_eq!(told(&w, who, ACQUIRED).len(), 1, "{case}: told once");
-            let instances = w.party_state.item_abilities[&who].len();
+            let instances = w.party_state().item_abilities[&who].len();
             assert_eq!(instances, 1 + usize::from(own), "{case}");
         }
         if own {
@@ -260,7 +260,7 @@ fn an_item_entering_the_pack_gives_its_ability_to_the_pool() {
     let sword = item(&mut w, "sword", NO_ABILITY);
     on_item_added(&mut w, sword);
     assert!(
-        !w.party_state.item_abilities.contains_key(&hero),
+        !w.party_state().item_abilities.contains_key(&hero),
         "no ability, no instance"
     );
 }
@@ -333,9 +333,9 @@ fn an_item_ability_given_updates_the_instance_of_its_tag_or_appends_one() {
     for (case, before, ability, given, after) in cases {
         let (mut w, _) = hero_alone();
         let who = stranger(&mut w, "who");
-        w.party_state.item_abilities.insert(who, rows(&before));
+        w.party_state_mut().item_abilities.insert(who, rows(&before));
         add_or_update_instance(&mut w, who, ability, given);
-        assert_eq!(w.party_state.item_abilities[&who], rows(&after), "{case}");
+        assert_eq!(w.party_state().item_abilities[&who], rows(&after), "{case}");
     }
     // The item's own path: a second item of a held tag, given to one creature, moves the source and makes no second.
     let (mut w, _, active, _) = item_party();
@@ -343,7 +343,7 @@ fn an_item_ability_given_updates_the_instance_of_its_tag_or_appends_one() {
     let b = item(&mut w, "POT", POULTICE);
     add_or_update_instance(&mut w, active, POULTICE, Some((a, "pot")));
     add_or_update_instance(&mut w, active, POULTICE, Some((b, "POT")));
-    assert_eq!(w.party_state.item_abilities[&active], rows(&[(POULTICE, "POT", b)]));
+    assert_eq!(w.party_state().item_abilities[&active], rows(&[(POULTICE, "POT", b)]));
 }
 
 /// When a creature's instance of an ability is asked for a tag, the party shall immediately answer the first instance
@@ -361,7 +361,7 @@ fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
         (POULTICE, "tag_a", ITEM_A),
         (POULTICE, "Tag_B", ITEM_B),
     ];
-    w.party_state.item_abilities.insert(
+    w.party_state_mut().item_abilities.insert(
         who,
         list.iter()
             .map(|&(ability, tag, item)| ItemInstance {
@@ -371,7 +371,7 @@ fn an_instance_is_found_by_its_ability_and_its_tag_without_case() {
             })
             .collect(),
     );
-    w.party_state.item_abilities.insert(empty, Vec::new());
+    w.party_state_mut().item_abilities.insert(empty, Vec::new());
     // (case, whose, the ability and tag asked, the source found)
     let cases = [
         (
@@ -473,11 +473,15 @@ fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     let (mut w, hero, ..) = item_party();
     let pot = item(&mut w, "pot", POULTICE);
     on_item_added(&mut w, pot);
-    w.party_state.item_abilities.get_mut(&hero).unwrap().push(ItemInstance {
-        ability: OTHER_ABILITY,
-        tag: String::new(),
-        item: OBJECT_INVALID,
-    });
+    w.party_state_mut()
+        .item_abilities
+        .get_mut(&hero)
+        .unwrap()
+        .push(ItemInstance {
+            ability: OTHER_ABILITY,
+            tag: String::new(),
+            item: OBJECT_INVALID,
+        });
     let late = w.add(ObjectType::Creature, "late", "late", w.module(), Vec3::ZERO);
     set_state(&mut w, late, AVAILABLE);
     assert_eq!(source(&w, late, POULTICE, "pot"), Some(pot));
@@ -498,7 +502,7 @@ fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     // The hero joining is given nothing from its own instances.
     let (mut w, hero, ..) = item_party();
     let pot = item(&mut w, "pot", POULTICE);
-    w.party_state.item_abilities.insert(
+    w.party_state_mut().item_abilities.insert(
         hero,
         vec![ItemInstance {
             ability: POULTICE,
@@ -509,7 +513,7 @@ fn a_creature_joining_the_pool_is_given_the_heros_item_abilities() {
     crate::game::party::item_abilities::on_join_pool(&mut w, hero);
     assert_eq!(held(&w, hero, POULTICE), 0);
     assert!(told(&w, hero, ACQUIRED).is_empty());
-    assert_eq!(w.party_state.item_abilities[&hero].len(), 1);
+    assert_eq!(w.party_state().item_abilities[&hero].len(), 1);
 }
 
 /// When a creature leaves the pool, the party shall immediately drop its item ability instances, quick bars, auto
@@ -623,17 +627,17 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
             }
         }
         set_hero(&mut w, &table(index), hero);
-        assert_eq!(w.party_state.names.full(), "Aldric ", "{case}");
-        assert_eq!(w.party_state.names.dog, "Barkspawn", "{case}: row {index}");
+        assert_eq!(w.party_state().names.full(), "Aldric ", "{case}");
+        assert_eq!(w.party_state().names.dog, "Barkspawn", "{case}: row {index}");
     }
     // A row that names no dog keeps the dog's name.
     let mut w = World::default();
     let hero = w.hero();
-    w.party_state.names.dog = "Kept".into();
+    w.party_state_mut().names.dog = "Kept".into();
     w.creature_data_mut(hero).identity.race = 3;
     w.properties_mut(hero).unwrap().store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
-    assert_eq!(w.party_state.names.dog, "Kept");
+    assert_eq!(w.party_state().names.dog, "Kept");
 }
 
 /// When the hold or the run/walk key's message comes, the party shall immediately flip that toggle alone and answer
@@ -653,15 +657,15 @@ fn the_hold_and_run_keys_flip_their_toggle() {
     ];
     for (case, (hold, run), hold_key, after) in CASES {
         let mut w = World::default();
-        w.party_state.hold = hold;
-        w.party_state.run = run;
+        w.party_state_mut().hold = hold;
+        w.party_state_mut().run = run;
         let took = if hold_key {
             handle_message_toggle_hold_party_message(&mut w)
         } else {
             handle_message_toggle_run_walk_message(&mut w)
         };
         assert!(took, "{case}");
-        assert_eq!((w.party_state.hold, w.party_state.run), after, "{case}");
+        assert_eq!((w.party_state().hold, w.party_state().run), after, "{case}");
     }
 }
 
@@ -676,7 +680,7 @@ fn a_forgotten_item_is_no_longer_stored() {
         slot: 1,
         weapon_set: 0,
     };
-    w.party_state.stored_items.insert(5, stored);
+    w.party_state_mut().stored_items.insert(5, stored);
     let saved = |w: &World| {
         crate::game::party::membership::write_to_save(w)
             .stored_items
@@ -1037,6 +1041,6 @@ fn control_passing_to_another_area_wakes_it_and_lets_the_old_one_sleep() {
     update_ai_level(&mut w, hero);
     let before = ai_level(&w, hero);
     set_selection(&mut w, OBJECT_INVALID, false);
-    assert_eq!(crate::game::party::selection::controlled(&w), hero);
+    assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     assert_eq!(ai_level(&w, hero), before);
 }

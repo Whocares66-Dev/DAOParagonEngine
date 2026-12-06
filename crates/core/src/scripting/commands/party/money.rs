@@ -204,13 +204,13 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.set_money(hero, 40);
-        w.party_state.money_changed.clear();
+        w.party_state_mut().money_changed.clear();
         let _ = take_alert_requests(&mut w);
         for _ in 0..2 {
             assert_eq!(call(&mut w, hero, GET_CREATURE_MONEY, &[O(hero)]), [I(40)]);
         }
         assert_eq!(w.money(hero), 40);
-        assert!(w.party_state.money_changed.is_empty());
+        assert!(w.party_state().money_changed.is_empty());
         assert!(take_alert_requests(&mut w).is_empty());
     }
 

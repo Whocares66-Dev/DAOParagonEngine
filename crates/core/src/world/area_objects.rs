@@ -327,7 +327,7 @@ impl World {
         if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
             self.placeable_entered(object);
         }
-        let controlled = selection::controlled(self);
+        let controlled = selection::controlled(self.party_state());
         if object != controlled || !self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) {
             return false;
         }
@@ -376,7 +376,7 @@ impl World {
     /// before any of it (the first test, `GetGameObject` at the function's head). Whether EXIT was queued.
     pub(crate) fn area_hears_exit(&mut self, object: u32, area: u32) -> bool {
         if self.get(object).is_none()
-            || object != selection::controlled(self)
+            || object != selection::controlled(self.party_state())
             || self.creature_dead(object)
             || !self.get(area).is_some_and(|a| a.kind == ObjectType::Area)
         {

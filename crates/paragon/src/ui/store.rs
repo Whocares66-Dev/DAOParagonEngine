@@ -136,7 +136,7 @@ pub(crate) fn handle_message_set_backpack_sort_message(
     world: &mut paragon_core::world::World,
     sort: i32,
 ) -> bool {
-    world.party_state.backpack_sort = sort;
+    world.party_state_mut().backpack_sort = sort;
     t.sort = sort;
     true
 }
@@ -313,9 +313,9 @@ mod tests {
             paragon_core::gui::tree::Tree::default(),
             paragon_core::world::World::default(),
         );
-        assert_eq!(w.party_state.backpack_sort, 0);
+        assert_eq!(w.party_state().backpack_sort, 0);
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
-        assert_eq!(w.party_state.backpack_sort, 1);
+        assert_eq!(w.party_state().backpack_sort, 1);
     }
 
     /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
@@ -356,7 +356,7 @@ mod tests {
         );
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
         handle_message_set_backpack_sort_message(&mut t, &mut w, 2);
-        assert_eq!((w.party_state.backpack_sort, t.sort), (2, 2));
+        assert_eq!((w.party_state().backpack_sort, t.sort), (2, 2));
     }
 
     /// `CCParty::SetBackpackSort` 0x00630380 hands its argument to the attribute's setter as it is (0x006303AB): a sort
@@ -368,10 +368,10 @@ mod tests {
             paragon_core::world::World::default(),
         );
         handle_message_set_backpack_sort_message(&mut t, &mut w, 7);
-        assert_eq!((w.party_state.backpack_sort, t.sort), (7, 7));
+        assert_eq!((w.party_state().backpack_sort, t.sort), (7, 7));
         assert_eq!(backpack(&t), [3, 2, 1]);
         handle_message_set_backpack_sort_message(&mut t, &mut w, -1);
-        assert_eq!((w.party_state.backpack_sort, t.sort), (-1, -1));
+        assert_eq!((w.party_state().backpack_sort, t.sort), (-1, -1));
     }
 
     /// The item split's invokes queued on the tree.

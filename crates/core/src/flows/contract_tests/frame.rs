@@ -69,7 +69,7 @@ fn note(w: &World, hero: u32, before: f64, seen: &mut Vec<Mark>) {
         (Mark::AreaStepped, w.module_lists().area_cursor != CURSOR_OFF_START),
         (
             Mark::ModuleCounted,
-            w.plot_actions.cooldowns[&ACTION].remaining < ACTION_COOLDOWN,
+            w.plots().actions.cooldowns[&ACTION].remaining < ACTION_COOLDOWN,
         ),
     ];
     for (mark, now) in holds {
@@ -108,11 +108,12 @@ impl Walked {
             script: None,
         });
         w.module_lists_mut().area_cursor = CURSOR_OFF_START;
-        w.party_state.selection.put(&[hero]);
-        w.plot_actions.load_table([(ACTION, 1)]);
-        w.plot_actions.set_state(ACTION, 1);
-        w.plot_actions.set_set(1);
-        w.plot_actions
+        w.party_state_mut().selection.put(&[hero]);
+        w.plots_mut().actions.load_table([(ACTION, 1)]);
+        w.plots_mut().actions.set_state(ACTION, 1);
+        w.plots_mut().actions.set_set(1);
+        w.plots_mut()
+            .actions
             .set_plot_action_cooldown(ACTION, ACTION_COOLDOWN, 0, 0, 0, "");
         let before = w.clock().now;
         scene.stage.raise(hero, UNREAD_MARK, "");

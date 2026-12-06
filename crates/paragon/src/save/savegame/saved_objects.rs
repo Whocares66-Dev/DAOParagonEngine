@@ -1586,13 +1586,19 @@ mod tests {
         let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);
         paragon_core::game::party::membership::set_follower_state(&mut world, member, 1);
         paragon_core::game::party::selection::set_selection(&mut world, hero, false);
-        assert_eq!(paragon_core::game::party::selection::controlled(&world), hero);
+        assert_eq!(
+            paragon_core::game::party::selection::controlled(world.party_state()),
+            hero
+        );
         apply_creature(
             &mut paragon_core::scripting::delivery::functions(&mut world),
             hero,
             &SavedCreature::default(),
         );
-        assert_eq!(paragon_core::game::party::selection::controlled(&world), member);
+        assert_eq!(
+            paragon_core::game::party::selection::controlled(world.party_state()),
+            member
+        );
     }
 
     /// When a creature is loaded from a save, the engine shall store the save's NoPermDeath where the creature's struct

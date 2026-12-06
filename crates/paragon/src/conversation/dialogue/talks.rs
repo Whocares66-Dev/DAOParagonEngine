@@ -134,7 +134,7 @@ pub(super) fn talk_tables_follow_hero(world: &World, talks: Res<Talks>) {
         // The gender `SetPartyLeader` last set (0x006361D5), the hero's until then.
         talks.set_female(
             world
-                .party_state
+                .party_state()
                 .talk_female
                 .unwrap_or_else(|| rules::voice::hero_female(world)),
         );

@@ -253,8 +253,8 @@ mod tests {
     fn the_backpack_is_listed_by_the_partys_backpack_sort() {
         let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
         let world = crate::world::World::default();
-        assert_eq!(world.party_state.backpack_sort, 0);
-        assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [2, 1, 3]);
+        assert_eq!(world.party_state().backpack_sort, 0);
+        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
     }
 
     /// The sort attribute is read when the list is made, so a sort just set is the one the next list follows.
@@ -262,12 +262,12 @@ mod tests {
     fn a_backpack_sort_just_set_orders_the_next_list() {
         let items = || vec![item(1, 0, 0, "b"), item(2, 111000, 0, "c"), item(3, 0, 0, "a")];
         let mut world = crate::world::World::default();
-        world.party_state.backpack_sort = 1;
-        assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [3, 1, 2]);
-        world.party_state.backpack_sort = 2;
-        assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [3, 2, 1]);
-        world.party_state.backpack_sort = 0;
-        assert_eq!(ids(&listed(items(), world.party_state.backpack_sort)), [2, 1, 3]);
+        world.party_state_mut().backpack_sort = 1;
+        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [3, 1, 2]);
+        world.party_state_mut().backpack_sort = 2;
+        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [3, 2, 1]);
+        world.party_state_mut().backpack_sort = 0;
+        assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
     }
 
     /// `wstring::compare` (0x00414170) answers -1 when the common units match and the first is shorter: a name before

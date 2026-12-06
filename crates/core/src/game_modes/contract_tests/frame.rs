@@ -218,12 +218,12 @@ fn the_frames_clock_advances_before_the_switch() {
 fn the_module_is_updated_only_where_the_mode_allows() {
     let mut w = world();
     let hero = w.hero();
-    w.party_state.selection.put(&[hero]);
-    w.plot_actions.load_table([(1, 1)]);
+    w.party_state_mut().selection.put(&[hero]);
+    w.plots_mut().actions.load_table([(1, 1)]);
     // Only a shown action counts down (UpdateCooldowns 0x006FC7B0 walks the shown list, 0x006FC7F2).
-    w.plot_actions.set_state(1, 1);
-    w.plot_actions.set_set(1);
-    w.plot_actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
+    w.plots_mut().actions.set_state(1, 1);
+    w.plots_mut().actions.set_set(1);
+    w.plots_mut().actions.set_plot_action_cooldown(1, 10.0, 7, 0, 0, "");
     use GameMode::*;
     for Runs { current, runs } in [
         Runs {
@@ -252,9 +252,9 @@ fn the_module_is_updated_only_where_the_mode_allows() {
         },
     ] {
         w.game_mode_controller_mut().set_mode_for_test(current);
-        let before = w.plot_actions.cooldowns[&1].remaining;
+        let before = w.plots().actions.cooldowns[&1].remaining;
         crate::scripting::delivery::functions(&mut w).update_module(1.0);
-        let after = w.plot_actions.cooldowns[&1].remaining;
+        let after = w.plots().actions.cooldowns[&1].remaining;
         assert_eq!(before - after, if runs { 1.0 } else { 0.0 }, "{current:?}");
     }
 }

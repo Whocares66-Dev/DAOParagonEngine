@@ -1073,7 +1073,7 @@ pub(super) fn fade_frame_of(w: &mut World, seconds: f32, game_seconds: f32) {
 /// Nobody controlled: the selection emptied, as before the hero joins (`CClientExoApp::GetControlledCreature` 0x005D5CC0
 /// null).
 pub(super) fn nobody_controlled(w: &mut World) {
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
 }
 
 /// `c`'s corpse fade as the decay last left it (`CCCreature::UpdateCorpseDecay` 0x006BC670), or none.
@@ -1114,7 +1114,7 @@ pub(super) fn alpha_effects_scale(w: &mut World, o: u32, scale: f32) {
 
 /// The controlled creature (`CClientExoApp::GetControlledCreature` 0x005D5CC0).
 pub(super) fn controlled_creature(w: &World) -> u32 {
-    crate::game::party::selection::controlled(w)
+    crate::game::party::selection::controlled(w.party_state())
 }
 
 /// `o`'s alpha as the camera reads it (`CCObject::GetAppliedFade` 0x00695140, `CameraRig::GetObjectFade` 0x006C2550).
@@ -1380,12 +1380,12 @@ pub(super) fn stale_ai_level(w: &mut World, o: u32, level: i32) {
 
 /// The deaths under way the effects manager holds, as (creature, killer, due).
 pub(super) fn deaths_under_way(w: &World) -> Vec<(u32, u32, Option<f64>)> {
-    w.dying.iter().map(|d| (d.creature, d.killer, d.due)).collect()
+    w.deaths().dying.iter().map(|d| (d.creature, d.killer, d.due)).collect()
 }
 
 /// `creature`'s death by `killer` under way, due now, as a death effect's apply leaves it.
 pub(super) fn dying(w: &mut World, creature: u32, killer: u32) {
-    w.dying.push(crate::world::state::death_effect::Dying {
+    w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
         creature,
         killer,
         due: Some(0.0),
@@ -3096,7 +3096,7 @@ pub(super) fn entry_world(follower_controlled: bool) -> (World, u32, u32) {
 
 /// The selection put to `ids` behind the party's back (as a load's read puts it), whatever they are.
 pub(super) fn selection_put(w: &mut World, ids: &[u32]) {
-    w.party_state.selection.put(ids);
+    w.party_state_mut().selection.put(ids);
 }
 
 /// The module's save entry (`CCModule::WriteToSave` 0x005FEC20) for a save of `kind` over `cells`: (list, area,

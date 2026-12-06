@@ -210,9 +210,9 @@ fn an_add_that_fills_the_partys_pack_marks_it_full() {
     let silent = NO_EVENTS | NO_ALERT | NO_NEW_MARK;
     let (a, b) = (g.loose("sword"), g.loose("shield"));
     assert!(moved(&mut g, a, party, silent));
-    assert!(!g.w.party_state.inventory_full);
+    assert!(!g.w.party_state().inventory_full);
     assert!(moved(&mut g, b, party, silent));
-    assert!(g.w.party_state.inventory_full);
+    assert!(g.w.party_state().inventory_full);
 }
 
 /// When an item with an ability arrives in the party's inventory, the party shall give its pool's members that ability
@@ -436,8 +436,8 @@ fn a_followers_stored_equipment_goes_back_to_its_slot_and_is_then_forgotten() {
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.call(c, STORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     assert!(b.w.holdings(chest).unwrap().inventory.contains(&sword));
-    assert_eq!(b.w.party_state.stored_items.get(&sword).map(|s| s.owner), Some(c));
+    assert_eq!(b.w.party_state().stored_items.get(&sword).map(|s| s.owner), Some(c));
     b.call(c, RESTORE_FOLLOWER_INVENTORY, &[O(c), O(chest)]);
     assert_eq!(b.slot(c, MAIN), Some(sword));
-    assert!(b.w.party_state.stored_items.is_empty());
+    assert!(b.w.party_state().stored_items.is_empty());
 }

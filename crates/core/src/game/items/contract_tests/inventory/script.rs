@@ -280,11 +280,11 @@ fn a_pool_members_backpack_size_is_the_partys() {
 fn object_invalid_is_the_controlled_creature_or_none() {
     let mut g = Bench::new();
     let (hero, c) = (g.w.hero(), g.stranger());
-    g.w.party_state.selection.put(&[c]);
+    g.w.party_state_mut().selection.put(&[c]);
     g.call(hero, SET_MAX_INVENTORY_SIZE, &[I(30), O(OBJECT_INVALID)]);
     assert_eq!((g.w.max_slots(c), g.w.max_slots(hero)), (30, DEFAULT_BACKPACK));
     assert_eq!(g.call(hero, GET_MAX_INVENTORY_SIZE, &[O(OBJECT_INVALID)]), [I(30)]);
-    g.w.party_state.selection.put(&[]);
+    g.w.party_state_mut().selection.put(&[]);
     g.call(hero, SET_MAX_INVENTORY_SIZE, &[I(10), O(OBJECT_INVALID)]);
     assert_eq!(
         (g.w.max_slots(c), g.w.max_slots(hero)),

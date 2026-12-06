@@ -50,7 +50,7 @@ impl ScriptTarget {
     /// ([`Self::own_script`], 0x0070D966), which the host delivers with it at once.
     pub fn build_target_event(&self, world: &World, target: u32, point: Vec3) -> EventData {
         let mut e = EventData::new(self.event);
-        e.creator = crate::game::party::selection::controlled(world);
+        e.creator = crate::game::party::selection::controlled(world.party_state());
         e.target = self.receiver;
         e.data.set_objects(vec![target]);
         e.data.set_vectors(vec![point]);
@@ -162,7 +162,7 @@ pub fn valid_target(w: &World, id: u32, target_type: i32) -> bool {
     let bit = |b: i32| target_type & b != 0;
     match o.kind {
         crate::world::state::object::ObjectType::Creature => {
-            let controlled = crate::game::party::selection::controlled(w);
+            let controlled = crate::game::party::selection::controlled(w.party_state());
             if id == controlled {
                 bit(TARGET_SELF)
             } else if w.creature_dead(id) {
@@ -313,7 +313,8 @@ pub fn handle_message_perform_ability_message_gui(
     if !in_targeting_mode {
         return false;
     }
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.game.world));
+    let selected =
+        selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(f.game.world.party_state()));
     crate::game::party::selection::select(&mut f.game, selected, false);
     true
 }
@@ -468,7 +469,7 @@ pub fn check_targeting<A>(
     if ability == 0 {
         return None;
     }
-    let keeps = crate::game::party::selection::controlled(&*f.game.world) == caster
+    let keeps = crate::game::party::selection::controlled(f.game.world.party_state()) == caster
         && f.game.world.get(caster).is_some()
         && crate::game::combat::ability::usable(&mut f.game, caster, ability).is_ok();
     (!keeps).then(|| end_targeting(aim))
@@ -674,7 +675,7 @@ pub fn mark_aimed_area(
     if !good || area.shape == AimShape::Creature {
         return Vec::new();
     }
-    let controlled = crate::game::party::selection::controlled(w);
+    let controlled = crate::game::party::selection::controlled(w.party_state());
     let Some(home) = w.place(controlled).map(|o| o.area) else {
         return Vec::new();
     };
@@ -983,10 +984,10 @@ mod tests {
     #[test]
     fn deliver_target_event_0x0070d8d0_is_made_by_the_controlled_creature() {
         let (mut w, hero, other, foe, ask) = with_request();
-        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, hero);
         crate::game::party::selection::set_selection_list(&mut w, &[other], true);
-        assert_eq!(crate::game::party::selection::controlled(&w), other);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), other);
         assert_eq!(ask.build_target_event(&w, foe, Vec3::ZERO).creator, other);
         let not_caller = ScriptTarget { caller: foe, ..ask };
         assert_eq!(not_caller.build_target_event(&w, foe, Vec3::ZERO).creator, other);
@@ -1172,12 +1173,12 @@ mod tests {
         let area = w.place(hero).map_or(0, |o| o.area);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, other, 10.0);
         w.standing_mut(hero).unwrap().allegiance.group = 0;
         w.standing_mut(other).unwrap().allegiance.group = 1;
-        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
         (w, hero, other)
     }
 
@@ -1457,7 +1458,7 @@ mod tests {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let me = w.add(ObjectType::Creature, "me", "me", area, Vec3::new(-50.0, 0.0, 0.0));
-        w.party_state.selection.put(&[me]);
+        w.party_state_mut().selection.put(&[me]);
         (w, area, me)
     }
 
@@ -2564,7 +2565,7 @@ mod tests {
     #[test]
     fn check_targeting_0x00711e80_no_controlled_creature_ends_the_aim() {
         let (mut w, _, me) = aimed_world();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert_eq!(
             check(&mut w, Some((me, ABILITY))),
             (Some(crate::input::cursor::STANDARD), None)
@@ -2667,7 +2668,7 @@ mod tests {
         let (mut w, _, friend) = gui_world();
         gui_order(&mut w, true, Some(friend));
         assert_eq!(crate::game::party::selection::selection(&w), [friend]);
-        assert_eq!(crate::game::party::selection::controlled(&w), friend);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), friend);
         assert_eq!(on_selects(&w), [(friend, friend)]);
     }
 
@@ -2678,7 +2679,7 @@ mod tests {
         let (mut w, caster, _) = gui_world();
         gui_order(&mut w, true, None);
         assert_eq!(crate::game::party::selection::selection(&w), [caster]);
-        assert_eq!(crate::game::party::selection::controlled(&w), caster);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), caster);
         assert_eq!(on_selects(&w), [(caster, caster)]);
     }
 

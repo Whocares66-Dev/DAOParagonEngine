@@ -19,7 +19,8 @@
 //! condition, action and switches), [`walk`], [`dialogue_mode`], [`ambient`], [`participants`] (the participant list and the
 //! binding of objects into a line's cut), [`scene_objects`] (an object given back by a scene), [`voice`] (a line's voice
 //! name), [`text`] (a line's text as drawn), [`globals`] (the two values a line's scripts read), [`dialog_participant`]
-//! (who counts as in conversation). The cutscene a line plays is [`cutscene`]'s.
+//! (who counts as in conversation), [`state`] (what the world keeps of them, one resource). The cutscene a line plays
+//! is [`cutscene`]'s.
 //!
 //! The area does not own what a line's cut shows, how a voice or a gesture is played, or what a plot flag means: it asks the
 //! scripts and plots through [`Scripts`], the install's files and talk tables through [`Files`], and tells the host what to
@@ -36,6 +37,7 @@ pub mod keep_out;
 pub mod line_rules;
 pub mod participants;
 pub mod scene_objects;
+pub mod state;
 pub mod tags;
 pub mod text;
 pub mod voice;

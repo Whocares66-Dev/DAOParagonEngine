@@ -138,7 +138,7 @@ fn the_plot_script_runs_on_the_controlled_creature_with_the_plots_names() {
     for case in cases {
         let (mut w, mut scripts, owner) = probed();
         let a = w.add(ObjectType::Creature, "a", "a", OBJECT_INVALID, Vec3::ZERO);
-        w.party_state.selection.put(&[a]);
+        w.party_state_mut().selection.put(&[a]);
         let log = printed_for(&mut w, &mut scripts, owner, case.asked);
         let (kind, a, owner) = (case.kind.to_string(), a.to_string(), owner.to_string());
         let want = [
@@ -187,7 +187,7 @@ fn the_plot_script_hears_the_flag_its_new_value_its_old_and_whether_it_is_define
 #[test]
 fn with_no_controlled_creature_no_plot_script_runs_and_a_defined_flag_reads_true() {
     let (mut w, mut scripts, owner) = probed();
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
     let mut f = plot_game(&mut w, Some(&mut scripts));
     assert!(
         f.plot_flag("ret0", 256, owner, false),

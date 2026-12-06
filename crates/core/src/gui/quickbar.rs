@@ -214,7 +214,7 @@ pub fn update_quickbar_usable(f: &mut Functions<'_>, o: u32) {
     if !has_party_data(f.game.world, o) {
         return;
     }
-    let controlled = crate::game::party::selection::controlled(f.game.world);
+    let controlled = crate::game::party::selection::controlled(f.game.world.party_state());
     if controlled != o && f.game.world.interface().selected_char != Some(o) {
         return;
     }
@@ -1233,7 +1233,7 @@ mod tests {
                 .abilities_mut(self.hero)
                 .unwrap()
                 .give(crate::game::abilities::held::AbilityType::Item, POTION);
-            self.w.party_state.item_abilities.insert(
+            self.w.party_state_mut().item_abilities.insert(
                 self.hero,
                 vec![ItemInstance {
                     ability: POTION,
@@ -1251,7 +1251,7 @@ mod tests {
 
         fn instances(&self) -> Vec<(String, u32)> {
             self.w
-                .party_state
+                .party_state()
                 .item_abilities
                 .get(&self.hero)
                 .map(|l| l.iter().map(|i| (i.tag.clone(), i.item)).collect())
@@ -2242,7 +2242,7 @@ mod tests {
             ],
         );
         let item = w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, Vec3::ZERO);
-        w.party_state.item_abilities.insert(
+        w.party_state_mut().item_abilities.insert(
             hero,
             vec![ItemInstance {
                 ability: POTION,
@@ -2288,7 +2288,7 @@ mod tests {
 
     /// `o`'s item-ability instances, as (ability, tag, source item).
     fn instances(w: &World, o: u32) -> Vec<(i32, String, u32)> {
-        w.party_state.item_abilities.get(&o).map_or_else(Vec::new, |l| {
+        w.party_state().item_abilities.get(&o).map_or_else(Vec::new, |l| {
             l.iter().map(|i| (i.ability, i.tag.clone(), i.item)).collect()
         })
     }
@@ -2786,7 +2786,7 @@ mod tests {
         /// The hero's item-ability instances, as (ability, tag, source item).
         fn item_instances(&self) -> Vec<(i32, String, u32)> {
             self.w
-                .party_state
+                .party_state()
                 .item_abilities
                 .get(&self.hero)
                 .map_or_else(Vec::new, |l| {
@@ -2850,7 +2850,7 @@ mod tests {
     fn rebuild_movie_quick_slots_0x0062e680_keeps_an_instance_found() {
         let mut r = Rig::new();
         let hero = r.hero;
-        r.w.party_state.item_abilities.insert(
+        r.w.party_state_mut().item_abilities.insert(
             hero,
             vec![ItemInstance {
                 ability: POTION,

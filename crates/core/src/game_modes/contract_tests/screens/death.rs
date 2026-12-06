@@ -16,7 +16,7 @@ fn dead(controlled: &str) -> World {
     let mut w = picker_world(&POOL);
     w.game_mode_controller_mut().set_mode_for_test(GameMode::Dead);
     let c = id(&w, controlled);
-    w.party_state.selection.put(&[c]);
+    w.party_state_mut().selection.put(&[c]);
     w
 }
 
@@ -109,7 +109,7 @@ fn a_resurrect_with_no_controlled_creature_or_out_of_the_death_mode_queues_nothi
             Selected::Module => vec![w.module()],
             Selected::Hero => vec![w.hero()],
         };
-        w.party_state.selection.put(&selection);
+        w.party_state_mut().selection.put(&selection);
         assert!(!death_resurrect(&mut w), "{case}");
         assert!(w.pending_events().is_empty(), "{case}");
     }

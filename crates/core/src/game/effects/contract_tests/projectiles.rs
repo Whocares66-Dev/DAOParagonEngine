@@ -637,7 +637,7 @@ fn a_projectile_is_in_the_area_given_or_the_controlled_creatures() {
     {
         let (mut w, areas) = start_world(hero_in);
         if !controlled {
-            w.party_state.selection.put(&[]);
+            w.party_state_mut().selection.put(&[]);
         }
         let me = w.add(ObjectType::Placeable, "catapult", "c", areas[0], Vec3::ZERO);
         let them = w.add(ObjectType::Creature, "t", "t", areas[0], Vec3::ZERO);
@@ -2016,7 +2016,7 @@ fn start_world(hero_in: Option<usize>) -> (World, [u32; 2]) {
         w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO),
     ];
     let hero = w.hero();
-    w.party_state.selection.put(&[hero]);
+    w.party_state_mut().selection.put(&[hero]);
     w.put_in_area(hero, hero_in.map_or(OBJECT_INVALID, |i| areas[i]));
     (w, areas)
 }

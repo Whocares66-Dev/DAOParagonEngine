@@ -42,7 +42,7 @@ impl Functions<'_> {
     /// The file of the plot a key names (GUID or resref, exactly), from the party's plot manager; none for an unknown plot or
     /// one known only from a save.
     pub(crate) fn plot(&self, key: &str) -> Option<Arc<PlotData>> {
-        self.game.world.plots.plot(key).cloned()
+        self.game.world.plots().manager.plot(key).cloned()
     }
 
     /// A plot's flag as the game reads it (`PlotManager::GetPlotFlag` 0x0075EA60): false for an unknown plot; a plot known
@@ -51,7 +51,7 @@ impl Functions<'_> {
     /// answer whatever `run_script` says, false for a plot with no script. `owner` is given the script as the event's
     /// object 0.
     pub fn plot_flag(&mut self, key: &str, flag: i32, owner: u32, run_script: bool) -> bool {
-        let Some(entry) = self.game.world.plots.find(key) else {
+        let Some(entry) = self.game.world.plots().manager.find(key) else {
             return false;
         };
         let guid = entry.guid().to_owned();
@@ -65,7 +65,7 @@ impl Functions<'_> {
                 if run_script && has_script {
                     self.run_plot_script(&plot, GET_PLOT, flag, false, false, owner);
                 }
-                self.game.world.plots.stored_flag(&guid, flag)
+                self.game.world.plots().manager.stored_flag(&guid, flag)
             }
         }
     }
@@ -73,7 +73,7 @@ impl Functions<'_> {
     /// A plot's flag set as the game sets it (`PlotManager::SetPlotFlag` 0x0075F7E0), in the order the file's head gives.
     /// `call_script` asks for the plot script on a stored flag; `owner` is given the script as the event's object 0.
     pub fn set_plot_flag(&mut self, key: &str, flag: i32, value: bool, owner: u32, call_script: bool) {
-        let Some(entry) = self.game.world.plots.find(key) else {
+        let Some(entry) = self.game.world.plots().manager.find(key) else {
             return;
         };
         let (guid, old) = (entry.guid().to_owned(), entry.flags().get(flag));
@@ -92,7 +92,7 @@ impl Functions<'_> {
                 if value {
                     self.point_the_map(&plot.guid, &flag_data.assists);
                 }
-                self.game.world.plots.store(&guid, flag, value);
+                self.game.world.plots_mut().manager.store(&guid, flag, value);
             }
             FlagKind::Defined => {
                 if has_script {
@@ -124,7 +124,7 @@ impl Functions<'_> {
                 .print(format!("plot {}: flag {flag} asked {DEPTH} deep, not run", plot.resref));
             return true;
         }
-        let caller = crate::game::party::selection::controlled(self.game.world);
+        let caller = crate::game::party::selection::controlled(self.game.world.party_state());
         if self.game.world.get(caller).is_none() {
             return true;
         }

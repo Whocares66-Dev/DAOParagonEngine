@@ -702,7 +702,7 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
 /// test (0x006B1F29) would already refuse one made anew. Its death clip's event 0x23 takes it out of the others' sweeps
 /// before that by its interaction count (`DisableControllerCollision` 0x006A0DF0).
 pub fn controller_stands(world: &World, tables: &dyn Data, object: u32) -> bool {
-    if world.dying.iter().any(|d| d.creature == object) {
+    if world.deaths().dying.iter().any(|d| d.creature == object) {
         return has_controller_but_for_death(world, object);
     }
     has_controller(world, tables, object)

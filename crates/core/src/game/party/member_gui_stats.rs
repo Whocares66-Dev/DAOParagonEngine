@@ -10,7 +10,7 @@ pub const PARTY_MONEY_CHANGED: i32 = party_money_changed::KIND;
 /// attribute's +0x5C, tested and cleared): whether it was written since the pass last looked.
 pub fn take_money_changed(world: &mut World, member: u32) -> bool {
     let purse = world.pack_of(member);
-    world.party_state.money_changed.remove(&purse)
+    world.party_state_mut().money_changed.remove(&purse)
 }
 
 /// The money event of `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FEEC onward): `EVENT_TYPE_PARTY_MONEY_CHANGED` (99)

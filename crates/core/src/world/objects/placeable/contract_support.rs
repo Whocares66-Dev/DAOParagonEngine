@@ -1218,27 +1218,27 @@ pub(crate) fn bare_flag(id: i32) -> PlotFlagData {
 
 /// The GUID of the plot the plot manager finds by `key`.
 pub(crate) fn found(w: &World, key: &str) -> Option<String> {
-    w.plots.find(key).map(|e| e.guid().to_owned())
+    w.plots().manager.find(key).map(|e| e.guid().to_owned())
 }
 
 /// The four words of stored flags the plot manager holds for the plot found by `key`.
 pub(crate) fn flag_words(w: &World, key: &str) -> Option<[u32; 4]> {
-    w.plots.find(key).map(|e| e.flags().0)
+    w.plots().manager.find(key).map(|e| e.flags().0)
 }
 
 /// The resrefs of the quests in progress, in order.
 pub(crate) fn listed(w: &World) -> Vec<&str> {
-    resrefs(&w.journal.in_progress)
+    resrefs(&w.plots().journal.in_progress)
 }
 
 /// The resrefs of the completed quests, in order.
 pub(crate) fn done(w: &World) -> Vec<&str> {
-    resrefs(&w.journal.completed)
+    resrefs(&w.plots().journal.completed)
 }
 
 /// The resrefs of the parts waiting for their quest (the third list), in order.
 pub(crate) fn waiting(w: &World) -> Vec<&str> {
-    resrefs(&w.journal.orphans)
+    resrefs(&w.plots().journal.orphans)
 }
 
 /// The quest banners raised, by resref, in order.
@@ -1262,7 +1262,7 @@ pub(crate) fn pages(w: &World) -> usize {
 
 /// The map's destinations: each tag with the GUIDs pointing at it, in the map's order.
 pub(crate) fn destinations(w: &World) -> Vec<(String, Vec<String>)> {
-    w.journal.destinations.clone()
+    w.plots().journal.destinations.clone()
 }
 
 /// The strings of each EVENT_TYPE_PLOT_COMPLETED queued, in order.
@@ -1273,7 +1273,7 @@ pub(crate) fn completions(w: &World) -> Vec<Vec<String>> {
 
 /// The codex article of `resref`, in whichever section holds it.
 pub(crate) fn article(w: &World, resref: &str) -> crate::world::codex::CodexEntry {
-    let groups = &w.journal.codex.groups;
+    let groups = &w.plots().journal.codex.groups;
     groups
         .iter()
         .flat_map(|g| &g.entries)

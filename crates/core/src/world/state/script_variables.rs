@@ -66,6 +66,31 @@ impl World {
     }
 }
 
+/// The variables an object was made with (the module's, from its campaign file; an area's, from its `.are`), before any
+/// script ran: a save leaves out the one still at its declared value (an original's keeps none of the declared ones
+/// that are untouched). A component of the module's and each area's entity, which their makers insert
+/// ([`World::insert_declared_vars`]); it goes with the object (#532, the objects' plan, section 3: a side table keyed
+/// by an object's id becomes a component of that object).
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
+pub struct DeclaredVars(pub Locals);
+
+impl World {
+    /// The variables the object of id `id` was made with ([`DeclaredVars`]); none for an object made with none declared
+    /// and for an id naming no object.
+    pub fn declared_vars(&self, id: u32) -> Option<&Locals> {
+        let entity = self.entity_of(id)?;
+        self.0.get::<DeclaredVars>(entity).map(|d| &d.0)
+    }
+
+    /// The variables the object of id `id` was made with set to `declared`, in place of any it had; nothing for an id
+    /// naming no object.
+    pub fn insert_declared_vars(&mut self, id: u32, declared: Locals) {
+        if let Some(entity) = self.entity_of(id) {
+            self.0.entity_mut(entity).insert(DeclaredVars(declared));
+        }
+    }
+}
+
 /// An object's local variables by name, as `GetLocal*` and `SetLocal*` keep them: its template's
 /// VarTable's, then what scripts set. A variable never set reads as its type's zero.
 #[derive(Clone, Debug, Default)]
@@ -351,5 +376,47 @@ mod tests {
         World::install(&mut ecs);
         let world = made.move_into(&mut ecs);
         assert_eq!(held(world, p), Some((SCRIPT.into(), Some(VALUE), true)));
+    }
+
+    /// An area made with [`VAR`] declared at [`VALUE`].
+    fn declaring(w: &mut World) -> u32 {
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let mut declared = Locals::default();
+        declared.ints.insert(VAR.to_owned(), VALUE);
+        w.insert_declared_vars(area, declared);
+        area
+    }
+
+    /// The value of [`VAR`] the object of id `id` was declared with, none where it has no declaration.
+    fn declared(w: &World, id: u32) -> Option<i32> {
+        w.declared_vars(id)
+            .map(|d| d.ints.get(VAR).copied().unwrap_or_default())
+    }
+
+    /// When an area is made with variables declared, they shall be found by the area's id, on its own entity, and an
+    /// object made with none shall have none; once the area is gone its id shall find none.
+    #[test]
+    fn an_objects_declared_variables_are_found_by_its_id_until_it_is_gone() {
+        let mut w = World::default();
+        let plain = w.add(ObjectType::Placeable, "p", "", OBJECT_INVALID, Vec3::ZERO);
+        let area = declaring(&mut w);
+        assert_eq!(declared(&w, plain), None, "made with none");
+        assert_eq!(declared(&w, area), Some(VALUE));
+        let entity = w.entity_of(area).unwrap();
+        assert!(w.ecs().get::<DeclaredVars>(entity).is_some(), "on its entity");
+        w.despawn_object(area);
+        assert_eq!(declared(&w, area), None, "gone with the object");
+    }
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
+    /// variables it was declared with.
+    #[test]
+    fn a_world_moved_in_brings_each_objects_declared_variables() {
+        let mut made = World::default();
+        let area = declaring(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(declared(world, area), Some(VALUE));
     }
 }

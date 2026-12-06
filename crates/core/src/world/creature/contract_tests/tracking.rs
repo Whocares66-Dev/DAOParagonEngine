@@ -174,7 +174,7 @@ impl crate::scripting::events::Scripts for NoScripts {
 /// The member destroyed where the host has installed [`tables`] and no earlier working out kept the rows: the threshold
 /// after it is the one the destructor's own working out read.
 fn destroyed_reading_the_installed_tables(w: &mut World, _: u32, m: u32) {
-    w.survival_tables = None;
+    w.tracking_mut().tables = None;
     let installed: &'static crate::test_support::TableRows = Box::leak(Box::new(tables(None)));
     crate::test_support::install_scripts(w, NoScripts, Some(installed));
     w.destroy(m);

@@ -77,7 +77,7 @@ impl ChanterBoard {
         accepted_flag: i32,
         accepted: bool,
     ) {
-        let Some(guid) = f.game.world.plots.guid_by_resref(plot_ref).map(str::to_owned) else {
+        let Some(guid) = f.game.world.plots().manager.guid_by_resref(plot_ref).map(str::to_owned) else {
             return;
         };
         if !f.plot_flag(&guid, visible_flag, OBJECT_INVALID, false) {
@@ -151,10 +151,10 @@ impl Functions<'_> {
             ) else {
                 continue;
             };
-            if self.game.world.journal.is_in_completed_plots(&plot_ref) {
+            if self.game.world.plots().journal.is_in_completed_plots(&plot_ref) {
                 continue;
             }
-            let accepted = self.game.world.journal.is_in_plot_list(&plot_ref);
+            let accepted = self.game.world.plots().journal.is_in_plot_list(&plot_ref);
             board.add_entry(self, &plot_ref, visible, accepted_flag, accepted);
         }
         board
@@ -188,8 +188,8 @@ impl Functions<'_> {
         };
         entry.accepted = true;
         let (plot, flag) = (entry.plot_res_ref.clone(), entry.accepted_flag);
-        if let Some(guid) = self.game.world.plots.guid_by_resref(&plot).map(str::to_owned) {
-            let owner = crate::game::party::selection::controlled(self.game.world);
+        if let Some(guid) = self.game.world.plots().manager.guid_by_resref(&plot).map(str::to_owned) {
+            let owner = crate::game::party::selection::controlled(self.game.world.party_state());
             self.set_plot_flag(&guid, flag, true, owner, true);
         }
         true
@@ -271,8 +271,12 @@ mod tests {
     fn board_world() -> (World, u32) {
         let mut w = World::default();
         chanter_plots().enter(&mut w);
-        w.plots.load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
-        w.plots.load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
+        w.plots_mut()
+            .manager
+            .load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
+        w.plots_mut()
+            .manager
+            .load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
         let companion = w.add(
             ObjectType::Creature,
             "companion",
@@ -280,7 +284,7 @@ mod tests {
             OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.party_state.selection.put(&[companion]);
+        w.party_state_mut().selection.put(&[companion]);
         (w, companion)
     }
 
@@ -304,7 +308,7 @@ mod tests {
     /// flags set).
     fn accepted_with(active: &[&str]) -> Vec<(String, bool)> {
         let (mut w, _) = board_world();
-        w.journal.in_progress = active
+        w.plots_mut().journal.in_progress = active
             .iter()
             .map(|&resref| JournalEntry {
                 resref: resref.into(),
@@ -361,8 +365,8 @@ mod tests {
                 .collect()
         };
         let (mut w, _) = board_world();
-        w.journal.completed = entries(completed);
-        w.journal.in_progress = entries(active);
+        w.plots_mut().journal.completed = entries(completed);
+        w.plots_mut().journal.in_progress = entries(active);
         let mut f = functions(&mut w);
         f.build_chanter_board(3)
             .entries
@@ -474,7 +478,8 @@ mod tests {
         // south_threat made visible meanwhile.
         f.game
             .world
-            .plots
+            .plots_mut()
+            .manager
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         f.show_chanters(3);
         let board = f.game.world.chanter_board().as_ref().unwrap();
@@ -634,7 +639,8 @@ mod tests {
         // south_threat's visible flag 6 set after the board was built.
         f.game
             .world
-            .plots
+            .plots_mut()
+            .manager
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         assert!(f.accept_chanters_quest(1));
         let board = f.game.world.chanter_board().as_ref().unwrap();
@@ -705,7 +711,7 @@ mod tests {
     #[test]
     fn accepting_an_accepted_entry_is_not_refused() {
         let (mut w, _) = board_world();
-        w.journal.in_progress.push(JournalEntry {
+        w.plots_mut().journal.in_progress.push(JournalEntry {
             resref: "wrd100pt_far_afield".into(),
             ..Default::default()
         });
@@ -813,17 +819,21 @@ mod tests {
     fn the_board_lists_the_visible_quests_not_done_and_accepting_sets_the_flag() {
         let mut w = World::default();
         chanter_plots().enter(&mut w);
-        w.journal.completed.push(JournalEntry {
+        w.plots_mut().journal.completed.push(JournalEntry {
             resref: "lot100pt_done".into(),
             ..Default::default()
         });
-        w.journal.in_progress.push(JournalEntry {
+        w.plots_mut().journal.in_progress.push(JournalEntry {
             resref: "wrd100pt_far_afield".into(),
             ..Default::default()
         });
         // Bears' flag 3 and far_afield's flag 6 are set; south_threat's 6 is not.
-        w.plots.load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
-        w.plots.load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
+        w.plots_mut()
+            .manager
+            .load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
+        w.plots_mut()
+            .manager
+            .load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
         let mut f = functions(&mut w);
         f.show_chanters(3);
         let board = f.game.world.chanter_board().clone().unwrap();
@@ -939,8 +949,8 @@ mod tests {
                 .collect()
         };
         let (mut w, _) = board_world();
-        w.journal.completed = list(completed);
-        w.journal.in_progress = list(active);
+        w.plots_mut().journal.completed = list(completed);
+        w.plots_mut().journal.in_progress = list(active);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(sheet);
         f.show_chanters(BOARD);

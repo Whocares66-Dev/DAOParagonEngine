@@ -88,7 +88,7 @@ pub(super) struct CameraRules {
 /// The rules' world read for the camera's frame ([`CameraRules`]), the script's zoom handed on.
 pub(super) fn camera_rules(In(zoom): In<Option<f32>>, world: &World) -> (Option<f32>, CameraRules) {
     let world = rules::rules(world);
-    let controlled = paragon_core::game::party::selection::controlled(world);
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let collected = paragon_core::game::party::membership::collect_active_party_members(world);
     let hostile = collected
         .iter()
@@ -186,7 +186,7 @@ pub(super) fn update_camera(
         cutscene_view: None,
     };
     let game = &mut *game;
-    let controlled = paragon_core::game::party::selection::controlled(world);
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let data = followed
         .install
         .as_ref()

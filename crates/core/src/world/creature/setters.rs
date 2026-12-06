@@ -5,11 +5,11 @@
 /// the party's leader (party +0x1E8 against the creature's id, 0x006A68F2), the talk tables are ordered by its gender
 /// (`CTlkTable::SetGender`, 0x006A6904 and 0x006A691A), female for 2, as `SetPartyLeader` orders them.
 pub(crate) fn set_gender(world: &mut crate::world::World, o: u32) {
-    if crate::game::party::membership::leader(world) != o {
+    if crate::game::party::membership::leader(world.party_state()) != o {
         return; // JNZ at 0x006A68F5
     }
     let female = crate::world::creature::appearance::gender(world.creature(o)) == crate::gui::portrait::GENDER_FEMALE; // CMP [ECX + 0x50], 2 at 0x006A68FD
-    world.party_state.talk_female = Some(female);
+    world.party_state_mut().talk_female = Some(female);
 }
 
 /// `CCCreature::SetIsStatue` (0x0069F4A0, from SetCreatureIsStatue 0x0066BE50): the statue byte (+0xC94, the state "statue") is

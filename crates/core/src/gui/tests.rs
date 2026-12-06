@@ -2426,7 +2426,14 @@ fn a_cutscene_asked_switches_no_mode_until_loaded() {
     );
     world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller().mode(), GameMode::Cutscene);
-    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("broken"));
+    assert_eq!(
+        world
+            .conversation_state()
+            .cutscene_mode
+            .request()
+            .map(|r| r.name.as_str()),
+        Some("broken")
+    );
 }
 
 /// A conversation takes no request until it is over (GameModeDialog's slots 10 and 12 false, 11 its +0x2BC; the
@@ -2502,18 +2509,22 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     world.switch_mode_at_once(GameMode::Pregame, false);
     assert_eq!(world.game_mode_controller().mode(), GameMode::Dialog);
     assert!(
-        world.cutscene_mode.request().is_none(),
+        world.conversation_state().cutscene_mode.request().is_none(),
         "the cut waits for the conversation's end"
     );
     assert!(!world.world_held());
     world.leave_dialogue();
     assert_eq!(world.game_mode_controller().mode(), cut);
     assert_eq!(
-        world.cutscene_mode.request().map(|r| r.name.as_str()),
+        world
+            .conversation_state()
+            .cutscene_mode
+            .request()
+            .map(|r| r.name.as_str()),
         Some("intro_cutscene")
     );
     assert_eq!(
-        world.cutscene_mode.request().unwrap().pairs,
+        world.conversation_state().cutscene_mode.request().unwrap().pairs,
         [("ALISTAIR".to_owned(), 7)]
     );
     assert!(world.world_held());
@@ -2527,7 +2538,14 @@ fn a_request_made_in_a_conversation_waits_for_its_end() {
     world.load_cutscene("other".into(), Vec::new());
     world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(world.game_mode_controller().mode(), cut);
-    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("other"));
+    assert_eq!(
+        world
+            .conversation_state()
+            .cutscene_mode
+            .request()
+            .map(|r| r.name.as_str()),
+        Some("other")
+    );
 }
 
 /// A queued cutscene request with no cut to play is refused by the mode (`GameModeCutscene::AcceptData` 0x00691D20) and the
@@ -2545,7 +2563,7 @@ fn a_cutscene_request_without_its_cut_is_not_taken() {
     world.switch_mode_at_once(GameMode::Dialog, true);
     world.leave_dialogue();
     assert_ne!(world.game_mode_controller().mode(), GameMode::Cutscene);
-    assert!(world.cutscene_mode.request().is_none());
+    assert!(world.conversation_state().cutscene_mode.request().is_none());
 }
 
 #[test]
@@ -3217,7 +3235,7 @@ fn atmosphere_colours_clear_abilities_completion() {
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The controlled creature in an area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let controlled = crate::game::party::selection::controlled(&w);
+    let controlled = crate::game::party::selection::controlled(w.party_state());
     w.put_in_area(controlled, area);
     // SetAtmosphereRGB: the sun's colour taken; any other parameter fails the script.
     call(&mut w, c, SET_ATMOSPHERE_RGB, &[I(20), F(1.0), F(0.5), F(0.0)]);
@@ -3980,7 +3998,7 @@ fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
     world.put_in_area(hero, heros);
     let alf = world.add(ObjectType::Creature, "alf", "alf", theirs, Vec3::ZERO);
     crate::game::party::selection::set_selection(&mut world, alf, false);
-    assert_eq!(crate::game::party::selection::controlled(&world), alf);
+    assert_eq!(crate::game::party::selection::controlled(world.party_state()), alf);
     reveal_current_map(&mut world);
     assert_eq!(world.interface().revealed_maps, [theirs]);
 }
@@ -4000,8 +4018,11 @@ fn revealcurrentmap_0x00665030_needs_a_controlled_creature_in_an_area() {
     // Nobody controlled.
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.put_in_area(hero, area);
-    world.party_state.selection.put(&[]);
-    assert_eq!(crate::game::party::selection::controlled(&world), OBJECT_INVALID);
+    world.party_state_mut().selection.put(&[]);
+    assert_eq!(
+        crate::game::party::selection::controlled(world.party_state()),
+        OBJECT_INVALID
+    );
     reveal_current_map(&mut world);
     assert!(world.interface().revealed_maps.is_empty());
 }
@@ -5338,7 +5359,7 @@ fn training_world() -> World {
     let mut world = World::default();
     world.switch_mode_at_once(GameMode::Explore, true);
     world.interface_mut().tutorials.show = true;
-    world.party_state.selection.put(&[]);
+    world.party_state_mut().selection.put(&[]);
     world
 }
 
@@ -5492,7 +5513,7 @@ impl crate::scripting::events::Scripts for TutorialScript {
 fn set_training_mode_0x00692e90_a_session_begun_tells_the_controlled_creature() {
     let mut world = training_world();
     let c = world.add(ObjectType::Creature, "c", "c", world.module(), Vec3::ZERO);
-    world.party_state.selection.put(&[c]);
+    world.party_state_mut().selection.put(&[c]);
     let log = set_training(&mut world, 3, Some(&mut TutorialScript));
     assert_eq!(world.interface().training_mode, 3);
     assert_eq!(log, [0x423.to_string(), "3".to_owned()]);
@@ -5789,7 +5810,7 @@ fn bracket_ids_are_bounded_and_a_training_step_clears_the_highlights() {
 fn the_sky_commands_do_nothing_without_a_controlled_area() {
     let mut w = World::default();
     let controlled = w.hero();
-    w.party_state.selection.put(&[controlled]);
+    w.party_state_mut().selection.put(&[controlled]);
     let module = w.module();
     w.put_in_area(controlled, module);
     assert_eq!(crate::game::party::selection::get_controlled_area(&w), None);
@@ -5843,9 +5864,9 @@ fn the_sky_takes_float_parameters_only_and_a_reset_restores_it() {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
-    w.party_state.selection.put(&[hero]);
+    w.party_state_mut().selection.put(&[hero]);
     // The controlled creature in that area (`GetControlledArea` 0x0062FD10 finds it), for the sky commands to act.
-    let controlled = crate::game::party::selection::controlled(&w);
+    let controlled = crate::game::party::selection::controlled(w.party_state());
     w.put_in_area(controlled, area);
     let set = |param: i32| {
         vec![
@@ -6816,17 +6837,31 @@ fn a_second_cut_waits_for_the_first_and_follows_it_with_no_explore_between() {
     world.load_cutscene("first".into(), Vec::new());
     world.tick(world.clock().now); // the controller's update takes it (0x00641F9A)
     assert_eq!(
-        world.cutscene_mode.take_request().map(|r| r.name),
+        world
+            .conversation_state_mut()
+            .cutscene_mode
+            .take_request()
+            .map(|r| r.name),
         Some("first".to_owned())
     );
     told(&mut world);
     world.interface_mut().auto_level_requests.clear();
     world.load_cutscene("second".into(), Vec::new());
     world.tick(world.clock().now);
-    assert!(world.cutscene_mode.request().is_none(), "the first plays on");
+    assert!(
+        world.conversation_state().cutscene_mode.request().is_none(),
+        "the first plays on"
+    );
     assert!(told(&mut world).is_empty());
     world.leave_cutscene();
-    assert_eq!(world.cutscene_mode.request().map(|r| r.name.as_str()), Some("second"));
+    assert_eq!(
+        world
+            .conversation_state()
+            .cutscene_mode
+            .request()
+            .map(|r| r.name.as_str()),
+        Some("second")
+    );
     assert_eq!(
         told(&mut world),
         [(change, GameMode::Cutscene, vec![GameMode::Cutscene])]
@@ -6919,18 +6954,28 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
     world.switch_mode_at_once(GameMode::Explore, true);
     world.switch_mode_at_once(GameMode::Dialog, true);
     world
+        .conversation_state_mut()
         .keep_out
         .around(Vec3::new(0.0, 0.0, 0.0), Vec3::new(4.0, 2.0, 0.0));
     assert!(
-        world.keep_out.is_point_in_bounds(Vec2::new(2.0, 1.0))
-            && world.keep_out.is_point_in_bounds(Vec2::new(-0.9, 2.9))
+        world
+            .conversation_state()
+            .keep_out
+            .is_point_in_bounds(Vec2::new(2.0, 1.0))
+            && world
+                .conversation_state()
+                .keep_out
+                .is_point_in_bounds(Vec2::new(-0.9, 2.9))
     );
     assert!(
-        !world.keep_out.is_point_in_bounds(Vec2::new(-1.1, 1.0)),
+        !world
+            .conversation_state()
+            .keep_out
+            .is_point_in_bounds(Vec2::new(-1.1, 1.0)),
         "a metre wider on each side and no more"
     );
     let mut walker = Blocked::Clear;
-    assert!(world.keep_out.keep_walker_out_of_conversation(
+    assert!(world.conversation_state_mut().keep_out.keep_walker_out_of_conversation(
         true,
         Some(walker.state()),
         7,
@@ -6942,7 +6987,10 @@ fn the_leave_lets_the_kept_walkers_go_and_empties_the_box() {
     assert_eq!(walker, Blocked::Waiting(i32::MAX));
     world.leave_dialogue();
     assert!(
-        !world.keep_out.is_point_in_bounds(Vec2::new(2.0, 1.0)),
+        !world
+            .conversation_state()
+            .keep_out
+            .is_point_in_bounds(Vec2::new(2.0, 1.0)),
         "the box is gone with the mode"
     );
     let released = world.take_released_walkers();
@@ -6964,8 +7012,11 @@ fn a_later_leave_answers_the_walkers_of_an_earlier_conversation() {
     world.switch_mode_at_once(GameMode::Explore, true);
     for _ in 0..2 {
         world.switch_mode_at_once(GameMode::Dialog, true);
-        world.keep_out.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
-        world.keep_out.kept.insert(9);
+        world
+            .conversation_state_mut()
+            .keep_out
+            .around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        world.conversation_state_mut().keep_out.kept.insert(9);
         world.leave_dialogue();
         assert_eq!(world.take_released_walkers(), [9]);
     }
@@ -8082,8 +8133,14 @@ fn insert_request_0x00641220_keeps_the_request_whole() {
     w.load_cutscene("a_cut".into(), vec![("ALISTAIR".into(), 7)]);
     w.leave_dialogue();
     assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene);
-    assert_eq!(w.cutscene_mode.request().map(|r| r.name.as_str()), Some("a_cut"));
-    assert_eq!(w.cutscene_mode.request().unwrap().pairs, [("ALISTAIR".to_owned(), 7)]);
+    assert_eq!(
+        w.conversation_state().cutscene_mode.request().map(|r| r.name.as_str()),
+        Some("a_cut")
+    );
+    assert_eq!(
+        w.conversation_state().cutscene_mode.request().unwrap().pairs,
+        [("ALISTAIR".to_owned(), 7)]
+    );
 }
 
 /// ShowPopup (`ScriptCommand::SHOWPOPUP` 0x00663810) called with the five cells given, the message's on top (pushed last):

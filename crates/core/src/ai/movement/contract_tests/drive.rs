@@ -71,7 +71,7 @@ fn current(w: &World, c: u32) -> CommandData {
 fn replanned_timer() -> f32 {
     let mut w = World::default();
     crate::game::party::follow::replan(&mut w);
-    w.party_state.follow.timer
+    w.party_state().follow.timer
 }
 
 /// When the steering asks a drive, the drive shall immediately flip the formation's side if the creature's facing,
@@ -105,17 +105,17 @@ fn a_heading_more_than_ninety_degrees_off_the_facing_flips_the_formation_side() 
     for case in cases {
         let mut w = World::default();
         let a = driver(&mut w);
-        w.party_state.follow.since_flip = 10.0;
+        w.party_state_mut().follow.since_flip = 10.0;
         steer_drive(&mut w, a, case.facing, steer(case.heading, false));
-        assert_eq!(w.party_state.follow.swapped, case.flips, "{}", case.name);
+        assert_eq!(w.party_state().follow.swapped, case.flips, "{}", case.name);
     }
     // A drive under way being refreshed flips too, before the commands are looked at.
     let mut w = World::default();
     let a = driver(&mut w);
     steered(&mut w, a, steer(0.0, false));
-    w.party_state.follow.since_flip = 10.0;
+    w.party_state_mut().follow.since_flip = 10.0;
     steer_drive(&mut w, a, 0.0, steer(180.0, false));
-    assert!(w.party_state.follow.swapped);
+    assert!(w.party_state().follow.swapped);
     assert_eq!(current(&w, a).floats[0], 180.0);
 }
 
@@ -342,14 +342,14 @@ fn a_creature_held_from_moving_fails_its_drive_at_once() {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..Default::default()
     });
-    w.party_state.follow.timer = -1.0;
+    w.party_state_mut().follow.timer = -1.0;
     assert!(run(&mut w, c, Driven::Idle).is_none());
     assert!(
         w.orders(c).unwrap().current.is_none(),
         "the failure ends the drive at once"
     );
     assert!(!w.finished(c));
-    assert_eq!(w.party_state.follow.timer, -1.0, "no replan");
+    assert_eq!(w.party_state().follow.timer, -1.0, "no replan");
 }
 
 /// When a drive first runs, the drive shall immediately give the direction though idle, set flag 0, name the weapon
@@ -386,7 +386,7 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
         steered(&mut w, c, steer(45.0, false));
         assert!(!current(&w, c).flag(FLAG_STARTED));
         w.creature_data_mut(c).combat.set_state(state(case.run_in_combat));
-        w.party_state.follow.timer = -1.0;
+        w.party_state_mut().follow.timer = -1.0;
         let first = run(&mut w, c, Driven::Idle).unwrap();
         assert!(
             first.apply.is_some() && !first.ended,
@@ -395,11 +395,11 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
         );
         assert_eq!(first.weapon_mode, Some(case.weapon_mode), "{}", case.name);
         assert!(current(&w, c).flag(FLAG_STARTED), "{}", case.name);
-        assert_eq!(w.party_state.follow.timer, replanned_timer(), "{}", case.name);
-        w.party_state.follow.timer = -1.0;
+        assert_eq!(w.party_state().follow.timer, replanned_timer(), "{}", case.name);
+        w.party_state_mut().follow.timer = -1.0;
         let later = run(&mut w, c, Driven::Moving).unwrap();
         assert_eq!(
-            (later.weapon_mode, w.party_state.follow.timer),
+            (later.weapon_mode, w.party_state().follow.timer),
             (None, -1.0),
             "{}",
             case.name
@@ -519,7 +519,7 @@ fn the_drive_names_the_heading_for_the_creatures_in_its_way_each_run() {
 fn the_drive_pushes_an_idle_member_in_its_way_aside() {
     let mut w = World::default();
     let walker = member(&mut w, Vec3::ZERO);
-    w.party_state.selection.put(&[walker]);
+    w.party_state_mut().selection.put(&[walker]);
     let at = Vec3::ZERO;
     let one = member(&mut w, Vec3::new(0.0, 0.3, 0.0));
     let stranger = creature(&mut w, Vec3::new(0.05, 0.3, 0.0));
@@ -549,11 +549,11 @@ fn an_idle_controller_given_nothing_ends_the_drive() {
         "idle but given: set moving, goes on"
     );
     assert!(!w.finished(c));
-    w.party_state.follow.timer = -1.0;
+    w.party_state_mut().follow.timer = -1.0;
     let last = run(&mut w, c, Driven::Idle).unwrap();
     assert!(last.apply.is_none() && last.ended);
     assert!(w.finished(c), "a success: finished, ended at the next step");
-    assert_eq!(w.party_state.follow.timer, replanned_timer());
+    assert_eq!(w.party_state().follow.timer, replanned_timer());
     assert!(run(&mut w, c, Driven::Idle).is_none(), "a finished drive runs no more");
 }
 

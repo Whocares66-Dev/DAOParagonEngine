@@ -274,7 +274,7 @@ impl Conversation {
         screen: Option<&mut Screen>,
         barks: &mut AmbientDialogs,
     ) -> Played {
-        self.player = crate::game::party::membership::leader(talk.world);
+        self.player = crate::game::party::membership::leader(talk.world.party_state());
         self.admit(talk.world, self.owner);
         self.admit(talk.world, self.player);
         match self.start {
@@ -514,14 +514,14 @@ impl Conversation {
     /// its shown line, speaker and replies are reset and the mode is marked finished. Here a bark's end leaves a newer
     /// dialogue alone.
     pub(super) fn end(mut self, talk: &mut Talk<'_>) {
-        talk.world.conversation_ending = true;
+        talk.world.conversation_state_mut().ending = true;
         let end = self.file.end.clone();
         run_action(talk.world, talk.scripts, self.owner, &end, self.kind == Kind::Bark);
         self.let_go(talk);
         if std::mem::take(&mut self.begun) && self.kind == Kind::Dialogue {
             abort_conversation(talk.world, self.owner);
         }
-        talk.world.conversation_ending = false;
+        talk.world.conversation_state_mut().ending = false;
     }
 
     /// The participants given back as the conversation goes, with no end action (`~Conversation`'s release, 0x007F0F94 to

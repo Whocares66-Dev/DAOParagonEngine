@@ -27,7 +27,7 @@ fn restore_map_settings(world: &mut World, save: &Save) {
 /// a save with none leaves the world's default.
 fn restore_decay(world: &mut World, save: &Save) {
     if let Some(ms) = save.campaign.creature_time_before_decay {
-        world.decay.total_ms = f64::from(ms);
+        world.deaths_mut().decay.total_ms = f64::from(ms);
     }
 }
 
@@ -160,7 +160,8 @@ fn read_module_state(
     let texted = |t: u32| t != u32::MAX && talks.string(t).is_some_and(|s| !s.is_empty());
     let filed = |q: &&daolib_sys::save::SavedQuest| {
         world
-            .plots
+            .plots()
+            .manager
             .plot(&q.resref)
             .is_none_or(|p| p.flags.iter().any(|f| texted(f.journal)))
     };
@@ -210,8 +211,8 @@ fn read_module_state(
     // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds the
     // shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as present.
     let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
-    world.plot_actions.load_army_infos_from_gda(&data);
-    world.plot_actions.army_control_read_from_save(
+    world.plots_mut().actions.load_army_infos_from_gda(&data);
+    world.plots_mut().actions.army_control_read_from_save(
         &save.campaign.plot_actions,
         set.is_none() || save.campaign.plot_actions_enabled,
         set.unwrap_or(0),
@@ -261,7 +262,10 @@ fn read_party(
     cache: &mut crate::scripting::ScriptCache,
     save: &Save,
 ) {
-    world.lines_spoken.extend(save.party.seen_lines.iter().copied());
+    world
+        .conversation_state_mut()
+        .lines_spoken
+        .extend(save.party.seen_lines.iter().copied());
     let (hero, party) = (world.hero(), world.party());
     let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
@@ -314,7 +318,7 @@ fn read_party(
         let leader = if f.game.world.get(save.party.leader).is_some() {
             save.party.leader
         } else {
-            f.game.world.party_state.leader
+            f.game.world.party_state().leader
         };
         paragon_core::game::party::selection::restore_selected(
             f.game.world,
@@ -462,30 +466,30 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     // Each flag only where the save has its field (a HasField gate before each: 0x00637FFE for AutoLevelDefault,
     // QuickbarLocked and HoldPositions, 0x006380DF for RunInDriveMode); else the party's value stays.
     if let Some(v) = p.auto_level_default {
-        world.party_state.auto_level_default = v;
+        world.party_state_mut().auto_level_default = v;
     }
     if let Some(v) = p.quickbar_locked {
-        world.party_state.quickbar_locked = v;
+        world.party_state_mut().quickbar_locked = v;
     }
     if let Some(v) = p.hold_positions {
-        world.party_state.hold = v;
+        world.party_state_mut().hold = v;
     }
     if let Some(v) = p.run_in_drive_mode {
-        world.party_state.run = v;
+        world.party_state_mut().run = v;
     }
     // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField` and
     // not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else the
     // party keeps what it has. The record carries neither field's presence, so both are assigned: the same result, since
     // a load reads into a party just made, whose values are the 0 an absent field gives here.
-    world.party_state.quickbar_expand = p.quickbar_expand;
-    world.party_state.backpack_sort = p.backpack_sort;
+    world.party_state_mut().quickbar_expand = p.quickbar_expand;
+    world.party_state_mut().backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
         let at = paragon_core::game::party::stored_items::StoredItem {
             owner: s.owner,
             slot: s.slot,
             weapon_set: s.weapon_set,
         };
-        world.party_state.stored_items.insert(s.item, at);
+        world.party_state_mut().stored_items.insert(s.item, at);
     }
     for &id in &p.new_items {
         if let Some(item) = world.item_mut(id) {
@@ -811,10 +815,10 @@ mod tests {
         );
         let mut world = World::default();
         restore_decay(&mut world, &save);
-        assert_eq!(world.decay.total_ms, 60_000.0);
+        assert_eq!(world.deaths().decay.total_ms, 60_000.0);
         save.campaign.creature_time_before_decay = Some(90_000);
         restore_decay(&mut world, &save);
-        assert_eq!(world.decay.total_ms, 90_000.0);
+        assert_eq!(world.deaths().decay.total_ms, 90_000.0);
     }
 
     /// The game load's steps in order (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the hero is read at step 0xB, its
@@ -922,7 +926,8 @@ mod tests {
         );
         assert!(
             world
-                .plots
+                .plots()
+                .manager
                 .write_to_save()
                 .contains(&(PLOT.to_owned(), [1 << FLAG, 0, 0, 0])),
             "the load reads the plot after"

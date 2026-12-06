@@ -689,7 +689,7 @@ mod tests {
         // and no object here has it.
         assert_eq!(
             bound_object(&world, "PLAYER", &owner, &mut Henchmen::default()),
-            Some(crate::game::party::membership::leader(&world))
+            Some(crate::game::party::membership::leader(world.party_state()))
         );
         assert_eq!(bound_object(&world, "Player", &owner, &mut Henchmen::default()), None);
         // A tag of another case is no party tag: an ordinary one, and no object here has it.
@@ -1226,14 +1226,14 @@ mod tests {
         let (mut world, area, _, _) = resolve_world();
         assert_eq!(
             resolve_tag(&world, crate::conversation::tags::PLAYER_TAG, &[], 0),
-            Some(crate::game::party::membership::leader(&world))
+            Some(crate::game::party::membership::leader(world.party_state()))
         );
         assert_eq!(resolve_tag(&world, "Player", &[], 0), None);
         let named = world.add(ObjectType::Creature, "Player", "named", area, Vec3::new(1.0, 0.0, 0.0));
         assert_eq!(resolve_tag(&world, "Player", &[], 0), Some(named));
         assert_eq!(
             resolve_tag(&world, crate::conversation::tags::PLAYER_TAG, &[], 0),
-            Some(crate::game::party::membership::leader(&world))
+            Some(crate::game::party::membership::leader(world.party_state()))
         );
     }
 

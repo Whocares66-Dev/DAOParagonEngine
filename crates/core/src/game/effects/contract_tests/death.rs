@@ -665,7 +665,7 @@ fn a_death_its_script_refuses_stops_nothing_and_queues_nothing() {
     assert_eq!(deaths(&w, c), 0);
     assert_eq!(held_pictures(&w, c).len(), 1, "the innate visual is not stopped");
     assert!(!animation_queued(&w, c));
-    assert!(w.dying.is_empty(), "no dying begun");
+    assert!(w.deaths().dying.is_empty(), "no dying begun");
 }
 
 /// When a script applies a death effect to an immortal creature, the creature shall immediately be made mortal, its
@@ -912,7 +912,7 @@ fn death_runs_no_second_time_for_a_command_begun_again() {
     assert!(update_execute_effect(&mut w, v));
     w.start_next(v, &crate::game::NoTables);
     assert!(
-        w.told_on::<crate::game::effects::death::DeathRestart>().is_empty() && w.dying.is_empty(),
+        w.told_on::<crate::game::effects::death::DeathRestart>().is_empty() && w.deaths().dying.is_empty(),
         "nothing waits"
     );
     w.clock_mut().now += 10.0;
@@ -942,7 +942,7 @@ fn a_held_holders_death_runs_at_its_first_update_after() {
 fn a_dying_member_stays_selected_until_its_death_runs() {
     let mut w = World::default();
     let hero = w.hero();
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
     join_new_game(&mut w);
     let friend = w.add(ObjectType::Creature, "friend", "", w.module(), Vec3::ZERO);
     cmd(
@@ -1667,7 +1667,7 @@ fn a_spawn_placed_dead_dies_by_its_own_death() {
     let (mut w, c) = spawned(1);
     assert!(spawn_dead(&mut w, c));
     assert!(w.creature_dead(c));
-    let dying: Vec<_> = w.dying.iter().map(|d| (d.creature, d.killer)).collect();
+    let dying: Vec<_> = w.deaths().dying.iter().map(|d| (d.creature, d.killer)).collect();
     assert_eq!(dying, [(c, c)], "dying, its own killer");
 }
 

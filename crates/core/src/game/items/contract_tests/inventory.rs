@@ -100,7 +100,7 @@ fn put(g: &mut Bench, resref: &str, stack: i32, to: u32) -> u32 {
 
 /// The controlled creature (the hero).
 pub(crate) fn controlled(g: &Bench) -> u32 {
-    crate::game::party::selection::controlled(&g.w)
+    crate::game::party::selection::controlled(g.w.party_state())
 }
 
 /// A holder of each kind that keeps items: a creature outside the party, the party, a placeable and a store.
@@ -186,5 +186,5 @@ fn sorted(mut v: Vec<u32>) -> Vec<u32> {
 }
 
 fn note(g: &Bench, item: u32) -> Option<StoredItem> {
-    g.w.party_state.stored_items.get(&item).copied()
+    g.w.party_state().stored_items.get(&item).copied()
 }

@@ -18,7 +18,7 @@ impl Functions<'_> {
     // 0x0066AC27).
     pub(crate) fn get_party_leader(&mut self, m: &mut Machine) -> Result<(), String> {
         let leader = match membership::get_party(self.game.world) {
-            Some(_) => membership::leader(self.game.world),
+            Some(_) => membership::leader(self.game.world.party_state()),
             None => OBJECT_INVALID,
         };
         m.push(Value::Object(leader)); // CALL 0x00A2D980 at 0x0066AC47

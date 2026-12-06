@@ -439,7 +439,10 @@ fn a_cut_is_handed_to_the_cutscene_mode_with_its_request() {
     w.load_cutscene("cut_a".to_owned(), Vec::new());
     end_conversation(&mut w, &mut Recorder::default());
     assert_eq!(mode(&w), GameMode::Cutscene);
-    assert_eq!(w.cutscene_mode.request().map(|r| r.name.as_str()), Some("cut_a"));
+    assert_eq!(
+        w.conversation_state().cutscene_mode.request().map(|r| r.name.as_str()),
+        Some("cut_a")
+    );
 }
 
 /// A case of a request the dialogue mode's leave files: what is filed before, what the leave files, the mode entered,

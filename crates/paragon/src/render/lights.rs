@@ -95,7 +95,7 @@ pub struct EffectLit<M: Material> {
 /// (`GameModeCutscene::Update` 0x00692C60); then the frame is prepared and every light's wave steps.
 pub(crate) fn prepare_lights(
     lights: Option<ResMut<LevelLights>>,
-    state: Option<rules::State>,
+    party: Option<Res<paragon_core::game::party::PartyData>>,
     cutscenes: Option<Res<crate::conversation::cutscene::Cutscenes>>,
     creatures: Query<&Transform>,
     objects: crate::scripting::ObjectDrawings,
@@ -103,7 +103,7 @@ pub(crate) fn prepare_lights(
 ) {
     let Some(mut lights) = lights else { return };
     let lights = &mut *lights;
-    let controlled = state
+    let controlled = party
         .as_deref()
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())

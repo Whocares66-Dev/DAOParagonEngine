@@ -204,7 +204,7 @@ pub fn update_cursor(world: &mut World, frame: &mut SystemState<CursorFrame>) {
         }
         // CanMoveTo's mover: the controlled creature's safe-location probe (its movement parameters' +4 and the other
         // creatures' controllers), read from the world and the install's tables.
-        let controlled = paragon_core::game::party::selection::controlled(w);
+        let controlled = paragon_core::game::party::selection::controlled(w.party_state());
         let tables = crate::scripting::install_data::InstallData::new(&f.install.0, None);
         let probe = paragon_core::world::placement::safe_probe(w, &tables, controlled, false);
         // The id the pick keeps ([`LastPick`]), where this pick set it.

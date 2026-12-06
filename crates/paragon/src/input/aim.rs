@@ -318,7 +318,7 @@ fn aim_area(
             let object = cursor_object(&under);
             let good =
                 paragon_core::gui::explore_targeting::aim_good(w, aim.target_type, object, pointed(&under), portrait);
-            let me = w.place(paragon_core::game::party::selection::controlled(w))?;
+            let me = w.place(paragon_core::game::party::selection::controlled(w.party_state()))?;
             let at = object
                 .and_then(|id| w.place(id))
                 .map(|o| o.position.glam())

@@ -276,7 +276,7 @@ fn the_common_effect_flags_are_the_and_of_the_selections() {
     {
         let b_effects: Vec<EffectData> = b_flags.map(|f| vec![stun(f, b, 2)]).unwrap_or_default();
         *w.effects_mut(b).unwrap() = b_effects.into();
-        w.party_state.selection.put(&selected);
+        w.party_state_mut().selection.put(&selected);
         assert_eq!(common_effect_flags(&w, None), answer, "{case}");
     }
 }

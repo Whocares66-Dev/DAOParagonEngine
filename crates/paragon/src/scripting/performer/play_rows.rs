@@ -670,7 +670,7 @@ pub(in crate::scripting) fn idle_twitch(
     let frame_ms = paragon_core::ai::ai_slice::ms_of(dt);
     let w = rules::rules_mut(world);
     let party = paragon_core::animation::idle_twitch::Party {
-        controlled: paragon_core::game::party::selection::controlled(w),
+        controlled: paragon_core::game::party::selection::controlled(w.party_state()),
         mode: w.game_mode_controller().mode(),
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).

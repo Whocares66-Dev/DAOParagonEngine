@@ -294,7 +294,7 @@ where
     S: Fn(usize, u32) -> Option<String>,
 {
     let (tags, int, text) = find(table)?;
-    let leader = crate::game::party::membership::leader(world);
+    let leader = crate::game::party::membership::leader(world.party_state());
     let entries = crate::game_modes::screens::picker_pool(world)
         .into_iter()
         .map(|creature| {

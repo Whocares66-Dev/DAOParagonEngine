@@ -338,7 +338,7 @@ fn bump_level(world: &World, tables: &dyn Data, o: u32) -> i32 {
 /// an active party member or a non-party follower, as its last update made it) with no command queued (+0x2D4)
 /// whose current command is none, a Wait or a PlayAnimation, unless it is the controlled creature in combat.
 pub fn pushable(world: &World, b: u32, in_combat: &dyn Fn(&World, u32) -> bool) -> bool {
-    if b == selection::controlled(world) && in_combat(world, b) {
+    if b == selection::controlled(world.party_state()) && in_combat(world, b) {
         return false;
     }
     if !creature_update::party_byte(world, b) {
@@ -423,7 +423,7 @@ pub fn judge(
 ) -> Verdict {
     let mover_in_party = creature_update::party_byte(game.world, mover);
     let mover_bump = bump_level(game.world, game.tables(), mover);
-    let controlled = selection::controlled(game.world);
+    let controlled = selection::controlled(game.world.party_state());
     let mut blocked = false;
     for &b in list {
         if ghost(game.world, b) {
@@ -464,7 +464,7 @@ pub fn react(world: &mut World, blocked: &mut Blocked, mover: u32, list: &[u32])
     }
     let wait = |world: &mut World| Blocked::Waiting(world.random.random_wait_ms());
     if membership::in_party(world, mover) && membership::in_party(world, b) {
-        let controlled = selection::controlled(world);
+        let controlled = selection::controlled(world.party_state());
         *blocked = if mover == controlled {
             Blocked::Repath
         } else if b == controlled {

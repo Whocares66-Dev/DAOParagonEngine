@@ -880,7 +880,7 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
                 object: id,
                 placeable,
                 allowed,
-                party_controlled: id == paragon_core::game::party::selection::controlled(w),
+                party_controlled: id == paragon_core::game::party::selection::controlled(w.party_state()),
                 stealthed: w.creature(id).is_some_and(|o| o.concealment.stealth_mode != 0),
                 appearance: w.model_state(id).map_or(0, |o| o.appearance),
                 hit,

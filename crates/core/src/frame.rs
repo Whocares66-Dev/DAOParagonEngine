@@ -503,7 +503,7 @@ fn blocks(world: &World, id: u32) -> Turn {
         ambient: crate::game::creature_update::ambient_branch(world, id),
         combatant_block,
         statue_block: combatant_block && creature.is_none_or(|c| !c.statue.is_statue), // 0x006BE7A9 `CMP byte [ESI+0xC94], 0`
-        controlled: crate::game::party::selection::controlled(world) == id,
+        controlled: crate::game::party::selection::controlled(world.party_state()) == id,
     }
 }
 

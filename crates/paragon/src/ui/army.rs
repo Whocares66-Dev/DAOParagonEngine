@@ -21,7 +21,6 @@
 //! - The movie clears `NewActionSet` (after its intro) and an action's `Updated` (a rollover) by writing them; the writes
 //!   are taken back into the script world by core's `take_movie_writes`, and the view is core's `ArmyView::of`.
 
-use crate::scripting::rules;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 
@@ -29,15 +28,19 @@ use paragon_core::gui::panels::army::{ArmyView, take_movie_writes};
 
 /// The bar's data from the script world each frame: the action table read where it is not yet, the movie's writes
 /// taken back, the view for the tokens.
-pub(crate) fn sync(tree: Res<SharedTree>, mut state: rules::StateMut, install: Res<crate::world::level::Install>) {
-    if state.plot_actions.table.is_empty() {
+pub(crate) fn sync(
+    tree: Res<SharedTree>,
+    mut plots: ResMut<paragon_core::world::plots::Plots>,
+    install: Res<crate::world::level::Install>,
+) {
+    if plots.actions.table.is_empty() {
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
-        state.plot_actions.load_army_infos_from_gda(&data);
+        plots.actions.load_army_infos_from_gda(&data);
     }
     let mut t = tree.0.lock().unwrap();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
-    take_movie_writes(&mut t, &mut state.plot_actions);
-    let view = ArmyView::of(&state.plot_actions);
+    take_movie_writes(&mut t, &mut plots.actions);
+    let view = ArmyView::of(&plots.actions);
     if t.army.as_ref() != Some(&view) {
         t.army = Some(view);
     }

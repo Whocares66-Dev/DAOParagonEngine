@@ -130,7 +130,7 @@ fn the_load_events_come_from_the_controlled_creature() {
             let (mut w, hero, other, area) = at_the_load_steps();
             let who = [hero, other, gone(&mut w, area)];
             let ids: Vec<u32> = row.selection.iter().map(|&i| who[i]).collect();
-            w.party_state.selection.put(&ids);
+            w.party_state_mut().selection.put(&ids);
             // With nobody controlled the steps have no area to queue the load exits to: the special alone is raised.
             if row.creator.is_some() {
                 area_load_steps(&mut w, saved);
@@ -185,7 +185,7 @@ fn with_nobody_controlled_in_an_area_the_load_steps_raise_nothing() {
             let (mut w, hero, _, area) = at_the_load_steps();
             let who = [hero, gone(&mut w, area)];
             let ids: Vec<u32> = row.selection.iter().map(|&i| who[i]).collect();
-            w.party_state.selection.put(&ids);
+            w.party_state_mut().selection.put(&ids);
             if row.hero_left {
                 leave(&mut w, hero);
                 due(&mut w); // the area's EXIT the leaving queued
@@ -222,7 +222,7 @@ fn the_area_object_keeps_what_the_file_declared() {
     let id = crate::world::area::add_area_object(&mut w, None, "area", "script", declared, None);
     crate::world::area::enter_area(&mut w, id);
     assert_eq!(script_of(&w, id), "script");
-    assert_eq!(w.declared_vars[&id].ints["X"], 7);
+    assert_eq!(w.declared_vars(id).unwrap().ints["X"], 7);
     assert_eq!(area_of(&w, w.hero()), id);
 }
 

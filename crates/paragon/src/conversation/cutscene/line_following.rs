@@ -120,7 +120,8 @@ fn follow_with(
                 let place = |id: u32| rules.place(id).map(|o| o.position.glam());
                 // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
                 // (SetStageByTag 0x007D2AA0).
-                let hero = place(paragon_core::game::party::membership::leader(rules)).unwrap_or(Vec3::ZERO);
+                let hero =
+                    place(paragon_core::game::party::membership::leader(rules.party_state())).unwrap_or(Vec3::ZERO);
                 let speaker = place(paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag));
                 // `GameModeDialog::ShowLine`'s CALL to `SetStageByTag` (0x0068E584).
                 let set_stage = set_stage_by_tag(stage_name, at_speaker, f.shown.0.as_ref(), hero, speaker);
@@ -220,13 +221,9 @@ fn follow_with(
                 z: turn.z,
                 w: turn.w,
             };
-            seam::rules_mut(world)
-                .keep_out
-                .from_stage(paragon_core::conversation::cutscene::actor_list::stage_bounds(
-                    &points,
-                    at.core(),
-                    turn,
-                ));
+            seam::rules_mut(world).conversation_state_mut().keep_out.from_stage(
+                paragon_core::conversation::cutscene::actor_list::stage_bounds(&points, at.core(), turn),
+            );
         }
         cutscenes.playing = Some(playing);
     }
@@ -242,7 +239,7 @@ fn follow_with(
         let speaker =
             paragon_core::conversation::tags::speaker_of(state, *owner, line.speaker.as_deref().unwrap_or_default());
         let partner = paragon_core::game_modes::staging::partner_is(
-            paragon_core::game::party::selection::controlled(state),
+            paragon_core::game::party::selection::controlled(state.party_state()),
             *owner,
             state.hero(),
             paragon_core::scripting::value::OBJECT_INVALID,
@@ -251,7 +248,10 @@ fn follow_with(
         // 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
         if let (Some(speaker), Some(partner)) = (state.place(speaker), state.place(partner)) {
             let (speaker, partner) = (speaker.position, partner.position);
-            seam::rules_mut(world).keep_out.around(speaker, partner);
+            seam::rules_mut(world)
+                .conversation_state_mut()
+                .keep_out
+                .around(speaker, partner);
         }
         if let Some(participants) = dialogue.participants_mut() {
             let state = seam::rules_mut(world);

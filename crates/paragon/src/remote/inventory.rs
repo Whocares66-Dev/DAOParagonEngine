@@ -75,7 +75,7 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 s.set_markdown(percent);
             }
         }
-        let buyer = paragon_core::game::party::selection::controlled(f.game.world);
+        let buyer = paragon_core::game::party::selection::controlled(f.game.world.party_state());
         let sold = sell.map(|i| {
             format!(
                 "{:?}",
@@ -164,7 +164,7 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let o = match param(&params, "tag").and_then(Value::as_str) {
         Some(t) => object_of(world, t)?,
-        None => paragon_core::game::party::selection::controlled(rules::rules(world)),
+        None => paragon_core::game::party::selection::controlled(rules::rules(world).party_state()),
     };
     scripts(world, |script, install, cache, talks| {
         if let Some(set) = param(&params, "set") {
@@ -312,7 +312,7 @@ pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
         Some(v) if !selected => Some(who(world, v)?),
         _ => None,
     };
-    let to_default = paragon_core::game::party::selection::controlled(rules::rules(world));
+    let to_default = paragon_core::game::party::selection::controlled(rules::rules(world).party_state());
     if into.is_none() && to_default == paragon_core::scripting::value::OBJECT_INVALID {
         return Err(bad("nobody is controlled, give `into`"));
     }

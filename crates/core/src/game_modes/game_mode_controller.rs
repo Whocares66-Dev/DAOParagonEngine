@@ -428,7 +428,7 @@ impl World {
     pub fn mark_cutscene_finished(&mut self) -> bool {
         let cutscene = self.game_mode_controller().current == GameMode::Cutscene;
         if cutscene {
-            self.cutscene_mode.mark_finished();
+            self.conversation_state_mut().cutscene_mode.mark_finished();
         }
         cutscene
     }
@@ -469,7 +469,7 @@ impl World {
         match self.game_mode_controller().current {
             GameMode::Gui => self.modes.gui.finished,
             GameMode::Dialog => self.modes.dialog.finished,
-            GameMode::Cutscene => self.cutscene_mode.is_finished(),
+            GameMode::Cutscene => self.conversation_state().cutscene_mode.is_finished(),
             GameMode::Movie => !ui.movie.active,
             GameMode::CharGen => ui.chargen.finished,
             GameMode::PartyPicker => ui.picker_finished,
@@ -566,11 +566,12 @@ impl World {
             Some(crate::gui::ModeData::Loading(request)) => self.accept_loading(request),
             Some(crate::gui::ModeData::Conversation(conversation)) => host.accept_conversation(self, conversation),
             Some(crate::gui::ModeData::Cutscene { name, replacements }) => {
-                self.cutscene_mode
-                    .accept(crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
+                self.conversation_state_mut().cutscene_mode.accept(
+                    crate::conversation::cutscene::cutscene_mode::CutsceneRequest {
                         name,
                         pairs: replacements,
-                    });
+                    },
+                );
                 true
             }
             None => true,

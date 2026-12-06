@@ -100,7 +100,7 @@ fn a_lines_speaker_is_the_active_object_of_its_tag_or_the_owner() {
         world.add(ObjectType::Creature, "", "u", area, Vec3::new(0.5, 0.0, 0.0));
         let expected = match who {
             Who::Owner => owner,
-            Who::Leader => leader(&world),
+            Who::Leader => leader(world.party_state()),
             Who::Guard => guard,
             Who::FarGuard => far.unwrap(),
             Who::Other | Who::Follower | Who::Nobody => unreachable!("{case}"),
@@ -163,7 +163,7 @@ fn a_lines_listener_is_the_active_object_of_its_tag_or_the_other_party() {
         let expected = match who {
             Who::Owner => owner,
             Who::Other => other,
-            Who::Leader => leader(&world),
+            Who::Leader => leader(world.party_state()),
             Who::Guard => guard,
             Who::Nobody => OBJECT_INVALID,
             Who::Follower | Who::FarGuard => unreachable!("{case}"),
@@ -188,7 +188,7 @@ fn owner_and_player_name_the_owner_and_the_leader() {
     let (mut world, owner, _, decoys) = party_world(&["OWNER", PLAYER_TAG]);
     let area = world.place(decoys[0]).unwrap().area;
     let sign = world.add(ObjectType::Placeable, "sign", "s", area, Vec3::ZERO);
-    let hero = leader(&world);
+    let hero = leader(world.party_state());
     // (case, the tag, the owner given, who it names)
     let rows = [
         ("OWNER: a creature owner", "OWNER", owner, Some(owner)),
@@ -213,7 +213,7 @@ fn owner_and_player_name_the_owner_and_the_leader() {
 #[test]
 fn a_hench_colon_tag_names_a_party_member_after_the_leader() {
     let (world, owner, follower, _) = party_world(&["stranger"]);
-    let hero_tag = world.get(leader(&world)).unwrap().tag.clone();
+    let hero_tag = world.get(leader(world.party_state())).unwrap().tag.clone();
     // (case, the tag, the owner, the index a cut gives, who it names)
     let rows = [
         ("a member's tag", "HENCH:follower".to_string(), owner, 0, Some(follower)),
@@ -304,7 +304,7 @@ fn a_henchman_tag_names_the_party_member_at_its_place() {
         let given = if owner_is_follower { follower } else { owner };
         let expected = match who {
             Who::Follower => Some(follower),
-            Who::Leader => Some(leader(&world)),
+            Who::Leader => Some(leader(world.party_state())),
             Who::Nobody => None,
             Who::Owner | Who::Other | Who::Guard | Who::FarGuard => unreachable!("{case}"),
         };
@@ -385,7 +385,7 @@ fn an_objects_tag_names_its_nearest_object_to_the_owner_or_the_leader() {
     let sleeper = world.add(ObjectType::Creature, "sleeper", "s", here, Vec3::new(1.0, 0.0, 0.0));
     world.activity_mut(sleeper).unwrap().active = false;
     let sign = world.add(ObjectType::Placeable, "sign", "sign", here, Vec3::new(9.0, 0.0, 0.0));
-    let hero = leader(&world);
+    let hero = leader(world.party_state());
     world.put_in_area(hero, here);
     world.place_mut(hero).unwrap().position = Vec3::new(1.5, 0.0, 0.0);
     // (case, the tag, the owner, inactive ones included, who it names)

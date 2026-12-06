@@ -1137,7 +1137,7 @@ mod items_tests {
 
         let mut r = Rig::new();
         r.training(1069, None);
-        r.w.party_state.selection.put(&[]);
+        r.w.party_state_mut().selection.put(&[]);
         r.w.set_paused(true);
         assert!(r.with(|f| f.user_set_paused(false)));
         assert_eq!(

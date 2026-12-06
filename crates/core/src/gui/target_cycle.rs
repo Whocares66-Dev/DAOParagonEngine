@@ -129,7 +129,8 @@ pub fn get_targeting_start_object_id(
     can_glow: impl FnOnce(u32, &crate::world::state::object::Object) -> bool,
 ) -> Option<u32> {
     let live_pending = pending.filter(|&id| world.get(id).is_some_and(|o| can_glow(id, o)) && !world.is_dead(id));
-    let controlled = Some(crate::game::party::selection::controlled(world)).filter(|&id| world.get(id).is_some());
+    let controlled =
+        Some(crate::game::party::selection::controlled(world.party_state())).filter(|&id| world.get(id).is_some());
     live_pending.or(selected).or(controlled)
 }
 
@@ -388,7 +389,7 @@ mod tests {
         w.add(ObjectType::Creature, "h", "h", a, Vec3::ZERO);
         assert!(!AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
         // Nobody controlled, as before anyone is selected.
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert!(AreaObjectsIterator::new(&w).collect_candidates(&w).is_empty());
     }
 
@@ -518,7 +519,7 @@ mod tests {
         use crate::world::state::object::ObjectType;
         let mut w = crate::world::World::default();
         let hero = w.hero();
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         w.set_dead_for_test(hero, false);
         let pending = w.add(ObjectType::Creature, "p", "p", 0, Vec3::ZERO);
         w.set_dead_for_test(pending, false);
@@ -617,7 +618,7 @@ mod tests {
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_is_none_with_nobody_controlled() {
         let (mut w, _, pending) = targeting_world();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert_eq!(get_targeting_start_object_id(&w, None, None, |_, _| true), None);
         w.set_dead_for_test(pending, true);
         assert_eq!(
@@ -630,10 +631,10 @@ mod tests {
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_changes_nothing() {
         let (w, hero, pending) = targeting_world();
-        let before = w.party_state.selection.ids().to_vec();
+        let before = w.party_state().selection.ids().to_vec();
         get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
-        assert_eq!(w.party_state.selection.ids(), before);
-        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        assert_eq!(w.party_state().selection.ids(), before);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     }
 
     /// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,
@@ -747,7 +748,7 @@ mod tests {
         let mut selected = None;
         handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
         assert_eq!(selected, Some(hero), "the controlled creature");
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         let mut selected = None;
         handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
         assert_eq!(selected, None, "none");
@@ -831,7 +832,7 @@ mod tests {
         let mut selected = None;
         handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
         assert_eq!(selected, Some(hero), "the controlled creature");
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         let mut selected = None;
         handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
         assert_eq!(selected, None, "none");

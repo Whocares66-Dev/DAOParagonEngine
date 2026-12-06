@@ -3272,7 +3272,7 @@ mod tests {
 
         let (mut w, _) = lod_world(0);
         w.layout_origin = Some(Vec3::new(1.0, 2.0, 3.0));
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert_eq!(update_origin(&w), None, "no controlled creature");
     }
 

@@ -668,7 +668,7 @@ mod tests {
         let area = w.place(hero).map_or(0, |o| o.area);
         let stranger = w.add(ObjectType::Creature, "s", "s", area, crate::math::Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         crate::test_support::set_health(&mut w, hero, 10.0);
         crate::test_support::set_health(&mut w, stranger, 10.0);
         (w, hero, stranger)
@@ -733,7 +733,7 @@ mod tests {
     #[test]
     fn pick_under_cursor_0x0070eaa0_an_aim_at_the_ground_passes_over_an_invalid_target() {
         let (w, hero, _) = with_stranger();
-        let controlled = crate::game::party::selection::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(w.party_state());
         assert_eq!(controlled, hero);
         let aimed = |target_type| creature_verdict(&w, controlled, OBJECT_INVALID, target_type, || false);
         assert!(!crate::gui::explore_targeting::valid_target(

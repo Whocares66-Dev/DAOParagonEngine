@@ -65,7 +65,7 @@ pub(super) fn quickbars_update(world: &mut World) {
     }
     let w = rules::rules_mut(world);
     w.interface_mut().selected_char =
-        Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w)));
+        Some(selected.unwrap_or_else(|| paragon_core::game::party::selection::controlled(w.party_state())));
     use paragon_core::gui::GameMode;
     if !matches!(
         w.game_mode_controller().mode(),
@@ -82,8 +82,11 @@ pub(super) fn quickbars_update(world: &mut World) {
 pub(super) struct SelectionChanged;
 
 /// Sends [`SelectionChanged`] once for the selection edits core has made since the last frame.
-pub(super) fn announce_selection_change(mut state: rules::StateMut, mut changed: MessageWriter<SelectionChanged>) {
-    if state.party_state.selection.take_changed() {
+pub(super) fn announce_selection_change(
+    mut party: ResMut<paragon_core::game::party::PartyData>,
+    mut changed: MessageWriter<SelectionChanged>,
+) {
+    if party.selection.take_changed() {
         changed.write(SelectionChanged);
     }
 }
@@ -131,8 +134,8 @@ pub(super) fn refresh_tree(
     let mut tree = tree.0.lock().unwrap();
     tree.hero = w.hero();
     tree.partyless = w.get(w.party()).is_none();
-    if tree.names != w.party_state.names {
-        tree.names.clone_from(&w.party_state.names);
+    if tree.names != w.party_state().names {
+        tree.names.clone_from(&w.party_state().names);
     }
     // The area's display name: the .are's own Name field, a strref in the talk table (lib-agent-2); -1, 0 or a failed
     // lookup is "", with no fallback to the tag.
@@ -371,7 +374,7 @@ pub(super) fn refresh_tree(
         .playing
         .as_ref()
         .filter(|p| !p.is_line_cut())
-        .and_then(|_| w.cutscene_mode.subtitle().shown(tree.subtitles))
+        .and_then(|_| w.conversation_state().cutscene_mode.subtitle().shown(tree.subtitles))
         .and_then(|id| talks.string(id))
         .unwrap_or_default();
     // PARAGON_GUI_TEXT=<text, with \r and \n written out>: the fixed tooltip's text, for looking at how a movie draws one.
@@ -525,7 +528,7 @@ pub(super) fn refresh_tree(
     if tree.module_name != module_name {
         tree.module_name = module_name;
     }
-    let controlled = paragon_core::game::party::selection::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     tree.in_camp = paragon_core::game::party::membership::in_camp(w);
     // A selection's change makes the screens' creature the controlled one (`CCParty::OnSelectionChanged` 0x00637220).
     let selection_now = paragon_core::game::party::selection::selection(w);
@@ -569,12 +572,12 @@ pub(super) fn refresh_tree(
     }
     // The party's inventory, for the item list and `IsCommandValid`'s.
     tree.selection = selection_now;
-    tree.hold = w.party_state.hold;
-    tree.quickbar_locked = w.party_state.quickbar_locked;
-    tree.quickbar_expand = w.party_state.quickbar_expand;
+    tree.hold = w.party_state().hold;
+    tree.quickbar_locked = w.party_state().quickbar_locked;
+    tree.quickbar_expand = w.party_state().quickbar_expand;
     tree.map_zoom = w.interface().map_zoom;
     tree.legend_visible = w.interface().legend_visible;
-    tree.sort = w.party_state.backpack_sort;
+    tree.sort = w.party_state().backpack_sort;
     // The selected creature's quickbar (`SetSelectedChar` 0x0060C830 rebuilds it, 0x0071D4A0; the controlled one but for the
     // screens' arrows): its current bar's slots, as the party data's QuickSlots list is rebuilt from the
     // bar (0x0062E680: entry n of the list is the current bar's slot n, none for an empty one; read for #196), each slot's

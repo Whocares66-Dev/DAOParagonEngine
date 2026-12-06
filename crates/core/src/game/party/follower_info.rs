@@ -98,7 +98,7 @@ impl FollowerInfo {
 
 /// A creature's follower record, none outside the pool.
 pub fn record(world: &World, o: u32) -> Option<&FollowerInfo> {
-    world.party_state.membership.record(o)
+    world.party_state().membership.record(o)
 }
 
 /// `ScriptBackend::ForScript_SetFollowerSubState` (0x00632880): the record's sub-state made the value given, any int
@@ -106,7 +106,7 @@ pub fn record(world: &World, o: u32) -> Option<&FollowerInfo> {
 /// (0x0065EAB5) and by a creature's load (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC1B, after its follower state is
 /// restored, so a creature the save left outside the pool keeps none).
 pub fn for_script_set_follower_sub_state(world: &mut World, o: u32, sub_state: i32) {
-    if let Some(r) = world.party_state.membership.record_mut(o) {
+    if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.sub_state = sub_state;
     }
 }
@@ -120,7 +120,7 @@ pub fn for_script_get_follower_sub_state(world: &World, o: u32) -> i32 {
 /// with no record nothing is written and none is made (0x00632993). The script command passes its int's `SETNZ`
 /// (0x0065EBA4), a creature's load its saved byte's (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEC47).
 pub fn for_script_set_follower_locked(world: &mut World, o: u32, locked: bool) {
-    if let Some(r) = world.party_state.membership.record_mut(o) {
+    if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.locked = locked;
     }
 }
@@ -134,7 +134,7 @@ pub fn for_script_is_follower_locked(world: &World, o: u32) -> bool {
 /// (0x00632A75); with no record nothing is written and none is made (0x00632A63). The script command passes its int's
 /// non-zero, a creature's load its saved byte's (`SETNZ` at 0x006BEC7B).
 pub fn for_script_set_follow_party_leader(world: &mut World, o: u32, follow: bool) {
-    if let Some(r) = world.party_state.membership.record_mut(o) {
+    if let Some(r) = world.party_state_mut().membership.record_mut(o) {
         r.follows_leader = follow;
     }
 }

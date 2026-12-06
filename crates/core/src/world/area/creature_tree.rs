@@ -260,7 +260,7 @@ pub fn rebuild_creature_trees(world: &mut World, view: &dyn Fn(&World, u32, u32)
     }
     world.scene_creatures = SceneCreatures(scenes);
     let Some(area) = world
-        .place(crate::game::party::selection::controlled(world))
+        .place(crate::game::party::selection::controlled(world.party_state()))
         .map(|o| o.area)
     else {
         return; // no controlled creature's area: no rebuild (0x00686C31)

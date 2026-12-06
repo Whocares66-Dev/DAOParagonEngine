@@ -217,7 +217,7 @@ pub fn quickbar(
     talks: &crate::conversation::dialogue::talks::Talks,
     w: &paragon_core::world::World,
 ) -> Vec<QuickSlot> {
-    let controlled = paragon_core::game::party::selection::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     let Some(bar) = w.interface().quickbars.get(&controlled) else {
         return Vec::new();
     };
@@ -302,7 +302,7 @@ fn quickbar_keys(
     rules::with_scripts(world, |w, install, cache, talks| {
         let Some(talks) = talks else { return };
         // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
-        let caster = paragon_core::game::party::selection::controlled(w);
+        let caster = paragon_core::game::party::selection::controlled(w.party_state());
         let selected = w.input().explore.selected_target;
         let Some(s) = quickbar(install, talks, w).into_iter().find(|s| s.slot == slot as i32) else {
             return;

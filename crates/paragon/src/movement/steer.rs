@@ -167,7 +167,7 @@ pub(crate) fn drive_leader(
         // `ReadInput` (0x00763A00): the controlled creature's effects' flags (`GetEffectsFlags` 0x00A64740), none without a
         // script object; input 14 is the act button as `look` reads it.
         let flags = object.map_or(0, |o| paragon_core::game::effects::queries::effects_flags(w, tables, o));
-        let run = w.party_state.run;
+        let run = w.party_state().run;
         let (direction, camera, yaw, turn) = {
             let Ok(mut scene) = app.get_mut(world) else {
                 return;

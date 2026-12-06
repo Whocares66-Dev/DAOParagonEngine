@@ -75,7 +75,7 @@ fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, 
 
 /// The instance a creature holds for an ability and an item tag (`HasItemAbilitySource` 0x0062AA20 without an item id).
 pub fn instance_of<'a>(world: &'a World, who: u32, ability: i32, tag: &str) -> Option<&'a ItemInstance> {
-    find(world.party_state.item_abilities.get(&who)?, ability, tag)
+    find(world.party_state().item_abilities.get(&who)?, ability, tag)
 }
 
 /// `AbilityChains::CreateAbilityInstance(ability, 0, tag, resref)` (0x0062D960, its one caller the quickbar's rebuild
@@ -85,7 +85,7 @@ pub fn instance_of<'a>(world: &'a World, who: u32, ability: i32, tag: &str) -> O
 /// slot's template, which the interface reads from the slot.
 pub(crate) fn create_ability_instance(world: &mut World, who: u32, ability: i32, tag: &str) {
     world
-        .party_state
+        .party_state_mut()
         .item_abilities
         .entry(who)
         .or_default()
@@ -152,7 +152,7 @@ fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how
 /// dev/ledger_notes.csv.
 pub(crate) fn add_or_update_instance(world: &mut World, creature: u32, ability: i32, item: Option<(u32, &str)>) {
     add_or_update(
-        world.party_state.item_abilities.entry(creature).or_default(),
+        world.party_state_mut().item_abilities.entry(creature).or_default(),
         ability,
         item,
     );
@@ -166,7 +166,7 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
     if !crate::gui::quickbar::has_party_data(world, creature) {
         return;
     }
-    let found = world.party_state.item_abilities.get(&creature).and_then(|l| {
+    let found = world.party_state().item_abilities.get(&creature).and_then(|l| {
         l.iter()
             .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
     });
@@ -179,7 +179,7 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
     if !slotted {
         crate::gui::quickbar::remove_quickslots_for(world, creature, ability, Some(tag));
     }
-    if let Some(l) = world.party_state.item_abilities.get_mut(&creature) {
+    if let Some(l) = world.party_state_mut().item_abilities.get_mut(&creature) {
         if slotted {
             l[at].item = crate::scripting::value::OBJECT_INVALID;
         } else {
@@ -246,7 +246,7 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
     if who == hero {
         return;
     }
-    let Some(from) = world.party_state.item_abilities.get(&hero).cloned() else {
+    let Some(from) = world.party_state().item_abilities.get(&hero).cloned() else {
         return;
     };
     for i in from {
@@ -271,7 +271,7 @@ pub(crate) fn on_join_pool(world: &mut World, who: u32) {
 /// three chains) take the party data's members out of the stats' attribute map; there is no such map here, the interface
 /// tree reading each from the state this removes.
 pub(crate) fn on_leave_pool(world: &mut World, who: u32) {
-    world.party_state.item_abilities.remove(&who);
+    world.party_state_mut().item_abilities.remove(&who);
     world.interface_mut().quickbars.remove(&who);
     world.interface_mut().auto_level_up.remove(&who);
     if let Some(o) = world.properties_mut(who) {

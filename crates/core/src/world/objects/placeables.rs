@@ -567,7 +567,7 @@ pub fn update_ai_level(world: &mut World, o: u32) {
     let Some(_) = world.get(o).filter(|p| p.kind == ObjectType::Placeable) else {
         return;
     };
-    let controlled = selection::controlled(world);
+    let controlled = selection::controlled(world.party_state());
     let area = world.place(o).map(|at| at.area);
     let in_controlled_area = world.place(controlled).is_some_and(|c| Some(c.area) == area);
     let active = world.activity(o).is_some_and(|a| a.active);

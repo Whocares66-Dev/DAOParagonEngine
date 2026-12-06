@@ -769,9 +769,9 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
     w.switch_mode_at_once(GameMode::Dialog, true);
     w.insert_frozen(a);
     w.insert_scene_bound(a);
-    w.conversation_ending = true;
+    w.conversation_state_mut().ending = true;
     assert!(!w.is_participant(a) && !w.object_in_dialog_or_cutscene(a), "deleted");
-    w.conversation_ending = false;
+    w.conversation_state_mut().ending = false;
     assert!(w.is_participant(a));
     let mut during = None;
     w.leave_dialogue_with(|w| during = Some((w.is_participant(a), w.object_in_dialog_or_cutscene(a))));

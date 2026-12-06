@@ -30,9 +30,9 @@ fn named(resref: &str, title: Option<u32>, text: u32) -> JournalEntry {
 /// A world whose journal holds these quests in progress, completed and waiting.
 fn journal_world(in_progress: Vec<JournalEntry>, completed: Vec<JournalEntry>, orphans: Vec<JournalEntry>) -> World {
     let mut w = World::default();
-    w.journal.in_progress = in_progress;
-    w.journal.completed = completed;
-    w.journal.orphans = orphans;
+    w.plots_mut().journal.in_progress = in_progress;
+    w.plots_mut().journal.completed = completed;
+    w.plots_mut().journal.orphans = orphans;
     w
 }
 
@@ -73,7 +73,7 @@ fn an_entry_is_found_by_its_name_the_first_match() {
         let listed = case.listed.iter().map(|&(r, t)| named(r, t, 0)).collect();
         let mut w = journal_world(listed, Vec::new(), Vec::new());
         file(&mut w, named(case.key.0, case.key.1, 7));
-        let texts: Vec<Option<u32>> = w.journal.in_progress.iter().map(|e| e.text).collect();
+        let texts: Vec<Option<u32>> = w.plots().journal.in_progress.iter().map(|e| e.text).collect();
         assert_eq!(texts, case.texts, "{}", case.name);
     }
 }
@@ -88,11 +88,14 @@ fn an_entry_whose_name_is_completed_files_nothing() {
     file(&mut w, named("q", Some(1), 7));
     assert!(listed(&w).is_empty());
     assert_eq!(
-        (w.journal.completed[0].text, w.journal.completed[0].updated),
+        (
+            w.plots().journal.completed[0].text,
+            w.plots().journal.completed[0].updated
+        ),
         (Some(0), false)
     );
-    assert_eq!(w.journal.active_quest, "");
-    assert_eq!(w.journal.orphans, [waiting_part]);
+    assert_eq!(w.plots().journal.active_quest, "");
+    assert_eq!(w.plots().journal.orphans, [waiting_part]);
 }
 
 /// When an entry's name is in PlotList, the journal shall immediately give that entry the new text and Updated, and keep
@@ -118,7 +121,7 @@ fn an_entry_whose_name_is_listed_takes_the_text_alone() {
         updated: true,
         ..listed_entry
     };
-    assert_eq!(w.journal.in_progress, [want]);
+    assert_eq!(w.plots().journal.in_progress, [want]);
     assert_eq!(waiting(&w), ["part"]);
 }
 
@@ -139,7 +142,7 @@ fn a_new_entry_is_appended_with_the_fields_given() {
     };
     let mut w = journal_world(vec![named("first", None, 0)], Vec::new(), Vec::new());
     file(&mut w, given.clone());
-    assert_eq!(w.journal.in_progress[1], given);
+    assert_eq!(w.plots().journal.in_progress[1], given);
 }
 
 /// When a new entry's parent is a heading in PlotGroups, in any case, the journal shall immediately file it under that
@@ -162,13 +165,13 @@ fn a_heading_parent_files_the_entry_under_it_and_numbers_it() {
     ];
     for case in cases {
         let mut w = World::default();
-        w.journal.add_plot_group("grp", 0);
+        w.plots_mut().journal.add_plot_group("grp", 0);
         let mut quest = child("q", case.parent);
         quest.group = case.group.into();
         file(&mut w, quest);
-        let e = &w.journal.in_progress[0];
+        let e = &w.plots().journal.in_progress[0];
         assert_eq!((&*e.parent, &*e.group), case.filed, "{}", case.name);
-        assert_eq!(w.journal.groups[0].priority, case.priority, "{}", case.name);
+        assert_eq!(w.plots().journal.groups[0].priority, case.priority, "{}", case.name);
     }
 }
 
@@ -179,7 +182,7 @@ fn the_first_entry_filed_is_the_active_quest() {
     let mut w = World::default();
     file(&mut w, entry("a", ""));
     file(&mut w, entry("b", ""));
-    assert_eq!(w.journal.active_quest, "a");
+    assert_eq!(w.plots().journal.active_quest, "a");
 }
 
 /// After a new entry is filed, the journal shall immediately file each waiting part whose parent is its resref, A-Z of
@@ -238,8 +241,8 @@ fn a_new_entry_sweeps_its_waiting_parts_after_it() {
         updated: true,
         ..held
     };
-    assert_eq!(w.journal.in_progress, [entry("q", ""), swept]);
-    assert_eq!(w.journal.orphans, [other]);
+    assert_eq!(w.plots().journal.in_progress, [entry("q", ""), swept]);
+    assert_eq!(w.plots().journal.orphans, [other]);
 }
 
 /// When the sweep files a waiting part, the journal shall in this order: file it by its own name, then take it off the
@@ -273,10 +276,13 @@ fn the_sweep_files_each_part_by_its_name_then_passes_the_index_on() {
     assert!(waiting(&w).is_empty());
     assert_eq!(listed(&w), ["listed", "q"]);
     assert_eq!(
-        (w.journal.in_progress[0].text, w.journal.in_progress[0].updated),
+        (
+            w.plots().journal.in_progress[0].text,
+            w.plots().journal.in_progress[0].updated
+        ),
         (Some(7), true)
     );
-    assert_eq!((done(&w), w.journal.completed[0].text), (vec!["done"], None));
+    assert_eq!((done(&w), w.plots().journal.completed[0].text), (vec!["done"], None));
 }
 
 /// If the quest to complete is not in PlotList by its resref exactly, then the journal shall immediately change nothing
@@ -284,12 +290,12 @@ fn the_sweep_files_each_part_by_its_name_then_passes_the_index_on() {
 #[test]
 fn completing_a_quest_not_listed_changes_nothing() {
     let mut w = journal_world(vec![entry("q", "")], Vec::new(), Vec::new());
-    w.journal.active_quest = "q".into();
-    let before = w.journal.in_progress.clone();
+    w.plots_mut().journal.active_quest = "q".into();
+    let before = w.plots().journal.in_progress.clone();
     complete(&mut w, "Q", true);
     complete(&mut w, "missing", true);
-    assert_eq!((w.journal.in_progress.clone(), done(&w).len()), (before, 0));
-    assert_eq!(w.journal.active_quest, "q");
+    assert_eq!((w.plots().journal.in_progress.clone(), done(&w).len()), (before, 0));
+    assert_eq!(w.plots().journal.active_quest, "q");
     assert!(completions(&w).is_empty());
 }
 
@@ -357,6 +363,7 @@ fn completing_a_quest_marks_it_and_clears_updated_on_what_moves() {
     let mut w = journal_world(in_progress, Vec::new(), Vec::new());
     complete(&mut w, "q", false);
     let flags: Vec<(&str, bool, bool)> = w
+        .plots()
         .journal
         .completed
         .iter()
@@ -377,14 +384,14 @@ fn completing_a_part_only_marks_it() {
         Vec::new(),
         Vec::new(),
     );
-    w.journal.active_quest = "sub".into();
+    w.plots_mut().journal.active_quest = "sub".into();
     complete(&mut w, "sub", true);
     complete(&mut w, "orphan", true);
     assert_eq!(listed(&w), ["q", "sub", "orphan"]);
-    let marks: Vec<bool> = w.journal.in_progress.iter().map(|e| e.completed).collect();
+    let marks: Vec<bool> = w.plots().journal.in_progress.iter().map(|e| e.completed).collect();
     assert_eq!(marks, [false, true, true]);
     assert!(done(&w).is_empty() && completions(&w).is_empty());
-    assert_eq!(w.journal.active_quest, "sub");
+    assert_eq!(w.plots().journal.active_quest, "sub");
 }
 
 /// When a listed quest with no parent is completed, the journal shall immediately clear the active quest only if it is
@@ -408,9 +415,9 @@ fn completing_a_quest_clears_the_active_quest_only_if_it_is_that_quest() {
             Vec::new(),
             Vec::new(),
         );
-        w.journal.active_quest = case.active.into();
+        w.plots_mut().journal.active_quest = case.active.into();
         complete(&mut w, "q", false);
-        assert_eq!(w.journal.active_quest, case.after, "{}", case.name);
+        assert_eq!(w.plots().journal.active_quest, case.after, "{}", case.name);
     }
 }
 
@@ -616,8 +623,13 @@ fn removing_a_quest_takes_it_from_the_three_lists() {
     for case in cases {
         let [in_progress, completed, orphans] = case.lists;
         let mut w = journal_world(in_progress, completed, orphans);
-        w.journal.active_quest = case.resref.into();
-        assert_eq!(w.journal.remove_plot(case.resref), case.answer, "{}", case.name);
+        w.plots_mut().journal.active_quest = case.resref.into();
+        assert_eq!(
+            w.plots_mut().journal.remove_plot(case.resref),
+            case.answer,
+            "{}",
+            case.name
+        );
         assert_eq!(
             [listed(&w), done(&w), waiting(&w)],
             case.after.map(<[&str]>::to_vec),
@@ -625,15 +637,17 @@ fn removing_a_quest_takes_it_from_the_three_lists() {
             case.name
         );
         assert_eq!(
-            w.journal.active_quest, case.resref,
+            w.plots().journal.active_quest,
+            case.resref,
             "{}: the active quest kept",
             case.name
         );
     }
     let mut w = journal_world(vec![entry("a", "first"), entry("a", "second")], Vec::new(), Vec::new());
-    w.journal.remove_plot("a");
+    w.plots_mut().journal.remove_plot("a");
     assert_eq!(
-        w.journal.in_progress[0].group, "second",
+        w.plots().journal.in_progress[0].group,
+        "second",
         "the second of the resref stays"
     );
 }
@@ -692,12 +706,12 @@ fn a_heading_is_added_once_and_renamed_after() {
 fn a_heading_takes_the_next_number_when_first_filed_under() {
     let grouped = |resref: &str, group: &str| child(resref, group);
     let mut w = World::default();
-    w.journal.add_plot_group("first", 101);
-    w.journal.add_plot_group("second", 102);
+    w.plots_mut().journal.add_plot_group("first", 101);
+    w.plots_mut().journal.add_plot_group("second", 102);
     file(&mut w, grouped("b", "second"));
     file(&mut w, grouped("a", "FIRST"));
     file(&mut w, grouped("c", "second"));
-    let numbers: Vec<u16> = w.journal.groups.iter().map(|g| g.priority).collect();
+    let numbers: Vec<u16> = w.plots().journal.groups.iter().map(|g| g.priority).collect();
     assert_eq!(
         numbers,
         [1, 0],

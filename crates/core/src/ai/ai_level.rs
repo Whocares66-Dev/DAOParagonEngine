@@ -40,7 +40,7 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
     let (Some(_), Some(c_place)) = (world.get(o), world.place(o)) else {
         return -1;
     };
-    if o == controlled(world) {
+    if o == controlled(world.party_state()) {
         return AI_CONTROLLED;
     }
     if world.creature(o).is_some_and(|cd| !cd.combat.state().is_out()) {
@@ -50,7 +50,7 @@ pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
         return AI_MEMBER;
     }
     if world
-        .place(controlled(world))
+        .place(controlled(world.party_state()))
         .is_some_and(|there| there.area == c_place.area)
     {
         return banded(world, o, 1);

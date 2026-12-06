@@ -56,10 +56,10 @@ impl World {
     /// 1.0 and LegendVisible false (the Set calls through slot 0x54 after it).
     pub(crate) fn create_party(&mut self) {
         self.party = self.add(ObjectType::Party, "", "", OBJECT_INVALID, Vec3::ZERO);
-        self.party_state = crate::game::party::PartyData::default();
-        self.survival = Default::default();
-        self.tracked.clear();
-        self.plots.reset();
+        *self.party_state_mut() = crate::game::party::PartyData::default();
+        self.tracking_mut().survival = Default::default();
+        self.tracking_mut().tracked.clear();
+        self.plots_mut().manager.reset();
         // The alert container (+0x330) is built empty (`Notifications::Notifications` 0x00629520, the CALL at 0x0063A81E):
         // an alert raised before this went into the old party's container, so what the host has not taken yet is not the
         // new party's. What the host already took, `Tree::set_party` empties.
@@ -197,31 +197,31 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_party_runs() {
         let mut w = World::default();
-        w.party_state.run = false;
+        w.party_state_mut().run = false;
         w.create_party();
-        assert!(w.party_state.run);
+        assert!(w.party_state().run);
     }
 
     /// 0x0063A8AD: a new party's pack-full flag (+0x4A9) is clear.
     #[test]
     fn ccparty_0x0063a3c0_a_new_party_is_not_full() {
         let mut w = World::default();
-        w.party_state.inventory_full = true;
+        w.party_state_mut().inventory_full = true;
         w.create_party();
-        assert!(!w.party_state.inventory_full);
+        assert!(!w.party_state().inventory_full);
     }
 
     /// 0x0063A464-0x0063A4C9: AutoLevelDefault, QuickbarLocked and HoldPositions false, QuickbarExpandValue 0.0.
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_settings_are_off() {
         let mut w = World::default();
-        let p = &mut w.party_state;
+        let p = w.party_state_mut();
         p.auto_level_default = true;
         p.quickbar_locked = true;
         p.hold = true;
         p.quickbar_expand = 5.0;
         w.create_party();
-        let p = &w.party_state;
+        let p = w.party_state();
         assert!(!p.auto_level_default);
         assert!(!p.quickbar_locked);
         assert!(!p.hold);
@@ -232,9 +232,9 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_party_has_no_leader() {
         let mut w = World::default();
-        w.party_state.leader = w.hero();
+        w.party_state_mut().leader = w.hero();
         w.create_party();
-        assert_eq!(w.party_state.leader, OBJECT_INVALID);
+        assert_eq!(w.party_state().leader, OBJECT_INVALID);
     }
 
     /// 0x0063A5F2-0x0063A717: a new party's selection, active list, pool and non-party followers are empty.
@@ -243,9 +243,9 @@ mod tests {
         let mut w = World::default();
         let dog = w.add(ObjectType::Creature, "dog", "", w.module(), Vec3::ZERO);
         crate::game::party::membership::add_non_party_follower(&mut w, dog);
-        assert!(!w.party_state.membership.active().is_empty());
+        assert!(!w.party_state().membership.active().is_empty());
         w.create_party();
-        let p = &w.party_state;
+        let p = w.party_state();
         assert!(p.selection.ids().is_empty());
         assert!(p.membership.active().is_empty());
         assert!(p.membership.pool().is_empty());
@@ -256,13 +256,13 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_names_are_empty() {
         let mut w = World::default();
-        let n = &mut w.party_state.names;
+        let n = &mut w.party_state_mut().names;
         n.first = "A".into();
         n.last = "B".into();
         n.dog = "C".into();
         w.create_party();
-        assert_eq!(w.party_state.names, crate::game::party::names::PartyNames::default());
-        assert!(w.party_state.names.first.is_empty() && w.party_state.names.dog.is_empty());
+        assert_eq!(w.party_state().names, crate::game::party::names::PartyNames::default());
+        assert!(w.party_state().names.first.is_empty() && w.party_state().names.dog.is_empty());
     }
 
     /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
@@ -281,11 +281,11 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_follow_is_not_swapped() {
         let mut w = World::default();
-        w.party_state.follow.swapped = true;
-        w.party_state.follow.since_flip = 3.0;
+        w.party_state_mut().follow.swapped = true;
+        w.party_state_mut().follow.since_flip = 3.0;
         w.create_party();
-        assert!(!w.party_state.follow.swapped);
-        assert_eq!(w.party_state.follow.since_flip, 0.0);
+        assert!(!w.party_state().follow.swapped);
+        assert_eq!(w.party_state().follow.since_flip, 0.0);
     }
 
     /// 0x0063A995: a new party's Inventory is new: an empty purse, an empty backpack and no recipes.
@@ -333,9 +333,9 @@ mod tests {
     #[test]
     fn ccparty_0x0063a3c0_a_new_party_has_no_stored_items() {
         let mut w = World::default();
-        w.party_state.stored_items.insert(5, Default::default());
+        w.party_state_mut().stored_items.insert(5, Default::default());
         w.create_party();
-        assert!(w.party_state.stored_items.is_empty());
+        assert!(w.party_state().stored_items.is_empty());
     }
 
     /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole

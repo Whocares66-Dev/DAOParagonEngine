@@ -53,7 +53,7 @@ fn open_item_3_of_two_plots_of_one_resref_the_first_entered_is_found() {
         named("DDDD", "plt_other"),
     ]);
     assert_eq!(found(&w, "plt_same").as_deref(), Some("CCCC"));
-    assert_eq!(w.plots.guid_by_resref("plt_same"), Some("CCCC"));
+    assert_eq!(w.plots().manager.guid_by_resref("plt_same"), Some("CCCC"));
 }
 
 /// When a plot's root is asked, the plot manager shall immediately answer the name and resref of the topmost plot up its
@@ -97,6 +97,11 @@ fn a_plots_root_is_its_topmost_ancestor_that_is_not_a_heading() {
             ..PlotData::default()
         }));
         let (name, resref) = case.root;
-        assert_eq!(w.plots.root_plot(case.key), (name, resref.to_owned()), "{}", case.name);
+        assert_eq!(
+            w.plots().manager.root_plot(case.key),
+            (name, resref.to_owned()),
+            "{}",
+            case.name
+        );
     }
 }

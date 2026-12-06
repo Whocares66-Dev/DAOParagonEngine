@@ -50,7 +50,7 @@ fn selected_then_destroyed(w: &mut World, with: &[u32]) -> u32 {
 /// The state `CCPlayer`'s constructor leaves (the controlled id -1, 0x0069D668) with members already in the party:
 /// nobody selected and nobody ever controlled, set directly.
 fn nobody_ever_controlled(w: &mut World) {
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
 }
 
 /// The Click the selection plays (`PlayGUISound(0x2B, "Click")` 0x00636B9D).
@@ -74,7 +74,7 @@ fn clicks(w: &mut World) -> usize {
 
 /// Whether the interface was told the selection changed since the last look, taken.
 fn told(w: &mut World) -> bool {
-    w.party_state.selection.take_changed()
+    w.party_state_mut().selection.take_changed()
 }
 
 /// Every event raised so far, dropped.
@@ -200,7 +200,7 @@ fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
     for (case, change, now) in cases {
         change(&mut w, all);
         let now = all[now];
-        assert_eq!(controlled(&w), now, "{case}");
+        assert_eq!(controlled(w.party_state()), now, "{case}");
         assert_eq!(
             (ai_level(&w, now), ai_level(&w, before)),
             (AI_CONTROLLED, AI_MEMBER),
@@ -279,7 +279,7 @@ fn control_in_another_area_makes_it_current() {
     }
     w.activity_mut(p).unwrap().ai_level.level = 0;
     assert!(set_selection_list(&mut w, &[b], true));
-    assert_eq!(controlled(&w), b);
+    assert_eq!(controlled(w.party_state()), b);
     assert_eq!(ai_level(&w, p), 1);
 }
 
@@ -362,7 +362,7 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
         assert!(set_selection_list(&mut w, &[hero, b], true));
         clicks(&mut w);
         assert!(entry(&mut w, a), "{case}: taken");
-        assert_eq!((selection(&w), controlled(&w)), (vec![a], a), "{case}");
+        assert_eq!((selection(&w), controlled(w.party_state())), (vec![a], a), "{case}");
         assert_eq!(clicks(&mut w), 1, "{case}");
     }
 }
@@ -483,7 +483,11 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
                 o,
                 add
             ));
-            assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero), "{case} add {add}");
+            assert_eq!(
+                (selection(&w), controlled(w.party_state())),
+                (vec![hero], hero),
+                "{case} add {add}"
+            );
         }
     }
     assert!(on_selects(&w).is_empty());
@@ -495,22 +499,26 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
 #[test]
 fn a_click_on_the_whole_selection_changes_nothing() {
     let (mut w, hero, a, _) = three();
-    w.party_state.catch_up.insert(a, 1.0);
+    w.party_state_mut().catch_up.insert(a, 1.0);
     take_input_group_refreshes(&mut w);
     told(&mut w);
     clicks(&mut w);
     quiet(&mut w);
-    let serial = w.party_state.selection.serial();
+    let serial = w.party_state().selection.serial();
     assert!(click(&mut w, hero, false));
     assert!(!set_selection(&mut w, hero, true));
     assert!(on_selects(&w).is_empty());
     assert_eq!(clicks(&mut w), 0);
     assert!(!told(&mut w));
     assert!(take_input_group_refreshes(&mut w).is_empty());
-    assert_eq!(w.party_state.selection.serial(), serial);
-    assert_eq!(w.party_state.catch_up.get(&a), Some(&1.0));
+    assert_eq!(w.party_state().selection.serial(), serial);
+    assert_eq!(w.party_state().catch_up.get(&a), Some(&1.0));
     restore_selected(&mut w, hero, hero);
-    assert_eq!(w.party_state.selection.serial(), serial, "a load's restore of the same");
+    assert_eq!(
+        w.party_state().selection.serial(),
+        serial,
+        "a load's restore of the same"
+    );
     assert_eq!(selection(&w), [hero]);
 }
 
@@ -532,7 +540,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
     ];
     for (case, o, after, now) in steps {
         assert!(click(&mut w, o, true), "{case}");
-        assert_eq!((selection(&w), controlled(&w)), (after, now), "{case}");
+        assert_eq!((selection(&w), controlled(w.party_state())), (after, now), "{case}");
     }
     assert!(handle_message_select_party_member_under_cursor_message(
         &mut crate::scripting::delivery::functions(&mut w).game,
@@ -579,10 +587,18 @@ fn a_slot_key_selects_the_bars_member() {
     assert!(set_selection_list(&mut w, &[hero, a], true));
     quiet(&mut w);
     slot(&mut w, 2, false);
-    assert_eq!((selection(&w), controlled(&w)), (vec![b], b), "slot 2 alone");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![b], b),
+        "slot 2 alone"
+    );
     assert_eq!(on_selects(&w), [(b, b, b)]);
     slot(&mut w, 1, true);
-    assert_eq!((selection(&w), controlled(&w)), (vec![b, a], b), "slot 1 added");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![b, a], b),
+        "slot 1 added"
+    );
     slot(&mut w, 1, true);
     assert_eq!(selection(&w), [b], "slot 1 taken out");
     quiet(&mut w);
@@ -598,7 +614,7 @@ fn a_slot_key_selects_the_bars_member() {
     assert_eq!(selection(&w), [hero], "the bar one shorter with a summoned member");
     slot(&mut w, 1, false);
     assert_eq!(
-        (selection(&w), controlled(&w)),
+        (selection(&w), controlled(w.party_state())),
         (vec![b], b),
         "the slot after the summoned"
     );
@@ -607,7 +623,7 @@ fn a_slot_key_selects_the_bars_member() {
     w.set_dead_for_test(a, true);
     slot(&mut w, 1, false);
     assert_eq!(
-        (selection(&w), controlled(&w)),
+        (selection(&w), controlled(w.party_state())),
         (vec![hero], hero),
         "a dead member's slot"
     );
@@ -676,21 +692,25 @@ fn making_the_selection_one_creature() {
         let all = [hero, a, b];
         let ids: Vec<u32> = before.iter().map(|&i| all[i]).collect();
         assert!(set_selection_list(&mut w, &ids, true));
-        w.party_state.catch_up.insert(a, 1.0);
+        w.party_state_mut().catch_up.insert(a, 1.0);
         take_input_group_refreshes(&mut w);
         told(&mut w);
         clicks(&mut w);
-        let serial = w.party_state.selection.serial();
+        let serial = w.party_state().selection.serial();
         let id = id.map_or(OBJECT_INVALID, |i| all[i]);
         assert_eq!(set_selection(&mut w, id, with_click), answer, "{case}");
         let after: Vec<u32> = after.iter().map(|&i| all[i]).collect();
         let refreshed: Vec<u32> = refreshed.iter().map(|&i| all[i]).collect();
-        assert_eq!((selection(&w), controlled(&w)), (after, all[now]), "{case}");
+        assert_eq!(
+            (selection(&w), controlled(w.party_state())),
+            (after, all[now]),
+            "{case}"
+        );
         assert_eq!(take_input_group_refreshes(&mut w), refreshed, "{case}");
         assert_eq!(clicks(&mut w), played, "{case}");
         assert!(told(&mut w), "{case}");
-        assert_eq!(w.party_state.selection.serial(), serial + 1, "{case}");
-        assert!(w.party_state.catch_up.is_empty(), "{case}");
+        assert_eq!(w.party_state().selection.serial(), serial + 1, "{case}");
+        assert!(w.party_state().catch_up.is_empty(), "{case}");
     }
     let (mut w, hero) = hero_alone();
     let chest = w.add(
@@ -702,7 +722,7 @@ fn making_the_selection_one_creature() {
     );
     assert!(!set_selection(&mut w, chest, true), "a placeable is no creature");
     assert!(selection(&w).is_empty());
-    assert_eq!((controlled(&w), clicks(&mut w)), (hero, 0));
+    assert_eq!((controlled(w.party_state()), clicks(&mut w)), (hero, 0));
 }
 
 /// When the selection is made a creature other than the leader, the party shall immediately send the training mode
@@ -735,7 +755,7 @@ fn selecting_another_than_the_leader_tells_the_training_mode() {
         };
         set_selection(&mut w, leader, false);
         assert!(training(&mut w).is_empty(), "{case}: the leader");
-        let before = controlled(&w);
+        let before = controlled(w.party_state());
         set_selection(&mut w, another, false);
         assert_eq!(
             training(&mut w),
@@ -765,7 +785,11 @@ fn cycling_walks_the_bar() {
         ("previous", CYCLE_PREVIOUS, m[0]),
     ] {
         select_next(&mut w, step);
-        assert_eq!((selection(&w), controlled(&w)), (vec![after], after), "{case}");
+        assert_eq!(
+            (selection(&w), controlled(w.party_state())),
+            (vec![after], after),
+            "{case}"
+        );
         assert_eq!(clicks(&mut w), 1, "{case}");
     }
 
@@ -820,11 +844,19 @@ fn deselecting_one_of_several_takes_it_out() {
     assert!(set_selection_list(&mut w, &[hero, a, b], true));
     told(&mut w);
     deselect(&mut w, a);
-    assert_eq!((selection(&w), controlled(&w)), (vec![hero, b], hero), "one not first");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![hero, b], hero),
+        "one not first"
+    );
     assert!(told(&mut w));
     w.set_dead_for_test(hero, true);
     on_death(&mut w, hero);
-    assert_eq!((selection(&w), controlled(&w)), (vec![b], b), "the first dying");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![b], b),
+        "the first dying"
+    );
 
     let (mut w, hero, a, _) = three();
     told(&mut w);
@@ -861,26 +893,34 @@ fn deselecting_the_only_one_selected_passes_control_along_the_bar() {
     w.set_dead_for_test(a, true);
     on_death(&mut w, a);
     assert_eq!(
-        controlled(&w),
+        controlled(w.party_state()),
         hero,
         "past the uncontrollable, wrapping, the summoned passed over"
     );
-    assert_eq!(leader(&w), hero);
+    assert_eq!(leader(w.party_state()), hero);
     w.set_dead_for_test(hero, true);
     on_death(&mut w, hero);
     assert_eq!(
-        (selection(&w), controlled(&w)),
+        (selection(&w), controlled(w.party_state())),
         (vec![hero], hero),
         "nobody to take it: the corpse stays"
     );
     deselect(&mut w, hero);
-    assert_eq!(controlled(&w), hero);
+    assert_eq!(controlled(w.party_state()), hero);
 
     let (mut w, hero, a, b) = three();
     deselect(&mut w, hero);
-    assert_eq!((selection(&w), controlled(&w)), (vec![a], a), "the hero deselected");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![a], a),
+        "the hero deselected"
+    );
     call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
-    assert_eq!((selection(&w), controlled(&w)), (vec![b], b), "made uncontrollable");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![b], b),
+        "made uncontrollable"
+    );
 
     let (mut w, hero) = hero_alone();
     deselect(&mut w, hero);
@@ -896,7 +936,7 @@ fn the_controlled_creature_leaving_gives_control_to_the_first_member() {
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(a)]);
     w.set_dead_for_test(hero, true);
     set_state(&mut w, a, AVAILABLE);
-    assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero));
+    assert_eq!((selection(&w), controlled(w.party_state())), (vec![hero], hero));
 }
 
 // The scripts' commands.
@@ -945,7 +985,7 @@ fn an_uncontrollable_creature_is_deselected() {
         clicks(&mut w);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(all[made]), I(0)]);
         assert_eq!(
-            (selection(&w), controlled(&w)),
+            (selection(&w), controlled(w.party_state())),
             (vec![all[chosen]], all[chosen]),
             "{case}"
         );
@@ -957,12 +997,12 @@ fn an_uncontrollable_creature_is_deselected() {
     let hero = w.hero();
     nobody_ever_controlled(&mut w);
     told(&mut w);
-    w.party_state.catch_up.insert(hero, 1.0);
+    w.party_state_mut().catch_up.insert(hero, 1.0);
     clicks(&mut w);
     call(&mut w, hero, SET_CONTROLLABLE, &[O(hero), I(0)]);
-    assert!(w.party_state.selection.ids().is_empty(), "no member to take it");
+    assert!(w.party_state().selection.ids().is_empty(), "no member to take it");
     assert!(!told(&mut w));
-    assert!(w.party_state.catch_up.contains_key(&hero));
+    assert!(w.party_state().catch_up.contains_key(&hero));
     assert_eq!(clicks(&mut w), 0);
 }
 
@@ -980,10 +1020,14 @@ fn set_primary_controlled_selects_a_living_creature_quietly() {
     quiet(&mut w);
     clicks(&mut w);
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[0])]);
-    assert_eq!((selection(&w), controlled(&w)), (vec![m[0]], m[0]), "alive");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![m[0]], m[0]),
+        "alive"
+    );
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[1])]);
     assert_eq!(
-        (selection(&w), controlled(&w)),
+        (selection(&w), controlled(w.party_state())),
         (vec![m[0]], m[0]),
         "dead: not selected"
     );
@@ -1085,7 +1129,7 @@ fn a_control_commands_failed_pop_is_an_error() {
         assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{case}");
     }
     assert_eq!(
-        (controllable(&w, c), controlled(&w)),
+        (controllable(&w, c), controlled(w.party_state())),
         (before, hero),
         "a failed pop changes nothing"
     );
@@ -1126,7 +1170,11 @@ fn a_box_select_appends_each_creature_once_or_changes_nothing() {
         told(&mut w);
         assert_eq!(set_selection_list(&mut w, &ids, clear_first), answer, "{case}");
         assert_eq!(told(&mut w), answer, "{case}: told");
-        assert_eq!((controlled(&w), selection(&w)), (after[0], after), "{case}");
+        assert_eq!(
+            (controlled(w.party_state()), selection(&w)),
+            (after[0], after),
+            "{case}"
+        );
     }
 }
 
@@ -1163,7 +1211,11 @@ fn select_all_toggles_between_the_party_and_its_first() {
         clicks(&mut w);
         select_all(&mut w);
         let after: Vec<u32> = after.iter().map(|&i| all[i]).collect();
-        assert_eq!((controlled(&w), selection(&w)), (after[0], after), "{case}");
+        assert_eq!(
+            (controlled(w.party_state()), selection(&w)),
+            (after[0], after),
+            "{case}"
+        );
         assert_eq!(clicks(&mut w), 0, "{case}");
     }
 
@@ -1192,22 +1244,26 @@ fn select_all_toggles_between_the_party_and_its_first() {
 fn a_load_restores_the_saved_selection() {
     let (mut w, hero, a, _) = three();
     assert!(set_selection_list(&mut w, &[a, hero], true));
-    let serial = w.party_state.selection.serial();
+    let serial = w.party_state().selection.serial();
     restore_selected(&mut w, OBJECT_INVALID, hero);
-    assert_eq!((selection(&w), controlled(&w)), (vec![a, hero], a), "a saved -1");
-    assert_eq!(w.party_state.selection.serial(), serial, "a saved -1");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![a, hero], a),
+        "a saved -1"
+    );
+    assert_eq!(w.party_state().selection.serial(), serial, "a saved -1");
     let s = stranger(&mut w, "s");
     clicks(&mut w);
     restore_selected(&mut w, s, hero);
     assert_eq!(
-        (selection(&w), controlled(&w)),
+        (selection(&w), controlled(w.party_state())),
         (vec![s], s),
         "a creature outside the party"
     );
     assert_eq!(clicks(&mut w), 0);
-    let serial = w.party_state.selection.serial();
+    let serial = w.party_state().selection.serial();
     restore_selected(&mut w, s, hero);
-    assert_eq!(w.party_state.selection.serial(), serial, "already the selection");
+    assert_eq!(w.party_state().selection.serial(), serial, "already the selection");
 }
 
 /// When a new game's hero joins, the party shall immediately make the hero the leader and the whole selection.
@@ -1219,7 +1275,7 @@ fn a_new_games_hero_leads_and_is_selected() {
     assert_eq!(ask_object(&mut w, GET_MAIN_CONTROLLED), OBJECT_INVALID);
     join_new_game(&mut w);
     assert_eq!(
-        (selection(&w), controlled(&w), leader(&w)),
+        (selection(&w), controlled(w.party_state()), leader(w.party_state())),
         (vec![hero], hero, hero),
         "a new game"
     );
@@ -1235,7 +1291,7 @@ fn set_party_leader_moves_the_leader_first_and_leaves_control() {
     call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);
     assert_eq!(ask_object(&mut w, GET_PARTY_LEADER), b);
     assert_eq!(members(&w), [b, hero, a]);
-    assert_eq!(controlled(&w), hero);
+    assert_eq!(controlled(w.party_state()), hero);
 }
 
 /// When control switches to another creature, the party shall never change the leader. [SetSelection 0x006368F0]
@@ -1508,7 +1564,7 @@ fn the_saved_selection_is_applied_after_the_party_is_placed() {
     });
     let hero = w.hero();
     let mut at_arrival = OBJECT_INVALID;
-    w.place_party_after_load(area, |w| at_arrival = controlled(w));
+    w.place_party_after_load(area, |w| at_arrival = controlled(w.party_state()));
     assert_eq!(at_arrival, hero, "the placement sees the joins' selection");
-    assert_eq!(controlled(&w), other, "then the saved one");
+    assert_eq!(controlled(w.party_state()), other, "then the saved one");
 }

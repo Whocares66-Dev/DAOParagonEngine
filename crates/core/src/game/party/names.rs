@@ -53,7 +53,7 @@ pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let dog = tables
         .m2da_int_hashed(BACKGROUND_DEFAULTS, DOG_NAME_COLUMN, row)
         .map(|text| tables.string(text).unwrap_or_default());
-    let names = &mut world.party_state.names;
+    let names = &mut world.party_state_mut().names;
     names.first = first;
     if let Some(dog) = dog {
         names.dog = dog;

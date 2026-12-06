@@ -26,7 +26,7 @@ impl Functions<'_> {
         let id = m.pop_int()?;
         let state = m.pop_int()?;
         self.plot_action_table();
-        self.game.world.plot_actions.set_state(id, state);
+        self.game.world.plots_mut().actions.set_state(id, state);
         Ok(())
     }
 
@@ -34,7 +34,7 @@ impl Functions<'_> {
     pub(crate) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
-        m.push(Value::Int(self.game.world.plot_actions.get_plot_action_state(id)));
+        m.push(Value::Int(self.game.world.plots().actions.get_plot_action_state(id)));
         Ok(())
     }
 
@@ -43,7 +43,7 @@ impl Functions<'_> {
         let id = m.pop_int()?;
         let count = m.pop_int()?;
         self.plot_action_table();
-        self.game.world.plot_actions.set_plot_action_count(id, count);
+        self.game.world.plots_mut().actions.set_plot_action_count(id, count);
         Ok(())
     }
 
@@ -51,7 +51,7 @@ impl Functions<'_> {
     pub(crate) fn get_plot_action_count(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
-        m.push(Value::Int(self.game.world.plot_actions.get_plot_action_count(id)));
+        m.push(Value::Int(self.game.world.plots().actions.get_plot_action_count(id)));
         Ok(())
     }
 
@@ -59,13 +59,13 @@ impl Functions<'_> {
     pub(crate) fn set_plot_action_set(&mut self, m: &mut Machine) -> Result<(), String> {
         let set = m.pop_int()?;
         self.plot_action_table();
-        self.game.world.plot_actions.set_set(set);
+        self.game.world.plots_mut().actions.set_set(set);
         Ok(())
     }
 
     // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
     pub(crate) fn set_plot_actions_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
-        self.game.world.plot_actions.enabled = m.pop_int()? != 0;
+        self.game.world.plots_mut().actions.enabled = m.pop_int()? != 0;
         Ok(())
     }
 
@@ -88,7 +88,8 @@ impl Functions<'_> {
         let caller = m.caller;
         self.game
             .world
-            .plot_actions
+            .plots_mut()
+            .actions
             .set_plot_action_cooldown(id, seconds, event, caller, target, &script);
         Ok(())
     }
@@ -120,7 +121,7 @@ impl Functions<'_> {
         // missing. Left too: the error codes, -639 for a failed pop (0x0065FEC4), which is `pop_string`'s `Err` here,
         // and -638 for a failed push (0x0065FF6C), which `Machine::push` cannot give.
         let guid = membership::get_party(self.game.world)
-            .and_then(|_| self.game.world.plots.guid_by_resref(&plot))
+            .and_then(|_| self.game.world.plots().manager.guid_by_resref(&plot))
             .unwrap_or_default()
             .to_owned();
         m.push(Value::String(Arc::from(guid)));

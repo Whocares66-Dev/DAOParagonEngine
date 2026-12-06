@@ -40,8 +40,8 @@ pub fn create_object(
     // there is no fallback to the location's area.
     let Some(area) = game
         .world
-        .object(selection::controlled(game.world))
-        .and(game.world.place(selection::controlled(game.world)))
+        .object(selection::controlled(game.world.party_state()))
+        .and(game.world.place(selection::controlled(game.world.party_state())))
         .map(|c| c.area)
         .filter(|&a| game.world.get(a).is_some())
     else {

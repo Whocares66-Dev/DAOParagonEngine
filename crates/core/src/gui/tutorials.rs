@@ -42,7 +42,7 @@ impl Functions<'_> {
         let Some(mode) = self.game.world.interface().tutorials.send_event(mode, kind, event) else {
             return false;
         };
-        let controlled = crate::game::party::selection::controlled(self.game.world);
+        let controlled = crate::game::party::selection::controlled(self.game.world.party_state());
         if self.game.world.get(controlled).is_none() {
             return false;
         }
@@ -211,7 +211,7 @@ pub fn queue_training_event(world: &mut World, kind: i32) {
     let Some(mode) = world.interface().tutorials.send_event(training_mode, kind, None) else {
         return;
     };
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     if world.get(controlled).is_none() {
         return;
     }
@@ -365,7 +365,7 @@ mod tests {
 
     /// The flag set TRUE as a script sets it, the tutorial plots entered on the world's first set.
     fn set(world: &mut World, plot: &str, flag: i32) {
-        if world.plots.plot("tut").is_none() {
+        if world.plots().manager.plot("tut").is_none() {
             tut_plots().enter(world);
         }
         let data = tut();
@@ -387,8 +387,8 @@ mod tests {
         // Flag 0, 1 and 2 are pages (3 is not a flag of the plot: the chain stops).
         assert_eq!(pages, [(7, 100, "tut"), (7, 101, "tut"), (7, 102, "tut")]);
         assert!(list.paused);
-        assert!(world.plots.stored_flag("AA", 2));
-        assert!(!world.plots.stored_flag("AA", 4));
+        assert!(world.plots().manager.stored_flag("AA", 2));
+        assert!(!world.plots().manager.stored_flag("AA", 4));
         // A plot of another type adds nothing.
         set(&mut world, "quest", 0);
         assert_eq!(world.interface().tutorials.entries.len(), 3);
@@ -406,7 +406,7 @@ mod tests {
         assert!(world.interface().tutorials.entries.is_empty());
         assert!(!world.interface().tutorials.paused);
         // The flag read back as set.
-        assert!(world.plots.stored_flag("AA", 0));
+        assert!(world.plots().manager.stored_flag("AA", 0));
     }
 
     #[test]
@@ -416,7 +416,7 @@ mod tests {
         set(&mut world, "tut", 0);
         assert!(world.interface().tutorials.entries.is_empty());
         assert!(!world.interface().tutorials.paused);
-        assert!((0..=2).all(|flag| world.plots.stored_flag("AA", flag)));
+        assert!((0..=2).all(|flag| world.plots().manager.stored_flag("AA", flag)));
     }
 
     /// When a tutorial page that allows pausing is added in explore or combat, the game shall be paused at once; when a

@@ -88,11 +88,11 @@ impl Scripts for Book {
         self.calls.push(format!("run {name}"));
         self.ran.push(Ran {
             name: name.to_owned(),
-            parameter: world.conversation_globals.parameter,
-            ambient: world.conversation_globals.ambient,
+            parameter: world.conversation_state().globals.parameter,
+            ambient: world.conversation_state().globals.ambient,
             mode: world.game_mode_controller().mode(),
             owner_in_conversation: world.is_participant(self.owner),
-            seen: world.lines_spoken.clone(),
+            seen: world.conversation_state().lines_spoken.clone(),
         });
         if self.fails.contains(name) {
             return Err("no such script".into());
@@ -324,7 +324,13 @@ impl Stage {
 
     /// The journal's newest conversation record: (speaker's name strref, text, the player's) per line.
     fn journal(&self) -> Vec<[u32; 3]> {
-        self.world.journal.conversations.first().cloned().unwrap_or_default()
+        self.world
+            .plots()
+            .journal
+            .conversations
+            .first()
+            .cloned()
+            .unwrap_or_default()
     }
 }
 

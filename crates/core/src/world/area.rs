@@ -466,7 +466,7 @@ pub fn add_area_object(
     {
         a.name.strref = Some(s);
     }
-    world.declared_vars.insert(id, declared);
+    world.insert_declared_vars(id, declared);
     id
 }
 
@@ -484,7 +484,7 @@ pub fn enter_area(world: &mut World, area_object: u32) {
 /// area has ENTER switched off, and becomes the current area. It comes after the objects waiting for their models have
 /// entered (their SPAWNs queued first, 0x0067F420) and before the area's load steps ([`area_load_steps`]), which deliver it.
 pub fn arrive(world: &mut World, area: u32) -> bool {
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     // Its placing focuses the area's scene on it (`CCCreature::SetLocation` 0x006B6BC0 -> `CCArea::SetFocusObject` 0x0067F5C0):
     // the area's frame effects become current, eased from the area left where its list still is.
     if let Some(tag) = world.get(area).map(|a| a.tag.clone()) {
@@ -509,7 +509,7 @@ pub const AREALOAD_SPECIAL: i32 = 0x28;
 /// client's player, which the load always has.
 pub fn area_load_special_event(world: &World, saved: bool) -> EventData {
     let mut e = EventData::new(AREALOAD_SPECIAL + i32::from(saved)); // MOV [ESI+0x20], ECX at 0x0067F252
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     if world.get(controlled).is_some() {
         e.creator = controlled; // MOV [ESI+0x24], EAX at 0x0067F25F
     }
@@ -580,7 +580,8 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
         let saved_step = SAVED_LOAD_STEP * i32::from(saved);
         for kind in [AREALOAD_PRELOADEXIT + saved_step, AREALOAD_POSTLOADEXIT + saved_step] {
             let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
-            e.creator = crate::game::party::selection::controlled(world); // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
+            // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
+            e.creator = crate::game::party::selection::controlled(world.party_state());
             let at = world.world_ms();
             // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
             world.queue_delayed_to(

@@ -193,7 +193,7 @@ pub fn refresh(
 /// `Party.HideUberAlert`: the banner played (`UberNotificationArea.ClearHeadAlert`) taken off, a quest's small alert in its
 /// place (`Alerts::hide_uber`); `Journal::IsInCompletedPlots` (0x006EBBF0) asked of the world's journal.
 pub fn hide_uber(alerts: &mut Alerts, world: &paragon_core::world::World) {
-    let journal = &world.journal;
+    let journal = &world.plots().journal;
     alerts.hide_uber_alert(world.game_mode_controller().mode(), |resref| {
         journal.completed.iter().any(|e| e.resref == resref)
     });

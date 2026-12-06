@@ -110,7 +110,7 @@ fn the_end_action_runs_once_inside_the_modes_leave() {
 #[test]
 fn the_journal_holds_a_record_of_the_lines_shown_and_the_replies_chosen() {
     let s = played_through();
-    assert_eq!(s.world.journal.conversations.len(), 1, "one record");
+    assert_eq!(s.world.plots().journal.conversations.len(), 1, "one record");
     assert_eq!(
         s.journal().iter().map(|l| (l[1], l[2])).collect::<Vec<_>>(),
         [(10, 0), (11, 1), (12, 0)]
@@ -360,19 +360,27 @@ fn leaving_the_dialogue_lets_go_every_walker_ever_kept() {
     let mut w = World::default();
     w.switch_mode_at_once(GameMode::Explore, true);
     w.switch_mode_at_once(GameMode::Dialog, true);
-    w.keep_out.around(Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0));
+    w.conversation_state_mut()
+        .keep_out
+        .around(Vec3::ZERO, Vec3::new(4.0, 2.0, 0.0));
     let (at, toward) = (Vec2::new(-3.0, 1.0), Vec2::new(1.0, 0.0));
     for _ in 0..2 {
         assert!(
-            w.keep_out
+            w.conversation_state_mut()
+                .keep_out
                 .keep_walker_out_of_conversation(true, Some(0), 7, at, toward, 1.5)
         );
     }
     w.leave_dialogue();
     assert_eq!(w.take_released_walkers(), [7], "held twice, answered once");
-    assert!(!w.keep_out.is_point_in_bounds(Vec2::new(1.0, 1.0)), "the box emptied");
+    assert!(
+        !w.conversation_state().keep_out.is_point_in_bounds(Vec2::new(1.0, 1.0)),
+        "the box emptied"
+    );
     w.switch_mode_at_once(GameMode::Dialog, true);
-    w.keep_out.around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+    w.conversation_state_mut()
+        .keep_out
+        .around(Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
     w.leave_dialogue();
     assert_eq!(
         w.take_released_walkers(),

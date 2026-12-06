@@ -186,7 +186,7 @@ impl Functions<'_> {
         // (follow.rs's `get_follower_would_be_location`), on free ground by the host's walk grid
         // (`Data::free_formation_spot`: the cleanup the exe's `SlotLocation` makes, CALL 0x00632BB0 at 0x006666D5).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
-        let leader = controlled(self.game.world);
+        let leader = controlled(self.game.world.party_state());
         let data = self.game.tables();
         // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
         let ground = |spot: Vec3, toward: Vec3| data.free_formation_spot(spot, toward); // CALL 0x0073E7F0 at 0x00760703
@@ -735,7 +735,7 @@ mod tests {
         let (r, stack) = remove_non_party_on(&mut w, &[I(7), O(dogs[0])]);
         assert_eq!(r, Ok(()));
         assert_eq!(stack, [I(7)]);
-        assert!(w.party_state.membership.non_party().is_empty());
+        assert!(w.party_state().membership.non_party().is_empty());
     }
 
     /// 0x006613FC: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the list stays.
@@ -746,7 +746,7 @@ mod tests {
         assert!(r.is_err());
         let (r, _) = remove_non_party_on(&mut w, &[I(dogs[0] as i32)]);
         assert!(r.is_err());
-        assert_eq!(w.party_state.membership.non_party(), dogs);
+        assert_eq!(w.party_state().membership.non_party(), dogs);
     }
 
     /// 0x0066140B-0x00661412: with no party ForScript_RemoveNonPartyFollower is not called: the follower stays listed, its
@@ -763,7 +763,7 @@ mod tests {
         let (r, stack) = remove_non_party_on(&mut w, &[O(dog)]);
         assert_eq!(r, Ok(()));
         assert!(stack.is_empty());
-        assert_eq!(w.party_state.membership.non_party(), [dog]);
+        assert_eq!(w.party_state().membership.non_party(), [dog]);
         let c = w.model_state(dog).unwrap();
         assert_eq!(c.lod_class, crate::rendering::model_lod_level::LOD_CLASS_PARTY);
         assert_eq!(
@@ -780,7 +780,7 @@ mod tests {
         let class = w.model_state(hero).unwrap().lod_class;
         for o in [hero, thing, OBJECT_INVALID, 9999] {
             assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(o)]).is_empty(), "{o}");
-            assert_eq!(w.party_state.membership.non_party(), dogs, "{o}");
+            assert_eq!(w.party_state().membership.non_party(), dogs, "{o}");
         }
         assert_eq!(w.model_state(hero).unwrap().lod_class, class);
     }
@@ -1115,7 +1115,7 @@ mod tests {
         assert!(w.activity(f).unwrap().active);
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(f)]), [I(0)]);
         call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(f)]);
-        assert!(w.party_state.membership.non_party().is_empty());
+        assert!(w.party_state().membership.non_party().is_empty());
         assert!(w.activity(f).unwrap().active);
         // The heartbeat is kept until ended.
         call(&mut w, hero, INIT_HEARTBEAT, &[O(f), Value::Float(2.0)]);
@@ -1585,13 +1585,13 @@ mod tests {
     fn get_follower_would_be_location_0x00666650_changes_nothing() {
         let (mut w, hero, _, a) = hero_and_follower_in_area();
         w.place_mut(a).unwrap().position = Vec3::new(7.0, 2.0, 0.0);
-        let before = (members(&w), pool(&w), controlled(&w));
+        let before = (members(&w), pool(&w), controlled(w.party_state()));
         let first = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         let first = kept_location(&first);
         let second = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         assert_eq!(kept_location(&second), first);
         assert_eq!(w.place(a).unwrap().position, Vec3::new(7.0, 2.0, 0.0));
-        assert_eq!((members(&w), pool(&w), controlled(&w)), before);
+        assert_eq!((members(&w), pool(&w), controlled(w.party_state())), before);
     }
 
     /// The location a GetFollowerWouldBeLocation call keeps, from the value it pushed.
@@ -1620,7 +1620,7 @@ mod tests {
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(b), I(ACTIVE)]);
         let about_hero = would_be_of(&mut w, b, hero, None).unwrap();
         set_selection(&mut w, a, false);
-        assert_eq!(controlled(&w), a);
+        assert_eq!(controlled(w.party_state()), a);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(b)]);
         let l = kept_location(&got);
         let about_a = would_be_of(&mut w, b, a, None).unwrap();
@@ -1643,8 +1643,8 @@ mod tests {
         w.put_in_area(hero, area);
         let a = w.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(a), I(ACTIVE)]);
-        w.party_state.selection.put(&[]);
-        assert_eq!(controlled(&w), crate::scripting::value::OBJECT_INVALID);
+        w.party_state_mut().selection.put(&[]);
+        assert_eq!(controlled(w.party_state()), crate::scripting::value::OBJECT_INVALID);
         let got = call(&mut w, hero, GET_FOLLOWER_WOULD_BE_LOCATION, &[O(a)]);
         assert_eq!(kept_location(&got), Location::empty());
     }

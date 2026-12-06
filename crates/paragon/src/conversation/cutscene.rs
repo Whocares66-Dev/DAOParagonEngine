@@ -2,7 +2,7 @@
 //! and its reading of 2026-10-18, "A cutscene as the engine plays it"; the .cut is paragon-formats' cutscene reader,
 //! the .stg its stage reader).
 //!
-//! A script's cutscene (LoadCutscene, `World::cutscene_mode`) plays in cutscene mode (5); a conversation
+//! A script's cutscene (LoadCutscene, `ConversationState::cutscene_mode`) plays in cutscene mode (5); a conversation
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
 //!
 //! - The player is core's (`cutscene_player::CutscenePlayer`): made, started, updated by the frame clock's seconds (the

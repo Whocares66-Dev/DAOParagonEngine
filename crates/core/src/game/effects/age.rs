@@ -210,7 +210,7 @@ pub(crate) fn expire_effects(functions: &mut crate::scripting::commands::Functio
             crate::game::effects::age::age_listed(&mut functions.game, holder);
         }
     }
-    let dying: Vec<u32> = functions.game.world.dying.iter().map(|d| d.creature).collect();
+    let dying: Vec<u32> = functions.game.world.deaths().dying.iter().map(|d| d.creature).collect();
     for creature in dying {
         crate::game::effects::death::advance_death(&mut functions.game, creature);
     }

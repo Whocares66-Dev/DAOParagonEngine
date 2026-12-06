@@ -1,5 +1,5 @@
 //! A creature's death played, as ExecuteEffect's sub-action 51 (0x007AAC10) plays its death effect. The death
-//! effect (paragon-core's effects.rs) puts it in `World::dying`; here what it was doing is dropped and the effect's animation
+//! effect (paragon-core's effects.rs) puts it in `Deaths::dying`; here what it was doing is dropped and the effect's animation
 //! (+0x34, `paragon_core::game::effects::death::death_shown`: anim_base's Die 250 for an ordinary death, a deathblow's React) is played, then the
 //! loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death is finished (EVENT_TYPE_DEATH on its script)
 //! when the animation's step ends, by `play_death`. An unsync death plays `(anim, 1.0, 2.5, 0)`, its timer the clip's

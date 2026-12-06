@@ -320,7 +320,7 @@ impl CharGenMode {
 /// 0x2E (0x0066B32B); the -1 at 0x00719634 for a null app, which 0x0071961B has just read through; and `GetParty`
 /// (0x00719625), whose answer `GetControlledCreatureId` writes over at 0x00719639 before anything reads it.
 pub fn game_mode_char_gen_entered(world: &crate::world::World, tree: &mut super::tree::Tree) -> CharGenEnter {
-    tree.set_selected_char(Some(crate::game::party::selection::controlled(world)));
+    tree.set_selected_char(Some(crate::game::party::selection::controlled(world.party_state())));
     world.interface().chargen.entered()
 }
 
@@ -994,7 +994,7 @@ mod tests {
     fn char_gen_world(level_up: bool) -> (crate::world::World, super::super::tree::Tree, u32) {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         w.interface_mut().chargen.level_up = level_up;
         let tree = super::super::tree::Tree {
             selected_char: Some(hero + 1000),

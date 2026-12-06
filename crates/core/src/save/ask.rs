@@ -188,7 +188,7 @@ pub const MODULE_PRESAVE: i32 = 62;
 /// [`MODULE_PRESAVE`] as the save's start makes it: creator the controlled creature (the event's +4), target the module;
 /// none without a controlled creature (0x005D6C73) or a module (0x005D6CCA), so a save in no game raises none.
 pub fn module_presave_event(world: &World) -> Option<EventData> {
-    let player = crate::game::party::selection::controlled(world);
+    let player = crate::game::party::selection::controlled(world.party_state());
     let module = world.module();
     if player == OBJECT_INVALID
         || world.get(player).is_none()

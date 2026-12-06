@@ -410,7 +410,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         race: w.creature(h).map_or(0, |o| o.identity.race),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
         // Empty where no story was set: the file's own rides along (dl_save_meta_write).
-        story: Some(w.journal.story_text)
+        story: Some(w.plots().journal.story_text)
             .filter(|&id| id != u32::MAX)
             .zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
             .and_then(|(id, talks)| talks.string(id))

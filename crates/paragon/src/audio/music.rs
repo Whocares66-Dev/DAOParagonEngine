@@ -211,12 +211,13 @@ fn regions(
     mut seen: Local<u64>,
 ) {
     let w = &world;
-    let switched = std::mem::replace(&mut *seen, w.party_state.selection.serial()) != w.party_state.selection.serial();
+    let switched =
+        std::mem::replace(&mut *seen, w.party_state().selection.serial()) != w.party_state().selection.serial();
     if music.regions.is_empty() || !listener.placed {
         return;
     }
     let world_place = || {
-        w.place(paragon_core::game::party::selection::controlled(w))
+        w.place(paragon_core::game::party::selection::controlled(w.party_state()))
             .map(|c| c.position)
     };
     let at = if switched { world_place() } else { None }.unwrap_or_else(|| {

@@ -213,9 +213,9 @@ pub fn rebuild_plot_destinations(
         return Vec::new();
     };
     let mut pins = Vec::new();
-    for (tag, guids) in &w.journal.destinations {
-        let root = |guid: &str| w.plots.root_plot(guid);
-        let (tooltip, active) = destination_tip(guids, &w.journal.active_quest, &root, text);
+    for (tag, guids) in &w.plots().journal.destinations {
+        let root = |guid: &str| w.plots().manager.root_plot(guid);
+        let (tooltip, active) = destination_tip(guids, &w.plots().journal.active_quest, &root, text);
         for id in w.tagged(tag) {
             if w.place(id).is_some_and(|place| place.area == area) && w.activity(id).is_some_and(|a| a.is_active()) {
                 pins.push((id, tooltip.clone(), active));
@@ -587,7 +587,7 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
         }
     }
     // The tracked set is added with no test (a neutral gets no flag of `GetMinimapFlags`, so it is listed and not drawn).
-    let mut tracked = w.tracked.clone();
+    let mut tracked = w.tracking().tracked.clone();
     tracked.sort_unstable();
     for c in tracked {
         if !list.contains(&c) {
@@ -645,7 +645,7 @@ pub fn update_shared_map_creatures(
         serial: 0,
     };
     let members = crate::game::party::membership::members(w);
-    let controlled = crate::game::party::selection::controlled(w);
+    let controlled = crate::game::party::selection::controlled(w.party_state());
     for id in map_creatures(w, &members, controlled) {
         let (Some(o), Some(here)) = (w.get(id), w.place(id)) else {
             continue;
@@ -927,7 +927,7 @@ mod creature_list_tests {
         let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(near).unwrap().allegiance.group = 1;
         w.creature_data_mut(hero).perception.insert(near);
-        w.tracked = vec![far, near];
+        w.tracking_mut().tracked = vec![far, near];
         assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
     }
 
@@ -943,7 +943,7 @@ mod creature_list_tests {
         assert!(low < high);
         w.creature_data_mut(hero).perception.replace([low, high]);
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
-        w.tracked = vec![high, low];
+        w.tracking_mut().tracked = vec![high, low];
         assert_eq!(map_creatures(&w, &[hero], hero), [low, high, hero]);
     }
 
@@ -1240,7 +1240,7 @@ mod tests {
     fn root(guid: &str) -> (u32, String) {
         let mut w = World::default();
         crate::test_support::enter_plots(&mut w, map_plots());
-        w.plots.root_plot(guid)
+        w.plots().manager.root_plot(guid)
     }
 
     fn text(n: u32) -> String {
@@ -1307,7 +1307,7 @@ mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.journal.active_quest = "quest".to_owned();
+        w.plots_mut().journal.active_quest = "quest".to_owned();
         crate::test_support::enter_plots(&mut w, map_plots());
         (w, area)
     }
@@ -1360,7 +1360,7 @@ mod tests {
     #[test]
     fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
         let (mut w, _) = plot_world();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert_eq!(crate::game::party::player::controlled_area(&w), OBJECT_INVALID);
         let wp = waypoint(&mut w, OBJECT_INVALID, 1, 1);
         assert!(!update_map_note_list(&w, wp));
@@ -1373,7 +1373,7 @@ mod tests {
         let (mut w, area) = plot_world();
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let companion = w.add(ObjectType::Creature, "c", "c", elsewhere, Vec3::ZERO);
-        w.party_state.selection.put(&[companion]);
+        w.party_state_mut().selection.put(&[companion]);
         assert_eq!(crate::game::party::player::controlled_area(&w), elsewhere);
         let there = waypoint(&mut w, elsewhere, 1, 1);
         let here = waypoint(&mut w, area, 1, 1);
@@ -1410,7 +1410,7 @@ mod tests {
     fn rebuild_plot_destinations_is_empty_with_plot_assist_off() {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), true)]);
         assert!(rebuild(&w, false).is_empty());
     }
@@ -1420,7 +1420,7 @@ mod tests {
     fn rebuild_plot_destinations_is_empty_without_a_player() {
         let (mut w, area) = plot_world();
         w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
         w.remove_part::<crate::game::combat::CreatureData>(hero);
@@ -1434,7 +1434,7 @@ mod tests {
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let here = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         w.add(ObjectType::Placeable, "door", "door", elsewhere, Vec3::ZERO);
-        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
         assert_eq!(rebuild(&w, true), [(here, "t2".to_owned(), true)]);
     }
 
@@ -1443,7 +1443,7 @@ mod tests {
     fn rebuild_plot_destinations_skips_an_inactive_object() {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"]))];
         w.activity_mut(door).unwrap().active = false;
         assert!(rebuild(&w, true).is_empty());
     }
@@ -1456,7 +1456,7 @@ mod tests {
         let a = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         let b = w.add(ObjectType::Creature, "door", "door", area, Vec3::ZERO);
         let c = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        w.journal.destinations = vec![
+        w.plots_mut().journal.destinations = vec![
             ("chest".into(), guids(&["other"])),
             ("door".into(), guids(&["other", "sub"])),
         ];
@@ -1478,7 +1478,7 @@ mod tests {
         let (mut w, area) = plot_world();
         let way = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
-        w.journal.destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
+        w.plots_mut().journal.destinations = vec![("door".into(), guids(&["quest"])), ("wp".into(), guids(&["other"]))];
         assert_eq!(
             rebuild(&w, true),
             [(door, "t2".to_owned(), true), (way, "t4".to_owned(), false)]
@@ -1494,7 +1494,7 @@ mod tests {
         let off = w.add(ObjectType::Creature, "mark", "mark", area, Vec3::ZERO);
         let last = w.add(ObjectType::Waypoint, "mark", "mark", area, Vec3::ZERO);
         w.activity_mut(off).unwrap().active = false;
-        w.journal.destinations = vec![("mark".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations = vec![("mark".into(), guids(&["quest"]))];
         assert_eq!(
             rebuild(&w, true),
             [(last, "t2".to_owned(), true), (first, "t2".to_owned(), true)]
@@ -1508,15 +1508,16 @@ mod tests {
         let (mut w, area) = plot_world();
         let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-        w.journal.destinations = vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
+        w.plots_mut().journal.destinations =
+            vec![("chest".into(), guids(&["quest"])), ("door".into(), guids(&["quest"]))];
         assert_eq!(
             rebuild(&w, true),
             [(chest, "t2".to_owned(), true), (door, "t2".to_owned(), true)]
         );
         w.activity_mut(chest).unwrap().active = false;
-        w.journal.active_quest = "other".to_owned();
+        w.plots_mut().journal.active_quest = "other".to_owned();
         assert_eq!(rebuild(&w, true), [(door, "t2".to_owned(), false)]);
-        w.journal.destinations.clear();
+        w.plots_mut().journal.destinations.clear();
         assert!(rebuild(&w, true).is_empty());
     }
     use super::{
@@ -1549,12 +1550,12 @@ mod tests {
         let hero = w.hero();
         w.put_in_area(hero, area);
         w.place_mut(hero).unwrap().position = Vec3::new(200.0, 200.0, 0.0);
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
         w.creature_data_mut(hero).perception.insert(foe);
         // Tracked too, so it is listed whether or not the default world counts the hero a member.
-        w.tracked = vec![foe];
+        w.tracking_mut().tracked = vec![foe];
         (w, hero, foe)
     }
 

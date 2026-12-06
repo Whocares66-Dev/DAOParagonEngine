@@ -305,8 +305,8 @@ fn dispatch_within(
         // and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their creatures.
         if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
             let area = world
-                .object(selection::controlled(world))
-                .and(world.place(selection::controlled(world)))
+                .object(selection::controlled(world.party_state()))
+                .and(world.place(selection::controlled(world.party_state())))
                 .map_or(crate::scripting::value::OBJECT_INVALID, |c| c.area);
             let mut functions = crate::scripting::delivery::functions(world);
             functions.game.tables = data;
@@ -401,7 +401,7 @@ fn party_leaves_area(world: &mut World) -> bool {
 /// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false where
 /// nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
-    let controlled = selection::controlled(world);
+    let controlled = selection::controlled(world.party_state());
     let Some(area) = world.place(controlled).map(|c| c.area) else {
         return false;
     };
@@ -727,7 +727,7 @@ mod tests {
         world.script_state_mut(area).unwrap().script = "rec".into();
         let hero = world.hero();
         world.put_in_area(hero, area);
-        assert_eq!(crate::game::party::selection::controlled(&world), hero);
+        assert_eq!(crate::game::party::selection::controlled(world.party_state()), hero);
         let done = controlled_exits_area(&mut world, &mut table(), None);
         assert_eq!(
             done.ran.iter().map(|r| (r.1, r.2)).collect::<Vec<_>>(),
@@ -1104,7 +1104,7 @@ mod tests {
             (queued.event.kind, queued.event.creator, queued.event.target),
             (9, follower, crate::scripting::value::OBJECT_INVALID)
         );
-        world.party_state.selection.put(&[]);
+        world.party_state_mut().selection.put(&[]);
         assert!(!queue_controlled_exit(&mut world));
         assert_eq!(world.waiting(), 0);
     }

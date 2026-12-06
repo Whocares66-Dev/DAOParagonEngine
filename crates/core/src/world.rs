@@ -3,18 +3,13 @@
 //! it from what it loads (the module, its areas and what they place) in a Bevy world, each object
 //! an entity; the script functions read and change it.
 
-use crate::conversation::globals::ConversationGlobals;
 use crate::math::Vec3;
 use crate::random::Randoms;
 use crate::scripting::events::Queued;
 use crate::scripting::value::OBJECT_INVALID;
-use crate::world::plots::journal::Journal;
-use crate::world::plots::manager::PlotManager;
-use crate::world::state::death_effect::Dying;
 use crate::world::state::effect_pictures::Pictures;
 use crate::world::state::effects_holder::HolderEffects;
 use crate::world::state::object::ObjectType;
-use crate::world::state::script_variables::Locals;
 use crate::world::state::timer::WorldClock;
 use std::collections::HashMap;
 
@@ -93,25 +88,11 @@ pub struct WorldState {
     next_command: u16,
     hero: u32,
     pub(crate) party: u32,
-    /// Game mode 5's own state: the cut handed in, its finished byte, its subtitle
-    /// ([`crate::conversation::cutscene::cutscene_mode::CutsceneMode`]).
-    pub cutscene_mode: crate::conversation::cutscene::cutscene_mode::CutsceneMode,
     /// The loading mode's own state: the arrival point and the save its routine works on
     /// ([`crate::game_modes::game_mode_loading::GameModeLoading`]).
     pub(crate) loading_mode: crate::game_modes::game_mode_loading::GameModeLoading,
     /// Cutscenes the scripts asked to load (LoadCutscene), for the host to read (`Self::ask_cutscene`).
     pub cutscenes_asked: Vec<(String, Vec<(String, u32)>)>,
-    /// The conversation lines spoken whose Visibility is 2, offered once in a game, by their text's
-    /// string reference: the engine keeps them on the player (PlayLine's 0x007F1700 adds a line's
-    /// text id to a list at +0x2F0 of the player object, IsLineAvailable's 0x007F0C80 refuses one
-    /// in it). The host's conversations keep and read them (paragon's dialogue.rs). A vector as the engine's, each id once
-    /// (`MarkLineSeenInGame` 0x007F1700 pushes one its `VectorIndexOf` does not find) and in the order spoken, which is
-    /// the order a save writes them in (`CCParty::WriteToSave` 0x006343A0, the loop at 0x00634700).
-    pub lines_spoken: Vec<u32>,
-    /// The client app's conversation globals, which every conversation action and condition sets before its script and
-    /// does not restore (the action 0x007EEDC0 at 0x007EEDF1 and 0x007EEE00; the condition 0x007F0420; DAOLib dev/PLOTS.md):
-    /// what GetConversationEntryParameter (443, 0x0065DBD0) and DialogIsAmbient (344, 0x0065DC00) read.
-    pub conversation_globals: ConversationGlobals,
     /// The hostiles dialogue mode deactivated (GameModeDialog +0x1B8), to be activated as it is left.
     dialog_deactivated: Vec<u32>,
     /// `ClientAIMaster`'s id list (app+0xC4): the objects set visible and not yet faded out, in the order each was put on it.
@@ -131,16 +112,10 @@ pub struct WorldState {
     pub visible_changed: Vec<(u32, bool)>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
-    /// The party's plot manager: every plot of the install's files and the party's stored flags of it (world/plots).
-    pub plots: PlotManager,
     /// How deep plot scripts are asking one another (world/plots/flags.rs).
     pub(crate) plot_depth: u32,
     /// Groups set hostile to one another, either way round.
     hostile: HashMap<(i32, i32), bool>,
-    /// The variables an object was made with, by id (the module's, from its campaign file; an area's, from its `.are`),
-    /// before any script ran: a save leaves out the one still at its declared value (an original's keeps none of the
-    /// declared ones that are untouched).
-    pub declared_vars: HashMap<u32, Locals>,
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
@@ -158,19 +133,6 @@ pub struct WorldState {
     /// (`ClearType2EffectVisualsInArea` 0x007F2FF0). Drained by [`crate::game::effects::suspend::apply_requested_effects`], which needs the install's
     /// tables (an effect's sync rules, its clip's length) that the world does not hold.
     pub effects_requests: Vec<(u32, HolderEffects)>,
-    /// The plot actions control (objects.rs).
-    pub plot_actions: crate::world::objects::plot_actions::PlotActions,
-    /// The journal as a save keeps it (issue #20): no script command writes it yet, so it is what a load gave.
-    pub journal: Journal,
-    /// Who the player controls and who follows outside the party (party.rs).
-    pub party_state: crate::game::party::PartyData,
-    /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430; perception.rs).
-    pub survival: crate::game::combat::perception::Survival,
-    /// survival.gda's rows, kept by the first refresh that had the tables (perception.rs).
-    pub survival_tables: Option<crate::game::combat::perception::SurvivalTables>,
-    /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
-    /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival; perception.rs).
-    pub tracked: Vec<u32>,
     /// The effect events being run at once (effects.rs): the applied effect's validity, the
     /// effects being removed, how deep.
     pub(crate) effect_events: crate::game::effects::life::Running,
@@ -183,18 +145,6 @@ pub struct WorldState {
     pub(crate) party_rows_loaded: bool,
     /// The party-wide properties (ids 2000 and up, `s_partyProperties`): one set for the whole game, by id less 2000.
     pub(crate) party_properties: Vec<Option<crate::world::properties::property::Property>>,
-    /// Creatures a death effect took, for the host to play their death (effects.rs). `expire_effects` finishes each
-    /// `effects::death::DEATH_DELAY` after it was taken; a host playing the death animation moves the time with `play_death`.
-    pub dying: Vec<Dying>,
-    /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
-    pub decay: crate::game::combat::decay::Decays,
-    /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
-    /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
-    /// around the end.
-    pub conversation_ending: bool,
-    /// The dialogue mode's box that walkers are kept out of, and the walkers it has held (`GameModeDialog` +0x2D0..+0x2E4 and
-    /// +0x2F0; [`crate::conversation::keep_out::KeepOut`]). Set as a line is shown (`ShowLine` 0x0068E250), zeroed by the mode's leave.
-    pub keep_out: crate::conversation::keep_out::KeepOut,
     /// The walkers the last leave answered (the loop over +0x2F4 in `Leave` 0x006910D0): the host sets each one's wait to run out
     /// ([`crate::ai::in_way::Blocked::release`], through [`World::take_released_walkers`]).
     pub(crate) released_walkers: Vec<u32>,
@@ -347,11 +297,8 @@ impl Default for WorldState {
             next_command: 1,
             hero: OBJECT_INVALID,
             party: OBJECT_INVALID,
-            plots: PlotManager::default(),
             plot_depth: 0,
             listeners: Vec::new(),
-            lines_spoken: Default::default(),
-            conversation_globals: Default::default(),
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             clip_events: Default::default(),
@@ -359,29 +306,17 @@ impl Default for WorldState {
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
-            cutscene_mode: Default::default(),
             loading_mode: Default::default(),
             cutscenes_asked: Vec::new(),
             hostile: HashMap::new(),
-            declared_vars: HashMap::new(),
             walk_grids: Default::default(),
             destroyed: Vec::new(),
             additive_animations: Vec::new(),
-            plot_actions: Default::default(),
-            journal: Default::default(),
-            party_state: Default::default(),
-            survival: Default::default(),
-            survival_tables: None,
-            tracked: Vec::new(),
             effect_events: Default::default(),
             property_definitions: crate::world::properties::definitions::without_tables(),
             property_tables_read: false,
             party_rows_loaded: false,
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
-            dying: Vec::new(),
-            decay: crate::game::combat::decay::Decays::default(),
-            conversation_ending: false,
-            keep_out: Default::default(),
             released_walkers: Vec::new(),
             modes: Default::default(),
             band_pass_due: false,
@@ -449,7 +384,9 @@ impl std::ops::DerefMut for World {
 impl std::fmt::Debug for World {
     /// The objects in id order with the effects each holds, its place, its activity, its orders, its script state, its
     /// model state, its holdings, its standing, its abilities, properties, sub-action progress and loaded shots, and
-    /// its kind part, its movement records and a walked trigger's outline, then the state and the clock.
+    /// its kind part, its movement records, a walked trigger's outline, its animation and scene records and the variables
+    /// it was declared with; then the state, the plots, the party, the conversation's state, the deaths, the party's
+    /// tracking, the clock, and the concerns of the interface, the world map, the modes and the input.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let effects: Vec<_> = self.ids().into_iter().map(|id| (id, self.effects(id))).collect();
         let places: Vec<_> = self.ids().into_iter().map(|id| (id, self.place(id))).collect();
@@ -464,6 +401,7 @@ impl std::fmt::Debug for World {
             .into_iter()
             .map(|id| (id, self.animation_scene_debug(id)))
             .collect();
+        let declared_vars: Vec<_> = self.ids().into_iter().map(|id| (id, self.declared_vars(id))).collect();
         let kind_parts: Vec<_> = self
             .ids()
             .into_iter()
@@ -512,12 +450,18 @@ impl std::fmt::Debug for World {
             .field("model_states", &model_states)
             .field("holdings", &holdings)
             .field("standings", &standings)
+            .field("declared_vars", &declared_vars)
             .field("held", &held)
             .field("kind_parts", &kind_parts)
             .field("movement", &movement)
             .field("trigger_outlines", &trigger_outlines)
             .field("animation_scene", &animation_scene)
             .field("state", &**self)
+            .field("plots", self.plots())
+            .field("party_state", self.party_state())
+            .field("conversation_state", self.conversation_state())
+            .field("deaths", self.deaths())
+            .field("tracking", self.tracking())
             .field("clock", self.clock())
             .field("interface", self.interface())
             .field("world_map", self.world_map())
@@ -571,6 +515,11 @@ impl World {
         ecs.insert_resource(crate::ai::ai_slice::SliceState::default());
         ecs.insert_resource(crate::game::combat::attack::swing_row::CombatAnimPicker::default());
         ecs.insert_resource(crate::game::chanters::ChanterBoardKept::default());
+        ecs.insert_resource(crate::world::plots::Plots::default());
+        ecs.insert_resource(crate::game::party::PartyData::default());
+        ecs.insert_resource(crate::conversation::state::ConversationState::default());
+        ecs.insert_resource(crate::world::state::death_effect::Deaths::default());
+        ecs.insert_resource(crate::game::combat::perception::Tracking::default());
         told::register(ecs);
         let world = Self::from_ecs_mut(ecs);
         world.module = world.add(ObjectType::Module, "", "", OBJECT_INVALID, Vec3::ZERO);
@@ -608,6 +557,11 @@ impl World {
         told::replace(&mut world.0, &mut self.0);
         **world = std::mem::take(&mut *self);
         *world.clock_mut() = std::mem::take(self.clock_mut());
+        world.take_resource::<crate::world::plots::Plots>(&mut self);
+        world.take_resource::<crate::game::party::PartyData>(&mut self);
+        world.take_resource::<crate::conversation::state::ConversationState>(&mut self);
+        world.take_resource::<crate::world::state::death_effect::Deaths>(&mut self);
+        world.take_resource::<crate::game::combat::perception::Tracking>(&mut self);
         world.take_resource::<crate::gui::Interface>(&mut self);
         world.take_resource::<crate::world::worldmap::WorldMap>(&mut self);
         world.take_resource::<crate::game_modes::game_mode_controller::GameModeController>(&mut self);

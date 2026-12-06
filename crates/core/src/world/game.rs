@@ -2626,7 +2626,7 @@ mod tests {
             Vec3::ZERO,
         );
         crate::game::party::membership::set_leader(&mut world, follower);
-        assert_eq!(crate::game::party::membership::leader(&world), follower);
+        assert_eq!(crate::game::party::membership::leader(world.party_state()), follower);
         let stack = get_hero(&mut world);
         assert_eq!(stack[1], Value::Object(hero));
         assert!(world.is_hero(hero));
@@ -2675,7 +2675,7 @@ mod tests {
         let (run, stack) = set_time_before_decay(&mut world, Value::Int(90_000));
         assert!(run);
         assert_eq!(stack, [Value::Int(7)]);
-        assert_eq!(world.decay.total_ms, 90_000.0);
+        assert_eq!(world.deaths().decay.total_ms, 90_000.0);
     }
 
     /// The store replaces the 60000 ms default ([`crate::game::combat::decay::TOTAL_MS`]) that the decay reads, and any int is
@@ -2683,18 +2683,18 @@ mod tests {
     #[test]
     fn set_creatures_time_before_decay_0x00665630_replaces_the_default_with_any_int() {
         let mut world = crate::world::World::default();
-        assert_eq!(world.decay.total_ms, crate::game::combat::decay::TOTAL_MS);
-        assert_eq!(world.decay.saved_total(false), None);
+        assert_eq!(world.deaths().decay.total_ms, crate::game::combat::decay::TOTAL_MS);
+        assert_eq!(world.deaths().decay.saved_total(false), None);
         set_time_before_decay(&mut world, Value::Int(5000));
-        assert_eq!(world.decay.total_ms, 5000.0);
+        assert_eq!(world.deaths().decay.total_ms, 5000.0);
         // The save keeps the time once a script changed the default (SavegameCreatureTimeBeforeDecay).
-        assert_eq!(world.decay.saved_total(false), Some(5000));
+        assert_eq!(world.deaths().decay.saved_total(false), Some(5000));
         set_time_before_decay(&mut world, Value::Int(0));
-        assert_eq!(world.decay.total_ms, 0.0);
+        assert_eq!(world.deaths().decay.total_ms, 0.0);
         set_time_before_decay(&mut world, Value::Int(-1));
-        assert_eq!(world.decay.total_ms, -1.0);
+        assert_eq!(world.deaths().decay.total_ms, -1.0);
         set_time_before_decay(&mut world, Value::Int(i32::MAX));
-        assert_eq!(world.decay.total_ms, f64::from(i32::MAX));
+        assert_eq!(world.deaths().decay.total_ms, f64::from(i32::MAX));
     }
 
     /// 0x0066564A: when StackPopInteger (0x00A2F3C0) fails, the command fails (0xFFFFFD81, 0x0066564C) and the global
@@ -2705,10 +2705,10 @@ mod tests {
         set_time_before_decay(&mut world, Value::Int(30_000));
         let (run, _) = set_time_before_decay(&mut world, Value::String(Arc::from("90000")));
         assert!(!run);
-        assert_eq!(world.decay.total_ms, 30_000.0);
+        assert_eq!(world.deaths().decay.total_ms, 30_000.0);
         let (run, _) = set_time_before_decay(&mut world, Value::Float(1.0));
         assert!(!run);
-        assert_eq!(world.decay.total_ms, 30_000.0);
+        assert_eq!(world.deaths().decay.total_ms, 30_000.0);
     }
 
     /// A script that pushes 7, then calls GetPartyLeader: the stack it leaves.

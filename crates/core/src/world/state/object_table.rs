@@ -256,7 +256,7 @@ impl World {
                 *slot = new;
             }
         }
-        let p = &mut self.party_state;
+        let p = self.party_state_mut();
         p.membership.rekey(old, new);
         p.selection.rekey(old, new);
         if p.leader == old {
@@ -332,6 +332,10 @@ impl World {
             let movement = MovementParts::take(&mut made.0.entity_mut(entity));
             let outline = made.0.entity_mut(entity).take::<TriggerOutline>();
             let animation_scene = AnimationSceneParts::take(&mut made.0.entity_mut(entity));
+            let declared = made
+                .0
+                .entity_mut(entity)
+                .take::<crate::world::state::script_variables::DeclaredVars>();
             if let Some((
                 kind,
                 object,
@@ -377,6 +381,9 @@ impl World {
                     spawned.insert(outline);
                 }
                 animation_scene.put(&mut spawned);
+                if let Some(declared) = declared {
+                    spawned.insert(declared);
+                }
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
@@ -415,8 +422,8 @@ impl World {
         self.release_shown.retain(|(o, _, _)| !gone.contains(o));
         self.forget_path_blockers(&gone);
         self.additive_animations.retain(|(o, ..)| !gone.contains(o));
-        self.party_state.motion.retain(|o, _| !gone.contains(o));
-        self.party_state.membership.forget_unloaded(&gone);
+        self.party_state_mut().motion.retain(|o, _| !gone.contains(o));
+        self.party_state_mut().membership.forget_unloaded(&gone);
     }
 
     /// Removes an object, and says so in `destroyed`. An item leaves whoever holds it (items.rs);
@@ -440,7 +447,7 @@ impl World {
         if creature {
             // Off the corpses waiting to decay (`VectorRemoveValue` on 0x00C3552C, 0x006BB15D), the list's only remover
             // besides the decay's own end.
-            self.decay.forget(id);
+            self.deaths_mut().decay.forget(id);
             // Off its AI level's list (`AIMaster::ClearAILevel` 0x0064B240, CALL 0x006BB20F, with the AI master app+0x1AC).
             crate::ai::ai_level::clear_ai_level(self, id);
         }

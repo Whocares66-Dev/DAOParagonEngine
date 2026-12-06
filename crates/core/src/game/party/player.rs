@@ -44,11 +44,11 @@ pub fn destroy_party(world: &mut World) {
 /// current one (CALL 0x006880E0 at 0x0069D5DC) and the old one not (0x0069D5E9). The camera's focus on the new one is the
 /// host's, which watches the controlled creature.
 pub(super) fn set_controlled(world: &mut World, new: u32) {
-    let old = world.party_state.selection.controlled();
+    let old = world.party_state().selection.controlled();
     if new == old || !is_creature(world, new) {
         return;
     }
-    world.party_state.selection.store_controlled(new);
+    world.party_state_mut().selection.store_controlled(new);
     let area_of = |world: &World, o: u32| {
         world
             .get(o)
@@ -75,7 +75,7 @@ pub(super) fn set_controlled(world: &mut World, new: u32) {
 /// kin, the arrival area, the portraits) answers 0 for no party or no creature, where this is -1: neither names an area.
 pub fn controlled_area(world: &World) -> u32 {
     world
-        .place(crate::game::party::selection::controlled(world))
+        .place(crate::game::party::selection::controlled(world.party_state()))
         .map_or(OBJECT_INVALID, |c| c.area)
 }
 
@@ -104,7 +104,7 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
             .script_state(creature)
             .is_some_and(|c| !c.disabled_events.contains(&DEATH))
     {
-        let to = crate::game::party::selection::controlled(world);
+        let to = crate::game::party::selection::controlled(world.party_state());
         world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, death::entrant_dead(), None);
     }
 }

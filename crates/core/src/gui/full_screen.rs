@@ -657,7 +657,7 @@ pub fn finish_full_screen_gui_for_mode(world: &mut World, character_folder: bool
 /// The creature `SelectDefaultCharacter` (0x0060C890) puts the screens on in the GUI mode where the controlled creature is
 /// a summon: its summoner (0x0060C906, `GetSummonEffectObject`, the link collected by its type alone).
 fn default_character_redirect(world: &World) -> Option<u32> {
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     world.effects(controlled).and_then(|o| {
         crate::game::effects::holder::summon_redirect(
             o.with_invalid(),

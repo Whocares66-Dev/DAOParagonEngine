@@ -47,7 +47,7 @@ pub(crate) fn hero_a_b() -> (World, u32, u32, u32) {
         set_follower_state(&mut w, o, ACTIVE);
     }
     assert_eq!(members(&w), [hero, a, b]);
-    assert_eq!(controlled(&w), hero);
+    assert_eq!(controlled(w.party_state()), hero);
     (w, hero, a, b)
 }
 

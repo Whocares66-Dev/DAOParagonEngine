@@ -115,7 +115,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         a.locals = declared.clone();
     }
     savegame::area_overlay::apply_area_state(world, area, &saved.vars, &saved.effects);
-    world.declared_vars.insert(area, declared);
+    world.insert_declared_vars(area, declared);
     world
         .interface_mut()
         .explored

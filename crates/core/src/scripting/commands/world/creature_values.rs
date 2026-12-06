@@ -12,7 +12,7 @@ use std::sync::Arc;
 impl Functions<'_> {
     // SetCreaturesGlobalMaxTimeBeforeDecay (0x00665630): the engine's global, stored as given (decay.rs).
     pub(crate) fn set_creatures_global_max_time_before_decay(&mut self, m: &mut Machine) -> Result<(), String> {
-        self.game.world.decay.total_ms = f64::from(m.pop_int()?);
+        self.game.world.deaths_mut().decay.total_ms = f64::from(m.pop_int()?);
         Ok(())
     }
 

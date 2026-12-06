@@ -9,14 +9,14 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 impl Functions<'_> {
     // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
     pub(crate) fn dialog_is_ambient(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.conversation_globals.ambient.into()));
+        m.push(Value::Int(self.game.world.conversation_state().globals.ambient.into()));
         Ok(())
     }
 
     // GetConversationEntryParameter (0x0065DBD0): the client app's +0x210, the last action's or condition's
     // ScriptParameter.
     pub(crate) fn get_conversation_entry_parameter(&mut self, m: &mut Machine) -> Result<(), String> {
-        m.push(Value::Int(self.game.world.conversation_globals.parameter));
+        m.push(Value::Int(self.game.world.conversation_state().globals.parameter));
         Ok(())
     }
 
@@ -29,7 +29,7 @@ impl Functions<'_> {
     // in Paragon, answers OBJECT_INVALID (the -1 at 0x00661870).
     pub(crate) fn get_pc_speaker(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Object(if m.self_valid() {
-            selection::controlled(self.game.world)
+            selection::controlled(self.game.world.party_state())
         } else {
             OBJECT_INVALID
         }));

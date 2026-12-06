@@ -112,7 +112,7 @@ pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u
     };
     !command.player_issued
         && membership::is_active_party_member(world, object)
-        && world.party_state.hold
+        && world.party_state().hold
         && crate::tables::commands::respect_hold_position(tables, command.kind)
 }
 

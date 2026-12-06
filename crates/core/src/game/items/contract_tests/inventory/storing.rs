@@ -17,7 +17,7 @@ fn store_party_inventory_moves_the_backpack_and_notes_each_item() {
         slot: 9,
         weapon_set: 9,
     };
-    p.g.w.party_state.stored_items.insert(p.sword, old);
+    p.g.w.party_state_mut().stored_items.insert(p.sword, old);
     p.g.call(p.hero, STORE_PARTY_INVENTORY, &[O(p.chest)]);
     assert_eq!(sorted(held(&p.g, p.chest)), sorted(vec![p.sword, p.shield]));
     assert!(p.g.w.backpack(p.g.w.party()).iter().all(|i| *i == p.plot));
@@ -30,7 +30,7 @@ fn store_party_inventory_moves_the_backpack_and_notes_each_item() {
         (note(&p.g, p.sword), note(&p.g, p.shield)),
         (Some(partys), Some(partys))
     );
-    assert_eq!(p.g.w.party_state.stored_items.len(), 2);
+    assert_eq!(p.g.w.party_state().stored_items.len(), 2);
 }
 
 /// When StorePartyInventory is run, the item script commands shall immediately leave the party's plot items and every
@@ -72,7 +72,7 @@ fn store_party_inventory_given_no_placeable_does_nothing() {
         sorted(p.g.w.backpack(p.g.w.party()).to_vec()),
         sorted(vec![p.sword, p.shield, p.plot])
     );
-    assert!(p.g.w.party_state.stored_items.is_empty());
+    assert!(p.g.w.party_state().stored_items.is_empty());
     assert!(p.g.w.standing(other).unwrap().interaction.interactive);
 }
 
@@ -96,7 +96,7 @@ fn store_follower_inventory_moves_every_sets_equipment_and_notes_each() {
         (other.owner, other.slot, other.weapon_set),
         (f.c, OFF_HAND as u32, STORED_SET as u32)
     );
-    assert_eq!(f.g.w.party_state.stored_items.len(), 2);
+    assert_eq!(f.g.w.party_state().stored_items.len(), 2);
     assert_eq!(f.g.w.backpack(f.c).to_vec(), [f.carried]);
     assert!(note(&f.g, f.carried).is_none());
 }
@@ -125,7 +125,7 @@ fn store_follower_inventory_given_the_wrong_objects_stores_nothing() {
     }
     assert_eq!(f.g.slot(f.c, MAIN), Some(f.worn));
     assert!(held(&f.g, f.chest).is_empty() && held(&f.g, shop).is_empty());
-    assert!(f.g.w.party_state.stored_items.is_empty());
+    assert!(f.g.w.party_state().stored_items.is_empty());
 }
 
 /// When RestorePartyInventory is run with a placeable, the item script commands shall immediately move the items noted
@@ -145,7 +145,7 @@ fn restore_party_inventory_returns_the_partys_noted_items_only() {
         slot: 0,
         weapon_set: 0,
     };
-    p.g.w.party_state.stored_items.insert(theirs, theirs_note);
+    p.g.w.party_state_mut().stored_items.insert(theirs, theirs_note);
     p.g.call(p.hero, RESTORE_PARTY_INVENTORY, &[O(p.chest)]);
     let party = p.g.w.party();
     assert!(p.g.w.backpack(party).contains(&p.sword) && p.g.w.backpack(party).contains(&p.shield));
@@ -167,7 +167,7 @@ fn restore_party_inventory_given_a_store_restores_nothing() {
     let sword = g.loose("sword");
     g.with(|f| crate::game::items::inventory::add_item(&mut f.game, sword, shop));
     let party = g.w.party();
-    g.w.party_state.stored_items.insert(
+    g.w.party_state_mut().stored_items.insert(
         sword,
         StoredItem {
             owner: party,
@@ -197,7 +197,7 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
     };
     let theirs = f.g.loose("boots");
     f.g.with(|g| crate::game::items::inventory::add_item(&mut g.game, theirs, f.chest));
-    f.g.w.party_state.stored_items.insert(theirs, partys);
+    f.g.w.party_state_mut().stored_items.insert(theirs, partys);
     assert!(
         f.g.call(f.c, RESTORE_FOLLOWER_INVENTORY, &[O(f.c), O(f.chest)])
             .is_empty()
@@ -206,7 +206,7 @@ fn restore_follower_inventory_puts_each_noted_item_back_in_its_slot_and_set() {
     assert_eq!(o.equipped.get(&MAIN), Some(&f.worn));
     assert_eq!(o.weapon_sets.get(&(STORED_SET, OFF_HAND)), Some(&f.stored));
     assert_eq!(sorted(held(&f.g, f.chest)), sorted(vec![added, theirs]));
-    let notes_left = f.g.w.party_state.stored_items.len();
+    let notes_left = f.g.w.party_state().stored_items.len();
     assert_eq!(notes_left, 1, "the stored items' notes are forgotten");
     assert_eq!(note(&f.g, theirs), Some(partys));
 }

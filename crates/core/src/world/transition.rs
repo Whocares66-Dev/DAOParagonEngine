@@ -362,7 +362,7 @@ pub fn place_party(
         .into_iter()
         .filter(|m| world.get(*m).is_some())
         .collect();
-    let controlled = selection::controlled(world);
+    let controlled = selection::controlled(world.party_state());
     // The loop walks the whole pool, the hero too (0x006C7476): the controlled creature is put at the arrival point (its id
     // against `GetControlledCreatureId`'s, 0x006C7588) and every other member of the party at its slot (0x006C75BF), the hero
     // among them where another creature is controlled; each is then run through GetSafeLocation as any active member is
@@ -385,7 +385,7 @@ pub fn place_party(
         world.put_in_area(m, area);
         object::set_object_active(world, m, false); // CCObject::SetActive 0x00698CD0
     }
-    let swapped = world.party_state.follow.swapped;
+    let swapped = world.party_state().follow.swapped;
     for member in members {
         // A creature in neither list counts as the last (-1 past the table: slot_raw's), which the table's last slot takes as a
         // slot past it does.
@@ -462,7 +462,7 @@ pub struct SavedEntry {
 /// 0x10, 0x005FECBC), which every creature has.
 pub fn module_write_to_save_entry(world: &World, save_kind: i32, tables: &dyn Data) -> Option<SavedEntry> {
     let area_list = world.current_list()?.to_owned();
-    let creature = selection::controlled(world);
+    let creature = selection::controlled(world.party_state());
     let area = world
         .get(world.place(creature)?.area)
         .filter(|a| a.kind == crate::world::state::object::ObjectType::Area)?

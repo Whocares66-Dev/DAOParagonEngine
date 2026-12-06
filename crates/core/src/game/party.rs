@@ -32,9 +32,12 @@ pub mod stored_items;
 pub(crate) mod tests_support;
 
 /// The party (`CCParty`): who is in it ([`membership::Membership`]), who is selected and controlled
-/// ([`selection::Selection`]), who leads, the approval records, and the words the party keeps for following, the options
-/// and the interface.
-#[derive(Clone, Debug)]
+/// ([`selection::Selection`]), who leads, the approval records, and the words the party keeps for following, the
+/// options and the interface. One resource of the Bevy world under [`World`](crate::world::World), the party's concern
+/// of what `WorldState` held (#532, the objects' plan, section 3): the rules reach it through
+/// [`World::party_state`](crate::world::World::party_state) and
+/// [`World::party_state_mut`](crate::world::World::party_state_mut), a host through `Res<PartyData>`.
+#[derive(Clone, Debug, bevy_ecs::resource::Resource)]
 pub struct PartyData {
     /// The pool, the active party, the follower records and the non-party followers (membership.rs).
     pub membership: membership::Membership,
@@ -121,5 +124,37 @@ impl Default for PartyData {
             quickbar_expand: 0.0,
             backpack_sort: 0,
         }
+    }
+}
+
+impl crate::world::World {
+    /// The party's state ([`PartyData`]): who is in it, who is selected and controlled, who leads, and what the party
+    /// keeps.
+    pub fn party_state(&self) -> &PartyData {
+        self.ecs().resource::<PartyData>()
+    }
+
+    /// [`World::party_state`](crate::world::World::party_state), to change it.
+    pub fn party_state_mut(&mut self) -> &mut PartyData {
+        self.ecs_mut().resource_mut::<PartyData>().into_inner()
+    }
+}
+
+#[cfg(test)]
+mod resource_tests {
+    use crate::world::World;
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), the party's state it kept shall
+    /// be the rules' world's; when a module is unloaded for the next, the next module's shall stand in its place.
+    #[test]
+    fn the_party_state_comes_with_the_world_moved_in_and_the_next_module() {
+        let mut made = World::default();
+        made.party_state_mut().hold = true;
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert!(world.party_state().hold, "the made world's");
+        world.unload_module(World::default());
+        assert!(!world.party_state().hold, "the next module's");
     }
 }

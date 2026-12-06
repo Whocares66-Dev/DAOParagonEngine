@@ -116,7 +116,7 @@ fn an_add_is_told_to_an_active_member_alone() {
             no_party(&mut w);
         }
         let h = holder(&mut w, area, c.who);
-        let controlled = crate::game::party::selection::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(w.party_state());
         let item = loose_item(&mut w);
         let flags = w.inventory_flags;
         crate::game::items::inventory::add_item(&mut crate::scripting::delivery::functions(&mut w).game, item, h);

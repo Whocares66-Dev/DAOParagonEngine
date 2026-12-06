@@ -60,7 +60,7 @@ pub fn capture_of_kind(
     let lead = entry
         .as_ref()
         .and_then(|e| world.place(e.creature))
-        .or_else(|| world.place(paragon_core::game::party::selection::controlled(world)))
+        .or_else(|| world.place(paragon_core::game::party::selection::controlled(world.party_state())))
         .unwrap_or(h);
     let here = world.get(h.area).map(|a| a.tag.clone()).unwrap_or_default();
     // The areas the script world has objects of: each as a saved struct, the list's in its order (`WriteNextAreaToSave`
@@ -95,7 +95,7 @@ pub fn capture_of_kind(
     let module = world.script_state(world.module());
     let groups = world.saved_hostility_rows();
     // The journal's three lists (`Journal::WriteToSave` 0x006ED770).
-    let journal_lists = world.journal.write_to_save();
+    let journal_lists = world.plots().journal.write_to_save();
     let mut campaign = SavedCampaign {
         id: world.module(),
         resource: base.map(|b| b.campaign.resource.clone()).unwrap_or_default(),
@@ -125,6 +125,7 @@ pub fn capture_of_kind(
         // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave` 0x006ED770 writes
         // each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
         journal_groups: world
+            .plots()
             .journal
             .groups
             .iter()
@@ -137,10 +138,11 @@ pub fn capture_of_kind(
             .collect(),
         plot_actions: {
             let mut ids: Vec<i32> = world
-                .plot_actions
+                .plots()
+                .actions
                 .states
                 .keys()
-                .chain(world.plot_actions.counts.keys())
+                .chain(world.plots().actions.counts.keys())
                 .copied()
                 .collect();
             ids.sort_unstable();
@@ -149,21 +151,21 @@ pub fn capture_of_kind(
                 .map(|id| {
                     [
                         id,
-                        world.plot_actions.states.get(&id).copied().unwrap_or(0),
-                        world.plot_actions.counts.get(&id).copied().unwrap_or(-1),
-                        i32::from(world.plot_actions.updated.contains(&id)),
+                        world.plots().actions.states.get(&id).copied().unwrap_or(0),
+                        world.plots().actions.counts.get(&id).copied().unwrap_or(-1),
+                        i32::from(world.plots().actions.updated.contains(&id)),
                     ]
                 })
                 .collect()
         },
-        plot_actions_enabled: world.plot_actions.enabled,
-        plot_actions_set: Some(world.plot_actions.set),
-        plot_destinations: world.journal.destinations.clone(),
-        journal_marked: world.journal.active_quest.clone(),
+        plot_actions_enabled: world.plots().actions.enabled,
+        plot_actions_set: Some(world.plots().actions.set),
+        plot_destinations: world.plots().journal.destinations.clone(),
+        journal_marked: world.plots().journal.active_quest.clone(),
         // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA EAX,[ESI+0x1a4] / PUSH
         // 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the marked resref (0x407E, 0x006EE2B6).
-        journal_story_text: (world.journal.story_text != u32::MAX).then_some(world.journal.story_text),
-        journal_conversations: world.journal.conversations.clone(),
+        journal_story_text: (world.plots().journal.story_text != u32::MAX).then_some(world.plots().journal.story_text),
+        journal_conversations: world.plots().journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
         ambient_dialogs: Vec::new(),
         ..SavedCampaign::default()
@@ -221,14 +223,15 @@ pub fn capture_of_kind(
         new_items: written.new_items,
         // Every plot the manager holds, touched or not, save-only ones included (`PlotManager::WriteToSave` 0x0075CE00).
         plots: world
-            .plots
+            .plots()
+            .manager
             .write_to_save()
             .into_iter()
             .map(|(guid, words)| SavedPlot { guid, words })
             .collect(),
         // The plot manager's list (PLMR 0x4089, `PlotManager::WriteToSave` 0x0075CE00): the codex's Updated entries
         // (`GetUnreadCodexEntryNames` 0x006F1EE0).
-        unread_codex: world.journal.codex.get_unread_codex_entry_names(),
+        unread_codex: world.plots().journal.codex.get_unread_codex_entry_names(),
         seen_lines: written.seen_lines,
     };
     // The hero's own save carries its record's state as any member's does (0x006B2470).
@@ -1684,16 +1687,16 @@ mod tests {
         let hero = world.hero();
         let (new, old) = pack(&mut world);
         world.item_mut(new).unwrap().newly_acquired = true;
-        world.party_state.quickbar_locked = true;
-        world.party_state.quickbar_expand = 94.0;
-        world.party_state.backpack_sort = 1;
-        world.party_state.auto_level_default = true;
+        world.party_state_mut().quickbar_locked = true;
+        world.party_state_mut().quickbar_expand = 94.0;
+        world.party_state_mut().backpack_sort = 1;
+        world.party_state_mut().auto_level_default = true;
         let stored = paragon_core::game::party::stored_items::StoredItem {
             owner: hero,
             slot: 3,
             weapon_set: 1,
         };
-        world.party_state.stored_items.insert(old, stored);
+        world.party_state_mut().stored_items.insert(old, stored);
         world
             .interface_mut()
             .quickbars
@@ -1810,7 +1813,7 @@ mod tests {
                 slot,
                 weapon_set: 1,
             };
-            world.party_state.stored_items.insert(item, stored);
+            world.party_state_mut().stored_items.insert(item, stored);
         }
         let saved = captured(&world);
         let got: Vec<(u32, u32, u32, u32)> = saved
@@ -1857,12 +1860,12 @@ mod tests {
     fn the_partys_settings_are_saved_as_they_stand() {
         let (mut world, _) = party_world(&[]);
         world.interface_mut().party_picker = 1;
-        world.party_state.backpack_sort = 2;
-        world.party_state.auto_level_default = true;
-        world.party_state.quickbar_locked = true;
-        world.party_state.hold = true;
-        world.party_state.run = true;
-        world.party_state.quickbar_expand = 40.0;
+        world.party_state_mut().backpack_sort = 2;
+        world.party_state_mut().auto_level_default = true;
+        world.party_state_mut().quickbar_locked = true;
+        world.party_state_mut().hold = true;
+        world.party_state_mut().run = true;
+        world.party_state_mut().quickbar_expand = 40.0;
         let p = captured(&world).party;
         assert_eq!(p.picker_gui_status, 1);
         assert_eq!(p.backpack_sort, 2);
@@ -1884,9 +1887,9 @@ mod tests {
             offer_id: "offer".into(),
             ..Default::default()
         };
-        world.journal.in_progress = vec![entry("a")];
-        world.journal.completed = vec![entry("c")];
-        world.journal.orphans = vec![entry("b")];
+        world.plots_mut().journal.in_progress = vec![entry("a")];
+        world.plots_mut().journal.completed = vec![entry("c")];
+        world.plots_mut().journal.orphans = vec![entry("b")];
         let c = captured(&world).campaign;
         assert_eq!(c.journal_active[0].updated, Some(true));
         assert_eq!(c.journal_active[0].offer_id.as_deref(), Some("offer"));
@@ -1901,7 +1904,7 @@ mod tests {
     fn the_marked_quest_is_saved_by_resref_or_empty() {
         let (mut world, _) = party_world(&[]);
         assert_eq!(captured(&world).campaign.journal_marked, "");
-        world.journal.active_quest = "q1".into();
+        world.plots_mut().journal.active_quest = "q1".into();
         assert_eq!(captured(&world).campaign.journal_marked, "q1");
     }
 
@@ -1909,7 +1912,7 @@ mod tests {
     #[test]
     fn the_story_text_saved_is_the_current_one() {
         let (mut world, _) = party_world(&[]);
-        world.journal.story_text = 4242;
+        world.plots_mut().journal.story_text = 4242;
         assert_eq!(captured(&world).campaign.journal_story_text, Some(4242));
     }
 
@@ -1918,7 +1921,7 @@ mod tests {
     #[test]
     fn the_plot_groups_are_saved_in_order_with_their_values() {
         let (mut world, _) = party_world(&[]);
-        world.journal.groups = vec![
+        world.plots_mut().journal.groups = vec![
             paragon_core::world::plots::journal::PlotGroup {
                 resref: "g2".into(),
                 name: 1,
@@ -1959,7 +1962,7 @@ mod tests {
     fn the_conversation_records_are_saved_in_order() {
         let (mut world, _) = party_world(&[]);
         let records = vec![vec![[7, 8, 0], [0, 9, 1]], vec![[5, 6, 0]]];
-        world.journal.conversations = records.clone();
+        world.plots_mut().journal.conversations = records.clone();
         assert_eq!(captured(&world).campaign.journal_conversations, records);
     }
 
@@ -1972,7 +1975,7 @@ mod tests {
             ("alpha".to_owned(), vec!["g2".to_owned(), "g1".to_owned()]),
             ("beta".to_owned(), vec!["g3".to_owned()]),
         ];
-        world.journal.destinations = destinations.clone();
+        world.plots_mut().journal.destinations = destinations.clone();
         assert_eq!(captured(&world).campaign.plot_destinations, destinations);
     }
 

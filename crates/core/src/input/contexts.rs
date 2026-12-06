@@ -188,7 +188,7 @@ pub struct CursorContext {
 /// interface) in [`explore_update_input_context`] (0x00710120): the controlled creature, dead or alive, else a living one
 /// in the party (`IsInParty` 0x00631830). Only these contexts bind `SelectPartyMemberUnderCursorMessage` (0x0070C0B0).
 pub fn is_cursor_party_member(w: &crate::world::World, id: u32) -> bool {
-    id == crate::game::party::selection::controlled(w)
+    id == crate::game::party::selection::controlled(w.party_state())
         || (!w.creature_dead(id) && crate::game::party::membership::in_party(w, id))
 }
 
@@ -296,8 +296,8 @@ mod tests {
         let area = w.place(hero).map_or(0, |o| o.area);
         let at = crate::math::Vec3::ZERO;
         crate::game::party::membership::set_follower_state(&mut w, hero, 1);
-        w.party_state.selection.put(&[hero]);
-        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        w.party_state_mut().selection.put(&[hero]);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
         let member = w.add(Creature, "member", "member", area, at);
         crate::game::party::membership::set_follower_state(&mut w, member, 1);
         let friend = w.add(Creature, "friend", "friend", area, at);
@@ -570,7 +570,7 @@ mod tests {
     #[test]
     fn the_cursors_context_reads_the_creatures_cached_hostile_attribute() {
         let mut c = cast();
-        let controlled = crate::game::party::selection::controlled(&c.w);
+        let controlled = crate::game::party::selection::controlled(c.w.party_state());
         let cached = |w: &mut crate::world::World, id: u32, hostile: bool| {
             w.creature_data_mut(id).hostility.is_hostile = hostile;
         };

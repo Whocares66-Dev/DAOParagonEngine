@@ -494,7 +494,7 @@ pub(crate) fn is_placeable(world: &World, o: u32) -> bool {
 
 /// A placeable's items the party's map (+0x434, `PartyData::stored_items`) notes as stored for `owner`.
 pub(crate) fn stored_in(world: &World, chest: u32, owner: u32) -> Vec<u32> {
-    let stored = &world.party_state.stored_items;
+    let stored = &world.party_state().stored_items;
     held(world, chest, OPTION_BACKPACK)
         .into_iter()
         .filter(|i| stored.get(i).is_some_and(|s| s.owner == owner))

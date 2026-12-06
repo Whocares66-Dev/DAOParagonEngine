@@ -202,7 +202,7 @@ pub fn drive(game: &mut Game<'_>, object: u32, mover: Mover) -> Option<Step> {
     let refreshed = live.flag(FLAG_REFRESHED);
     let mut apply = refreshed || !started || matches!(mover, Mover::Moving);
     if membership::in_party(game.world, object) {
-        apply &= selection::controlled(game.world) == object;
+        apply &= selection::controlled(game.world.party_state()) == object;
     }
     if let Some(c) = game.world.orders_mut(object).and_then(|o| o.current.as_mut()) {
         c.set_flag(FLAG_REFRESHED, false);

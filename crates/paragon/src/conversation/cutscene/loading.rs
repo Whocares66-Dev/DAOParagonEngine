@@ -117,7 +117,7 @@ fn load_with(
     let area_shown = world.resource::<crate::world::level::AreaToShow>().0.is_some();
     let state = seam::rules_mut(world);
     take_asked(state, &install, area_shown);
-    let Some(request) = state.cutscene_mode.take_request() else {
+    let Some(request) = state.conversation_state_mut().cutscene_mode.take_request() else {
         return;
     };
     let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
@@ -150,7 +150,7 @@ fn load_with(
     // 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero walking when the cut began stands
     // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
     // its sub-action next runs at the creature's first update after it).
-    let hero = paragon_core::game::party::selection::controlled(seam::rules(world));
+    let hero = paragon_core::game::party::selection::controlled(seam::rules(world).party_state());
     let drawn = {
         let Ok(mut f) = frame.get_mut(world) else {
             return;
@@ -307,7 +307,7 @@ pub(super) fn prepare(
     let tree_name = playing.cut.blend_tree.clone();
     // AutoAdjustHeight's constructor reads the leader's height, once for the cut.
     if playing.auto_lift.is_none() {
-        let leader = paragon_core::game::party::membership::leader(&world);
+        let leader = paragon_core::game::party::membership::leader(world.party_state());
         let figure = objects.entity(leader).and_then(|e| figures.get(e).ok());
         playing.auto_lift = Some(figure.map_or(0.0, |t| {
             crate::world::level::appearance_height(&install.0, t.appearance, t.gender) - DEFAULT_HEIGHT

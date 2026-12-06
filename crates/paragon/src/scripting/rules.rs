@@ -4,9 +4,11 @@
 //! app world:
 //!
 //! - [`State`] and [`StateMut`], the rules' state (`Res<WorldState>`, `ResMut<WorldState>`) read or written by a system
-//!   that touches no object; the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs only
-//!   the time, the pause or the hold takes alone.
-//! - [`Rules`], the read view a system that reads objects by id takes: the state, the object table and the objects.
+//!   that touches no object; the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs
+//!   only the time, the pause or the hold takes alone, and so are the concerns that have left the state (the plots, the
+//!   party, the conversation's state, the deaths, the tracking: `Res<Plots>`, `Res<PartyData>`, ...).
+//! - [`Rules`], the read view a system that reads objects by id takes: the state, the party, the object table and the
+//!   objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
 //!   and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
@@ -67,12 +69,14 @@ impl std::ops::DerefMut for StateMut<'_> {
     }
 }
 
-/// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), and each
-/// object found by its id through core's object table, or every id walked ascending, the order every pass over the
-/// objects takes. It conflicts only with the objects' writers, which are exclusive.
+/// The rules read by a system that reads objects by their id and calls no rule: the state (through `Deref`), the
+/// party's state ([`Rules::party_state`]), and each object found by its id through core's object table, or every id
+/// walked ascending, the order every pass over the objects takes. It conflicts only with the objects' writers, which
+/// are exclusive.
 #[derive(SystemParam)]
 pub(crate) struct Rules<'w, 's> {
     state: Res<'w, WorldState>,
+    party: Res<'w, paragon_core::game::party::PartyData>,
     table: Res<'w, Objects>,
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
@@ -155,6 +159,11 @@ impl Rules<'_, '_> {
         self.state.hero()
     }
 
+    /// The party's state (core's `World::party_state`): who is selected, controlled and leads.
+    pub(crate) fn party_state(&self) -> &paragon_core::game::party::PartyData {
+        &self.party
+    }
+
     /// Every object's id, ascending (the object table's order, never the query's).
     pub(crate) fn ids(&self) -> Vec<u32> {
         self.table.iter().map(|(id, _)| id).collect()
@@ -175,16 +184,23 @@ pub(crate) fn has_rules(world: &World) -> bool {
 }
 
 /// The components through which a system has access to the rules' world, for the frame's order check
-/// (`frame::unordered_world_writers`): the state, the clock, the object table, the objects and the components that have
-/// left them (the effects, the place, the activity, the orders, the script state, the model state, the holdings, the
-/// standing, the abilities, the properties, the sub-action progress, the loaded shots, the movement records, a walked
-/// trigger's outline, and the animation and scene records), and the concerns that have left the state for resources of
-/// their own (the interface, the world map, the game mode controller, the input, the frame effects, the save marks, the
-/// module's lists, the AI slice, the swing rows, the Chanter's board); none before the rules' world is registered.
+/// (`frame::unordered_world_writers`): the state, the clock, the concerns that have left the state (the plots, the
+/// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller, the
+/// input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board), the
+/// object table, the objects and the components that have left them (the effects, the place, the activity, the orders,
+/// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action progress,
+/// the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the declared
+/// variables); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
         world.component_id::<paragon_core::world::state::timer::WorldClock>(),
+        world.component_id::<paragon_core::world::plots::Plots>(),
+        world.component_id::<paragon_core::game::party::PartyData>(),
+        world.component_id::<paragon_core::conversation::state::ConversationState>(),
+        world.component_id::<paragon_core::world::state::death_effect::Deaths>(),
+        world.component_id::<paragon_core::game::combat::perception::Tracking>(),
+        world.component_id::<paragon_core::world::state::script_variables::DeclaredVars>(),
         world.component_id::<Objects>(),
         world.component_id::<Object>(),
         world.component_id::<Effects>(),

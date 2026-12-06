@@ -137,12 +137,12 @@ impl Screen {
 /// both there, the owner's commands cleared and the owner stopped and turned to face the partner. The movements are the
 /// host's ([`DialogueMode::take_entry_acts`]).
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
-    talk.world.journal.begin_conversation();
+    talk.world.plots_mut().journal.begin_conversation();
     talk.world.deactivate_hostiles();
     screen.lockout = Lockout::default();
     let world = &mut *talk.world;
     let owner = conversation.owner();
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     let partner = staging::partner_is(controlled, owner, world.hero(), OBJECT_INVALID);
     let at = |id: u32| world.place(id).filter(|_| is_creature(world, id)).map(|o| o.position);
     let steps = staging::entry_steps(world.get(controlled).is_some(), at(owner), at(partner));
@@ -170,7 +170,10 @@ pub(super) fn show_line(
 ) {
     let file = Arc::clone(conversation.file_arc());
     let name = speaker_name_strref(talk.world, speaker);
-    talk.world.journal.add_conversation_line(name, file.text(line));
+    talk.world
+        .plots_mut()
+        .journal
+        .add_conversation_line(name, file.text(line));
     screen.shown = Some(line);
     screen.speaker = speaker;
     screen.unvoiced = true;
@@ -184,7 +187,7 @@ pub(super) fn show_line(
         return;
     }
     let owner = conversation.owner();
-    let controlled = crate::game::party::selection::controlled(talk.world);
+    let controlled = crate::game::party::selection::controlled(talk.world.party_state());
     let partner = staging::partner_is(controlled, owner, talk.world.hero(), OBJECT_INVALID);
     let partner = is_creature(talk.world, partner).then_some(partner);
     conversation.stage_without_cut(talk, speaker, partner);
@@ -736,7 +739,7 @@ impl DialogueMode {
             .map(|r| conversation.file().text(r))
             .filter(|&t| t != u32::MAX && !talk.files.text_empty(t))
         {
-            talk.world.journal.add_player_line(text);
+            talk.world.plots_mut().journal.add_player_line(text);
         }
         let next = conversation.advance(talk, reply);
         match next {

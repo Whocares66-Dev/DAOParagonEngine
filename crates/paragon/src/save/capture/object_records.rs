@@ -68,7 +68,7 @@ impl LoopingNow {
 /// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had one.
 pub(super) fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
     let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
-    world.decay.saved_total(had)
+    world.deaths().decay.saved_total(had)
 }
 
 /// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`). Called

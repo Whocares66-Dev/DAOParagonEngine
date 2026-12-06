@@ -207,7 +207,7 @@ pub fn arm_ambient_dialog(
 pub fn near_hero(world: &World, speaker: u32) -> bool {
     match (
         world.object(speaker).and(world.place(speaker)),
-        world.place(crate::game::party::selection::controlled(world)),
+        world.place(crate::game::party::selection::controlled(world.party_state())),
     ) {
         (Some(s), Some(h)) => {
             let d = [

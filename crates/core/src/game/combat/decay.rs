@@ -112,7 +112,7 @@ pub(crate) fn behaviour(world: &World, tables: &dyn Data, creature: u32) -> i32 
 /// `SetDecayDelay` (0x0069F360): with 2000 ms or more left before the fade starts, the clock is set so that it
 /// starts `ms` + 1 later; a delay set at all lets the corpse decay whatever its behaviour.
 pub fn set_decay_delay(world: &mut World, creature: u32, ms: f64) {
-    let total = world.decay.total_ms;
+    let total = world.deaths().decay.total_ms;
     if let Some(o) = world.creature_mut(creature) {
         if total - o.decay.dead_ms >= FADE_MS {
             o.decay.dead_ms = total - FADE_MS - ms - 1.0;
@@ -314,10 +314,10 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         return;
     }
     // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
-    if game.world.decay.pending.len() > get_corpse_limit(game.world.interface().graphics_detail_level) {
+    if game.world.deaths().decay.pending.len() > get_corpse_limit(game.world.interface().graphics_detail_level) {
         set_decay_delay(game.world, id, 0.0);
     }
-    let total = game.world.decay.total_ms;
+    let total = game.world.deaths().decay.total_ms;
     let Some(o) = game.world.creature_mut(id) else { return };
     o.decay.dead_ms += f64::from(ms);
     let (dead, stepped) = (o.decay.dead_ms, o.decay.stepped);
@@ -333,7 +333,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
             through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
         }
-        game.world.decay.pending.retain(|&p| p != id);
+        game.world.deaths_mut().decay.pending.retain(|&p| p != id);
         return;
     }
     let left = total - dead;
@@ -342,9 +342,9 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         if left <= STEP_LEFT_MS && !stepped {
             step(game, id, false);
         }
-        game.world.decay.pending.retain(|&p| p != id);
-    } else if !game.world.decay.pending.contains(&id) {
-        game.world.decay.pending.push(id);
+        game.world.deaths_mut().decay.pending.retain(|&p| p != id);
+    } else if !game.world.deaths().decay.pending.contains(&id) {
+        game.world.deaths_mut().decay.pending.push(id);
     }
 }
 
@@ -432,7 +432,7 @@ mod tests {
         let mut w = World::default();
         let gone: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         run(&mut w, 1.0, 1);
-        assert_eq!(w.decay.pending.len(), 7);
+        assert_eq!(w.deaths().decay.pending.len(), 7);
         for &g in &gone {
             w.destroy(g);
         }
@@ -441,7 +441,7 @@ mod tests {
         let fresh = corpse(&mut w, 0);
         run(&mut w, 1.0, 1);
         // Only the fresh corpse waits; it is not cut to delay 0 and nothing is queued for its destroy.
-        assert_eq!(w.decay.pending, [fresh]);
+        assert_eq!(w.deaths().decay.pending, [fresh]);
         assert!(!w.creature_data(fresh).decay.delay_set);
     }
 
@@ -452,9 +452,9 @@ mod tests {
         let mut w = World::default();
         let all: Vec<u32> = (0..3).map(|_| corpse(&mut w, 0)).collect();
         run(&mut w, 1.0, 1);
-        assert_eq!(w.decay.pending, all, "fixture: all pending");
+        assert_eq!(w.deaths().decay.pending, all, "fixture: all pending");
         w.destroy(all[1]);
-        assert_eq!(w.decay.pending, [all[0], all[2]]);
+        assert_eq!(w.deaths().decay.pending, [all[0], all[2]]);
     }
 
     #[test]
@@ -476,7 +476,7 @@ mod tests {
         run(&mut w, 1.0, 1);
         assert!(w.get(c).is_none());
         let d = corpse(&mut w, 0);
-        w.decay.total_ms = 5000.0;
+        w.deaths_mut().decay.total_ms = 5000.0;
         // Faded by 5 s, the fade at alpha 0 (SetFade(0, false), 0x006BC6F9), but with no bag the step waits for 15 s dead
         // (0x3A98).
         run(&mut w, 1.0, 14);
@@ -644,10 +644,10 @@ mod tests {
         let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         let cut = |w: &World| all.iter().filter(|&&c| w.creature_data(c).decay.delay_set).count();
         run(&mut w, 1.0, 2);
-        assert_eq!((w.decay.pending.len(), cut(&w)), (7, 0));
+        assert_eq!((w.deaths().decay.pending.len(), cut(&w)), (7, 0));
         w.interface_mut().graphics_detail_level = 0;
         run(&mut w, 1.0, 1);
-        assert_eq!((w.decay.pending.len(), cut(&w)), (5, 2));
+        assert_eq!((w.deaths().decay.pending.len(), cut(&w)), (5, 2));
     }
 
     /// `UpdateCorpseDecay` (0x006BC6D7, `JBE`): a corpse is cut only with more waiting than the limit, not as many. At
@@ -659,7 +659,7 @@ mod tests {
         let all: Vec<u32> = (0..7).map(|_| corpse(&mut w, 0)).collect();
         run(&mut w, 1.0, 1);
         let cut = all.iter().filter(|&&c| w.creature_data(c).decay.delay_set).count();
-        assert_eq!((cut, w.decay.pending.len()), (1, 6));
+        assert_eq!((cut, w.deaths().decay.pending.len()), (1, 6));
     }
 
     /// Fixture: an appearance the test's data gives the DecayBehaviour that decays (3).
@@ -1103,7 +1103,7 @@ mod tests {
         w.set_dead_for_test(c, false);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 100.0);
-        assert!(w.decay.pending.is_empty());
+        assert!(w.deaths().decay.pending.is_empty());
         assert_eq!(w.creature_data(c).decay.fade, None);
     }
 
@@ -1115,7 +1115,7 @@ mod tests {
         w.effects_mut(c).unwrap()[0].engine.set_flag(3, 0);
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
-        assert!(w.decay.pending.is_empty());
+        assert!(w.deaths().decay.pending.is_empty());
     }
 
     /// 0x006BC6A3 before 0x006BC6AA: the sync-align rate is stopped even for a corpse that may not decay.
@@ -1142,7 +1142,7 @@ mod tests {
         w.creature_data_mut(c).profile.combatant = 1;
         update_corpse_decay(&mut w, c, 1.0);
         assert_eq!(dead_ms(&w, c), 0.0);
-        assert!(w.decay.pending.is_empty());
+        assert!(w.deaths().decay.pending.is_empty());
     }
 
     /// While a dead creature is shown, the client update shall add to its time since death the whole milliseconds of its
@@ -1179,12 +1179,12 @@ mod tests {
         let c = corpse(&mut w, 0);
         update_corpse_decay(&mut w, c, 1.0);
         update_corpse_decay(&mut w, c, 1.0);
-        assert_eq!(w.decay.pending, [c]);
+        assert_eq!(w.deaths().decay.pending, [c]);
         assert_eq!(w.creature_data(c).decay.fade, None);
         // Exactly the fade time left: still waiting (`JGE` 0x006BC71A).
         w.creature_data_mut(c).decay.dead_ms = TOTAL_MS - FADE_MS;
         update_corpse_decay(&mut w, c, 0.0);
-        assert_eq!(w.decay.pending, [c]);
+        assert_eq!(w.deaths().decay.pending, [c]);
         assert_eq!(w.creature_data(c).decay.fade, None);
     }
 
@@ -1194,13 +1194,13 @@ mod tests {
         let mut w = World::default();
         let c = corpse(&mut w, 0);
         update_corpse_decay(&mut w, c, 1.0);
-        assert_eq!(w.decay.pending, [c], "fixture: pending");
+        assert_eq!(w.deaths().decay.pending, [c], "fixture: pending");
         w.creature_data_mut(c).decay.dead_ms = TOTAL_MS - 1800.0;
         update_corpse_decay(&mut w, c, 0.0);
         let d = &w.creature_data(c).decay;
         assert_eq!(d.fade, Some((1800.0 / FADE_MS) as f32));
         assert!(!d.stepped, "more than the step time left");
-        assert!(w.decay.pending.is_empty());
+        assert!(w.deaths().decay.pending.is_empty());
     }
 
     /// 0x006BC73B..0x006BC750: the step runs with the step time or less left (`JG`), once.
@@ -1236,7 +1236,7 @@ mod tests {
             w.activity_mut(id).unwrap().active = true;
             update_corpse_decay(&mut w, id, 1.0);
         }
-        assert_eq!(w.decay.pending, [c, pooled], "fixture: pending");
+        assert_eq!(w.deaths().decay.pending, [c, pooled], "fixture: pending");
         for id in [c, pooled] {
             w.creature_data_mut(id).decay.dead_ms = TOTAL_MS;
             update_corpse_decay(&mut w, id, 0.0);
@@ -1255,7 +1255,7 @@ mod tests {
             None,
             "a pooled one is not destroyed"
         );
-        assert!(w.decay.pending.is_empty());
+        assert!(w.deaths().decay.pending.is_empty());
     }
 
     /// `CCPlaceable::LoadModel` (0x00752600, `SetSceneControlled(1)` at 0x00752679): an active placeable whose model has

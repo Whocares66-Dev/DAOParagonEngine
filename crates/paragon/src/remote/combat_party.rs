@@ -59,8 +59,8 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
     if kind == "move"
         && param(&params, "player")
             .and_then(Value::as_bool)
-            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script) == object)
-        && paragon_core::game::party::selection::controlled(script) == object
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script.party_state()) == object)
+        && paragon_core::game::party::selection::controlled(script.party_state()) == object
         && let Some(to) = float3(param(&params, "to"))
     {
         if param(&params, "clear").and_then(Value::as_bool).unwrap_or(false) {
@@ -68,7 +68,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
         }
         let run = param(&params, "run")
             .and_then(Value::as_bool)
-            .unwrap_or(script.party_state.run);
+            .unwrap_or(script.party_state().run);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
         };
@@ -100,13 +100,13 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
             // game's party runs until told to walk). Any other creature's move is a script's AddCommand
             // (CommandMoveToLocation, bRun 0: a walk). `player` and `run` say otherwise.
             let player = kind == "move"
-                && param(&params, "player")
-                    .and_then(Value::as_bool)
-                    .unwrap_or_else(|| paragon_core::game::party::selection::controlled(script) == object);
+                && param(&params, "player").and_then(Value::as_bool).unwrap_or_else(|| {
+                    paragon_core::game::party::selection::controlled(script.party_state()) == object
+                });
             let run = kind == "move"
                 && param(&params, "run")
                     .and_then(Value::as_bool)
-                    .unwrap_or(player && script.party_state.run);
+                    .unwrap_or(player && script.party_state().run);
             let mut c = CommandData {
                 kind: if kind == "move" {
                     paragon_core::game::commands::MOVE_TO_LOCATION
@@ -333,10 +333,10 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         paragon_core::game::party::selection::select_all(script);
     }
     if let Some(hold) = param(&params, "hold").and_then(Value::as_bool) {
-        script.party_state.hold = hold;
+        script.party_state_mut().hold = hold;
     }
     if let Some(run) = param(&params, "run").and_then(Value::as_bool) {
-        script.party_state.run = run;
+        script.party_state_mut().run = run;
     }
     if let Some((o, on)) = follow {
         paragon_core::game::party::follower_info::for_script_set_follow_party_leader(script, o, on);
@@ -349,7 +349,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(point) = order {
         // What each mover was doing is hard-cleared by its new move's add behaviour (issue_move, commands.gda row 20).
         let z = script
-            .place(paragon_core::game::party::selection::controlled(script))
+            .place(paragon_core::game::party::selection::controlled(script.party_state()))
             .map_or(0.0, |o| o.position.z);
         let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
             crate::movement::follow::free_toward(grid.as_ref()?, spot, toward)
@@ -375,14 +375,14 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         })?;
     }
     let script = rules::rules_mut(world);
-    let controlled = paragon_core::game::party::selection::controlled(script);
+    let controlled = paragon_core::game::party::selection::controlled(script.party_state());
     let perceived = script
         .creature(controlled)
         .map(|c| c.perception.perceived().collect::<Vec<_>>())
         .unwrap_or_default();
     let mut members = paragon_core::game::party::membership::members(script);
     let outside: Vec<u32> = script
-        .party_state
+        .party_state()
         .membership
         .non_party()
         .iter()
@@ -413,11 +413,11 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     Ok(json!({
         "selection": paragon_core::game::party::selection::selection(script),
         "controlled": controlled,
-        "leader": paragon_core::game::party::membership::leader(script),
-        "hold": script.party_state.hold,
-        "run": script.party_state.run,
-        "swapped": script.party_state.follow.swapped,
-        "moving": script.party_state.motion.get(&controlled).map(|m| m.destination.to_array()),
+        "leader": paragon_core::game::party::membership::leader(script.party_state()),
+        "hold": script.party_state().hold,
+        "run": script.party_state().run,
+        "swapped": script.party_state().follow.swapped,
+        "moving": script.party_state().motion.get(&controlled).map(|m| m.destination.to_array()),
         "members": members,
     }))
 }

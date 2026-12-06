@@ -31,12 +31,12 @@ fn a_set_of_no_plot_or_an_unlisted_flag_changes_nothing() {
     ];
     for case in cases {
         let (mut w, mut scripts) = game();
-        w.plots.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
-        let before = (w.plots.write_to_save(), w.journal.in_progress.clone());
+        w.plots_mut().manager.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
+        let before = (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
         let mut f = plot_game(&mut w, Some(&mut scripts));
         f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, true);
         assert!(f.game.printed().is_empty(), "{}: {:?}", case.name, f.game.printed());
-        let after = (w.plots.write_to_save(), w.journal.in_progress.clone());
+        let after = (w.plots().manager.write_to_save(), w.plots().journal.in_progress.clone());
         assert_eq!(after, before, "{}", case.name);
     }
 }
@@ -102,7 +102,7 @@ fn a_stored_flag_reads_its_bit() {
     ];
     let (mut w, _) = game();
     set(&mut w, "quest", 3, true);
-    w.plots.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
+    w.plots_mut().manager.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
     for case in cases {
         assert_eq!(read(&mut w, case.key, case.flag), case.answer, "{}", case.name);
     }
@@ -132,7 +132,7 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
     for case in cases {
         let (mut w, mut scripts) = game();
         set(&mut w, QUEST, 3, true);
-        w.plots.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
+        w.plots_mut().manager.load(&[("SAVED".to_owned(), [1, 0, 0, 0])]);
         let mut f = plot_game(&mut w, Some(&mut scripts));
         f.plot_flag(case.key, case.flag, OBJECT_INVALID, case.asked);
         assert_eq!(heard(f.game.printed()), case.heard, "{}", case.name);
@@ -141,9 +141,9 @@ fn a_stored_read_runs_the_script_first_only_when_asked() {
     let (mut w, mut scripts) = game();
     let setter = PlotData {
         script: "setter_script".into(),
-        ..(**w.plots.plot(SILENT).unwrap()).clone()
+        ..(**w.plots().manager.plot(SILENT).unwrap()).clone()
     };
-    w.plots.load_plot_resources([PlotFile {
+    w.plots_mut().manager.load_plot_resources([PlotFile {
         resource: "silent.plo".into(),
         plot: Arc::new(setter),
     }]);
@@ -177,13 +177,15 @@ fn a_defined_flag_reads_the_integer_its_script_returns() {
     ];
     let (mut w, mut scripts) = game();
     let answering = ["ret0", "ret5", "retfloat", "missing"];
-    w.plots.load_plot_resources(answering.map(|name| PlotFile {
-        resource: format!("{name}.plo"),
-        plot: Arc::new(PlotData {
-            script: name.into(),
-            ..quest_plot(name, name, u32::MAX, vec![bare_flag(256)])
-        }),
-    }));
+    w.plots_mut()
+        .manager
+        .load_plot_resources(answering.map(|name| PlotFile {
+            resource: format!("{name}.plo"),
+            plot: Arc::new(PlotData {
+                script: name.into(),
+                ..quest_plot(name, name, u32::MAX, vec![bare_flag(256)])
+            }),
+        }));
     let returning = [
         ("ret0", Value::Int(0)),
         ("ret5", Value::Int(5)),
@@ -251,12 +253,17 @@ fn a_defined_set_runs_the_script_always_and_stores_nothing() {
     ];
     for case in cases {
         let (mut w, mut scripts) = game();
-        let before = w.plots.write_to_save();
+        let before = w.plots().manager.write_to_save();
         let mut f = plot_game(&mut w, Some(&mut scripts));
         f.set_plot_flag(case.key, case.flag, true, OBJECT_INVALID, case.asked);
         let printed = f.game.take_printed();
         let got = (!printed.is_empty()).then(|| std::array::from_fn(|i| printed[i].as_str()));
         assert_eq!(got, case.heard, "{}", case.name);
-        assert_eq!(w.plots.write_to_save(), before, "{}: nothing stored", case.name);
+        assert_eq!(
+            w.plots().manager.write_to_save(),
+            before,
+            "{}: nothing stored",
+            case.name
+        );
     }
 }

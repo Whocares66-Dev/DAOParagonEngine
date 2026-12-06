@@ -63,7 +63,7 @@ impl Functions<'_> {
             let is_dog = o.tag == DOG_TAG;
             o.name.text = Some(name.to_string());
             if is_dog {
-                self.game.world.party_state.names.dog = name.to_string();
+                self.game.world.party_state_mut().names.dog = name.to_string();
             }
         }
         Ok(())

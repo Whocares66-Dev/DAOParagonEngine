@@ -173,7 +173,7 @@ pub(super) fn script_command(In(params): In<Option<Value>>, world: &mut World) -
     ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("remote", ops));
     let caller = if rules::has_rules(world) {
-        paragon_core::game::party::selection::controlled(rules::rules(world))
+        paragon_core::game::party::selection::controlled(rules::rules(world).party_state())
     } else {
         0
     };

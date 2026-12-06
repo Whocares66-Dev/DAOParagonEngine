@@ -124,7 +124,7 @@ fn begin_conversation_asks_nothing_of_a_target_missing_inactive_or_dead() {
 fn begin_conversation_asks_for_the_controlled_creature_where_the_target_initiates() {
     let (mut world, area, target) = live_world();
     let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
-    let controlled = crate::game::party::selection::controlled(&world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     assert_ne!(target, controlled);
     // (case, the initiator given, the initiator asked)
     let cases = [

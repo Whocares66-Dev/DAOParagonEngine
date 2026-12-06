@@ -56,7 +56,7 @@ fn placeable_collisions(world: &mut World, mut state: Local<CollisionState>) {
     }
     let w = rules::rules(world);
     let paused = w.paused() || w.world_held();
-    let who = paragon_core::game::party::selection::controlled(w);
+    let who = paragon_core::game::party::selection::controlled(w.party_state());
     let moving = w.moving(who);
     let mut overlapping = std::collections::HashSet::new();
     if !paused && let Some(feet) = w.place(who).map(|o| o.position) {
@@ -113,7 +113,7 @@ fn controller_triggers(world: &mut World, mut tracker: Local<paragon_core::game:
     let w = rules::rules(world);
     let paused = w.paused() || w.world_held();
     let mut overlapping = std::collections::HashSet::new();
-    let who = paragon_core::game::party::selection::controlled(w);
+    let who = paragon_core::game::party::selection::controlled(w.party_state());
     if !paused && let Some(area) = w.place(who).map(|o| o.area) {
         let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
             rules::rules_mut(world).with_installed_tables(|f| {

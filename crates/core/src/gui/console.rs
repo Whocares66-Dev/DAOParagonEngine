@@ -111,7 +111,7 @@ impl Functions<'_> {
                 let text = rest[from..]
                     .find(|c| !SPACE.contains(&c))
                     .map_or("", |k| &rest[from + k..]);
-                let caller = crate::game::party::selection::controlled(self.game.world);
+                let caller = crate::game::party::selection::controlled(self.game.world.party_state());
                 let found = self.game.scripts.as_deref_mut().and_then(|scripts| scripts.load(name));
                 match found {
                     None => "Failure: No such script".to_owned(),
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn command_run_script_0x006d8130_runs_the_script_on_the_controlled_creature_and_answers_success() {
         let mut world = World::default();
-        let controlled = crate::game::party::selection::controlled(&world);
+        let controlled = crate::game::party::selection::controlled(world.party_state());
         assert_ne!(controlled, OBJECT_INVALID);
         let (answer, log) = console(&mut world, "runscript echo");
         assert_eq!(answer, "Success");

@@ -443,7 +443,7 @@ pub fn get_fade_target_alpha(world: &World, o: u32) -> f32 {
 
 fn fade_target_of(world: &World, o: u32, shown: bool) -> f32 {
     let creature = world.get(o).is_some_and(|c| c.kind == ObjectType::Creature);
-    if (creature && world.get(controlled(world)).is_none()) || shown {
+    if (creature && world.get(controlled(world.party_state())).is_none()) || shown {
         1.0
     } else {
         0.0

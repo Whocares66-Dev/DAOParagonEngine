@@ -398,8 +398,8 @@ pub(crate) fn enter_plots(
         resource: format!("{}{}", plot.resref, crate::world::plots::plot::PLOT_RESOURCE_EXTENSION),
         plot: Arc::new(plot),
     });
-    let taken = world.plots.load_plot_resources(files);
-    world.journal.file_plot_resources(&taken, |_| false);
+    let taken = world.plots_mut().manager.load_plot_resources(files);
+    world.plots_mut().journal.file_plot_resources(&taken, |_| false);
 }
 
 /// The placeables' state controllers as a test gives them: a state's row `(appearance, state, row)`, the first that fits

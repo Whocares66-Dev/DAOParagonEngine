@@ -129,7 +129,7 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
         return crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), creature)
             .is_some();
     }
-    creature == crate::game::party::selection::controlled(world)
+    creature == crate::game::party::selection::controlled(world.party_state())
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
         || world.game_mode_controller().mode() != crate::gui::GameMode::Combat
@@ -637,7 +637,7 @@ mod tests {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
         crate::game::party::selection::set_selection(&mut w, c, false);
-        assert_eq!(crate::game::party::selection::controlled(&w), c);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), c);
         assert!(creature_can_glow(&w, None, c));
     }
 

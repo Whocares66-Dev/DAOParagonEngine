@@ -21,11 +21,15 @@ pub struct ApprovalRecord {
 /// The party's approval records in the list's order, as the approval screen and a save read them (PRTY's
 /// SavegamePartyApprovalList 16275: each record's id, approval and description).
 pub fn approval_records(world: &World) -> &[ApprovalRecord] {
-    &world.party_state.approval
+    &world.party_state().approval
 }
 
 fn record_mut(world: &mut World, follower: u32) -> Option<&mut ApprovalRecord> {
-    world.party_state.approval.iter_mut().find(|r| r.follower == follower)
+    world
+        .party_state_mut()
+        .approval
+        .iter_mut()
+        .find(|r| r.follower == follower)
 }
 
 /// The notice AdjustFollowerApproval(bNotify) queues on the party (party+0x330, type 8, 0x006298F0): the raw amount asked
@@ -40,7 +44,7 @@ pub(crate) fn queue_approval_notice(world: &mut World, follower: u32, amount: i3
 /// leaves it; not found, enabling appends a new record (0x00630580: approval 0, no description; 0x00635A69) and disabling
 /// does nothing. Any id gets a record, a creature's or not.
 pub fn for_script_set_follower_approval_enabled(world: &mut World, follower: u32, enabled: bool) {
-    let list = &mut world.party_state.approval;
+    let list = &mut world.party_state_mut().approval;
     let found = list.iter().position(|r| r.follower == follower);
     match (found, enabled) {
         (Some(at), false) => {

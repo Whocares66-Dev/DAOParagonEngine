@@ -114,7 +114,7 @@ pub fn picker_pool(world: &World) -> Vec<u32> {
 /// Left: a fifth pick. The exe counts it (+0xA2 at 0x0076C5CE) without a slot, so its entry stays chosen and the count
 /// stays above four until two are let go; here it is no chosen. The active party is four at most (the hero and three).
 pub fn picker_start(world: &World) -> (Vec<u32>, Vec<u32>) {
-    let leader = crate::game::party::membership::leader(world);
+    let leader = crate::game::party::membership::leader(world.party_state());
     let mut chosen = Vec::new();
     let mut locked = Vec::new();
     for o in picker_pool(world) {
@@ -157,7 +157,7 @@ pub const PICKER_FREE: u32 = u32::MAX;
 /// selected, any other state (3, 5, 7) left.
 pub fn picker_toggle(world: &mut World, chosen: &mut Vec<u32>, status: i32, who: u32) -> bool {
     if status != PP_GUI_STATUS_USE
-        || who == crate::game::party::membership::leader(world)
+        || who == crate::game::party::membership::leader(world.party_state())
         || !matches!(
             crate::game::party::membership::follower_state(world, who),
             ACTIVE | AVAILABLE
@@ -256,7 +256,7 @@ pub fn handle_message_unselect_party_member_message(
     match chosen.get(slot).copied() {
         Some(who)
             if who != PICKER_FREE
-                && who != crate::game::party::membership::leader(world)
+                && who != crate::game::party::membership::leader(world.party_state())
                 && picker_state(world, chosen, locked, who) == ACTIVE =>
         {
             deselect_entry(chosen, who)
@@ -327,7 +327,7 @@ pub fn popup_result(world: &World, owner: u32, row: i32, button: i32, input: &st
         return None;
     }
     let mut e = EventData::new(POPUP_RESULT);
-    e.creator = crate::game::party::selection::controlled(world);
+    e.creator = crate::game::party::selection::controlled(world.party_state());
     e.target = module;
     e.data.set_objects(vec![owner]);
     e.data.set_ints(vec![row, button]);
@@ -373,7 +373,7 @@ pub fn death_resurrect(world: &mut World) -> bool {
     if world.game_mode_controller().mode() != GameMode::Dead {
         return false;
     }
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     if !world
         .get(controlled)
         .is_some_and(|c| c.kind == crate::world::state::object::ObjectType::Creature)

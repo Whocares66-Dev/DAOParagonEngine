@@ -2255,7 +2255,7 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
     crate::game::party::membership::set_follower_state(&mut w, f, crate::game::party::membership::ACTIVE);
     w.creature_data_mut(hero).perception.insert(f);
     w.creature_data_mut(f).timers.party_byte = true;
-    assert_eq!(crate::game::party::selection::controlled(&w), hero);
+    assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
     w.add_command(
         f,
         CommandData {

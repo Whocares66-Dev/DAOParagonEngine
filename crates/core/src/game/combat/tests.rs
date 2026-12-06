@@ -3935,7 +3935,7 @@ fn tracking_member(w: &mut World, c: u32) -> u32 {
     o.store(HEALTH, crate::world::properties::BASE, 50.0);
     o.store(HEALTH, crate::world::properties::CURRENT, 50.0);
     crate::game::combat::perception::refresh_survival(w, &crate::game::NoTables);
-    assert_eq!(w.survival.rank, 3);
+    assert_eq!(w.tracking().survival.rank, 3);
     m
 }
 
@@ -3946,9 +3946,9 @@ fn on_health_changed_0x006bc4b0_works_a_members_tracking_out_again_at_death_and_
     let (mut w, c) = health_handler_world();
     let m = tracking_member(&mut w, c);
     write_health(&mut w, m, 0.0, false);
-    assert_eq!(w.survival.rank, 0, "the dead member's rank no longer counts");
+    assert_eq!(w.tracking().survival.rank, 0, "the dead member's rank no longer counts");
     write_health(&mut w, m, 20.0, false);
-    assert_eq!(w.survival.rank, 3, "the revived member counts again");
+    assert_eq!(w.tracking().survival.rank, 3, "the revived member counts again");
 }
 
 /// The tracking is worked out again for a party member alone (+0x4F8, 0x006BC521 and 0x006BC5B3): a creature outside the
@@ -3962,9 +3962,9 @@ fn on_health_changed_0x006bc4b0_leaves_the_tracking_for_a_creature_outside_the_p
         crate::game::combat::perception::SURVIVAL_ABILITY + 4,
     );
     write_health(&mut w, c, 0.0, false);
-    assert_eq!(w.survival.rank, 3, "death");
+    assert_eq!(w.tracking().survival.rank, 3, "death");
     write_health(&mut w, c, 20.0, false);
-    assert_eq!(w.survival.rank, 3, "revive");
+    assert_eq!(w.tracking().survival.rank, 3, "revive");
 }
 
 /// The death runs slot 0x78 (`SEffectsHolder_OnDeath` 0x006B3620 at 0x006BC561: its notice to the host) unless a SimulateDeath

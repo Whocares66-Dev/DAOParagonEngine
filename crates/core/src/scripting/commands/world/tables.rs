@@ -855,7 +855,7 @@ mod get_m2da_rows_tests {
             assert_eq!(name_of(&w, o), None, "{o}");
         }
         set_name(&mut w, 0x7FFF_0000, "Barkspawn");
-        assert_eq!(w.party_state.names.dog, "");
+        assert_eq!(w.party_state().names.dog, "");
     }
 
     /// 0x0066BAB8: the tag compared, with case, against "gen00fl_dog" (0x00B05EF8); equal, the party's dog name (+0x48C) is
@@ -871,7 +871,7 @@ mod get_m2da_rows_tests {
             Vec3::ZERO,
         );
         set_name(&mut w, dog, "Barkspawn");
-        assert_eq!(w.party_state.names.dog, "Barkspawn");
+        assert_eq!(w.party_state().names.dog, "Barkspawn");
         assert_eq!(name_of(&w, dog), Some("Barkspawn"));
     }
 
@@ -879,14 +879,14 @@ mod get_m2da_rows_tests {
     #[test]
     fn set_name_0x0066ba00_another_tag_leaves_the_party_dog_name() {
         let (mut w, area) = world();
-        w.party_state.names.dog = "Hound".into();
+        w.party_state_mut().names.dog = "Hound".into();
         let other = creature(&mut w, area, 0, Vec3::ZERO);
         let upper = w.add(ObjectType::Creature, "GEN00FL_DOG", "c", area, Vec3::ZERO);
         for o in [other, upper] {
             set_name(&mut w, o, "Rex");
             assert_eq!(name_of(&w, o), Some("Rex"));
         }
-        assert_eq!(w.party_state.names.dog, "Hound");
+        assert_eq!(w.party_state().names.dog, "Hound");
     }
 
     /// 0x0066BB0F: the handler answers 0 with nothing pushed.
@@ -1446,7 +1446,7 @@ mod get_m2da_rows_tests {
         let there = creature(&mut w, other, 0, Vec3::ZERO);
         join_team(&mut w, here, 7);
         join_team(&mut w, there, 7);
-        let controlled = crate::game::party::selection::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(w.party_state());
         assert_eq!(crate::game::party::selection::current_area(&w), Some(area));
         assert_eq!(team_members(&mut w, 7, ObjectType::Creature), [here]);
         w.put_in_area(controlled, other);

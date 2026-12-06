@@ -88,7 +88,11 @@ fn a_cut_that_does_not_load_changes_nothing_and_one_that_loads_enters_mode_5() {
     );
     w.update_game_mode(&mut NoHost);
     assert_eq!(w.game_mode_controller().mode(), GameMode::Cutscene);
-    let request = w.cutscene_mode.take_request().expect("the cut handed to the mode");
+    let request = w
+        .conversation_state_mut()
+        .cutscene_mode
+        .take_request()
+        .expect("the cut handed to the mode");
     assert_eq!(
         (request.name.as_str(), request.pairs.as_slice()),
         ("cut", &[("ACTOR".to_owned(), 7)][..])
@@ -511,7 +515,7 @@ fn a_skip_marker_at_or_past_the_run_time_is_not_the_players() {
 #[test]
 fn a_lines_subtitle_shows_by_the_option_and_its_voice_ends_it() {
     let mut w = in_cutscene();
-    let subtitle = w.cutscene_mode.subtitle_mut();
+    let subtitle = w.conversation_state_mut().cutscene_mode.subtitle_mut();
     subtitle.set(Some(7), true);
     assert_eq!((subtitle.shown(0), subtitle.shown(1)), (None, Some(7)));
     subtitle.clear(Some(8));

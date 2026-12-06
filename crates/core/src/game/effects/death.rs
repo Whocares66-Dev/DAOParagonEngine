@@ -26,8 +26,9 @@
 //! 0x0079F4A0, `CSSubActionHandler::ExecuteEffect` 0x007AAC10 (its death branch), `CCCreature::ApplySpawnDead` 0x006BF710,
 //! `SEffectsHolder_OnDeath` 0x006B3620 and `SEffectsHolder_OnRevive` 0x006B3690.
 //!
-//! Where Paragon departs: the exe times a death by its sub-action's clip; here [`crate::world::WorldState::dying`] keeps each dying creature
-//! with its killer and the time its death is due, which the host's clip sets ([`play_death`]).
+//! Where Paragon departs: the exe times a death by its sub-action's clip; here
+//! [`crate::world::state::death_effect::Deaths::dying`] keeps each dying creature with its killer and the time its
+//! death is due, which the host's clip sets ([`play_death`]).
 
 use super::life::Notify;
 use super::manager::{EffectFilter, Test};
@@ -105,7 +106,7 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
 /// A creature not dying is left alone.
 pub fn play_death(world: &mut World, creature: u32, seconds: f32) {
     let now = world.clock().now;
-    if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
+    if let Some(d) = world.deaths_mut().dying.iter_mut().find(|d| d.creature == creature) {
         d.due = Some(now + f64::from(seconds));
     }
 }
@@ -121,7 +122,7 @@ pub(crate) const DEATH_RAISED_MARK: Flag = Flag::at(3);
 /// `ClearCurrentCommand` 0x0073C730 from `ClearAllCommands(_, 1)`, or a deactivation): its death waits for the command again,
 /// which the creature's update queues for the death effect still on top (0x006BE6FF, `crate::game::effects::animation::update_execute_effect`).
 pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
-    if let Some(d) = world.dying.iter_mut().find(|d| d.creature == creature) {
+    if let Some(d) = world.deaths_mut().dying.iter_mut().find(|d| d.creature == creature) {
         d.due = None;
     }
 }
@@ -132,6 +133,7 @@ pub(crate) fn death_command_ended(world: &mut World, creature: u32) {
 pub(crate) fn death_command_started(world: &mut World, creature: u32) {
     let now = world.clock().now;
     if let Some(d) = world
+        .deaths_mut()
         .dying
         .iter_mut()
         .find(|d| d.creature == creature && d.due.is_none())
@@ -143,16 +145,16 @@ pub(crate) fn death_command_started(world: &mut World, creature: u32) {
 
 /// A creature's death finished, as the exe's death sub-action does when its death animation ends:
 /// EVENT_TYPE_DEATH (4) run at once on the creature's own script, its creator the killer (the
-/// death effect's creator, as `crate::world::WorldState::dying` keeps it), and its entry taken out of
-/// `crate::world::WorldState::dying`. `expire_effects` calls this when the death is due (after [`DEATH_DELAY`], or
-/// when the animation the host gave [`play_death`] ends); a creature not there is finished with no
+/// death effect's creator, as `Deaths::dying` keeps it), and its entry taken out of `Deaths::dying`
+/// ([`crate::world::state::death_effect::Deaths`]). `expire_effects` calls this when the death is due (after
+/// [`DEATH_DELAY`], or when the animation the host gave [`play_death`] ends); a creature not there is finished with no
 /// killer. Then, as sub-action 51 does after raising it (0x007AAC10, read): a creature in the party (`IsInParty`, +0x504) is
 /// deselected (`CCParty::Deselect` 0x00639DB0, [`crate::game::party::selection::on_death`]: control passes on where it was the only one
 /// selected), so a dying hero stays selected and controlled through the fall; and unless its decay behaviour is 2 its physics
 /// controller is destroyed (`DestroyPhysicsController`: a [`PhysicsReleased`] told for the host to take its
 /// collision body away, which from here on stops blocking rays and the projectiles' mask).
 pub fn finish_death(game: &mut Game<'_>, creature: u32) {
-    let dying = &mut game.world.dying;
+    let dying = &mut game.world.deaths_mut().dying;
     let killer = dying
         .iter()
         .find(|d| d.creature == creature)
@@ -182,7 +184,14 @@ pub fn finish_death(game: &mut Game<'_>, creature: u32) {
 /// ([`drop_dying_health`](crate::game::effects::death::drop_dying_health)) where time runs for it, and finished ([`finish_death`]) once its step is out and its
 /// own update runs.
 pub(super) fn advance_death(game: &mut Game<'_>, creature: u32) {
-    let Some(due) = game.world.dying.iter().find(|d| d.creature == creature).map(|d| d.due) else {
+    let Some(due) = game
+        .world
+        .deaths()
+        .dying
+        .iter()
+        .find(|d| d.creature == creature)
+        .map(|d| d.due)
+    else {
         return;
     };
     if !game.world.update_held(creature) {
@@ -629,12 +638,12 @@ pub(super) fn apply_death_natively(world: &mut World, target: u32, killer: u32) 
     // ghost deactivates it at once (SetObjectActive(self, 0, 0, 0): no animation, so slot +0x140(0) directly,
     // 0x006618B0), whose ClearAllCommands(1, 1) (0x00698CD0 -> 0x0073C930 -> ClearCurrentCommand 0x0073C730, a
     // static current command ended when its second flag is set) ends the death command before sub-action 51
-    // (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as `World::dying`
+    // (0x007AAC10) raises its own DEATH: one DEATH (with creature_core's vfx 93095 at its place), as `Deaths::dying`
     // loses the entry on deactivation (objects.rs). A ghost in the active party is not deactivated (CCCreature
     // 0x006B5D90 only clears +0x421), so it gets both DEATHs, the script's and the engine's.
     // Any object: the sub-action 51 raises DEATH for a placeable as for a creature (0x007AB313 on, `RunEventScript`).
-    if !world.dying.iter().any(|d| d.creature == target) {
-        world.dying.push(crate::world::state::death_effect::Dying {
+    if !world.deaths().dying.iter().any(|d| d.creature == target) {
+        world.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
             creature: target,
             killer,
             due: Some(now + DEATH_DELAY),

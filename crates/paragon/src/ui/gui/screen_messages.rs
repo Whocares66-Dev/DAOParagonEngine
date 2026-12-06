@@ -34,8 +34,8 @@ pub(super) fn portrait_talk(
     // Another member than the one controlled, the controlled creature having no order (the engine's rule), and no
     // conversation playing.
     if dialogue.is_playing()
-        || member == paragon_core::game::party::selection::controlled(world)
-        || !world.idle(paragon_core::game::party::selection::controlled(world))
+        || member == paragon_core::game::party::selection::controlled(world.party_state())
+        || !world.idle(paragon_core::game::party::selection::controlled(world.party_state()))
         || !paragon_core::game::party::membership::members(world).contains(&member)
     {
         return None;
@@ -80,7 +80,7 @@ pub(super) fn screen_message(
     let name = name.strip_prefix("GUI.").unwrap_or(name);
     let n: Vec<i32> = args.split_whitespace().filter_map(|a| a.parse().ok()).collect();
     // The creature a `GUI.SelectedChar` message goes to.
-    let controlled = paragon_core::game::party::selection::controlled(world);
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let who = tree.0.lock().unwrap().selected_char.unwrap_or(controlled);
     match name {
         // The full-screen stack's messages, core's handlers (`paragon_core::gui::full_screen`): `ToggleFullScreenGUI`
@@ -322,15 +322,15 @@ pub(super) fn screen_message(
             tree.0.lock().unwrap().toggle_main_interface();
         }
         "Party.HoldPositions" => {
-            world.party_state.hold = matches!(args.trim(), "true" | "1");
+            world.party_state_mut().hold = matches!(args.trim(), "true" | "1");
         }
         // The quickbar movie's lock and expansion (Quickbar.as: SetValue after a click on the lock, after a drag of the
         // handle): the party's attributes, which the save keeps (`CCParty::WriteToSave` 0x006343A0).
         "Party.QuickbarLocked" => {
-            world.party_state.quickbar_locked = matches!(args.trim(), "true" | "1");
+            world.party_state_mut().quickbar_locked = matches!(args.trim(), "true" | "1");
         }
         "Party.QuickbarExpandValue" => {
-            world.party_state.quickbar_expand = args.trim().parse().unwrap_or(0.0);
+            world.party_state_mut().quickbar_expand = args.trim().parse().unwrap_or(0.0);
         }
         // The map movie's zoom and legend (Map.as: SetValue as the map closes): the player's attributes, which the save
         // keeps with the player (16295, 16296).
@@ -488,7 +488,7 @@ pub(super) fn screen_message(
         // backpack location's sort, the party's (saved as 16299), then the views are refreshed.
         "GUIInventory.SetBackpackSort" => {
             let sort = n.first().copied().unwrap_or(0);
-            world.party_state.backpack_sort = sort;
+            world.party_state_mut().backpack_sort = sort;
             tree.0.lock().unwrap().sort = sort;
         }
         "GUIInventory.ClearNewlyAcquiredFlag" => {
@@ -549,7 +549,7 @@ fn full_screen_shown(
         abilities_chains(tree, world, install, cache, talks, creature);
     }
     if screen == Screen::Journal {
-        crate::ui::journal::on_show(tree, world, talks);
+        crate::ui::journal::on_show(tree, &world.plots().journal, talks);
     }
 }
 

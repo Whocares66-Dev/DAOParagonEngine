@@ -28,12 +28,12 @@ impl Functions<'_> {
             return Ok(()); // CALL 0x005D5810 at 0x00663F72
         }
         // `Journal::IsInPlotGroups` CALL 0x00663F84 (CloseQuestGroup), 0x00664064 (RemoveQuest).
-        let group = self.game.world.journal.has_group(&name); // CALL 0x00663F84
+        let group = self.game.world.plots().journal.has_group(&name); // CALL 0x00663F84
         match (command, group) {
             (CLOSE_QUEST_GROUP, true) => self.complete_plot_group(&name, false), // CALL 0x006F5DA0 at 0x00663F96
             (CLOSE_QUEST_GROUP, false) => self.complete_plot(&name, false),      // CALL 0x006F5380 at 0x00663FA2
             (_, false) => {
-                self.game.world.journal.remove_plot(&name);
+                self.game.world.plots_mut().journal.remove_plot(&name);
             }
             _ => {}
         }
@@ -54,7 +54,7 @@ impl Functions<'_> {
             return Ok(());
         }
         let resref = self.plot(&plot).map(|p| p.resref.clone()).unwrap_or_default(); // CALL 0x0075F070 at 0x00663E48
-        self.game.world.journal.story_plot = resref;
+        self.game.world.plots_mut().journal.story_plot = resref;
         Ok(())
     }
 }
@@ -107,10 +107,10 @@ mod tests {
     #[test]
     fn set_story_plot_fails_on_a_cell_that_is_no_string() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.story_plot = "old".into();
+        w.plots_mut().journal.story_plot = "old".into();
         let (result, _) = set_story_plot(&mut w, I(3), &[]);
         assert!(result.is_err());
-        assert_eq!(w.journal.story_plot, "old");
+        assert_eq!(w.plots().journal.story_plot, "old");
     }
 
     /// `SetStoryPlot` (0x00663DA0): a plot named by its resref or by its GUID is the story plot, kept as its resref
@@ -120,11 +120,11 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
         assert!(result.is_ok());
-        assert_eq!(w.journal.story_plot, STORY_RESREF);
-        w.journal.story_plot.clear();
+        assert_eq!(w.plots().journal.story_plot, STORY_RESREF);
+        w.plots_mut().journal.story_plot.clear();
         let (result, _) = set_story_plot(&mut w, string(STORY_GUID), &[]);
         assert!(result.is_ok());
-        assert_eq!(w.journal.story_plot, STORY_RESREF);
+        assert_eq!(w.plots().journal.story_plot, STORY_RESREF);
     }
 
     /// `SetStoryPlot` (0x00663DA0): a plot not known leaves `ForScript_GetPlotResRef`'s string empty (0x0075F0CE), which
@@ -132,22 +132,22 @@ mod tests {
     #[test]
     fn set_story_plot_clears_the_story_plot_for_a_plot_not_known() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.story_plot = STORY_RESREF.into();
+        w.plots_mut().journal.story_plot = STORY_RESREF.into();
         let (result, _) = set_story_plot(&mut w, string("plt_other"), &[]);
         assert!(result.is_ok());
-        assert_eq!(w.journal.story_plot, "");
+        assert_eq!(w.plots().journal.story_plot, "");
     }
 
     /// `SetStoryPlot` (0x00663DA0): with no party (`GetParty` 0x005D57C0 null, `JZ` at 0x00663E1A) nothing is stored.
     #[test]
     fn set_story_plot_stores_nothing_without_a_party() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.story_plot = "old".into();
+        w.plots_mut().journal.story_plot = "old".into();
         let party = w.party();
         w.destroy(party);
         let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
         assert!(result.is_ok());
-        assert_eq!(w.journal.story_plot, "old");
+        assert_eq!(w.plots().journal.story_plot, "old");
     }
 
     /// `SetStoryPlot` (0x00663DA0): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663E31):
@@ -155,12 +155,12 @@ mod tests {
     #[test]
     fn set_story_plot_stores_nothing_without_a_module() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.story_plot = "old".into();
+        w.plots_mut().journal.story_plot = "old".into();
         let module = w.module();
         w.destroy(module);
         let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
         assert!(result.is_ok());
-        assert_eq!(w.journal.story_plot, "old");
+        assert_eq!(w.plots().journal.story_plot, "old");
     }
 
     /// `SetStoryPlot` (0x00663DA0) answers 0 (`XOR EAX,EAX` at 0x00663E65) and pushes nothing: the script goes on.
@@ -204,19 +204,27 @@ mod tests {
 
     /// Fixture: a top-level entry of the journal's active list, filed under `group`.
     fn listed(w: &mut crate::world::World, resref: &str, group: &str) {
-        w.journal.in_progress.push(crate::world::plots::journal::JournalEntry {
-            resref: resref.into(),
-            group: group.into(),
-            ..Default::default()
-        });
+        w.plots_mut()
+            .journal
+            .in_progress
+            .push(crate::world::plots::journal::JournalEntry {
+                resref: resref.into(),
+                group: group.into(),
+                ..Default::default()
+            });
     }
 
     fn active(w: &crate::world::World) -> Vec<&str> {
-        w.journal.in_progress.iter().map(|e| e.resref.as_str()).collect()
+        w.plots()
+            .journal
+            .in_progress
+            .iter()
+            .map(|e| e.resref.as_str())
+            .collect()
     }
 
     fn completed(w: &crate::world::World) -> Vec<&str> {
-        w.journal.completed.iter().map(|e| e.resref.as_str()).collect()
+        w.plots().journal.completed.iter().map(|e| e.resref.as_str()).collect()
     }
 
     /// `CloseQuestGroup` (0x00663F00): a cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken) and
@@ -228,7 +236,7 @@ mod tests {
         let (result, _) = close_quest_group(&mut w, I(3), &[]);
         assert!(result.is_err());
         assert_eq!(active(&w), ["quest"]);
-        assert!(w.journal.completed.is_empty());
+        assert!(w.plots().journal.completed.is_empty());
     }
 
     /// `CloseQuestGroup` (0x00663F00): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663F7B):
@@ -242,7 +250,7 @@ mod tests {
         let (result, _) = close_quest_group(&mut w, string("quest"), &[]);
         assert!(result.is_ok());
         assert_eq!(active(&w), ["quest"]);
-        assert!(w.journal.completed.is_empty());
+        assert!(w.plots().journal.completed.is_empty());
     }
 
     /// `CloseQuestGroup` (0x00663F00): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00663F84) completes
@@ -250,7 +258,7 @@ mod tests {
     #[test]
     fn close_quest_group_completes_a_groups_entries() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.add_plot_group("grp", 0);
+        w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "a", "grp");
         listed(&mut w, "b", "other");
         listed(&mut w, "c", "grp");
@@ -258,7 +266,7 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(active(&w), ["b"]);
         assert_eq!(completed(&w), ["a", "c"]);
-        assert!(w.journal.completed.iter().all(|e| e.completed));
+        assert!(w.plots().journal.completed.iter().all(|e| e.completed));
     }
 
     /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but `CompletePlotGroup`
@@ -267,7 +275,7 @@ mod tests {
     #[test]
     fn close_quest_group_a_group_found_without_case_completes_exact_matches() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.add_plot_group("grp", 0);
+        w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "a", "grp");
         listed(&mut w, "GRP", "");
         listed(&mut w, "b", "GRP");
@@ -288,7 +296,7 @@ mod tests {
         assert!(result.is_ok());
         assert_eq!(active(&w), ["other"]);
         assert_eq!(completed(&w), ["quest"]);
-        assert!(w.journal.completed[0].completed);
+        assert!(w.plots().journal.completed[0].completed);
     }
 
     /// `CloseQuestGroup` (0x00663F00) passes both completes the event flag 0 (`PUSH 0x0` at 0x00663F8B): neither a group's
@@ -296,7 +304,7 @@ mod tests {
     #[test]
     fn close_quest_group_queues_no_plot_completed_event() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.add_plot_group("grp", 0);
+        w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "a", "grp");
         listed(&mut w, "quest", "");
         let (group, _) = close_quest_group(&mut w, string("grp"), &[]);
@@ -344,7 +352,7 @@ mod tests {
     #[test]
     fn remove_quest_leaves_a_group_alone() {
         let (mut w, _) = crate::test_support::world();
-        w.journal.add_plot_group("grp", 0);
+        w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "GRP", "");
         listed(&mut w, "a", "GRP");
         let (result, _) = remove_quest(&mut w, string("GRP"), &[]);
@@ -364,13 +372,13 @@ mod tests {
             resref: resref.into(),
             ..Default::default()
         };
-        w.journal.completed = vec![entry("quest"), entry("done")];
-        w.journal.orphans = vec![entry("quest"), entry("quest")];
+        w.plots_mut().journal.completed = vec![entry("quest"), entry("done")];
+        w.plots_mut().journal.orphans = vec![entry("quest"), entry("quest")];
         let (result, _) = remove_quest(&mut w, string("quest"), &[]);
         assert!(result.is_ok());
         assert_eq!(active(&w), ["QUEST", "other"]);
         assert_eq!(completed(&w), ["done"]);
-        let bare: Vec<&str> = w.journal.orphans.iter().map(|e| e.resref.as_str()).collect();
+        let bare: Vec<&str> = w.plots().journal.orphans.iter().map(|e| e.resref.as_str()).collect();
         assert_eq!(bare, ["quest"]);
     }
 

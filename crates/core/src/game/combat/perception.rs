@@ -348,7 +348,7 @@ fn let_go_of_lost(world: &mut World, perceiver: u32, data: &dyn Data, view: &dyn
             stealth = true;
             arm_stealth_check(world, data, perceiver, o, true);
         }
-        if selection::controlled(world) == perceiver
+        if selection::controlled(world.party_state()) == perceiver
             && let Some(x) = world.creature_mut(o)
         {
             x.seen_by_party = false;
@@ -388,10 +388,10 @@ fn find_newcomers(
     let (area, at) = (me.area, me.position);
     let range = own_range(world, perceiver);
     let party = &frame.tracking;
-    let leader = perceiver == membership::leader(world) && party.range > 0.0;
+    let leader = perceiver == membership::leader(world.party_state()) && party.range > 0.0;
     let query_range = if leader { party.range } else { range };
     if leader {
-        world.tracked.clear();
+        world.tracking_mut().tracked.clear();
     }
     let met = creatures_near(world, area, (senses.rooms)(world, perceiver), at, query_range);
     let mut stealth = false;
@@ -431,8 +431,8 @@ fn find_newcomers(
         }
         if seen {
             appear(world, perceiver, o);
-        } else if !world.tracked.contains(&o) {
-            world.tracked.push(o);
+        } else if !world.tracking().tracked.contains(&o) {
+            world.tracking_mut().tracked.push(o);
         }
     }
     stealth
@@ -644,7 +644,7 @@ fn put_pending(world: &mut World, perceiver: u32, other: u32) {
 /// which no other visit reads.
 pub(crate) fn group_hostility_changed(world: &mut World, a: i32, b: i32) {
     let area = world
-        .place(selection::controlled(world))
+        .place(selection::controlled(world.party_state()))
         .map(|o| o.area)
         .filter(|&area| world.get(area).is_some_and(|o| o.kind == ObjectType::Area));
     let Some(area) = area else { return };
@@ -809,10 +809,10 @@ impl Default for Survival {
 
 /// The party's tracking as it was stored.
 pub fn survival(world: &World) -> Survival {
-    world.survival
+    world.tracking().survival
 }
 
-/// `0x00631F30`: the party's tracking worked out again from its active members and stored (`World::survival`). The
+/// `0x00631F30`: the party's tracking worked out again from its active members and stored ([`Tracking::survival`]). The
 /// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a
 /// maximum of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that
 /// rank, and row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range
@@ -842,21 +842,22 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
     };
     let primary = data.m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "");
     if let (Some(primary), Some(a), Some(b), Some(c), Some(e)) = (primary, row(1), row(2), row(3), row(4)) {
-        world.survival_tables = Some(SurvivalTables {
+        world.tracking_mut().tables = Some(SurvivalTables {
             rows: [a, b, c, e],
             primary,
         });
     }
     // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
     if rank < 1 {
-        world.tracked.clear();
+        world.tracking_mut().tracked.clear();
     }
     let row = rank.max(i32::from(darkspawn));
     let at = world
-        .survival_tables
+        .tracking()
+        .tables
         .filter(|_| row > 0)
         .map(|t| (t.rows[row as usize - 1], t.primary));
-    world.survival = Survival {
+    world.tracking_mut().survival = Survival {
         rank,
         detect: match at {
             Some(((_, detect, _), _)) if rank > 0 => detect.saturating_add(max_level),
@@ -874,6 +875,35 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
 pub struct SurvivalTables {
     rows: [(i32, i32, bool); 4],
     primary: f32,
+}
+
+/// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored, the
+/// tables it read, and the creatures tracked that the leader does not perceive. One resource of the Bevy world under
+/// [`World`], the tracking's concern of what `WorldState` held (#532, the objects' plan, section 3). The rules reach it
+/// through [`World::tracking`] and [`World::tracking_mut`], a host through `Res<Tracking>`; a new party starts its
+/// tracking and its tracked creatures afresh (`CreateParty` 0x0069D200), a world moved in or a module unloaded brings
+/// its own.
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::resource::Resource)]
+pub struct Tracking {
+    /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430).
+    pub survival: Survival,
+    /// survival.gda's rows, kept by the first refresh that had the tables.
+    pub tables: Option<SurvivalTables>,
+    /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
+    /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival).
+    pub tracked: Vec<u32>,
+}
+
+impl World {
+    /// The party's tracking ([`Tracking`]).
+    pub fn tracking(&self) -> &Tracking {
+        self.ecs().resource::<Tracking>()
+    }
+
+    /// [`World::tracking`], to change it.
+    pub fn tracking_mut(&mut self) -> &mut Tracking {
+        self.ecs_mut().resource_mut::<Tracking>().into_inner()
+    }
 }
 
 #[cfg(test)]
@@ -895,7 +925,7 @@ mod mark_aimed_area_tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let near = w.add(ObjectType::Creature, "near", "near", area, Vec3::new(3.0, 0.0, 0.0));
         // The aiming creature is the controlled one: its area's tree is the one World_Update rebuilds (0x00686C31).
-        w.party_state.selection.put(&[near]);
+        w.party_state_mut().selection.put(&[near]);
         let high = w.add(ObjectType::Creature, "high", "high", area, Vec3::new(0.0, 0.0, 9.0));
         let homeless = w.add(
             ObjectType::Creature,
@@ -913,5 +943,30 @@ mod mark_aimed_area_tests {
         assert!(met.contains(&near));
         assert!(!met.contains(&high), "the distance is the sphere's, not the ground's");
         assert!(!met.contains(&homeless), "a creature in no room is not in the tree");
+    }
+}
+
+#[cfg(test)]
+mod tracking_tests {
+    use crate::world::World;
+
+    /// Fixture: the creature each world's party tracks.
+    const MADE: u32 = 31;
+    const NEXT: u32 = 42;
+
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), the party's tracking it kept
+    /// shall be the rules' world's; when a module is unloaded for the next, the next module's shall stand in its place.
+    #[test]
+    fn the_tracking_comes_with_the_world_moved_in_and_the_next_module() {
+        let mut made = World::default();
+        made.tracking_mut().tracked.push(MADE);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.tracking().tracked, [MADE]);
+        let mut next = World::default();
+        next.tracking_mut().tracked.push(NEXT);
+        world.unload_module(next);
+        assert_eq!(world.tracking().tracked, [NEXT]);
     }
 }

@@ -996,7 +996,7 @@ fn placeables_teams_and_plot_actions() {
     );
     assert_eq!(got, [Value::array(OBJECTS, vec![Value::Object(c)])]);
     // An action the list has takes a state; one it lacks takes none and answers 0 (FindArmyInfoById 0x006FCA50 finds none).
-    world.plot_actions.load_table([(4, 1)]);
+    world.plots_mut().actions.load_table([(4, 1)]);
     for (id, want) in [(4, 3), (5, 0)] {
         run(
             &mut world,
@@ -1151,7 +1151,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection.put(&[me]);
+    world.party_state_mut().selection.put(&[me]);
     let mut add = |at: Vec3, group: i32| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.standing_mut(o).unwrap().allegiance.group = group;
@@ -1197,7 +1197,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection.put(&[me]);
+    world.party_state_mut().selection.put(&[me]);
     for at in [
         Vec3::new(5.0, 0.0, 0.0),
         Vec3::new(5.0, 20.0, 0.0),
@@ -1234,7 +1234,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
-    world.party_state.selection.put(&[me]);
+    world.party_state_mut().selection.put(&[me]);
     let enemy = |world: &mut World, at: Vec3| {
         let o = world.add(ObjectType::Creature, "c", "c", area, at);
         world.standing_mut(o).unwrap().allegiance.group = 1;
@@ -1271,7 +1271,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
         world.standing_mut(me).unwrap().allegiance.group = 0;
-        world.party_state.selection.put(&[me]);
+        world.party_state_mut().selection.put(&[me]);
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             world.standing_mut(o).unwrap().allegiance.group = 1;
@@ -1312,7 +1312,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
     world.standing_mut(me).unwrap().allegiance.group = 0;
-    world.party_state.selection.put(&[me]);
+    world.party_state_mut().selection.put(&[me]);
     let ids: Vec<u32> = places
         .iter()
         .map(|&(at, group)| {
@@ -1756,7 +1756,7 @@ fn the_conversation_globals_are_the_last_actions() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, 344, &[]), [I(0)]);
     assert_eq!(call(&mut world, c, 443, &[]), [I(0)]);
-    world.conversation_globals = crate::conversation::globals::ConversationGlobals {
+    world.conversation_state_mut().globals = crate::conversation::globals::ConversationGlobals {
         parameter: 7,
         ambient: true,
     };
@@ -1775,7 +1775,7 @@ fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(0)]);
     for (ambient, pushed) in [(true, 1), (false, 0)] {
-        world.conversation_globals.ambient = ambient;
+        world.conversation_state_mut().globals.ambient = ambient;
         assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(pushed)]);
     }
 }
@@ -1790,11 +1790,11 @@ fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.switch_mode_at_once(GameMode::Dialog, true);
-    world.conversation_globals.ambient = true;
+    world.conversation_state_mut().globals.ambient = true;
     assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
     world.leave_dialogue();
     assert_eq!(call(&mut world, c, DIALOG_IS_AMBIENT, &[]), [Value::Int(1)]);
-    assert!(world.conversation_globals.ambient);
+    assert!(world.conversation_state().globals.ambient);
 }
 
 /// `DIALOGISAMBIENT` (0x0065DC00) pops nothing: what lay on the stack stays under the one int pushed, whatever the caller.
@@ -1804,7 +1804,7 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.conversation_globals.ambient = true;
+    world.conversation_state_mut().globals.ambient = true;
     let script = std::sync::Arc::new(Script::assemble(
         "test",
         vec![
@@ -1840,7 +1840,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
         [Value::Int(0)]
     );
     for parameter in [3, -2] {
-        world.conversation_globals.parameter = parameter;
+        world.conversation_state_mut().globals.parameter = parameter;
         assert_eq!(
             call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
             [Value::Int(parameter)]
@@ -1858,7 +1858,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.switch_mode_at_once(GameMode::Dialog, true);
-    world.conversation_globals.parameter = 5;
+    world.conversation_state_mut().globals.parameter = 5;
     assert_eq!(
         call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
         [Value::Int(5)]
@@ -1868,7 +1868,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
         call(&mut world, c, GET_CONVERSATION_ENTRY_PARAMETER, &[]),
         [Value::Int(5)]
     );
-    assert_eq!(world.conversation_globals.parameter, 5);
+    assert_eq!(world.conversation_state().globals.parameter, 5);
 }
 
 /// `GETCONVERSATIONENTRYPARAMETER` (0x0065DBD0) pops nothing (no StackPop in it): what lay on the stack stays under the
@@ -1879,7 +1879,7 @@ fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller(
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.conversation_globals.parameter = 9;
+    world.conversation_state_mut().globals.parameter = 9;
     let script = std::sync::Arc::new(Script::assemble(
         "test",
         vec![
@@ -2164,7 +2164,10 @@ fn begin_conversation_0x006976b0_with_no_name_opens_the_targets_own() {
 fn begin_conversation_0x006976b0_asks_for_what_opens_with_its_owner_and_initiator() {
     let mut world = World::default();
     let (talker, initiator) = talker_and_initiator(&mut world);
-    assert_ne!(initiator, crate::game::party::selection::controlled(&world));
+    assert_ne!(
+        initiator,
+        crate::game::party::selection::controlled(world.party_state())
+    );
     assert_eq!(
         begin_conversation(&mut world, &["own"], initiator, talker, ""),
         [Value::Int(1)]
@@ -2193,7 +2196,7 @@ fn game_mode_dialog_data_create_0x0068cee0_files_a_begin_conversation_unforced()
 fn begin_conversation_0x0065d9a0_of_the_target_itself_asks_with_the_controlled_creature() {
     let mut world = World::default();
     let (talker, _) = talker_and_initiator(&mut world);
-    let controlled = crate::game::party::selection::controlled(&world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     assert_ne!(controlled, talker);
     assert_eq!(
         begin_conversation(&mut world, &["own"], talker, talker, ""),

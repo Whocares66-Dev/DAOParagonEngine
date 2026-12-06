@@ -22,7 +22,7 @@ const WHOLE_SAVE: SavedHero = SavedHero {
 fn a_whole_import_puts_the_saved_hero_in_place_with_its_partys_save() {
     let mut w = world();
     let (old, old_party) = (w.hero(), w.party());
-    w.plots.load(&[("old_plot".to_owned(), [1, 0, 0, 0])]);
+    w.plots_mut().manager.load(&[("old_plot".to_owned(), [1, 0, 0, 0])]);
     w.party_recipes_mut().push(7);
     let mut made = OBJECT_INVALID;
     let mut loaded_into = OBJECT_INVALID;
@@ -37,7 +37,7 @@ fn a_whole_import_puts_the_saved_hero_in_place_with_its_partys_save() {
         |w| {
             loaded_into = w.party();
             w.party_recipes_mut().push(3);
-            w.plots.load(&[("saved_plot".to_owned(), [5, 0, 0, 0])]);
+            w.plots_mut().manager.load(&[("saved_plot".to_owned(), [5, 0, 0, 0])]);
         },
     );
     assert!(done);
@@ -47,7 +47,10 @@ fn a_whole_import_puts_the_saved_hero_in_place_with_its_partys_save() {
     assert_ne!(loaded_into, old_party, "the save loaded into a new party");
     assert_eq!(loaded_into, w.party());
     assert_eq!(w.party_recipes(), [3]);
-    assert_eq!(w.plots.write_to_save(), [("saved_plot".to_owned(), [5, 0, 0, 0])]);
+    assert_eq!(
+        w.plots().manager.write_to_save(),
+        [("saved_plot".to_owned(), [5, 0, 0, 0])]
+    );
 }
 
 /// When a whole hero is imported, the player shall immediately queue to the module from the new hero, in this order,

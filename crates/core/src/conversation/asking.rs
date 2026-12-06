@@ -19,7 +19,7 @@ use crate::world::World;
 pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) -> Option<u32> {
     // 0x0065DA99 `cmp edx, [esp+0x14]; jnz`: initiator == target -> 0x0065DAA5 `call 0x005D5CA0` (GetControlledCreatureId).
     let initiator = if initiator == target {
-        crate::game::party::selection::controlled(world)
+        crate::game::party::selection::controlled(world.party_state())
     } else {
         initiator
     };

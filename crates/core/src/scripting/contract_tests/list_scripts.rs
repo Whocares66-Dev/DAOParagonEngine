@@ -295,7 +295,7 @@ fn a_lists_scripts_run_once_in_order_on_the_controlled_creature() {
         let caller = match controlled {
             Controlled::Hero => w.hero(),
             Controlled::Nobody => {
-                w.party_state.selection.put(&[]);
+                w.party_state_mut().selection.put(&[]);
                 OBJECT_INVALID
             }
         };
@@ -327,7 +327,7 @@ fn a_lists_scripts_run_once_in_order_on_the_controlled_creature() {
         &prc(&[(1, "any", "switch"), (2, "any", "after")]),
         "l",
     );
-    assert_eq!(crate::game::party::selection::controlled(&w), f);
+    assert_eq!(crate::game::party::selection::controlled(w.party_state()), f);
     assert_eq!(
         ran(&done),
         [("switch", hero, LIST_SCRIPT), ("after", hero, LIST_SCRIPT)]

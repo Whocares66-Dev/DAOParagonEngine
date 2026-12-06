@@ -139,14 +139,14 @@ pub struct Controlled;
 
 pub(crate) fn mark_controlled(
     mut commands: Commands,
-    state: rules::State,
+    party: Res<paragon_core::game::party::PartyData>,
     mut targets: MessageWriter<crate::camera::CameraTarget>,
     objects: crate::scripting::ObjectDrawings,
     walkers: Query<(), With<Walker>>,
     players: Query<Entity, With<Player>>,
     mut marked: Query<(Entity, &Transform, &mut Walker), With<Controlled>>,
 ) {
-    let controlled = paragon_core::game::party::selection::controlled(&state);
+    let controlled = paragon_core::game::party::selection::controlled(&party);
     // Nobody controlled (the engine's -1: a load's saved none, SetControllable(false) leaving none):
     // nothing is the one the camera follows or the orders move.
     if controlled == paragon_core::scripting::value::OBJECT_INVALID {
@@ -308,7 +308,7 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
             .collect();
         (on_screen, motion, time.delta_secs())
     };
-    let party = &mut rules::rules_mut(world).party_state;
+    let party = rules::rules_mut(world).party_state_mut();
     party.on_screen = on_screen;
     party.motion.clear();
     party.motion.extend(motion);

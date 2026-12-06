@@ -330,14 +330,13 @@ pub(super) fn walk_part<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         let space = reach::per_space_of(cx.game.tables(), appearance);
         let forward = host.forward();
         let c = host.parts().0;
-        if cx.game.world.keep_out.keep_walker_out_of_conversation(
-            true,
-            Some(c.blocked.state()),
-            object,
-            here.xy(),
-            forward.xy(),
-            space,
-        ) {
+        if cx
+            .game
+            .world
+            .conversation_state_mut()
+            .keep_out
+            .keep_walker_out_of_conversation(true, Some(c.blocked.state()), object, here.xy(), forward.xy(), space)
+        {
             c.blocked.keep();
         }
     }

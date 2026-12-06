@@ -235,7 +235,7 @@ pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedC
     let table = world
         .model_state(creature)
         .map_or(GET_SPEED_PRESET, |o| table_speed(tables, o.appearance, column));
-    let offset = world.party_state.catch_up.get(&creature).copied().unwrap_or(0.0);
+    let offset = world.party_state().catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
         .creature(creature)
         .and_then(|o| o.speed_multiplier)
@@ -2695,14 +2695,14 @@ mod controller_tests {
         assert!(meets_other(&mut w));
         // Dying, its DEATH not yet raised: the controller it had still stands.
         crate::test_support::set_health(&mut w, other, 0.0);
-        w.dying.push(crate::world::state::death_effect::Dying {
+        w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
             creature: other,
             killer: walker,
             due: None,
         });
         assert!(meets_other(&mut w));
         // Its DEATH raised (the entry gone): a corpse, with no controller.
-        w.dying.clear();
+        w.deaths_mut().dying.clear();
         assert!(!meets_other(&mut w));
     }
 

@@ -102,7 +102,7 @@ fn commands(w: &mut World) -> Functions<'_> {
 
 /// The party's update where the controlled creature's turn runs it (`Turn::party_update`), as the world pass calls it.
 fn follow(w: &mut World, seconds: f32) {
-    let leader = controlled(w);
+    let leader = controlled(w.party_state());
     if !crate::frame::turn_of(w, leader).is_some_and(|t| t.party_update()) {
         return;
     }
@@ -161,7 +161,7 @@ fn put(w: &mut World, o: u32, at: Vec3) {
 
 /// The host's word that `o` walks a path ending at `destination` along `direction`.
 fn walk_to(w: &mut World, o: u32, destination: Vec3, direction: Vec2) {
-    w.party_state.motion.insert(o, Motion { destination, direction });
+    w.party_state_mut().motion.insert(o, Motion { destination, direction });
 }
 
 fn set_combat(w: &mut World, o: u32, state: CombatState) {
@@ -260,7 +260,7 @@ fn lone_hero() -> (World, u32) {
     let (mut w, _) = party(0, Vec3::ZERO);
     let hero = w.hero();
     set_selection(&mut w, hero, false);
-    w.party_state.catch_up.insert(hero, 2.0);
+    w.party_state_mut().catch_up.insert(hero, 2.0);
     (w, hero)
 }
 
@@ -349,7 +349,7 @@ fn group(n: usize, at: Vec3) -> (World, Vec<u32>) {
     let (mut w, f) = party(n, at);
     let hero = w.hero();
     w.place_mut(hero).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
-    w.party_state.follow.since_flip = 1.0;
+    w.party_state_mut().follow.since_flip = 1.0;
     select_all(&mut w);
     (w, f)
 }
@@ -547,7 +547,7 @@ fn a_full_backpack_is_told_at_the_plans_update() {
     let trace = Trace::run(
         &mut w,
         |w| tick_seen(w, &f),
-        |w| w.party_state.inventory_full = true,
+        |w| w.party_state_mut().inventory_full = true,
         6,
         |w| follow(w, 0.25),
     );
@@ -561,7 +561,7 @@ fn a_full_backpack_is_told_at_the_plans_update() {
 #[test]
 fn a_full_backpacks_event_names_no_target() {
     let (mut w, _) = party(1, BEHIND);
-    w.party_state.inventory_full = true;
+    w.party_state_mut().inventory_full = true;
     w.take_raised_now();
     let mut told = Vec::new();
     for _ in 0..3 {
@@ -595,12 +595,12 @@ fn a_flip_gives_each_follower_its_neighbours_slot() {
         let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
         let [own, neighbours] = [0, 1].map(|slot| would_be(&w, hero, slot, false, None).unwrap());
-        w.party_state.follow.since_flip = since;
+        w.party_state_mut().follow.since_flip = since;
         flip_sides(&mut w);
         let spot = |w: &mut World| would_be_of(w, f[0], hero, None).unwrap();
         assert!(near(spot(&mut w), if swaps { neighbours } else { own }), "{case}");
         if swaps {
-            w.party_state.follow.since_flip = since;
+            w.party_state_mut().follow.since_flip = since;
             flip_sides(&mut w);
             assert!(near(spot(&mut w), own), "{case}: a second flip swaps them back");
         }
@@ -636,7 +636,7 @@ fn a_flip_puts_the_next_plan_off() {
     for (case, since, at) in cases {
         eprintln!("case: {case}");
         let (mut w, f) = party(1, BEHIND);
-        w.party_state.follow.since_flip = since;
+        w.party_state_mut().follow.since_flip = since;
         let trace = Trace::run(&mut w, |w| tick_seen(w, &f), flip_sides, 6, |w| follow(w, 0.25));
         trace.within_updates(at, at, &Tick::Ordered(f[0]));
     }
@@ -651,7 +651,7 @@ fn a_replan_plans_at_the_next_update() {
         let (mut w, f) = party(1, BEHIND);
         let hero = w.hero();
         if flipped {
-            w.party_state.follow.since_flip = FLIP_EVERY + 0.01;
+            w.party_state_mut().follow.since_flip = FLIP_EVERY + 0.01;
             flip_sides(&mut w);
         }
         let before = would_be_of(&mut w, f[0], hero, None);
@@ -698,8 +698,8 @@ fn the_follow_runs_only_with_someone_to_follow() {
                 let (mut w, f) = party(1, Vec3::new(0.0, -12.0, 0.0));
                 let hero = w.hero();
                 set_selection(&mut w, hero, false);
-                w.party_state.hold = true;
-                w.party_state.catch_up.insert(f[0], 2.0);
+                w.party_state_mut().hold = true;
+                w.party_state_mut().catch_up.insert(f[0], 2.0);
                 (w, f[0])
             },
             true,
@@ -708,7 +708,7 @@ fn the_follow_runs_only_with_someone_to_follow() {
     for (case, make, ran) in cases {
         let (mut w, o) = make();
         party_update(&mut w, 1.0);
-        assert_eq!(!w.party_state.catch_up.contains_key(&o), ran, "{case}");
+        assert_eq!(!w.party_state().catch_up.contains_key(&o), ran, "{case}");
     }
 }
 
@@ -934,7 +934,7 @@ fn a_followers_walking_spot_is_its_slot_about_the_leader() {
             "the sides swapped: slot 0 takes slot 1's",
             1,
             |w, f| {
-                w.party_state.follow.since_flip = 1.0;
+                w.party_state_mut().follow.since_flip = 1.0;
                 flip_sides(w);
                 (f[0], w.hero())
             },
@@ -1194,7 +1194,7 @@ fn an_arrival_spot_is_the_arrival_slot_about_the_controlled_creature() {
         (
             "the sides swapped: slot 1's offset",
             |w, f| {
-                w.party_state.follow.swapped = true;
+                w.party_state_mut().follow.swapped = true;
                 f[0]
             },
             Vec3::new(1.0, -0.5, 0.0),
@@ -1552,7 +1552,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
             "on the screen",
             Vec3::new(0.0, -12.0, 0.0),
             |w, _, f| {
-                w.party_state.on_screen.insert(f);
+                w.party_state_mut().on_screen.insert(f);
             },
             None,
         ),
@@ -1560,7 +1560,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
             "only the leader on the screen",
             Vec3::new(0.0, -12.0, 0.0),
             |w, l, _| {
-                w.party_state.on_screen.insert(l);
+                w.party_state_mut().on_screen.insert(l);
             },
             Some(4.0),
         ),
@@ -1575,20 +1575,20 @@ fn a_follower_sent_off_the_screen_catches_up() {
     for (case, at, setup, want) in cases {
         let (mut w, f) = party(1, at);
         let hero = w.hero();
-        w.party_state.catch_up.insert(f[0], 7.0);
-        w.party_state.catch_up.insert(hero, 3.0);
+        w.party_state_mut().catch_up.insert(f[0], 7.0);
+        w.party_state_mut().catch_up.insert(hero, 3.0);
         setup(&mut w, hero, f[0]);
         set_catch_up(&mut w, hero, f[0]);
-        let got = w.party_state.catch_up[&f[0]];
+        let got = w.party_state().catch_up[&f[0]];
         assert!((got - want.unwrap_or(7.0)).abs() < 1e-5, "{case}: {got}");
-        assert_eq!(w.party_state.catch_up[&hero], 3.0, "{case}: the leader's untouched");
-        assert_eq!(w.party_state.catch_up.len(), 2, "{case}: no other written");
+        assert_eq!(w.party_state().catch_up[&hero], 3.0, "{case}: the leader's untouched");
+        assert_eq!(w.party_state().catch_up.len(), 2, "{case}: no other written");
     }
     // Through the plan, a follower whose move is done included.
     let (mut w, follower, _) = with_a_finished_move();
     follow_update(&mut commands(&mut w).game, None);
     assert_eq!(
-        w.party_state.catch_up.get(&follower),
+        w.party_state().catch_up.get(&follower),
         Some(&((20.0 - CATCH_UP_FROM) / CATCH_UP_PER))
     );
     let (mut w, area) = world();
@@ -1604,7 +1604,7 @@ fn a_follower_sent_off_the_screen_catches_up() {
         ..CommandData::default()
     });
     follow_update(&mut crate::scripting::delivery::functions(&mut w).game, None);
-    let catch_up = w.party_state.catch_up.get(&member).copied();
+    let catch_up = w.party_state().catch_up.get(&member).copied();
     assert!(catch_up.is_some_and(|c| (c - 3.2).abs() < 1e-4), "{catch_up:?}");
     assert_eq!(
         w.orders(member).unwrap().current.as_ref().map(|c| c.id),
@@ -1637,14 +1637,14 @@ fn the_catch_up_is_zeroed_at_each_plan_and_selection() {
         let area = w.place(hero).unwrap().area;
         let stranger = w.add(ObjectType::Creature, "stranger", "", area, Vec3::new(5.0, 0.0, 0.0));
         for o in [hero, f[0], f[1], dog, gone, stranger] {
-            w.party_state.catch_up.insert(o, 2.0);
+            w.party_state_mut().catch_up.insert(o, 2.0);
         }
         act(&mut w, &f);
         for o in [hero, f[0], f[1], dog] {
-            assert!(!w.party_state.catch_up.contains_key(&o), "{case}: {o} zeroed");
+            assert!(!w.party_state().catch_up.contains_key(&o), "{case}: {o} zeroed");
         }
         for o in [gone, stranger] {
-            assert_eq!(w.party_state.catch_up.get(&o), Some(&2.0), "{case}: {o} kept");
+            assert_eq!(w.party_state().catch_up.get(&o), Some(&2.0), "{case}: {o} kept");
         }
     }
 }
@@ -1662,7 +1662,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
             "holding: nobody is placed",
             || {
                 let (mut w, f) = party(1, Vec3::new(0.0, -100.0, 0.0));
-                w.party_state.hold = true;
+                w.party_state_mut().hold = true;
                 (w, f[0])
             },
             false,
@@ -1737,7 +1737,7 @@ fn a_conversations_end_places_the_members_out_of_sight() {
     ];
     for (case, make, ray, placed) in cases {
         let (mut w, o) = make();
-        let leader = controlled(&w);
+        let leader = controlled(w.party_state());
         let (before, area) = {
             let c = w.place(o).unwrap();
             (c.position, c.area)
@@ -2206,11 +2206,11 @@ fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
             },
             false,
         ),
-        ("holding, perceived", |w| w.party_state.hold = true, false),
+        ("holding, perceived", |w| w.party_state_mut().hold = true, false),
         (
             "holding, not perceived",
             |w| {
-                w.party_state.hold = true;
+                w.party_state_mut().hold = true;
                 let h = w.hero();
                 w.creature_data_mut(h).perception.forget_all();
             },
@@ -2219,11 +2219,15 @@ fn nobody_is_sent_for_a_dead_leader_another_mode_or_the_hold() {
     ];
     for (case, setup, kept) in cases {
         let (mut w, f) = party(1, BEHIND);
-        w.party_state.catch_up.insert(f[0], 2.0);
+        w.party_state_mut().catch_up.insert(f[0], 2.0);
         setup(&mut w);
         follow_update(&mut commands(&mut w).game, None);
         assert_eq!(goal(&w, f[0]), None, "{case}");
-        assert_eq!(w.party_state.catch_up.contains_key(&f[0]), kept, "{case}: the catch-up");
+        assert_eq!(
+            w.party_state().catch_up.contains_key(&f[0]),
+            kept,
+            "{case}: the catch-up"
+        );
     }
 }
 
@@ -2538,7 +2542,7 @@ fn a_follower_out_of_perception_jumps_to_its_arrival_spot() {
     let at = jump.location.unwrap();
     assert_eq!(at.area, area);
     assert!(near(at.position, would_be(&w, hero, 0, true, None).unwrap()));
-    assert_eq!(w.party_state.catch_up.get(&f[0]), None);
+    assert_eq!(w.party_state().catch_up.get(&f[0]), None);
     // The spot moved by the walk grid, as an arrival slot is (the leader at (4, 4): the slot (3, 3.5)).
     let leader_at = Vec3::new(4.0, 4.0, 0.0);
     let found = Vec3::new(6.0, 4.0, 0.0);
@@ -2638,7 +2642,7 @@ fn a_group_move_sends_the_controlled_creature_to_the_point() {
             "the party holding",
             || {
                 let (mut w, _) = group(1, BEHIND);
-                w.party_state.hold = true;
+                w.party_state_mut().hold = true;
                 w
             },
             Vec3::new(10.0, 10.0, 0.0),
@@ -2659,7 +2663,7 @@ fn a_group_move_sends_the_controlled_creature_to_the_point() {
     }
     // Holding, a selected member is moved all the same.
     let (mut w, f) = group(1, BEHIND);
-    w.party_state.hold = true;
+    w.party_state_mut().hold = true;
     group_move(&mut commands(&mut w).game, Vec3::new(10.0, 10.0, 0.0), true, None);
     assert_eq!(goal(&w, f[0]).map(|g| g.0), Some(MOVE_TO_LOCATION));
     // Only the controlled creature selected: nobody else is ordered.
@@ -3231,7 +3235,7 @@ fn a_queued_moves_override_clears_the_queue() {
     );
     w.orders_mut(hero).unwrap().commands.clear();
     w.add_command(hero, wait(true));
-    w.party_state.follow.last_orders.clear();
+    w.party_state_mut().follow.last_orders.clear();
     group_move(&mut commands(&mut w).game, Vec3::new(5.0, 30.0, 0.0), true, None);
     let kinds: Vec<i32> = queued(&w, hero).iter().map(|c| c.kind).collect();
     assert_eq!(kinds, vec![WAIT, MOVE_TO_LOCATION]);
@@ -3276,7 +3280,7 @@ fn a_click_repeated_within_a_second_orders_nothing() {
         ms.store(i64::from(now), std::sync::atomic::Ordering::Relaxed);
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
         assert_eq!(
-            w.party_state.follow.last_orders.get(&hero),
+            w.party_state().follow.last_orders.get(&hero),
             Some(&LastOrder {
                 tick: kept.0,
                 point: kept.1
@@ -3327,7 +3331,7 @@ fn a_click_on_the_walks_goal_orders_nothing() {
         walk_to(&mut w, hero, end, Vec2::new(0.0, 1.0));
         assert_eq!(clicked(&mut w, at).map(|g| g.1), ordered.then_some(at), "{case}");
         assert_eq!(
-            w.party_state.follow.last_orders.get(&hero).map(|o| o.point),
+            w.party_state().follow.last_orders.get(&hero).map(|o| o.point),
             Some(at),
             "{case}: kept"
         );
@@ -3347,7 +3351,7 @@ fn a_click_on_the_walks_goal_orders_nothing() {
 fn a_click_runs_whatever_the_toggle() {
     let (mut w, f) = group(1, BEHIND);
     let hero = w.hero();
-    w.party_state.run = false;
+    w.party_state_mut().run = false;
     assert_eq!(clicked(&mut w, Vec3::new(0.0, 10.0, 0.0)).map(|g| g.2), Some(true));
     assert!(queued(&w, hero)[0].flag(FLAG_RUN));
     assert_eq!(goal(&w, f[0]).map(|g| g.2), Some(true));
@@ -3464,7 +3468,7 @@ fn a_move_click_without_a_living_controlled_creature_does_nothing() {
             w.set_dead_for_test(h, true);
         }),
         ("none", |w| {
-            w.party_state.selection.put(&[]);
+            w.party_state_mut().selection.put(&[]);
         }),
     ];
     for (case, setup) in cases {

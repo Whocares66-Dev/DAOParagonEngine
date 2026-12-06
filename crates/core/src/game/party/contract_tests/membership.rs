@@ -120,7 +120,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
             tag: "potion".into(),
             item: potion,
         };
-        w.party_state.item_abilities.insert(hero, vec![instance]);
+        w.party_state_mut().item_abilities.insert(hero, vec![instance]);
         let a = follower(&mut w, "a", AVAILABLE);
         let c = stranger(&mut w, "c");
         w.holdings_mut(c).unwrap().purse.money = 50;
@@ -143,7 +143,7 @@ fn a_creature_joining_the_pool_gets_a_record_tactics_and_the_partys_inventory() 
         assert_eq!(w.money(party), 60, "{case}: its money the party's");
         assert_eq!(w.holdings(c).unwrap().purse.money, 0, "{case}");
         assert!(w.interface().quickbars.contains_key(&c), "{case}: party data");
-        let held = w.party_state.item_abilities.get(&c).cloned().unwrap_or_default();
+        let held = w.party_state().item_abilities.get(&c).cloned().unwrap_or_default();
         assert!(
             held.iter().any(|i| i.ability == 5 && i.item == potion),
             "{case}: {held:?}"
@@ -225,7 +225,7 @@ fn a_pool_member_given_another_state_keeps_the_rest_of_its_record() {
 #[test]
 fn a_creature_joining_the_pool_takes_the_auto_level_default() {
     let (mut w, _) = hero_alone();
-    w.party_state.auto_level_default = true;
+    w.party_state_mut().auto_level_default = true;
     let [fresh, with_data, forced] = ["a", "b", "c"].map(|t| stranger(&mut w, t));
     for o in [with_data, forced] {
         w.interface_mut().quickbars.entry(o).or_default();
@@ -269,7 +269,7 @@ fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
         rank(&mut w, c, r);
         set_state(&mut w, c, AVAILABLE);
         assert_eq!(
-            (w.party_state.names.first.as_str(), w.party_state.names.dog.as_str()),
+            (w.party_state().names.first.as_str(), w.party_state().names.dog.as_str()),
             (first, dog),
             "{case}"
         );
@@ -280,7 +280,7 @@ fn a_creature_joining_the_pool_names_the_hero_or_the_dog() {
     rank(&mut w, dog, 1);
     set_state(&mut w, dog, AVAILABLE);
     assert_eq!(
-        (w.party_state.names.first.as_str(), w.party_state.names.dog.as_str()),
+        (w.party_state().names.first.as_str(), w.party_state().names.dog.as_str()),
         ("Rex", "")
     );
 }
@@ -380,7 +380,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Talent, 5);
         w.interface_mut().auto_level_up.insert(f, 1);
-        w.party_state.item_abilities.insert(f, Vec::new());
+        w.party_state_mut().item_abilities.insert(f, Vec::new());
         w.interface_mut().quickbars.get_mut(&f).unwrap().current = 3;
         w.store_property(f, HEROIC, crate::world::properties::BASE, 7.0);
         if by_command {
@@ -395,7 +395,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         assert_eq!(call(&mut w, f, GET_NUM_TACTICS, &[O(f)]), [I(0)], "{case}");
         assert!(!w.interface().quickbars.contains_key(&f), "{case}");
         assert!(!w.interface().auto_level_up.contains_key(&f), "{case}");
-        assert!(!w.party_state.item_abilities.contains_key(&f), "{case}");
+        assert!(!w.party_state().item_abilities.contains_key(&f), "{case}");
         assert!(w.abilities(f).unwrap().holds(5), "{case}");
         assert_eq!((w.pack_of(f), w.money(f), w.money(party)), (f, 0, 50), "{case}");
         assert!(w.holdings(f).unwrap().inventory.is_empty(), "{case}");
@@ -670,9 +670,15 @@ fn the_first_to_join_an_empty_party_leads_and_is_selected() {
     w.create_party();
     assert!(members(&w).is_empty());
     let c = follower(&mut w, "c", ACTIVE);
-    assert_eq!((leader(&w), selection(&w), controlled(&w)), (c, vec![c], c));
+    assert_eq!(
+        (leader(w.party_state()), selection(&w), controlled(w.party_state())),
+        (c, vec![c], c)
+    );
     let d = follower(&mut w, "d", ACTIVE);
-    assert_eq!((leader(&w), selection(&w), members(&w)), (c, vec![c], vec![c, d]));
+    assert_eq!(
+        (leader(w.party_state()), selection(&w), members(&w)),
+        (c, vec![c], vec![c, d])
+    );
 }
 
 /// When a selected creature leaves the active party, the party shall immediately take it out of the selection, which
@@ -689,14 +695,22 @@ fn the_controlled_creature_leaving_gives_control_to_the_head_of_the_list() {
     let (mut w, hero, _, b) = hero_a_b();
     set_leader(&mut w, b);
     set_state(&mut w, hero, UNAVAILABLE);
-    assert_eq!((selection(&w), controlled(&w)), (vec![b], b), "the list's head");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![b], b),
+        "the list's head"
+    );
 
     let (mut w, hero) = hero_alone();
     let a = follower(&mut w, "a", ACTIVE);
     set_selection(&mut w, a, false);
     w.set_dead_for_test(hero, true);
     set_state(&mut w, a, AVAILABLE);
-    assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero), "living or not");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![hero], hero),
+        "living or not"
+    );
 
     // (case, whether `a` is selected beside the hero)
     for (case, a_selected) in [("selected", true), ("not selected", false)] {
@@ -706,7 +720,7 @@ fn the_controlled_creature_leaving_gives_control_to_the_head_of_the_list() {
         set_state(&mut w, a, AVAILABLE);
         let after = if a_selected { vec![hero] } else { vec![hero, b] };
         assert_eq!(selection(&w), after, "{case}");
-        assert_eq!(controlled(&w), hero, "{case}");
+        assert_eq!(controlled(w.party_state()), hero, "{case}");
     }
 }
 
@@ -728,10 +742,14 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
     assert_eq!(members(&w), [c, b, hero, a], "the displaced keep their order");
     for_script_set_party_leader(&mut w, c);
     assert_eq!(members(&w), [c, b, hero, a], "already first");
-    assert_eq!(controlled(&w), hero, "the selection stays");
+    assert_eq!(controlled(w.party_state()), hero, "the selection stays");
     for o in [pooled, out] {
         for_script_set_party_leader(&mut w, o);
-        assert_eq!((leader(&w), members(&w)), (o, vec![c, b, hero, a]), "not added: {o}");
+        assert_eq!(
+            (leader(w.party_state()), members(&w)),
+            (o, vec![c, b, hero, a]),
+            "not added: {o}"
+        );
     }
     for_script_set_party_leader(&mut w, c);
     let late = follower(&mut w, "late", ACTIVE);
@@ -740,18 +758,18 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
     assert_eq!(ask_object(&mut w, GET_PARTY_LEADER), c, "control switched");
     set_state(&mut w, c, AVAILABLE);
     assert_eq!(
-        (members(&w), leader(&w)),
+        (members(&w), leader(w.party_state())),
         (vec![b, hero, a, late], c),
         "the leader leaving stays the leader"
     );
 
     let thing = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
-    let (before, talk) = (members(&w), w.party_state.talk_female);
+    let (before, talk) = (members(&w), w.party_state().talk_female);
     for o in [thing, OBJECT_INVALID, 9999] {
         for_script_set_party_leader(&mut w, o);
         restore_selected(&mut w, OBJECT_INVALID, o);
         assert_eq!(
-            (leader(&w), members(&w), w.party_state.talk_female),
+            (leader(w.party_state()), members(&w), w.party_state().talk_female),
             (c, before.clone(), talk),
             "{o}"
         );
@@ -760,7 +778,7 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
     let (mut w, hero, a, b) = hero_a_b();
     restore_selected(&mut w, OBJECT_INVALID, b);
     assert_eq!(
-        (leader(&w), members(&w), selection(&w)),
+        (leader(w.party_state()), members(&w), selection(&w)),
         (b, vec![b, hero, a], vec![hero]),
         "a load's leader"
     );
@@ -776,7 +794,7 @@ fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
     let man = stranger(&mut w, "m");
     w.creature_data_mut(man).identity.gender = 1;
     let unset = stranger(&mut w, "u");
-    assert_eq!(w.party_state.talk_female, None, "the hero's, until named");
+    assert_eq!(w.party_state().talk_female, None, "the hero's, until named");
     // (case, how, creature, female after)
     let cases: [(&str, bool, u32, bool); 5] = [
         ("female", true, woman, true),
@@ -793,7 +811,7 @@ fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
         } else {
             for_script_set_party_leader(&mut w, o);
         }
-        assert_eq!(w.party_state.talk_female, Some(female), "{case}");
+        assert_eq!(w.party_state().talk_female, Some(female), "{case}");
     }
 }
 
@@ -902,7 +920,7 @@ fn without_a_party_nothing_is_a_member() {
     assert!(collect_active_party_members(&w).is_empty());
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(b);
-    assert_eq!(controlled(&w), b, "nothing taken out");
+    assert_eq!(controlled(w.party_state()), b, "nothing taken out");
     assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty());
 
     let (mut w, _) = hero_alone();
@@ -932,7 +950,7 @@ fn the_membership_commands_pop_one_object_and_push_one_int() {
             "{command}"
         );
     }
-    assert_eq!(w.party_state.membership.non_party(), [dog]);
+    assert_eq!(w.party_state().membership.non_party(), [dog]);
     for command in [GET_FOLLOWER_STATE, IS_FOLLOWER, ADD_NON_PARTY_FOLLOWER] {
         let (r, stack) = run_on(&mut w, command, &[], 1);
         assert!(r.is_err() && stack.is_empty(), "{command}: an empty stack");
@@ -942,7 +960,7 @@ fn the_membership_commands_pop_one_object_and_push_one_int() {
         );
     }
     assert_eq!(
-        w.party_state.membership.non_party(),
+        w.party_state().membership.non_party(),
         [dog],
         "a failed pop lists nothing"
     );
@@ -1002,7 +1020,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
     assert!(w.band_pass_due);
     assert!(add_non_party_follower(&mut w, a));
-    assert_eq!(w.party_state.membership.non_party(), [b, a]);
+    assert_eq!(w.party_state().membership.non_party(), [b, a]);
     for o in [a, b] {
         let (c, a) = (w.model_state(o).unwrap(), w.activity(o).unwrap());
         assert!(
@@ -1032,7 +1050,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(o)]), [I(0)], "{case}");
         assert!(!add_non_party_follower(&mut w, o), "{case}");
     }
-    assert_eq!(w.party_state.membership.non_party(), [b, a]);
+    assert_eq!(w.party_state().membership.non_party(), [b, a]);
     for (_, o) in refused.into_iter().skip(1) {
         assert!(!is_non_party_follower(&w, o), "{o}");
     }
@@ -1054,7 +1072,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
         .set_state(crate::game::combat::combat_data::CombatState::InCombat);
     let held = ai_level(&w, dog);
     assert!(call(&mut w, hero, REMOVE_NON_PARTY_FOLLOWER, &[O(dog)]).is_empty());
-    assert_eq!(w.party_state.membership.non_party(), [dogs[0], dogs[2]]);
+    assert_eq!(w.party_state().membership.non_party(), [dogs[0], dogs[2]]);
     assert!(!is_non_party_follower(&w, dog));
     let c = w.model_state(dog).unwrap();
     assert_eq!(
@@ -1085,7 +1103,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
             "not listed: {o}"
         );
         assert_eq!(ai_level(&w, o), held, "not listed: {o}");
-        assert_eq!(w.party_state.membership.non_party(), [dogs[0], dogs[2]]);
+        assert_eq!(w.party_state().membership.non_party(), [dogs[0], dogs[2]]);
     }
 }
 
@@ -1098,7 +1116,7 @@ fn a_non_party_follower_stays_with_its_area() {
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(dog)]), [I(1)]);
     assert!(!crate::game::party::membership::travelling(&w).contains(&dog));
     w.unload(&[dog]);
-    assert!(w.party_state.membership.non_party().is_empty());
+    assert!(w.party_state().membership.non_party().is_empty());
 }
 
 // A creature destroyed.
@@ -1124,7 +1142,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     );
     assert!(w.destroy(a).is_some());
     assert_eq!(
-        (selection(&w), controlled(&w), members(&w)),
+        (selection(&w), controlled(w.party_state()), members(&w)),
         (vec![hero], hero, vec![hero, b]),
         "the controlled one"
     );
@@ -1136,21 +1154,25 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     let (mut w, hero, a, _) = hero_a_b();
     assert!(set_selection_list(&mut w, &[hero, a], true));
     w.destroy(a);
-    assert_eq!((selection(&w), controlled(&w)), (vec![hero], hero), "a selected one");
+    assert_eq!(
+        (selection(&w), controlled(w.party_state())),
+        (vec![hero], hero),
+        "a selected one"
+    );
 
     let (mut w, _, f) = sole_follower();
     w.destroy(f);
     assert!(members(&w).is_empty() && selection(&w).is_empty(), "the sole member");
-    assert_eq!(controlled(&w), f);
+    assert_eq!(controlled(w.party_state()), f);
 
     let (mut w, hero) = hero_alone();
     let f = follower(&mut w, "f", AVAILABLE);
-    w.party_state.item_abilities.insert(f, Vec::new());
+    w.party_state_mut().item_abilities.insert(f, Vec::new());
     w.interface_mut().auto_level_up.insert(f, 1);
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(f);
     assert!(!pool(&w).contains(&f) && members(&w) == [hero], "a benched one");
-    assert!(!w.party_state.item_abilities.contains_key(&f) && !w.interface().auto_level_up.contains_key(&f));
+    assert!(!w.party_state().item_abilities.contains_key(&f) && !w.interface().auto_level_up.contains_key(&f));
     assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty());
 }
 
@@ -1177,24 +1199,24 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     set_state(&mut w, hero, UNAVAILABLE);
     let saved = write_to_save(&w);
     assert_eq!((saved.pool, saved.leader, saved.selected), (vec![b, a, p, q], b, a));
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
     assert_eq!(write_to_save(&w).selected, OBJECT_INVALID, "none controlled");
 
-    w.lines_spoken = vec![30, 10, 20];
-    w.party_state.auto_level_default = true;
-    w.party_state.quickbar_locked = false;
-    w.party_state.hold = true;
-    w.party_state.run = false;
-    w.party_state.quickbar_expand = 40.0;
+    w.conversation_state_mut().lines_spoken = vec![30, 10, 20];
+    w.party_state_mut().auto_level_default = true;
+    w.party_state_mut().quickbar_locked = false;
+    w.party_state_mut().hold = true;
+    w.party_state_mut().run = false;
+    w.party_state_mut().quickbar_expand = 40.0;
     w.interface_mut().party_picker = 1;
-    w.party_state.backpack_sort = 2;
+    w.party_state_mut().backpack_sort = 2;
     for (item, slot, weapon_set) in [(30, 3, 0), (10, 1, 1), (20, 2, 0)] {
         let stored = crate::game::party::stored_items::StoredItem {
             owner: hero,
             slot,
             weapon_set,
         };
-        w.party_state.stored_items.insert(item, stored);
+        w.party_state_mut().stored_items.insert(item, stored);
     }
     let s = write_to_save(&w);
     assert_eq!(s.seen_lines, [30, 10, 20]);
@@ -1254,7 +1276,7 @@ fn a_load_rebuilds_the_party_from_the_saved_states() {
     restore_selected(&mut w, a, c);
     assert_eq!(members(&w), [c, hero, a], "the leader first, then by rank");
     assert_eq!(pool(&w), [hero, a, b, c], "a state of 0 joins nothing");
-    assert_eq!((leader(&w), selection(&w)), (c, vec![a]));
+    assert_eq!((leader(w.party_state()), selection(&w)), (c, vec![a]));
     restore_selected(&mut w, OBJECT_INVALID, c);
     assert_eq!(selection(&w), [a], "none saved leaves the selection");
 
@@ -1274,8 +1296,8 @@ fn a_load_rebuilds_the_party_from_the_saved_states() {
 fn the_cameras_members_are_the_active_list_with_the_selected_marked() {
     let (mut w, hero, a, b) = hero_a_b();
     set_leader(&mut w, b);
-    w.party_state.selection.put(&[b, hero]);
+    w.party_state_mut().selection.put(&[b, hero]);
     assert_eq!(collect_active_party_members(&w), [(b, true), (hero, true), (a, false)]);
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
     assert!(collect_active_party_members(&w).iter().all(|&(_, s)| !s));
 }

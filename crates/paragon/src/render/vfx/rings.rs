@@ -206,7 +206,7 @@ pub(crate) fn ring_creatures(
             inputs.is_down(paragon_core::input::tables::NumberedInput::RadialPartySelectMode),
         );
     let members = paragon_core::game::party::membership::members(w);
-    let controlled = paragon_core::game::party::selection::controlled(w);
+    let controlled = paragon_core::game::party::selection::controlled(w.party_state());
     // `CCParty::IsSelected` (0x006316D0) at 0x006AACBA: the party's whole selection, not the controlled creature alone.
     let selection = paragon_core::game::party::selection::selection(w);
     let controlled_has_ability = w

@@ -515,12 +515,12 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
 
 /// `c` made the controlled creature, the selection's one member, as the player's click on its portrait makes it.
 pub(super) fn control(w: &mut World, c: u32) {
-    w.party_state.selection.put(&[c]);
+    w.party_state_mut().selection.put(&[c]);
 }
 
 /// No creature controlled: the selection emptied.
 pub(super) fn control_none(w: &mut World) {
-    w.party_state.selection.put(&[]);
+    w.party_state_mut().selection.put(&[]);
 }
 
 /// `c`'s perception range, as its template's PerceptionClass gives it (ranges.gda's PrimaryRange, `LoadFromTemplate`

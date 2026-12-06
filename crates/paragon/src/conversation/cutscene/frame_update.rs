@@ -368,7 +368,10 @@ fn update_with(
     }
     // The subtitle's changes, in the order the step's lines made them.
     for change in subtitles {
-        let subtitle = seam::rules_mut(world).cutscene_mode.subtitle_mut();
+        let subtitle = seam::rules_mut(world)
+            .conversation_state_mut()
+            .cutscene_mode
+            .subtitle_mut();
         match change {
             SubtitleChange::Set(text, voiced) => subtitle.set(text, voiced),
             SubtitleChange::Clear(voiced) => subtitle.clear(voiced),

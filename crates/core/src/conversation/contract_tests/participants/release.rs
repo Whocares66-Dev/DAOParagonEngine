@@ -339,7 +339,7 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
                 w.switch_mode_at_once(GameMode::Explore, true);
                 w.switch_mode_at_once(GameMode::Dialog, true);
                 w.insert_frozen(c);
-                w.conversation_ending = true;
+                w.conversation_state_mut().ending = true;
             },
             Some(Owed {
                 id: 0,
@@ -510,7 +510,7 @@ fn a_released_creature_is_placed_again() {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
-        w.party_state.selection.put(&[hero]);
+        w.party_state_mut().selection.put(&[hero]);
         let o = match who {
             Who::Pooled(p) => {
                 w.place_mut(hero).unwrap().position = p;

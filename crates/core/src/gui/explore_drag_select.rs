@@ -339,7 +339,7 @@ mod tests {
         drag_frame(&mut d, &mut w, true, [50, 50], &points);
         assert_eq!(drag_frame(&mut d, &mut w, false, [50, 50], &points), None);
         assert_eq!(crate::game::party::selection::selection(&w), [a, b]);
-        assert_eq!(crate::game::party::selection::controlled(&w), a);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), a);
         assert!(!d.dragging() && !d.has_start());
         assert!(d.inside().is_empty());
     }

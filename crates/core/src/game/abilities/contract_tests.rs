@@ -322,7 +322,7 @@ pub(super) fn give_effect(w: &mut World, c: u32, effect: crate::game::effects::E
 /// An item's ability `ability` the party's pack holds for `c` under `tag` from `item` (the interface's item instance,
 /// `CCParty::AddInstancesToStats` 0x0062A8A0).
 pub(super) fn item_instance(w: &mut World, c: u32, ability: i32, tag: &str, item: u32) {
-    w.party_state
+    w.party_state_mut()
         .item_abilities
         .entry(c)
         .or_default()
@@ -1069,17 +1069,17 @@ pub(super) fn auto_level_up(w: &mut World, c: u32) {
 
 /// Whether the party holds item instances for `c`.
 pub(super) fn has_instances(w: &World, c: u32) -> bool {
-    w.party_state.item_abilities.contains_key(&c)
+    w.party_state().item_abilities.contains_key(&c)
 }
 
 /// The party's Survival rank as its tracking last worked it out.
 pub(super) fn survival_rank(w: &World) -> i32 {
-    w.survival.rank
+    w.tracking().survival.rank
 }
 
 /// The party's Survival rank left stale at `rank`, as before a change it has not worked out.
 pub(super) fn stale_survival(w: &mut World, rank: i32) {
-    w.survival.rank = rank;
+    w.tracking_mut().survival.rank = rank;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

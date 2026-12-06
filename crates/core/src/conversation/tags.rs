@@ -78,7 +78,7 @@ pub fn resolve_object_tag_at(
         return Some(owner);
     }
     if tag == PLAYER_TAG {
-        return Some(crate::game::party::membership::leader(world));
+        return Some(crate::game::party::membership::leader(world.party_state()));
     }
     let units: Vec<u16> = tag.encode_utf16().collect();
     // ResolveObjectTag 0x007F2D80: 0x007F2DFF `cmp eax, 9; jbe` (the length, +0x14), 0x007F2E08 `push 5` (StartsWith "HENCH").
@@ -120,7 +120,7 @@ pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, i
     let reference = if creature(owner) {
         owner
     } else {
-        let leader = crate::game::party::membership::leader(world);
+        let leader = crate::game::party::membership::leader(world.party_state());
         if !creature(leader) {
             return None;
         }

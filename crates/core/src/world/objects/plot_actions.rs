@@ -225,10 +225,10 @@ impl Functions<'_> {
     /// The plot actions' list loaded from plotactiondefines ([`PlotActions::load_army_infos_from_gda`]) the first time it is
     /// needed.
     pub(crate) fn plot_action_table(&mut self) {
-        if self.game.world.plot_actions.table.is_empty()
+        if self.game.world.plots().actions.table.is_empty()
             && let Some(d) = self.game.tables
         {
-            self.game.world.plot_actions.load_army_infos_from_gda(d);
+            self.game.world.plots_mut().actions.load_army_infos_from_gda(d);
         }
     }
 }
@@ -257,9 +257,9 @@ pub fn handle_message_use_plot_action_message(
     world: &crate::world::World,
     slot: usize,
 ) -> Option<(u32, crate::scripting::events::EventData)> {
-    let controlled = crate::game::party::selection::controlled(world);
+    let controlled = crate::game::party::selection::controlled(world.party_state());
     let area = world.place(controlled)?.area;
-    let id = world.plot_actions.shown.get(slot).copied()?;
+    let id = world.plots().actions.shown.get(slot).copied()?;
     Some((area, use_plot_action_event(controlled, id)))
 }
 
@@ -291,15 +291,15 @@ impl Functions<'_> {
         if self.game.world.paused() {
             return;
         }
-        let controlled = crate::game::party::selection::controlled(self.game.world);
+        let controlled = crate::game::party::selection::controlled(self.game.world.party_state());
         if self.game.world.get(controlled).is_none() {
             return;
         }
         // The list is read again at each step (0x006FCA1B): a script the event runs may change it.
         let mut i = 0;
-        while let Some(&id) = self.game.world.plot_actions.shown.get(i) {
+        while let Some(&id) = self.game.world.plots().actions.shown.get(i) {
             i += 1;
-            let Some(c) = self.game.world.plot_actions.cooldowns.get_mut(&id) else {
+            let Some(c) = self.game.world.plots_mut().actions.cooldowns.get_mut(&id) else {
                 continue;
             };
             if c.remaining <= 0.0 {
@@ -454,8 +454,8 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions = PlotActions::default();
-        w.plot_actions.read_from_save(4, 1, 0, None);
+        w.plots_mut().actions = PlotActions::default();
+        w.plots_mut().actions.read_from_save(4, 1, 0, None);
         let defines = Defines(vec![(Some(4), Some(2)), (Some(8), Some(2))]);
         let ops = vec![
             Op::Const(I(2)),
@@ -470,8 +470,8 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&defines);
         machine.run(&script, &mut f).unwrap();
-        assert_eq!(w.plot_actions.shown, [4, 0, 0, 0, 0]);
-        assert!(w.plot_actions.new_set);
+        assert_eq!(w.plots().actions.shown, [4, 0, 0, 0, 0]);
+        assert!(w.plots().actions.new_set);
     }
 
     /// `SETPLOTACTIONSET` (0x006658E0): one integer popped (0x006658EB) and nothing pushed (0x0066591B), the stack below kept;
@@ -499,14 +499,14 @@ mod tests {
             (ok, machine.stack().to_vec())
         };
         let (mut w, _, _) = army();
-        w.plot_actions = PlotActions::default();
+        w.plots_mut().actions = PlotActions::default();
         let (ok, stack) = run(&mut w, I(2));
         assert!(ok);
         assert_eq!(stack, [I(9)]);
-        assert_eq!(w.plot_actions.set, 2);
+        assert_eq!(w.plots().actions.set, 2);
         let (ok, _) = run(&mut w, crate::scripting::value::Value::Float(3.0));
         assert!(!ok);
-        assert_eq!(w.plot_actions.set, 2);
+        assert_eq!(w.plots().actions.set, 2);
     }
 
     /// `SETPLOTACTIONSENABLED` (0x00665930) run over `w` with 9 under `top`: whether the call succeeded and the stack after.
@@ -536,10 +536,10 @@ mod tests {
     fn set_plot_actions_enabled_0x00665930_any_non_zero_enables() {
         for v in [1, -1, 7] {
             let (mut w, _, _) = army();
-            w.plot_actions.enabled = false;
+            w.plots_mut().actions.enabled = false;
             let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(v));
             assert!(ok);
-            assert!(w.plot_actions.enabled, "{v}");
+            assert!(w.plots().actions.enabled, "{v}");
         }
     }
 
@@ -547,11 +547,11 @@ mod tests {
     #[test]
     fn set_plot_actions_enabled_0x00665930_zero_disables_and_back() {
         let (mut w, _, _) = army();
-        assert!(w.plot_actions.enabled, "on until a script says otherwise");
+        assert!(w.plots().actions.enabled, "on until a script says otherwise");
         run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
-        assert!(!w.plot_actions.enabled);
+        assert!(!w.plots().actions.enabled);
         run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(1));
-        assert!(w.plot_actions.enabled);
+        assert!(w.plots().actions.enabled);
     }
 
     /// One integer popped (0x0066593B) and nothing pushed (`RET 0x8` at 0x00665972 with 0): the value below is kept.
@@ -569,7 +569,7 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Float(0.0));
         assert!(!ok);
-        assert!(w.plot_actions.enabled);
+        assert!(w.plots().actions.enabled);
     }
 
     /// ForScript_SetPlotActionsEnabled (0x006FC450) writes the one byte: the set, the list, states, counts, NewActionSet
@@ -577,10 +577,10 @@ mod tests {
     #[test]
     fn set_plot_actions_enabled_0x00665930_touches_only_enabled() {
         let (mut w, _, _) = army();
-        w.plot_actions.set_plot_action_count(1, 3);
-        let before = w.plot_actions.clone();
+        w.plots_mut().actions.set_plot_action_count(1, 3);
+        let before = w.plots().actions.clone();
         run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
-        let a = &w.plot_actions;
+        let a = &w.plots().actions;
         assert_eq!(a.set, before.set);
         assert_eq!(a.shown, before.shown);
         assert_eq!(a.states, before.states);
@@ -596,7 +596,7 @@ mod tests {
         use crate::gui::panels::army::{ArmyView, get};
         let enabled = |w: &crate::world::World| {
             let view = ArmyView {
-                enabled: w.plot_actions.enabled,
+                enabled: w.plots().actions.enabled,
                 ..ArmyView::default()
             };
             get(Some(&view), "ArmyControl.Enabled").flatten()
@@ -636,8 +636,8 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_state(&mut w, &[I(7), I(2)]);
         assert!(ok);
-        assert_eq!(w.plot_actions.get_plot_action_state(2), 7);
-        assert_eq!(w.plot_actions.get_plot_action_state(7), 0);
+        assert_eq!(w.plots().actions.get_plot_action_state(2), 7);
+        assert_eq!(w.plots().actions.get_plot_action_state(7), 0);
     }
 
     /// An id the list lacks is stored nowhere (`FindArmyInfoById` null in 0x006FD150).
@@ -645,12 +645,12 @@ mod tests {
     fn set_plot_action_state_0x00665980_an_unknown_action_is_left_alone() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let before = w.plot_actions.clone();
+        let before = w.plots().actions.clone();
         let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), I(9)]);
         assert!(ok);
-        assert_eq!(w.plot_actions.get_plot_action_state(9), 0);
-        assert_eq!(w.plot_actions.states, before.states);
-        assert_eq!(w.plot_actions.shown, before.shown);
+        assert_eq!(w.plots().actions.get_plot_action_state(9), 0);
+        assert_eq!(w.plots().actions.states, before.states);
+        assert_eq!(w.plots().actions.shown, before.shown);
     }
 
     /// Nothing pushed (`XOR EAX, EAX` at 0x006659D8): only the two ints are taken, the value below kept.
@@ -670,7 +670,7 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), crate::scripting::value::Value::Float(2.0)]);
         assert!(!ok);
-        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
+        assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
     }
 
     /// A non-int state fails the call (the `JZ` at 0x006659B3) and the action's state is left.
@@ -680,8 +680,8 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_state(&mut w, &[crate::scripting::value::Value::Float(1.0), I(2)]);
         assert!(!ok);
-        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
-        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+        assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
+        assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
     }
 
     /// Through ForScript_SetPlotActionState (0x006FD150): 0 to 1 takes the first empty slot and flags Updated; back to 0
@@ -691,10 +691,10 @@ mod tests {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         run_set_plot_action_state(&mut w, &[I(1), I(2)]);
-        assert_eq!(w.plot_actions.shown, [1, 2, 0, 0, 0]);
-        assert!(w.plot_actions.updated.contains(&2));
+        assert_eq!(w.plots().actions.shown, [1, 2, 0, 0, 0]);
+        assert!(w.plots().actions.updated.contains(&2));
         run_set_plot_action_state(&mut w, &[I(0), I(2)]);
-        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+        assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
     }
 
     /// `SETPLOTACTIONCOUNT` (0x00665A50) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
@@ -726,12 +726,12 @@ mod tests {
             let (mut w, _, _) = army();
             let (ok, _) = run_set_plot_action_count(&mut w, &[I(count), I(2)]);
             assert!(ok);
-            assert_eq!(w.plot_actions.get_plot_action_count(2), count, "{count}");
+            assert_eq!(w.plots().actions.get_plot_action_count(2), count, "{count}");
         }
         let (mut w, _, _) = army();
         run_set_plot_action_count(&mut w, &[I(1), I(2)]);
         assert_eq!(
-            w.plot_actions.get_plot_action_count(1),
+            w.plots().actions.get_plot_action_count(1),
             ARMY_INFO_DEFAULT_COUNT,
             "not the id 1"
         );
@@ -744,8 +744,8 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_count(&mut w, &[I(5), I(9)]);
         assert!(ok);
-        assert!(!w.plot_actions.counts.contains_key(&9));
-        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+        assert!(!w.plots().actions.counts.contains_key(&9));
+        assert_eq!(w.plots().actions.get_plot_action_count(9), 0);
     }
 
     /// Nothing pushed (`XOR EAX, EAX` at 0x00665AA8): only the two ints are taken, the value below kept.
@@ -765,7 +765,7 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_count(&mut w, &[I(3), crate::scripting::value::Value::Float(2.0)]);
         assert!(!ok);
-        assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+        assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
     }
 
     /// A non-int count fails the call (the `JZ` at 0x00665A83) and the action's count is left.
@@ -775,7 +775,7 @@ mod tests {
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_count(&mut w, &[crate::scripting::value::Value::Float(3.0), I(2)]);
         assert!(!ok);
-        assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+        assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
     }
 
     /// 0x006FD050 writes the count alone: the states, Updated, the shown list and the set are as they were.
@@ -783,9 +783,9 @@ mod tests {
     fn set_plot_action_count_0x00665a50_touches_only_the_count() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let before = w.plot_actions.clone();
+        let before = w.plots().actions.clone();
         run_set_plot_action_count(&mut w, &[I(6), I(1)]);
-        let a = &w.plot_actions;
+        let a = &w.plots().actions;
         assert_eq!(a.get_plot_action_count(1), 6);
         assert_eq!(a.states, before.states);
         assert_eq!(a.updated, before.updated);
@@ -799,9 +799,9 @@ mod tests {
     fn set_plot_action_count_0x006fd050_stores_any_count_as_given() {
         for count in [3, 0, -1, -7, i32::MAX, i32::MIN] {
             let (mut w, _, _) = army();
-            assert_eq!(w.plot_actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
-            w.plot_actions.set_plot_action_count(2, count);
-            assert_eq!(w.plot_actions.get_plot_action_count(2), count, "{count}");
+            assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
+            w.plots_mut().actions.set_plot_action_count(2, count);
+            assert_eq!(w.plots().actions.get_plot_action_count(2), count, "{count}");
         }
     }
 
@@ -809,12 +809,12 @@ mod tests {
     #[test]
     fn set_plot_action_count_0x006fd050_an_id_the_list_lacks_stores_nothing() {
         let (mut w, _, _) = army();
-        let before = w.plot_actions.counts.clone();
-        w.plot_actions.set_plot_action_count(9, 4);
-        w.plot_actions.set_plot_action_count(0, 4);
-        assert_eq!(w.plot_actions.counts, before);
-        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
-        assert_eq!(w.plot_actions.get_plot_action_count(0), 0);
+        let before = w.plots().actions.counts.clone();
+        w.plots_mut().actions.set_plot_action_count(9, 4);
+        w.plots_mut().actions.set_plot_action_count(0, 4);
+        assert_eq!(w.plots().actions.counts, before);
+        assert_eq!(w.plots().actions.get_plot_action_count(9), 0);
+        assert_eq!(w.plots().actions.get_plot_action_count(0), 0);
     }
 
     /// Only the found action's +0x7C is written: the other actions' counts, the states, Updated, the shown list, the
@@ -822,10 +822,10 @@ mod tests {
     #[test]
     fn set_plot_action_count_0x006fd050_writes_only_that_actions_count() {
         let (mut w, _, _) = army();
-        w.plot_actions.set_plot_action_count(3, 8);
-        let before = w.plot_actions.clone();
-        w.plot_actions.set_plot_action_count(1, 5);
-        let a = &w.plot_actions;
+        w.plots_mut().actions.set_plot_action_count(3, 8);
+        let before = w.plots().actions.clone();
+        w.plots_mut().actions.set_plot_action_count(1, 5);
+        let a = &w.plots().actions;
         assert_eq!(a.get_plot_action_count(1), 5);
         assert_eq!(a.get_plot_action_count(3), 8);
         assert_eq!(a.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
@@ -841,10 +841,10 @@ mod tests {
     #[test]
     fn set_plot_action_count_0x006fd050_the_last_count_set_wins() {
         let (mut w, _, _) = army();
-        w.plot_actions.set_plot_action_count(1, 4);
-        w.plot_actions.set_plot_action_count(1, -1);
-        w.plot_actions.set_plot_action_count(1, 2);
-        assert_eq!(w.plot_actions.get_plot_action_count(1), 2);
+        w.plots_mut().actions.set_plot_action_count(1, 4);
+        w.plots_mut().actions.set_plot_action_count(1, -1);
+        w.plots_mut().actions.set_plot_action_count(1, 2);
+        assert_eq!(w.plots().actions.get_plot_action_count(1), 2);
     }
 
     /// The count follows the action whatever its state: one of state 0, off the shown list, is found by
@@ -852,9 +852,9 @@ mod tests {
     #[test]
     fn set_plot_action_count_0x006fd050_an_action_of_state_0_takes_it() {
         let (mut w, _, _) = army();
-        assert_eq!(w.plot_actions.get_plot_action_state(2), 0);
-        w.plot_actions.set_plot_action_count(2, 6);
-        assert_eq!(w.plot_actions.get_plot_action_count(2), 6);
+        assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
+        w.plots_mut().actions.set_plot_action_count(2, 6);
+        assert_eq!(w.plots().actions.get_plot_action_count(2), 6);
     }
 
     /// 0x006FD094: an action of the list answers its +0x7C as stored, any int.
@@ -862,8 +862,8 @@ mod tests {
     fn get_plot_action_count_0x006fd080_answers_the_stored_count() {
         for count in [4, 0, -5, i32::MAX, i32::MIN] {
             let (mut w, _, _) = army();
-            w.plot_actions.set_plot_action_count(1, count);
-            assert_eq!(w.plot_actions.get_plot_action_count(1), count, "{count}");
+            w.plots_mut().actions.set_plot_action_count(1, count);
+            assert_eq!(w.plots().actions.get_plot_action_count(1), count, "{count}");
         }
     }
 
@@ -873,7 +873,7 @@ mod tests {
         let (w, _, _) = army();
         for id in [1, 2, 3] {
             assert_eq!(
-                w.plot_actions.get_plot_action_count(id),
+                w.plots().actions.get_plot_action_count(id),
                 ARMY_INFO_DEFAULT_COUNT,
                 "{id}"
             );
@@ -884,30 +884,32 @@ mod tests {
     #[test]
     fn get_plot_action_count_0x006fd080_an_id_the_list_lacks_answers_0() {
         let (mut w, _, _) = army();
-        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
-        assert_eq!(w.plot_actions.get_plot_action_count(0), 0);
-        w.plot_actions.counts.insert(9, 4);
-        assert_eq!(w.plot_actions.get_plot_action_count(9), 0);
+        assert_eq!(w.plots().actions.get_plot_action_count(9), 0);
+        assert_eq!(w.plots().actions.get_plot_action_count(0), 0);
+        w.plots_mut().actions.counts.insert(9, 4);
+        assert_eq!(w.plots().actions.get_plot_action_count(9), 0);
     }
 
     /// A count a save gave (`ArmyInfo::ReadFromSave` 0x006FD0B0 into +0x7C) is answered.
     #[test]
     fn get_plot_action_count_0x006fd080_answers_a_saved_count() {
         let (mut w, _, _) = army();
-        w.plot_actions.army_control_read_from_save(&[[2, 1, 7, 0]], true, 1);
-        assert_eq!(w.plot_actions.get_plot_action_count(2), 7);
+        w.plots_mut()
+            .actions
+            .army_control_read_from_save(&[[2, 1, 7, 0]], true, 1);
+        assert_eq!(w.plots().actions.get_plot_action_count(2), 7);
     }
 
     /// The read changes nothing.
     #[test]
     fn get_plot_action_count_0x006fd080_only_reads() {
         let (mut w, _, _) = army();
-        w.plot_actions.set_plot_action_count(1, 3);
-        let before = w.plot_actions.clone();
+        w.plots_mut().actions.set_plot_action_count(1, 3);
+        let before = w.plots().actions.clone();
         for id in [1, 2, 9] {
-            w.plot_actions.get_plot_action_count(id);
+            w.plots().actions.get_plot_action_count(id);
         }
-        let a = &w.plot_actions;
+        let a = &w.plots().actions;
         assert_eq!(a.counts, before.counts);
         assert_eq!(a.states, before.states);
         assert_eq!(a.updated, before.updated);
@@ -946,7 +948,7 @@ mod tests {
         use crate::scripting::value::Value::Int as I;
         for count in [5, 0, -3] {
             let (mut w, _, _) = army();
-            w.plot_actions.set_plot_action_count(2, count);
+            w.plots_mut().actions.set_plot_action_count(2, count);
             let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), I(2)], None);
             assert!(ok);
             assert_eq!(stack, [I(9), I(count)], "{count}");
@@ -968,7 +970,7 @@ mod tests {
     fn get_plot_action_count_0x00665ab0_an_unknown_action_answers_0() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions.counts.insert(9, 4);
+        w.plots_mut().actions.counts.insert(9, 4);
         let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9)], None);
         assert!(ok);
         assert_eq!(stack, [I(0)]);
@@ -979,7 +981,7 @@ mod tests {
     fn get_plot_action_count_0x00665ab0_a_non_int_fails_and_pushes_nothing() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions.set_plot_action_count(1, 6);
+        w.plots_mut().actions.set_plot_action_count(1, 6);
         let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), crate::scripting::value::Value::Float(1.0)], None);
         assert!(!ok);
         assert!(!stack.contains(&I(6)));
@@ -992,8 +994,8 @@ mod tests {
     fn get_plot_action_count_0x00665ab0_reads_the_loaded_table() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions = PlotActions::default();
-        w.plot_actions.read_from_save(4, 1, 8, None);
+        w.plots_mut().actions = PlotActions::default();
+        w.plots_mut().actions.read_from_save(4, 1, 8, None);
         let defines = Defines(vec![(Some(4), Some(2))]);
         let (ok, stack) = run_get_plot_action_count(&mut w, &[I(4)], Some(&defines));
         assert!(ok);
@@ -1031,7 +1033,7 @@ mod tests {
         use crate::scripting::value::Value::Int as I;
         for state in [1, 7, -3, 0] {
             let (mut w, _, _) = army();
-            w.plot_actions.set_state(2, state);
+            w.plots_mut().actions.set_state(2, state);
             let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9), I(2)], None);
             assert!(ok);
             assert_eq!(stack, [I(9), I(state)], "{state}");
@@ -1053,7 +1055,7 @@ mod tests {
     fn get_plot_action_state_0x006659e0_an_unknown_action_answers_0() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions.states.insert(9, 4);
+        w.plots_mut().actions.states.insert(9, 4);
         let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9)], None);
         assert!(ok);
         assert_eq!(stack, [I(0)]);
@@ -1116,8 +1118,8 @@ mod tests {
     fn get_plot_action_state_0x006659e0_reads_the_loaded_table() {
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        w.plot_actions = PlotActions::default();
-        w.plot_actions.read_from_save(4, 3, 0, None);
+        w.plots_mut().actions = PlotActions::default();
+        w.plots_mut().actions.read_from_save(4, 3, 0, None);
         let defines = Defines(vec![(Some(4), Some(2))]);
         let (ok, stack) = run_get_plot_action_state(&mut w, &[I(4)], Some(&defines));
         assert!(ok);
@@ -1253,7 +1255,7 @@ mod tests {
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let (mut w, _, target) = army();
-        w.plot_actions = PlotActions::default();
+        w.plots_mut().actions = PlotActions::default();
         let defines = Defines(vec![(Some(4), Some(1))]);
         // SetLocalInt(target, "count", GetPlotActionCount(4)).
         let ops = vec![
@@ -1276,7 +1278,7 @@ mod tests {
         f.game.tables = Some(&defines);
         machine.run(&script, &mut f).unwrap();
         assert_eq!(local(&w, target, "count"), ARMY_INFO_DEFAULT_COUNT);
-        assert_eq!(w.plot_actions.table, [(4, 1)]);
+        assert_eq!(w.plots().actions.table, [(4, 1)]);
     }
 
     /// Actions 1 and 2 of set 1 and 3 of set 2, set 1 shown with none of them on: five empty slots.
@@ -1457,12 +1459,16 @@ mod tests {
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_a_second_call_starts_it_again() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 1, target, "a");
+        w.plots_mut()
+            .actions
+            .set_plot_action_cooldown(1, 4.0, 7, 1, target, "a");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
-        w.plot_actions.set_plot_action_cooldown(1, 10.0, 8, 2, target + 1, "");
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 3.0);
+        w.plots_mut()
+            .actions
+            .set_plot_action_cooldown(1, 10.0, 8, 2, target + 1, "");
         assert_eq!(
-            w.plot_actions.cooldowns[&1],
+            w.plots().actions.cooldowns[&1],
             Cooldown {
                 total: 10.0,
                 remaining: 10.0,
@@ -1509,7 +1515,7 @@ mod tests {
         machine.caller = hero;
         let mut f = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut f).unwrap();
-        let c = &w.plot_actions.cooldowns[&1];
+        let c = &w.plots().actions.cooldowns[&1];
         assert_eq!((c.caller, c.target, c.event, c.total), (hero, target, 1001, 5.0));
         assert_eq!(c.script, "named");
     }
@@ -1527,7 +1533,7 @@ mod tests {
             &[I(1), F(5.0), I(7), O(target), S("named".into())],
         );
         assert!(left.is_empty());
-        let c = &w.plot_actions.cooldowns[&1];
+        let c = &w.plots().actions.cooldowns[&1];
         assert_eq!(
             (c.total, c.event, c.target, c.script.as_str()),
             (5.0, 7, target, "named")
@@ -1548,7 +1554,7 @@ mod tests {
             4,
         );
         assert_eq!(left, [S("below".into())]);
-        let c = &w.plot_actions.cooldowns[&1];
+        let c = &w.plots().actions.cooldowns[&1];
         assert_eq!((c.total, c.event, c.target), (5.0, 7, target));
         assert_eq!(c.script, "");
     }
@@ -1565,7 +1571,7 @@ mod tests {
             &[I(2), F(3.0), I(7), O(target), S("".into())],
         );
         assert!(left.is_empty());
-        assert_eq!(w.plot_actions.cooldowns[&2].script, "");
+        assert_eq!(w.plots().actions.cooldowns[&2].script, "");
     }
 
     /// Each failed pop jumps to 0x00665BF1 (-639): a value of the wrong type fails the script and sets no cooldown.
@@ -1592,7 +1598,7 @@ mod tests {
         machine.caller = hero;
         let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(result.is_err());
-        assert!(w.plot_actions.cooldowns.is_empty());
+        assert!(w.plots().actions.cooldowns.is_empty());
     }
 
     /// A world for `ArmyControl::UpdateCooldowns` (0x006FC7B0): a controlled hero, a target with the script "t", and the
@@ -1603,12 +1609,12 @@ mod tests {
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
         let target = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         w.script_state_mut(target).unwrap().script = "t".into();
-        w.party_state.selection.put(&[hero]);
-        w.plot_actions.load_table([(1, 1), (2, 1), (3, 2)]);
-        w.plot_actions.set_state(1, 1);
-        w.plot_actions.set_state(3, 1);
-        w.plot_actions.set_set(1);
-        assert_eq!(w.plot_actions.shown, [1, 0, 0, 0, 0]);
+        w.party_state_mut().selection.put(&[hero]);
+        w.plots_mut().actions.load_table([(1, 1), (2, 1), (3, 2)]);
+        w.plots_mut().actions.set_state(1, 1);
+        w.plots_mut().actions.set_state(3, 1);
+        w.plots_mut().actions.set_set(1);
+        assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
         (w, hero, target)
     }
 
@@ -1617,8 +1623,8 @@ mod tests {
     fn clicking() -> (crate::world::World, u32, u32) {
         let (mut w, area) = crate::test_support::world();
         let hero = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        w.party_state.selection.put(&[hero]);
-        w.plot_actions.shown = vec![3, 0, 7, 0, 0];
+        w.party_state_mut().selection.put(&[hero]);
+        w.plots_mut().actions.shown = vec![3, 0, 7, 0, 0];
         (w, hero, area)
     }
 
@@ -1691,7 +1697,7 @@ mod tests {
     fn use_plot_action_message_0x006fc480_slot_past_the_end_sends_nothing() {
         let (mut w, _, _) = clicking();
         assert!(handle_message_use_plot_action_message(&w, 5).is_none());
-        w.plot_actions.shown.clear();
+        w.plots_mut().actions.shown.clear();
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
@@ -1699,7 +1705,7 @@ mod tests {
     #[test]
     fn use_plot_action_message_0x006fc480_no_controlled_creature_sends_nothing() {
         let (mut w, _, _) = clicking();
-        w.party_state.selection.put(&[]);
+        w.party_state_mut().selection.put(&[]);
         assert!(handle_message_use_plot_action_message(&w, 0).is_none());
     }
 
@@ -1709,10 +1715,10 @@ mod tests {
     #[test]
     fn use_plot_action_message_0x006fc480_reads_the_slots_as_set_plot_action_state_left_them() {
         let (mut w, _, _) = clicking();
-        w.plot_actions = three();
-        w.plot_actions.set_state(1, 1);
-        w.plot_actions.set_state(2, 1);
-        w.plot_actions.set_state(1, 0);
+        w.plots_mut().actions = three();
+        w.plots_mut().actions.set_state(1, 1);
+        w.plots_mut().actions.set_state(2, 1);
+        w.plots_mut().actions.set_state(1, 0);
         assert_eq!(
             handle_message_use_plot_action_message(&w, 0).unwrap().1.data.ints(),
             [0]
@@ -1772,11 +1778,11 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_does_nothing_while_paused() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         w.set_paused(true);
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(2.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].percent, 1.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 1.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].percent, 1.0);
         assert!(queued(&w).is_empty());
     }
 
@@ -1784,10 +1790,10 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_does_nothing_with_no_controlled_creature() {
         let (mut w, _, target) = army();
-        w.party_state.selection.put(&[]);
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.party_state_mut().selection.put(&[]);
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(2.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 1.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 1.0);
         assert!(queued(&w).is_empty());
     }
 
@@ -1796,35 +1802,37 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_counts_down_only_the_shown_actions() {
         let (mut w, _, target) = army();
         for id in [1, 2, 3] {
-            w.plot_actions.set_plot_action_cooldown(id, 4.0, 7, 0, target, "");
+            w.plots_mut()
+                .actions
+                .set_plot_action_cooldown(id, 4.0, 7, 0, target, "");
         }
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 3.0);
-        assert_eq!(w.plot_actions.cooldowns[&2].remaining, 4.0, "state 0: not shown");
-        assert_eq!(w.plot_actions.cooldowns[&3].remaining, 4.0, "set 2: not shown");
-        assert_eq!(w.plot_actions.cooldowns[&3].percent, 1.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 3.0);
+        assert_eq!(w.plots().actions.cooldowns[&2].remaining, 4.0, "state 0: not shown");
+        assert_eq!(w.plots().actions.cooldowns[&3].remaining, 4.0, "set 2: not shown");
+        assert_eq!(w.plots().actions.cooldowns[&3].percent, 1.0);
     }
 
     /// With set 0 the shown list is empty (SetPlotActionSet 0x006FDB40), so no cooldown runs.
     #[test]
     fn update_cooldowns_0x006fc7b0_runs_nothing_with_no_set_shown() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
-        w.plot_actions.set_set(0);
+        w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        w.plots_mut().actions.set_set(0);
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 4.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 4.0);
     }
 
     /// 0x006FC84E-0x006FC859: an ended cooldown (0 left) is passed by: it keeps 0 and sends no second event.
     #[test]
     fn update_cooldowns_0x006fc7b0_passes_an_ended_cooldown_by() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(queued(&w).len(), 1);
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 0.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.0);
         assert_eq!(queued(&w).len(), 1, "sent once");
     }
 
@@ -1832,29 +1840,29 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_takes_dt_off_and_stops_at_0() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.5);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 2.5);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 2.5);
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(10.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].remaining, 0.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].remaining, 0.0);
     }
 
     /// 0x006FC91B/0x006FC934: the percent is the time left over the time set.
     #[test]
     fn update_cooldowns_0x006fc7b0_percent_is_what_is_left_of_the_whole() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 4.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.75);
+        assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.75);
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(5.0);
-        assert_eq!(w.plot_actions.cooldowns[&1].percent, 0.0);
+        assert_eq!(w.plots().actions.cooldowns[&1].percent, 0.0);
     }
 
     /// 0x006FC936-0x006FC941: the event is sent where the new time left is exactly 0, not while any is left.
     #[test]
     fn update_cooldowns_0x006fc7b0_sends_the_event_only_at_0() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 2.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 2.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert!(queued(&w).is_empty(), "time is left");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
@@ -1867,7 +1875,8 @@ mod tests {
     fn update_cooldowns_0x006fc7b0_event_is_the_cooldowns_from_the_controlled_creature() {
         let (mut w, hero, target) = army();
         let caller = target + 100;
-        w.plot_actions
+        w.plots_mut()
+            .actions
             .set_plot_action_cooldown(1, 1.0, 1001, caller, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         let pending = w.given_events();
@@ -1884,13 +1893,15 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_the_script_is_the_events_own() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
+        w.plots_mut()
+            .actions
+            .set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         let q = queued(&w);
         assert_eq!(q[0].script.as_deref(), Some("named"));
         assert!(q[0].event.data.strings().is_empty(), "not string 0");
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         crate::scripting::delivery::functions(&mut w).update_army_cooldowns(1.0);
         assert_eq!(queued(&w)[0].script, None);
     }
@@ -1900,7 +1911,7 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_delivers_the_ended_cooldown_at_once() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
         let mut scripts = Table::default().with("t", set_int(target, "heard", 1));
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
@@ -1913,7 +1924,9 @@ mod tests {
     #[test]
     fn update_cooldowns_0x006fc7b0_runs_the_cooldowns_script_in_place_of_the_targets() {
         let (mut w, _, target) = army();
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
+        w.plots_mut()
+            .actions
+            .set_plot_action_cooldown(1, 1.0, 7, 0, target, "named");
         let mut scripts = Table::default()
             .with("t", set_int(target, "own", 1))
             .with("named", set_int(target, "named", 1));
@@ -1931,10 +1944,10 @@ mod tests {
         use crate::scripting::machine::Op;
         use crate::scripting::value::Value::Int as I;
         let (mut w, _, target) = army();
-        w.plot_actions.set_state(2, 1);
-        assert_eq!(w.plot_actions.shown, [1, 2, 0, 0, 0]);
-        w.plot_actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
-        w.plot_actions.set_plot_action_cooldown(2, 4.0, 7, 0, target, "");
+        w.plots_mut().actions.set_state(2, 1);
+        assert_eq!(w.plots().actions.shown, [1, 2, 0, 0, 0]);
+        w.plots_mut().actions.set_plot_action_cooldown(1, 1.0, 7, 0, target, "");
+        w.plots_mut().actions.set_plot_action_cooldown(2, 4.0, 7, 0, target, "");
         // SetPlotActionState(2, 0).
         let hide = vec![
             Op::Const(I(0)),
@@ -1948,10 +1961,11 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         f.update_army_cooldowns(1.0);
-        assert_eq!(f.game.world.plot_actions.shown, [1, 0, 0, 0, 0]);
-        assert_eq!(f.game.world.plot_actions.cooldowns[&1].remaining, 0.0);
+        assert_eq!(f.game.world.plots().actions.shown, [1, 0, 0, 0, 0]);
+        assert_eq!(f.game.world.plots().actions.cooldowns[&1].remaining, 0.0);
         assert_eq!(
-            f.game.world.plot_actions.cooldowns[&2].remaining, 4.0,
+            f.game.world.plots().actions.cooldowns[&2].remaining,
+            4.0,
             "off the list before its turn"
         );
     }

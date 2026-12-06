@@ -156,7 +156,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                 m.locals.mark_all_declared();
                 declared = m.locals.clone();
             }
-            world.declared_vars.insert(module, declared);
+            world.insert_declared_vars(module, declared);
             // The area lists GetObjectByTag is bounded by (World::by_tag): each area's list, the
             // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).

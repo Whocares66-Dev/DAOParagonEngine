@@ -72,14 +72,14 @@ fn the_reset_gives_a_new_partys_purse_plots_map_and_play_time() {
     assert!(w.play_time() as i32 > 0, "time played before");
     let party = w.party();
     w.holdings_mut(party).unwrap().purse.money = 250;
-    w.plots.load(&[("old_plot".to_owned(), [3, 0, 0, 0])]);
+    w.plots_mut().manager.load(&[("old_plot".to_owned(), [3, 0, 0, 0])]);
     w.interface_mut().map_zoom = 0.25;
     w.interface_mut().legend_visible = true;
     w.party_recipes_mut().push(9);
     handle_message_char_gen_reset_creature_message(&mut w, |_, _| true);
     let hero = w.hero();
     assert_eq!(w.money(hero), 0, "the purse");
-    assert!(w.plots.write_to_save().is_empty(), "the plot flags");
+    assert!(w.plots().manager.write_to_save().is_empty(), "the plot flags");
     assert_eq!(
         (w.interface().map_zoom, w.interface().legend_visible),
         (1.0, false),
@@ -87,9 +87,9 @@ fn the_reset_gives_a_new_partys_purse_plots_map_and_play_time() {
     );
     assert_eq!(w.play_time() as i32, 0, "the play time");
     assert!(w.party_recipes().is_empty(), "the recipes");
-    w.plots.load(&[("new_plot".to_owned(), [1, 0, 0, 0])]);
+    w.plots_mut().manager.load(&[("new_plot".to_owned(), [1, 0, 0, 0])]);
     assert_eq!(
-        w.plots.write_to_save(),
+        w.plots().manager.write_to_save(),
         [("new_plot".to_owned(), [1, 0, 0, 0])],
         "flags set after it stay"
     );

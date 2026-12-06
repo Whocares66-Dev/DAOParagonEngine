@@ -1381,7 +1381,7 @@ fn held_member() -> (World, u32) {
     };
     w.add_command(c, mv);
     w.start_next(c, &crate::game::NoTables);
-    w.party_state.hold = true;
+    w.party_state_mut().hold = true;
     (w, c)
 }
 
@@ -1418,7 +1418,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
                 disable_movement(w, c);
                 set_follower_state(w, c, AVAILABLE);
                 w.orders_mut(c).unwrap().current = None;
-                w.party_state.hold = false;
+                w.party_state_mut().hold = false;
             },
             false,
             true,
@@ -1457,7 +1457,12 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
             true,
             false,
         ),
-        ("HoldPositions off", |w, _| w.party_state.hold = false, true, false),
+        (
+            "HoldPositions off",
+            |w, _| w.party_state_mut().hold = false,
+            true,
+            false,
+        ),
         (
             "a type whose row is 0",
             |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT,
@@ -1486,7 +1491,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
     }
     let (w, c) = held_member();
     assert!(
-        is_active_party_member(&w, c) && w.party_state.hold,
+        is_active_party_member(&w, c) && w.party_state().hold,
         "asking changes nothing"
     );
 }
@@ -1509,7 +1514,7 @@ fn hold_position_turns_a_held_moves_going_on_into_minus_8() {
     ];
     for (case, held, answer, filtered) in CASES {
         let (mut w, c) = held_member();
-        w.party_state.hold = held;
+        w.party_state_mut().hold = held;
         assert_eq!(filter_move_result(&w, &HOLD_ROWS, c, answer), filtered, "{case}");
     }
 }

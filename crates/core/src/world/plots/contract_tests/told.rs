@@ -170,12 +170,20 @@ fn a_flag_already_true_tells_nothing_again() {
             set(&mut w, key, flag, true);
         }
         set(&mut w, case.key, case.flag, true);
-        w.journal.in_progress.iter_mut().for_each(|e| e.updated = false);
+        w.plots_mut()
+            .journal
+            .in_progress
+            .iter_mut()
+            .for_each(|e| e.updated = false);
         let before = (told(&w), queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len());
         set(&mut w, case.key, case.flag, true);
         let after = (told(&w), queued(&w, crate::world::codex::CODEX_UPDATED_EVENT).len());
         assert_eq!(after, before, "{}", case.name);
-        assert!(w.journal.in_progress.iter().all(|e| !e.updated), "{}", case.name);
+        assert!(
+            w.plots().journal.in_progress.iter().all(|e| !e.updated),
+            "{}",
+            case.name
+        );
     }
 }
 
@@ -244,8 +252,14 @@ fn a_new_top_quest_of_priority_0_or_1_gets_the_banner() {
     for case in cases {
         let mut w = quests();
         set_all(&mut w, case.before);
-        w.journal.in_progress.extend(case.listed.map(|r| entry(r, "")));
-        w.journal.completed.extend(case.completed.map(|r| entry(r, "")));
+        w.plots_mut()
+            .journal
+            .in_progress
+            .extend(case.listed.map(|r| entry(r, "")));
+        w.plots_mut()
+            .journal
+            .completed
+            .extend(case.completed.map(|r| entry(r, "")));
         w.forget_told::<crate::gui::QuestBanner>();
         set_all(&mut w, &[(case.key, case.flag)]);
         let want: Vec<&str> = case.banner.then_some(case.key).into_iter().collect();
@@ -281,7 +295,10 @@ fn a_quest_flag_filed_without_a_banner_says_updated() {
     for case in cases {
         let mut w = quests();
         set_all(&mut w, case.before);
-        w.journal.completed.extend(case.completed.map(|r| entry(r, "")));
+        w.plots_mut()
+            .journal
+            .completed
+            .extend(case.completed.map(|r| entry(r, "")));
         w.forget_told::<crate::gui::QuestNotice>();
         set_all(&mut w, &[(case.key, case.flag)]);
         assert_eq!(notices(&w), case.notices, "{}", case.name);
@@ -351,7 +368,13 @@ fn a_quests_flag_with_text_files_its_entry() {
         set_all(&mut w, case.before);
         set_all(&mut w, &[(case.key, case.flag)]);
         let resref = case.key.to_ascii_lowercase();
-        let filed = w.journal.in_progress.iter().find(|e| e.resref == resref).cloned();
+        let filed = w
+            .plots()
+            .journal
+            .in_progress
+            .iter()
+            .find(|e| e.resref == resref)
+            .cloned();
         let want = JournalEntry {
             resref,
             parent: case.parent.into(),
@@ -385,6 +408,7 @@ fn a_quests_flag_with_text_files_its_entry() {
     ];
     set_all(&mut w, &order.map(|key| (key, 0)));
     let filed: Vec<_> = w
+        .plots()
         .journal
         .in_progress
         .iter()
@@ -418,6 +442,7 @@ fn a_quest_flag_without_text_files_nothing() {
         set_all(&mut w, case.before);
         set_all(&mut w, &[("texts", case.flag)]);
         let got: Vec<_> = w
+            .plots()
             .journal
             .in_progress
             .iter()
@@ -443,7 +468,7 @@ fn a_part_of_a_quest_not_listed_waits_unseen() {
         offer_id: "offer2".into(),
         ..Default::default()
     };
-    assert_eq!(w.journal.orphans, [waits]);
+    assert_eq!(w.plots().journal.orphans, [waits]);
     assert!(listed(&w).is_empty() && banners(&w).is_empty() && notices(&w).is_empty());
 }
 
@@ -512,12 +537,12 @@ fn a_story_plot_flag_sets_the_story_text() {
         Case { name: "a flag already TRUE, written again", key: "story", flag: 2, story: 12 },
     ];
     let mut w = quests();
-    w.journal.story_plot = "story".into();
+    w.plots_mut().journal.story_plot = "story".into();
     set_all(&mut w, &[("story", 2)]);
     for case in cases {
-        w.journal.story_text = u32::MAX;
+        w.plots_mut().journal.story_text = u32::MAX;
         set_all(&mut w, &[(case.key, case.flag)]);
-        assert_eq!(w.journal.story_text, case.story, "{}", case.name);
+        assert_eq!(w.plots().journal.story_text, case.story, "{}", case.name);
     }
 }
 
@@ -556,7 +581,8 @@ fn an_assist_tag_is_pointed_at_or_cleared_by_the_plots_guid() {
     for case in cases {
         let mut w = quests();
         if !case.saved.is_empty() {
-            w.journal.destinations = vec![("npc".into(), case.saved.iter().map(|g| (*g).to_owned()).collect())];
+            w.plots_mut().journal.destinations =
+                vec![("npc".into(), case.saved.iter().map(|g| (*g).to_owned()).collect())];
         }
         for &flag in case.sets {
             set_all(&mut w, &[("assisting", flag)]);
@@ -608,8 +634,8 @@ fn one_article(entry_type: i32) -> World {
         entry_type,
         ..quest_plot("abc", "cod_a", u32::MAX, flags)
     }]);
-    w.journal.codex = Codex::with_groups([entry_type]);
-    w.journal.codex.add_codex_entry(entry_type, "cod_a", 1);
+    w.plots_mut().journal.codex = Codex::with_groups([entry_type]);
+    w.plots_mut().journal.codex.add_codex_entry(entry_type, "cod_a", 1);
     w
 }
 
@@ -626,7 +652,7 @@ fn a_codex_flag_with_text_unlocks_its_article_unread() {
     let unlocked = article(&w, "codex_art");
     assert!(!unlocked.locked && unlocked.updated);
     assert_eq!(unlocked.descriptions[..2], [400, 401]);
-    assert_eq!(w.journal.codex.get_unread_codex_entry_names(), ["codex_art"]);
+    assert_eq!(w.plots().journal.codex.get_unread_codex_entry_names(), ["codex_art"]);
 }
 
 /// When a codex article is updated by a set of a plot not of a tutorial type, the codex shall immediately queue event 100
@@ -759,7 +785,7 @@ fn a_tutorial_flag_sets_the_next_while_the_plot_lists_it() {
             tutorial("GAP", "gap", &[0, 2]),
             tutorial("SHUFFLED", "shuffled", &[2, 0, 1]),
         ]);
-        w.plots.load(&[("unloaded".to_owned(), [0; 4])]);
+        w.plots_mut().manager.load(&[("unloaded".to_owned(), [0; 4])]);
         w.interface_mut().tutorials.show = case.show;
         let data = quest_tables("board_top");
         set_by(&mut w, &data, case.key, 0, true);

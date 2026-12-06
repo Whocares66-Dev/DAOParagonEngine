@@ -262,7 +262,7 @@ pub(super) fn bind(
 /// holds them now, the actor's `FinalPos` and `FinalOri`, and whether the end puts it back (`Actor::Bind` 0x007E36B0).
 pub(super) fn record_bind(player: &mut CutscenePlayer, actor: &Actor, object: u32, world: &paragon_core::world::World) {
     let Some(o) = world.place(object) else { return };
-    let leader = paragon_core::game::party::membership::leader(world);
+    let leader = paragon_core::game::party::membership::leader(world.party_state());
     let record = BindRecord {
         object,
         position: o.position,

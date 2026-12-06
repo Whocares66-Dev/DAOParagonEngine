@@ -20,7 +20,7 @@ impl Functions<'_> {
         // controlled the -1 it answers is no creature, and the command -1.
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            selection::controlled(self.game.world)
+            selection::controlled(self.game.world.party_state())
         } else {
             o
         };
@@ -39,7 +39,7 @@ impl Functions<'_> {
         let size = m.pop_int()?;
         let o = m.pop_object()?;
         let o = if o == OBJECT_INVALID {
-            selection::controlled(self.game.world)
+            selection::controlled(self.game.world.party_state())
         } else {
             o
         };
@@ -405,7 +405,7 @@ impl Functions<'_> {
         });
         // Every item the Backpack's iterator yields is noted first (0x00638D86..0x00638E0E), all before any moves.
         for &item in &items {
-            self.game.world.party_state.stored_items.insert(
+            self.game.world.party_state_mut().stored_items.insert(
                 item,
                 StoredItem {
                     owner: party,
@@ -453,7 +453,7 @@ impl Functions<'_> {
                 .collect()
         });
         for (item, slot, set) in worn {
-            self.game.world.party_state.stored_items.insert(
+            self.game.world.party_state_mut().stored_items.insert(
                 item,
                 StoredItem {
                     owner: follower,
@@ -508,7 +508,7 @@ impl Functions<'_> {
             // stored, the emptied check), which `take_item` is. The moves run with the inventory flags' 0x100 held
             // (NO_WRAPPER_CHECK: ItemLocation::CanAddChecked 0x007611A0 answers true while it is set, 0x0063942C), as
             // 346 and 347 run theirs, so an item the follower could no longer equip goes back all the same.
-            if let Some(at) = self.game.world.party_state.stored_items.get(&item).copied() {
+            if let Some(at) = self.game.world.party_state().stored_items.get(&item).copied() {
                 let (slot, set) = (at.slot as i32, at.weapon_set as i32);
                 crate::game::items::inventory::with_flags(&mut self.game, NO_WRAPPER_CHECK, |game| {
                     crate::game::items::inventory::take_item(game, item); // MoveItemTo's RemoveItem call, 0x00762AC5

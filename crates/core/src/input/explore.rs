@@ -126,7 +126,7 @@ impl World {
     /// controlled creature's attack target, where it has one (`AttackTargetById` != -1, the jump at 0x007130CF), stored as
     /// the pending target (+0xBC); with none the last one stays.
     pub fn store_pending_target(&mut self) {
-        let controlled = crate::game::party::selection::controlled(self); // 0x007130C0 and 0x007130D7
+        let controlled = crate::game::party::selection::controlled(self.party_state()); // 0x007130C0 and 0x007130D7
         let attack = crate::gui::explore_target_marker::attack_target(self, controlled); // 0x007130C8, 0x007130DF
         if let Some(target) = attack {
             self.input_mut().explore.pending_target = Some(target);
@@ -140,7 +140,7 @@ impl World {
         if !self.input_mut().explore.move_pressed.release() {
             return MoveClick::Click;
         }
-        let controlled = crate::game::party::selection::controlled(self);
+        let controlled = crate::game::party::selection::controlled(self.party_state());
         if self.get(controlled).is_none() || self.creature_dead(controlled) {
             return MoveClick::Nothing;
         }

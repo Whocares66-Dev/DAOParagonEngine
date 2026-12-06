@@ -840,6 +840,7 @@ pub fn hostile(f: &impl Frame, id: u32) -> bool {
 pub fn plot_icon_of(f: &impl Frame, o: &Object, id: u32, plot_assist: bool) -> &'static str {
     let destination = f
         .world()
+        .plots()
         .journal
         .destinations
         .iter()
@@ -1033,7 +1034,7 @@ impl FloatyLayer {
         // frame's area may stand on the hero's where none is controlled; the markers do not. The exe's second exit, a
         // controlled creature whose area is no object (0x0070D357), is not ported: the explore update (0x00712F90) runs only
         // with the area loaded and the controlled creature in it.
-        let controlled_area = w.place(selection::controlled(w)).map(|c| c.area);
+        let controlled_area = w.place(selection::controlled(w.party_state())).map(|c| c.area);
         let explore = w.game_mode_controller().mode().is_explore_or_combat() && controlled_area.is_some();
         let eye = f.eye();
         let plot_assist = options.plot_assist;
@@ -3413,7 +3414,7 @@ mod tests {
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "fixture: controlled, a plate");
-        h.w.party_state.selection.put(&[]);
+        h.w.party_state_mut().selection.put(&[]);
         let mut layer = FloatyLayer::default();
         hover(&mut h, Some(c));
         layer.markers(&h, true, &Choices::default());
@@ -3476,7 +3477,7 @@ mod tests {
         let o = h.w.get_mut(c).unwrap();
         o.tag = "npc".into();
         h.w.standing_mut(c).unwrap().map_marker.plot_giver = true;
-        h.w.journal.destinations.push(("npc".into(), Vec::new()));
+        h.w.plots_mut().journal.destinations.push(("npc".into(), Vec::new()));
         (h, c)
     }
 
@@ -3523,7 +3524,7 @@ mod tests {
     #[test]
     fn update_plot_marker_0x006979a0_a_giver_gets_plot_giver_and_neither_none() {
         let (mut h, c) = plot_host();
-        h.w.journal.destinations.clear();
+        h.w.plots_mut().journal.destinations.clear();
         assert_eq!(icon_now(&h, c, true), "PlotGiver");
         h.w.standing_mut(c).unwrap().map_marker.plot_giver = false;
         assert_eq!(icon_now(&h, c, true), "");
@@ -3535,7 +3536,7 @@ mod tests {
     #[test]
     fn update_plot_marker_0x006979a0_the_empty_icon_takes_the_old_one_away() {
         let (mut h, c) = plot_host();
-        h.w.journal.destinations.clear();
+        h.w.plots_mut().journal.destinations.clear();
         let mut layer = FloatyLayer::default();
         layer.on_show(&h.w, Some(1), |o, id| plot_icon_of(&h, o, id, true));
         assert_eq!(icons_of(&layer, c).len(), 1);

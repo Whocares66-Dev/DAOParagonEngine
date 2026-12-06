@@ -223,7 +223,7 @@ fn a_save_runs_presave_at_once_from_the_controlled_creature_before_the_save_mode
 #[test]
 fn no_presave_without_a_controlled_creature_or_a_module() {
     let (mut no_one, _) = presave_world();
-    no_one.party_state.selection.put(&[]);
+    no_one.party_state_mut().selection.put(&[]);
     let (mut no_module, _) = presave_world();
     let module = no_module.module();
     no_module.destroy(module);

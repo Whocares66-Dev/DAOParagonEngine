@@ -143,7 +143,7 @@ pub(crate) fn tell_owner_removed(game: &mut Game<'_>, from: u32, item: u32) {
 fn party_item_added(game: &mut Game<'_>, item: u32) {
     let party = game.world.party();
     if game.world.backpack_entries(party) as i32 >= game.world.max_slots(party) {
-        game.world.party_state.inventory_full = true;
+        game.world.party_state_mut().inventory_full = true;
     }
     let flags = game.world.inventory_flags;
     if flags & NO_EVENTS == 0 {
@@ -163,7 +163,7 @@ fn party_item_added(game: &mut Game<'_>, item: u32) {
 /// The party's event, which goes to the controlled creature in its place (`GetControlledCreatureId`, then
 /// `RaiseInventoryAddedEvent` on that creature's possessor, 0x00631415); none with no controlled creature.
 fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
-    let controlled = selection::controlled(game.world);
+    let controlled = selection::controlled(game.world.party_state());
     if game
         .world
         .get(controlled)

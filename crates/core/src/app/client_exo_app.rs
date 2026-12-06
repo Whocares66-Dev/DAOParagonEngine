@@ -36,6 +36,11 @@ impl World {
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());
         let gone = std::mem::replace(&mut **self, std::mem::take(&mut *made));
         let gone_clock = std::mem::replace(self.clock_mut(), std::mem::take(made.clock_mut()));
+        self.take_resource::<crate::world::plots::Plots>(&mut made);
+        self.take_resource::<crate::game::party::PartyData>(&mut made);
+        self.take_resource::<crate::conversation::state::ConversationState>(&mut made);
+        self.take_resource::<crate::world::state::death_effect::Deaths>(&mut made);
+        self.take_resource::<crate::game::combat::perception::Tracking>(&mut made);
         // The frame clock is the application's (`EclipseGame` +0xB4): a made world with none goes on with the one it had.
         self.clock_mut().keep_frame_clock(&gone_clock);
         self.random = gone.random;

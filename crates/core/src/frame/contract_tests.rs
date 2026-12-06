@@ -131,21 +131,22 @@ fn the_modes_update_runs_after_the_objects_updates() {
     let mut w = World::default();
     let c = creature(&mut w, 0);
     let hero = w.hero();
-    w.party_state.selection.put(&[hero]);
-    w.plot_actions.load_table([(ACTION, 1)]);
-    w.plot_actions.set_state(ACTION, 1);
-    w.plot_actions.set_set(1);
-    w.plot_actions
+    w.party_state_mut().selection.put(&[hero]);
+    w.plots_mut().actions.load_table([(ACTION, 1)]);
+    w.plots_mut().actions.set_state(ACTION, 1);
+    w.plots_mut().actions.set_set(1);
+    w.plots_mut()
+        .actions
         .set_plot_action_cooldown(ACTION, ACTION_COOLDOWN, 0, 0, 0, "");
     let mut at_step = None;
     walk(&mut w, &mut |w, part| {
         if matches!(part, HostPart::Step(turn) if turn.id == c) {
-            at_step = Some(w.plot_actions.cooldowns[&ACTION].remaining);
+            at_step = Some(w.plots().actions.cooldowns[&ACTION].remaining);
         }
     });
     assert_eq!(at_step, Some(ACTION_COOLDOWN), "not yet at the object's update");
     assert_eq!(
-        w.plot_actions.cooldowns[&ACTION].remaining,
+        w.plots().actions.cooldowns[&ACTION].remaining,
         ACTION_COOLDOWN - SECONDS,
         "counted down after it"
     );

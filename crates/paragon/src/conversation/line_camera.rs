@@ -35,7 +35,7 @@ pub(crate) fn shot_parties(
         return None;
     }
     let world = crate::scripting::rules::rules(world);
-    let controlled = paragon_core::game::party::selection::controlled(world);
+    let controlled = paragon_core::game::party::selection::controlled(world.party_state());
     let partner = paragon_core::game_modes::staging::partner_is(
         controlled,
         dialogue

@@ -126,7 +126,7 @@ impl World {
         self.modes.dialog.leaving = true;
         self.reactivate_hostiles();
         host.delete_conversation(self);
-        self.released_walkers = self.keep_out.leave();
+        self.released_walkers = self.conversation_state_mut().keep_out.leave();
         self.modes.dialog.leaving = false;
         if self.modes.dialog.was_paused {
             self.set_paused(true);
@@ -138,7 +138,7 @@ impl World {
     /// let go (0x00692BFA: the host's, on the switch published, [`GameMode::releases_party_area_slots`]) and the area's
     /// type 2 effects' visuals stopped (0x00692BFF).
     fn cutscene_mode_enter(&mut self, host: &mut dyn FrameHost) {
-        self.cutscene_mode.enter();
+        self.conversation_state_mut().cutscene_mode.enter();
         self.set_held(true);
         self.clear_current_area_type2_visuals(host);
     }
@@ -147,7 +147,7 @@ impl World {
     /// host ([`FrameHost::end_cutscene`]) while the world is still held, then the clocks let go
     /// (`SetWorldClocksStopped(0)` at 0x006925F5).
     fn cutscene_mode_leave(&mut self, host: &mut dyn FrameHost) {
-        self.cutscene_mode.subtitle_mut().clear(None);
+        self.conversation_state_mut().cutscene_mode.subtitle_mut().clear(None);
         host.end_cutscene(self);
         self.set_held(false);
     }

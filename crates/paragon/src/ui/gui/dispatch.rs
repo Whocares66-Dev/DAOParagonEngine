@@ -63,7 +63,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         || crate::ui::army::message(message, world, install, cache, talks)
         || crate::ui::death::message(message, world)
         || book_message(message, tree, world)
-        || crate::ui::journal::message(message, world)
+        || crate::ui::journal::message(message, &mut world.plots_mut().journal)
         || crate::ui::saves::message(message, tree, world, install, talks, job)
         || screen_message(message, tree, world, install, cache, talks)
     {
@@ -107,7 +107,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world));
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_all_items(&mut f.game, to, id)
         });
@@ -122,7 +122,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
             .lock()
             .unwrap()
             .selected_char
-            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world));
+            .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_item(&mut f.game, to, id)
         });
@@ -257,7 +257,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 let caster = word(1)
                     .map(|c| c as u32)
                     .filter(|c| world.get(*c).is_some())
-                    .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world));
+                    .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
                 let item = word(2)
                     .map(|i| i as u32)
                     .filter(|i| world.item(*i).is_some())

@@ -272,11 +272,11 @@ fn an_item_taken_from_a_placeable_is_forgotten_as_stored() {
             slot: 0,
             weapon_set: 0,
         };
-        g.w.party_state.stored_items.insert(item, stored);
+        g.w.party_state_mut().stored_items.insert(item, stored);
     }
     g.with(|f| crate::game::items::inventory::take_item(&mut f.game, first));
-    assert!(!g.w.party_state.stored_items.contains_key(&first));
-    assert!(g.w.party_state.stored_items.contains_key(&second));
+    assert!(!g.w.party_state().stored_items.contains_key(&first));
+    assert!(g.w.party_state().stored_items.contains_key(&second));
 }
 
 /// When the last item leaves a placeable, the placeable shall immediately lose its innate type-2 effects, and while it

@@ -165,7 +165,7 @@ pub(super) fn arrive(area: u32) -> impl FnOnce(&mut World) {
     move |w: &mut World| {
         let mut e = EventData::new(ENTER);
         e.target = area;
-        e.creator = crate::game::party::selection::controlled(w);
+        e.creator = crate::game::party::selection::controlled(w.party_state());
         let at = w.world_ms();
         w.queue_delayed(Queued {
             at,

@@ -57,11 +57,12 @@ impl Functions<'_> {
     /// A new game's journal and plots: steps 1 to 3 of the file's head. `files`: the install's `.plo` resources in the order
     /// the resource manager lists them.
     pub fn load_plot_resources(&mut self, files: impl IntoIterator<Item = PlotFile>) {
-        self.game.world.journal.codex = crate::world::codex::Codex::from_plot_types(self.game.tables);
-        let taken = self.game.world.plots.load_plot_resources(files);
+        self.game.world.plots_mut().journal.codex = crate::world::codex::Codex::from_plot_types(self.game.tables);
+        let taken = self.game.world.plots_mut().manager.load_plot_resources(files);
         let data = self.game.tables;
         self.game
             .world
+            .plots_mut()
             .journal
             .file_plot_resources(&taken, |entry_type| is_codex_type(data, entry_type));
     }
@@ -70,7 +71,7 @@ impl Functions<'_> {
     /// files gave it, which are named again after the saved ones.
     pub fn read_journal_from_save(&mut self, saved: SavedJournal) {
         let text = talk(self.game.tables);
-        let journal = &mut self.game.world.journal;
+        let journal = &mut self.game.world.plots_mut().journal;
         let plot_manager_groups = std::mem::take(&mut journal.groups);
         *journal = crate::world::plots::journal::Journal {
             codex: std::mem::take(&mut journal.codex),
@@ -101,12 +102,13 @@ impl Functions<'_> {
 
     /// Step 3 of a load (`PlotManager::Load` 0x0075E300): the saved words back, then the codex unlocked from the flags.
     pub fn load_plots_from_save(&mut self, saved: &[(String, [u32; 4])], unread: &[String]) {
-        self.game.world.plots.load(saved);
+        self.game.world.plots_mut().manager.load(saved);
         let data = self.game.tables;
         let codex_plots: Vec<(Arc<PlotData>, crate::world::plots::plot::StoredFlags)> = self
             .game
             .world
-            .plots
+            .plots()
+            .manager
             .entries()
             .filter_map(|e| e.plot().map(|p| (Arc::clone(p), e.flags())))
             .filter(|(p, _)| is_codex_type(data, p.entry_type))
@@ -117,7 +119,12 @@ impl Functions<'_> {
             let set = (0..FIRST_DEFINED)
                 .filter(|&flag| flags.get(flag))
                 .map(|flag| (flag as usize, plot.flag(flag).map_or(u32::MAX, |f| f.journal)));
-            self.game.world.journal.codex.load_plot(&plot.resref, set, unread);
+            self.game
+                .world
+                .plots_mut()
+                .journal
+                .codex
+                .load_plot(&plot.resref, set, unread);
         }
     }
 }

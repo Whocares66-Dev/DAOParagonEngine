@@ -329,6 +329,7 @@ impl Functions<'_> {
         let update = self
             .game
             .world
+            .plots_mut()
             .journal
             .codex
             .update_entry(resref, flag, text, updated, notify, uber)?;
@@ -667,8 +668,8 @@ mod tests {
     /// A world whose journal's codex is [`codex`]'s, with one entry `cod_a` (name 10) in group 1.
     fn world_with_entry() -> crate::world::World {
         let mut w = crate::world::World::default();
-        w.journal.codex = codex();
-        w.journal.codex.add_codex_entry(1, "cod_a", 10);
+        w.plots_mut().journal.codex = codex();
+        w.plots_mut().journal.codex.add_codex_entry(1, "cod_a", 10);
         w
     }
 
@@ -699,12 +700,12 @@ mod tests {
     #[test]
     fn update_codex_entry_of_a_missing_resref_does_nothing() {
         let mut w = world_with_entry();
-        let before = w.journal.codex.clone();
+        let before = w.plots().journal.codex.clone();
         assert_eq!(
             crate::scripting::delivery::functions(&mut w).update_codex_entry("cod_none", 0, 5, true, true, true),
             None
         );
-        assert_eq!(w.journal.codex, before);
+        assert_eq!(w.plots().journal.codex, before);
         assert!(codex_events(&w).is_empty());
     }
 

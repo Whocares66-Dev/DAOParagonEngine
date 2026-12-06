@@ -32,7 +32,7 @@ pub const PASS_LIMIT: u32 = 1000;
 /// not it has a script (stores at 0x007F0486 and 0x007F04CA). No script is true. A script that cannot be run is false.
 pub fn script_holds(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &FileLine) -> bool {
     let check = &l.condition;
-    world.conversation_globals = ConversationGlobals {
+    world.conversation_state_mut().globals = ConversationGlobals {
         parameter: check.parameter,
         ambient: l.ambient,
     };
@@ -55,11 +55,11 @@ pub fn plot_holds(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &
 }
 
 /// Whether a line's visibility lets it be offered: not yet spoken in this conversation (`once`, by index), or in this game
-/// (the party's seen lines, `World::lines_spoken`, by text; 0x007F05B0, 0x007F0C80).
+/// (the party's seen lines, `ConversationState::lines_spoken`, by text; 0x007F05B0, 0x007F0C80).
 pub fn visible(world: &World, once: &HashSet<u32>, i: u32, l: &FileLine) -> bool {
     match Visibility::of(l.visibility) {
         Visibility::OnceAConversation => !once.contains(&i),
-        Visibility::OnceAGame => !world.lines_spoken.contains(&l.text),
+        Visibility::OnceAGame => !world.conversation_state().lines_spoken.contains(&l.text),
         Visibility::Always => true,
     }
 }
@@ -70,8 +70,8 @@ pub fn spoken(world: &mut World, once: &mut HashSet<u32>, i: u32, l: &FileLine) 
     match Visibility::of(l.visibility) {
         Visibility::OnceAConversation => _ = once.insert(i),
         Visibility::OnceAGame => {
-            if !world.lines_spoken.contains(&l.text) {
-                world.lines_spoken.push(l.text);
+            if !world.conversation_state().lines_spoken.contains(&l.text) {
+                world.conversation_state_mut().lines_spoken.push(l.text);
             }
         }
         Visibility::Always => {}
@@ -129,7 +129,7 @@ pub fn first_available(
 /// missing script or an aborted run, 0x00A31E70), not what the script returned. `SetPlotFlag` (0x0075F7E0) itself does
 /// nothing for a flag its plot does not list.
 pub fn run_action(world: &mut World, scripts: &mut dyn Scripts, owner: u32, check: &Check, ambient: bool) -> bool {
-    world.conversation_globals = ConversationGlobals {
+    world.conversation_state_mut().globals = ConversationGlobals {
         parameter: check.parameter,
         ambient,
     };

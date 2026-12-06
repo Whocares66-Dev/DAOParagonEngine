@@ -74,7 +74,7 @@ pub fn char_record_opened(
 /// arrows send with the record up ([`char_record_opened`]). The rest of the show (the paperdoll made anew, refreshed with
 /// the creature, bound to the movie, mode 0) is the app's paperdoll (ui/paperdoll.rs, ui/stage.rs).
 pub fn gui_character_record_on_show(world: &World, selected_char: Option<u32>) -> crate::scripting::events::EventData {
-    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world));
+    let selected = selected_char.unwrap_or_else(|| crate::game::party::selection::controlled(world.party_state()));
     let module = world.module();
     let mut event = crate::scripting::events::EventData::new(CHAR_RECORD_OPENED);
     event.creator = module;
@@ -264,14 +264,14 @@ mod tests {
     #[test]
     fn select_adjacent_character_0x0060ee60_selects_for_the_screens_and_leaves_control() {
         let (w, hero, _, _) = party_of_three();
-        let controlled = crate::game::party::selection::controlled(&w);
+        let controlled = crate::game::party::selection::controlled(w.party_state());
         let next = select_adjacent_character(&w, false, hero, true).unwrap();
         let mut tree = crate::gui::tree::Tree::default();
         tree.on_selection_changed(controlled);
         tree.set_selected_char(Some(next));
         assert_eq!(tree.selected_char, Some(next));
         assert_ne!(next, hero);
-        assert_eq!(crate::game::party::selection::controlled(&w), controlled);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), controlled);
     }
 
     /// 0x0060F01C-0x0060F0AD: with the character record shown, event 0x5F goes to the module at once, created by it,
@@ -306,7 +306,7 @@ mod tests {
     fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[hero], true));
-        assert_eq!(crate::game::party::selection::controlled(&w), hero);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
         assert_eq!(gui_character_record_on_show(&w, Some(a)).data.objects(), vec![a]);
         assert_eq!(gui_character_record_on_show(&w, Some(b)).data.objects(), vec![b]);
     }
@@ -332,7 +332,7 @@ mod tests {
         assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![hero]);
         assert!(set_selection_list(&mut w, &[a], true));
-        assert_eq!(crate::game::party::selection::controlled(&w), a);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), a);
         assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![a]);
     }
 
