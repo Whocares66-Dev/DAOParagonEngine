@@ -375,6 +375,20 @@ impl Approach {
         arrived || gave_up
     }
 
+    /// A melee approach's vector 1 as this run of `ApproachMelee` (0x007AA560) leaves it, toward a creature: the ring
+    /// place asked this run (vector 0) where the goal is chosen (the first run's `SetVector(1)`, and a later run's where
+    /// `ApproachGoalMoved` 0x007A50F0 finds vector 0 moved from vector 3, which a creature's approach keeps equal to
+    /// vector 1: [`goal_moved`]), else the goal the walk was sent to (a search's under way, or the path's). The move
+    /// update's arrival is the band about it (`WithinBand(position, vector 1, float 2)`, 0x007A9130), not about the
+    /// place asked this run: a place that has drifted by no more than the band's slack moves no goal, and the walker
+    /// stopped within its stop radius of the goal has arrived.
+    pub(crate) fn melee_goal(&self, here: Vec2, place: Vec2, stop_left: f32) -> Vec2 {
+        match self.search.map(|(g, _)| g).or(self.goal) {
+            Some(sent) if !goal_moved(Some(sent), here, place, stop_left) => sent,
+            _ => place,
+        }
+    }
+
     /// Where the walk goes: vector 1, once [`Approach::ranged_over`] has chosen it.
     pub(crate) fn band_goal(&self) -> Option<Vec2> {
         self.band.map(|b| b.goal)
@@ -740,6 +754,51 @@ mod tests {
         assert!(target_gone(false, false, false, true, 0.0));
         assert!(!target_gone(false, false, false, true, 1.0));
         assert!(target_gone(false, false, true, false, 1.0));
+    }
+
+    /// `ApproachMelee` 0x007AA560 toward a creature and its move update 0x007A9130 (#582): vector 1, which the move
+    /// update's band is about, is the ring place only where the goal is chosen (the first run, or vector 0 moved from
+    /// vector 3 by more than the band's 0.05 m slack, `ApproachGoalMoved` 0x007A50F0); else it is the goal the walk was
+    /// sent to. A walker stopped 0.045 m short of its goal, its target's ring place drifted 0.04 m the other way, has
+    /// arrived by its goal's band though it is 0.085 m from the place asked now; a drift of 0.06 m makes the place the
+    /// goal. A search under way keeps its own goal as vector 1.
+    #[test]
+    fn approach_melee_0x007aa560_arrives_by_the_band_of_the_goal_it_was_sent_to() {
+        use crate::game::combat::melee_ring::on_place;
+        let goal = Vec2::new(0.0, 0.0);
+        let mut approach = Approach::new(0.0, None);
+        let drifted = Vec2::new(0.04, 0.0);
+        assert_eq!(
+            approach.melee_goal(Vec2::new(3.0, 0.0), drifted, 0.0),
+            drifted,
+            "the first run's goal is the place asked"
+        );
+        approach.goal = Some(goal);
+        let stopped = Vec2::new(-0.045, 0.0);
+        assert_eq!(
+            approach.melee_goal(stopped, drifted, 0.0),
+            goal,
+            "a drift within the slack moves no goal"
+        );
+        assert!(on_place(stopped, goal), "arrived by the goal's band");
+        assert!(
+            !on_place(stopped, drifted),
+            "though out of the band of the place asked now"
+        );
+        let moved = Vec2::new(0.06, 0.0);
+        assert_eq!(
+            approach.melee_goal(stopped, moved, 0.0),
+            moved,
+            "a drift past the slack is the goal"
+        );
+        let searched = Vec2::new(0.0, 1.0);
+        approach.search = Some((searched, 2));
+        let near = Vec2::new(0.03, 1.0);
+        assert_eq!(
+            approach.melee_goal(Vec2::new(0.0, 3.0), near, 0.0),
+            searched,
+            "a search under way keeps its goal"
+        );
     }
 
     #[test]

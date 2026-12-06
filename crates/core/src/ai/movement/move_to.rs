@@ -49,11 +49,16 @@ impl<N> MovementController<N> {
             return Some(current);
         }
         let points: Vec<Vec2> = self.path.iter().map(|p| p.xy()).collect();
-        let walked_to = self.path.get(self.next).copied();
+        // The path's index as the exe keeps it: `AdvanceWaypoint` (0x00A63E10) never moves it past the last waypoint, so a
+        // path walked to its end (this controller's index past the path, [`MovementController::finish_path`]) still
+        // aims at its last one, and a stop clip begun at the end carries the creature the rest of the way to it (#582:
+        // a stop begun on the frame the last waypoint was passed dropped that frame's step, and the clip moved nothing).
+        let index = self.next.min(points.len() - 1);
+        let walked_to = self.path.get(index).copied();
         let advanced = advance_along_path(
             current.xy(),
             &points,
-            self.next,
+            index,
             STOP_RADIUS,
             advance,
             orientation.xy(),
@@ -105,6 +110,33 @@ mod tests {
             walker.move_to(origin, here, nearer, Vec3::new(0.0, 1.0, 0.0)),
             Some(here)
         );
+    }
+
+    /// When a creature's path has been walked to its end (the index past its last waypoint) but the creature stands short
+    /// of that waypoint, its stop clip's root-motion steps shall carry it along the path to the last waypoint, by each
+    /// step's chord growth, and onto it once within the path's stop radius. [CCCreature::MoveTo 0x006BBB70;
+    /// MovementController::AdvanceWaypoint 0x00A63E10 never moves the index past the last waypoint, so
+    /// MovementController::AdvanceAlongPath 0x00A63F40 still aims at it; #582: the stop begun on the frame the last
+    /// waypoint was passed dropped that frame's step, 0.107 m short, and the clip moved nothing]
+    #[test]
+    fn a_stop_clip_carries_a_walked_path_onto_its_last_waypoint() {
+        let last = Vec3::new(2.0, 0.0, 0.0);
+        let mut walker = walking(&[Vec3::ZERO, last]);
+        walker.finish_path();
+        walker.motion = Motion::Stopping;
+        let facing = Vec3::new(1.0, 0.0, 0.0);
+        // The stop clip begins where the creature was held, 0.1 m short; its root motion goes on along x.
+        let origin = Vec3::new(1.9, 0.0, 0.0);
+        let first = walker
+            .move_to(origin, origin, Vec3::new(1.96, 0.0, 0.0), facing)
+            .unwrap();
+        assert!(
+            (first.x - 1.96).abs() < 1e-5 && first.y == 0.0,
+            "carried along the path: {first:?}"
+        );
+        let second = walker.move_to(origin, first, Vec3::new(2.0, 0.0, 0.0), facing).unwrap();
+        assert_eq!(second, last, "onto the last waypoint within the stop radius");
+        assert_eq!(walker.next, walker.path.len(), "the path stays walked");
     }
 
     /// When a root-motion step advances a creature along a path the follower has not yet stepped along, the path shall be

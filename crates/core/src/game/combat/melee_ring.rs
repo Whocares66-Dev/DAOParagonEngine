@@ -63,7 +63,8 @@ pub fn within_band(a: Vec2, b: Vec2, most: f32, least: f32) -> bool {
 }
 
 /// Whether a melee approach's walk has arrived: the move update (`0x007A9130`) answers 1 by `WithinBand` of
-/// the goal, the ring place, with the sub-action's float 2, never set by AttackStep so 0, as `most`.
+/// the goal (vector 1: the ring place as last chosen, [`crate::game::approach::Approach::melee_goal`]), with the
+/// sub-action's float 2, never set by AttackStep so 0, as `most`.
 pub fn on_place(here: Vec2, place: Vec2) -> bool {
     within_band(here, place, 0.0, 0.0)
 }
