@@ -19,7 +19,7 @@
 
 use crate::gui::{QuestBanner, QuestNotice};
 use crate::scripting::commands::Functions;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::game::Data;
 use crate::world::plots::journal::JournalEntry;
 use crate::world::plots::plot::{
@@ -246,15 +246,7 @@ impl Functions<'_> {
         event.creator = module;
         event.target = module;
         event.data.set_strings(vec![name]);
-        let at = self.game.world.world_ms();
-        self.game.world.queue_to(
-            module,
-            Queued {
-                at,
-                event,
-                script: None,
-            },
-        );
+        self.game.world.add_event_now(module, event);
     }
 }
 

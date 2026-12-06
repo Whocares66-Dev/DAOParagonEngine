@@ -5,7 +5,7 @@
 
 use crate::math::Vec2;
 use crate::math::{TOLERANCE, Vec3};
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use crate::world::state::record::Source;
@@ -582,16 +582,8 @@ pub fn area_load_steps(world: &mut World, saved: bool, run_now: &mut dyn FnMut(&
             let mut e = EventData::new(kind); // MOV [EDI+0x20], ECX at 0x006C90D1 and 0x006C92E0
             // MOV [EDI+0x24], EAX at 0x006C90DC and 0x006C92EB
             e.creator = crate::game::party::selection::controlled(world.party_state());
-            let at = world.world_ms();
             // AddEventDeltaTime(0, 0, ...): a queued event, which the load's own drains deliver.
-            world.queue_to(
-                area,
-                Queued {
-                    at,
-                    event: e,
-                    script: None,
-                },
-            ); // CALL 0x0064ACE0 at 0x006C9110 (step 4) and 0x006C9320 (step 8)
+            world.add_event_now(area, e); // CALL 0x0064ACE0 at 0x006C9110 (step 4) and 0x006C9320 (step 8)
         }
     }
     // The steps end with the module's current area's scene made active (`CCModule::CurrentArea` 0x005FE470, then
@@ -639,7 +631,7 @@ pub fn send_module_events(world: &mut World, from_save: bool) -> EventData {
         }
         let e = EventData::new(kind);
         // AddEventDeltaTime(0, 0, module, module, 10, event): CALL 0x0064ACE0 at 0x00605653 (20) and 0x0060574D (19).
-        world.add_event_delta_time_by(module, module, 0, 0, e, None);
+        world.add_event_now_by(module, module, e);
     }
     let mut stage = EventData::new(MODULE_GETCHARSTAGE);
     (stage.creator, stage.target) = (module, module);
@@ -831,15 +823,7 @@ pub fn add_store(
 /// the area due now, for the tests that read what the steps made rather than the order a script hears them in.
 #[cfg(test)]
 pub(crate) fn queue_handed_on(world: &mut World, area: u32, event: EventData) {
-    let at = world.world_ms();
-    world.queue_to(
-        area,
-        Queued {
-            at,
-            event,
-            script: None,
-        },
-    );
+    world.add_event_now(area, event);
 }
 
 pub mod creature_tree;

@@ -267,12 +267,7 @@ fn a_list_left_is_destroyed_without_events_and_comes_back_under_its_ids() {
     let other = object(&mut w, a, ObjectType::Creature, "o", Vec3::ZERO);
     let mut held = crate::scripting::events::EventData::new(1001);
     held.target = other;
-    let at = w.world_ms();
-    w.queue(crate::scripting::events::Queued {
-        at,
-        event: held,
-        script: None,
-    });
+    w.add_event_now(held.target, held);
     let before = w.queue_len();
     let gone = crate::world::transition::drop_area_list(&mut w, &[a]);
     assert!(gone.contains(&other) && !gone.contains(&hero), "the party travels on");

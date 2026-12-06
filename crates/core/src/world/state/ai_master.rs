@@ -427,6 +427,18 @@ impl World {
         true
     }
 
+    /// [`Self::add_event_delta_time`] with no delay and no script, the engine's many `AIMaster::AddEventDeltaTime`
+    /// (0x0064ACE0) calls of a delay of 0: `event` queued to `to` through `AddEventNow` (0x0064A630), behind the events
+    /// due now, its entry's caller the event's creator. A delay of 0 is below a day, so it is always queued.
+    pub fn add_event_now(&mut self, to: u32, event: EventData) {
+        self.add_event_now_by(event.creator, to, event);
+    }
+
+    /// [`Self::add_event_now`] with the entry's caller given ([`Self::add_event_delta_time_by`]).
+    pub fn add_event_now_by(&mut self, caller: u32, to: u32, event: EventData) {
+        self.add_event_delta_time_by(caller, to, 0, 0, event, None);
+    }
+
     /// Puts an event in the queue by the engine's rule. The queue is the AI master's one list, ordered by time (the
     /// front is delivered first). An event due now (`at` is the world's time) goes through `AddEventNow`, any other
     /// through `AddEventLater`: the choice `AIMaster::AddEventDeltaTime` (0x0064ACE0) makes, a delay of exactly 0

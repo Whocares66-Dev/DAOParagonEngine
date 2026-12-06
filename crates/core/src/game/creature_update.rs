@@ -169,7 +169,7 @@ pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
 /// Queues an event to the creature through `AIMaster::AddEventDeltaTime` (0x0064ACE0) with no delay, the creature the
 /// entry's caller and its addressee.
 pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
-    world.add_event_delta_time_by(creature, creature, 0, 0, event, None);
+    world.add_event_now_by(creature, creature, event);
 }
 
 /// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its

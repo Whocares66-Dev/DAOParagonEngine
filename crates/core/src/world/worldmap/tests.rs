@@ -11,7 +11,7 @@ use crate::scripting::commands::names::{
     SET_WORLD_MAP_LOCATION_STATUS, SET_WORLD_MAP_PLAYER_LOCATION, SET_WORLD_MAP_PRIMARY, SET_WORLD_MAP_SECONDARY,
     WORLD_MAP_COMPLETE_RANDOM_ENCOUNTER, WORLD_MAP_START_TRAVELLING,
 };
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::worldmap::journey::TravelState;
@@ -390,12 +390,7 @@ fn poll_at_step_7(motion: Option<(bool, bool)>) -> (bool, bool) {
     let mut world = World::default();
     let mut e = EventData::new(39);
     e.target = world.module();
-    let at = world.world_ms();
-    world.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    world.add_event_now(e.target, e);
     world.set_world_map_load_screen(true);
     let mut t = Tree {
         map_movie: motion.is_some(),
@@ -435,12 +430,7 @@ fn the_held_load_pauses_and_its_release_unpauses() {
     let mut w = World::default();
     let mut e = EventData::new(39);
     e.target = w.module();
-    let at = w.world_ms();
-    w.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    w.add_event_now(e.target, e);
     w.set_world_map_load_screen(true);
     w.set_world_map_movie_travelling(true);
     w.load_step_pause(None);

@@ -79,12 +79,7 @@ fn creature(w: &mut World, level: i32) -> u32 {
 fn queue_due(w: &mut World, to: u32) {
     let mut event = crate::scripting::events::EventData::new(crate::scripting::event_types::heartbeat2::KIND);
     event.target = to;
-    let at = w.world_ms();
-    w.queue(crate::scripting::events::Queued {
-        at,
-        event,
-        script: None,
-    });
+    w.add_event_now(event.target, event);
 }
 
 /// When a frame runs the world, the game shall run the client pass's host part and then the projectiles before the

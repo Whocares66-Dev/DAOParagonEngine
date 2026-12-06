@@ -15,7 +15,7 @@ use crate::math::Vec2;
 use crate::math::Vec3;
 use crate::scripting::delivery;
 use crate::scripting::events;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::area_index;
@@ -286,15 +286,7 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
 /// the creature side's).
 fn queue_region_event(world: &mut World, region: u32, enter: bool, creature: u32) {
     if let Some(event) = region_event(world, region, enter, creature) {
-        let at = world.world_ms();
-        world.queue_to(
-            region,
-            Queued {
-                at,
-                event,
-                script: None,
-            },
-        );
+        world.add_event_now(region, event);
     }
 }
 

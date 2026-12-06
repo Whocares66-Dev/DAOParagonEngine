@@ -108,6 +108,6 @@ pub fn create_hero_from_chargen(
     event.target = module;
     // `AIMaster::AddEventDeltaTime(0, 0, .., module, 10, event)` (0x0069E0F3): due now, behind the events due with it, and
     // waiting while the world is held.
-    world.add_event_delta_time(module, 0, 0, event, None);
+    world.add_event_now(module, event);
     true
 }

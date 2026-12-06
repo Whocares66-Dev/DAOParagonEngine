@@ -51,7 +51,7 @@ use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::AVAILABLE;
 use crate::game::party::membership::LOCKED_ACTIVE;
 use crate::gui::{GameMode, Interface};
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 
@@ -288,12 +288,7 @@ fn queue_event(world: &mut World, kind: i32, object: Option<u32>) {
     e.creator = module;
     e.target = module;
     e.data.set_objects(object.into_iter().collect());
-    let at = world.world_ms();
-    world.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    world.add_event_now(e.target, e);
 }
 
 /// Accept (0x00766C10), over the picker's own entry states (an entry is 1 if chosen, else 2, for the followers in world state 1

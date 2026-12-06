@@ -9,7 +9,7 @@ use crate::gui::mode_effects::{
     LOAD_KIND_NO_ARRIVAL, LoadKind,
 };
 use crate::save::ask::{SaveAsked, SaveKind};
-use crate::scripting::events::{EventData, Queued, dispatch_budgeted};
+use crate::scripting::events::{EventData, dispatch_budgeted};
 use crate::world::area::{AREALOAD_POSTLOADEXIT, AREALOAD_PRELOADEXIT, SAVED_LOAD_STEP, area_load_steps};
 
 /// The talk-table strings `FailLoad` (0x006C5A60) gives: a game's load (0x006C5AB5's entries for 2 and 8), a
@@ -440,12 +440,7 @@ fn a_load_delivers_queued_events_only_at_its_area_steps() {
     update(&mut w, 1.0);
     let mut waiting_event = EventData::new(1001);
     waiting_event.target = w.module();
-    let at = w.world_ms();
-    w.queue(Queued {
-        at,
-        event: waiting_event,
-        script: None,
-    });
+    w.add_event_now(waiting_event.target, waiting_event);
     dispatch_budgeted(&mut w, &mut NoScripts, None);
     assert!(w.has_queued(1001), "nothing drained before the area steps");
     w.begin_area_load_steps();

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::math::Vec3;
-use crate::scripting::events::{EventData, Queued, dispatch_budgeted};
+use crate::scripting::events::{EventData, dispatch_budgeted};
 use crate::world::state::object::ObjectType;
 
 /// A case of a mode current and whether the frame runs the part asked of it there.
@@ -159,12 +159,7 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
         w.game_mode_controller_mut().set_mode_for_test(current);
         let mut event = EventData::new(100);
         event.target = w.hero();
-        let at = w.world_ms();
-        w.queue(Queued {
-            at,
-            event,
-            script: None,
-        });
+        w.add_event_now(event.target, event);
         dispatch_budgeted(&mut w, &mut NoScripts, None);
         assert_eq!(w.queue_len() == 0, delivers, "{current:?}");
     }

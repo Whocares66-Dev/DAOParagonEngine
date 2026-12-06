@@ -753,7 +753,7 @@ fn raise_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, hits: Option<&
         && let Some(mut event) = p.impact.take()
     {
         event.creator = id;
-        queue_now(game.world, receiver, event);
+        game.world.add_event_now(receiver, event);
         return;
     }
     if let Some(record) = p.ability {
@@ -794,25 +794,12 @@ fn raise_attack_impact(game: &mut Game<'_>, id: u32, p: &mut Projectile, receive
             at,
             heading: p.flying.heading(),
         });
-    queue_now(game.world, receiver, e);
+    game.world.add_event_now(receiver, e);
     if !matches!(p.record.result, 0 | RESULT_MISS | RESULT_BLOCKED) {
         for event in std::mem::take(&mut p.on_hit) {
-            queue_now(game.world, receiver, event);
+            game.world.add_event_now(receiver, event);
         }
     }
-}
-
-/// An event queued to `to`, due now.
-fn queue_now(world: &mut World, to: u32, event: EventData) {
-    let at = world.world_ms();
-    world.queue_to(
-        to,
-        crate::scripting::events::Queued {
-            at,
-            event,
-            script: None,
-        },
-    );
 }
 
 /// The objects a step from `from` to `to` passes through that the hit list does not hold yet

@@ -561,7 +561,7 @@ fn arm_stealth_check(world: &mut World, data: &dyn Data, perceiver: u32, other: 
 /// perceiver the entry's caller and its addressee: 0x006B8BEA for DISAPPEAR, 0x006AFE21 for APPEAR). A queued event,
 /// which waits for the next drain (`AIMaster::Update` 0x0064AF00) as any other.
 fn send(world: &mut World, perceiver: u32, event: EventData) {
-    world.add_event_delta_time_by(perceiver, perceiver, 0, 0, event, None);
+    world.add_event_now_by(perceiver, perceiver, event);
 }
 
 /// `CCCreature::SendPerceptionAppear` (0x006AFCF0): APPEAR raised unless the perceiver switched type 25 off or the two

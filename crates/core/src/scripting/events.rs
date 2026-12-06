@@ -1020,12 +1020,7 @@ mod tests {
         for kind in [38, 39] {
             let mut e = EventData::new(kind);
             e.target = area;
-            let at = world.world_ms();
-            world.queue(Queued {
-                at,
-                event: e,
-                script: None,
-            });
+            world.add_event_now(e.target, e);
         }
         dispatch(&mut world, &mut rec(), Some(&crate::test_support::EveryTemplate));
         let slots = world.pool(area, "arl101cr_undead.utc").unwrap().to_vec();

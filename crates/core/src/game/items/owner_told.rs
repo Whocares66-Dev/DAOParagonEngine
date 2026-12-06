@@ -203,6 +203,6 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
             game.note(format!("event {kind} of {recipient}: {error}"));
         }
     } else {
-        game.world.add_event_delta_time_by(recipient, recipient, 0, 0, e, None);
+        game.world.add_event_now_by(recipient, recipient, e);
     }
 }

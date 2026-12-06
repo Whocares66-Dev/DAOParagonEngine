@@ -59,7 +59,7 @@
 
 use crate::gui::GameMode;
 use crate::math::Vec3;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::ai_master::{ReadEvent, ReadScriptEvent};
@@ -165,12 +165,7 @@ pub(super) fn arrive(area: u32) -> impl FnOnce(&mut World) {
         let mut e = EventData::new(ENTER);
         e.target = area;
         e.creator = crate::game::party::selection::controlled(w.party_state());
-        let at = w.world_ms();
-        w.queue(Queued {
-            at,
-            event: e,
-            script: None,
-        });
+        w.add_event_now(e.target, e);
     }
 }
 

@@ -70,12 +70,7 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     event.target = creature;
     event.data.set_objects(vec![creature, item]);
     event.data.set_ints(vec![sign, ability]);
-    let at = world.world_ms();
-    world.queue(crate::scripting::events::Queued {
-        at,
-        event,
-        script: None,
-    });
+    world.add_event_now(event.target, event);
 }
 
 /// The weapon style `creature`'s passives stand put on for (no style for an object with no abilities).

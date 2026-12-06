@@ -2,7 +2,7 @@
 //! and sets. Moved from the app's ui/options.rs (#392), which reads and writes the files; its head says where the
 //! values come from.
 
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 use crate::world::World;
 use std::collections::BTreeMap;
 
@@ -189,12 +189,7 @@ pub fn raise_options_changed(world: &mut World) {
     let mut event = EventData::new(OPTIONS_CHANGED);
     event.creator = module;
     event.target = module;
-    let at = world.world_ms();
-    world.queue(Queued {
-        at,
-        event,
-        script: None,
-    });
+    world.add_event_now(event.target, event);
 }
 
 /// The client options a script's getter or a rule reads at its call, each the engine's one options object's attribute

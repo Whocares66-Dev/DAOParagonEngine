@@ -15,7 +15,6 @@ use crate::game::items::item_props;
 use crate::game::performing;
 use crate::math::Vec3;
 use crate::scripting::delivery;
-use crate::scripting::events::Queued;
 use crate::world::World;
 use crate::world::creature::effect_queries;
 use crate::world::game::Data;
@@ -474,14 +473,6 @@ pub fn swing_timing(attack_duration_ms: i32, length: Option<f32>, fallback: f32)
 pub fn attack_impact(world: &mut World, attacker: u32, target: u32, swing: &Swing) {
     for hand in swing.hands.iter().filter(|h| h.result != 0) {
         let e = crate::scripting::event_types::attack_impact::swing(attacker, target, hand.result, hand.effect);
-        let at = world.world_ms();
-        world.queue_to(
-            attacker,
-            Queued {
-                at,
-                event: e,
-                script: None,
-            },
-        );
+        world.add_event_now(attacker, e);
     }
 }

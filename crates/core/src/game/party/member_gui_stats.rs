@@ -22,5 +22,5 @@ pub fn take_money_changed(world: &mut World, member: u32) -> bool {
 pub fn announce_money(world: &mut World, member: u32) {
     let module = world.module();
     let event = party_money_changed::update_member_gui_stats(module, world.money(member));
-    world.add_event_delta_time_by(module, module, 0, 0, event, None);
+    world.add_event_now_by(module, module, event);
 }

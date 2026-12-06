@@ -17,7 +17,7 @@
 //! ([`crate::world::World::tell`]).
 
 use crate::scripting::commands::Functions;
-use crate::scripting::events::{EventData, Queued};
+use crate::scripting::events::EventData;
 
 /// The event `UpdateCodexEntry` queues to the module (the type stored at CScriptEvent +0, 0x006F45xx: 100), string 0
 /// the entry's resref, int 0 whether it was just unlocked, int 1 its name's strref and int 2 the text's.
@@ -353,15 +353,7 @@ impl Functions<'_> {
             e.data.set_strings(vec![resref.to_owned()]);
             e.data
                 .set_ints(vec![i32::from(update.was_locked), update.name as i32, text as i32]);
-            let at = self.game.world.world_ms();
-            self.game.world.queue_to(
-                module,
-                Queued {
-                    at,
-                    event: e,
-                    script: None,
-                },
-            );
+            self.game.world.add_event_now(module, e);
         }
         Some(update)
     }
@@ -370,6 +362,7 @@ impl Functions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::events::Queued;
 
     /// Groups 1, 2 and 3, empty.
     fn codex() -> Codex {

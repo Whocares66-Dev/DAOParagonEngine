@@ -99,7 +99,7 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
         return;
     };
     if !module_object.disabled_events.contains(&ENTER) {
-        world.add_event_delta_time_by(PLAYER_ID, module, 0, 0, enter::player_entry(creature), None);
+        world.add_event_now_by(PLAYER_ID, module, enter::player_entry(creature));
     }
     if world.creature_dead(creature)
         && world
@@ -107,7 +107,7 @@ pub fn raise_entry_events(world: &mut World, creature: u32) {
             .is_some_and(|c| !c.disabled_events.contains(&DEATH))
     {
         let to = crate::game::party::selection::controlled(world.party_state());
-        world.add_event_delta_time_by(OBJECT_INVALID, to, 0, 0, death::entrant_dead(), None);
+        world.add_event_now_by(OBJECT_INVALID, to, death::entrant_dead());
     }
 }
 

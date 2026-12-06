@@ -797,15 +797,7 @@ fn a_named_script_event_runs_the_script_it_names() {
         let mut e = event(1066, OBJECT_INVALID, other);
         e.data.set_strings(name.map(str::to_owned).into_iter().collect());
         e.plain = Some(NAMED_SCRIPT_EVENT);
-        let at = w.world_ms();
-        w.queue_to(
-            c,
-            Queued {
-                at,
-                event: e,
-                script: None,
-            },
-        );
+        w.add_event_now(c, e);
         let done = drain(&mut w, &mut book);
         let want: Vec<(&str, u32, i32)> = if runs { vec![("named", c, 1066)] } else { vec![] };
         assert_eq!(ran(&done), want, "{case}");

@@ -42,7 +42,7 @@ impl Functions<'_> {
             self.run_event_script(object, e);
         } else {
             // The entry's caller is the running script's object (`MOV EDX, [ESI+8]` at 0x00657ED3).
-            self.game.world.add_event_delta_time_by(m.caller, object, 0, 0, e, None); // CALL 0x00657EDE
+            self.game.world.add_event_now_by(m.caller, object, e); // CALL 0x00657EDE
         }
         Ok(())
     }

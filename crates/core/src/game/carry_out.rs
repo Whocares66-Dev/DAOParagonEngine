@@ -36,7 +36,7 @@ use crate::{
     game::commands::{
         CommandData, JUMP_TO_LOCATION, MOVE_TO_LOCATION, MOVE_TO_OBJECT, SUBACTION_MOVE_POINTS, SUCCESSFUL,
     },
-    scripting::events::{EventData, Queued},
+    scripting::events::EventData,
     world::World,
 };
 
@@ -376,12 +376,7 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
     e.target = target;
     e.creator = user;
     e.data.set_ints(vec![i32::from(front)]);
-    let at = world.world_ms();
-    world.queue(Queued {
-        at,
-        event: e,
-        script: None,
-    });
+    world.add_event_now(e.target, e);
     SUCCESSFUL
 }
 

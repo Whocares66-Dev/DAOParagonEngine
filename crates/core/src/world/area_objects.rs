@@ -403,7 +403,7 @@ impl World {
     fn queue_area_event(&mut self, area: u32, kind: i32, creature: u32) {
         let mut event = EventData::new(kind);
         event.creator = creature;
-        self.add_event_delta_time_by(creature, area, 0, 0, event, None);
+        self.add_event_now_by(creature, area, event);
     }
 
     /// An object's team (+0x3C4): what SetTeamId or its template stored, else the constructor's [`NO_TEAM`];
@@ -478,7 +478,7 @@ impl World {
         if first && !self.script_state(object).is_some_and(off) {
             let spawn = EventData::new(crate::scripting::events::SPAWN);
             // AIMaster::AddEventDeltaTime(0, 0, self, self, 10, event): CALL 0x006B6C7F, 0x00750BB1, 0x0079B78D.
-            self.add_event_delta_time_by(object, object, 0, 0, spawn, None);
+            self.add_event_now_by(object, object, spawn);
         }
     }
 

@@ -101,12 +101,7 @@ impl Walked {
             .running(COOLING, "", COOLDOWN, COOLDOWN);
         let mut event = crate::scripting::events::EventData::new(crate::scripting::event_types::heartbeat2::KIND);
         event.target = hero;
-        let at = w.world_ms();
-        w.queue(crate::scripting::events::Queued {
-            at,
-            event,
-            script: None,
-        });
+        w.add_event_now(event.target, event);
         w.module_lists_mut().area_cursor = CURSOR_OFF_START;
         w.party_state_mut().selection.put(&[hero]);
         w.plots_mut().actions.load_table([(ACTION, 1)]);
