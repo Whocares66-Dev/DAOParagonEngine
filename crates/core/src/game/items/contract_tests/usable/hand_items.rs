@@ -10,29 +10,12 @@ fn effect_abilities(g: &Bench, item: u32) -> Vec<i32> {
     g.w.effects(item).unwrap().iter().map(|e| e.ability).collect()
 }
 
-/// An item and the slot it is put in, and whether a ghost gives it the ghost effect.
-struct Ghost {
-    case: &'static str,
-    resref: &'static str,
-    slot: i32,
-    ghosted: bool,
-}
-
-const fn ghost(case: &'static str, resref: &'static str, slot: i32, ghosted: bool) -> Ghost {
-    Ghost {
-        case,
-        resref,
-        slot,
-        ghosted,
-    }
-}
-
 const GHOSTED: bool = true;
 const NOT_GHOSTED: bool = false;
 
-const GHOSTS: [Ghost; 2] = [
-    ghost("a hand item", "sword", MAIN, GHOSTED),
-    ghost("boots", "boots", BOOTS, NOT_GHOSTED),
+const GHOSTS: [(&str, &str, i32, bool); 2] = [
+    ("a hand item", "sword", MAIN, GHOSTED),
+    ("boots", "boots", BOOTS, NOT_GHOSTED),
 ];
 
 /// When a ghost wears an item in a hand slot, the creature shall immediately give the item the ghost effect, and to an
@@ -40,13 +23,7 @@ const GHOSTS: [Ghost; 2] = [
 /// `ApplyGhostVfxToItem`]
 #[test]
 fn a_ghosts_hand_item_gets_the_ghost_effect_and_other_gear_not() {
-    for Ghost {
-        case,
-        resref,
-        slot,
-        ghosted,
-    } in GHOSTS
-    {
+    for (case, resref, slot, ghosted) in GHOSTS {
         let mut g = Bench::new();
         let c = g.stranger();
         g.w.creature_data_mut(c).controller.ghost = 1;
@@ -63,20 +40,9 @@ enum Wearer {
     Stranger,
 }
 
-/// The wearer, and whether its stealth gives the sword the stealth effect.
-struct Stealth {
-    case: &'static str,
-    wearer: Wearer,
-    marked: bool,
-}
-
-const fn stealth(case: &'static str, wearer: Wearer, marked: bool) -> Stealth {
-    Stealth { case, wearer, marked }
-}
-
-const STEALTH_ROWS: [Stealth; 2] = [
-    stealth("a party member", Wearer::Hero, true),
-    stealth("outside the party", Wearer::Stranger, false),
+const STEALTH_ROWS: [(&str, Wearer, bool); 2] = [
+    ("a party member", Wearer::Hero, true),
+    ("outside the party", Wearer::Stranger, false),
 ];
 
 /// When a stealthed member of the party wears an item in a hand slot, the creature shall immediately give the item the
@@ -84,7 +50,7 @@ const STEALTH_ROWS: [Stealth; 2] = [
 /// 0x006C1868..0x006C1881; `ApplyHandItemStealth`]
 #[test]
 fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
-    for Stealth { case, wearer, marked } in STEALTH_ROWS {
+    for (case, wearer, marked) in STEALTH_ROWS {
         let mut g = Bench::new();
         let c = match wearer {
             Wearer::Hero => g.w.hero(),
@@ -129,25 +95,14 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
     assert_eq!(started.count(), 1);
 }
 
-/// Whether the saved sword was in the active weapon set or a stowed one, and the ghost effects it has once put back.
-struct Loaded {
-    case: &'static str,
-    set: i32,
-    ghosts: usize,
-}
-
-const fn loaded(case: &'static str, set: i32, ghosts: usize) -> Loaded {
-    Loaded { case, set, ghosts }
-}
-
-const LOADED: [Loaded; 2] = [loaded("the active set", 0, 1), loaded("a stowed set", 1, 0)];
+const LOADED: [(&str, i32, usize); 2] = [("the active set", 0, 1), ("a stowed set", 1, 0)];
 
 /// When a saved sword is put back in a hand slot of a ghost's active weapon set, the creature shall immediately give it
 /// the ghost effect; an item of a stowed set runs no on-equip. [`CCCreature::OnItemEquipped` 0x006C16E0 at
 /// 0x006C1855..0x006C1893, 0x006C17CE; `Equipment` load 0x00797D10; `CCCreature::Load` 0x006BED8A, 0x006BEF69]
 #[test]
 fn a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
-    for Loaded { case, set, ghosts } in LOADED {
+    for (case, set, ghosts) in LOADED {
         let mut g = Bench::new();
         let c = g.stranger();
         g.w.creature_data_mut(c).controller.ghost = 1;

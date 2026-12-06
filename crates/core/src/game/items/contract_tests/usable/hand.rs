@@ -81,23 +81,12 @@ fn armed(g: &mut Bench, stat: Stat, main: Option<i32>, off: Option<i32>) -> (u32
     (c, sword)
 }
 
-/// A hand a script asks about, and whose weapon answers.
-struct Asked {
-    case: &'static str,
-    hand: i32,
-    from: i32,
-}
-
-const fn asked(case: &'static str, hand: i32, from: i32) -> Asked {
-    Asked { case, hand, from }
-}
-
-const ASKED: [Asked; 5] = [
-    asked("hand 1", 1, MAIN_CELL),
-    asked("hand 0", 0, OFF_CELL),
-    asked("hand 2", 2, OFF_CELL),
-    asked("hand minus 1", -1, OFF_CELL),
-    asked("hand 100", 100, OFF_CELL),
+const ASKED: [(&str, i32, i32); 5] = [
+    ("hand 1", 1, MAIN_CELL),
+    ("hand 0", 0, OFF_CELL),
+    ("hand 2", 2, OFF_CELL),
+    ("hand minus 1", -1, OFF_CELL),
+    ("hand 100", 100, OFF_CELL),
 ];
 
 /// When a script asks a creature's weapon stat for hand 1, the item script commands shall immediately answer the main
@@ -109,7 +98,7 @@ const ASKED: [Asked; 5] = [
 #[test]
 fn hand_1_is_the_main_hand_and_any_other_hand_the_off_hand() {
     for stat in STATS {
-        for Asked { case, hand, from } in ASKED {
+        for (case, hand, from) in ASKED {
             let mut g = Bench::new();
             let (c, _) = armed(&mut g, stat, Some(MAIN_CELL), Some(OFF_CELL));
             assert_eq!(stat.ask(&mut g, c, c, hand), [stat.answer(Some(from))], "{case}");
@@ -125,27 +114,15 @@ enum Put {
     OffHand,
 }
 
-/// Where the sword is put, the hand asked, and the answer (none for 0).
-struct Empty {
-    case: &'static str,
-    put: Put,
-    hand: i32,
-    cell: Option<i32>,
-}
-
-const fn empty(case: &'static str, put: Put, hand: i32, cell: Option<i32>) -> Empty {
-    Empty { case, put, hand, cell }
-}
-
-const EMPTY: [Empty; 8] = [
-    empty("no weapon, hand 1", Put::Nowhere, 1, None),
-    empty("no weapon, hand 0", Put::Nowhere, 0, None),
-    empty("no weapon, hand 2", Put::Nowhere, 2, None),
-    empty("no weapon, minus 1", Put::Nowhere, -1, None),
-    empty("main hand alone, off", Put::MainHand, 0, None),
-    empty("main hand alone, main", Put::MainHand, 1, Some(MAIN_CELL)),
-    empty("off hand alone, main", Put::OffHand, 1, None),
-    empty("off hand alone, off", Put::OffHand, 0, Some(MAIN_CELL)),
+const EMPTY: [(&str, Put, i32, Option<i32>); 8] = [
+    ("no weapon, hand 1", Put::Nowhere, 1, None),
+    ("no weapon, hand 0", Put::Nowhere, 0, None),
+    ("no weapon, hand 2", Put::Nowhere, 2, None),
+    ("no weapon, minus 1", Put::Nowhere, -1, None),
+    ("main hand alone, off", Put::MainHand, 0, None),
+    ("main hand alone, main", Put::MainHand, 1, Some(MAIN_CELL)),
+    ("off hand alone, main", Put::OffHand, 1, None),
+    ("off hand alone, off", Put::OffHand, 0, Some(MAIN_CELL)),
 ];
 
 /// When a script asks a creature's weapon stat for a hand that holds no item, the item script commands shall immediately
@@ -154,7 +131,7 @@ const EMPTY: [Empty; 8] = [
 #[test]
 fn an_empty_hand_answers_0() {
     for stat in STATS {
-        for Empty { case, put, hand, cell } in EMPTY {
+        for (case, put, hand, cell) in EMPTY {
             let mut g = Bench::new();
             stat.set_cell(&mut g, LONGSWORD_BASE, Some(MAIN_CELL));
             let c = g.stranger();
@@ -258,28 +235,11 @@ enum Party {
     Bare,
 }
 
-/// The attacker and the target the script names, and the answer for hand 1.
-struct Against {
-    case: &'static str,
-    attacker: Party,
-    target: Party,
-    cell: Option<i32>,
-}
-
-const fn against(case: &'static str, attacker: Party, target: Party, cell: Option<i32>) -> Against {
-    Against {
-        case,
-        attacker,
-        target,
-        cell,
-    }
-}
-
-const AGAINST: [Against; 4] = [
-    against("armed against bare", Party::Armed, Party::Bare, Some(MAIN_CELL)),
-    against("armed against itself", Party::Armed, Party::Armed, Some(MAIN_CELL)),
-    against("bare against armed", Party::Bare, Party::Armed, None),
-    against("bare against bare", Party::Bare, Party::Bare, None),
+const AGAINST: [(&str, Party, Party, Option<i32>); 4] = [
+    ("armed against bare", Party::Armed, Party::Bare, Some(MAIN_CELL)),
+    ("armed against itself", Party::Armed, Party::Armed, Some(MAIN_CELL)),
+    ("bare against armed", Party::Bare, Party::Armed, None),
+    ("bare against bare", Party::Bare, Party::Bare, None),
 ];
 
 /// When a script asks GetWeaponArmorPenetration, the item script commands shall immediately answer the first object's
@@ -287,13 +247,7 @@ const AGAINST: [Against; 4] = [
 /// 0x0066A3DC, 0x0066A4F7, 0x0066A53F; `CCCreature::GetHandWeaponArmourPenetration` 0x006A87E0]
 #[test]
 fn armour_penetration_reads_the_first_objects_hand_whoever_the_target_is() {
-    for Against {
-        case,
-        attacker,
-        target,
-        cell,
-    } in AGAINST
-    {
+    for (case, attacker, target, cell) in AGAINST {
         let mut g = Bench::new();
         let (armed_one, _) = armed(&mut g, Stat::ArmourPenetration, Some(MAIN_CELL), Some(OFF_CELL));
         let bare = g.stranger();
@@ -349,20 +303,10 @@ enum Named {
     NoObject,
 }
 
-/// The object named and what is pushed.
-struct Rating {
-    case: &'static str,
-    named: Named,
-}
-
-const fn rating(case: &'static str, named: Named) -> Rating {
-    Rating { case, named }
-}
-
-const RATINGS: [Rating; 3] = [
-    rating("a row with no cell", Named::ItemWithoutCell),
-    rating("a creature", Named::Creature),
-    rating("no object", Named::NoObject),
+const RATINGS: [(&str, Named); 3] = [
+    ("a row with no cell", Named::ItemWithoutCell),
+    ("a creature", Named::Creature),
+    ("no object", Named::NoObject),
 ];
 
 /// When GetItemAttackRating is run on an object that is no item or an item whose base item row has no CombatRating cell,
@@ -370,7 +314,7 @@ const RATINGS: [Rating; 3] = [
 /// 0x0065E270; `GetItemById` 0x005D5870]
 #[test]
 fn an_attack_rating_without_a_cell_or_an_item_is_0() {
-    for Rating { case, named } in RATINGS {
+    for (case, named) in RATINGS {
         let (mut g, c, _, unrated) = rated_game();
         // A row of the creature's id would hold a rating, if the creature's id were read as a row.
         g.data.floats.insert((BITM_BASE, "combatrating".into(), c as i32), 8.0);
@@ -383,40 +327,17 @@ fn an_attack_rating_without_a_cell_or_an_item_is_0() {
     }
 }
 
-/// A template and its base item's PiercingType cell (none for no cell).
-struct Piercing {
-    case: &'static str,
-    resref: &'static str,
-    cell: Option<i32>,
-    answer: i32,
-}
-
-const fn piercing(case: &'static str, resref: &'static str, cell: Option<i32>, answer: i32) -> Piercing {
-    Piercing {
-        case,
-        resref,
-        cell,
-        answer,
-    }
-}
-
-const PIERCINGS: [Piercing; 3] = [
-    piercing("a blade", "sword", Some(1), 1),
-    piercing("a maul", "greatsword", Some(2), 2),
-    piercing("no cell", "shield", None, 0),
+const PIERCINGS: [(&str, &str, Option<i32>, i32); 3] = [
+    ("a blade", "sword", Some(1), 1),
+    ("a maul", "greatsword", Some(2), 2),
+    ("no cell", "shield", None, 0),
 ];
 
 /// When an item's piercing type is asked, the item shall immediately answer its base item's PiercingType, 0 where the row
 /// has no cell. [`CCItem::GetPiercingType` 0x007532A0 at 0x007532AB, 0x007532C5]
 #[test]
 fn an_items_piercing_type_is_its_base_items_cell() {
-    for Piercing {
-        case,
-        resref,
-        cell,
-        answer,
-    } in PIERCINGS
-    {
+    for (case, resref, cell, answer) in PIERCINGS {
         let mut g = Bench::new();
         let item = g.loose(resref);
         let base = g.data(item).base_item;

@@ -41,21 +41,8 @@ fn answer(d: &Sheets, item: &ItemView, creature: Option<(&Member, bool)>) -> Str
 /// Both lines of [`DEMANDING_BASE`], each met.
 const BOTH_MET: &str = "1;Requires: 12 Strength;1;Requires: 10 ?(Dex);";
 
-/// A base item and the lines for no creature.
-struct Plain {
-    case: &'static str,
-    base: i32,
-    text: &'static str,
-}
-
-const fn plain(case: &'static str, base: i32, text: &'static str) -> Plain {
-    Plain { case, base, text }
-}
-
-const PLAINS: [Plain; 2] = [
-    plain("two requirements", DEMANDING_BASE, BOTH_MET),
-    plain("none", PLAIN_BASE, ""),
-];
+const PLAINS: [(&str, i32, &str); 2] =
+    [("two requirements", DEMANDING_BASE, BOTH_MET), ("none", PLAIN_BASE, "")];
 
 /// When the interface asks GetItemRequirements for an item and no creature, the item shall immediately answer one line
 /// "1;Requires: <value> <name>;" for each requirement. [`GuiFSCommand:: GetItemRequirements` 0x00715440 at
@@ -63,7 +50,7 @@ const PLAINS: [Plain; 2] = [
 /// Lodged here, the interface's at its rollout.
 #[test]
 fn each_requirement_is_a_line_with_its_value_and_its_property() {
-    for Plain { case, base, text } in PLAINS {
+    for (case, base, text) in PLAINS {
         assert_eq!(answer(&sheets(), &item(base, &[], 0), None), text, "{case}");
     }
 }
@@ -148,27 +135,12 @@ fn a_requirement_is_met_as_the_creatures_rule_says() {
     }
 }
 
-/// An item's properties, whether a creature is asked about, and the lines.
-struct Restrictions {
-    case: &'static str,
-    with_creature: bool,
-    text: &'static str,
-}
-
-const fn restrictions(case: &'static str, with_creature: bool, text: &'static str) -> Restrictions {
-    Restrictions {
-        case,
-        with_creature,
-        text,
-    }
-}
-
 const WITH_CREATURE: bool = true;
 const WITHOUT_CREATURE: bool = false;
 
-const RESTRICTIONS: [Restrictions; 2] = [
-    restrictions("no creature", WITHOUT_CREATURE, "1;?(Lbl);1;Mages only;"),
-    restrictions("a creature", WITH_CREATURE, "0;?(Lbl);1;Mages only;"),
+const RESTRICTIONS: [(&str, bool, &str); 2] = [
+    ("no creature", WITHOUT_CREATURE, "1;?(Lbl);1;Mages only;"),
+    ("a creature", WITH_CREATURE, "0;?(Lbl);1;Mages only;"),
 ];
 
 /// When the interface asks GetItemRequirements for an item, the item shall immediately answer a line "<ok>;<name>;" for
@@ -177,12 +149,7 @@ const RESTRICTIONS: [Restrictions; 2] = [
 /// Lodged here, the interface's at its rollout.
 #[test]
 fn each_restriction_is_a_line_with_its_scripts_answer() {
-    for Restrictions {
-        case,
-        with_creature,
-        text,
-    } in RESTRICTIONS
-    {
+    for (case, with_creature, text) in RESTRICTIONS {
         let staff = item(PLAIN_BASE, &[NOT_A_RESTRICTION, 501, RESTRICTION_PROPERTY], 0);
         let hero = member("hero", &[]);
         let creature = with_creature.then_some((&hero, POOL));
@@ -203,22 +170,10 @@ fn without_the_itemprps_table_no_restriction_is_listed() {
     assert_eq!(answer(&d, &staff, Some((&dog, POOL))), CANNOT_EQUIP_ON_CREATURE);
 }
 
-/// The id globals.gda gives the ignoring property, the property an item holds, and the lines for no creature.
-struct Ignores {
-    case: &'static str,
-    cell: f32,
-    held: i32,
-    text: &'static str,
-}
-
-const fn ignores(case: &'static str, cell: f32, held: i32, text: &'static str) -> Ignores {
-    Ignores { case, cell, held, text }
-}
-
-const IGNORES_ROWS: [Ignores; 3] = [
-    ignores("the shipped id", IGNORES as f32, IGNORES, ""),
-    ignores("another id, held", 7.0, 7, ""),
-    ignores("another id, the shipped one", 7.0, IGNORES, BOTH_MET),
+const IGNORES_ROWS: [(&str, f32, i32, &str); 3] = [
+    ("the shipped id", IGNORES as f32, IGNORES, ""),
+    ("another id, held", 7.0, 7, ""),
+    ("another id, the shipped one", 7.0, IGNORES, BOTH_MET),
 ];
 
 /// When the interface asks GetItemRequirements for an item that holds the ignoring property, the item shall immediately
@@ -227,7 +182,7 @@ const IGNORES_ROWS: [Ignores; 3] = [
 /// Lodged here, the interface's at its rollout.
 #[test]
 fn an_item_with_the_ignoring_property_lists_no_requirement() {
-    for Ignores { case, cell, held, text } in IGNORES_ROWS {
+    for (case, cell, held, text) in IGNORES_ROWS {
         let mut d = sheets();
         set_ignore_global(&mut d, cell);
         assert_eq!(answer(&d, &item(DEMANDING_BASE, &[held], 0), None), text, "{case}");

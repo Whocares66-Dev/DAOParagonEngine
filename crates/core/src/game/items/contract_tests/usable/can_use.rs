@@ -4,25 +4,14 @@
 use super::*;
 use crate::game::items::can_use::NO_ITEM_ABILITY;
 
-/// An item state and the answer the script command gives for it.
-struct Asked {
-    case: &'static str,
-    damaged: bool,
-    answer: i32,
-}
-
-const fn asked(case: &'static str, damaged: bool, answer: i32) -> Asked {
-    Asked { case, damaged, answer }
-}
-
-const ASKED: [Asked; 2] = [asked("a whole item", WHOLE, 1), asked("a damaged item", DAMAGED, 0)];
+const ASKED: [(&str, bool, i32); 2] = [("a whole item", WHOLE, 1), ("a damaged item", DAMAGED, 0)];
 
 /// When CanUseItem is run with a creature and an item, the item script commands shall immediately push 1 where the
 /// creature can use the item and 0 where it cannot. [`ScriptCommand::CANUSEITEM` 0x00665710 at 0x00665726, 0x0066574A,
 /// 0x00665782, 0x00665796; `CCCreature::ForScript_CanUseItem` 0x006AE8B0 at 0x006AE905]
 #[test]
 fn can_use_item_pushes_whether_the_creature_can_use_the_item() {
-    for Asked { case, damaged, answer } in ASKED {
+    for (case, damaged, answer) in ASKED {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.data(item).damaged = damaged;
@@ -44,23 +33,12 @@ enum Cell {
 /// The id no object has (an id the interface's movie names that is not in the world).
 const NO_SUCH_OBJECT: u32 = 999_999;
 
-/// A pair of arguments for CanUseItem, creature first: the object each names.
-struct Misfit {
-    case: &'static str,
-    first: Cell,
-    second: Cell,
-}
-
-const fn misfit(case: &'static str, first: Cell, second: Cell) -> Misfit {
-    Misfit { case, first, second }
-}
-
-const MISFITS: [Misfit; 5] = [
-    misfit("no creature", Cell::Missing, Cell::Item),
-    misfit("a placeable", Cell::Placeable, Cell::Item),
-    misfit("an item", Cell::Item, Cell::Item),
-    misfit("no item", Cell::Creature, Cell::Missing),
-    misfit("a creature", Cell::Creature, Cell::Creature),
+const MISFITS: [(&str, Cell, Cell); 5] = [
+    ("no creature", Cell::Missing, Cell::Item),
+    ("a placeable", Cell::Placeable, Cell::Item),
+    ("an item", Cell::Item, Cell::Item),
+    ("no item", Cell::Creature, Cell::Missing),
+    ("a creature", Cell::Creature, Cell::Creature),
 ];
 
 /// If CanUseItem is given a first object that is no creature or a second that is no item, then the item script commands
@@ -84,7 +62,7 @@ fn can_use_item_with_an_object_that_does_not_fit_pushes_0_and_runs_no_restrictio
     ];
     ops.extend(sets_can_use(c, 1));
     g.scripts.add("cond_500", ops);
-    for Misfit { case, first, second } in MISFITS {
+    for (case, first, second) in MISFITS {
         let object = |cell| match cell {
             Cell::Creature => c,
             Cell::Hero => g.w.hero(),
@@ -118,33 +96,14 @@ const CANNOT_CHANGE: bool = false;
 /// An item ability that is one (abi_base row).
 const ABILITY: i32 = 11_106;
 
-/// An item's ability, whether its creature may change its equipment, its quickbar, and the answer.
-struct Lock {
-    case: &'static str,
-    ability: i32,
-    can_change: bool,
-    bar: Bar,
-    usable: bool,
-}
-
-const fn lock(case: &'static str, ability: i32, can_change: bool, bar: Bar, usable: bool) -> Lock {
-    Lock {
-        case,
-        ability,
-        can_change,
-        bar,
-        usable,
-    }
-}
-
-const LOCKS: [Lock; 7] = [
-    lock("an ability", ABILITY, CANNOT_CHANGE, Bar::Locked, REFUSED),
-    lock("ability 0", 0, CANNOT_CHANGE, Bar::Locked, REFUSED),
-    lock("a negative ability", -1, CANNOT_CHANGE, Bar::Locked, REFUSED),
-    lock("no ability", NO_ITEM_ABILITY, CANNOT_CHANGE, Bar::Locked, USABLE),
-    lock("may change", ABILITY, CAN_CHANGE, Bar::Locked, USABLE),
-    lock("no party data", ABILITY, CANNOT_CHANGE, Bar::Missing, USABLE),
-    lock("unlocked bar", ABILITY, CANNOT_CHANGE, Bar::Unlocked, USABLE),
+const LOCKS: [(&str, i32, bool, Bar, bool); 7] = [
+    ("an ability", ABILITY, CANNOT_CHANGE, Bar::Locked, REFUSED),
+    ("ability 0", 0, CANNOT_CHANGE, Bar::Locked, REFUSED),
+    ("a negative ability", -1, CANNOT_CHANGE, Bar::Locked, REFUSED),
+    ("no ability", NO_ITEM_ABILITY, CANNOT_CHANGE, Bar::Locked, USABLE),
+    ("may change", ABILITY, CAN_CHANGE, Bar::Locked, USABLE),
+    ("no party data", ABILITY, CANNOT_CHANGE, Bar::Missing, USABLE),
+    ("unlocked bar", ABILITY, CANNOT_CHANGE, Bar::Unlocked, USABLE),
 ];
 
 /// When CanUseItem is asked of a creature that may not change its equipment and whose quickbar is locked, the creature
@@ -152,14 +111,7 @@ const LOCKS: [Lock; 7] = [
 /// 0x006AE916, 0x006AE91B, 0x006AE92A, 0x006AE93B, 0x006AE94D]
 #[test]
 fn a_locked_quickbar_keeps_a_creature_from_an_item_with_an_ability() {
-    for Lock {
-        case,
-        ability,
-        can_change,
-        bar,
-        usable,
-    } in LOCKS
-    {
+    for (case, ability, can_change, bar, usable) in LOCKS {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.w.creature_data_mut(c).gear.can_change_equipment = can_change;
@@ -178,32 +130,15 @@ fn a_locked_quickbar_keeps_a_creature_from_an_item_with_an_ability() {
     }
 }
 
-/// A creature's tag, the item's EquippableSlots mask, and the answer.
-struct Fit {
-    case: &'static str,
-    tag: &'static str,
-    slots: i32,
-    usable: bool,
-}
-
-const fn fit(case: &'static str, tag: &'static str, slots: i32, usable: bool) -> Fit {
-    Fit {
-        case,
-        tag,
-        slots,
-        usable,
-    }
-}
-
 /// The armour slot's bit (inventory slot 4), among the slots every creature has in [`sheets`] and not among the dog's.
 const ARMOUR_SLOT_BIT: i32 = 1 << 4;
 
-const FITS: [Fit; 5] = [
-    fit("armour on a person", "gen00fl_alistair", ARMOUR_SLOT_BIT, USABLE),
-    fit("armour on a dog", "dog", ARMOUR_SLOT_BIT, REFUSED),
-    fit("no slot at all", "dog", 0, USABLE),
-    fit("a slot nobody has", "gen00fl_alistair", 0x200, REFUSED),
-    fit("one of two slots", "gen00fl_alistair", 0x202, USABLE),
+const FITS: [(&str, &str, i32, bool); 5] = [
+    ("armour on a person", "gen00fl_alistair", ARMOUR_SLOT_BIT, USABLE),
+    ("armour on a dog", "dog", ARMOUR_SLOT_BIT, REFUSED),
+    ("no slot at all", "dog", 0, USABLE),
+    ("a slot nobody has", "gen00fl_alistair", 0x200, REFUSED),
+    ("one of two slots", "gen00fl_alistair", 0x202, USABLE),
 ];
 
 /// When CanUseItem is asked of a creature, the creature shall immediately refuse an item with equippable slots none of
@@ -211,13 +146,7 @@ const FITS: [Fit; 5] = [
 /// `HasEquippableSlotMatch` 0x0069F110]
 #[test]
 fn an_item_needs_a_slot_the_creatures_layout_has() {
-    for Fit {
-        case,
-        tag,
-        slots,
-        usable,
-    } in FITS
-    {
+    for (case, tag, slots, usable) in FITS {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.w.get_mut(c).unwrap().tag = tag.into();
@@ -238,33 +167,14 @@ enum Held {
     Last,
 }
 
-/// A stack's size, the places other creatures hold, the asking creature's own place, and the answer.
-struct Places {
-    case: &'static str,
-    stack: i32,
-    others: u32,
-    held: Held,
-    usable: bool,
-}
-
-const fn places(case: &'static str, stack: i32, others: u32, held: Held, usable: bool) -> Places {
-    Places {
-        case,
-        stack,
-        others,
-        held,
-        usable,
-    }
-}
-
-const PLACES: [Places; 7] = [
-    places("no place held", 1, 0, Held::Not, USABLE),
-    places("fewer places than items", 3, 2, Held::Not, USABLE),
-    places("places fill the stack", 2, 2, Held::Not, REFUSED),
-    places("one place fills one", 1, 1, Held::Not, REFUSED),
-    places("more places than items", 1, 2, Held::Not, REFUSED),
-    places("a holder, last", 2, 1, Held::Last, USABLE),
-    places("a holder, first", 2, 1, Held::First, USABLE),
+const PLACES: [(&str, i32, u32, Held, bool); 7] = [
+    ("no place held", 1, 0, Held::Not, USABLE),
+    ("fewer places than items", 3, 2, Held::Not, USABLE),
+    ("places fill the stack", 2, 2, Held::Not, REFUSED),
+    ("one place fills one", 1, 1, Held::Not, REFUSED),
+    ("more places than items", 1, 2, Held::Not, REFUSED),
+    ("a holder, last", 2, 1, Held::Last, USABLE),
+    ("a holder, first", 2, 1, Held::First, USABLE),
 ];
 
 /// When CanUseItem is asked of a creature, the creature shall immediately refuse an item whose stack is used in full by
@@ -272,14 +182,7 @@ const PLACES: [Places; 7] = [
 /// 0x006AEBDD..0x006AEC0A; `CCItem::GetReservationCount` 0x006A9600, `HasReservation` 0x006AE360]
 #[test]
 fn a_stack_used_in_full_by_others_is_free_only_to_a_creature_holding_a_place() {
-    for Places {
-        case,
-        stack,
-        others,
-        held,
-        usable,
-    } in PLACES
-    {
+    for (case, stack, others, held, usable) in PLACES {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         let mut list: Vec<u32> = (0..others).map(|n| c + 1000 + n).collect();

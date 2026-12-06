@@ -72,27 +72,16 @@ enum Raised {
     ImpactOnly,
 }
 
-/// A hand's result and what it raises.
-struct Landed {
-    case: &'static str,
-    result: i32,
-    raised: Raised,
-}
-
-const fn landed(case: &'static str, result: i32, raised: Raised) -> Landed {
-    Landed { case, result, raised }
-}
-
-const RESULTS: [Landed; 2] = [
-    landed("no result", NO_RESULT, Raised::Nothing),
-    landed("a miss", RESULT_MISS, Raised::ImpactOnly),
+const RESULTS: [(&str, i32, Raised); 2] = [
+    ("no result", NO_RESULT, Raised::Nothing),
+    ("a miss", RESULT_MISS, Raised::ImpactOnly),
 ];
 
 /// When a hand's blow has no result, the creature shall raise no event; for a miss it shall raise ATTACK_IMPACT and no
 /// on-hit event. [`CCCreature::RaiseAttackImpact` 0x006A6080 at 0x006A60C3, 0x006A6171]
 #[test]
 fn a_blow_without_a_result_raises_nothing_and_a_miss_only_the_impact() {
-    for Landed { case, result, raised } in RESULTS {
+    for (case, result, raised) in RESULTS {
         let mut g = usable_game();
         let (c, d, _, _) = blow_scene(&mut g);
         let kinds: Vec<i32> = struck(&mut g, c, d, &one_blow(result, d, MAIN_SWING))
@@ -148,36 +137,17 @@ enum Weapon {
     Nobody,
 }
 
-/// What the attacker holds besides its sword, which swing, and the weapon whose on-hit events are raised.
-struct Side {
-    case: &'static str,
-    bite: bool,
-    dagger: bool,
-    left: bool,
-    weapon: Weapon,
-}
-
-const fn side(case: &'static str, bite: bool, dagger: bool, left: bool, weapon: Weapon) -> Side {
-    Side {
-        case,
-        bite,
-        dagger,
-        left,
-        weapon,
-    }
-}
-
 const HAS_BITE: bool = true;
 const NO_BITE: bool = false;
 const HAS_DAGGER: bool = true;
 const NO_DAGGER: bool = false;
 
-const SIDES: [Side; 5] = [
-    side("the main hand's", NO_BITE, NO_DAGGER, MAIN_SWING, Weapon::Sword),
-    side("left, empty hand", NO_BITE, NO_DAGGER, LEFT_SWING, Weapon::Nobody),
-    side("left, a dagger", NO_BITE, HAS_DAGGER, LEFT_SWING, Weapon::Dagger),
-    side("a bite first", HAS_BITE, NO_DAGGER, MAIN_SWING, Weapon::Bite),
-    side("a bite first, left", HAS_BITE, NO_DAGGER, LEFT_SWING, Weapon::Bite),
+const SIDES: [(&str, bool, bool, bool, Weapon); 5] = [
+    ("the main hand's", NO_BITE, NO_DAGGER, MAIN_SWING, Weapon::Sword),
+    ("left, empty hand", NO_BITE, NO_DAGGER, LEFT_SWING, Weapon::Nobody),
+    ("left, a dagger", NO_BITE, HAS_DAGGER, LEFT_SWING, Weapon::Dagger),
+    ("a bite first", HAS_BITE, NO_DAGGER, MAIN_SWING, Weapon::Bite),
+    ("a bite first, left", HAS_BITE, NO_DAGGER, LEFT_SWING, Weapon::Bite),
 ];
 
 /// When a hand's blow lands, the creature shall raise the on-hit events of the bite slot's item, else of the main hand's
@@ -185,14 +155,7 @@ const SIDES: [Side; 5] = [
 /// 0x006A61A1..0x006A61BE, 0x006A61C7]
 #[test]
 fn the_weapon_is_the_bite_slots_item_else_the_hand_of_the_swings_side() {
-    for Side {
-        case,
-        bite,
-        dagger,
-        left,
-        weapon,
-    } in SIDES
-    {
+    for (case, bite, dagger, left, weapon) in SIDES {
         let mut g = usable_game();
         let (c, d, sword, robe) = blow_scene(&mut g);
         let bite_item = given_on_hit(&mut g, c, "sword", DAGGER_POWER);

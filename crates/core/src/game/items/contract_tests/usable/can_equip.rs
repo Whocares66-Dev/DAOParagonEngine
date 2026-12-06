@@ -120,32 +120,13 @@ fn a_slot_not_in_the_items_mask_takes_nothing() {
     }
 }
 
-/// An occupant of the main hand, the item asked about, the slot asked and the answer.
-struct Occupied {
-    case: &'static str,
-    irremovable: bool,
-    damaged: bool,
-    asked: i32,
-    reason: u8,
-}
-
-const fn occupied(case: &'static str, irremovable: bool, damaged: bool, asked: i32, reason: u8) -> Occupied {
-    Occupied {
-        case,
-        irremovable,
-        damaged,
-        asked,
-        reason,
-    }
-}
-
-const OCCUPIED: [Occupied; 6] = [
-    occupied("irremovable", IRREMOVABLE, WHOLE, MAIN, EQUIP_NO),
-    occupied("the other hand", IRREMOVABLE, WHOLE, OFF_HAND, EQUIP_OK),
-    occupied("irremovable, damaged", IRREMOVABLE, DAMAGED, MAIN, EQUIP_NO),
-    occupied("other hand, damaged", IRREMOVABLE, DAMAGED, OFF_HAND, EQUIP_UNUSABLE),
-    occupied("removable, damaged", REMOVABLE, DAMAGED, MAIN, EQUIP_UNUSABLE),
-    occupied("removable", REMOVABLE, WHOLE, MAIN, EQUIP_OK),
+const OCCUPIED: [(&str, bool, bool, i32, u8); 6] = [
+    ("irremovable", IRREMOVABLE, WHOLE, MAIN, EQUIP_NO),
+    ("the other hand", IRREMOVABLE, WHOLE, OFF_HAND, EQUIP_OK),
+    ("irremovable, damaged", IRREMOVABLE, DAMAGED, MAIN, EQUIP_NO),
+    ("other hand, damaged", IRREMOVABLE, DAMAGED, OFF_HAND, EQUIP_UNUSABLE),
+    ("removable, damaged", REMOVABLE, DAMAGED, MAIN, EQUIP_UNUSABLE),
+    ("removable", REMOVABLE, WHOLE, MAIN, EQUIP_OK),
 ];
 
 /// When a slot is asked whether it takes an item, the creature shall immediately answer 0 where the slot holds an
@@ -153,14 +134,7 @@ const OCCUPIED: [Occupied; 6] = [
 /// at 0x006AF695, 0x006AF6CA]
 #[test]
 fn an_irremovable_occupant_refuses_before_the_use_test() {
-    for Occupied {
-        case,
-        irremovable,
-        damaged,
-        asked,
-        reason: want,
-    } in OCCUPIED
-    {
+    for (case, irremovable, damaged, asked, want) in OCCUPIED {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let occupant = g.loose("light");
@@ -172,40 +146,17 @@ fn an_irremovable_occupant_refuses_before_the_use_test() {
     }
 }
 
-/// An item, whether the off hand's occupant is irremovable, and the answer for the main hand.
-struct OffHand {
-    case: &'static str,
-    resref: &'static str,
-    irremovable: bool,
-    reason: u8,
-}
-
-const fn off_hand(case: &'static str, resref: &'static str, irremovable: bool, reason: u8) -> OffHand {
-    OffHand {
-        case,
-        resref,
-        irremovable,
-        reason,
-    }
-}
-
-const OFF_HANDS: [OffHand; 3] = [
-    off_hand("two-hander, irremovable", "two_hander", IRREMOVABLE, EQUIP_NO),
-    off_hand("one-hander, irremovable", "light", IRREMOVABLE, EQUIP_OK),
-    off_hand("two-hander, removable", "two_hander", REMOVABLE, EQUIP_OK),
+const OFF_HANDS: [(&str, &str, bool, u8); 3] = [
+    ("two-hander, irremovable", "two_hander", IRREMOVABLE, EQUIP_NO),
+    ("one-hander, irremovable", "light", IRREMOVABLE, EQUIP_OK),
+    ("two-hander, removable", "two_hander", REMOVABLE, EQUIP_OK),
 ];
 
 /// When the main hand is asked whether it takes a two-handed item, the creature shall immediately answer 0 where the off
 /// hand holds an irremovable item. [`CCCreature::CanEquipItemInSlot` 0x006AF630 at 0x006AF6C6]
 #[test]
 fn a_two_hander_is_barred_by_an_irremovable_off_hand() {
-    for OffHand {
-        case,
-        resref,
-        irremovable,
-        reason: want,
-    } in OFF_HANDS
-    {
+    for (case, resref, irremovable, want) in OFF_HANDS {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let off = g.loose("light");
@@ -216,34 +167,18 @@ fn a_two_hander_is_barred_by_an_irremovable_off_hand() {
     }
 }
 
-/// A slot asked about a damaged light one-hander, and the answer.
-struct Broken {
-    case: &'static str,
-    slot: i32,
-    reason: u8,
-}
-
-const fn broken(case: &'static str, slot: i32, reason: u8) -> Broken {
-    Broken { case, slot, reason }
-}
-
-const BROKEN: [Broken; 4] = [
-    broken("main hand", MAIN, EQUIP_UNUSABLE),
-    broken("off hand", OFF_HAND, EQUIP_UNUSABLE),
-    broken("outside the mask", AMMO, EQUIP_NO),
-    broken("any slot", ANY_SLOT, EQUIP_NO),
+const BROKEN: [(&str, i32, u8); 4] = [
+    ("main hand", MAIN, EQUIP_UNUSABLE),
+    ("off hand", OFF_HAND, EQUIP_UNUSABLE),
+    ("outside the mask", AMMO, EQUIP_NO),
+    ("any slot", ANY_SLOT, EQUIP_NO),
 ];
 
 /// When a slot is asked whether it takes an item the creature cannot use, the creature shall immediately answer 2 for
 /// each slot the item's mask has. [`CCCreature::CanEquipItemInSlot` 0x006AF630 at 0x006AF6DA; `CanUseItem` 0x006AE8B0]
 #[test]
 fn an_unusable_item_is_2_in_any_slot_its_mask_has() {
-    for Broken {
-        case,
-        slot,
-        reason: want,
-    } in BROKEN
-    {
+    for (case, slot, want) in BROKEN {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let item = g.loose("light");
@@ -252,37 +187,18 @@ fn an_unusable_item_is_2_in_any_slot_its_mask_has() {
     }
 }
 
-/// Whether the creature is of the pool, the item and the slot, and the answer.
-struct Heavy {
-    case: &'static str,
-    in_pool: bool,
-    resref: &'static str,
-    slot: i32,
-    reason: u8,
-}
-
-const fn heavy(case: &'static str, in_pool: bool, resref: &'static str, slot: i32, reason: u8) -> Heavy {
-    Heavy {
-        case,
-        in_pool,
-        resref,
-        slot,
-        reason,
-    }
-}
-
 const IN_POOL: bool = true;
 const OUTSIDE_POOL: bool = false;
 
-const HEAVIES: [Heavy; 8] = [
-    heavy("outside the pool", OUTSIDE_POOL, "heavy", OFF_HAND, EQUIP_OK),
-    heavy("both hands, heavy", IN_POOL, "heavy", OFF_HAND, EQUIP_UNUSABLE),
-    heavy("the main hand", IN_POOL, "heavy", MAIN, EQUIP_OK),
-    heavy("a light one-hander", IN_POOL, "light", OFF_HAND, EQUIP_OK),
-    heavy("IsHeavy 0", IN_POOL, "heavy_zero", OFF_HAND, EQUIP_OK),
-    heavy("no IsHeavy cell", IN_POOL, "heavy_unknown", OFF_HAND, EQUIP_OK),
-    heavy("more than the hands", IN_POOL, "heavy_ranged", OFF_HAND, EQUIP_OK),
-    heavy("no slots cell", IN_POOL, "heavy_no_slots", OFF_HAND, EQUIP_NO),
+const HEAVIES: [(&str, bool, &str, i32, u8); 8] = [
+    ("outside the pool", OUTSIDE_POOL, "heavy", OFF_HAND, EQUIP_OK),
+    ("both hands, heavy", IN_POOL, "heavy", OFF_HAND, EQUIP_UNUSABLE),
+    ("the main hand", IN_POOL, "heavy", MAIN, EQUIP_OK),
+    ("a light one-hander", IN_POOL, "light", OFF_HAND, EQUIP_OK),
+    ("IsHeavy 0", IN_POOL, "heavy_zero", OFF_HAND, EQUIP_OK),
+    ("no IsHeavy cell", IN_POOL, "heavy_unknown", OFF_HAND, EQUIP_OK),
+    ("more than the hands", IN_POOL, "heavy_ranged", OFF_HAND, EQUIP_OK),
+    ("no slots cell", IN_POOL, "heavy_no_slots", OFF_HAND, EQUIP_NO),
 ];
 
 /// When the off hand is asked whether it takes a heavy item that fits exactly the two hands, the creature shall
@@ -290,14 +206,7 @@ const HEAVIES: [Heavy; 8] = [
 /// 0x006AF6F1..0x006AF740; `CItem::IsHeavyOneHanded` 0x00A664E0 at 0x00A66503, 0x00A6652C, 0x00A66534]
 #[test]
 fn a_heavy_one_hander_is_not_for_the_off_hand_of_a_pool_member_without_the_talent() {
-    for Heavy {
-        case,
-        in_pool,
-        resref,
-        slot,
-        reason: want,
-    } in HEAVIES
-    {
+    for (case, in_pool, resref, slot, want) in HEAVIES {
         let mut g = can_equip_game(Some(TALENT));
         let c = if in_pool { pool_member(&mut g) } else { g.stranger() };
         let item = g.loose(resref);
@@ -341,43 +250,20 @@ fn only_a_talent_3036_lets_a_pool_member_hold_a_heavy_one_hander() {
     }
 }
 
-/// An item of a template, and the slot an equip asks for, in the off hand of a creature outside the pool.
-struct Equip {
-    case: &'static str,
-    resref: &'static str,
-    damaged: bool,
-    equipped: bool,
-}
-
-const fn equip(case: &'static str, resref: &'static str, damaged: bool, equipped: bool) -> Equip {
-    Equip {
-        case,
-        resref,
-        damaged,
-        equipped,
-    }
-}
-
 const EQUIPPED: bool = true;
 const REFUSES: bool = false;
 
-const EQUIPS: [Equip; 3] = [
-    equip("answer 2", "light", DAMAGED, REFUSES),
-    equip("answer 0", "two_hander", WHOLE, REFUSES),
-    equip("answer 1", "light", WHOLE, EQUIPPED),
+const EQUIPS: [(&str, &str, bool, bool); 3] = [
+    ("answer 2", "light", DAMAGED, REFUSES),
+    ("answer 0", "two_hander", WHOLE, REFUSES),
+    ("answer 1", "light", WHOLE, EQUIPPED),
 ];
 
 /// When an item is equipped into a slot, the equipment shall immediately refuse it unless the slot's answer is 1, leaving
 /// the slot as it was. [`Equipment::CanAdd` 0x007970D0 over `CanEquipItemInSlot` 0x006AF630 at 0x006AF75E]
 #[test]
 fn an_equip_goes_through_only_on_the_answer_1() {
-    for Equip {
-        case,
-        resref,
-        damaged,
-        equipped,
-    } in EQUIPS
-    {
+    for (case, resref, damaged, equipped) in EQUIPS {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let item = g.loose(resref);
@@ -419,21 +305,6 @@ fn an_equip_under_the_bypass_flag_does_not_ask_the_slot() {
     ));
 }
 
-/// A template, and whether its item is two-handed.
-struct Hands {
-    case: &'static str,
-    resref: &'static str,
-    two_handed: bool,
-}
-
-const fn hands(case: &'static str, resref: &'static str, two_handed: bool) -> Hands {
-    Hands {
-        case,
-        resref,
-        two_handed,
-    }
-}
-
 /// A shield whose slots word is 1 (and whose Type is 3), a staff of slots 3 and Type 5, a base item of slots 8192.
 const ONE_WORD_BASE: i32 = 220;
 const STAFF_BASE: i32 = 221;
@@ -442,25 +313,20 @@ const HIGH_WORD_BASE: i32 = 222;
 const STAFF_SLOTS: i32 = 3;
 const HIGH_WORD_SLOTS: i32 = 8192;
 
-const HANDS: [Hands; 6] = [
-    hands("a greatsword", "greatsword", true),
-    hands("a shortbow", "bow", true),
-    hands("slots word 1, no Type test", "one_word", true),
-    hands("a longsword", "sword", false),
-    hands("a staff of slots 3", "staff", false),
-    hands("slots word 8192", "high_word", false),
+const HANDS: [(&str, &str, bool); 6] = [
+    ("a greatsword", "greatsword", true),
+    ("a shortbow", "bow", true),
+    ("slots word 1, no Type test", "one_word", true),
+    ("a longsword", "sword", false),
+    ("a staff of slots 3", "staff", false),
+    ("slots word 8192", "high_word", false),
 ];
 
 /// When an item is asked whether it is two-handed, the item shall immediately answer true exactly when its
 /// EquippableSlots is 1, whatever its Type. [`CItem::IsTwoHanded` 0x00A664C0]
 #[test]
 fn an_item_is_two_handed_when_its_slots_word_is_exactly_1() {
-    for Hands {
-        case,
-        resref,
-        two_handed,
-    } in HANDS
-    {
+    for (case, resref, two_handed) in HANDS {
         let mut g = can_equip_game(None);
         for (resref, base, slots, kind) in [
             ("one_word", ONE_WORD_BASE, 1, 3),
@@ -480,31 +346,19 @@ fn an_item_is_two_handed_when_its_slots_word_is_exactly_1() {
     }
 }
 
-/// A main-hand item, an off-hand item put after it, and whether the main hand keeps its item.
-struct PutOut {
-    case: &'static str,
-    main: &'static str,
-    off: &'static str,
-    keeps: bool,
-}
-
-const fn put_out(case: &'static str, main: &'static str, off: &'static str, keeps: bool) -> PutOut {
-    PutOut { case, main, off, keeps }
-}
-
 const KEEPS: bool = true;
 const PUT_OUT: bool = false;
 
-const PUT_OUTS: [PutOut; 2] = [
-    put_out("a two-hander", "greatsword", "sword", PUT_OUT),
-    put_out("a one-hander", "sword", "shield", KEEPS),
+const PUT_OUTS: [(&str, &str, &str, bool); 2] = [
+    ("a two-hander", "greatsword", "sword", PUT_OUT),
+    ("a one-hander", "sword", "shield", KEEPS),
 ];
 
 /// When an item is put in the off hand, the creature shall immediately unequip a two-handed main hand item into its
 /// backpack and keep a one-handed one. [`CCCreature::OnItemEquipped` 0x006C16E0 at 0x006C175C..0x006C17A1, 0x006C1798]
 #[test]
 fn an_off_hand_item_puts_out_a_two_handed_main_hand_only() {
-    for PutOut { case, main, off, keeps } in PUT_OUTS {
+    for (case, main, off, keeps) in PUT_OUTS {
         let mut g = can_equip_game(None);
         let c = g.stranger();
         let (main_item, off_item) = (g.loose(main), g.loose(off));

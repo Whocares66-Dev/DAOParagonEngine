@@ -101,23 +101,12 @@ enum Do {
     UnequipBoots,
 }
 
-/// The step and whether the creature is filed under LOD class 1 by it.
-struct Step {
-    case: &'static str,
-    step: Do,
-    filed: bool,
-}
-
-const fn step(case: &'static str, step: Do, filed: bool) -> Step {
-    Step { case, step, filed }
-}
-
 /// In this order: each step is made to the same creature.
-const STEPS: [Step; 4] = [
-    step("a weapon off", Do::UnequipSword, NOT_FILED),
-    step("a weapon on", Do::EquipSword, NOT_FILED),
-    step("boots on", Do::EquipBoots, FILED),
-    step("boots off", Do::UnequipBoots, FILED),
+const STEPS: [(&str, Do, bool); 4] = [
+    ("a weapon off", Do::UnequipSword, NOT_FILED),
+    ("a weapon on", Do::EquipSword, NOT_FILED),
+    ("boots on", Do::EquipBoots, FILED),
+    ("boots off", Do::UnequipBoots, FILED),
 ];
 
 /// When an item is equipped or unequipped in a slot other than 0, 1 and 2, the creature shall immediately file itself
@@ -131,7 +120,7 @@ fn an_equip_outside_the_weapon_slots_files_lod_class_1_and_a_weapon_does_not() {
     let boots = g.create("boots", c, 1);
     shown_visual(&mut g.w, c, VISUAL_ROW);
     g.w.visuals_mut().forget_stops();
-    for Step { case, step, filed } in STEPS {
+    for (case, step, filed) in STEPS {
         g.w.model_state_mut(c).unwrap().lod_class = LOD_CLASS_PARTY;
         let done = match step {
             Do::UnequipSword => g.call(c, UNEQUIP_ITEM, &[O(c), O(sword)]),
@@ -262,27 +251,12 @@ fn a_changed_rebuild_applies_the_items_effects_again_except_while_loading() {
     }
 }
 
-/// The creature's own sound set and whether its row makes it take another, with the Default_Sound_Set of [`OTHER_ROW`].
-struct Sound {
-    case: &'static str,
-    change: Change,
-    sound_set: &'static str,
-}
-
-const fn sound(case: &'static str, change: Change, sound_set: &'static str) -> Sound {
-    Sound {
-        case,
-        change,
-        sound_set,
-    }
-}
-
-const SOUNDS: [Sound; 5] = [
-    sound("a changed rebuild", Change::RebuildChanged, OWN_SOUND_SET),
-    sound("an unchanged rebuild", Change::RebuildUnchanged, SCRIPTED_SOUND_SET),
-    sound("a new gender", Change::Gender(NEW_GENDER), OWN_SOUND_SET),
-    sound("a new race", Change::Race(NEW_RACE), SCRIPTED_SOUND_SET),
-    sound("a worn item's heraldry", Change::WornHeraldry, SCRIPTED_SOUND_SET),
+const SOUNDS: [(&str, Change, &str); 5] = [
+    ("a changed rebuild", Change::RebuildChanged, OWN_SOUND_SET),
+    ("an unchanged rebuild", Change::RebuildUnchanged, SCRIPTED_SOUND_SET),
+    ("a new gender", Change::Gender(NEW_GENDER), OWN_SOUND_SET),
+    ("a new race", Change::Race(NEW_RACE), SCRIPTED_SOUND_SET),
+    ("a worn item's heraldry", Change::WornHeraldry, SCRIPTED_SOUND_SET),
 ];
 
 /// When a changed appearance is built at the row the creature was made with, the creature shall immediately take its
@@ -290,12 +264,7 @@ const SOUNDS: [Sound; 5] = [
 /// 0x006BE01C..0x006BE02C; `SetAppearance` 0x006C1400 at 0x006C147F]
 #[test]
 fn a_changed_appearance_takes_the_default_sound_set_again_and_an_unchanged_one_does_not() {
-    for Sound {
-        case,
-        change,
-        sound_set: want,
-    } in SOUNDS
-    {
+    for (case, change, want) in SOUNDS {
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         set_sound_set(&mut g.w, c, SCRIPTED_SOUND_SET, false);
@@ -305,32 +274,16 @@ fn a_changed_appearance_takes_the_default_sound_set_again_and_an_unchanged_one_d
     }
 }
 
-/// A row the appearance is changed to, and the sound set the creature has.
-struct Row {
-    case: &'static str,
-    row: i32,
-    sound_set: &'static str,
-}
-
-const fn row(case: &'static str, row: i32, sound_set: &'static str) -> Row {
-    Row { case, row, sound_set }
-}
-
-const ROWS: [Row; 2] = [
-    row("a row with a sound set", OTHER_ROW, OTHER_SOUND_SET),
-    row("a row with none", ROW_WITHOUT_SOUND_SET, OWN_SOUND_SET),
+const ROWS: [(&str, i32, &str); 2] = [
+    ("a row with a sound set", OTHER_ROW, OTHER_SOUND_SET),
+    ("a row with none", ROW_WITHOUT_SOUND_SET, OWN_SOUND_SET),
 ];
 
 /// When a changed appearance is built at another row, the creature shall immediately take that row's Default_Sound_Set,
 /// where apr_base has one. [`CCCreature::BuildModel` 0x006BDC70 at 0x006BE033..0x006BE078]
 #[test]
 fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
-    for Row {
-        case,
-        row,
-        sound_set: want,
-    } in ROWS
-    {
+    for (case, row, want) in ROWS {
         let mut g = Bench::new();
         g.data.strings.insert(
             (crate::TABLE_APPEARANCE, "default_sound_set".into(), OTHER_ROW),

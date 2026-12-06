@@ -15,29 +15,14 @@ enum Condition {
     EventSwitchedOff,
 }
 
-/// A restriction's script and the answer.
-struct Restricted {
-    case: &'static str,
-    condition: Condition,
-    usable: bool,
-}
-
-const fn restricted(case: &'static str, condition: Condition, usable: bool) -> Restricted {
-    Restricted {
-        case,
-        condition,
-        usable,
-    }
-}
-
-const RESTRICTED: [Restricted; 7] = [
-    restricted("it sets 0", Condition::Sets(0), REFUSED),
-    restricted("it sets 1", Condition::Sets(1), USABLE),
-    restricted("it sets 2", Condition::Sets(2), USABLE),
-    restricted("it sets nothing", Condition::SetsNothing, REFUSED),
-    restricted("no script named", Condition::NoScriptNamed, REFUSED),
-    restricted("script not there", Condition::ScriptNotThere, REFUSED),
-    restricted("event 70 off", Condition::EventSwitchedOff, REFUSED),
+const RESTRICTED: [(&str, Condition, bool); 7] = [
+    ("it sets 0", Condition::Sets(0), REFUSED),
+    ("it sets 1", Condition::Sets(1), USABLE),
+    ("it sets 2", Condition::Sets(2), USABLE),
+    ("it sets nothing", Condition::SetsNothing, REFUSED),
+    ("no script named", Condition::NoScriptNamed, REFUSED),
+    ("script not there", Condition::ScriptNotThere, REFUSED),
+    ("event 70 off", Condition::EventSwitchedOff, REFUSED),
 ];
 
 /// The cell of itemprps that names the restriction's script in [`sheets`]: table, column, row.
@@ -50,12 +35,7 @@ const STALE_FLAG: i32 = 1;
 /// 0x006AEA27, 0x006AEB4C; `DeliverEventScript` 0x00698633, 0x0069865D]
 #[test]
 fn a_restriction_refuses_a_creature_when_its_script_leaves_0() {
-    for Restricted {
-        case,
-        condition,
-        usable,
-    } in RESTRICTED
-    {
+    for (case, condition, usable) in RESTRICTED {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.data(item).props.properties = vec![RESTRICTION_PROPERTY];
@@ -160,30 +140,14 @@ fn meets(g: &mut Bench, c: u32, item: u32) -> bool {
     })
 }
 
-/// What a restriction's script leaves and whether the interface's question is answered true.
-struct Left {
-    case: &'static str,
-    value: i32,
-    answer: bool,
-}
-
-const fn left(case: &'static str, value: i32, answer: bool) -> Left {
-    Left { case, value, answer }
-}
-
-const LEFT: [Left; 4] = [
-    left("1", 1, true),
-    left("0", 0, false),
-    left("2", 2, false),
-    left("minus 1", -1, false),
-];
+const LEFT: [(&str, i32, bool); 4] = [("1", 1, true), ("0", 0, false), ("2", 2, false), ("minus 1", -1, false)];
 
 /// When the interface asks whether a creature meets an item's restriction, the creature shall immediately answer true
 /// exactly when the script left 1. [`CCCreature::MeetsItemPropertyCondition` 0x006ACF60 at 0x006AD0E6]
 /// Lodged here, the interface's at its rollout.
 #[test]
 fn the_interfaces_question_for_a_restriction_is_true_only_for_1() {
-    for Left { case, value, answer } in LEFT {
+    for (case, value, answer) in LEFT {
         let mut g = usable_game();
         let (c, item) = stranger_and_item(&mut g, "plain");
         g.scripts.add("cond_500", sets_can_use(c, value));
