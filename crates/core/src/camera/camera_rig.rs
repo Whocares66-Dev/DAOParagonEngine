@@ -3007,7 +3007,8 @@ mod tests {
 
         /// `CameraRig::Update` (0x006C4C82) caps the frame's seconds at the manager's step (0x00C038F4, the float
         /// 0x3E199999, 0.14999999 s) before anything else: a 5 s frame lets the pull out, and grows the release's
-        /// speed, by that step only, which is ten substeps, not eleven.
+        /// speed, by that step only, which is eleven substeps, the last of no length (its quotient by the substep is
+        /// 10 in the x87's single precision under D3D9).
         #[test]
         fn camera_rig_update_0x006c4c60_caps_the_step_at_the_managers() {
             let run = |dt: f32| {
@@ -3022,7 +3023,7 @@ mod tests {
             assert!(close_to(release, 4.0 + RELEASE_GAIN * MANAGER_STEP), "{release}");
             assert_eq!(run(5.0), run(MANAGER_STEP));
             assert_eq!(MANAGER_STEP.to_bits(), 0x3E19_9999);
-            assert_eq!(substeps(MANAGER_STEP).count(), 10);
+            assert_eq!(substeps(MANAGER_STEP).count(), 11);
         }
 
         /// The constructor (0x006C3E80) takes the pitch's limits from `s_defaultLimits` (0x00B107EC): the maximum is
