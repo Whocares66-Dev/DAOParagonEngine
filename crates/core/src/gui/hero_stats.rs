@@ -7,8 +7,10 @@ use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 use crate::TABLE_ABILITIES;
+use crate::game::abilities::gate::CURRENT_CLASS;
 use crate::game::abilities::held::AbilityType;
 use crate::game::combat::{HEALTH, MANA_STAMINA};
+use crate::game::creature_update::LEVEL;
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND, SLOT_RANGEDAMMO};
 use crate::world::World;
 use crate::world::game::Data;
@@ -17,11 +19,6 @@ use crate::world::state::object::Object;
 
 /// The experience property, whose total is the file's `XP` (`PUSH 0x13` at 0x007B9232, its slot +0xC).
 pub(crate) const EXPERIENCE: i32 = 19;
-/// The level's property: `CCCreature::GetLevel` (0x00630460) truncates the total (+0x78) of the creature's sixteenth
-/// attribute record (`CMP EAX, 0xf` at 0x0063047D), which mirrors property 15.
-const LEVEL: i32 = 15;
-/// The class's property, whose base `CCCreatureStats::GetClass` (0x0071B010) truncates.
-const CLASS: i32 = 27;
 /// The background's property, whose base `CCCreatureStats::GetBackground` (0x0071AFB0, `PUSH 0x25`) truncates.
 pub const BACKGROUND: i32 = 37;
 
@@ -303,7 +300,7 @@ pub fn write_hero_stats_xml(
     root.set_attribute("Portrait", format!("{folder}{PORTRAIT_SUFFIX}"));
     root.set_attribute("Avatar", format!("{folder}{AVATAR_SUFFIX}"));
     root.set_attribute("Race", hc.identity.race);
-    root.set_attribute("Class", value(CLASS, BASE));
+    root.set_attribute("Class", value(CURRENT_CLASS, BASE));
     root.set_attribute("Gender", crate::world::creature::appearance::gender(Some(hc)) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
@@ -622,7 +619,7 @@ mod tests {
             w.creature_data_mut(hero).identity.gender = 2;
             w.creature_data_mut(hero).voice.sound_set = "ss_pc_fhuman_wise".to_owned();
         }
-        set(&mut w, CLASS, BASE, 2.9);
+        set(&mut w, CURRENT_CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);
         let root = player(&w, &Fixture::default());
         assert_eq!(root.attribute("Race"), Some("3"));
