@@ -14,7 +14,8 @@ fn an_exclusive_user(_world: &mut World) {}
 
 fn a_bystander(_time: Res<Time>) {}
 
-fn app() -> App {
+/// An app with the frame's order and a world `Time`.
+pub(super) fn app() -> App {
     let mut app = App::new();
     app.insert_resource(Time::<()>::default()).add_plugins(FrameOrderPlugin);
     app
@@ -77,8 +78,9 @@ fn ran(what: &'static str) -> impl Fn(ResMut<Ran>) {
 }
 
 /// When a frame runs, the interface's update shall follow the mode's update, which follows the world pass, which
-/// follows the input's dispatch (`DispatchInput`, `FrameUpdate` 0x005D7560, then `UpdateGUI` 0x0052A470 of
-/// `UpdateFrame`), in whatever order the systems were added.
+/// follows the input's dispatch (`EclipseGame::Update` 0x00412EB0: `DispatchInput`, `FrameUpdate` 0x005D7560 with the
+/// mode's update, 0x00712F90 and 0x00694640, then `UpdateGUI` 0x0052A470 of `UpdateFrame`), in whatever order the
+/// systems were added.
 #[test]
 fn the_interfaces_update_follows_the_modes() {
     let mut app = app();

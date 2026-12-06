@@ -375,39 +375,17 @@ mod tests {
     use paragon_core::app::time_scale::{AnimationPause, TimeScale};
     use std::time::Duration;
 
-    #[derive(Resource, Default)]
-    struct Log(Vec<&'static str>);
-
-    /// The frame's tail on a frame clock whose step before and after its update is the one `real`: the fade
-    /// ([`advance_time_scale`]), then the animation manager's update ([`step_animation_clock`]); answers its game step.
-    fn step_time_scale(
-        scale: &mut TimeScale,
-        animations: &AnimationPause,
-        stopped: bool,
-        time: &mut Time<Virtual>,
-        real: f32,
-    ) -> f32 {
-        advance_time_scale(scale, stopped, time, real);
+    /// The frame's tail on a frame clock whose step before and after its update is the one `real`, the world timer stopped
+    /// while `time` is paused: the fade ([`advance_time_scale`]), then the animation manager's update
+    /// ([`step_animation_clock`]); answers its game step.
+    fn step_time_scale(scale: &mut TimeScale, animations: &AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
+        advance_time_scale(scale, time.is_paused(), time, real);
         step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
     }
 
-    fn log(what: &'static str) -> impl Fn(ResMut<Log>) {
-        move |mut l| l.0.push(what)
-    }
-
-    /// The order of a frame's effects (0x00412EB0, 0x005D7560, 0x00712F90, 0x00694640): input, the world's frame, the mode's
-    /// update; whatever order the systems were added in.
-    #[test]
-    fn the_frames_sets_run_in_the_exes_order() {
-        let mut app = App::new();
-        app.init_resource::<Log>()
-            .insert_resource(Time::<()>::default())
-            .add_plugins(FrameOrderPlugin);
-        app.add_systems(Update, log("mode").in_set(ModeUpdateSet))
-            .add_systems(Update, log("world").in_set(WorldPassSet))
-            .add_systems(Update, log("input").in_set(InputDispatchSet));
-        app.update();
-        assert_eq!(app.world().resource::<Log>().0, ["input", "world", "mode"]);
+    /// [`step_time_scale`] with the animation manager unpaused.
+    fn step(scale: &mut TimeScale, time: &mut Time<Virtual>, real: f32) -> f32 {
+        step_time_scale(scale, &AnimationPause::default(), time, real)
     }
 
     /// `FrameUpdate` (0x005D7560) skips only the world timer's `Advance` while paused (0x005D757E) and gives the mode's update
@@ -417,19 +395,15 @@ mod tests {
     fn the_modes_clock_runs_while_the_world_is_paused() {
         #[derive(Resource, Default)]
         struct Seen(f32, f32);
-        let mut app = App::new();
-        app.init_resource::<Seen>()
-            .insert_resource(Time::<()>::default())
-            .insert_resource(world_clock())
-            .add_plugins(FrameOrderPlugin)
-            .add_systems(
-                Update,
-                (|mode: Res<Time<Frame>>, world: Res<Time<Virtual>>, mut seen: ResMut<Seen>| {
-                    seen.0 += mode.delta_secs();
-                    seen.1 += world.delta_secs();
-                })
-                .in_set(ModeUpdateSet),
-            );
+        let mut app = super::order_tests::app();
+        app.init_resource::<Seen>().insert_resource(world_clock()).add_systems(
+            Update,
+            (|mode: Res<Time<Frame>>, world: Res<Time<Virtual>>, mut seen: ResMut<Seen>| {
+                seen.0 += mode.delta_secs();
+                seen.1 += world.delta_secs();
+            })
+            .in_set(ModeUpdateSet),
+        );
         let start = std::time::Instant::now();
         app.world_mut().resource_mut::<Time<Virtual>>().pause();
         for frame in 1..=3u32 {
@@ -510,12 +484,10 @@ mod tests {
         #[derive(Resource, Default)]
         struct Seen(Vec<(&'static str, f32)>);
         let start = std::time::Instant::now();
-        let mut app = App::new();
+        let mut app = super::order_tests::app();
         // The frame clock made at the first frame's instant, so that frame's step is nothing.
         app.init_resource::<Seen>()
-            .insert_resource(Time::<()>::default())
             .insert_resource(Time::new_with(Frame::made_at(start)))
-            .add_plugins(FrameOrderPlugin)
             .add_systems(
                 Update,
                 (|clock: Res<Time<Frame>>, mut seen: ResMut<Seen>| seen.0.push(("mode", clock.delta_secs())))
@@ -550,26 +522,17 @@ mod tests {
         scale.animation_event("0.5", 7);
         let mut time = Time::<Virtual>::default();
         assert_eq!(time.relative_speed(), 1.0);
-        let step = step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            time.is_paused(),
-            &mut time,
-            0.016,
-        );
+        let stepped = step(&mut scale, &mut time, 0.016);
         // The fade has begun to move (0x005CC4D0), so the scale is below 1 already: the clips take it now.
         assert!(scale.current() < 1.0);
-        assert!((step - 0.016 * scale.current()).abs() < 1e-7, "{step}");
+        assert!((stepped - 0.016 * scale.current()).abs() < 1e-7, "{stepped}");
         // The world's own speed is set for its next frame's advance: Bevy takes it at the next `First`.
         assert_eq!(time.relative_speed(), scale.current());
         // Paused: no step for the animation (0x0080E280, +0x74).
         time.pause();
         let mut stopped = AnimationPause::default();
         stopped.clocks_stopped(true);
-        assert_eq!(
-            step_time_scale(&mut scale, &stopped, time.is_paused(), &mut time, 0.016),
-            0.0
-        );
+        assert_eq!(step_time_scale(&mut scale, &stopped, &mut time, 0.016), 0.0);
     }
 
     /// Character creation's enter (0x00719540) pauses the game and then unpauses the animation manager (0x0071966D): the clips
@@ -584,15 +547,12 @@ mod tests {
         time.pause();
         animations.clocks_stopped(true);
         animations.set_paused(false);
-        assert!((step_time_scale(&mut scale, &animations, time.is_paused(), &mut time, 0.016) - 0.016).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016).abs() < 1e-7);
         assert!((scale.current() - 1.0).abs() < 1e-6, "the paused world holds the fade");
         // Without creation's unpause the same pause stops them.
         let mut animations = AnimationPause::default();
         animations.clocks_stopped(true);
-        assert_eq!(
-            step_time_scale(&mut scale, &animations, time.is_paused(), &mut time, 0.016),
-            0.0
-        );
+        assert_eq!(step_time_scale(&mut scale, &animations, &mut time, 0.016), 0.0);
     }
 
     /// `FrameUpdate` (0x005D77B3) advances the fade by the frame's seconds, once: a ramp of 1 s from 1 to 0.5 is half way
@@ -602,9 +562,9 @@ mod tests {
         let mut scale = TimeScale::default();
         scale.set_time_scale(0.5, 1.0, None);
         let mut time = Time::<Virtual>::default();
-        step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5);
+        step(&mut scale, &mut time, 0.5);
         assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
-        step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5);
+        step(&mut scale, &mut time, 0.5);
         assert!((scale.current() - 0.5).abs() < 1e-6, "{}", scale.current());
     }
 
@@ -616,11 +576,11 @@ mod tests {
         scale.set_time_scale(0.5, 1.0, None);
         let mut time = Time::<Virtual>::default();
         time.pause();
-        step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5);
-        step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5);
+        step(&mut scale, &mut time, 0.5);
+        step(&mut scale, &mut time, 0.5);
         assert!((scale.current() - 1.0).abs() < 1e-6, "{}", scale.current());
         time.unpause();
-        step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5);
+        step(&mut scale, &mut time, 0.5);
         assert!((scale.current() - 0.75).abs() < 1e-6, "{}", scale.current());
     }
 
@@ -631,22 +591,10 @@ mod tests {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
         scale.set_time_scale(0.25, 0.0, None);
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            time.is_paused(),
-            &mut time,
-            0.016,
-        );
+        step(&mut scale, &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.25);
         scale.set_time_scale(0.0, 0.0, None);
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            time.is_paused(),
-            &mut time,
-            0.016,
-        );
+        step(&mut scale, &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.0);
     }
 
@@ -656,21 +604,9 @@ mod tests {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
         scale.set_time_scale(0.25, 0.0, None);
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            time.is_paused(),
-            &mut time,
-            0.016,
-        );
+        step(&mut scale, &mut time, 0.016);
         scale.set_time_scale(-0.5, 0.0, None);
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            time.is_paused(),
-            &mut time,
-            0.016,
-        );
+        step(&mut scale, &mut time, 0.016);
         assert_eq!(time.relative_speed(), 0.25);
     }
 
@@ -682,13 +618,9 @@ mod tests {
         let mut time = Time::<Virtual>::default();
         let animations = AnimationPause::default();
         scale.set_time_scale(0.25, 0.0, None);
-        assert!(
-            (step_time_scale(&mut scale, &animations, time.is_paused(), &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7
-        );
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
         scale.set_time_scale(-0.5, 0.0, None);
-        assert!(
-            (step_time_scale(&mut scale, &animations, time.is_paused(), &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7
-        );
+        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
     }
 
     /// The world's clock as the app starts it and the machine's, which has been read once.
@@ -777,13 +709,7 @@ mod tests {
         scale.acquire(7);
         scale.animation_event("0.5", 7);
         assert_eq!(frame(&mut clock, &mut real, 16_000), Duration::from_micros(16_000));
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            clock.is_paused(),
-            &mut clock,
-            0.016,
-        );
+        step(&mut scale, &mut clock, 0.016);
         let speed = f64::from(scale.current());
         assert!(speed < 1.0);
         assert_eq!(
@@ -795,13 +721,7 @@ mod tests {
             frame(&mut clock, &mut real, 16_000),
             Duration::from_micros(16_000).mul_f64(speed)
         );
-        step_time_scale(
-            &mut scale,
-            &AnimationPause::default(),
-            clock.is_paused(),
-            &mut clock,
-            0.0,
-        );
+        step(&mut scale, &mut clock, 0.0);
         assert_eq!(frame(&mut clock, &mut real, 400_000), world_frame_max().mul_f64(speed));
     }
 
@@ -828,10 +748,7 @@ mod tests {
     fn a_long_frame_steps_the_animation_by_the_cap() {
         let mut scale = TimeScale::default();
         let mut time = Time::<Virtual>::default();
-        assert!(
-            (step_time_scale(&mut scale, &AnimationPause::default(), time.is_paused(), &mut time, 0.5) - 0.1).abs()
-                < 1e-7
-        );
+        assert!((step(&mut scale, &mut time, 0.5) - 0.1).abs() < 1e-7);
     }
 
     /// The clip systems read the animation's step and the world's `Time` is whole again after them.
@@ -839,10 +756,8 @@ mod tests {
     fn the_clip_systems_read_the_animation_step_and_the_world_time_comes_back() {
         #[derive(Resource, Default)]
         struct Seen(Vec<f32>);
-        let mut app = App::new();
+        let mut app = super::order_tests::app();
         app.init_resource::<Seen>()
-            .insert_resource(Time::<()>::default())
-            .add_plugins(FrameOrderPlugin)
             .add_systems(
                 PostUpdate,
                 (
