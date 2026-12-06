@@ -70,9 +70,9 @@ impl Functions<'_> {
         // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x00659E0B): an area, the module or the party is
         // none, and so is an id not there; the answer then stays -1 (`OR ESI, -1` at 0x00659E08, `JZ` at 0x00659E12).
         // Any other object answers the level its `CCObject` holds at +0x2B0 (0x00659E14), a placeable's, a trigger's or
-        // an area of effect's as well as a creature's (`held_ai_level`).
+        // an area of effect's as well as a creature's (`ai_level`).
         let v = if self.game.world.object(o).is_some() {
-            ai_level::held_ai_level(self.game.world, o)
+            ai_level::ai_level(self.game.world, o)
         } else {
             -1
         };

@@ -86,7 +86,6 @@ pub fn band(world: &World, o: u32) -> Option<i32> {
 mod tests {
     use super::*;
     use crate::ai::ai_level::ai_level;
-    use crate::ai::ai_level::held_ai_level;
     use crate::game::party::tests_support::OTHER_AREA;
     use crate::game::party::tests_support::banded_creature;
     use crate::math::Vec3;
@@ -266,10 +265,10 @@ mod tests {
         let mut w = World::default();
         let here = w.place(w.hero()).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        let before = held_ai_level(&w, p);
+        let before = ai_level(&w, p);
         set_band(&mut w, p, Some(0));
         assert_eq!(band(&w, p), None);
-        assert_eq!(held_ai_level(&w, p), before);
+        assert_eq!(ai_level(&w, p), before);
     }
 
     /// `LodManager::SetBandEdge` (0x00616FF0) stores a band's outer edge as its edge plus the double 0.5 (0x00AE70F8, `FADD`
