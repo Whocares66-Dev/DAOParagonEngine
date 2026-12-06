@@ -286,7 +286,7 @@ fn a_search_out_of_time_gives_up() {
         g.search_route((2, 1), (2, 23), Mover::default())
             .is_some_and(|f| f.complete)
     );
-    let flat = make(vec![0u8; 625], 25);
+    let flat = open_of(25);
     let short = flat.search_route((2, 1), (2, 23), spent).expect("a search");
     assert!(
         !short.complete && short.barred.is_none(),

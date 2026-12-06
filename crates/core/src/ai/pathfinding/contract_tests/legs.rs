@@ -100,9 +100,7 @@ fn an_end_off_the_grid_is_no_route() {
         "a start off the grid"
     );
     assert!(
-        make(vec![0u8; 625], 25)
-            .search_route((2, 1), (2, 30), Mover::default())
-            .is_none(),
+        open_of(25).search_route((2, 1), (2, 30), Mover::default()).is_none(),
         "no coarse level"
     );
 }
@@ -112,7 +110,7 @@ fn an_end_off_the_grid_is_no_route() {
 /// 0x00A4D3F9, 0x00A4D40C, 0x00A4D81F, 0x00A4D857]
 #[test]
 fn a_leg_after_a_failed_one_is_searched_with_the_penalties_off() {
-    let mut flat = make(vec![0u8; 625], 25);
+    let mut flat = open_of(25);
     crowd_column(&mut flat, 12);
     let found = flat.search_route((2, 1), (2, 23), wide_mover(&flat)).expect("a search");
     assert!(found.complete && found.barred.is_none(), "{:?}", found.cells);

@@ -26,11 +26,6 @@ fn blocked_but(free: &[(i32, i32)]) -> WalkGrid {
     g
 }
 
-/// An open grid of `side` square.
-fn open_of(side: i32) -> WalkGrid {
-    make(vec![0u8; (side * side) as usize], side)
-}
-
 /// The probe of a mover of the default size: its movement parameters' radius, nothing else.
 fn mover_probe() -> SafeProbe {
     SafeProbe {
@@ -94,7 +89,7 @@ fn nearest(g: &WalkGrid, scene: Option<&dyn Scene>, at: Vec2, dir: Vec2, reach: 
 /// GetCellHeight 0x00A473A0: 0x00A473BB, 0x00A473C1; CellHeight 0x00A492D0]
 #[test]
 fn the_grid_height_is_the_cells_clamped_only_below_the_base() {
-    let mut g = make(vec![0u8; 4], 2);
+    let mut g = open_of(2);
     g.heights = Arc::new(vec![4, 0, 0, 0]);
     g.height_unit = 0.5;
     assert_eq!(
@@ -511,7 +506,7 @@ const SAFE_HALF: f32 = 4.0;
 
 /// A 20 by 20 grid with one wall cell in its middle (10, 10), and that cell's middle.
 fn walled_once() -> (WalkGrid, Vec2) {
-    let mut g = make(vec![0u8; 400], 20);
+    let mut g = open_of(20);
     g.set_kind(10, 10, 8);
     let wall = g.cell_position(10, 10).xy();
     (g, wall)
@@ -779,7 +774,7 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
         snap,
     };
     let ground = Ground::flat(3.0);
-    let mut g = make(vec![0u8; 400], 20);
+    let mut g = open_of(20);
     let at = centre(&g, 10, 10);
     let given = at.extend(7.0);
     assert_eq!(
@@ -857,7 +852,7 @@ impl Scene for Climbs {
 #[test]
 fn the_walk_line_lifts_half_a_metre_and_climbs_the_grids_clearance_whatever_its_ends() {
     for clearance in [2.5, 0.0, 0.75] {
-        let mut g = make(vec![0u8; 100], 10);
+        let mut g = open_of(10);
         g.clearance = clearance;
         let scene = Climbs(Default::default());
         for (start, goal) in [

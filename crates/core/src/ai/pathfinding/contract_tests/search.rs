@@ -155,7 +155,7 @@ fn a_follower_given_during_the_setup_is_forgotten() {
 /// PushOpenNode 0x00A552E0; RunLeg 0x00A4D1F0]
 #[test]
 fn a_walled_off_goal_ends_the_search_short_of_it() {
-    let mut g = make(vec![0u8; 400], 20);
+    let mut g = open_of(20);
     for r in 8..=12 {
         for c in 13..=17 {
             if r == 8 || r == 12 || c == 13 || c == 17 {
@@ -249,7 +249,7 @@ fn after_a_door_the_search_sets_up_the_first_level_again_and_starts_the_legs_ove
 /// 0x00A4D1F0]
 #[test]
 fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
-    let mut g = make(vec![0u8; 400], 20);
+    let mut g = open_of(20);
     for r in 3..20 {
         g.set_kind(r, 10, WALL);
     }
@@ -274,7 +274,7 @@ fn a_finished_path_runs_from_the_exact_start_to_the_exact_goal() {
 fn the_look_aheads_timer_reads_the_grids_clock_from_its_restart() {
     let now = Arc::new(std::sync::Mutex::new(5.0_f64));
     let read = now.clone();
-    let g = make(vec![0u8; 4], 2).with_clock(Clock::new(move || *read.lock().expect("the clock")));
+    let g = open_of(2).with_clock(Clock::new(move || *read.lock().expect("the clock")));
     let timer = g.restarted_timer();
     assert_eq!(timer(), 0.0);
     *now.lock().expect("the clock") = 5.25;

@@ -165,7 +165,7 @@ pub(crate) const BLOCKED_KIND: u8 = 9;
 /// A grid of [`STEP_SIDE`] square, all kind 0, with heights in sixteenths of a metre (the 0.0625 of
 /// `CellHeightDifference` 0x00A49320, 0x00A49391).
 pub(crate) fn stepped_grid() -> WalkGrid {
-    let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+    let mut g = open_of(STEP_SIDE);
     g.height_unit = 0.0625;
     g
 }
@@ -182,7 +182,7 @@ pub(crate) fn set_height(g: &mut WalkGrid, (r, c): (i32, i32), sixteenths: i16) 
 /// entrances in order. Entrance cells are (row 2, column 7), (2, 12) and (2, 17) for the middle three; the end blocks'
 /// are the start's and the goal's own cells.
 pub(crate) fn row_of_blocks() -> WalkGrid {
-    let mut g = make(vec![0u8; 625], 25);
+    let mut g = open_of(25);
     let cells = [(2, 2), (2, 7), (2, 12), (2, 17), (2, 22)];
     let blocks: Vec<Vec<Entrance>> = (0..25u32)
         .map(|b| {
@@ -211,7 +211,7 @@ pub(crate) fn row_of_blocks() -> WalkGrid {
 /// entrance `through`, which has an edge to block 2's one entrance; block 1's entrances sit at `middle`, in order.
 /// The other blocks have none.
 pub(crate) fn three_blocks(middle: &[(i32, i32)], through: u8) -> WalkGrid {
-    let mut g = make(vec![0u8; 225], 15);
+    let mut g = open_of(15);
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, through)])];
     blocks[1] = middle
@@ -289,8 +289,6 @@ pub(crate) const TRAP_AT: Vec2 = Vec2::new(2.0, 2.0);
 /// Fixture: the grid cell (row, column) a one-cell patch at [`TRAP_AT`] covers.
 pub(crate) const TRAP_CELL: (i32, i32) = (4, 4);
 
-/// Fixture: the test grid's bytes.
-pub(crate) const TRAP_GRID_CELLS: usize = 100;
 /// Fixture: the test grid's row length.
 pub(crate) const TRAP_GRID_COLUMNS: i32 = 10;
 
@@ -355,7 +353,7 @@ pub(crate) fn strip(n: i32) -> WalkGrid {
 /// block 0, 2, 3, 6 and 7 under 1). Block 0's entrance 0 has edges to `edges`; each block's entrances have the
 /// parent bytes `parents[block]`.
 pub(crate) fn successors_grid(edges: Vec<(u32, u8)>, parents: [&[i32]; 8]) -> WalkGrid {
-    let mut g = make(vec![0u8; 256], 16);
+    let mut g = open_of(16);
     // A parent of -1 in the tables is the byte 0xFF, none.
     let entrance = |parent: i32, edges: Vec<(u32, u8)>| Entrance {
         column: 1,
@@ -381,7 +379,7 @@ pub(crate) const SUPER_TEST_BLOCK_CELLS: i32 = 4;
 /// A 10 by 10 open grid with a first level of [`SUPER_TEST_BLOCK_CELLS`]-cell blocks (no entrances: the cost reads only
 /// the side and the cells).
 pub(crate) fn super_cost_grid() -> WalkGrid {
-    let mut g = make(vec![0u8; 100], 10);
+    let mut g = open_of(10);
     g.levels = Arc::new(vec![coarse_level(SUPER_TEST_BLOCK_CELLS, 3, 3, Vec::new())]);
     g
 }
@@ -396,7 +394,7 @@ pub(crate) const TWO_ENTRANCES: u32 = 1;
 /// A 10 by 10 open grid, its first level 2 by 2 blocks of [`FIRST_TEST_BLOCK_CELLS`]: [`ONE_ENTRANCE`] with one
 /// entrance, the others with two.
 pub(crate) fn first_cost_grid() -> WalkGrid {
-    let mut g = make(vec![0u8; 100], 10);
+    let mut g = open_of(10);
     let mut blocks = vec![vec![entrance((0, 0), Vec::new()); 2]; 4];
     blocks[ONE_ENTRANCE as usize].truncate(1);
     g.levels = Arc::new(vec![coarse_level(FIRST_TEST_BLOCK_CELLS, 2, 2, blocks)]);
@@ -1174,7 +1172,7 @@ pub(crate) fn filled(rows: i32, columns: i32, byte: u8) -> WalkGrid {
 /// A 2 by 2 grid of half-metre cells whose base is (100, 10) and whose padding is 0.1 m: its rows change at y = 10.35,
 /// 10.85, ... and its columns at x = 100.35, 100.85, ...
 pub(crate) fn offset_grid() -> WalkGrid {
-    let mut g = make(vec![0u8; 4], 2);
+    let mut g = open_of(2);
     g.base = Vec2::new(100.0, 10.0);
     g.padding = 0.1;
     g
@@ -1182,7 +1180,12 @@ pub(crate) fn offset_grid() -> WalkGrid {
 
 /// A 10 by 10 open grid of half-metre cells, flat.
 pub(crate) fn open() -> WalkGrid {
-    make(vec![0u8; 100], 10)
+    open_of(10)
+}
+
+/// An open grid of `side` square.
+pub(crate) fn open_of(side: i32) -> WalkGrid {
+    make(vec![0u8; (side * side) as usize], side)
 }
 
 /// A cell's middle in x and y.
@@ -1261,7 +1264,7 @@ pub(crate) fn sized_grid(columns: i32, rows: i32, cell: f32) -> WalkGrid {
 /// A 15 by 15 open grid, its first level 3 by 3 blocks of 5 cells: block 0's one entrance at (2, 4) and block 2's
 /// at (2, 10) each have an edge to both of block 1's entrances, `upper` and `lower`, which have edges to both.
 pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
-    let mut g = make(vec![0u8; 225], 15);
+    let mut g = open_of(15);
     let mut blocks: Vec<Vec<Entrance>> = vec![Vec::new(); 9];
     blocks[0] = vec![entrance((2, 4), vec![(1, 0), (1, 1)])];
     blocks[1] = vec![
@@ -1278,7 +1281,7 @@ pub(crate) fn two_ways(upper: (i32, i32), lower: (i32, i32)) -> WalkGrid {
 /// first-level blocks `ParentBlock` (0x00A49D10) puts under `parent`, read through `GetSuccessors` (0x00A45F20): with
 /// the route mask holding bit 0 for `parent` alone, a neighbour is kept exactly when its parent block is `parent`.
 pub(crate) fn blocks_under_parent(columns: i32, rows: i32, second_columns: Option<i32>, parent: u32) -> Vec<u32> {
-    let mut g = make(vec![0u8; 256], 16);
+    let mut g = open_of(16);
     let count = (columns * rows) as u32;
     let entrance = |edges: Vec<(u32, u8)>| Entrance {
         column: 1,
@@ -1321,7 +1324,7 @@ pub(crate) fn super_places(g: &WalkGrid) -> Vec<(i32, i32)> {
 /// A grid of two levels: the first `columns` by `rows` blocks, block b's entrances with the parent bytes
 /// `parents[b]` (none past its end); the second `second_columns` wide, its blocks with no entrances.
 pub(crate) fn child_grid(columns: i32, rows: i32, second_columns: i32, parents: &[&[i32]]) -> WalkGrid {
-    let mut g = make(vec![0u8; 100], 10);
+    let mut g = open_of(10);
     // A parent of -1 in the tables is the byte 0xFF, none.
     let entrance = |parent: i32| Entrance {
         column: 1,
@@ -1353,7 +1356,7 @@ pub(crate) fn super_grid(
     second_cells: i32,
     places: &[&[(i32, i32)]],
 ) -> WalkGrid {
-    let mut g = make(vec![0u8; 32 * 32], 32);
+    let mut g = open_of(32);
     let blocks = places
         .iter()
         .map(|ps| {

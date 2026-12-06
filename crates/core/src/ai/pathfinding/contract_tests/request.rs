@@ -99,7 +99,7 @@ fn a_search_under_way_keeps_its_ends() {
         first,
         "a later call from elsewhere walks the first call's ends"
     );
-    let mut g = make(vec![0u8; (OPEN_SIDE * OPEN_SIDE) as usize], OPEN_SIDE);
+    let mut g = open_of(OPEN_SIDE);
     let (a, b) = (centre(&g, MIDDLE, 5), centre(&g, MIDDLE, 30));
     assert!(!g.ends_need_rays(&None, a, b, Mover::default()), "both free: no repair");
     g.set_kind(MIDDLE, 30, BLOCKED_KIND);
@@ -114,7 +114,7 @@ fn a_search_under_way_keeps_its_ends() {
 /// 0x0073EFA7]
 #[test]
 fn once_found_a_request_answers_1_at_once() {
-    let g = make(vec![0u8; 400], 20);
+    let g = open_of(20);
     let (a, b) = (centre(&g, 10, 2), centre(&g, 10, 17));
     let mut search = None;
     assert!(matches!(
@@ -154,7 +154,7 @@ fn once_found_a_request_answers_1_at_once() {
 /// 0x0073ED5C]
 #[test]
 fn free_ends_are_taken_as_given() {
-    let mut g = make(vec![0u8; 400], 20);
+    let mut g = open_of(20);
     for r in 0..19 {
         g.set_kind(r, 10, BLOCKED_KIND);
     }
@@ -271,7 +271,7 @@ fn a_blocked_start_is_replaced_by_the_fan_search_or_the_creature_moved_by_neares
 /// 0x0073ED99-0x0073EDDB; Step 0x00A4E1B0: 0x00A4E21A; StepPath 0x00A467A0]
 #[test]
 fn a_straight_walk_is_answered_as_the_two_ends() {
-    let g = make(vec![0u8; 400], 20);
+    let g = open_of(20);
     let (a, b) = (centre(&g, 10, 2), centre(&g, 4, 17));
     let Answer::Path { points, done: true } = request_once(&g, &mut None, a, b, None).answer else {
         panic!("the answer 1");

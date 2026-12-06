@@ -240,7 +240,7 @@ fn a_walled_off_leg_ends_on_the_neighbour_listed_first_east_west_south_north() {
 #[test]
 fn a_change_of_direction_costs_a_step_so_the_path_turns_once() {
     // From (0, 0) to (6, 12) every mix of six diagonal steps and six straight ones costs 15; a zigzag turns eleven times.
-    let g = make(vec![0u8; 20 * 20], 20);
+    let g = open_of(20);
     let path = g.search((0, 0), (6, 12), Mover::default()).expect("a path");
     assert_eq!(path.len(), 13);
     let steps: Vec<(i32, i32)> = path.windows(2).map(|w| (w[1].0 - w[0].0, w[1].1 - w[0].1)).collect();
@@ -253,7 +253,7 @@ fn a_change_of_direction_costs_a_step_so_the_path_turns_once() {
 #[test]
 fn a_door_cell_is_kind_7_alone() {
     for kind in 0..16u8 {
-        let mut g = make(vec![0u8; 4], 2);
+        let mut g = open_of(2);
         g.set_kind(1, 1, kind);
         assert_eq!(g.is_door_cell(1, 1), kind == DOOR, "kind {kind}");
     }

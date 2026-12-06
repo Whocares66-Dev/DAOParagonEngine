@@ -74,7 +74,7 @@ fn an_entrances_place_is_the_cells_remainders_in_its_block_in_a_byte() {
         );
     }
     // A block of 20 cells a side: (15, 3) is 303, the byte 47, read back as (2, 7); (12, 15) is 255, kept.
-    let mut wide = make(vec![0u8; 400], 20);
+    let mut wide = open_of(20);
     wide.levels = Arc::new(vec![coarse_level(20, 1, 1, vec![Vec::new()])]);
     assert_eq!(
         wide.override_entrance_place(0, (15, 3)),
@@ -225,11 +225,7 @@ fn a_blocks_parent_is_its_two_by_two_square_on_the_first_levels_columns_halved_u
         "an upper entrance's parent node"
     );
     assert_eq!(g.super_node((block_at(&g, 5, 1), 0)), Some((2, 1)), "a lower one's");
-    assert_eq!(
-        make(vec![0u8; 100], 10).super_node((0, 0)),
-        None,
-        "one level: no parent"
-    );
+    assert_eq!(open_of(10).super_node((0, 0)), None, "one level: no parent");
 }
 
 /// When a super entrance's child is asked, the map abstraction shall answer the first entrance whose parent byte is it,
@@ -289,7 +285,7 @@ fn a_super_entrances_child_is_the_first_match_top_left_bottom_left_top_right_bot
 /// only the left two children of a super entrance. [FindChildEntrance 0x00A4A080: 0x00A4A0D6, 0x00A4A0E9]
 #[test]
 fn a_goal_in_the_last_odd_column_drops_the_right_children() {
-    let mut g = make(vec![0u8; 100], 10);
+    let mut g = open_of(10);
     let entrance = |parent: u8| Entrance {
         column: 5,
         row: 1,

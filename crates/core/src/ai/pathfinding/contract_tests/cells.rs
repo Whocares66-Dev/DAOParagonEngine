@@ -213,7 +213,7 @@ fn a_points_cell_is_the_rounded_row_of_y_and_column_of_x_clamped_below() {
         "the cell past the far edge is off the grid"
     );
     // Base 0, padding a quarter, cells of a half: the shifted value is 2v, truncated toward zero.
-    let g = make(vec![0u8; 4], 2);
+    let g = open_of(2);
     #[rustfmt::skip]
     let truncated = [(0.0, 0), (0.49, 0), (0.5, 1), (0.99, 1), (1.0, 2)];
     for (v, cell) in truncated {
@@ -224,7 +224,7 @@ fn a_points_cell_is_the_rounded_row_of_y_and_column_of_x_clamped_below() {
         (20, 20),
         "10 m from the base is cell 20 of 0.5 m"
     );
-    let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+    let mut g = open_of(STEP_SIDE);
     assert_eq!(
         g.point_cell(Vec2::new(EDGE_X, 0.0)).1,
         1,
@@ -416,7 +416,7 @@ fn a_points_sound_and_light_subset_are_its_cells_raw_entries() {
         Data { name: "past the far edge in x", at: Vec2::new(5.0, 0.25), sound: 0, subset: None },
         Data { name: "past the far edge in y", at: Vec2::new(0.25, 5.0), sound: 0, subset: None },
     ];
-    let mut g = make(vec![0u8; 4], 2);
+    let mut g = open_of(2);
     g.sounds = Arc::new(vec![0x35, -1, 0x02, 0]);
     g.light_subsets = Arc::new(vec![NO_LIGHT_SUBSET, 300, 0xFFFF, 0]);
     for row in rows {
@@ -428,7 +428,7 @@ fn a_points_sound_and_light_subset_are_its_cells_raw_entries() {
         );
     }
     let p = Vec2::new(EDGE_X, 0.1);
-    let mut g = make(vec![0u8; 4], 2);
+    let mut g = open_of(2);
     g.sounds = Arc::new(vec![0x11, 0x22, 0x33, 0x44]);
     g.light_subsets = Arc::new(vec![1, 2, 3, 4]);
     assert_eq!(
@@ -499,7 +499,7 @@ fn a_step_needs_a_from_cell_under_9_a_to_cell_under_8_and_half_a_metre() {
         "from past the last column"
     );
     assert!(!g.can_step((0, 0), (-1, 0)), "onto off the grid");
-    let mut g = make(vec![0u8; (STEP_SIDE * STEP_SIDE) as usize], STEP_SIDE);
+    let mut g = open_of(STEP_SIDE);
     g.heights = Arc::new(Vec::new());
     assert!(!g.can_step(FROM_CELL, EAST_CELL), "no heights: an infinite rise");
     assert!(!g.can_step(FROM_CELL, FROM_CELL), "not even onto itself");

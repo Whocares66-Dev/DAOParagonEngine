@@ -25,7 +25,7 @@ fn patch_of(columns: i32, rows: i32, cells: Vec<u8>) -> WalkPatch {
 
 /// An open level grid with the bytes given at row 4 from column 4.
 fn level(row_four: &[u8]) -> WalkGrid {
-    let mut g = make(vec![0u8; (PATCH_SIDE * PATCH_SIDE) as usize], PATCH_SIDE);
+    let mut g = open_of(PATCH_SIDE);
     for (i, b) in row_four.iter().enumerate() {
         g.bytes[(4 * PATCH_SIDE + 4) as usize + i] = *b;
     }

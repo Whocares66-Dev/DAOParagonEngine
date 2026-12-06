@@ -95,7 +95,7 @@ fn a_point_is_clear_unless_a_wall_in_its_box_is_within_r_or_a_cell() {
         "0.45 away in the plane"
     );
     // A cell off the grid is a wall at the grid's base corner.
-    let g = make(vec![0u8; 1], 1);
+    let g = open_of(1);
     assert!(
         !g.is_free_with(Vec2::new(0.45, 0.1), 0.3, false, false),
         "the base corner 0.46 away"
@@ -308,7 +308,7 @@ fn a_triangle_is_clear_unless_a_walls_middle_is_inside_it() {
         "not at (0.25, 0.25)"
     );
     // A cell off the grid is a wall at the base corner.
-    let g = make(vec![0u8; 1], 1);
+    let g = open_of(1);
     assert!(
         !g.triangle_clear([Vec2::new(-0.1, -0.1), Vec2::new(-0.1, 1.0), Vec2::new(1.0, -0.1)]),
         "the corner inside"
