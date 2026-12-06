@@ -33,17 +33,15 @@ use std::path::PathBuf;
 use paragon_core::gui::panels::options::Options;
 use paragon_core::gui::panels::options::{parse, profile_value};
 
-/// The player's profile, whose `Settings` folder holds the game's ini files ([`daolib_sys::profile_folder`]).
-fn documents() -> Option<PathBuf> {
-    daolib_sys::profile_folder()
+/// A file of the player's `Settings` folder (KeyBindings.ini), where it is there: the profile's
+/// ([`daolib_sys::profile_folder`]) holds the game's ini files.
+pub fn settings_file(name: &str) -> Option<PathBuf> {
+    Some(daolib_sys::profile_folder()?.join("Settings").join(name)).filter(|p| p.is_file())
 }
 
-/// A file of the player's `Settings` folder (KeyBindings.ini), the first of the documents' folders that has it.
-pub fn settings_file(name: &str) -> Option<PathBuf> {
-    documents()
-        .into_iter()
-        .map(|r| r.join("Settings").join(name))
-        .find(|p| p.is_file())
+/// The game's own DragonAge.ini, read now; the file is never written.
+fn game_ini() -> Option<String> {
+    std::fs::read_to_string(settings_file("DragonAge.ini")?).ok()
 }
 
 /// Paragon's own options file.
@@ -54,26 +52,16 @@ fn own_file() -> Option<PathBuf> {
     std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Paragon").join("options.ini"))
 }
 
-/// A value of the game's own DragonAge.ini (`Section.Key`), read now; the file is never written.
+/// A value of the game's own DragonAge.ini (`Section.Key`), read now.
 pub fn game_value(key: &str) -> Option<String> {
-    documents()
-        .iter()
-        .filter_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok())
-        .map(|t| parse(&t))
-        .next()?
-        .get(key)
-        .cloned()
+    parse(&game_ini()?).remove(key)
 }
 
 /// A value of the game's DragonAge.ini by section and key, compared without case as `GetPrivateProfileStringW` does
 /// (ReadIniEntry 0x00674E90); the file is read at each call, as the exe reads it.
 pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
     let wanted = format!("{section}.{key}").to_lowercase();
-    documents()
-        .iter()
-        .filter_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok())
-        .map(|t| parse(&t))
-        .next()?
+    parse(&game_ini()?)
         .into_iter()
         .find(|(k, _)| k.to_lowercase() == wanted)
         .map(|(_, v)| profile_value(&v))
@@ -82,9 +70,7 @@ pub fn game_ini_value(section: &str, key: &str) -> Option<String> {
 /// The game's file with Paragon's kept changes over it, as the renderer's start leaves them: `SetLowEndHardwareMode`
 /// (0x004591C0, from `StartRenderer` 0x00529D44) with Paragon's device, which has the capability the game asks for.
 pub fn load() -> Options {
-    let game = documents()
-        .iter()
-        .find_map(|r| std::fs::read_to_string(r.join("Settings").join("DragonAge.ini")).ok());
+    let game = game_ini();
     let own = own_file().and_then(|p| std::fs::read_to_string(p).ok());
     let mut options = Options::from_texts(game.as_deref(), own.as_deref());
     options.set_low_end_hardware_mode(false);

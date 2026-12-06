@@ -371,29 +371,32 @@ mod tests {
     /// one); Enter alone, Alt alone, or Enter let go after Alt are not it.
     #[test]
     fn on_window_message_0x00414970_alt_enter_is_enter_let_go_with_alt_held() {
-        for alt in [KeyCode::AltLeft, KeyCode::AltRight] {
+        // The keys after `held` were pressed, a frame passed, and `let_go` were released.
+        let keys = |held: &[KeyCode], let_go: &[KeyCode]| {
             let mut keys = ButtonInput::<KeyCode>::default();
-            keys.press(alt);
-            keys.press(KeyCode::Enter);
+            held.iter().for_each(|k| keys.press(*k));
             keys.clear();
-            keys.release(KeyCode::Enter);
-            assert!(alt_enter_released(&keys), "{alt:?}");
+            let_go.iter().for_each(|k| keys.release(*k));
+            keys
+        };
+        for alt in [KeyCode::AltLeft, KeyCode::AltRight] {
+            assert!(
+                alt_enter_released(&keys(&[alt, KeyCode::Enter], &[KeyCode::Enter])),
+                "{alt:?}"
+            );
         }
-        let mut keys = ButtonInput::<KeyCode>::default();
-        keys.press(KeyCode::Enter);
-        keys.clear();
-        keys.release(KeyCode::Enter);
-        assert!(!alt_enter_released(&keys), "Enter alone");
-        let mut keys = ButtonInput::<KeyCode>::default();
-        keys.press(KeyCode::AltLeft);
-        assert!(!alt_enter_released(&keys), "Alt alone");
-        let mut keys = ButtonInput::<KeyCode>::default();
-        keys.press(KeyCode::AltLeft);
-        keys.press(KeyCode::Enter);
-        keys.clear();
-        keys.release(KeyCode::AltLeft);
-        keys.release(KeyCode::Enter);
-        assert!(!alt_enter_released(&keys), "Alt let go first");
+        let cases: [(&str, &[KeyCode], &[KeyCode]); 3] = [
+            ("Enter alone", &[KeyCode::Enter], &[KeyCode::Enter]),
+            ("Alt alone", &[KeyCode::AltLeft], &[]),
+            (
+                "Alt let go first",
+                &[KeyCode::AltLeft, KeyCode::Enter],
+                &[KeyCode::AltLeft, KeyCode::Enter],
+            ),
+        ];
+        for (case, held, let_go) in cases {
+            assert!(!alt_enter_released(&keys(held, let_go)), "{case}");
+        }
     }
 
     fn texture_pack(value: &str) -> Options {

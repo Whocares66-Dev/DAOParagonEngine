@@ -70,12 +70,6 @@ pub(crate) fn deliver(batch: Batch, gui: &mut paragon_gui::player::Gui) {
 #[derive(Default, Deref, DerefMut)]
 pub(crate) struct Layer(FloatyLayer);
 
-/// The point the arrow's line starts from (0x006960C0): the explore controller's pivot (`GetFocus` + `GetPivotOffset`), or
-/// without a controller the point a metre ahead of the eye.
-fn indicator_from(pivot: Option<Vec3>, ahead: Vec3) -> Vec3 {
-    pivot.unwrap_or(ahead)
-}
-
 /// The plane through three points, its normal toward the side `inside` lies on.
 fn plane(a: Vec3, b: Vec3, c: Vec3, inside: Vec3) -> (Vec3, f32) {
     let n = (b - a).cross(c - a).normalize_or_zero();
@@ -123,10 +117,9 @@ impl View {
     /// has none, a metre along the look. (The running game's arrow: x 1681.3 against 1681, a thug behind the camera at 1.75 m.)
     fn get_offscreen_indicator_position(&self, game: Vec3) -> (i32, i32) {
         let at = self.bevy(game);
-        let from = indicator_from(
-            self.pivot.map(|p| self.bevy(p)),
-            self.eye.translation() + *self.eye.forward(),
-        );
+        let from = self
+            .pivot
+            .map_or(self.eye.translation() + *self.eye.forward(), |p| self.bevy(p));
         let point = edge_crossing(from.core(), at.core(), &self.planes).map_or(at, |p| p.glam());
         self.pixel(point).map_or((0, 0), |(p, _)| (p.x as i32, p.y as i32))
     }
@@ -447,15 +440,6 @@ fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// 0x006960C0 sums the controller's slots 0x30 and 0x34 (focus and pivot offset): the line starts at the pivot when there is a
-    /// controller.
-    #[test]
-    fn the_arrow_starts_from_the_controllers_pivot() {
-        let pivot = Vec3::new(1.0, -1.0, 0.0);
-        assert_eq!(indicator_from(Some(pivot), Vec3::ZERO), pivot);
-        assert_eq!(indicator_from(None, Vec3::ONE), Vec3::ONE);
-    }
 
     /// 0x006960C0's planes are the view's sides, each through the frustum's apex and two neighbouring corners (the
     /// `Cross` / `SetFromPointNormal` pairs 0x00696287-0x0069639B): the plane holds the three points, and its facing does not

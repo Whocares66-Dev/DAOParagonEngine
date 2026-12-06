@@ -5,6 +5,7 @@
 
 use crate::conversation::dialogue::talks::Talks;
 use daolib_sys::Index;
+use paragon_core::gui::panels::datetime::{DATE_FORMAT_COLUMN, Dates, Parts, read_column};
 use paragon_data::tables::Tables;
 
 /// Table 0xA2 `datetimelocalization` (pushed to `GdaStore::FindTable` at 0x0061FBF8).
@@ -16,11 +17,8 @@ const AM: u32 = 0x5243F;
 /// The month names' strings, January first (the table 0x00B04628).
 const MONTHS: u32 = 336_947;
 
-use paragon_core::gui::panels::datetime::read_column;
-use paragon_core::gui::panels::datetime::{Dates, Parts};
-
-/// The locale's patterns and words, read from the table and the talk table.
-pub fn dates(install: &Index, talks: &Talks) -> Dates {
+/// The locale's cells of the table's `columns` (core's `read_column`).
+fn read_columns<const N: usize>(install: &Index, columns: [&str; N]) -> [String; N] {
     let rows = install.worksheet_rows(TABLE).unwrap_or_default();
     let cell = |row: i32, column: &str| {
         install
@@ -28,12 +26,17 @@ pub fn dates(install: &Index, talks: &Talks) -> Dates {
             .ok()
             .and_then(|c| c.text().map(str::to_owned))
     };
-    let read = |name: &str| read_column(&rows, &cell, LOCALE, name);
+    columns.map(|column| read_column(&rows, &cell, LOCALE, column))
+}
+
+/// The locale's patterns and words, read from the table and the talk table.
+pub fn dates(install: &Index, talks: &Talks) -> Dates {
+    let [date_time, elapsed] = read_columns(install, ["DateTimeFormat", "ElapsedTimeFormat"]);
     let text = |id: u32| talks.string(id).unwrap_or_default();
     Dates {
         locale: LOCALE.to_owned(),
-        date_time: read("DateTimeFormat"),
-        elapsed: read("ElapsedTimeFormat"),
+        date_time,
+        elapsed,
         am_pm: [text(AM), text(AM + 1)],
         months: (0..12).map(|m| text(MONTHS + m)).collect(),
     }
@@ -41,19 +44,8 @@ pub fn dates(install: &Index, talks: &Talks) -> Dates {
 
 /// The locale's `DateFormat` pattern, the one `FormatDate` (0x006208A0) writes a date with.
 pub fn date_pattern(install: &Index) -> String {
-    let rows = install.worksheet_rows(TABLE).unwrap_or_default();
-    let cell = |row: i32, column: &str| {
-        install
-            .worksheet_cell(TABLE, row, column)
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-    };
-    read_column(
-        &rows,
-        &cell,
-        LOCALE,
-        paragon_core::gui::panels::datetime::DATE_FORMAT_COLUMN,
-    )
+    let [pattern] = read_columns(install, [DATE_FORMAT_COLUMN]);
+    pattern
 }
 
 /// `FormatDateAndTime` (0x006208D0): the DateTimeFormat pattern over a moment.
