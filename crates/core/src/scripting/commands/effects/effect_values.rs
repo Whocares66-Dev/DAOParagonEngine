@@ -1,4 +1,5 @@
-//! The script commands' handlers of an effect value (its constructors, its fields' getters and setters, the local and current effect), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of an effect value (its constructors, its fields' getters and setters, the local and
+//! current effect), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::effects::life;
 use crate::game::effects::record;
@@ -24,9 +25,11 @@ impl Functions<'_> {
     pub(crate) fn effect(&mut self, m: &mut Machine) -> Result<(), String> {
         let kind = m.pop_int()?;
         // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
-        // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
+        // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else
+        // it stays -1.
         let creator = script_commands::self_creator(self.game.world, m);
-        let e = record::new_effect(self.game.world, self.game.tables, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
+        // EFFECT's CGameEffect constructor call, 0x0065C4DD
+        let e = record::new_effect(self.game.world, self.game.tables, kind, creator);
         let v = script_commands::effect_value(e);
         m.push(v);
         Ok(())
@@ -85,17 +88,16 @@ impl Functions<'_> {
 
     // GetLocalEffect 0x00657670: handler (DAOLib dev/script_commands)
     pub(crate) fn get_local_effect(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210): the object popped, then the name.
-        // No such object (GetGameObjectById null, `JZ` at 0x00657721), or one with no variable table: the null
-        // effect pushed (EDI's 0 at 0x006576BC). Only three classes keep a table: an area by its type byte (4,
-        // +0x260 at 0x00657733), the module (3, +0x394 at 0x00657746) and a `CCObject` by its cast (slot +0x18,
-        // +0x2E0 at 0x00657760); the party, a world map or a pin has none (`JZ` at 0x00657755,
-        // `ObjectType::has_script_state`). Else a copy of the variable's effect (`CGameEffect_copy` 0x00A65130),
-        // or, with no variable of that name, a new `CGameEffect(0)` (0x00703287): type 0, id 0, its creator the
-        // constructor's -1 (0x00A652FD).
-        // Not ported: the VM's error codes for a failed pop or push (0x006576D8, 0x006577B7), which are `?` here;
-        // `operator new` answering null (0x007032A3), which Rust's allocation never does; the key built from the
-        // name (0x00657777) and the frees (0x006577CA, 0x004C0DB0), which the map and ownership do.
+        // GetLocalEffect (`ScriptBackend::ForScript_GetLocalEffect` 0x00703210): the object popped, then the name. No
+        // such object (GetGameObjectById null, `JZ` at 0x00657721), or one with no variable table: the null effect
+        // pushed (EDI's 0 at 0x006576BC). Only three classes keep a table: an area by its type byte (4, +0x260 at
+        // 0x00657733), the module (3, +0x394 at 0x00657746) and a `CCObject` by its cast (slot +0x18, +0x2E0 at
+        // 0x00657760); the party, a world map or a pin has none (`JZ` at 0x00657755, `ObjectType::has_script_state`).
+        // Else a copy of the variable's effect (`CGameEffect_copy` 0x00A65130), or, with no variable of that name, a
+        // new `CGameEffect(0)` (0x00703287): type 0, id 0, its creator the constructor's -1 (0x00A652FD). Not ported:
+        // the VM's error codes for a failed pop or push (0x006576D8, 0x006577B7), which are `?` here; `operator new`
+        // answering null (0x007032A3), which Rust's allocation never does; the key built from the name (0x00657777) and
+        // the frees (0x006577CA, 0x004C0DB0), which the map and ownership do.
         let object = m.pop_object()?;
         let name = m.pop_string()?;
         let Some(o) = self.game.world.kept_script_state(object) else {
@@ -189,7 +191,8 @@ impl Functions<'_> {
                 floats: vec![amount],
                 ..crate::game::data_arrays::Lists::default()
             }),
-            ..record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator) // EffectDamage 0x00662870: creator set at 0x006629A6
+            // EffectDamage 0x00662870: creator set at 0x006629A6
+            ..record::new_effect(self.game.world, self.game.tables, TYPE_DAMAGE, creator)
         };
         let v = script_commands::effect_value(e);
         m.push(v);
@@ -220,10 +223,9 @@ impl Functions<'_> {
 
     /// The handler of `EFFECT_MODIFY_PROPERTY | EFFECT_MODIFY_PROPERTY_HOSTILE`.
     pub(crate) fn effect_modify_property(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // EffectModifyProperty, and its hostile twin (EFFECT_TYPE_DECREASE_PROPERTY):
-        // property i in int i, its change in float i; the second and third pairs only
-        // while their property is above 0 (0x00662BB0, effect_access.md); its creator
-        // OBJECT_SELF where that is an object.
+        // EffectModifyProperty, and its hostile twin (EFFECT_TYPE_DECREASE_PROPERTY): property i in int i, its change
+        // in float i; the second and third pairs only while their property is above 0 (0x00662BB0, effect_access.md);
+        // its creator OBJECT_SELF where that is an object.
         let kind = if command == EFFECT_MODIFY_PROPERTY_HOSTILE {
             TYPE_DECREASE_PROPERTY
         } else {
@@ -248,15 +250,13 @@ impl Functions<'_> {
 
     // EffectAreaOfEffect 0x00662610: handler (DAOLib dev/script_commands)
     pub(crate) fn effect_area_of_effect(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the
-        // first ".ncs" REMOVED (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern
-        // 0x00B00A38 ".ncs" first, its length taken for the cut, and 0x00ADEF14, "", second), its visual
-        // effect in engine int 2 (EFFECT_INTEGER_VFX, the +0x54 arrays) where one is given. Its apply makes the
-        // area (aoe.rs).
-        // Not ported: the VM's error codes for a failed pop or push (0x0066268C, 0x006626BA, 0x0066280F), which
-        // are `?` here, `Machine::push` never failing; `operator new` answering null (0x006626FA), which Rust's
-        // allocation never does; the local effect's deleting destructor once the VM holds its copy (0x00662822)
-        // and the wide strings' (0x004C0DB0), which ownership does.
+        // EffectAreaOfEffect (effect_access.md): its id in int 0, its script in string 0 with the first ".ncs" REMOVED
+        // (0x00662765 calls the replace 0x004C2FC0 on the script with the pattern 0x00B00A38 ".ncs" first, its length
+        // taken for the cut, and 0x00ADEF14, "", second), its visual effect in engine int 2 (EFFECT_INTEGER_VFX, the
+        // +0x54 arrays) where one is given. Its apply makes the area (aoe.rs). Not ported: the VM's error codes for a
+        // failed pop or push (0x0066268C, 0x006626BA, 0x0066280F), which are `?` here, `Machine::push` never failing;
+        // `operator new` answering null (0x006626FA), which Rust's allocation never does; the local effect's deleting
+        // destructor once the VM holds its copy (0x00662822) and the wide strings' (0x004C0DB0), which ownership does.
         let id = m.pop_int()?;
         let script = m.stack_pop_resource()?; // StackPopResource, 0x0066269D
         // The visual effect is popped for more than 2 arguments alone (`006626cc CMP argc,2 / JLE`), else 0.
@@ -371,13 +371,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// SetEffectEngineInteger (655), SetEffectEngineVector (727), SetEffectEngineFloat (761) and
-    /// SetEffectEngineObject (762): one handler in the exe (`ScriptCommand::SetEffectEngineValue` 0x00660650). It
-    /// pops the effect and the index, then the value by the number's own typed pop (0x006606C7's table) before it
-    /// tests the effect (0x00660752), so a value of another type fails the command for a null effect too
-    /// (0xFFFFFD81). The value goes into the engine's arguments of the effect, apart from the script's (effect+0x54,
-    /// effect_access.md), and the effect is pushed back; for a null effect nothing is written and the null is pushed
-    /// back.
+    /// SetEffectEngineInteger (655), SetEffectEngineVector (727), SetEffectEngineFloat (761) and SetEffectEngineObject
+    /// (762): one handler in the exe (`ScriptCommand::SetEffectEngineValue` 0x00660650). It pops the effect and the
+    /// index, then the value by the number's own typed pop (0x006606C7's table) before it tests the effect
+    /// (0x00660752), so a value of another type fails the command for a null effect too (0xFFFFFD81). The value goes
+    /// into the engine's arguments of the effect, apart from the script's (effect+0x54, effect_access.md), and the
+    /// effect is pushed back; for a null effect nothing is written and the null is pushed back.
     pub(crate) fn set_effect_engine_value(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let mut e = script_commands::pop_effect_or_null(m)?;
         let i = m.pop_int()?;

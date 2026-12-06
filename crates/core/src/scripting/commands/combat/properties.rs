@@ -1,4 +1,5 @@
-//! The creature property script commands' handlers (health, mana, stamina, attributes), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The creature property script commands' handlers (health, mana, stamina, attributes), each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::game::combat;
 use crate::game::combat::MANA_STAMINA;
@@ -14,11 +15,9 @@ use crate::world::state::object::ObjectType;
 impl Functions<'_> {
     // Properties.
     pub(crate) fn get_health(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetHealth (0x0065A1E0, the object's slot +0x120; DAOLib
-        // dev/script_commands/stats.md): a creature's health's current, truncated; a
-        // placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot
-        // answers 1; every other object, and no object, -1.
-        // IsDead (game.rs) answers from the same slot.
+        // GetHealth (0x0065A1E0, the object's slot +0x120; DAOLib dev/script_commands/stats.md): a creature's health's
+        // current, truncated; a placeable's health (+0x66C, as SetPlaceableHealth keeps it); a waypoint's slot answers
+        // 1; every other object, and no object, -1. IsDead (game.rs) answers from the same slot.
         let o = m.pop_object()?;
         properties::read_property_tables(self.game.world, self.game.tables());
         m.push(Value::Int(self.game.world.health_of(o)));
@@ -27,13 +26,12 @@ impl Functions<'_> {
 
     pub(crate) fn set_max_health(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetMaxHealth (0x0065A330, its slot call at 0x0065A388, stats.md): the value sign-extended from its low 16
-        // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum
-        // (script.ldf's "maximum health" is not what the exe does): within its minimum and
-        // its total, the base and modifier untouched, and with no health-changed notification
-        // (`set_health`). A placeable's (0x00750F70) keeps it as
-        // its maximum (+0x670), its health left as it is. Anything else, nothing: the plain CCObject's slot, which
-        // an item, a trigger, a waypoint, an area of effect, a sound object and a visual effect inherit, is
-        // `Stub::NoOp_4` (0x00455850, a bare `RET 0x4`). No object (0x0065A376), nothing.
+        // bits. A creature's slot (0x006AB5B0) sets its health's CURRENT, not its maximum (script.ldf's "maximum
+        // health" is not what the exe does): within its minimum and its total, the base and modifier untouched, and
+        // with no health-changed notification (`set_health`). A placeable's (0x00750F70) keeps it as its maximum
+        // (+0x670), its health left as it is. Anything else, nothing: the plain CCObject's slot, which an item, a
+        // trigger, a waypoint, an area of effect, a sound object and a visual effect inherit, is `Stub::NoOp_4`
+        // (0x00455850, a bare `RET 0x4`). No object (0x0065A376), nothing.
         let o = m.pop_object()?;
         let n = i32::from(m.pop_int()? as i16);
         match self.game.world.get(o).map(|o| o.kind) {
@@ -53,13 +51,12 @@ impl Functions<'_> {
 
     /// The handler of `SET_CREATURE_MAX_STAMINA | SET_CREATURE_MAX_MANA`.
     pub(crate) fn set_creature_max_stamina(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md):
-        // property 8's SetBase, so the maximum is the value plus WIL's share and the
-        // modifier; the current is pulled down to a lower total, not filled to a higher.
-        // A creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CED6). The handler calls the
-        // property's own SetBase (slot +0x10, 0x0066CF3A), not `CCCreatureStats::SetBase` (0x0071B230): no
-        // `NotifyPropertyChanged`, so a current pulled down to 0 raises no MANA_STAM_DEPLETED. The stats' dirty
-        // byte (+0x1B0, 0x0066CF45), set only where the creature holds no property 8, is the mirror's, which
+        // SetCreatureMaxStamina, SetCreatureMaxMana (one handler, 0x0066CE90, stats.md): property 8's SetBase, so the
+        // maximum is the value plus WIL's share and the modifier; the current is pulled down to a lower total, not
+        // filled to a higher. A creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CED6). The handler
+        // calls the property's own SetBase (slot +0x10, 0x0066CF3A), not `CCCreatureStats::SetBase` (0x0071B230): no
+        // `NotifyPropertyChanged`, so a current pulled down to 0 raises no MANA_STAM_DEPLETED. The stats' dirty byte
+        // (+0x1B0, 0x0066CF45), set only where the creature holds no property 8, is the mirror's, which
         // `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()? as f32; // FILD at 0x0066CEEA
@@ -94,12 +91,11 @@ impl Functions<'_> {
 
     /// The handler of `SET_CREATURE_MANA | SET_CREATURE_STAMINA`.
     pub(crate) fn set_creature_mana(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property
-        // 8's current, within its minimum and its total; a creature alone (`GetCreatureById` 0x005D58C0, the
-        // `JZ` at 0x0066CD46). The handler calls the property's own SetCurrent (slot +0x2C, 0x0066CDAA), not
-        // `CCCreatureStats::SetCurrent` (0x0071B320): no `NotifyPropertyChanged`, so a current taken to 0 raises
-        // no MANA_STAM_DEPLETED. The stats' dirty byte it sets (+0x1B0, 0x0066CDAC) is the mirror's, which
-        // `refresh_creature_attribute` reads fresh.
+        // SetCreatureMana, SetCreatureStamina (one handler, 0x0066CD00, stats.md): property 8's current, within its
+        // minimum and its total; a creature alone (`GetCreatureById` 0x005D58C0, the `JZ` at 0x0066CD46). The handler
+        // calls the property's own SetCurrent (slot +0x2C, 0x0066CDAA), not `CCCreatureStats::SetCurrent` (0x0071B320):
+        // no `NotifyPropertyChanged`, so a current taken to 0 raises no MANA_STAM_DEPLETED. The stats' dirty byte it
+        // sets (+0x1B0, 0x0066CDAC) is the mirror's, which `refresh_creature_attribute` reads fresh.
         let o = m.pop_object()?;
         let n = m.pop_int()?;
         if combat::is_creature(self.game.world, o) {
@@ -129,10 +125,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_creature_attribute(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60,
-        // stats.md): the value truncated (`_ftol2_sse` at 0x0066D0BB); -1 for anything not a
-        // creature (the `JZ` at 0x0066CFC3) or a value type outside 1 to 4 (0x0066CFE9): the
-        // helper's -1.0 (0x00AE2E00) left as it is. GetCreatureProperty (0x0066D0E0) is the
+        // GetCreatureAttribute (0x0066D0A0 over GetCreatureProperty's helper 0x0066CF60, stats.md): the value truncated
+        // (`_ftol2_sse` at 0x0066D0BB); -1 for anything not a creature (the `JZ` at 0x0066CFC3) or a value type outside
+        // 1 to 4 (0x0066CFE9): the helper's -1.0 (0x00AE2E00) left as it is. GetCreatureProperty (0x0066D0E0) is the
         // same helper's float.
         let o = m.pop_object()?;
         let p = m.pop_int()?;

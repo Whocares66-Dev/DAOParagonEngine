@@ -7,8 +7,7 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
 impl Functions<'_> {
-    // The threat table.
-    // GetThreatTableSize 0x0066CBA0: handler (DAOLib dev/script_commands)
+    // The threat table. GetThreatTableSize 0x0066CBA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_threat_table_size(&mut self, m: &mut Machine) -> Result<(), String> {
         // The table's entries (+0xC60's vector at +0x10..+0x14, 0xC bytes each, 0x0066CBEF); 0 for anything
         // `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066CBD9) finds no creature for, and for an empty table.
@@ -20,7 +19,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetThreatEnemy 0x0065A000 (ForScript_GetThreatEnemy 0x00740CC0: entry `index` of the table, 0xC bytes each, its object; -1 out of range)
+    // GetThreatEnemy 0x0065A000 (ForScript_GetThreatEnemy 0x00740CC0: entry `index` of the table, 0xC bytes each, its
+    // object; -1 out of range)
     /// The handler of `GET_THREAT_ENEMY | GET_THREAT_VALUE_BY_INDEX`.
     pub(crate) fn get_threat_enemy(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // GetThreatEnemy (200) and GetThreatValueByIndex (199, 0x0065A0A0 -> 0x00740D10): an index out of range
@@ -38,7 +38,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetThreatValueByObjectID 0x0065A140 (ForScript_GetThreatValueByObjectID 0x00740FA0: `ThreatTable::FindEntryIndex`, then the entry's two floats added; 0.0 for none)
+    // GetThreatValueByObjectID 0x0065A140 (ForScript_GetThreatValueByObjectID 0x00740FA0:
+    // `ThreatTable::FindEntryIndex`, then the entry's two floats added; 0.0 for none)
     pub(crate) fn get_threat_value_by_object_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let enemy = m.pop_object()?;

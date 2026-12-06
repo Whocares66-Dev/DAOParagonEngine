@@ -1,4 +1,5 @@
-//! The combat script commands: the handlers' files, a family a file (the commands' table is scripting/commands/table.rs).
+//! The combat script commands: the handlers' files, a family a file (the commands' table is
+//! scripting/commands/table.rs).
 
 mod abilities;
 mod attacks;

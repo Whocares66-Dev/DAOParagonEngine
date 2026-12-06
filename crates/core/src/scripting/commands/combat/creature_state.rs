@@ -1,4 +1,5 @@
-//! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead, PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of a creature's body in combat (SetAppearanceType, IsMoving, the body bag, SetDead,
+//! PlayAdditiveAnimation), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat;
 use crate::game::combat::body_bag;
@@ -13,24 +14,19 @@ use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     pub(crate) fn set_appearance_type(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on
-        // a creature alone: only -1 (back to the original row) or a row above 0, taken as
-        // its low 16 bits. bSetAsOriginal with a row makes it the original first; the same
-        // row as now changes nothing. The row is not checked against apr_base, and the
-        // racial type is not touched. A row whose kind the creature's animation base cannot
-        // take is refused (`Data::model_takes_appearance`); a row taken goes through
-        // `SetAppearance`.
-        // The third argument is popped only where 3 are given (0x00674CE6), else 0.
-        // Left: a failed pop's -639 (0x00674CC2: `pop_*`'s Err
-        // aborts the script the same); a creature with no appearance record (0x00674D37:
-        // none in the script world); the copy's allocation and deletion (0x00674D62,
-        // 0x00674E74: the row is written directly); the head morph handle (+0x1E4) cleared
-        // for a new row (0x00674DB2, 0x00674E32: the host's model resource). And the
-        // creature that may not build its model (+0x7B4 clear, 0x00674E09), whose own
-        // appearance is only sized to the row (0x00674E2D) with no `SetAppearance`: the
-        // script world keeps no such byte (equipment.rs's `set_appearance`), so its row is
-        // taken here too, but through `set_appearance`; with the byte set and no animation
-        // base, the exe's `SetAppearance` answers at once (0x006C1452) and the row stays.
+        // SetAppearanceType (0x00674C80, DAOLib dev/script_commands/bio_appearance.md), on a creature alone: only -1
+        // (back to the original row) or a row above 0, taken as its low 16 bits. bSetAsOriginal with a row makes it the
+        // original first; the same row as now changes nothing. The row is not checked against apr_base, and the racial
+        // type is not touched. A row whose kind the creature's animation base cannot take is refused
+        // (`Data::model_takes_appearance`); a row taken goes through `SetAppearance`. The third argument is popped only
+        // where 3 are given (0x00674CE6), else 0. Left: a failed pop's -639 (0x00674CC2: `pop_*`'s Err aborts the
+        // script the same); a creature with no appearance record (0x00674D37: none in the script world); the copy's
+        // allocation and deletion (0x00674D62, 0x00674E74: the row is written directly); the head morph handle (+0x1E4)
+        // cleared for a new row (0x00674DB2, 0x00674E32: the host's model resource). And the creature that may not
+        // build its model (+0x7B4 clear, 0x00674E09), whose own appearance is only sized to the row (0x00674E2D) with
+        // no `SetAppearance`: the script world keeps no such byte (equipment.rs's `set_appearance`), so its row is
+        // taken here too, but through `set_appearance`; with the byte set and no animation base, the exe's
+        // `SetAppearance` answers at once (0x006C1452) and the row stays.
         let o = m.pop_object()?;
         let id = m.pop_int()?;
         let as_original = (if args >= 3 { m.pop_int()? } else { 0 }) != 0;
@@ -38,11 +34,11 @@ impl Functions<'_> {
             return Ok(());
         }
         let row = id & 0xFFFF;
-        // The animation base is made once, at the creature's load (`CCCreature::ReadFields` 0x006C0780: `CreateAnimBase`
-        // 0x00694DB0 with `GetModelKind` of the appearance it has read, `AnimBase::Create` 0x00A61770, which makes none
-        // for a kind of 0), and no later call makes another for a creature: the kind mask it gives (+0x10) is that of
-        // the first row, whatever the creature becomes after, and a creature whose first row has no kind has no base
-        // and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
+        // The animation base is made once, at the creature's load (`CCCreature::ReadFields` 0x006C0780:
+        // `CreateAnimBase` 0x00694DB0 with `GetModelKind` of the appearance it has read, `AnimBase::Create` 0x00A61770,
+        // which makes none for a kind of 0), and no later call makes another for a creature: the kind mask it gives
+        // (+0x10) is that of the first row, whatever the creature becomes after, and a creature whose first row has no
+        // kind has no base and no test (0x00674DEB: the base's virtual 0x60, called at 0x00674DE7, answers none).
         let Some(appearance) = self.game.world.model_state(o).map(|m| m.appearance) else {
             return Ok(()); // GetCreatureById 0x005D58C0 at 0x00674D20
         };
@@ -97,9 +93,9 @@ impl Functions<'_> {
 
     // Death and bodies.
     pub(crate) fn get_can_die_permanently(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party
-        // pool whose template's NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not consulted. The pool is
-        // `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
+        // GetCanDiePermanently (0x006645A0, spells_combat.md): a creature not in the party pool whose template's
+        // NoPermDeath (+0xBD8, `Profile::no_permanent_death`) is 0; anything not a creature FALSE. Death is not
+        // consulted. The pool is `CCParty::IsInPartyPool` (0x006316F0, called at 0x0066460B), which holds the hero too.
         let o = m.pop_object()?;
         let can = combat::is_creature(self.game.world, o)
             && !membership::in_pool(self.game.world, o)
@@ -129,11 +125,9 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the
-    // creature for the host to play over what it does (the hit reaction's 103, an override
-    // layer: lib-agent-2, anim2-hits).
-    // The first argument is on top, as for every command (rules_core 0x678e pushes 0, 103,
-    // then the target).
+    // PlayAdditiveAnimation(object, animation, bForceRestart): the animation row asked of the creature for the host to
+    // play over what it does (the hit reaction's 103, an override layer: lib-agent-2, anim2-hits). The first argument
+    // is on top, as for every command (rules_core 0x678e pushes 0, 103, then the target).
     pub(crate) fn play_additive_animation(&mut self, m: &mut Machine) -> Result<(), String> {
         // PLAYOVERLAYANIMATION (0x00659300): GetObjectById must find the object (0x00659375); the row's state tests
         // (the playing animation's State 1 declines, 0x00659387: `performing::script_command_play_overlay_animation`;
@@ -153,9 +147,9 @@ impl Functions<'_> {
     }
 
     // SetBodybagDecayDelay (0x0066BE50, case 0x2BA at 0x0066C118): only a placeable (the object's slot 0x24, `JZ` at
-    // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById` (0x005D58C0,
-    // `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs). Anything
-    // else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
+    // 0x0066C123) that is a body bag (+0x600, `JZ` at 0x0066C134) whose creature (+0x664) `GetCreatureById`
+    // (0x005D58C0, `JZ` at 0x0066C14A) finds has that creature's decay delay set (0x0069F360 at 0x0066C153; decay.rs).
+    // Anything else, a creature given itself too, nothing: a creature's own cases do not take 0x2BA (0x0066BF6C).
     pub(crate) fn set_bodybag_decay_delay(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let (o, ms) = Self::pop_object_property_value(m, args)?;
         let creature = self

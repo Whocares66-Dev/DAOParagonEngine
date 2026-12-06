@@ -1,4 +1,5 @@
-//! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::ai::ai_slice;
 use crate::game::combat::is_creature;
@@ -51,11 +52,11 @@ impl Functions<'_> {
             return Ok(());
         }
         // A death effect on any target taken (type 7, `CMP [local_18+0x24],7` at 0x0065CB34) whose slot 0x168
-        // (`is_immortal`: a creature's, immortal or in a deathblow; another kind's stored int) answers non-zero
-        // has slot 0x16C(0) called (0x0065CB52: `set_immortal` 0, whose Health minimum write is the exe's
-        // property 7 write) so it dies. The exe does it after Prepare; Prepare reads neither the immortal flag
-        // nor the health minimum, so the order shows nothing.
-        let immortal = crate::world::creature::immortal::is_immortal(self.game.world, target) != 0; // slot 0x168 at 0x0065CB40
+        // (`is_immortal`: a creature's, immortal or in a deathblow; another kind's stored int) answers non-zero has
+        // slot 0x16C(0) called (0x0065CB52: `set_immortal` 0, whose Health minimum write is the exe's property 7 write)
+        // so it dies. The exe does it after Prepare; Prepare reads neither the immortal flag nor the health minimum, so
+        // the order shows nothing. slot 0x168 at 0x0065CB40
+        let immortal = crate::world::creature::immortal::is_immortal(self.game.world, target) != 0;
         if e.kind == TYPE_DEATH && immortal {
             crate::world::creature::immortal::set_immortal(self.game.world, target, 0);
         }
@@ -65,11 +66,10 @@ impl Functions<'_> {
     }
 
     pub(crate) fn engine_apply_effect_at_location(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's
-        // area, the effect prepared, its vector 0 the position and 1 the orientation. The
-        // creator none makes the area the creator; any other must be the area or an object
-        // in it, else the effect is dropped. An area of effect made there is the world's (aoe.rs); a visual
-        // effect is kept on the area for the host to draw.
+        // Engine_ApplyEffectAtLocation (0x0065C830, effect_access.md): on the location's area, the effect prepared, its
+        // vector 0 the position and 1 the orientation. The creator none makes the area the creator; any other must be
+        // the area or an object in it, else the effect is dropped. An area of effect made there is the world's
+        // (aoe.rs); a visual effect is kept on the area for the host to draw.
         let duration_type = m.pop_int()?;
         let e = crate::game::effects::script_commands::pop_effect_or_null(m)?;
         let l = crate::game::commands::script_commands::pop_location(m)?;
@@ -101,13 +101,12 @@ impl Functions<'_> {
     }
 
     pub(crate) fn remove_effect_command(&mut self, m: &mut Machine) -> Result<(), String> {
-        // RemoveEffect (ScriptCommand::REMOVEEFFECT 0x00674590): a null effect does nothing, and one whose own
-        // duration type (+0x28) is 5 or 6, innate or death, is never removed (both skip to the free); else
-        // what matches its id (+0x20) goes, through the holder's 0x007A0C90 with its flag 0 (pushed at
-        // 0x00674635), which adds the matchers "duration type != 6, 5, 4" (0x00695400 negated,
-        // 0x007A0CA2-0x007A0D0C) on the holder's own effects, and skips an already invalid one (0x007A0A90):
-        // `removable`. So an equipped item's effect (4) stays, as when effect_death_h's
-        // Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
+        // RemoveEffect (ScriptCommand::REMOVEEFFECT 0x00674590): a null effect does nothing, and one whose own duration
+        // type (+0x28) is 5 or 6, innate or death, is never removed (both skip to the free); else what matches its id
+        // (+0x20) goes, through the holder's 0x007A0C90 with its flag 0 (pushed at 0x00674635), which adds the matchers
+        // "duration type != 6, 5, 4" (0x00695400 negated, 0x007A0CA2-0x007A0D0C) on the holder's own effects, and skips
+        // an already invalid one (0x007A0A90): `removable`. So an equipped item's effect (4) stays, as when
+        // effect_death_h's Effects_RemoveAllEffects (core_h) walks GetEffects and removes each at death (#305).
         let target = m.pop_object()?;
         if let Some(e) = crate::game::effects::script_commands::pop_effect_or_null(m)?
             && e.duration_type != DURATION_INNATE
@@ -137,8 +136,8 @@ impl Functions<'_> {
 
     pub(crate) fn remove_all_effects(&mut self, m: &mut Machine) -> Result<(), String> {
         // RemoveAllEffects (0x00673AB0, effect_access.md): bIgnoreInjuries leaves the injuries ([`INJURIES`]); bDeath
-        // takes only the types whose effects.gda IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830 over `CGameEffect::GetIgnoreDeath`
-        // 0x00A653A0, [`effects::ignore_death`]).
+        // takes only the types whose effects.gda IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830 over
+        // `CGameEffect::GetIgnoreDeath` 0x00A653A0, [`effects::ignore_death`]).
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
         let death = m.pop_int()? != 0;
@@ -151,10 +150,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn remove_effects_by_creator(&mut self, m: &mut Machine) -> Result<(), String> {
-        // RemoveEffectsByCreator (0x00674690, effect_access.md): the creator's effects, of
-        // the ability unless 0 (a negative one is a filter too), on the objects of the
-        // creator's area alone: not the area's own, nor any elsewhere. A creator in no area
-        // makes the exe read through a null list (a crash); here nothing is done.
+        // RemoveEffectsByCreator (0x00674690, effect_access.md): the creator's effects, of the ability unless 0 (a
+        // negative one is a filter too), on the objects of the creator's area alone: not the area's own, nor any
+        // elsewhere. A creator in no area makes the exe read through a null list (a crash); here nothing is done.
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
         let Some(area) = self
@@ -168,8 +166,9 @@ impl Functions<'_> {
         else {
             return Ok(());
         };
-        // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x (`World::objects_by_x`), so
-        // the holders' removals, and the REMOVE_EFFECT events they raise, come in that order.
+        // The area's list (+0x690, `LEA ESI,[EAX+0x690]` at 0x0067471F) walked in its order, by x
+        // (`World::objects_by_x`), so the holders' removals, and the REMOVE_EFFECT events they raise, come in that
+        // order.
         let here = self.game.world.objects_by_x(area);
         for id in here {
             life::remove_effects_where(&mut self.game, id, |e| {
@@ -180,19 +179,18 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_effects_by_creator(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // GetEffectsByCreator (COMMAND_GETEFFECTSBYCREATOR 0x00673FB0): pops the creator, nAbilityID and, with
-        // three arguments, nType (0 any). The effects of every object in the creator's area (an area as
-        // creator: itself) and then the area's own, each holder's list in order, collected by
-        // `EffectList::CollectMatchingEffects` 0x00A64950: valid ones only, the type (0 any), the creator
-        // (invalid any), the ability (+0x44; 0 any, any other value exactly, -1 too).
-        // The area: the creator itself where it is one (slot +0x8 at 0x00674073), else a `CCObject`'s (slot +0x18 at
-        // 0x00674087) area id +0x254 through `GetAreaById` (0x005D5960 at 0x0067409E), which answers only an area; the
-        // module, or an object in no area, has none and the array is empty (`JZ` at 0x0067408B, 0x006740A7). The
-        // area's objects are walked in its list's order (+0x690 at 0x006740AD, `World::objects_by_x`), its own holder (+0xCC
-        // at 0x00674135) last.
-        // nType is popped only with more than 2 arguments (`JLE` at 0x00674044), else 0. A creator that is no game object is called through
-        // unchecked (0x0067406C), a crash; here the array is empty. The -0x27F and -0x27E of a failed pop or
-        // push (0x0067401D, 0x00674184): `?` here, `Machine::push` cannot fail.
+        // GetEffectsByCreator (COMMAND_GETEFFECTSBYCREATOR 0x00673FB0): pops the creator, nAbilityID and, with three
+        // arguments, nType (0 any). The effects of every object in the creator's area (an area as creator: itself) and
+        // then the area's own, each holder's list in order, collected by `EffectList::CollectMatchingEffects`
+        // 0x00A64950: valid ones only, the type (0 any), the creator (invalid any), the ability (+0x44; 0 any, any
+        // other value exactly, -1 too). The area: the creator itself where it is one (slot +0x8 at 0x00674073), else a
+        // `CCObject`'s (slot +0x18 at 0x00674087) area id +0x254 through `GetAreaById` (0x005D5960 at 0x0067409E),
+        // which answers only an area; the module, or an object in no area, has none and the array is empty (`JZ` at
+        // 0x0067408B, 0x006740A7). The area's objects are walked in its list's order (+0x690 at 0x006740AD,
+        // `World::objects_by_x`), its own holder (+0xCC at 0x00674135) last. nType is popped only with more than 2
+        // arguments (`JLE` at 0x00674044), else 0. A creator that is no game object is called through unchecked
+        // (0x0067406C), a crash; here the array is empty. The -0x27F and -0x27E of a failed pop or push (0x0067401D,
+        // 0x00674184): `?` here, `Machine::push` cannot fail.
         let creator = m.pop_object()?;
         let ability = m.pop_int()?;
         let kind = if args > 2 { m.pop_int()? } else { 0 };
@@ -223,10 +221,10 @@ impl Functions<'_> {
     }
 
     pub(crate) fn has_death_effect(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib dev/script_commands/stats.md): the creature's top
-        // effect a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder,
-        // `ADD ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone,
-        // or anything not a creature, FALSE.
+        // HasDeathEffect (0x00668A20, case 0x00668B85; DAOLib dev/script_commands/stats.md): the creature's top effect
+        // a valid death-duration one (`HasTopDeathEffect` 0x0079F4A0, called at 0x00668B90 on the holder, `ADD
+        // ECX,0x70`), and with the first int above 0 (`SETG`, 0x00668B89) its flag 3 set too; dead by health alone, or
+        // anything not a creature, FALSE.
         let (object, flag, _) = Self::pop_object_property(m, args)?; // CALL 0x00A2F6D0 at 0x00668A2E
         let require_flag3 = flag > 0; // CALL 0x00A2F3C0 at 0x00668A5F
         let world = &*self.game.world;
@@ -239,31 +237,29 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_effects_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects
-        // together with a creature's base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an
-        // area or the module.
+        // GetEffectsFlags (0x00668A20, effect_access.md): the flags of its valid effects together with a creature's
+        // base flags (0x006A9000, apr_base's DefaultEffectFlags, 0x00748434); 0 for an area or the module.
         let (object, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(effects_flags(self.game.world, self.game.tables, object)));
         Ok(())
     }
 
     pub(crate) fn apply_effect_visual_effect(&mut self, m: &mut Machine) -> Result<(), String> {
-        // ApplyEffectVisualEffect (ScriptCommand::EFFECTVISUALEFFECT 0x0065D300, effect_access.md): a new visual
-        // effect (`CGameEffect(4)` at 0x0065D3D2), no Prepare: the duration type its low byte (`MOVZX` at
-        // 0x0065D3ED, any value kept), the row in int 0 (`SetInteger(0)` at 0x0065D3FE), the duration in whole
-        // milliseconds for any duration type (times the double 1000.0 at 0x00AEBC00, `FISTP` truncating at
-        // 0x0065D423), the creator through `SetCreatorFromObjectId` (0x0079F410 at 0x0065D438, [`creator_of`]), the
-        // ability as given (0x0065D441). It goes on whatever `GetObjectById` (0x005D5BE0 at 0x0065D452) answers,
-        // anything but an area, the module or the party (`ObjectType::is_object`), through the holder's AddEffect
-        // (0x007A1A20 at 0x0065D45F, [`Self::hold_effect`]), its type not tested; for any other id it is freed
-        // (0x0065D481), made all the same: the constructor took the game's next effect id (0x00A65334) before
-        // the target was looked up, so the effect made after has the id past it. The visual's own start, an
-        // innate one under a death made no picture, is the type-4 handler's (`visuals::make`,
-        // 0x007A00A0). The host draws it from the list.
-        // Not ported: the VM's error code for a failed pop (0x0065D338), which is `?` here; `operator new`
-        // answering null (0x0065D3CC), which Rust's allocation never does; the free (0x0065D481), which
-        // ownership does. Left: the duration's low dword alone stored (0x0065D427), which differs from the
-        // whole only past 2^31 ms, some 24 days, a length no script gives a visual.
+        // ApplyEffectVisualEffect (ScriptCommand::EFFECTVISUALEFFECT 0x0065D300, effect_access.md): a new visual effect
+        // (`CGameEffect(4)` at 0x0065D3D2), no Prepare: the duration type its low byte (`MOVZX` at 0x0065D3ED, any
+        // value kept), the row in int 0 (`SetInteger(0)` at 0x0065D3FE), the duration in whole milliseconds for any
+        // duration type (times the double 1000.0 at 0x00AEBC00, `FISTP` truncating at 0x0065D423), the creator through
+        // `SetCreatorFromObjectId` (0x0079F410 at 0x0065D438, [`creator_of`]), the ability as given (0x0065D441). It
+        // goes on whatever `GetObjectById` (0x005D5BE0 at 0x0065D452) answers, anything but an area, the module or the
+        // party (`ObjectType::is_object`), through the holder's AddEffect (0x007A1A20 at 0x0065D45F,
+        // [`Self::hold_effect`]), its type not tested; for any other id it is freed (0x0065D481), made all the same:
+        // the constructor took the game's next effect id (0x00A65334) before the target was looked up, so the effect
+        // made after has the id past it. The visual's own start, an innate one under a death made no picture, is the
+        // type-4 handler's (`visuals::make`, 0x007A00A0). The host draws it from the list. Not ported: the VM's error
+        // code for a failed pop (0x0065D338), which is `?` here; `operator new` answering null (0x0065D3CC), which
+        // Rust's allocation never does; the free (0x0065D481), which ownership does. Left: the duration's low dword
+        // alone stored (0x0065D427), which differs from the whole only past 2^31 ms, some 24 days, a length no script
+        // gives a visual.
         let creator = m.pop_object()?;
         let target = m.pop_object()?;
         let vfx = m.pop_int()?;
@@ -317,7 +313,8 @@ impl Functions<'_> {
         prepare(self.game.world, &mut e, duration_type, duration, creator, ability);
         for member in membership::members(self.game.world) {
             if self.game.world.get(member).is_some() && !(exclude_creator && member == creator) {
-                life::apply_effect_on_object(&mut self.game, member, e.clone()); // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
+                // ApplyEffectOnParty: CALL 0x007A1A20 at 0x006723C5
+                life::apply_effect_on_object(&mut self.game, member, e.clone());
             }
         }
         Ok(())

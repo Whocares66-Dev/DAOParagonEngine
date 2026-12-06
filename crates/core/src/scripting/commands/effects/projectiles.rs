@@ -1,4 +1,5 @@
-//! The projectile script commands' handlers (FireProjectile, FireHomingProjectile, the impact events), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The projectile script commands' handlers (FireProjectile, FireHomingProjectile, the impact events), each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::game::effects::projectiles;
@@ -30,28 +31,25 @@ impl Functions<'_> {
 
     pub(crate) fn set_individual_impact_aoe_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetIndividualImpactAOEEvent (0x0065C580, DAOLib dev/script_commands/aoe.md):
-        // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the
-        // ability, objects 0 and 1 the caster and target and 2 the location's area,
-        // floats 0 to 2 its position, string 0 the running script's name; queued to
-        // OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the
-        // calling spell script, which reads the event back), not the object's own. Nothing
-        // is checked. An OBJECT_SELF not there: the exe's event goes nowhere; none queued.
-        // The due time is the world timer plus the delay (AddEventDeltaTime 0x0064ACE0 -> EC::WorldTimer::AddTime
-        // 0x00A35B90): the delay compared SIGNED with a day's milliseconds (none queued at a day or more), added to
-        // the time of day, a day carried when the sum is not below a day UNSIGNED, its milliseconds then the sum less
-        // a day. So a negative delay whose sum stays at or above 0 is due already and goes on the next pass
-        // (AddEventLater, the delay being non-zero). One that takes the time of day below 0 takes the carry and keeps
-        // negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater (0x0064A740), which walks
-        // the queue from its back for an entry it answers -1 to, finds none and puts it at the front (`PushFront`
-        // 0x0064A580, the CALL at 0x0064A82E), where EventPending (0x0064A850: due where the compare is not above 0,
-        // and -2 is not) has it delivered first at the next drain. The queue keeps such a time apart
-        // (`World::add_event_delta_time_by`): the compare answers -2 against it for the events queued after it as
+        // EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT (1066), creator OBJECT_SELF, int 0 the ability, objects 0 and 1 the
+        // caster and target and 2 the location's area, floats 0 to 2 its position, string 0 the running script's name;
+        // queued to OBJECT_SELF nBaseDelay + Random(150) milliseconds on, to run that script (the calling spell script,
+        // which reads the event back), not the object's own. Nothing is checked. An OBJECT_SELF not there: the exe's
+        // event goes nowhere; none queued. The due time is the world timer plus the delay (AddEventDeltaTime 0x0064ACE0
+        // -> EC::WorldTimer::AddTime 0x00A35B90): the delay compared SIGNED with a day's milliseconds (none queued at a
+        // day or more), added to the time of day, a day carried when the sum is not below a day UNSIGNED, its
+        // milliseconds then the sum less a day. So a negative delay whose sum stays at or above 0 is due already and
+        // goes on the next pass (AddEventLater, the delay being non-zero). One that takes the time of day below 0 takes
+        // the carry and keeps negative milliseconds: the compare 0x00A35BE0 answers -2 for it, so AddEventLater
+        // (0x0064A740), which walks the queue from its back for an entry it answers -1 to, finds none and puts it at
+        // the front (`PushFront` 0x0064A580, the CALL at 0x0064A82E), where EventPending (0x0064A850: due where the
+        // compare is not above 0, and -2 is not) has it delivered first at the next drain. The queue keeps such a time
+        // apart (`World::add_event_delta_time_by`): the compare answers -2 against it for the events queued after it as
         // well, so one with other milliseconds and nothing earlier behind it goes in front of it and holds it back
-        // until due itself.
-        // It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event (10): neither the
-        // queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its handler, slot
-        // 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the script of its
-        // string 0, the object's switched-off types and its listeners not consulted
+        // until due itself. It is queued as the engine's event 0x1D (`PUSH 0x1d` at 0x0065C71C), not a script event
+        // (10): neither the queue (0x0064ACE0, 0x00A35B90) nor ProcessEvent (0x0064A8C0: the object by id, then its
+        // handler, slot 0xC8) tests the type, and the handler (0x00698A50 case 0x1D) stores the event and runs the
+        // script of its string 0, the object's switched-off types and its listeners not consulted
         // (`events::event_handler_runs_named_script`).
         let caster = m.pop_object()?;
         let target = m.pop_object()?;
@@ -77,11 +75,12 @@ impl Functions<'_> {
     }
 
     /// FireProjectile (193) and FireHomingProjectile (370): one handler in the exe (`ScriptCommand::FireProjectile`
-    /// 0x00661C70), which pops by the number: the type and the source position; the target position for
-    /// FireProjectile alone, the target object for FireHomingProjectile alone (else (0, 0, 0) and none); the crust
-    /// effect; the wide-angle flag for FireProjectile alone (else 0); the event's target. A type of 0 makes no
-    /// projectile and pushes no object; else the projectile is made in the area, flying, and its id pushed
-    /// ([`Self::fire_projectile`](crate::game::effects::projectiles::fire_projectile)). The target object is not checked.
+    /// 0x00661C70), which pops by the number: the type and the source position; the target position for FireProjectile
+    /// alone, the target object for FireHomingProjectile alone (else (0, 0, 0) and none); the crust effect; the
+    /// wide-angle flag for FireProjectile alone (else 0); the event's target. A type of 0 makes no projectile and
+    /// pushes no object; else the projectile is made in the area, flying, and its id pushed
+    /// ([`Self::fire_projectile`](crate::game::effects::projectiles::fire_projectile)). The target object is not
+    /// checked.
     pub(crate) fn fire_projectile_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let kind = m.pop_int()?;
         let source = m.pop_vector()?;

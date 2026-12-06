@@ -1,4 +1,5 @@
-//! The ability script commands' handlers (cooldowns, the ability lists, IsConjuring, SetAbilityResult), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The ability script commands' handlers (cooldowns, the ability lists, IsConjuring, SetAbilityResult), each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat;
 use crate::game::combat::INTS;
@@ -12,9 +13,9 @@ use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
-    // GetRemainingCooldown 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the seconds left on the creature's timer of the
-    // ability and the tag (`ForScript_GetRemainingCooldown` 0x0071CE60), 0 for anything not a creature (`GetCreatureById`
-    // 0x005D58C0 at 0x0066A337).
+    // GetRemainingCooldown 0x0066A280 (COMMAND_GETREMAININGCOOLDOWN 195): the seconds left on the creature's timer of
+    // the ability and the tag (`ForScript_GetRemainingCooldown` 0x0071CE60), 0 for anything not a creature
+    // (`GetCreatureById` 0x005D58C0 at 0x0066A337).
     pub(crate) fn get_remaining_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -31,8 +32,8 @@ impl Functions<'_> {
     }
 
     // SetCooldown 0x0066A150 (COMMAND_SETCOOLDOWN 194): the creature's timer of the ability and the tag started
-    // (`CCCreatureStats::SetCooldown` 0x0071DCE0, CALL at 0x0066A247, to `CooldownManager::SetCooldown` 0x0071D630); nothing
-    // for anything not a creature.
+    // (`CCCreatureStats::SetCooldown` 0x0071DCE0, CALL at 0x0066A247, to `CooldownManager::SetCooldown` 0x0071D630);
+    // nothing for anything not a creature.
     pub(crate) fn set_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let o = m.pop_object()?;
         let ability = m.pop_int()?;
@@ -48,10 +49,10 @@ impl Functions<'_> {
     }
 
     // GetAbilityList (oCreature, nAbilityType, bOnCooldownOnly; ScriptCommand::GETABILITYLIST 0x00673080 over
-    // `CCCreatureStats::GetAbilityList` 0x0071D920): type 0 the talents, spells and skills in turn, 1 to 3 that list, 4 or
-    // any other none. With the third, the result is walked from its end and an ability with no time left under the empty
-    // tag is taken out by moving the last into its place, so only those cooling stay, in the swap-removal's order. An
-    // empty array for a creature without the party's data (`GetStats` 0x0069FE20 is null, 0x00673144).
+    // `CCCreatureStats::GetAbilityList` 0x0071D920): type 0 the talents, spells and skills in turn, 1 to 3 that list, 4
+    // or any other none. With the third, the result is walked from its end and an ability with no time left under the
+    // empty tag is taken out by moving the last into its place, so only those cooling stay, in the swap-removal's
+    // order. An empty array for a creature without the party's data (`GetStats` 0x0069FE20 is null, 0x00673144).
     pub(crate) fn get_ability_list(&mut self, m: &mut Machine) -> Result<(), String> {
         use crate::game::abilities::held::AbilityType;
         let o = m.pop_object()?;
@@ -95,10 +96,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_ability_count(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities`
-        // 0x0071A2F0, stats.md): the stats' type vectors (abilities.rs); nType 0 counts the
-        // four (+0x150 to +0x180), 1 to 4 one, any other the talents (0x007199D0's fallback).
-        // Anything not a creature, 0.
+        // GetAbilityCount (GetObjectProperty 0x00668A20 over `CCCreatureStats::CountAbilities` 0x0071A2F0, stats.md):
+        // the stats' type vectors (abilities.rs); nType 0 counts the four (+0x150 to +0x180), 1 to 4 one, any other the
+        // talents (0x007199D0's fallback). Anything not a creature, 0.
         let (o, kind, gui) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(combat::count_abilities(
             self.game.world,
@@ -152,9 +152,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn is_conjuring(&mut self, m: &mut Machine) -> Result<(), String> {
-        // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7 (the
-        // compare at 0x00659CFA), the front step of the current command's list, which is the conjure of an ability's use;
-        // rules_core's damage test of a caster asks it.
+        // IsConjuring (ScriptCommand 0x00659CC0): 1 when ForScript_IsConjuring (0x0073C7B0) gives sub-action type 7
+        // (the compare at 0x00659CFA), the front step of the current command's list, which is the conjure of an
+        // ability's use; rules_core's damage test of a caster asks it.
         let o = m.pop_object()?;
         // `GetCreatureById` (0x005D58C0, called at 0x00659CEA): anything not a creature answers 0, unasked.
         let yes = combat::is_creature(self.game.world, o)
@@ -177,14 +177,13 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_ability_result(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record
-        // takes its current command's ability and the two results, which the impact's
-        // ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact). Nothing for anything
-        // not a creature or a creature with no command under way.
+        // SetAbilityResult (0x0065E050, spells_combat.md): the creature's cast record takes its current command's
+        // ability and the two results, which the impact's ABILITY_CAST_IMPACT gives back (ability.rs's cast_impact).
+        // Nothing for anything not a creature or a creature with no command under way.
         let o = m.pop_object()?;
         let resistance = m.pop_int()?;
-        // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than
-        // 2 arguments (`CMP [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
+        // SetAbilityResult (handler 0x0065E050): the projectile target is popped only for more than 2 arguments (`CMP
+        // [EBP+0xc],2` at 0x0065E09D, `JLE` at 0x0065E0A9); a call with fewer leaves it 0 (0x0065E0A1).
         let projectile_target = if args > 2 { m.pop_int()? } else { 0 };
         if let Some(current) = self.game.world.orders(o).and_then(|q| q.current.clone()) {
             // +0 the command's int 0, +4 its object 0, +0x10 its vector 0, +0x3C its object 1 (the item), +8
