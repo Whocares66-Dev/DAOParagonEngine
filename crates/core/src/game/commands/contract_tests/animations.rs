@@ -279,24 +279,25 @@ fn a_play_with_play_next_times_its_first_clip_by_its_own_length() {
 }
 
 /// When a play of a clip that loops on the creature starts without play next, the PlayAnimation sub-action shall play
-/// it for its step length times the loops asked, then end with 1. [0x007A4390: `IsAnimationLooping` 0x00695390 at
-/// 0x007A44D0, the IMUL at 0x007A44F1, 0x007A470F]
+/// it for its step length times the loops asked, looping as the creature's tree has it, then end with 1. [0x007A4390:
+/// `IsAnimationLooping` 0x00695390 at 0x007A44D0, the IMUL at 0x007A44F1, 0x007A470F; `CCObject::Play` 0x0069B3D0 and
+/// `AnimBase::IsAnimationLooping` 0x00A5E940: the tree's node before the table's Type]
 #[test]
 fn a_loop_lasts_its_step_length_times_its_loops_and_ends_with_success() {
-    // (case, row, loops, whether the table's Type says it loops, the seconds it lasts)
+    // (case, row, loops, whether it plays looping (the model's tree, else the table's Type), the seconds it lasts)
     const CASES: [(&str, i32, i32, bool, f32); 3] = [
         ("the table's loop, three times", PRAY, 3, true, 2.1),
-        ("a table's one-shot whose clip loops on the model", BOW, 2, false, 0.7),
+        ("a table's one-shot whose clip loops on the model", BOW, 2, true, 0.7),
         ("a loop asked 0 times ends at the next step", SPIN, 0, true, 0.0),
     ];
-    for (case, row, loops, type_loops, seconds) in CASES {
+    for (case, row, loops, plays_looping, seconds) in CASES {
         let (mut s, c) = player();
         script_play(&mut s, c, row, loops, false, true);
         let shown = shown(&mut s, c);
         assert_eq!(shown.result, SUCCESSFUL, "{case}");
         assert!(about(shown.ended, seconds), "{case}: {shown:?}");
         if seconds > 0.0 {
-            assert_eq!(rows(&shown), [(row, Blend::DEFAULT, type_loops)], "{case}");
+            assert_eq!(rows(&shown), [(row, Blend::DEFAULT, plays_looping)], "{case}");
         }
     }
 }

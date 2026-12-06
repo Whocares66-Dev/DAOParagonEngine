@@ -284,6 +284,8 @@ fn a_perceived_creature_is_let_go_by_the_rules_of_staying() {
 fn a_put_raises_no_perception_event() {
     let (mut w, area) = world();
     let (me, foe) = perceiver_and(&mut w, area, HOSTILE, Vec3::new(5.0, 0.0, 0.0), RANGE);
+    // Each with a range, as a template's load gives one: the foe perceives `me` back.
+    perception_range(&mut w, foe, RANGE);
     frames(&mut w, &Sight::default(), &FRAME);
     told(&mut w, me);
     crate::world::placement::put_with_snap(&mut w, &crate::game::NoTables, me, Vec3::new(-80.0, 0.0, 0.0));

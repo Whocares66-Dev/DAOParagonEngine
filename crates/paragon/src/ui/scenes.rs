@@ -147,9 +147,10 @@ mod tests {
             edges(&mut was, &now),
             (vec![row(Screen::Options)], vec![row(Screen::MainMenu)])
         );
-        // The options carry the hooks of the revert, the inventory's the off-hand move.
+        // The options carry the hooks of the revert, the inventory's the backpack view made anew (0x00731280) and the
+        // off-hand move.
         assert!(on_show(Screen::Options).is_some() && on_close(Screen::Options).is_some());
-        assert!(on_close(Screen::Inventory).is_some() && on_show(Screen::Inventory).is_none());
+        assert!(on_close(Screen::Inventory).is_some() && on_show(Screen::Inventory).is_some());
     }
 
     /// `GUIOptions::Close` (0x0072EC00): however the options screen goes (a Tab to another screen here), its revert is the

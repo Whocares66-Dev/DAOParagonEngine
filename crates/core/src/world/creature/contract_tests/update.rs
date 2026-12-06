@@ -20,12 +20,17 @@ const ROWS: [Row; 3] = [
     Row { case: "a non-combatant", combatant: 1, statue: 0, perceives: false, regenerates: false },
 ];
 
+/// A perception range the friend 5 m away is within.
+const FRIEND_IN_RANGE: f32 = 10.0;
+
 /// Two whole frames over a creature of `row`'s kind, its health regenerating 3 a step and a heartbeat due, beside a
 /// friend 5 m away: who the frames stepped, and the creature and the friend.
 fn two_frames(row: &Row) -> (World, u32, u32, Vec<u32>) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let friend = creature(&mut w, area, 0, Vec3::new(5.0, 0.0, 0.0));
+    // A range past the friend, as a template's load gives one (the constructor's is 0.0).
+    perception_range(&mut w, c, FRIEND_IN_RANGE);
     set(&mut w, c, HEALTH_REGEN, BASE, 3.0);
     template_field(&mut w, c, "creature.profile.combatant", row.combatant);
     template_field(&mut w, c, "creature.statue.is_statue", row.statue);

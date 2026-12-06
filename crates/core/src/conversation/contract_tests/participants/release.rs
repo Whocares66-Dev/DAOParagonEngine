@@ -440,9 +440,11 @@ enum Who {
 }
 
 /// When a creature is released with a controlled creature's area, ReleaseLookAt shall immediately put a pool member at a
-/// safe spot within 20.0, and another in an area on the ground under it. [ReleaseLookAt
-/// 0x007F2800: 0x007F2893, 0x00AE72FC, 0x007F28E5, 0x007F2907, SetPosition at 0x007F2948; SnapToGround 0x006A5DE0:
-/// 0x006A5E1F, 0x006A5E4C, 0x006A5E5D, 0x006A5E77..0x006A5E9B]
+/// safe spot within 20.0, and another in an area on the ground under it; then the physics controller made again snaps
+/// an active creature in an area to the ground where it stands, the one left where no safe spot was found and the one
+/// released with no controlled creature's area among them. [ReleaseLookAt 0x007F2800: 0x007F2893, 0x00AE72FC, 0x007F28E5,
+/// 0x007F2907, SetPosition at 0x007F2948, CreatePhysicsController at 0x007F2B00; SnapToGround 0x006A5DE0: 0x006A5E1F,
+/// 0x006A5E4C, 0x006A5E5D, 0x006A5E77..0x006A5E9B]
 #[test]
 fn a_released_creature_is_placed_again() {
     let at = Vec3::new(4.0, 3.0, 9.0);
@@ -458,14 +460,21 @@ fn a_released_creature_is_placed_again() {
             Some(20.0),
         ),
         (
-            "a pool member, no safe spot",
+            "a pool member, no safe spot: the controller's snap",
             Who::Pooled(at),
             true,
             None,
-            at,
+            Vec3::new(4.0, 3.0, 2.0),
             Some(20.0),
         ),
-        ("no controlled area", Who::Stranger(at, true), false, None, at, None),
+        (
+            "no controlled area: the controller's snap",
+            Who::Stranger(at, true),
+            false,
+            None,
+            Vec3::new(4.0, 3.0, 2.0),
+            None,
+        ),
         ("no area of its own", Who::Stranger(at, false), true, None, at, None),
         (
             "on the ground under it",
