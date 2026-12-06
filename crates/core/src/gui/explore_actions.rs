@@ -109,7 +109,7 @@ pub fn get_primary_action_kind(world: &World, host: &dyn ActionHost, object: u32
 /// primary tests +0x7F0 first), so a stealthed one is read as any other; a corpse 8 where its body bag link (+0x790)
 /// is not -1 (lootable or not, there still or not), else 0; then as the primary.
 /// A placeable: active and with an Action1 not 0 gives 8, or 4 (an attack) when that action is 4, Destroy.
-pub fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
+pub(crate) fn get_secondary_action_kind(world: &World, host: &dyn ActionHost, object: u32) -> i32 {
     kind(world, host, object, Which::Secondary)
 }
 
@@ -199,7 +199,7 @@ pub fn get_object_cursor_name(
 /// byte +0xC94 is set (`Statue::is_statue`), else "converse"; 8 is "chest"; -1 is "invalid" where the creature's byte +0x4F8
 /// (`Stub::GetByte_0xC`, 0x0070CEC0; set from `CCParty::IsInParty`, [`crate::game::party::membership::in_party`]) is clear; anything else
 /// "standard".
-pub fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
+pub(crate) fn creature_cursor_name(world: &World, data: Option<&dyn Data>, creature: u32, kind: i32) -> &'static str {
     match kind {
         KIND_ATTACK => {
             let flags = if world.party() == OBJECT_INVALID {
@@ -554,7 +554,7 @@ pub fn is_hostile(world: &World, creature: u32) -> bool {
 /// `GameModeExplore::GetHostileTargetOfCreature` (0x0070F2F0, ID 16281): the hostile creature `creature` is going for, none for a
 /// dead one. Its queued commands are looked through newest first, then the command under way: the first ATTACK (1) or
 /// USE_ABILITY (25) whose object 0 is a creature flagged hostile (+0x4E8, [`is_hostile`]) is the answer.
-pub fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
+pub(crate) fn hostile_target_of_creature(world: &World, creature: u32) -> Option<u32> {
     if world.creature_dead(creature) {
         return None;
     }

@@ -8,7 +8,7 @@
 //!   not used. [`ScriptTarget`] is that record and [`Interface::request_target`](crate::gui::Interface::request_target) the command's side of it.
 //! - **`DeliverTargetEvent`** (0x0070D8D0): when the player picks, the aim ends with an event of number `D` made by the controlled
 //!   creature, object 0 the target (or none), vector 0 the point, the string (where it has one) its own script, delivered at once
-//!   (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::event`].
+//!   (`AIMaster::DeliverNow(caller, E, 10, event)`): [`ScriptTarget::build_target_event`].
 //! - **`AutoLevelUpParty`** (0x0070D760): `GameModeExplore::Enter` (0x0070E820, 0x0070E966; not the combat mode's, whose +0x5C is 1)
 //!   sends each party member that can level up and has auto level-up on (`GetAutoLevelUp` not 0) an `AutoLevelUpMessage` to the
 //!   level-up scene, whose handler (`GUICharGenBase` 0x007FCF60) raises the chargen event 56 ([`auto_level_up_party`]).
@@ -118,7 +118,7 @@ pub fn auto_level_up_party(world: &World) -> Vec<u32> {
 
 /// The walk's test of one member (0x0070D760's loop body): it can level up (+0xB84) and its auto level-up setting (the
 /// party data's, `GetAutoLevelUp`) is not 0.
-pub fn auto_levels_up(world: &World, o: u32) -> bool {
+fn auto_levels_up(world: &World, o: u32) -> bool {
     world.interface().can_level_up.contains(&o) && world.interface().auto_level_up.get(&o).is_some_and(|a| *a != 0)
 }
 
@@ -407,16 +407,16 @@ pub fn aim_cursor_name(
 }
 
 /// The aim mark's row in visual effects for a circle in reach, and any shape not a circle or cone ("AOE Selection").
-pub const RING_CIRCLE: i64 = 30017;
+const RING_CIRCLE: i64 = 30017;
 /// The aim mark's row for a cone ("Cone Selection").
-pub const RING_CONE: i64 = 30018;
+const RING_CONE: i64 = 30018;
 /// The aim mark's row for a circle out of the controlled creature's reach ("AOE No Selection").
-pub const RING_OUT_OF_REACH: i64 = 30019;
+const RING_OUT_OF_REACH: i64 = 30019;
 
 /// `GameModeExplore::AimRingEffect` (0x0070AB20): the aim mark's visual-effect row for the shape. A circle's is
 /// [`RING_OUT_OF_REACH`] when `far`, else [`RING_CIRCLE`]; a cone's [`RING_CONE`], `far` unread; any other shape's
 /// [`RING_CIRCLE`].
-pub fn aim_ring_effect(shape: AimShape, far: bool) -> i64 {
+fn aim_ring_effect(shape: AimShape, far: bool) -> i64 {
     match shape {
         AimShape::Circle if far => RING_OUT_OF_REACH,
         AimShape::Cone => RING_CONE,
