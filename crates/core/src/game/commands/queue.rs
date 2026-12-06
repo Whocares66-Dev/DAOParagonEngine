@@ -695,7 +695,7 @@ impl World {
         }
         // EndShared (0x00746900) calls CCCreature::ResumeLookAt (0x006A0040) itself, at 0x00746A88, for a creature, after ReleaseLookAtAndProjectiles (the creature's virtual 0x006A53D0, `ClearByte_0x250`, which clears the byte +0x24C and does that resume, is another way to it).
         self.commands_ended.push(object);
-        self.twitch_resets.push(object);
+        self.reset_twitch(object);
         // `EndShared` sends COMMAND_COMPLETE only for a command whose +8 is set (0x007469EA).
         if done.silent {
             return;

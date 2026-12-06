@@ -1,14 +1,14 @@
 //! What the world kept beside its objects by their ids for their animation and their scene, each now a component of the
 //! object's entity (#532, the objects' plan, section 3: the side tables keyed by id become components of the object
-//! they describe): a creature's sync-align ([`SyncAlign`]), its idle twitch's countdown ([`TwitchCountdown`]), what its
-//! look-at was told since its last update ([`LookAtWrites`]), the animation requests queued on an object
-//! ([`Requests`]), the model level an object is drawn at ([`ModelLevel`]), where a creature's map icon is drawn
-//! ([`MapIcon`]), and the markers of an object a conversation holds ([`Frozen`]) and of one the running cutscene player
-//! has bound ([`SceneBound`]). Each is found by the object's id through its own accessors and goes with the object's
-//! entity; a pass that keeps the id order walks [`Objects`] and reads the component (`World::ids_holding`), never a
-//! bare query.
+//! they describe): a creature's sync-align ([`SyncAlign`]), its idle twitch's countdown ([`TwitchCountdown`]) and the
+//! roll its next twitch pass owes it ([`TwitchReset`]), what its look-at was told since its last update
+//! ([`LookAtWrites`]), the animation requests queued on an object ([`Requests`]), the model level an object is drawn
+//! at ([`ModelLevel`]), where a creature's map icon is drawn ([`MapIcon`]), and the markers of an object a
+//! conversation holds ([`Frozen`]) and of one the running cutscene player has bound ([`SceneBound`]). Each is found by
+//! the object's id through its own accessors and goes with the object's entity; a pass that keeps the id order walks
+//! [`Objects`] and reads the component (`World::ids_holding`), never a bare query.
 
-use crate::animation::idle_twitch::TwitchCountdown;
+use crate::animation::idle_twitch::{TwitchCountdown, TwitchReset};
 use crate::animation::looking::LookAtWrites;
 use crate::animation::play::Requests;
 use crate::animation::sync_align::SyncAlign;
@@ -27,6 +27,7 @@ use bevy_ecs::world::EntityWorldMut;
 pub(crate) struct AnimationSceneParts {
     sync_align: Option<SyncAlign>,
     twitch_countdown: Option<TwitchCountdown>,
+    twitch_reset: Option<TwitchReset>,
     look_at: Option<LookAtWrites>,
     requests: Option<Requests>,
     model_level: Option<ModelLevel>,
@@ -41,6 +42,7 @@ impl AnimationSceneParts {
         Self {
             sync_align: entity.take(),
             twitch_countdown: entity.take(),
+            twitch_reset: entity.take(),
             look_at: entity.take(),
             requests: entity.take(),
             model_level: entity.take(),
@@ -59,6 +61,7 @@ impl AnimationSceneParts {
         }
         put(entity, self.sync_align);
         put(entity, self.twitch_countdown);
+        put(entity, self.twitch_reset);
         put(entity, self.look_at);
         put(entity, self.requests);
         put(entity, self.model_level);
@@ -113,6 +116,7 @@ impl World {
         [
             of::<SyncAlign>(self, id),
             of::<TwitchCountdown>(self, id),
+            of::<TwitchReset>(self, id),
             of::<LookAtWrites>(self, id),
             of::<Requests>(self, id),
             of::<ModelLevel>(self, id),

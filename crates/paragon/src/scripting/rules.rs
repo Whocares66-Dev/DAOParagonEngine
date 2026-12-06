@@ -220,6 +220,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::objects::trigger::TriggerOutline>(),
         world.component_id::<paragon_core::animation::sync_align::SyncAlign>(),
         world.component_id::<paragon_core::animation::idle_twitch::TwitchCountdown>(),
+        world.component_id::<paragon_core::animation::idle_twitch::TwitchReset>(),
         world.component_id::<paragon_core::animation::looking::LookAtWrites>(),
         world.component_id::<paragon_core::animation::play::Requests>(),
         world.component_id::<paragon_core::rendering::model_lod_level::ModelLevel>(),

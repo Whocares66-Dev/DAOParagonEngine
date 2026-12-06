@@ -1609,9 +1609,9 @@ fn every_end_resumes_the_look_at() {
 fn every_end_resets_the_idle_twitch() {
     for silent in [false, true] {
         let (mut w, _, c) = owner();
-        w.twitch_resets.clear();
+        w.take_twitch_reset(c);
         failed(&mut w, c, CommandData { silent, ..of(WAIT) }, FAILURE);
-        assert!(w.twitch_resets.contains(&c), "silent {silent}");
+        assert!(w.twitch_reset_due(c), "silent {silent}");
     }
 }
 

@@ -625,7 +625,7 @@ pub(in crate::scripting) struct RequestBodies<'w, 's> {
 /// the recorded row (core's `PlayingRows`): a mover's is the movement controller's 0, a dead creature's its death's.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
-/// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
+/// (`EndShared`, core's `TwitchReset`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
 /// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
 /// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
 /// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
@@ -674,10 +674,7 @@ pub(in crate::scripting) fn idle_twitch(
         mode: w.game_mode_controller().mode(),
     };
     // The creature's command ends since its last turn (`EndShared` rolls the countdown again at once).
-    let ended = w.twitch_resets.contains(&pass_id);
-    if ended {
-        w.twitch_resets.retain(|o| *o != pass_id);
-    }
+    let ended = w.take_twitch_reset(pass_id);
     let data = InstallData::new(&install, None);
     let Some((object, playing, combat_trees)) = body else {
         return;
@@ -691,4 +688,53 @@ pub(in crate::scripting) fn idle_twitch(
         command_ended: ended,
     };
     paragon_core::animation::idle_twitch::update(w, object, &party, &frame, &data);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paragon_core::game::commands::{CommandData, WAIT};
+    use paragon_core::math::Vec3;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// When a creature's command ends, its next twitch pass (`UpdateIdleTwitch` 0x006AB6E0, at its turn) shall take the roll
+    /// of its countdown that the end owes it (`EndShared` 0x00746900 calls `ResetTwitchCountdown` 0x006A59D0), once: the pass
+    /// after it owes none.
+    #[test]
+    fn a_creatures_twitch_pass_takes_the_roll_its_command_end_owes_it() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let mut made = paragon_core::world::World::default();
+        let area = made.add(ObjectType::Area, "a", "a", made.module(), Vec3::ZERO);
+        let id = made.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        let mut app = App::new();
+        crate::scripting::rules::rules_into(app.world_mut(), made);
+        app.insert_resource(crate::world::level::Install(install))
+            .init_resource::<Time>()
+            .add_schedule(crate::scripting::world_pass::schedule(
+                crate::scripting::world_pass::CreatureTwitch,
+            ))
+            .add_systems(crate::scripting::world_pass::CreatureTwitch, idle_twitch);
+        let creature = crate::scripting::objects::spawn_drawing(app.world_mut(), id, ());
+        {
+            let w = rules::rules_mut(app.world_mut());
+            w.orders_mut(id).unwrap().current = Some(CommandData {
+                kind: WAIT,
+                ..Default::default()
+            });
+            w.clear_all_commands(id);
+            assert!(w.twitch_reset_due(id), "the end owes the roll");
+        }
+        app.world_mut().insert_resource(crate::scripting::world_pass::PassCreature {
+            id,
+            entity: Some(creature),
+            ..Default::default()
+        });
+        app.world_mut().run_schedule(crate::scripting::world_pass::CreatureTwitch);
+        assert!(
+            !rules::rules(app.world()).twitch_reset_due(id),
+            "taken at the creature's twitch pass"
+        );
+    }
 }

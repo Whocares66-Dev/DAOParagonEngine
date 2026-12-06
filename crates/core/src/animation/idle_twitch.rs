@@ -31,7 +31,30 @@ use crate::world::game::Data;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct TwitchCountdown(pub i32);
 
+/// A creature one of whose commands ended since its last twitch pass (`EndShared` 0x00746900 calls `ResetTwitchCountdown`
+/// 0x006A59D0 at 0x00746A90): its next pass rolls the countdown again first ([`Frame::command_ended`]). The exe rolls it
+/// inside the end; the roll reads the tables (the countdown's base) that the end's world does not hold, so the
+/// pass does it. A marker of the creature's entity until that pass takes it ([`World::take_twitch_reset`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
+pub struct TwitchReset;
+
 impl World {
+    /// A command of the object of id `id` ended: its next twitch pass rolls the countdown again ([`TwitchReset`]); nothing
+    /// for an id naming no object.
+    pub(crate) fn reset_twitch(&mut self, id: u32) {
+        self.insert_part(id, TwitchReset);
+    }
+
+    /// Whether the next twitch pass of the object of id `id` rolls its countdown again ([`TwitchReset`]).
+    pub fn twitch_reset_due(&self, id: u32) -> bool {
+        self.part::<TwitchReset>(id).is_some()
+    }
+
+    /// [`World::twitch_reset_due`], taken by the twitch pass.
+    pub fn take_twitch_reset(&mut self, id: u32) -> bool {
+        self.remove_part::<TwitchReset>(id).is_some()
+    }
+
     /// The idle twitch countdown of the object of id `id`; none before its first roll and for an id naming no object.
     pub fn twitch_countdown(&self, id: u32) -> Option<&TwitchCountdown> {
         self.part(id)
@@ -170,7 +193,7 @@ pub fn pick_pause_twitch_animation(mode: GameMode, random: &mut crate::random::R
 /// What the host knows of one creature's frame for [`update`]: the milliseconds since its last pass, its playing animation
 /// (`GetPlayingAnimation` 0x006956B0, the row `SetCurrentAnimation` 0x00A5FCC0 recorded: the movement controller's 0 while
 /// it moves, a death's row once dead), whether its combat trees are on, whether a command of it ended since the last
-/// pass (`World::twitch_resets`). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
+/// pass ([`TwitchReset`]). Which of its two calls this is (the ambient branch's or the statue block's) is the turn's
 /// (`crate::world_update::Turn`), not the twitch's.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -208,7 +231,7 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// update's `ObjectTimer` milliseconds, all the time since its last update.
 ///
 /// The countdown is rolled at the creature's load (`OnCreated` 0x006C2118, its initial offset), at every command's end
-/// (`EndShared`, `World::twitch_resets`) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
+/// (`EndShared`, [`TwitchReset`]) and when it runs out, whatever else happens then (0x006AB8DC). When it runs out
 /// and the creature has no active ability with a blend tree (0x0071A530), the weapons are first brought to the area's
 /// WeaponsDrawn (0x006A8580(0, 0), read 2026-10-23: a Sheathing queued at the back, a draw (int 0 = 1) where WeaponsDrawn
 /// says so, else the toggle (2), with no delay, and no twitch follows); a creature with a weapon drawn (0x007C34C0) stays;
