@@ -3047,6 +3047,9 @@ mod controller_tests {
         const TARGET: Vec3 = Vec3::new(4.0, 2.0, 7.0);
         let c = creature(&mut w, area, 0, FROM);
         let mover = creature(&mut w, area, 0, FROM);
+        for alive in [c, mover] {
+            crate::test_support::set_health(&mut w, alive, 10.0);
+        }
         let move_ = |w: &mut crate::world::World, c: u32, scene: &Line| {
             crate::ai::movement::no_capsule_move(w, &NoTables, scene, c, TARGET)
         };
