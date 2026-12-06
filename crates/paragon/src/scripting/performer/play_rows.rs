@@ -175,7 +175,7 @@ pub(in crate::scripting) fn saved_animations(
                 &mut clip_assets,
                 graph,
                 rest,
-                tree,
+                *tree,
                 &mut performer,
                 row,
             )
@@ -349,7 +349,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                         &mut b.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         performer,
                         r,
                     )
@@ -373,7 +373,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                 .chain(lengths.keys().copied())
                 .flat_map(|r| STEP_EVENTS.map(|id| (r, id)))
                 .map(|(r, id)| {
-                    let ms = row_file(&install, tree, &performer, r)
+                    let ms = row_file(&install, *tree, &performer, r)
                         .and_then(|(file, _)| clip_event_ms(&install, &file, id as u32));
                     ((r, id), ms)
                 })
@@ -459,7 +459,7 @@ pub(in crate::scripting) fn play_rows(world: &mut World, bodies: &mut SystemStat
                         &mut b.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         r,
                     )
@@ -571,7 +571,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
                         &mut b.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         row,
                     ) else {

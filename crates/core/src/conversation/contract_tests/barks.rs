@@ -648,7 +648,7 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     assert_eq!(s.bark_events().0, [12]);
     // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same
     // rule. A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
-    let lines = [npc(4, &[1]), reply(9, &[2]), npc(9, &[])];
+    let lines = [Some(npc(4, &[1])), Some(reply(9, &[2])), Some(npc(9, &[]))];
     assert_eq!(
         start_line_of_text(lines.iter().map(|l| l.as_ref().map(|l| l.text)), 9),
         Some(1)

@@ -276,7 +276,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     let Ok(placed) = frame.get(world) else { return };
     let (creatures, install) = placed.read();
     let data = InstallData::of(install.as_deref());
-    let tables: &dyn Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
+    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     // Where each creature stands, for the controller's step to meet them.
     let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
@@ -426,7 +426,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                 let stepped = crate::movement::walk::walk_system::controller_move(
                     &ground,
                     rules::rules_mut(world),
-                    as_data(&data),
+                    as_data(data.as_ref()),
                     object,
                     &positions,
                     at,
@@ -483,7 +483,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     let Ok(placed) = frame.get(world) else { return };
     let (creatures, install) = placed.read();
     let data = InstallData::of(install.as_deref());
-    let tables: &dyn Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
+    let tables: &dyn Data = as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
     let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
     for creature in creatures {
@@ -527,7 +527,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
                 crate::movement::walk::walk_system::controller_move(
                     &ground,
                     rules::rules_mut(world),
-                    as_data(&data),
+                    as_data(data.as_ref()),
                     object,
                     &positions,
                     start,

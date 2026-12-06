@@ -6,6 +6,10 @@ use crate::scripting::machine::Machine;
 use crate::scripting::strings::text;
 use crate::scripting::value::Value;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // IntToFloat 0x0064F3A0, FloatToInt 0x0064F3F0 (truncates; NaN and out of range give i32::MIN, the x87's
     // integer indefinite, where Rust would saturate), IntToString 0x0064F440, StringToInt 0x0064F510,

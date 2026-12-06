@@ -20,11 +20,14 @@ use crate::world::World;
 /// answers the lowest int, as it does for a NaN.
 const WAIT_MS_PAST_AN_INT: f64 = 2_147_483_648.0;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     /// `c` pushed as the script's command value (`StackPushEngineStructure`, the command kept in the world's pool).
-    pub(super) fn push_command(&mut self, m: &mut Machine, c: CommandData) -> Result<(), String> {
+    pub(super) fn push_command(&mut self, m: &mut Machine, c: CommandData) {
         m.push(script_commands::command_value(self.game.world, c));
-        Ok(())
     }
 
     // The constructors.
@@ -44,7 +47,8 @@ impl Functions<'_> {
                 ints,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_wait(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -69,7 +73,8 @@ impl Functions<'_> {
                 floats: vec![ms as f32 / ai_slice::MS_PER_SECOND],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     /// The handler of `COMMAND_MOVE_TO_LOCATION | COMMAND_JUMP_TO_LOCATION`.
@@ -104,7 +109,8 @@ impl Functions<'_> {
                 location: Some(l),
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_move_to_object(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -140,7 +146,8 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     // CommandJumpToObject 0x0066FEF0: handler (DAOLib dev/script_commands)
@@ -153,7 +160,8 @@ impl Functions<'_> {
                 objects: vec![target],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_move_to_multi_locations(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -187,7 +195,8 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_attack(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -201,12 +210,14 @@ impl Functions<'_> {
                 objects: vec![target],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_turn(&mut self, m: &mut Machine) -> Result<(), String> {
         let facing = m.pop_float()?;
-        self.push_command(m, commands::command_turn(facing))
+        self.push_command(m, commands::command_turn(facing));
+        Ok(())
     }
 
     // CommandUseAbility (ScriptCommand::COMMANDUSEABILITY 0x006701B0): the pops are the ability (0x00670227), the
@@ -243,7 +254,8 @@ impl Functions<'_> {
                 strings: vec![item],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     // CommandUseObject 0x0066F770: handler (DAOLib dev/script_commands)
@@ -258,7 +270,8 @@ impl Functions<'_> {
                 objects: vec![target],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_move_away_from_object(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -278,7 +291,8 @@ impl Functions<'_> {
                 flags,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_fly(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -297,7 +311,8 @@ impl Functions<'_> {
                 is_static: true,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     // CommandSwitchWeaponSet 0x0066FA20: handler (DAOLib dev/script_commands)
@@ -310,7 +325,8 @@ impl Functions<'_> {
                 ints: vec![set],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     /// The handler of `COMMAND_SHEATHE_WEAPONS | COMMAND_UNSHEATHE_WEAPONS`.
@@ -323,7 +339,8 @@ impl Functions<'_> {
                 ints: vec![i32::from(command == COMMAND_UNSHEATHE_WEAPONS)],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     // CommandDeathBlow 0x0066E860: handler (DAOLib dev/script_commands). Type 0x26 (`Command::SetType` at 0x0066E96E),
@@ -345,7 +362,8 @@ impl Functions<'_> {
                 is_static: true,
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 
     pub(crate) fn command_start_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -369,7 +387,8 @@ impl Functions<'_> {
         } else {
             CommandData::default()
         };
-        self.push_command(m, c)
+        self.push_command(m, c);
+        Ok(())
     }
 
     pub(crate) fn interact_with_object_command(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -408,6 +427,7 @@ impl Functions<'_> {
                 objects: vec![item],
                 ..CommandData::default()
             },
-        )
+        );
+        Ok(())
     }
 }

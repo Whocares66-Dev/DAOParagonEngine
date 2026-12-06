@@ -1010,7 +1010,7 @@ mod tests {
     const UNKNOWN_TYPE: u8 = 99;
 
     /// An action's template: the base fields every action has (`Action::Action` 0x007DA530), then its own.
-    fn action_template(b: &mut Builder, label: &[u8; 4], own: &[(u32, u16, u16)]) -> u16 {
+    fn action_template(b: &mut Builder, label: [u8; 4], own: &[(u32, u16, u16)]) -> u16 {
         let mut fields = vec![
             (ACTION_TYPE, U8, 0),
             (ACTION_START, F32, 0),
@@ -1045,9 +1045,9 @@ mod tests {
     /// animation, a link, a frame effect, a fog, a look, a snap and an action of a type the exe makes nothing of; the
     /// second of id -1.
     fn full() -> Vec<u8> {
-        let mut b = Builder::new(b"CUT ", b"V1.0");
+        let mut b = Builder::new(*b"CUT ", *b"V1.0");
         let top = b.template(
-            b"CUT ",
+            *b"CUT ",
             &[
                 (AREA, STRING, 0),
                 (RUN_TIME, F32, 0),
@@ -1072,16 +1072,16 @@ mod tests {
             ],
         );
         let curve = b.template(
-            b"CURV",
+            *b"CURV",
             &[
                 (CURVE_BASE, F32, 0),
                 (CURVE_VERTICES, VERTEX_T, STRUCT_REFS),
                 (CURVE_TRANSITIONS, TRANSITION_T, STRUCT_REFS),
             ],
         );
-        let vertex_t = b.template(b"VERT", &[(VERTEX_TIME, F32, 0), (VERTEX_VALUE, F32, 0)]);
+        let vertex_t = b.template(*b"VERT", &[(VERTEX_TIME, F32, 0), (VERTEX_VALUE, F32, 0)]);
         let transition = b.template(
-            b"TRAN",
+            *b"TRAN",
             &[
                 (TRANSITION_KIND, U8, 0),
                 (TRANSITION_CONTROL1, VERTEX_T, STRUCT | REFERENCE),
@@ -1089,7 +1089,7 @@ mod tests {
             ],
         );
         let actor = b.template(
-            b"ACTR",
+            *b"ACTR",
             &[
                 (NAME, STRING, 0),
                 (ACTOR_ID, U32, 0),
@@ -1117,7 +1117,7 @@ mod tests {
             ],
         );
         let parameter = b.template(
-            b"FBEP",
+            *b"FBEP",
             &[
                 (PARAMETER_NAME, STRING, 0),
                 (PARAMETER_VALUE, F32, 0),
@@ -1131,7 +1131,7 @@ mod tests {
         );
         let animation_t = action_template(
             &mut b,
-            b"AANI",
+            *b"AANI",
             &[
                 (ANIMATION, STRING, 0),
                 (ANIMATION_SPEED, F32, 0),
@@ -1148,7 +1148,7 @@ mod tests {
         );
         let line_t = action_template(
             &mut b,
-            b"ASLN",
+            *b"ASLN",
             &[
                 (TEXT, TLK, 0),
                 (LINE_LIPSYNC, STRING, 0),
@@ -1159,7 +1159,7 @@ mod tests {
         );
         let link_t = action_template(
             &mut b,
-            b"ALNK",
+            *b"ALNK",
             &[
                 (LINK_TARGET, S32, 0),
                 (LINK_NODE, S32, 0),
@@ -1169,12 +1169,12 @@ mod tests {
         );
         let effect_t = action_template(
             &mut b,
-            b"AFBE",
+            *b"AFBE",
             &[(EFFECT_NAME, STRING, 0), (EFFECT_PARAMETERS, PARAMETER_T, STRUCT_REFS)],
         );
         let fog_t = action_template(
             &mut b,
-            b"AFOG",
+            *b"AFOG",
             &[
                 (FOG_ENABLED, U8, 0),
                 (FOG_COLOR, VECTOR3, 0),
@@ -1185,7 +1185,7 @@ mod tests {
         );
         let look_t = action_template(
             &mut b,
-            b"ACHT",
+            *b"ACHT",
             &[
                 (HEADTRACK_TARGET, U32, 0),
                 (HEADTRACK_SPEED, F32, 0),
@@ -1193,7 +1193,7 @@ mod tests {
                 (HEADTRACK_REALIGN_CONTINUE, U8, 0),
             ],
         );
-        let plain_t = action_template(&mut b, b"ACTN", &[]);
+        let plain_t = action_template(&mut b, *b"ACTN", &[]);
 
         let root = b.add(top);
         b.string(root, AREA, "bhm500ar_tower_harrowing");
@@ -1574,8 +1574,8 @@ mod tests {
     #[test]
     fn the_clip_events_byte_fires_for_any_byte_but_0() {
         for (byte, fires) in [(0, false), (1, true), (2, true), (255, true)] {
-            let mut b = Builder::new(b"CUT ", b"V1.0");
-            let top = b.template(b"CUT ", &[(CLIP_EVENTS, U8, 0)]);
+            let mut b = Builder::new(*b"CUT ", *b"V1.0");
+            let top = b.template(*b"CUT ", &[(CLIP_EVENTS, U8, 0)]);
             let root = b.add(top);
             b.u8(root, CLIP_EVENTS, byte);
             assert_eq!(read(&b.bytes()).clip_events, fires, "byte {byte}");
@@ -1589,10 +1589,10 @@ mod tests {
     /// (`Action::Action` 0x007DA530) and a look's speed 1 (`ActionHeadtracking` 0x007DA820).
     #[test]
     fn a_field_the_file_lacks_is_the_constructors_default() {
-        let mut b = Builder::new(b"CUT ", b"V1.0");
-        let top = b.template(b"CUT ", &[(ACTORS, 1, STRUCT_REFS)]);
-        let actor = b.template(b"ACTR", &[(ACTOR_ID, U32, 0), (ACTOR_ACTIONS, GENERIC, GENERIC_REFS)]);
-        let look = b.template(b"ACHT", &[(ACTION_TYPE, U8, 0)]);
+        let mut b = Builder::new(*b"CUT ", *b"V1.0");
+        let top = b.template(*b"CUT ", &[(ACTORS, 1, STRUCT_REFS)]);
+        let actor = b.template(*b"ACTR", &[(ACTOR_ID, U32, 0), (ACTOR_ACTIONS, GENERIC, GENERIC_REFS)]);
+        let look = b.template(*b"ACHT", &[(ACTION_TYPE, U8, 0)]);
         let root = b.add(top);
         let a = b.add(actor);
         b.u32(a, ACTOR_ID, 0);
@@ -1659,13 +1659,13 @@ mod tests {
     /// takes).
     #[test]
     fn an_actor_with_no_id_and_an_action_with_no_type_are_left_out() {
-        let mut b = Builder::new(b"CUT ", b"V1.0");
+        let mut b = Builder::new(*b"CUT ", *b"V1.0");
         let top = b.template(
-            b"CUT ",
+            *b"CUT ",
             &[(ACTORS, 1, STRUCT_REFS), (HENCHMAN_ACTIONS, GENERIC, GENERIC_REFS)],
         );
-        let actor = b.template(b"ACTR", &[(NAME, STRING, 0)]);
-        let plain = b.template(b"ACTN", &[(ACTION_START, F32, 0)]);
+        let actor = b.template(*b"ACTR", &[(NAME, STRING, 0)]);
+        let plain = b.template(*b"ACTN", &[(ACTION_START, F32, 0)]);
         let root = b.add(top);
         let a = b.add(actor);
         b.string(a, NAME, "nobody");
@@ -1683,11 +1683,11 @@ mod tests {
         /// ConversationLineList and ConversationLineCut ([`crate::conversation`]).
         const LINE_LIST: u32 = 12002;
         const LINE_CUT: u32 = 12211;
-        let mut b = Builder::new(b"CONV", b"V0.1");
-        let top = b.template(b"CONV", &[(LINE_LIST, GENERIC, GENERIC_REFS)]);
-        let line = b.template(b"NTRY", &[(LINE_CUT, GENERIC, REFERENCE)]);
-        let cut = b.template(b"CUT ", &[(RUN_TIME, F32, 0), (FPS, U32, 0)]);
-        let named = b.template(b"CUTR", &[(RUN_TIME, F32, 0)]);
+        let mut b = Builder::new(*b"CONV", *b"V0.1");
+        let top = b.template(*b"CONV", &[(LINE_LIST, GENERIC, GENERIC_REFS)]);
+        let line = b.template(*b"NTRY", &[(LINE_CUT, GENERIC, REFERENCE)]);
+        let cut = b.template(*b"CUT ", &[(RUN_TIME, F32, 0), (FPS, U32, 0)]);
+        let named = b.template(*b"CUTR", &[(RUN_TIME, F32, 0)]);
         let root = b.add(top);
         let (first, second) = (b.add(line), b.add(line));
         let own = b.add(cut);

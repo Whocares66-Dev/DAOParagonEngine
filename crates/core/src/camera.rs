@@ -517,6 +517,10 @@ mod fixture {
     }
 
     /// The ground under a pixel: x to the right and y up the screen, [`GROUND_SCALE`] metres a pixel, at any height.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "handed as the bench's ground_under, whose type answers an Option for a pixel off the ground"
+    )]
     pub fn ground(pixel: [i32; 2], _height: f32) -> Option<Vec2> {
         Some(Vec2::new(
             pixel[0] as f32 * GROUND_SCALE,

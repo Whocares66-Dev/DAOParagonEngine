@@ -509,7 +509,7 @@ fn hide_heads_of_the_decapitated(
 ) {
     let Some(rules) = rules else { return };
     for (draws, figure) in &fresh {
-        if rules.drawn_creature(draws).is_some_and(|o| o.decapitated) {
+        if rules.drawn_creature(*draws).is_some_and(|o| o.decapitated) {
             let figure = figure.entity();
             update_head_part_visibility(
                 figure,

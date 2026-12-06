@@ -1149,12 +1149,12 @@ fn a_deathblow_with_no_target_is_looked_up_by_its_weapon() {
 }
 
 /// A sync row of Percentage 1 whose spot is `distance` along the target's orientation turned by `angle_targ`.
-fn spot(distance: f32, angle_targ: f32) -> Option<SyncRow> {
-    Some(SyncRow {
+fn spot(distance: f32, angle_targ: f32) -> SyncRow {
+    SyncRow {
         percentage: 1.0,
         distance,
         angle_targ,
-    })
+    }
 }
 
 /// When a deathblow seeks a large creature's sync place, the deathblow command shall immediately answer the table of
@@ -1173,35 +1173,35 @@ fn a_large_creatures_sync_place_is_its_nearest_spot_within_reach() {
         distance: 2.0,
         angle_targ: 0.0,
     });
-    let far = spot(-2.0, 0.0);
+    let far = Some(spot(-2.0, 0.0));
     // A spot on the line of the attacker 2 m up.
-    let up = spot(2.0, 0.0);
+    let up = Some(spot(2.0, 0.0));
     let two_up = Vec3::new(0.0, 2.0, 0.0);
     // The target at the origin looking along +y. (case, the attacker's place, its space, the five rows, the answer)
     #[rustfmt::skip]
     let cases: [(&str, Vec3, f32, [Option<SyncRow>; 5], u8); 22] = [
-        ("the nearest of three", two_up, 0.1, [spot(1.0, 0.0), spot(1.8, 0.0), spot(2.2, 0.0), None, None], 2),
-        ("within its own space: at once", two_up, 0.3, [spot(1.0, 0.0), spot(1.99, 0.0), up, None, None], 2),
-        ("every spot too far", two_up, 0.3, [spot(0.1, 0.0), spot(0.2, 0.0), None, None, None], 0),
-        ("a missing row ends the search", two_up, 0.3, [spot(0.1, 0.0), None, up, up, up], 0),
-        ("a Percentage of 0 ends it, the best kept", two_up, 0.3, [spot(1.0, 0.0), none, up, up, up], 1),
-        ("a missing row after the first", two_up, 0.1, [spot(1.5, 0.0), None, spot(2.0, 0.0), None, None], 1),
-        ("a Percentage of 0 after the first", two_up, 0.1, [spot(1.5, 0.0), none, spot(2.0, 0.0), None, None], 1),
-        ("a Percentage below 0 after the first", two_up, 0.1, [spot(1.5, 0.0), negative, up, None, None], 1),
-        ("a missing first row", two_up, 0.1, [None, spot(2.0, 0.0), None, None, None], 0),
-        ("a first Percentage of 0", two_up, 0.1, [none, spot(2.0, 0.0), None, None, None], 0),
-        ("the third table", two_up, 0.1, [far, far, spot(2.0, 0.0), None, None], 3),
-        ("the fifth table", two_up, 0.1, [far, far, far, far, spot(2.0, 0.0)], 5),
-        ("the first table", two_up, 0.1, [spot(2.0, 0.0), far, far, far, far], 1),
-        ("AngleTarg -90: along -x", -Vec3::X, 0.1, [spot(1.0, -90.0), None, None, None, None], 1),
-        ("AngleTarg -90, the attacker at +x", Vec3::X, 0.1, [spot(1.0, -90.0), None, None, None, None], 0),
-        ("AngleTarg 90: along +x", Vec3::X, 0.5, [spot(1.0, 90.0), None, None, None, None], 1),
-        ("AngleTarg 90, the attacker at -x", -Vec3::X, 0.5, [spot(1.0, 90.0), None, None, None, None], 0),
-        ("exactly 1.5 m off: out", Vec3::Y * SYNC_REACH, 0.1, [spot(0.0, 0.0), None, None, None, None], 0),
-        ("1.4 m up: height counts", Vec3::Z * (SYNC_REACH - 0.1), 0.1, [spot(0.0, 0.0), None, None, None, None], 1),
-        ("a tie keeps the earlier", two_up, 0.1, [spot(1.5, 0.0), spot(2.5, 0.0), None, None, None], 1),
-        ("the later and nearer", two_up, 0.1, [spot(1.5, 0.0), spot(1.75, 0.0), None, None, None], 2),
-        ("on a 0.5 space's edge: the exact one", two_up, 0.5, [spot(1.5, 0.0), spot(2.0, 0.0), None, None, None], 2),
+        ("the nearest of three", two_up, 0.1, [Some(spot(1.0, 0.0)), Some(spot(1.8, 0.0)), Some(spot(2.2, 0.0)), None, None], 2),
+        ("within its own space: at once", two_up, 0.3, [Some(spot(1.0, 0.0)), Some(spot(1.99, 0.0)), up, None, None], 2),
+        ("every spot too far", two_up, 0.3, [Some(spot(0.1, 0.0)), Some(spot(0.2, 0.0)), None, None, None], 0),
+        ("a missing row ends the search", two_up, 0.3, [Some(spot(0.1, 0.0)), None, up, up, up], 0),
+        ("a Percentage of 0 ends it, the best kept", two_up, 0.3, [Some(spot(1.0, 0.0)), none, up, up, up], 1),
+        ("a missing row after the first", two_up, 0.1, [Some(spot(1.5, 0.0)), None, Some(spot(2.0, 0.0)), None, None], 1),
+        ("a Percentage of 0 after the first", two_up, 0.1, [Some(spot(1.5, 0.0)), none, Some(spot(2.0, 0.0)), None, None], 1),
+        ("a Percentage below 0 after the first", two_up, 0.1, [Some(spot(1.5, 0.0)), negative, up, None, None], 1),
+        ("a missing first row", two_up, 0.1, [None, Some(spot(2.0, 0.0)), None, None, None], 0),
+        ("a first Percentage of 0", two_up, 0.1, [none, Some(spot(2.0, 0.0)), None, None, None], 0),
+        ("the third table", two_up, 0.1, [far, far, Some(spot(2.0, 0.0)), None, None], 3),
+        ("the fifth table", two_up, 0.1, [far, far, far, far, Some(spot(2.0, 0.0))], 5),
+        ("the first table", two_up, 0.1, [Some(spot(2.0, 0.0)), far, far, far, far], 1),
+        ("AngleTarg -90: along -x", -Vec3::X, 0.1, [Some(spot(1.0, -90.0)), None, None, None, None], 1),
+        ("AngleTarg -90, the attacker at +x", Vec3::X, 0.1, [Some(spot(1.0, -90.0)), None, None, None, None], 0),
+        ("AngleTarg 90: along +x", Vec3::X, 0.5, [Some(spot(1.0, 90.0)), None, None, None, None], 1),
+        ("AngleTarg 90, the attacker at -x", -Vec3::X, 0.5, [Some(spot(1.0, 90.0)), None, None, None, None], 0),
+        ("exactly 1.5 m off: out", Vec3::Y * SYNC_REACH, 0.1, [Some(spot(0.0, 0.0)), None, None, None, None], 0),
+        ("1.4 m up: height counts", Vec3::Z * (SYNC_REACH - 0.1), 0.1, [Some(spot(0.0, 0.0)), None, None, None, None], 1),
+        ("a tie keeps the earlier", two_up, 0.1, [Some(spot(1.5, 0.0)), Some(spot(2.5, 0.0)), None, None, None], 1),
+        ("the later and nearer", two_up, 0.1, [Some(spot(1.5, 0.0)), Some(spot(1.75, 0.0)), None, None, None], 2),
+        ("on a 0.5 space's edge: the exact one", two_up, 0.5, [Some(spot(1.5, 0.0)), Some(spot(2.0, 0.0)), None, None, None], 2),
     ];
     for (case, at, radius, rows, expected) in cases {
         assert_eq!(
@@ -1212,7 +1212,7 @@ fn a_large_creatures_sync_place_is_its_nearest_spot_within_reach() {
     }
     // The spot is from the target's own place, along FromYawPitchRoll(-AngleTarg, 0, 0) of its orientation.
     let target = Vec3::new(10.0, 20.0, 0.0);
-    let straight = [spot(1.0, 0.0), None, None, None, None];
+    let straight = [Some(spot(1.0, 0.0)), None, None, None, None];
     assert_eq!(
         deathblow_position(Vec3::new(10.0, 21.0, 0.0), 0.1, target, Vec3::Y, straight),
         1

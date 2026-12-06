@@ -17,8 +17,8 @@ use paragon_formats::stage::{Camera, Place};
 pub(super) const IDENTITY_TURN: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
 
 /// Fixture: a conversation's line for a line's cut, of no conversation the tests read.
-pub(super) fn a_line() -> Option<LineKey> {
-    Some(("c".into(), 1))
+pub(super) fn a_line() -> LineKey {
+    ("c".into(), 1)
 }
 
 /// Fixture: a script's cut played on no stage (the world's frame).
@@ -28,7 +28,7 @@ pub(super) fn play(cut: Cutscene) -> Playing {
 
 /// Fixture: a line's cut ([`a_line`]) played on no stage (the world's frame).
 pub(super) fn play_line(cut: Cutscene) -> Playing {
-    Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), a_line())
+    Playing::new("t".into(), cut, (Vec3::ZERO, Quat::IDENTITY), Some(a_line()))
 }
 
 /// Fixture: a cut of a run time and actors, the rest blank ([`blank_cut`]).
@@ -328,11 +328,11 @@ pub(super) fn jump_to_place(tag: &str) -> Kind {
 }
 
 /// Fixture: a line of string id 0 with no text of its own.
-fn line_zero() -> Option<LocalisedString> {
-    Some(LocalisedString {
+fn line_zero() -> LocalisedString {
+    LocalisedString {
         strref: 0,
         text: String::new(),
-    })
+    }
 }
 
 /// Fixture: the kind of a type's number with every field blank: 0, empty, clear; an actor's id 0, a line's string id 0
@@ -351,7 +351,7 @@ pub(super) fn blank_kind(number: u8) -> Kind {
         }),
         ActionKind::Shake => Kind::Shake(blank_shake()),
         ActionKind::SpeakLine => Kind::SpeakLine(SpeakLine {
-            text: line_zero(),
+            text: Some(line_zero()),
             ..blank_line()
         }),
         ActionKind::JumpToCamera => jump_to_camera(""),
@@ -378,7 +378,7 @@ pub(super) fn blank_kind(number: u8) -> Kind {
         ActionKind::PlayMovie => Kind::PlayMovie { movie: String::new() },
         ActionKind::AutoAdjustHeight => Kind::AutoAdjustHeight,
         ActionKind::AnimateFace => Kind::AnimateFace(AnimateFace {
-            text: line_zero(),
+            text: Some(line_zero()),
             face_level: 0,
         }),
         ActionKind::SetGore => Kind::SetGore { gore: 0.0 },

@@ -24,8 +24,8 @@ pub fn redraw_changed(
         return;
     }
     for (entity, object, drawn) in &creatures {
-        if let Some(o) = rules.drawn(object)
-            && let Some(m) = rules.drawn_model_state(object)
+        if let Some(o) = rules.drawn(*object)
+            && let Some(m) = rules.drawn_model_state(*object)
             && m.appearance > 0
             && m.appearance != drawn.0
         {
@@ -158,7 +158,7 @@ pub(super) fn keep_through_redress(
         install
             .as_ref()
             .zip(tree.as_ref())
-            .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, t, set, row))
+            .and_then(|(i, t)| crate::scripting::performer::clips::tree_file(&i.0, *t, set, row))
     });
     let stance = performer.in_combat().then_some(performer.fighting).flatten();
     if let Some(to) = stance {

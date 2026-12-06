@@ -699,7 +699,7 @@ fn with_an_execute_effect_there_only_an_instant_at_or_above_the_top_queues_anoth
     apply_by(&mut w, Some(&rows), killer, victim, TYPE_DEATH, DURATION_PERMANENT, 0.0);
     frame(&mut w, None);
     assert!(w.is_dead(victim));
-    let current = current_of(&w, victim).as_ref().map(|q| q.kind);
+    let current = current_of(&w, victim).map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "a death: the 32 under way shows it");
     assert_eq!(queue_kinds(&w, victim), [WAIT], "a death: the queue kept");
 }
@@ -743,7 +743,7 @@ fn the_execute_effect_is_queued_in_front_static_over_a_hard_clear() {
     // Taken as current, the 32 is static: a later hard clear leaves it (ClearCurrentCommand 0x0073C730).
     w.start_next(c, &crate::game::NoTables);
     crate::game::commands::queue::queue_command_front(&mut w, c, command(WAIT), 2);
-    let current = current_of(&w, c).as_ref().map(|q| q.kind);
+    let current = current_of(&w, c).map(|q| q.kind);
     assert_eq!(current, Some(EXECUTE_EFFECT), "under way, it stays");
 }
 
@@ -1022,7 +1022,7 @@ fn the_execute_effect_ends_in_success_once_no_effect_is_left_to_show() {
     assert!(current_of(&w, c).is_none(), "a wait first is not begun");
     w.start_next(c, &crate::game::NoTables);
     end_execute_effect(&mut w, &crate::game::NoTables, c);
-    let current = current_of(&w, c).as_ref().map(|p| p.kind);
+    let current = current_of(&w, c).map(|p| p.kind);
     assert_eq!(current, Some(WAIT), "a wait is not ended");
 }
 
@@ -1682,8 +1682,8 @@ fn holds(w: &World, creature: u32, id: i32) -> bool {
 }
 
 /// How many sweeps the creature's controller counts for, the constructor's 1 where it was never set.
-fn controller_counts(w: &World, creature: u32) -> Option<i32> {
-    Some(w.creature_data(creature).controller.interaction_count)
+fn controller_counts(w: &World, creature: u32) -> i32 {
+    w.creature_data(creature).controller.interaction_count
 }
 
 /// Whether the creature is placed by its root motion alone.
@@ -2231,7 +2231,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
         start_half(&mut w, holder, &mut e, Notify::Told);
         assert_eq!(taken(&e), marks, "{case}");
         if marks.2 {
-            assert_eq!(controller_counts(&w, holder), Some(0), "{case}: no sweep meets it");
+            assert_eq!(controller_counts(&w, holder), 0, "{case}: no sweep meets it");
             assert!(
                 placed_by_root_motion(&w, holder),
                 "{case}: placed by its root motion alone"
@@ -2428,7 +2428,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         assert_eq!(e.engine.flags(), marks_after, "{case}: the marks");
         assert_eq!(
             controller_counts(&w, holder),
-            Some(i32::from(controller_back)),
+            i32::from(controller_back),
             "{case}: the controller"
         );
         assert_eq!(
@@ -2509,7 +2509,7 @@ fn only_the_removal_of_a_scripted_type_gives_back() {
             crate::game::effects::life::end_effect(&mut f.game, holder, VICTIMS, Notify::Quiet)
         });
         assert_eq!(w.told::<Released>(), pause_released(holder, given), "{case}");
-        assert_eq!(controller_counts(&w, holder), Some(controller), "{case}");
+        assert_eq!(controller_counts(&w, holder), controller, "{case}");
     }
 }
 
@@ -2564,11 +2564,7 @@ fn the_execute_effect_takes_over_what_the_start_took() {
             pause_released(holder, owed),
             "{case}: the host's part"
         );
-        assert_eq!(
-            controller_counts(&w, holder),
-            Some(i32::from(owed)),
-            "{case}: the controller"
-        );
+        assert_eq!(controller_counts(&w, holder), i32::from(owed), "{case}: the controller");
     }
 }
 

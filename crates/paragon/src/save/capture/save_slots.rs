@@ -41,7 +41,7 @@ pub fn capture_any(
         &fixtures,
         &live,
         save_kind,
-        as_data(&data),
+        as_data(data.as_ref()),
     )?;
     // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in
     // memory are their loads', and those of other lists the tree's).

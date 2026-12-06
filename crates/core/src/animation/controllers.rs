@@ -282,15 +282,18 @@ mod tests {
     }
 
     /// A float channel's value in its first lane, the other lanes 0.
-    fn lane(v: f32) -> Option<[f32; 4]> {
-        Some([v, 0.0, 0.0, 0.0])
+    fn lane(v: f32) -> [f32; 4] {
+        [v, 0.0, 0.0, 0.0]
     }
 
     /// `UpdateFloatController` (0x00544F30) with no override and no additive entry is the normal tree's blend (0x00544410).
     #[test]
     fn update_float_controller_0x00544f30_without_overrides_is_the_normal_blend() {
         assert_eq!(update_float_controller(3.5, none(), none()), 3.5);
-        let active = [(lane(2.0), 1.0, Sampling::Normal), (lane(6.0), 1.0, Sampling::Normal)];
+        let active = [
+            (Some(lane(2.0)), 1.0, Sampling::Normal),
+            (Some(lane(6.0)), 1.0, Sampling::Normal),
+        ];
         let v = channel_value(tag::BIRTH_RATE, [9.0; 4], &active);
         assert!((v[0] - 4.0).abs() < MEAN_NEAR, "{v:?}");
     }
@@ -341,12 +344,12 @@ mod tests {
     fn a_channel_unkeyed_by_an_override_or_additive_clip_is_the_normal_blend() {
         let rest = [10.0, 0.0, 0.0, 0.0];
         let active = [
-            (lane(2.0), 1.0, Sampling::Normal),
+            (Some(lane(2.0)), 1.0, Sampling::Normal),
             (None, 1.0, Sampling::Override),
             (None, 1.0, Sampling::Additive),
         ];
         assert_eq!(channel_value(tag::BIRTH_RATE, rest, &active)[0], 2.0);
-        let unkeyed_normal = [(lane(2.0), 1.0, Sampling::Normal), (None, 1.0, Sampling::Normal)];
+        let unkeyed_normal = [(Some(lane(2.0)), 1.0, Sampling::Normal), (None, 1.0, Sampling::Normal)];
         let v = channel_value(tag::BIRTH_RATE, rest, &unkeyed_normal);
         assert!((v[0] - 6.0).abs() < MEAN_NEAR, "the rest counted: {v:?}");
     }
@@ -404,8 +407,8 @@ mod tests {
     /// AccumulateWeightedFloat (0x00810E30), (acc W + v w) / (W + w): the weighted mean, whichever order the clips come.
     #[test]
     fn blend_tree_float_0x00544410_the_root_is_the_weighted_mean_of_its_clips() {
-        let a = (lane(2.0), 1.0, Sampling::Normal);
-        let b = (lane(10.0), 3.0, Sampling::Normal);
+        let a = (Some(lane(2.0)), 1.0, Sampling::Normal);
+        let b = (Some(lane(10.0)), 3.0, Sampling::Normal);
         for active in [[a, b], [b, a]] {
             let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
             assert!((v[0] - 8.0).abs() < MEAN_NEAR, "{v:?}");
@@ -416,7 +419,10 @@ mod tests {
     /// outright.
     #[test]
     fn blend_tree_float_0x00544410_a_first_clip_of_no_weight_drops_out() {
-        let active = [(lane(2.0), 0.0, Sampling::Normal), (lane(10.0), 0.5, Sampling::Normal)];
+        let active = [
+            (Some(lane(2.0)), 0.0, Sampling::Normal),
+            (Some(lane(10.0)), 0.5, Sampling::Normal),
+        ];
         let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
         assert!((v[0] - 10.0).abs() < MEAN_NEAR, "{v:?}");
     }
@@ -426,13 +432,16 @@ mod tests {
     #[test]
     fn blend_tree_float_0x00544410_the_output_is_the_root_over_every_clip() {
         let active = [
-            (lane(3.0), 1.0, Sampling::Normal),
+            (Some(lane(3.0)), 1.0, Sampling::Normal),
             (None, 1.0, Sampling::Normal),
-            (lane(9.0), 1.0, Sampling::Normal),
+            (Some(lane(9.0)), 1.0, Sampling::Normal),
         ];
         let v = channel_value(tag::BIRTH_RATE, [6.0, 0.0, 0.0, 0.0], &active);
         assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
-        let active = [(lane(3.0), 1.0, Sampling::Normal), (lane(9.0), 1.0, Sampling::Normal)];
+        let active = [
+            (Some(lane(3.0)), 1.0, Sampling::Normal),
+            (Some(lane(9.0)), 1.0, Sampling::Normal),
+        ];
         let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
         assert!((v[0] - 6.0).abs() < MEAN_NEAR, "{v:?}");
     }

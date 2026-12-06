@@ -15,6 +15,10 @@ const FEET_TO_METERS_FACTOR: f64 = 0.304_800_003_767_013_55;
 /// 0.9144 m: the exe's own error, as script.ldf's).
 const YARDS_TO_METERS_FACTOR: f64 = 0.911_400_020_122_528_1;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // abs 0x0064EB80: (x ^ x>>31) - x>>31, so abs(i32::MIN) wraps.
     pub(crate) fn abs(&self, m: &mut Machine) -> Result<(), String> {

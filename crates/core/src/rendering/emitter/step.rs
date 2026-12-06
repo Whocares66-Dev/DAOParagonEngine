@@ -2823,14 +2823,14 @@ mod tests {
         }
     }
 
-    fn pull_target(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
-        Some(MeshParticleTarget {
+    fn pull_target(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> MeshParticleTarget {
+        MeshParticleTarget {
             position,
             attraction,
             radius,
             kill_when_hit,
             mesh_particle: false,
-        })
+        }
     }
 
     /// 0x0057BFCE-0x0057C096: the velocity becomes v + v (acceleration dt) + world acceleration dt.
@@ -2902,7 +2902,12 @@ mod tests {
         // Moved to (1, 0, 0); the target 3 off along y: pulled 0.5 along y, not along the velocity.
         let (p, _, _) = Advance {
             velocity: Vec3::new(2.0, 0.0, 0.0),
-            target: pull_target(Vec3::new(1.0, 3.0, 0.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            target: Some(pull_target(
+                Vec3::new(1.0, 3.0, 0.0),
+                1.0,
+                MESH_PARTICLE_EVERYWHERE,
+                false,
+            )),
             dt: 0.5,
             ..Default::default()
         }
@@ -2911,7 +2916,12 @@ mod tests {
         // Moved onto the target at (0, 0, 1): pulled 0.5 along the velocity.
         let (p, _, _) = Advance {
             velocity: Vec3::new(0.0, 0.0, 2.0),
-            target: pull_target(Vec3::new(0.0, 0.0, 1.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            target: Some(pull_target(
+                Vec3::new(0.0, 0.0, 1.0),
+                1.0,
+                MESH_PARTICLE_EVERYWHERE,
+                false,
+            )),
             dt: 0.5,
             ..Default::default()
         }
@@ -2923,7 +2933,12 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_radius_minus_one_pulls_everywhere() {
         let (p, _, _) = Advance {
-            target: pull_target(Vec3::new(1000.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            target: Some(pull_target(
+                Vec3::new(1000.0, 0.0, 0.0),
+                2.0,
+                MESH_PARTICLE_EVERYWHERE,
+                false,
+            )),
             dt: 0.5,
             ..Default::default()
         }
@@ -2937,7 +2952,7 @@ mod tests {
     fn sprite_particle_update_0x0057bf30_pulls_inside_the_radius_with_a_falloff() {
         let at = |x: f32, radius: f32| {
             Advance {
-                target: pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false),
+                target: Some(pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false)),
                 dt: 0.5,
                 ..Default::default()
             }
@@ -2956,7 +2971,12 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_a_negative_attraction_repels() {
         let (p, _, _) = Advance {
-            target: pull_target(Vec3::new(3.0, 0.0, 0.0), -2.0, MESH_PARTICLE_EVERYWHERE, false),
+            target: Some(pull_target(
+                Vec3::new(3.0, 0.0, 0.0),
+                -2.0,
+                MESH_PARTICLE_EVERYWHERE,
+                false,
+            )),
             dt: 0.5,
             ..Default::default()
         }
@@ -2969,7 +2989,12 @@ mod tests {
     fn sprite_particle_update_0x0057bf30_the_pull_leaves_the_velocity() {
         let (p, v, _) = Advance {
             velocity: Vec3::Y,
-            target: pull_target(Vec3::new(10.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            target: Some(pull_target(
+                Vec3::new(10.0, 0.0, 0.0),
+                2.0,
+                MESH_PARTICLE_EVERYWHERE,
+                false,
+            )),
             dt: 0.5,
             ..Default::default()
         }
@@ -2987,12 +3012,12 @@ mod tests {
                 velocity,
                 age: 0.5,
                 world,
-                target: pull_target(
+                target: Some(pull_target(
                     Vec3::new(target_x, 0.0, 0.0),
                     attraction,
                     MESH_PARTICLE_EVERYWHERE,
                     kill,
-                ),
+                )),
                 dt: 0.5,
                 ..Default::default()
             }
@@ -3020,7 +3045,7 @@ mod tests {
         let (p, _, age) = Advance {
             velocity: Vec3::new(-1.0, 0.0, 0.0),
             age: 0.5,
-            target: pull_target(Vec3::new(-0.7, 0.0, 0.0), 2.0, 0.1, true),
+            target: Some(pull_target(Vec3::new(-0.7, 0.0, 0.0), 2.0, 0.1, true)),
             dt: 0.5,
             ..Default::default()
         }

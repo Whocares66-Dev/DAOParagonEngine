@@ -269,7 +269,7 @@ pub(in crate::scripting) fn evade(
         };
         let evaded = {
             let mut functions = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
-            functions.game.tables = as_data(&data);
+            functions.game.tables = as_data(data.as_ref());
             paragon_core::game::performing::play_miss_evade_reaction(&mut functions, attacker, target, has_clip, || {
                 paragon_core::game::performing::xorshift(&mut rng)
             })

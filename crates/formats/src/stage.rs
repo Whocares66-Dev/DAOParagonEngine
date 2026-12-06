@@ -187,10 +187,10 @@ mod tests {
 
     /// A stage of two places of one tag and a camera; the templates numbered in the order they are added.
     fn stage() -> Vec<u8> {
-        let mut b = Builder::new(b"STG ", b"V1.0");
-        let top = b.template(b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
+        let mut b = Builder::new(*b"STG ", *b"V1.0");
+        let top = b.template(*b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
         let place_t = b.template(
-            b"PLAC",
+            *b"PLAC",
             &[
                 (TAG, STRING, 0),
                 (POSITION, VECTOR3, 0),
@@ -199,7 +199,7 @@ mod tests {
             ],
         );
         let camera_t = b.template(
-            b"CAMR",
+            *b"CAMR",
             &[
                 (TAG, STRING, 0),
                 (POSITION, VECTOR3, 0),
@@ -273,10 +273,10 @@ mod tests {
     /// identity's turn, a field of view and look type of 0 (`GetPlacePose` 0x007D1D40, `GetCameraPose` 0x007D1EA0).
     #[test]
     fn a_field_a_place_or_camera_lacks_is_the_exes_default() {
-        let mut b = Builder::new(b"STG ", b"V1.0");
-        let top = b.template(b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
-        let place_t = b.template(b"PLAC", &[]);
-        let camera_t = b.template(b"CAMR", &[]);
+        let mut b = Builder::new(*b"STG ", *b"V1.0");
+        let top = b.template(*b"STAG", &[(PLACES, 1, STRUCT_REFS), (CAMERAS, 2, STRUCT_REFS)]);
+        let place_t = b.template(*b"PLAC", &[]);
+        let camera_t = b.template(*b"CAMR", &[]);
         let root = b.add(top);
         let (p, c) = (b.add(place_t), b.add(camera_t));
         b.list(root, PLACES, &[p.offset]);

@@ -169,7 +169,7 @@ pub(super) fn stance(world: &mut World) {
             install
                 .as_deref()
                 .zip(clip_tree.as_ref())
-                .and_then(|(i, tree)| super::performer::clips::row_file(i, tree, performer, row))
+                .and_then(|(i, tree)| super::performer::clips::row_file(i, *tree, performer, row))
                 .map(|(file, _)| file)
         };
         let before = current.and_then(|row| file_of(&*performer, row));
@@ -185,7 +185,7 @@ pub(super) fn stance(world: &mut World) {
             // The body's list moved (the rows' own, the base's +0x64), and the clips followed.
             rows.trees_mut().set_combat_trees(fighting, &appearance, &modes);
             performer.clips.follow(rows.trees(), |set, row| {
-                super::performer::clips::tree_file(i, tree, set, row)
+                super::performer::clips::tree_file(i, *tree, set, row)
             });
         }
         performer.clips.set_combat_flag(fighting);
@@ -563,7 +563,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                         with_world_functions(rules, install, cache, talks, |f| {
                             let mut cx = StepCx {
                                 game: &mut f.game,
-                                ctx: area.context(&scene),
+                                ctx: super::route::Area::context(&scene),
                                 object,
                                 now,
                                 frame_ms,
@@ -1037,7 +1037,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
                 self.graphs,
                 self.make_clip,
                 graph,
-                tree,
+                *tree,
                 self.performer,
                 at,
             );
@@ -1176,7 +1176,7 @@ fn fly_clip(
     const IMPACT_EVENT: u32 = 0x24;
     let &(_, seconds) = performer.clips.get(&row)?;
     let file =
-        clip_tree.and_then(|tree| super::performer::clips::row_file(install, tree, performer, row).map(|(f, _)| f));
+        clip_tree.and_then(|tree| super::performer::clips::row_file(install, *tree, performer, row).map(|(f, _)| f));
     let event = |id: u32| {
         file.as_deref()
             .and_then(|f| super::performer::clips::clip_event_ms(install, f, id))

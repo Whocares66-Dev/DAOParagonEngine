@@ -357,7 +357,7 @@ pub(crate) fn simulate_emitters(
         let asset = effect.asset.clone();
         // The Object's emit bit, which the game writes (`CCObject::ApplyShownInRoomFlag` 0x0069A7A0 and its kin).
         let emit = !silent.contains(&effect_entity);
-        let level_shape = |b: &BoundShape| -> Option<WorldShape> { world_shape(in_level(b.node)? * b.local, b) };
+        let level_shape = |b: &BoundShape| -> Option<WorldShape> { Some(world_shape(in_level(b.node)? * b.local, b)) };
         let world_shapes: Vec<WorldShape> = effect.shapes.iter().filter_map(level_shape).collect();
         let followed_shapes: Vec<WorldShape> = effect.followed.iter().filter_map(level_shape).collect();
         let seen = effect_seen(effect, frusta.single().ok(), &globals);
@@ -480,12 +480,12 @@ pub(crate) fn simulate_emitters(
 
 /// A bound shape in the level's space (what the physics scene's world getters give the sampler), `at` its node's place
 /// in the level times its local place.
-fn world_shape(at: Affine3A, b: &BoundShape) -> Option<WorldShape> {
+fn world_shape(at: Affine3A, b: &BoundShape) -> WorldShape {
     let s = &b.shape;
     // A shape's local x, y and z in the level.
     let axes = [at.matrix3.x_axis, at.matrix3.y_axis, at.matrix3.z_axis].map(|a| Vec3::from(a).core());
     let radius = s.radius * at.matrix3.y_axis.length();
-    Some(match s.kind {
+    match s.kind {
         daolib_sys::ShapeKind::Capsule => WorldShape {
             kind: shape_kind(s.kind),
             a: at.transform_point3(Vec3::new(0.0, -s.height * 0.5, 0.0)).core(),
@@ -504,7 +504,7 @@ fn world_shape(at: Affine3A, b: &BoundShape) -> Option<WorldShape> {
             axes,
             volume: s.volume,
         },
-    })
+    }
 }
 
 /// Whether an effect's object was seen this frame: the flag 0x20 of the owner's flags that the emitters' update tests.

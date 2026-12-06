@@ -46,9 +46,9 @@ pub(crate) struct Gff4 {
 }
 
 impl Gff4 {
-    pub(crate) fn new(file_type: &[u8; 4]) -> Self {
+    pub(crate) fn new(file_type: [u8; 4]) -> Self {
         Self {
-            file_type: *file_type,
+            file_type,
             templates: Vec::new(),
             data: Vec::new(),
         }
@@ -56,7 +56,7 @@ impl Gff4 {
 
     /// Adds a template of fields (label, type or template, flags) and gives its index. A struct held in place names a
     /// template added before it.
-    pub(crate) fn template(&mut self, label: &[u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
+    pub(crate) fn template(&mut self, label: [u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
         let mut offset = 0;
         let mut laid = Vec::new();
         for &(field, kind, flags) in fields {
@@ -74,7 +74,7 @@ impl Gff4 {
             };
         }
         self.templates.push(Shape {
-            label: *label,
+            label,
             fields: laid,
             size: offset,
         });

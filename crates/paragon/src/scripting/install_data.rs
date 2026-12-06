@@ -89,8 +89,8 @@ impl<'a> InstallData<'a> {
 }
 
 /// An install's data where there is one ([`InstallData::of`]), as core's rules take it.
-pub(crate) fn as_data<'d>(data: &'d Option<InstallData<'_>>) -> Option<&'d dyn Data> {
-    data.as_ref().map(|d| d as &dyn Data)
+pub(crate) fn as_data<'d>(data: Option<&'d InstallData<'_>>) -> Option<&'d dyn Data> {
+    data.map(|d| d as &dyn Data)
 }
 
 impl paragon_core::world::game::Data for InstallData<'_> {

@@ -6,6 +6,10 @@ use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR,
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     pub(crate) fn set_atmosphere_rgb(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetAtmosphereRGB (0x00664D60, DAOLib dev/script_commands/Party.md): the sun's (20),

@@ -8,6 +8,10 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::achievements;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // SetGameCompletionPercentage 0x00663CD0.
     pub(crate) fn set_game_completion_percentage(&mut self, m: &mut Machine) -> Result<(), String> {

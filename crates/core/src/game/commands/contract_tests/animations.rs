@@ -1357,8 +1357,8 @@ fn an_actors_partner_is_readied_the_other_sides_clips() {
 #[test]
 fn a_phase_plays_each_sides_cell_on_its_creature() {
     /// A play: the row, placed, the initiator side.
-    fn play(row: i32, placed: bool, initiator: bool) -> Option<PhaseClip> {
-        Some(PhaseClip { row, placed, initiator })
+    fn play(row: i32, placed: bool, initiator: bool) -> PhaseClip {
+        PhaseClip { row, placed, initiator }
     }
     // (case, a creature partner, the actor the initiator, phase, pose, the row playing, the actor's play, the
     // partner's)
@@ -1366,17 +1366,17 @@ fn a_phase_plays_each_sides_cell_on_its_creature() {
     type Case = (&'static str, bool, bool, u8, i32, i32, Option<PhaseClip>, Option<PhaseClip>);
     #[rustfmt::skip]
     let cases: [Case; 9] = [
-        ("the initiator's Enter, placed", true, true, ENTER, 1, 0, play(10, true, true), play(11, false, false)),
-        ("the other's Enter: the partner placed", true, false, ENTER, 1, 0, play(11, false, false),
-            play(10, true, true)),
-        ("a pose is placed for neither", true, true, POSE, 2, 0, play(22, false, true), play(32, false, false)),
-        ("the other's Exit", true, false, EXIT, 1, 0, play(41, false, false), play(40, false, true)),
-        ("the other side's cell empty: no partner play", true, true, POSE, 1, 0, play(21, false, true), None),
+        ("the initiator's Enter, placed", true, true, ENTER, 1, 0, Some(play(10, true, true)), Some(play(11, false, false))),
+        ("the other's Enter: the partner placed", true, false, ENTER, 1, 0, Some(play(11, false, false)),
+            Some(play(10, true, true))),
+        ("a pose is placed for neither", true, true, POSE, 2, 0, Some(play(22, false, true)), Some(play(32, false, false))),
+        ("the other's Exit", true, false, EXIT, 1, 0, Some(play(41, false, false)), Some(play(40, false, true))),
+        ("the other side's cell empty: no partner play", true, true, POSE, 1, 0, Some(play(21, false, true)), None),
         ("already playing its cell: neither plays", true, true, ENTER, 1, 10, None, None),
-        ("a placeable partner: the first side whatever the flag", false, false, ENTER, 1, 0, play(10, true, true),
+        ("a placeable partner: the first side whatever the flag", false, false, ENTER, 1, 0, Some(play(10, true, true)),
             None),
-        ("a placeable's Exit", false, false, EXIT, 1, 0, play(40, false, true), None),
-        ("a placeable partner plays what plays already", false, true, ENTER, 1, 10, play(10, true, true), None),
+        ("a placeable's Exit", false, false, EXIT, 1, 0, Some(play(40, false, true)), None),
+        ("a placeable partner plays what plays already", false, true, ENTER, 1, 10, Some(play(10, true, true)), None),
     ];
     for (case, creature, initiator, phase, pose, playing, own, partner) in cases {
         let clips = interact_with_object_clips(&CELLS, creature, initiator, phase, 5, pose, playing).unwrap();

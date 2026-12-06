@@ -71,7 +71,7 @@ fn an_empty_placeable_set_dead_is_not_interactive() {
         }
         standing_of(&mut w, p).interaction.interactive = before != 0;
         no_rules(&mut w).set_placeable_current_health(p, health);
-        assert_eq!(interactive_byte(&w, p), Some(after), "{}", name);
+        assert_eq!(interactive_byte(&w, p), after, "{}", name);
     }
     // The script command does the same.
     let (mut w, empty) = alive();

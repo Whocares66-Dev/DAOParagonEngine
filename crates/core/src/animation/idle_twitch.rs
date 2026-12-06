@@ -240,14 +240,14 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub fn update(world: &mut World, object: u32, party: &Party, frame: &Frame, data: &dyn Data) {
     let mut countdown = world.twitch_countdown(object).map(|c| c.0);
-    run(world, object, party, frame, &mut countdown, data);
+    run(world, object, *party, frame, &mut countdown, data);
     if let Some(left) = countdown {
         world.insert_twitch_countdown(object, left);
     }
 }
 
 /// [`update`] over the creature's countdown (`CCCreature` +0x7E0, milliseconds; none before the load's roll).
-fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: &mut Option<i32>, data: &dyn Data) {
+fn run(world: &mut World, object: u32, party: Party, frame: &Frame, countdown: &mut Option<i32>, data: &dyn Data) {
     // The countdown's base (`ResetTwitchCountdown` 0x006A59D0): the mode, the party membership and the hostility to the
     // controlled creature, read where a countdown is rolled.
     let base = |world: &World| {
@@ -384,8 +384,8 @@ mod tests {
     }
 
     /// The BlendTree of ability 7 is "x.anb"; every other row's is empty (a test's own column).
-    fn tree_on_seven(a: i32) -> Option<String> {
-        Some(if a == 7 { "x.anb".to_string() } else { String::new() })
+    fn tree_on_seven(a: i32) -> String {
+        if a == 7 { "x.anb".to_string() } else { String::new() }
     }
 
     /// An active ability whose BlendTree is not empty makes it true (the length's test 0x0071A5C7, AL = 1 at
@@ -395,7 +395,7 @@ mod tests {
     /// string stays empty) has no blend tree, one after it that has a tree still counting.
     #[test]
     fn has_active_blend_tree_ability_finds_a_named_tree_anywhere_in_the_list() {
-        let tree = |a: i32| if a == 9 { None } else { tree_on_seven(a) };
+        let tree = |a: i32| if a == 9 { None } else { Some(tree_on_seven(a)) };
         let lists: [(&[i32], bool); 8] = [
             (&[7], true),
             (&[7, 3, 4], true),
@@ -489,7 +489,7 @@ mod idle_twitch_tests {
         let base = base_ms(&no_tables(), mode, false, crate::game::combat::hostile_to(&w, c, hero));
         let before = *w.random();
         let mut countdown = Some(0);
-        update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
+        update(&mut w, c, party, &frame, &mut countdown, &no_tables());
         let rows = w
             .orders(c)
             .unwrap()
@@ -572,7 +572,7 @@ mod idle_twitch_tests {
                 command_ended: false,
             };
             let mut countdown = Some(0);
-            update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
+            update(&mut w, c, party, &frame, &mut countdown, &no_tables());
             assert!(w.orders(c).unwrap().commands.is_empty(), "{playing:?}");
             assert_eq!(countdown, Some(0), "{playing:?}: the countdown waits");
         }
@@ -602,7 +602,7 @@ mod idle_twitch_tests {
         };
         let before = *w.random();
         let mut countdown = None;
-        update(&mut w, c, &party, &frame, &mut countdown, &no_tables());
+        update(&mut w, c, party, &frame, &mut countdown, &no_tables());
         (countdown.unwrap(), before, *w.random())
     }
 
@@ -685,7 +685,7 @@ mod idle_twitch_tests {
         );
         let before = *w.random();
         let mut countdown = Some(countdown);
-        update(&mut w, c, &party, &frame, &mut countdown, data);
+        update(&mut w, c, party, &frame, &mut countdown, data);
         Pass {
             world: w,
             creature: c,
@@ -706,9 +706,9 @@ mod idle_twitch_tests {
                 .collect()
         }
         /// The countdown rolled again with initial 0 from the stream's first draw (no pick drawn before it).
-        fn rerolled_first(&self) -> Option<i32> {
+        fn rerolled_first(&self) -> i32 {
             let mut stream = self.before;
-            Some(countdown_ms(self.base, stream.crt_rand(), 0))
+            countdown_ms(self.base, stream.crt_rand(), 0)
         }
     }
 
@@ -791,7 +791,7 @@ mod idle_twitch_tests {
         });
         assert!(p.queued().is_empty());
         assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
-        assert_eq!(p.countdown, p.rerolled_first());
+        assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
     /// 0x006AB7C9: weapons not as the template has them get `RecheckWeaponsDrawn(0, 0)`'s Sheathing (int 0 1, a draw, for a
@@ -808,7 +808,7 @@ mod idle_twitch_tests {
         );
         assert_eq!(q[0].ints[0], 1);
         assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
-        assert_eq!(p.countdown, p.rerolled_first());
+        assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
     /// 0x006AB7DC: a creature with its weapons drawn (`WeaponsDrawn` 0x007C34C0), as its template has them, queues nothing;
@@ -823,7 +823,7 @@ mod idle_twitch_tests {
         });
         assert!(p.queued().is_empty());
         assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
-        assert_eq!(p.countdown, p.rerolled_first());
+        assert_eq!(p.countdown, Some(p.rerolled_first()));
     }
 
     /// 0x006AB7E2-0x006AB8C5: with the combat trees on, the silent PlayAnimation 111 with flag 3 is queued first, then the

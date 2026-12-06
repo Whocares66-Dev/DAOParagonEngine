@@ -967,8 +967,8 @@ fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
         .any(|e| e.kind == EFFECT_DEATH && e.creator == attacker)
 }
 
-fn interaction_count(s: &Stage, c: u32) -> Option<i32> {
-    Some(s.w.creature_data(c).controller.interaction_count)
+fn interaction_count(s: &Stage, c: u32) -> i32 {
+    s.w.creature_data(c).controller.interaction_count
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's
@@ -1024,15 +1024,15 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
     s.w.creature_data_mut(a).controller.interaction_count = COUNT;
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
-    assert_eq!(interaction_count(&s, a), Some(COUNT - 1));
+    assert_eq!(interaction_count(&s, a), COUNT - 1);
     while !s.w.finished(a) {
-        assert_eq!(interaction_count(&s, a), Some(COUNT - 1), "while the cast plays");
+        assert_eq!(interaction_count(&s, a), COUNT - 1, "while the cast plays");
         s.frame(FRAME_MS);
     }
     assert_eq!(s.current(a), DEATHBLOW, "the command is still the one under way");
     assert_eq!(
         interaction_count(&s, a),
-        Some(COUNT),
+        COUNT,
         "given back when the clip's time is out"
     );
 }
@@ -1044,16 +1044,12 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
 fn a_deathblow_cleared_while_its_cast_plays_puts_its_attacker_back_in_the_others_way() {
     for (case, hard) in [("a hard clear", true), ("a soft clear", false)] {
         let (mut s, a) = blow_casting();
-        assert!(interaction_count(&s, a).is_some_and(|count| count <= 0), "{case}");
+        assert!(Some(interaction_count(&s, a)).is_some_and(|count| count <= 0), "{case}");
         s.clear(a, hard);
         assert_eq!(s.current(a), 0, "{case}");
-        assert_eq!(interaction_count(&s, a), Some(1), "{case}");
+        assert_eq!(interaction_count(&s, a), 1, "{case}");
         s.frame(FRAME_MS);
-        assert_eq!(
-            interaction_count(&s, a),
-            Some(1),
-            "{case}: nothing more at the next step"
-        );
+        assert_eq!(interaction_count(&s, a), 1, "{case}: nothing more at the next step");
         assert!(
             !s.w.orders(a).unwrap().sub_actions.plays_animation(),
             "{case}: the cast is let go"

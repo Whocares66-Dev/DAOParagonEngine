@@ -7,6 +7,10 @@ use crate::scripting::machine::Machine;
 use crate::world::worldmap::PinStatus;
 use crate::world::worldmap::WorldMap;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     /// The world map, where the module that holds it exists.
     fn module_world_map(&mut self) -> Option<&mut WorldMap> {

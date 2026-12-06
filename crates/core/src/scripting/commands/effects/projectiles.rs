@@ -22,7 +22,7 @@ impl Functions<'_> {
         // copy of the event kept on the projectile for its impact (land_projectiles), a
         // second call's in the first's place; nothing for anything not a projectile.
         let o = m.pop_object()?;
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         if let Some(p) = self.game.world.projectile_mut(o) {
             p.impact = Some(e);
         }
@@ -132,8 +132,8 @@ mod tests {
             crate::game::effects::projectiles::add_projectile(w, None, 1, area, Vec3::ZERO, |_| {})
         }
 
-        fn event(w: &mut World, e: EventData) -> Value {
-            crate::scripting::delivery::functions(w).event_value(e)
+        fn event(e: EventData) -> Value {
+            crate::scripting::commands::Functions::event_value(e)
         }
 
         fn sample(kind: i32) -> EventData {
@@ -157,7 +157,7 @@ mod tests {
         fn setprojectileimpactevent_0x00661e50_keeps_a_copy_of_the_event_on_the_projectile() {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
-            let e = event(&mut w, sample(1066));
+            let e = event(sample(1066));
             let hero = w.hero();
             assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e]).is_empty());
             assert_eq!(impact(&w, p), Some(sample(1066)));
@@ -169,9 +169,9 @@ mod tests {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
             let hero = w.hero();
-            let first = event(&mut w, sample(1066));
+            let first = event(sample(1066));
             call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), first]);
-            let second = event(&mut w, sample(1067));
+            let second = event(sample(1067));
             call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), second]);
             assert_eq!(impact(&w, p), Some(sample(1067)));
         }
@@ -187,7 +187,7 @@ mod tests {
             let module = w.module();
             let hero = w.hero();
             for not_projectile in [c, chest, area, module, 9999, OBJECT_INVALID] {
-                let e = event(&mut w, sample(1066));
+                let e = event(sample(1066));
                 assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(not_projectile), e]).is_empty());
             }
             assert_eq!(impact(&w, p), None);
@@ -205,7 +205,7 @@ mod tests {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
             let hero = w.hero();
-            let e = event(&mut w, sample(1066));
+            let e = event(sample(1066));
             call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(p), e.clone()]);
             // SetEventType on the script's event leaves the projectile's copy as it was.
             let changed = call(
@@ -223,7 +223,7 @@ mod tests {
         fn setprojectileimpactevent_0x00661e50_fails_when_the_first_argument_is_not_an_object() {
             let (mut w, area) = world();
             let p = projectile(&mut w, area);
-            let e = event(&mut w, sample(1066));
+            let e = event(sample(1066));
             let hero = w.hero();
             let cells = [I(i32::try_from(p).unwrap()), e];
             assert!(!crate::scripting::contract_tests::call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &cells).ok());

@@ -17,8 +17,8 @@ use serde_json::{Value, json};
 /// base, 3 current, 4 modifier) as SetCreatureProperty would, for testing a fight's end: `tag`
 /// or `id`, `property`, `kind`, `value`.
 pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let object = named_object(world, &params)?.ok_or_else(|| bad("property wants a tag or an id"))?;
-    let int = |name: &str| param_i64(&params, name).map(|v| v as i32);
+    let object = named_object(world, params.as_ref())?.ok_or_else(|| bad("property wants a tag or an id"))?;
+    let int = |name: &str| param_i64(params.as_ref(), name).map(|v| v as i32);
     // `ability`: gives the creature that ability (an abi_base ID), for a test of the screens that list them.
     if let Some(ability) = int("ability") {
         // Given with no talk tables, as it always was.
@@ -38,7 +38,7 @@ pub(super) fn property(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let (Some(property), Some(kind)) = (int("property"), int("kind")) else {
         return Err(bad("property wants `property` and `kind`"));
     };
-    let value = param_f64(&params, "value").ok_or_else(|| bad("property wants a value"))? as f32;
+    let value = param_f64(params.as_ref(), "value").ok_or_else(|| bad("property wants a value"))? as f32;
     let kind = paragon_core::world::properties::PropertyValue::from_script(kind)
         .ok_or_else(|| bad("property wants a kind of 1 to 4"))?;
     rules::rules_mut(world).store_property(object, property, kind, value);
@@ -54,7 +54,7 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     };
     let mut out =
         json!({ "stamped": grid.stamped_creatures().count(), "cost": crate::movement::creature_stamps::cost() });
-    if let Some(at) = param(&params, "at").and_then(Value::as_array) {
+    if let Some(at) = param(params.as_ref(), "at").and_then(Value::as_array) {
         let at = Vec2::new(
             at.first().and_then(Value::as_f64).unwrap_or(0.0) as f32,
             at.get(1).and_then(Value::as_f64).unwrap_or(0.0) as f32,
@@ -77,7 +77,7 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             .collect();
         out["cells"] = json!(rows);
     }
-    if let Some(tag) = param_str(&params, "tag") {
+    if let Some(tag) = param_str(params.as_ref(), "tag") {
         let object = object_of(world, tag)?;
         let Some(grid) = crate::movement::walk::shown_grid_in(world) else {
             return Err(bad("no walk grid"));
@@ -94,9 +94,9 @@ pub(super) fn stamps(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// 0x24 by default) in the area's static physics and placeables: `clear`, or the hit's point, distance, mask bits, room
 /// and prop.
 pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let from = float3(param(&params, "from")).ok_or_else(|| bad("sight wants from: [x, y, z]"))?;
-    let to = float3(param(&params, "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
-    let mask = param_u64(&params, "mask").map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
+    let from = float3(param(params.as_ref(), "from")).ok_or_else(|| bad("sight wants from: [x, y, z]"))?;
+    let to = float3(param(params.as_ref(), "to")).ok_or_else(|| bad("sight wants to: [x, y, z]"))?;
+    let mask = param_u64(params.as_ref(), "mask").map_or(crate::movement::ground::SIGHT_MASK, |m| m as u32);
     let ground = world
         .get_resource::<crate::movement::ground::Ground>()
         .cloned()
@@ -113,8 +113,8 @@ pub(super) fn sight(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// the script command does with safe 0, so the jump's walk-grid pre-check (GetSafeLocation) is not in the way. Answers
 /// where it landed.
 pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let object = tagged(world, &params, "setposition")?;
-    let to = float3(param(&params, "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
+    let object = tagged(world, params.as_ref(), "setposition")?;
+    let to = float3(param(params.as_ref(), "to")).ok_or_else(|| bad("setposition wants `to`: [x, y, z]"))?;
     let landed = game(world, |f| {
         paragon_core::world::placement::put_with_snap(
             f.game.world,
@@ -129,8 +129,8 @@ pub(super) fn set_position(In(params): In<Option<Value>>, world: &mut World) -> 
 /// sf-valor, debug: an object made immortal or not (its `Immortal`, as `SetImmortal` sets it:
 /// the damage scripts keep its health from falling below 1).
 pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let object = tagged(world, &params, "immortal")?;
-    let value = param_bool(&params, "value").unwrap_or(true);
+    let object = tagged(world, params.as_ref(), "immortal")?;
+    let value = param_bool(params.as_ref(), "value").unwrap_or(true);
     // As Engine_SetImmortal sets it (0x006AD130: the flag +0x2C0 and, on a creature, its Health's minimum 1), so a
     // blow's damage keeps it at 1 health as the scripts' own SetImmortal does.
     paragon_core::world::creature::immortal::set_immortal(rules::rules_mut(world), object, value.into());
@@ -141,8 +141,8 @@ pub(super) fn immortal(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// can be looked at: `{tag, type}` answers the effect's id, `{tag, remove: id}` takes it off. The scripts' rules (a
 /// stun's penalties) are not run.
 pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param_str(&params, "tag").ok_or_else(|| bad("effect wants a tag"))?;
-    let at = param(&params, "at").and_then(Value::as_array).map(|a| {
+    let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("effect wants a tag"))?;
+    let at = param(params.as_ref(), "at").and_then(Value::as_array).map(|a| {
         let n = |i: usize| a.get(i).and_then(Value::as_f64).unwrap_or(0.0) as f32;
         [n(0), n(1), n(2)]
     });
@@ -154,13 +154,13 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         object = o.area;
     }
     let script = rules::rules_mut(world);
-    if let Some(id) = param_i64(&params, "remove") {
+    if let Some(id) = param_i64(params.as_ref(), "remove") {
         if let Some(listed) = script.effects_mut(object) {
             listed.with_invalid_mut().retain(|e| e.id != id as i32);
         }
         return Ok(json!({ "object": object, "removed": id }));
     }
-    let kind = param_i64(&params, "type").ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
+    let kind = param_i64(params.as_ref(), "type").ok_or_else(|| bad("effect wants a type (or remove)"))? as i32;
     let install = world.resource::<crate::world::level::Install>().0.clone();
     let script = rules::rules_mut(world);
     let id = 900_000 + script.effects(object).map_or(0, |o| o.with_invalid().len() as i32);
@@ -173,8 +173,8 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         (column("Flags"), column("Animation"))
     };
     let script = rules::rules_mut(world);
-    let row = param_i64(&params, "row").map(|r| r as i32);
-    let seconds = param_f64(&params, "seconds").map(|s| s as f32);
+    let row = param_i64(params.as_ref(), "row").map(|r| r as i32);
+    let seconds = param_f64(params.as_ref(), "seconds").map(|s| s as f32);
     if let Some(listed) = script.effects_mut(object) {
         listed.with_invalid_mut().push(paragon_core::game::effects::EffectData {
             id,
@@ -205,8 +205,8 @@ pub(super) fn effect(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// active) that pin's status is set as SetWorldMapLocationStatus sets it (the flash suppressed).
 pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
     let wm = rules::rules_mut(world).world_map_mut();
-    if let Some(tag) = param_str(&params, "pin") {
-        let status = param_i64(&params, "status").unwrap_or(2) as i32;
+    if let Some(tag) = param_str(params.as_ref(), "pin") {
+        let status = param_i64(params.as_ref(), "status").unwrap_or(2) as i32;
         let id = wm
             .maps()
             .find_map(|(map, _)| wm.pins_of(map).find(|(_, p)| p.tag() == tag).map(|(id, _)| id))
@@ -228,13 +228,13 @@ pub(super) fn pin(In(params): In<Option<Value>>, world: &mut World) -> BrpResult
 /// plot's script told first), the hero its owner: `{plot, flag, value?}`, the plot by name or GUID.
 /// Answers the flag's value and whether it was set.
 pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let name = param_str(&params, "plot")
+    let name = param_str(params.as_ref(), "plot")
         .ok_or_else(|| bad("plot wants a plot"))?
         .to_owned();
-    let flag = param_i64(&params, "flag").ok_or_else(|| bad("plot wants a flag"))? as i32;
+    let flag = param_i64(params.as_ref(), "flag").ok_or_else(|| bad("plot wants a flag"))? as i32;
     // With no `value` the flag is read (a defined flag asks its plot's script, as GetPlotFlag does); with one it
     // is set (paragon-agent-2, 2026-10-19: a call meant as a read used to set the flag).
-    let value = param_bool(&params, "value");
+    let value = param_bool(params.as_ref(), "value");
     let now = scripts(world, |rules, install, cache, talks| {
         let hero = rules.hero();
         match value {
@@ -251,7 +251,7 @@ pub(super) fn plot(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 /// The tutorials' control (paragon-core's tutorials.rs), debug: `{consume?: "head" | "all"}` first takes the head or
 /// all (`ConsumeTutorial`), then answers the pages waiting (title and text resolved), `enabled`, `paused` and `show`.
 pub(super) fn tutorials(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let consume = match param_str(&params, "consume") {
+    let consume = match param_str(params.as_ref(), "consume") {
         None => None,
         Some("head") => Some(paragon_core::gui::tutorials::Consume::Head),
         Some("all") => Some(paragon_core::gui::tutorials::Consume::All),

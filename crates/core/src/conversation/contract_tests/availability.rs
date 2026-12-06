@@ -94,7 +94,7 @@ fn g((parameter, ambient): (i32, bool)) -> ConversationGlobals {
 #[test]
 fn starting_lines_are_tried_in_order_each_script_then_plot() {
     let tested = |text, name: &str, plot: &str, parameter| {
-        let mut l = npc(text, &[]);
+        let mut l = Some(npc(text, &[]));
         l.as_mut().unwrap().condition = Check {
             script: name.into(),
             plot: plot.into(),
@@ -104,7 +104,7 @@ fn starting_lines_are_tried_in_order_each_script_then_plot() {
         };
         l
     };
-    let lines = vec![tested(10, "no", "p", 7), tested(11, "yes", "q", 8), npc(12, &[])];
+    let lines = vec![tested(10, "no", "p", 7), tested(11, "yes", "q", 8), Some(npc(12, &[]))];
     let mut s = Stage::new(file(lines, &[0, 1, 2]));
     s.book.returns.insert("no", 0);
     s.book.returns.insert("yes", 1);
@@ -416,9 +416,9 @@ fn a_once_line_is_refused_once_used_or_seen() {
             "{case}"
         );
     }
-    let mut once = npc(10, &[]);
+    let mut once = Some(npc(10, &[]));
     once.as_mut().unwrap().visibility = 2;
-    let mut s = Stage::new(file(vec![once, npc(11, &[])], &[0, 1]));
+    let mut s = Stage::new(file(vec![once, Some(npc(11, &[]))], &[0, 1]));
     s.world.conversation_state_mut().lines_spoken.push(10);
     s.begin();
     assert_eq!(
@@ -683,7 +683,7 @@ fn a_search_answers_the_first_available_line_of_its_kind_in_list_order() {
 
 /// An NPC line with `children`; with `fails`, its plot condition fails (flag 1 of plot "p" tested set, which no case sets).
 fn npc_below(children: &[u32], fails: bool) -> Option<FileLine> {
-    let mut l = npc(1, children);
+    let mut l = Some(npc(1, children));
     if fails {
         l.as_mut().unwrap().condition = Check {
             plot: "p".into(),
@@ -700,7 +700,7 @@ fn npc_below(children: &[u32], fails: bool) -> Option<FileLine> {
 /// 0x007F19B9; LineChildCount 0x007EF5B0: 0x007EF5F1, 0x007EF5FC; LineChildren 0x007EF610: 0x007EF652]
 #[test]
 fn a_reply_leads_to_its_first_available_npc_child_in_listed_order() {
-    let r = |children: &[u32]| reply(1, children);
+    let r = |children: &[u32]| Some(reply(1, children));
     // (case, the lines, the reply taken from line 0 (none: the continue), the line gone on to)
     let cases: [(&str, Vec<Option<FileLine>>, Option<u32>, Option<u32>); 6] = [
         (

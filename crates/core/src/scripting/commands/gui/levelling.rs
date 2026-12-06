@@ -15,6 +15,10 @@ use crate::world::properties;
 /// 0x13 at 0x0063B7A5).
 const EXPERIENCE: i32 = 19;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     // SetAutoLevelUp 0x0066B900.
     pub(crate) fn set_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {

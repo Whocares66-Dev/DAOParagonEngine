@@ -331,7 +331,7 @@ mod tests {
     /// The templates of a clip file: (top, channel, key list, key).
     fn clip_templates(g: &mut Gff, key_fields: &[(u32, u16, u16)]) -> (u16, u16, u16, u16) {
         let top = g.template(
-            b"ani ",
+            *b"ani ",
             &[
                 (NAME, STRING, 0),
                 (LENGTH, F32, 0),
@@ -342,11 +342,11 @@ mod tests {
             ],
         );
         let channel = g.template(
-            b"node",
+            *b"node",
             &[(NODE_NAME, STRING, 0), (TARGET, U8, 0), (NODE_DATA, GENERIC, REFERENCE)],
         );
-        let key = g.template(b"key ", key_fields);
-        let keys = g.template(b"keys", &[(NODE_DATA, key, STRUCT_REFS)]);
+        let key = g.template(*b"key ", key_fields);
+        let keys = g.template(*b"keys", &[(NODE_DATA, key, STRUCT_REFS)]);
         (top, channel, keys, key)
     }
 
@@ -365,7 +365,7 @@ mod tests {
     /// its 16-bit step over the length; a vector key its three floats and 0; and a target of no known kind no keys.
     #[test]
     fn a_clip_reads_its_channels_and_keys() {
-        let mut g = Gff::new(b"ANI ");
+        let mut g = Gff::new(*b"ANI ");
         let t = clip_templates(
             &mut g,
             &[
@@ -428,7 +428,7 @@ mod tests {
     /// A rotation channel's keys shall be decoded by its target: a 64-bit key from its U64.
     #[test]
     fn a_rotation_channel_decodes_its_keys() {
-        let mut g = Gff::new(b"ANI ");
+        let mut g = Gff::new(*b"ANI ");
         let t = clip_templates(&mut g, &[(KEY_TIME, U16, 0), (KEY_DATA, U64, 0)]);
         let top = g.add(t.0);
         let packed = (1_048_575u64 << 43) | (1_048_575 << 22) | (524_287 << 2) | 3;
@@ -445,11 +445,11 @@ mod tests {
     /// type, or cut short, shall be refused by both readers.
     #[test]
     fn events_read_in_order_and_other_files_are_refused() {
-        let mut h = Gff::new(b"EVT ");
+        let mut h = Gff::new(*b"EVT ");
         // The top struct is the first template's, and its list names the second, the events'.
-        let top = h.template(b"evt ", &[(EVENT_LIST, 1, STRUCT_REFS)]);
+        let top = h.template(*b"evt ", &[(EVENT_LIST, 1, STRUCT_REFS)]);
         let event = h.template(
-            b"evnt",
+            *b"evnt",
             &[
                 (EVENT_TIME, F64, 0),
                 (EVENT_ID, U32, 0),

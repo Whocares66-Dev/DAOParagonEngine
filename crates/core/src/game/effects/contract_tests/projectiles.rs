@@ -90,7 +90,7 @@ fn due(w: &mut World) -> Vec<(u32, i64, EventData)> {
 fn script_location(e: EventData, index: i32) -> Vec3 {
     let mut w = World::default();
     let caller = w.module();
-    let event = crate::scripting::delivery::functions(&mut w).event_value(e);
+    let event = crate::scripting::commands::Functions::event_value(e);
     let (answer, _) = cmd(&mut w, None, caller, GET_EVENT_LOCATION, &[event, I(index)]);
     match &answer[..] {
         [

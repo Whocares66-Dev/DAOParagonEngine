@@ -222,9 +222,9 @@ mod tests {
     /// [`gff4::NULL`] (`singleplayer.cif`'s; a 0 there is the data's first offset, the top struct). The tree is by
     /// reference where the install's is in place: the builder lays no struct in a struct.
     fn campaign() -> Vec<u8> {
-        let mut b = Builder::new(b"CIF ", b"V0.1");
+        let mut b = Builder::new(*b"CIF ", *b"V0.1");
         let top_t = b.template(
-            b"CMPN",
+            *b"CMPN",
             &[
                 (TREE, 1, STRUCT | REFERENCE),
                 (VARIABLES, 2, STRUCTS),
@@ -233,9 +233,9 @@ mod tests {
                 (PACKAGES, STRING, gff4::LIST),
             ],
         );
-        let node_t = b.template(b"RIMN", &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCTS)]);
+        let node_t = b.template(*b"RIMN", &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCTS)]);
         let var_t = b.template(
-            b"VARS",
+            *b"VARS",
             &[
                 (VARIABLE_NAME, STRING, 0),
                 (VARIABLE_VALUE, GENERIC, REFERENCE),
@@ -353,8 +353,8 @@ mod tests {
     /// A GFF4 of another type than CIF shall not be read as a campaign.
     #[test]
     fn a_file_of_another_type_is_no_campaign() {
-        let mut b = Builder::new(b"PLTS", b"V0.1");
-        let top = b.template(b"TOP ", &[(SCRIPT, STRING, 0)]);
+        let mut b = Builder::new(*b"PLTS", *b"V0.1");
+        let top = b.template(*b"TOP ", &[(SCRIPT, STRING, 0)]);
         b.add(top);
         assert!(Campaign::parse(&b.bytes()).is_err());
     }

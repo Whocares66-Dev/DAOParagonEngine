@@ -458,9 +458,9 @@ mod tests {
     }
 
     impl Builder {
-        fn new(file_type: &[u8; 4]) -> Self {
+        fn new(file_type: [u8; 4]) -> Self {
             Self {
-                file_type: *file_type,
+                file_type,
                 structs: Vec::new(),
                 fields: Vec::new(),
                 data: Vec::new(),
@@ -599,7 +599,7 @@ mod tests {
     /// An area: its own fields and two variables, a creature with its own fields and event scripts, a placeable in
     /// one room, a music trigger and a sounds trigger with a sound, a waypoint with a map note, and a sound.
     fn area() -> Vec<u8> {
-        let mut b = Builder::new(b"ARE ");
+        let mut b = Builder::new(*b"ARE ");
         let top = b.add();
         b.loc(top, "Name", 371_000);
         b.text(top, "Tag", "circle_tower");
@@ -771,7 +771,7 @@ mod tests {
     /// A GFF3 of another type, and bytes cut short, shall be refused.
     #[test]
     fn what_is_no_area_is_refused() {
-        let mut b = Builder::new(b"UTC ");
+        let mut b = Builder::new(*b"UTC ");
         b.add();
         assert!(read(&b.bytes()).is_err());
         assert!(read(&area()[..40]).is_err());

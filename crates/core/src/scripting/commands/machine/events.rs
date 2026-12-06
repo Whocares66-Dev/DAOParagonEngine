@@ -14,6 +14,14 @@ use crate::world::state::object::ObjectType;
 use crate::world::state::timer;
 use std::sync::Arc;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     pub(in crate::scripting::commands) fn signal_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
@@ -29,7 +37,7 @@ impl Functions<'_> {
         // undefined event variable holds, read as the empty event (`pop_event`). The freed event's destructor
         // (0x00657F18): its drop here.
         let object = m.pop_object()?;
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
         // CMP argc,2 / JLE 0x00657e9f`), else it stays 0, queued (zeroed at 0x00657E51).
         let immediate = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
@@ -52,14 +60,14 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         let mut e = EventData::new(kind);
         e.creator = m.caller;
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }
 
     // IsEventValid 0x006581B0: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn is_event_valid(&self, m: &mut Machine) -> Result<(), String> {
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         m.push(Value::Int((e.kind != 0).into()));
         Ok(())
     }
@@ -77,7 +85,7 @@ impl Functions<'_> {
             .kept_script_state(m.caller)
             .and_then(|o| o.current_event.clone());
         let v = match e {
-            Some(e) => self.event_value(e),
+            Some(e) => Self::event_value(e),
             None => Value::Engine(Engine::null(EVENT)),
         };
         m.push(v);
@@ -92,7 +100,7 @@ impl Functions<'_> {
         m: &mut Machine,
         command: u16,
     ) -> Result<(), String> {
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         m.push(match command {
             GET_EVENT_CREATOR => Value::Object(e.creator),
             GET_EVENT_TYPE => Value::Int(e.kind),
@@ -105,14 +113,14 @@ impl Functions<'_> {
     // script's -639); the creator (+0x24) written only on an event that is there (`JZ` at 0x0065834C), and the
     // pointer pushed back as it is (0x00658361): the null event stays null, its creator still -1.
     pub(in crate::scripting::commands) fn set_event_creator(&self, m: &mut Machine) -> Result<(), String> {
-        let event = self.pop_event_or_null(m)?;
+        let event = Self::pop_event_or_null(m)?;
         let creator = m.pop_object()?;
         let Some(mut e) = event else {
             m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
         e.creator = creator;
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }
@@ -121,14 +129,14 @@ impl Functions<'_> {
     // script's -639); the type (+0x20) written only on an event that is there (`JZ` at 0x0065842C), and the
     // pointer pushed back as it is (0x00658441): the null event stays null, its type still 0.
     pub(in crate::scripting::commands) fn set_event_type(&self, m: &mut Machine) -> Result<(), String> {
-        let event = self.pop_event_or_null(m)?;
+        let event = Self::pop_event_or_null(m)?;
         let kind = m.pop_int()?;
         let Some(mut e) = event else {
             m.push(Value::Engine(Engine::null(EVENT)));
             return Ok(());
         };
         e.kind = kind;
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }
@@ -143,7 +151,7 @@ impl Functions<'_> {
     ) -> Result<(), String> {
         // GetEventInteger (handler 0x00650740) answers -1 for the null event, without reading its array (0x0065077F).
         let integer = command == GET_EVENT_INTEGER;
-        let e = self.pop_event_or_null(m)?;
+        let e = Self::pop_event_or_null(m)?;
         let index = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         if integer && e.is_none() {
             m.push(Value::Int(-1));
@@ -191,7 +199,7 @@ impl Functions<'_> {
         // (StackPopInteger at 0x006507EE and 0x00650802), SetInteger is skipped (`JZ` at 0x00650810), and the null
         // handle is pushed back, a copy of null being null (CopyGameDefinedStructure 0x00674AF0, type 0).
         if command == SET_EVENT_INTEGER {
-            let event = self.pop_event_or_null(m)?;
+            let event = Self::pop_event_or_null(m)?;
             let index = m.pop_int()?;
             let value = m.pop_int()?;
             let Some(mut e) = event else {
@@ -199,11 +207,11 @@ impl Functions<'_> {
                 return Ok(());
             };
             e.data.set_int_at(index, value);
-            let v = self.event_value(e);
+            let v = Self::event_value(e);
             m.push(v);
             return Ok(());
         }
-        let mut e = self.pop_event(m)?;
+        let mut e = Self::pop_event(m)?;
         let index = m.pop_int()?;
         match (command, m.pop()?) {
             (SET_EVENT_FLOAT, Value::Float(v)) => e.data.set_float_at(index, v),
@@ -211,7 +219,7 @@ impl Functions<'_> {
             (SET_EVENT_STRING, Value::String(v)) => e.data.set_string_at(index, v.to_string()),
             (_, v) => return Err(format!("SetEvent ({command}) given {v:?}")),
         }
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }
@@ -229,7 +237,7 @@ impl Functions<'_> {
         // pointer (0x0067BFC5, 0x005FE855), a fault. The null handle here is also the one an undefined event
         // variable holds, read as the empty event (`pop_event`), as SignalEvent takes it; the shipped scripts
         // hand on the event GetCurrentEvent gave them inside an event's own script, never null.
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         let name = m.stack_pop_resource()?; // StackPopResource, 0x0065874C
         let caller = m.caller;
         let stem = name.split_once('.').map_or(&*name, |(stem, _)| stem);
@@ -267,7 +275,7 @@ impl Functions<'_> {
         // their drops here.
         let seconds = m.pop_float()?;
         let object = m.pop_object()?;
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         // DELAYEVENT 0x00657F30 (command 128): the script name is popped for 4 or more arguments alone (`00657faa CMP
         // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
         let script = if args >= 4 { m.pop_string()? } else { Arc::from("") };

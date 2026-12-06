@@ -405,7 +405,7 @@ pub(crate) fn strike_run(
                 let ranged = step.kind == StrikeKind::Shot;
                 match crate::game::combat::attack::swing::attack_pending(&mut f.game, object, target, ranged) {
                     Err(status) => Err(status),
-                    Ok(swing) if ranged => shoot(f, host, object, target, swing),
+                    Ok(swing) if ranged => Ok(shoot(f, host, object, target, swing)),
                     Ok(swing) => melee_swing(f, host, object, target, swing),
                 }
             }
@@ -695,12 +695,12 @@ fn shoot(
     object: u32,
     target: u32,
     swing: Swing,
-) -> Result<Option<SwingState>, i32> {
+) -> Option<SwingState> {
     let now = host.now();
     let ray = crate::game::combat::attack::line_of_sight::attack_sight_ray(&mut f.game, object, target);
     if !host.shot_sight(ray, target) {
         host.say(format!("{now:.2} s: object {object} does not see {target}: no shot"));
-        return Ok(None);
+        return None;
     }
     // A cast or shot clip's events as the host has them: the projectile's load (9) second, its launch (10) third.
     let (load, launch) = (1, 2);
@@ -746,7 +746,7 @@ fn shoot(
     host.say(format!(
         "{now:.2} s: object {object} shoots at {target}: {results:?}, aim {aim_seconds:.2} s, wait {wait:.2} s, fire {fire_seconds:.2} s"
     ));
-    Ok(Some(SwingState {
+    Some(SwingState {
         swing,
         is_swing: false,
         melee: false,
@@ -761,7 +761,7 @@ fn shoot(
             seconds: flight,
             projectile: None,
         }),
-    }))
+    })
 }
 #[cfg(test)]
 mod tests {

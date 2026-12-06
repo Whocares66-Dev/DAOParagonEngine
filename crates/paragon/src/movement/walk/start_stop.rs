@@ -251,7 +251,7 @@ pub(super) fn set_transitions(
         let raising = match (world.get::<ClipTree>(e.entity), install.as_ref()) {
             (Some(tree), Some(install)) => *rows
                 .entry((tree.appearance, tree.gender, e.clip.clone()))
-                .or_insert_with(|| crate::movement::transition::raising_row(&install.0, tree, &e.clip)),
+                .or_insert_with(|| crate::movement::transition::raising_row(&install.0, *tree, &e.clip)),
             _ => 0,
         };
         if let Some(mut walker) = world.get_mut::<Walker>(e.entity) {

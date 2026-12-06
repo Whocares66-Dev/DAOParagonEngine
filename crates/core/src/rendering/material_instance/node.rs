@@ -127,12 +127,12 @@ mod tests {
         declared(&[("mml_tDiffuse", "d.dds")])
     }
 
-    fn variant(file: &str) -> Option<Lightmap> {
-        Some(Lightmap::Variant(file.into()))
+    fn variant(file: &str) -> Lightmap {
+        Lightmap::Variant(file.into())
     }
 
     /// The lightmap instantiation binds with the empty variant (0x0057D23E): [`lm`]'s substitute.
-    fn kept() -> Option<Lightmap> {
+    fn kept() -> Lightmap {
         variant("missing")
     }
 
@@ -153,23 +153,23 @@ mod tests {
             // A node the atlas does not name is not given the variant (0x00573380 gives the id only with no records).
             // It keeps the substitute its instantiation bound (`ApplyDeclaredTextures` 0x004F6310 with the empty
             // variant, 0x0057D23E).
-            ("unnamed by the atlas", "a", "Inst_0", "other", lm(), kept()),
+            ("unnamed by the atlas", "a", "Inst_0", "other", lm(), Some(kept())),
             (
                 "The variant names its file from the id and the node.",
                 "",
                 "Brc201d_ri_0",
                 "_z",
                 lm(),
-                variant("LMBrc201d_ri_0_z.dds"),
+                Some(variant("LMBrc201d_ri_0_z.dds")),
             ),
             // With no id the node keeps the substitute (0x004F63F8). A material that declares no lightmap has none
             // either way.
-            ("no id", "", "", "_z", lm(), kept()),
+            ("no id", "", "", "_z", lm(), Some(kept())),
             ("no declaration", "", "Brc201d_ri_0", "_z", vec![], None),
             ("no lightmap declared", "", "Brc201d_ri_0", "_z", other(), None),
             // `ApplyLightmapRecords` 0x00548860 does nothing with no records (0x00548878). With no variant either, the
             // node keeps what its instantiation bound: the substitute.
-            ("no records, no variant", "", "", "a", lm(), kept()),
+            ("no records, no variant", "", "", "a", lm(), Some(kept())),
             // A mesh node whose material object declares no texture (`HasTextureParameters` 0x004F2990 false) takes no
             // record, even one of its exact name (JZ at 0x00548903).
             ("untextured", "a", "", "a", vec![], None),
@@ -184,7 +184,7 @@ mod tests {
             // A mesh node that no record names takes no record, even when the model has an id: the records win over
             // the variant. It keeps what its instantiation bound, which is nothing for a material with no substitute.
             ("no record names it", "a", "", "b", other(), None),
-            ("no record names it, with an id", "a", "Inst_0", "b", lm(), kept()),
+            ("no record names it, with an id", "a", "Inst_0", "b", lm(), Some(kept())),
             // Each mesh node is matched on its own against the whole list (the record walk restarts at begin,
             // 0x0054890C).
             ("the second node", "a b", "", "b", other(), record(1)),
@@ -197,11 +197,11 @@ mod tests {
                 "Inst_0",
                 "_a",
                 declared(&[("lightmap", "LM.dds")]),
-                variant("LMInst_0_a.dds"),
+                Some(variant("LMInst_0_a.dds")),
             ),
             // A node with no name under a variant keeps what its instantiation bound (the empty variant, 0x0057D23E):
             // the substitute, not a file named from the id alone.
-            ("a nameless node", "", "Inst_0", "", lm(), kept()),
+            ("a nameless node", "", "Inst_0", "", lm(), Some(kept())),
         ] {
             assert_eq!(
                 choose_lightmap(records.split_whitespace(), id, mmhid, &requests),
@@ -219,17 +219,17 @@ mod tests {
         let mut requests = declared(&[("mml_tLightmap", "first.dds"), ("lightmap", "LM.dds")]);
         assert_eq!(
             choose_lightmap([], "Inst_0", "_a", &requests),
-            variant("LMInst_0_a.dds")
+            Some(variant("LMInst_0_a.dds"))
         );
         requests.reverse();
         assert_eq!(
             choose_lightmap([], "Inst_0", "_a", &requests),
-            variant("firstInst_0_a.dds")
+            Some(variant("firstInst_0_a.dds"))
         );
         let mut both = Vec::new();
         add_texture_request(&mut both, "lightmap", "lm.dds", true, "one");
         add_texture_request(&mut both, "mml_tLightmap", "lm.dds", true, "two");
-        assert_eq!(choose_lightmap([], "", "_a", &both), variant("two"));
+        assert_eq!(choose_lightmap([], "", "_a", &both), Some(variant("two")));
     }
 
     #[test]

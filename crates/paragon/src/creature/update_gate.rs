@@ -247,7 +247,7 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
             let darkness = world
                 .get_resource::<crate::world::rooms::RoomVisibility>()
                 .map_or(Some(0.0), |r| r.darkness_of_room(room));
-            let data = as_data(&data);
+            let data = as_data(data.as_ref());
             if paragon_core::game::creature_update::client_update(rules::rules_mut(world), data, object, darkness)
                 && let Some(mut gate) = world.get_mut::<UpdateGate>(seen.entity)
             {

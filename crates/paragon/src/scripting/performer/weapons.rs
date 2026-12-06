@@ -279,7 +279,7 @@ pub(in crate::scripting) fn hang_weapons(
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     for (entity, draws, mut performer, acting) in &mut creatures {
-        let Some(o) = rules.drawn_creature(draws) else {
+        let Some(o) = rules.drawn_creature(*draws) else {
             continue;
         };
         let drawn = (o.combat.main_hand_drawn(), o.combat.off_hand_drawn());

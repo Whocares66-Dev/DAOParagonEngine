@@ -90,14 +90,14 @@ impl Tree {
             }
             ["Stats", "QuickSlots", n, tail @ ..] if selected => {
                 let s = self.slots.get(n.parse::<usize>().ok()?)?;
-                self.slot(s, tail)
+                Self::slot(s, tail)
             }
             _ => None,
         }
     }
 
     /// What a quickbar slot's ability answers, below `...QuickSlots.<n>`.
-    pub(crate) fn slot(&self, s: &Slot, rest: &[&str]) -> Option<String> {
+    pub(crate) fn slot(s: &Slot, rest: &[&str]) -> Option<String> {
         let column = |name: &str| s.columns.get(name).copied().map(number);
         match rest {
             ["AbilityTemplate", "ID"] => Some(s.ability.to_string()),

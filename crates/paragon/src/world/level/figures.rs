@@ -106,7 +106,7 @@ pub fn draw_figures(
     // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
     // leave it.
     for (entity, redress, at, object) in &redressed {
-        let Some(o) = rules.as_ref().and_then(|r| r.drawn(object)) else {
+        let Some(o) = rules.as_ref().and_then(|r| r.drawn(*object)) else {
             continue;
         };
         let placed = crate::world::area::Placed {

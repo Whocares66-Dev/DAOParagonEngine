@@ -54,12 +54,12 @@ fn an_item_added_is_held_told_and_makes_the_placeable_interactive() {
     // death leaves it usable.
     let (mut w, p) = made();
     no_rules(&mut w).set_placeable_current_health(p, 0);
-    assert_eq!(interactive_byte(&w, p), Some(0));
+    assert_eq!(interactive_byte(&w, p), 0);
     no_rules(&mut w).placeable_on_item_added(p);
-    assert_eq!(interactive_byte(&w, p), Some(1));
+    assert_eq!(interactive_byte(&w, p), 1);
     held_item(&mut w, p, 1);
     no_rules(&mut w).set_placeable_current_health(p, -3);
-    assert_eq!((interactive_byte(&w, p), w.health_of(p)), (Some(1), -3));
+    assert_eq!((Some(interactive_byte(&w, p)), w.health_of(p)), (Some(1), -3));
 }
 
 /// When a placeable as made is emptied, the placeable shall immediately clear its interactive byte, stay in the world
@@ -71,9 +71,9 @@ fn a_placeable_as_made_emptied_stops_being_interactive_and_stays() {
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     crate::game::items::loot::emptied(&mut no_rules(&mut w).game, p);
-    assert_eq!(interactive_byte(&w, p), Some(0), "it cannot be added to");
+    assert_eq!(interactive_byte(&w, p), 0, "it cannot be added to");
     assert!(w.get(p).is_some(), "not destroyed when empty");
-    assert_eq!(interactive_byte(&w, c), Some(1), "no body-bag creature");
+    assert_eq!(interactive_byte(&w, c), 1, "no body-bag creature");
 }
 
 /// Whenever a placeable is asked whether it shows the interactive marker, the placeable shall answer yes exactly when

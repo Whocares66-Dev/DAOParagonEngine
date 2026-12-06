@@ -10,8 +10,8 @@ use crate::world::creature::set_sound_set::{
 };
 
 /// The creature's default sound set (+0x988, the save's SavegameDefaultSoundSet), none where nothing stored one.
-fn default_set(w: &World, c: u32) -> Option<String> {
-    Some(w.creature_data(c).voice.default_sound_set.clone())
+fn default_set(w: &World, c: u32) -> String {
+    w.creature_data(c).voice.default_sound_set.clone()
 }
 
 /// The projects asked of the host's audio so far, in order.
@@ -46,14 +46,14 @@ fn set_sound_set_stores_a_new_name_and_its_default() {
         set_sound_set(&mut w, c, "ss_a", false);
         set_sound_set(&mut w, c, row.name, row.default);
         assert_eq!(sound_set(&w, c), row.set, "{}", row.case);
-        assert_eq!(default_set(&w, c).as_deref(), row.default_after, "{}", row.case);
+        assert_eq!(Some(default_set(&w, c)).as_deref(), row.default_after, "{}", row.case);
     }
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set_sound_set(&mut w, c, "ss_own", true);
     set_sound_set(&mut w, c, "ss_other", false);
     assert_eq!(
-        default_set(&w, c).as_deref(),
+        Some(default_set(&w, c)).as_deref(),
         Some("ss_own"),
         "without `default` the default stays"
     );
@@ -186,7 +186,7 @@ fn the_set_sound_set_message_sets_the_set_and_the_default() {
             row.case
         );
         assert_eq!(sound_set(&w, c), row.name, "{}", row.case);
-        assert_eq!(default_set(&w, c).as_deref(), Some(row.name), "{}", row.case);
+        assert_eq!(Some(default_set(&w, c)).as_deref(), Some(row.name), "{}", row.case);
         let loads: Vec<(u32, String)> = row.loads.iter().map(|n| (c, (*n).to_owned())).collect();
         assert_eq!(loads_asked(&w), loads, "{}", row.case);
     }

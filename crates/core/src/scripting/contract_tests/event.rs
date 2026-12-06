@@ -658,7 +658,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
 
 /// SetEventLocation of a location in the creator's area at `position` at `index` on `ev`: the event it pushes.
 fn set_event_vector(p: &mut Stage, ev: Value, index: i32, position: Vec3) -> Value {
-    let l = p.keep(faced(p.area, position, 0.0));
+    let l = Stage::keep(faced(p.area, position, 0.0));
     p.cmd(SET_EVENT_LOCATION, &[ev, I(index), l]).remove(0)
 }
 
@@ -755,7 +755,7 @@ fn get_event_location_is_in_the_creators_area_now() {
         let mut p = stage();
         let creator = p.id(creator);
         let ev = event_value(&mut p.w, creator, &[]);
-        let l = p.keep(faced(p.id(set_in), Vec3::new(3.0, 4.0, 5.0), 45.0));
+        let l = Stage::keep(faced(p.id(set_in), Vec3::new(3.0, 4.0, 5.0), 45.0));
         let ev = p.cmd(SET_EVENT_LOCATION, &[ev, I(0), l]).remove(0);
         if moved {
             let (c, there) = (p.c, p.there);
@@ -802,7 +802,7 @@ fn an_event_location_has_the_empty_orientation() {
         let mut p = stage();
         let mut ev = event_value(&mut p.w, p.c, &[]);
         if let Some(at) = set {
-            let l = p.keep(faced(p.there, at, 0.0).with_vector(Vec3::X));
+            let l = Stage::keep(faced(p.there, at, 0.0).with_vector(Vec3::X));
             ev = p.cmd(SET_EVENT_LOCATION, &[ev, I(0), l]).remove(0);
         }
         let got = p.cmd(GET_EVENT_LOCATION, &[ev, I(0)]);

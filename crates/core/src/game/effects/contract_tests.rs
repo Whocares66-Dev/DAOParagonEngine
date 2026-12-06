@@ -617,8 +617,8 @@ fn upkeep_of(w: &World, o: u32) -> f32 {
 }
 
 /// The object's command under way.
-fn current_of(w: &World, o: u32) -> &Option<crate::game::commands::CommandData> {
-    &w.orders(o).unwrap().current
+fn current_of(w: &World, o: u32) -> Option<&crate::game::commands::CommandData> {
+    w.orders(o).unwrap().current.as_ref()
 }
 
 /// The object's queued commands, in order.

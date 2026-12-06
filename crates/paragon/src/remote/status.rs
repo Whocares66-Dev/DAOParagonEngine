@@ -9,6 +9,10 @@ use bevy::remote::BrpResult;
 use serde_json::{Value, json};
 
 /// The frame, the time, whether paused, the area, whether a conversation plays and the game mode.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn status(In(_): In<Option<Value>>, world: &mut World) -> BrpResult {
     let shown = loading(world);
     Ok(status_of(world, shown))

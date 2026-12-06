@@ -248,7 +248,7 @@ impl Drawing<'_, '_, '_, '_> {
             gender: built.gender,
         };
         let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_file(install, &ctree, set, id)
+            crate::scripting::performer::clips::tree_file(install, ctree, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(install, set, id)

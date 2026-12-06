@@ -84,7 +84,7 @@ pub(super) fn tick_approach(world: &mut bevy::ecs::world::World) {
 /// cast rows are there (#304).
 fn own_cast_clip(
     install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
@@ -351,7 +351,7 @@ impl<X> CarrierHost for Host<'_, '_, X> {
             here: here.truncate().core(),
             z: here.z,
             game,
-            ctx: area.context(&scene),
+            ctx: super::route::Area::context(&scene),
             walker: &mut body.walker.controller,
             strafes,
             blocked: body
@@ -592,7 +592,7 @@ fn own_cast_timing(
 ) -> Option<OwnCast> {
     let tree = tree.or_else(|| super::approach::clip_tree_of(world, object))?;
     let trees = &*trees_or_appearance(install, trees, tree);
-    let file = own_cast_clip(install, &tree, trees, row)?;
+    let file = own_cast_clip(install, tree, trees, row)?;
     let command = cast_command_seconds_of(install, talks, world, object, row, None, Some(tree), Some(trees));
     let impacts = ability_impacts_of(install, &file)
         .into_iter()

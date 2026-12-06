@@ -666,21 +666,21 @@ mod tests {
         );
     }
 
-    fn chest(class: u16) -> Option<ChestItem> {
-        Some(ChestItem {
+    fn chest(class: u16) -> ChestItem {
+        ChestItem {
             base_item: class,
             has_overlay_tree: false,
-        })
+        }
     }
 
     /// A human woman in heavy chest armour gets the largest overlay, a man none from the chest and the global from slot 1; a
     /// dwarf nothing (0x006A6D90, 0x006A6F60).
     #[test]
     fn the_slots_follow_race_gender_and_chest() {
-        assert_eq!(weights(3, 2, chest(12), false, 0.1, 0.2), (0.2, 0.1));
+        assert_eq!(weights(3, 2, Some(chest(12)), false, 0.1, 0.2), (0.2, 0.1));
         assert_eq!(weights(3, 2, None, false, 0.1, 0.2), (0.0, 0.1));
-        assert_eq!(weights(3, 1, chest(12), false, 0.1, 0.25), (0.0, 0.25));
-        assert_eq!(weights(1, 2, chest(12), false, 0.1, 0.2), (0.0, 0.0));
+        assert_eq!(weights(3, 1, Some(chest(12)), false, 0.1, 0.25), (0.0, 0.25));
+        assert_eq!(weights(1, 2, Some(chest(12)), false, 0.1, 0.2), (0.0, 0.0));
     }
 
     /// The clip is wanted at the first apply with a weight, then only its weight moves; a change asks again, an unchanged

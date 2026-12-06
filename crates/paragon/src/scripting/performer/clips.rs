@@ -88,7 +88,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
                     &mut clip_assets,
                     graph,
                     rest,
-                    tree,
+                    *tree,
                     &mut performer,
                     row,
                 );
@@ -114,7 +114,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
                         &mut clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         row,
                     );
@@ -137,7 +137,7 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
                         &mut clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         row,
                     );
@@ -193,7 +193,7 @@ pub(crate) fn clip_event_ms(install: &daolib_sys::Index, file: &str, id: u32) ->
 
 pub(crate) fn row_file(
     install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     performer: &Performer,
     row: i32,
 ) -> Option<(String, Tree)> {
@@ -212,7 +212,7 @@ pub(crate) fn row_file(
 /// the creature's trees lack the row (`CCObject::Play` 0x0069B3D0).
 pub(crate) fn tree_file(
     install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     row: i32,
 ) -> Option<String> {
@@ -235,7 +235,7 @@ pub(crate) fn load_row(
     clip_assets: &mut crate::audio::creature_sound::NamedClips,
     graph: &AnimationGraphHandle,
     rest: &crate::world::level::ClipRest,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {
@@ -261,7 +261,7 @@ pub(crate) fn load_row_with(
     graphs: &mut Assets<AnimationGraph>,
     make: &mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
     graph: &AnimationGraphHandle,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     performer: &mut Performer,
     row: i32,
 ) -> Option<(AnimationNodeIndex, f32)> {

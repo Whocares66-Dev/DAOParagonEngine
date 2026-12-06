@@ -673,7 +673,7 @@ pub(crate) fn settle(
                         &mut clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         row,
                     )

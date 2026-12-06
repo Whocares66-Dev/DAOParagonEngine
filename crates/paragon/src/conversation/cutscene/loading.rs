@@ -478,7 +478,7 @@ pub(super) fn prepare(
         if let Some(applied) = &applied {
             // Its pose gives way to the entry's IdleAnimation, `pause` with none (0x007E360C-0x007E3647).
             let idle = applied.idle.as_str();
-            if let Some(file) = tree.and_then(|t| idle_clip(&install.0, t, idle)) {
+            if let Some(file) = tree.and_then(|t| idle_clip(&install.0, *t, idle)) {
                 let clip = node_of(file.clone(), &mut graph);
                 acted.pose = with_sounds(acted, &install.0, clip, &file);
                 if let Some(pose) = acted.pose {

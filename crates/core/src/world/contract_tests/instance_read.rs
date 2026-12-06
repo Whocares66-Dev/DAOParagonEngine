@@ -66,7 +66,7 @@ fn an_instances_fields_go_over_the_templates() {
         assert_eq!(script_of(&w, c), row.script, "{}", row.name);
         assert_eq!(state_of(&w, c, "protection.plot"), Some(row.plot), "{}", row.name);
         assert_eq!(state_of(&w, c, "allegiance.group"), Some(row.group), "{}", row.name);
-        assert_eq!(dialog_of(&w, c).as_deref(), Some(row.dialog), "{}", row.name);
+        assert_eq!(Some(dialog_of(&w, c)).as_deref(), Some(row.dialog), "{}", row.name);
         if block.is_destroyable.is_some() {
             assert!(!destroyable(&w, c), "{}", row.name);
             assert_eq!(state_of(&w, c, "protection.immortal"), Some(1), "{}", row.name);

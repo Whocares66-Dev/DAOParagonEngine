@@ -368,7 +368,7 @@ mod tests {
     fn shapes(b: &mut Builder) -> Shapes {
         // The templates are numbered in the order they are added: the top's end names the check, 1.
         let top = b.template(
-            b"CONV",
+            *b"CONV",
             &[
                 (STARTING_LIST, U32, LIST),
                 (LINE_LIST, GENERIC, GENERIC_REFS),
@@ -377,7 +377,7 @@ mod tests {
             ],
         );
         let check = b.template(
-            b"PLOT",
+            *b"PLOT",
             &[
                 (PLOT_GUID, STRING, 0),
                 (PLOT_FLAG, S32, 0),
@@ -386,9 +386,9 @@ mod tests {
                 (SCRIPT_PARAMETER, S32, 0),
             ],
         );
-        let switch = b.template(b"IMAP", &[(SWITCH_TAG, STRING, 0), (SWITCH_VALUE, S32, 0)]);
+        let switch = b.template(*b"IMAP", &[(SWITCH_TAG, STRING, 0), (SWITCH_VALUE, S32, 0)]);
         let full = b.template(
-            b"NTRY",
+            *b"NTRY",
             &[
                 (LINE_TEXT, TLK, 0),
                 (LINE_SPEAKER, STRING, 0),
@@ -411,10 +411,10 @@ mod tests {
                 (LINE_ACTIVE, switch, STRUCT_REFS),
             ],
         );
-        let bare_reply = b.template(b"RPLY", &[(LINE_TEXT, TLK, 0), (LINE_CHILDREN, U32, LIST)]);
-        let cut_only = b.template(b"NTRY", &[(LINE_CUT, GENERIC, REFERENCE)]);
-        let named = b.template(b"CUTR", &[(LINE_CUT_RES_REF, STRING, 0)]);
-        let own = b.template(b"CUT ", &[(LINE_CUT_RES_REF, STRING, 0)]);
+        let bare_reply = b.template(*b"RPLY", &[(LINE_TEXT, TLK, 0), (LINE_CHILDREN, U32, LIST)]);
+        let cut_only = b.template(*b"NTRY", &[(LINE_CUT, GENERIC, REFERENCE)]);
+        let named = b.template(*b"CUTR", &[(LINE_CUT_RES_REF, STRING, 0)]);
+        let own = b.template(*b"CUT ", &[(LINE_CUT_RES_REF, STRING, 0)]);
         Shapes {
             top,
             check,
@@ -441,7 +441,7 @@ mod tests {
     /// A conversation of four elements: an NPC's line with every field, a player's with only a text and children, an
     /// NPC's holding its own cut, and a plot check, which is no line; two starts, an end and a voice bank.
     fn four_elements() -> Vec<u8> {
-        let mut b = Builder::new(b"CONV", b"V0.1");
+        let mut b = Builder::new(*b"CONV", *b"V0.1");
         let k = shapes(&mut b);
         let root = b.add(k.top);
         let first = b.add(k.full);
@@ -599,7 +599,7 @@ mod tests {
     /// 0x007EEF90).
     #[test]
     fn a_cut_is_its_fields_reference_and_a_null_string_is_empty() {
-        let mut b = Builder::new(b"CONV", b"V0.1");
+        let mut b = Builder::new(*b"CONV", *b"V0.1");
         let k = shapes(&mut b);
         let root = b.add(k.top);
         let unnamed = b.add(k.full);

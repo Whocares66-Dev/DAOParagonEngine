@@ -347,7 +347,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             gender: built.gender,
         };
         let file_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
-            crate::scripting::performer::clips::tree_file(&install.0, &ctree, set, id)
+            crate::scripting::performer::clips::tree_file(&install.0, ctree, set, id)
         };
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(&install.0, set, id)
@@ -545,7 +545,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
             if let Some(mut kept) = redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
                 shape_changed = kept.refigure(performer, |set, row| {
-                    crate::scripting::performer::clips::tree_file(&install.0, &ctree, set, row)
+                    crate::scripting::performer::clips::tree_file(&install.0, ctree, set, row)
                 });
                 // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would
                 // start a clip on it, and the figure stood in its rest pose until the next command's clip.

@@ -298,15 +298,15 @@ die
         assert_eq!(play_target(&ROWS, 0x1_0064, true, |r| r == 110), Some(110));
     }
 
-    fn named(rows: &[(i32, Option<&str>)]) -> Option<Vec<(i32, Option<String>)>> {
-        Some(rows.iter().map(|(id, n)| (*id, n.map(str::to_owned))).collect())
+    fn named(rows: &[(i32, Option<&str>)]) -> Vec<(i32, Option<String>)> {
+        rows.iter().map(|(id, n)| (*id, n.map(str::to_owned))).collect()
     }
 
     /// GetAnimId (0x005CB780) answers the ID of the row whose AnimName is the name asked, not the row's place in the table.
     #[test]
     fn a_name_answers_its_rows_id() {
         let names = OnceLock::new();
-        let rows = || named(&[(7, Some("walk")), (250, Some("die")), (9, None)]);
+        let rows = || Some(named(&[(7, Some("walk")), (250, Some("die")), (9, None)]));
         assert_eq!(get_anim_id(&names, rows, "die"), 250);
         assert_eq!(get_anim_id(&names, rows, "walk"), 7);
     }
@@ -316,7 +316,7 @@ die
     #[test]
     fn names_match_ignoring_case_of_a_to_z_only() {
         let names = OnceLock::new();
-        let rows = || named(&[(3, Some("RunPauseFL")), (4, Some("ÉLAN"))]);
+        let rows = || Some(named(&[(3, Some("RunPauseFL")), (4, Some("ÉLAN"))]));
         assert_eq!(get_anim_id(&names, rows, "runpausefl"), 3);
         assert_eq!(get_anim_id(&names, rows, "RUNPAUSEFL"), 3);
         assert_eq!(get_anim_id(&names, rows, "Élan"), 4);
@@ -328,7 +328,7 @@ die
     #[test]
     fn stored_names_are_trimmed_of_spaces_and_tabs_only() {
         let names = OnceLock::new();
-        let rows = || named(&[(5, Some(" \tDie Slow\t ")), (6, Some("\nfall\n"))]);
+        let rows = || Some(named(&[(5, Some(" \tDie Slow\t ")), (6, Some("\nfall\n"))]));
         assert_eq!(get_anim_id(&names, rows, "die slow"), 5);
         assert_eq!(get_anim_id(&names, rows, "fall"), 0);
         assert_eq!(get_anim_id(&names, rows, "\nfall\n"), 6);
@@ -338,7 +338,7 @@ die
     #[test]
     fn the_asked_name_is_not_trimmed() {
         let names = OnceLock::new();
-        let rows = || named(&[(5, Some("die"))]);
+        let rows = || Some(named(&[(5, Some("die"))]));
         assert_eq!(get_anim_id(&names, rows, " die"), 0);
         assert_eq!(get_anim_id(&names, rows, "die\t"), 0);
         assert_eq!(get_anim_id(&names, rows, "die"), 5);
@@ -349,7 +349,13 @@ die
     #[test]
     fn the_first_row_of_a_name_keeps_it() {
         let names = OnceLock::new();
-        let rows = || named(&[(20, Some("Pause")), (10, Some(" pause ")), (30, Some("pause"))]);
+        let rows = || {
+            Some(named(&[
+                (20, Some("Pause")),
+                (10, Some(" pause ")),
+                (30, Some("pause")),
+            ]))
+        };
         assert_eq!(get_anim_id(&names, rows, "pause"), 20);
     }
 
@@ -358,7 +364,7 @@ die
     #[test]
     fn a_name_no_row_holds_answers_zero() {
         let names = OnceLock::new();
-        let rows = || named(&[(5, Some("die")), (6, None)]);
+        let rows = || Some(named(&[(5, Some("die")), (6, None)]));
         assert_eq!(get_anim_id(&names, rows, "walk"), 0);
         assert_eq!(get_anim_id(&names, rows, ""), 0);
     }
@@ -377,12 +383,12 @@ die
         assert!(names.get().is_none());
         let reading = || {
             loads.set(loads.get() + 1);
-            named(&[(5, Some("die"))])
+            Some(named(&[(5, Some("die"))]))
         };
         assert_eq!(get_anim_id(&names, reading, "die"), 5);
         let changed = || {
             loads.set(loads.get() + 1);
-            named(&[(9, Some("die"))])
+            Some(named(&[(9, Some("die"))]))
         };
         assert_eq!(get_anim_id(&names, changed, "die"), 5);
         assert_eq!(loads.get(), 2);

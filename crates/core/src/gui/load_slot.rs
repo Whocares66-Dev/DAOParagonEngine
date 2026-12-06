@@ -150,6 +150,10 @@ mod tests {
     use crate::world::World;
 
     /// A talk table that has every string.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "handed as the talk-table lookup, whose type answers an Option for a string the table lacks"
+    )]
     fn any_string(_: u32) -> Option<String> {
         Some(String::new())
     }

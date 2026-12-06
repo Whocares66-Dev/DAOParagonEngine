@@ -172,7 +172,7 @@ fn a_lines_listener_is_the_active_object_of_its_tag_or_the_other_party() {
     }
 
     // A conversation's line: the listener no tag finds is the other party it was opened with.
-    let mut first = npc(10, &[]);
+    let mut first = Some(npc(10, &[]));
     first.as_mut().unwrap().listener = "nobody".into();
     let s = Stage::new(file(vec![first], &[0]));
     let conversation = Conversation::open(Arc::clone(&s.library.0["talk"]), s.owner, 77);

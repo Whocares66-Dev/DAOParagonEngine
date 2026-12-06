@@ -606,7 +606,11 @@ impl Machine {
         self.script.clone_from(&script.name);
         loop {
             let Some(instruction) = script.code.get(at) else {
-                return Err(self.fail(script, script.code.last().map_or(0, |c| c.offset), "ran off the end"));
+                return Err(Self::fail(
+                    script,
+                    script.code.last().map_or(0, |c| c.offset),
+                    "ran off the end",
+                ));
             };
             // One count for the outermost run and all inside it, added before the instruction and tested at once
             // (0x00A3029B): the instruction that brings it to the limit is not run. A nested run that ends so leaves
@@ -614,17 +618,21 @@ impl Machine {
             let spent = SPENT.get() + 1;
             SPENT.set(spent);
             if spent >= BUDGET {
-                return Err(self.fail(script, instruction.offset, "out of instructions (a loop?) (-632)"));
+                return Err(Self::fail(
+                    script,
+                    instruction.offset,
+                    "out of instructions (a loop?) (-632)",
+                ));
             }
             match self.step(script, at, host) {
                 Ok(Some(next)) => at = next,
                 Ok(None) => return Ok(()),
-                Err(what) => return Err(self.fail(script, instruction.offset, &what)),
+                Err(what) => return Err(Self::fail(script, instruction.offset, &what)),
             }
         }
     }
 
-    fn fail(&self, script: &Script, offset: u32, what: &str) -> Error {
+    fn fail(script: &Script, offset: u32, what: &str) -> Error {
         Error {
             script: script.name.clone(),
             offset,

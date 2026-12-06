@@ -247,7 +247,7 @@ fn a_line_is_recorded_before_its_action_runs() {
     ];
 
     // A shown line, as the dialogue plays it.
-    let mut first = npc(10, &[]);
+    let mut first = Some(npc(10, &[]));
     let l = first.as_mut().unwrap();
     l.visibility = 2;
     l.action = script("act");
@@ -551,7 +551,7 @@ fn an_actions_plot_flag_is_set_to_its_test_after_its_script() {
     }
 
     // A shown line's flag is set after its script runs.
-    let mut first = npc(10, &[]);
+    let mut first = Some(npc(10, &[]));
     first.as_mut().unwrap().action = Check {
         script: "act".into(),
         plot: "p".into(),
@@ -787,11 +787,11 @@ fn a_line_is_passed_over_by_its_skip_text_and_cut() {
 /// 0x007F1A40]
 #[test]
 fn a_line_passed_over_before_the_first_shown_acts_before_the_mode_is_entered() {
-    let mut skipped = npc(10, &[1]);
+    let mut skipped = Some(npc(10, &[1]));
     let l = skipped.as_mut().unwrap();
     l.skip = true;
     l.action = script("passed");
-    let mut s = Stage::new(file(vec![skipped, reply(0, &[2]), npc(12, &[])], &[0]));
+    let mut s = Stage::new(file(vec![skipped, Some(reply(0, &[2])), Some(npc(12, &[]))], &[0]));
     s.begin();
     assert_eq!(s.book.ran("passed")[0].mode, GameMode::Explore);
     assert_eq!(s.mode.shown_line(), Some(2));
@@ -957,7 +957,7 @@ fn a_switch_acts_through_the_creatures_set_active() {
 /// wake speaks it. [PlayLine 0x007F1EF0: 0x007F1FC1, 0x007F1FEB; LineSpeaker 0x007F0210]
 #[test]
 fn a_lines_switches_act_before_its_speaker_is_found() {
-    let mut first = npc(10, &[]);
+    let mut first = Some(npc(10, &[]));
     let l = first.as_mut().unwrap();
     l.speaker = "guard".into();
     l.switches = vec![("guard".into(), 1)];
@@ -995,11 +995,11 @@ fn a_lines_leaving_switches_act_before_the_replys_action() {
     );
 
     // In a dialogue: line 0's 4 deactivates its speaker as the walk leaves it.
-    let mut first = npc(10, &[1]);
+    let mut first = Some(npc(10, &[1]));
     let l = first.as_mut().unwrap();
     l.speaker = "guard".into();
     l.switches = vec![("guard".into(), 1), ("guard".into(), 4)];
-    let mut s = Stage::new(file(vec![first, reply(11, &[2]), npc(12, &[])], &[0]));
+    let mut s = Stage::new(file(vec![first, Some(reply(11, &[2])), Some(npc(12, &[]))], &[0]));
     let guard = s.creature("guard", Vec3::new(2.0, 0.0, 0.0));
     s.world.set_active(guard, false);
     s.begin();

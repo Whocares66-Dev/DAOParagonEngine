@@ -381,7 +381,7 @@ mod tests {
         // Templates refer to one another by index: the top is 0, then the rest in this order.
         let (room, effect, parameter, tree, wind, subset, sky) = (1, 2, 3, 4, 5, 6, 7);
         let top = b.template(
-            b"ARL ",
+            *b"ARL ",
             &[
                 (AREA_ID, S32, 0),
                 (AREA_NAME, STRING, 0),
@@ -405,11 +405,11 @@ mod tests {
             ],
         );
         b.template(
-            b"ROOM",
+            *b"ROOM",
             &[(ROOM_ID, S32, 0), (ROOM_FILE, STRING, 0), (ROOM_LOWER, VECTOR3, 0)],
         );
         b.template(
-            b"FBEF",
+            *b"FBEF",
             &[
                 (EFFECT_FILE, STRING, 0),
                 (EFFECT_NAME, STRING, 0),
@@ -417,16 +417,16 @@ mod tests {
             ],
         );
         b.template(
-            b"FBPR",
+            *b"FBPR",
             &[(EFFECT_PARAMETER_NAME, STRING, 0), (EFFECT_PARAMETER_VALUE, GENERIC, 0)],
         );
-        b.template(b"TREE", &[(TREE_FILE, STRING, 0)]);
+        b.template(*b"TREE", &[(TREE_FILE, STRING, 0)]);
         b.template(
-            b"WIND",
+            *b"WIND",
             &[(POSITION, VECTOR4, 0), (WIND_FILE, STRING, 0), (WIND_RADIUS, F32, 0)],
         );
-        b.template(b"LSUB", &[(LIGHT_SUBSET_ENTRIES, U32, LIST)]);
-        b.template(b"ATMO", &[(22520, F32, 0), (22999, QUATERNION, 0)]);
+        b.template(*b"LSUB", &[(LIGHT_SUBSET_ENTRIES, U32, LIST)]);
+        b.template(*b"ATMO", &[(22520, F32, 0), (22999, QUATERNION, 0)]);
         Shapes {
             top,
             room,
@@ -442,7 +442,7 @@ mod tests {
     /// A layout of one room, one effect with one parameter and one empty effect, a tree, a local wind, a light subset
     /// and an atmosphere of two fields, the sun given, the chunk switch `chunked`.
     fn layout(chunked: bool) -> Vec<u8> {
-        let mut b = Gff4::new(b"ARL ");
+        let mut b = Gff4::new(*b"ARL ");
         let k = shapes(&mut b);
         let top = b.add(k.top);
         b.i32(top, AREA_ID, 54);
@@ -582,8 +582,8 @@ mod tests {
     /// A GFF4 with no room list or no atmosphere shall be refused, and so shall bytes cut short.
     #[test]
     fn what_is_no_layout_is_refused() {
-        let mut b = Gff4::new(b"ARL ");
-        let top = b.template(b"ARL ", &[(AREA_ID, S32, 0)]);
+        let mut b = Gff4::new(*b"ARL ");
+        let top = b.template(*b"ARL ", &[(AREA_ID, S32, 0)]);
         b.add(top);
         assert!(read(&b.bytes()).is_err());
         let whole = layout(false);

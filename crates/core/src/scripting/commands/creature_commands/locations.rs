@@ -11,6 +11,10 @@ use crate::scripting::value::Value;
 use crate::world::objects::shapes;
 use crate::world::state::object::ObjectType;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // Locations and places.
     pub(crate) fn get_facing(&self, m: &mut Machine, args: u8) -> Result<(), String> {

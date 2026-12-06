@@ -4,6 +4,10 @@
 use crate::gui::may_autosave;
 use crate::scripting::commands::Functions;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     // SaveGamePostCampaign (COMMAND_SAVEGAMEPOSTCAMPAIGN 832: `00677f76 PUSH 0x660be0 / PUSH 0x340` in
     // InitializeCommands 0x00675210), 0x00660BE0: pops nothing; builds a SaveGameMessage (slot -1, kind 3, empty name)

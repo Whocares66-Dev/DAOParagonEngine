@@ -180,10 +180,10 @@ mod tests {
     use super::*;
     use crate::level::test_file::{F32, Gff4, S8, VECTOR3, VECTOR4};
 
-    fn wind(file_type: &[u8; 4]) -> Vec<u8> {
+    fn wind(file_type: [u8; 4]) -> Vec<u8> {
         let mut b = Gff4::new(file_type);
         let t = b.template(
-            b"WIND",
+            *b"WIND",
             &[
                 (STRENGTH, F32, 0),
                 (DIRECTION, VECTOR3, 0),
@@ -208,7 +208,7 @@ mod tests {
     /// A wind's fields shall read as written, a field the struct lacks 0, a list of floats cut to its count.
     #[test]
     fn a_wind_reads_its_fields() {
-        let w = read(&wind(b"WND ")).expect("a wind");
+        let w = read(&wind(*b"WND ")).expect("a wind");
         assert_eq!(w.strength, 0.25);
         assert_eq!(w.direction, [0.0, 1.0, 0.0]);
         assert_eq!(w.gust_frequency, 6.0);
@@ -223,7 +223,7 @@ mod tests {
     /// A GFF4 of another type, and bytes cut short, shall be refused.
     #[test]
     fn what_is_no_wind_is_refused() {
-        assert!(read(&wind(b"ARL ")).is_err());
-        assert!(read(&wind(b"WND ")[..16]).is_err());
+        assert!(read(&wind(*b"ARL ")).is_err());
+        assert!(read(&wind(*b"WND ")[..16]).is_err());
     }
 }

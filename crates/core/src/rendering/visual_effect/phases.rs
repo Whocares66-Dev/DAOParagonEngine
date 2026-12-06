@@ -198,7 +198,7 @@ impl TreeClips {
     /// done. A tree with no clip at all goes from unstarted to done at once in the exe and is then destroyed by
     /// nothing, as no clip ends: it lives clipless until stopped, its emitters at their blueprint's values. That is
     /// held here as a duration with no clip, which plays no sound and never ends.
-    fn first_from(&self, from: Phase) -> Phase {
+    fn first_from(self, from: Phase) -> Phase {
         if from >= Phase::Done {
             return Phase::Done;
         }

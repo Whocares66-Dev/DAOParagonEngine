@@ -573,7 +573,7 @@ mod tests {
 
     fn templates(g: &mut Gff) -> Templates {
         let root = g.template(
-            b"mmh ",
+            *b"mmh ",
             &[
                 (MMH_NAME, STRING, 0),
                 (MODEL_MESH_FILE, STRING, 0),
@@ -582,7 +582,7 @@ mod tests {
             ],
         );
         let node = g.template(
-            b"node",
+            *b"node",
             &[
                 (MMH_NAME, STRING, 0),
                 (BONE_INDEX, S32, 0),
@@ -591,7 +591,7 @@ mod tests {
             ],
         );
         let mesh = g.template(
-            b"mshh",
+            *b"mshh",
             &[
                 (MMH_NAME, STRING, 0),
                 (MESH_GROUP_NAME, STRING, 0),
@@ -602,10 +602,10 @@ mod tests {
                 (CHILDREN, GENERIC, GENERIC_REFS),
             ],
         );
-        let trsl = g.template(b"trsl", &[(TRANSLATION, VECTOR3, 0)]);
-        let rota = g.template(b"rota", &[(ROTATION, QUATERNION, 0)]);
-        let scal = g.template(b"scal", &[(SCALE, F32, 0)]);
-        let xprt = g.template(b"xprt", &[(EXPORT_NAME, STRING, 0), (EXPORT_CONTROLLER_TYPE, U32, 0)]);
+        let trsl = g.template(*b"trsl", &[(TRANSLATION, VECTOR3, 0)]);
+        let rota = g.template(*b"rota", &[(ROTATION, QUATERNION, 0)]);
+        let scal = g.template(*b"scal", &[(SCALE, F32, 0)]);
+        let xprt = g.template(*b"xprt", &[(EXPORT_NAME, STRING, 0), (EXPORT_CONTROLLER_TYPE, U32, 0)]);
         Templates {
             root,
             node,
@@ -620,7 +620,7 @@ mod tests {
     /// A model of a bone node "root" (bone 1 of 3, sound material 7) turned and moved and scaled, exporting
     /// "root_rotation", with a mesh node "body" under it and a child that is no node.
     fn model() -> Vec<u8> {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
         let root = g.add(t.root);
         g.string(root, MMH_NAME, "a_model");
@@ -701,10 +701,10 @@ mod tests {
     /// A model whose top node holds a `bbox` of corners at -1 and 1 and a mesh node holding one at -2 and 2, and,
     /// where `last`, one at -3 and 3 after the mesh node; the model's box as read.
     fn boxed(last: bool) -> [[f32; 4]; 2] {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
         let bbox = g.template(
-            b"bbox",
+            *b"bbox",
             &[(BOUNDING_BOX_MIN, VECTOR4, 0), (BOUNDING_BOX_MAX, VECTOR4, 0)],
         );
         let a_box = |g: &mut Gff, low: f32, high: f32| {
@@ -745,7 +745,7 @@ mod tests {
     /// depth and no further.
     #[test]
     fn a_tree_too_deep_is_cut() {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
         let root = g.add(t.root);
         let chain: Vec<At> = (0..NODES_DEEP + 5).map(|_| g.add(t.node)).collect();
@@ -766,8 +766,8 @@ mod tests {
     fn no_model_is_refused() {
         let whole = model();
         assert!(read(&whole[..24]).is_err());
-        let mut g = Gff::new(b"MMH ");
-        let top = g.template(b"mmh ", &[(MMH_NAME, STRING, 0)]);
+        let mut g = Gff::new(*b"MMH ");
+        let top = g.template(*b"mmh ", &[(MMH_NAME, STRING, 0)]);
         g.add(top);
         assert!(read(&g.bytes()).is_err());
     }
@@ -777,7 +777,7 @@ mod tests {
     /// at rest from its `msgr` child, read as a mesh chunk is.
     #[test]
     fn a_cloth_reads_its_parameters_attachments_and_mesh_at_rest() {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
         let mut cloth_fields = vec![
             (MMH_NAME, STRING, 0),
@@ -789,10 +789,10 @@ mod tests {
             (CHILDREN, GENERIC, GENERIC_REFS),
         ];
         cloth_fields.extend((0..CLOTH_FLAGS).map(|i| (CLOTH_FLAG_FIRST + i, U8, 0)));
-        let cloth_template = g.template(b"nclt", &cloth_fields);
-        let catl = g.template(b"catl", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
+        let cloth_template = g.template(*b"nclt", &cloth_fields);
+        let catl = g.template(*b"catl", &[(CHILDREN, GENERIC, GENERIC_REFS)]);
         let att = g.template(
-            b"att ",
+            *b"att ",
             &[
                 (CLOTH_ATTACHMENT_TYPE, U32, 0),
                 (CLOTH_ATTACHMENT_TWO_WAY, U8, 0),
@@ -802,7 +802,7 @@ mod tests {
         );
         let parts = chunk_templates(&mut g, &[]);
         let msgr = g.template(
-            b"msgr",
+            *b"msgr",
             &[
                 (2, STRING, 0),
                 (8000, U32, 0),
@@ -873,10 +873,10 @@ mod tests {
     /// A mesh group whose vertex count is the file's null is none, and the cloth then has no mesh at rest.
     #[test]
     fn an_unused_mesh_group_is_no_mesh_at_rest() {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
-        let cloth_template = g.template(b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
-        let msgr = g.template(b"msgr", &[(mesh::CHUNK_VERTEX_COUNT, U32, 0)]);
+        let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let msgr = g.template(*b"msgr", &[(mesh::CHUNK_VERTEX_COUNT, U32, 0)]);
         let root = g.add(t.root);
         g.string(root, MODEL_MESH_FILE, "banner.msh");
         let cloth = g.add(cloth_template);
@@ -892,9 +892,9 @@ mod tests {
     /// A cloth's child that is no `msgr` shall give no mesh at rest, though it hold a chunk's fields and lists.
     #[test]
     fn a_child_that_is_no_mesh_group_is_no_mesh_at_rest() {
-        let mut g = Gff::new(b"MMH ");
+        let mut g = Gff::new(*b"MMH ");
         let t = templates(&mut g);
-        let cloth_template = g.template(b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
+        let cloth_template = g.template(*b"nclt", &[(MMH_NAME, STRING, 0), (CHILDREN, GENERIC, GENERIC_REFS)]);
         let parts = chunk_templates(
             &mut g,
             &[

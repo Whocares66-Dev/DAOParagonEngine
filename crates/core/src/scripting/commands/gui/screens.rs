@@ -15,6 +15,10 @@ use crate::scripting::value::Value;
 use crate::world::objects::placeables;
 use crate::world::state::object::ObjectType;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     pub(crate) fn set_load_hint(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F17

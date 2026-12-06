@@ -75,9 +75,9 @@ pub fn drive_gore(
     last.retain(|e, _| creatures.contains(*e));
     for (entity, object) in &creatures {
         let Some(o) = rules
-            .drawn(object)
+            .drawn(*object)
             .filter(|o| o.kind == paragon_core::world::state::object::ObjectType::Creature)
-            .and(rules.drawn_model_state(object))
+            .and(rules.drawn_model_state(*object))
         else {
             continue;
         };

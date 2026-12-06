@@ -538,7 +538,7 @@ fn ask(
     // conversation's end (the picture is of the renderer's own clone, which neither poses).
     let subjects = objects
         .iter()
-        .filter_map(|(e, d)| Some((e, rules.drawn(d)?.id)))
+        .filter_map(|(e, d)| Some((e, rules.drawn(*d)?.id)))
         .chain(paper.iter().map(|(e, _)| (e, PAPERDOLL)));
     for (entity, object) in subjects {
         // A figure with no model of its own yet (or none: the paperdoll's) by the count of its meshes.

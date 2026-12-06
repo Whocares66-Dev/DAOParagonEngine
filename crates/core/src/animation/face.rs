@@ -740,8 +740,8 @@ mod tests {
         }
     }
 
-    fn frame<'a>(bones: &'a [HandedBone], emotions: &'a [f32; EMOTIONS]) -> Option<FaceFrame<'a>> {
-        Some(FaceFrame { bones, emotions })
+    fn frame<'a>(bones: &'a [HandedBone], emotions: &'a [f32; EMOTIONS]) -> FaceFrame<'a> {
+        FaceFrame { bones, emotions }
     }
 
     fn near(a: Vec3, b: Vec3) -> bool {
@@ -757,7 +757,7 @@ mod tests {
         pose.play_animation(false, 0);
         let face = [moved(1.0, 0.0, 0.0)];
         assert_eq!(pose.update(5.0, true), (Update::Face, 0.0));
-        pose.apply_pose(true, 5.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 5.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), true);
         assert_eq!(pose.bones()[0].last, face[0], "the finishing frame: the face at full");
         assert_eq!(pose.fade_since(), Some(5.0));
         assert_eq!(pose.update(6.0, false), (Update::Fade, 0.5));
@@ -787,7 +787,7 @@ mod tests {
             moved: Vec3::new(1.0, 0.0, 0.0),
         }];
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&old, &[0.0; EMOTIONS])), false);
         // The next line's face: StopAnimation(0, 1) on the playing face, then the new one.
         pose.play_animation(true, 0);
         assert_eq!(
@@ -801,7 +801,7 @@ mod tests {
         }];
         let (what, w) = pose.update(1.5, true);
         assert_eq!((what, w), (Update::Face, 0.75));
-        pose.apply_pose(true, 1.5, w, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.5, w, Some(frame(&new, &[0.0; EMOTIONS])), false);
         let last = pose.bones()[0].last;
         assert!(near(last.moved, Vec3::new(0.75, 2.0, 0.0)), "{:?}", last.moved);
         assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(quarter, 0.75));
@@ -817,10 +817,10 @@ mod tests {
         pose.play_animation(false, 0);
         let (old, new) = ([moved(1.0, 0.0, 0.0)], [moved(0.0, 2.0, 0.0)]);
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&old, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&old, &[0.0; EMOTIONS])), false);
         pose.play_animation(true, 0);
         pose.update(1.5, true);
-        pose.apply_pose(true, 1.5, 0.75, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.5, 0.75, Some(frame(&new, &[0.0; EMOTIONS])), false);
         pose.stop_animation(true, false);
         assert_eq!(pose.fade_since(), Some(1.5));
         assert!(
@@ -830,7 +830,7 @@ mod tests {
         let mut finished = FacePose::new([Some(0)]);
         finished.play_animation(false, 0);
         finished.update(3.0, true);
-        finished.apply_pose(true, 3.0, 0.0, frame(&old, &[0.0; EMOTIONS]), true);
+        finished.apply_pose(true, 3.0, 0.0, Some(frame(&old, &[0.0; EMOTIONS])), true);
         let before = finished.clone();
         finished.stop_animation(false, false);
         assert_eq!(
@@ -854,7 +854,7 @@ mod tests {
         emotions[1] = 0.6;
         emotions[6] = 0.2;
         pose.update(now, true);
-        pose.apply_pose(true, now, 0.0, frame(&face, &emotions), false);
+        pose.apply_pose(true, now, 0.0, Some(frame(&face, &emotions)), false);
         (pose, face, emotions)
     }
 
@@ -992,7 +992,7 @@ mod tests {
         assert_eq!(pose.level(), 1);
         let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), false);
         assert_eq!(
             pose.bones()[0].last,
             HandedBone::UNSET,
@@ -1029,7 +1029,7 @@ mod tests {
         pose.play_animation(false, 1);
         let face = [moved(1.0, 0.0, 0.0), moved(2.0, 0.0, 0.0), moved(3.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), true);
         assert_eq!(pose.bones()[0].last, HandedBone::UNSET, "level 0 under a face at 1");
         assert_eq!(pose.bones()[1].last, face[1]);
         assert_eq!(pose.bones()[2].last, HandedBone::UNSET, "no node bound");
@@ -1038,7 +1038,7 @@ mod tests {
         let next = [moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0), moved(0.0, 1.0, 0.0)];
         let (_, w) = pose.update(2.0, true);
         assert_eq!(w, 0.5);
-        pose.apply_pose(true, 2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, w, Some(frame(&next, &[0.0; EMOTIONS])), false);
         assert_eq!(pose.bones()[0].last, next[0]);
         assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 1.0, 0.0)));
         assert_eq!(pose.bones()[2].last, HandedBone::UNSET);
@@ -1052,7 +1052,7 @@ mod tests {
         pose.play_animation(false, 0);
         let face = [moved(1.0, 0.0, 0.0)];
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), false);
         pose.stop_animation(true, false);
         pose.cancel_fade_out();
         assert_eq!(pose.update(1.5, false), (Update::Nothing, 0.0));
@@ -1080,7 +1080,7 @@ mod tests {
         let mut smile = [0.0; EMOTIONS];
         smile[3] = 0.8;
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&[], &smile), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&[], &smile)), false);
         assert_eq!(pose.emotions(), smile);
         pose.stop_animation(true, false);
         let (what, w) = pose.update(2.0, false);
@@ -1091,7 +1091,7 @@ mod tests {
         frown[5] = 1.0;
         pose.play_animation(false, 0);
         let (_, w) = pose.update(2.5, true);
-        pose.apply_pose(true, 2.5, w, frame(&[], &frown), false);
+        pose.apply_pose(true, 2.5, w, Some(frame(&[], &frown)), false);
         assert!((pose.emotions()[3] - 0.8 * 0.25).abs() < 1e-6 && pose.emotions()[5] == 1.0);
     }
 
@@ -1239,7 +1239,7 @@ mod tests {
         let (what, w) = pose.update(2.0, true);
         assert_eq!((what, w), (Update::Face, 0.5));
         let next = [moved(0.0, 0.0, 0.0), moved(0.0, 0.0, 0.0)];
-        pose.apply_pose(true, 2.0, w, frame(&next, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, w, Some(frame(&next, &[0.0; EMOTIONS])), false);
         assert!(near(pose.bones()[1].last.moved, face[1].moved * 0.5));
     }
 
@@ -1255,7 +1255,13 @@ mod tests {
         assert_eq!(tick, Tick::Finished);
         let face = [moved(2.0, 0.0, 0.0)];
         let (_, w) = pose.update(11.0, true);
-        pose.apply_pose(true, 11.0, w, frame(&face, &[0.0; EMOTIONS]), tick == Tick::Finished);
+        pose.apply_pose(
+            true,
+            11.0,
+            w,
+            Some(frame(&face, &[0.0; EMOTIONS])),
+            tick == Tick::Finished,
+        );
         assert_eq!(pose.fade_since(), Some(11.0));
         assert_eq!(pose.bones()[0].snapshot, face[0]);
         assert_eq!(pose.update(12.0, instance.is_playing()), (Update::Fade, 0.5));
@@ -1292,7 +1298,13 @@ mod tests {
         assert!(step(tick, true, true, true).restart);
         assert!(!step(tick, true, false, true).restart);
         let (_, w) = pose.update(11.0, true);
-        pose.apply_pose(true, 11.0, w, frame(&[moved(1.0, 0.0, 0.0)], &[0.0; EMOTIONS]), true);
+        pose.apply_pose(
+            true,
+            11.0,
+            w,
+            Some(frame(&[moved(1.0, 0.0, 0.0)], &[0.0; EMOTIONS])),
+            true,
+        );
         let again = Instance::play(0.0, 1.0);
         assert!(again.is_playing());
         assert_eq!(pose.update(11.5, again.is_playing()), (Update::Face, 0.75));
@@ -1330,7 +1342,7 @@ mod tests {
         let face = [moved(1.0, 0.0, 0.0), moved(0.0, 1.0, 0.0)];
         let mut emotions = [0.0; EMOTIONS];
         emotions[2] = 0.8;
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &emotions), true);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &emotions)), true);
         pose.play_animation(false, 1);
         pose.apply_pose(false, 1.0, 0.0, None, true);
         pose.play_animation(false, 0);
@@ -1345,7 +1357,7 @@ mod tests {
         pose.stop_animation(true, false);
         let before = pose.clone();
         let other = [moved(9.0, 9.0, 9.0), moved(8.0, 8.0, 8.0)];
-        pose.apply_pose(false, 2.0, 0.5, frame(&other, &[0.5; EMOTIONS]), false);
+        pose.apply_pose(false, 2.0, 0.5, Some(frame(&other, &[0.5; EMOTIONS])), false);
         assert_eq!(pose, before, "a face");
         pose.apply_pose(false, 2.0, 0.5, None, false);
         assert_eq!(pose, before, "the rest");
@@ -1360,7 +1372,7 @@ mod tests {
             false,
             3.0,
             0.0,
-            frame(&[moved(9.0, 9.0, 9.0); 2], &[0.5; EMOTIONS]),
+            Some(frame(&[moved(9.0, 9.0, 9.0); 2], &[0.5; EMOTIONS])),
             true,
         );
         assert_eq!(pose.fade_since(), Some(3.0));
@@ -1403,7 +1415,7 @@ mod tests {
         let mut frown = [0.0; EMOTIONS];
         frown[1] = 0.25;
         frown[4] = 0.5;
-        pose.apply_pose(true, 2.0, 0.5, frame(&[], &frown), false);
+        pose.apply_pose(true, 2.0, 0.5, Some(frame(&[], &frown)), false);
         for ((got, face), was) in pose.emotions().iter().zip(frown).zip(emotions) {
             assert!(
                 (got - (face + 0.5 * was)).abs() < 1e-6,
@@ -1411,7 +1423,7 @@ mod tests {
             );
         }
         for w in [0.0, -1.0, f32::NAN] {
-            pose.apply_pose(true, 2.0, w, frame(&[], &frown), false);
+            pose.apply_pose(true, 2.0, w, Some(frame(&[], &frown)), false);
             assert_eq!(pose.emotions(), frown, "w {w}");
         }
         pose.apply_pose(true, 2.0, 0.0, None, false);
@@ -1431,8 +1443,8 @@ mod tests {
         let (mut smile, mut frown) = ([0.0; EMOTIONS], [0.0; EMOTIONS]);
         smile[0] = 0.5;
         frown[7] = 1.0;
-        pose.apply_pose(true, 1.0, 0.0, frame(&[], &smile), true);
-        pose.apply_pose(true, 1.5, 0.0, frame(&[], &frown), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&[], &smile)), true);
+        pose.apply_pose(true, 1.5, 0.0, Some(frame(&[], &frown)), false);
         pose.apply_pose(true, 2.0, 0.5, None, false);
         let mut half = [0.0; EMOTIONS];
         half[0] = 0.25;
@@ -1446,7 +1458,7 @@ mod tests {
         let mut pose = FacePose::new([None, Some(0), Some(1), Some(2)]);
         pose.play_animation(false, 1);
         let face = [moved(1.0, 0.0, 0.0); 4];
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), true);
         let bones = pose.bones();
         for i in [0, 1] {
             assert_eq!(bones[i].last, HandedBone::UNSET, "{i}");
@@ -1486,21 +1498,21 @@ mod tests {
             },
             moved(1.0, 0.0, 0.0),
         ];
-        pose.apply_pose(true, 2.0, 0.5, frame(&new, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, 0.5, Some(frame(&new, &[0.0; EMOTIONS])), false);
         let last = pose.bones()[0].last;
         assert!(near(last.moved, Vec3::new(0.5, 1.0, 2.5)), "{:?}", last.moved);
         assert_eq!(last.turn, Quat::IDENTITY * Quat::IDENTITY.slerp(face[0].turn, 0.5));
         assert!((last.turn.z.atan2(last.turn.w) * 2.0 - 0.5 * std::f32::consts::FRAC_PI_2).abs() < 1e-3);
         assert!(near(pose.bones()[1].last.moved, Vec3::new(1.0, 0.0, 2.0)));
         for w in [0.0, -1.0, f32::NAN] {
-            pose.apply_pose(true, 2.0, w, frame(&new, &[0.0; EMOTIONS]), false);
+            pose.apply_pose(true, 2.0, w, Some(frame(&new, &[0.0; EMOTIONS])), false);
             assert_eq!(pose.bones()[0].last, new[0], "w {w}");
             assert_eq!(pose.bones()[1].last, new[1], "w {w}");
         }
         // The snapshot's level 1, the player's 0: the bone bound at 0 is handed the face alone, the one at 1 with the snapshot.
         let (mut pose, ..) = leveled();
         let up = [moved(0.0, 0.0, 2.0); 2];
-        pose.apply_pose(true, 2.0, 0.5, frame(&up, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 2.0, 0.5, Some(frame(&up, &[0.0; EMOTIONS])), false);
         assert_eq!(pose.bones()[0].last, up[0]);
         assert!(near(pose.bones()[1].last.moved, Vec3::new(0.0, 0.5, 2.0)));
     }
@@ -1515,7 +1527,7 @@ mod tests {
             true,
             2.0,
             0.5,
-            frame(&[moved(0.0, 0.0, 1.0); 2], &[0.0; EMOTIONS]),
+            Some(frame(&[moved(0.0, 0.0, 1.0); 2], &[0.0; EMOTIONS])),
             false,
         );
         let handed: Vec<HandedBone> = pose.bones().iter().map(|b| b.last).collect();
@@ -1532,15 +1544,15 @@ mod tests {
         let mut pose = FacePose::new([Some(0), Some(1)]);
         pose.play_animation(false, 0);
         let first = [moved(1.0, 0.0, 0.0), moved(0.0, 1.0, 0.0)];
-        pose.apply_pose(true, 1.0, 0.0, frame(&first, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&first, &[0.0; EMOTIONS])), true);
         assert_eq!(pose.bones()[0].snapshot, first[0]);
         assert_eq!(pose.bones()[1].snapshot, first[1]);
         pose.play_animation(false, 1);
         let second = [moved(0.0, 0.0, 5.0); 2];
-        pose.apply_pose(true, 2.0, 0.0, frame(&second, &[0.0; EMOTIONS]), true);
+        pose.apply_pose(true, 2.0, 0.0, Some(frame(&second, &[0.0; EMOTIONS])), true);
         assert_eq!(pose.bones()[0].snapshot, first[0], "bound below the level: not handed");
         assert_eq!(pose.bones()[1].snapshot, second[1]);
-        pose.apply_pose(true, 3.0, 0.0, frame(&first, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 3.0, 0.0, Some(frame(&first, &[0.0; EMOTIONS])), false);
         assert_eq!(pose.bones()[1].snapshot, second[1], "the argument clear");
         assert_eq!(pose.bones()[1].last, first[1]);
     }
@@ -1570,7 +1582,7 @@ mod tests {
         pose.play_animation(false, 0);
         let face: Vec<HandedBone> = (1..=names.len()).map(|i| moved(i as f32, 0.0, 0.0)).collect();
         pose.update(1.0, true);
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), false);
         (pose, face, head_base_subtree(&names, &parents))
     }
 
@@ -1628,7 +1640,7 @@ mod tests {
         let mut pose = FacePose::new(bind_levels(&names, &parents).expect("a neck"));
         pose.play_animation(false, 0);
         let face = [moved(1.0, 0.0, 0.0); 4];
-        pose.apply_pose(true, 1.0, 0.0, frame(&face, &[0.0; EMOTIONS]), false);
+        pose.apply_pose(true, 1.0, 0.0, Some(frame(&face, &[0.0; EMOTIONS])), false);
         let before = pose.clone();
         pose.reset_head_base_node_to_rest(&under);
         assert_eq!(pose, before);

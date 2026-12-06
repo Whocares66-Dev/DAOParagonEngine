@@ -234,8 +234,8 @@ fn appear_carries_the_perceivers_hostility() {
 }
 
 /// The interface's IsHostile of `c` (+0x4E8).
-fn is_hostile(w: &World, c: u32) -> Option<i32> {
-    Some(i32::from(w.creature_data(c).hostility.is_hostile))
+fn is_hostile(w: &World, c: u32) -> i32 {
+    i32::from(w.creature_data(c).hostility.is_hostile)
 }
 
 /// When a creature's group, or its group's hostility to the party's, changes, perception shall immediately cache
@@ -245,24 +245,20 @@ fn is_hostile(w: &World, c: u32) -> Option<i32> {
 fn the_interfaces_is_hostile_follows_the_partys_hostility() {
     let (mut w, me, other, _) = three_perceiving(0);
     call(&mut w, other, SET_GROUP_ID, &[O(other), I(1)]);
-    assert_eq!(is_hostile(&w, other), Some(1), "to group 1");
+    assert_eq!(is_hostile(&w, other), 1, "to group 1");
     call(&mut w, other, SET_GROUP_ID, &[O(other), I(0)]);
-    assert_eq!(is_hostile(&w, other), Some(0), "to the party's group");
+    assert_eq!(is_hostile(&w, other), 0, "to the party's group");
     call(&mut w, other, SET_GROUP_ID, &[O(other), I(2)]);
     call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(1)]);
     call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(2)]);
     assert_eq!(
         is_hostile(&w, other),
-        Some(1),
+        1,
         "the override of 1 counted, the matrix not hostile"
     );
     call(&mut w, me, SET_REACTION_OVERRIDE, &[O(other), I(0)]);
     call(&mut w, me, SET_GROUP_HOSTILITY, &[I(0), I(2), I(1)]);
-    assert_eq!(
-        is_hostile(&w, other),
-        Some(0),
-        "the override of 0 beats the hostile matrix"
-    );
+    assert_eq!(is_hostile(&w, other), 0, "the override of 0 beats the hostile matrix");
 }
 
 /// When a handler at a creature's turn changes its group, perception shall tell a creature whose turn comes later in

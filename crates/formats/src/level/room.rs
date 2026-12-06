@@ -217,10 +217,10 @@ mod tests {
     /// A room of one model (two lightmapped parts, one without its offset and scale; one user parameter) and one tree,
     /// seeing two rooms and taking every room's lights.
     fn room() -> Vec<u8> {
-        let mut b = Gff4::new(b"RML ");
+        let mut b = Gff4::new(*b"RML ");
         // Templates by index: the top 0, a model 1, a lightmap 2, a user parameter 3, a tree 4, a bare lightmap 5.
         let top = b.template(
-            b"ROOM",
+            *b"ROOM",
             &[
                 (POSITION, VECTOR3, 0),
                 (ORIENTATION, QUATERNION, 0),
@@ -231,7 +231,7 @@ mod tests {
             ],
         );
         let model = b.template(
-            b"MODL",
+            *b"MODL",
             &[
                 (POSITION, VECTOR3, 0),
                 (MODEL_FILE, STRING, 0),
@@ -242,16 +242,19 @@ mod tests {
             ],
         );
         let lightmap = b.template(
-            b"LMAP",
+            *b"LMAP",
             &[
                 (LIGHTMAP_PART, STRING, 0),
                 (LIGHTMAP_ATLAS, STRING, 0),
                 (LIGHTMAP_OFFSET_SCALE, VECTOR4, 0),
             ],
         );
-        let param = b.template(b"UPRM", &[(USER_PARAM_NAME, STRING, 0), (USER_PARAM_VALUE, VECTOR3, 0)]);
+        let param = b.template(
+            *b"UPRM",
+            &[(USER_PARAM_NAME, STRING, 0), (USER_PARAM_VALUE, VECTOR3, 0)],
+        );
         let tree = b.template(
-            b"TREE",
+            *b"TREE",
             &[
                 (POSITION, VECTOR3, 0),
                 (TREE_SCALE, F32, 0),
@@ -260,7 +263,7 @@ mod tests {
             ],
         );
         // A lightmap without its offset and scale: of a template of its own, in the generic list.
-        let bare = b.template(b"LMP2", &[(LIGHTMAP_PART, STRING, 0), (LIGHTMAP_ATLAS, STRING, 0)]);
+        let bare = b.template(*b"LMP2", &[(LIGHTMAP_PART, STRING, 0), (LIGHTMAP_ATLAS, STRING, 0)]);
         let top = b.add(top);
         b.floats(top, POSITION, &[10.0, 20.0, 0.0]);
         b.floats(top, ORIENTATION, &[0.0, 0.0, 1.0, 0.0]);
@@ -345,8 +348,8 @@ mod tests {
     /// A GFF4 whose top struct has no model list shall be refused, and so shall bytes cut short.
     #[test]
     fn what_is_no_room_is_refused() {
-        let mut b = Gff4::new(b"RML ");
-        let top = b.template(b"ROOM", &[(POSITION, VECTOR3, 0)]);
+        let mut b = Gff4::new(*b"RML ");
+        let top = b.template(*b"ROOM", &[(POSITION, VECTOR3, 0)]);
         b.add(top);
         assert!(read(&b.bytes()).is_err());
         assert!(read(&room()[..30]).is_err());

@@ -695,9 +695,9 @@ mod tests {
     }
 
     impl Builder {
-        fn new(file_type: &[u8; 4]) -> Self {
+        fn new(file_type: [u8; 4]) -> Self {
             Self {
-                file_type: *file_type,
+                file_type,
                 structs: Vec::new(),
                 fields: Vec::new(),
                 data: Vec::new(),
@@ -826,7 +826,7 @@ mod tests {
     /// A creature template: its own fields, its look with a part, an equipped and a carried item, a talent, a skill
     /// with no number, and three variables.
     fn creature() -> Vec<u8> {
-        let mut b = Builder::new(b"UTC ");
+        let mut b = Builder::new(*b"UTC ");
         let top = b.add(0xFFFF_FFFF);
         b.loc(top, "LocName", 12345);
         b.text(top, "Tag", "gen00fl_alistair");
@@ -961,7 +961,7 @@ mod tests {
     /// panels' items in order, and an entry of WillNotBuy without a base item shall be kept as none.
     #[test]
     fn a_stores_stock_is_its_panels_items_in_order_and_an_entry_names_its_template_either_way() {
-        let mut b = Builder::new(b"UTM ");
+        let mut b = Builder::new(*b"UTM ");
         let top = b.add(0xFFFF_FFFF);
         b.int(top, "MarkUp", 150);
         b.int(top, "MarkDown", 50);
@@ -1002,7 +1002,7 @@ mod tests {
     /// file's type, none for a type that is no template.
     #[test]
     fn an_item_a_placeable_and_a_trigger_give_their_fields() {
-        let mut b = Builder::new(b"UTI ");
+        let mut b = Builder::new(*b"UTI ");
         let top = b.add(0xFFFF_FFFF);
         b.int(top, "BaseItem", 1);
         b.text(top, "Icon", "i_sword.dds");
@@ -1033,7 +1033,7 @@ mod tests {
             [(Some(1009), Some(3))]
         );
 
-        let mut b = Builder::new(b"UTP ");
+        let mut b = Builder::new(*b"UTP ");
         let top = b.add(0xFFFF_FFFF);
         b.dword(top, "Appearance", 66);
         b.short(top, "Health", -5);
@@ -1051,7 +1051,7 @@ mod tests {
         );
         assert_eq!(p.item_list().iter().map(InventoryEntry::id).collect::<Vec<_>>(), [2]);
 
-        let mut b = Builder::new(b"UTT ");
+        let mut b = Builder::new(*b"UTT ");
         let top = b.add(0xFFFF_FFFF);
         b.text(top, "Tag", "trg_ambush");
         b.dword(top, "GroupId", 0);
@@ -1071,7 +1071,7 @@ mod tests {
     /// a type of a value of its own is named, and a type the exe sets nothing for gives none.
     #[test]
     fn a_variables_type_chooses_its_value() {
-        let mut b = Builder::new(b"UTP ");
+        let mut b = Builder::new(*b"UTP ");
         let top = b.add(0xFFFF_FFFF);
         let entries: Vec<usize> = [4u8, 5, 7, 3]
             .into_iter()

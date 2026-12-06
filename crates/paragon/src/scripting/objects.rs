@@ -27,7 +27,7 @@ pub struct Draws(pub Entity);
 impl Draws {
     /// The id of the object drawn (core's [`ObjectId`] on the object's entity), read in `world`, the app's, where the
     /// rules' objects are: what a drawing names its object by to core's rules and to a script.
-    pub fn id(&self, world: &World) -> Option<u32> {
+    pub fn id(self, world: &World) -> Option<u32> {
         world.get::<ObjectId>(self.0).map(|id| id.0)
     }
 }

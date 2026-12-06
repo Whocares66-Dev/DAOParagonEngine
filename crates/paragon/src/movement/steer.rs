@@ -166,7 +166,7 @@ pub(crate) fn drive_leader(
         }
         let install = crate::world::level::Install::of(world);
         let data = InstallData::of(install.as_deref());
-        let tables = as_data(&data);
+        let tables = as_data(data.as_ref());
         // `ReadInput` (0x00763A00): the controlled creature's effects' flags (`GetEffectsFlags` 0x00A64740), none
         // without a script object; input 14 is the act button as `look` reads it.
         let flags = object.map_or(0, |o| paragon_core::game::effects::queries::effects_flags(w, tables, o));
@@ -237,7 +237,7 @@ pub(crate) fn drive_leader(
                     paragon_core::ai::drive::steer_drive(w, object, walker.facing(), steer);
                     if w.orders(object).is_some_and(|o| o.current.is_none()) {
                         let tables: &dyn paragon_core::world::game::Data =
-                            as_data(&data).unwrap_or(&paragon_core::game::NoTables);
+                            as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
                         w.start_next(object, tables);
                     }
                 }

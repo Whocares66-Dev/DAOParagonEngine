@@ -44,7 +44,7 @@ fn live_world() -> (World, u32, u32) {
 /// TakeRequest 0x00640C60, AcceptData 0x0068FDA0]
 #[test]
 fn a_request_runs_nothing_until_the_controller_takes_it() {
-    let mut s = Stage::new(file(vec![cond(npc(10, &[]), "cond")], &[0]));
+    let mut s = Stage::new(file(vec![cond(Some(npc(10, &[])), "cond")], &[0]));
     s.book.returns.insert("cond", 1);
     s.ask();
     assert!(s.book.calls.is_empty(), "nothing runs as the request is filed");
@@ -230,23 +230,27 @@ fn a_resource_without_the_conversation_header_opens_nothing() {
 /// The starts the take refuses: each case's file.
 fn refused_starts() -> Vec<(&'static str, ConversationFile)> {
     vec![
-        ("an empty starting list", file(vec![npc(10, &[])], &[])),
+        ("an empty starting list", file(vec![Some(npc(10, &[]))], &[])),
         (
             "every start's condition fails",
-            file(vec![cond(npc(10, &[]), "cond")], &[0]),
+            file(vec![cond(Some(npc(10, &[])), "cond")], &[0]),
         ),
         (
             "a start passed over whose action cannot run",
             file(
-                vec![skipped(npc(10, &[1]), "missing"), reply(0, &[2]), npc(12, &[])],
+                vec![
+                    skipped(Some(npc(10, &[1])), "missing"),
+                    Some(reply(0, &[2])),
+                    Some(npc(12, &[])),
+                ],
                 &[0],
             ),
         ),
         (
             "a start passed over that offers worded replies",
-            file(vec![skipped(npc(10, &[1]), "act"), reply(11, &[])], &[0]),
+            file(vec![skipped(Some(npc(10, &[1])), "act"), Some(reply(11, &[]))], &[0]),
         ),
-        ("a blank start with nothing below", file(vec![npc(0, &[])], &[0])),
+        ("a blank start with nothing below", file(vec![Some(npc(0, &[]))], &[0])),
     ]
 }
 
@@ -334,12 +338,12 @@ fn choice(
 fn the_start_line_is_the_first_available_npc_line_of_the_starting_list() {
     let three = || {
         vec![
-            cond(npc(10, &[]), "yes"),
-            cond(npc(11, &[]), "no"),
-            cond(npc(12, &[]), "yes"),
+            cond(Some(npc(10, &[])), "yes"),
+            cond(Some(npc(11, &[])), "no"),
+            cond(Some(npc(12, &[])), "yes"),
         ]
     };
-    let starting_reply = || vec![cond(reply(10, &[]), "yes"), npc(11, &[])];
+    let starting_reply = || vec![cond(Some(reply(10, &[])), "yes"), Some(npc(11, &[]))];
     let cases = [
         choice(
             "the list's order, not the index",
@@ -421,7 +425,7 @@ fn the_probe_keeps_a_start_line_that_shows_undone() {
     ];
     for (case, ambient, text, before, after) in CASES {
         let (mut world, _, owner, a, b) = switch_world();
-        let mut start = npc(text, &[]);
+        let mut start = Some(npc(text, &[]));
         let l = start.as_mut().unwrap();
         l.ambient = ambient;
         l.visibility = 1;
@@ -456,14 +460,18 @@ type Passing = (
 /// 0x007F1E70; Advance 0x007F1910]
 #[test]
 fn the_probe_passes_over_a_start_that_does_not_show() {
-    let mut once = skipped(npc(10, &[]), "missing");
+    let mut once = skipped(Some(npc(10, &[])), "missing");
     once.as_mut().unwrap().visibility = 1;
-    let mut switching = skipped(npc(10, &[1]), "act");
+    let mut switching = skipped(Some(npc(10, &[1])), "act");
     switching.as_mut().unwrap().switches = vec![("b".into(), 3)];
     let cases: [Passing; 4] = [
         (
             "an empty reply leads on to the line below",
-            vec![skipped(npc(10, &[1]), "act"), reply(0, &[2]), npc(5, &[])],
+            vec![
+                skipped(Some(npc(10, &[1])), "act"),
+                Some(reply(0, &[2])),
+                Some(npc(5, &[])),
+            ],
             Some(2),
             &["run act"],
             0,
@@ -471,7 +479,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         ),
         (
             "a blank line without the ambient byte, then an ambient one: counted by PlayLine and by OfferReplies",
-            vec![npc(0, &[1]), ambient(npc(0, &[]))],
+            vec![Some(npc(0, &[1])), ambient(Some(npc(0, &[])))],
             Some(1),
             &[],
             2,
@@ -479,7 +487,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
         ),
         (
             "its switches at the line's start do not act",
-            vec![switching, npc(5, &[])],
+            vec![switching, Some(npc(5, &[]))],
             Some(1),
             &["run act"],
             0,
@@ -512,7 +520,7 @@ fn the_probe_passes_over_a_start_that_does_not_show() {
 /// 0x007F2342; PlayStartLine 0x007F2370, StartAmbient 0x006FF9E0, CAmbientDialogManager::PlayLine 0x006FE4A0]
 #[test]
 fn an_ambient_start_plays_as_a_bark() {
-    let after_a_failed_start = file(vec![cond(npc(5, &[]), "no"), ambient(npc(6, &[]))], &[0, 1]);
+    let after_a_failed_start = file(vec![cond(Some(npc(5, &[])), "no"), ambient(Some(npc(6, &[])))], &[0, 1]);
     // (case, the conversation, the text played over the speaker)
     let cases = [
         ("an ambient start", bark_lines(), 10),

@@ -91,8 +91,8 @@ fn is_controlled(w: &mut World, of: &[u32]) -> Vec<i32> {
     of.iter().map(|&o| ask(w, IS_CONTROLLED, o)).collect()
 }
 
-fn controllable(w: &World, o: u32) -> Option<i32> {
-    Some(i32::from(w.creature_data(o).control.controllable))
+fn controllable(w: &World, o: u32) -> i32 {
+    i32::from(w.creature_data(o).control.controllable)
 }
 
 // Control is the selection's first.
@@ -880,9 +880,9 @@ fn set_controllable_sets_the_flag_and_deselects_the_uncontrollable() {
     let (mut w, hero, a, _) = three();
     for v in [-1, 2, 1] {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);
-        assert_eq!(controllable(&w, a), Some(0));
+        assert_eq!(controllable(&w, a), 0);
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(v)]);
-        assert_eq!(controllable(&w, a), Some(1), "int {v}");
+        assert_eq!(controllable(&w, a), 1, "int {v}");
     }
     assert!(set_selection(&mut w, a, false));
     call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(1)]);
@@ -952,7 +952,7 @@ fn set_primary_controlled_selects_a_living_creature_quietly() {
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[1])]);
     assert_eq!(control(&w), (vec![m[0]], m[0]), "dead: not selected");
     assert_eq!(
-        (controllable(&w, m[0]), controllable(&w, m[1])),
+        (Some(controllable(&w, m[0])), Some(controllable(&w, m[1]))),
         (Some(1), Some(1)),
         "both made controllable"
     );
@@ -972,7 +972,11 @@ fn without_a_party_set_primary_controlled_changes_nothing() {
     w.destroy(party);
     assert_eq!(get_party(&w), None);
     call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(m[0])]);
-    assert_eq!((controllable(&w, m[0]), selection(&w)), (Some(0), before), "no party");
+    assert_eq!(
+        (Some(controllable(&w, m[0])), selection(&w)),
+        (Some(0), before),
+        "no party"
+    );
 }
 
 /// When a script runs SetControllable or SetPrimaryControlled, the command shall immediately pop the object, then
@@ -1012,7 +1016,7 @@ fn a_control_commands_failed_pop_is_an_error() {
     let (mut w, m) = party_of(1, Vec3::new(0.0, -2.0, 0.0));
     let hero = w.hero();
     let c = m[0];
-    let before = controllable(&w, c);
+    let before = Some(controllable(&w, c));
     // (case, command, the stack, its last cell on top; args)
     #[rustfmt::skip]
     let failing: [(&str, u16, Vec<Value>, u8); 5] = [
@@ -1026,7 +1030,7 @@ fn a_control_commands_failed_pop_is_an_error() {
         assert!(run_on(&mut w, command, &stack, args).0.is_err(), "{case}");
     }
     assert_eq!(
-        (controllable(&w, c), controlled(w.party_state())),
+        (Some(controllable(&w, c)), controlled(w.party_state())),
         (before, hero),
         "a failed pop changes nothing"
     );

@@ -27,7 +27,7 @@ use paragon_core::input::explore::MoveClick;
 pub struct ClickMessages;
 
 /// Which button's release a message comes from, for the interface's first refusal.
-fn released_by(message: KeyMessage, buttons: &MouseButtons) -> Option<MouseButton> {
+fn released_by(message: KeyMessage, buttons: MouseButtons) -> Option<MouseButton> {
     match message {
         KeyMessage::MoveCharacterToLocation | KeyMessage::PerformPrimaryActionUnderCursor => Some(buttons.act),
         KeyMessage::SelectPartyMemberUnderCursor { .. }
@@ -67,7 +67,7 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
             .messages
             .read()
             .copied()
-            .filter(|&message| !released_by(message, &buttons).is_some_and(|button| gui.took_press(button)))
+            .filter(|&message| !released_by(message, buttons).is_some_and(|button| gui.took_press(button)))
             .collect();
         (messages, *f.under, f.over.targeted_player, f.sounds.clone())
     };

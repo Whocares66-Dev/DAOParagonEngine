@@ -125,7 +125,7 @@ fn the_same_state_set_by_a_script_changes_nothing() {
         let p = standing(&mut w, 1, held);
         functions(&mut w, &FourStates, None).for_script_set_placeable_state(p, held, false);
         assert_eq!(
-            (look(&w, p), labels(&w, p), interactive_byte(&w, p)),
+            (look(&w, p), labels(&w, p), Some(interactive_byte(&w, p))),
             (None, (None, None), Some(1)),
             "state {held}"
         );
@@ -194,23 +194,19 @@ fn a_state_with_no_action_clears_the_interactive_byte_and_one_with_an_action_lea
     let p = standing(&mut w, 1, 0);
     let set = |w: &mut World, s: i32| functions(w, &FourStates, None).for_script_set_placeable_state(p, s, false);
     set(&mut w, 1);
-    assert_eq!(interactive_byte(&w, p), Some(1), "Action1 alone");
+    assert_eq!(interactive_byte(&w, p), 1, "Action1 alone");
     set(&mut w, 2);
-    assert_eq!(interactive_byte(&w, p), Some(0), "no action");
+    assert_eq!(interactive_byte(&w, p), 0, "no action");
     assert!(!usable_now(&w, p));
     set(&mut w, 0);
-    assert_eq!(
-        interactive_byte(&w, p),
-        Some(0),
-        "Action0 does not make it interactive again"
-    );
+    assert_eq!(interactive_byte(&w, p), 0, "Action0 does not make it interactive again");
     // The raw row is read, not GetAction's plot rule: a plot placeable offering only Destroy stays interactive.
     let mut w = World::default();
     let plot = standing(&mut w, 1, 0);
     standing_of(&mut w, plot).protection.plot = true;
     functions(&mut w, &FourStates, None).for_script_set_placeable_state(plot, 3, false);
     assert_eq!(super::super::placeable_action(&w, Some(&FourStates), plot, 0), 0);
-    assert_eq!(interactive_byte(&w, plot), Some(1));
+    assert_eq!(interactive_byte(&w, plot), 1);
     // The door install: a destroyed door offers nothing; a later state with actions does not give it back; an item added
     // does (`OnItemAdded` 0x0074BE00).
     let (mut w, p, _) = stage(CHEST, CLOSED);
@@ -290,11 +286,7 @@ fn a_state_applied_at_once_plays_its_idle_and_applies_the_same_state_again() {
     assert!(transition_playing(&w, p), "[1][0] loops, but the byte is left");
     words(&mut w, p).load(2);
     apply(&mut w, 2);
-    assert_eq!(
-        interactive_byte(&w, p),
-        Some(0),
-        "a held state with no action, applied again"
-    );
+    assert_eq!(interactive_byte(&w, p), 0, "a held state with no action, applied again");
 }
 
 /// If a placeable of a type removed when dead has its state applied at once while its health is below 1, then the
@@ -348,7 +340,7 @@ fn a_conversations_release_snaps_a_placeable_to_the_state_it_holds() {
     assert_eq!(scene_objects::release_look_at(&mut f.game, p, None), None);
     assert_eq!(scene_objects::release_look_at(&mut f.game, doomed, None), None);
     assert_eq!(
-        (stored(&w, p), interactive_byte(&w, p), transition_playing(&w, p)),
+        (stored(&w, p), Some(interactive_byte(&w, p)), transition_playing(&w, p)),
         (2, Some(0), false)
     );
     assert!(!destroy_pending(&w, p));
@@ -417,7 +409,7 @@ fn a_models_arrival_applies_the_stored_state_at_once_then_the_activity() {
         let after = Arrived(
             stored(&w, p),
             look(&w, p),
-            interactive_byte(&w, p),
+            Some(interactive_byte(&w, p)),
             o.active,
             w.visuals().activity().len(),
         );
@@ -457,7 +449,7 @@ fn a_failed_model_applies_nothing() {
     words(&mut w, p).durability.health = 0;
     arrive(&mut w, p, true);
     assert_eq!(
-        (interactive_byte(&w, p), labels(&w, p).0, look(&w, p)),
+        (Some(interactive_byte(&w, p)), labels(&w, p).0, look(&w, p)),
         (Some(1), None, None)
     );
     assert!(!destroy_pending(&w, p));

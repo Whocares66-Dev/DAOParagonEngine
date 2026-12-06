@@ -10,6 +10,10 @@ use crate::scripting::commands::names::{GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // Weapons and appearance.
     pub(crate) fn get_weapon_style(&self, m: &mut Machine, args: u8) -> Result<(), String> {

@@ -10,6 +10,14 @@ use crate::scripting::commands::names::{GET_EVENT_LOCATION, SET_EVENT_LOCATION, 
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
     pub(crate) fn enablev_event(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -66,7 +74,7 @@ impl Functions<'_> {
         // (0x004D5BA0), lower-casing it and keying the type on its last three characters, finds the
         // type and no source: nothing runs, silently (events.md and FILES.md, read 2026-10-29 by
         // lib-agent-2). handle_event takes the name as given, so the same.
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         let name = m.pop_string()?;
         let caller = m.caller;
         let name = if name.is_empty() {
@@ -102,7 +110,7 @@ impl Functions<'_> {
     // Events' locations and resources.
     /// The handler of `GET_EVENT_LOCATION | GET_EVENT_RESOURCE`.
     pub(crate) fn get_event_location(&self, m: &mut Machine, command: u16) -> Result<(), String> {
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the
         // vector; that read is undefined, so it answers the past-the-end (0, 0, 0) here.
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
@@ -145,7 +153,7 @@ impl Functions<'_> {
         // A negative index: SetEventLocation faults in the exe (CDataArrays::SetVector 0x00A5A9B0
         // resizes by index + 1 and stores at data + index x 16 with no bounds check, events.md, [C] by the
         // arithmetic); Paragon keeps "nothing changes".
-        let mut e = self.pop_event(m)?;
+        let mut e = Self::pop_event(m)?;
         let index = m.pop_int()?;
         let i = usize::try_from(index).ok();
         if command == SET_EVENT_LOCATION {
@@ -166,7 +174,7 @@ impl Functions<'_> {
                 None => {}
             }
         }
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }

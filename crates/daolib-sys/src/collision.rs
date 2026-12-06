@@ -880,9 +880,9 @@ mod tests {
     type Template = (&'static [u8; 4], Vec<(u32, u32, u32)>, u32);
 
     /// A GFF4 file of the given type, templates and data, as the game lays one out.
-    fn gff4(kind: &[u8; 4], templates: &[Template], data: &[u8]) -> Vec<u8> {
+    fn gff4(kind: [u8; 4], templates: &[Template], data: &[u8]) -> Vec<u8> {
         let mut file = b"GFF V4.0PC  ".to_vec();
-        file.extend_from_slice(kind);
+        file.extend_from_slice(&kind);
         file.extend_from_slice(b"V1.0");
         file.extend_from_slice(&(templates.len() as u32).to_le_bytes());
         file.extend_from_slice(&0u32.to_le_bytes());
@@ -942,7 +942,7 @@ mod tests {
         for f in [1.0f32, 1.0, 1.0] {
             data.extend_from_slice(&f.to_le_bytes());
         }
-        gff4(b"PHY ", &templates, &data)
+        gff4(*b"PHY ", &templates, &data)
     }
 
     /// A `.mmh` of one top node, with the given MMHNodeSoundMaterial byte or without the field.
@@ -969,7 +969,7 @@ mod tests {
         data.extend_from_slice(&NULL.to_le_bytes());
         data.extend_from_slice(&NULL.to_le_bytes());
         data.extend(sound_material);
-        gff4(b"MMH ", &templates, &data)
+        gff4(*b"MMH ", &templates, &data)
     }
 
     /// A level (`.opf`) of one actor at the origin with one box, 1 m each way, of StaticGeometry: its userProperties
@@ -1058,7 +1058,7 @@ mod tests {
         )];
         let mut data = NULL.to_le_bytes().to_vec();
         data.extend_from_slice(&NULL.to_le_bytes());
-        assert_eq!(placeable_sound(&gff4(b"MMH ", &templates, &data)), 0);
+        assert_eq!(placeable_sound(&gff4(*b"MMH ", &templates, &data)), 0);
     }
 
     /// `Physics::GetActorSoundMaterial` 0x0081C4F0: an owner with no model Object (either lookup null, 0x0081C52B,
@@ -1397,7 +1397,7 @@ mod tests {
         data.extend_from_slice(&count.to_le_bytes());
         data.extend(heads);
         data.extend(tail);
-        let phy = gff4(b"PHY ", &templates, &data);
+        let phy = gff4(*b"PHY ", &templates, &data);
 
         let templates: Vec<Template> = vec![
             (
@@ -1429,7 +1429,7 @@ mod tests {
         data.extend_from_slice(&count.to_le_bytes());
         data.extend(heads);
         data.extend(tail);
-        (phy, gff4(b"MMH ", &templates, &data))
+        (phy, gff4(*b"MMH ", &templates, &data))
     }
 
     /// The model of `cobjs` added to `scene` as one placeable at `at` turned by `turn`; its id.

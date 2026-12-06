@@ -187,7 +187,7 @@ impl Material for DaoTree {
             }
             if let Some(fragment) = descriptor.fragment.as_mut() {
                 for target in fragment.targets.iter_mut().flatten() {
-                    target.blend = Some(mode.blend());
+                    target.blend = Some(crate::render::state::FadeMode::blend());
                 }
             }
         }

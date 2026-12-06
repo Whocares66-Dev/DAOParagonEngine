@@ -51,7 +51,7 @@ impl Functions<'_> {
     pub(crate) fn set_training_mode_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let mode = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x00663703
         if self.game.world.get(self.game.world.module()).is_some() {
-            self.set_training_mode(mode)?; // CALL 0x00692E90 at 0x00663751
+            self.set_training_mode(mode); // CALL 0x00692E90 at 0x00663751
         }
         Ok(())
     }

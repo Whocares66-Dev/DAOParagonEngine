@@ -688,14 +688,14 @@ mod tests {
         effect.life = life_of(&effect.asset, true);
     }
 
-    fn clip(seconds: f32) -> Option<PhaseClip> {
-        Some(PhaseClip {
+    fn clip(seconds: f32) -> PhaseClip {
+        PhaseClip {
             length: seconds.max(1e-3),
             seconds,
             channels: Vec::new(),
             events: Vec::new(),
             sampling: Default::default(),
-        })
+        }
     }
 
     fn asset(phases: [Option<PhaseClip>; 4]) -> EffectAsset {
@@ -798,7 +798,7 @@ mod tests {
         let rest = [0.25, 0.5, 0.75, 1.0];
         let mut materials = Assets::<DaoVfxMesh>::default();
         let shared = materials.add(vfx_mesh_material(rest));
-        let mut made = asset([None, None, keyed(&[(0, tag::MATERIAL_COLOUR)]), None]);
+        let mut made = asset([None, None, Some(keyed(&[(0, tag::MATERIAL_COLOUR)])), None]);
         made.effect.items = vec![daolib_sys::EffectItem {
             kind: "mshh".into(),
             ..Default::default()
@@ -855,11 +855,11 @@ mod tests {
     }
 
     /// A clip of `seconds` with a burst event for every burst emitter at its start.
-    fn bursting(seconds: f32) -> Option<PhaseClip> {
-        Some(PhaseClip {
+    fn bursting(seconds: f32) -> PhaseClip {
+        PhaseClip {
             events: vec![(0.0, String::new())],
-            ..clip(seconds).unwrap()
-        })
+            ..clip(seconds)
+        }
     }
 
     /// An effect of `phases` placed on an owner (placed held where `hold`), with one burst emitter's sim on its one item, so
@@ -940,13 +940,13 @@ mod tests {
     /// from its start (its event there fires with the first step).
     #[test]
     fn finish_placement_advances_an_effect_into_its_first_phase() {
-        let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
+        let (mut ecs, entity) = placed([Some(bursting(1.0)), Some(clip(1.0)), None, None], false);
         assert_eq!(effect(&mut ecs, entity).life.phase(), CAST);
         run(&mut ecs, 0.1, 1);
         assert!(effect(&mut ecs, entity).emitters[0].is_armed());
-        let (mut ecs, entity) = placed([None, clip(1.0), clip(1.0), None], false);
+        let (mut ecs, entity) = placed([None, Some(clip(1.0)), Some(clip(1.0)), None], false);
         assert_eq!(effect(&mut ecs, entity).life.phase(), IMPACT);
-        let (mut ecs, entity) = placed([None, None, clip(1.0), None], false);
+        let (mut ecs, entity) = placed([None, None, Some(clip(1.0)), None], false);
         assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
     }
 
@@ -954,7 +954,7 @@ mod tests {
     /// clip of it plays: its cast's event at the start does not fire, and it does not move on past its cast's length.
     #[test]
     fn finish_placement_leaves_a_held_effect_in_no_phase() {
-        let (mut ecs, entity) = placed([bursting(0.3), clip(1.0), None, None], true);
+        let (mut ecs, entity) = placed([Some(bursting(0.3)), Some(clip(1.0)), None, None], true);
         run(&mut ecs, 0.1, 10);
         let made = effect(&mut ecs, entity);
         assert_eq!(made.life.phase(), Phase::Unstarted);
@@ -966,7 +966,7 @@ mod tests {
     /// the cast plays its whole length before the effect moves on.
     #[test]
     fn start_held_effect_enters_the_first_phase_from_its_start() {
-        let (mut ecs, entity) = placed([bursting(0.35), clip(1.0), None, None], true);
+        let (mut ecs, entity) = placed([Some(bursting(0.35)), Some(clip(1.0)), None, None], true);
         run(&mut ecs, 0.1, 10);
         start_held_effect(&mut effect(&mut ecs, entity));
         {
@@ -987,7 +987,7 @@ mod tests {
     /// on nor started over.
     #[test]
     fn start_held_effect_leaves_a_playing_effect_as_it_is() {
-        let (mut ecs, entity) = placed([bursting(1.0), clip(1.0), None, None], false);
+        let (mut ecs, entity) = placed([Some(bursting(1.0)), Some(clip(1.0)), None, None], false);
         run(&mut ecs, 0.1, 5);
         let (phase, time) = {
             let made = effect(&mut ecs, entity);
@@ -1004,7 +1004,7 @@ mod tests {
     /// on to the next phase its tree has, so the cast is not played.
     #[test]
     fn a_held_effect_started_and_advanced_at_once_skips_its_first_phase() {
-        let (mut ecs, entity) = placed([bursting(1.0), None, clip(1.0), None], true);
+        let (mut ecs, entity) = placed([Some(bursting(1.0)), None, Some(clip(1.0)), None], true);
         {
             let mut made = effect(&mut ecs, entity);
             start_held_effect(&mut made);
@@ -1024,8 +1024,8 @@ mod tests {
         const INSTANT: i32 = 1;
         const TEMPORARY: i32 = 2;
         const PERMANENT: i32 = 3;
-        let looping = asset([None, clip(1.0), clip(2.0), clip(0.5)]);
-        let flash = asset([None, clip(1.0), None, clip(0.5)]);
+        let looping = asset([None, Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))]);
+        let flash = asset([None, Some(clip(1.0)), None, Some(clip(0.5))]);
         // Instant: temporary for its clips, unless impact-only.
         assert_eq!(fitted_duration(&looping, INSTANT, 0.0), Some((TEMPORARY, 3.0)));
         assert_eq!(fitted_duration(&flash, INSTANT, 0.0), None);
@@ -1054,7 +1054,11 @@ mod tests {
     /// its cast (SetPhase(1), 0x007EAC40), the clip from its start.
     #[test]
     fn an_unstarted_effect_starts_at_its_cast() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            CAST,
+            true,
+        );
         start_held_effect(&mut e);
         assert_eq!((e.life.phase(), e.time, e.weight), (CAST, 0.0, 0.0));
         assert_ne!(e.life.phase(), Phase::Unstarted, "started");
@@ -1063,10 +1067,18 @@ mod tests {
     /// A started effect (phase not 0, JNZ at 0x0079D82E) is left as it is, so a second start does nothing more.
     #[test]
     fn a_started_effect_is_left_alone() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, false);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            DURATION,
+            false,
+        );
         start_held_effect(&mut e);
         assert_eq!((e.life.phase(), e.time, e.weight), (DURATION, 0.7, 0.5));
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            CAST,
+            true,
+        );
         start_held_effect(&mut e);
         e.time = 0.3;
         e.weight = 0.9;
@@ -1078,11 +1090,15 @@ mod tests {
     /// to the next phase its tree has.
     #[test]
     fn an_advance_after_the_start_leaves_the_cast() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            CAST,
+            true,
+        );
         start_held_effect(&mut e);
         advance_phase(&mut e);
         assert_eq!((e.life.phase(), e.time), (IMPACT, 0.0));
-        let mut e = playing([clip(1.0), None, clip(2.0), clip(0.5)], CAST, true);
+        let mut e = playing([Some(clip(1.0)), None, Some(clip(2.0)), Some(clip(0.5))], CAST, true);
         start_held_effect(&mut e);
         advance_phase(&mut e);
         assert_eq!(e.life.phase(), DURATION);
@@ -1098,7 +1114,11 @@ mod tests {
     /// AdvancePhase 0x007EAC30 from phase 0: SetPhase(1) succeeding at 0x007EAC40, the cast.
     #[test]
     fn advance_phase_starts_an_unstarted_effect_at_its_cast() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION, true);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            DURATION,
+            true,
+        );
         advance_phase(&mut e);
         assert_eq!(e.life.phase(), CAST);
     }
@@ -1108,10 +1128,16 @@ mod tests {
     #[test]
     fn advance_phase_stops_the_cast_and_impact_outright() {
         for (phases, from) in [
-            ([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST),
-            ([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], IMPACT),
-            ([clip(1.0), None, None, clip(0.5)], CAST),
-            ([clip(1.0), clip(1.0), None, clip(0.5)], IMPACT),
+            (
+                [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+                CAST,
+            ),
+            (
+                [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+                IMPACT,
+            ),
+            ([Some(clip(1.0)), None, None, Some(clip(0.5))], CAST),
+            ([Some(clip(1.0)), Some(clip(1.0)), None, Some(clip(0.5))], IMPACT),
         ] {
             assert!(advanced(phases, from).leaving.is_none());
         }
@@ -1121,7 +1147,10 @@ mod tests {
     /// had.
     #[test]
     fn advance_phase_fades_the_duration_into_the_cessation() {
-        let e = advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], DURATION);
+        let e = advanced(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            DURATION,
+        );
         let leaving = e.leaving.as_ref().expect("the duration fades");
         assert_eq!((leaving.time, leaving.weight), (0.7, 0.5));
     }
@@ -1130,7 +1159,7 @@ mod tests {
     /// frame while the cessation's rises.
     #[test]
     fn the_duration_left_by_advance_phase_fades_at_the_blend_rate() {
-        let (mut world, entity) = world_playing([None, None, clip(2.0), clip(5.0)], DURATION, 0.5);
+        let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
         advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
         step_clocks(&mut world);
         frame(&mut world);
@@ -1146,7 +1175,10 @@ mod tests {
     #[test]
     fn advance_phase_plays_the_phase_entered_from_its_start() {
         for from in [CAST, IMPACT, DURATION] {
-            let e = advanced([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], from);
+            let e = advanced(
+                [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+                from,
+            );
             assert_eq!((e.time, e.weight), (0.0, 0.0));
         }
     }
@@ -1154,7 +1186,11 @@ mod tests {
     /// 0x007EAD19: the phase entered is the effect's (+0x444), and it is started from then on.
     #[test]
     fn advance_phase_leaves_the_effect_started_in_the_phase_entered() {
-        let mut e = playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CAST, true);
+        let mut e = playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            CAST,
+            true,
+        );
         advance_phase(&mut e);
         assert_ne!(e.life.phase(), Phase::Unstarted);
         advance_phase(&mut e);
@@ -1162,8 +1198,8 @@ mod tests {
     }
 
     /// A clip 2 s long keying each of `channels` (item, tag) with one key.
-    fn keyed(channels: &[(usize, u32)]) -> Option<PhaseClip> {
-        Some(PhaseClip {
+    fn keyed(channels: &[(usize, u32)]) -> PhaseClip {
+        PhaseClip {
             length: 2.0,
             seconds: 2.0,
             channels: channels
@@ -1176,7 +1212,7 @@ mod tests {
                 .collect(),
             events: Vec::new(),
             sampling: Default::default(),
-        })
+        }
     }
 
     /// A world with the clocks stopped (a frame of no step moves no weight) holding an effect of `phases` in `phase` at
@@ -1227,8 +1263,8 @@ mod tests {
     #[test]
     fn an_unstarted_effect_is_destroyed() {
         for phases in [
-            [None, clip(1.0), None, None],
-            [clip(1.0), clip(1.0), clip(2.0), clip(0.5)],
+            [None, Some(clip(1.0)), None, None],
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
         ] {
             let (mut world, entity) = world_playing(phases, CAST, 0.5);
             hold(&mut world, entity);
@@ -1240,7 +1276,7 @@ mod tests {
     /// 0x0079E3F2: a done effect (phase 5) is destroyed, even with an impact-only tree.
     #[test]
     fn a_done_effect_is_destroyed() {
-        let (mut world, entity) = world_playing([None, clip(1.0), None, None], DONE, 0.5);
+        let (mut world, entity) = world_playing([None, Some(clip(1.0)), None, None], DONE, 0.5);
         assert!(stopped(&mut world, entity));
         assert!(world.get_entity(entity).is_err(), "destroyed");
     }
@@ -1249,8 +1285,8 @@ mod tests {
     #[test]
     fn an_impact_only_effect_plays_out() {
         for phases in [
-            [None, clip(1.0), None, clip(0.5)],
-            [None, clip(1.0), clip(0.0), clip(0.5)],
+            [None, Some(clip(1.0)), None, Some(clip(0.5))],
+            [None, Some(clip(1.0)), Some(clip(0.0)), Some(clip(0.5))],
         ] {
             let (mut world, entity) = world_playing(phases, IMPACT, 0.5);
             assert!(!stopped(&mut world, entity));
@@ -1266,7 +1302,11 @@ mod tests {
     /// 0x0079E40E: an effect in its cessation (phase 4) is left as it is.
     #[test]
     fn an_effect_in_its_cessation_is_left_alone() {
-        let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], CESSATION, 0.5);
+        let (mut world, entity) = world_playing(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            CESSATION,
+            0.5,
+        );
         assert!(!stopped(&mut world, entity));
         let e = effect_of(&world, entity);
         assert_eq!((e.life.phase(), e.time, e.weight), (CESSATION, 0.7, 0.5));
@@ -1277,7 +1317,11 @@ mod tests {
     #[test]
     fn a_stopped_effect_enters_its_cessation() {
         for phase in [CAST, IMPACT, DURATION] {
-            let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], phase, 0.5);
+            let (mut world, entity) = world_playing(
+                [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+                phase,
+                0.5,
+            );
             assert!(!stopped(&mut world, entity));
             let e = effect_of(&world, entity);
             assert_eq!((e.life.phase(), e.time, e.weight), (CESSATION, 0.0, 0.0));
@@ -1289,7 +1333,7 @@ mod tests {
     /// 0x0079E41E, 0x0079E42A: the cast's and the impact's stop outright, nothing left fading.
     #[test]
     fn the_duration_fades_and_the_cast_and_impact_stop() {
-        let phases = || [clip(1.0), clip(1.0), clip(2.0), clip(0.5)];
+        let phases = || [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))];
         let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
         stopped(&mut world, entity);
         let leaving = effect_of(&world, entity).leaving.as_ref().expect("the duration fades");
@@ -1305,7 +1349,8 @@ mod tests {
     #[test]
     fn a_stopped_effect_without_a_cessation_is_destroyed() {
         for phase in [CAST, IMPACT, DURATION] {
-            let (mut world, entity) = world_playing([clip(1.0), clip(1.0), clip(2.0), None], phase, 0.5);
+            let (mut world, entity) =
+                world_playing([Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), None], phase, 0.5);
             assert!(stopped(&mut world, entity));
             assert!(world.get_entity(entity).is_err(), "destroyed");
         }
@@ -1323,7 +1368,10 @@ mod tests {
     /// owner stays.
     #[test]
     fn destroy_effect_takes_the_effect_off_its_owner() {
-        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
+        let (mut ecs, entity) = placed(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            false,
+        );
         let (owner, parts): (Entity, Vec<Entity>) = {
             let e = effect(&mut ecs, entity);
             (e.owner, e.nodes.iter().copied().chain([e.root]).collect())
@@ -1339,7 +1387,10 @@ mod tests {
     /// 0x0079DF34: an owner the client no longer finds is not touched, and the effect is still destroyed.
     #[test]
     fn destroy_effect_without_its_owner_still_destroys_it() {
-        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
+        let (mut ecs, entity) = placed(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            false,
+        );
         let owner = effect(&mut ecs, entity).owner;
         ecs.despawn(owner);
         destroyed(&mut ecs, entity);
@@ -1349,8 +1400,11 @@ mod tests {
     /// 0x0079DF87: the effect leaves the active effects, so no later frame finds or steps it.
     #[test]
     fn destroy_effect_takes_the_effect_out_of_the_active_ones() {
-        let (mut ecs, entity) = placed([clip(1.0), clip(1.0), clip(2.0), clip(0.5)], false);
-        let (mut other_ecs, _) = placed([clip(1.0), None, None, None], false);
+        let (mut ecs, entity) = placed(
+            [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))],
+            false,
+        );
+        let (mut other_ecs, _) = placed([Some(clip(1.0)), None, None, None], false);
         destroyed(&mut ecs, entity);
         run(&mut ecs, 0.1, 3);
         let mut active = ecs.query::<&VisualEffect>();
@@ -1365,7 +1419,7 @@ mod tests {
     /// StopEffect's graceful path (SetPhase(4), 0x0079E43F), which keeps it in its cessation.
     #[test]
     fn destroy_effect_plays_no_cessation() {
-        let phases = || [clip(1.0), clip(1.0), clip(2.0), clip(0.5)];
+        let phases = || [Some(clip(1.0)), Some(clip(1.0)), Some(clip(2.0)), Some(clip(0.5))];
         let (mut world, entity) = world_playing(phases(), DURATION, 0.5);
         destroyed(&mut world, entity);
         assert!(world.get_entity(entity).is_err(), "gone at once");
@@ -1385,7 +1439,7 @@ mod tests {
     /// An effect at 0.7 s and weight 0.5 in its impact, moved on to its duration (SetPhase 0x007EAB50 through AdvancePhase
     /// 0x007EAC30), then `frames` frames of [`STEP`].
     fn entered_duration(frames: usize) -> VisualEffect {
-        let (mut world, entity) = world_playing([None, clip(1.0), clip(5.0), None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(clip(1.0)), Some(clip(5.0)), None], IMPACT, 0.5);
         advance_phase(&mut world.get_mut::<VisualEffect>(entity).unwrap());
         step_clocks(&mut world);
         for _ in 0..frames {
@@ -1430,7 +1484,7 @@ mod tests {
     /// carry no channel an export names.
     #[test]
     fn an_object_without_exports_binds_nothing() {
-        let (mut world, entity) = world_playing([None, keyed(&[]), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&[])), None, None], IMPACT, 0.5);
         frame(&mut world);
         assert!(bound(&world, entity).is_empty());
     }
@@ -1439,7 +1493,7 @@ mod tests {
     #[test]
     fn a_weighted_clip_has_every_channel_bound() {
         let channels = [(0, tag::TRANSLATION), (1, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
-        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.5);
         frame(&mut world);
         assert_eq!(bound(&world, entity), channels);
     }
@@ -1448,7 +1502,7 @@ mod tests {
     #[test]
     fn a_clip_at_no_weight_is_not_bound() {
         let channels = [(0, tag::TRANSLATION)];
-        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.0);
+        let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.0);
         frame(&mut world);
         assert!(bound(&world, entity).is_empty());
     }
@@ -1458,7 +1512,7 @@ mod tests {
     #[test]
     fn a_clip_is_bound_the_frame_its_weight_steps_above_zero() {
         let channels = [(0, tag::TRANSLATION)];
-        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.0);
+        let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.0);
         step_clocks(&mut world);
         frame(&mut world);
         assert_eq!(effect_of(&world, entity).weight, BLEND_RATE * STEP);
@@ -1470,7 +1524,8 @@ mod tests {
     #[test]
     fn an_unstarted_effect_steps_no_weight_and_binds_nothing() {
         let channels = [(0, tag::TRANSLATION)];
-        let (mut world, entity) = world_playing([keyed(&channels), keyed(&channels), None, None], CAST, 0.5);
+        let (mut world, entity) =
+            world_playing([Some(keyed(&channels)), Some(keyed(&channels)), None, None], CAST, 0.5);
         hold(&mut world, entity);
         step_clocks(&mut world);
         frame(&mut world);
@@ -1482,7 +1537,7 @@ mod tests {
     #[test]
     fn a_bound_clip_is_bound_once() {
         let channels = [(0, tag::TRANSLATION), (1, tag::GOB_TRANSLATION)];
-        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 0.5);
         frame(&mut world);
         frame(&mut world);
         frame(&mut world);
@@ -1495,7 +1550,8 @@ mod tests {
     fn a_second_clip_binds_beside_the_first() {
         let impact = [(0, tag::TRANSLATION), (1, tag::TRANSLATION)];
         let duration = [(1, tag::TRANSLATION), (2, tag::GOB_TRANSLATION)];
-        let (mut world, entity) = world_playing([None, keyed(&impact), keyed(&duration), None], IMPACT, 0.5);
+        let (mut world, entity) =
+            world_playing([None, Some(keyed(&impact)), Some(keyed(&duration)), None], IMPACT, 0.5);
         frame(&mut world);
         assert_eq!(bound(&world, entity), impact);
         {
@@ -1532,7 +1588,7 @@ mod tests {
     /// (UpdateFloatController 0x00544F52): nothing is bound and no node moves.
     #[test]
     fn any_track_has_key_0x00544270_with_no_track_drives_nothing() {
-        let (mut world, entity) = world_playing([None, keyed(&[]), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&[])), None, None], IMPACT, 0.5);
         let nodes = give_nodes(&mut world, entity, 1);
         frame(&mut world);
         assert!(bound(&world, entity).is_empty());
@@ -1542,7 +1598,7 @@ mod tests {
     /// 0x00544294-0x005442A9: one row keying the channel makes it true, so its controller sets the node from the key.
     #[test]
     fn any_track_has_key_0x00544270_a_channel_one_clip_keys_is_driven() {
-        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::TRANSLATION)]), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::TRANSLATION)])), None, None], IMPACT, 0.5);
         let nodes = give_nodes(&mut world, entity, 1);
         frame(&mut world);
         assert_eq!(translation_of(&world, nodes[0]), Vec3::new(1.0, 2.0, 3.0));
@@ -1552,7 +1608,7 @@ mod tests {
     /// left as it is, not put to its rest.
     #[test]
     fn any_track_has_key_0x00544270_a_channel_no_clip_keys_is_left_as_it_is() {
-        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::TRANSLATION)]), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::TRANSLATION)])), None, None], IMPACT, 0.5);
         let nodes = give_nodes(&mut world, entity, 2);
         frame(&mut world);
         assert!(!bound(&world, entity).contains(&(1, tag::TRANSLATION)));
@@ -1563,7 +1619,7 @@ mod tests {
     /// same node (its rotation) does not make the node's translation keyed.
     #[test]
     fn any_track_has_key_0x00544270_reads_only_the_channels_own_slot() {
-        let (mut world, entity) = world_playing([None, keyed(&[(0, tag::ROTATION)]), None, None], IMPACT, 0.5);
+        let (mut world, entity) = world_playing([None, Some(keyed(&[(0, tag::ROTATION)])), None, None], IMPACT, 0.5);
         let nodes = give_nodes(&mut world, entity, 1);
         frame(&mut world);
         assert_eq!(bound(&world, entity), [(0, tag::ROTATION)]);
@@ -1575,8 +1631,8 @@ mod tests {
     /// 0x00544410) of its key and, for the clip not keying it, its rest: half the key at equal weights.
     #[test]
     fn any_track_has_key_0x00544270_a_key_in_any_row_drives_the_channel() {
-        let duration = keyed(&[(0, tag::TRANSLATION)]);
-        let cessation = keyed(&[(1, tag::TRANSLATION)]);
+        let duration = Some(keyed(&[(0, tag::TRANSLATION)]));
+        let cessation = Some(keyed(&[(1, tag::TRANSLATION)]));
         let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.5);
         world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving { time: 0.0, weight: 0.5 });
         let nodes = give_nodes(&mut world, entity, 2);
@@ -1591,7 +1647,7 @@ mod tests {
     /// of the blend.
     #[test]
     fn fade_out_phase_animation_0x007e99d0_falls_to_no_weight_and_leaves_the_blend() {
-        let (mut world, entity) = world_playing([None, None, clip(2.0), clip(5.0)], DURATION, 0.5);
+        let (mut world, entity) = world_playing([None, None, Some(clip(2.0)), Some(clip(5.0))], DURATION, 0.5);
         stopped(&mut world, entity);
         step_clocks(&mut world);
         frame(&mut world);
@@ -1616,8 +1672,8 @@ mod tests {
     /// weight 3/4 and, for the cessation not keying the channel, the rest (0) at 1/4.
     #[test]
     fn fade_out_phase_animation_0x007e99d0_drives_its_channels_by_its_weight() {
-        let duration = keyed(&[(0, tag::TRANSLATION)]);
-        let cessation = keyed(&[(1, tag::TRANSLATION)]);
+        let duration = Some(keyed(&[(0, tag::TRANSLATION)]));
+        let cessation = Some(keyed(&[(1, tag::TRANSLATION)]));
         let (mut world, entity) = world_playing([None, None, duration, cessation], CESSATION, 0.25);
         world.get_mut::<VisualEffect>(entity).unwrap().leaving = Some(Leaving {
             time: 0.0,
@@ -1632,7 +1688,7 @@ mod tests {
     /// the cessation is entered as ever.
     #[test]
     fn fade_out_phase_animation_0x007e99d0_without_a_duration_clip_fades_nothing() {
-        let phases = || [clip(1.0), None, None, clip(0.5)];
+        let phases = || [Some(clip(1.0)), None, None, Some(clip(0.5))];
         let (mut world, entity) = world_playing(phases(), CAST, 0.5);
         assert!(!stopped(&mut world, entity));
         let e = effect_of(&world, entity);
@@ -1657,7 +1713,7 @@ mod tests {
             (5, tag::MAX_BBOX),
             (6, tag::SCALE),
         ];
-        let (mut world, entity) = world_playing([None, keyed(&channels), None, None], IMPACT, 1.0);
+        let (mut world, entity) = world_playing([None, Some(keyed(&channels)), None, None], IMPACT, 1.0);
         let nodes: Vec<Entity> = (0..channels.len())
             .map(|_| world.spawn(Transform::IDENTITY).id())
             .collect();

@@ -37,9 +37,8 @@ fn later_conjure(flags_held: i32, now: f32) -> (Option<Casting>, Recorded) {
 }
 
 /// Whether the use left is still in its conjure.
-fn conjuring(left: &Option<Casting>) -> bool {
-    left.as_ref()
-        .is_some_and(|s| matches!(s.phase, CastPhase::Conjure { .. }))
+fn conjuring(left: Option<&Casting>) -> bool {
+    left.is_some_and(|s| matches!(s.phase, CastPhase::Conjure { .. }))
 }
 
 /// When a use asks its aim, the use-ability command shall immediately queue the aim steps exactly when the sight ray is
@@ -195,7 +194,7 @@ fn a_conjure_with_no_conjure_anim_starts_nothing() {
     });
     assert!(!host.asked.contains(&"drop_walk") && !host.asked.contains(&"overlay_stance"));
     assert!(host.speeds.is_empty());
-    assert!(!conjuring(&left), "done");
+    assert!(!conjuring(left.as_ref()), "done");
     assert!(
         conjure_effect(&world, caster, id).is_none_or(|e| e.3),
         "its held effect not started"
@@ -209,7 +208,7 @@ fn a_conjure_of_no_time_plays_no_clip_and_is_done_at_once() {
     let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.0, 1.0, |_, _, s| s.stance = Some(true));
     assert!(host.speeds.is_empty(), "no clip");
     assert!(host.asked.contains(&"drop_walk") && host.asked.contains(&"overlay_stance"));
-    assert!(!conjuring(&left), "over in the run that began it");
+    assert!(!conjuring(left.as_ref()), "over in the run that began it");
 }
 
 /// When a conjure runs again, the use-ability command shall immediately answer in this order: -8 for the type disabled
@@ -241,7 +240,7 @@ fn a_conjures_later_run_fails_ends_or_goes_on_and_starts_nothing() {
         let (left, host) = later_conjure(row.flags, row.now);
         let then = match (&left, ended_with(&host, DISABLED)) {
             (None, true) => Then::Fails,
-            _ if conjuring(&left) => Then::GoesOn,
+            _ if conjuring(left.as_ref()) => Then::GoesOn,
             _ => Then::Done,
         };
         assert_eq!(then, row.then, "{}", row.case);

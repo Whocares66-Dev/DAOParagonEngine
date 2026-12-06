@@ -660,14 +660,14 @@ mod tests {
         }
 
         /// A target at `position`, its pull `attraction` within `radius`, killing on a hit or not.
-        fn aim(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
-            Some(MeshParticleTarget {
+        fn aim(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> MeshParticleTarget {
+            MeshParticleTarget {
                 position,
                 attraction,
                 radius,
                 kill_when_hit,
                 mesh_particle: true,
-            })
+            }
         }
 
         /// 0x005AC974 compares the speed's step with the distance taken before the pull (0x005AC868), not what the pull
@@ -676,7 +676,7 @@ mod tests {
         fn the_hit_reads_the_distance_from_before_the_pull() {
             // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1
             // m.
-            let target = aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true);
+            let target = Some(aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true));
             let (p, v, age) = moved(Vec3::new(4.0, 0.0, 0.0), target, 0.125);
             assert_eq!(p, Vec3::new(1.25, 0.0, 0.0));
             assert_eq!(v, Vec3::new(4.0, 0.0, 0.0));
@@ -751,17 +751,17 @@ mod tests {
         /// nearer, along the velocity normalised (`Vector3::Normalized`), (1, 0, 0) for none.
         #[test]
         fn the_pull_runs_along_the_target_or_nearer_along_the_velocity() {
-            let (p, _, _) = moved(Vec3::ZERO, aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false), 0.5);
+            let (p, _, _) = moved(Vec3::ZERO, Some(aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false)), 0.5);
             let k = 1.0f32 / 5.0;
             assert_eq!(p, Vec3::new(5.0 * (k * 3.0), 5.0 * (k * 4.0), 0.0));
             // Moved onto the target by its velocity: the pull goes on along the velocity.
             let (p, _, _) = moved(
                 Vec3::new(0.0, 2.0, 0.0),
-                aim(Vec3::new(0.0, 1.0, 0.0), 2.0, -1.0, false),
+                Some(aim(Vec3::new(0.0, 1.0, 0.0), 2.0, -1.0, false)),
                 0.5,
             );
             assert_eq!(p, Vec3::new(0.0, 2.0, 0.0));
-            let (p, _, _) = moved(Vec3::ZERO, aim(Vec3::ZERO, 2.0, -1.0, false), 0.5);
+            let (p, _, _) = moved(Vec3::ZERO, Some(aim(Vec3::ZERO, 2.0, -1.0, false)), 0.5);
             assert_eq!(p, Vec3::new(1.0, 0.0, 0.0));
         }
 
@@ -773,7 +773,7 @@ mod tests {
             let pulled = |radius: f32, attraction: f32| {
                 moved(
                     Vec3::ZERO,
-                    aim(Vec3::new(2.0, 0.0, 0.0), attraction, radius, false),
+                    Some(aim(Vec3::new(2.0, 0.0, 0.0), attraction, radius, false)),
                     0.5,
                 )
             };
@@ -794,7 +794,7 @@ mod tests {
             let hit = |target: f32, kill: bool| {
                 moved(
                     Vec3::new(-1.0, 0.0, 0.0),
-                    aim(Vec3::new(target, 0.0, 0.0), 0.0, 0.0, kill),
+                    Some(aim(Vec3::new(target, 0.0, 0.0), 0.0, 0.0, kill)),
                     1.0,
                 )
                 .2

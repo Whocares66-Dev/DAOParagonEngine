@@ -362,7 +362,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         &mut clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         DEAD,
                     ),
@@ -458,7 +458,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                             &mut clip_assets,
                             graph,
                             rest,
-                            tree,
+                            *tree,
                             performer,
                             row,
                         ),
@@ -476,7 +476,7 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                     });
                     let row_event_ms = |id: u32| {
                         figure.and_then(|(_, _, tree)| {
-                            super::performer::clips::row_file(&install, tree, &performer, shown)
+                            super::performer::clips::row_file(&install, *tree, &performer, shown)
                                 .and_then(|(file, _)| super::performer::clips::clip_event_ms(&install, &file, id))
                         })
                     };

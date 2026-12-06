@@ -257,7 +257,7 @@ impl Functions<'_> {
     ///
     /// The input mode `TrainingTutorialMode` that the exe pushes with a session begun (0x00692FBE) and pops when it ends (0x006930A2)
     /// is the host's input groups (`input/contexts.rs`), which reads `Interface::training_mode`.
-    pub(crate) fn set_training_mode(&mut self, requested: i32) -> Result<(), String> {
+    pub(crate) fn set_training_mode(&mut self, requested: i32) {
         // GetGameMode (CALL 0x005D5E70 at 0x006930BE), read before the interface is borrowed: nothing below changes it.
         let game_mode = self.game.world.game_mode_controller().mode();
         let ui = self.game.world.interface_mut();
@@ -275,7 +275,7 @@ impl Functions<'_> {
             }
         }
         if mode == ui.training_mode {
-            return Ok(());
+            return;
         }
         // A change resets the step and the event waited for (0x00692F18).
         ui.tutorials.waiting = None;
@@ -297,7 +297,7 @@ impl Functions<'_> {
                 GameMode::PartyPicker => ui.picker_was_paused = false, // GUIPartyPicker +0xC0, 0x0069312F
                 _ => {}
             }
-            return Ok(());
+            return;
         }
         if self.game.world.game_mode_controller().mode().is_explore_or_combat() {
             self.game.world.set_paused(true); // `SetPaused(1, 0)`, 0x00692F9B
@@ -312,7 +312,6 @@ impl Functions<'_> {
                 self.game.print(format!("training begin {mode}: {error}"));
             }
         }
-        Ok(())
     }
 
     /// A sky parameter set on the controlled creature's area (SetAtmosphere, SetAtmosphereRGB): one entry per float of the

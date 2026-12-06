@@ -376,8 +376,8 @@ pub(crate) fn usable_now(w: &World, p: u32) -> bool {
 }
 
 /// The interactive byte (the constructor's 1 where nothing wrote it).
-pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
-    Some(i32::from(seen_standing(w, o).interaction.interactive))
+pub(crate) fn interactive_byte(w: &World, o: u32) -> i32 {
+    i32::from(seen_standing(w, o).interaction.interactive)
 }
 
 /// The two action labels the pointer shows (`None`: never written).

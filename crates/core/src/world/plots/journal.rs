@@ -466,6 +466,10 @@ impl Journal {
     }
 
     /// The first entry of the list of the same name (`Journal::FindEntryIndexByName` 0x006EB9B0), from the front.
+    #[expect(
+        clippy::unused_self,
+        reason = "Journal::FindEntryIndexByName is the journal's member in the exe, its this unread there too"
+    )]
     fn find_by_name(&self, list: &[JournalEntry], entry: &JournalEntry, text: TalkText) -> Option<usize> {
         list.iter()
             .position(|e| EntryName::of(e, text).same(EntryName::of(entry, text), text))

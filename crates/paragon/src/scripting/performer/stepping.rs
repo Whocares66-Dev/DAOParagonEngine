@@ -38,7 +38,7 @@ pub(in crate::scripting) fn trace_clips(
                 .find(|(_, (node, _))| *node == main)
                 .map(|(row, (_, length))| (*row, *length))
         };
-        let Some(o) = rules.drawn(draws) else {
+        let Some(o) = rules.drawn(*draws) else {
             continue;
         };
         let (object, tag) = (o.id, o.tag.as_str());
@@ -85,7 +85,7 @@ pub(in crate::scripting) fn step_seconds(
     // table.
     let looping = |r: i32| paragon_core::game::effects::animation::object_animation_loops(world, &data, object, r);
     let next = |r: i32| data.m2da_int(TABLE_ANIMATIONS, "TransitionTo", r, "").unwrap_or(0);
-    let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, t, clips.trees(), r));
+    let file = |r: i32| tree.as_ref().and_then(|t| tree_file(install, *t, clips.trees(), r));
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
             length_ms: &node,

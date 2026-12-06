@@ -13,13 +13,14 @@ use serde_json::{Value, json};
 /// `cursor_pick`): `kind` object, ground or nothing, with the object's `id`, `tag` and `type` or the ground's
 /// `walkable`, and the `hits` the pick walked. The camera's transform takes a frame to settle after `paragon/camera`.
 pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let from = if let (Some(origin), Some(direction)) =
-        (float3(param(&params, "origin")), float3(param(&params, "direction")))
-    {
+    let from = if let (Some(origin), Some(direction)) = (
+        float3(param(params.as_ref(), "origin")),
+        float3(param(params.as_ref(), "direction")),
+    ) {
         let direction = Dir3::new(bevy_space(direction)).map_err(|_| bad("pick's direction is not a direction"))?;
         crate::input::controls::PickFrom::Ray(Ray3d::new(bevy_space(origin), direction))
     } else {
-        let c = float3(param(&params, "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
+        let c = float3(param(params.as_ref(), "cursor")).ok_or_else(|| bad("pick wants a cursor [x, y]"))?;
         crate::input::controls::PickFrom::Cursor(Vec2::new(c[0], c[1]))
     };
     let (kind, id, walkable, hits) = crate::input::controls::pick_at(world, from).map_err(bad)?;
@@ -33,7 +34,7 @@ pub(super) fn pick(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// Saves the window's next frame to `path` (a PNG); the file appears a frame or two later.
 pub(super) fn screenshot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let path = param_str(&params, "path")
+    let path = param_str(params.as_ref(), "path")
         .ok_or_else(|| bad("screenshot wants a path"))?
         .to_owned();
     world
@@ -55,11 +56,11 @@ pub(super) struct Recording {
 /// Saves the window's frames for `seconds` (default 10) at `fps` (default 15) as `<prefix>NNNNN.png`,
 /// for making a video of (ffmpeg); the frames are written a frame or two after they are taken.
 pub(super) fn record(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let prefix = param_str(&params, "prefix")
+    let prefix = param_str(params.as_ref(), "prefix")
         .ok_or_else(|| bad("record wants a prefix"))?
         .to_owned();
-    let fps = param_f64(&params, "fps").unwrap_or(15.0).max(1.0);
-    let seconds = param_f64(&params, "seconds").unwrap_or(10.0);
+    let fps = param_f64(params.as_ref(), "fps").unwrap_or(15.0).max(1.0);
+    let seconds = param_f64(params.as_ref(), "seconds").unwrap_or(10.0);
     let now = world.resource::<Time<Real>>().elapsed_secs_f64();
     *world.resource_mut::<Recording>() = Recording {
         prefix: prefix.clone(),
@@ -92,8 +93,11 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     // With yaw, pitch (degrees) or zoom (the controller's setting, -1 tactical to 1 close, as Eluvian's camera zoom),
     // the game's camera is set and drives the camera; with a position and target, the camera is placed and the game's
     // let go.
-    if ["yaw", "pitch", "zoom"].iter().any(|k| param(&params, k).is_some()) {
-        let degrees = |k: &str| param_f64(&params, k).map(|v| v as f32);
+    if ["yaw", "pitch", "zoom"]
+        .iter()
+        .any(|k| param(params.as_ref(), k).is_some())
+    {
+        let degrees = |k: &str| param_f64(params.as_ref(), k).map(|v| v as f32);
         world.resource_mut::<crate::camera::GameCamera>().set_view(
             degrees("yaw").map(f32::to_radians),
             degrees("pitch").map(f32::to_radians),
@@ -101,7 +105,7 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         );
         return Ok(json!({ "game": true }));
     }
-    if param(&params, "position").is_some() {
+    if param(params.as_ref(), "position").is_some() {
         world.resource_mut::<crate::camera::GameCamera>().set_on(false);
     }
     let mut cameras = world.query_filtered::<
@@ -113,8 +117,8 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     };
     // The vertical field of view, in degrees: as given, else where a position is given PARAGON_FOV or
     // the game's 60, so a placed camera never keeps the explore or a cut's camera's (#84).
-    let fov = param_f64(&params, "fov").map(|f| f as f32).or_else(|| {
-        param(&params, "position").is_some().then(|| {
+    let fov = param_f64(params.as_ref(), "fov").map(|f| f as f32).or_else(|| {
+        param(params.as_ref(), "position").is_some().then(|| {
             std::env::var("PARAGON_FOV")
                 .ok()
                 .and_then(|s| s.parse::<f32>().ok())
@@ -128,7 +132,10 @@ pub(super) fn camera(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         Projection::Perspective(p) => Some(p.fov.to_degrees()),
         _ => None,
     };
-    if let (Some(p), Some(t)) = (float3(param(&params, "position")), float3(param(&params, "target"))) {
+    if let (Some(p), Some(t)) = (
+        float3(param(params.as_ref(), "position")),
+        float3(param(params.as_ref(), "target")),
+    ) {
         *at = Transform::from_translation(bevy_space(p)).looking_at(bevy_space(t), Vec3::Y);
         if let Some(mut state) = state {
             let (yaw, pitch, _) = at.rotation.to_euler(EulerRot::YXZ);

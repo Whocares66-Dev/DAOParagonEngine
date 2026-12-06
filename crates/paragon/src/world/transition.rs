@@ -292,7 +292,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
             // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
             let data = InstallData::of(install.as_deref());
-            let tables: &dyn paragon_core::world::game::Data = as_data(&data).unwrap_or(&paragon_core::game::NoTables);
+            let tables: &dyn paragon_core::world::game::Data =
+                as_data(data.as_ref()).unwrap_or(&paragon_core::game::NoTables);
             let probe = paragon_core::world::placement::safe_probe(script, tables, member, false);
             let ask = paragon_core::ai::pathfinding::placement::SafeLocationAsk {
                 min_radius: 0.0,

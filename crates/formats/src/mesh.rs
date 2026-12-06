@@ -548,16 +548,16 @@ pub(crate) mod tests {
     pub(crate) const STRUCT_REF: u16 = STRUCT | REFERENCE;
 
     impl Gff {
-        pub(crate) fn new(file_type: &[u8; 4]) -> Self {
+        pub(crate) fn new(file_type: [u8; 4]) -> Self {
             Self {
-                file_type: *file_type,
+                file_type,
                 templates: Vec::new(),
                 data: Vec::new(),
             }
         }
 
         /// Adds a template of fields (label, type or template, flags) and gives its index.
-        pub(crate) fn template(&mut self, label: &[u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
+        pub(crate) fn template(&mut self, label: [u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
             let mut offset = 0;
             let mut laid = Vec::new();
             for &(field, kind, flags) in fields {
@@ -570,7 +570,7 @@ pub(crate) mod tests {
                     gff4::primitive_size(kind) as u32
                 };
             }
-            self.templates.push((*label, laid, offset));
+            self.templates.push((label, laid, offset));
             (self.templates.len() - 1) as u16
         }
 
@@ -699,7 +699,7 @@ pub(crate) mod tests {
     /// The templates of a mesh file's parts: (declarator, bounds, chunk).
     pub(crate) fn chunk_templates(g: &mut Gff, extra: &[(u32, u16, u16)]) -> (u16, u16, u16) {
         let declarator = g.template(
-            b"decl",
+            *b"decl",
             &[
                 (DECLARATOR_STREAM, S32, 0),
                 (DECLARATOR_OFFSET, S32, 0),
@@ -710,7 +710,7 @@ pub(crate) mod tests {
             ],
         );
         let bounds = g.template(
-            b"bnds",
+            *b"bnds",
             &[
                 (BOUNDS_BOX_MIN, VECTOR4, 0),
                 (BOUNDS_BOX_MAX, VECTOR4, 0),
@@ -722,7 +722,7 @@ pub(crate) mod tests {
         fields.push((CHUNK_BOUNDS, bounds, STRUCT_REF));
         fields.push((CHUNK_DECLARATORS, declarator, STRUCT_REFS));
         fields.extend_from_slice(extra);
-        let chunk = g.template(b"chnk", &fields);
+        let chunk = g.template(*b"chnk", &fields);
         (declarator, bounds, chunk)
     }
 
@@ -757,9 +757,9 @@ pub(crate) mod tests {
     /// A mesh of one chunk "body": two vertices of 20 bytes (a Float3 position, a Float16x4 normal), two 16-bit
     /// indices after one of another chunk's, a base vertex of 10; then an end marker in the declaration.
     fn one_chunk_mesh(vertex_bytes: &[u8], index_bytes: &[u8], vertex_count: u32) -> Vec<u8> {
-        let mut g = Gff::new(b"MESH");
+        let mut g = Gff::new(*b"MESH");
         let top = g.template(
-            b"mesh",
+            *b"mesh",
             &[
                 (NAME, STRING, 0),
                 (MESH_CHUNKS, GENERIC, GENERIC_REFS),
@@ -857,8 +857,8 @@ pub(crate) mod tests {
         let whole = one_chunk_mesh(&vertices, &[0u8; 6], 2);
         assert!(read(&whole[..20]).is_err());
         assert!(read(b"not a mesh at all, not even close").is_err());
-        let mut g = Gff::new(b"MESH");
-        let top = g.template(b"mesh", &[(NAME, STRING, 0)]);
+        let mut g = Gff::new(*b"MESH");
+        let top = g.template(*b"mesh", &[(NAME, STRING, 0)]);
         g.add(top);
         assert!(read(&g.bytes()).is_err());
     }

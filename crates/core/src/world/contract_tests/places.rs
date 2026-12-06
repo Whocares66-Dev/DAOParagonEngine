@@ -96,7 +96,7 @@ fn a_location_facing_set_reads_back() {
     let made = location_command(&mut p.w, c, area, Vec3::new(1.0, 1.0, 0.0), 0.0);
     let l = location_of(&made[0]);
     let turned = location_with(&mut p.w, c, SET_LOCATION_FACING, l, &[F(90.0)]);
-    let v = p.keep(turned);
+    let v = Places::keep(turned);
     let read = float(&p.cmd(GET_FACING_FROM_LOCATION, &[v]));
     assert!((read - 90.0).abs() < 1e-4, "{read}");
 }
@@ -132,7 +132,7 @@ fn get_area_from_location_answers_the_area_as_stored() {
     for (case, area) in rows {
         let mut p = places();
         let area = p.id(area);
-        let l = p.keep(faced(area, Vec3::new(1.0, 2.0, 3.0), 45.0));
+        let l = Places::keep(faced(area, Vec3::new(1.0, 2.0, 3.0), 45.0));
         assert_eq!(p.cmd(GET_AREA_FROM_LOCATION, &[l]), [O(area)], "{case}");
     }
 }
@@ -164,7 +164,7 @@ fn get_position_from_location_answers_the_position_as_stored() {
             orientation: row.orientation,
             ..faced(p.id(row.area), at, row.facing)
         };
-        let v = p.keep(l);
+        let v = Places::keep(l);
         assert_eq!(p.cmd(GET_POSITION_FROM_LOCATION, &[v]), floats(at), "{}", row.case);
     }
 }
@@ -210,7 +210,7 @@ fn get_facing_from_location_reads_the_script_facing_of_the_orientation() {
     ];
     let mut p = places();
     for row in rows {
-        let v = p.keep(row.location);
+        let v = Places::keep(row.location);
         let first = p.cmd(GET_FACING_FROM_LOCATION, std::slice::from_ref(&v));
         let f = float(&first);
         assert!(
@@ -246,7 +246,7 @@ fn an_orientation_of_no_length_reads_minus_90() {
     ];
     let mut p = places();
     for (case, l) in rows {
-        let v = p.keep(l);
+        let v = Places::keep(l);
         assert_eq!(p.cmd(GET_FACING_FROM_LOCATION, &[v]), [F(minus_90)], "{case}");
     }
 }
@@ -393,7 +393,7 @@ fn a_location_is_valid_in_an_area_off_the_origin_or_with_an_orientation() {
                 ..Location::empty()
             },
         };
-        let v = p.keep(l);
+        let v = Places::keep(l);
         assert_eq!(p.cmd(IS_LOCATION_VALID, &[v]), [I(row.valid)], "{}", row.case);
     }
 }
@@ -425,7 +425,7 @@ fn set_location_places_the_object_at_the_locations_position_and_orientation() {
     for row in rows {
         let mut p = places();
         let c = p.c;
-        let l = p.keep(faced(p.id(row.area), at, 0.0).with_vector(row.orientation));
+        let l = Places::keep(faced(p.id(row.area), at, 0.0).with_vector(row.orientation));
         assert_eq!(p.cmd(SET_LOCATION, &[O(c), l]), [], "{}: nothing pushed", row.case);
         assert_eq!(
             place_of(&p.w, c),
@@ -445,7 +445,7 @@ fn set_location_places_the_object_at_the_locations_position_and_orientation() {
         "GetLocation's vector goes with it"
     );
     // A location held by its engine facing turns the object to that facing.
-    let l = p.keep(faced(c, GIVEN, 90.0));
+    let l = Places::keep(faced(c, GIVEN, 90.0));
     p.cmd(SET_LOCATION, &[O(mover), l]);
     assert_eq!(
         (area_of(&p.w, mover), position_of(&p.w, mover)),
@@ -468,7 +468,7 @@ fn set_location_of_what_get_object_by_id_does_not_find_changes_nothing() {
         let mut p = places();
         let id = p.id(who);
         let before = place_of(&p.w, id);
-        let l = p.keep(faced(p.there, GIVEN, 0.0).with_vector(Vec3::Y));
+        let l = Places::keep(faced(p.there, GIVEN, 0.0).with_vector(Vec3::Y));
         assert_eq!(p.cmd(SET_LOCATION, &[O(id), l]), [], "{who:?}");
         assert_eq!(place_of(&p.w, id), before, "{who:?}");
     }
@@ -483,7 +483,7 @@ fn set_location_leaves_the_command_queue_as_it_was() {
     let c = p.c;
     let wait = p.cmd(COMMAND_WAIT, &[F(1.0)]).remove(0);
     p.cmd(ADD_COMMAND, &[O(c), wait, I(0), I(0), I(0)]);
-    let l = p.keep(faced(p.area, GIVEN, 0.0).with_vector(Vec3::Y));
+    let l = Places::keep(faced(p.area, GIVEN, 0.0).with_vector(Vec3::Y));
     p.cmd(SET_LOCATION, &[O(c), l]);
     assert_eq!(p.cmd(GET_COMMAND_QUEUE_SIZE, &[O(c)]), [I(1)]);
     let queued = p.cmd(GET_COMMAND_BY_INDEX, &[O(c), I(0)]);

@@ -463,7 +463,7 @@ mod tests {
     fn shapes(b: &mut Gff4, at: u16) -> Shapes {
         let (sector, physics) = (at + 1, at + 2);
         let navi = b.template(
-            b"NAVI",
+            *b"NAVI",
             &[
                 (COLUMNS, S32, 0),
                 (ROWS, S32, 0),
@@ -481,8 +481,8 @@ mod tests {
                 (COLLISION, physics, STRUCT_REF),
             ],
         );
-        b.template(b"SECT", &[(SECTOR_OFFSET, U16, 0), (SECTOR_ENTRANCES, U8, 0)]);
-        b.template(b"PHYS", &[(COLLISION_DATA, U8, LIST)]);
+        b.template(*b"SECT", &[(SECTOR_OFFSET, U16, 0), (SECTOR_ENTRANCES, U8, 0)]);
+        b.template(*b"PHYS", &[(COLLISION_DATA, U8, LIST)]);
         Shapes { navi, sector, physics }
     }
 
@@ -535,10 +535,10 @@ mod tests {
 
     /// A layout whose top struct holds the grid under EnvAreaPathfindExport.
     fn layout() -> Vec<u8> {
-        let mut b = Gff4::new(b"ARL ");
+        let mut b = Gff4::new(*b"ARL ");
         // Templates by index: the top 0, the export 1, the grid's from 2.
-        let top = b.template(b"ARL ", &[(PATHFIND_EXPORT, 1, STRUCT_REF)]);
-        let export = b.template(b"PFEX", &[(GRID_AREA, 2, STRUCT_REF)]);
+        let top = b.template(*b"ARL ", &[(PATHFIND_EXPORT, 1, STRUCT_REF)]);
+        let export = b.template(*b"PFEX", &[(GRID_AREA, 2, STRUCT_REF)]);
         let k = shapes(&mut b, 2);
         let t = b.add(top);
         let e = b.add(export);
@@ -550,7 +550,7 @@ mod tests {
 
     /// A grid made alone, its AreaGridArea the top struct, by `fill`.
     fn alone(fill: impl FnOnce(&mut Gff4, &Shapes, At)) -> Vec<u8> {
-        let mut b = Gff4::new(b"NAVI");
+        let mut b = Gff4::new(*b"NAVI");
         let k = shapes(&mut b, 0);
         let g = b.add(k.navi);
         fill(&mut b, &k, g);
@@ -636,8 +636,8 @@ mod tests {
     /// [MapAbstraction::Load 0x00A4A9F0: 0x00A4AAA6]
     #[test]
     fn a_grid_without_its_sector_size_has_16() {
-        let mut b = Gff4::new(b"NAVI");
-        let navi = b.template(b"NAVI", &[(COLUMNS, S32, 0), (ROWS, S32, 0)]);
+        let mut b = Gff4::new(*b"NAVI");
+        let navi = b.template(*b"NAVI", &[(COLUMNS, S32, 0), (ROWS, S32, 0)]);
         let g = b.add(navi);
         b.i32(g, COLUMNS, 4);
         b.i32(g, ROWS, 2);
@@ -669,10 +669,10 @@ mod tests {
     /// A placeable's patches shall be one a state in the file's order, a state without a grid a grid of nothing.
     #[test]
     fn patches_are_one_a_state() {
-        let mut b = Gff4::new(b"PWK ");
+        let mut b = Gff4::new(*b"PWK ");
         // Templates by index: the top 0, a state 1, the grid's from 2.
-        let top = b.template(b"PWK ", &[(ROOM_LIST, 1, STRUCT_REFS)]);
-        let state = b.template(b"STAT", &[(GRID_AREA, 2, STRUCT_REF)]);
+        let top = b.template(*b"PWK ", &[(ROOM_LIST, 1, STRUCT_REFS)]);
+        let state = b.template(*b"STAT", &[(GRID_AREA, 2, STRUCT_REF)]);
         let k = shapes(&mut b, 2);
         let t = b.add(top);
         let empty = b.add(state);
@@ -689,8 +689,8 @@ mod tests {
     /// A layout without a grid, and bytes cut short, shall be refused.
     #[test]
     fn what_has_no_grid_is_refused() {
-        let mut b = Gff4::new(b"ARL ");
-        let top = b.template(b"ARL ", &[(PATHFIND_EXPORT, 0, STRUCT_REF)]);
+        let mut b = Gff4::new(*b"ARL ");
+        let top = b.template(*b"ARL ", &[(PATHFIND_EXPORT, 0, STRUCT_REF)]);
         b.add(top);
         assert!(read(&b.bytes()).is_err());
         assert!(read(&layout()[..24]).is_err());

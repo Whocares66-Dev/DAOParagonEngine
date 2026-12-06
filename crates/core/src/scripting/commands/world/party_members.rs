@@ -7,6 +7,14 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::OBJECTS;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // GetHero 0x00660AA0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_hero(&self, m: &mut Machine) -> Result<(), String> {

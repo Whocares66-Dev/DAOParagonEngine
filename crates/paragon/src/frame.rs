@@ -132,7 +132,7 @@ pub struct Animation {
 impl Animation {
     /// The step that runs under the manager's pause (`GetFrameDelta(false)` 0x00810340), seconds, none below 0 (the
     /// clocks' readers take no step back).
-    pub fn pause_independent_secs(&self) -> f32 {
+    pub fn pause_independent_secs(self) -> f32 {
         self.pause_independent.max(0.0)
     }
 }
@@ -381,14 +381,14 @@ mod tests {
     /// The frame's tail on a frame clock whose step before and after its update is the one `real`, the world timer
     /// stopped while `time` is paused: the fade ([`advance_time_scale`]), then the animation manager's update
     /// ([`step_animation_clock`]); answers its game step.
-    fn step_time_scale(scale: &mut TimeScale, animations: &AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
+    fn step_time_scale(scale: &mut TimeScale, animations: AnimationPause, time: &mut Time<Virtual>, real: f32) -> f32 {
         advance_time_scale(scale, time.is_paused(), time, real);
         step_animation_clock(&mut Time::default(), real, scale.current(), animations.paused())
     }
 
     /// [`step_time_scale`] with the animation manager unpaused.
     fn step(scale: &mut TimeScale, time: &mut Time<Virtual>, real: f32) -> f32 {
-        step_time_scale(scale, &AnimationPause::default(), time, real)
+        step_time_scale(scale, AnimationPause::default(), time, real)
     }
 
     /// `FrameUpdate` (0x005D7560) skips only the world timer's `Advance` while paused (0x005D757E) and gives the mode's
@@ -537,7 +537,7 @@ mod tests {
         time.pause();
         let mut stopped = AnimationPause::default();
         stopped.clocks_stopped(true);
-        assert_eq!(step_time_scale(&mut scale, &stopped, &mut time, 0.016), 0.0);
+        assert_eq!(step_time_scale(&mut scale, stopped, &mut time, 0.016), 0.0);
     }
 
     /// Character creation's enter (0x00719540) pauses the game and then unpauses the animation manager (0x0071966D):
@@ -552,12 +552,12 @@ mod tests {
         time.pause();
         animations.clocks_stopped(true);
         animations.set_paused(false);
-        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016).abs() < 1e-7);
         assert!((scale.current() - 1.0).abs() < 1e-6, "the paused world holds the fade");
         // Without creation's unpause the same pause stops them.
         let mut animations = AnimationPause::default();
         animations.clocks_stopped(true);
-        assert_eq!(step_time_scale(&mut scale, &animations, &mut time, 0.016), 0.0);
+        assert_eq!(step_time_scale(&mut scale, animations, &mut time, 0.016), 0.0);
     }
 
     /// `FrameUpdate` (0x005D77B3) advances the fade by the frame's seconds, once: a ramp of 1 s from 1 to 0.5 is half
@@ -624,9 +624,9 @@ mod tests {
         let mut time = Time::<Virtual>::default();
         let animations = AnimationPause::default();
         scale.set_time_scale(0.25, 0.0, None);
-        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * 0.25).abs() < 1e-7);
         scale.set_time_scale(-0.5, 0.0, None);
-        assert!((step_time_scale(&mut scale, &animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
+        assert!((step_time_scale(&mut scale, animations, &mut time, 0.016) - 0.016 * -0.5).abs() < 1e-7);
     }
 
     /// The world's clock as the app starts it and the machine's, which has been read once.

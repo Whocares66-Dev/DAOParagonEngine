@@ -219,18 +219,18 @@ struct Queue {
 fn queue(
     a: &mut Arena,
     commands: &[SavedCommand],
-    current: &Option<SavedCommand>,
-    subs: &Option<Vec<SavedSubaction>>,
+    current: Option<&SavedCommand>,
+    subs: Option<&[SavedSubaction]>,
 ) -> Queue {
     let list = commands.iter().map(|c| command(a, c)).collect();
-    let current = current.as_ref().map_or(null(), |c| {
+    let current = current.map_or(null(), |c| {
         let c = command(a, c);
         a.one(c)
     });
     Queue {
         commands: a.v(list),
         current,
-        subactions: subs.as_ref().map_or((null(), 0), |s| subactions(a, s)),
+        subactions: subs.map_or((null(), 0), |s| subactions(a, s)),
         has: i32::from(subs.is_some()),
     }
 }
@@ -377,7 +377,12 @@ fn creature(a: &mut Arena, c: &SavedCreature) -> sys::dl_sv_creature {
     (o.vars, o.var_count) = vars(a, &c.vars);
     (o.morph, o.morph_size) = a.v(c.morph.clone());
     o.sound_set = a.s(&c.sound_set);
-    let q = queue(a, &c.commands, &c.current_command, &c.current_subactions);
+    let q = queue(
+        a,
+        &c.commands,
+        c.current_command.as_ref(),
+        c.current_subactions.as_deref(),
+    );
     o.commands = q.commands.0;
     o.command_count = q.commands.1;
     o.current_command = q.current;
@@ -424,7 +429,12 @@ fn placeable(a: &mut Arena, p: &SavedPlaceable) -> sys::dl_sv_placeable {
     o.interaction_radius = p.interaction_radius.unwrap_or(0.0);
     (o.effects, o.effect_count) = effects(a, &p.effects);
     (o.vars, o.var_count) = vars(a, &p.vars);
-    let q = queue(a, &p.commands, &p.current_command, &p.current_subactions);
+    let q = queue(
+        a,
+        &p.commands,
+        p.current_command.as_ref(),
+        p.current_subactions.as_deref(),
+    );
     o.commands = q.commands.0;
     o.command_count = q.commands.1;
     o.current_command = q.current;
@@ -452,7 +462,12 @@ fn trigger(a: &mut Arena, t: &SavedTrigger, whole: bool) -> sys::dl_sv_trigger {
         (std::ptr::null(), 0)
     };
     (o.vars, o.var_count) = vars(a, &t.vars);
-    let q = queue(a, &t.commands, &t.current_command, &t.current_subactions);
+    let q = queue(
+        a,
+        &t.commands,
+        t.current_command.as_ref(),
+        t.current_subactions.as_deref(),
+    );
     o.commands = q.commands.0;
     o.command_count = q.commands.1;
     o.current_command = q.current;

@@ -135,7 +135,7 @@ pub struct MvmtLock {
 /// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`],
 /// [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS)) whose own clip in the creature's trees,
 /// exploring or combat, is `file`; 0 for a clip of none of them, which the test takes as any other clip's.
-pub fn raising_row(install: &Index, tree: &ClipTree, file: &str) -> i32 {
+pub fn raising_row(install: &Index, tree: ClipTree, file: &str) -> i32 {
     use paragon_core::ai::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
     let is_file = |clip: Option<String>| clip.is_some_and(|c| c.eq_ignore_ascii_case(file));
     RUN_LOOP_ROWS

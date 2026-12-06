@@ -33,7 +33,7 @@ impl Tree {
                 let instance = self.backpack_instances.get(at).and_then(Option::as_ref);
                 match tail {
                     ["AbilityInstance"] => Some(instance.map_or(0, |s| s.ability).to_string()),
-                    ["AbilityInstance", field @ ..] => self.slot(instance?, field),
+                    ["AbilityInstance", field @ ..] => Self::slot(instance?, field),
                     _ => entry(item, tail),
                 }
             }

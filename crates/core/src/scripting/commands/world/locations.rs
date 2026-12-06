@@ -13,6 +13,10 @@ use crate::world::placement;
 use crate::world::placement::{SafeProbe, SafeSearch};
 use crate::world::state::object::ObjectType;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     pub(crate) fn get_orientation_from_location(&self, m: &mut Machine) -> Result<(), String> {
         // GetOrientationFromLocation (0x0065B7B0, locations.md): the orientation vector, raw; a default location's

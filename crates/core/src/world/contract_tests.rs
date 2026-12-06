@@ -2324,8 +2324,8 @@ pub(super) fn events_switched_off(w: &World, o: u32) -> Vec<i32> {
 }
 
 /// `o`'s dialog (its conversation's name), if it has one.
-pub(super) fn dialog_of(w: &World, o: u32) -> Option<String> {
-    Some(w.get(o).expect("the object").dialog.conversation.clone())
+pub(super) fn dialog_of(w: &World, o: u32) -> String {
+    w.get(o).expect("the object").dialog.conversation.clone()
 }
 
 /// Whether `o` may be destroyed (its destroyable byte).
@@ -2434,7 +2434,7 @@ impl Places {
     }
 
     /// A location kept for a script.
-    pub(super) fn keep(&self, l: Location) -> Value {
+    pub(super) fn keep(l: Location) -> Value {
         crate::game::commands::script_commands::location_value(l)
     }
 }

@@ -13,6 +13,10 @@ use crate::scripting::commands::names::{
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // The queue.
     // AddCommand 0x0066E0E0: handler (DAOLib dev/script_commands). All four pops come first (0x0066E10C..0x0066E172),
@@ -135,7 +139,8 @@ impl Functions<'_> {
                 .and(self.game.world.orders(object))
                 .and_then(|o| o.commands.get(queue_index(i)).cloned()),
         };
-        self.push_command(m, c.unwrap_or_default())
+        self.push_command(m, c.unwrap_or_default());
+        Ok(())
     }
 
     // GetCommandType 0x0066EBA0: handler (DAOLib dev/script_commands)
@@ -223,7 +228,8 @@ impl Functions<'_> {
                 (_, v, _) => return Err(format!("SetCommand ({command}) given {v:?}")),
             }
         }
-        self.push_command(m, c)
+        self.push_command(m, c);
+        Ok(())
     }
 
     // GetPreviousCommand 0x0065BE80: handler (DAOLib dev/script_commands). The object is `GetObjectById`'s
@@ -240,7 +246,8 @@ impl Functions<'_> {
             .and(self.game.world.orders(object))
             .and_then(|o| o.previous.clone())
             .unwrap_or_default();
-        self.push_command(m, c)
+        self.push_command(m, c);
+        Ok(())
     }
 
     pub(crate) fn remove_command_by_index(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -306,7 +313,8 @@ impl Functions<'_> {
             .and_then(|o| o.locals.commands.get(&*name))
             .cloned()
             .unwrap_or_default();
-        self.push_command(m, c)
+        self.push_command(m, c);
+        Ok(())
     }
 
     // SetLocalCommand 0x0066E3F0: handler (DAOLib dev/script_commands). All three pops come first (0x0066E43E,

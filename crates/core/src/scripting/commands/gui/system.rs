@@ -7,6 +7,14 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use std::sync::Arc;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     pub(crate) fn set_zoom_level(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0,

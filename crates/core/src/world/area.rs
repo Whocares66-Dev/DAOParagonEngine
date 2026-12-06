@@ -1322,13 +1322,13 @@ mod tests {
     }
 
     /// A store template that loads, its script `store_core` and its one variable TEMPLATE_VAR 1.
-    fn loads() -> Option<TemplateLocals> {
+    fn loads() -> TemplateLocals {
         let mut locals = Locals::default();
         locals.ints.insert("TEMPLATE_VAR".into(), 1);
-        Some(TemplateLocals {
+        TemplateLocals {
             script: "store_core".to_owned(),
             locals,
-        })
+        }
     }
 
     /// `Store::LoadFromStruct` (0x007EB7F0) reads the area's fields only over a loaded template: the store is active as
@@ -1350,7 +1350,7 @@ mod tests {
                 "store_tpl",
                 at,
                 active,
-                loads(),
+                Some(loads()),
                 area_vars,
                 |_| {},
             )
@@ -1376,7 +1376,18 @@ mod tests {
     #[test]
     fn read_store_list_0x0067ac00_stores_take_ids_in_list_order_past_a_failed_one() {
         let mut world = World::default();
-        let first = add_store(&mut world, 0, "s1", "s1", Vec3::ZERO, true, loads(), |_| {}, |_| {}).unwrap();
+        let first = add_store(
+            &mut world,
+            0,
+            "s1",
+            "s1",
+            Vec3::ZERO,
+            true,
+            Some(loads()),
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
         let mut read = false;
         let area_vars = |_: &mut Locals| read = true;
         let failed = add_store(&mut world, 0, "s2", "s2", Vec3::ZERO, true, None, area_vars, |_| {});
@@ -1384,7 +1395,18 @@ mod tests {
             !read,
             "the area's fields (+0x5C) are skipped when the template fails (JZ at 0x007EB941)"
         );
-        let third = add_store(&mut world, 0, "s3", "s3", Vec3::ZERO, true, loads(), |_| {}, |_| {}).unwrap();
+        let third = add_store(
+            &mut world,
+            0,
+            "s3",
+            "s3",
+            Vec3::ZERO,
+            true,
+            Some(loads()),
+            |_| {},
+            |_| {},
+        )
+        .unwrap();
         assert_eq!(failed, None);
         assert_eq!(third, first + 2);
         assert!(world.get(first + 1).is_none());

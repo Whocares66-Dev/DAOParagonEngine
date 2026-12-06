@@ -96,7 +96,7 @@ impl Functions<'_> {
             return Ok(());
         };
         let e = locals.events.get(&*name).cloned().unwrap_or_else(|| EventData::new(0));
-        let v = self.event_value(e);
+        let v = Self::event_value(e);
         m.push(v);
         Ok(())
     }
@@ -105,7 +105,7 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn set_local_event(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let name = m.pop_string()?.to_string();
-        let e = self.pop_event(m)?;
+        let e = Self::pop_event(m)?;
         // ForScript_SetLocalEvent (0x00703F80): a declared name only, as the other setters (`create` 0, pushed at
         // 0x006574AD); a copy of the event stored. The table as GetLocalEvent finds it (0x00657446-0x00657489):
         // an area's, the module's, else slot 0x18's, which the party, a world map and a pin do not answer (`JZ`

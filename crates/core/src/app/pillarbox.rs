@@ -75,8 +75,8 @@ mod tests {
     use super::*;
 
     /// The camera's aspect for a viewport, the two whole numbers divided and rounded once (0x00A25A36..0x00A25A42).
-    fn ratio(width: u32, height: u32) -> Option<f32> {
-        Some((f64::from(width) / f64::from(height)) as f32)
+    fn ratio(width: u32, height: u32) -> f32 {
+        (f64::from(width) / f64::from(height)) as f32
     }
 
     /// Scenarios of frames, each frame (in a conversation or a cutscene, the window) then what the interface and the
@@ -96,62 +96,62 @@ mod tests {
         let ultra = (3440, 1440);
         let scenarios: [&[Frame]; 14] = [
             &[
-                (false, wide, (0, wide), ratio(2560, 1080)),
-                (true, wide, boxed, ratio(1920, 1080)),
+                (false, wide, (0, wide), Some(ratio(2560, 1080))),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
             ],
-            &[(true, ultra, (440, (2560, 1440)), ratio(2560, 1440))],
-            &[(true, laptop, (1, (1365, 768)), ratio(1365, 768))],
+            &[(true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440)))],
+            &[(true, laptop, (1, (1365, 768)), Some(ratio(1365, 768)))],
             &[
-                (true, wide, boxed, ratio(1920, 1080)),
-                (false, wide, (0, wide), ratio(2560, 1080)),
-            ],
-            &[
-                (true, laptop, (1, (1365, 768)), ratio(1365, 768)),
-                (false, laptop, (0, laptop), ratio(1366, 768)),
-                (false, laptop, (0, laptop), ratio(1366, 768)),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (false, wide, (0, wide), Some(ratio(2560, 1080))),
             ],
             &[
-                (true, wide, boxed, ratio(1920, 1080)),
-                (false, wide, (0, wide), ratio(2560, 1080)),
-                (false, ultra, (0, ultra), ratio(3440, 1440)),
-                (true, ultra, (440, (2560, 1440)), ratio(2560, 1440)),
+                (true, laptop, (1, (1365, 768)), Some(ratio(1365, 768))),
+                (false, laptop, (0, laptop), Some(ratio(1366, 768))),
+                (false, laptop, (0, laptop), Some(ratio(1366, 768))),
             ],
             &[
-                (true, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
-                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
-            ],
-            &[(false, wide, (0, wide), ratio(2560, 1080))],
-            &[
-                (true, wide, boxed, ratio(1920, 1080)),
-                (true, (2600, 1080), boxed, ratio(2600, 1080)),
-                (true, (2600, 1080), boxed, ratio(2600, 1080)),
-                (true, (2600, 1200), boxed, ratio(2600, 1200)),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (false, wide, (0, wide), Some(ratio(2560, 1080))),
+                (false, ultra, (0, ultra), Some(ratio(3440, 1440))),
+                (true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440))),
             ],
             &[
-                (true, wide, boxed, ratio(1920, 1080)),
-                (true, (2600, 1080), boxed, ratio(2600, 1080)),
-                (false, (2600, 1080), (0, (2600, 1080)), ratio(2600, 1080)),
+                (true, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
+                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
+            ],
+            &[(false, wide, (0, wide), Some(ratio(2560, 1080)))],
+            &[
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
+                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
+                (true, (2600, 1200), boxed, Some(ratio(2600, 1200))),
             ],
             &[
-                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
-                (false, wide, (0, wide), ratio(2560, 1080)),
-                (true, wide, boxed, ratio(1920, 1080)),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (true, (2600, 1080), boxed, Some(ratio(2600, 1080))),
+                (false, (2600, 1080), (0, (2600, 1080)), Some(ratio(2600, 1080))),
             ],
             &[
-                (false, (1920, 1080), (0, (1920, 1080)), ratio(1920, 1080)),
-                (true, ultra, (440, (2560, 1440)), ratio(2560, 1440)),
+                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
+                (false, wide, (0, wide), Some(ratio(2560, 1080))),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+            ],
+            &[
+                (false, (1920, 1080), (0, (1920, 1080)), Some(ratio(1920, 1080))),
+                (true, ultra, (440, (2560, 1440)), Some(ratio(2560, 1440))),
             ],
             &[
                 (false, (1600, 1000), (0, (1600, 1000)), Some(1.6)),
                 (false, (0, 1000), (0, (0, 1000)), Some(1.6)),
                 (false, (1600, 0), (0, (1600, 0)), Some(1.6)),
-                (false, ultra, (0, ultra), ratio(3440, 1440)),
+                (false, ultra, (0, ultra), Some(ratio(3440, 1440))),
             ],
             &[
-                (true, wide, boxed, ratio(1920, 1080)),
-                (true, (2560, 0), (0, (2560, 0)), ratio(1920, 1080)),
-                (false, (2560, 0), (0, (2560, 0)), ratio(1920, 1080)),
-                (false, wide, (0, wide), ratio(2560, 1080)),
+                (true, wide, boxed, Some(ratio(1920, 1080))),
+                (true, (2560, 0), (0, (2560, 0)), Some(ratio(1920, 1080))),
+                (false, (2560, 0), (0, (2560, 0)), Some(ratio(1920, 1080))),
+                (false, wide, (0, wide), Some(ratio(2560, 1080))),
             ],
         ];
         for (i, frames) in scenarios.into_iter().enumerate() {

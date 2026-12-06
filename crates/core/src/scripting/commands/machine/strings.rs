@@ -10,6 +10,10 @@ use crate::scripting::strings::{
 };
 use crate::scripting::value::{OBJECT_INVALID, STRINGS, Value};
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // StringToFloat 0x0064F7C0: handler (DAOLib dev/script_commands)
     pub(crate) fn string_to_float(&self, m: &mut Machine) -> Result<(), String> {

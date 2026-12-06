@@ -26,7 +26,6 @@ impl Area {
 
     /// Core's context over this area and `scene` (made by [`Self::scene`]).
     pub(crate) fn context<'s>(
-        &'s self,
         scene: &'s crate::movement::walkgrid::SceneOf<'s>,
     ) -> paragon_core::ai::move_update::PathContext<'s> {
         paragon_core::ai::move_update::PathContext {

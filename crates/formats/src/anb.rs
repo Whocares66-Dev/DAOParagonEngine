@@ -190,10 +190,10 @@ mod tests {
 
     /// A tree of three nodes: a root holding two, "pause" looping and "Attk_V1" once, the latter of weight 0.
     fn tree_file() -> Vec<u8> {
-        let mut g = Gff::new(b"ANBT");
-        let top = g.template(b"anbt", &[(TREE_NAME, STRING, 0), (NODES, 1, STRUCT_REFS)]);
+        let mut g = Gff::new(*b"ANBT");
+        let top = g.template(*b"anbt", &[(TREE_NAME, STRING, 0), (NODES, 1, STRUCT_REFS)]);
         let node = g.template(
-            b"node",
+            *b"node",
             &[
                 (NAME, STRING, 0),
                 (FILE, STRING, 0),

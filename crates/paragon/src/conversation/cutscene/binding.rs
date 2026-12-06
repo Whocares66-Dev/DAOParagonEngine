@@ -693,9 +693,13 @@ mod tests {
                 world.place(aoe).unwrap().position,
             )
         };
-        assert_eq!(run(a_line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
         assert_eq!(
-            run(a_line(), true),
+            run(Some(a_line()), false),
+            (FINAL_AT.core(), FINAL_AT.core()),
+            "stage place"
+        );
+        assert_eq!(
+            run(Some(a_line()), true),
             (Vec3::new(30.0, 0.0, 0.0).core(), Vec3::new(30.0, 0.0, 0.0).core()),
             "moved by a script"
         );
@@ -711,7 +715,7 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
         let kinds = [ObjectType::Placeable, ObjectType::Creature, ObjectType::Waypoint];
-        let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &kinds, a_line());
+        let (playing, bound) = bound_cut(&mut ecs, &mut world, area, &kinds, Some(a_line()));
         let drawn = Vec3::new(5.0, 5.0, 0.0);
         ecs.entity_mut(bound[2].0).insert(Transform::from_translation(drawn));
         release_now(&mut ecs, playing, &mut world, None);
@@ -775,7 +779,7 @@ mod tests {
             &mut world,
             area,
             &[ObjectType::Creature, ObjectType::Creature],
-            a_line(),
+            Some(a_line()),
         );
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO.core());
         let mut participants = Participants::default();
@@ -793,7 +797,7 @@ mod tests {
         let mut ecs = World::new();
         let mut world = paragon_core::world::World::default();
         let area = area_of(&mut world, "area");
-        let (mut playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], a_line());
+        let (mut playing, bound) = bound_cut(&mut ecs, &mut world, area, &[ObjectType::Creature], Some(a_line()));
         playing.actors[0].position = None;
         release_now(&mut ecs, playing, &mut world, None);
         assert_eq!(ecs.get::<Transform>(bound[0].0).unwrap().translation, FINAL_AT);
@@ -814,7 +818,7 @@ mod tests {
             &mut world,
             area,
             &[ObjectType::Creature],
-            a_line(),
+            Some(a_line()),
             (stage_at, Quat::from_rotation_z(90f32.to_radians())),
         );
         release_now(&mut ecs, playing, &mut world, None);

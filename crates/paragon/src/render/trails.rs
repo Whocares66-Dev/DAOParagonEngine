@@ -106,8 +106,8 @@ fn creatures_trails(
             continue;
         };
         let Some((id, setting)) = rules
-            .drawn(object)
-            .zip(rules.drawn_creature(object))
+            .drawn(*object)
+            .zip(rules.drawn_creature(*object))
             .map(|(o, c)| (o.id, c.weapon_trail))
         else {
             continue;

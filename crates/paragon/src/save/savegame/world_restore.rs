@@ -622,14 +622,14 @@ mod tests {
     }
 
     /// A script event's record of `kind` from 7 to 9 running `script` with the lists `data`.
-    fn script_event(kind: i32, script: &str, data: DataArrays) -> Option<SavedScriptEvent> {
-        Some(SavedScriptEvent {
+    fn script_event(kind: i32, script: &str, data: DataArrays) -> SavedScriptEvent {
+        SavedScriptEvent {
             kind,
             creator: 7,
             target: 9,
             script: script.into(),
             data,
-        })
+        }
     }
 
     /// The events of `save` (its timer at [`SAVED_DAY`], [`SAVED_MS`]) restored into a world whose clock reads 50 s.
@@ -657,7 +657,7 @@ mod tests {
         let mut world = restored(vec![saved_event(
             10,
             2_002_500,
-            script_event(81, "gen00pt_test", floats),
+            Some(script_event(81, "gen00pt_test", floats)),
         )]);
         assert_eq!(world.queue_len(), 1);
         world.clock_mut().now = 52.4;
@@ -679,7 +679,7 @@ mod tests {
                 objects,
                 ..Default::default()
             };
-            script_event(kind, "", data)
+            Some(script_event(kind, "", data))
         };
         let world = restored(vec![
             saved_event(10, 2_001_000, payload(81, vec![1.5], Vec::new())),
@@ -714,7 +714,11 @@ mod tests {
             vectors: vec![[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]],
             quaternions: Vec::new(),
         };
-        let world = restored(vec![saved_event(10, 2_001_000, script_event(29, "", lists.clone()))]);
+        let world = restored(vec![saved_event(
+            10,
+            2_001_000,
+            Some(script_event(29, "", lists.clone())),
+        )]);
         let written = events_of(&world);
         assert_eq!(written.len(), 1);
         assert_eq!(written[0].script.as_ref().expect("its data").data, lists);

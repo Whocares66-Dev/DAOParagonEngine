@@ -132,13 +132,13 @@ mod tests {
 
     /// A `.gad` with a byte for HasGobAnim (or none), and nodes each a name and its floats.
     fn gad_file(gob_anim: Option<u8>, nodes: &[(&str, &[f32])]) -> Vec<u8> {
-        let mut g = Gff::new(b"GAD ");
+        let mut g = Gff::new(*b"GAD ");
         let mut fields = vec![(NAME, STRING, 0), (LENGTH, F32, 0), (NODE_LIST, GENERIC, GENERIC_REFS)];
         if gob_anim.is_some() {
             fields.push((HAS_GOB_ANIM, U8, 0));
         }
-        let top = g.template(b"gad ", &fields);
-        let node = g.template(b"node", &[(NODE_NAME, STRING, 0), (NODE_DATA, F32, LIST)]);
+        let top = g.template(*b"gad ", &fields);
+        let node = g.template(*b"node", &[(NODE_NAME, STRING, 0), (NODE_DATA, F32, LIST)]);
         let root = g.add(top);
         g.string(root, NAME, "mov_wf_p_lfoot");
         g.f32s(root, LENGTH, &[1.0]);

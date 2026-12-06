@@ -383,7 +383,7 @@ fn a_door_opens_and_closes_by_its_state_table() {
     assert!(w.activity(door).unwrap().active);
     functions(&mut w, &data, None).set_placeable_state(door, 3);
     assert!(w.activity(door).unwrap().active, "still drawn");
-    assert_eq!(interactive_byte(&w, door), Some(0));
+    assert_eq!(interactive_byte(&w, door), 0);
 }
 
 /// When a placeable's labels are made, the placeable shall immediately label GetAction(0) and GetAction(1) by their

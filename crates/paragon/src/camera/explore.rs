@@ -165,7 +165,7 @@ pub(super) fn update_camera(
     // are allowed by the explore and combat modes' groups alone (CameraControlMode 14 and CameraPanMode 16).
     let look = explore && input.mouse.pressed(input.buttons.act);
     let held = input.orbit.latched && look && game.is_on();
-    hold_cursor(&mut game, held, &platform.0, &mut cursor);
+    hold_cursor(&mut game, held, platform.0, &mut cursor);
     let zoom_in = input.inputs.is_down(NumberedInput::ControlCameraZoomIn);
     let wheel: i32 = input
         .zooms
@@ -196,7 +196,7 @@ pub(super) fn update_camera(
     let install = followed.install.as_deref();
     let data = InstallData::of(install.map(|i| &*i.0));
     let space_of = |id: u32| {
-        let data = as_data(&data);
+        let data = as_data(data.as_ref());
         paragon_core::game::combat::attack::reach::per_space_of(
             data.unwrap_or(&paragon_core::game::NoTables),
             world.model_state(id).map_or(0, |o| o.appearance),
@@ -206,11 +206,11 @@ pub(super) fn update_camera(
         // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
         // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
         // model.
-        let o = object.and_then(|d| world.drawn(d));
+        let o = object.and_then(|d| world.drawn(*d));
         let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
         let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
         let row = install
-            .and(object.and_then(|d| world.drawn_model_state(d)))
+            .and(object.and_then(|d| world.drawn_model_state(*d)))
             .map_or(0, |m| m.appearance);
         let apr_height = || {
             let install = install.expect("a row above 0 is read with the install");

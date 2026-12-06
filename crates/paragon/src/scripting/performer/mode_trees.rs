@@ -145,7 +145,7 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
             match (install.as_deref(), tree) {
                 (Some(install), Some(tree)) => performer
                     .clips
-                    .follow(body.trees(), |set, row| tree_file(install, tree, set, row)),
+                    .follow(body.trees(), |set, row| tree_file(install, *tree, set, row)),
                 _ => performer.clips.follow(body.trees(), |_, _| None),
             }
             if let Some(row) = replay {
@@ -258,7 +258,7 @@ pub(in crate::scripting) fn appear_clips(
             &mut clip_assets,
             graph,
             rest,
-            tree,
+            *tree,
             &mut performer,
             row,
         ) && let Some(mut recorded) = bodies.of_mut(entity)

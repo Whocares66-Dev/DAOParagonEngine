@@ -34,8 +34,8 @@ struct Node {
     fields: Vec<(u32, V)>,
 }
 
-fn n(label: &[u8; 4], fields: Vec<(u32, V)>) -> Node {
-    Node { label: *label, fields }
+fn n(label: [u8; 4], fields: Vec<(u32, V)>) -> Node {
+    Node { label, fields }
 }
 
 /// The bytes a value takes in its struct: a Vector3 its sixteen, as the engine's unset test reads it.
@@ -216,13 +216,13 @@ impl Writer {
 }
 
 /// A GFF4 V4.0 file for the PC of a type, its top struct `top`.
-fn gff(file_type: &[u8; 4], top: &Node) -> Vec<u8> {
+fn gff(file_type: [u8; 4], top: &Node) -> Vec<u8> {
     let mut w = Writer::default();
     w.node(top);
     let mut fields_at = 28 + 16 * w.templates.len();
     let data_at = fields_at + 12 * w.templates.iter().map(|s| s.1.len()).sum::<usize>();
     let mut out = b"GFF V4.0PC  ".to_vec();
-    out.extend_from_slice(file_type);
+    out.extend_from_slice(&file_type);
     out.extend_from_slice(b"V0.1");
     out.extend_from_slice(&(w.templates.len() as u32).to_le_bytes());
     out.extend_from_slice(&(data_at as u32).to_le_bytes());
@@ -247,32 +247,32 @@ fn gff(file_type: &[u8; 4], top: &Node) -> Vec<u8> {
 
 /// A save whose top struct has these fields.
 fn save(fields: Vec<(u32, V)>) -> Save {
-    Save::parse(&gff(b"SAVE", &n(b"SAVE", fields))).expect("a save")
+    Save::parse(&gff(*b"SAVE", &n(*b"SAVE", fields))).expect("a save")
 }
 
 /// A save with one area holding these fields beside its tag.
 fn area(mut fields: Vec<(u32, V)>) -> area::SavedArea {
     fields.insert(0, (l::TAG, V::Str("ar_test")));
-    let mut s = save(vec![(l::AREA_LIST, V::Structs(vec![n(b"ARE1", fields)]))]);
+    let mut s = save(vec![(l::AREA_LIST, V::Structs(vec![n(*b"ARE1", fields)]))]);
     s.areas.remove(0)
 }
 
 /// A save whose hero's struct has these fields.
 fn hero(fields: Vec<(u32, V)>) -> creature::SavedCreature {
-    let player = n(b"PLYR", vec![(l::PLAYER_CHAR, V::Child(n(b"CRP1", fields)))]);
+    let player = n(*b"PLYR", vec![(l::PLAYER_CHAR, V::Child(n(*b"CRP1", fields)))]);
     save(vec![(l::PLAYERCHAR, V::Child(player))]).hero.expect("a hero")
 }
 
 /// A party with these fields.
 fn party(fields: Vec<(u32, V)>) -> party::SavedParty {
-    save(vec![(l::PARTY_LIST, V::Child(n(b"PRTY", fields)))])
+    save(vec![(l::PARTY_LIST, V::Child(n(*b"PRTY", fields)))])
         .party
         .expect("a party")
 }
 
 /// The one item of a placeable whose item has these fields.
 fn item(fields: Vec<(u32, V)>) -> item::SavedItem {
-    let placeable = n(b"PLC1", vec![(l::ITEMS, V::Structs(vec![n(b"ITL1", fields)]))]);
+    let placeable = n(*b"PLC1", vec![(l::ITEMS, V::Structs(vec![n(*b"ITL1", fields)]))]);
     area(vec![(l::AREA_PLACEABLES, V::Structs(vec![placeable]))]).placeables[0].items[0].clone()
 }
 
@@ -280,10 +280,10 @@ fn item(fields: Vec<(u32, V)>) -> item::SavedItem {
 /// bytes cut short, a GFF4 of another type, a file with no template.
 #[test]
 fn a_save_is_a_gff4_of_type_save_and_anything_else_is_refused() {
-    let good = gff(b"SAVE", &n(b"SAVE", vec![]));
+    let good = gff(*b"SAVE", &n(*b"SAVE", vec![]));
     assert!(Save::parse(&good).is_ok());
     assert!(Save::parse(&good[..20]).is_err());
-    assert!(Save::parse(&gff(b"SVMT", &n(b"SVMT", vec![]))).is_err());
+    assert!(Save::parse(&gff(*b"SVMT", &n(*b"SVMT", vec![]))).is_err());
     let mut no_template = good[..28].to_vec();
     no_template[20..24].copy_from_slice(&0u32.to_le_bytes());
     no_template[24..28].copy_from_slice(&28u32.to_le_bytes());
@@ -360,7 +360,7 @@ fn the_looping_animation_is_read_for_the_hero_the_pool_and_an_area() {
     assert_eq!(hero(looping(SITTING)).looping_animation, Some(SITTING), "the hero");
     let pool = party(vec![(
         l::POOL_MEMBERS,
-        V::Structs(vec![n(b"CRL1", looping(PAUSE)), n(b"CRL1", looping(SITTING))]),
+        V::Structs(vec![n(*b"CRL1", looping(PAUSE)), n(*b"CRL1", looping(SITTING))]),
     )]);
     assert_eq!(
         pool.pool.iter().map(|c| c.looping_animation).collect::<Vec<_>>(),
@@ -369,7 +369,7 @@ fn the_looping_animation_is_read_for_the_hero_the_pool_and_an_area() {
     );
     let area = area(vec![(
         l::AREA_CREATURES,
-        V::Structs(vec![n(b"CRE1", looping(SITTING))]),
+        V::Structs(vec![n(*b"CRE1", looping(SITTING))]),
     )]);
     assert_eq!(area.creatures[0].looping_animation, Some(SITTING), "an area's creature");
     assert_eq!(hero(vec![]).looping_animation, None, "no such field");
@@ -392,13 +392,13 @@ fn a_name_has_its_own_text_only_where_its_text_word_is_not_zero() {
 #[test]
 fn the_stats_and_quick_bars_are_read_and_their_absence_kept() {
     let stats = n(
-        b"CPS1",
+        *b"CPS1",
         vec![
             (l::TALENT_LIST, V::U32s(vec![10, 11])),
             (
                 l::STAT_LIST,
                 V::Structs(vec![n(
-                    b"DPLT",
+                    *b"DPLT",
                     vec![
                         (l::STAT_INDEX, V::U16(1)),
                         (l::STAT_BASE, V::F32(100.0)),
@@ -409,7 +409,7 @@ fn the_stats_and_quick_bars_are_read_and_their_absence_kept() {
             (
                 l::QUICKSLOTS_2,
                 V::Structs(vec![n(
-                    b"CQS1",
+                    *b"CQS1",
                     vec![(l::QS_ABILITY, V::U32(200)), (l::QS_NUMBER, V::S8(3))],
                 )]),
             ),
@@ -442,12 +442,12 @@ fn the_stats_and_quick_bars_are_read_and_their_absence_kept() {
 fn tactics_are_read_only_where_the_creature_has_a_table() {
     let table = || {
         n(
-            b"PTT1",
+            *b"PTT1",
             vec![
                 (l::TACTICS_ENABLED, V::U8(1)),
                 (
                     l::TACTICS_LIST,
-                    V::Structs(vec![n(b"PTE1", vec![(l::TE_COMMAND, V::S32(5))])]),
+                    V::Structs(vec![n(*b"PTE1", vec![(l::TE_COMMAND, V::S32(5))])]),
                 ),
             ],
         )
@@ -474,7 +474,7 @@ fn tactics_are_read_only_where_the_creature_has_a_table() {
 /// variable.
 #[test]
 fn variables_are_typed_by_their_template() {
-    let var = |label: &[u8; 4], name, value| n(label, vec![(l::VAR_NAME, V::Str(name)), (l::VAR_VALUE, value)]);
+    let var = |label: &[u8; 4], name, value| n(*label, vec![(l::VAR_NAME, V::Str(name)), (l::VAR_VALUE, value)]);
     let c = hero(vec![(
         l::VARIABLES,
         V::Structs(vec![
@@ -553,7 +553,7 @@ fn an_approvals_description_needs_a_set_field() {
     let approval = |id: i32, desc: Option<V>| {
         let mut fields = vec![(l::APPROVAL_ID, V::S32(id)), (l::APPROVAL_LEVEL, V::S32(id * 10))];
         fields.extend(desc.map(|d| (l::APPROVAL_DESC, d)));
-        n(b"APRV", fields)
+        n(*b"APRV", fields)
     };
     let p = party(vec![(
         l::APPROVALS,
@@ -577,10 +577,10 @@ fn an_area_is_used_unless_its_id_is_minus_one_and_found_whatever_the_case() {
         l::AREA_LIST,
         V::Structs(vec![
             n(
-                b"ARE1",
+                *b"ARE1",
                 vec![(l::TAG, V::Str("ar_one")), (l::OBJECT_ID, V::U32(NO_OBJECT))],
             ),
-            n(b"ARE1", vec![(l::TAG, V::Str("ar_two")), (l::OBJECT_ID, V::U32(9))]),
+            n(*b"ARE1", vec![(l::TAG, V::Str("ar_two")), (l::OBJECT_ID, V::U32(9))]),
         ]),
     )]);
     assert!(ignored.area("ar_one").is_none());
@@ -592,7 +592,7 @@ fn an_area_is_used_unless_its_id_is_minus_one_and_found_whatever_the_case() {
 /// present and not unset, else the plain string.
 #[test]
 fn a_waypoints_map_note_needs_its_flag_and_falls_back_to_its_string() {
-    let waypoint = |fields| n(b"WPT1", fields);
+    let waypoint = |fields| n(*b"WPT1", fields);
     let a = area(vec![(
         l::AREA_WAYPOINTS,
         V::Structs(vec![
@@ -622,7 +622,7 @@ fn a_sound_objects_tag_falls_back_and_an_aoes_flags_take_the_ability() {
         (
             l::AREA_SOUNDS,
             V::Structs(vec![n(
-                b"SND1",
+                *b"SND1",
                 vec![
                     (l::SOUND_TAG, V::Str("")),
                     (l::OBJECT_TAG, V::Str("snd_wind")),
@@ -633,7 +633,7 @@ fn a_sound_objects_tag_falls_back_and_an_aoes_flags_take_the_ability() {
         ),
         (
             l::AREA_AOES,
-            V::Structs(vec![n(b"AOE1", vec![(l::AOE_ABILITY, V::S32(17))])]),
+            V::Structs(vec![n(*b"AOE1", vec![(l::AOE_ABILITY, V::S32(17))])]),
         ),
     ]);
     let sound = &a.sound_objects[0];
@@ -657,14 +657,14 @@ fn a_triggers_class_outline_and_music_are_read() {
         l::AREA_TRIGGERS,
         V::Structs(vec![
             n(
-                b"TRAM",
+                *b"TRAM",
                 vec![
                     (l::TRIG_TYPE, V::S32(5)),
                     (l::TRIG_GEOMETRY, V::Vec3s(vec![[1.0, 2.0, 0.0], [3.0, 4.0, 0.0]])),
                     (l::TRIG_MUSIC_ENTER, V::S32(2)),
                 ],
             ),
-            n(b"TRGR", vec![]),
+            n(*b"TRGR", vec![]),
         ]),
     )]);
     let music = &a.triggers[0];
@@ -677,7 +677,7 @@ fn a_triggers_class_outline_and_music_are_read() {
 /// An effect's priority shall be the saved one, else 999 for duration type 6, else 0; its flags none where unset.
 #[test]
 fn an_effects_priority_and_flags_follow_its_loader() {
-    let effect = |fields| n(b"GME1", fields);
+    let effect = |fields| n(*b"GME1", fields);
     let c = hero(vec![(
         l::EFFECT_LIST,
         V::Structs(vec![
@@ -702,27 +702,27 @@ fn the_game_state_gives_the_clock_the_counter_and_the_queue() {
     let event = |label: &[u8; 4], id, script: Option<Node>| {
         let mut fields = vec![(l::EVENT_ID, V::S32(id)), (l::EVENT_DAY, V::S32(3))];
         fields.extend(script.map(|s| (l::EVENT_SCRIPT, V::Child(s))));
-        n(label, fields)
+        n(*label, fields)
     };
     let script = n(
-        b"SCE1",
+        *b"SCE1",
         vec![(l::SE_SCRIPT_NAME, V::Str("gen00pt_x")), (l::SE_TYPE, V::S32(1001))],
     );
     let state = n(
-        b"GMST",
+        *b"GMST",
         vec![
             (l::EFFECT_STARTING_ID, V::S32(812)),
             (
                 l::WORLD_TIMER,
                 V::Child(n(
-                    b"WTMR",
+                    *b"WTMR",
                     vec![(l::WORLD_DAY, V::S32(3)), (l::WORLD_TIME, V::S32(5000))],
                 )),
             ),
             (
                 l::AI_MASTER,
                 V::Child(n(
-                    b"AIMR",
+                    *b"AIMR",
                     vec![(
                         l::EVENT_QUEUE,
                         V::Structs(vec![event(b"EBAS", 7, None), event(b"ESCR", 10, Some(script))]),
@@ -742,7 +742,7 @@ fn the_game_state_gives_the_clock_the_counter_and_the_queue() {
     assert_eq!((payload.script.as_str(), payload.kind), ("gen00pt_x", 1001));
     let unset = save(vec![(
         l::GAME_STATE,
-        V::Child(n(b"GMST", vec![(l::EFFECT_STARTING_ID, V::Unset(Type::S32))])),
+        V::Child(n(*b"GMST", vec![(l::EFFECT_STARTING_ID, V::Unset(Type::S32))])),
     )]);
     assert_eq!(unset.next_effect_id, None);
 }
@@ -751,7 +751,7 @@ fn the_game_state_gives_the_clock_the_counter_and_the_queue() {
 /// more and a build of 8183 or more.
 #[test]
 fn the_version_is_minus_one_where_absent_and_supported_from_build_8183() {
-    let version = |fields| save(vec![(l::VERSION, V::Child(n(b"VERS", fields)))]).version;
+    let version = |fields| save(vec![(l::VERSION, V::Child(n(*b"VERS", fields)))]).version;
     let none = version(vec![]);
     assert_eq!((none.build, none.save_version, none.supported()), (-1, -1, false));
     let good = version(vec![(l::BUILD_NUMBER, V::S32(8183)), (l::SAVE_VERSION, V::S32(0))]);
@@ -766,7 +766,7 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
     let s = save(vec![(
         l::ADD_INS_LIST,
         V::Structs(vec![n(
-            b"ADIN",
+            *b"ADIN",
             vec![
                 (l::ADD_IN_UID, V::Str("DAO_PRC_X")),
                 (l::ADD_IN_FIRST_NAME + 1, V::Str("French")),
@@ -791,7 +791,7 @@ fn add_ins_are_structs_or_an_older_list_of_strings() {
 /// winning (`WorldDatabase::ReadFromSave` 0x004D5D00, `IdPool::Load` 0x004D5CD0), and 0 with none.
 #[test]
 fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
-    let player = |fields| save(vec![(l::PLAYERCHAR, V::Child(n(b"PLYR", fields)))]);
+    let player = |fields| save(vec![(l::PLAYERCHAR, V::Child(n(*b"PLYR", fields)))]);
     let no_zoom = player(vec![(l::MAP_LEGEND, V::U8(1)), (l::TIME_PLAYED, V::Unset(Type::S32))]);
     assert_eq!(
         (no_zoom.map_zoom, no_zoom.map_legend, no_zoom.seconds_played),
@@ -809,7 +809,7 @@ fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
     assert!(zoom.hero.is_none());
     let pool = |group, last| {
         n(
-            b"WDBE",
+            *b"WDBE",
             vec![(l::WD_GROUP, V::U32(group)), (l::WD_LAST_ID, V::U32(last))],
         )
     };
@@ -838,7 +838,7 @@ fn the_players_legend_needs_its_zoom_and_the_object_pool_is_group_0() {
 #[test]
 fn the_campaign_gives_its_entry_journal_and_world_map() {
     let quest = n(
-        b"QEST",
+        *b"QEST",
         vec![
             (l::J_RESREF, V::Str("plot_a")),
             (l::Q_TITLE, V::Tlk(100, None)),
@@ -847,17 +847,20 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
         ],
     );
     let journal = n(
-        b"JRNL",
+        *b"JRNL",
         vec![
             (l::J_ACTIVE, V::Structs(vec![quest])),
             (l::J_RESREF, V::Str("plot_a")),
             (
                 l::J_CONVERSATIONS,
                 V::Structs(vec![n(
-                    b"CONV",
+                    *b"CONV",
                     vec![(
                         l::CONV_LINES,
-                        V::Structs(vec![n(b"CLIN", vec![(l::CL_TEXT, V::U32(9)), (l::CL_REPLY, V::U8(1))])]),
+                        V::Structs(vec![n(
+                            *b"CLIN",
+                            vec![(l::CL_TEXT, V::U32(9)), (l::CL_REPLY, V::U8(1))],
+                        )]),
                     )],
                 )]),
             ),
@@ -865,7 +868,7 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
     );
     let pin = |tag, state, recent| {
         n(
-            b"PIN ",
+            *b"PIN ",
             vec![
                 (l::WM_PIN_TAG, V::Str(tag)),
                 (l::WM_PIN_STATE, V::S8(state)),
@@ -874,13 +877,13 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
         )
     };
     let world = n(
-        b"WRLD",
+        *b"WRLD",
         vec![
             (l::WM_PRIMARY, V::Str("wm_fereldan")),
             (
                 l::WM_MAPS,
                 V::Structs(vec![n(
-                    b"MAPO",
+                    *b"MAPO",
                     vec![
                         (l::WM_TAG, V::Str("wm_fereldan")),
                         (
@@ -893,14 +896,14 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
         ],
     );
     let campaign = n(
-        b"MODU",
+        *b"MODU",
         vec![
             (l::ENTRY_AREA, V::Str("lot100ar")),
             (l::TIME_BEFORE_DECAY, V::Unset(Type::S32)),
             (
                 l::GROUP_LIST,
                 V::Structs(vec![n(
-                    b"GRUP",
+                    *b"GRUP",
                     vec![(l::GROUP_ID, V::U32(3)), (l::GROUP_HOSTILES, V::U32s(vec![4]))],
                 )]),
             ),
@@ -939,9 +942,9 @@ fn the_campaign_gives_its_entry_journal_and_world_map() {
 #[test]
 fn the_metadata_gives_the_load_screens_fields() {
     let bytes = gff(
-        b"SVMT",
+        *b"SVMT",
         &n(
-            b"SVMT",
+            *b"SVMT",
             vec![
                 (l::META_AREA, V::Str("Castle Cousland")),
                 (l::META_LEVEL, V::S32(4)),
@@ -962,12 +965,15 @@ fn the_metadata_gives_the_load_screens_fields() {
 #[test]
 fn a_list_or_child_past_the_end_reads_as_nothing() {
     let mut bytes = gff(
-        b"SAVE",
+        *b"SAVE",
         &n(
-            b"SAVE",
+            *b"SAVE",
             vec![
-                (l::AREA_LIST, V::Structs(vec![n(b"ARE1", vec![(l::TAG, V::Str("ar"))])])),
-                (l::CAMPAIGN, V::Child(n(b"MODU", vec![(l::ENTRY_AREA, V::Str("ar"))]))),
+                (
+                    l::AREA_LIST,
+                    V::Structs(vec![n(*b"ARE1", vec![(l::TAG, V::Str("ar"))])]),
+                ),
+                (l::CAMPAIGN, V::Child(n(*b"MODU", vec![(l::ENTRY_AREA, V::Str("ar"))]))),
             ],
         ),
     );

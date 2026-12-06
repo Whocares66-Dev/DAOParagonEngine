@@ -140,22 +140,22 @@ impl Files for Library {
 }
 
 /// An NPC line with text and children.
-fn npc(text: u32, children: &[u32]) -> Option<FileLine> {
-    Some(FileLine {
+fn npc(text: u32, children: &[u32]) -> FileLine {
+    FileLine {
         text,
         children: children.to_vec(),
         ..FileLine::default()
-    })
+    }
 }
 
 /// A reply with text (0 for none) and children.
-fn reply(text: u32, children: &[u32]) -> Option<FileLine> {
-    Some(FileLine {
+fn reply(text: u32, children: &[u32]) -> FileLine {
+    FileLine {
         player: true,
         text,
         children: children.to_vec(),
         ..FileLine::default()
-    })
+    }
 }
 
 fn script(name: &str) -> Check {
@@ -360,7 +360,10 @@ impl Stage {
 
 /// Two lines with one worded reply between: line 0 (text 10) -> reply 1 (text 11) -> line 2 (text 12).
 fn line_reply_line() -> ConversationFile {
-    file(vec![npc(10, &[1]), reply(11, &[2]), npc(12, &[])], &[0])
+    file(
+        vec![Some(npc(10, &[1])), Some(reply(11, &[2])), Some(npc(12, &[]))],
+        &[0],
+    )
 }
 
 /// `l` with its ambient byte set.
@@ -372,7 +375,11 @@ fn ambient(mut l: Option<FileLine>) -> Option<FileLine> {
 /// An ambient line 0 (text 10) -> reply 1 -> ambient line 2 (text 12).
 fn bark_lines() -> ConversationFile {
     file(
-        vec![ambient(npc(10, &[1])), reply(0, &[2]), ambient(npc(12, &[]))],
+        vec![
+            ambient(Some(npc(10, &[1]))),
+            Some(reply(0, &[2])),
+            ambient(Some(npc(12, &[]))),
+        ],
         &[0],
     )
 }

@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 /// (GiftItemMessage: EVENT_TYPE_GIFT_ITEM to the follower; the scripts reckon the approval, move the item and destroy
 /// it). The answer: the follower's approval before, and the pending approval notices; read the approval after a frame.
 pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let follower = named_object(world, &params)?.ok_or_else(|| bad("gift wants a follower tag or id"))?;
-    let item = param_u64(&params, "item").ok_or_else(|| bad("gift wants an item id"))? as u32;
+    let follower = named_object(world, params.as_ref())?.ok_or_else(|| bad("gift wants a follower tag or id"))?;
+    let item = param_u64(params.as_ref(), "item").ok_or_else(|| bad("gift wants an item id"))? as u32;
     let script = rules::rules(world);
     if script.get(item).is_none() {
         return Err(bad("no such item"));
@@ -28,11 +28,11 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 
 /// Makes `count` items of the template `item` in the inventory of `tag`, for a loot panel to show.
 pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param_str(&params, "tag").ok_or_else(|| bad("give wants a tag"))?;
-    let item = param_str(&params, "item")
+    let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("give wants a tag"))?;
+    let item = param_str(params.as_ref(), "item")
         .ok_or_else(|| bad("give wants an item template"))?
         .to_owned();
-    let count = param_i64(&params, "count").unwrap_or(1) as i32;
+    let count = param_i64(params.as_ref(), "count").unwrap_or(1) as i32;
     let object = object_of(world, tag)?;
     let made = game(world, |f| {
         paragon_core::game::items::inventory::create_items(&mut f.game, &item, object, count, "", true)
@@ -47,11 +47,11 @@ pub(super) fn give(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
 /// The answer: the store's values, its stock (id, template, stack, infinite), the party's purse and each trade's price
 /// or why it was refused.
 pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let store = tagged(world, &params, "store")?;
-    let id = |name: &str| param_u64(&params, name).map(|v| v as u32);
+    let store = tagged(world, params.as_ref(), "store")?;
+    let id = |name: &str| param_u64(params.as_ref(), name).map(|v| v as u32);
     let (sell, buy) = (id("sell"), id("buy"));
-    let count = param_i64(&params, "count").unwrap_or(1) as i32;
-    let mark = |name: &str| param_i64(&params, name).map(|v| v as i32);
+    let count = param_i64(params.as_ref(), "count").unwrap_or(1) as i32;
+    let mark = |name: &str| param_i64(params.as_ref(), name).map(|v| v as i32);
     let (markup, markdown) = (mark("markup"), mark("markdown"));
     let trades = game(world, |f| {
         if let Some(s) = f.game.world.store_mut(store) {
@@ -108,9 +108,9 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// INVENTORY_SLOT_*, the main hand's 0 by default), as the inventory screen does (`equip_item_gui`: EQUIP events and
 /// all).
 pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param_str(&params, "tag").ok_or_else(|| bad("equip wants a tag"))?;
-    let item = param_u64(&params, "item").ok_or_else(|| bad("equip wants an item id"))? as u32;
-    let slot = param_i64(&params, "slot").unwrap_or(0) as i32;
+    let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("equip wants a tag"))?;
+    let item = param_u64(params.as_ref(), "item").ok_or_else(|| bad("equip wants an item id"))? as u32;
+    let slot = param_i64(params.as_ref(), "slot").unwrap_or(0) as i32;
     let object = object_of(world, tag)?;
     let equipped = game(world, |f| {
         paragon_core::game::items::equip_item_gui(&mut f.game, object, item, slot).done
@@ -123,14 +123,14 @@ pub(super) fn equip(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
 /// why it was refused (not an item, not carried, no ability, no stack, on cooldown, disabled, a target it may not
 /// take).
 pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param_str(&params, "tag").ok_or_else(|| bad("use_item wants a tag"))?;
-    let item = param_u64(&params, "item").ok_or_else(|| bad("use_item wants an item id"))? as u32;
+    let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("use_item wants a tag"))?;
+    let item = param_u64(params.as_ref(), "item").ok_or_else(|| bad("use_item wants an item id"))? as u32;
     let caster = object_of(world, tag)?;
-    let target = match param_str(&params, "target") {
+    let target = match param_str(params.as_ref(), "target") {
         Some(t) => Some(object_of(world, t)?),
         None => None,
     };
-    let ability = param_i64(&params, "ability").map(|a| a as i32);
+    let ability = param_i64(params.as_ref(), "ability").map(|a| a as i32);
     let used = scripts(world, |rules, install, cache, talks| {
         crate::scripting::spending::use_item(rules, install, cache, talks, caster, item, target, ability, None)
     })?;
@@ -144,12 +144,12 @@ pub(super) fn use_item(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// ability, tag, learn} first puts a slot as SetQuickslot does (`paragon_core::gui::quickbar::set_quickslot`, on the
 /// bar shown).
 pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let o = match param_str(&params, "tag") {
+    let o = match param_str(params.as_ref(), "tag") {
         Some(t) => object_of(world, t)?,
         None => paragon_core::game::party::selection::controlled(rules::rules(world).party_state()),
     };
     scripts(world, |script, install, cache, talks| {
-        if let Some(set) = param(&params, "set") {
+        if let Some(set) = param(params.as_ref(), "set") {
             let int = |k: &str| set.get(k).and_then(Value::as_i64).map(|v| v as i32);
             let tag = set.get("tag").and_then(Value::as_str).unwrap_or("");
             // `learn`: the creature is given the ability first, through AddAbility (a test's spell, #340).
@@ -227,14 +227,14 @@ pub(super) fn quickbar(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 /// `attributes` [[attribute 1 to 6, points], ...], `abilities` [ids], `specializations` [ids]. With nothing to spend it
 /// answers the points left. Refused whole, with the reason, where any pick is not allowed.
 pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let creature = tagged(world, &params, "levelup")?;
+    let creature = tagged(world, params.as_ref(), "levelup")?;
     let ids = |name: &str| -> Vec<i32> {
-        param(&params, name)
+        param(params.as_ref(), name)
             .and_then(Value::as_array)
             .map(|a| a.iter().filter_map(Value::as_i64).map(|v| v as i32).collect())
             .unwrap_or_default()
     };
-    let attributes: Vec<(i32, i32)> = param(&params, "attributes")
+    let attributes: Vec<(i32, i32)> = param(params.as_ref(), "attributes")
         .and_then(Value::as_array)
         .map(|a| {
             a.iter()
@@ -277,12 +277,14 @@ pub(super) fn levelup(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
 /// `into` is a placeable, put into it (`Container.AcquireItem`). Answers the items moved and whether any failed (the
 /// panel's `Inventory.FlashFullOverlay`).
 pub(super) fn loot(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let container = param(&params, "container")
+    let container = param(params.as_ref(), "container")
         .map(|v| object_named(world, v))
         .transpose()?;
-    let item = param(&params, "item").map(|v| object_named(world, v)).transpose()?;
-    let selected = param_str(&params, "into") == Some("selected");
-    let into = match param(&params, "into") {
+    let item = param(params.as_ref(), "item")
+        .map(|v| object_named(world, v))
+        .transpose()?;
+    let selected = param_str(params.as_ref(), "into") == Some("selected");
+    let into = match param(params.as_ref(), "into") {
         Some(v) if !selected => Some(object_named(world, v)?),
         _ => None,
     };

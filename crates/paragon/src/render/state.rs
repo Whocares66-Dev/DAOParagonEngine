@@ -153,7 +153,7 @@ pub enum FadeMode {
 impl FadeMode {
     /// The blend every mode installs (ALPHABLENDENABLE 1, SRCBLEND SRCALPHA, DESTBLEND INVSRCALPHA): the alpha by the
     /// same factors, as Direct3D 9 blends it without SEPARATEALPHABLENDENABLE.
-    pub fn blend(self) -> BlendState {
+    pub fn blend() -> BlendState {
         let factor = BlendComponent {
             src_factor: BlendFactor::SrcAlpha,
             dst_factor: BlendFactor::OneMinusSrcAlpha,
@@ -180,7 +180,7 @@ impl Draw {
     /// state the mode sets (see [`FadeMode`]). Modes 1 and 3 have no user.
     pub fn faded(self, mode: FadeMode) -> Self {
         let faded = Self {
-            blend: Some(mode.blend()),
+            blend: Some(FadeMode::blend()),
             depth_write: mode.depth_write(self.depth_write),
             ..self
         };
@@ -707,7 +707,7 @@ mod tests {
     /// (0x0052DC0F-0x0052DC25), and no separate alpha blend: the alpha blends by the same factors, added.
     #[test]
     fn create_materials_0x0052d870_mode_2_blends_srcalpha_over_invsrcalpha() {
-        let blend = FadeMode::Tree.blend();
+        let blend = FadeMode::blend();
         assert_eq!((blend.color, blend.alpha), (OVER, OVER));
         let unblended = draw(&state(&[(ALPHA_BLEND_ENABLE, 0), (SRC_BLEND, 9), (DEST_BLEND, 8)]));
         assert_eq!(unblended.faded(FadeMode::Tree).blend, Some(blend));

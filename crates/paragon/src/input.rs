@@ -138,7 +138,7 @@ mod game_mode_explore {
         let install = crate::world::level::Install::of(world);
         let data = InstallData::of(install.as_deref());
         let rules = rules::rules_mut(world);
-        paragon_core::gui::explore_target_marker::update_selected_target_marker(rules, as_data(&data));
+        paragon_core::gui::explore_target_marker::update_selected_target_marker(rules, as_data(data.as_ref()));
         // The controlled creature's attack target kept as the pending target (+0xBC, 0x007130E4).
         rules.store_pending_target();
         if pausing {

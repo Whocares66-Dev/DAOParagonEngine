@@ -31,7 +31,7 @@ type PoseClip = paragon_core::game::effects::animation::PoseClip;
 /// A pose's clip, with its ability impacts read from the creature's clip file of the row.
 fn pose_clip(
     install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     row: i32,
     length: f32,
     repeat: bool,
@@ -65,7 +65,7 @@ pub(in crate::scripting) fn start_motion(
     orientation: paragon_core::math::Vec3,
     placed: Option<paragon_core::game::sync::Placement>,
 ) -> impl FnOnce(&mut World) + Send + 'static {
-    let gad = row_file(install, tree, performer, row)
+    let gad = row_file(install, *tree, performer, row)
         .and_then(|(file, _)| crate::creature::root_motion::gad(install, &file))
         .filter(|g| g.has_gob_anim());
     let end = paragon_core::game::sync::end_ms(placed.map_or(0.0, |p| p.percentage), (seconds * 1000.0) as i32);
@@ -102,7 +102,7 @@ pub(in crate::scripting) fn start_motion(
 pub(in crate::scripting) fn clip_step_seconds(
     install: &daolib_sys::Index,
     data: &InstallData,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     trees: &paragon_core::animation::trees::TreeSet,
     performer: &Performer,
     killer: Option<(i32, i32)>,
@@ -136,7 +136,7 @@ pub(in crate::scripting) fn clip_step_seconds(
 /// in time order; none for a creature with no clip for the row. Werewolf A's Overwhelm (`c_shka.tal_ovlm_en_w`, row
 /// 2019) has six (0.00, 0.60, 1.43, 1.90, 2.53, 3.13 s), its loop (2053) two a cycle (0.27, 0.77) and its exit (2054)
 /// two (0.23, 0.97).
-fn ability_impacts(install: &daolib_sys::Index, tree: &crate::world::level::ClipTree, row: i32) -> Vec<(f32, String)> {
+fn ability_impacts(install: &daolib_sys::Index, tree: crate::world::level::ClipTree, row: i32) -> Vec<(f32, String)> {
     install
         .anim_clip(tree.appearance, tree.gender, row)
         .map_or_else(Vec::new, |file| ability_impacts_of(install, &file))
@@ -311,7 +311,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         &mut p.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         row,
                     )
@@ -461,7 +461,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         &mut p.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         next,
                     )
@@ -488,7 +488,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         row: next,
                         step_end: (!repeat).then_some(now + length),
                         ending: None,
-                        clip: pose_clip(&install, tree, next, length, repeat, now),
+                        clip: pose_clip(&install, *tree, next, length, repeat, now),
                     });
                 } else if let Some(p) = performer.pose.as_mut() {
                     p.step_end = None;
@@ -600,7 +600,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                             &mut p.clip_assets,
                             graph,
                             rest,
-                            tree,
+                            *tree,
                             &mut performer,
                             animation,
                         ) else {
@@ -614,7 +614,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                                 &mut p.clip_assets,
                                 graph,
                                 rest,
-                                tree,
+                                *tree,
                                 &mut performer,
                                 r,
                             )
@@ -622,7 +622,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         });
                         let step_seconds = clip_step_seconds(
                             // 0x007A72E8
-                            &install, &data, tree, &trees, &performer, killer, animation, &lengths,
+                            &install, &data, *tree, &trees, &performer, killer, animation, &lengths,
                         );
                         Some(Some((node, length, step_seconds)))
                     }
@@ -733,7 +733,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                             row: animation,
                             step_end: (!repeat).then_some(now + length),
                             ending: None,
-                            clip: pose_clip(&install, tree, animation, length, repeat, now),
+                            clip: pose_clip(&install, *tree, animation, length, repeat, now),
                         });
                         debug!("{now:.2} s: object {object} shows effect {kind}: row {animation} ({length:.2} s)");
                     }
@@ -789,7 +789,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         &mut p.clip_assets,
                         graph,
                         rest,
-                        tree,
+                        *tree,
                         &mut performer,
                         end,
                     )
@@ -825,14 +825,14 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                             &mut p.clip_assets,
                             graph,
                             rest,
-                            tree,
+                            *tree,
                             &mut performer,
                             r,
                         )
                         .map(|c| c.1)
                     });
                     let step_seconds =
-                        clip_step_seconds(&install, &data, tree, &trees, &performer, killer, end, &lengths);
+                        clip_step_seconds(&install, &data, *tree, &trees, &performer, killer, end, &lengths);
                     let blend = if once.fades { TRANSITION_BLEND } else { Duration::ZERO };
                     transitions.play(&mut recorded, &mut player, end, node, blend);
                     p.commands.queue(start_motion(
@@ -851,7 +851,7 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         row: end,
                         step_end: None,
                         ending: Some(now + step_seconds),
-                        clip: pose_clip(&install, tree, end, length, false, now),
+                        clip: pose_clip(&install, *tree, end, length, false, now),
                     });
                     debug!("{now:.2} s: object {object} gets up: row {end} ({length:.2} s)");
                 } else {

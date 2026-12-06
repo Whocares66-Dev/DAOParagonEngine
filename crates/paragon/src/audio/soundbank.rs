@@ -373,7 +373,7 @@ impl SoundBank {
             }
             fsb::Codec::Mpeg => {
                 let bytes = bank.read(index).map_err(|e| e.to_string())?;
-                let (samples, rate, channels) = decode_mpeg(bytes)?;
+                let (samples, rate, channels) = decode_mpeg(bytes);
                 (samples, rate, channels, false)
             }
             _ => return Err(format!("{}#{index}: a codec not read ({:?})", wave.bank, sample.codec)),
@@ -395,14 +395,14 @@ impl SoundBank {
 }
 
 /// MPEG layer III frames decoded (rodio's decoder, symphonia under it) to 16-bit samples.
-pub fn decode_mpeg(bytes: Vec<u8>) -> Result<(Vec<i16>, u32, u16), String> {
+pub fn decode_mpeg(bytes: Vec<u8>) -> (Vec<i16>, u32, u16) {
     let _phase = daolib_sys::profile::phase("decode_mpeg");
     let decoder = AudioSource { bytes: bytes.into() }.decoder();
     let (rate, channels) = (decoder.sample_rate().get(), decoder.channels().get());
     let samples = decoder
         .map(|s| (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16)
         .collect();
-    Ok((samples, rate, channels))
+    (samples, rate, channels)
 }
 
 #[cfg(test)]

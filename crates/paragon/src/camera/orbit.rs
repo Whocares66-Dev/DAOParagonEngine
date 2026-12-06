@@ -29,7 +29,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 /// platform's own clip is set, else none); nothing when it is not held (+0x5E, 0x00414703).
 pub(crate) fn release_cursor(
     game: &mut GameCamera,
-    platform: &paragon_core::app::platform::Platform,
+    platform: paragon_core::app::platform::Platform,
     cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     let Some(clip) = platform.release_cursor(&mut game.cursor_held) else {
@@ -48,7 +48,7 @@ pub(crate) fn release_cursor(
 pub(super) fn hold_cursor(
     game: &mut GameCamera,
     hold: bool,
-    platform: &paragon_core::app::platform::Platform,
+    platform: paragon_core::app::platform::Platform,
     cursor: &mut Query<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
     if !hold {
@@ -93,7 +93,7 @@ mod tests {
         world
             .run_system_once(
                 move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
-                    hold_cursor(&mut game, hold, &platform, &mut cursor);
+                    hold_cursor(&mut game, hold, platform, &mut cursor);
                 },
             )
             .unwrap();
@@ -107,7 +107,7 @@ mod tests {
         world
             .run_system_once(
                 move |mut game: ResMut<GameCamera>, mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>| {
-                    release_cursor(&mut game, &platform, &mut cursor);
+                    release_cursor(&mut game, platform, &mut cursor);
                 },
             )
             .unwrap();

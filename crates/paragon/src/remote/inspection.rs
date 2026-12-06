@@ -10,9 +10,13 @@ use serde_json::{Value, json};
 
 /// Every creature of the script world placed in the area: id, tag, place, facing, its command
 /// under way and how many wait, its ambient state, whether it has a conversation.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let near = float3(param(&params, "near"));
-    let radius = param_f64(&params, "radius").map(|r| r as f32);
+    let near = float3(param(params.as_ref(), "near"));
+    let radius = param_f64(params.as_ref(), "radius").map(|r| r as f32);
     let mut placed = world.query::<(&Draws, Option<&crate::world::level::hero::Walker>)>();
     let listed: Vec<(u32, Option<f32>)> = placed
         .iter(world)
@@ -70,19 +74,19 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
 /// With `script`, its event script is set first (for trying a creature with another script), and
 /// with `appearance` its appearance, with `at` its place.
 pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let id = match (param_str(&params, "tag"), param_u64(&params, "id")) {
+    let id = match (param_str(params.as_ref(), "tag"), param_u64(params.as_ref(), "id")) {
         (Some(tag), _) => object_of(world, tag)?,
         (None, Some(id)) => id as u32,
         (None, None) => rules::rules(world).hero(),
     };
-    if let Some(script) = param_str(&params, "script")
+    if let Some(script) = param_str(params.as_ref(), "script")
         && let Some(o) = rules::rules_mut(world).script_state_mut(id)
     {
         o.script = script.to_owned();
     }
     // With `state` ({name: int}), those of its state are set first (combat_state, for trying a
     // creature's stance); only the combat record's words and the records' paths.
-    if let Some(Value::Object(states)) = param(&params, "state") {
+    if let Some(Value::Object(states)) = param(params.as_ref(), "state") {
         let script = rules::rules_mut(world);
         for (name, value) in states {
             if script.get(id).is_none() {
@@ -117,7 +121,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         }
     }
     // With `at` ([x, y, z], the game's), it is put there at once (for trying places, as the room visibility's).
-    if let Some(at) = float3(param(&params, "at")) {
+    if let Some(at) = float3(param(params.as_ref(), "at")) {
         let script = rules::rules_mut(world);
         if let Some(o) = script.place_mut(id) {
             o.position = paragon_core::math::Vec3::from_array(at);
@@ -125,7 +129,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         }
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).
-    if let Some(appearance) = param_i64(&params, "appearance")
+    if let Some(appearance) = param_i64(params.as_ref(), "appearance")
         && let Some(m) = rules::rules_mut(world).model_state_mut(id)
     {
         m.appearance = appearance as i32;
@@ -329,7 +333,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     let paused = rules::rules(world).paused();
     let frame = world.resource::<bevy::diagnostic::FrameCount>().0;
     // The plots first: a defined flag's read runs its script, which needs the world mutable.
-    let plots = match param(&params, "plots") {
+    let plots = match param(params.as_ref(), "plots") {
         None => None,
         Some(Value::Array(names)) => {
             let names: Vec<String> = names.iter().filter_map(Value::as_str).map(str::to_owned).collect();
@@ -431,7 +435,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     if let Some(plots) = plots {
         answer["plots"] = plots;
     }
-    if let Some(asked) = param(&params, "vars") {
+    if let Some(asked) = param(params.as_ref(), "vars") {
         let Some(asked) = asked.as_array() else {
             return Err(bad(
                 r#"snapshot: `vars` is [{"object": "module", "name": "...", "type": "int"}, ...]"#,
@@ -487,7 +491,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         }
         answer["vars"] = json!(vars);
     }
-    if let Some(path) = param_str(&params, "file") {
+    if let Some(path) = param_str(params.as_ref(), "file") {
         let text = serde_json::to_string_pretty(&answer).map_err(|e| bad(e.to_string()))?;
         std::fs::write(path, text + "\n")
             .map_err(|e| bad(format!("snapshot: `file`: {path} cannot be written: {e}")))?;
@@ -534,17 +538,17 @@ const LOG_PAGE: u64 = 200;
 pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
     let path = crate::log_json::path()
         .ok_or_else(|| bad("PARAGON_LOG_JSON names no file: the log is written as JSON lines only when it does"))?;
-    let text = |name: &str| param_str(&params, name).map(str::to_owned);
+    let text = |name: &str| param_str(params.as_ref(), name).map(str::to_owned);
     let level = match text("level") {
         Some(level) => Some(level.parse().map_err(|_| bad(format!("no log level {level}")))?),
         None => None,
     };
     let query = crate::log_json::Query {
-        since: param_u64(&params, "since").unwrap_or(0) as usize,
+        since: param_u64(params.as_ref(), "since").unwrap_or(0) as usize,
         level,
         target: text("target"),
         contains: text("contains"),
-        limit: param_u64(&params, "limit").unwrap_or(LOG_PAGE) as usize,
+        limit: param_u64(params.as_ref(), "limit").unwrap_or(LOG_PAGE) as usize,
     };
     let file = std::fs::File::open(&path).map_err(|e| bad(format!("{}: {e}", path.display())))?;
     let found = crate::log_json::query(std::io::BufReader::new(file), &query)
@@ -553,8 +557,12 @@ pub(super) fn log_lines(In(params): In<Option<Value>>) -> BrpResult {
 }
 
 /// The script trace since `after` (a line's number): events delivered and commands begun and ended.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn trace(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let after = param_u64(&params, "after").unwrap_or(0);
+    let after = param_u64(params.as_ref(), "after").unwrap_or(0);
     let trace = world.resource::<ScriptTrace>();
     let lines: Vec<Value> = trace
         .since(after)

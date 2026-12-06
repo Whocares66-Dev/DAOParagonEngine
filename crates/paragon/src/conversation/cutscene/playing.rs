@@ -59,7 +59,7 @@ pub(super) fn ani_hacks(install: &daolib_sys::Index) -> AniHacks {
 /// +0x45C is emptied, 0x007E3618; inferred that an empty one means those).
 pub(super) fn idle_clip(
     install: &daolib_sys::Index,
-    tree: &crate::world::level::ClipTree,
+    tree: crate::world::level::ClipTree,
     idle: &str,
 ) -> Option<String> {
     const ANIMATIONS: i32 = 0;

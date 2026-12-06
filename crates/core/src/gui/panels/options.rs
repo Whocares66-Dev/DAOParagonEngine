@@ -1555,12 +1555,12 @@ mod tests {
         o
     }
 
-    fn mode(width: u32, height: u32, windowed: bool) -> Option<DisplayChange> {
-        Some(DisplayChange::Mode(DisplayMode {
+    fn mode(width: u32, height: u32, windowed: bool) -> DisplayChange {
+        DisplayChange::Mode(DisplayMode {
             width,
             height,
             windowed,
-        }))
+        })
     }
 
     /// HandleMessage_CommitOptionsMessage 0x005E6B60 -> ApplyChangedOptions 0x005E1370: a FullScreen ticked on the
@@ -1574,7 +1574,7 @@ mod tests {
         o.set("VideoOptions.FullScreen", "1");
         assert_eq!(o.take_display_change(), None, "the tick alone applies nothing");
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+        assert_eq!(o.take_display_change(), Some(mode(1920, 1200, false)));
         assert_eq!(o.take_display_change(), None, "taken once");
         o.commit_options_message();
         assert_eq!(
@@ -1584,7 +1584,7 @@ mod tests {
         );
         o.set("VideoOptions.FullScreen", "0");
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1920, 1200, true));
+        assert_eq!(o.take_display_change(), Some(mode(1920, 1200, true)));
     }
 
     /// ApplyChangedOptions 0x005E1370: a resolution chosen and applied by the save (ApplyVideoSelections 0x005DEE10,
@@ -1596,7 +1596,7 @@ mod tests {
         let at = o.resolutions().iter().position(|r| *r == (1280, 720)).unwrap();
         o.set(SCREEN_RES_INDEX, &at.to_string());
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1280, 720, true));
+        assert_eq!(o.take_display_change(), Some(mode(1280, 720, true)));
     }
 
     /// ApplyChangedOptions 0x005E1370: with the mode unchanged, a changed UseVSync (0x005E24EE) or AntialiasingLevel
@@ -1623,7 +1623,7 @@ mod tests {
         o.set("VideoOptions.FullScreen", "1");
         o.set("VideoOptions.UseVSync", "0");
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+        assert_eq!(o.take_display_change(), Some(mode(1920, 1200, false)));
     }
 
     /// A save alone (the training modes' SetTrainingMode 0x00692E90 -> SaveToDragonAgeIni 0x005E6280) runs no
@@ -1654,10 +1654,10 @@ mod tests {
         let mut o = shown();
         o.toggle_full_screen();
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1920, 1200, false));
+        assert_eq!(o.take_display_change(), Some(mode(1920, 1200, false)));
         o.toggle_full_screen();
         o.commit_options_message();
-        assert_eq!(o.take_display_change(), mode(1920, 1200, true));
+        assert_eq!(o.take_display_change(), Some(mode(1920, 1200, true)));
     }
 
     /// InitializeGraphics 0x0040E4F0 (0x0040E588-0x0040E5B0): the start's mode is the options' FullScreen (+0x410),

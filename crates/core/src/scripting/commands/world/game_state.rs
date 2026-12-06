@@ -10,6 +10,14 @@ use std::sync::Arc;
 /// The microseconds of a millisecond, by which the real clock's reading is made `GetTickCount`'s unit.
 const MICROSECONDS_PER_MS: i64 = 1000;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     pub(crate) fn command_to_string(&self, m: &mut Machine) -> Result<(), String> {
         // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters;

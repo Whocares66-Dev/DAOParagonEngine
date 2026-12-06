@@ -244,9 +244,9 @@ mod tests {
 
     fn kinds(b: &mut Gff4) -> Kinds {
         Kinds {
-            gob: b.template(b"GOB ", &[CHILD_LIST]),
+            gob: b.template(*b"GOB ", &[CHILD_LIST]),
             lamp: b.template(
-                b"nplt",
+                *b"nplt",
                 &[
                     CHILD_LIST,
                     (NODE_NAME, STRING, 0),
@@ -257,22 +257,22 @@ mod tests {
                 ],
             ),
             ambient: b.template(
-                b"nalt",
+                *b"nalt",
                 &[CHILD_LIST, (NODE_NAME, STRING, 0), (AMBIENT_COLOUR, COLOR, 0)],
             ),
-            probe: b.template(b"nlpr", &[CHILD_LIST, (NODE_NAME, STRING, 0)]),
-            cube: b.template(b"nrfl", &[(PROBE_CUBE, STRING, 0)]),
+            probe: b.template(*b"nlpr", &[CHILD_LIST, (NODE_NAME, STRING, 0)]),
+            cube: b.template(*b"nrfl", &[(PROBE_CUBE, STRING, 0)]),
             irradiance: b.template(
-                b"nirr",
+                *b"nirr",
                 &[
                     (IRRADIANCE_FILE, STRING, 0),
                     (IRRADIANCE_RED, MATRIX, 0),
                     (IRRADIANCE_RED + 2, MATRIX, 0),
                 ],
             ),
-            trsl: b.template(b"trsl", &[(TRANSLATION, VECTOR3, 0)]),
-            rota: b.template(b"rota", &[(ROTATION, QUATERNION, 0)]),
-            group: b.template(b"grup", &[CHILD_LIST]),
+            trsl: b.template(*b"trsl", &[(TRANSLATION, VECTOR3, 0)]),
+            rota: b.template(*b"rota", &[(ROTATION, QUATERNION, 0)]),
+            group: b.template(*b"grup", &[CHILD_LIST]),
         }
     }
 
@@ -285,7 +285,7 @@ mod tests {
     /// A layout: a `"GOB "` holding a lamp at (1, 2, 3), two ambient lights, a probe with its cube and its red and blue
     /// irradiance, and a group at (10, 0, 0) turned a half turn about z holding a second lamp at (1, 0, 0) of it.
     fn layout() -> Vec<u8> {
-        let mut b = Gff4::new(b"MMH ");
+        let mut b = Gff4::new(*b"MMH ");
         let k = kinds(&mut b);
         let gob = b.add(k.gob);
         let lamp = b.add(k.lamp);
@@ -388,7 +388,7 @@ mod tests {
     /// A node that holds itself shall be walked no deeper than [`NODES_DEEP`], one lamp a level.
     #[test]
     fn a_node_that_holds_itself_is_walked_to_a_bound() {
-        let mut b = Gff4::new(b"MMH ");
+        let mut b = Gff4::new(*b"MMH ");
         let k = kinds(&mut b);
         let gob = b.add(k.gob);
         let group = b.add(k.group);
@@ -403,7 +403,7 @@ mod tests {
     #[test]
     fn a_short_file_is_refused() {
         assert!(read(&layout()[..40]).is_err());
-        let mut b = Gff4::new(b"MMH ");
+        let mut b = Gff4::new(*b"MMH ");
         let k = kinds(&mut b);
         b.add(k.gob);
         assert_eq!(read(&b.bytes()).expect("lights"), Lights::default());

@@ -320,17 +320,17 @@ pub(crate) mod tests {
     pub(crate) const GENERIC_REFS: u16 = LIST | REFERENCE;
 
     impl Builder {
-        pub(crate) fn new(file_type: &[u8; 4], type_version: &[u8; 4]) -> Self {
+        pub(crate) fn new(file_type: [u8; 4], type_version: [u8; 4]) -> Self {
             Self {
-                file_type: *file_type,
-                type_version: *type_version,
+                file_type,
+                type_version,
                 templates: Vec::new(),
                 data: Vec::new(),
             }
         }
 
         /// Adds a template of fields (label, type or template, flags) and gives its index.
-        pub(crate) fn template(&mut self, label: &[u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
+        pub(crate) fn template(&mut self, label: [u8; 4], fields: &[(u32, u16, u16)]) -> u16 {
             let mut offset = 0;
             let mut laid = Vec::new();
             for &(field, kind, flags) in fields {
@@ -343,7 +343,7 @@ pub(crate) mod tests {
                     gff4::primitive_size(kind) as u32
                 };
             }
-            self.templates.push((*label, laid, offset));
+            self.templates.push((label, laid, offset));
             (self.templates.len() - 1) as u16
         }
 
@@ -502,9 +502,9 @@ pub(crate) mod tests {
     /// The templates of a plot file: the top struct, a plot, a flag and an assist.
     fn shapes(b: &mut Builder) -> (u16, u16, u16, u16) {
         // Templates refer to one another by index: the top is 0, the plot 1, the flag 2, the assist 3.
-        let top = b.template(b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
+        let top = b.template(*b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
         let plot = b.template(
-            b"PLOT",
+            *b"PLOT",
             &[
                 (TEMPLATE_RES_REF, STRING, 0),
                 (GUID, STRING, 0),
@@ -522,7 +522,7 @@ pub(crate) mod tests {
             ],
         );
         let flag = b.template(
-            b"FLAG",
+            *b"FLAG",
             &[
                 (FLAG_ID, S32, 0),
                 (FLAG_NAME, STRING, 0),
@@ -532,13 +532,13 @@ pub(crate) mod tests {
                 (ASSISTS, 3, STRUCT_REFS),
             ],
         );
-        let assist = b.template(b"ASST", &[(ASSIST_TAG, STRING, 0), (ASSIST_ADVANCES, U8, 0)]);
+        let assist = b.template(*b"ASST", &[(ASSIST_TAG, STRING, 0), (ASSIST_ADVANCES, U8, 0)]);
         (top, plot, flag, assist)
     }
 
     /// A plot file of one plot, its stored state, two flags (one stored and set, one defined) and an assist.
     fn one_plot() -> Vec<u8> {
-        let mut b = Builder::new(b"PLTS", b"V1.0");
+        let mut b = Builder::new(*b"PLTS", *b"V1.0");
         let (top, plot, flag, assist) = shapes(&mut b);
         let root = b.add(top);
         let p = b.add(plot);
@@ -647,11 +647,11 @@ pub(crate) mod tests {
     fn every_plot_of_the_list_is_read_and_a_flag_without_a_number_is_flag_zero() {
         // The top's plots are a generic list, so its two plots may be of two templates: the second's flags are of a
         // template without a number.
-        let mut b = Builder::new(b"PLTS", b"V1.0");
-        let top = b.template(b"PLTS", &[(PLOTS, GENERIC, GENERIC_REFS)]);
-        let plain = b.template(b"PLOT", &[(GUID, STRING, 0)]);
-        let bare = b.template(b"FLAG", &[(FLAG_NAME, STRING, 0)]);
-        let with_flags = b.template(b"PLOT", &[(GUID, STRING, 0), (FLAGS, bare, STRUCT_REFS)]);
+        let mut b = Builder::new(*b"PLTS", *b"V1.0");
+        let top = b.template(*b"PLTS", &[(PLOTS, GENERIC, GENERIC_REFS)]);
+        let plain = b.template(*b"PLOT", &[(GUID, STRING, 0)]);
+        let bare = b.template(*b"FLAG", &[(FLAG_NAME, STRING, 0)]);
+        let with_flags = b.template(*b"PLOT", &[(GUID, STRING, 0), (FLAGS, bare, STRUCT_REFS)]);
         let root = b.add(top);
         let first = b.add(plain);
         let second = b.add(with_flags);
@@ -676,9 +676,9 @@ pub(crate) mod tests {
     /// U32 reads as the S32 it is taken for.
     #[test]
     fn a_number_is_read_by_its_slot_whatever_its_type() {
-        let mut b = Builder::new(b"PLTS", b"V1.0");
-        let top = b.template(b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
-        let plot = b.template(b"PLOT", &[(PRIORITY, U32, 0), (ALLOW_PAUSING, S32, 0)]);
+        let mut b = Builder::new(*b"PLTS", *b"V1.0");
+        let top = b.template(*b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
+        let plot = b.template(*b"PLOT", &[(PRIORITY, U32, 0), (ALLOW_PAUSING, S32, 0)]);
         let root = b.add(top);
         let p = b.add(plot);
         b.list(root, PLOTS, &[p.offset]);
@@ -701,9 +701,9 @@ pub(crate) mod tests {
         for cut in 0..good.len() {
             let _ = plots(&good[..cut]);
         }
-        let mut b = Builder::new(b"PLTS", b"V1.0");
-        let top = b.template(b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
-        b.template(b"PLOT", &[(GUID, STRING, 0)]);
+        let mut b = Builder::new(*b"PLTS", *b"V1.0");
+        let top = b.template(*b"PLTS", &[(PLOTS, 1, STRUCT_REFS)]);
+        b.template(*b"PLOT", &[(GUID, STRING, 0)]);
         let root = b.add(top);
         b.list(root, PLOTS, &[]);
         let mut bytes = b.bytes();

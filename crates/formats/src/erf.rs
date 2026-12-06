@@ -47,10 +47,10 @@ pub const ENTRY_SIZE_V22: usize = 76;
 const NAME_UNITS: usize = 32;
 const NAME_SIZE: usize = NAME_UNITS * 2;
 
-const MAGIC_V20: [u8; MAGIC_SIZE] = magic(b"ERF V2.0");
-const MAGIC_V22: [u8; MAGIC_SIZE] = magic(b"ERF V2.2");
+const MAGIC_V20: [u8; MAGIC_SIZE] = magic(*b"ERF V2.0");
+const MAGIC_V22: [u8; MAGIC_SIZE] = magic(*b"ERF V2.2");
 
-const fn magic(text: &[u8; 8]) -> [u8; MAGIC_SIZE] {
+const fn magic(text: [u8; 8]) -> [u8; MAGIC_SIZE] {
     let mut out = [0; MAGIC_SIZE];
     let mut i = 0;
     while i < 8 {

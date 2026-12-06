@@ -1333,15 +1333,15 @@ mod tests {
         }
     }
 
-    fn rows(rows: &[(&str, &str)]) -> Option<Vec<(String, String)>> {
-        Some(rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect())
+    fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+        rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect()
     }
 
     /// `RefreshHeroes(1)` (0x006CFB60, run by `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 at 0x006D08A6;
     /// the plain list, `RefreshHeroes(0)`, has no module and keeps every hero), each row's doc its reading.
     #[test]
     fn refresh_heroes_0x006cfb60_leaves_out_the_heroes_the_module_played_forbids() {
-        let drk = rows(&[("OTHER", "x_"), (" DAO_PRC_DRK ", "drk_, dao_")]);
+        let drk = Some(rows(&[("OTHER", "x_"), (" DAO_PRC_DRK ", "drk_, dao_")]));
         // (what the row shows, modules, overrides, the module played, the table, left out)
         let cases = [
             // The module-list test after 0x006D0075: a hero whose newest save's module list holds the module being
@@ -1447,7 +1447,7 @@ mod tests {
                 "q;",
                 "SP;",
                 Some("M"),
-                rows(&[("\tM ", "SP")]),
+                Some(rows(&[("\tM ", "SP")])),
                 false,
             ),
             (
@@ -1455,7 +1455,7 @@ mod tests {
                 "q;",
                 "sp;",
                 Some("M"),
-                rows(&[("\tM ", "SP")]),
+                Some(rows(&[("\tM ", "SP")])),
                 true,
             ),
             (
@@ -1463,7 +1463,7 @@ mod tests {
                 "m;",
                 "SP;",
                 Some("m"),
-                rows(&[("\tM ", "SP")]),
+                Some(rows(&[("\tM ", "SP")])),
                 true,
             ),
             (
@@ -1471,7 +1471,7 @@ mod tests {
                 "q;",
                 "x;",
                 Some("m"),
-                rows(&[("\tM ", "SP")]),
+                Some(rows(&[("\tM ", "SP")])),
                 false,
             ),
             // 0x006CFE60..0x006CFF20: every row of the module adds its pieces to the one allowed list (Split appends),
@@ -1481,7 +1481,7 @@ mod tests {
                 "q;",
                 "a; b;d ;",
                 Some("m"),
-                rows(&[("m", "a"), ("n", "c"), ("m", " b ,d")]),
+                Some(rows(&[("m", "a"), ("n", "c"), ("m", " b ,d")])),
                 false,
             ),
             (
@@ -1489,7 +1489,7 @@ mod tests {
                 "q;",
                 "a;c;",
                 Some("m"),
-                rows(&[("m", "a"), ("n", "c"), ("m", " b ,d")]),
+                Some(rows(&[("m", "a"), ("n", "c"), ("m", " b ,d")])),
                 true,
             ),
             // 0x006D006F: a module with a row skips the module-list test, so a hero whose module list holds the module
@@ -1499,7 +1499,7 @@ mod tests {
                 "m;",
                 "SP;",
                 Some("m"),
-                rows(&[("m", "SP")]),
+                Some(rows(&[("m", "SP")])),
                 false,
             ),
             ("no table: the list test", "m;", "SP;", Some("m"), None, true),
@@ -1511,7 +1511,7 @@ mod tests {
                 "single player;",
                 ";SP;;X;",
                 Some("m"),
-                rows(&[("m", "SP,,X,")]),
+                Some(rows(&[("m", "SP,,X,")])),
                 false,
             ),
             (
@@ -1519,7 +1519,7 @@ mod tests {
                 "single player;",
                 ";SP;;Y;",
                 Some("m"),
-                rows(&[("m", "SP,,X,")]),
+                Some(rows(&[("m", "SP,,X,")])),
                 true,
             ),
             (
@@ -1527,7 +1527,7 @@ mod tests {
                 "single player;",
                 "SP,X;",
                 Some("m"),
-                rows(&[("m", "SP,,X,")]),
+                Some(rows(&[("m", "SP,,X,")])),
                 true,
             ),
             (
@@ -1535,7 +1535,7 @@ mod tests {
                 "single player;",
                 "SP;",
                 Some("m"),
-                rows(&[("m", "SP;X")]),
+                Some(rows(&[("m", "SP;X")])),
                 true,
             ),
             (
@@ -1543,7 +1543,7 @@ mod tests {
                 "single player;",
                 "",
                 Some("m"),
-                rows(&[("m", "SP;X")]),
+                Some(rows(&[("m", "SP;X")])),
                 false,
             ),
         ];
@@ -1692,15 +1692,19 @@ mod tests {
             SINGLE_PLAYER_TAG
         );
         assert_eq!(module_override_tag("dao_prc_drk", None), "");
-        let other = rows(&[("other", "x")]);
+        let other = Some(rows(&[("other", "x")]));
         assert_eq!(
             module_override_tag(SINGLE_PLAYER_MODULE, other.as_deref()),
             SINGLE_PLAYER_TAG
         );
         assert_eq!(module_override_tag("none", other.as_deref()), "");
-        let table = rows(&[(" DAO_PRC_DRK\t", "drk"), ("dao_prc_drk", "drk2"), ("other", "x")]);
+        let table = Some(rows(&[
+            (" DAO_PRC_DRK\t", "drk"),
+            ("dao_prc_drk", "drk2"),
+            ("other", "x"),
+        ]));
         assert_eq!(module_override_tag("dao_prc_drk", table.as_deref()), "drk2");
-        let table = rows(&[(" DAO_PRC_DRK\t", "drk")]);
+        let table = Some(rows(&[(" DAO_PRC_DRK\t", "drk")]));
         assert_eq!(
             module_override_tag("dao_prc_drk", table.as_deref()),
             "drk",
@@ -1711,7 +1715,7 @@ mod tests {
             "",
             "the module's name is not trimmed"
         );
-        let table = rows(&[("Single Player", "ovr")]);
+        let table = Some(rows(&[("Single Player", "ovr")]));
         assert_eq!(module_override_tag(SINGLE_PLAYER_MODULE, table.as_deref()), "ovr");
     }
 

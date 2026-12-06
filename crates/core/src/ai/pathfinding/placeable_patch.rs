@@ -62,7 +62,6 @@ impl WalkGrid {
     /// user. The two other spots are the centre moved along the facing, turned to the line's side, by InteractRadius +
     /// PersonalSpace + 0.5 + its alignment with the line (`|facing . line|`) and back the other way, no door extra.
     fn get_patch_use_spot(
-        &self,
         patch: &WalkPatch,
         at: Vec2,
         facing: Vec2,
@@ -173,7 +172,7 @@ impl WalkGrid {
         probe: &SafeProbe,
     ) -> Option<Vec2> {
         let (answer, half_diagonal_squared) = match patch {
-            Some(patch) => self.get_patch_use_spot(patch, at.xy(), facing, user.xy(), user.z - at.z, ring),
+            Some(patch) => Self::get_patch_use_spot(patch, at.xy(), facing, user.xy(), user.z - at.z, ring),
             // No patch: GetPatchUseSpot answers 0 before it writes the half diagonal (0x0074DFB0), which stays 0.
             None => (PatchUseSpot::Ring, 0.0),
         };

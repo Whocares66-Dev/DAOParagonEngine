@@ -66,11 +66,17 @@ fn the_replies_offered_are_the_worded_ones_fast_path_first() {
         assert_eq!(offered_replies(available, ambient, info), offered, "{case}");
     }
     // As played: worded reply 1, empty 2, fast-path 3, and 4 whose condition fails.
-    let mut fast = reply(13, &[]);
+    let mut fast = Some(reply(13, &[]));
     fast.as_mut().unwrap().fast_path = true;
-    let mut hidden = reply(14, &[]);
+    let mut hidden = Some(reply(14, &[]));
     hidden.as_mut().unwrap().condition = script("no");
-    let lines = vec![npc(10, &[1, 2, 3, 4]), reply(11, &[]), reply(0, &[]), fast, hidden];
+    let lines = vec![
+        Some(npc(10, &[1, 2, 3, 4])),
+        Some(reply(11, &[])),
+        Some(reply(0, &[])),
+        fast,
+        hidden,
+    ];
     let mut s = Stage::new(file(lines, &[0]));
     s.book.returns.insert("no", 0);
     s.begin();
@@ -146,7 +152,7 @@ fn the_replies_come_at_the_lines_length_less_the_lead() {
     assert!(!timer.tick(0.5));
     assert!(timer.tick(0.5));
     // As played: a voice of 1.0 s, offered by 0.8 s and not at 0.5 s.
-    let mut s = Stage::new(file(vec![npc(10, &[1]), reply(11, &[])], &[0]));
+    let mut s = Stage::new(file(vec![Some(npc(10, &[1])), Some(reply(11, &[]))], &[0]));
     s.begin();
     s.voice(Some(1.0));
     s.update(0.5);
@@ -196,7 +202,7 @@ fn a_finished_cut_offers_its_lines_replies_at_once() {
 /// never on a click. [Update 0x0068DDD0; HandleMessage_SelectResponseMessage 0x0068D050]
 #[test]
 fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
-    let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[])];
+    let lines = vec![Some(npc(10, &[1])), Some(reply(0, &[2])), Some(npc(12, &[]))];
     let mut s = Stage::new(file(lines, &[0]));
     s.begin();
     s.voice(Some(2.0));
@@ -214,7 +220,12 @@ fn a_voiced_lines_lone_continue_is_taken_when_its_voice_ends() {
 /// [Update 0x0068DDD0: +0x258 = 1.0 at 0x0068DF4A and 0x0068DEA4; HandleMessage_SelectResponseMessage 0x0068D050]
 #[test]
 fn a_reply_is_refused_for_a_second_after_a_continue_taken_by_itself() {
-    let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[3]), reply(13, &[])];
+    let lines = vec![
+        Some(npc(10, &[1])),
+        Some(reply(0, &[2])),
+        Some(npc(12, &[3])),
+        Some(reply(13, &[])),
+    ];
     let mut s = Stage::new(file(lines, &[0]));
     s.begin();
     s.voice(Some(2.0));
@@ -244,7 +255,7 @@ fn a_no_voice_lines_continue_waits_for_its_click() {
     for (case, no_vo, cut, waits) in cases {
         assert_eq!(continue_waits_for_click(no_vo, cut), waits, "{case}");
     }
-    let mut quiet = npc(10, &[]);
+    let mut quiet = Some(npc(10, &[]));
     quiet.as_mut().unwrap().no_vo_in_game = true;
     let mut s = Stage::new(file(vec![quiet], &[0]));
     s.begin();
@@ -263,7 +274,7 @@ fn a_no_voice_lines_continue_waits_for_its_click() {
 /// next update. [HandleMessage_SkipDialogMessage 0x0068DC10: 0x0068DCE6]
 #[test]
 fn a_skip_offers_the_replies_at_once_and_takes_a_continue() {
-    let lines = vec![npc(10, &[1]), reply(0, &[2]), npc(12, &[])];
+    let lines = vec![Some(npc(10, &[1])), Some(reply(0, &[2])), Some(npc(12, &[]))];
     let mut s = Stage::new(file(lines, &[0]));
     s.begin();
     s.voice(Some(5.0));

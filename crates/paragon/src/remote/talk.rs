@@ -14,16 +14,16 @@ use serde_json::{Value, json};
 /// MOUSE_TURNS_HUMAN line makes `bhm600cr_mouse_human` the speaker, #109) is not: the speaker falls back to
 /// the owner, as the engine's inactive-speaker rule has it.
 pub(super) fn talk(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    let tag = param_str(&params, "tag").ok_or_else(|| bad("talk wants a tag"))?;
+    let tag = param_str(params.as_ref(), "tag").ok_or_else(|| bad("talk wants a tag"))?;
     let object = object_of(world, tag)?;
-    let file = match param_str(&params, "file") {
+    let file = match param_str(params.as_ref(), "file") {
         Some(f) => f.to_owned(),
         None => paragon_core::conversation::asking::conversation_resref(rules::rules(world), object)
             .map(str::to_owned)
             .ok_or_else(|| bad(format!("{tag} has no conversation")))?,
     };
     // With `line`, the conversation opens at that line, its conditions not asked.
-    if let Some(at) = param_u64(&params, "line") {
+    if let Some(at) = param_u64(params.as_ref(), "line") {
         world
             .resource_mut::<crate::conversation::dialogue::open_conversation::OpenAt>()
             .0 = Some(at as u32);
@@ -60,7 +60,7 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
             "unknown parameter `{other}`: the reply to choose is `reply`, from 1"
         )));
     }
-    let reply = param_u64(&params, "reply").map(|r| r as usize);
+    let reply = param_u64(params.as_ref(), "reply").map(|r| r as usize);
     if !world.resource::<Dialogue>().is_playing() {
         return Err(bad("no conversation is playing"));
     }
@@ -87,19 +87,23 @@ pub(super) fn choose(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
 /// The cutscene playing: its name, time, run time, whether it is a line's and has ended. With
 /// `name`, that cutscene is loaded as a script's LoadCutscene loads one (no replacements); with
 /// `skip` true, it is skipped as Space skips it.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    if let Some(name) = param_str(&params, "name") {
+    if let Some(name) = param_str(params.as_ref(), "name") {
         rules::rules_mut(world).ask_cutscene(name.to_owned(), Vec::new());
         return Ok(json!({ "loading": name }));
     }
     let held = replies_held(world);
     let mut cutscenes = world.resource_mut::<crate::conversation::cutscene::Cutscenes>();
-    if param_bool(&params, "skip") == Some(true) {
+    if param_bool(params.as_ref(), "skip") == Some(true) {
         cutscenes.skip = true;
     }
     let mut status = cutscene_status(&cutscenes, held);
     // With `actors` true, each actor's place as of the time shown, and the camera's actor.
-    if param_bool(&params, "actors") == Some(true)
+    if param_bool(params.as_ref(), "actors") == Some(true)
         && let Some(playing) = &cutscenes.playing
         && let Value::Object(map) = &mut status
     {
@@ -116,14 +120,18 @@ pub(super) fn cutscene(In(params): In<Option<Value>>, world: &mut World) -> BrpR
 
 /// The movie playing (issue #94): its name, the seconds into it, its length and the queue behind it. With `name`, that
 /// movie is played as the script command PlayMovie plays one; with `skip` true, it is skipped as Space skips it.
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a remote method's handler, registered with Bevy's remote plugin, answers a BrpResult whether or not it can fail"
+)]
 pub(super) fn movie(In(params): In<Option<Value>>, world: &mut World) -> BrpResult {
-    if let Some(name) = param_str(&params, "name") {
+    if let Some(name) = param_str(params.as_ref(), "name") {
         let script = rules::rules_mut(world);
         // Queued and filed as PlayMovie does it (ForScript_PlayMovie 0x006DC680).
         script.play_movie(name);
     }
     let mut movies = world.resource_mut::<crate::ui::video::Movies>();
-    if param_bool(&params, "skip") == Some(true) {
+    if param_bool(params.as_ref(), "skip") == Some(true) {
         movies.skip = true;
     }
     Ok(match movies.status() {

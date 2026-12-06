@@ -7,6 +7,10 @@ use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     // DialogIsAmbient (0x0065DC00): the client app's +0x214, which the conversation's last action or condition set.
     pub(crate) fn dialog_is_ambient(&self, m: &mut Machine) -> Result<(), String> {

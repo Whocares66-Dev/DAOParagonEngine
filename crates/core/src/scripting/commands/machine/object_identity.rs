@@ -7,6 +7,10 @@ use crate::scripting::strings::text;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "a script command's handler answers a Result, the handler table's slot type, whether or not it can fail"
+)]
 impl Functions<'_> {
     pub(in crate::scripting::commands) fn get_object_active(&self, m: &mut Machine, args: u8) -> Result<(), String> {
         // GetObjectActive is `GetObjectProperty` (0x00668A20) with the property 0x8D: the object is asked of

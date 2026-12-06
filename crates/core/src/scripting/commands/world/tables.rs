@@ -949,11 +949,8 @@ mod tests {
     }
 
     /// The array of `ids` as GETTEAM pushes it, above [`BENEATH`].
-    fn objects(ids: &[u32]) -> Option<Vec<Value>> {
-        Some(vec![
-            I(BENEATH),
-            Value::array(OBJECTS, ids.iter().map(|&o| O(o)).collect()),
-        ])
+    fn objects(ids: &[u32]) -> Vec<Value> {
+        vec![I(BENEATH), Value::array(OBJECTS, ids.iter().map(|&o| O(o)).collect())]
     }
 
     /// 0x0066E5C9-0x0066E5D6: with one argument only the team is popped, the type staying the creature's (6,
@@ -966,7 +963,7 @@ mod tests {
         join_team(&mut w, p, 7);
         join_team(&mut w, c, 7);
         let got = get_team(&mut w, &[I(7), I(99)], 1).unwrap();
-        let mut want = objects(&[c]).unwrap();
+        let mut want = objects(&[c]);
         want.insert(1, I(99));
         assert_eq!(got, want);
     }
@@ -983,9 +980,9 @@ mod tests {
         let (creature_bit, placeable_bit) = (ObjectType::Creature.bit(), ObjectType::Placeable.bit());
         let (high, low) = if placeable_bit > creature_bit { (p, c) } else { (c, p) };
         let both = creature_bit | placeable_bit;
-        assert_eq!(get_team(&mut w, &[I(7), I(both)], 2), objects(&[high]));
+        assert_eq!(get_team(&mut w, &[I(7), I(both)], 2), Some(objects(&[high])));
         let low_bit = creature_bit.min(placeable_bit);
-        assert_eq!(get_team(&mut w, &[I(7), I(low_bit | 1)], 2), objects(&[low]));
+        assert_eq!(get_team(&mut w, &[I(7), I(low_bit | 1)], 2), Some(objects(&[low])));
     }
 
     /// 0x0066E5F0-0x0066E608: the log of 0 or of a negative mask truncates to INT_MIN, a type nothing has: empty.
@@ -995,7 +992,7 @@ mod tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         join_team(&mut w, c, 7);
         for mask in [0, -1, i32::MIN] {
-            assert_eq!(get_team(&mut w, &[I(7), I(mask)], 2), objects(&[]), "{mask}");
+            assert_eq!(get_team(&mut w, &[I(7), I(mask)], 2), Some(objects(&[])), "{mask}");
         }
     }
 
@@ -1005,8 +1002,8 @@ mod tests {
         let (mut w, area) = world();
         let _never_joined = creature(&mut w, area, 0, Vec3::ZERO);
         let creature_bit = ObjectType::Creature.bit();
-        assert_eq!(get_team(&mut w, &[I(-1), I(creature_bit)], 2), objects(&[]));
-        assert_eq!(get_team(&mut w, &[I(-1)], 1), objects(&[]));
+        assert_eq!(get_team(&mut w, &[I(-1), I(creature_bit)], 2), Some(objects(&[])));
+        assert_eq!(get_team(&mut w, &[I(-1)], 1), Some(objects(&[])));
     }
 
     /// 0x0066E631: the area searched is the module's current one, the controlled creature's, not the caller's: moving

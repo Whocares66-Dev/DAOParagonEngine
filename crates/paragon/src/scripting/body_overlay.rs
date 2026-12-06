@@ -172,7 +172,7 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
                 &mut clip_assets,
                 graph,
                 rest,
-                tree,
+                *tree,
                 &mut performer,
                 ROW,
             );

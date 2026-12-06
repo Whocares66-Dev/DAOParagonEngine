@@ -100,12 +100,14 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     // each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
-        let (Some(o), Some(appearance)) = (rules.drawn(drawn), rules.drawn_model_state(drawn).map(|m| m.appearance))
-        else {
+        let (Some(o), Some(appearance)) = (
+            rules.drawn(*drawn),
+            rules.drawn_model_state(*drawn).map(|m| m.appearance),
+        ) else {
             continue;
         };
         let object = o.id;
-        let Some(placeable) = rules.drawn_placeable(drawn) else {
+        let Some(placeable) = rules.drawn_placeable(*drawn) else {
             continue;
         };
         let Some((asked, look)) = placeable.look() else {

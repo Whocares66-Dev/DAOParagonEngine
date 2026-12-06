@@ -67,7 +67,7 @@ impl Rules<'_, '_> {
 
     /// The object a drawing draws, read off the object's entity its [`Draws`](super::objects::Draws) names: what a
     /// drawing reaches its object by, with no id looked up (its id is the object's `id`).
-    pub(crate) fn drawn(&self, draws: &super::objects::Draws) -> Option<&Object> {
+    pub(crate) fn drawn(&self, draws: super::objects::Draws) -> Option<&Object> {
         self.objects.get(draws.0).ok()
     }
 
@@ -83,7 +83,7 @@ impl Rules<'_, '_> {
 
     /// The model state of the object a drawing draws, read off the object's entity its
     /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object.
-    pub(crate) fn drawn_model_state(&self, draws: &super::objects::Draws) -> Option<&ModelState> {
+    pub(crate) fn drawn_model_state(&self, draws: super::objects::Draws) -> Option<&ModelState> {
         self.models.get(draws.0).ok()
     }
 
@@ -96,7 +96,7 @@ impl Rules<'_, '_> {
     /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
     pub(crate) fn drawn_creature(
         &self,
-        draws: &super::objects::Draws,
+        draws: super::objects::Draws,
     ) -> Option<&paragon_core::game::combat::CreatureData> {
         self.creatures.get(draws.0).ok()
     }
@@ -105,7 +105,7 @@ impl Rules<'_, '_> {
     /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
     pub(crate) fn drawn_placeable(
         &self,
-        draws: &super::objects::Draws,
+        draws: super::objects::Draws,
     ) -> Option<&paragon_core::world::objects::placeable::Placeable> {
         self.placeables.get(draws.0).ok()
     }

@@ -285,7 +285,7 @@ impl MultiMove {
         self.goal = self.places[self.current];
         let answer = mover.move_update(self, MOVE_WALK);
         if last || self.searching {
-            return self.finish(mover, answer);
+            return Self::finish(mover, answer);
         }
         let place = self.places[self.current];
         let mut radius = self.radius;
@@ -320,7 +320,7 @@ impl MultiMove {
     }
 
     /// The run's end with the move update's answer: any answer but 0 lets the alternate path go.
-    fn finish<M: Mover>(&self, mover: &mut M, answer: i32) -> i32 {
+    fn finish<M: Mover>(mover: &mut M, answer: i32) -> i32 {
         if answer != 0 {
             mover.slots().free_alternate();
         }
@@ -345,10 +345,10 @@ impl MultiMove {
             ready = true;
             self.ahead_ready = true;
         } else if self.current != before || !ready {
-            return self.finish(mover, answer);
+            return Self::finish(mover, answer);
         }
         if ahead >= count {
-            return self.finish(mover, answer);
+            return Self::finish(mover, answer);
         }
         self.ahead = ahead;
         self.new_goal = fresh;

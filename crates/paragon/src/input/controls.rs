@@ -597,10 +597,10 @@ fn body_capsules(
 
 /// The script object `drawn` draws where it is an active creature: the only objects the pick's creature shapes are
 /// made for.
-fn active_creature<'w>(
-    w: &'w paragon_core::world::World,
-    drawn: &Draws,
-) -> Option<&'w paragon_core::world::state::object::Object> {
+fn active_creature(
+    w: &paragon_core::world::World,
+    drawn: Draws,
+) -> Option<&paragon_core::world::state::object::Object> {
     w.ecs()
         .get::<paragon_core::world::state::object::Object>(drawn.0)
         .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
@@ -668,7 +668,7 @@ fn creature_bodies<'a>(
         // The pick passes over an object the camera rig is fading (`IsFadedObject`, 0x0070EAA0, the call at 0x0070EBF4).
         .filter(|(e, _, _, v)| **v != Visibility::Hidden && !faded(*e))
         .filter_map(|(entity, drawn, at, _)| {
-            let c = active_creature(w, drawn)?;
+            let c = active_creature(w, *drawn)?;
             let model = w
                 .ecs()
                 .get::<paragon_core::world::state::object::model_state::ModelState>(drawn.0)?;
@@ -729,7 +729,7 @@ fn cursor_pick(
             )
         }));
         for (entity, drawn, at, v) in creatures.iter() {
-            let Some(c) = active_creature(w, drawn) else {
+            let Some(c) = active_creature(w, *drawn) else {
                 continue;
             };
             let Some(model) = w.model_state(c.id) else {

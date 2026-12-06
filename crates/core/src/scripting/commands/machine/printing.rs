@@ -4,6 +4,10 @@
 use crate::scripting::commands::{Functions, float_to_string};
 use crate::scripting::machine::Machine;
 
+#[expect(
+    clippy::unused_self,
+    reason = "a script command's handler is a member of the commands object, as the exe's CVirtualMachineCommands handlers are, and the handler table calls each alike whether or not it reads the object"
+)]
 impl Functions<'_> {
     // PrintToLogWindow (handler 0x0064E370): pops the text (0x0064E3BA), and the prefix only with a second argument; it
     // shows nothing (the log line here is Paragon's trace). A failed pop is the script's -639.
