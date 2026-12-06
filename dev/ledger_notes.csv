@@ -8109,7 +8109,7 @@ gog,decision,note
 0x006c3e80,replaced,"CameraRig::SceneCamera: Camera rig's constructor (zeroing its behaviour slots): the camera rig is camera/rig.rs, a Bevy resource."
 0x006c4070,not-needed,"CameraRig::~CameraRig: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006c4410,replaced,CameraRig::ClearBehaviours: Clears the camera rig's behaviours: camera/rig.rs resets its behaviour state.
-0x006c4af0,replaced,"CameraRig::SetCutscenePlayer: the record is CameraRig::set_cutscene_camera (crates/core/src/camera/camera_rig.rs), not yet started by the app: conversation/cutscene.rs drive_camera writes the rig's pose from the cutscene player each frame."
+0x006c4af0,replaced,"CameraRig::SetCutscenePlayer: the record is CameraRig::set_cutscene_camera (crates/core/src/camera/camera_rig.rs), not yet started by the app: conversation/cutscene/picture.rs drive_camera writes the rig's pose from the cutscene player each frame. Its SetCollisionMode(0, true) is the cutscene mode's enter's clear of the pull-in (core's gui/mode_effects.rs enter_clears_pull_in, sent by input/contexts.rs), which GameModeCutscene::Enter 0x00692980 also makes directly."
 0x006c50b0,not-needed,GameModeLoadingState::Begin: Clears the load's state record and marks it active; mode_effects::LoadingFlags.
 0x006c5100,not-needed,"a compiler-folded accessor, no-op or container destructor shared by many types; no behaviour of its own"
 0x006c5110,not-needed,GameModeLoadingData::InitDefaults: Zeroes the request's fields; Rust types default.
@@ -10439,7 +10439,7 @@ gog,decision,note
 0x0076e050,not-needed,the engine class registry: Rust types need none
 0x0076e080,not-needed,scalar deleting destructor: Rust drops the mode
 0x0076e0a0,not-needed,constructor: the mode is a plain struct or Bevy state
-0x0076e0f0,replaced,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off, refreshes the saves, shows the death screen and activates the GameModeDead group; input/contexts.rs and screens.rs (GM_DEAD)."
+0x0076e0f0,replaced,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off with the pull-in cleared (core's gui/mode_effects.rs enter_clears_pull_in, sent by input/contexts.rs), refreshes the saves, shows the death screen and activates the GameModeDead group (screens.rs, GM_DEAD)."
 0x0076e380,not-needed,virtual clone of the mode object: Rust Clone
 0x0076e4c0,not-needed,"GameModeDead::RegisterHandler_DeathResurrectPartyMessage: Message-handler registration or message forwarding: Paragon's input maps a key to its action directly (input/bindings.rs), with no handler tables."
 0x0076e550,not-needed,GameModeDead::RegisterMessageHandlers: Registers DeathResurrectParty; screens.rs.

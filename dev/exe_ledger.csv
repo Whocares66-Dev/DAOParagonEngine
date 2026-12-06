@@ -1818,7 +1818,7 @@ Camera,0x006c4430,15032,CameraRig::AddBehaviour,ported,crates/core/src/camera/ca
 Camera,0x006c45f0,15033,CameraRig::SetPosition,ported,crates/core/src/camera/camera_rig.rs,,
 Camera,0x006c4790,15034,CameraRig::StartOrbit,cited,crates/core/src/camera/camera_rig.rs,,
 Camera,0x006c4a00,15035,CameraRig::StartLookAt,ported,crates/core/src/camera/camera_rig.rs,,
-Camera,0x006c4af0,15036,CameraRig::SetCutscenePlayer,replaced,crates/core/src/camera/camera_rig.rs,yes,"CameraRig::SetCutscenePlayer: the record is CameraRig::set_cutscene_camera (crates/core/src/camera/camera_rig.rs), not yet started by the app: conversation/cutscene.rs drive_camera writes the rig's pose from the cutscene player each frame."
+Camera,0x006c4af0,15036,CameraRig::SetCutscenePlayer,replaced,crates/core/src/camera/camera_rig.rs,yes,"CameraRig::SetCutscenePlayer: the record is CameraRig::set_cutscene_camera (crates/core/src/camera/camera_rig.rs), not yet started by the app: conversation/cutscene/picture.rs drive_camera writes the rig's pose from the cutscene player each frame. Its SetCollisionMode(0, true) is the cutscene mode's enter's clear of the pull-in (core's gui/mode_effects.rs enter_clears_pull_in, sent by input/contexts.rs), which GameModeCutscene::Enter 0x00692980 also makes directly."
 Camera,0x006c4b20,15037,CameraRig::SetFOV,ported,crates/core/src/camera/camera_rig.rs,,
 Camera,0x006c4c60,15038,CameraRig::Update,ported,crates/core/src/camera.rs,,
 Camera,0x006c4ec0,15039,CameraRig::SetOrientation,ported,crates/core/src/camera/camera_rig.rs,,
@@ -9180,7 +9180,7 @@ GameModes,0x0076e040,18451,GameModeDead::`scalar deleting destructor',not-needed
 GameModes,0x0076e050,18452,GameModeDead::GetClassInfo,not-needed,,yes,the engine class registry: Rust types need none
 GameModes,0x0076e080,18453,GameModeDead::`scalar deleting destructor',not-needed,,yes,scalar deleting destructor: Rust drops the mode
 GameModes,0x0076e0a0,18454,GameModeDead::GameModeDead,not-needed,,yes,constructor: the mode is a plain struct or Bevy state
-GameModes,0x0076e0f0,18455,GameModeDead::Enter,replaced,,yes,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off, refreshes the saves, shows the death screen and activates the GameModeDead group; input/contexts.rs and screens.rs (GM_DEAD)."
+GameModes,0x0076e0f0,18455,GameModeDead::Enter,replaced,,yes,"GameModeDead::Enter: Sends telemetry (not needed), turns the camera's collision off with the pull-in cleared (core's gui/mode_effects.rs enter_clears_pull_in, sent by input/contexts.rs), refreshes the saves, shows the death screen and activates the GameModeDead group (screens.rs, GM_DEAD)."
 GameModes,0x0076e2d0,18456,GameModeDead::Leave,ported,crates/core/src/game_modes/screens.rs,yes,
 GameModes,0x0076e380,18457,GameModeDead::Clone,not-needed,,yes,virtual clone of the mode object: Rust Clone
 GameModes,0x0076e400,18458,GameModeDead::HandleMessage_DeathResurrectPartyMessage,ported,crates/core/src/game_modes/screens.rs,,

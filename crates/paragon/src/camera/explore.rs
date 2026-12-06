@@ -131,8 +131,15 @@ pub(super) fn update_camera(
     (mut resets, mut zoomed): (MessageWriter<CameraReset>, MessageWriter<CameraZoomedIn>),
     mut waiting: Local<Vec<CameraTarget>>,
 ) {
-    // What happened to the target waits for a creature to be followed.
-    waiting.extend(targets.read().copied());
+    // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
+    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and is made as it
+    // is read.
+    for &message in targets.read() {
+        match message {
+            CameraTarget::ClearPullIn => game.rig.set_collision_mode(CollisionMode::Off, true),
+            _ => waiting.push(message),
+        }
+    }
     // F between the game's camera and the free one is the level viewer's: a debug switch, so a name typed in a field does not
     // take it.
     if debug_camera() && input.keys.just_pressed(KeyCode::KeyF) {
@@ -308,8 +315,8 @@ pub(super) fn update_camera(
                 CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
                 // `SnapToTarget` (0x0076FCE0), the centring messages'.
                 CameraTarget::Snap => game.controller.snap_to_target(target.place),
-                // `CameraRig::SetCollisionMode(0, true)` (0x006C2890) from a mode's enter.
-                CameraTarget::ClearPullIn => game.rig.set_collision_mode(CollisionMode::Off, true),
+                // Made as it was read, above: it never waits.
+                CameraTarget::ClearPullIn => {}
                 // A creature is followed that none was (an area entered, a load): the load-time placing behind it
                 // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
                 CameraTarget::Entered => {
@@ -500,6 +507,26 @@ mod tests {
             game.rig.zoom()
         );
         assert!(!game.rig.shake.running(), "the shake stood still under the pause");
+    }
+
+    /// A mode's enter clears the pull-in on the rig alone (`CameraRig::SetCollisionMode(0, true)` 0x006C2890, `ClearPullIn`
+    /// 0x006C2350), asking for no creature: the camera's frame shall turn the collision off and clear the pull in the frame
+    /// the clear is read, with no creature followed. [GameModeDead::Enter 0x0076E0F0; GameModeCutscene::Enter 0x00692980]
+    #[test]
+    fn a_modes_pull_in_clear_is_made_with_no_creature_followed() {
+        use paragon_core::camera::CollisionMode;
+        let mut app = paused_app();
+        app.update();
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Dead);
+        app.world_mut()
+            .resource_mut::<GameCamera>()
+            .rig
+            .set_collision_mode(CollisionMode::Close, false);
+        app.world_mut().write_message(CameraTarget::ClearPullIn);
+        app.update();
+        let rig = &app.world().resource::<GameCamera>().rig;
+        assert_eq!(rig.collision_mode(), CollisionMode::Off);
+        assert_eq!(rig.pull_in(), 0.0);
     }
 
     /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced re-entry
