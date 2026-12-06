@@ -956,28 +956,22 @@ mod start_restart_tests {
     }
 
     /// `OnEnterStartMode` (0x00A6B710, 0x00A6B714..0x00A6B719): the loops' phase an event 26 left is zeroed, so the loops'
-    /// next restart is at 0; the start's lock (+0x6E) and the standing ask are not its.
+    /// next restart is at 0; and (0x00A6B71F) the stop row named (+0x60) is forgotten, so the chooser has none. The start's
+    /// lock (+0x6E) and the standing ask are not its.
     #[test]
-    fn on_enter_start_mode_0x00a6b710_zeroes_the_loops_phase() {
+    fn on_enter_start_mode_0x00a6b710_clears_the_phase_and_the_stop_row() {
         let mut w = walker();
         w.anim.leaf_phase.set_from_text("21");
+        w.anim.stop_row = STOP_ROW;
         w.anim.start_locked = true;
         w.turning = Some(Vec3::X);
         w.anim.enter_start_mode();
         assert_eq!(w.anim.leaf_phase, LeafPhase::default());
         assert_eq!(w.anim.leaf_phase.restart(false, 0.0, 0.0), Some(0.0));
-        assert!(w.anim.start_locked);
-        assert_eq!(w.turning, Some(Vec3::X));
-    }
-
-    /// `OnEnterStartMode` (0x00A6B710, 0x00A6B71F): the stop row named (+0x60) is forgotten, so the chooser has none.
-    #[test]
-    fn on_enter_start_mode_0x00a6b710_forgets_the_stop_row() {
-        let mut w = walker();
-        w.anim.stop_row = STOP_ROW;
-        w.anim.enter_start_mode();
         assert_eq!(w.anim.stop_row, 0);
         assert_eq!(crate::ai::movement::transition::stop_row(w.anim.stop_row), None);
+        assert!(w.anim.start_locked);
+        assert_eq!(w.turning, Some(Vec3::X));
     }
 
     /// Setting off from idle (`UpdateMotion` 0x00A6BDA2: mode 1 to 4) enters the start: the phase and the stop row go with
