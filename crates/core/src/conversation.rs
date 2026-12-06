@@ -79,4 +79,9 @@ pub trait Scripts {
 pub trait Files {
     fn open(&self, name: &str) -> Option<Arc<file::ConversationFile>>;
     fn text_empty(&self, strref: u32) -> bool;
+
+    /// Whether a line's text shows nothing: no strref (-1), or an empty string of the talk tables.
+    fn shows_no_text(&self, strref: u32) -> bool {
+        strref == u32::MAX || self.text_empty(strref)
+    }
 }

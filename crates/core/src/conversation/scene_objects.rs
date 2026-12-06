@@ -34,7 +34,7 @@ use crate::world::state::object::ObjectType;
 ///
 /// That call (0x007F27B3) is the creature's own update, `CCCreature::Update` 0x006BE4B0 (slot 0x15C of the creature, the one
 /// the world pass runs; `ReleaseLookAt` sends this to creatures only), out of the pass's order
-/// ([`crate::world_update::update_out_of_turn`](crate::frame::update_out_of_turn)): where the release is a conversation's end (`~Conversation` 0x007F0F50 has
+/// ([`crate::frame::update_out_of_turn`]): where the release is a conversation's end (`~Conversation` 0x007F0F50 has
 /// set +0x94, so the creature is no longer a participant) it runs with all the time the conversation held the creature,
 /// before `ReleaseLookAt` sets the timer again (0x007F2B0B); where the creature is still a participant (a release between
 /// two lines) it returns at its head.
@@ -67,7 +67,7 @@ pub fn restore_ambient(world: &mut World, creature: u32, ambient: i32) -> bool {
     if ambient <= 0 {
         return false;
     }
-    if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !crate::game::combat::is_creature(world, creature) {
         return false;
     }
     let Some(s) = world.script_state_mut(creature) else {
@@ -95,7 +95,7 @@ pub struct ReleaseShown {
 /// (0x007F285C).
 ///
 /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
-/// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::vm::functions::Functions::snap_to_current_state`](crate::scripting::commands::Functions::snap_to_current_state)); it
+/// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::scripting::commands::Functions::snap_to_current_state`]); it
 /// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
 /// (0x007F2A71..0x007F2A8A), which act on the drawn model.
 ///

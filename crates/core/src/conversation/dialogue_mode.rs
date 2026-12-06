@@ -26,8 +26,9 @@
 use super::ambient::AmbientDialogs;
 use super::file::ConversationFile;
 use super::line_rules::{NO_REPLY, continue_waits_for_click};
-use super::walk::{Conversation, Played, Talk, is_creature, speaker_name_strref};
+use super::walk::{Conversation, Played, Talk, speaker_name_strref};
 use super::{Files, Scripts};
+use crate::game::combat::is_creature;
 use crate::game_modes::game_mode_controller::FrameHost;
 use crate::game_modes::staging::{self, CancelFade, EntryStep, LineTimer, Lockout, VoiceEnd};
 use crate::gui::ConversationRequest;
@@ -342,10 +343,7 @@ impl DialogueMode {
     fn first_reply_empty(&self, files: &dyn Files) -> bool {
         self.screen.replies.first().is_some_and(|r| match r.line() {
             None => true,
-            Some(i) => self.file().is_none_or(|f| {
-                let t = f.text(i);
-                t == u32::MAX || files.text_empty(t)
-            }),
+            Some(i) => self.file().is_none_or(|f| files.shows_no_text(f.text(i))),
         })
     }
 
@@ -355,10 +353,8 @@ impl DialogueMode {
             .replies
             .iter()
             .map(|r| {
-                r.line().map(|i| {
-                    self.file()
-                        .is_some_and(|f| f.text(i) != u32::MAX && !files.text_empty(f.text(i)))
-                })
+                r.line()
+                    .map(|i| self.file().is_some_and(|f| !files.shows_no_text(f.text(i))))
             })
             .collect()
     }
@@ -754,7 +750,7 @@ impl DialogueMode {
         let reply = reply.line();
         if let Some(text) = reply
             .map(|r| conversation.file().text(r))
-            .filter(|&t| t != u32::MAX && !talk.files.text_empty(t))
+            .filter(|&t| !talk.files.shows_no_text(t))
         {
             talk.world.plots_mut().journal.add_player_line(text);
         }

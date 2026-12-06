@@ -112,11 +112,7 @@ pub fn resolve_object_tag_at(
 /// a creature (`GetCreatureById`), else to the party's leader ([`find_nearest_by_tag`], measured from that reference);
 /// none where neither is a creature.
 pub fn nearest_by_tag_of_owner_or_leader(world: &World, tag: &str, owner: u32, include_inactive: bool) -> Option<u32> {
-    let creature = |id: u32| {
-        world
-            .get(id)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    };
+    let creature = |id: u32| crate::game::combat::is_creature(world, id);
     let reference = if creature(owner) {
         owner
     } else {

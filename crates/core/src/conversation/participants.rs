@@ -30,7 +30,12 @@
 //! This file is the list and its rules, with no world in it: each call answers the creatures whose binding or release is
 //! due, for the caller to do (`bind_effects`, `release_effects`).
 
-use crate::world::World;
+use super::Scripts;
+use super::ambient::BarkClear;
+use super::cutscene::follower_ani_hack::PoseRecord;
+use super::scene_objects::{ReleaseShown, restore_ambient};
+use crate::world::state::object::ObjectType;
+use World;
 
 #[derive(Clone, Debug, PartialEq)]
 struct Participant {
@@ -43,7 +48,7 @@ struct Participant {
     ambient: i32,
     /// The record's +8 and +0xC: the pose its last cut actor had and that actor's loop time (`UpdatePoseTransition` 0x007CE490,
     /// `UpdateFollowerAniHack` 0x007D6140); -1 and 0 from the add, the first bind and the release.
-    pose: crate::conversation::cutscene::follower_ani_hack::PoseRecord,
+    pose: PoseRecord,
 }
 
 #[derive(Default, Debug)]
@@ -63,7 +68,7 @@ impl Participants {
                 bound: false,
                 marked: false,
                 ambient: -1,
-                pose: crate::conversation::cutscene::follower_ani_hack::PoseRecord::default(),
+                pose: PoseRecord::default(),
             }),
         }
     }
@@ -79,7 +84,7 @@ impl Participants {
         }
         p.bound = true;
         p.ambient = -1;
-        p.pose = crate::conversation::cutscene::follower_ani_hack::PoseRecord::default();
+        p.pose = PoseRecord::default();
         true
     }
 
@@ -95,10 +100,7 @@ impl Participants {
     /// The pose part of a creature's record (+8, +0xC), for its cut actor's bind (`UpdatePoseTransition` 0x007CE490) and its
     /// loop (`UpdateFollowerAniHack` 0x007D6140 writes +0xC, 0x007D6601); none for a creature without a record
     /// (`FindConversationParticipant` 0x007CD250).
-    pub fn pose_record(
-        &mut self,
-        id: u32,
-    ) -> Option<&mut crate::conversation::cutscene::follower_ani_hack::PoseRecord> {
+    pub fn pose_record(&mut self, id: u32) -> Option<&mut PoseRecord> {
         self.find(id).map(|p| &mut p.pose)
     }
 
@@ -124,7 +126,7 @@ impl Participants {
     pub fn release(&mut self, id: u32) -> Option<Released> {
         let p = self.find(id).filter(|p| p.bound)?;
         let ambient = std::mem::replace(&mut p.ambient, -1);
-        p.pose = crate::conversation::cutscene::follower_ani_hack::PoseRecord::default();
+        p.pose = PoseRecord::default();
         p.bound = false;
         p.marked = true;
         Some(Released {
@@ -134,15 +136,15 @@ impl Participants {
         })
     }
 
+    /// Each chosen record released as `ReleaseParticipant`, in list order.
+    fn release_each(&mut self, chosen: impl Fn(&Participant) -> bool) -> Vec<Released> {
+        let ids: Vec<u32> = self.0.iter().filter(|p| chosen(p)).map(|p| p.id).collect();
+        ids.into_iter().filter_map(|id| self.release(id)).collect()
+    }
+
     /// `ReleaseAllParticipants` (0x007F0870), in list order.
     pub fn release_all(&mut self, only_marked: bool) -> Vec<Released> {
-        let ids: Vec<u32> = self
-            .0
-            .iter()
-            .filter(|p| !only_marked || p.marked)
-            .map(|p| p.id)
-            .collect();
-        ids.into_iter().filter_map(|id| self.release(id)).collect()
+        self.release_each(|p| !only_marked || p.marked)
     }
 
     /// `RemoveMarkedParticipants` (0x007F12E0): the marked released, then erased. Answers the released and the erased.
@@ -164,13 +166,7 @@ impl Participants {
     /// `MakeLineCutscene`'s release for a StageAtCurrentLocation line (0x007F0960): every participant but the line's speaker
     /// and the conversation's player, each as `ReleaseParticipant`.
     pub fn release_others(&mut self, speaker: u32, player: u32) -> Vec<Released> {
-        let ids: Vec<u32> = self
-            .0
-            .iter()
-            .map(|p| p.id)
-            .filter(|&id| id != speaker && id != player)
-            .collect();
-        ids.into_iter().filter_map(|id| self.release(id)).collect()
+        self.release_each(|p| p.id != speaker && p.id != player)
     }
 }
 
@@ -185,13 +181,13 @@ pub struct Released {
 }
 
 /// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
-pub fn admit(world: &mut crate::world::World, list: &mut Participants, id: u32) {
+pub fn admit(world: &mut World, list: &mut Participants, id: u32) {
     list.add_participant(id);
     world.insert_frozen(id);
 }
 
 /// Records erased from the list: no longer participants, so no longer frozen.
-pub fn erase(world: &mut crate::world::World, erased: &[u32]) {
+pub fn erase(world: &mut World, erased: &[u32]) {
     for &id in erased {
         world.remove_frozen(id);
     }
@@ -203,7 +199,7 @@ pub fn erase(world: &mut crate::world::World, erased: &[u32]) {
 /// froze it.
 pub fn bind_object(
     world: &mut World,
-    scripts: &mut dyn crate::conversation::Scripts,
+    scripts: &mut dyn Scripts,
     participants: Option<&mut Participants>,
     object: u32,
 ) -> bool {
@@ -211,9 +207,7 @@ pub fn bind_object(
         if !list.bind_participant(object) {
             return false;
         }
-        world
-            .bark_clears
-            .push(crate::conversation::ambient::BarkClear::of(object, false));
+        world.bark_clears.push(BarkClear::of(object, false));
     }
     bind_effects(world, scripts, object)
 }
@@ -241,7 +235,7 @@ pub fn bind_object(
 ///   `ClipSet::cleared` keeps as it was: `AnimBase::StopAll` is not ported.
 /// - `HardStop`, the look-at's reset, `StopAllSounds`, the equip events 5 and 6, `SetCombatTrees(0)` and the appearance's
 ///   snapshot act on what the app holds too (performer.rs `bound_to_cut`, lookat.rs, the cut's weapons).
-pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Scripts, object: u32) -> bool {
+pub fn bind_effects(world: &mut World, scripts: &mut dyn Scripts, object: u32) -> bool {
     // The class's `SetActive(1)` (slot 0x140, `CALL EDX` at 0x007F24B7: `CCCreature::SetActive` 0x006B5D90, `CCPlaceable::SetActive`
     // 0x0074F200 over `CCObject::SetActive` 0x00698CD0), then `SetVisible(1)` (slot 0x13C, `CALL EDX` at 0x007F24C5) whatever the
     // activation did with the scene: the bound object is drawn at once. No frame's step is given (as `party::active_changed`).
@@ -255,7 +249,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
         m.save_lod_state(model_level);
     }
     let kind = world.get(object).map(|o| o.kind);
-    if kind == Some(crate::world::state::object::ObjectType::Creature) {
+    if kind == Some(ObjectType::Creature) {
         enters_dialogue(world, scripts, object);
         // A creature's movement controller is turned off after the event (`MOV byte ptr [ESI+0xAA5], 0` at 0x007F25BD), so its
         // `IsMoving` (0x00A630E0) answers false until the release.
@@ -263,10 +257,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     }
     // The creature's clear (CALL 0x0073C930 at 0x007F25F9), or the placeable's (at 0x007F26C2); an object of neither class has
     // none.
-    if matches!(
-        kind,
-        Some(crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable)
-    ) {
+    if matches!(kind, Some(ObjectType::Creature | ObjectType::Placeable)) {
         scripts.with_game(world, &mut |game| {
             let tables = game.tables();
             game.world.clear_all_commands_hard(tables, object);
@@ -279,7 +270,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
 /// (`AIMaster::DeliverNow(creature, module, 10, event)`, the module's handler run inside the call): at a cut's bind of it
 /// (`BindLookAt` 0x007F2460 at 0x007F25A7), and once for a line with no cut whose speaker is a creature (`ShowLine` 0x0068E250;
 /// `crate::game_modes::staging::sends_enters_dialogue`).
-pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate::conversation::Scripts, object: u32) {
+pub fn enters_dialogue(world: &mut World, scripts: &mut dyn Scripts, object: u32) {
     let module = world.module();
     let event = crate::scripting::event_types::creature_enters_dialogue::participant(object, module);
     scripts.deliver_now(world, module, event);
@@ -293,14 +284,14 @@ pub fn enters_dialogue(world: &mut crate::world::World, scripts: &mut dyn crate:
 /// result; what it plays is told to the host ([`crate::conversation::scene_objects::ReleasePlay`]), which cutscene.rs
 /// `settle` plays.
 pub fn release_effects(
-    world: &mut crate::world::World,
-    scripts: &mut dyn crate::conversation::Scripts,
+    world: &mut World,
+    scripts: &mut dyn Scripts,
     released: &[Released],
-) -> Vec<(u32, crate::conversation::scene_objects::ReleaseShown)> {
+) -> Vec<(u32, ReleaseShown)> {
     let mut shown = Vec::new();
     for r in released {
         // ReleaseParticipant (0x007F0790): the ambient restore first (0x007F07D3..0x007F0833), then ReleaseLookAtByObjectId.
-        crate::conversation::scene_objects::restore_ambient(world, r.id, r.ambient);
+        restore_ambient(world, r.id, r.ambient);
         let_go(world, r);
         if let Some(s) = scripts.release_look_at(world, r.id) {
             shown.push((r.id, s));
@@ -311,7 +302,7 @@ pub fn release_effects(
 
 /// [`release_effects`] without its ReleaseLookAt: a script cut's release runs core's `release_look_at` itself, in its own
 /// order (cutscene.rs `finish`: before the end script).
-pub fn let_go(world: &mut crate::world::World, r: &Released) {
+pub fn let_go(world: &mut World, r: &Released) {
     if r.froze {
         world.remove_frozen(r.id);
     }

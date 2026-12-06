@@ -21,7 +21,6 @@ use super::file::{Check, FileLine, Switch, Visibility, line_at};
 use super::globals::ConversationGlobals;
 use super::{Scripts, tags};
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 use std::collections::HashSet;
 
 /// `IsLineAvailable` fails once this many lines were passed over in a row (`Conversation` +0x90, 0x007F0D30).
@@ -95,9 +94,6 @@ pub fn is_line_available(
     script & plot & unseen & (spoken.passed < PASS_LIMIT)
 }
 
-/// The first of `candidates` of the kind wanted (a reply with `player`, else an NPC line) that is available (`FirstAvailable`
-/// 0x007F1100 over a children list; `FirstAvailableStart` 0x007F14D0 over the starting list). The conditions are run in the
-/// list's order up to the first that holds.
 /// What a conversation's walk has said so far, which every line's availability asks: the once-a-conversation lines used,
 /// by index (`Conversation` +0x60, `MarkLineUsedThisConversation` 0x007F1640), and the lines passed over in a row (+0x90,
 /// against [`PASS_LIMIT`]).
@@ -107,6 +103,9 @@ pub struct Spoken {
     pub passed: u32,
 }
 
+/// The first of `candidates` of the kind wanted (a reply with `player`, else an NPC line) that is available (`FirstAvailable`
+/// 0x007F1100 over a children list; `FirstAvailableStart` 0x007F14D0 over the starting list). The conditions are run in the
+/// list's order up to the first that holds.
 pub fn first_available(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -153,7 +152,7 @@ pub fn switch(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &File
             continue;
         };
         let found = tags::resolve_object_tag(world, tag, owner, true);
-        if let Some(id) = found.filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)) {
+        if let Some(id) = found.filter(|&id| crate::game::combat::is_creature(world, id)) {
             scripts.with_game(world, &mut |game| {
                 crate::world::objects::script_commands::set_active(game, id, switch.activate)
             });

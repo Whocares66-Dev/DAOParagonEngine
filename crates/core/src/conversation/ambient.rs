@@ -25,9 +25,9 @@
 
 use super::file::FileLine;
 use super::walk::{Conversation, Played, Talk};
+use crate::game::combat::is_creature;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// How near the controlled creature must be to a bark's speaker for its line to show (and its voice to play): 35.0
 /// (0x006FF3BF `fcomp [0x00b1524c]`, 0x006FF3CA `test ah, 0x41; jp` past the arming: at or under 35, Arm 0x006FF190).
@@ -96,7 +96,7 @@ impl BarkClear {
     /// OBJECT_INVALID (the default) ends every bark.
     pub fn script(id: u32) -> Self {
         Self {
-            of: (id != crate::scripting::value::OBJECT_INVALID).then_some(id),
+            of: (id != OBJECT_INVALID).then_some(id),
             cancel_fade: true,
         }
     }
@@ -399,10 +399,6 @@ pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     }
 }
 
-fn is_creature(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
-}
-
 /// `ReadFromSave` (0x006FED90) keeps each saved bark as a queued re-making (+0x34); the update takes them with
 /// `SwapRemoveAt(0)`: the first, then the last moved into its place, and so on. The order the queue of `n` is taken in.
 pub fn restore_order(n: usize) -> Vec<usize> {
@@ -478,14 +474,13 @@ impl AmbientDialogs {
     /// The clears the world asked for before ([`Self::clear_asked`]) are done first: each is synchronous in the exe
     /// (`ClearAmbientDialogs` 0x006510F0, `BindParticipant`'s at 0x007F1EBA), so none reaches an entry made after it, as a
     /// dialogue's line action clearing the barks before the walk turns the dialogue into one.
-    pub fn start_ambient(&mut self, talk: &mut Talk<'_>, conversation: Conversation, line: u32) {
+    pub fn start_ambient(&mut self, talk: &mut Talk<'_>, mut conversation: Conversation, line: u32) {
         self.clear_asked(talk);
         let owner = conversation.owner();
         self.clear(talk, BarkClear::of(owner, false));
         self.buckets.insert(self.entries.len());
         self.entries
             .push(BarkEntry::ambient_dialog_entry(owner, talk.world.clock().now));
-        let mut conversation = conversation;
         conversation.play_ambient_line(talk, line, self);
         self.put_back(talk, conversation);
     }
@@ -550,7 +545,7 @@ impl AmbientDialogs {
         e.voiced = false;
         e.revert_animation = l.revert_animation;
         let (speaker, listener) = (e.speaker, e.listener);
-        let speaks = world.get(speaker).is_some_and(|o| o.kind == ObjectType::Creature);
+        let speaks = is_creature(world, speaker);
         self.events.push(BarkEvent::Play(BarkPlay {
             owner,
             speaker,

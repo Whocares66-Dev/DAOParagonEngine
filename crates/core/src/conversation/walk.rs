@@ -28,10 +28,10 @@ use super::file::{ConversationFile, FileLine, line_at};
 use super::line_rules::{self, Spoken, first_available, is_line_available, passed_over, run_action, spoken, switch};
 use super::participants::{Participants, erase, release_effects};
 use super::{Files, Scripts, tags};
+use crate::game::combat::is_creature;
 use crate::math::Vec3;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
-use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 /// What every step of a walk runs with: the world, the scripts and plots, and the install's conversations and talk tables.
@@ -39,13 +39,6 @@ pub struct Talk<'a> {
     pub world: &'a mut World,
     pub scripts: &'a mut dyn Scripts,
     pub files: &'a dyn Files,
-}
-
-impl Talk<'_> {
-    /// Whether a string of the talk tables is empty (no strref is).
-    pub fn text_empty(&self, strref: u32) -> bool {
-        strref == u32::MAX || self.files.text_empty(strref)
-    }
 }
 
 /// How a conversation is played (`Conversation` +0x35).
@@ -227,23 +220,27 @@ impl Conversation {
         if let Some(first) = first {
             self.play(talk, first, None, barks);
         }
-        self.start
-            .is_some_and(|line| !file.line(line).is_some_and(|l| l.ambient))
+        self.start_accepted()
     }
 
     /// `Start` with a start strref (+0x40), as the bark manager sets it for a bark read from a save (`Update` 0x006FF570): the
     /// first line of the list whose text strref is it, a player's line or an NPC's alike, becomes the start line.
     pub(super) fn start_at_text(&mut self, strref: u32) -> bool {
         self.start = start_line_of_text(self.file.lines.iter().map(|l| l.as_ref().map(|l| l.text)), strref);
-        self.start
-            .is_some_and(|line| !self.file.line(line).is_some_and(|l| l.ambient))
+        self.start_accepted()
     }
 
     /// A start line given, its conditions not asked (the remote control's way to open a conversation deep in its tree):
     /// accepted unless it is ambient, as `Start` answers.
     pub(super) fn start_at(&mut self, line: u32) -> bool {
         self.start = Some(line);
-        !self.file.line(line).is_some_and(|l| l.ambient)
+        self.start_accepted()
+    }
+
+    /// `Start`'s answer: a start line found and not ambient, the dialogue mode's acceptance.
+    fn start_accepted(&self) -> bool {
+        self.start
+            .is_some_and(|line| !self.file.line(line).is_some_and(|l| l.ambient))
     }
 
     /// The participants of a staged line with no cut (`GameModeDialog::ShowLine` 0x0068E3F1 to 0x0068E43F): the speaker and
@@ -298,11 +295,10 @@ impl Conversation {
     pub(super) fn play(
         &mut self,
         talk: &mut Talk<'_>,
-        line: u32,
+        mut line: u32,
         mut screen: Option<&mut Screen>,
         barks: &mut AmbientDialogs,
     ) -> Played {
-        let mut line = line;
         loop {
             let (played, passed) = self.play_line(talk, line, screen.as_deref_mut(), barks);
             if played != Played::GoesOn || !passed || self.kind == Kind::Bark {
@@ -350,7 +346,7 @@ impl Conversation {
             return (Played::Ends, false);
         };
         if self.start.is_none() {
-            if l.ambient || !passed_over(talk.text_empty(l.text), l) {
+            if l.ambient || !passed_over(talk.files.shows_no_text(l.text), l) {
                 if !l.ambient {
                     self.spoken.passed = 0;
                 }
@@ -382,7 +378,7 @@ impl Conversation {
             return (Played::Ends, false);
         };
         barks.clear(talk, super::ambient::BarkClear::of(speaker, false));
-        let passed = passed_over(talk.text_empty(l.text), l);
+        let passed = passed_over(talk.files.shows_no_text(l.text), l);
         if passed {
             self.spoken.passed += 1;
         } else {
@@ -436,7 +432,7 @@ impl Conversation {
         let Some(l) = file.line(line) else {
             return Played::Ends;
         };
-        if talk.text_empty(l.text) {
+        if talk.files.shows_no_text(l.text) {
             self.spoken.passed += 1;
         } else {
             let speaker = tags::speaker_of(talk.world, self.owner, &l.speaker);
@@ -475,8 +471,10 @@ impl Conversation {
             }
         }
         let bark = self.kind == Kind::Bark;
-        let worded = available.iter().any(|&i| bark || !talk.text_empty(file.text(i)));
-        if !worded && passed_over(talk.text_empty(l.text), l) {
+        let worded = available
+            .iter()
+            .any(|&i| bark || !talk.files.shows_no_text(file.text(i)));
+        if !worded && passed_over(talk.files.shows_no_text(l.text), l) {
             if let Some(screen) = screen {
                 screen.passed_on();
             }
@@ -488,7 +486,7 @@ impl Conversation {
         {
             let offered = line_rules::offered_replies(&available, bark, |i| {
                 file.line(i)
-                    .map_or((false, false), |r| (!talk.text_empty(r.text), r.fast_path))
+                    .map_or((false, false), |r| (!talk.files.shows_no_text(r.text), r.fast_path))
             });
             screen.offer(offered);
         }
@@ -673,11 +671,6 @@ pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
         look.set_conversation_target(None);
         look.resume();
     }
-}
-
-/// `CClientExoApp::GetCreatureById` (0x005D58C0) answering one: the id is an object's, and that object a creature.
-pub(super) fn is_creature(world: &World, id: u32) -> bool {
-    world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
 }
 
 /// The speaker's name strref the journal records (`GameModeDialog::ShowLine` 0x0068E250: the object's name's strref, the
