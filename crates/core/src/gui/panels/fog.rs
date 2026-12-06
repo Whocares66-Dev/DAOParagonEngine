@@ -540,7 +540,8 @@ mod tests {
         let size = forest().bytes().len();
         let bits = |byte: u8| vec![byte; size];
         let mut w = crate::world::World::default();
-        let saved = |tag: &str| match tag {
+        // The save's areas by tag without case, as the app's save tree keys them (`SaveTree::area`, lower case).
+        let saved = |tag: &str| match tag.to_ascii_lowercase().as_str() {
             "a" => Some(bits(0x10)),
             "b" => Some(bits(0x02)),
             _ => None,
