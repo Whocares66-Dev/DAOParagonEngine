@@ -87,16 +87,6 @@ pub(crate) fn with_areas(save: &mut Save) {
     }
 }
 
-/// The hero's level as the load screen shows it: properties.gda's row 15 (the level), base and modifier.
-fn hero_level(save: &Save) -> Option<i32> {
-    save.hero
-        .stats
-        .iter()
-        .find(|s| s.property == 15)
-        .map(|s| (s.base + s.modifier).round() as i32)
-        .filter(|l| *l > 0)
-}
-
 /// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its folders' names).
 fn next_slot(saves: &Path) -> String {
     paragon_core::gui::panels::saves::next_slot(
@@ -237,31 +227,11 @@ pub fn write_slot(
     if let Some(world) = target.objects {
         written.bytes = paragon_data::savegame::write_story_so_far(&written.bytes, &world.interface().story_so_far)?;
     }
-    // The metadata: the base's through core's SaveMeta::Write with this one's fields set (the base's area name where this
-    // has none; the story and the file's other fields ride along), or the blank's with all of it set.
-    let met_path = match base_folder {
-        Some(base_folder) => std::fs::read_dir(base_folder)
-            .map_err(|e| e.to_string())?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .find(|p| p.to_string_lossy().to_ascii_lowercase().ends_with(".das.met")),
-        None => None,
-    };
+    // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile` (0x00648050)
+    // first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
     meta.seconds_played = save.seconds_played;
     meta.name = name.to_owned();
-    if let Some(level) = hero_level(&save) {
-        meta.level = level;
-    }
-    let met = match &met_path {
-        Some(path) => {
-            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if meta.area.is_empty() {
-                meta.area = paragon_data::savegame::meta(&bytes)?.area;
-            }
-            meta.write(Some(&bytes)).map_err(|e| e.to_string())?
-        }
-        None => meta.write(None).map_err(|e| e.to_string())?,
-    };
+    let met = meta.write(None).map_err(|e| e.to_string())?;
     // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
     // the areas that were given, and the metadata one it reads.
     verify(&save, &written.bytes, &met)?;
@@ -378,7 +348,8 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
 /// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
-/// class by property 27, the level by 15, the race and gender of the hero, the background by 37; `ui/saves.rs`
+/// class by property 27, the level by 15 (`GetLevel` 0x00630460, its total truncated), the race and gender of the hero,
+/// the background by 37; `ui/saves.rs`
 /// `write_meta` keeps the same for Paragon's own).
 ///
 /// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
@@ -386,7 +357,7 @@ use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_
 /// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::gui::panels::saves`]).
 /// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), which
 /// `Journal::SetStoryText` (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's
-/// `journal.story_text`. Where no story was set the field is left empty, and the file's rides along.
+/// `journal.story_text`, empty where no story was set.
 fn meta_of(world: &World, save: &Save) -> Meta {
     let w = crate::scripting::rules::rules(world);
     let h = w.hero();
@@ -402,13 +373,20 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         })
         .unwrap_or_default();
     let (modules, module_overrides) = module_lists(world, save);
-    #[cfg(feature = "gui")]
-    let area = world
-        .get_resource::<crate::ui::gui::SharedTree>()
-        .map(|t| t.0.lock().unwrap().area.clone())
+    // The area the player's controlled creature is in (`GetControlledCreatureAreaId` 0x0069D320, then `GetAreaById`): the
+    // text of its name LocString, empty with no area (the local `LocString` left as made).
+    let area = w
+        .get(paragon_core::game::party::player::controlled_area(w))
+        .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)
+        .map(|a| {
+            a.name.text.clone().unwrap_or_else(|| {
+                let id = a.name.strref.filter(|id| *id > 0);
+                id.zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
+                    .and_then(|(id, talks)| talks.string(id as u32))
+                    .unwrap_or_default()
+            })
+        })
         .unwrap_or_default();
-    #[cfg(not(feature = "gui"))]
-    let area = String::new();
     Meta {
         area,
         character,
@@ -419,7 +397,6 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
         race: w.creature(h).map_or(0, |o| o.identity.race),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
-        // Empty where no story was set: the file's own rides along (dl_save_meta_write).
         story: Some(w.plots().journal.story_text)
             .filter(|&id| id != u32::MAX)
             .zip(world.get_resource::<crate::conversation::dialogue::talks::Talks>())
