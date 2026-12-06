@@ -109,6 +109,7 @@ pub(crate) fn area_of(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::test_support::bare_area;
     use crate::vector::ToCore;
 
     /// `CCArea::WriteToSave` (0x00683C80) writes the area's +0x23C as AreaMinImportance (0x00684092), and its lists in the order of
@@ -119,14 +120,7 @@ mod tests {
         const FIXTURE_MIN: i32 = 1;
         /// Fixture: x positions that put the later-made creature first.
         const FIXTURE_XS: [f32; 2] = [5.0, 1.0];
-        let mut world = World::default();
-        let area = world.add(
-            ObjectType::Area,
-            "tst_area",
-            "tst_area",
-            0,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let (mut world, area) = bare_area();
         let [first, second] =
             FIXTURE_XS.map(|x| world.add(ObjectType::Creature, "c", "tst_c", area, Vec3::new(x, 0.0, 0.0).core()));
         let fixtures = crate::world::area::Fixtures::default();
@@ -144,22 +138,10 @@ mod tests {
         assert_eq!(saved.min_creature_importance, Some(FIXTURE_MIN));
     }
 
-    /// A world with one area, "tst_area"; its id.
-    fn one_area(world: &mut World) -> u32 {
-        world.add(
-            ObjectType::Area,
-            "tst_area",
-            "tst_area",
-            0,
-            paragon_core::math::Vec3::ZERO,
-        )
-    }
-
     /// 0x00683D5A, 0x00683D6A: the area's struct carries its id (field 0x17) and its changed variables only.
     #[test]
     fn ccarea_write_to_save_0x00683d6a_writes_the_areas_id_and_changed_variables() {
-        let mut world = World::default();
-        let area = one_area(&mut world);
+        let (mut world, area) = bare_area();
         let locals = &mut world.script_state_mut(area).unwrap().locals;
         locals.ints.declare("DECLARED".into(), 5);
         locals.ints.insert("SET".into(), 3);
@@ -179,8 +161,7 @@ mod tests {
     /// active party; a non-party follower is.
     #[test]
     fn ccarea_write_to_save_0x00683f14_leaves_the_party_pool_out_and_keeps_a_non_party_follower() {
-        let mut world = World::default();
-        let area = one_area(&mut world);
+        let (mut world, area) = bare_area();
         let here =
             |w: &mut World, x: f32| w.add(ObjectType::Creature, "c", "tst_c", area, Vec3::new(x, 0.0, 0.0).core());
         let pooled = here(&mut world, 1.0);
@@ -202,8 +183,7 @@ mod tests {
     /// and an object of another area in none.
     #[test]
     fn ccarea_write_to_save_0x00683f4b_sorts_each_object_into_its_classs_list() {
-        let mut world = World::default();
-        let area = one_area(&mut world);
+        let (mut world, area) = bare_area();
         let other = world.add(
             ObjectType::Area,
             "tst_other",
@@ -230,8 +210,7 @@ mod tests {
     /// its points.
     #[test]
     fn ccarea_write_to_save_0x00684201_a_trigger_keeps_its_class() {
-        let mut world = World::default();
-        let area = one_area(&mut world);
+        let (mut world, area) = bare_area();
         let trigger = world.add(ObjectType::Trigger, "t", "tst_t", area, Vec3::ZERO.core());
         let mut fixtures = crate::world::area::Fixtures::default();
         fixtures.areas.insert(area);
@@ -256,8 +235,7 @@ mod tests {
     /// 0x00684603, 0x00684620: the explored map is the area's explored grid's bytes, one an element, as they are.
     #[test]
     fn ccarea_write_to_save_0x00684620_writes_the_explored_grids_bytes() {
-        let mut world = World::default();
-        let area = one_area(&mut world);
+        let (mut world, area) = bare_area();
         let bits = vec![0x01, 0xFF, 0x00, 0x80];
         world.interface_mut().explored.insert("tst_area".into(), bits.clone());
         let saved = area_of(&world, area, &Default::default(), &|_, _| None).unwrap();

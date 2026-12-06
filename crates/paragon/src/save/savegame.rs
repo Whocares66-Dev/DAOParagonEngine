@@ -27,8 +27,6 @@ use std::sync::Arc;
 pub(crate) mod area_overlay;
 pub(crate) mod loading;
 pub(crate) mod saved_objects;
-#[cfg(test)]
-mod tests_support;
 pub(crate) mod world_restore;
 
 /// The save tree the game keeps in memory: the areas of the save it was loaded from (read when asked

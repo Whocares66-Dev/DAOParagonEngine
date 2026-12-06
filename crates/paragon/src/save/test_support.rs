@@ -1,0 +1,207 @@
+//! What the save module's tests share: the worlds they capture, the save made of one, and the fixtures more than one
+//! file reads.
+
+use crate::save::capture::game_record::capture;
+use crate::save::capture::{read, write};
+use crate::save::savegame;
+use bevy::prelude::*;
+use daolib_sys::save::{Save, SavedArea, SavedEffect};
+use paragon_core::world::World;
+use paragon_core::world::state::object::ObjectType;
+
+/// The area the party stands in in [`party_area`].
+pub(super) const PARTY_AREA: &str = "tst100ar";
+
+/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
+pub(super) fn party_area() -> (World, u32) {
+    let mut world = World::default();
+    let area = world.add(
+        ObjectType::Area,
+        PARTY_AREA,
+        PARTY_AREA,
+        2,
+        paragon_core::math::Vec3::ZERO,
+    );
+    paragon_core::game::party::membership::adopt_party(&mut world, area);
+    (world, area)
+}
+
+/// A world with the party in an area, and a creature of each tag in it with its follower state.
+pub(super) fn party_world(members: &[(&str, i32)]) -> (World, Vec<u32>) {
+    let (mut world, area) = party_area();
+    let ids = members
+        .iter()
+        .map(|&(tag, state)| {
+            let id = world.add(ObjectType::Creature, tag, tag, area, paragon_core::math::Vec3::ZERO);
+            paragon_core::game::party::membership::set_follower_state(&mut world, id, state);
+            id
+        })
+        .collect();
+    (world, ids)
+}
+
+/// A world with an area `tst_area` and no party: (world, area).
+pub(super) fn bare_area() -> (World, u32) {
+    let mut world = World::default();
+    let area = world.add(
+        ObjectType::Area,
+        "tst_area",
+        "tst_area",
+        0,
+        paragon_core::math::Vec3::ZERO,
+    );
+    (world, area)
+}
+
+/// The save a manual save of `world` makes, with no save loaded before it and no area left.
+pub(super) fn captured(world: &World) -> Save {
+    capture(
+        world,
+        None,
+        &savegame::SaveTree::default(),
+        &Default::default(),
+        &|_, _| None,
+    )
+    .expect("capture")
+}
+
+/// `save` written as Paragon's JSON to a file of the temporary folder named for `name`, and read back.
+pub(super) fn through_json(save: &Save, name: &str) -> Save {
+    let path = std::env::temp_dir().join(format!("paragon-capture-{name}-{}.json", std::process::id()));
+    write(save, &path).expect("write");
+    let read = read(&path).expect("read");
+    let _ = std::fs::remove_file(path);
+    read
+}
+
+/// The area of `save` tagged `tag`.
+pub(super) fn area_in<'a>(save: &'a Save, tag: &str) -> &'a SavedArea {
+    save.areas.iter().find(|a| a.tag == tag).expect("the area")
+}
+
+/// A save with nothing in it.
+pub(super) fn empty_save() -> Save {
+    Save::from_parts(
+        Default::default(),
+        Default::default(),
+        Default::default(),
+        Vec::new(),
+        Vec::new(),
+        0,
+        0,
+    )
+}
+
+fn placed(tag: &str, at: Vec3) -> crate::world::area::Placed {
+    let mut placed = crate::world::area::Placed::from(&daolib_sys::AreaObject {
+        template: String::new(),
+        tag: tag.into(),
+        at: at.to_array(),
+        turn: [0.0, 0.0, 0.0, 1.0],
+        active: true,
+        importance: 0,
+        vars: Vec::new(),
+        floats: Vec::new(),
+        texts: Vec::new(),
+        state: 0,
+        rooms: (-1, -1),
+        weapons_drawn: false,
+        map_note: None,
+        fields: Default::default(),
+        reactions: Default::default(),
+    });
+    placed.at = at;
+    placed
+}
+
+/// An area of one sound object, a sound region at (10, 10) with a reverb and a sound of its own, and a music region at
+/// (30, 10).
+pub(super) fn audio_area() -> crate::world::area::Area {
+    use crate::world::area::{Area, Trigger};
+    let ring = |at: Vec3| {
+        vec![
+            at.truncate(),
+            at.truncate() + Vec2::X * 4.0,
+            at.truncate() + Vec2::Y * 4.0,
+        ]
+    };
+    let (a, b) = (Vec3::new(10.0, 10.0, 0.0), Vec3::new(30.0, 10.0, 0.0));
+    Area {
+        tag: "tst100ar_audio".into(),
+        sounds: vec![daolib_sys::AreaSound {
+            tag: "amb_a".into(),
+            active: true,
+            ..Default::default()
+        }],
+        triggers: vec![
+            Trigger {
+                placed: placed("sounds_region", a),
+                kind: 4,
+                class: 4,
+                script: String::new(),
+                outline: ring(a),
+                geometry: Vec::new(),
+                reverb: "cave".into(),
+                sounds: vec![daolib_sys::AreaSound {
+                    tag: "in_region".into(),
+                    active: true,
+                    ..Default::default()
+                }],
+                music: Default::default(),
+                saved_music: None,
+            },
+            Trigger {
+                placed: placed("music_region", b),
+                kind: 5,
+                class: 5,
+                script: String::new(),
+                outline: ring(b),
+                geometry: Vec::new(),
+                reverb: String::new(),
+                sounds: Vec::new(),
+                music: daolib_sys::MusicRegion {
+                    enter_state: 3,
+                    enter_delay_ms: 500,
+                    exit_state: 1,
+                    exit_delay_ms: 2000,
+                },
+                saved_music: None,
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+/// A saved effect with every field its own value, so that a field put in another's place shows.
+pub(super) fn saved_effect() -> SavedEffect {
+    SavedEffect {
+        id: 41,
+        kind: 1014,
+        duration_type: paragon_core::game::effects::DURATION_TEMPORARY,
+        duration_ms: 12_000,
+        elapsed_ms: 5000,
+        animation: 148,
+        priority: 981,
+        creator: 77,
+        ability: 10_001,
+        flags: 0x30,
+        engine: daolib_sys::save::DataArrays {
+            ints: vec![1, 2, 3],
+            floats: vec![0.5],
+            bools: vec![1],
+            objects: vec![9],
+            strings: vec!["engine".into()],
+            vectors: vec![[1.0, 2.0, 3.0]],
+            quaternions: vec![[0.0, 0.0, 0.0, 1.0]],
+        },
+        data: daolib_sys::save::DataArrays {
+            ints: vec![7, 8],
+            floats: vec![1.5, 2.5],
+            bools: vec![0, 1],
+            objects: vec![21, 22],
+            strings: vec!["script".into()],
+            vectors: vec![[4.0, 5.0, 6.0], [0.25, 0.0, 0.0]],
+            quaternions: vec![[1.0, 0.0, 0.0, 0.0]],
+        },
+    }
+}

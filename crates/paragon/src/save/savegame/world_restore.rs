@@ -538,6 +538,10 @@ pub fn restore_events(world: &mut World, save: &Save) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::save::capture::game_record::events_of;
+    use crate::save::test_support::empty_save;
+    use daolib_sys::save::{DataArrays, SavedEvent, SavedScriptEvent};
+    use paragon_core::game::party::stored_items::StoredItem;
 
     /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the original derived from
     /// the races table's Appearance column at the appearance's +0x54 (0x0074A8FC, 0x0074A910), the creature's race as the save
@@ -600,48 +604,61 @@ mod tests {
         );
     }
 
+    /// The day of the saves' world timer in the event tests, and its milliseconds.
+    const SAVED_DAY: i32 = 450_162;
+    const SAVED_MS: i32 = 2_000_000;
+
+    /// A queued event of `id` from 7 to 9, due at `time` of [`SAVED_DAY`], as a save holds it.
+    fn saved_event(id: i32, time: i32, script: Option<SavedScriptEvent>) -> SavedEvent {
+        SavedEvent {
+            kind: "ESCR".into(),
+            day: SAVED_DAY,
+            time,
+            caller: 7,
+            target: 9,
+            id,
+            script,
+        }
+    }
+
+    /// A script event's record of `kind` from 7 to 9 running `script` with the lists `data`.
+    fn script_event(kind: i32, script: &str, data: DataArrays) -> Option<SavedScriptEvent> {
+        Some(SavedScriptEvent {
+            kind,
+            creator: 7,
+            target: 9,
+            script: script.into(),
+            data,
+        })
+    }
+
+    /// The events of `save` (its timer at [`SAVED_DAY`], [`SAVED_MS`]) restored into a world whose clock reads 50 s.
+    fn restored(events: Vec<SavedEvent>) -> World {
+        let mut save = empty_save();
+        save.world_timer = (SAVED_DAY, SAVED_MS);
+        save.events = events;
+        let mut world = World::default();
+        world.clock_mut().now = 50.0;
+        world.set_clocks(SAVED_DAY, SAVED_MS, 0.0);
+        restore_events(&mut world, &save);
+        world
+    }
+
     /// The saved queue comes due from the loading world's clock, as far on as it was from the save's
     /// world timer; a script event keeps its data and script, a bare engine event is left out.
     #[test]
     fn a_saved_event_comes_due_as_far_from_the_load_as_from_the_save() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
-        save.world_timer = (450_162, 2_000_000);
-        let script = |kind| {
-            Some(daolib_sys::save::SavedScriptEvent {
-                kind,
-                creator: 7,
-                target: 9,
-                script: "gen00pt_test".into(),
-                data: daolib_sys::save::DataArrays {
-                    floats: vec![1.013],
-                    ..Default::default()
-                },
-            })
-        };
-        let event = |time, script| daolib_sys::save::SavedEvent {
-            kind: "ESCR".into(),
-            day: 450_162,
-            time,
-            caller: 7,
-            target: 9,
-            id: 10,
-            script,
+        let floats = DataArrays {
+            floats: vec![1.013],
+            ..Default::default()
         };
         // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only, and a
         // plain event of any other id is now kept, not dropped.)
-        save.events = vec![event(2_002_500, script(81))];
-        let mut world = World::default();
-        world.clock_mut().now = 50.0;
-        world.set_clocks(save.world_timer.0, save.world_timer.1, 0.0);
-        restore_events(&mut world, &save);
+        let mut world = restored(vec![saved_event(
+            10,
+            2_002_500,
+            script_event(81, "gen00pt_test", floats),
+        )]);
         assert_eq!(world.queue_len(), 1);
         world.clock_mut().now = 52.4;
         assert!(world.next_due().is_none());
@@ -656,53 +673,25 @@ mod tests {
     /// data in queue order (`CAIEvent::WriteToSave` 0x0079BF10), beside the script events and as one list.
     #[test]
     fn an_engine_event_24_is_written_back_in_queue_order_with_its_data() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
-        save.world_timer = (450_162, 2_000_000);
         let payload = |kind, floats: Vec<f32>, objects: Vec<u32>| {
-            Some(daolib_sys::save::SavedScriptEvent {
-                kind,
-                creator: 7,
-                target: 9,
-                script: String::new(),
-                data: daolib_sys::save::DataArrays {
-                    floats,
-                    objects,
-                    ..Default::default()
-                },
-            })
+            let data = DataArrays {
+                floats,
+                objects,
+                ..Default::default()
+            };
+            script_event(kind, "", data)
         };
-        let event = |id, time, script| daolib_sys::save::SavedEvent {
-            kind: "ESCR".into(),
-            day: 450_162,
-            time,
-            caller: 7,
-            target: 9,
-            id,
-            script,
-        };
-        save.events = vec![
-            event(10, 2_001_000, payload(81, vec![1.5], Vec::new())),
-            event(24, 2_002_000, payload(1001, vec![1.0, 2.0, 3.0], vec![42])),
-        ];
-        let mut world = World::default();
-        world.clock_mut().now = 50.0;
-        world.set_clocks(450_162, 2_000_000, 0.0);
-        restore_events(&mut world, &save);
+        let world = restored(vec![
+            saved_event(10, 2_001_000, payload(81, vec![1.5], Vec::new())),
+            saved_event(24, 2_002_000, payload(1001, vec![1.0, 2.0, 3.0], vec![42])),
+        ]);
         assert_eq!(world.queue_len(), 2, "one queue holds both");
-        let written = crate::save::capture::game_record::events_of(&world);
+        let written = events_of(&world);
         assert_eq!(written.len(), 2);
         assert_eq!((written[0].id, written[0].kind.as_str()), (10, "ESCR"));
         let (e, s) = (&written[1], written[1].script.as_ref().expect("its data"));
         assert_eq!((e.id, e.kind.as_str(), e.target), (24, "EBAS", 9));
-        assert_eq!((e.day, e.time), (450_162, 2_002_000));
+        assert_eq!((e.day, e.time), (SAVED_DAY, 2_002_000));
         assert_eq!((s.kind, s.creator, s.target), (1001, 7, 9));
         assert_eq!(
             (s.data.floats.as_slice(), s.data.objects.as_slice()),
@@ -716,17 +705,7 @@ mod tests {
     /// empty]
     #[test]
     fn a_saved_events_lists_are_written_back_as_read() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
-        save.world_timer = (450_162, 2_000_000);
-        let lists = daolib_sys::save::DataArrays {
+        let lists = DataArrays {
             ints: vec![3, -1],
             floats: vec![1.5],
             bools: vec![1, 0, 1],
@@ -735,26 +714,8 @@ mod tests {
             vectors: vec![[1.0, 2.0, 3.0], [0.0, 1.0, 0.0]],
             quaternions: Vec::new(),
         };
-        save.events = vec![daolib_sys::save::SavedEvent {
-            kind: "ESCR".into(),
-            day: 450_162,
-            time: 2_001_000,
-            caller: 7,
-            target: 9,
-            id: 10,
-            script: Some(daolib_sys::save::SavedScriptEvent {
-                kind: 29,
-                creator: 7,
-                target: 9,
-                script: String::new(),
-                data: lists.clone(),
-            }),
-        }];
-        let mut world = World::default();
-        world.clock_mut().now = 50.0;
-        world.set_clocks(450_162, 2_000_000, 0.0);
-        restore_events(&mut world, &save);
-        let written = crate::save::capture::game_record::events_of(&world);
+        let world = restored(vec![saved_event(10, 2_001_000, script_event(29, "", lists.clone()))]);
+        let written = events_of(&world);
         assert_eq!(written.len(), 1);
         assert_eq!(written[0].script.as_ref().expect("its data").data, lists);
     }
@@ -763,15 +724,7 @@ mod tests {
     /// goes into the next save, and a save written before the field existed (no key in its JSON) had none.
     #[test]
     fn the_cheat_flag_survives_a_save_and_a_load() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         let mut world = World::default();
         restore_cheat(&mut world, &save);
         assert!(!world.interface().cheat_used);
@@ -792,15 +745,7 @@ mod tests {
     /// The corpse decay's total time is the save's (command 702's value, 16499), the default where the save has none.
     #[test]
     fn the_saved_decay_total_is_restored() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         let mut world = World::default();
         restore_decay(&mut world, &save);
         assert_eq!(world.deaths().decay.total_ms, 60_000.0);
@@ -920,5 +865,140 @@ mod tests {
                 .contains(&(PLOT.to_owned(), [1 << FLAG, 0, 0, 0])),
             "the load reads the plot after"
         );
+    }
+
+    /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only where the save
+    /// has the field: an absent one leaves the party's value, a present one (even false) sets it.
+    #[test]
+    fn party_load_applies_a_flag_only_where_the_save_has_it() {
+        let mut world = World::default();
+        world.party_state_mut().hold = true;
+        world.party_state_mut().run = true;
+        world.party_state_mut().quickbar_locked = true;
+        let saved = daolib_sys::save::SavedParty {
+            hold_positions: Some(false),
+            run_in_drive_mode: None,
+            quickbar_locked: None,
+            auto_level_default: Some(true),
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        assert!(!world.party_state().hold, "present and false sets it");
+        assert!(world.party_state().run, "absent leaves the party's value");
+        assert!(world.party_state().quickbar_locked, "absent leaves the party's value");
+        assert!(world.party_state().auto_level_default, "present and true sets it");
+    }
+
+    /// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags present and false
+    /// clear what the party had.
+    #[test]
+    fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
+        let mut world = World::default();
+        world.party_state_mut().run = true;
+        world.party_state_mut().hold = true;
+        world.party_state_mut().quickbar_locked = true;
+        world.party_state_mut().auto_level_default = true;
+        let saved = daolib_sys::save::SavedParty {
+            run_in_drive_mode: Some(false),
+            hold_positions: Some(false),
+            quickbar_locked: Some(false),
+            auto_level_default: Some(false),
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        assert!(!world.party_state().run);
+        assert!(!world.party_state().hold);
+        assert!(!world.party_state().quickbar_locked);
+        assert!(!world.party_state().auto_level_default);
+        let saved = daolib_sys::save::SavedParty {
+            run_in_drive_mode: Some(true),
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        assert!(world.party_state().run);
+    }
+
+    /// 0x00638159-0x00638182: the picker's status is set from the save with no presence test, whatever the party had.
+    #[test]
+    fn ccparty_load_0x00637d50_the_pickers_status_is_always_taken() {
+        let mut world = World::default();
+        for status in [0, 1, 2] {
+            world.interface_mut().party_picker = 5;
+            let saved = daolib_sys::save::SavedParty {
+                picker_gui_status: status,
+                ..Default::default()
+            };
+            restore_party_settings(&mut world, &saved);
+            assert_eq!(world.interface().party_picker, status);
+        }
+    }
+
+    /// 0x006383F6-0x0063847E: each stored-item record goes into the map under its item (`operator[]`), a record of an item already
+    /// there replacing its owner, slot and weapon set; the others stay.
+    #[test]
+    fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
+        let mut world = World::default();
+        let old = StoredItem {
+            owner: 1,
+            slot: 2,
+            weapon_set: 0,
+        };
+        world.party_state_mut().stored_items.insert(10, old);
+        world.party_state_mut().stored_items.insert(11, old);
+        let record = |item, owner, slot, weapon_set| daolib_sys::save::SavedStoredItem {
+            item,
+            owner,
+            slot,
+            weapon_set,
+        };
+        let saved = daolib_sys::save::SavedParty {
+            stored_items: vec![record(10, 7, 3, 1), record(12, 8, 4, 0)],
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        let at = |item| world.party_state().stored_items.get(&item).copied();
+        assert_eq!(
+            at(10),
+            Some(StoredItem {
+                owner: 7,
+                slot: 3,
+                weapon_set: 1
+            })
+        );
+        assert_eq!(at(11), Some(old));
+        assert_eq!(
+            at(12),
+            Some(StoredItem {
+                owner: 8,
+                slot: 4,
+                weapon_set: 0
+            })
+        );
+    }
+
+    /// 0x006384D0-0x0063851C: each id of the newly-acquired list that `GetItemById` finds is marked NewlyAcquired; an id with no
+    /// item, or one of an object that is no item, is passed over, and an item not listed keeps its mark off.
+    #[test]
+    fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
+        use paragon_core::game::items::{ItemData, ItemTemplate};
+        use paragon_core::math::Vec3;
+        let mut world = World::default();
+        let module = world.module();
+        let item = |w: &mut World| {
+            let i = w.add(ObjectType::Item, "i", "i", module, Vec3::ZERO);
+            w.insert_part(i, ItemData::of(&ItemTemplate::default()));
+            i
+        };
+        let (listed, unlisted) = (item(&mut world), item(&mut world));
+        let creature = world.add(ObjectType::Creature, "c", "c", module, Vec3::ZERO);
+        let saved = daolib_sys::save::SavedParty {
+            new_items: vec![listed, creature, 0x7fff_0000],
+            ..Default::default()
+        };
+        restore_party_settings(&mut world, &saved);
+        let marked = |w: &World, i: u32| w.item(i).unwrap().newly_acquired;
+        assert!(marked(&world, listed));
+        assert!(!marked(&world, unlisted));
+        assert!(world.item(creature).is_none());
     }
 }

@@ -9,4 +9,4 @@ pub(crate) mod savegame;
 pub(crate) mod savewrite;
 pub(crate) mod saving;
 #[cfg(test)]
-mod tests;
+mod test_support;

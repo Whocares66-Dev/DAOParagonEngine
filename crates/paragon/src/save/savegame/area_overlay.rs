@@ -418,17 +418,49 @@ pub fn apply_area_state(world: &mut paragon_core::world::World, area: u32, vars:
 mod tests {
     use super::*;
     use crate::save::savegame::SaveTree;
-    use crate::save::savegame::tests_support::saved;
-    use crate::save::savegame::tests_support::{aoe_world, saved_effect};
+    use crate::save::test_support::saved_effect;
     use crate::vector::ToCore;
-    use daolib_sys::save::{SavedCreature, SavedStore};
+    use daolib_sys::save::{SavedAoe, SavedArea, SavedCreature, SavedMusic, SavedSound, SavedStore, find_save};
+    use paragon_core::game::combat::aoe::AoeData;
+    use paragon_core::game::effects::DURATION_TEMPORARY;
+    use paragon_core::scripting::value::OBJECT_INVALID;
     use paragon_core::world::World;
+
+    /// An area with an area of effect at (1, 2, 3) facing 90, its script "plate" and tag "t", its own fields `a`:
+    /// (world, area of effect).
+    fn aoe_world(a: AoeData) -> (World, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
+        let id = w.add(
+            ObjectType::AreaOfEffect,
+            "t",
+            "",
+            area,
+            paragon_core::math::Vec3::new(1.0, 2.0, 3.0),
+        );
+        w.place_mut(id).unwrap().set_facing(90.0);
+        w.script_state_mut(id).unwrap().script = "plate".into();
+        w.insert_part(id, a);
+        (w, id)
+    }
+
+    /// The struct `aoe_of` writes for the area of effect of [`aoe_world`] with the fields `a`.
+    fn saved(a: AoeData) -> SavedAoe {
+        let (w, id) = aoe_world(a);
+        aoe_of(
+            w.get(id).unwrap(),
+            w.aoe(id),
+            w.place(id).unwrap(),
+            w.script_state(id).unwrap(),
+        )
+        .unwrap()
+    }
 
     /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes the object's own fields first (`CCObject::SaveToStruct`
     /// 0x00697EE0 at 0x007E4C79): its id, place, turn, event script and tag.
     #[test]
     fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
-        let (w, id) = aoe_world(paragon_core::game::combat::aoe::AoeData::default());
+        let (w, id) = aoe_world(AoeData::default());
         let (o, place) = (w.get(id).unwrap(), w.place(id).unwrap());
         let s = aoe_of(o, w.aoe(id), place, w.script_state(id).unwrap()).unwrap();
         assert_eq!(s.id, id);
@@ -437,111 +469,71 @@ mod tests {
         assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
     }
 
-    /// 16603 (`SetInt32` at 0x007E4C8C): the row, +0x4CC.
+    /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes each of the area of effect's own fields as it stands, one
+    /// row a field (the struct's field, the write and the object's offset).
     #[test]
-    fn save_to_struct_0x007e4c70_writes_its_row() {
-        let s = saved(paragon_core::game::combat::aoe::AoeData {
-            row: 10,
-            ..Default::default()
-        });
-        assert_eq!(s.row, 10);
-    }
-
-    /// 16604 (`SetUInt8` at 0x007E4CA7): the shape byte, +0x483.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_its_shape_byte() {
-        for shape in [b'S', b'R', 0] {
-            let s = saved(paragon_core::game::combat::aoe::AoeData {
-                shape,
-                ..Default::default()
-            });
-            assert_eq!(s.shape, shape);
-        }
-    }
-
-    /// 16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C, +0x470),
-    /// each its own and unchanged.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_radius_width_and_length() {
-        let s = saved(paragon_core::game::combat::aoe::AoeData {
-            radius: 0.25,
-            width: 1.5,
-            length: 2.75,
-            ..Default::default()
-        });
-        assert_eq!((s.radius, s.width, s.length), (0.25, 1.5, 2.75));
-    }
-
-    /// 16608 (`SetInt32` at 0x007E4CFB): the creator's id, +0x4AC; an invalid one is -1 as an Int32.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_its_creator() {
-        for creator in [7, paragon_core::scripting::value::OBJECT_INVALID] {
-            let s = saved(paragon_core::game::combat::aoe::AoeData {
-                creator,
-                ..Default::default()
-            });
-            assert_eq!(s.creator, creator);
-        }
-        let none = saved(paragon_core::game::combat::aoe::AoeData {
-            creator: paragon_core::scripting::value::OBJECT_INVALID,
-            ..Default::default()
-        });
-        assert_eq!(none.creator as i32, -1);
-    }
-
-    /// 16609 (`SetUInt32` at 0x007E4D16): the milliseconds left, +0x4B8, as the countdown left them.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_the_milliseconds_left() {
-        let s = saved(paragon_core::game::combat::aoe::AoeData {
-            duration_ms: 70,
-            duration_type: paragon_core::game::effects::DURATION_TEMPORARY,
-            ..Default::default()
-        });
-        assert_eq!(s.duration_ms, 70);
-    }
-
-    /// 16610 (`SetUInt8` at 0x007E4D29): the duration type, +0x4BC.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_its_duration_type() {
-        let s = saved(paragon_core::game::combat::aoe::AoeData {
-            duration_type: paragon_core::game::effects::DURATION_TEMPORARY,
-            ..Default::default()
-        });
-        assert_eq!(s.duration_type, paragon_core::game::effects::DURATION_TEMPORARY);
-    }
-
-    /// 16611 (`SetUInt8` at 0x007E4D44): whether its placing at its owner is pending, +0x4C4.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_whether_its_placing_is_pending() {
-        for linked in [true, false] {
-            let s = saved(paragon_core::game::combat::aoe::AoeData {
-                linked,
-                ..Default::default()
-            });
-            assert_eq!(s.linked, linked);
-        }
-    }
-
-    /// 16750 and 16751 (`SetInt32` at 0x007E4D57 and 0x007E4D6A): its ability (+0x4D4) and its flags (+0x4DC).
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_its_ability_and_flags() {
-        let s = saved(paragon_core::game::combat::aoe::AoeData {
-            ability: 12,
-            flags: 5,
-            ..Default::default()
-        });
-        assert_eq!((s.ability, s.flags), (12, 5));
-    }
-
-    /// 16752 (`SetUInt8` at 0x007E4D95): whether it was applied at a location, +0x4A4.
-    #[test]
-    fn save_to_struct_0x007e4c70_writes_whether_it_is_stationary() {
-        for stationary in [true, false] {
-            let s = saved(paragon_core::game::combat::aoe::AoeData {
-                stationary,
-                ..Default::default()
-            });
-            assert_eq!(s.stationary, stationary);
+    fn save_to_struct_0x007e4c70_writes_each_field_as_it_stands() {
+        type Row = (&'static str, fn(&mut AoeData), fn(&SavedAoe) -> bool);
+        let rows: [Row; 14] = [
+            (
+                "16603 (`SetInt32` at 0x007E4C8C): the row, +0x4CC",
+                |a| a.row = 10,
+                |s| s.row == 10,
+            ),
+            (
+                "16604 (`SetUInt8` at 0x007E4CA7): the shape byte, +0x483: S",
+                |a| a.shape = b'S',
+                |s| s.shape == b'S',
+            ),
+            ("16604: the shape byte R", |a| a.shape = b'R', |s| s.shape == b'R'),
+            ("16604: the shape byte 0", |a| a.shape = 0, |s| s.shape == 0),
+            (
+                "16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C,                  +0x470), each its own and unchanged",
+                |a| (a.radius, a.width, a.length) = (0.25, 1.5, 2.75),
+                |s| (s.radius, s.width, s.length) == (0.25, 1.5, 2.75),
+            ),
+            (
+                "16608 (`SetInt32` at 0x007E4CFB): the creator's id, +0x4AC",
+                |a| a.creator = 7,
+                |s| s.creator == 7,
+            ),
+            (
+                "16608: an invalid creator is -1 as an Int32",
+                |a| a.creator = OBJECT_INVALID,
+                |s| s.creator == OBJECT_INVALID && s.creator as i32 == -1,
+            ),
+            (
+                "16609 (`SetUInt32` at 0x007E4D16): the milliseconds left, +0x4B8, as the countdown left them",
+                |a| (a.duration_ms, a.duration_type) = (70, DURATION_TEMPORARY),
+                |s| s.duration_ms == 70,
+            ),
+            (
+                "16610 (`SetUInt8` at 0x007E4D29): the duration type, +0x4BC",
+                |a| a.duration_type = DURATION_TEMPORARY,
+                |s| s.duration_type == DURATION_TEMPORARY,
+            ),
+            (
+                "16611 (`SetUInt8` at 0x007E4D44): whether its placing at its owner is pending, +0x4C4: pending",
+                |a| a.linked = true,
+                |s| s.linked,
+            ),
+            ("16611: not pending", |a| a.linked = false, |s| !s.linked),
+            (
+                "16750 and 16751 (`SetInt32` at 0x007E4D57 and 0x007E4D6A): its ability (+0x4D4) and its flags (+0x4DC)",
+                |a| (a.ability, a.flags) = (12, 5),
+                |s| (s.ability, s.flags) == (12, 5),
+            ),
+            (
+                "16752 (`SetUInt8` at 0x007E4D95): whether it was applied at a location, +0x4A4: stationary",
+                |a| a.stationary = true,
+                |s| s.stationary,
+            ),
+            ("16752: not stationary", |a| a.stationary = false, |s| !s.stationary),
+        ];
+        for (case, set, written) in rows {
+            let mut data = AoeData::default();
+            set(&mut data);
+            assert!(written(&saved(data)), "{case}");
         }
     }
 
@@ -549,14 +541,14 @@ mod tests {
     /// only in owner, effect, first heartbeat and corners save the same.
     #[test]
     fn save_to_struct_0x007e4c70_writes_no_owner_effect_heartbeat_or_corners() {
-        let one = saved(paragon_core::game::combat::aoe::AoeData {
+        let one = saved(AoeData {
             owner: 3,
             effect: 9,
             heartbeat_pending: true,
             ..Default::default()
         });
-        let other = saved(paragon_core::game::combat::aoe::AoeData {
-            owner: paragon_core::scripting::value::OBJECT_INVALID,
+        let other = saved(AoeData {
+            owner: OBJECT_INVALID,
             effect: -1,
             heartbeat_pending: false,
             corners: [paragon_core::math::Vec2::new(1.0, 1.0); 4],
@@ -569,7 +561,7 @@ mod tests {
     /// (index 1) reads 1589 from any creature in the game; read from the save and written back. Skipped without the save.
     #[test]
     fn the_party_wide_properties_come_from_the_heroes_record() {
-        let Some(path) = daolib_sys::save::find_save("Lyna/Slot_10") else {
+        let Some(path) = find_save("Lyna/Slot_10") else {
             return;
         };
         let save = paragon_data::savegame::open(&path).expect("save");
@@ -684,7 +676,7 @@ mod tests {
     #[test]
     fn a_trigger_destroyed_before_the_save_stays_destroyed() {
         let mut area = file_area();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
             ..Default::default()
@@ -717,7 +709,7 @@ mod tests {
             importance,
             ..Default::default()
         };
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             min_creature_importance: Some(1),
             creatures: vec![
@@ -748,7 +740,7 @@ mod tests {
     #[test]
     fn the_waypoints_are_the_saves() {
         let mut area = file_area();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             waypoints: vec![SavedWaypoint {
                 id: 7,
@@ -784,7 +776,7 @@ mod tests {
     #[test]
     fn read_store_list_0x0067ac00_a_saved_area_takes_the_saves_stores_alone() {
         let mut area = area_with_file_stores();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             stores: vec![
                 SavedStore {
@@ -817,7 +809,7 @@ mod tests {
         // A stores field present but empty still takes the save's branch (the field's BlockRef is not null at 0x0067AC87,
         // the count 0 leaves at 0x0067AC9E `JBE 0x0067ae2c`): the area has no store, none of the .are's.
         let mut area = area_with_file_stores();
-        let empty = daolib_sys::save::SavedArea {
+        let empty = SavedArea {
             whole: true,
             ..Default::default()
         };
@@ -830,7 +822,7 @@ mod tests {
     #[test]
     fn read_store_list_0x0067ac00_a_struct_without_the_field_reads_the_are_list() {
         let mut area = area_with_file_stores();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: false,
             ..Default::default()
         };
@@ -851,13 +843,13 @@ mod tests {
     #[test]
     fn a_saved_region_keeps_its_kind_and_shape() {
         let mut area = file_area();
-        let music = daolib_sys::save::SavedMusic {
+        let music = SavedMusic {
             enter_state: 4,
             exit_state: 2,
             enter_delay_s: 1.5,
             exit_delay_s: 0.0,
         };
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![
                 SavedTrigger {
@@ -869,11 +861,11 @@ mod tests {
                 SavedTrigger {
                     trigger_type: Some(4),
                     reverb: Some("hall".into()),
-                    sounds: vec![daolib_sys::save::SavedSound::default()],
+                    sounds: vec![SavedSound::default()],
                     ..saved_trigger_of("", [0.0, 0.0, 0.0])
                 },
             ],
-            sound_objects: vec![daolib_sys::save::SavedSound {
+            sound_objects: vec![SavedSound {
                 event: "saved_sound".into(),
                 ..Default::default()
             }],
@@ -892,7 +884,7 @@ mod tests {
         let mut area = file_area();
         area.triggers[2].kind = paragon_core::world::area::REVERB_REGION;
         area.triggers[2].reverb = "file_preset".into();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![SavedTrigger {
                 trigger_type: Some(paragon_core::world::area::REVERB_REGION),
@@ -956,7 +948,7 @@ mod tests {
             event: "file_region_sound".into(),
             ..Default::default()
         }];
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![SavedTrigger {
                 trigger_type: Some(SOUNDS_REGION),
@@ -969,8 +961,8 @@ mod tests {
         area.triggers.remove(0)
     }
 
-    fn saved_sound(event: &str, at: [f32; 3]) -> daolib_sys::save::SavedSound {
-        daolib_sys::save::SavedSound {
+    fn saved_sound(event: &str, at: [f32; 3]) -> SavedSound {
+        SavedSound {
             event: event.into(),
             position: at,
             ..Default::default()
@@ -1046,7 +1038,7 @@ mod tests {
     fn a_saved_reverb_region_loads_no_sound_list() {
         use paragon_core::world::area::REVERB_REGION;
         let mut area = file_area();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![SavedTrigger {
                 trigger_type: Some(REVERB_REGION),
@@ -1068,7 +1060,7 @@ mod tests {
     #[test]
     fn an_older_save_of_paragons_keeps_the_file_regions_and_not_a_destroyed_trigger() {
         let mut area = file_area();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             triggers: vec![saved_trigger_of("trig_first", [1.0, 1.0, 0.0])],
             ..Default::default()
         };
@@ -1078,13 +1070,13 @@ mod tests {
     }
 
     /// A whole save holding one sounds region (class 4) with these sound objects, the region at `at`.
-    fn area_with_sounds_region(at: [f32; 3], sounds: Vec<daolib_sys::save::SavedSound>) -> Area {
+    fn area_with_sounds_region(at: [f32; 3], sounds: Vec<SavedSound>) -> Area {
         let mut area = file_area();
         area.triggers[2].sounds = vec![daolib_sys::AreaSound {
             event: "file_region_sound".into(),
             ..Default::default()
         }];
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             triggers: vec![SavedTrigger {
                 trigger_type: Some(4),
@@ -1097,8 +1089,8 @@ mod tests {
         area
     }
 
-    fn sound_named(event: &str) -> daolib_sys::save::SavedSound {
-        daolib_sys::save::SavedSound {
+    fn sound_named(event: &str) -> SavedSound {
+        SavedSound {
             event: event.into(),
             ..Default::default()
         }
@@ -1118,7 +1110,7 @@ mod tests {
     /// `CCObject::SetPosition` 0x00695540 with the trigger's position (this+0x120, 0x0079A6FF) after the load.
     #[test]
     fn a_sounds_regions_sounds_are_put_at_the_region() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             position: [5.0, 6.0, 7.0],
             ..sound_named("a")
         };
@@ -1131,7 +1123,7 @@ mod tests {
     /// the fields its load reads (0x007C2BE0): tag, event, active flag, volume, pitch, fades, priority, occlusion.
     #[test]
     fn a_sounds_regions_sounds_keep_their_saved_id_and_fields() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             id: 0x7F00_0010,
             tag: "amb_drip".into(),
             event: "amb/drip".into(),
@@ -1175,9 +1167,9 @@ mod tests {
     }
 
     /// The file area (with its one sound object, "file_sound") loaded from a whole save holding these sound objects.
-    fn area_with_saved_sounds(sounds: Vec<daolib_sys::save::SavedSound>) -> Area {
+    fn area_with_saved_sounds(sounds: Vec<SavedSound>) -> Area {
         let mut area = file_area();
-        let saved = daolib_sys::save::SavedArea {
+        let saved = SavedArea {
             whole: true,
             sound_objects: sounds,
             ..Default::default()
@@ -1190,7 +1182,7 @@ mod tests {
     /// 0x007C2D03), over what the object's base load gave it.
     #[test]
     fn a_saved_sound_object_sits_at_its_saved_position() {
-        let at = |p| daolib_sys::save::SavedSound {
+        let at = |p| SavedSound {
             position: p,
             ..sound_named("a")
         };
@@ -1203,7 +1195,7 @@ mod tests {
     /// to 0x007C2D6F): nothing normalises or rebuilds it.
     #[test]
     fn a_saved_sound_objects_orientation_is_its_four_saved_floats() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             orientation: [0.1, 0.2, 0.3, 0.4],
             ..sound_named("a")
         };
@@ -1215,7 +1207,7 @@ mod tests {
     /// one switched off stays off, one on stays on.
     #[test]
     fn a_saved_sound_objects_active_is_as_saved() {
-        let active = |a| daolib_sys::save::SavedSound {
+        let active = |a| SavedSound {
             active: a,
             ..sound_named("a")
         };
@@ -1228,7 +1220,7 @@ mod tests {
     /// 0x007C2CA2), the two kept apart.
     #[test]
     fn a_saved_sound_objects_tag_and_event_are_as_saved() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             tag: "amb_fire".into(),
             ..sound_named("amb/fire_loop")
         };
@@ -1241,7 +1233,7 @@ mod tests {
     /// (0x4216) and whether it is occludable (0x4217), as saved (0x007C2D85 to 0x007C2E85), and its saved object id.
     #[test]
     fn a_saved_sound_object_keeps_its_saved_playback_fields() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             id: 0x7F00_0020,
             volume: -12.0,
             pitch: 0.5,
@@ -1266,7 +1258,7 @@ mod tests {
     /// too.
     #[test]
     fn a_saved_sound_objects_cone_fields_are_always_taken() {
-        let sound = daolib_sys::save::SavedSound {
+        let sound = SavedSound {
             max_distance_mult: 2.0,
             cone_inside: 45.0,
             cone_outside: 0.0,

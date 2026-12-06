@@ -553,19 +553,12 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daolib_sys::save::{SavedArea, SavedPlaceable};
+    use crate::save::test_support::empty_save;
+    use daolib_sys::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
 
     #[test]
     fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         save.hero = SavedCreature {
             id: 1,
             template: "default_player".into(),
@@ -601,15 +594,7 @@ mod tests {
     /// 0x00698197), which minds case: a tag differing from its template only in case is written whole, on every kind.
     #[test]
     fn save_to_struct_0x00697ee0_writes_a_tag_differing_from_the_template_in_case() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         save.hero = SavedCreature {
             id: 1,
             template: "gen00fl_alistair".into(),
@@ -632,15 +617,7 @@ mod tests {
     /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
     #[test]
     fn a_save_over_the_blank_reads_back() {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         save.hero = SavedCreature {
             id: 4,
             template: "default_player".into(),
@@ -656,9 +633,7 @@ mod tests {
             ..Default::default()
         };
         save.areas.push(area);
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
-        let written = save.write_original(&blank).expect("written");
-        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
+        let (_, back) = over_blank(&save);
         assert_eq!(back.hero.template, "default_player");
         assert_eq!(back.hero.name.as_deref(), Some("Lyna"));
         assert_eq!(back.party.id, 3);
@@ -689,9 +664,7 @@ mod tests {
         let mut save = hero_save();
         save.map_zoom = 0.25;
         save.map_legend = true;
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
-        let written = save.write_original(&blank).expect("written");
-        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
+        let (_, back) = over_blank(&save);
         assert_eq!((back.map_zoom, back.map_legend), (0.25, true));
     }
 
@@ -700,24 +673,22 @@ mod tests {
     /// shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is left without.
     #[test]
     fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
-        let first = hero_save().write_original(&blank).expect("written");
-        let back = paragon_data::savegame::parse(&first.bytes).expect("reads");
+        let (first, back) = over_blank(&hero_save());
         assert!(!back.cheat_used);
-        let second = back.write_original(&first.bytes).expect("written");
-        assert!(first.bytes == second.bytes, "the rewrite changed the file");
+        let second = back.write_original(&first).expect("written");
+        assert!(first == second.bytes, "the rewrite changed the file");
+    }
+
+    /// `save` written over core's blank: the file's bytes, and the save read back from them.
+    fn over_blank(save: &Save) -> (Vec<u8>, Save) {
+        let blank = daolib_sys::save::blank().expect("core makes a blank");
+        let bytes = save.write_original(&blank).expect("written").bytes;
+        let back = paragon_data::savegame::parse(&bytes).expect("reads");
+        (bytes, back)
     }
 
     fn hero_save() -> Save {
-        let mut save = Save::from_parts(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Vec::new(),
-            Vec::new(),
-            0,
-            0,
-        );
+        let mut save = empty_save();
         save.hero = SavedCreature {
             id: 4,
             template: "default_player".into(),
@@ -734,26 +705,7 @@ mod tests {
     fn a_slot_is_swapped_in_and_one_that_exists_is_not_touched() {
         let dir = std::env::temp_dir().join(format!("paragon-write-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let meta = || Meta {
-            character: "Test Hero".into(),
-            ..Default::default()
-        };
-        let write = |name: &str, replace: bool| {
-            write_slot(
-                hero_save(),
-                None,
-                Some("Slot_1"),
-                name,
-                &|_| false,
-                meta(),
-                &Target {
-                    characters: Some(&dir),
-                    replace,
-                    hero_folder: Some("TestHero"),
-                    objects: None,
-                },
-            )
-        };
+        let write = |name: &str, replace: bool| write_with(&dir, name, Meta::default(), replace, Some("TestHero"));
         let first = write("First", false).expect("written");
         assert_eq!(first.character, "TestHero");
         let before = std::fs::read(&first.das).unwrap();
@@ -785,23 +737,29 @@ mod tests {
 
     /// `write_slot` into `characters` as `save_own` writes, the hero folder `TestHero`, slot `Slot_1`.
     fn write_own(characters: &Path, name: &str) -> Result<Made, String> {
-        write_slot(
-            hero_save(),
-            None,
-            Some("Slot_1"),
-            name,
-            &|_| false,
-            Meta {
-                character: "Test Hero".into(),
-                ..Default::default()
-            },
-            &Target {
-                characters: Some(characters),
-                replace: true,
-                hero_folder: Some("TestHero"),
-                objects: None,
-            },
-        )
+        write_with(characters, name, Meta::default(), true, Some("TestHero"))
+    }
+
+    /// `write_slot` of [`hero_save`] into `characters`, slot `Slot_1`, with `meta` for the character "Test Hero", replacing
+    /// a slot there where `replace` is set, into the hero folder `hero_folder`.
+    fn write_with(
+        characters: &Path,
+        name: &str,
+        meta: Meta,
+        replace: bool,
+        hero_folder: Option<&str>,
+    ) -> Result<Made, String> {
+        let meta = Meta {
+            character: "Test Hero".into(),
+            ..meta
+        };
+        let target = Target {
+            characters: Some(characters),
+            replace,
+            hero_folder,
+            objects: None,
+        };
+        write_slot(hero_save(), None, Some("Slot_1"), name, &|_| false, meta, &target)
     }
 
     /// `SaveGame::CreateSlotFolder` 0x006460E0 names the hero folder (0x0064612D) before the slot's folder is made
@@ -809,24 +767,7 @@ mod tests {
     #[test]
     fn create_slot_folder_0x006460e0_a_write_into_a_characters_folder_names_no_hero_folder() {
         let dir = scratch("unnamed");
-        let written = write_slot(
-            hero_save(),
-            None,
-            Some("Slot_1"),
-            "Name",
-            &|_| false,
-            Meta {
-                character: "Test Hero".into(),
-                ..Default::default()
-            },
-            &Target {
-                characters: Some(&dir),
-                replace: true,
-                hero_folder: None,
-                objects: None,
-            },
-        );
-        assert!(written.is_err());
+        assert!(write_with(&dir, "Name", Meta::default(), true, None).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -866,26 +807,12 @@ mod tests {
     #[test]
     fn write_metadata_0x00648110_writes_the_games_level_and_area_into_a_fresh_file() {
         let dir = scratch("meta");
-        let made = write_slot(
-            hero_save(),
-            None,
-            Some("Slot_1"),
-            "Camp",
-            &|_| false,
-            Meta {
-                character: "Test Hero".into(),
-                area: "Lothering".into(),
-                level: 7,
-                ..Default::default()
-            },
-            &Target {
-                characters: Some(&dir),
-                replace: true,
-                hero_folder: Some("TestHero"),
-                objects: None,
-            },
-        )
-        .expect("written");
+        let meta = Meta {
+            area: "Lothering".into(),
+            level: 7,
+            ..Default::default()
+        };
+        let made = write_with(&dir, "Camp", meta, true, Some("TestHero")).expect("written");
         let met = std::fs::read(made.folder.join("Camp.das.met")).expect("the .met beside it");
         let meta = paragon_data::savegame::meta(&met).expect("the metadata reads");
         assert_eq!((meta.level, meta.area.as_str()), (7, "Lothering"));
@@ -992,8 +919,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn sound(tag: &str, active: bool) -> daolib_sys::save::SavedSound {
-        daolib_sys::save::SavedSound {
+    fn sound(tag: &str, active: bool) -> SavedSound {
+        SavedSound {
             tag: tag.into(),
             event: format!("global_amb_wal/3d_placeables/{tag}"),
             position: [1.0, 2.0, 3.0],
@@ -1011,7 +938,6 @@ mod tests {
     }
 
     fn audio_save() -> Save {
-        use daolib_sys::save::{SavedMusic, SavedTrigger};
         let mut save = hero_save();
         save.areas.push(SavedArea {
             tag: "tst100ar_audio".into(),
@@ -1050,9 +976,7 @@ mod tests {
     /// 0x00799FA0): a rewrite with nothing changed is the same bytes, and a changed Active and reverb reach the file.
     #[test]
     fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
-        let first = audio_save().write_original(&blank).expect("written");
-        let back = paragon_data::savegame::parse(&first.bytes).expect("reads");
+        let (first, back) = over_blank(&audio_save());
         let area = back.area("tst100ar_audio").expect("the area");
         let flags: Vec<(&str, bool)> = area.sound_objects.iter().map(|s| (s.tag.as_str(), s.active)).collect();
         assert_eq!(flags, [("amb_a", true), ("amb_b", false)]);
@@ -1072,8 +996,8 @@ mod tests {
         assert_eq!(music.music.map(|m| (m.enter_state, m.exit_state)), Some((3, 1)));
         assert_eq!(music.music.map(|m| m.enter_delay_s), Some(0.5));
         // Nothing changed: the same bytes.
-        let same = back.write_original(&first.bytes).expect("written");
-        assert!(same.bytes == first.bytes, "an unchanged rewrite changed the file");
+        let same = back.write_original(&first).expect("written");
+        assert!(same.bytes == first, "an unchanged rewrite changed the file");
         // A script's ActivateSoundByTag and a changed preset.
         let mut area = back.area("tst100ar_audio").expect("area");
         area.sound_objects[1].active = true;
@@ -1085,7 +1009,7 @@ mod tests {
             .find(|a| a.tag == "tst100ar_audio")
             .expect("the area is held");
         *held = area;
-        let second = changed.write_original(&first.bytes).expect("written");
+        let second = changed.write_original(&first).expect("written");
         let area = paragon_data::savegame::parse(&second.bytes)
             .expect("reads")
             .area("tst100ar_audio")
@@ -1102,7 +1026,7 @@ mod tests {
 
     /// The one sound object `s` of an area, as a `.das` written over a blank and read again holds it (the SND1 struct the
     /// writer 0x007C2970 fills).
-    fn sound_back(s: daolib_sys::save::SavedSound) -> daolib_sys::save::SavedSound {
+    fn sound_back(s: SavedSound) -> SavedSound {
         let mut save = hero_save();
         save.areas.push(SavedArea {
             tag: "tst200ar_sound".into(),
@@ -1111,142 +1035,81 @@ mod tests {
             sound_objects: vec![s],
             ..Default::default()
         });
-        let blank = daolib_sys::save::blank().expect("core makes a blank");
-        let written = save.write_original(&blank).expect("written");
-        let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
+        let (_, back) = over_blank(&save);
         let mut area = back.area("tst200ar_sound").expect("the area");
         assert_eq!(area.sound_objects.len(), 1);
         area.sound_objects.remove(0)
     }
 
-    /// 0x007C2970 writes the object's own fields first (CCObject::SaveToStruct 0x00697EE0): its id is kept.
+    /// The SND1 writer (0x007C2970) writes each of a sound object's fields so that it reads back, one row a field and a
+    /// value of it.
     #[test]
-    fn save_to_struct_writes_the_objects_id() {
-        let s = daolib_sys::save::SavedSound {
-            id: 0x1234,
-            ..sound("amb", true)
-        };
-        assert_eq!(sound_back(s).id, 0x1234);
-    }
-
-    /// 0x4204 (SoundTag) is the object's tag as it stands.
-    #[test]
-    fn save_to_struct_writes_the_tag() {
-        assert_eq!(sound_back(sound("amb_cave_drip", true)).tag, "amb_cave_drip");
-    }
-
-    /// 0x4205 is the Active byte as an int, 1 or 0: both survive.
-    #[test]
-    fn save_to_struct_writes_the_active_flag_either_way() {
-        assert!(sound_back(sound("amb", true)).active);
-        assert!(!sound_back(sound("amb", false)).active);
-    }
-
-    /// 0x4206 (SoundName) is the event's path.
-    #[test]
-    fn save_to_struct_writes_the_event_path() {
-        let s = daolib_sys::save::SavedSound {
-            event: "global_amb/wind/gust".into(),
-            ..sound("amb", true)
-        };
-        assert_eq!(sound_back(s).event, "global_amb/wind/gust");
-    }
-
-    /// 0x4207-0x4209 are the position's x, y and z, each its own.
-    #[test]
-    fn save_to_struct_writes_the_position() {
-        let s = daolib_sys::save::SavedSound {
-            position: [10.5, -20.25, 3.75],
-            ..sound("amb", true)
-        };
-        assert_eq!(sound_back(s).position, [10.5, -20.25, 3.75]);
-    }
-
-    /// 0x420A-0x420C are the orientation's x, y and z, each its own.
-    #[test]
-    fn save_to_struct_writes_the_orientation_xyz() {
-        let s = daolib_sys::save::SavedSound {
-            orientation: [0.25, 0.5, 0.75, 1.0],
-            ..sound("amb", true)
-        };
-        let o = sound_back(s).orientation;
-        assert_eq!([o[0], o[1], o[2]], [0.25, 0.5, 0.75]);
-    }
-
-    /// 0x420D, the orientation's w, is written as 1.0 whatever the object holds (FLD1 at 0x007C2A32).
-    #[test]
-    fn save_to_struct_writes_the_orientations_w_as_one() {
-        let s = daolib_sys::save::SavedSound {
-            orientation: [0.0, 0.0, 0.6, 0.8],
-            ..sound("amb", true)
-        };
-        assert_eq!(sound_back(s).orientation, [0.0, 0.0, 0.6, 1.0]);
-    }
-
-    /// 0x420E and 0x420F are the volume and the pitch.
-    #[test]
-    fn save_to_struct_writes_volume_and_pitch() {
-        let s = daolib_sys::save::SavedSound {
-            volume: -6.5,
-            pitch: 1.25,
-            ..sound("amb", true)
-        };
-        let back = sound_back(s);
-        assert_eq!((back.volume, back.pitch), (-6.5, 1.25));
-    }
-
-    /// 0x4210 and 0x4211 are the fade-in and fade-out in ms, as ints.
-    #[test]
-    fn save_to_struct_writes_the_fades() {
-        let s = daolib_sys::save::SavedSound {
-            fade_in_ms: 250,
-            fade_out_ms: 1500,
-            ..sound("amb", true)
-        };
-        let back = sound_back(s);
-        assert_eq!((back.fade_in_ms, back.fade_out_ms), (250, 1500));
-    }
-
-    /// 0x4212-0x4215 are the max distance multiplier and the cone's inside, outside and volume, each its own.
-    #[test]
-    fn save_to_struct_writes_the_distance_and_cone() {
-        let s = daolib_sys::save::SavedSound {
-            max_distance_mult: 1.5,
-            cone_inside: 90.0,
-            cone_outside: 180.0,
-            cone_volume: 0.25,
-            ..sound("amb", true)
-        };
-        let back = sound_back(s);
-        assert_eq!(
+    fn save_to_struct_0x007c2970_writes_each_field() {
+        type Row = (&'static str, fn(&mut SavedSound), fn(&SavedSound) -> bool);
+        let rows: [Row; 14] = [
             (
-                back.max_distance_mult,
-                back.cone_inside,
-                back.cone_outside,
-                back.cone_volume
+                "the object's own fields first (CCObject::SaveToStruct 0x00697EE0): its id is kept",
+                |s| s.id = 0x1234,
+                |s| s.id == 0x1234,
             ),
-            (1.5, 90.0, 180.0, 0.25)
-        );
-    }
-
-    /// 0x4216 is the priority.
-    #[test]
-    fn save_to_struct_writes_the_priority() {
-        let s = daolib_sys::save::SavedSound {
-            priority: 77,
-            ..sound("amb", true)
-        };
-        assert_eq!(sound_back(s).priority, 77);
-    }
-
-    /// 0x4217 is the Occludable byte as an int, 1 or 0: both survive.
-    #[test]
-    fn save_to_struct_writes_occludable_either_way() {
-        let on = daolib_sys::save::SavedSound {
-            occludable: true,
-            ..sound("amb", true)
-        };
-        assert!(sound_back(on).occludable);
-        assert!(!sound_back(sound("amb", true)).occludable);
+            (
+                "0x4204 (SoundTag) is the object's tag as it stands",
+                |s| s.tag = "amb_cave_drip".into(),
+                |s| s.tag == "amb_cave_drip",
+            ),
+            (
+                "0x4205 is the Active byte as an int, 1 or 0: 1",
+                |s| s.active = true,
+                |s| s.active,
+            ),
+            ("0x4205: 0", |s| s.active = false, |s| !s.active),
+            (
+                "0x4206 (SoundName) is the event's path",
+                |s| s.event = "global_amb/wind/gust".into(),
+                |s| s.event == "global_amb/wind/gust",
+            ),
+            (
+                "0x4207-0x4209 are the position's x, y and z, each its own",
+                |s| s.position = [10.5, -20.25, 3.75],
+                |s| s.position == [10.5, -20.25, 3.75],
+            ),
+            (
+                "0x420A-0x420C are the orientation's x, y and z, each its own",
+                |s| s.orientation = [0.25, 0.5, 0.75, 1.0],
+                |s| s.orientation[..3] == [0.25, 0.5, 0.75],
+            ),
+            (
+                "0x420D, the orientation's w, is written as 1.0 whatever the object holds (FLD1 at 0x007C2A32)",
+                |s| s.orientation = [0.0, 0.0, 0.6, 0.8],
+                |s| s.orientation == [0.0, 0.0, 0.6, 1.0],
+            ),
+            (
+                "0x420E and 0x420F are the volume and the pitch",
+                |s| (s.volume, s.pitch) = (-6.5, 1.25),
+                |s| (s.volume, s.pitch) == (-6.5, 1.25),
+            ),
+            (
+                "0x4210 and 0x4211 are the fade-in and fade-out in ms, as ints",
+                |s| (s.fade_in_ms, s.fade_out_ms) = (250, 1500),
+                |s| (s.fade_in_ms, s.fade_out_ms) == (250, 1500),
+            ),
+            (
+                "0x4212-0x4215 are the max distance multiplier and the cone's inside, outside and volume, each its own",
+                |s| (s.max_distance_mult, s.cone_inside, s.cone_outside, s.cone_volume) = (1.5, 90.0, 180.0, 0.25),
+                |s| (s.max_distance_mult, s.cone_inside, s.cone_outside, s.cone_volume) == (1.5, 90.0, 180.0, 0.25),
+            ),
+            ("0x4216 is the priority", |s| s.priority = 77, |s| s.priority == 77),
+            (
+                "0x4217 is the Occludable byte as an int, 1 or 0: 1",
+                |s| s.occludable = true,
+                |s| s.occludable,
+            ),
+            ("0x4217: 0", |s| s.occludable = false, |s| !s.occludable),
+        ];
+        for (case, set, check) in rows {
+            let mut s = sound("amb", true);
+            set(&mut s);
+            assert!(check(&sound_back(s)), "{case}");
+        }
     }
 }

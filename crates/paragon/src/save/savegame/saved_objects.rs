@@ -666,8 +666,18 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save::savegame::tests_support::saved_effect;
-    use daolib_sys::save::SavedWaypoint;
+    use crate::save::test_support::saved_effect;
+    use daolib_sys::save::{SavedAppearance, SavedWaypoint};
+    use paragon_core::game::effects::{DURATION_INNATE, DURATION_TEMPORARY, Visual};
+    use paragon_core::game::party::follower_info;
+    use paragon_core::game::party::membership;
+    use paragon_core::game::party::selection;
+    use paragon_core::scripting::delivery::functions;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::creature::set_sound_set;
+    use paragon_core::world::doors::BODY_BAG_APPEARANCE;
+    use paragon_core::world::objects::placeables;
+    use paragon_core::world::objects::scene;
     use paragon_core::world::state::object::ObjectType;
 
     /// abi_base's row 200203 as an item ability (AbilityType 4).
@@ -688,32 +698,17 @@ mod tests {
         }
     }
 
-    /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its
-    /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item, greyed
-    /// with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a creature saved
-    /// without the party's data has none.
     /// ItemsScaled (+0xCC4) comes back with the creature, as the engine's load 0x006BEDE5 restores it, so a later
     /// ScaleEquippedItems at level 0 leaves its items alone.
     #[test]
     fn items_scaled_comes_back() {
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let (mut world, id) = creature_alone();
         for scaled in [true, false] {
             let saved = SavedCreature {
                 items_scaled: scaled,
                 ..Default::default()
             };
-            apply_creature(
-                &mut paragon_core::scripting::delivery::functions(&mut world),
-                id,
-                &saved,
-            );
+            apply_creature(&mut functions(&mut world), id, &saved);
             assert_eq!(world.creature(id).unwrap().items_scaled, scaled);
         }
     }
@@ -735,11 +730,7 @@ mod tests {
             paragon_core::math::Quat::IDENTITY,
         );
         crate::ui::fog::set_map_note(world.waypoint_mut(id), saved.map_note);
-        apply_saved(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &SavedObject::Waypoint(saved),
-        );
+        apply_saved(&mut functions(&mut world), id, &SavedObject::Waypoint(saved));
         (world, id)
     }
 
@@ -845,13 +836,15 @@ mod tests {
 
     /// The placeable `saved` is restored onto, with the record's Active set as the world's placeable is.
     fn placeable_loaded(saved: SavedPlaceable) -> (World, u32) {
+        placeable_loaded_over(|_, _| (), saved)
+    }
+
+    /// The placeable `saved` is restored onto, after `before` has set it as its template would.
+    fn placeable_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedPlaceable) -> (World, u32) {
         let (mut world, id) = placeable_in_world();
+        before(&mut world, id);
         let saved = SavedPlaceable { active: true, ..saved };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        apply_placeable(&mut functions(&mut world), id, &saved);
         (world, id)
     }
 
@@ -867,36 +860,27 @@ mod tests {
             body_bag: true,
             ..Default::default()
         });
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
-            Some(1)
-        );
-        assert!(!paragon_core::world::objects::scene::drawn(&world, id));
-        assert_eq!(paragon_core::world::objects::scene::scene_alpha(&world, id), 0.0);
+        assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
+        assert!(!scene::drawn(&world, id));
+        assert_eq!(scene::scene_alpha(&world, id), 0.0);
     }
 
     /// 0x0074FF0F `MOVZX EDX, AL` then the call with no test: a clear flag goes through `SetIsBodyBag(0)` too, the flag 0 and
     /// the placeable shown at once, a bag hidden before the load included.
     #[test]
     fn load_from_struct_0x0074fe30_a_clear_body_bag_flag_shows_the_placeable() {
-        let (mut world, id) = placeable_in_world();
-        paragon_core::world::objects::placeables::set_is_body_bag(&mut world, id, 1);
-        let saved = SavedPlaceable {
-            active: true,
-            body_bag: false,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                placeables::set_is_body_bag(world, id, 1);
+            },
+            SavedPlaceable {
+                body_bag: false,
+                ..Default::default()
+            },
         );
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
-            Some(0)
-        );
-        assert!(paragon_core::world::objects::scene::drawn(&world, id));
-        assert_eq!(paragon_core::world::objects::scene::scene_alpha(&world, id), 1.0);
+        assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(0));
+        assert!(scene::drawn(&world, id));
+        assert_eq!(scene::scene_alpha(&world, id), 1.0);
     }
 
     /// 0x0074FE62: the saved state (0x3EE4) is stored as the current state (+0x658), not set through SetPlaceableState: no
@@ -973,21 +957,18 @@ mod tests {
     /// Rank (0x3F7D), PickLock (0x3F82) and TreasureCategory (0x3F7E) replace the template's.
     #[test]
     fn load_from_struct_0x0074fe30_rank_lock_and_treasure_are_the_saves() {
-        let (mut world, id) = placeable_in_world();
-        if let Some(h) = world.placeable_mut(id) {
-            h.lock.pick_lock = 10;
-        }
-        let saved = SavedPlaceable {
-            active: true,
-            rank: 3,
-            pick_lock: 40,
-            treasure_group: 6,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                if let Some(h) = world.placeable_mut(id) {
+                    h.lock.pick_lock = 10;
+                }
+            },
+            SavedPlaceable {
+                rank: 3,
+                pick_lock: 40,
+                treasure_group: 6,
+                ..Default::default()
+            },
         );
         assert_eq!(state_of(&world, id, "placeable.container.treasure_rank"), Some(3));
         assert_eq!(state_of(&world, id, "placeable.lock.pick_lock"), Some(40));
@@ -1001,10 +982,7 @@ mod tests {
             lootable_appearance: Some(3),
             ..Default::default()
         });
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::doors::BODY_BAG_APPEARANCE),
-            Some(3)
-        );
+        assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(3));
     }
 
     /// SetPlotGiver (slot 0x188) with 0x4047, non-zero as 1 (0x00750005 SETNZ).
@@ -1033,23 +1011,20 @@ mod tests {
     /// only where the record has them; otherwise the template's stay.
     #[test]
     fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
-        let (mut world, id) = placeable_in_world();
-        if let Some(h) = world.placeable_mut(id) {
-            h.trap.checks.detection = 5;
-        }
-        if let Some(h) = world.placeable_mut(id) {
-            h.trap.checks.disarm = 6;
-        }
-        let saved = SavedPlaceable {
-            active: true,
-            detect_check: Some(9),
-            disarm_check: None,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                if let Some(h) = world.placeable_mut(id) {
+                    h.trap.checks.detection = 5;
+                }
+                if let Some(h) = world.placeable_mut(id) {
+                    h.trap.checks.disarm = 6;
+                }
+            },
+            SavedPlaceable {
+                detect_check: Some(9),
+                disarm_check: None,
+                ..Default::default()
+            },
         );
         assert_eq!(state_of(&world, id, "placeable.trap.checks.detection"), Some(9));
         assert_eq!(state_of(&world, id, "placeable.trap.checks.disarm"), Some(6));
@@ -1115,24 +1090,12 @@ mod tests {
         });
         let activity = world.activity(id).unwrap();
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(
-                world.placeable(id),
-                activity,
-                false,
-                false,
-                || true
-            ),
-            paragon_core::world::objects::placeables::Shapes::Dead
+            placeables::placeable_shapes(world.placeable(id), activity, false, false, || true),
+            placeables::Shapes::Dead
         );
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(
-                world.placeable(id),
-                activity,
-                false,
-                false,
-                || false
-            ),
-            paragon_core::world::objects::placeables::Shapes::Own
+            placeables::placeable_shapes(world.placeable(id), activity, false, false, || false),
+            placeables::Shapes::Own
         );
         let (world, id) = placeable_loaded(SavedPlaceable {
             health: 5.0,
@@ -1141,56 +1104,41 @@ mod tests {
         });
         let activity = world.activity(id).unwrap();
         assert_eq!(
-            paragon_core::world::objects::placeables::placeable_shapes(
-                world.placeable(id),
-                activity,
-                false,
-                false,
-                || true
-            ),
-            paragon_core::world::objects::placeables::Shapes::Own
+            placeables::placeable_shapes(world.placeable(id), activity, false, false, || true),
+            placeables::Shapes::Own
         );
     }
 
     /// HasField at 0x0074FFB1: with no corpse appearance in the record (0x3F81), the one the placeable had stays.
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_appearance_keeps_the_one_it_had() {
-        let (mut world, id) = placeable_in_world();
-        if let Some(h) = world.placeable_mut(id) {
-            h.container.body_bag_appearance = 4;
-        }
-        let saved = SavedPlaceable {
-            active: true,
-            lootable_appearance: None,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                if let Some(h) = world.placeable_mut(id) {
+                    h.container.body_bag_appearance = 4;
+                }
+            },
+            SavedPlaceable {
+                lootable_appearance: None,
+                ..Default::default()
+            },
         );
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::doors::BODY_BAG_APPEARANCE),
-            Some(4)
-        );
+        assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(4));
     }
 
     /// 0x0074FF3C: with no lootable object in the record, the corpse link the placeable had stays.
     #[test]
     fn load_from_struct_0x0074fe30_no_saved_lootable_object_keeps_the_link() {
-        let (mut world, id) = placeable_in_world();
-        if let Some(h) = world.placeable_mut(id) {
-            h.container.lootable_object = Some(9_u32);
-        }
-        let saved = SavedPlaceable {
-            active: true,
-            lootable_object: None,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                if let Some(h) = world.placeable_mut(id) {
+                    h.container.lootable_object = Some(9_u32);
+                }
+            },
+            SavedPlaceable {
+                lootable_object: None,
+                ..Default::default()
+            },
         );
         assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(9));
     }
@@ -1199,17 +1147,14 @@ mod tests {
     /// undetected after the load though the template's was detected.
     #[test]
     fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
-        let (mut world, id) = placeable_in_world();
-        world.placeable_mut(id).unwrap().load_trap_detected(1);
-        let saved = SavedPlaceable {
-            active: true,
-            trap_detected: false,
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                world.placeable_mut(id).unwrap().load_trap_detected(1);
+            },
+            SavedPlaceable {
+                trap_detected: false,
+                ..Default::default()
+            },
         );
         assert_eq!(world.placeable(id).unwrap().trap_detected(), 0);
     }
@@ -1223,10 +1168,7 @@ mod tests {
             useable: true,
             ..Default::default()
         });
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::objects::placeables::IS_BODY_BAG),
-            Some(1)
-        );
+        assert_eq!(state_of(&world, id, placeables::IS_BODY_BAG), Some(1));
         assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
     }
 
@@ -1235,17 +1177,14 @@ mod tests {
     #[test]
     fn a_loaded_placeables_interaction_radius_is_the_saves() {
         for (saved, after) in [(Some(2.5), 2.5), (None, 1.0)] {
-            let (mut world, id) = placeable_in_world();
-            world.place_mut(id).unwrap().interaction_radius = 1.0;
-            let record = SavedPlaceable {
-                active: true,
-                interaction_radius: saved,
-                ..Default::default()
-            };
-            apply_placeable(
-                &mut paragon_core::scripting::delivery::functions(&mut world),
-                id,
-                &record,
+            let (world, id) = placeable_loaded_over(
+                |world, id| {
+                    world.place_mut(id).unwrap().interaction_radius = 1.0;
+                },
+                SavedPlaceable {
+                    interaction_radius: saved,
+                    ..Default::default()
+                },
             );
             assert_eq!(world.place(id).unwrap().interaction_radius, after, "saved {saved:?}");
         }
@@ -1260,7 +1199,7 @@ mod tests {
         const MARKER_TYPE: i32 = 2;
         let marker = daolib_sys::save::SavedEffect {
             kind: MARKER_TYPE,
-            duration_type: paragon_core::game::effects::DURATION_INNATE,
+            duration_type: DURATION_INNATE,
             ..saved_effect()
         };
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1279,24 +1218,18 @@ mod tests {
     /// included. [CCPlaceable::LoadFromStruct 0x0074FE30: HasField 0x3F81 at 0x0074FFB1, stored at 0x0074FFCD]
     #[test]
     fn a_loaded_placeables_body_bag_appearance_of_0_is_stored() {
-        let (mut world, id) = placeable_in_world();
-        if let Some(h) = world.placeable_mut(id) {
-            h.container.body_bag_appearance = 4;
-        }
-        let saved = SavedPlaceable {
-            active: true,
-            lootable_appearance: Some(0),
-            ..Default::default()
-        };
-        apply_placeable(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = placeable_loaded_over(
+            |world, id| {
+                if let Some(h) = world.placeable_mut(id) {
+                    h.container.body_bag_appearance = 4;
+                }
+            },
+            SavedPlaceable {
+                lootable_appearance: Some(0),
+                ..Default::default()
+            },
         );
-        assert_eq!(
-            state_of(&world, id, paragon_core::world::doors::BODY_BAG_APPEARANCE),
-            Some(0)
-        );
+        assert_eq!(state_of(&world, id, BODY_BAG_APPEARANCE), Some(0));
     }
 
     /// A world with an area and one creature in it, the object a save's creature record is restored onto.
@@ -1308,12 +1241,25 @@ mod tests {
         (world, id, area)
     }
 
+    /// The creature of [`creature_in_area`] with `saved` restored onto it: (world, creature).
+    fn creature_loaded(saved: SavedCreature) -> (World, u32) {
+        creature_loaded_over(|_, _| (), saved)
+    }
+
+    /// The creature of [`creature_in_area`] with `saved` restored onto it after `before` has set it as its template or
+    /// the caller would: (world, creature).
+    fn creature_loaded_over(before: impl FnOnce(&mut World, u32), saved: SavedCreature) -> (World, u32) {
+        let (mut world, id, _) = creature_in_area();
+        before(&mut world, id);
+        apply_creature(&mut functions(&mut world), id, &saved);
+        (world, id)
+    }
+
     /// `CCCreature::LoadFromStruct` (0x006BE980) runs the common object read first (CALL 0x00698ED0 at 0x006BE9FB): the
     /// creature comes back where it was saved, with its saved Plot, team and variables.
     #[test]
     fn load_from_struct_0x006be980_reads_the_common_fields_first() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             position: [1.0, 2.0, 3.0],
             plot: true,
             team: 5,
@@ -1322,12 +1268,7 @@ mod tests {
                 value: VarValue::Int(4),
             }],
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         let place = world.place(id).unwrap();
         assert_eq!(place.position, paragon_core::math::Vec3::new(1.0, 2.0, 3.0));
         let standing = world.standing(id).unwrap();
@@ -1340,80 +1281,50 @@ mod tests {
     #[test]
     fn load_from_struct_0x006be980_an_active_follower_comes_back_active() {
         for (state, active) in [(1, true), (7, true), (2, false), (0, false)] {
-            let (mut world, id, _) = creature_in_area();
-            let saved = SavedCreature {
+            let (world, id) = creature_loaded(SavedCreature {
                 active: false,
                 follower_state: state,
                 ..Default::default()
-            };
-            apply_creature(
-                &mut paragon_core::scripting::delivery::functions(&mut world),
-                id,
-                &saved,
-            );
+            });
             assert_eq!(world.activity(id).unwrap().active, active, "state {state}");
         }
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             active: true,
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert!(world.activity(id).unwrap().active, "a saved Active stays");
     }
 
     /// 0x006BEB09: a set non-party byte (0x3F97) makes the creature a non-party follower (AddNonPartyFollower).
     #[test]
     fn load_from_struct_0x006be980_a_non_party_byte_lists_the_creature() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             active: true,
             non_party: true,
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
-        assert!(paragon_core::game::party::membership::is_non_party_follower(&world, id));
+        });
+        assert!(membership::is_non_party_follower(&world, id));
     }
 
     /// 0x006BEEF3 to 0x006BEF54: each saved class and rank goes through SetClassRank in the list's order, so a later 0 takes
     /// out the class an earlier entry gave.
     #[test]
     fn load_from_struct_0x006be980_class_ranks_go_through_set_class_rank_in_order() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             class_ranks: vec![(1, 3), (2, 4), (1, 0)],
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert_eq!(world.creature(id).unwrap().class_ranks, [(2, 4)]);
     }
 
     /// 0x006BF60E and 0x006BF644: a saved pool name makes the creature's pool reference, and the saved available byte sets it.
     #[test]
     fn load_from_struct_0x006be980_a_pool_name_makes_the_reference_and_its_byte_sets_it() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             pool_name: "pool_a".into(),
             pool_available: Some(false),
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         let pool = world.creature(id).unwrap().pool.as_ref().expect("a pool reference");
         assert_eq!(pool.name, "pool_a");
         assert!(!world.get_pool_available(id));
@@ -1422,17 +1333,11 @@ mod tests {
     /// 0x006BEDE5 and 0x006BF6D8: ItemsScaled (+0xCC4) and TimeSinceDeath (+0xC88) come back as saved.
     #[test]
     fn load_from_struct_0x006be980_items_scaled_and_time_since_death_come_back() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             items_scaled: true,
             time_since_death: 1500,
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert!(world.creature(id).unwrap().items_scaled);
         assert_eq!(world.creature(id).unwrap().decay.dead_ms, 1500.0);
     }
@@ -1441,21 +1346,16 @@ mod tests {
     /// default stays the template's.
     #[test]
     fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() {
-        let (mut world, id, _) = creature_in_area();
-        paragon_core::world::creature::set_sound_set::load_sound_set(&mut world, id, "template_set");
-        let saved = SavedCreature {
-            sound_set: "saved_set".into(),
-            ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = creature_loaded_over(
+            |world, id| {
+                set_sound_set::load_sound_set(world, id, "template_set");
+            },
+            SavedCreature {
+                sound_set: "saved_set".into(),
+                ..Default::default()
+            },
         );
-        assert_eq!(
-            paragon_core::world::creature::set_sound_set::sound_set(&world, id),
-            "saved_set"
-        );
+        assert_eq!(set_sound_set::sound_set(&world, id), "saved_set");
         assert_eq!(world.creature(id).unwrap().voice.default_sound_set, "template_set");
     }
 
@@ -1463,8 +1363,7 @@ mod tests {
     /// (property 34) leave the creature able to level up.
     #[test]
     fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             has_stats: true,
             stats: vec![daolib_sys::save::Stat {
                 property: 34,
@@ -1472,29 +1371,18 @@ mod tests {
                 ..Default::default()
             }],
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert!(world.interface().can_level_up.contains(&id));
     }
 
     /// 0x006BEE41 and 0x006BEE79: the saved racial type and Interactive are the creature's after the load.
     #[test]
     fn load_from_struct_0x006be980_race_and_interactive_come_back() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             race: 3,
             interactive: true,
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert_eq!(
             (
                 world.creature(id).unwrap().identity.race,
@@ -1509,11 +1397,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x006be980_a_death_effect_leaves_the_creature_dead() {
         let (mut world, id, _) = creature_in_area();
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &SavedCreature::default(),
-        );
+        apply_creature(&mut functions(&mut world), id, &SavedCreature::default());
         assert!(!world.creature_dead(id));
         let saved = SavedCreature {
             effects: vec![SavedEffect {
@@ -1522,11 +1406,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        apply_creature(&mut functions(&mut world), id, &saved);
         assert!(world.creature_dead(id));
     }
 
@@ -1535,20 +1415,18 @@ mod tests {
     /// (0x00632880) writes.
     #[test]
     fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_back() {
-        let (mut world, id, _) = creature_in_area();
-        paragon_core::game::party::membership::set_follower_state(&mut world, id, 2); // AVAILABLE, as the caller restores it first
-        let saved = SavedCreature {
-            follower_substate: 4,
-            follower_locked: true,
-            follower_follow: false, // a fresh entry's is 1 (0x0063A0D5): the saved 0 is what shows the write
-            ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
+        let (world, id) = creature_loaded_over(
+            |world, id| {
+                membership::set_follower_state(world, id, 2); // AVAILABLE, as the caller restores it first
+            },
+            SavedCreature {
+                follower_substate: 4,
+                follower_locked: true,
+                follower_follow: false, // a fresh entry's is 1 (0x0063A0D5): the saved 0 is what shows the write
+                ..Default::default()
+            },
         );
-        let r = paragon_core::game::party::follower_info::record(&world, id).unwrap();
+        let r = follower_info::record(&world, id).unwrap();
         assert_eq!((r.sub_state, r.locked, r.follows_leader), (4, true, false));
     }
 
@@ -1557,19 +1435,13 @@ mod tests {
     /// (0x00632A20) keep none of its saved sub-state, locked flag and follow flag (0x006328C3, 0x00632993, 0x00632A63).
     #[test]
     fn load_from_struct_0x006be980_a_creature_outside_the_pool_keeps_no_sub_state() {
-        let (mut world, id, _) = creature_in_area();
-        let saved = SavedCreature {
+        let (world, id) = creature_loaded(SavedCreature {
             follower_substate: 4,
             follower_locked: true,
             follower_follow: false,
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
-        assert_eq!(paragon_core::game::party::follower_info::record(&world, id), None);
+        });
+        assert_eq!(follower_info::record(&world, id), None);
     }
 
     /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored as
@@ -1582,30 +1454,16 @@ mod tests {
                 controllable: saved,
                 ..Default::default()
             };
-            apply_creature(
-                &mut paragon_core::scripting::delivery::functions(&mut world),
-                id,
-                &saved,
-            );
+            apply_creature(&mut functions(&mut world), id, &saved);
             assert_eq!(world.creature(id).unwrap().control.controllable, state != 0);
         }
         let hero = world.hero();
         let member = world.add(ObjectType::Creature, "m", "m", area, paragon_core::math::Vec3::ZERO);
-        paragon_core::game::party::membership::set_follower_state(&mut world, member, 1);
-        paragon_core::game::party::selection::set_selection(&mut world, hero, false);
-        assert_eq!(
-            paragon_core::game::party::selection::controlled(world.party_state()),
-            hero
-        );
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            hero,
-            &SavedCreature::default(),
-        );
-        assert_eq!(
-            paragon_core::game::party::selection::controlled(world.party_state()),
-            member
-        );
+        membership::set_follower_state(&mut world, member, 1);
+        selection::set_selection(&mut world, hero, false);
+        assert_eq!(selection::controlled(world.party_state()), hero);
+        apply_creature(&mut functions(&mut world), hero, &SavedCreature::default());
+        assert_eq!(selection::controlled(world.party_state()), member);
     }
 
     /// When a creature is loaded from a save, the engine shall store the save's NoPermDeath where the creature's struct
@@ -1621,11 +1479,7 @@ mod tests {
                 no_perm_death: saved,
                 ..Default::default()
             };
-            apply_creature(
-                &mut paragon_core::scripting::delivery::functions(&mut world),
-                id,
-                &record,
-            );
+            apply_creature(&mut functions(&mut world), id, &record);
             assert_eq!(no_perm(&world, id), saved, "the save has the field: it is stored");
         }
         let (mut world, id, _) = creature_in_area();
@@ -1634,11 +1488,7 @@ mod tests {
             time_since_death: 1500,
             ..Default::default()
         };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &with_template,
-        );
+        apply_creature(&mut functions(&mut world), id, &with_template);
         let absent = SavedCreature {
             no_perm_death: false,
             no_perm_death_absent: true,
@@ -1646,11 +1496,7 @@ mod tests {
             time_since_death_absent: true,
             ..Default::default()
         };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &absent,
-        );
+        apply_creature(&mut functions(&mut world), id, &absent);
         assert!(
             no_perm(&world, id),
             "the save lacks the field: the creature's own stands"
@@ -1666,27 +1512,14 @@ mod tests {
     /// bear, with its own row kept for SetAppearanceType(-1).
     #[test]
     fn the_original_appearance_comes_back() {
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
-        let saved = SavedCreature {
-            appearance: daolib_sys::save::SavedAppearance {
+        let (world, id) = appearance_loaded(&SavedCreature {
+            appearance: SavedAppearance {
                 kind: Some(9),
                 original: Some(3),
                 ..Default::default()
             },
             ..Default::default()
-        };
-        apply_creature(
-            &mut paragon_core::scripting::delivery::functions(&mut world),
-            id,
-            &saved,
-        );
+        });
         assert_eq!(
             (
                 world.model_state(id).unwrap().appearance,
@@ -1696,18 +1529,23 @@ mod tests {
         );
     }
 
-    /// A creature made in an empty world and given `saved` by `apply_creature`.
-    fn appearance_loaded(saved: &SavedCreature) -> (World, u32) {
+    /// A creature in no area: (world, creature).
+    fn creature_alone() -> (World, u32) {
         let mut world = World::default();
         let id = world.add(
             ObjectType::Creature,
             "c",
             "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
+            OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
-        let mut f = paragon_core::scripting::delivery::functions(&mut world);
-        apply_creature(&mut f, id, saved);
+        (world, id)
+    }
+
+    /// A creature made in an empty world and given `saved` by `apply_creature`.
+    fn appearance_loaded(saved: &SavedCreature) -> (World, u32) {
+        let (mut world, id) = creature_alone();
+        apply_creature(&mut functions(&mut world), id, saved);
         (world, id)
     }
 
@@ -1715,14 +1553,13 @@ mod tests {
     /// the type itself (`GetInt` leaves 0, `JNZ` at 0x0074A925 not taken).
     #[test]
     fn load_from_struct_0x0074a890_original_is_the_type_where_the_race_gives_0() {
-        let saved = SavedCreature {
-            appearance: daolib_sys::save::SavedAppearance {
+        let (world, id) = appearance_loaded(&SavedCreature {
+            appearance: SavedAppearance {
                 kind: Some(9),
                 ..Default::default()
             },
             ..Default::default()
-        };
-        let (world, id) = appearance_loaded(&saved);
+        });
         assert_eq!(world.model_state(id).unwrap().appearance, 9);
         assert_eq!(world.creature(id).unwrap().original_appearance, Some(9));
     }
@@ -1731,14 +1568,13 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074a890_gender_goes_through_set_gender() {
         for (saved_gender, kept) in [(1, 1), (2, 2), (3, 3), (0, 1), (4, 1)] {
-            let saved = SavedCreature {
-                appearance: daolib_sys::save::SavedAppearance {
+            let (world, id) = appearance_loaded(&SavedCreature {
+                appearance: SavedAppearance {
                     gender: Some(saved_gender),
                     ..Default::default()
                 },
                 ..Default::default()
-            };
-            let (world, id) = appearance_loaded(&saved);
+            });
             assert_eq!(
                 Some(world.creature(id).unwrap().identity.gender),
                 Some(kept),
@@ -1771,14 +1607,7 @@ mod tests {
                 None
             }
         }
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let (mut world, id) = creature_alone();
         world.creature_mut(id).unwrap().identity.gender = 1;
         let saved = SavedCreature {
             appearance: daolib_sys::save::SavedAppearance {
@@ -1788,7 +1617,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let mut f = paragon_core::scripting::delivery::functions(&mut world);
+        let mut f = functions(&mut world);
         f.game.tables = Some(&Heights);
         apply_creature(&mut f, id, &saved);
         assert_eq!(world.creature(id).unwrap().identity.gender, 2);
@@ -1810,14 +1639,13 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074a890_gore_goes_through_set_gore() {
         for (saved_gore, kept) in [(0.5, 0.5), (2.0, 1.0), (-1.0, 0.0), (f32::NAN, 1.0)] {
-            let saved = SavedCreature {
-                appearance: daolib_sys::save::SavedAppearance {
+            let (world, id) = appearance_loaded(&SavedCreature {
+                appearance: SavedAppearance {
                     gore: saved_gore,
                     ..Default::default()
                 },
                 ..Default::default()
-            };
-            let (world, id) = appearance_loaded(&saved);
+            });
             assert_eq!(world.model_state(id).unwrap().gore, kept, "{saved_gore}");
         }
     }
@@ -1826,14 +1654,13 @@ mod tests {
     #[test]
     fn load_from_struct_0x0074a890_keeps_the_decapitated_byte() {
         for decapitated in [false, true] {
-            let saved = SavedCreature {
-                appearance: daolib_sys::save::SavedAppearance {
+            let (world, id) = appearance_loaded(&SavedCreature {
+                appearance: SavedAppearance {
                     decapitated,
                     ..Default::default()
                 },
                 ..Default::default()
-            };
-            let (world, id) = appearance_loaded(&saved);
+            });
             assert_eq!(world.creature(id).unwrap().decapitated, decapitated);
         }
     }
@@ -1843,14 +1670,13 @@ mod tests {
     #[test]
     fn appearance_save_to_struct_0x00748e90_a_saved_head_morph_name_is_the_creatures_after_a_load() {
         for (written, kept) in [("dm_saved", "dm_saved"), ("dm_saved.mor", "dm_saved")] {
-            let saved = SavedCreature {
-                appearance: daolib_sys::save::SavedAppearance {
+            let (world, id) = appearance_loaded(&SavedCreature {
+                appearance: SavedAppearance {
                     morph_name: written.into(),
                     ..Default::default()
                 },
                 ..Default::default()
-            };
-            let (world, id) = appearance_loaded(&saved);
+            });
             assert_eq!(world.creature(id).unwrap().morph_name, kept);
         }
     }
@@ -1860,16 +1686,9 @@ mod tests {
     /// creature keeps the name its template gave it.
     #[test]
     fn appearance_save_to_struct_0x00748e90_an_empty_saved_name_leaves_the_templates() {
-        let mut world = World::default();
-        let id = world.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let (mut world, id) = creature_alone();
         world.creature_mut(id).unwrap().morph_name = "dm_template".into();
-        let mut f = paragon_core::scripting::delivery::functions(&mut world);
+        let mut f = functions(&mut world);
         apply_creature(&mut f, id, &SavedCreature::default());
         assert_eq!(world.creature(id).unwrap().morph_name, "dm_template");
     }
@@ -1878,14 +1697,13 @@ mod tests {
     /// element `i` (0x0074AA50 to 0x0074AA74).
     #[test]
     fn load_from_struct_0x0074a890_restores_the_heraldry_list() {
-        let saved = SavedCreature {
-            appearance: daolib_sys::save::SavedAppearance {
+        let (world, id) = appearance_loaded(&SavedCreature {
+            appearance: SavedAppearance {
                 heraldry: vec![1, 2, 3, 4, 5, 6, 7],
                 ..Default::default()
             },
             ..Default::default()
-        };
-        let (world, id) = appearance_loaded(&saved);
+        });
         assert_eq!(
             world.creature(id).unwrap().slot_looks.saved_heraldry(),
             [1, 2, 3, 4, 5, 6, 7]
@@ -1925,6 +1743,10 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().slot_looks.heraldry[0], Some(1));
     }
 
+    /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its
+    /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item, greyed
+    /// with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a creature saved
+    /// without the party's data has none.
     #[test]
     fn the_quick_bars_come_back_by_bar_and_number() {
         let mut world = World::default();
@@ -1933,7 +1755,7 @@ mod tests {
             ObjectType::Creature,
             "player",
             "player",
-            paragon_core::scripting::value::OBJECT_INVALID,
+            OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
         let slot = |bar, number, ability, tag: &str| daolib_sys::save::Quickslot {
@@ -1961,17 +1783,9 @@ mod tests {
         assert_eq!(bar.current, 1);
         assert!(bar.locked);
         let of = |k| bar.slots.get(&k).map(|s| (s.ability, s.item));
-        assert_eq!(
-            of((0, 4)),
-            Some((11, paragon_core::scripting::value::OBJECT_INVALID)),
-            "the first of a key is kept"
-        );
+        assert_eq!(of((0, 4)), Some((11, OBJECT_INVALID)), "the first of a key is kept");
         assert_eq!(of((1, 9)).map(|s| s.0), Some(100071));
-        assert_eq!(
-            of((0, 6)),
-            Some((200203, paragon_core::scripting::value::OBJECT_INVALID)),
-            "an item not held: kept"
-        );
+        assert_eq!(of((0, 6)), Some((200203, OBJECT_INVALID)), "an item not held: kept");
         assert_eq!(bar.slots[&(0, 6)].tag, "gen_im_missing", "with its copies");
         assert!(!bar.slots[&(0, 4)].is_item(), "an ability's slot has no copies");
         assert!(
@@ -1980,7 +1794,7 @@ mod tests {
         );
         // Greyed on the current bar (1): the has-item test, first of CanUseAbility's, whatever the tables.
         let usable = {
-            let mut f = paragon_core::scripting::delivery::functions(&mut world);
+            let mut f = functions(&mut world);
             f.game.tables = Some(&ItemAbility);
             paragon_core::gui::quickbar::quickslot_usable(&mut f, hero, 7)
         };
@@ -1994,7 +1808,7 @@ mod tests {
             ObjectType::Creature,
             "c",
             "c",
-            paragon_core::scripting::value::OBJECT_INVALID,
+            OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
         restore_quickbars(&mut world, other, &SavedCreature::default());
@@ -2028,7 +1842,7 @@ mod tests {
             ObjectType::Creature,
             "player",
             &save.hero.template,
-            paragon_core::scripting::value::OBJECT_INVALID,
+            OBJECT_INVALID,
             paragon_core::math::Vec3::from_array(save.hero.position),
         );
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
@@ -2048,62 +1862,34 @@ mod tests {
         }
     }
 
-    /// `CGameEffect::ReadFromSave` (0x00A656F0): the id is the save's (0x40E5 into +0x20, 0x00A6574F), not one drawn
-    /// anew, and the type the save's (0x40E6 into +0x24, 0x00A6575C).
+    /// `CGameEffect::ReadFromSave` (0x00A656F0) takes each of the effect's fields from the save, one sentence a field:
     #[test]
-    fn read_from_save_the_id_and_type_are_the_saves() {
+    fn read_from_save_each_field_is_the_saves() {
         let e = effect_of(&saved_effect());
+        // The id is the save's (0x40E5 into +0x20, 0x00A6574F), not one drawn anew, and the type the save's (0x40E6 into
+        // +0x24, 0x00A6575C).
         assert_eq!((e.id, e.kind), (41, 1014));
-        let again = effect_of(&saved_effect());
-        assert_eq!(again.id, 41, "a second read draws no new id");
-    }
-
-    /// The duration type (0x40E7 into +0x28, 0x00A65775) and the duration (0x40E8 into +0x2C, 0x00A657A0) are the save's:
-    /// +0x2C is stored as read, so the duration is not fitted to a visual again.
-    #[test]
-    fn read_from_save_the_duration_type_and_duration_are_the_saves() {
-        let e = effect_of(&saved_effect());
-        assert_eq!(e.duration_type, paragon_core::game::effects::DURATION_TEMPORARY);
-        assert_eq!(e.duration_ms, 12_000);
-        assert_eq!(
-            e.visual,
-            paragon_core::game::effects::Visual::None,
-            "no visual, so no fit, until its list is filled"
-        );
-    }
-
-    /// The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the duration
-    /// type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
-    #[test]
-    fn read_from_save_the_saved_time_is_the_effects_elapsed_time() {
-        assert_eq!(effect_of(&saved_effect()).elapsed_ms, 5000);
+        assert_eq!(effect_of(&saved_effect()).id, 41, "a second read draws no new id");
+        // The duration type (0x40E7 into +0x28, 0x00A65775) and the duration (0x40E8 into +0x2C, 0x00A657A0) are the
+        // save's: +0x2C is stored as read, so the duration is not fitted to a visual again.
+        assert_eq!((e.duration_type, e.duration_ms), (DURATION_TEMPORARY, 12_000));
+        assert_eq!(e.visual, Visual::None, "no visual, so no fit, until its list is filled");
+        // The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the duration
+        // type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
+        assert_eq!(e.elapsed_ms, 5000);
         let lasting = SavedEffect {
-            duration_type: paragon_core::game::effects::DURATION_INNATE,
+            duration_type: DURATION_INNATE,
             ..saved_effect()
         };
         assert_eq!(effect_of(&lasting).elapsed_ms, 5000);
-    }
-
-    /// The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the save's,
-    /// each in its own field.
-    #[test]
-    fn read_from_save_the_animation_and_priority_are_the_saves() {
-        let e = effect_of(&saved_effect());
+        // The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the save's,
+        // each in its own field.
         assert_eq!((e.animation, e.priority), (148, 981));
-    }
-
-    /// The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into +0x44,
-    /// 0x00A65828) are the save's.
-    #[test]
-    fn read_from_save_the_creator_and_ability_are_the_saves() {
-        let e = effect_of(&saved_effect());
+        // The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into +0x44,
+        // 0x00A65828) are the save's.
         assert_eq!((e.creator, e.ability), (77, 10_001));
-    }
-
-    /// The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
-    #[test]
-    fn read_from_save_the_flags_are_the_saves() {
-        assert_eq!(effect_of(&saved_effect()).flags, 0x30);
+        // The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
+        assert_eq!(e.flags, 0x30);
     }
 
     /// The script data comes from struct 0x4100 into the effect's own arrays (0x00A659A4) and the engine data from struct

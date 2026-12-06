@@ -22,8 +22,6 @@ pub(crate) mod audio_state;
 pub(crate) mod game_record;
 pub(crate) mod object_records;
 pub(crate) mod save_slots;
-#[cfg(test)]
-mod tests_support;
 
 /// The folder Paragon keeps its saves in: PARAGON_SAVES, else `%LOCALAPPDATA%\Paragon\saves`.
 pub fn saves_dir() -> PathBuf {
@@ -75,12 +73,9 @@ pub fn read(path: &Path) -> Result<Save, String> {
 }
 
 #[cfg(test)]
-mod plain_events_tests;
-
-#[cfg(test)]
 mod tests {
-    use crate::save::capture::tests_support::audio_area;
     use crate::save::savegame;
+    use crate::save::test_support::audio_area;
 
     use daolib_sys::save::{SavedArea, SavedTrigger};
 
@@ -93,6 +88,7 @@ mod tests {
         assert!(a.stores.is_empty());
     }
 
+    /// A Paragon save from before the follower state was kept wrote a bool: true reads as ACTIVE.
     #[test]
     fn an_old_save_s_party_member_bool_reads_as_active() {
         let mut json = serde_json::to_value(daolib_sys::save::SavedCreature::default()).expect("json");

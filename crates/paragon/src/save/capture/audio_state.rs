@@ -263,20 +263,25 @@ impl AudioNow {
 
 #[cfg(test)]
 mod tests {
-    use crate::save::capture::tests_support::audio_area;
     use crate::save::savegame;
+    use crate::save::test_support::audio_area;
     use paragon_core::world::state::object::ObjectType;
 
     use super::*;
+
+    /// `saved` with the audio host of the shown `area` laid over it, as the area's writer lays it.
+    fn laid_over(area: crate::world::area::Area, mut saved: SavedArea) -> SavedArea {
+        let mut host = bevy::ecs::world::World::new();
+        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
+        AudioNow::of(&host).expect("an area is shown").apply(&mut saved);
+        saved
+    }
 
     /// The audio host's state reaches a saved area and comes back on the area made from the save: a region's preset, its
     /// sounds and a music region's states (the loads 0x0079A9D0, 0x0079AB40, 0x0079AAA0), and an area's sound objects
     /// replace the file's when the save holds them (0x007C2BE0). A save of Paragon's from before them reads as it did.
     #[test]
     fn the_audio_regions_come_back_from_a_saved_area() {
-        let mut host = bevy::ecs::world::World::new();
-        host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));
-        let now = AudioNow::of(&host).expect("an area is shown");
         // The script world holds the music region as a trigger, with an id.
         let mut saved = SavedArea {
             tag: "tst100ar_audio".into(),
@@ -296,7 +301,7 @@ mod tests {
             active: false,
             ..Default::default()
         }];
-        now.apply(&mut saved);
+        let saved = laid_over(audio_area(), saved);
         let kinds: Vec<&str> = saved.triggers.iter().map(|t| t.kind.as_str()).collect();
         assert_eq!(kinds, ["TRAM", "TRAV"]);
         let json = serde_json::to_vec(&saved).expect("json");
@@ -372,15 +377,11 @@ mod tests {
     fn saved_sounds_region(sounds: Vec<daolib_sys::AreaSound>) -> SavedTrigger {
         let mut area = audio_area();
         area.triggers[0].sounds = sounds;
-        let mut host = bevy::ecs::world::World::new();
-        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
-        let now = AudioNow::of(&host).expect("an area is shown");
-        let mut saved = SavedArea {
+        let saved = SavedArea {
             tag: "tst100ar_audio".into(),
             ..Default::default()
         };
-        now.apply(&mut saved);
-        saved
+        laid_over(area, saved)
             .triggers
             .into_iter()
             .find(|t| t.kind == "TRAV")
@@ -460,16 +461,12 @@ mod tests {
         t.reverb = reverb.into();
         t.placed.active = false;
         t.geometry = vec![[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 4.0, 0.0]];
-        let mut host = bevy::ecs::world::World::new();
-        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
-        let now = AudioNow::of(&host).expect("an area is shown");
-        let mut area = SavedArea {
+        let saved = SavedArea {
             tag: "tst100ar_audio".into(),
             triggers: saved,
             ..Default::default()
         };
-        now.apply(&mut area);
-        area.triggers
+        laid_over(area, saved).triggers
     }
 
     /// `CCTriggerAudioReverb::SaveToStruct` (0x0079A450) writes the plain trigger's struct first (`CCTrigger::SaveToStruct`
@@ -558,10 +555,7 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let mut host = bevy::ecs::world::World::new();
-        host.insert_resource(crate::world::level::AreaToShow(Some(area)));
-        let now = AudioNow::of(&host).expect("an area is shown");
-        let mut saved = SavedArea {
+        let saved = SavedArea {
             tag: "tst100ar_audio".into(),
             triggers: vec![SavedTrigger {
                 id: 0x7F00_0001,
@@ -574,7 +568,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        now.apply(&mut saved);
+        let saved = laid_over(area, saved);
         assert_eq!(saved.triggers.len(), 1, "one struct for the region");
         let t = &saved.triggers[0];
         assert_eq!((t.id, t.event_script.as_str()), (0x7F00_0001, "trg_region"));
