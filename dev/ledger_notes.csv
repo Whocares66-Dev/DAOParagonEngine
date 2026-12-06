@@ -5888,7 +5888,7 @@ gog,decision,note
 0x005fe800,replaced,CCModule::Update: the area's update and the army cooldowns run in Bevy's schedule (party/army)
 0x005fe900,replaced,CCModule::OnGameLoaded: the restore after a load is save/savegame.rs; the exe's OnExit call sets the module's loaded flag
 0x005fead0,replaced,"ECBase::ECDynArray<CSAreaList::Entry>::GetCount: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-0x005feb00,replaced,CCModule::RunEventScripts: vm/events.rs dispatch runs the module's script; the add-ins' extra scripts are not run yet (add-ins last)
+0x005feb00,left,"CCModule::RunEventScripts: the module's own script is run by the module's event handler (scripting/events.rs dispatch); the extra scripts after it, each CampaignCIFEntryScript of the add-in .cif files extending the campaign (CCModule::ReadCifAreaLists 0x006048B0, +0x268), are not: Paragon loads no add-in, so it has no such list."
 0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
 0x005ff100,replaced,"CCModule::ReadRimTreesFromCifs: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005ff740,replaced,"CCModule::ReleaseResources: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
@@ -8820,7 +8820,7 @@ gog,decision,note
 0x007064f0,not-needed,"SpellRimSlots::WaitForTemplateRim: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
 0x00706700,not-needed,KeyedEntryList::ReleaseIfListed: defers a model's deletion to the graphics thread; entities are despawned by Bevy's commands
 0x007067c0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level/creature_spawn.rs spawn_creature owns its parts as entities
-0x00706c00,not-needed,"SpellRimSlots::ReleaseAll: Resource-package (rim) slot tracking, script preloading or a message-factory table: the install's resources are read through DAOLib's resource manager on demand; nothing to register."
+0x00706c00,not-needed,"SpellRimSlots::ReleaseAll: deletes every object of the keyed animation entry list (KeyedEntryList::s_entries) and releases each RIM resource archive whose reference count is above 0 (g_rimRefCounts, ResMan::ReleaseRim), then clears the counts; resource-archive reference counting, not rendering: the install's resources are read through DAOLib's resource manager on demand, so there is no archive to release."
 0x00706d50,replaced,"RimRefCount::Acquire: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706d90,replaced,"RimRefCount::Release: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00706de0,replaced,the registry of a creature's loaded appearance objects by key (AnimBase::LoadAppearanceModels 0x006A1180): level/creature_spawn.rs spawn_creature owns its parts as entities
