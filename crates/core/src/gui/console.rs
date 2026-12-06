@@ -296,37 +296,39 @@ mod tests {
         assert_eq!(log.last(), Some(&format!("{controlled:x}")));
     }
 
-    /// 0x006D8130: before the run (0x006D83ED, then 0x006D8409) the module's RUNSCRIPT_VAR (key {0, 0xF}) is set to the
-    /// argument from the first character that is not whitespace after the name (0x004C10C0 at 0x006D8356) to the
-    /// argument's end (0x006D8371): the script reads the new text.
+    /// The text runscript (0x006D8130) writes to the module's RUNSCRIPT_VAR (key {0, 0xF}) before the run (0x006D83ED,
+    /// then 0x006D8409), which the script reads.
     #[test]
     fn command_run_script_0x006d8130_sets_runscript_var_to_the_text_after_the_name_before_the_run() {
-        let mut world = world_with_the_variable();
-        let (answer, log) = console(&mut world, "runscript echo \t\n 12  gold\tcoins ");
-        assert_eq!(answer, "Success");
-        assert_eq!(log[0], "12  gold\tcoins ");
-        assert_eq!(variable(&world).as_deref(), Some("12  gold\tcoins "));
-    }
-
-    /// 0x006D8130: with only whitespace after the name the text is "" (0x00ADEF14 at 0x006D839A, from 0x006D835E).
-    #[test]
-    fn command_run_script_0x006d8130_sets_runscript_var_empty_when_only_whitespace_follows_the_name() {
-        let mut world = world_with_the_variable();
-        let (answer, log) = console(&mut world, "runscript echo \t ");
-        assert_eq!(answer, "Success");
-        assert_eq!(log[0], "");
-        assert_eq!(variable(&world).as_deref(), Some(""));
-    }
-
-    /// 0x006D8130: with no whitespace in the argument the search for the text starts at 0 (`XOR ESI,ESI` at 0x006D833F),
-    /// so the text is the whole argument, the script's name.
-    #[test]
-    fn command_run_script_0x006d8130_sets_runscript_var_to_the_name_when_the_argument_has_no_whitespace() {
-        let mut world = world_with_the_variable();
-        let (answer, log) = console(&mut world, "runscript echo");
-        assert_eq!(answer, "Success");
-        assert_eq!(log[0], "echo");
-        assert_eq!(variable(&world).as_deref(), Some("echo"));
+        let cases = [
+            // The argument from the first character that is not whitespace after the name (0x004C10C0 at 0x006D8356)
+            // to the argument's end (0x006D8371).
+            (
+                "the text after the name",
+                "runscript echo \t\n 12  gold\tcoins ",
+                "12  gold\tcoins ",
+            ),
+            // With only whitespace after the name the text is "" (0x00ADEF14 at 0x006D839A, from 0x006D835E).
+            ("empty when only whitespace follows the name", "runscript echo \t ", ""),
+            // With no whitespace in the argument the search for the text starts at 0 (`XOR ESI,ESI` at 0x006D833F),
+            // so the text is the whole argument, the script's name.
+            ("the name when the argument has no whitespace", "runscript echo", "echo"),
+            // Console::ExecuteCommand 0x008425C0: the argument is the line from the first character after the word
+            // that is not whitespace (0x008426AF) to its end (the substr at 0x008426D0): the whitespace inside it and
+            // after it is kept, so runscript's text after the name is "a\tb ".
+            (
+                "the console keeps the argument's whitespace after its start",
+                " \t runscript \t echo  a\tb ",
+                "a\tb ",
+            ),
+        ];
+        for (case, line, text) in cases {
+            let mut world = world_with_the_variable();
+            let (answer, log) = console(&mut world, line);
+            assert_eq!(answer, "Success", "{case}");
+            assert_eq!(log[0], text, "{case}");
+            assert_eq!(variable(&world).as_deref(), Some(text), "{case}");
+        }
     }
 
     /// 0x006D8130 with `FindOrCreateVariable` 0x00703BF0: the write's create flag is 0 (0x006D83D1), so a module without
@@ -374,18 +376,6 @@ mod tests {
         assert!(f.game.world.party_recipes().is_empty());
     }
 
-    /// Console::ExecuteCommand 0x008425C0: the argument is the line from the first character after the word that is not
-    /// whitespace (0x008426AF) to its end (the substr at 0x008426D0): the whitespace inside it and after it is kept.
-    /// Here the argument "echo  a\tb " reaches runscript (0x006D8130), whose text after the name is "a\tb ".
-    #[test]
-    fn console_execute_0x008425c0_keeps_the_arguments_whitespace_after_its_start() {
-        let mut world = world_with_the_variable();
-        let (answer, log) = console(&mut world, " \t runscript \t echo  a\tb ");
-        assert_eq!(answer, "Success");
-        assert_eq!(log[0], "a\tb ");
-        assert_eq!(variable(&world).as_deref(), Some("a\tb "));
-    }
-
     /// Console::ExecuteCommand 0x008425C0 under ExpandNestedCommands (0x00841660, the flag 1 at 0x0084191B): an unknown
     /// nested command answers "" (0x00842755, the jump at 0x00842762), not the error, so nothing of it reaches the
     /// outer command's argument. "addrecipe [nosuch]5" expands to "addrecipe   5" and learns 5.
@@ -420,15 +410,9 @@ mod tests {
             ["console: nosuch: ERROR: Cannot execute function \"nosuch\""]
         );
     }
-}
 
-/// Contracts of the console (`DEBUG_ConsoleCommand`, script command 704), through the script machine's public entry point.
-#[cfg(test)]
-mod console_tests {
-    use crate::scripting::commands::names::DEBUG_CONSOLE_COMMAND;
-    use crate::scripting::value::Value;
-    use std::sync::Arc;
-
+    /// The line given to `DEBUG_ConsoleCommand` (script command 704) by the hero of the test world: the answer and the
+    /// party's recipes.
     fn run(line: &str) -> (String, Vec<u32>) {
         let (mut world, _) = crate::test_support::world();
         let hero = world.hero();
@@ -448,8 +432,7 @@ mod console_tests {
     }
 
     /// The command's script run with `cells` pushed under it (the first on top): whether the run failed, and the stack left.
-    fn run_with(world: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::scripting::machine::{Machine, Op, Script};
+    fn run_with(world: &mut World, cells: &[Value]) -> (bool, Vec<Value>) {
         let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command: DEBUG_CONSOLE_COMMAND,
