@@ -7,7 +7,8 @@
 //! name (`EntryNameLess` 0x007F8DD0, by `std::sort`), anything else (2, newest first) leaves the reversed order.
 //!
 //! `std::sort` here is MSVC 2005's, which is not stable, and `EntryOrder` answers true for two items alike, so the order of
-//! items alike is the sort's own: [`msvc_sort`] is that sort step for step (DAOLib `AddInOrder.h` is the same, in C++).
+//! items alike is the sort's own: [`crate::msvc_sort::sort`] is that sort step for step, its heap sort past the depth
+//! allowance included (`std::_Sort` 0x007C51D0; DAOLib `AddInOrder.h` is the same, in C++).
 
 use crate::gui::views::ItemView;
 
@@ -23,13 +24,17 @@ pub const SORT_BY_TYPE: i32 = 0;
 pub const SORT_BY_NAME: i32 = 1;
 
 /// `Refresh`'s last step: the entries, in the order they were walked, sorted by the location's sort mode.
-pub fn sorted(mut items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
-    match mode {
-        SORT_BY_TYPE => msvc_sort(&mut items, by_type),
-        SORT_BY_NAME => msvc_sort(&mut items, by_name),
-        _ => {}
-    }
-    items
+pub fn sorted(items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
+    let less = match mode {
+        SORT_BY_TYPE => by_type,
+        SORT_BY_NAME => by_name,
+        _ => return items,
+    };
+    // The sort moves the entries; here their places are sorted and the entries taken in that order.
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    crate::msvc_sort::sort(&mut order, |&a, &b| less(&items[a], &items[b]));
+    let mut items: Vec<Option<ItemView>> = items.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|at| items[at].take()).collect()
 }
 
 /// `EntryOrder::operator()` (0x007F8410): the items with an InvSubgroup (item +0x5BC) first, the lower first, those with none
@@ -46,137 +51,6 @@ fn by_type(a: &ItemView, b: &ItemView) -> bool {
 /// `EntryNameLess::operator()` (0x007F8DD0): the names' `std::wstring::compare`, which compares UTF-16 units as they are.
 fn by_name(a: &ItemView, b: &ItemView) -> bool {
     a.name.encode_utf16().lt(b.name.encode_utf16())
-}
-
-const INSERTION_MOST: usize = 32;
-const NINTHER_PAST: usize = 40;
-
-/// MSVC 2005's `std::sort` (`_Sort`: quicksort gathering the pivot's equals, a median of three or of nine past 40 items, an
-/// insertion sort below 33). Its heap sort, after 1.5 log2(n) divisions, is not here (the lists are a backpack's 96 at most):
-/// past that depth this finishes with the insertion sort, which sorts, though perhaps not in the game's order.
-pub fn msvc_sort<T>(a: &mut [T], less: impl Fn(&T, &T) -> bool + Copy) {
-    let n = a.len();
-    range(a, 0, n, n, less);
-}
-
-fn range<T>(a: &mut [T], mut first: usize, mut last: usize, mut ideal: usize, less: impl Fn(&T, &T) -> bool + Copy) {
-    while INSERTION_MOST < last - first && 0 < ideal {
-        let (pivots, after) = partition(a, first, last, less);
-        ideal /= 2;
-        ideal += ideal / 2;
-        if pivots - first < last - after {
-            range(a, first, pivots, ideal, less);
-            first = after;
-        } else {
-            range(a, after, last, ideal, less);
-            last = pivots;
-        }
-    }
-    if 1 < last - first {
-        insertion(a, first, last, less);
-    }
-}
-
-fn insertion<T>(a: &mut [T], first: usize, last: usize, less: impl Fn(&T, &T) -> bool) {
-    for next in first + 1..last {
-        let at = if less(&a[next], &a[first]) {
-            first
-        } else {
-            let mut at = next;
-            while less(&a[next], &a[at - 1]) {
-                at -= 1;
-            }
-            at
-        };
-        a[at..=next].rotate_right(1);
-    }
-}
-
-fn median3<T>(a: &mut [T], first: usize, mid: usize, last: usize, less: impl Fn(&T, &T) -> bool) {
-    if less(&a[mid], &a[first]) {
-        a.swap(mid, first);
-    }
-    if less(&a[last], &a[mid]) {
-        a.swap(last, mid);
-    }
-    if less(&a[mid], &a[first]) {
-        a.swap(mid, first);
-    }
-}
-
-fn median<T>(a: &mut [T], first: usize, mid: usize, last: usize, less: impl Fn(&T, &T) -> bool + Copy) {
-    if NINTHER_PAST < last - first {
-        let step = (last - first + 1) / 8;
-        median3(a, first, first + step, first + 2 * step, less);
-        median3(a, mid - step, mid, mid + step, less);
-        median3(a, last - 2 * step, last - step, last, less);
-        median3(a, first + step, mid, last - step, less);
-    } else {
-        median3(a, first, mid, last, less);
-    }
-}
-
-/// The range split around a pivot: `[first, p.0)` before it, `[p.0, p.1)` its equals, `[p.1, last)` after.
-fn partition<T>(a: &mut [T], first: usize, last: usize, less: impl Fn(&T, &T) -> bool + Copy) -> (usize, usize) {
-    let mid = first + (last - first) / 2;
-    median(a, first, mid, last - 1, less);
-    let equal = |a: &[T], i: usize, j: usize| !less(&a[i], &a[j]) && !less(&a[j], &a[i]);
-    let (mut p_first, mut p_last) = (mid, mid + 1);
-    while first < p_first && equal(a, p_first - 1, p_first) {
-        p_first -= 1;
-    }
-    while p_last < last && equal(a, p_last, p_first) {
-        p_last += 1;
-    }
-    let (mut g_first, mut g_last) = (p_last, p_first);
-    loop {
-        // Above the pivots: past what is greater, the pivot's equals swapped in beside it, to the first that is less.
-        while g_first < last {
-            if less(&a[p_first], &a[g_first]) {
-            } else if less(&a[g_first], &a[p_first]) {
-                break;
-            } else {
-                a.swap(p_last, g_first);
-                p_last += 1;
-            }
-            g_first += 1;
-        }
-        // Below them, the same the other way.
-        while first < g_last {
-            if less(&a[g_last - 1], &a[p_first]) {
-            } else if less(&a[p_first], &a[g_last - 1]) {
-                break;
-            } else {
-                p_first -= 1;
-                a.swap(p_first, g_last - 1);
-            }
-            g_last -= 1;
-        }
-        if g_last == first && g_first == last {
-            return (p_first, p_last);
-        }
-        if g_last == first {
-            if p_last != g_first {
-                a.swap(p_first, p_last);
-            }
-            p_last += 1;
-            a.swap(p_first, g_first);
-            p_first += 1;
-            g_first += 1;
-        } else if g_first == last {
-            g_last -= 1;
-            p_first -= 1;
-            if g_last != p_first {
-                a.swap(g_last, p_first);
-            }
-            p_last -= 1;
-            a.swap(p_first, p_last);
-        } else {
-            g_last -= 1;
-            a.swap(g_first, g_last);
-            g_first += 1;
-        }
-    }
 }
 
 #[cfg(test)]
@@ -308,10 +182,31 @@ mod tests {
         );
     }
 
+    /// A list long enough to spend `std::sort`'s depth allowance (its length, three quarters of it at each split) has the
+    /// rest of a range finished by a heap sort (`std::_Sort` 0x007C51D0, `_Make_heap` and `_Sort_heap`), not the insertion
+    /// sort: 143 entries of no subgroup costing 0 or 1, whose alike entries answer true both ways (0x007F847A), so the
+    /// splits are lopsided.
     #[test]
-    fn a_long_list_comes_out_sorted() {
-        let mut v: Vec<u32> = (0..200).map(|i| (i * 7919) % 211).collect();
-        msvc_sort(&mut v, |a, b| a < b);
-        assert!(v.windows(2).all(|w| w[0] <= w[1]));
+    fn a_list_past_the_sorts_depth_is_finished_by_a_heap_sort() {
+        const COSTS: &str = concat!(
+            "10011100000011100000010100100000000000011001110000000010000010100001100100011101001100110110",
+            "010001111110011000101101011001100111101111010111000"
+        );
+        let items = COSTS
+            .bytes()
+            .enumerate()
+            .map(|(id, c)| item(id as u32, 0, i32::from(c - b'0'), ""))
+            .collect();
+        assert_eq!(
+            ids(&sorted(items, SORT_BY_TYPE)),
+            [
+                71, 54, 0, 14, 118, 12, 40, 39, 23, 45, 21, 44, 5, 4, 3, 43, 68, 26, 13, 122, 126, 86, 82, 60, 127, 87,
+                62, 98, 90, 67, 115, 97, 93, 89, 128, 117, 121, 83, 75, 76, 106, 77, 137, 79, 110, 99, 131, 112, 138,
+                100, 133, 132, 130, 113, 125, 105, 102, 101, 135, 139, 38, 37, 10, 17, 33, 25, 9, 32, 30, 24, 29, 46,
+                28, 22, 8, 2, 7, 1, 6, 47, 27, 35, 53, 56, 36, 57, 31, 58, 61, 59, 11, 41, 63, 50, 16, 48, 15, 20, 18,
+                49, 52, 64, 51, 69, 42, 19, 65, 55, 66, 70, 142, 108, 141, 140, 92, 109, 91, 136, 107, 134, 81, 80,
+                104, 103, 129, 88, 72, 78, 34, 124, 123, 85, 84, 120, 119, 74, 96, 116, 95, 114, 94, 73, 111
+            ]
+        );
     }
 }
