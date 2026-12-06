@@ -2142,42 +2142,20 @@ mod tests {
         }
     }
 
-    /// MaterialProgression (+0x50C, 0x00754914) and StackingGroupID (+0x600, 0x00754BE1) are members of the item's tree.
+    /// `CCItem::RegisterDataTree` (0x007546F0) names these members, each reading the item's own value:
+    /// MaterialProgression (+0x50C, 0x00754914) and StackingGroupID (+0x600, 0x00754BE1); BaseItemID (from +0x464,
+    /// 0x0075473F), MaterialType (+0x4FC, 0x007548AD) and EquippableSlots (0x007547B3, registered at 0x00754B17);
+    /// RuneSlotMask (+0x4D8, registered at 0x00754FE7), the mask the view was given from bitm_base's RuneSlots
+    /// (0x007547D6); the flags read 0 or 1 and the numbers as they are: Damaged, Unique, NewlyAcquired, Irremovable,
+    /// Indestructible, InfiniteStock, DefaultAmmo (0x00754DE4 to 0x00755183), StackSize, Cost, StoreFlag, RecipeID;
+    /// Description (+0x51C, 0x0075497B) and Icon (+0x570, set from the icon string +0x48C at 0x0075479F and registered at
+    /// 0x00754AB0), the item's description and its icon's name.
     #[test]
-    fn register_data_tree_0x007546f0_names_material_progression_and_stacking_group() {
-        let item = ItemView {
-            material_progress: 4,
-            stacking_group: 17,
-            ..attribute_item()
-        };
-        assert_eq!(item.field(&["MaterialProgression"]).as_deref(), Some("4"));
-        assert_eq!(item.field(&["StackingGroupID"]).as_deref(), Some("17"));
-    }
-
-    /// BaseItemID (from +0x464, 0x0075473F), MaterialType (+0x4FC, 0x007548AD) and EquippableSlots (0x007547B3, registered at
-    /// 0x00754B17) read the item's own values.
-    #[test]
-    fn register_data_tree_0x007546f0_base_material_and_slots_are_the_items() {
+    fn register_data_tree_0x007546f0_scalar_members_read_as_the_item_holds_them() {
         let item = ItemView {
             material: 8,
-            ..attribute_item()
-        };
-        assert_eq!(item.field(&["BaseItemID"]).as_deref(), Some("1"));
-        assert_eq!(item.field(&["MaterialType"]).as_deref(), Some("8"));
-        assert_eq!(item.field(&["EquippableSlots"]).as_deref(), Some("3"));
-    }
-
-    /// RuneSlotMask (+0x4D8, registered at 0x00754FE7) is the mask the view was given from bitm_base's RuneSlots (0x007547D6).
-    #[test]
-    fn register_data_tree_0x007546f0_rune_slot_mask_is_the_base_items() {
-        assert_eq!(attribute_item().field(&["RuneSlotMask"]).as_deref(), Some("12"));
-    }
-
-    /// The flags read 0 or 1 and the numbers as they are: Damaged, Unique, NewlyAcquired, Irremovable, Indestructible,
-    /// InfiniteStock, DefaultAmmo (0x00754DE4 to 0x00755183), StackSize, Cost, StoreFlag, RecipeID.
-    #[test]
-    fn register_data_tree_0x007546f0_flags_and_numbers_read_as_held() {
-        let item = ItemView {
+            material_progress: 4,
+            stacking_group: 17,
             unique: true,
             infinite: false,
             default_ammo: true,
@@ -2185,6 +2163,12 @@ mod tests {
             ..attribute_item()
         };
         for (member, value) in [
+            ("MaterialProgression", "4"),
+            ("StackingGroupID", "17"),
+            ("BaseItemID", "1"),
+            ("MaterialType", "8"),
+            ("EquippableSlots", "3"),
+            ("RuneSlotMask", "12"),
             ("Damaged", "1"),
             ("Unique", "1"),
             ("NewlyAcquired", "1"),
@@ -2196,6 +2180,8 @@ mod tests {
             ("Cost", "50"),
             ("StoreFlag", "1"),
             ("RecipeID", "33"),
+            ("Description", "Sharp."),
+            ("Icon", "icon_sword"),
         ] {
             assert_eq!(item.field(&[member]).as_deref(), Some(value), "{member}");
         }
@@ -2223,15 +2209,6 @@ mod tests {
         assert_eq!(item.field(&["RuneSlots"]).as_deref(), Some("2"));
         assert_eq!(item.field(&["RuneSlots", "0"]), None);
         assert_eq!(item.field(&["RuneSlots", "1"]).as_deref(), Some("40"));
-    }
-
-    /// Description (+0x51C, 0x0075497B) and Icon (+0x570, set from the icon string +0x48C at 0x0075479F and registered at
-    /// 0x00754AB0) read the item's description and its icon's name.
-    #[test]
-    fn register_data_tree_0x007546f0_description_and_icon_are_the_items() {
-        let item = attribute_item();
-        assert_eq!(item.field(&["Description"]).as_deref(), Some("Sharp."));
-        assert_eq!(item.field(&["Icon"]).as_deref(), Some("icon_sword"));
     }
 
     /// The registrations end with RecipeID (0x0075523C): the base item's Type and ShowMaterial, cached at 0x007547FF and
@@ -3474,43 +3451,41 @@ mod tests {
         );
     }
 
-    /// RefreshEffectList 0x006B9470 empties the list (DestroyAll at 0x006B94CF) before it fills it again: an ability whose
-    /// effects are gone keeps no icon.
+    /// `CCCreature::RefreshEffectList` 0x006B9470, a row each: it empties the list (DestroyAll at 0x006B94CF) before it fills
+    /// it again, so an ability whose effects are gone keeps no icon; it skips an effect whose ability is already seen
+    /// (VectorContains at 0x006B9542), one icon per ability however many of its effects are on; it walks the collected
+    /// effects from index 0 up (0x006B9503-0x006B95ED) and appends (0x006B95E1), so the icons keep the effects' order, an
+    /// ability where its first effect stands.
     #[test]
-    fn refresh_effect_list_0x006b9470_rebuilds_the_list_from_the_effects_now_on() {
-        let before = effect_icons(&[permanent_effect(5), permanent_effect(6)], |_| false);
-        assert_eq!(before.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![5, 6]);
-        let after = effect_icons(&[permanent_effect(6)], |_| false);
-        assert_eq!(after.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![6]);
-        assert!(effect_icons(&[], |_| false).is_empty());
-    }
-
-    /// RefreshEffectList 0x006B9470 skips an effect whose ability is already seen (VectorContains at 0x006B9542): one icon
-    /// per ability however many of its effects are on.
-    #[test]
-    fn refresh_effect_list_0x006b9470_gives_one_icon_per_ability() {
-        let icons = effect_icons(
-            &[permanent_effect(5), permanent_effect(5), timed_effect(5, 10.0, 0.0)],
-            |_| false,
-        );
-        assert_eq!(icons.len(), 1);
-        assert_eq!(icons[0].ability, 5);
-    }
-
-    /// RefreshEffectList 0x006B9470 walks the collected effects from index 0 up (0x006B9503-0x006B95ED) and appends
-    /// (0x006B95E1): the icons keep the effects' order, an ability where its first effect stands.
-    #[test]
-    fn refresh_effect_list_0x006b9470_keeps_the_effects_order() {
-        let icons = effect_icons(
-            &[
-                permanent_effect(9),
-                permanent_effect(3),
-                permanent_effect(9),
-                permanent_effect(7),
-            ],
-            |_| false,
-        );
-        assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), vec![9, 3, 7]);
+    fn refresh_effect_list_0x006b9470_lists_one_icon_per_ability_in_the_effects_order() {
+        let rows = [
+            (
+                "rebuilt from the effects now on",
+                vec![permanent_effect(5), permanent_effect(6)],
+                vec![5, 6],
+            ),
+            ("an ability whose effects are gone", vec![permanent_effect(6)], vec![6]),
+            ("no effects", vec![], vec![]),
+            (
+                "one icon per ability",
+                vec![permanent_effect(5), permanent_effect(5), timed_effect(5, 10.0, 0.0)],
+                vec![5],
+            ),
+            (
+                "the effects' order",
+                vec![
+                    permanent_effect(9),
+                    permanent_effect(3),
+                    permanent_effect(9),
+                    permanent_effect(7),
+                ],
+                vec![9, 3, 7],
+            ),
+        ];
+        for (case, effects, abilities) in rows {
+            let icons = effect_icons(&effects, |_| false);
+            assert_eq!(icons.iter().map(|i| i.ability).collect::<Vec<_>>(), abilities, "{case}");
+        }
     }
 
     /// RefreshEffectList 0x006B9470 fills an ability's icon from its first effect (SyncFromEffect at 0x006B95D5 on the
@@ -3564,51 +3539,40 @@ mod tests {
         }
     }
 
-    /// SyncFromEffect 0x006A4360 sets the entry's AbilityID to the effect's ability (effect+0x44, 0x006A4377).
+    /// SyncFromEffect 0x006A4360, a row each: the entry's AbilityID is the effect's ability (effect+0x44, 0x006A4377);
+    /// RemainingPercent is (duration - elapsed) / duration (0x006A438A-0x006A43A4), 0 for a duration of 0 (FLDZ at
+    /// 0x006A4386), for a permanent effect and for a timed one of no length alike, never a division by 0; RemainingTime is
+    /// duration - elapsed in milliseconds (0x006A43B0-0x006A43C0): a permanent effect's elapsed time never grows (AgeEffect
+    /// 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0, and an effect past its end reads nothing left,
+    /// never a negative amount, as AgeEffect ends it once duration - elapsed <= 0.
     #[test]
-    fn sync_from_effect_0x006a4360_gives_the_icon_the_effects_ability() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0), permanent_effect(704)], |_| false);
-        assert_eq!(icons[0].ability, 100);
-        assert_eq!(icons[1].ability, 704);
-    }
-
-    /// SyncFromEffect 0x006A4360: a duration of 0 reads RemainingPercent 0 (FLDZ at 0x006A4386), for a permanent effect and
-    /// for a timed one of no length alike, never a division by 0.
-    #[test]
-    fn sync_from_effect_0x006a4360_reads_no_fraction_for_a_duration_of_0() {
-        let icons = effect_icons(&[permanent_effect(704), timed_effect(100, 0.0, 0.0)], |_| false);
-        assert_eq!(icons[0].remaining_percent, 0.0);
-        assert_eq!(icons[1].remaining_percent, 0.0);
-    }
-
-    /// SyncFromEffect 0x006A4360: RemainingPercent is (duration - elapsed) / duration (0x006A438A-0x006A43A4).
-    #[test]
-    fn sync_from_effect_0x006a4360_reads_the_fraction_of_the_duration_left() {
-        // 20 seconds long, 15 of them gone: a quarter left.
-        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0)], |_| false);
-        assert_eq!(icons[0].remaining_percent, 0.25);
-        // Just applied: all of it left.
-        let icons = effect_icons(&[timed_effect(100, 20.0, 20.0)], |_| false);
-        assert_eq!(icons[0].remaining_percent, 1.0);
-    }
-
-    /// SyncFromEffect 0x006A4360: RemainingTime is duration - elapsed in milliseconds (0x006A43B0-0x006A43C0). A permanent
-    /// effect's elapsed time never grows (AgeEffect 0x007A0B10 adds it to duration type 2 alone), so its icon reads 0.
-    #[test]
-    fn sync_from_effect_0x006a4360_reads_the_milliseconds_left() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 5.0), permanent_effect(704)], |_| false);
-        assert_eq!(icons[0].remaining_ms, 5000);
-        assert_eq!(icons[1].remaining_ms, 0);
-    }
-
-    /// An effect past its end reads nothing left, never a negative amount: AgeEffect 0x007A0B10 ends it once
-    /// duration - elapsed <= 0, so SyncFromEffect 0x006A4360 never reads less than 0.
-    #[test]
-    fn sync_from_effect_0x006a4360_reads_nothing_left_past_the_end() {
-        let icons = effect_icons(&[timed_effect(100, 20.0, 0.0)], |_| false);
-        assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
-        let icons = effect_icons(&[timed_effect(100, 20.0, 0.0)], |_| false);
-        assert_eq!((icons[0].remaining_percent, icons[0].remaining_ms), (0.0, 0));
+    fn sync_from_effect_0x006a4360_reads_the_ability_and_what_is_left() {
+        let rows = [
+            // (case, effect, ability, remaining_percent, remaining_ms)
+            (
+                "20 seconds, 15 gone: a quarter left",
+                timed_effect(100, 20.0, 5.0),
+                100,
+                0.25,
+                5000,
+            ),
+            (
+                "just applied: all of it left",
+                timed_effect(100, 20.0, 20.0),
+                100,
+                1.0,
+                20000,
+            ),
+            ("permanent", permanent_effect(704), 704, 0.0, 0),
+            ("timed of no length", timed_effect(100, 0.0, 0.0), 100, 0.0, 0),
+            ("past the end", timed_effect(100, 20.0, 0.0), 100, 0.0, 0),
+        ];
+        for (case, effect, ability, percent, ms) in rows {
+            let icons = effect_icons(&[effect], |_| false);
+            assert_eq!(icons[0].ability, ability, "{case}");
+            assert_eq!(icons[0].remaining_percent, percent, "{case}");
+            assert_eq!(icons[0].remaining_ms, ms, "{case}");
+        }
     }
 
     /// SyncFromEffect 0x006A4360: IsConsideredHostile is `CGameEffect::ConsidersHostile` 0x00A653B0, the effects table's
@@ -4233,82 +4197,258 @@ mod tests {
         }
     }
 
-    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20: blank unless the command's row of table 0x5E has
-    /// DisplayInGUI (0x00744AD0, 0x00743B5A), whatever the type.
-    #[test]
-    fn a_command_with_no_display_in_gui_is_blank_get_display_name_0x00744a80() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
+    /// The commands fixture: table 0x5E's rows 4 (another type), 5 (a type with no DisplayInGUI cell) and `USE_ABILITY`, and
+    /// abi_base's (table 1) rows 30 to 33, with `DisplayInGUI` on the first and last of them `shown` or not; rows 8 to 10
+    /// are other types with DisplayInGUI and a StrRef of 0, a Label alone, and nothing.
+    fn commands_sheet(shown: bool) -> Sheet {
+        let shown = if shown { 1.0 } else { 0.0 };
+        let use_ability = crate::game::commands::USE_ABILITY;
+        Sheet::default()
+            .number(COMMANDS_TABLE, 4, "DisplayInGUI", shown)
             .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
-            .number(1, 30, "NameStrRef", 9.0);
-        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None), Default::default());
-        assert_eq!(
-            sheet.strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None),
-            Default::default()
-        );
-    }
-
-    /// An ability's use shows its abi_base name; the item's icon (0x00743990) replaces the ability's own when the command names
-    /// an item (object 1); a row with no string shows "?(" Label ")" (0x00744B7C).
-    #[test]
-    fn an_abilitys_use_takes_the_items_icon_and_the_label_fall_back_get_icon_name_0x00743b20() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
+            .text(COMMANDS_TABLE, 5, "Label", "Rowless")
+            .text(COMMANDS_TABLE, 5, "Icon", "rowless_icon")
+            .number(COMMANDS_TABLE, use_ability, "DisplayInGUI", shown)
+            .number(COMMANDS_TABLE, use_ability, "StrRef", 7.0)
+            .text(COMMANDS_TABLE, use_ability, "Icon", "row_icon")
+            .text(COMMANDS_TABLE, use_ability, "Label", "UseAbility")
+            .number(COMMANDS_TABLE, 8, "DisplayInGUI", 1.0)
+            .number(COMMANDS_TABLE, 8, "StrRef", 0.0)
+            .text(COMMANDS_TABLE, 8, "Label", "Zero")
+            .number(COMMANDS_TABLE, 9, "DisplayInGUI", 1.0)
+            .text(COMMANDS_TABLE, 9, "Label", "Missing")
+            .number(COMMANDS_TABLE, 10, "DisplayInGUI", 1.0)
             .number(1, 30, "NameStrRef", 9.0)
             .text(1, 30, "Icon", "ability_icon")
-            .number(1, 31, "NameStrRef", 0.0)
-            .text(1, 31, "Label", "Lbl");
-        let use_ability =
-            |ability, objects: Vec<u32>| command(crate::game::commands::USE_ABILITY, vec![ability], objects);
-        assert_eq!(
-            sheet.strings(&use_ability(30, vec![0]), None),
-            ("string 9".into(), "ability_icon".into())
-        );
-        assert_eq!(
-            sheet.strings(&use_ability(30, vec![0, 77]), Some("item_icon")),
-            ("string 9".into(), "item_icon".into())
-        );
-        assert_eq!(sheet.strings(&use_ability(31, vec![0]), None).0, "?(Lbl)");
+            .number(1, 31, "NameStrRef", 11.0)
+            .text(1, 31, "Icon", "other_icon")
+            .number(1, 32, "NameStrRef", 0.0)
+            .text(1, 32, "Label", "Zero")
+            .text(1, 33, "Label", "Missing")
     }
 
-    /// `Command::GetIconName` 0x00743B20: with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00743B87),
-    /// the icon is empty though the row and the ability have an Icon, for another command and for an ability's use, item
-    /// or none; a type with no row is the same.
+    /// `Command::GetDisplayName` 0x00744A80 and `GetIconName` 0x00743B20, a row each (the name and the icon expected where
+    /// given):
+    ///
+    /// - with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00744AED and 0x00743B87), or the type with
+    ///   no row, both are empty, whatever the type, though the row or the ability has a string, a Label or an Icon, for
+    ///   another command and for an ability's use, item or none (0x00744AD0, 0x00743B5A);
+    /// - an ability's use is named by the talk table's text of NameStrRef on the abi_base (table 1) row its int 0 names,
+    ///   not by its commands.gda row's StrRef (0x00744B0E to 0x00744B38); a NameStrRef of 0 or none (zeroed at
+    ///   0x00744B03) shows "?(", the ability row's Label, ")", never the commands.gda row's StrRef or Label (0x00744B42 to
+    ///   0x00744BBC);
+    /// - an ability's use shows the item's icon (`CCItem::GetIconName` 0x00743990) of the item its object 1 names in place
+    ///   of the ability's Icon (0x00743BAE to 0x00743BD7); with no such item found, or no object 1 (`GetObject` gives -1),
+    ///   the Icon of abi_base (table 1) at the row its int 0 names (0x00743BEB to 0x00743C19);
+    /// - another type with DisplayInGUI shows its own row's Icon of table 0x5E, never an item's nor abi_base's
+    ///   (0x00743C03 to 0x00743C19), and is named by the talk table's text of its own row's StrRef, whatever its ints name
+    ///   (0x00744BFE to 0x00744C23 and 0x00744B38); a StrRef of 0 or none (zeroed at 0x00744C14) shows "?(", its row's
+    ///   Label, ")", with no Label "?()" (0x00744C29 to 0x00744CC5).
     #[test]
-    fn get_icon_name_0x00743b20_is_empty_without_display_in_gui() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
-            .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
-            .text(COMMANDS_TABLE, 5, "Icon", "rowless_icon")
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
-            .text(1, 30, "Icon", "ability_icon");
-        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).1, "");
-        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).1, "");
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![0]), None)
-                .1,
-            ""
-        );
-        assert_eq!(
-            sheet
-                .strings(
-                    &command(crate::game::commands::USE_ABILITY, vec![30], vec![0, 77]),
-                    Some("item_icon")
-                )
-                .1,
-            ""
-        );
+    fn get_display_name_0x00744a80_and_get_icon_name_0x00743b20_by_the_commands_row() {
+        use crate::game::commands::USE_ABILITY;
+        struct Row {
+            case: &'static str,
+            shown: bool,
+            kind: i32,
+            ints: Vec<i32>,
+            objects: Vec<u32>,
+            item_icon: Option<&'static str>,
+            name: Option<&'static str>,
+            icon: Option<&'static str>,
+        }
+        let row = |case, shown, kind, ints: &[i32], objects: &[u32], item_icon, name, icon| Row {
+            case,
+            shown,
+            kind,
+            ints: ints.to_vec(),
+            objects: objects.to_vec(),
+            item_icon,
+            name,
+            icon,
+        };
+        let item = Some("item_icon");
+        let rows = [
+            row("another type, hidden", false, 4, &[], &[], None, Some(""), Some("")),
+            row(
+                "a type with no row, hidden",
+                false,
+                5,
+                &[],
+                &[],
+                None,
+                Some(""),
+                Some(""),
+            ),
+            row(
+                "use, hidden, no item",
+                false,
+                USE_ABILITY,
+                &[30],
+                &[0],
+                None,
+                Some(""),
+                Some(""),
+            ),
+            row(
+                "use, hidden, an item",
+                false,
+                USE_ABILITY,
+                &[30],
+                &[0, 77],
+                item,
+                Some(""),
+                Some(""),
+            ),
+            row(
+                "use, hidden, a label",
+                false,
+                USE_ABILITY,
+                &[33],
+                &[],
+                None,
+                Some(""),
+                Some(""),
+            ),
+            row(
+                "use, the ability's string",
+                true,
+                USE_ABILITY,
+                &[30],
+                &[0],
+                None,
+                Some("string 9"),
+                Some("ability_icon"),
+            ),
+            row(
+                "use, the first int names it",
+                true,
+                USE_ABILITY,
+                &[30, 31],
+                &[],
+                None,
+                Some("string 9"),
+                None,
+            ),
+            row(
+                "use, the second ability's string",
+                true,
+                USE_ABILITY,
+                &[31],
+                &[],
+                None,
+                Some("string 11"),
+                None,
+            ),
+            row(
+                "use, the item's icon",
+                true,
+                USE_ABILITY,
+                &[30],
+                &[0, 77],
+                item,
+                Some("string 9"),
+                Some("item_icon"),
+            ),
+            row(
+                "use, no item found",
+                true,
+                USE_ABILITY,
+                &[30, 31],
+                &[0, 77],
+                None,
+                None,
+                Some("ability_icon"),
+            ),
+            row(
+                "use, no object 1",
+                true,
+                USE_ABILITY,
+                &[31],
+                &[0],
+                item,
+                None,
+                Some("other_icon"),
+            ),
+            row(
+                "use, no objects",
+                true,
+                USE_ABILITY,
+                &[30],
+                &[],
+                item,
+                None,
+                Some("ability_icon"),
+            ),
+            row(
+                "use, a string of 0",
+                true,
+                USE_ABILITY,
+                &[32],
+                &[],
+                None,
+                Some("?(Zero)"),
+                None,
+            ),
+            row(
+                "use, no string",
+                true,
+                USE_ABILITY,
+                &[33],
+                &[],
+                None,
+                Some("?(Missing)"),
+                None,
+            ),
+            row(
+                "another type, its row",
+                true,
+                4,
+                &[30],
+                &[0, 77],
+                item,
+                Some("string 7"),
+                Some("row_icon"),
+            ),
+            row(
+                "another type, a StrRef of 0",
+                true,
+                8,
+                &[],
+                &[],
+                None,
+                Some("?(Zero)"),
+                None,
+            ),
+            row(
+                "another type, a Label alone",
+                true,
+                9,
+                &[],
+                &[],
+                None,
+                Some("?(Missing)"),
+                None,
+            ),
+            row("another type, no cell", true, 10, &[], &[], None, Some("?()"), None),
+        ];
+        for r in rows {
+            let (name, icon) = commands_sheet(r.shown).strings(&command(r.kind, r.ints, r.objects), r.item_icon);
+            if let Some(expected) = r.name {
+                assert_eq!(name, expected, "{} (name)", r.case);
+            }
+            if let Some(expected) = r.icon {
+                assert_eq!(icon, expected, "{} (icon)", r.case);
+            }
+        }
     }
 
     /// 0x00743BAE to 0x00743BD7: an ability's use asks for the item its object 1 names (`GetObject(1)`, `GetItemById`) and,
     /// that item found, shows the item's icon (`CCItem::GetIconName` 0x00743990) in place of the ability's Icon.
     #[test]
     fn get_icon_name_0x00743b20_shows_the_item_named_by_object_1() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
-            .text(1, 30, "Icon", "ability_icon");
+        let sheet = commands_sheet(true);
         let mut asked = Vec::new();
         let (_, icon) = command_strings(
             &command(crate::game::commands::USE_ABILITY, vec![30], vec![55, 77]),
@@ -4322,165 +4462,6 @@ mod tests {
         );
         assert_eq!(icon, "item_icon");
         assert_eq!(asked, vec![77]);
-    }
-
-    /// 0x00743BEB to 0x00743C19: an ability's use whose object 1 is no item found, or which has no object 1 (`GetObject`
-    /// gives -1), shows the Icon of abi_base (table 1) at the row its int 0 names.
-    #[test]
-    fn get_icon_name_0x00743b20_falls_back_to_the_abilitys_icon() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
-            .text(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "Icon", "row_icon")
-            .text(1, 30, "Icon", "ability_icon")
-            .text(1, 31, "Icon", "other_icon");
-        assert_eq!(
-            sheet
-                .strings(
-                    &command(crate::game::commands::USE_ABILITY, vec![30, 31], vec![0, 77]),
-                    None
-                )
-                .1,
-            "ability_icon"
-        );
-        assert_eq!(
-            sheet
-                .strings(
-                    &command(crate::game::commands::USE_ABILITY, vec![31], vec![0]),
-                    Some("item_icon")
-                )
-                .1,
-            "other_icon"
-        );
-        assert_eq!(
-            sheet
-                .strings(
-                    &command(crate::game::commands::USE_ABILITY, vec![30], vec![]),
-                    Some("item_icon")
-                )
-                .1,
-            "ability_icon"
-        );
-    }
-
-    /// 0x00743C03 to 0x00743C19: another type with DisplayInGUI shows its own row's Icon of table 0x5E, never an item's nor
-    /// abi_base's.
-    #[test]
-    fn get_icon_name_0x00743b20_shows_another_commands_row_icon() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
-            .text(COMMANDS_TABLE, 4, "Icon", "row_icon")
-            .text(1, 30, "Icon", "ability_icon");
-        assert_eq!(
-            sheet.strings(&command(4, vec![30], vec![0, 77]), Some("item_icon")).1,
-            "row_icon"
-        );
-    }
-
-    /// `Command::GetDisplayName` 0x00744A80: with DisplayInGUI unset on the type's row of table 0x5E (the JZ at 0x00744AED)
-    /// the name is empty though the row or the ability has a string or a Label; a type with no row is the same.
-    #[test]
-    fn get_display_name_0x00744a80_is_empty_without_display_in_gui() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 0.0)
-            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
-            .text(COMMANDS_TABLE, 5, "Label", "Rowless")
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 0.0)
-            .number(1, 30, "NameStrRef", 9.0)
-            .text(1, 31, "Label", "Lbl");
-        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).0, "");
-        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).0, "");
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None)
-                .0,
-            ""
-        );
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
-                .0,
-            ""
-        );
-    }
-
-    /// 0x00744B0E to 0x00744B38: an ability's use is named by the talk table's text of NameStrRef on the abi_base (table 1)
-    /// row its int 0 names, not by its commands.gda row's StrRef.
-    #[test]
-    fn get_display_name_0x00744a80_names_an_abilitys_use_by_its_name_str_ref() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "StrRef", 7.0)
-            .number(1, 30, "NameStrRef", 9.0)
-            .number(1, 31, "NameStrRef", 11.0);
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![30, 31], vec![]), None)
-                .0,
-            "string 9"
-        );
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
-                .0,
-            "string 11"
-        );
-    }
-
-    /// 0x00744B42 to 0x00744BBC: an ability's use whose NameStrRef is 0 or missing (zeroed at 0x00744B03) is "?(", the
-    /// ability row's Label, ")"; never the commands.gda row's StrRef or Label.
-    #[test]
-    fn get_display_name_0x00744a80_an_abilitys_use_without_a_string_shows_its_label() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, crate::game::commands::USE_ABILITY, "StrRef", 7.0)
-            .text(
-                COMMANDS_TABLE,
-                crate::game::commands::USE_ABILITY,
-                "Label",
-                "UseAbility",
-            )
-            .number(1, 30, "NameStrRef", 0.0)
-            .text(1, 30, "Label", "Zero")
-            .text(1, 31, "Label", "Missing");
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![30], vec![]), None)
-                .0,
-            "?(Zero)"
-        );
-        assert_eq!(
-            sheet
-                .strings(&command(crate::game::commands::USE_ABILITY, vec![31], vec![]), None)
-                .0,
-            "?(Missing)"
-        );
-    }
-
-    /// 0x00744BFE to 0x00744C23 and 0x00744B38: another type with DisplayInGUI is named by the talk table's text of its own
-    /// commands.gda row's StrRef, whatever its ints name.
-    #[test]
-    fn get_display_name_0x00744a80_names_another_command_by_its_rows_str_ref() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, 4, "StrRef", 7.0)
-            .number(1, 30, "NameStrRef", 9.0);
-        assert_eq!(sheet.strings(&command(4, vec![30], vec![]), None).0, "string 7");
-    }
-
-    /// 0x00744C29 to 0x00744CC5: another type whose StrRef is 0 or missing (zeroed at 0x00744C14) is "?(", its row's Label,
-    /// ")"; with no Label, "?()".
-    #[test]
-    fn get_display_name_0x00744a80_another_command_without_a_string_shows_its_label() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 4, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, 4, "StrRef", 0.0)
-            .text(COMMANDS_TABLE, 4, "Label", "Zero")
-            .number(COMMANDS_TABLE, 5, "DisplayInGUI", 1.0)
-            .text(COMMANDS_TABLE, 5, "Label", "Missing")
-            .number(COMMANDS_TABLE, 6, "DisplayInGUI", 1.0);
-        assert_eq!(sheet.strings(&command(4, vec![], vec![]), None).0, "?(Zero)");
-        assert_eq!(sheet.strings(&command(5, vec![], vec![]), None).0, "?(Missing)");
-        assert_eq!(sheet.strings(&command(6, vec![], vec![]), None).0, "?()");
     }
 
     /// A command's (name, icon) fixture: its type in each, as `GetDisplayName` and `GetIconName` would give.
@@ -4551,18 +4532,5 @@ mod tests {
         let shown = refresh_command_display_strings(Some(&current), &queue(&[2]), &mut |c| sheet.strings(c, None));
         assert_eq!(shown.action, ("string 5".into(), "ic_attack".into()));
         assert_eq!(shown.pending, (String::new(), String::new()));
-    }
-
-    /// Another command shows its row's StrRef and Icon.
-    #[test]
-    fn another_command_shows_its_rows_name_and_icon_get_display_name_0x00744a80() {
-        let sheet = Sheet::default()
-            .number(COMMANDS_TABLE, 1, "DisplayInGUI", 1.0)
-            .number(COMMANDS_TABLE, 1, "StrRef", 5.0)
-            .text(COMMANDS_TABLE, 1, "Icon", "ic_attack");
-        assert_eq!(
-            sheet.strings(&command(1, vec![], vec![]), None),
-            ("string 5".into(), "ic_attack".into())
-        );
     }
 }

@@ -1359,52 +1359,52 @@ mod tests {
         );
     }
 
-    /// The instance is only reset (no source item) while another slot of the current bar still shows the ability for the tag
-    /// (`CreatureAbilities::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0); the queued uses go all the same.
+    /// `RemoveAbility` (0x0071EF00) lets go of an item ability a slot held only where it should, a row each: the instance is
+    /// only reset (no source item) while another slot of the current bar still shows the ability for the tag
+    /// (`CreatureAbilities::RemoveAbility` 0x0062CF60: `HasQuickslotFor` then `ResetAttributes` 0x00759FA0), the queued uses
+    /// going all the same; it does nothing at all for an ability the creature's type-4 vector lacks (`HasAbility` 0x0071BEC0,
+    /// its answer tested at 0x0071EF5B), so an instance kept for a slot after its ability was taken as a whole stays when
+    /// the slot is replaced, and the queued uses stay too; an item ability that still has a source is not let go of
+    /// (0x0071F4A1: `HasAbilitySource` true skips the removal).
     #[test]
-    fn set_quickslot_0x0071f230_keeps_the_instance_while_another_slot_shows_it() {
-        let mut r = Rig::new();
-        r.put_item_slot(7, "p");
-        r.put_item_slot(8, "p");
-        r.hold_instance("p", OBJECT_INVALID);
-        r.set(7, SPELL, "", "");
-        assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
-        assert_eq!(r.queued_uses(), 0);
+    fn set_quickslot_0x0071f230_keeps_or_resets_a_replaced_item_abilitys_instance() {
+        // (case, the slots holding the item ability, it has a source, the creature lost the ability, queued uses left)
+        for (case, slots, source, lost, queued) in [
+            ("another slot shows it", &[7, 8][..], false, false, 0),
+            ("the creature lost the ability", &[7][..], false, true, 1),
+            ("the ability has a source", &[7][..], true, false, 1),
+        ] {
+            let mut r = Rig::new();
+            let item = if source {
+                r.w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, Vec3::ZERO)
+            } else {
+                OBJECT_INVALID
+            };
+            for slot in slots {
+                r.put_item_slot(*slot, "p");
+            }
+            r.hold_instance("p", item);
+            if lost {
+                r.w.abilities_mut(r.hero)
+                    .unwrap()
+                    .take(crate::game::abilities::held::AbilityType::Item, POTION);
+            }
+            r.set(7, SPELL, "", "");
+            assert_eq!(r.instances(), [("p".to_string(), item)], "{case}");
+            assert_eq!(r.queued_uses(), queued, "{case}");
+        }
     }
 
-    /// `RemoveAbility` (0x0071EF00) does nothing at all for an ability the creature's type-4 vector lacks (`HasAbility` 0x0071BEC0,
-    /// its answer tested at 0x0071EF5B): an instance kept for a slot after its ability was taken as a whole stays when the slot is replaced,
-    /// and the queued uses stay too.
+    /// An ability that is not an item's is not let go of (0x0071F490: `GetAbilityType` is not 4): a slot of the creature's own
+    /// ability replaced leaves an instance without a source and the queue alone.
     #[test]
-    fn set_quickslot_0x0071f230_leaves_an_instance_whose_ability_the_creature_lost() {
+    fn set_quickslot_0x0071f230_keeps_a_replaced_ability_that_is_not_an_items() {
         let mut r = Rig::new();
-        r.put_item_slot(7, "p");
-        r.hold_instance("p", OBJECT_INVALID);
-        r.w.abilities_mut(r.hero)
-            .unwrap()
-            .take(crate::game::abilities::held::AbilityType::Item, POTION);
-        r.set(7, SPELL, "", "");
-        assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
-        assert_eq!(r.queued_uses(), 1);
-    }
-
-    /// An item ability that still has a source is not let go of (0x0071F4A1: `HasAbilitySource` true skips the removal), nor is an
-    /// ability that is not an item's (0x0071F490: `GetAbilityType` is not 4).
-    #[test]
-    fn set_quickslot_0x0071f230_keeps_a_replaced_ability_that_has_a_source_or_is_not_an_items() {
-        let mut r = Rig::new();
-        let item = r.w.add(ObjectType::Item, "p", "p", OBJECT_INVALID, Vec3::ZERO);
-        r.put_item_slot(7, "p");
-        r.hold_instance("p", item);
-        r.set(7, SPELL, "", "");
-        assert_eq!(r.instances(), [("p".to_string(), item)]);
-        assert_eq!(r.queued_uses(), 1);
-        // A slot of the creature's own ability replaced leaves an instance without a source and the queue alone.
         r.hold_instance("p", OBJECT_INVALID);
         r.set(9, SPELL, "", "");
         r.set(9, 504, "", "");
         assert_eq!(r.instances(), [("p".to_string(), OBJECT_INVALID)]);
-        assert_eq!(r.queued_uses(), 2);
+        assert_eq!(r.queued_uses(), 1);
     }
 
     /// `NextFreeQuickslot` 0x0062AD80: SetQuickslot with slot -1 answers, for the current bar's keys, (0x0062ADDE) on an
@@ -1603,10 +1603,14 @@ mod tests {
         assert_eq!(r.heard(), None);
     }
 
-    /// 0x0071F458..0x0071F46F: the record holds the ability, the tag as given (case kept) and the template lower-cased,
-    /// with a tag or without one.
+    /// SetQuickslot (0x0071F230) writes the slot's record, each a section: 0x0071F458..0x0071F46F: it holds the ability, the
+    /// tag as given (case kept) and the template lower-cased, with a tag or without one; 0x0071F3EC..0x0071F3FD: a record
+    /// already in the slot is reused, so its kept reason (+0x64) and changed mark (+0x68) stay as they were;
+    /// 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no record gets a new one, its
+    /// reason -1 (0x0062A01B) and marked changed (0x0062A022); 0x0071F47C: a set slot marks the party data dirty (+0x2C), so
+    /// the bar is rebuilt.
     #[test]
-    fn set_quickslot_0x0071f230_the_record_holds_the_ability_tag_and_lowered_template() {
+    fn set_quickslot_0x0071f230_writes_the_slots_record() {
         let mut r = Rig::new();
         r.set(4, SPELL, "", "Some_Template");
         let s = r.slot(4).unwrap();
@@ -1627,12 +1631,7 @@ mod tests {
             ("", ""),
             "the old copies overwritten"
         );
-    }
 
-    /// 0x0071F3EC..0x0071F3FD: a record already in the slot is reused, so its kept reason (+0x64) and changed mark (+0x68)
-    /// stay as they were.
-    #[test]
-    fn set_quickslot_0x0071f230_a_reused_record_keeps_its_reason_and_mark() {
         let mut r = Rig::new();
         let mut s = QuickSlot::ability(SPELL);
         s.reason = 7;
@@ -1640,30 +1639,23 @@ mod tests {
         r.bar().slots.insert((0, 4), s);
         r.set(4, SPELL + 10, "", "");
         let s = r.slot(4).unwrap();
-        assert_eq!((s.ability, s.reason, s.changed), (SPELL + 10, 7, false));
-    }
+        assert_eq!(
+            (s.ability, s.reason, s.changed),
+            (SPELL + 10, 7, false),
+            "a reused record"
+        );
 
-    /// 0x0071F3FF..0x0071F441 (`QuickslotEntry::QuickslotEntry` 0x00629FD0): a slot with no record gets a new one, its
-    /// reason -1 (0x0062A01B) and marked changed (0x0062A022).
-    #[test]
-    fn set_quickslot_0x0071f230_a_new_record_starts_at_minus_1_marked() {
-        let mut r = Rig::new();
-        r.set(5, SPELL, "", "");
-        let s = r.slot(5).unwrap();
-        assert_eq!((s.reason, s.changed), (-1, true));
-    }
-
-    /// 0x0071F47C: a set slot marks the party data dirty (+0x2C), so the bar is rebuilt.
-    #[test]
-    fn set_quickslot_0x0071f230_marks_the_bar_dirty() {
         let mut r = Rig::new();
         r.bar().dirty = false;
-        r.set(1, SPELL, "", "");
-        assert!(r.bar().dirty);
+        r.set(5, SPELL, "", "");
+        let s = r.slot(5).unwrap();
+        assert_eq!((s.reason, s.changed), (-1, true), "a new record");
+        assert!(r.bar().dirty, "the set marks the bar dirty");
     }
 
     /// `HandleMessage_SetQuickslotMessage` 0x006A74B0 (0x006A74F3): the message's slot, ability, tag and template go to
-    /// SetQuickslot's rule; the slot holds them, and ability 0 empties it.
+    /// SetQuickslot's rule; the slot holds them, and ability 0 empties it; a given template (+0x2C) is the slot's,
+    /// lower-cased, with no item held (SetQuickslot 0x0071F296).
     #[test]
     fn handle_message_set_quickslot_message_0x006a74b0_sets_the_slot_by_set_quickslots_rule() {
         let mut r = Rig::new();
@@ -1672,14 +1664,6 @@ mod tests {
         assert_eq!(r.slot(3).map(|s| s.ability), Some(SPELL));
         r.handle(hero, 3, 0, "", "");
         assert!(r.slot(3).is_none(), "ability 0 empties the slot");
-    }
-
-    /// 0x006A74F3 with the message's template (+0x2C): a given template is the slot's, lower-cased, with no item held
-    /// (SetQuickslot 0x0071F296).
-    #[test]
-    fn handle_message_set_quickslot_message_0x006a74b0_takes_the_messages_template() {
-        let mut r = Rig::new();
-        let hero = r.hero;
         r.handle(hero, 4, POTION, "Potion", "Potion_Resref");
         let s = r.slot(4).expect("set from the message's template");
         assert_eq!(
@@ -1791,36 +1775,34 @@ mod tests {
         );
     }
 
-    /// 0x0070BE46 (`GetCreatureById` 0x005D58C0 null): an object that is no creature is not handed the message: a bar kept
-    /// under its id is neither set, rebuilt nor stepped, though dirty.
+    /// `GameModeExplore::HandleMessage_SetQuickslotMessage` 0x0070BE30, 0x0070BE46 (`GetCreatureById` 0x005D58C0 null): an
+    /// object that is no creature is not handed the message, nor is an id no object has (a creature gone, its bar still
+    /// kept): a bar kept under its id is neither set, rebuilt nor stepped, though dirty, and the hero's own bar is untouched.
     #[test]
-    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_an_object_that_is_no_creature() {
-        let mut r = Rig::new();
-        let area = r.w.place(r.hero).unwrap().area;
-        let p = r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        r.w.interface_mut().quickbars.entry(p).or_default().dirty = true;
-        r.explore(p, 3, SPELL, "", "");
-        let bar = &r.w.interface().quickbars[&p];
-        assert!(bar.slots.is_empty(), "no slot set");
-        assert!(bar.dirty, "not rebuilt");
-        assert!(!r.w.interface().quickbar_cursor.contains_key(&p), "not stepped");
-    }
-
-    /// 0x0070BE46: an id no object has (a creature gone, its bar still kept) does nothing either, and the hero's own bar
-    /// is untouched.
-    #[test]
-    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_an_id_no_object_has() {
-        let mut r = Rig::new();
-        let hero = r.hero;
-        let gone = 0x7FFF_FFF0;
-        assert!(r.w.get(gone).is_none(), "fixture: no object of that id");
-        r.w.interface_mut().quickbars.entry(gone).or_default().dirty = true;
-        r.explore(gone, 3, SPELL, "", "");
-        let bar = &r.w.interface().quickbars[&gone];
-        assert!(bar.slots.is_empty() && bar.dirty);
-        assert!(!r.w.interface().quickbar_cursor.contains_key(&gone));
-        assert!(r.slot(3).is_none(), "the hero's bar is not set");
-        assert!(r.w.interface().quickbars[&hero].dirty, "nor rebuilt");
+    fn game_mode_explore_handle_message_set_quickslot_message_0x0070be30_ignores_what_is_no_creature() {
+        for case in ["an object that is no creature", "an id no object has"] {
+            let mut r = Rig::new();
+            let hero = r.hero;
+            let id = if case == "an id no object has" {
+                let gone = 0x7FFF_FFF0;
+                assert!(r.w.get(gone).is_none(), "fixture: no object of that id");
+                gone
+            } else {
+                let area = r.w.place(hero).unwrap().area;
+                r.w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
+            };
+            r.w.interface_mut().quickbars.entry(id).or_default().dirty = true;
+            r.explore(id, 3, SPELL, "", "");
+            let bar = &r.w.interface().quickbars[&id];
+            assert!(bar.slots.is_empty(), "{case}: no slot set");
+            assert!(bar.dirty, "{case}: not rebuilt");
+            assert!(
+                !r.w.interface().quickbar_cursor.contains_key(&id),
+                "{case}: not stepped"
+            );
+            assert!(r.slot(3).is_none(), "{case}: the hero's bar is not set");
+            assert!(r.w.interface().quickbars[&hero].dirty, "{case}: nor rebuilt");
+        }
     }
 
     /// 0x0070BE50 `MOV AL,1`: the message is handled whether or not a creature was found.
