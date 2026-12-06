@@ -418,7 +418,7 @@ pub const MAP_ON_SHOW_DT: f32 = -1.0;
 
 /// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch, and
 /// with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a float at
-/// 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds [`MINIMAP_PERIOD`] (an unordered sum does
+/// 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds `MINIMAP_PERIOD` (an unordered sum does
 /// not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
 /// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6), whichever
 /// scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as it stands.
@@ -616,8 +616,8 @@ const MINIMAP_INSIDE: i32 = 0x10;
 /// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the full
 /// map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each listed
 /// creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator [`shared_map_batch_due`] answers),
-/// put on the rim past it (`ClampToMapRadius` about the pivot with the area's `scale`, radius [`MINIMAP_RADIUS`] for the
-/// minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus [`MINIMAP_INSIDE`] when inside the rim.
+/// put on the rim past it (`ClampToMapRadius` about the pivot with the area's `scale`, radius `MINIMAP_RADIUS` for the
+/// minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus `MINIMAP_INSIDE` when inside the rim.
 ///
 /// Left: an id `GetCreatureById` does not find keeps its element in the exe, with whatever the static arrays held there
 /// (0x00611083-0x00611085). Both callers list creatures they have just found (`CCParty::UpdateHostileIndicators` 0x00633E10,

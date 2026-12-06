@@ -47,7 +47,7 @@ pub struct Grid {
 
 impl Grid {
     /// The grid over a rectangle (left, bottom, right, top): its width and height in cells truncated (0x007C9580), the bits
-    /// `W * H / 8 + 1` bytes, none set. Each side's `FSUBRP` and `FDIV` by [`CELL`] (0x007C95AA, 0x007C95B2, 0x007C95BB,
+    /// `W * H / 8 + 1` bytes, none set. Each side's `FSUBRP` and `FDIV` by `CELL` (0x007C95AA, 0x007C95B2, 0x007C95BB,
     /// 0x007C95C2) runs on the x87 at the game thread's single precision (the device made without D3DCREATE_FPU_PRESERVE:
     /// [`crate::math::Quat`]'s `Mul` says where), so the side and its cells are each a float before the truncation.
     pub fn new(left: f32, bottom: f32, right: f32, top: f32) -> Self {
@@ -91,7 +91,7 @@ impl Grid {
 
     /// `MapExploredGrid::WorldToCell` (0x007C9740), the cell of a place: on each axis the place's fraction of the rectangle
     /// (`FSUB`, `FSUB`, `FDIVP` at 0x007C974D-0x007C975C and 0x007C9765-0x007C976E, each a float at the game thread's single
-    /// precision, as in [`Grid::new`]), times the cell count (`FILD`, `FMUL`) plus [`CELL_ROUND`] (`FADD`), each a float too,
+    /// precision, as in [`Grid::new`]), times the cell count (`FILD`, `FMUL`) plus `CELL_ROUND` (`FADD`), each a float too,
     /// truncated by
     /// `_ftol2_sse` (0x008E34F0: the sum stored as a double, then `CVTTSD2SI`, so a NaN or a sum past the int range is the
     /// indefinite 0x80000000), then kept from 0 (the `SETLE`/`AND` at 0x007C978B and 0x007C97C5) to W and H (0x007C9797,
@@ -128,7 +128,7 @@ impl Grid {
     }
 
     /// `ExploredAreaMap::CellToClip` (0x007C9700): a cell's lower left corner in clip units, -1 to 1 across the rectangle. Each
-    /// coordinate over the cell count is rounded to a float (0x007C970D, 0x007C9715), then doubled ([`CLIP_SCALE`]) less one
+    /// coordinate over the cell count is rounded to a float (0x007C970D, 0x007C9715), then doubled (`CLIP_SCALE`) less one
     /// (the FLD1 at 0x007C9722) and rounded to a float again: `(2 * f32(x / W) - 1) as f32`, which is not `2 * x / W - 1`
     /// rounded once.
     pub fn cell_to_clip(&self, (ix, iy): (i64, i64)) -> (f32, f32) {
@@ -180,7 +180,7 @@ impl Grid {
 
     /// `ExploredAreaMap::NoExploredCellNear` (0x007C9A50): whether no explored cell's lower left corner is within [`SEEN`]
     /// (the float at 0xC38DF4) of a place. The cells searched run from the cell of (x - R, y - R) to that of (x + R, y + R),
-    /// each corner a float (0x007C9A85-0x007C9AB8) taken to its cell by [`Grid::cell`] (0x007C9740, twice), the far one kept
+    /// each corner a float (0x007C9A85-0x007C9AB8) taken to its cell by `Grid::cell` (0x007C9740, twice), the far one kept
     /// below W and H (0x007C9AEA-0x007C9B06). For each explored cell ([`Grid::is_set`], 0x007C9A00) its corner
     /// ([`Grid::cell_to_world`], 0x007C9800) less the place, by floats (`SUBPS` at 0x007C9B5F), gives dx² + dy², rounded to a
     /// float (0x007C9B89), and the cell is near when that is below R² rounded to a float (0x007C9B97): strictly below
@@ -210,7 +210,7 @@ impl Grid {
 
     /// `ExploredAreaMap::UpdateMapNoteVisibility` (0x007C9E30): the `MapNoteVisible` of every object the map pins, one flag
     /// per object. In order, each of the area's map notes (`MapNoteList::GetMapNotes` 0x007C4300, 0x007C9E57-0x007C9E94) and
-    /// each of the journal's plot givers (0x007C9EC0-0x007C9ED5) takes [`Grid::update_map_note_visible`]; then each plot
+    /// each of the journal's plot givers (0x007C9EC0-0x007C9ED5) takes `Grid::update_map_note_visible`; then each plot
     /// destination (0x007C9F00-0x007C9F40) takes it too, unless the PlotAssist option is above
     /// [`PLOT_ASSIST_DESTINATIONS_SHOWN`], when it is made visible without the test (`SetMapNoteVisible(1)` 0x00697970 on
     /// `GetObjectById` 0x005D5BE0, nothing for an id naming no object). An object on more than one list keeps the last word.
@@ -259,12 +259,12 @@ impl Grid {
 
     /// The mask the movie is given (`GUIMap::Begin` 0x0072F110 to `End`, the stamps by 0x007C9C60): 256 by 256 RGBA cleared to
     /// zero, each set cell's brush added with the larger alpha, black. A brush is `width * height` alpha bytes, row by row from
-    /// the top of its picture, which the quad lays at its -y edge ([`QUAD_HALF`]: v grows with y). The quad is `180 / (width of the rectangle)` clip units on a side (90 m) for both axes (the scale of
-    /// 0x007C9D70), turned counter-clockwise by `rand() % 360` degrees ([`stamp_turn`]) after `srand` of the bits of `x * 10 + y` of its place in clip units
+    /// the top of its picture, which the quad lays at its -y edge (`QUAD_HALF`: v grows with y). The quad is `180 / (width of the rectangle)` clip units on a side (90 m) for both axes (the scale of
+    /// 0x007C9D70), turned counter-clockwise by `rand() % 360` degrees (`stamp_turn`) after `srand` of the bits of `x * 10 + y` of its place in clip units
     /// (0x0072F040), centred on the cell's lower left corner (0x007C9700), north up.
     ///
     /// The cells are stamped in the refresh's order (`MinimapRefreshOperation::Execute` 0x007C9C60): column by column, x
-    /// outer and y inner. Each stamp reseeds and draws the CRT stream of `random`, the world's ([`stamp_angle`]), which is
+    /// outer and y inner. Each stamp reseeds and draws the CRT stream of `random`, the world's (`stamp_angle`), which is
     /// left as the last stamp leaves it; a brush with no picture is still stamped, its quad drawing nothing. The exe runs the
     /// refresh in `IGraphicsInternal::EndFrame` (0x00528BB0, from `RenderFrame` 0x0052A600 on the main thread, after
     /// `UpdateGUI`), once a repaint is asked (`ExploredAreaMap::RequestMaskRepaint` 0x007C9D70: the map shown, its area made
@@ -276,7 +276,7 @@ impl Grid {
         }
         let pictured = brush.len() >= brush_w * brush_h && brush_w != 0 && brush_h != 0;
         // The brush scale, a float (`GUIMap+0xC4`): the radius over the rectangle's width, doubled twice and widened
-        // ([`BRUSH_DOUBLE`], [`BRUSH_SPREAD`]), 180 / width for the 36 m radius. A clip unit is half the mask's side.
+        // (`BRUSH_DOUBLE`, `BRUSH_SPREAD`), 180 / width for the 36 m radius. A clip unit is half the mask's side.
         let scale = (f64::from(RADIUS) / (self.max.0 - self.min.0) * BRUSH_DOUBLE * BRUSH_DOUBLE * BRUSH_SPREAD) as f32;
         let clip_unit = MASK as f64 / CLIP_SCALE;
         let side = f64::from(scale) * clip_unit;
@@ -317,7 +317,7 @@ impl Grid {
                 for y in (py - reach).max(0)..(py + reach + 1).min(MASK as i64) {
                     for x in (px - reach).max(0)..(px + reach + 1).min(MASK as i64) {
                         // The pixel's offset from the centre in clip units (y up), taken back through the stamp's matrix into
-                        // the quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 ([`QUAD_HALF`]), so the
+                        // the quad's own units, then its texture coordinate: u = x + 1/2, v = y + 1/2 (`QUAD_HALF`), so the
                         // brush's first row is the quad's -y edge. A pixel is sampled at its whole coordinates, as the
                         // Direct3D 9 draw of 0x0072F0F7 rasterises (the viewport's 0 to 256 maps clip -1 to 1).
                         let (dx, dy) = ((x as f64 - cx) / clip_unit, (cy - y as f64) / clip_unit);
@@ -401,7 +401,7 @@ fn stamp_angle(x: f32, y: f32, random: &mut Randoms) -> u32 {
 }
 
 /// The turn of a stamp (`GUI::GUIMap::StampBrush` 0x0072F040): `Quaternion::FromYawPitchRoll` (0x004EE200) of the
-/// [`stamp_angle`] as the yaw in degrees (the remainder loaded as an int and stored as a float, 0x0072F0AB), pitch and roll
+/// `stamp_angle` as the yaw in degrees (the remainder loaded as an int and stored as a float, 0x0072F0AB), pitch and roll
 /// zero: counter-clockwise about +z in clip space, y up. `FromQuaternionTranslationScale` (0x004D3E30) puts it in the brush
 /// quad's matrix as rotation times scale, the scale (s, s, 0) from `GUIMap+0xC4`, then the place as the translation.
 fn stamp_turn(x: f32, y: f32, random: &mut Randoms) -> Quat {
@@ -414,7 +414,7 @@ const MATRIX_TWO: f64 = 2.0;
 
 /// `GUI::GUIMap::StampBrush` (0x0072F040): the matrix the brush quad is drawn with into the mask, of a place in clip units
 /// and the brush scale (the float at `GUIMap+0xC4`, read twice at 0x0072F05A and 0x0072F067 as the scale (s, s, 0)). The turn
-/// is [`stamp_turn`] of the place, and `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30, called at 0x0072F0D4)
+/// is `stamp_turn` of the place, and `Math::Matrix4x4f::FromQuaternionTranslationScale` (0x004D3E30, called at 0x0072F0D4)
 /// makes the matrix of it, the place and the scale: here its rows of x and y, each the turn's two columns times the scale
 /// and then the place. The squares are rounded to floats (the stores at 0x004D3E60 to 0x004D3E83), the doubled products are
 /// not, and each element is rounded to a float as it is stored.
@@ -970,7 +970,7 @@ mod tests {
             assert!(g.is_set((5, 3)));
             assert_eq!(g.count(), 3);
         }
-        // 0x007C9774-0x007C9786: the fraction times the count plus [`CELL_ROUND`], truncated: the nearest whole cell.
+        // 0x007C9774-0x007C9786: the fraction times the count plus `CELL_ROUND`, truncated: the nearest whole cell.
         {
             // 60 by 30 m: 10 by 5 cells of 6 m. 2.9 m is 0.48 of a cell, cell 0; 3.5 m is 0.58, cell 1.
             let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);

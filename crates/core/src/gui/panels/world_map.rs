@@ -237,14 +237,25 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
 /// text clears it. Each write is taken out of the tree. True where a pin took one.
 pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     let pins: Vec<u32> = wm.primary().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
+    take_pin_writes(tree, &pins, "WorldMap.PrimaryMap", "RecentlyActivated", |pin, v| {
+        wm.set_pin_recently_activated(pin, matches!(v, "true" | "1"));
+        true
+    })
+}
+
+/// The movie's writes of one field of a map's pins, each taken out of the tree: `<map>.Locations.<n>.<field>` is the map's
+/// n-th pin's, and `apply` is given the pin and the text, answering whether it took it. True where a pin took one.
+pub(crate) fn take_pin_writes(
+    tree: &mut Tree,
+    pins: &[u32],
+    map: &str,
+    field: &str,
+    mut apply: impl FnMut(u32, &str) -> bool,
+) -> bool {
     let mut taken = false;
-    for (n, pin) in pins.into_iter().enumerate() {
-        if let Some(v) = tree
-            .written
-            .remove(&format!("WorldMap.PrimaryMap.Locations.{n}.RecentlyActivated"))
-        {
-            wm.set_pin_recently_activated(pin, matches!(v.as_str(), "true" | "1"));
-            taken = true;
+    for (n, &pin) in pins.iter().enumerate() {
+        if let Some(v) = tree.written.remove(&format!("{map}.Locations.{n}.{field}")) {
+            taken |= apply(pin, &v);
         }
     }
     taken

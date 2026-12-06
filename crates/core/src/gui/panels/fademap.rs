@@ -1,7 +1,7 @@
 //! The Fade map's data (#222): the world map's `FadeMap` (the map of `fade_map.map`) and what `WorldMap.FadeMap.*` answers in
 //! the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
 
-use crate::gui::panels::world_map::pin_view;
+use crate::gui::panels::world_map::{pin_view, take_pin_writes};
 use crate::gui::tree::{PinView, Tree};
 use crate::world::worldmap::{PinStatus, WorldMap};
 
@@ -34,17 +34,11 @@ impl FadeMapView {
 /// Fade map's n-th pin; each write is taken out of the tree, and one that is no number is dropped. True where a pin took one.
 pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     let pins: Vec<u32> = wm.fade_map().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
-    let mut taken = false;
-    for (n, pin) in pins.into_iter().enumerate() {
-        let path = format!("WorldMap.FadeMap.Locations.{n}.LastState");
-        if let Some(v) = tree.written.remove(&path)
-            && let Ok(v) = v.parse::<i32>()
-        {
-            wm.set_pin_last_state(pin, PinStatus(v));
-            taken = true;
-        }
-    }
-    taken
+    take_pin_writes(tree, &pins, "WorldMap.FadeMap", "LastState", |pin, v| {
+        let Ok(v) = v.parse::<i32>() else { return false };
+        wm.set_pin_last_state(pin, PinStatus(v));
+        true
+    })
 }
 
 /// A path the screen answers: `Some(answer)`, `None` for one it does not know.
@@ -62,18 +56,13 @@ pub fn get(tree: &Tree, path: &str) -> Option<Option<String>> {
                 .join(","),
         ),
         ["Locations", n, f] => {
-            let p = view.pins.get(n.parse::<usize>().ok()?)?;
+            let n = n.parse::<usize>().ok()?;
+            let p = view.pins.get(n)?;
             match *f {
                 "Name" => Some(p.name.clone()),
                 "State" => Some(p.state.to_string()),
                 // The pin's own attribute, the status before its last change (sync takes the movie's write back).
-                "LastState" => Some(
-                    view.last_states
-                        .get(n.parse::<usize>().ok()?)
-                        .copied()
-                        .unwrap_or(0)
-                        .to_string(),
-                ),
+                "LastState" => Some(view.last_states.get(n).copied().unwrap_or(0).to_string()),
                 "AreaTag" => Some(p.area.clone()),
                 "Tag" => Some(p.tag.clone()),
                 "X" => Some(p.x.to_string()),
