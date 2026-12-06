@@ -1,12 +1,13 @@
-//! Whether a creature can use an item: `CCCreature::ForScript_CanUseItem` (0x006AE8B0, DAOLib dev/script_commands/item_prop.md,
-//! "CanUseItem"), what command 812 and the interface's `CreatureCanUseItem` (0x00715180) ask, and what it is made of, which
-//! the tooltip's lines ask too (`ui/requirements.rs`).
+//! Whether a creature can use an item: `CCCreature::ForScript_CanUseItem` (0x006AE8B0, DAOLib
+//! dev/script_commands/item_prop.md, "CanUseItem"), what command 812 and the interface's `CreatureCanUseItem`
+//! (0x00715180) ask, and what it is made of, which the tooltip's lines ask too (`ui/requirements.rs`).
 //!
-//! Its tail (0x006AEB7C..0x006AEC0C) asks two more things: that the item's `EquippableSlots` (0 for none, as `CItem::GetEquippableSlots`
-//! 0x00A66440 answers where the column is missing) share a bit with the creature's available slots (`HasEquippableSlotMatch`
-//! 0x0069F110; +0xCB0, which `CCCreature::LoadEquipmentLayout` 0x006A3EB0 reads from `equipmentlayout` at the end of the creature's
-//! load, 0x006AC064), and that the item's stack is not used in full by others: fewer creatures holding a place for it (+0x6EC) than its
-//! stack, or this one among them. The places are made at an item ability's pending step and let go at its end (below).
+//! Its tail (0x006AEB7C..0x006AEC0C) asks two more things: that the item's `EquippableSlots` (0 for none, as
+//! `CItem::GetEquippableSlots` 0x00A66440 answers where the column is missing) share a bit with the creature's
+//! available slots (`HasEquippableSlotMatch` 0x0069F110; +0xCB0, which `CCCreature::LoadEquipmentLayout` 0x006A3EB0
+//! reads from `equipmentlayout` at the end of the creature's load, 0x006AC064), and that the item's stack is not used
+//! in full by others: fewer creatures holding a place for it (+0x6EC) than its stack, or this one among them. The
+//! places are made at an item ability's pending step and let go at its end (below).
 
 use crate::game::Game;
 use crate::game::combat::{TOTAL, read_unsigned};
@@ -27,13 +28,14 @@ pub(crate) const IGNORE_REQUIREMENTS_ROW: i32 = 18;
 pub(crate) const GLOBAL_VALUE_COLUMN: i32 = 0x3FC1_3DE1;
 
 /// `CCItem::IgnoresRequirements` (0x00755E50): whether the item's properties (+0x680) hold the global
-/// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`, 0x00755E6C).
+/// `ITEM_PROPERTY_IGNORE_ITEM_REQUIREMENTS` (`CRules::GetGlobalFloat(0x12, Value, 0.0)` truncated by `_ftol2_sse`,
+/// 0x00755E6C).
 pub fn ignores_requirements(tables: &dyn Data, properties: &[i32]) -> bool {
     let property = crate::global_float(Some(tables), IGNORE_REQUIREMENTS_ROW, GLOBAL_VALUE_COLUMN, 0.0) as i32;
     properties.contains(&property)
 }
-/// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults` 0x00752ECC
-/// and of `CCItem::ReadFields` 0x007575EF).
+/// `INVALID_ITEM_ABILITY`, an item's ability when it has none (the immediate 0x30D40 of `CCItem::InitDefaults`
+/// 0x00752ECC and of `CCItem::ReadFields` 0x007575EF).
 pub const NO_ITEM_ABILITY: i32 = 200_000;
 /// Combat Magic (0x427F).
 const COMBAT_MAGIC: i32 = 17_023;
@@ -53,10 +55,10 @@ const REQUIREMENTS: [(fn(&dyn Data, i32) -> i32, fn(&dyn Data, i32) -> f32); 2] 
     (bitm_base::req_prop2, bitm_base::req_prop2_val),
 ];
 
-/// `CCItem::GetRequirement` (0x00755270): the base item's `ReqProp<n>` and its value, raised by the material's `materialrules`
-/// `ReqProp1Mod`, for the second requirement too (0x00755333); and strength read as magic (property 4) where the creature has
-/// Combat Magic and its strength is below its magic (0x00755411). `creature` says what it has and its properties' totals, none
-/// for the item alone.
+/// `CCItem::GetRequirement` (0x00755270): the base item's `ReqProp<n>` and its value, raised by the material's
+/// `materialrules` `ReqProp1Mod`, for the second requirement too (0x00755333); and strength read as magic (property 4)
+/// where the creature has Combat Magic and its strength is below its magic (0x00755411). `creature` says what it has
+/// and its properties' totals, none for the item alone.
 pub fn item_requirement(
     d: &dyn Data,
     base_item: i32,
@@ -80,15 +82,15 @@ pub fn item_requirement(
     (property, value)
 }
 
-/// `CCCreature::MeetsItemRequirement` (0x006ACEB0): enforced only on a creature of its party's pool, which passes with a value
-/// below 1e-6 or at least the requirement.
+/// `CCCreature::MeetsItemRequirement` (0x006ACEB0): enforced only on a creature of its party's pool, which passes with
+/// a value below 1e-6 or at least the requirement.
 pub fn meets_item_requirement(total: f32, value: f32, in_pool: bool) -> bool {
     !in_pool || total < 1e-6 || value <= total
 }
 
-/// What `CCCreature::LoadEquipmentLayout` (0x006A3EB0, from the end of `CCCreature::Load` 0x006AC064) gives a creature from the
-/// `equipmentlayout` table: its available equipment slots (+0xCB0), its layout (+0x634) and whether weapon sets may be
-/// switched (+0x644).
+/// What `CCCreature::LoadEquipmentLayout` (0x006A3EB0, from the end of `CCCreature::Load` 0x006AC064) gives a creature
+/// from the `equipmentlayout` table: its available equipment slots (+0xCB0), its layout (+0x634) and whether weapon
+/// sets may be switched (+0x644).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EquipmentLayout {
     /// `AvailableEquipmentSlots`, a mask; all of them (-1) as the constructor leaves it (0x006BA6EE).
@@ -109,11 +111,11 @@ impl Default for EquipmentLayout {
     }
 }
 
-/// A creature's layout: the table's rows in order, the first row and every row whose `Tag` is the creature's own (as strings,
-/// case and all) giving `Layout`, `EnableWeaponSets` and `AvailableEquipmentSlots` (0x006A3F8F, 0x006A3FA9): the last of them
-/// stands, each column that is missing leaving the value before. A row without a `Tag` cell is a row of the empty tag: the
-/// load reads the cell into an empty string it makes first (0x006A3F1A) and compares that. No table leaves it as the
-/// constructor made it.
+/// A creature's layout: the table's rows in order, the first row and every row whose `Tag` is the creature's own (as
+/// strings, case and all) giving `Layout`, `EnableWeaponSets` and `AvailableEquipmentSlots` (0x006A3F8F, 0x006A3FA9):
+/// the last of them stands, each column that is missing leaving the value before. A row without a `Tag` cell is a row
+/// of the empty tag: the load reads the cell into an empty string it makes first (0x006A3F1A) and compares that. No
+/// table leaves it as the constructor made it.
 pub fn equipment_layout(d: &dyn Data, tag: &str) -> EquipmentLayout {
     let mut layout = EquipmentLayout::default();
     for (index, row) in equipmentlayout::ids(d).unwrap_or_default().into_iter().enumerate() {
@@ -137,25 +139,28 @@ pub fn available_slots(d: &dyn Data, tag: &str) -> i32 {
     equipment_layout(d, tag).available_slots // 0x006A3EB0, called at the end of Load (0x006AC064)
 }
 
-/// The tail's slot test (0x006AEB82..0x006AEB97): an item with no equippable slot is not asked; else one of them must be among the
-/// creature's available ones (`HasEquippableSlotMatch`, 0x0069F110).
+/// The tail's slot test (0x006AEB82..0x006AEB97): an item with no equippable slot is not asked; else one of them must
+/// be among the creature's available ones (`HasEquippableSlotMatch`, 0x0069F110).
 pub fn slot_fits(item_slots: i32, available: i32) -> bool {
     item_slots == 0 || item_slots & available != 0
 }
 
-/// The tail's stack test (0x006AEBDD..0x006AEC0A): a stack with fewer places held than items is free to any; a full one only to the
-/// creatures holding a place (`CCItem::HasReservation` 0x006AE360: the creature is in the item's +0x6EC list).
+/// The tail's stack test (0x006AEBDD..0x006AEC0A): a stack with fewer places held than items is free to any; a full one
+/// only to the creatures holding a place (`CCItem::HasReservation` 0x006AE360: the creature is in the item's +0x6EC
+/// list).
 pub fn stack_free_to(stack: i32, reservations: &[u32], creature: u32) -> bool {
     (reservations.len() as i64) < i64::from(stack) || reservations.contains(&creature)
 }
 
-/// An item's restriction asked of a creature (0x006AEA10..0x006AEB4C, as `MeetsItemPropertyCondition` 0x006ACF60): the creature's
-/// +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1 the creature, int 0
-/// the property), and what the script set with SetCanUseItem answered. A script that does not load leaves it 0.
+/// An item's restriction asked of a creature (0x006AEA10..0x006AEB4C, as `MeetsItemPropertyCondition` 0x006ACF60): the
+/// creature's +0xC70 cleared, the row's `ConditionScript` run on it at once with event 70 (object 0 the item, object 1
+/// the creature, int 0 the property), and what the script set with SetCanUseItem answered. A script that does not load
+/// leaves it 0.
 ///
-/// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3; [`Functions::deliver`](crate::scripting::commands::Functions::deliver)): a
-/// creature that has switched event 70 off, or a row with no script name, runs nothing and the answer stays 0; the event's
-/// target, left none, becomes the creature; and the creature's listeners for event 70 are told after the script.
+/// The event goes through `CCObject::DeliverEventScript` (0x006985F0, the call at 0x006AD0D3;
+/// [`Functions::deliver`](crate::scripting::commands::Functions::deliver)): a creature that has switched event 70 off,
+/// or a row with no script name, runs nothing and the answer stays 0; the event's target, left none, becomes the
+/// creature; and the creature's listeners for event 70 are told after the script.
 ///
 /// Not ported: the exe answers false with no `itemprps` table (0x006ACFAF, the install always has it) and for an index
 /// past the item's property list (0x006ACFDB; `GetItemRequirements` 0x00715440 walks the item's own list, and Paragon
@@ -180,33 +185,34 @@ pub fn item_restriction_answer(game: &mut Game<'_>, creature: u32, item: u32, pr
 }
 
 /// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60), the interface's question for one of an item's restrictions
-/// (`GuiFSCommand::GetItemRequirements` 0x00715440): [`item_restriction_answer`], passing only where the script set exactly 1
-/// (the `CMP [EBP+0xC70], 1` / SETZ at 0x006AD0E6); a 0, another value or a script that does not load fails.
+/// (`GuiFSCommand::GetItemRequirements` 0x00715440): [`item_restriction_answer`], passing only where the script set
+/// exactly 1 (the `CMP [EBP+0xC70], 1` / SETZ at 0x006AD0E6); a 0, another value or a script that does not load fails.
 pub fn meets_item_property_condition(game: &mut Game<'_>, creature: u32, item: u32, property: i32) -> bool {
     item_restriction_answer(game, creature, item, property) == 1
 }
 
-/// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked (`LockQuickslotBar`, its
-/// party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
+/// Whether the quickbar's lock keeps a creature from an item with an ability (0x006AE93B): the bar locked
+/// (`LockQuickslotBar`, its party data's byte, which `CCCreatureStats::IsQuickbarLocked` 0x0071A1D0 answers, 0 for a
+/// creature with no party data), unless it may change its equipment (creature +0x5F4, `SetCanChangeEquipment`).
 pub fn quickbar_locked_out(world: &World, creature: u32) -> bool {
     let can_change = world.creature(creature).is_none_or(|o| o.gear.can_change_equipment);
     !can_change && world.interface().quickbars.get(&creature).is_some_and(|b| b.locked)
 }
 
-/// Whether an item has an ability for the party's item abilities (`party/item_abilities.rs`). Not the lock's test, which
-/// holds every value but [`NO_ITEM_ABILITY`] (0x006AE916).
+/// Whether an item has an ability for the party's item abilities (`party/item_abilities.rs`). Not the lock's test,
+/// which holds every value but [`NO_ITEM_ABILITY`] (0x006AE916).
 pub fn has_item_ability(ability: i32) -> bool {
     ability >= 0 && ability != NO_ITEM_ABILITY
 }
 
-/// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item, fails; an
-/// item with an ability under a locked quickbar; the base item's requirements unless the item ignores them; each
-/// restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
+/// `CCCreature::ForScript_CanUseItem` (0x006AE8B0), its steps in order: no creature or no item, or a damaged item,
+/// fails; an item with an ability under a locked quickbar; the base item's requirements unless the item ignores them;
+/// each restriction's script, which fails on a 0 (0x006AEB4C); then the tail, [`slot_fits`] and [`stack_free_to`].
 ///
-/// Not ported: the restrictions skipped with no `itemprps` table (0x006AE99B, the install always has it); the
-/// default element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened
-/// the list mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null
-/// check of the event's allocation (0x006AEA8F, C++ storage).
+/// Not ported: the restrictions skipped with no `itemprps` table (0x006AE99B, the install always has it); the default
+/// element read for an index past the property list (0x006AE9F8, only if a restriction's script shortened the list
+/// mid-loop: the count is fixed at 0x006AE9C3, and the list is copied here before the loop); the null check of the
+/// event's allocation (0x006AEA8F, C++ storage).
 pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return false;
@@ -216,7 +222,8 @@ pub(crate) fn can_use_item(game: &mut Game<'_>, creature: u32, item: u32) -> boo
     };
     let (damaged, ability, base, material) = (i.damaged, i.ability, i.base_item, i.material);
     let properties = i.props.properties.clone();
-    // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held by the lock.
+    // Only the one value is no ability here (`CMP EAX, 0x30D40` at 0x006AE916): any other, a negative one too, is held
+    // by the lock.
     if damaged || (ability != NO_ITEM_ABILITY && quickbar_locked_out(game.world, creature)) {
         return false;
     }
@@ -294,13 +301,14 @@ pub fn get_item_requirements_ids(args: &str) -> (u32, u32) {
 
 /// `GuiFSCommand::GetItemRequirements` (0x00715440): the answer for an item, `<ok>;<text>;` for each line.
 ///
-/// Unless the item ignores requirements (0x00755E50), each of its base item's requirements with a property (0x0071562E),
-/// as [`item_requirement`] gives it for the creature: "Requires" (0x5213A), ": ", the value truncated (0x00715652), then
-/// where there is a `properties` table (0x007156A7) " " and the property's name, or " ?(" its `Stat` ")" with none; its ok
-/// 1 with no creature, else [`meets_item_requirement`]. Then each property of `IPType` [`RESTRICTION`] (0x00715949): its
-/// name, or "?(" its label ")"; its ok 1 with no creature (0x00715AB5), else the script's. Last, for a creature, an item
-/// with equippable slots none of which it has ([`slot_fits`], 0x00715BB7..0x00715BE2) adds [`CANNOT_EQUIP_ON_CREATURE`].
-/// No item (`GetItemById` 0x005D5870 none, 0x007155D8) is the empty answer.
+/// Unless the item ignores requirements (0x00755E50), each of its base item's requirements with a property
+/// (0x0071562E), as [`item_requirement`] gives it for the creature: "Requires" (0x5213A), ": ", the value truncated
+/// (0x00715652), then where there is a `properties` table (0x007156A7) " " and the property's name, or " ?(" its `Stat`
+/// ")" with none; its ok 1 with no creature, else [`meets_item_requirement`]. Then each property of `IPType`
+/// [`RESTRICTION`] (0x00715949): its name, or "?(" its label ")"; its ok 1 with no creature (0x00715AB5), else the
+/// script's. Last, for a creature, an item with equippable slots none of which it has ([`slot_fits`],
+/// 0x00715BB7..0x00715BE2) adds [`CANNOT_EQUIP_ON_CREATURE`]. No item (`GetItemById` 0x005D5870 none, 0x007155D8) is
+/// the empty answer.
 pub fn get_item_requirements(
     d: &dyn Data,
     item: Option<&crate::gui::views::ItemView>,
@@ -364,10 +372,11 @@ pub fn get_item_requirements(
     out
 }
 
-/// A creature's place held for an item's use, at the pending step of an item ability (`CSSubActionHandler::UseAbilityPending`
-/// 0x007A8600, 0x007A8715..0x007A8790): the item must be the creature's own, or the party's where the creature is active in the
-/// party; and the stack not used in full by others, or the creature already among them; then the place is made if it is not
-/// there (`CCItem::AddReservationIfAbsent` 0x007A83C0). False fails the use (-1).
+/// A creature's place held for an item's use, at the pending step of an item ability
+/// (`CSSubActionHandler::UseAbilityPending` 0x007A8600, 0x007A8715..0x007A8790): the item must be the creature's own,
+/// or the party's where the creature is active in the party; and the stack not used in full by others, or the creature
+/// already among them; then the place is made if it is not there (`CCItem::AddReservationIfAbsent` 0x007A83C0). False
+/// fails the use (-1).
 pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bool {
     let Some(i) = world.item(item) else {
         return true;
@@ -384,9 +393,9 @@ pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bo
     true
 }
 
-/// A creature's place let go (`Core::VectorRemoveValue` on +0x6EC, which the exe's `CCItem::AddReservation` 0x006AEC10 is, named for
-/// the opposite): at the end of an item ability's use (`Commands::UseAbilityEnd` 0x00746BA0, 0x00746CDE), and where its impact
-/// is raised (`CCCreature::RaiseAbilityImpact` 0x006AF600; the direct use's, 0x007A77F1).
+/// A creature's place let go (`Core::VectorRemoveValue` on +0x6EC, which the exe's `CCItem::AddReservation` 0x006AEC10
+/// is, named for the opposite): at the end of an item ability's use (`Commands::UseAbilityEnd` 0x00746BA0, 0x00746CDE),
+/// and where its impact is raised (`CCCreature::RaiseAbilityImpact` 0x006AF600; the direct use's, 0x007A77F1).
 pub(crate) fn release_for_use(world: &mut World, creature: u32, item: u32) {
     if item != OBJECT_INVALID
         && let Some(i) = world.item_mut(item)

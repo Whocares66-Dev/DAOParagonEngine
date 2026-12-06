@@ -121,13 +121,14 @@ impl World {
 
     /// The party's `Backpack` (its `Inventory`'s +0x8, `GetBackpack`), in order: the items of its one list here that
     /// `Inventory::FindLocationFor` (0x0073F710) files there, neither a plot item (+0x18) nor copper (+0x28). The
-    /// inventory's and the store's `PartyBackpackView` (0x00731330, `GUIStore` 0x007296B0) and the craft (0x0073FF6C) are over it.
+    /// inventory's and the store's `PartyBackpackView` (0x00731330, `GUIStore` 0x007296B0) and the craft (0x0073FF6C)
+    /// are over it.
     pub fn party_backpack(&self) -> Vec<u32> {
         self.party_location(InventoryList::Backpack)
     }
 
-    /// The party's `PlotItems` (its `Inventory`'s +0x18, `GetPlotItems`), in order: the inventory's `PartyPlotItemsView`
-    /// (0x007313A2) is over it.
+    /// The party's `PlotItems` (its `Inventory`'s +0x18, `GetPlotItems`), in order: the inventory's
+    /// `PartyPlotItemsView` (0x007313A2) is over it.
     pub fn party_plot_items(&self) -> Vec<u32> {
         self.party_location(InventoryList::PlotItems)
     }
@@ -140,8 +141,8 @@ impl World {
             .collect()
     }
 
-    /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems, 16226, into the
-    /// location's +0x28 before its list).
+    /// A container's most slots as a load gives them (`ListItemLocation::LoadItemList` 0x007CA990 reads MaxItems,
+    /// 16226, into the location's +0x28 before its list).
     pub fn set_max_slots(&mut self, o: u32, slots: i32) {
         if let Some(p) = self.holdings_mut(o) {
             p.purse.max_slots = slots;
@@ -155,10 +156,10 @@ impl World {
             .map_or(crate::game::items::loot::BACKPACK_MAX as i32, |p| p.purse.max_slots)
     }
 
-    /// `ListItemLocation::SaveItemList` (0x007CA810), its own part: after the list's items (`ItemLocation::SaveItemList`
-    /// 0x00761D10, called at 0x007CA823) the location's most slots are set as MaxItems (`SetInt32(0x3F62)` at 0x007CA840)
-    /// whatever they are, a script's limit, 0 and no limit alike, with no `HasField` before it (the sink sets nothing in a
-    /// struct whose template lacks the field).
+    /// `ListItemLocation::SaveItemList` (0x007CA810), its own part: after the list's items
+    /// (`ItemLocation::SaveItemList` 0x00761D10, called at 0x007CA823) the location's most slots are set as MaxItems
+    /// (`SetInt32(0x3F62)` at 0x007CA840) whatever they are, a script's limit, 0 and no limit alike, with no `HasField`
+    /// before it (the sink sets nothing in a struct whose template lacks the field).
     pub fn save_max_slots(&self, o: u32, s: &mut dyn Sink) {
         MAX_ITEMS.write_save(s, &self.max_slots(o));
     }

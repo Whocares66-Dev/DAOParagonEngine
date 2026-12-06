@@ -1,20 +1,20 @@
-//! Script functions of items (dev/plan.md, workstream 3), and items as the engine keeps them
-//! (DAOLib dev/ITEMS.md, read in the exe by lib-agent-2): objects of the world of type Item, each
-//! made from its template (`.uti`), held by a creature (equipped, by slot and weapon set, or in its
-//! backpack), a placeable or a store. Equipping adds the item's stats (itemstats × materialrules)
-//! to the creature's property modifiers and runs EVENT_TYPE_EQUIP on it at once; unequipping takes
-//! them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate`
+//! Script functions of items (dev/plan.md, workstream 3), and items as the engine keeps them (DAOLib dev/ITEMS.md, read
+//! in the exe by lib-agent-2): objects of the world of type Item, each made from its template (`.uti`), held by a
+//! creature (equipped, by slot and weapon set, or in its backpack), a placeable or a store. Equipping adds the item's
+//! stats (itemstats × materialrules) to the creature's property modifiers and runs EVENT_TYPE_EQUIP on it at once;
+//! unequipping takes them off and runs UNEQUIP. A creature's template items come with `LoadItemsFromTemplate`
 //! (`inventory::load_items_from_template`).
 //!
-//! The party has one inventory (DAOLib dev/script_commands/inventory.md): every member of the party pool's
-//! backpack, plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on
-//! each creature. A creature outside the pool, a placeable and a store keep their own.
+//! The party has one inventory (DAOLib dev/script_commands/inventory.md): every member of the party pool's backpack,
+//! plot items and purse are the party object's (`World::pack_of`), held once; equipment stays on each creature. A
+//! creature outside the pool, a placeable and a store keep their own.
 //!
-//! `CItem::GetInventorySize` 0x00A66570 is [`get_inventory_size`] (bitm_base's InvSlotWidth and InvSlotHeight, -1
-//! where none; the table has 1x1, 2x1, 2x2 and 2x3 rows) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0, the
-//! call at 0x0075473A), published as its `SizeX` and `SizeY` (`ItemView::size`). Whether the inventory movie reads them is the movie's
-//! (INFERRED: 0x0075473A, it does not, observed by Eluvian's `gui` tool on the item's data tree). `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and
-//! adds it again with the inventory flags 0x46 (no events, no alert, no new mark): `set_material` does it (SetItemMaterialType 0x00756540).
+//! `CItem::GetInventorySize` 0x00A66570 is [`get_inventory_size`] (bitm_base's InvSlotWidth and InvSlotHeight, -1 where
+//! none; the table has 1x1, 2x1, 2x2 and 2x3 rows) for the item's data tree (`CCItem::RegisterDataTree` 0x007546F0, the
+//! call at 0x0075473A), published as its `SizeX` and `SizeY` (`ItemView::size`). Whether the inventory movie reads them
+//! is the movie's (INFERRED: 0x0075473A, it does not, observed by Eluvian's `gui` tool on the item's data tree).
+//! `ListItemLocation::ReAddItem` 0x007CA770 (a backpack's slot) takes an item out and adds it again with the inventory
+//! flags 0x46 (no events, no alert, no new mark): `set_material` does it (SetItemMaterialType 0x00756540).
 //!
 //! An item's own properties (the `.uti`'s PropertiesList, AddItemProperty) are item_props.rs's. An item's heraldry is
 //! kept (SetItemHeraldry); the model it repaints is the host's.

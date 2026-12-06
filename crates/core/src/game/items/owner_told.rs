@@ -1,26 +1,27 @@
 //! What the owner of a place is told when an item arrives in it or leaves it.
 //!
 //! Every add and every removal of an item, whoever asks for it (a script, a pick-up, a loot, a store, a load), ends the
-//! same way: the owner of the place is told, and what that means depends on who the owner is. This is where the
-//! scripts hear of items: INVENTORY_ADDED (6) and INVENTORY_REMOVED (7), with the item as object 0.
+//! same way: the owner of the place is told, and what that means depends on who the owner is. This is where the scripts
+//! hear of items: INVENTORY_ADDED (6) and INVENTORY_REMOVED (7), with the item as object 0.
 //!
 //! The owners, as the exe's possessors tell them apart (their slots 7 and 8, `OnItemAdded` and `OnItemRemoved`):
 //! - **the party's shared inventory** (`CCParty::OnItemAdded` 0x006313A0, `OnItemRemoved` 0x00631470): the party is no
-//!   object a script runs on, so its own event is never made (the lookup of its id fails, 0x00763145); the event goes to
-//!   the controlled creature instead, never to the creature that took or gave the item. An arrival marks the pack full
-//!   when its entries reach the limit, shows the "items received" notice, marks the item newly acquired, and gives the
-//!   item's ability to every member of the pool; a departure takes that ability away again, after the event;
-//! - **a creature's own inventory or equipment** (`CCCreature::OnItemAdded` 0x006A2EE0, `OnItemRemoved` 0x006A2FA0): the
-//!   creature is told, unless it is outside the active party;
-//! - **a placeable** (`CCPlaceable::OnItemAdded` 0x0074BE00, `OnItemRemoved` 0x0074FC60): told, then made interactive on
-//!   an arrival; on a departure the party forgets the item as stored there, and a container left empty is dealt with;
+//!   object a script runs on, so its own event is never made (the lookup of its id fails, 0x00763145); the event goes
+//!   to the controlled creature instead, never to the creature that took or gave the item. An arrival marks the pack
+//!   full when its entries reach the limit, shows the "items received" notice, marks the item newly acquired, and gives
+//!   the item's ability to every member of the pool; a departure takes that ability away again, after the event;
+//! - **a creature's own inventory or equipment** (`CCCreature::OnItemAdded` 0x006A2EE0, `OnItemRemoved` 0x006A2FA0):
+//!   the creature is told, unless it is outside the active party;
+//! - **a placeable** (`CCPlaceable::OnItemAdded` 0x0074BE00, `OnItemRemoved` 0x0074FC60): told, then made interactive
+//!   on an arrival; on a departure the party forgets the item as stored there, and a container left empty is dealt
+//!   with;
 //! - **anything else** (a store): told (`ItemPossessor::OnItemAdded` 0x00763390, `OnItemRemoved` 0x007633C0).
 //!
-//! The telling itself ([`raise_inventory_event`](crate::game::items::owner_told::raise_inventory_event), `RaiseInventoryAddedEvent` 0x00763100,
-//! `RaiseInventoryRemovedEvent` 0x00763240) is silenced by the global flag 0x2, for made ammunition, and for a recipient
-//! that switched the event off. Under the flag 0x400 (the interface's take and drop, a buy, a sale) it runs the
-//! recipient's script inside the call with int 0 = 1; otherwise it is queued with int 0 = 0, delivered when the world
-//! next drains its events.
+//! The telling itself ([`raise_inventory_event`](crate::game::items::owner_told::raise_inventory_event),
+//! `RaiseInventoryAddedEvent` 0x00763100, `RaiseInventoryRemovedEvent` 0x00763240) is silenced by the global flag 0x2,
+//! for made ammunition, and for a recipient that switched the event off. Under the flag 0x400 (the interface's take and
+//! drop, a buy, a sale) it runs the recipient's script inside the call with int 0 = 1; otherwise it is queued with int
+//! 0 = 0, delivered when the world next drains its events.
 
 use super::{
     DELIVER_NOW, EVENT_INVENTORY_ADDED, EVENT_INVENTORY_REMOVED, NO_ALERT, NO_EVENTS, NO_NEW_MARK, REMOVED_EVENT_FLAG,
@@ -135,11 +136,11 @@ pub(crate) fn tell_owner_removed(game: &mut Game<'_>, from: u32, item: u32) {
     }
 }
 
-/// `CCParty::OnItemAdded` (0x006313A0), in its order: the pack full once its entries reach the limit (0x006313DA, whatever
-/// the flags); unless the flag 0x2, the event to the controlled creature and, unless 0x4 too, the "items received" notice
-/// (shown only outside the loading mode, 0x00629620); unless 0x40, the item marked newly acquired (0x00631448); last, the
-/// item's ability to every member of the pool (`AddItemAbilityToMembers`, CALL 0x00631460), so a handler run at once does
-/// not see it yet.
+/// `CCParty::OnItemAdded` (0x006313A0), in its order: the pack full once its entries reach the limit (0x006313DA,
+/// whatever the flags); unless the flag 0x2, the event to the controlled creature and, unless 0x4 too, the "items
+/// received" notice (shown only outside the loading mode, 0x00629620); unless 0x40, the item marked newly acquired
+/// (0x00631448); last, the item's ability to every member of the pool (`AddItemAbilityToMembers`, CALL 0x00631460), so
+/// a handler run at once does not see it yet.
 fn party_item_added(game: &mut Game<'_>, item: u32) {
     let party = game.world.party();
     if game.world.backpack_entries(party) as i32 >= game.world.max_slots(party) {
@@ -176,13 +177,13 @@ fn raise_to_controlled(game: &mut Game<'_>, event: InventoryEvent, item: u32) {
 /// INVENTORY_ADDED or INVENTORY_REMOVED to `recipient` with `item` as object 0 (`RaiseInventoryAddedEvent` 0x00763100,
 /// `RaiseInventoryRemovedEvent` 0x00763240): none under the flag 0x2, for made ammunition (+0x5D0), or to a recipient
 /// that is gone or switched the event off (`IsEventEnabled`, the delivery's gate). The recipient is the event's creator
-/// and no target field is written (the delivery makes it the recipient). Under the flag 0x400 the recipient's script runs
-/// inside the call (`AIMaster::DeliverNow` 0x0064AD80) with int 0 = 1; otherwise the event is queued for now with int 0 =
-/// 0 (`AddEventDeltaTime(0, 0, owner, owner, 10)`, 0x007631EC), the recipient the entry's caller and its addressee, and
-/// waits while the world is held.
+/// and no target field is written (the delivery makes it the recipient). Under the flag 0x400 the recipient's script
+/// runs inside the call (`AIMaster::DeliverNow` 0x0064AD80) with int 0 = 1; otherwise the event is queued for now with
+/// int 0 = 0 (`AddEventDeltaTime(0, 0, owner, owner, 10)`, 0x007631EC), the recipient the entry's caller and its
+/// addressee, and waits while the world is held.
 ///
-/// The removal also writes the flags' bit 0x20 ([`REMOVED_EVENT_FLAG`]) into the event's flag 0 (0x00763301..0x00763311),
-/// before its int 0.
+/// The removal also writes the flags' bit 0x20 ([`REMOVED_EVENT_FLAG`]) into the event's flag 0
+/// (0x00763301..0x00763311), before its int 0.
 pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, recipient: u32, item: u32) {
     let flags = game.world.inventory_flags;
     let kind = event.kind();

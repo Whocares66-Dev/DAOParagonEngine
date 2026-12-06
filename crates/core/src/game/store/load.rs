@@ -2,18 +2,19 @@
 //!
 //! In order:
 //! 1. the template's fields: its four numbers replace the store's defaults, its rows are appended;
-//! 2. with no save, the template's stock is made and added by the ordinary add, so like entries merge and the store hears
-//!    INVENTORY_ADDED of each (under its own gates); then the area's fields for the store are read over the template's
-//!    by the same reader;
-//! 3. with a save, silently (no inventory event): the template's fields without its stock, then the save's event script,
-//!    numbers, rows (appended to the template's, so they are listed twice) and stock;
+//! 2. with no save, the template's stock is made and added by the ordinary add, so like entries merge and the store
+//!    hears INVENTORY_ADDED of each (under its own gates); then the area's fields for the store are read over the
+//!    template's by the same reader;
+//! 3. with a save, silently (no inventory event): the template's fields without its stock, then the save's event
+//!    script, numbers, rows (appended to the template's, so they are listed twice) and stock;
 //! 4. the stock is given no limit.
 //!
-//! A store with no template is not made: the area deletes it. What a save keeps of a store is [`super::Store::fields`] and its stock.
+//! A store with no template is not made: the area deletes it. What a save keeps of a store is [`super::Store::fields`]
+//! and its stock.
 //!
-//! The exe's: `Store::LoadFromAreaStruct` 0x007EB7F0 ([`load`]), `Store::LoadTemplate` 0x007EB3A0 and `Store::ReadFields`
-//! 0x007EBDD0 (the template, [`read_template`]), `Store::LoadFromStruct` 0x007EC0B0 (the save, [`read_save`]),
-//! `ItemLocation::LoadItemsFromTemplate` 0x00761EC0 (the stock).
+//! The exe's: `Store::LoadFromAreaStruct` 0x007EB7F0 ([`load`]), `Store::LoadTemplate` 0x007EB3A0 and
+//! `Store::ReadFields` 0x007EBDD0 (the template, [`read_template`]), `Store::LoadFromStruct` 0x007EC0B0 (the save,
+//! [`read_save`]), `ItemLocation::LoadItemsFromTemplate` 0x00761EC0 (the stock).
 
 use super::{StoreFields, StoreStock, StoreTemplate};
 use crate::game::Game;
@@ -68,8 +69,8 @@ pub fn load(game: &mut Game<'_>, store: u32, template: Option<&StoreTemplate>, s
     true
 }
 
-/// The template's fields read over the store, and its stock made where `with_stock` (`ReadFields`' flags 9 leave it out,
-/// the test at 0x007EBFFC).
+/// The template's fields read over the store, and its stock made where `with_stock` (`ReadFields`' flags 9 leave it
+/// out, the test at 0x007EBFFC).
 fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with_stock: bool) {
     if let Some(s) = game.world.store_mut(store) {
         s.read_fields(&template.fields);
@@ -82,8 +83,9 @@ fn read_template(game: &mut Game<'_>, store: u32, template: &StoreTemplate, with
 }
 
 /// One stock entry made and added to the stock by the ordinary add (`AddItemFindingPlace` 0x00761940): it merges onto a
-/// like stack, and the store hears INVENTORY_ADDED. The entry's StackSize and Infinite are read over the item's own; a store's
-/// entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti` sets).
+/// like stack, and the store hears INVENTORY_ADDED. The entry's StackSize and Infinite are read over the item's own; a
+/// store's entry has no Droppable or Stealable, so a stocked item is neither (the template's own, which no `.uti`
+/// sets).
 fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
     let Some(item) = inventory::make_item(game, &entry.resref) else {
         game.note(format!("store: no item {}", entry.resref));
@@ -99,8 +101,8 @@ fn stock(game: &mut Game<'_>, store: u32, entry: &StoreStock) {
     inventory::add_item(game, item, store);
 }
 
-/// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then the
-/// stock with its MaxItems.
+/// The save's state read over the template's (`Store::LoadFromStruct` 0x007EC0B0): the event script, the fields, then
+/// the stock with its MaxItems.
 fn read_save(game: &mut Game<'_>, store: u32, saved: &SavedStore<'_>) {
     if let Some(o) = game.world.script_state_mut(store)
         && !saved.event_script.is_empty()

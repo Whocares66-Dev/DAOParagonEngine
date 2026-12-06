@@ -2,8 +2,8 @@
 
 use crate::world::World;
 
-/// The coppers in a gold coin: `Money::UpdateDenominations`' divisor of the total (0x007C9F6B, the reciprocal 0x68DB8BAD
-/// shifted by 12; the IDIV's 0x2710 at 0x007C9F92).
+/// The coppers in a gold coin: `Money::UpdateDenominations`' divisor of the total (0x007C9F6B, the reciprocal
+/// 0x68DB8BAD shifted by 12; the IDIV's 0x2710 at 0x007C9F92).
 pub const COPPERS_PER_GOLD: i32 = 10_000;
 /// The coppers in a silver coin: `Money::UpdateDenominations`' divisor (0x007C9F99, the reciprocal 0x51EB851F shifted
 /// by 5; the IDIV's 0x64 at 0x007C9FC6).
@@ -48,9 +48,9 @@ impl World {
         }
     }
 
-    /// The purse raised by `by` (lowered by a negative one): `Money::Add` (0x007C9FE0), a plain 32-bit sum with no clamp
-    /// (`Money::Subtract` 0x007CA020 the same lowered). The denominations the interface shows are derived from the total
-    /// ([`update_denominations`], 0x007C9F50).
+    /// The purse raised by `by` (lowered by a negative one): `Money::Add` (0x007C9FE0), a plain 32-bit sum with no
+    /// clamp (`Money::Subtract` 0x007CA020 the same lowered). The denominations the interface shows are derived from
+    /// the total ([`update_denominations`], 0x007C9F50).
     pub fn purse_add(&mut self, who: u32, by: i32) {
         self.set_money(who, self.money(who).wrapping_add(by));
     }

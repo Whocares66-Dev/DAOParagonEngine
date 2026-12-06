@@ -1,10 +1,10 @@
 //! A visit: the store screen opened over a store by a script, and closed by the player.
 //!
-//! Opening changes nothing of the store: the data tree's `Store` names it, and that is the store's only "open" state. While
-//! it is open every item bought or sold carries its mark, which keeps it a separate entry from the stacks it would join.
-//! Closing ends the visit, in order:
-//! 1. every item of the stock is unmarked, those sold to the store in this visit remembered; then every item of the party's
-//!    inventory, those bought in this visit remembered;
+//! Opening changes nothing of the store: the data tree's `Store` names it, and that is the store's only "open" state.
+//! While it is open every item bought or sold carries its mark, which keeps it a separate entry from the stacks it
+//! would join. Closing ends the visit, in order:
+//! 1. every item of the stock is unmarked, those sold to the store in this visit remembered; then every item of the
+//!    party's inventory, those bought in this visit remembered;
 //! 2. silently (no inventory event, no notice), the remembered bought items are all taken out, then each added again to
 //!    the party's inventory with no room asked, so they merge into the stacks their mark kept them from; then the same
 //!    for the remembered sold items and the stock;
@@ -34,8 +34,8 @@ pub fn open(world: &mut World, store: u32) -> bool {
     true
 }
 
-/// The store screen closed: the visit ended over the bound store, and the binding cleared. With no store bound the message
-/// reaches nothing (`Messages::Send` 0x004D20C6) and the binding is cleared all the same.
+/// The store screen closed: the visit ended over the bound store, and the binding cleared. With no store bound the
+/// message reaches nothing (`Messages::Send` 0x004D20C6) and the binding is cleared all the same.
 pub fn close(game: &mut Game<'_>) {
     if let Some(store) = game.world.interface_mut().store.take() {
         end_visit(game, store);

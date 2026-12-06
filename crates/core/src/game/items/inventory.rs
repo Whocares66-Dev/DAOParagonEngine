@@ -1,19 +1,21 @@
 //! An item's places: how an item is made, put into a place, taken out of it and moved between places.
 //!
-//! A place is a list (a creature's or the party's backpack and plot items, a placeable's or a store's stock) or a slot of
-//! a creature's equipment (equipment.rs). An item is in at most one place at a time, and every taker goes through the same
-//! two steps the exe has:
-//! 1. the removal ([`take_item`](crate::game::items::inventory::take_item), `ItemLocation::Remove` 0x007619E0): out of its place, its wearer's numbers
-//!    taken off where it was worn, then the owner told (owner_told.rs);
-//! 2. the add ([`add_item`](crate::game::items::inventory::add_item), `Inventory::Add` 0x00740950 and `ItemLocation::Add` 0x00762240): money and recipes
-//!    taken by the party's inventory, else merged onto stacks (stacking.rs) or placed, then the owner told.
+//! A place is a list (a creature's or the party's backpack and plot items, a placeable's or a store's stock) or a slot
+//! of a creature's equipment (equipment.rs). An item is in at most one place at a time, and every taker goes through
+//! the same two steps the exe has:
+//! 1. the removal ([`take_item`](crate::game::items::inventory::take_item), `ItemLocation::Remove` 0x007619E0): out of
+//!    its place, its wearer's numbers taken off where it was worn, then the owner told (owner_told.rs);
+//! 2. the add ([`add_item`](crate::game::items::inventory::add_item), `Inventory::Add` 0x00740950 and
+//!    `ItemLocation::Add` 0x00762240): money and recipes taken by the party's inventory, else merged onto stacks
+//!    (stacking.rs) or placed, then the owner told.
 //!
-//! A move ([`move_into`](crate::game::items::inventory::move_into), `ItemLocation::MoveItemTo` 0x00762990) asks the destination for room before anything
-//! moves, so a refused move leaves the item where it was. The global item flags (`g_inventoryFlags` 0x00C371B4,
-//! [`with_flags`](crate::game::items::inventory::with_flags)) are how a taker says how: no events, no room asked, no merging, no newly-acquired mark.
+//! A move ([`move_into`](crate::game::items::inventory::move_into), `ItemLocation::MoveItemTo` 0x00762990) asks the
+//! destination for room before anything moves, so a refused move leaves the item where it was. The global item flags
+//! (`g_inventoryFlags` 0x00C371B4, [`with_flags`](crate::game::items::inventory::with_flags)) are how a taker says how:
+//! no events, no room asked, no merging, no newly-acquired mark.
 //!
-//! Here too: making an item from its template and from a creature's or a placeable's template lists, the lists of what an
-//! object holds as the script commands walk them, and a removal of part of a stack.
+//! Here too: making an item from its template and from a creature's or a placeable's template lists, the lists of what
+//! an object holds as the script commands walk them, and a removal of part of a stack.
 
 use super::equipment::{EQUIP_NO, EQUIP_OK, EQUIP_UNUSABLE};
 use super::loot::COPPER;
@@ -62,19 +64,21 @@ pub(crate) fn possessor(world: &World, o: u32) -> bool {
     })
 }
 
-/// The text `CCItem::ReadFields` (0x007572D0) gives the item's name (`LocString::SetText` on the name attribute +0xD4, the
-/// literal `<CCItem>`) before it reads anything of the template, which the template's LocName and LocalizedName replace.
+/// The text `CCItem::ReadFields` (0x007572D0) gives the item's name (`LocString::SetText` on the name attribute +0xD4,
+/// the literal `<CCItem>`) before it reads anything of the template, which the template's LocName and LocalizedName
+/// replace.
 pub const UNREAD_ITEM_NAME: &str = "<CCItem>";
 
-/// An item template's name, `LocalizedName`, read by `CCItem::ReadFields` (0x007572D0) after CCObject's part with the name
-/// as it stands as the default and set through `ForScript_SetLocName`.
+/// An item template's name, `LocalizedName`, read by `CCItem::ReadFields` (0x007572D0) after CCObject's part with the
+/// name as it stands as the default and set through `ForScript_SetLocName`.
 pub const LOCALIZED_NAME: crate::world::state::record::Handle<crate::world::state::object::TlkString> =
     crate::world::state::record::Handle::template("LocalizedName", crate::world::state::record::Width::Tlk);
 
-/// `CCItem::ReadFields` (0x007572D0), its part over the object and the name: the name's text set to [`UNREAD_ITEM_NAME`]
-/// (`SetText`, which leaves the strref), CCObject's part (`CCObject::ReadFields` 0x0069AAD0: GroupId, TeamId, Plot, Immortal,
-/// IsDestroyable, LocName, InteractRadius), then LocalizedName over the name (`ForScript_SetLocName`). The template's other
-/// fields are the host's [`ItemTemplate`](crate::game::items::ItemTemplate), which [`make_item`] lays on.
+/// `CCItem::ReadFields` (0x007572D0), its part over the object and the name: the name's text set to
+/// [`UNREAD_ITEM_NAME`] (`SetText`, which leaves the strref), CCObject's part (`CCObject::ReadFields` 0x0069AAD0:
+/// GroupId, TeamId, Plot, Immortal, IsDestroyable, LocName, InteractRadius), then LocalizedName over the name
+/// (`ForScript_SetLocName`). The template's other fields are the host's
+/// [`ItemTemplate`](crate::game::items::ItemTemplate), which [`make_item`] lays on.
 pub fn read_fields(world: &mut World, id: u32, s: &dyn crate::world::state::record::Source) {
     let Some(o) = world.get_mut(id) else { return };
     o.name.text = Some(UNREAD_ITEM_NAME.to_owned());
@@ -165,10 +169,11 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
     added
 }
 
-/// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or
-/// its inventory. Answers the holder, the slot it was equipped in (of the active set) and the
-/// weapon set it was equipped in (any set), for the caller to run the equipment's remove
-/// callback ([`equipment_on_item_removed`](crate::game::items::equipment::equipment_on_item_removed)) once the item is where it goes.
+/// Takes an item off whoever holds it: out of its slot (what its stats added taken off) or its inventory. Answers the
+/// holder, the slot it was equipped in (of the active set) and the weapon set it was equipped in (any set), for the
+/// caller to run the equipment's remove callback
+/// ([`equipment_on_item_removed`](crate::game::items::equipment::equipment_on_item_removed)) once the item is where it
+/// goes.
 pub(crate) fn detach(game: &mut Game<'_>, item: u32) -> (u32, Option<i32>, Option<i32>) {
     let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
     let set = equipment::set_of(game.world, owner, item);
@@ -197,13 +202,13 @@ pub(crate) fn remove_and_destroy(game: &mut Game<'_>, item: u32) {
     game.world.destroy(item);
 }
 
-/// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy due
-/// that long from now (a negative delay as none): with no delay (the `JNZ` at 0x00752C9D) the item first leaves its holder (`ForScript_RemoveItem(item, -1)`,
-/// CALL 0x00752CA7: UNEQUIP, INVENTORY_REMOVED; the move it answers is dropped by `~ItemMove` 0x007616C0, which frees
-/// its own vector and string and destroys nothing), whether or not a destroy is already pending; then the base slot
-/// (`CCObject::ForScript_DestroyObject` 0x00696A60, CALL 0x00752CBB) queues the event 0xB unless one is pending
-/// ([`crate::world::destroy::queue`]). The item is destroyed only when that event is delivered, and only if destroyable
-/// ([`crate::world::destroy::deliver`]).
+/// `CCItem::ForScript_DestroyObject` (0x00752C90), an item's slot 0x198 asked with `delay` milliseconds, its destroy
+/// due that long from now (a negative delay as none): with no delay (the `JNZ` at 0x00752C9D) the item first leaves its
+/// holder (`ForScript_RemoveItem(item, -1)`, CALL 0x00752CA7: UNEQUIP, INVENTORY_REMOVED; the move it answers is
+/// dropped by `~ItemMove` 0x007616C0, which frees its own vector and string and destroys nothing), whether or not a
+/// destroy is already pending; then the base slot (`CCObject::ForScript_DestroyObject` 0x00696A60, CALL 0x00752CBB)
+/// queues the event 0xB unless one is pending ([`crate::world::destroy::queue`]). The item is destroyed only when that
+/// event is delivered, and only if destroyable ([`crate::world::destroy::deliver`]).
 pub(crate) fn for_script_destroy_object(game: &mut Game<'_>, item: u32, delay: i32) {
     if delay == 0 {
         take_item(game, item); // ForScript_RemoveItem(item, -1), CALL 0x00752CA7
@@ -246,11 +251,11 @@ pub(crate) fn read_entry_fields(world: &mut World, item: u32, entry: &TemplateIt
     }
 }
 
-/// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its
-/// backpack too and the template's ItemList loaded into it; then each Equip_ItemList entry
-/// made and equipped in its slot and set, into the backpack where the slot does not take it. A creature's spawn gives it
-/// its template's items so, with `replace` (bReplaceInventory). `template` is the resref, with or without ".utc"; nothing
-/// where there are no tables or no such template.
+/// `LoadItemsFromTemplate`: the creature's equipped items destroyed; with `replace`, its backpack too and the
+/// template's ItemList loaded into it; then each Equip_ItemList entry made and equipped in its slot and set, into the
+/// backpack where the slot does not take it. A creature's spawn gives it its template's items so, with `replace`
+/// (bReplaceInventory). `template` is the resref, with or without ".utc"; nothing where there are no tables or no such
+/// template.
 pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &str, replace: bool) {
     let template = template.to_ascii_lowercase();
     let template = template.strip_suffix(".utc").unwrap_or(&template);
@@ -279,9 +284,9 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
     load_equip_item_list(game, creature, &items, replace);
 }
 
-/// `CCCreature::LoadEquipItemList` (0x006BCC30), the end of a creature's template read (`CCCreature::ReadFields` 0x006C06F0)
-/// and of `ForScript_LoadItemsFromTemplate` (0x006C1E30). It never runs while a save is being restored: it does nothing
-/// while creature +0xC58 is set, and only `CCCreature::Load` 0x006ABDC0 sets that. Paragon's restore
+/// `CCCreature::LoadEquipItemList` (0x006BCC30), the end of a creature's template read (`CCCreature::ReadFields`
+/// 0x006C06F0) and of `ForScript_LoadItemsFromTemplate` (0x006C1E30). It never runs while a save is being restored: it
+/// does nothing while creature +0xC58 is set, and only `CCCreature::Load` 0x006ABDC0 sets that. Paragon's restore
 /// (`savegame::apply_saved`) never calls it.
 ///
 /// Each `Equip_ItemList` entry is made from its `.uti` with the entry's fields over it (`CCItem::LoadFromListEntry`
@@ -289,17 +294,17 @@ pub fn load_items_from_template(game: &mut Game<'_>, creature: u32, template: &s
 /// 0x006BCD5B) is asked of the entry's slot (its struct type, 0x006BCD4B). It includes the creature's use test
 /// (`CanUseItem` 0x006AE8B0), for the pool's members too: a creature's stats are read before its items (`ReadFields` at
 /// 0x006C07A3), and the scripts call `LoadItemsFromTemplate` after the stats they set.
-/// - `EQUIP_OK`: `CCCreature::Equip` (0x006BC7F0) puts the item in the slot and the entry's SetNumber (-1 where it has none,
-///   0x006BCD64), and its add runs the on-equip. Equip's answer is ignored (0x006BCD8E): an item it refuses
-///   stays where nothing holds it.
-/// - `EQUIP_NO` or `EQUIP_UNUSABLE`: `Backpack::AddItem` (0x00761940, at 0x006BCDAE and 0x006BCDD3) adds the item to the
-///   backpack: the whole add under the global flag 8 (`add_item_to`), merged onto a stack that takes it or placed where
-///   `FindLocationFor` says. Neither this function nor its callers (0x006C06F0, 0x006C1E30, 0x0065D8A0) write the global
-///   flags, so for a pool member the party's `OnItemAdded` (0x006313A0) follows: INVENTORY_ADDED, the items alert, the
-///   newly-acquired mark, the pack-full flag.
+/// - `EQUIP_OK`: `CCCreature::Equip` (0x006BC7F0) puts the item in the slot and the entry's SetNumber (-1 where it has
+///   none, 0x006BCD64), and its add runs the on-equip. Equip's answer is ignored (0x006BCD8E): an item it refuses stays
+///   where nothing holds it.
+/// - `EQUIP_NO` or `EQUIP_UNUSABLE`: `Backpack::AddItem` (0x00761940, at 0x006BCDAE and 0x006BCDD3) adds the item to
+///   the backpack: the whole add under the global flag 8 (`add_item_to`), merged onto a stack that takes it or placed
+///   where `FindLocationFor` says. Neither this function nor its callers (0x006C06F0, 0x006C1E30, 0x0065D8A0) write the
+///   global flags, so for a pool member the party's `OnItemAdded` (0x006313A0) follows: INVENTORY_ADDED, the items
+///   alert, the newly-acquired mark, the pack-full flag.
 ///
-/// Then, with `replace`, the template's `ItemList` is loaded into the backpack (`Backpack::LoadItemsFromTemplate` 0x00761EC0,
-/// at 0x006BCE20), after the equipped list.
+/// Then, with `replace`, the template's `ItemList` is loaded into the backpack (`Backpack::LoadItemsFromTemplate`
+/// 0x00761EC0, at 0x006BCE20), after the equipped list.
 pub(crate) fn load_equip_item_list(game: &mut Game<'_>, creature: u32, items: &super::TemplateItems, replace: bool) {
     for entry in &items.equipped {
         let Some(item) = make_item(game, &entry.resref) else {
@@ -428,10 +433,11 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
     items
 }
 
-/// A creature's pack in the order the exe's Inventory walks it: the Backpack's items, then the PlotItems' (`Inventory::CreateIterator`
-/// 0x00740530 appends the two lists in that order; `Inventory::RemoveByTag` 0x00740430 walks them in it). An item with the plot
-/// flag is kept in PlotItems, any other in the Backpack (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the
-/// plot items go last, each group in the pack's own order.
+/// A creature's pack in the order the exe's Inventory walks it: the Backpack's items, then the PlotItems'
+/// (`Inventory::CreateIterator` 0x00740530 appends the two lists in that order; `Inventory::RemoveByTag` 0x00740430
+/// walks them in it). An item with the plot flag is kept in PlotItems, any other in the Backpack
+/// (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the plot items go last, each group in the
+/// pack's own order.
 pub(crate) fn backpack_then_plot(world: &World, items: Vec<u32>) -> Vec<u32> {
     let (plot, rest): (Vec<u32>, Vec<u32>) = items.into_iter().partition(|&i| world.item(i).is_some_and(|d| d.plot));
     rest.into_iter().chain(plot).collect()
@@ -458,18 +464,19 @@ pub(crate) fn location_items(world: &World, o: u32) -> Vec<u32> {
     listed
 }
 
-/// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`,
-/// which compares the item's tag (+0xB8) with the string by `std::operator==` at 0x00761657: case-sensitive).
+/// The items with exactly this tag an object holds, for `CountItemsByTag` (0x006A2EA0 to `Backpack::CountByTag`, which
+/// compares the item's tag (+0xB8) with the string by `std::operator==` at 0x00761657: case-sensitive).
 ///
-/// A creature's are its Inventory's (+0x7B0, CALL 0x007615F0 at 0x006A2EB7) and its Equipment's (+0x7A0, at 0x006A2ECC),
-/// each walked by the location's own iterator (`ItemIteratorHandle` 0x007641D0, slot +0x5C). The Inventory's
-/// (`Inventory::CreateIterator` 0x00740530) is made of the Backpack and the PlotItems alone, so a copper item in its
-/// Money is never counted. The Equipment's covers every weapon set (`EquipmentItemIteratorImpl` 0x00797510).
+/// A creature's are its Inventory's (+0x7B0, CALL 0x007615F0 at 0x006A2EB7) and its Equipment's (+0x7A0, at
+/// 0x006A2ECC), each walked by the location's own iterator (`ItemIteratorHandle` 0x007641D0, slot +0x5C). The
+/// Inventory's (`Inventory::CreateIterator` 0x00740530) is made of the Backpack and the PlotItems alone, so a copper
+/// item in its Money is never counted. The Equipment's covers every weapon set (`EquipmentItemIteratorImpl`
+/// 0x00797510).
 ///
-/// The party's, a placeable's and a store's are `ItemPossessor::CountItemsByTag` (0x007630D0): the possessor's
-/// location (slot +0x18) counted by `Backpack::CountByTag` (JMP 0x007615F0 at 0x007630EA), 0 for none (0x007630EF). The
-/// party's location is its Inventory (+0x20C), walked by the same iterator as a creature's, so its copper is not
-/// counted either; a placeable's or a store's one list is counted whole.
+/// The party's, a placeable's and a store's are `ItemPossessor::CountItemsByTag` (0x007630D0): the possessor's location
+/// (slot +0x18) counted by `Backpack::CountByTag` (JMP 0x007615F0 at 0x007630EA), 0 for none (0x007630EF). The party's
+/// location is its Inventory (+0x20C), walked by the same iterator as a creature's, so its copper is not counted
+/// either; a placeable's or a store's one list is counted whole.
 pub(crate) fn held_by_tag(world: &World, o: u32, tag: &str) -> Vec<u32> {
     let inventory = world.is_inventory(o);
     let mut pack = held(world, o, OPTION_BACKPACK);
@@ -530,8 +537,8 @@ pub(crate) fn remove_item(game: &mut Game<'_>, item: u32, n: i32) -> i32 {
 }
 
 /// `ItemLocation::Remove` (0x007619E0) as [`remove_item`] asks it, without the destroy: 0 < n < the item's stack
-/// (0x7FFFFFFF for an infinite one, 0x00761A88) splits `n` off as a copy (0x00761AAE) and takes the copy, any other n the
-/// whole item; each is taken off its holder ([`take_item`]). Answers the item taken (none where the split made
+/// (0x7FFFFFFF for an infinite one, 0x00761A88) splits `n` off as a copy (0x00761AAE) and takes the copy, any other n
+/// the whole item; each is taken off its holder ([`take_item`]). Answers the item taken (none where the split made
 /// nothing) and the count removed; None for no item. `Remove` takes made ammunition as any item: RemoveItem's handler
 /// leaves it before the take ([`remove_item`]).
 pub(crate) fn take_count(game: &mut Game<'_>, item: u32, n: i32) -> Option<(Option<u32>, i32)> {
@@ -576,17 +583,17 @@ pub(crate) fn remove_by_tag(game: &mut Game<'_>, items: &[u32], count: i32) -> (
     (moved, taken, all || taken == count)
 }
 
-/// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): the items of a move (its list at +0x24..+0x28, already
-/// out of their holders), each asked its slot 0x198 with 0 (PUSH 0x0 at 0x00762220, CALL EAX at 0x00762222:
-/// [`for_script_destroy_object`]: out of any holder, its destroy event 0xB queued now), in the move's order;
-/// then the list is cleared (`ECDynArray::Clear` 0x00634F20 at 0x0076222D), which the move's being consumed is here.
+/// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): the items of a move (its list at +0x24..+0x28, already out
+/// of their holders), each asked its slot 0x198 with 0 (PUSH 0x0 at 0x00762220, CALL EAX at 0x00762222:
+/// [`for_script_destroy_object`]: out of any holder, its destroy event 0xB queued now), in the move's order; then the
+/// list is cleared (`ECDynArray::Clear` 0x00634F20 at 0x0076222D), which the move's being consumed is here.
 ///
 /// Left: its other caller, `ItemLocation::LoadItemList` (0x007626C0, CALL 0x00762919), hands it the items a loaded
-/// item's add pushed out of its place (`ItemLocation::Add` 0x00762240 pushes only the item it found there). The
-/// loader empties the location first (`DestroyAllItems` 0x00761720 at 0x0076272D) and a save writes each item at a
-/// place of its own, so that move is empty (the test at 0x0076290E) and the call is not reached; the load
-/// ([`crate::game::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an index
-/// past the list, which the loop's own test at 0x007621F8 has ruled out.
+/// item's add pushed out of its place (`ItemLocation::Add` 0x00762240 pushes only the item it found there). The loader
+/// empties the location first (`DestroyAllItems` 0x00761720 at 0x0076272D) and a save writes each item at a place of
+/// its own, so that move is empty (the test at 0x0076290E) and the call is not reached; the load
+/// ([`crate::game::items::saved::restore_item`]) calls nothing here. The read of `s_default` (0x00762211) is for an
+/// index past the list, which the loop's own test at 0x007621F8 has ruled out.
 pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32>) {
     for item in moved {
         for_script_destroy_object(game, item, 0); // CALL EAX at 0x00762222
@@ -594,8 +601,8 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 }
 
 /// A new item made a copy of `source`: `CCItem::CCItem_copy` (0x00756DA0, a new object of its own, its script variables
-/// empty, its stack and `StackingGroupID` the source's) and then `CCItem::CopyFrom` (0x007589D0) with the source and 0, as
-/// both its callers give it (`SplitOff` 0x007597A1 and 0x00759818, `CreateItemsFromTemplate` 0x00759685 and
+/// empty, its stack and `StackingGroupID` the source's) and then `CCItem::CopyFrom` (0x007589D0) with the source and 0,
+/// as both its callers give it (`SplitOff` 0x007597A1 and 0x00759818, `CreateItemsFromTemplate` 0x00759685 and
 /// 0x007596F5), so the script variables are not copied (`CMP [ESP+0x3C], 1` at 0x00758A87 skips
 /// `ScriptVarTable::CopyFrom`). It takes the source's tag, name, resref, plot flag, event script, effects (only those
 /// whose word +0x48, the invalid mark a script's effect-invalidating command sets (0x007A1920), is 0: 0x00758B19),
@@ -606,9 +613,9 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 /// setter for the copy (whose variables are empty), its runes none; each property's kept effect and visual are -1
 /// (+0x6B8 and +0x6C8 cleared and refilled for the properties' count, 0x00758EB3..0x00758FA3). The value the setter
 /// counts is overwritten by the source's (+0x5A8 at 0x00758DDC). Nothing of the made-ammunition flag (+0x5D0, the
-/// constructor's false) or the reservations (+0x6EC, the constructor's empty) is copied.
-/// The variation and the heraldry are the source's by the constructor (`CItem::CItem_copy` 0x00A66320), the material
-/// progression (+0x50C), unique (+0x610) and the recipe (+0x670) by `CopyFrom`.
+/// constructor's false) or the reservations (+0x6EC, the constructor's empty) is copied. The variation and the heraldry
+/// are the source's by the constructor (`CItem::CItem_copy` 0x00A66320), the material progression (+0x50C), unique
+/// (+0x610) and the recipe (+0x670) by `CopyFrom`.
 ///
 /// Left: the on-hit property shown and its power (+0x6D8, +0x6DC) are written by neither the constructor nor
 /// `CopyFrom`, so the exe's copy holds whatever its memory held; here they are the source's.
@@ -640,11 +647,11 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     Some(id)
 }
 
-/// `SetItemMaterialType` (`ForScript_SetItemMaterialType` 0x00756540): on a wearer, the old material's stats off and the new
-/// one's on (`ApplyItemStats` -1 then +1, 0x007565A3, 0x007565D8: the itemstats modifiers alone, the item's own property
-/// effects left as they are); then, when the wearer has an appearance and the item's slot maps to an appearance slot
-/// (`CAppearance::SlotOfInventorySlot` 0x007480D0: inventory slots 0, 1, 2, 4, 5, 6, 7 and 8; any other maps to none), the model's
-/// part reloaded (`0x006C1400`) and `RecheckWeaponsDrawn(1, 1)` (0x00756634).
+/// `SetItemMaterialType` (`ForScript_SetItemMaterialType` 0x00756540): on a wearer, the old material's stats off and
+/// the new one's on (`ApplyItemStats` -1 then +1, 0x007565A3, 0x007565D8: the itemstats modifiers alone, the item's own
+/// property effects left as they are); then, when the wearer has an appearance and the item's slot maps to an
+/// appearance slot (`CAppearance::SlotOfInventorySlot` 0x007480D0: inventory slots 0, 1, 2, 4, 5, 6, 7 and 8; any other
+/// maps to none), the model's part reloaded (`0x006C1400`) and `RecheckWeaponsDrawn(1, 1)` (0x00756634).
 pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
     let wearer = item_props::wearer(game.world, item);
     if let Some(owner) = wearer {
@@ -669,7 +676,8 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
             }
             // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
             equipment::set_appearance(game, owner, false); // CALL 0x006C1400 at 0x00756629
-            // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
+            // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves
+            // them.
             if let Some(c) = game.world.creature_mut(owner) {
                 drawn_weapons::recheck_instant(c, true);
             }
@@ -683,12 +691,13 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
     worth::recalculate_cost(game.world, game.tables(), item);
 }
 
-/// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0), `ForScript_SetItemIndestructible`
-/// (0x00752C30) and `ForScript_SetItemAbilityId` (0x00752D80): the holder's slot 0x28 with the item, called where the holder (+0x4E8) is non-null:
-/// `ListItemLocation::ReAddItem` (0x007CA770) for a list location (a Backpack, the plot items and an ItemRepository share
-/// it), a bare `ret 4` (0x00455850) for an equipment slot and for the base `ItemLocation`. With the global flags or'd
-/// with 0x46 (no events, no alert, no new mark) the item is removed whole (`ItemLocation::Remove` with count -1, the
-/// vtable's slot 2) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
+/// The tail of `ForScript_SetItemMaterialType`, `ForScript_SetItemIrremovable` (0x00752BF0),
+/// `ForScript_SetItemIndestructible` (0x00752C30) and `ForScript_SetItemAbilityId` (0x00752D80): the holder's slot 0x28
+/// with the item, called where the holder (+0x4E8) is non-null: `ListItemLocation::ReAddItem` (0x007CA770) for a list
+/// location (a Backpack, the plot items and an ItemRepository share it), a bare `ret 4` (0x00455850) for an equipment
+/// slot and for the base `ItemLocation`. With the global flags or'd with 0x46 (no events, no alert, no new mark) the
+/// item is removed whole (`ItemLocation::Remove` with count -1, the vtable's slot 2) and added again
+/// (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which `FindLocationFor` places.
 pub(crate) fn notify_holder(game: &mut Game<'_>, item: u32) {
     let owner = game.world.item(item).map_or(OBJECT_INVALID, |i| i.owner);
     if owner != OBJECT_INVALID
@@ -699,17 +708,18 @@ pub(crate) fn notify_holder(game: &mut Game<'_>, item: u32) {
     }
 }
 
-/// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
-/// holder's vtable slot 0x8 at 0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF), which finds it a new place,
-/// with the global flags or'd with 0x46 = no events, no alert, no new mark ([`NO_EVENTS`], [`NO_ALERT`], [`NO_NEW_MARK`]) and put
-/// back after (0x007CA7ED). The add is the Backpack's, which sets the flags' bit 3 around itself (`OR EAX, 0x8` at 0x0076197E,
-/// [`ADD_ITEM_TO`]) and goes to the location's `Add` (0x00762240), so an item that stacks merges onto an entry that takes it.
-/// Both moves' records (`ItemMove`) are destroyed unread (0x007CA7D2, 0x007CA7E8) and nothing is answered (`RET 0x4`).
-/// The holder's slot 0x28, called by [`notify_holder`](crate::game::items::inventory::notify_holder) (0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE).
+/// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with
+/// count -1, the holder's vtable slot 0x8 at 0x007CA7CC) and added again (`Backpack::AddItem` 0x00761940, 0x007CA7DF),
+/// which finds it a new place, with the global flags or'd with 0x46 = no events, no alert, no new mark ([`NO_EVENTS`],
+/// [`NO_ALERT`], [`NO_NEW_MARK`]) and put back after (0x007CA7ED). The add is the Backpack's, which sets the flags' bit
+/// 3 around itself (`OR EAX, 0x8` at 0x0076197E, [`ADD_ITEM_TO`]) and goes to the location's `Add` (0x00762240), so an
+/// item that stacks merges onto an entry that takes it. Both moves' records (`ItemMove`) are destroyed unread
+/// (0x007CA7D2, 0x007CA7E8) and nothing is answered (`RET 0x4`). The holder's slot 0x28, called by
+/// [`notify_holder`](crate::game::items::inventory::notify_holder) (0x007566D8, 0x00752C1E, 0x00752C5E, 0x00752DAE).
 ///
-/// Left: `add_item` begins with `Inventory::Add`'s (0x00740950) recipe and copper branches, which `Backpack::AddItem` does not
-/// pass through. Neither is reached here: a recipe or copper not plot is never an entry of an Inventory's backpack, because
-/// the add that would have put it there consumed it.
+/// Left: `add_item` begins with `Inventory::Add`'s (0x00740950) recipe and copper branches, which `Backpack::AddItem`
+/// does not pass through. Neither is reached here: a recipe or copper not plot is never an entry of an Inventory's
+/// backpack, because the add that would have put it there consumed it.
 pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
     with_flags(game, NO_EVENTS | NO_ALERT | NO_NEW_MARK, |game| {
         take_item(game, item);
@@ -717,8 +727,8 @@ pub(crate) fn re_add_item(game: &mut Game<'_>, item: u32, owner: u32) {
     });
 }
 
-/// A list location's MaxItems (+0x28) that sets no limit: the one value `ListItemLocation::CanAdd` exempts (`CMP EAX, -0x1`
-/// at 0x007CA8CC), a store's repository's (`Store::ReadFields` 0x007EBDD0).
+/// A list location's MaxItems (+0x28) that sets no limit: the one value `ListItemLocation::CanAdd` exempts (`CMP EAX,
+/// -0x1` at 0x007CA8CC), a store's repository's (`Store::ReadFields` 0x007EBDD0).
 pub(crate) const NO_ITEM_LIMIT: i32 = -1;
 
 /// Where `ListItemLocation::FindLocationFor` (0x007CA5E0) puts an arriving item.
@@ -733,9 +743,10 @@ pub(crate) enum ListPlace {
 }
 
 impl ListPlace {
-    /// The placement of `ListItemLocation::InsertItem` (0x007CAC30, the list's slot 0x38) for an item newly in `list`: the
-    /// array's InsertAt at the place's index (`PUSH EAX` of location word 0 at 0x007CAC3B, then the call 0x007CAC46), just before the
-    /// entry it went beside; at the end, where it was put, for none. The count attribute (0x007CAC68) is the list's length.
+    /// The placement of `ListItemLocation::InsertItem` (0x007CAC30, the list's slot 0x38) for an item newly in `list`:
+    /// the array's InsertAt at the place's index (`PUSH EAX` of location word 0 at 0x007CAC3B, then the call
+    /// 0x007CAC46), just before the entry it went beside; at the end, where it was put, for none. The count attribute
+    /// (0x007CAC68) is the list's length.
     pub(crate) fn insert_item(self, list: &mut Vec<u32>, item: u32) {
         let (Self::Stack(beside) | Self::Before { entry: beside, .. }) = self else {
             return;
@@ -749,8 +760,8 @@ impl ListPlace {
         }
     }
 
-    /// The `StackingGroupID` (+0x600) the item takes, the place's second word (the attribute's slot 0x54 called with location
-    /// word 1 at 0x007CAC81), for every item put in a list, not only a restored one.
+    /// The `StackingGroupID` (+0x600) the item takes, the place's second word (the attribute's slot 0x54 called with
+    /// location word 1 at 0x007CAC81), for every item put in a list, not only a restored one.
     pub(crate) fn group(self, entry_group: impl FnOnce(u32) -> f32) -> f32 {
         match self {
             Self::Stack(entry) => entry_group(entry),
@@ -759,8 +770,9 @@ impl ListPlace {
     }
 }
 
-/// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item (+0x2C4
-/// set, 0x0073F714) the PlotItems (+0x18), else copper (0x0073F739) the Money (+0x28), any other the Backpack (+0x8).
+/// Which of an `Inventory`'s three locations holds an item (`Inventory::FindLocationFor` 0x0073F710): a plot item
+/// (+0x2C4 set, 0x0073F714) the PlotItems (+0x18), else copper (0x0073F739) the Money (+0x28), any other the Backpack
+/// (+0x8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InventoryList {
     Backpack,
@@ -780,16 +792,17 @@ impl InventoryList {
     }
 }
 
-/// The entries of one list location (`ListItemLocation`, 0x007CA5E0's `this`) an arriving item is placed among: the backpack's,
-/// the plot items' (an `Inventory` keeps them apart, +0x18; copper is the money's) or a repository's, in list order.
+/// The entries of one list location (`ListItemLocation`, 0x007CA5E0's `this`) an arriving item is placed among: the
+/// backpack's, the plot items' (an `Inventory` keeps them apart, +0x18; copper is the money's) or a repository's, in
+/// list order.
 pub(crate) struct ListItemLocation<'a> {
     records: ItemRecords<'a>,
     entries: Vec<u32>,
 }
 
 impl<'a> ListItemLocation<'a> {
-    /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind (`Inventory::FindLocationFor`
-    /// 0x0073F710), a repository's only list otherwise.
+    /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind
+    /// (`Inventory::FindLocationFor` 0x0073F710), a repository's only list otherwise.
     pub(crate) fn of(records: ItemRecords<'a>, to: u32, item: u32) -> Self {
         let kind = |e: u32| records.world.item(e).map(InventoryList::of);
         let apart = records.world.is_inventory(to);
@@ -804,18 +817,19 @@ impl<'a> ListItemLocation<'a> {
         Self { records, entries }
     }
 
-    /// The list's entries in order, for the merge's walk ([`merge_onto`](crate::game::items::stacking::merge_onto)) and a store's walk of a group.
+    /// The list's entries in order, for the merge's walk ([`merge_onto`](crate::game::items::stacking::merge_onto)) and
+    /// a store's walk of a group.
     pub(crate) fn entries(self) -> Vec<u32> {
         self.entries
     }
 
-    /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that matches
-    /// decides. A stackable item (0x00753C60) asks `CanStack` of each with itself as `this` and the entry pushed (0x007CA618,
-    /// the call 0x007CA61A), any other asks `CanMergeWith` (0x007CA63C) and takes the entry's `StackingGroupID`; no entry is
-    /// skipped, the item's own included. `CanStack` is `this` the arriving item, the entry its argument (0x007CA616 is the item,
-    /// 0x007CA615 pushes the entry), so the size-below-maximum test (0x007CA621 on its answer) is the entry's own against its own
-    /// maximum (0x00755CB0): a full entry is passed over. A non-stackable item's `CanMergeWith` (0x007CA63C, taken at 0x007CA643)
-    /// is asked of every entry just the same.
+    /// `ListItemLocation::FindLocationFor` (0x007CA5E0), `this` the list: walking it in order, the first entry that
+    /// matches decides. A stackable item (0x00753C60) asks `CanStack` of each with itself as `this` and the entry
+    /// pushed (0x007CA618, the call 0x007CA61A), any other asks `CanMergeWith` (0x007CA63C) and takes the entry's
+    /// `StackingGroupID`; no entry is skipped, the item's own included. `CanStack` is `this` the arriving item, the
+    /// entry its argument (0x007CA616 is the item, 0x007CA615 pushes the entry), so the size-below-maximum test
+    /// (0x007CA621 on its answer) is the entry's own against its own maximum (0x00755CB0): a full entry is passed over.
+    /// A non-stackable item's `CanMergeWith` (0x007CA63C, taken at 0x007CA643) is asked of every entry just the same.
     pub(crate) fn find_location_for(&self, item: u32) -> ListPlace {
         let r = self.records;
         let group = |e: u32| r.world.item(e).map_or(0.0, |i| i.props.stacking_group);
@@ -845,10 +859,10 @@ pub(crate) fn in_backpack(world: &World, item: u32) -> bool {
 }
 
 /// `ItemLocation::FindLocationForOrInvalid` (0x00761340, through the list's `FindLocationFor` 0x007CA5E0,
-/// [`ListItemLocation::find_location_for`], the one search): the stack in `to`'s list an item merges onto, None where the
-/// place is not a stack's. `CanAdd` (0x007CA890) takes the entry at the location its caller gives rather than
-/// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for itself,
-/// as in `CanAdd`, 0x007CA900).
+/// [`ListItemLocation::find_location_for`], the one search): the stack in `to`'s list an item merges onto, None where
+/// the place is not a stack's. `CanAdd` (0x007CA890) takes the entry at the location its caller gives rather than
+/// walking the list; here the search answers for it, the item's own entry not excluded (an in-pack item answers for
+/// itself, as in `CanAdd`, 0x007CA900).
 pub(crate) fn find_location_for_or_invalid(world: &World, tables: &dyn Data, to: u32, item: u32) -> Option<u32> {
     match ListItemLocation::of(stacking::records(world, tables), to, item).find_location_for(item) {
         ListPlace::Stack(entry) => Some(entry),
@@ -875,8 +889,9 @@ fn can_add(world: &World, tables: &dyn Data, to: u32, item: u32) -> bool {
 }
 
 /// One item taken off whoever holds it (`ForScript_RemoveItem` 0x00762100 and the holder's `Remove` 0x007619E0): out of
-/// its slot or backpack, UNEQUIP where it was worn, then the owner told ([`tell_owner_removed`](crate::game::items::owner_told::tell_owner_removed)). The item is left
-/// with no holder, for the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
+/// its slot or backpack, UNEQUIP where it was worn, then the owner told
+/// ([`tell_owner_removed`](crate::game::items::owner_told::tell_owner_removed)). The item is left with no holder, for
+/// the caller to place or destroy. Answers the holder; nothing is done for an item held by no one.
 pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
     if game.world.item(item).is_none_or(|i| i.owner == OBJECT_INVALID) {
         return OBJECT_INVALID;
@@ -888,11 +903,11 @@ pub(crate) fn take_item(game: &mut Game<'_>, item: u32) -> u32 {
 }
 
 /// The item's engine event 0x10 (`CCItem::EventHandler` 0x00753B10): one of its stack used up, or, where the stack is
-/// below 2, the item's slot 0x198 with 0 (PUSH 0x0 at 0x00753B68, CALL EDX at 0x00753B6C, [`for_script_destroy_object`]): out of its
-/// holder at once, destroyed when its event 0xB is delivered. Setting
-/// the stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
-/// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's is the only one
-/// ([`crate::world::World::stack_uses_due`]).
+/// below 2, the item's slot 0x198 with 0 (PUSH 0x0 at 0x00753B68, CALL EDX at 0x00753B6C,
+/// [`for_script_destroy_object`]): out of its holder at once, destroyed when its event 0xB is delivered. Setting the
+/// stack (the item's slot 0x1CC, 0x00752BA0) is the store alone: the hook the exe calls after it (CCItem slot 25,
+/// 0x005BDCF0, the same empty function a thread's exit uses) does nothing. Nothing in the exe posts the event; a save's
+/// is the only one ([`crate::world::World::stack_uses_due`]).
 pub(crate) fn consume_one(game: &mut Game<'_>, item: u32) {
     let Some(stack) = game.world.item(item).map(|i| i.stack) else {
         return;
@@ -935,7 +950,8 @@ pub(crate) fn move_into(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// `ItemLocation::MoveItemTo` (0x00762990) into `to`'s inventory, as [`move_into`] calls it (CALL 0x00762CCA)
 /// with an item that exists: whether the move was done.
 fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
-    // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at 0x00762A20).
+    // A destination that is not an object ends the move at the default ItemMove, nothing removed (the jump at
+    // 0x00762A20).
     if to == OBJECT_INVALID || game.world.get(to).is_none() {
         return false;
     }
@@ -1010,14 +1026,15 @@ pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&m
 
 /// The add of one item with no holder into `to` (`Inventory::Add` 0x00740950, then `ItemLocation::Add` 0x00762240), in
 /// the exe's order:
-/// 1. an `Inventory` routes first: a recipe is learnt and deleted ([`learn_recipe`]); copper that is not a plot
-///    item, into the party's inventory, is added whole to the party's money and deleted (0x00740A01-0x00740A56). Neither
+/// 1. an `Inventory` routes first: a recipe is learnt and deleted ([`learn_recipe`]); copper that is not a plot item,
+///    into the party's inventory, is added whole to the party's money and deleted (0x00740A01-0x00740A56). Neither
 ///    branch reaches the owner: no event, no notice;
-/// 2. the item is merged onto the stacks of its list ([`merge_onto`](crate::game::items::stacking::merge_onto)). Merged whole, it is destroyed (its slot
-///    0x198 at 0x00762354 and 0x007624B0) and the owner is told of the stack that took the last of it (0x00762589);
+/// 2. the item is merged onto the stacks of its list ([`merge_onto`](crate::game::items::stacking::merge_onto)). Merged
+///    whole, it is destroyed (its slot 0x198 at 0x00762354 and 0x007624B0) and the owner is told of the stack that took
+///    the last of it (0x00762589);
 /// 3. merged in part, the rest is tried again at a place found anew (`TryAddItem` 0x00762010, CALL at 0x007623A4), so
-///    the room is asked again ([`can_add`]): a list with no room refuses the rest, which is left in no place, and
-///    the owner is told nothing (the jump to 0x007625AD);
+///    the room is asked again ([`can_add`]): a list with no room refuses the rest, which is left in no place, and the
+///    owner is told nothing (the jump to 0x007625AD);
 /// 4. otherwise it is placed where the list's `FindLocationFor` says (`ListItemLocation::InsertItem` 0x007CAC30: before
 ///    the entry it is alike, or at the end), taking that place's stacking group;
 /// 5. the owner is told ([`tell_owner_added`](crate::game::items::owner_told::tell_owner_added)).
@@ -1026,9 +1043,9 @@ pub(crate) fn with_flags<R>(game: &mut Game<'_>, bits: u32, body: impl FnOnce(&m
 /// recipe, or its rest refused.
 ///
 /// Of `ItemLocation::Add` not here: the occupant put out of a slot (0x007624EB to 0x00762539) is the equipment's
-/// ([`equip`](crate::game::items::equipment::equip)); the refused rest pushed on the move's list of items left over (+0x20, `TryAddItem` 0x007620D7) is
-/// the callers' to read; the room asked for a plot item's or copper's rest is the backpack's exemption, their own lists'
-/// limit (+0x28) not being kept.
+/// ([`equip`](crate::game::items::equipment::equip)); the refused rest pushed on the move's list of items left over
+/// (+0x20, `TryAddItem` 0x007620D7) is the callers' to read; the room asked for a plot item's or copper's rest is the
+/// backpack's exemption, their own lists' limit (+0x28) not being kept.
 pub(crate) fn add_item(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     if learn_recipe(game, item, to) || add_to_money(game, item, to) {
         return false;
@@ -1055,9 +1072,9 @@ pub(crate) fn add_to_location(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     true
 }
 
-/// `Inventory::Add`'s money branch (0x00740A01-0x00740A56): copper that is not a plot item (a plot item goes to the plot
-/// items first, the JZ at 0x007409CA, so plot copper stays an item) into the party's inventory raises the party's money by
-/// its stack and is deleted. Whether it was.
+/// `Inventory::Add`'s money branch (0x00740A01-0x00740A56): copper that is not a plot item (a plot item goes to the
+/// plot items first, the JZ at 0x007409CA, so plot copper stays an item) into the party's inventory raises the party's
+/// money by its stack and is deleted. Whether it was.
 fn add_to_money(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let party = game.world.party();
     let Some(stack) = game
@@ -1096,17 +1113,17 @@ fn place_in_list(world: &mut World, tables: &dyn Data, to: u32, item: u32) {
 }
 
 /// `Inventory::Add`'s recipe branch (0x00740950, 0x00740A5E to 0x00740A80; DAOLib dev/ITEMS.md): an item not plot
-/// (+0x2C4 clear: a plot one goes to the plot items first) whose base item (the data tree's `BaseItemID`, +0x4EC,
-/// which the item's registration 0x007546F0 sets from +0x464) is 0x6C, a recipe, is not placed:
-/// `Inventory::LearnRecipe` (0x007408B0) appends its recipe id (+0x670, the data tree's `RecipeID`, which the
-/// template's CraftingRecipeID gives) to the Inventory's list at +0x38
-/// unless the list has it (0x00768B80, the find), then the item is deleted (vtable slot 0 with 1) and the add
-/// answers as copper's does (record +0x1C 0, bytes +0 and +0x30 1); the list's notify is its vtable +0x24. The branch has no owner test (unlike copper's):
-/// a pool member's Inventory is the party's, a creature outside the pool has its own (each object's own list,
-/// [`crate::game::crafting::learn_recipe`]). An `Inventory` is made only for a creature (+0xBF0: 0x006A29A0, 0x006B4070) and the party
-/// (`CCParty` 0x0063A3C0), so a placeable or a store keeps a recipe as an item. The branch makes no call to the
-/// possessor's OnItemAdded (0x00763390, which raises INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received"
-/// alert), so neither follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
+/// (+0x2C4 clear: a plot one goes to the plot items first) whose base item (the data tree's `BaseItemID`, +0x4EC, which
+/// the item's registration 0x007546F0 sets from +0x464) is 0x6C, a recipe, is not placed: `Inventory::LearnRecipe`
+/// (0x007408B0) appends its recipe id (+0x670, the data tree's `RecipeID`, which the template's CraftingRecipeID gives)
+/// to the Inventory's list at +0x38 unless the list has it (0x00768B80, the find), then the item is deleted (vtable
+/// slot 0 with 1) and the add answers as copper's does (record +0x1C 0, bytes +0 and +0x30 1); the list's notify is its
+/// vtable +0x24. The branch has no owner test (unlike copper's): a pool member's Inventory is the party's, a creature
+/// outside the pool has its own (each object's own list, [`crate::game::crafting::learn_recipe`]). An `Inventory` is
+/// made only for a creature (+0xBF0: 0x006A29A0, 0x006B4070) and the party (`CCParty` 0x0063A3C0), so a placeable or a
+/// store keeps a recipe as an item. The branch makes no call to the possessor's OnItemAdded (0x00763390, which raises
+/// INVENTORY_ADDED) nor to the Backpack (whose owner's OnItemAdded gives the "Items received" alert), so neither
+/// follows, and a stack of recipes is one id. Answers whether the item was taken as a recipe.
 fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     let Some((base, plot, id)) = game
         .world
@@ -1125,8 +1142,8 @@ fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 }
 
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
-/// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no ability
-/// (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
+/// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no
+/// ability (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.
 pub(crate) fn forget_party_item_ability(world: &mut World, owner: u32, item: u32) {
     if owner == world.party()
         && let Some(o) = world.get(item)

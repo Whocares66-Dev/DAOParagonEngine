@@ -58,29 +58,30 @@ pub(crate) const TYPE_AMMO: i32 = 7;
 const TRAINING_UNEQUIP: i32 = 0x42E;
 const TRAINING_EQUIP: i32 = 0x42F;
 
-/// `CCCreature::SetAppearance` (0x006C1400) as its script and creation callers reach it: unforced, with no copy kept (its second
-/// argument 0, 0x006C15E3) and its third 0 (0x006C1484), so the creature's appearance is set and its model built again.
-/// `changed` is the function's compare (0x006C1458 to 0x006C147F): the appearance given has another row (+0x58) or gender
-/// (+0x50) than the creature's own (+0x7B0), which the caller has worked out as it wrote the new one.
+/// `CCCreature::SetAppearance` (0x006C1400) as its script and creation callers reach it: unforced, with no copy kept
+/// (its second argument 0, 0x006C15E3) and its third 0 (0x006C1484), so the creature's appearance is set and its model
+/// built again. `changed` is the function's compare (0x006C1458 to 0x006C147F): the appearance given has another row
+/// (+0x58) or gender (+0x50) than the creature's own (+0x7B0), which the caller has worked out as it wrote the new one.
 /// - The creature is filed under LOD class 1 (+0x240 at 0x006C1551), changed or not.
 /// - A changed appearance has the stats' modal check as for a shapechange (`CheckModalAbilities(0, 0, 1)` 0x0071DEE0 at
-///   0x006C1591, the force byte clear), the projectiles stuck in it removed (0x00679A00 at 0x006C15AA) and its visual effects
-///   stopped (slot 0x8C at 0x006C15B9, `CCCreature::RemoveVisualEffects` 0x006A9460: `StopAllEffectVisuals` 0x007A0750 for its
-///   holder), which the rebuild's apply of its effects starts again ([`build_model`]).
+/// 0x006C1591, the force byte clear), the projectiles stuck in it removed (0x00679A00 at 0x006C15AA) and its visual
+/// effects stopped (slot 0x8C at 0x006C15B9, `CCCreature::RemoveVisualEffects` 0x006A9460: `StopAllEffectVisuals`
+/// 0x007A0750 for its holder), which the rebuild's apply of its effects starts again ([`build_model`]).
 /// - Then `BuildModel` (0x006BDC70 at 0x006C16B8) with the change.
 ///
 /// Left, the host's: the scene control (`SetSceneControlled(1)` 0x00698E50 at 0x006C149C, which
-/// [`crate::world::objects::scene::scene_controlled_list`] derives for every creature), the first model level of a model that has none yet
-/// (0x006C14AB to 0x006C154A, the band pass's), the model's load callback (0x006C1565), the selection ring put back to row 0
-/// (`SetSelectionVfx(0, 0)` 0x006A5F90 in 0x006A9460, render/vfx/rings.rs), the held items' models reloaded (0x006A0710) and
-/// the weapon trees of a creature that is no combat humanoid (`AddWeaponAnimationTrees(2)` 0x006B8E70 at 0x006C15DE, in
-/// [`crate::animation::trees::built_trees`]). Not reached: the creature that may not build its model (+0x7B4) or has no
-/// animation base (0x006C1452), which the script world does not hold; the forced call and the kept copy (their callers,
-/// `ForScript_LoadItemsFromTemplate` 0x006C1E30, `ForScript_PreloadCharGen` 0x007C0480 and the binds of a cut and a dialogue,
-/// are not this path). A third argument set (`SetItemHeraldry` 0x0065D7D0, PUSH 0x1 at 0x0065D87E, and the equip handlers
-/// `OnItemEquipped` 0x006C16E0 and `OnItemUnequipped` 0x006C19F0 for the weapon slots 0, 1 and 2) goes straight to
-/// `BuildModel` (JZ at 0x006C1492 to 0x006C1693) and is [`build_model`] alone where they call it; the equip handlers' other
-/// slots pass 0 with the creature's own appearance and call this, unchanged.
+/// [`crate::world::objects::scene::scene_controlled_list`] derives for every creature), the first model level of a
+/// model that has none yet (0x006C14AB to 0x006C154A, the band pass's), the model's load callback (0x006C1565), the
+/// selection ring put back to row 0 (`SetSelectionVfx(0, 0)` 0x006A5F90 in 0x006A9460, render/vfx/rings.rs), the held
+/// items' models reloaded (0x006A0710) and the weapon trees of a creature that is no combat humanoid
+/// (`AddWeaponAnimationTrees(2)` 0x006B8E70 at 0x006C15DE, in [`crate::animation::trees::built_trees`]). Not reached:
+/// the creature that may not build its model (+0x7B4) or has no animation base (0x006C1452), which the script world
+/// does not hold; the forced call and the kept copy (their callers, `ForScript_LoadItemsFromTemplate` 0x006C1E30,
+/// `ForScript_PreloadCharGen` 0x007C0480 and the binds of a cut and a dialogue, are not this path). A third argument
+/// set (`SetItemHeraldry` 0x0065D7D0, PUSH 0x1 at 0x0065D87E, and the equip handlers `OnItemEquipped` 0x006C16E0 and
+/// `OnItemUnequipped` 0x006C19F0 for the weapon slots 0, 1 and 2) goes straight to `BuildModel` (JZ at 0x006C1492 to
+/// 0x006C1693) and is [`build_model`] alone where they call it; the equip handlers' other slots pass 0 with the
+/// creature's own appearance and call this, unchanged.
 pub(crate) fn set_appearance(game: &mut Game<'_>, creature: u32, changed: bool) {
     if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
@@ -96,31 +97,34 @@ pub(crate) fn set_appearance(game: &mut Game<'_>, creature: u32, changed: bool) 
     build_model(game, creature, changed); // CALL 0x006BDC70 at 0x006C16B8
 }
 
-/// What `CCCreature::BuildModel` (0x006BDC70) does for effects, reached from `CCCreature::SetAppearance` (0x006C1400, CALL at
-/// 0x006C16B8): for an appearance whose model kind is not [`MODEL_KIND_S`] (`CAppearance::GetModelKind(0)` 0x007490D0,
-/// 0x006BDD55) and that is a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61), both read of the
-/// appearance being built, which its callers have already given the creature, `ReapplyGoreThreshold` (CALL at 0x006BDD7E, 0x006B19B0:
-/// the hand items' effects removed and applied again, `reapply_hand_item_effects`), and, only where its third argument is set
-/// (`changed`, tested at 0x006BE004), the creature's and its items' effects applied again in any mode but loading
-/// (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0). `SetAppearance` gives that argument 1 for a forced call or an appearance
-/// whose row (+0x58) or byte +0x50 (the gender) is not the creature's own (0x006C147F), 0 otherwise. `OnItemEquipped` and
-/// `OnItemUnequipped` pass the creature's own appearance object (`*(this + 0x7B0)`, 0x006C16E0, 0x006C19F0) and force 0, so for them
-/// it is 0 and the creature's effects are not applied again by the rebuild (an item outside the hand slots has its own at 0x006C1864),
-/// as for a script's heraldry, race or material type (0x0065D7D0, 0x0065A600, 0x00756540); a script's change of the appearance type or
-/// of the gender (0x00674C80, 0x0065A470) passes a new appearance, 1 where its row or gender differs. Left: the rebuild's conditions that
-/// depend on the model the host holds (`SetAppearance` answers at once where the creature may not build its model, +0x7B4, or has
-/// no animation base). `BuildModel`'s head (0x006BDCD0 to 0x006BDD2B, the model's place and facing put into the animation base) and the
-/// trees' load (the test at 0x006BDDEB) are the host's.
+/// What `CCCreature::BuildModel` (0x006BDC70) does for effects, reached from `CCCreature::SetAppearance` (0x006C1400,
+/// CALL at 0x006C16B8): for an appearance whose model kind is not [`MODEL_KIND_S`] (`CAppearance::GetModelKind(0)`
+/// 0x007490D0, 0x006BDD55) and that is a combat humanoid (`CAppearance::IsCombatHumanoid` 0x0069F030, 0x006BDD61), both
+/// read of the appearance being built, which its callers have already given the creature, `ReapplyGoreThreshold` (CALL
+/// at 0x006BDD7E, 0x006B19B0: the hand items' effects removed and applied again, `reapply_hand_item_effects`), and,
+/// only where its third argument is set (`changed`, tested at 0x006BE004), the creature's and its items' effects
+/// applied again in any mode but loading (`build_model_effects`, CALLs at 0x006BE0AF and 0x006BE0F0). `SetAppearance`
+/// gives that argument 1 for a forced call or an appearance whose row (+0x58) or byte +0x50 (the gender) is not the
+/// creature's own (0x006C147F), 0 otherwise. `OnItemEquipped` and `OnItemUnequipped` pass the creature's own appearance
+/// object (`*(this + 0x7B0)`, 0x006C16E0, 0x006C19F0) and force 0, so for them it is 0 and the creature's effects are
+/// not applied again by the rebuild (an item outside the hand slots has its own at 0x006C1864), as for a script's
+/// heraldry, race or material type (0x0065D7D0, 0x0065A600, 0x00756540); a script's change of the appearance type or of
+/// the gender (0x00674C80, 0x0065A470) passes a new appearance, 1 where its row or gender differs. Left: the rebuild's
+/// conditions that depend on the model the host holds (`SetAppearance` answers at once where the creature may not build
+/// its model, +0x7B4, or has no animation base). `BuildModel`'s head (0x006BDCD0 to 0x006BDD2B, the model's place and
+/// facing put into the animation base) and the trees' load (the test at 0x006BDDEB) are the host's.
 ///
-/// The changed branch (0x006BE004) goes in the exe's order: the sound set ([`crate::world::creature::set_sound_set::rebuild_sound_set`],
-/// 0x006BE00E to 0x006BE08F, the copy's row against the row it was made with, the creature's original appearance), the effects
-/// (0x006BE094 to 0x006BE0F9), the melee rings made again, empty, from the new appearance's rows (`CreateMeleeRings` 0x006AC2A0 at 0x006BE1E6), and for a
-/// humanoid (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just
-/// copied in) `RefreshWeaponStyleTrees` (0x006B8D40 at 0x006BE1F8: the weapon set record and style chosen again,
-/// [`recompute_weapon_style`](crate::game::items::equipment::recompute_weapon_style), which tests the humanoid itself). The trees that follow it
-/// (`AddWeaponAnimationTrees(0)`, `UpdateWeaponTrees(0, 0)`) and the body overlay's ask are in the set the host builds
-/// ([`crate::animation::trees::built_trees`]). An unchanged rebuild (an equip's, a heraldry's, a material's, a race's) jumps
-/// past all of it (the JZ at 0x006BE008): the sound set and the style stay what they were.
+/// The changed branch (0x006BE004) goes in the exe's order: the sound set
+/// ([`crate::world::creature::set_sound_set::rebuild_sound_set`], 0x006BE00E to 0x006BE08F, the copy's row against the
+/// row it was made with, the creature's original appearance), the effects (0x006BE094 to 0x006BE0F9), the melee rings
+/// made again, empty, from the new appearance's rows (`CreateMeleeRings` 0x006AC2A0 at 0x006BE1E6), and for a humanoid
+/// (`ForScript_IsHumanoid` 0x006A25A0 at 0x006BE1ED, over the appearance just copied in) `RefreshWeaponStyleTrees`
+/// (0x006B8D40 at 0x006BE1F8: the weapon set record and style chosen again,
+/// [`recompute_weapon_style`](crate::game::items::equipment::recompute_weapon_style), which tests the humanoid itself).
+/// The trees that follow it (`AddWeaponAnimationTrees(0)`, `UpdateWeaponTrees(0, 0)`) and the body overlay's ask are in
+/// the set the host builds ([`crate::animation::trees::built_trees`]). An unchanged rebuild (an equip's, a heraldry's,
+/// a material's, a race's) jumps past all of it (the JZ at 0x006BE008): the sound set and the style stay what they
+/// were.
 pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     let data = game.tables();
     let humanoid = game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature)
@@ -147,9 +151,9 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
 }
 
 /// `CCCreature::HasRangedWeapon` (0x006A2AD0): a humanoid (`ForScript_IsHumanoid` 0x006A25A0, its apr_base
-/// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6) of
-/// bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so an item
-/// with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
+/// `CombatModelTree` naming "combat_humanoid", 0x006A2ADE) whose main hand of the active set holds an item (0x006A2AF6)
+/// of bitm_base `Type` 6, a bow or crossbow (0x006A2B26), or 5, a staff (0x006A2B37). The type is read into a zero, so
+/// an item with no such cell, or no tables at all (`g_rules` null, 0x006A2B04), is none.
 pub(crate) fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32) -> bool {
     if !crate::game::combat::attack::deathblow_start::combat_humanoid(world, tables, creature) {
         return false;
@@ -163,10 +167,10 @@ pub(crate) fn has_ranged_weapon(world: &World, tables: &dyn Data, creature: u32)
     matches!(bitm_base::type_(tables, main.base_item), 5 | 6)
 }
 
-/// The range of a creature's ranged attack as `Commands::AttackStart` (0x00742FD0) builds its approach: none where it has
-/// no ranged weapon (0x0074304B `HasRangedWeapon`, 0x00743057 the melee branch); else the main hand's bitm_base `Range`
-/// (0x0074307E with an item, `CRules::GetFloat` over the default), [`bitm_base::NO_RANGE`] where it has none or there is no
-/// item (the float at 0x00B07ECC, loaded at 0x0074305D), capped at 60 m (`ClampReach60` 0x0069F330).
+/// The range of a creature's ranged attack as `Commands::AttackStart` (0x00742FD0) builds its approach: none where it
+/// has no ranged weapon (0x0074304B `HasRangedWeapon`, 0x00743057 the melee branch); else the main hand's bitm_base
+/// `Range` (0x0074307E with an item, `CRules::GetFloat` over the default), [`bitm_base::NO_RANGE`] where it has none or
+/// there is no item (the float at 0x00B07ECC, loaded at 0x0074305D), capped at 60 m (`ClampReach60` 0x0069F330).
 pub(crate) fn ranged_attack_range(world: &World, tables: &dyn Data, creature: u32) -> Option<f32> {
     if !has_ranged_weapon(world, tables, creature) {
         return None;
@@ -258,17 +262,17 @@ fn equipment_on_item_added_ammunition(game: &mut Game<'_>, creature: u32, item: 
 /// `CCCreature::MakeAmmunition(ammo base item, launcher, set)` (0x006A0750): nothing under the global flag 0x200
 /// (0x006A0795). Else an item of the base item, marked made (+0x5D0) and not droppable (+0x4B0 cleared, so a corpse's
 /// made ammunition is no loot for `HasLootableItems` 0x006A90D0 and makes no body bag, #320). Where the base item's
-/// bitm_base `DefaultResource` names a template (0x006A0832; the arrows' `gen_im_arrow`, the bolts' `gen_im_bolt`), that
-/// `.uti` is loaded over it (`CCItem::LoadTemplate` 0x00755820 through slot 0x1C0, no tag given): the item's fields are
-/// those of any item made from the template (the .uti's fields through `CCItem::ReadFields` 0x007572D0 and
-/// `CCObject::ReadFields` 0x0069AAD0: its tag, its TemplateResRef, its properties); that load writes no +0x5D0, and
-/// its Droppable read (0x0075789D) defaults to 0, which no .uti of the install sets, so the item stays made and not
-/// droppable. Then its variation: where the launcher's bitm_base `Variation_Worksheet` names a
-/// table (0x006A088D), that table's `DefaultAmmoVariation` at the launcher's variation row, 1 where the cell is not
-/// there (0x006A08A3): the quiver its back shows. Last it is equipped in the set's RANGEDAMMO through `CCCreature::Equip`
-/// with the global flags as they are (0x006A08D3, no 0x100), so the equipment's `CanEquipItemInSlot` is asked and
-/// ammunition the creature may not use is not equipped. The exe ignores `Equip`'s answer (0x006A08D3 is followed by the
-/// end, 0x006A08EC): the item made is left unheld, held by no one and in no area, neither destroyed nor put anywhere.
+/// bitm_base `DefaultResource` names a template (0x006A0832; the arrows' `gen_im_arrow`, the bolts' `gen_im_bolt`),
+/// that `.uti` is loaded over it (`CCItem::LoadTemplate` 0x00755820 through slot 0x1C0, no tag given): the item's
+/// fields are those of any item made from the template (the .uti's fields through `CCItem::ReadFields` 0x007572D0 and
+/// `CCObject::ReadFields` 0x0069AAD0: its tag, its TemplateResRef, its properties); that load writes no +0x5D0, and its
+/// Droppable read (0x0075789D) defaults to 0, which no .uti of the install sets, so the item stays made and not
+/// droppable. Then its variation: where the launcher's bitm_base `Variation_Worksheet` names a table (0x006A088D), that
+/// table's `DefaultAmmoVariation` at the launcher's variation row, 1 where the cell is not there (0x006A08A3): the
+/// quiver its back shows. Last it is equipped in the set's RANGEDAMMO through `CCCreature::Equip` with the global flags
+/// as they are (0x006A08D3, no 0x100), so the equipment's `CanEquipItemInSlot` is asked and ammunition the creature may
+/// not use is not equipped. The exe ignores `Equip`'s answer (0x006A08D3 is followed by the end, 0x006A08EC): the item
+/// made is left unheld, held by no one and in no area, neither destroyed nor put anywhere.
 fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature: u32, set: i32) {
     if game.world.inventory_flags & NO_AMMO != 0 {
         return;
@@ -294,8 +298,8 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
         id
     });
     // A worksheet that names no table leaves the item's variation as it was made (`FindTable` null, the jump at
-    // 0x006A088D), and so does a launcher whose row has no worksheet: the read's out holds nothing the exe stored, and no
-    // table is taken for it. A table without the cell gives its default (0x006A08AA). The launcher is the item its
+    // 0x006A088D), and so does a launcher whose row has no worksheet: the read's out holds nothing the exe stored, and
+    // no table is taken for it. A table without the cell gives its default (0x006A08AA). The launcher is the item its
     // callers hold (0x006A0750's second argument).
     let tables = game.tables();
     let variation = game.world.item(launcher).and_then(|launcher| {
@@ -318,13 +322,13 @@ pub(crate) fn is_made(world: &World, item: u32) -> bool {
     world.item(item).is_some_and(|i| i.made)
 }
 
-/// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition` (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761)
-/// ammunition item in RANGEDAMMO with a `Projectile` (column `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken
-/// (`ForScript_RemoveItem` count 1 as `remove_item`: a copy of one split off a larger or infinite stack, else the whole
-/// item, the removed item deleted on success through its deleting destructor, 0x006A680C, which `World::destroy` is
-/// here: Paragon has one destroy) and, only if RANGEDAMMO is then
-/// empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made
-/// (`MakeAmmunition`). With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
+/// A weapon shot's Projectile Fire (`0x006985A0` after `0x006AFA40`, weapon path only), `CCCreature::ConsumeAmmunition`
+/// (0x006A6740): only a real (not made, `+0x5D0` 0x006A6761) ammunition item in RANGEDAMMO with a `Projectile` (column
+/// `0x15032bb`, nonzero, 0x006A67D6) is touched: one is taken (`ForScript_RemoveItem` count 1 as `remove_item`: a copy
+/// of one split off a larger or infinite stack, else the whole item, the removed item deleted on success through its
+/// deleting destructor, 0x006A680C, which `World::destroy` is here: Paragon has one destroy) and, only if RANGEDAMMO is
+/// then empty (0x006A6821) and the launcher in the main hand has an `Ammo` item, ammunition is made (`MakeAmmunition`).
+/// With the slot empty, holding made ammunition or an item with no `Projectile` nothing happens.
 pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
     let set = active_set(game.world, creature);
     // An empty RANGEDAMMO ends the call (`JZ` 0x006A678E), as do made ammunition (`JNZ` 0x006A67A1) and an item with no
@@ -354,9 +358,9 @@ pub(crate) fn shot_fired(game: &mut Game<'_>, creature: u32) {
     }
 }
 
-/// The made ammunition of a creature's weapon set destroyed (`CCCreature::DestroyMadeAmmo` 0x006A5CD0): out of its slot,
-/// no event but UNEQUIP. Nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds, so made
-/// ammunition stays in its slot then.
+/// The made ammunition of a creature's weapon set destroyed (`CCCreature::DestroyMadeAmmo` 0x006A5CD0): out of its
+/// slot, no event but UNEQUIP. Nothing under the global flag 0x200 (0x006A5D0E), the flag a weapon-set switch holds, so
+/// made ammunition stays in its slot then.
 pub(super) fn destroy_made_ammo(game: &mut Game<'_>, creature: u32, set: i32) {
     if game.world.inventory_flags & NO_AMMO != 0 {
         return;
@@ -368,17 +372,19 @@ pub(super) fn destroy_made_ammo(game: &mut Game<'_>, creature: u32, set: i32) {
     }
 }
 
-/// `Equipment::OnItemRemoved` (0x00797E20), the equipment's remove callback, run for an item [`detach`](crate::game::items::inventory::detach) took off a
-/// creature: `slot` the slot it left in the active set, `set` the weapon set it left (none for an item not worn). Where it
-/// left the active set (the record's set, or the active one for a set not below `GetSetCount`, against the attribute at
-/// 0x00797E53), the rest of `OnItemUnequipped` (0x006C19F0, CALL at 0x00797E67; its stats already off,
-/// [`remove_stats`]), UNEQUIP and all; then, for a launcher (bitm_base `Ammo`, column 0xE6203B7E, not 0:
-/// `CRules::GetInt` at 0x00797E91), the set's made ammunition destroyed (`DestroyMadeAmmo` 0x006A5CD0, CALL at 0x00797EA1),
-/// after the UNEQUIP, so its handler still sees the ammunition in RANGEDAMMO.
+/// `Equipment::OnItemRemoved` (0x00797E20), the equipment's remove callback, run for an item
+/// [`detach`](crate::game::items::inventory::detach) took off a creature: `slot` the slot it left in the active set,
+/// `set` the weapon set it left (none for an item not worn). Where it left the active set (the record's set, or the
+/// active one for a set not below `GetSetCount`, against the attribute at 0x00797E53), the rest of `OnItemUnequipped`
+/// (0x006C19F0, CALL at 0x00797E67; its stats already off, [`remove_stats`]), UNEQUIP and all; then, for a launcher
+/// (bitm_base `Ammo`, column 0xE6203B7E, not 0: `CRules::GetInt` at 0x00797E91), the set's made ammunition destroyed
+/// (`DestroyMadeAmmo` 0x006A5CD0, CALL at 0x00797EA1), after the UNEQUIP, so its handler still sees the ammunition in
+/// RANGEDAMMO.
 ///
-/// The record's byte +0x30, which skips the on-unequip (0x00797E57), is set by `ItemLocation::Remove` (0x00761AB6) alone,
-/// for a part split off a stack: the stack stays in its slot and the record's item is the copy. [`take_count`](crate::game::items::inventory::take_count) hands
-/// that copy here with no `slot` and the stack's `set`, so the ammunition step alone runs for it (0x00797E6C on).
+/// The record's byte +0x30, which skips the on-unequip (0x00797E57), is set by `ItemLocation::Remove` (0x00761AB6)
+/// alone, for a part split off a stack: the stack stays in its slot and the record's item is the copy.
+/// [`take_count`](crate::game::items::inventory::take_count) hands that copy here with no `slot` and the stack's `set`,
+/// so the ammunition step alone runs for it (0x00797E6C on).
 ///
 /// Not ported: the equipment with no owning creature (0x00797E29: Paragon's equipment is the creature's own maps); the
 /// dirty byte (0x00797EA8: the exe's bookkeeping).
@@ -413,8 +419,8 @@ pub(super) fn set_of(world: &World, creature: u32, item: u32) -> Option<i32> {
 }
 
 /// `CCItem::GetPiercingType` (0x007532A0): bitm_base's (table 6) PiercingType of the item's base item (+0x464), 0 where
-/// the row has no such cell or there are no rules (0x007532AE, 0x007532AB: `CRules::GetInt` 0x00A2CCC0 writes only a cell
-/// it finds).
+/// the row has no such cell or there are no rules (0x007532AE, 0x007532AB: `CRules::GetInt` 0x00A2CCC0 writes only a
+/// cell it finds).
 pub fn get_piercing_type(world: &World, tables: &dyn Data, item: u32) -> i32 {
     // A method of the item: its callers hold one (the deathblow's main hand, 0x00745F11). No item is no type.
     let Some(item) = world.item(item) else {
@@ -485,7 +491,8 @@ pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i3
     } else {
         areadata::target_level(data, area_id)
     };
-    // The level's band (`level / 3`, toward zero), compared unsigned with the bands' count: a negative one ends the call too.
+    // The level's band (`level / 3`, toward zero), compared unsigned with the bands' count: a negative one ends the
+    // call too.
     let Some(band) = usize::try_from(level / 3)
         .ok()
         .filter(|&band| band < ts_material::BANDS)
@@ -518,9 +525,9 @@ pub(crate) fn item_stat(world: &World, tables: &dyn Data, item: u32, stat: i32) 
 
 /// `CCCreatureStats::ApplyItemStats` (0x0071B3C0): each of an equipped item's stats ([`stats_of`], worked out from the
 /// item as it is at the call) times `scale` added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with
-/// the flag 1 (`PUSH 0x1` at 0x0071B582), in itemstatdefines' order. Nothing is kept of what was added: the scale -1 takes
-/// off what the scale 1 put on because the item's base and material are as they were, the material's change bracketing
-/// itself with the two ([`inventory::set_material`]).
+/// the flag 1 (`PUSH 0x1` at 0x0071B582), in itemstatdefines' order. Nothing is kept of what was added: the scale -1
+/// takes off what the scale 1 put on because the item's base and material are as they were, the material's change
+/// bracketing itself with the two ([`inventory::set_material`]).
 fn apply_item_stats(game: &mut Game<'_>, creature: u32, item: u32, scale: f32) {
     let Some(i) = game.world.item(item) else {
         return;
@@ -565,37 +572,39 @@ pub(super) fn remove_stats(game: &mut Game<'_>, creature: u32, item: u32) {
 /// the appearance's slot cleared (0x006C1A84), the weapon style and its trees (0x006C1A8B, 0x006C1A95), the model's
 /// rebuild (`SetAppearance`, 0x006C1ABF) and the wielded weapons (0x006C1AC7); the passives for the weapon condition
 /// (0x006C1AD5); then the event where the creature has type 12 enabled (0x006C1ADE) and the item is not made ammunition
-/// (+0x5D0, 0x006C1AF2), with the slot its only int (0x006C1B59). What comes before, the wearer cleared (0x006C1A28: the
-/// item is out of its slot, [`wearer`](crate::game::items::item_props::wearer)) and the effects and stats off, is the removal's ([`remove_stats`]).
-/// Left as for EQUIP: the attribute's slot +0x24 (0x006C1A37), `SetAppearance`'s weapon-slot byte (0x006C1A9A to
-/// 0x006C1AB9), the party's byte +0x4AA for the hero (0x006C1BD2) and the event's allocation (0x006C1B01).
+/// (+0x5D0, 0x006C1AF2), with the slot its only int (0x006C1B59). What comes before, the wearer cleared (0x006C1A28:
+/// the item is out of its slot, [`wearer`](crate::game::items::item_props::wearer)) and the effects and stats off, is
+/// the removal's ([`remove_stats`]). Left as for EQUIP: the attribute's slot +0x24 (0x006C1A37), `SetAppearance`'s
+/// weapon-slot byte (0x006C1A9A to 0x006C1AB9), the party's byte +0x4AA for the hero (0x006C1BD2) and the event's
+/// allocation (0x006C1B01).
 ///
 /// For EQUIP this is `OnItemEquipped` from 0x006C17F2 on, in the exe's order: the appearance's slot (0x006C1801), the
 /// weapon style and its trees (0x006C1808, 0x006C1812), the model's rebuild (`SetAppearance`, 0x006C1841), the wielded
-/// weapons (0x006C1850), the item's effects replayed or, in a weapon slot, its stealth and ghost treatments (0x006C1855),
-/// the passives for the weapon condition (0x006C18A8), then the event where the creature has type 11 enabled
-/// (`IsEventEnabled`, 0x006C18B1: the delivery's gate) and the item is not made ammunition (+0x5D0, 0x006C18C5). What comes
-/// before, the two-hander's unequips and the stats, is the move's ([`equip_move`]); a load's on-equip has no stats to add.
+/// weapons (0x006C1850), the item's effects replayed or, in a weapon slot, its stealth and ghost treatments
+/// (0x006C1855), the passives for the weapon condition (0x006C18A8), then the event where the creature has type 11
+/// enabled (`IsEventEnabled`, 0x006C18B1: the delivery's gate) and the item is not made ammunition (+0x5D0,
+/// 0x006C18C5). What comes before, the two-hander's unequips and the stats, is the move's ([`equip_move`]); a load's
+/// on-equip has no stats to add.
 ///
-/// Left, having nothing to do here: the equipment attribute's slot +0x24 (0x006C17C5) is `Stub::ReturnZero` 0x004137B0 for
-/// a creature; `SetAppearance`'s weapon-slot byte (0x006C1837) only picks the model's scene control, LOD and load steps,
-/// the host's; the party's byte +0x4AA set for the hero (0x006C19C3) is read by the inventory screen's close alone
-/// (0x00731691, 0x00731A55) to draw and save the hero's portrait again, the host's interface; `ItemMove`'s destructor
-/// (0x006C1757, 0x006C17A1) and the event's allocation (0x006C18E0) are memory.
+/// Left, having nothing to do here: the equipment attribute's slot +0x24 (0x006C17C5) is `Stub::ReturnZero` 0x004137B0
+/// for a creature; `SetAppearance`'s weapon-slot byte (0x006C1837) only picks the model's scene control, LOD and load
+/// steps, the host's; the party's byte +0x4AA set for the hero (0x006C19C3) is read by the inventory screen's close
+/// alone (0x00731691, 0x00731A55) to draw and save the hero's portrait again, the host's interface; `ItemMove`'s
+/// destructor (0x006C1757, 0x006C17A1) and the event's allocation (0x006C18E0) are memory.
 pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u32, slot: i32) {
-    // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but
-    // the on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the
-    // slot by `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's
-    // other way to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there.
-    // The appearance's slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1801) and cleared
-    // on an unequip (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
+    // The weapon style is worked out again (`0x006B8D40`) by both handlers (`0x006C1808`, `0x006C1A8B`), but the
+    // on-unequip of a corpse being looted skips it (`0x006C1A6F`). The appearance's part (`0x007489C0`, the slot by
+    // `CAppearance::SlotOfInventorySlot` `0x007480D0`) and `CCCreature::SetAppearance`, the model rebuild's other way
+    // to the style, sit in the same skipped block of `0x006C19F0`, so nothing recomputes it there. The appearance's
+    // slot is written from the item on an equip (`SetSlotFromItem` 0x00748DA0, at 0x006C1801) and cleared on an unequip
+    // (`ClearInventorySlot` 0x007489C0), the latter in the same skipped block as the rebuild.
     let (base_item, variation, heraldry, material) = game.world.item(item).map_or((0, 0, 0, 0), |i| {
         (i.base_item as u16, i.variation as u8, i.heraldry as u8, i.material)
     });
     if kind == EVENT_UNEQUIP {
-        // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after the
-        // item's stats come off): its effects' remove handlers run and they stay on its record, the visuals stopped, for the
-        // next equip's apply to make again ([`Self::replay_item_effects`]).
+        // The item's holder slot 0x18, `SEffectsHolder::RemoveAllEffects` 0x007A1710 (`CALL EDX` at 0x006C1A6B, after
+        // the item's stats come off): its effects' remove handlers run and they stay on its record, the visuals
+        // stopped, for the next equip's apply to make again ([`Self::replay_item_effects`]).
         suspend::remove_all_effects_keep(game, item); // CALL EDX at 0x006C1A6B
     }
     if kind == EVENT_EQUIP {
@@ -612,15 +621,16 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         let stored = weapon_record(game.world, creature);
         recompute_weapon_style(game.world, game.tables(), creature);
         apply_equip_trees(game.world, game.tables(), kind, creature, item, stored);
-        // `SetAppearance` with the creature's own appearance (unchanged), its third argument 1 for the weapon slots 0, 1
-        // and 2 (0x006C1817 to 0x006C1829, 0x006C1A9A to 0x006C1AAC), which goes straight to `BuildModel` (0x006C1693),
-        // and 0 for every other slot, which takes the whole of it.
+        // `SetAppearance` with the creature's own appearance (unchanged), its third argument 1 for the weapon slots 0,
+        // 1 and 2 (0x006C1817 to 0x006C1829, 0x006C1A9A to 0x006C1AAC), which goes straight to `BuildModel`
+        // (0x006C1693), and 0 for every other slot, which takes the whole of it.
         if matches!(slot, SLOT_MAIN | SLOT_OFFHAND | SLOT_RANGEDAMMO) {
             build_model(game, creature, false); // CALL 0x006BDC70 at 0x006C16B8
         } else {
             set_appearance(game, creature, false); // CALL 0x006C1400 at 0x006C1841, 0x006C1ABF
         }
-        // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
+        // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the
+        // same gate.
         if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature)
             && let Some(c) = game.world.creature_mut(creature)
         {
@@ -628,11 +638,11 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
         }
     }
     if kind == EVENT_EQUIP {
-        // After the model's rebuild and the wielded weapons (0x006C1855, the weapon byte made at 0x006C1817 to 0x006C1829):
-        // outside the weapons' slots (main hand, off hand, ranged) the item's effect record is replayed (holder slot 0x14
-        // with 0, `SEffectsHolder::ApplyAllEffects` 0x007A17D0, CALL EDX at 0x006C1864); in them the item gets the stealth
-        // and ghost treatments of a hand item (0x006C1881, 0x006C1893). Neither is inside the +0xC58 test that keeps a
-        // loading creature's item stats off, so a load's on-equip does both.
+        // After the model's rebuild and the wielded weapons (0x006C1855, the weapon byte made at 0x006C1817 to
+        // 0x006C1829): outside the weapons' slots (main hand, off hand, ranged) the item's effect record is replayed
+        // (holder slot 0x14 with 0, `SEffectsHolder::ApplyAllEffects` 0x007A17D0, CALL EDX at 0x006C1864); in them the
+        // item gets the stealth and ghost treatments of a hand item (0x006C1881, 0x006C1893). Neither is inside the
+        // +0xC58 test that keeps a loading creature's item stats off, so a load's on-equip does both.
         if WEAPON_SLOTS.contains(&slot) {
             hand_items::hand_item_equipped(game, creature, item);
         } else {
@@ -665,11 +675,11 @@ fn weapon_record(world: &World, creature: u32) -> crate::game::combat::combat_da
 }
 
 /// The animation trees an item's equip or unequip asks of its wearer's animation set, as the handlers make the calls
-/// (`OnItemEquipped` 0x006C16E0 at 0x006C1808 and 0x006C1812, `OnItemUnequipped` 0x006C19F0 at 0x006C1A8B and 0x006C1A95):
-/// `RefreshWeaponStyleTrees` (0x006B8D40; `stored` is the record held before it) then `ApplyWieldModelTrees` (0x006B78D0)
-/// with kind 0 at an equip and 2 at an unequip. They queue as `ApplyAnimationTree` orders for the host that has the figure
-/// (the host of a creature drawn later builds its set from the equipment, `built_trees`); the body overlay's ask for an item
-/// with EquippableSlots bit 0x10 is left for it too.
+/// (`OnItemEquipped` 0x006C16E0 at 0x006C1808 and 0x006C1812, `OnItemUnequipped` 0x006C19F0 at 0x006C1A8B and
+/// 0x006C1A95): `RefreshWeaponStyleTrees` (0x006B8D40; `stored` is the record held before it) then
+/// `ApplyWieldModelTrees` (0x006B78D0) with kind 0 at an equip and 2 at an unequip. They queue as `ApplyAnimationTree`
+/// orders for the host that has the figure (the host of a creature drawn later builds its set from the equipment,
+/// `built_trees`); the body overlay's ask for an item with EquippableSlots bit 0x10 is left for it too.
 fn apply_equip_trees(
     world: &mut World,
     tables: &dyn Data,
@@ -736,16 +746,16 @@ fn heavy_one_handed(world: &World, tables: &dyn Data, item: u32) -> bool {
 /// `CCCreature::CanEquipItemInSlot` (0x006AF630; DAOLib dev/ITEMS.md), the test of the equipment's `CanAdd`
 /// (0x007970D0), of `FindLocationFor` (0x00797EC0) and of a template's `Equip_ItemList` (`LoadEquipItemList`
 /// 0x006BCD40): `EQUIP_NO` (0) where the slot is 255 or its bit (`1 << (slot & 31)`, the shift taking the slot's low
-/// five bits, 0x006AF660) is not in the item's `EquippableSlots` (a missing column reads as 0, 0x006AF664: no slot takes
-/// the item), or what is in that slot of the live (active) set is irremovable, or the item is two-handed and the off
-/// hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item (`CanUseItem`, 0x006AE8B0, always asked,
+/// five bits, 0x006AF660) is not in the item's `EquippableSlots` (a missing column reads as 0, 0x006AF664: no slot
+/// takes the item), or what is in that slot of the live (active) set is irremovable, or the item is two-handed and the
+/// off hand's is; `EQUIP_UNUSABLE` (2) where the creature cannot use the item (`CanUseItem`, 0x006AE8B0, always asked,
 /// 0x006AF6D3), or a heavy one-hander is for the off hand of a member of the party pool without the ability 3036
-/// (0xBDC) among its talents (`HasAbility(3036, 1)`, 0x006AF733, [`has_heavy_off_hand_talent`]); else
-/// `EQUIP_OK` (1). No item (`CanEquipItemInSlot`'s callers hold one: the equipment's add, `FindLocationFor`, the
-/// template's list) goes in no slot.
+/// (0xBDC) among its talents (`HasAbility(3036, 1)`, 0x006AF733, [`has_heavy_off_hand_talent`]); else `EQUIP_OK` (1).
+/// No item (`CanEquipItemInSlot`'s callers hold one: the equipment's add, `FindLocationFor`, the template's list) goes
+/// in no slot.
 ///
-/// Not ported, there being nothing to port: the party is always there to ask (`GetParty` 0x006A2CC0 is null only
-/// with no game or party at all, 0x006AF6FC); `HasAbility` is called outside the pool too and its answer dropped
+/// Not ported, there being nothing to port: the party is always there to ask (`GetParty` 0x006A2CC0 is null only with
+/// no game or party at all, 0x006AF6FC); `HasAbility` is called outside the pool too and its answer dropped
 /// (0x006AF738), a read with no effect; and the reason the exe writes through a pointer (0x006AF75C) is the value
 /// returned here, its bool being `== EQUIP_OK`.
 pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u32, slot: i32) -> u8 {
@@ -786,8 +796,8 @@ pub(crate) fn can_equip_item_in_slot(game: &mut Game<'_>, creature: u32, item: u
 }
 
 /// `CCCreatureStats::HasAbility(3036, 1)` as `CanEquipItemInSlot` asks it (0x006AF733): the type given (1, pushed at
-/// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the talents'
-/// list is searched (0x007199D0).
+/// 0x006AF72A) is taken as it is (`GetAbilityType` 0x00719990 reads abi_base only for a type of 0), so only the
+/// talents' list is searched (0x007199D0).
 fn has_heavy_off_hand_talent(world: &World, creature: u32) -> bool {
     world.abilities(creature).is_some_and(|o| {
         o.of_type(crate::game::abilities::held::AbilityType::Talent)
@@ -797,9 +807,9 @@ fn has_heavy_off_hand_talent(world: &World, creature: u32) -> bool {
 
 /// `Equipment::FindLocationFor` (0x00797EC0): the slot an item chooses for itself, the first of the equipment's
 /// `EQUIPMENT_SLOTS` (20, added by the constructor 0x00798C60) that is empty or holds a removable item (the byte at
-/// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, use test and all, 0x00797EC0's call) takes; an irremovable item in the main
-/// hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no slot fits (the exe's
-/// slot 255 and set -1). The slot comes with the equipment's active set.
+/// item +0x630) and that `CanEquipItemInSlot` (0x006AF630, use test and all, 0x00797EC0's call) takes; an irremovable
+/// item in the main hand that is two-handed also shuts the off hand, so the search goes on at slot 2. None where no
+/// slot fits (the exe's slot 255 and set -1). The slot comes with the equipment's active set.
 pub(crate) fn find_location_for(game: &mut Game<'_>, creature: u32, item: u32) -> Option<(i32, i32)> {
     // The equipment's slots are those of its active set (`SlotItemLocation::ItemIn` 0x007F4EA0 asks no set), and the
     // record's set is that attribute (+0x10, read at 0x00797F2B).
@@ -843,8 +853,8 @@ pub(crate) fn weapon_style(world: &World, creature: u32) -> i32 {
     world.creature(creature).map_or(0, |o| o.combat.weapon_style().number())
 }
 
-/// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three
-/// (DAOLib dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, for a changed
+/// `0x006B8D40`: the weapon style chosen again and stored (`0x007C3600`) when it differs. Its callers are three (DAOLib
+/// dev/ITEMS.md, "When it is recomputed"): `0x006BE1F8` (the animation player's setup, `0x006BDC70`, for a changed
 /// appearance only: [`build_model`]), the on-equip (`0x006C1808`) and the on-unequip (`0x006C1A8B`, not for a corpse
 /// being looted). A creature whose appearance fails the gate keeps what it had. There is no other writer and no
 /// per-frame recompute.
@@ -857,15 +867,16 @@ pub(crate) fn recompute_weapon_style(world: &mut World, tables: &dyn Data, creat
     else {
         return;
     };
-    // The hands' items as the exe reads them for a choice by weapon (the active set's main and off hand, `0x007F4EA0`, set
-    // -1, the active one: the lookup `0x00797C00` replaces a set not below the count by the active).
+    // The hands' items as the exe reads them for a choice by weapon (the active set's main and off hand, `0x007F4EA0`,
+    // set -1, the active one: the lookup `0x00797C00` replaces a set not below the count by the active).
     let set = active_set(world, creature);
     let base = |slot| {
         in_slot(world, creature, slot, set)
             .and_then(|i| world.item(i))
             .map(|i| i.base_item)
     };
-    // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of it.
+    // `ChooseWeaponSetRecord` (0x007C3500): the record's id, and the style `SetWeaponSetRecord` (0x007C3600) makes of
+    // it.
     let Some(record) =
         crate::game::combat::combat_data::WeaponSet::of_hands(tables, appearance, base(SLOT_MAIN), base(SLOT_OFFHAND))
     else {

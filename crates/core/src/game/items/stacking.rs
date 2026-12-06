@@ -1,22 +1,23 @@
-//! Stacks: when two items are one kind of thing, how an arriving item is merged onto a stack, and how a part of a stack is
-//! taken off as an item of its own.
+//! Stacks: when two items are one kind of thing, how an arriving item is merged onto a stack, and how a part of a stack
+//! is taken off as an item of its own.
 //!
-//! An item that stacks (arrows, poultices, gems) is one object holding a count. Two stacks join only when nothing a player
-//! or a script could tell apart differs between them: the same tag, material, ability, store mark, damaged state,
-//! indestructible and irremovable flags, and the same properties at the same powers. A stack never grows past its base
-//! item's StackSize; an infinite stack (a store's endless stock) takes everything and stays as it was.
+//! An item that stacks (arrows, poultices, gems) is one object holding a count. Two stacks join only when nothing a
+//! player or a script could tell apart differs between them: the same tag, material, ability, store mark, damaged
+//! state, indestructible and irremovable flags, and the same properties at the same powers. A stack never grows past
+//! its base item's StackSize; an infinite stack (a store's endless stock) takes everything and stays as it was.
 //!
 //! What happens, in order:
-//! - an item arriving where stacks are ([`merge_onto`](crate::game::items::stacking::merge_onto), the merge of `ItemLocation::Add` 0x00762240) is offered
-//!   to each stack of the list in turn ([`merge_stack`](crate::game::items::stacking::merge_stack), `CCItem::MergeStack` 0x00755D10): a stack with room for
-//!   all of it takes it whole and the arriving object is used up; a stack with room for part is filled and the walk goes
-//!   on with the rest; what is left over is the caller's to place;
-//! - a removal of a count from a stack ([`Removal::of`], the size rule of `ItemLocation::Remove` 0x007619E0) takes the whole
-//!   item, or splits the count off as a new item ([`split_off`](crate::game::items::stacking::split_off), 0x00759740), which keeps the stack's
-//!   properties and store mark but none of its script variables or runes.
+//! - an item arriving where stacks are ([`merge_onto`](crate::game::items::stacking::merge_onto), the merge of
+//!   `ItemLocation::Add` 0x00762240) is offered to each stack of the list in turn
+//!   ([`merge_stack`](crate::game::items::stacking::merge_stack), `CCItem::MergeStack` 0x00755D10): a stack with room
+//!   for all of it takes it whole and the arriving object is used up; a stack with room for part is filled and the walk
+//!   goes on with the rest; what is left over is the caller's to place;
+//! - a removal of a count from a stack ([`Removal::of`], the size rule of `ItemLocation::Remove` 0x007619E0) takes the
+//!   whole item, or splits the count off as a new item ([`split_off`](crate::game::items::stacking::split_off),
+//!   0x00759740), which keeps the stack's properties and store mark but none of its script variables or runes.
 //!
-//! Whether two items are alike is [`ItemRecords::can_merge_with`] (`CCItem::CanMergeWith` 0x00755A70); whether one may go
-//! onto the other is [`ItemRecords::can_stack`] (`CCItem::CanStack` 0x00755CB0).
+//! Whether two items are alike is [`ItemRecords::can_merge_with`] (`CCItem::CanMergeWith` 0x00755A70); whether one may
+//! go onto the other is [`ItemRecords::can_stack`] (`CCItem::CanStack` 0x00755CB0).
 
 use super::{ItemProps, NO_MERGE};
 use crate::game::Game;
@@ -45,9 +46,10 @@ impl ItemRecords<'_> {
         self.world.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
     }
 
-    /// Whether `arriving` may go onto `stack` (`CCItem::CanStack` 0x00755CB0, `this` the arriving item): both stack, the stack
-    /// is below its StackSize (so a full stack is passed over and a full arriving item still merges onto one with room), and
-    /// the arriving item finds the stack alike. Nothing here tests that the two are one object: the walks do.
+    /// Whether `arriving` may go onto `stack` (`CCItem::CanStack` 0x00755CB0, `this` the arriving item): both stack,
+    /// the stack is below its StackSize (so a full stack is passed over and a full arriving item still merges onto one
+    /// with room), and the arriving item finds the stack alike. Nothing here tests that the two are one object: the
+    /// walks do.
     pub(crate) fn can_stack(&self, arriving: u32, stack: u32) -> bool {
         self.stacks(stack)
             && self.stacks(arriving)
@@ -55,8 +57,9 @@ impl ItemRecords<'_> {
             && self.can_merge_with(arriving, stack)
     }
 
-    /// Whether `item` finds `other` alike (`CCItem::CanMergeWith` 0x00755A70): the tag compared exactly, the material, the
-    /// ability, the store mark, damaged, indestructible, irremovable, and the property lists alike ([`same_properties`]).
+    /// Whether `item` finds `other` alike (`CCItem::CanMergeWith` 0x00755A70): the tag compared exactly, the material,
+    /// the ability, the store mark, damaged, indestructible, irremovable, and the property lists alike
+    /// ([`same_properties`]).
     pub(crate) fn can_merge_with(&self, item: u32, other: u32) -> bool {
         let (Some(a), Some(ao), Some(b), Some(bo)) = (
             self.world.item(item),
@@ -78,7 +81,8 @@ impl ItemRecords<'_> {
 }
 
 /// The power read for an index past the end of an item's power list: the arrays' default element,
-/// `ECDynArray<Attribute<int>>::s_default` at 0x00C1D204 (read at 0x00755C0B, 0x00755C3F and 0x00755C5F), zero in the image.
+/// `ECDynArray<Attribute<int>>::s_default` at 0x00C1D204 (read at 0x00755C0B, 0x00755C3F and 0x00755C5F), zero in the
+/// image.
 const DEFAULT_POWER: i32 = 0;
 
 /// The property lists alike, as `CanMergeWith` walks them (0x00755BF0 on): of one length, and each of `a`'s ids, at its
@@ -102,8 +106,8 @@ pub(crate) enum Merge {
     Refused,
     /// The stack was filled to its StackSize and the rest is still on the arriving item (MergeStack answers false).
     Part,
-    /// The stack took all of the arriving item, which the caller uses up (MergeStack answers true). An infinite stack takes
-    /// everything and keeps its count.
+    /// The stack took all of the arriving item, which the caller uses up (MergeStack answers true). An infinite stack
+    /// takes everything and keeps its count.
     Whole,
 }
 
@@ -117,8 +121,8 @@ pub(crate) enum Removal {
 }
 
 impl Removal {
-    /// A count above 0 and below the stack is a part, any other count (-1, 0, the stack or more) the whole item. An infinite
-    /// item counts as a stack of 0x7FFFFFFF (0x00761A70..0x00761A88), so any count above 0 is a part of it.
+    /// A count above 0 and below the stack is a part, any other count (-1, 0, the stack or more) the whole item. An
+    /// infinite item counts as a stack of 0x7FFFFFFF (0x00761A70..0x00761A88), so any count above 0 is a part of it.
     pub(crate) fn of(stack: i32, infinite: bool, n: i32) -> Self {
         let have = if infinite { i32::MAX } else { stack };
         if n > 0 && n < have { Self::Part(n) } else { Self::Whole }
@@ -188,10 +192,11 @@ pub(super) fn merge_onto(world: &mut World, tables: &dyn Data, to: u32, item: u3
         .find(|&stack| merge_stack(world, tables, stack, item) == Merge::Whole)
 }
 
-/// `n` of an item as an item of its own (0x00759740, the split of `ItemLocation::Remove` 0x00761AAE): a copy of the item
-/// ([`copy_from`](crate::game::items::inventory::copy_from)) holding `n`, put where the item is, silently, for the caller to move on. The item's stack falls
-/// by `n`, unless it is infinite (+0x650), which keeps its count and gives any `n`, neither clamped to StackSize nor cut
-/// into stacks. None for a count that is no part of the stack ([`Removal::of`]): the caller takes the whole item.
+/// `n` of an item as an item of its own (0x00759740, the split of `ItemLocation::Remove` 0x00761AAE): a copy of the
+/// item ([`copy_from`](crate::game::items::inventory::copy_from)) holding `n`, put where the item is, silently, for the
+/// caller to move on. The item's stack falls by `n`, unless it is infinite (+0x650), which keeps its count and gives
+/// any `n`, neither clamped to StackSize nor cut into stacks. None for a count that is no part of the stack
+/// ([`Removal::of`]): the caller takes the whole item.
 pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
     let data = game.world.item(item)?;
     let (infinite, stack, holder) = (data.props.infinite, data.stack, data.owner);

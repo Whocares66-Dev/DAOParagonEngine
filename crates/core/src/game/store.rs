@@ -1,22 +1,23 @@
 //! A store: a merchant of an area that exchanges items for money (the exe's `Store`, an object of type 5 with a stock).
 //!
-//! A store holds its stock (an item location of its own, with no limit), its terms (a mark-up and a mark-down in percent),
-//! its purse (copper, or no limit) and the most it pays in one sale (or no limit), and two lists of base items: those it
-//! will not buy and those it only buys. It decides nothing about who may trade: no skill, level, reputation or approval
-//! enters a trade, and persuasion changes a price only by a script setting a percentage (`SetStoreMarkUp`, as Denerim's
-//! discount does). The state of one visit is not on the store but on each item traded ([`StoreMark`]): bought or sold in
-//! this visit, so that an item sold back goes at what was paid and an item bought back at what was received.
+//! A store holds its stock (an item location of its own, with no limit), its terms (a mark-up and a mark-down in
+//! percent), its purse (copper, or no limit) and the most it pays in one sale (or no limit), and two lists of base
+//! items: those it will not buy and those it only buys. It decides nothing about who may trade: no skill, level,
+//! reputation or approval enters a trade, and persuasion changes a price only by a script setting a percentage
+//! (`SetStoreMarkUp`, as Denerim's discount does). The state of one visit is not on the store but on each item traded
+//! ([`StoreMark`]): bought or sold in this visit, so that an item sold back goes at what was paid and an item bought
+//! back at what was received.
 //!
 //! What happens to a store, in order:
 //! 1. its area loads it ([`load`]): its template's terms and stock, then the area's own fields or the save's over them;
 //! 2. a script opens it (`OpenStore`, [`visit::open`]): the store screen shows it;
 //! 3. the player buys and sells ([`trade::buy`], [`trade::sell`]): an item and its price change hands, the item marked;
-//! 4. the screen closes ([`visit::close`]): every mark is cleared and the items that were kept apart by their mark merge
-//!    into their stacks;
+//! 4. the screen closes ([`visit::close`]): every mark is cleared and the items that were kept apart by their mark
+//!    merge into their stacks;
 //! 5. its area saves it ([`Store::fields`] and the stock).
 //!
-//! Nothing drives a store between these: it has no per-frame work (its update slots 86 and 87 are empty, table 0x00B242D4).
-//! Its terms are the one place a price is made ([`Store::charges`], [`Store::pays`], [`Store::will_buy`]).
+//! Nothing drives a store between these: it has no per-frame work (its update slots 86 and 87 are empty, table
+//! 0x00B242D4). Its terms are the one place a price is made ([`Store::charges`], [`Store::pays`], [`Store::will_buy`]).
 
 pub mod load;
 pub mod trade;

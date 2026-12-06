@@ -32,8 +32,8 @@ use crate::world::state::object::ObjectType;
 pub const BACKPACK_MAX: usize = 96;
 
 /// bitm_base row 17, "Money - Copper": an item of StackSize 1,000,000, which the party's `Inventory` turns into its
-/// money, not a backpack item (`Inventory::Add` 0x00740950; `Inventory::Remove` 0x00740300 the reverse, lowering the money).
-/// Any other holder keeps it as an item in its backpack.
+/// money, not a backpack item (`Inventory::Add` 0x00740950; `Inventory::Remove` 0x00740300 the reverse, lowering the
+/// money). Any other holder keeps it as an item in its backpack.
 pub(crate) const COPPER: i32 = 17;
 /// The flags a creature's takes run under (`CCCreature::HandleMessage` 0x006A1FD0, 0x006A7184): at once, no alert, and
 /// INVENTORY_REMOVED's flag 0 set.

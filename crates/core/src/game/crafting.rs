@@ -1,29 +1,33 @@
-//! Crafting (herbalism, poison-making, trap-making): backpack items exchanged for a new item by a recipe the party has learnt.
+//! Crafting (herbalism, poison-making, trap-making): backpack items exchanged for a new item by a recipe the party has
+//! learnt.
 //!
-//! Crafting has no object of its own. Its state is one list on each `Inventory`: the ids of the recipes learnt, in the order
-//! learnt, none twice; the party's is the one the crafting screen uses ([`World::party_recipes`]). A recipe is a row of
-//! crafting_recipes (table 144): up to four ingredients, each a tag and a count, and the template of what it makes.
+//! Crafting has no object of its own. Its state is one list on each `Inventory`: the ids of the recipes learnt, in the
+//! order learnt, none twice; the party's is the one the crafting screen uses ([`World::party_recipes`]). A recipe is a
+//! row of crafting_recipes (table 144): up to four ingredients, each a tag and a count, and the template of what it
+//! makes.
 //!
 //! What happens, in order:
 //! - learning: an item of base item 108 (a recipe) that is not a plot item, arriving in any `Inventory`, is not placed:
 //!   its recipe id is added to that inventory's list if absent and the item deleted, with no event and no notice (the
-//!   inventory's add routes it: `Inventory::Add` 0x00740A58, `Inventory::LearnRecipe` 0x007408B0, [`learn_recipe`]; the items' add);
-//! - crafting ([`craft_item`], the screen's Create): the recipe made from the party's backpack ([`craft_recipe`](crate::game::crafting::craft_recipe)),
-//!   then the module's script runs EVENT_TYPE_CRAFT_ITEM at once with the crafting character as object 0, whether
+//!   inventory's add routes it: `Inventory::Add` 0x00740A58, `Inventory::LearnRecipe` 0x007408B0, [`learn_recipe`]; the
+//!   items' add);
+//! - crafting ([`craft_item`], the screen's Create): the recipe made
+//!   ([`craft_recipe`](crate::game::crafting::craft_recipe), below), then the module's EVENT_TYPE_CRAFT_ITEM, whether
 //!   anything was made or not.
 //!
-//! A craft, in order: the recipe must be learnt and in the table; every ingredient with a count above 0 must be held, the
-//! backpack's items of its tag counted (a stack its size, anything else 1; plot items, worn items and other inventories not
-//! counted), else nothing changes; the product is made from its template, else nothing changes; each ingredient is taken
-//! from the first items of its tag in list order and destroyed; the product is added to the backpack by the backpack's own
-//! add, merging onto a like stack and telling the party, with no room asked.
+//! A craft, in order: the recipe must be learnt and in the table; every ingredient with a count above 0 must be held,
+//! the backpack's items of its tag counted (a stack its size, anything else 1; plot items, worn items and other
+//! inventories not counted), else nothing changes; the product is made from its template, else nothing changes; each
+//! ingredient is taken from the first items of its tag in list order and destroyed; the product is added to the
+//! backpack by the backpack's own add, merging onto a like stack and telling the party, with no room asked.
 //!
-//! Nothing here asks for a skill: the screen enables Create only when the selected character has the recipe's skill and the
-//! ingredients are there (Crafting.as). What the screen lists is the interface's ([`crate::gui::panels::crafting`]).
+//! Nothing here asks for a skill: the screen enables Create only when the selected character has the recipe's skill and
+//! the ingredients are there (Crafting.as). What the screen lists is the interface's
+//! ([`crate::gui::panels::crafting`]).
 //!
 //! The exe's: `GUI::GUICrafting::HandleMessage_CraftItemMessage` 0x00726430 ([`craft_item`]), `Inventory::CraftRecipe`
-//! 0x0073FE00 ([`craft_recipe`](crate::game::crafting::craft_recipe)), `ItemLocation::CountByTag` 0x007615F0 ([`backpack_count`](crate::game::crafting::backpack_count)),
-//! `ItemLocation::FindByTag` 0x007613A0.
+//! 0x0073FE00 ([`craft_recipe`](crate::game::crafting::craft_recipe)), `ItemLocation::CountByTag` 0x007615F0
+//! ([`backpack_count`](crate::game::crafting::backpack_count)), `ItemLocation::FindByTag` 0x007613A0.
 
 use crate::game::Game;
 use crate::tables::crafting_recipes;

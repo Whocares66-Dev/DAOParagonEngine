@@ -1,6 +1,6 @@
-//! The model an item's visual effects are made over (`CCItem::GetModelObject` 0x00753E70): a wielded weapon's own model,
-//! or its wearer's; none for an item no one wears. A crust row on the item is made over that model, so the wearer's end
-//! ends the item's crust effects too (`crate::rendering::visual_effect::ending`).
+//! The model an item's visual effects are made over (`CCItem::GetModelObject` 0x00753E70): a wielded weapon's own
+//! model, or its wearer's; none for an item no one wears. A crust row on the item is made over that model, so the
+//! wearer's end ends the item's crust effects too (`crate::rendering::visual_effect::ending`).
 
 /// The wearer's model as `CCItem::GetModelObject` (0x00753E70) reads it: the wearer's slot +0x60 (CALL at 0x00753F56)
 /// and, for a model it gives, whether that model wields (its +0x10 bit 2, the test at 0x00753F6D: an `AnimBaseWield`).
@@ -28,18 +28,19 @@ pub enum ItemModelObject {
 }
 
 /// The wield slots `CCItem::GetModelObject` (0x00753E70) finds the item in, in the order it tries them, each with the
-/// appearance slot of its weapon model: the main hand (`ItemIn(0)` at 0x00753EAC) the main hand's 3 (0x00753EFF), the off
-/// hand (`ItemIn(1)` at 0x00753EBF) and the ranged ammunition (`ItemIn(2)` at 0x00753ED2) the off hand's 4 (0x00753F45).
+/// appearance slot of its weapon model: the main hand (`ItemIn(0)` at 0x00753EAC) the main hand's 3 (0x00753EFF), the
+/// off hand (`ItemIn(1)` at 0x00753EBF) and the ranged ammunition (`ItemIn(2)` at 0x00753ED2) the off hand's 4
+/// (0x00753F45).
 const WIELD_SLOTS: [(i32, u8); 3] = [
     (super::SLOT_MAIN, 3),
     (super::SLOT_OFFHAND, 4),
     (super::SLOT_RANGEDAMMO, 4),
 ];
 
-/// `CCItem::GetModelObject` (0x00753E70): the model an item's effects are made over, given its wearer's equipped items by
-/// inventory slot (none for an item no one wears) and the wearer's model. An item in a wield slot of a wielding model is
-/// its weapon model of that slot's appearance slot; any other item worn, or a wield slot's item on a model that wields
-/// none, is the wearer's own model.
+/// `CCItem::GetModelObject` (0x00753E70): the model an item's effects are made over, given its wearer's equipped items
+/// by inventory slot (none for an item no one wears) and the wearer's model. An item in a wield slot of a wielding
+/// model is its weapon model of that slot's appearance slot; any other item worn, or a wield slot's item on a model
+/// that wields none, is the wearer's own model.
 pub fn get_model_object(
     item: u32,
     wearer: Option<&std::collections::BTreeMap<i32, u32>>,
