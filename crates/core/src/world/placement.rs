@@ -40,7 +40,7 @@ use crate::game::combat::decay;
 use crate::game::effects::death;
 use crate::game::party::membership;
 use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::math::{TOLERANCE, Vec3};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::creature::room_visibility;
@@ -165,18 +165,15 @@ pub struct Disc {
     pub radius: f32,
 }
 
-/// How near in x and in y a segment's ends are for `CCArea::IsSegmentClearOfCreatures` (0x0073D780) to take it as of no
-/// length: the double 1e-6 at 0x00AE09B0, each end within it of the other, the bound included (0x0073D7A7-0x0073D7E5).
-const NO_LENGTH: f64 = 1e-6;
-
 /// What `CCArea::IsSegmentClearOfCreatures` (0x0073D780) adds to the mover's radius: the double 0.01 at 0x00AE7FF0
 /// (0x0073D819), the sum stored as a float (0x0073D82A).
 pub(crate) const MOVER_MARGIN: f64 = 0.01;
 
 /// `CCArea::IsSegmentClearOfCreatures` (0x0073D780): whether the xy segment `from` to `to`, walked by a mover of
-/// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length is clear. A
-/// creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The list is
-/// the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
+/// `mover_radius` + [`MOVER_MARGIN`], meets no creature of `discs` that blocks. A segment of no length, each end within
+/// [`TOLERANCE`] of the other in x and in y (the double at 0x00AE09B0, the bound included, 0x0073D7A7-0x0073D7E5), is
+/// clear. A creature is met where the segment comes within its radius plus the mover's ([`segment_meets_disc`]). The
+/// list is the caller's candidates after the exe's filters (the mover, the dead, those not shown or not active:
 /// [`safe_probe`]); the exe's x-sorted +-6 m window is only a cull.
 ///
 /// The exe also passes over the creature whose id the mover's path holds at +0x94 (0x0073DA4B), the walk target the
@@ -186,7 +183,7 @@ pub(crate) const MOVER_MARGIN: f64 = 0.01;
 /// walk-target test for `CreatureContactTest` (0x0073D570), no push-aside filter (0x0073DA90) and no blocker out
 /// (0x0073DDA2), so none of them is ported.
 pub fn segment_clear_of_creatures(from: Vec2, to: Vec2, mover_radius: f32, discs: &[Disc]) -> bool {
-    let near = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() <= NO_LENGTH;
+    let near = |a: f32, b: f32| (f64::from(a) - f64::from(b)).abs() <= TOLERANCE;
     if near(from.x, to.x) && near(from.y, to.y) {
         return true;
     }

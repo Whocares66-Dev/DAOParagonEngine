@@ -3,7 +3,7 @@
 //! for it (`ComputePlayRate`, `IsRunSpeed`).
 
 use crate::ai::ai_slice::SECONDS_PER_MS;
-use crate::math::Vec3;
+use crate::math::{TOLERANCE, Vec3};
 use crate::tables::apr_base;
 use crate::world::World;
 use crate::world::game::Data;
@@ -25,7 +25,7 @@ const PLAY_RATE_SPAN_EPSILON: f32 = 1e-6;
 /// `ComputePlayRate` (0x00A6AA70) as `UpdatePlayRate` (0x00A6B5D0) asks it of the input's speed (+0x134): equal speeds
 /// (|run - walk| at most [`PLAY_RATE_SPAN_EPSILON`], 0x00A6AAFE) take the run's rate, as a combat tree's pairs (both its
 /// combat speeds) always do. Above the run's threshold ([`is_run_speed`]'s own: `FSUB double` 0x00A6AB0F) the run's rate;
-/// under the walk speed less [`RUN_SPEED_EPSILON`] (0x00A6AB45) the walk's; at it or between, the line. What the exe keeps
+/// under the walk speed less [`TOLERANCE`] (0x00A6AB45) the walk's; at it or between, the line. What the exe keeps
 /// in the FPU's register is taken as a double, as `IsRunSpeed`'s difference is, and what it stores as a float is a float:
 /// the two rates (0x00A6AB7B, 0x00A6AB85) and the speed's fraction of the span (0x00A6AB9F) are stored; the span, the
 /// rates' difference (0x00A6AB93), the product (0x00A6ABA7) and the sum (0x00A6ABA9) are not, until the answer is.
@@ -42,7 +42,7 @@ pub fn move_rate(speed: f32, walk: (f32, f32), run: (f32, f32)) -> f32 {
     let span = game_run - game_walk;
     if span.abs() <= PLAY_RATE_SPAN_EPSILON || is_run_speed(speed, game_run) {
         speed / anim_run.max(0.01)
-    } else if f64::from(speed) < f64::from(game_walk) - RUN_SPEED_EPSILON {
+    } else if f64::from(speed) < f64::from(game_walk) - TOLERANCE {
         speed / anim_walk.max(0.01)
     } else {
         let span = f64::from(game_run) - f64::from(game_walk);
@@ -187,18 +187,15 @@ pub fn update_speed(speed: f32, target: f32, ms: i32, start_clip: bool, alignmen
     }
 }
 
-/// How far under the run speed a speed still counts as a run: the double 1e-6 at 0x00AE09B0, which `IsRunSpeed` subtracts
-/// at 0x00A69C79 (`FSUB double`).
-pub const RUN_SPEED_EPSILON: f64 = 1e-6;
-
 /// `MovementAnimController::IsRunSpeed` (0x00A69C70): a speed above the appearance's run speed (+0x34) less
-/// [`RUN_SPEED_EPSILON`]. The lean's gate (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the
-/// animation's speed. The difference is taken in the FPU's register and not stored (the `FSUB double` at 0x00A69C79), so
-/// it is taken here as a double; what that gives a run speed of 32 or more, whose float step is wider than the epsilon,
-/// rests on the FPU's width and is pinned by no test. The test is `FCOMPP`,
-/// `TEST AH, 5`, `JNP` (0x00A69C7F-0x00A69C88): true only where the difference is less than the speed, so a NaN is not a run.
+/// [`TOLERANCE`], the double at 0x00AE09B0 it subtracts at 0x00A69C79 (`FSUB double`). The lean's gate
+/// (`ComputeRunLean` 0x00A6A9A0) and the start and stop choice take it of the animation's speed. The difference is
+/// taken in the FPU's register and not stored (the `FSUB double` at 0x00A69C79), so it is taken here as a double; what
+/// that gives a run speed of 32 or more, whose float step is wider than the epsilon, rests on the FPU's width and is
+/// pinned by no test. The test is `FCOMPP`, `TEST AH, 5`, `JNP` (0x00A69C7F-0x00A69C88): true only where the difference
+/// is less than the speed, so a NaN is not a run.
 pub fn is_run_speed(speed: f32, run_speed: f32) -> bool {
-    f64::from(speed) > f64::from(run_speed) - RUN_SPEED_EPSILON
+    f64::from(speed) > f64::from(run_speed) - TOLERANCE
 }
 
 /// How much of the slope against a run comes off its step: the double at 0x00B596D8 `SlopeFactor` multiplies by (0x00A6349E).
@@ -239,7 +236,7 @@ mod tests {
     fn is_run_speed_0x00a69c70() {
         #[rustfmt::skip]
         let cases = [
-            // 0x00A69C79-0x00A69C88: above the run speed less [`RUN_SPEED_EPSILON`] is a run, so the run speed itself
+            // 0x00A69C79-0x00A69C88: above the run speed less [`TOLERANCE`] is a run, so the run speed itself
             // and a speed within the epsilon under it count.
             ("the run speed", 3.5, 3.5, true),
             ("over it", 4.0, 3.5, true),
@@ -254,6 +251,9 @@ mod tests {
             ("under it", 3.4, 3.5, false),
             ("the slope's cut run", 3.5 * 0.675, 3.5, false),
             ("under a faster run", 3.0, 3.5, false),
+            // The double at 0x00AE09B0 is the float 1e-6 widened: a speed that float under the run speed is not a
+            // run (the double 1e-6 would make it one).
+            ("the float 1e-6 under it", 0.0, 1e-6, false),
             // 0x00A69C88: an unordered compare sets C0 and C2, so a NaN on either side is not a run.
             ("a NaN speed", f32::NAN, 3.5, false),
             ("a NaN run speed", 3.5, f32::NAN, false),
@@ -265,16 +265,16 @@ mod tests {
         }
     }
 
-    /// `ComputePlayRate` 0x00A6AA70 from `UpdatePlayRate` 0x00A6B5D0, 0x00A6AB07..0x00A6AB1A: above the run speed less the
-    /// double 1e-6 (0x00AE09B0, subtracted in the FPU's register) the run's rate. Two floats under 4.5 is above 4.499999 as a
-    /// double, though not above the float that difference rounds to.
+    /// `ComputePlayRate` 0x00A6AA70 from `UpdatePlayRate` 0x00A6B5D0, 0x00A6AB07..0x00A6AB1A: above the run speed less
+    /// the tolerance (the double at 0x00AE09B0, subtracted in the FPU's register) the run's rate. Two floats under 4.5
+    /// is above 4.499999 as a double, though not above the float that difference rounds to.
     #[test]
     fn update_play_rate_0x00a6b5d0_above_the_run_speed_less_the_epsilon_takes_the_runs_rate() {
         let (walk, run) = ((1.5, 1.5), (4.5, 3.0));
         assert_eq!(move_rate(6.0, walk, run), 2.0);
         assert_eq!(move_rate(4.5, walk, run), 1.5);
         let near = f32::from_bits(4.5f32.to_bits() - 2);
-        assert!(f64::from(near) > 4.5 - RUN_SPEED_EPSILON);
+        assert!(f64::from(near) > 4.5 - TOLERANCE);
         assert_eq!(move_rate(near, walk, run), near / 3.0);
     }
 

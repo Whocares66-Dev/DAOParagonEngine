@@ -64,7 +64,7 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::{FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, NORMALIZE_MIN_LENGTH_SQUARED};
+    use crate::math::{FROM_TO_OPPOSITE_DOT, NORMALIZE_MIN_LENGTH_SQUARED, TOLERANCE};
 
     const NO_ROLL_AXIS: Vec3 = Vec3::new(0.0, 0.0, 1.0);
 
@@ -216,7 +216,7 @@ mod tests {
         );
     }
 
-    /// 0x004EE069-0x004EE095: the dot is opposite within `FROM_TO_OPPOSITE_TOLERANCE` of `FROM_TO_OPPOSITE_DOT`; a
+    /// 0x004EE069-0x004EE095: the dot is opposite within `TOLERANCE` of `FROM_TO_OPPOSITE_DOT`; a
     /// velocity further off opposite is turned onto as usual.
     #[test]
     fn opposite_is_within_the_tolerance() {
@@ -225,7 +225,7 @@ mod tests {
         let half_y = Quat::from_xyzw(0.0, 1.0, 0.0, 0.0);
         let nearly = get_orientation(Vec3::new(-1.0, 1e-4, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_eq!(nearly, half_y);
-        let off = (2.0 * (FROM_TO_OPPOSITE_TOLERANCE * 100.0)).sqrt() as f32;
+        let off = (2.0 * (TOLERANCE * 100.0)).sqrt() as f32;
         let q = get_orientation(Vec3::new(-1.0, off, 0.0), up, NO_ROLL_AXIS, 0.0);
         assert_ne!(q, half_y);
         let turned = q.rotate(up);

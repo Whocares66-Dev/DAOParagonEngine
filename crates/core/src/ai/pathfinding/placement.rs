@@ -3,8 +3,8 @@
 use crate::ai::movement::path_search::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::math::Vec2;
-use crate::math::Vec3;
 use crate::math::angle::RADIANS_PER_DEGREE;
+use crate::math::{TOLERANCE, Vec3};
 use crate::random::Randoms;
 use crate::world::placement::SafeProbe;
 use crate::world::placement::SafeSearch;
@@ -111,9 +111,17 @@ pub const SAFE_SPHERE_MASK: u32 = 0x0201_1124;
 /// The sphere's greatest radius: the probe's half, but no more than the float at 0x00ADEEA8 (compared through the double
 /// at 0x00B1B7D0).
 pub const SAFE_SPHERE_RADIUS: f32 = 0.15;
-/// How far above the ground the sphere's centre is lifted besides its radius: the float 0.5 at 0x00AE70F8 (0x0073E451)
-/// and the float 1e-6 at 0x00AE09B0 (0x0073E465).
-const SAFE_SPHERE_LIFT: f32 = 0.5 + 1e-6;
+/// How far above the ground the sphere's centre is lifted besides its radius: the double 0.5 at 0x00AE70F8
+/// (0x0073E451).
+const SAFE_SPHERE_LIFT: f64 = 0.5;
+
+/// The centre of GetSafeLocation's sphere over `point`: lifted by [`SAFE_SPHERE_LIFT`], the radius and [`TOLERANCE`]
+/// summed on the x87 stack in that order (0x0073E451-0x0073E465) and stored as a float (0x0073E46B), then added to the
+/// point as a vector (`ADDPS` at 0x0073E478).
+fn safe_sphere_centre(point: Vec3, radius: f32) -> Vec3 {
+    let lift = ((SAFE_SPHERE_LIFT + f64::from(radius)) + TOLERANCE) as f32;
+    point + Vec3::new(0.0, 0.0, lift)
+}
 
 /// The lift RequestPath passes WalkLine (0x00685920) for its segments: the float at 0x00B1B7B4, pushed at 0x0073EED4 and
 /// handed on to each `CCArea::WalkSegment` (0x00685790).
@@ -362,11 +370,7 @@ impl WalkGrid {
         }
         if ask.reachable {
             let radius = probe.half.min(SAFE_SPHERE_RADIUS);
-            if !scene.sphere_clear(
-                centre.extend(point.z + radius + SAFE_SPHERE_LIFT),
-                radius,
-                SAFE_SPHERE_MASK,
-            ) {
+            if !scene.sphere_clear(safe_sphere_centre(point, radius), radius, SAFE_SPHERE_MASK) {
                 return SafeSearch::Stopped(point);
             }
         }
@@ -385,5 +389,21 @@ impl WalkGrid {
             r += step;
         }
         SafeSearch::Nothing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0x0073E451-0x0073E478: the lift is 0.5, the radius and the double at 0x00AE09B0 (the float 1e-6 widened) summed
+    /// before the one store, then added to the point: over a point at 0 with the greatest radius, 0.65000099, where the
+    /// point and radius summed first, then a lift of 0.5 + 1e-6 as a float, give 0.65000105.
+    #[test]
+    fn get_safe_location_0x0073e370_lifts_the_sphere_by_one_sum() {
+        let centre = safe_sphere_centre(Vec3::new(1.0, 2.0, 0.0), SAFE_SPHERE_RADIUS);
+        assert_eq!((centre.x, centre.y), (1.0, 2.0));
+        assert_eq!(centre.z.to_bits(), 0x3F26_6677);
+        assert_ne!(centre.z, (0.0 + SAFE_SPHERE_RADIUS) + (0.5_f32 + 1e-6_f32));
     }
 }

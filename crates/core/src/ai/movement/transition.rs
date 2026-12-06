@@ -3,7 +3,7 @@
 //! clips"). The app's movement/transition.rs keeps the clips read from the install and the walker they are played on.
 
 use crate::math::angle::{HALF_TURN, wrap_degrees};
-use crate::math::{Quat, Vec3};
+use crate::math::{Quat, TOLERANCE, Vec3};
 
 /// The stop clip's row as the chooser gives it to `EnterStop` (`GetTransitionClipId` 0x00A69BA0 with argument 1): the last one
 /// event 25 named, none for none or the pause. s_startStopEnabled (0x00C1CFAC) is on and the strafing byte (+0x6F) off.
@@ -27,9 +27,6 @@ pub fn stop_trigger_guard(end: Option<Vec3>) -> f32 {
         STOP_TRAVEL_FLOOR * length
     })
 }
-
-/// The tolerance of the controller's comparisons (double 0x00AE09B0).
-pub const EPSILON: f32 = 1e-6;
 
 /// The stop clip's translation scale (`EnterStop` 0x00A6AD50): with nothing less than 0 left (`0 > remaining` or NaN
 /// jumps past it, 0x00A6AD90: exactly 0 left is scaled), its travel made the distance left (the division is unguarded,
@@ -250,9 +247,10 @@ pub fn enter_turn_in_place(clip: &impl super::root_motion::GobClip, angle: f32, 
 }
 
 /// The turn clip's yaw scale (`EnterTurnInPlace`): its end turn made the angle, |angle / end yaw|; 0 for a clip with no
-/// turn (0x00A6B10A).
+/// turn, its end yaw within the float [`TOLERANCE`] either way (the floats at 0x00B59AB8 and 0x00B0F380, 0x00A6B10F to
+/// 0x00A6B131).
 pub fn turn_yaw_scale(angle: f32, end_yaw: f32) -> f32 {
-    if end_yaw.abs() > EPSILON {
+    if end_yaw.abs() > TOLERANCE as f32 {
         (angle / end_yaw).abs()
     } else {
         0.0
@@ -419,7 +417,7 @@ pub fn fast_turn(orientation: Vec3, toward: Vec3, ms: i32) -> Vec3 {
         return orientation;
     }
     let angle = wrap_degrees(toward.to_angle() - orientation.to_angle(), -HALF_TURN, HALF_TURN);
-    if angle.abs() <= EPSILON {
+    if angle.abs() <= TOLERANCE as f32 {
         return orientation;
     }
     let step = crate::game_modes::staging::turn_step(angle, crate::ai::movement::ms_seconds(ms));
@@ -617,7 +615,7 @@ mod tests {
 
     /// 0x00A6AE90..0x00A6AEA4: run or walk is `IsRunSpeed` (0x00A69C70) of the input's target speed (+0x138), so a walk's
     /// pace a follower's catch-up lifts to the run speed takes the run's start, and one under the run speed less
-    /// [`crate::ai::movement::RUN_SPEED_EPSILON`] the walk's.
+    /// [`crate::math::TOLERANCE`] the walk's.
     #[test]
     fn enter_start_0x00a6ae30_runs_by_the_target_speed() {
         let (walk, run, catch_up) = (2.0, 4.5, 3.0);
@@ -797,8 +795,8 @@ mod tests {
     fn enter_turn_in_place_0x00a6aff0_no_end_yaw_scales_by_zero() {
         assert_eq!(enter_turn_in_place(&turning_clip(0.8, 0.0), 90.0, false).yaw_scale, 0.0);
         assert_eq!(turn_yaw_scale(90.0, 0.0), 0.0);
-        assert_eq!(turn_yaw_scale(90.0, EPSILON), 0.0);
-        assert_eq!(turn_yaw_scale(90.0, -EPSILON), 0.0);
+        assert_eq!(turn_yaw_scale(90.0, TOLERANCE as f32), 0.0);
+        assert_eq!(turn_yaw_scale(90.0, -(TOLERANCE as f32)), 0.0);
         assert!(turn_yaw_scale(90.0, 0.001) > 0.0);
         assert!(turn_yaw_scale(90.0, -0.001) > 0.0);
     }
@@ -897,14 +895,14 @@ mod tests {
         assert!((near.to_angle() + 2.0).abs() < 1e-3, "{}", near.to_angle());
     }
 
-    /// 0x00A63C17: only an angle at or under 1e-6 degrees ([`EPSILON`], the float at 0x00B596B8) is not turned; a hundredth of
-    /// a degree is turned whole.
+    /// 0x00A63C17: only an angle at or under 1e-6 degrees ([`TOLERANCE`] as the float at 0x00B596B8) is not turned; a
+    /// hundredth of a degree is turned whole.
     #[test]
     fn turn_toward_movement_0x00a63b20_turns_any_angle_over_the_epsilon() {
         let o = Vec3::from_angle(0.0);
         assert_eq!(fast_turn(o, o, FIXTURE_FRAME_MS), o);
         let turned = fast_turn(o, Vec3::from_angle(0.01), FIXTURE_FRAME_MS);
-        assert!(turned.to_angle() > EPSILON, "{}", turned.to_angle());
+        assert!(turned.to_angle() > TOLERANCE as f32, "{}", turned.to_angle());
         assert!((turned.to_angle() - 0.01).abs() < 1e-4, "{}", turned.to_angle());
     }
 

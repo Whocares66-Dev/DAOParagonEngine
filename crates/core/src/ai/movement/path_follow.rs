@@ -2,7 +2,7 @@
 //! `AdvanceWaypoint`) or along a driven direction (`StepPosition`), the desired facing it keeps
 //! (`SetDesiredFacing`), and what the move update's search block does.
 
-use crate::math::{Vec2, Vec3};
+use crate::math::{TOLERANCE, Vec2, Vec3};
 use std::cmp::Ordering;
 
 /// What a frame of `MovementController::StepPosition` (0x00A63D50) did.
@@ -215,9 +215,6 @@ pub fn advance_along_path(
     advance
 }
 
-/// The tolerance the stop's band adds to the stop clip's travel left: the double at 0x00AE09B0, added at 0x00A643D5.
-pub const STOP_BAND_EPSILON: f64 = 1e-6;
-
 /// What a frame of `MovementController::FollowPath` (0x00A64350) is given: the controller's values, and its anim
 /// controller's, as they stand where the function reads them.
 #[derive(Clone, Copy, Debug)]
@@ -281,7 +278,8 @@ pub struct FollowPath {
 /// `MovementController::FollowPath` (0x00A64350), a frame of a controller that follows a path:
 /// - the stop clip's travel left is counted only with an anim controller whose `StopTriggerGuard` is under the distance
 ///   left (0x00A6438D: a guard equal, over or NaN counts none), else it is 0; the controller stops (state 3) where the
-///   distance left is under that travel plus [`STOP_BAND_EPSILON`] (0x00A643D5..0x00A643E6), and the frame goes on;
+///   distance left is under that travel plus [`TOLERANCE`] (the double at 0x00AE09B0 added at 0x00A643D5, compared
+///   to 0x00A643E6), and the frame goes on;
 /// - only with a distance left above 0 (0x00A643EB..0x00A643F8: not 0, not NaN) does it step: `AdvanceAlongPath`
 ///   (0x00A63F40) by the step times the slope factor, which `SlopeFactor` (0x00A63450) finds only in state 2, so it is 1
 ///   on the frame the band has just stopped the controller (0x00A6345F); the position is the frame's target; the move
@@ -301,7 +299,7 @@ pub fn follow_path(input: FollowPathInput<'_>) -> FollowPath {
         Some(guard) if guard < remaining => input.travel_left,
         _ => 0.0,
     };
-    let banded = f64::from(remaining) < f64::from(counted) + STOP_BAND_EPSILON;
+    let banded = f64::from(remaining) < f64::from(counted) + TOLERANCE;
     if remaining.partial_cmp(&0.0) != Some(Ordering::Greater) {
         return FollowPath {
             stop: banded,

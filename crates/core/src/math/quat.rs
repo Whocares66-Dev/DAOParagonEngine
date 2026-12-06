@@ -3,8 +3,8 @@
 
 use std::ops::Mul;
 
-use super::Vec3;
 use super::angle::{DEGREES_PER_RADIAN, degrees_to_radians};
+use super::{TOLERANCE, Vec3};
 
 /// Four floats, x, y, z and w, as the exe's `Quaternion` lays them out.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -14,10 +14,6 @@ pub struct Quat {
     pub z: f32,
     pub w: f32,
 }
-
-/// How near -1 the dot of `FromTo`'s two unit vectors must be for them to count as opposite: the double at 0x00AE09B0,
-/// added and taken off the dot (0x004EE06F, 0x004EE088).
-pub const FROM_TO_OPPOSITE_TOLERANCE: f64 = 1e-6;
 
 /// The dot `FromTo` measures the opposite case against: the double at 0x00AF0E48.
 pub const FROM_TO_OPPOSITE_DOT: f64 = -1.0;
@@ -30,10 +26,6 @@ pub const FROM_TO_HALF: f64 = 0.5;
 
 /// The squared length under which `Quaternion::Normalize` (0x0068CB00) gives the identity: the float at 0x00B0E06C.
 pub const QUAT_NORMALIZE_MIN_SQUARED: f32 = 1e-6;
-
-/// How near 1 the size of the two quaternions' dot must be for `Quaternion::SlerpImpl` (0x004CBAA0) to mix them in a
-/// straight line: 1 - |dot| at or under the double at 0x00AE09B0 (`FCOMP` at 0x004CBAE9), a float's 1e-6 widened.
-pub const SLERP_NEAR: f64 = 9.999_999_974_752_427e-7;
 
 /// The half `Quaternion::FromAxisAngle` (0x004CBC40) takes of its angle.
 const HALF_ANGLE: f64 = 0.5;
@@ -256,7 +248,8 @@ impl Quat {
 
     /// `Quaternion::FromTo` (0x004EDF80): the turn taking `from` onto `to`, each made unit by [`Vec3::normalized_or_x_axis`]
     /// first (0x004EE000, 0x004EE015). The dot of the two is summed on the x87 stack and stored as a float (0x004EE061);
-    /// within [`FROM_TO_OPPOSITE_TOLERANCE`] of -1 either way (0x004EE071, 0x004EE08A; a NaN is not) the two are opposite
+    /// within [`TOLERANCE`] of -1 either way (added and taken off at 0x004EE06F and 0x004EE088, compared at
+    /// 0x004EE071 and 0x004EE08A; a NaN is not) the two are opposite
     /// and the turn is a half turn about +z where `from` as it was passed is exactly (0, 1, 0) (`Vector3::Equals`
     /// 0x004D4EB0 against `UnitY`, 0x004EE0CF), about +y for any other. Else, with f = 2(dot + 1) stored as a float, it is
     /// (from x to) / sqrt(f) and w = sqrt(f) / 2 (0x004EE105-0x004EE1F6). The exe takes 1 / sqrt(f) by `RSQRTSS` with a Newton
@@ -267,9 +260,8 @@ impl Quat {
         let ([fx, fy, fz], [tx, ty, tz]) = (wide(f), wide(t));
         let d = f64::from(((ty * fy + tx * fx) + tz * fz) as f32);
         // Not below -1 after adding the tolerance (a NaN is unordered, so not below), and at or below it after taking it off.
-        let opposite = (d + FROM_TO_OPPOSITE_TOLERANCE).partial_cmp(&FROM_TO_OPPOSITE_DOT)
-            != Some(std::cmp::Ordering::Less)
-            && d - FROM_TO_OPPOSITE_TOLERANCE <= FROM_TO_OPPOSITE_DOT;
+        let opposite = (d + TOLERANCE).partial_cmp(&FROM_TO_OPPOSITE_DOT) != Some(std::cmp::Ordering::Less)
+            && d - TOLERANCE <= FROM_TO_OPPOSITE_DOT;
         if opposite {
             return if from == Vec3::Y {
                 Self::from_xyzw(0.0, 0.0, 1.0, 0.0)
@@ -332,14 +324,14 @@ impl Quat {
         )
     }
 
-    /// `Quaternion::Slerp` (0x004CBC10, its work in `SlerpImpl` 0x004CBAA0): the mix of `self` and `end` at `t`, the short
-    /// way round. With d the dot of the two stored as a float: where 1 - |d| is at or under [`SLERP_NEAR`] (or does not
-    /// compare) the weights are 1 - t and t, a straight line whose result is **not** normalised after; else the angle is
-    /// `FastAtan2` (0x004CB930) of (sqrt(1 - d²), |d|) and the weights `FastSin` (0x004CB3E0) of (1 - t) and t times it,
-    /// over the angle's sine. `end`'s weight is negated when d is under 0 or a NaN (`FLDZ`, `FCOMP`, `JNP` at 0x004CBBB5 to
-    /// 0x004CBBC0), and each component is `end`'s times its weight plus `self`'s times its own (0x004CBBCA to 0x004CBC09).
-    /// The exe takes 1 / sqrt(1 - d²) by `RSQRTSS` with a Newton step (0x004CBB0D), the processor's estimate; the exact
-    /// value is used here.
+    /// `Quaternion::Slerp` (0x004CBC10, its work in `SlerpImpl` 0x004CBAA0): the mix of `self` and `end` at `t`, the
+    /// short way round. With d the dot of the two stored as a float: where 1 - |d| is at or under [`TOLERANCE`]
+    /// (`FCOMP` at 0x004CBAE9), or does not compare, the weights are 1 - t and t, a straight line whose result is
+    /// **not** normalised after; else the angle is `FastAtan2` (0x004CB930) of (sqrt(1 - d²), |d|) and the weights
+    /// `FastSin` (0x004CB3E0) of (1 - t) and t times it, over the angle's sine. `end`'s weight is negated when d is
+    /// under 0 or a NaN (`FLDZ`, `FCOMP`, `JNP` at 0x004CBBB5 to 0x004CBBC0), and each component is `end`'s times its
+    /// weight plus `self`'s times its own (0x004CBBCA to 0x004CBC09). The exe takes 1 / sqrt(1 - d²) by `RSQRTSS` with
+    /// a Newton step (0x004CBB0D), the processor's estimate; the exact value is used here.
     pub fn slerp(self, end: Self, t: f32) -> Self {
         let wide = f64::from;
         let ([ax, ay, az, aw], [bx, by, bz, bw]) = (self.to_array().map(wide), end.to_array().map(wide));
@@ -347,7 +339,7 @@ impl Quat {
         // (0x004CBB6B) and each component's two products and their sum do (0x004CBBDF to 0x004CBC09).
         let d = (bx * ax + ay * by + az * bz + aw * bw) as f32;
         let size = d.abs();
-        let far = 1.0 - wide(size) > SLERP_NEAR;
+        let far = 1.0 - wide(size) > TOLERANCE;
         let (from_weight, mut to_weight) = if far {
             let sine_squared = (1.0 - wide(size) * wide(size)) as f32;
             let inverse_sine = 1.0 / sine_squared.sqrt();
@@ -779,12 +771,13 @@ mod tests {
         ));
     }
 
-    /// 0x004EE069-0x004EE095: within `FROM_TO_OPPOSITE_TOLERANCE` of `FROM_TO_OPPOSITE_DOT` the two are opposite and the
-    /// result is a fixed half turn; a dot further off -1 is turned onto as usual.
+    /// 0x004EE069-0x004EE095: within the double at 0x00AE09B0 (`TOLERANCE`, the float 1e-6 widened) of
+    /// `FROM_TO_OPPOSITE_DOT` the two are opposite and the result is a fixed half turn; a dot further off -1 is turned
+    /// onto as usual.
     #[test]
     fn from_to_is_opposite_only_within_the_tolerance_of_minus_one() {
         assert_eq!(FROM_TO_OPPOSITE_DOT, -1.0);
-        assert_eq!(FROM_TO_OPPOSITE_TOLERANCE, 1e-6);
+        assert_eq!(TOLERANCE, f64::from(1e-6_f32));
         // dot about -1 + 5e-9: within the tolerance, so the half turn about +y, not a turn onto `to`.
         assert_eq!(
             Quat::from_to(Vec3::X, Vec3::new(-1.0, 1e-4, 0.0)),

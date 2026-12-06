@@ -4,7 +4,7 @@
 //! files (`.are`, templates), draws what is placed and applies a save's overlay; this is the script world's side of it.
 
 use crate::math::Vec2;
-use crate::math::Vec3;
+use crate::math::{TOLERANCE, Vec3};
 use crate::scripting::events::{EventData, Queued};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
@@ -364,10 +364,6 @@ pub fn template_name(saved: &str) -> &str {
     }
 }
 
-/// The tolerance a restored placeable's X and Y meet the .are's in: the float 1e-6 at 0x00B0D94C (Y, through
-/// `Math::IsWithinTolerance` 0x004EDDE0), the same value widened as the double at 0x00AE09B0 (X, inline at 0x0068359F).
-const ROOM_MATCH_TOLERANCE: f32 = 1e-6;
-
 /// Whether `b` lies within `tolerance` of `a`, the ends included, as `Math::IsWithinTolerance` (0x004EDDE0) compares on
 /// the x87 stack: `b <= a + tolerance` and `b >= a - tolerance`, the sums wider than a float.
 pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
@@ -376,14 +372,13 @@ pub(crate) fn within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
 }
 
 /// A restored placeable's rooms (RoomID1, RoomID2), which a save does not keep: those of the first placeable of the
-/// .are's PlaceableList (struct type 9) whose X and Y the restored one's are within tolerance of, whatever its
-/// template; (-1, -1) where none is (`CCArea::ReadPlaceableList` 0x00683380, its save branch, 0x0068354F-0x00683633).
-/// `file` is the .are's placeables' (X, Y) and rooms, in the list's order.
+/// .are's PlaceableList (struct type 9) whose X and Y the restored one's are within [`TOLERANCE`] of (Y against the
+/// float at 0x00B0D94C, through `Math::IsWithinTolerance` 0x004EDDE0; X against the double at 0x00AE09B0, inline at
+/// 0x0068359F: the same value), whatever its template; (-1, -1) where none is (`CCArea::ReadPlaceableList` 0x00683380,
+/// its save branch, 0x0068354F-0x00683633). `file` is the .are's placeables' (X, Y) and rooms, in the list's order.
 pub fn saved_placeable_rooms(at: Vec2, file: impl IntoIterator<Item = (Vec2, (i32, i32))>) -> (i32, i32) {
     file.into_iter()
-        .find(|(p, _)| {
-            within_tolerance(p.x, at.x, ROOM_MATCH_TOLERANCE) && within_tolerance(p.y, at.y, ROOM_MATCH_TOLERANCE)
-        })
+        .find(|(p, _)| within_tolerance(p.x, at.x, TOLERANCE as f32) && within_tolerance(p.y, at.y, TOLERANCE as f32))
         .map_or((-1, -1), |(_, rooms)| rooms)
 }
 

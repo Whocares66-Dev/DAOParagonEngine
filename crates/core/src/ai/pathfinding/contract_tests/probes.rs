@@ -58,7 +58,7 @@ fn a_spot_is_refused_when_its_diagonal_meets_a_creatures_disc() {
 }
 
 /// If a segment's ends lie within 1e-6 of each other in x and in y, then the area shall immediately answer it clear of
-/// every creature. [IsSegmentClearOfCreatures 0x0073D780: 0x0073D7A7-0x0073D7EF, the double 1e-6 at 0x00AE09B0]
+/// every creature. [IsSegmentClearOfCreatures 0x0073D780: 0x0073D7A7-0x0073D7EF, the double at 0x00AE09B0]
 #[test]
 fn a_segment_of_no_length_is_clear_of_every_creature() {
     struct Ends {

@@ -167,7 +167,8 @@ fn follow(remaining: f32) -> FollowPathInput<'static> {
 }
 
 /// When the distance left to the path's end falls under the stop clip's travel left plus 1e-6, the movement controller
-/// shall begin its stop in that update. [FollowPath 0x00A64350: 0x00A6436B, 0x00A6438D, 0x00A643D5; STOP_BAND_EPSILON]
+/// shall begin its stop in that update. [FollowPath 0x00A64350: 0x00A6436B, 0x00A6438D, 0x00A643D5; the double at
+/// 0x00AE09B0]
 #[test]
 fn the_stop_begins_where_the_stop_clip_would_carry_the_mover_to_the_end() {
     struct Case {
@@ -191,6 +192,9 @@ fn the_stop_begins_where_the_stop_clip_would_carry_the_mover_to_the_end() {
         Case { name: "a NaN distance", remaining: f32::NAN, guard: Some(0.01), travel_left: 0.1, stops: false },
         Case { name: "nothing counted, under the millionth", remaining: 0.5e-6, guard: None, travel_left: 0.0, stops: true },
         Case { name: "nothing counted, over the millionth", remaining: 2e-6, guard: None, travel_left: 0.0, stops: false },
+        // The millionth is the double at 0x00AE09B0, the float 1e-6 widened: that float left is not under it (the
+        // double 1e-6 would stop).
+        Case { name: "nothing counted, the float millionth", remaining: 1e-6, guard: None, travel_left: 0.0, stops: false },
     ];
     for case in cases {
         let f = follow_path(FollowPathInput {

@@ -21,7 +21,7 @@
 
 use crate::ai::pathfinding::Mover;
 use crate::ai::pathfinding::grid::WalkGrid;
-use crate::math::Vec3;
+use crate::math::{TOLERANCE, Vec3};
 
 /// The octile run's tolerance in metres (the double at 0x00AE7FE8).
 pub const TOLERANCE: f32 = 0.25;
@@ -42,10 +42,6 @@ const COLLINEAR_CROSS: f64 = 0.01;
 /// path is sparse", b26d38b). Not the mover's size, which is the straight walk's wide test alone (+0xC4, 0x00A4BC2D).
 const SMOOTH_SIZE: f32 = 2.0;
 
-/// How near two legs of [`distance_2d`] must be to count as equal, or a leg as nothing: the double at 0x00AE09B0, a
-/// float's 1e-6 widened, added to and taken off a leg (0x00A4BF6F).
-const DISTANCE_2D_TOLERANCE: f64 = 1e-6_f32 as f64;
-
 /// The most points the corner pass's W.3C may lead the follower's next waypoint W.44 before the pass is taken as
 /// settled: the immediate of `CMP EDX, 5; JG` at 0x00A4BA7C in `Pathfinding::Pathfinder::ShouldCollapseTail`
 /// (0x00A4BA70).
@@ -56,15 +52,16 @@ const CORNER_LEAD: i64 = 5;
 /// `Pathfinding::Pathfinder::CanCornerPass` (0x00A4C580).
 const WINDOW_LEAD: i64 = 2;
 
-/// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within
-/// [`DISTANCE_2D_TOLERANCE`] give the diagonal `dx * sqrt(2)` (sqrt of the double 2.0 at 0x00AE7108, kept as a float);
-/// a leg within it of nothing gives the other leg; otherwise the square root of the sum of the squares.
+/// `Pathfinding::Distance2D` (0x00A4BF00): the length from `a` to `b` in x and y. Legs equal within [`TOLERANCE`] (the
+/// double at 0x00AE09B0, added to and taken off a leg at 0x00A4BF6F) give the diagonal `dx * sqrt(2)` (sqrt of the
+/// double 2.0 at 0x00AE7108, kept as a float); a leg within it of nothing gives the other leg; otherwise the square
+/// root of the sum of the squares.
 pub fn distance_2d(a: Vec3, b: Vec3) -> f32 {
     let (dx, dy) = ((a.x - b.x).abs(), (a.y - b.y).abs());
     // `lo - tol <= hi <= lo + tol`, false for a NaN as the exe's unordered compares fall through (0x00A4BF82-0x00A4BFE9).
     let near = |lo: f32, hi: f32| {
         let (lo, hi) = (f64::from(lo), f64::from(hi));
-        hi <= lo + DISTANCE_2D_TOLERANCE && lo - DISTANCE_2D_TOLERANCE <= hi
+        hi <= lo + TOLERANCE && lo - TOLERANCE <= hi
     };
     if near(dx, dy) {
         dx * std::f32::consts::SQRT_2
@@ -690,7 +687,7 @@ mod tests {
             distance: f32,
         }
         // Half the legs' tolerance 1e-6 (0x00AE09B0).
-        let half = 1e-6_f32 / 2.0;
+        let half = TOLERANCE as f32 / 2.0;
         let root2 = std::f32::consts::SQRT_2;
         let (dx, dy) = (1.0_f32, 1.000_01_f32);
         let unequal = (dx * dx + dy * dy).sqrt();

@@ -28,9 +28,25 @@ mod vec3;
 pub mod vec4;
 
 pub use mat4::Mat4;
-pub use quat::{
-    FROM_TO_DOT_OFFSET, FROM_TO_HALF, FROM_TO_OPPOSITE_DOT, FROM_TO_OPPOSITE_TOLERANCE, QUAT_NORMALIZE_MIN_SQUARED,
-    Quat, SLERP_NEAR,
-};
+pub use quat::{FROM_TO_DOT_OFFSET, FROM_TO_HALF, FROM_TO_OPPOSITE_DOT, QUAT_NORMALIZE_MIN_SQUARED, Quat};
 pub use vec2::Vec2;
 pub use vec3::{NO_DIRECTION_SQUARED, NORMALIZE_MIN_LENGTH_SQUARED, Vec3};
+
+/// The exe's tolerance of a near-equality, the float 1e-6 (`BD 37 86 35`, 9.999999974752427e-7) widened: the double at
+/// 0x00AE09B0, whose bytes `00 00 00 A0 F7 C6 B0 3E` are that float's, not the double 1e-6's. Its readers add it to or
+/// take it off a value on the x87 stack and cite their instructions (`IsRunSpeed`, `ComputePlayRate`, `FollowPath`,
+/// `Quaternion::FromTo` and `SlerpImpl`, `Animation::BlendLength`, the walk smoothing's legs,
+/// `IsSegmentClearOfCreatures`, `GetSafeLocation`). Readers that load the same value as a float (0x00B596B8,
+/// 0x00B59720, 0x00B59AB8 and its negation at 0x00B0F380, 0x00B0D94C) take it `as f32`.
+pub const TOLERANCE: f64 = 1e-6_f32 as f64;
+
+#[cfg(test)]
+mod tests {
+    /// The double at 0x00AE09B0 is the float 1e-6 widened, not the double 1e-6.
+    #[test]
+    fn tolerance_is_the_double_at_0x00ae09b0() {
+        assert_eq!(super::TOLERANCE.to_bits(), 0x3EB0_C6F7_A000_0000);
+        assert_ne!(super::TOLERANCE, 1e-6);
+        assert_eq!(super::TOLERANCE as f32, 1e-6_f32);
+    }
+}

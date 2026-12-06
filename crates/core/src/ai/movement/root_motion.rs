@@ -229,7 +229,7 @@ impl<C: GobClip> RootMotion<C> {
     /// less, equal or unordered take the base, so a NaN scale (a start's angle of a zero aim, `start_row`) frames by the base.
     fn set_yaw_scale(&mut self, scale: f32) {
         self.yaw_scale = scale;
-        if (scale - 1.0).abs() > super::transition::EPSILON {
+        if (scale - 1.0).abs() > crate::math::TOLERANCE as f32 {
             if let Some(clip) = self.clip.as_ref() {
                 let end = rotation_ms(clip, length_ms(clip));
                 self.frame = scaled(end, scale - 1.0) * self.base;
@@ -1295,7 +1295,7 @@ mod tests {
     /// within the epsilon of 1 not made 1.
     #[test]
     fn set_yaw_scale_0x00a65d10_keeps_the_scale_given() {
-        let near_one = 1.0 + super::super::transition::EPSILON / 2.0;
+        let near_one = 1.0 + crate::math::TOLERANCE as f32 / 2.0;
         for scale in [2.0, 0.5, near_one] {
             let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, Vec3::Y, 1.0, scale, 1.0);
             assert_eq!(motion.yaw_scale, scale);
@@ -1306,7 +1306,7 @@ mod tests {
     /// the base, though the clip turns.
     #[test]
     fn set_yaw_scale_0x00a65d10_frames_by_the_base_within_the_epsilon_of_one() {
-        let near_one = 1.0 + super::super::transition::EPSILON / 2.0;
+        let near_one = 1.0 + crate::math::TOLERANCE as f32 / 2.0;
         let motion = RootMotion::start(quarter_turn(), Vec3::ZERO, -Vec3::X, 1.0, near_one, 1.0);
         assert_eq!(motion.frame, motion.base);
     }

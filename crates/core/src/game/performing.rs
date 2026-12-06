@@ -16,7 +16,7 @@ use crate::game::swing::AIM;
 use crate::game::swing::AIM_LOOP;
 use crate::game::swing::FIRE;
 use crate::game::swing::WITHDRAW;
-use crate::math::Vec3;
+use crate::math::{TOLERANCE, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
 use std::collections::{HashMap, HashSet};
@@ -234,17 +234,15 @@ pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
 pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
 pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
-/// How near a blend must be to a code for `Animation::BlendLength` to take it as that code: the double at 0x00AE09B0,
-/// whose bytes `00 00 00 A0 F7 C6 B0 3E` are the float 1e-6 widened (9.999999974752427e-7), not the double 1e-6.
-const BLEND_CODE_NEAR: f64 = 1.0e-6_f32 as f64;
 
 /// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
-/// step `step_ms`. A code within [`BLEND_CODE_NEAR`] of -2.0 (the double at 0x00AF2660) fades over 0x14 per cent of the
-/// step; one within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at 0x0069504C); any other
-/// code over 0x14 per cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a hundred the exe makes as
-/// `imul 0x51EB851F; sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as Rust's does.
+/// step `step_ms`. A code within [`TOLERANCE`] (the double at 0x00AE09B0) of -2.0 (the double at 0x00AF2660) fades over
+/// 0x14 per cent of the step; one within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at
+/// 0x0069504C); any other code over 0x14 per cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a
+/// hundred the exe makes as `imul 0x51EB851F; sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as
+/// Rust's does.
 pub fn blend_length(step_ms: i32, code: f32) -> i32 {
-    let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= BLEND_CODE_NEAR;
+    let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= TOLERANCE;
     // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
     let percent = if !near(BLEND_CODE_FIFTH) && near(BLEND_CODE_TWENTIETH) {
         0x5
@@ -2082,18 +2080,16 @@ mod tests {
     }
 
     /// `Animation::BlendLength` (0x00694FE0):
-    /// - a blend within `BLEND_CODE_NEAR` of -2.0, the bounds inclusive (the compares at 0x00694FF9 and 0x00695006),
+    /// - a blend within `TOLERANCE` of -2.0, the bounds inclusive (the compares at 0x00694FF9 and 0x00695006),
     ///   fades over 20 per cent (`mov ecx, 0x14` at 0x00694FE4);
-    /// - 0x00695036 and 0x00695043: a blend within `BLEND_CODE_NEAR` of -3.0, the bounds inclusive, fades over 5 per
+    /// - 0x00695036 and 0x00695043: a blend within `TOLERANCE` of -3.0, the bounds inclusive, fades over 5 per
     ///   cent (`mov ecx, 0x5` at 0x0069504C);
-    /// - any blend that is neither code fades over 20 per cent: -3.0 off by more than `BLEND_CODE_NEAR` (5 × 2^-22 ≈
+    /// - any blend that is neither code fades over 20 per cent: -3.0 off by more than `TOLERANCE` (5 × 2^-22 ≈
     ///   1.2e-6) is not -3.0, and other values take the 0x14 left in ECX;
     /// - a NaN blend: every compare is unordered, the -3.0 test's last (`TEST AH,1; JNZ` at 0x0069504A) jumps to the
     ///   20.
     #[test]
     fn blend_length_0x00694fe0_gives_5_per_cent_near_minus_3_else_20() {
-        // The double's bytes at 0x00AE09B0.
-        assert_eq!(BLEND_CODE_NEAR.to_bits(), 0x3EB0_C6F7_A000_0000);
         for (blend, ms) in [
             (BLEND_CODE_FIFTH, 200),
             // 4 × 2^-22 ≈ 9.5e-7 below, 8 × 2^-23 ≈ 9.5e-7 above: within.
