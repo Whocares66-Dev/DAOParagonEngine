@@ -556,16 +556,11 @@ fn the_handler_finds_the_set_already_changed() {
         });
     };
     // The handler prints the event's type, then IsPerceiving(OBJECT_SELF, GetEventObject(ev, 0)).
+    #[rustfmt::skip]
     let mut ops = vec![
         Op::Const(I(0)),
-        Op::Action {
-            command: GET_CURRENT_EVENT,
-            args: 0,
-        },
-        Op::Action {
-            command: GET_EVENT_TYPE,
-            args: 1,
-        },
+        Op::Action { command: GET_CURRENT_EVENT, args: 0 },
+        Op::Action { command: GET_EVENT_TYPE, args: 1 },
     ];
     print(&mut ops);
     ops.extend([

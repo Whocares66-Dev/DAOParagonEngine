@@ -557,25 +557,11 @@ struct Kept {
 /// unpause alone]
 #[test]
 fn only_an_unpause_made_clears_the_tutorial_controls_pause() {
+    #[rustfmt::skip]
     let rows = [
-        Kept {
-            name: "a pause",
-            paused_before: false,
-            training: 0,
-            ask: true,
-        },
-        Kept {
-            name: "an unpause a training mode refuses",
-            paused_before: true,
-            training: 1,
-            ask: false,
-        },
-        Kept {
-            name: "an unpause of a running game",
-            paused_before: false,
-            training: 0,
-            ask: false,
-        },
+        Kept { name: "a pause", paused_before: false, training: 0, ask: true },
+        Kept { name: "an unpause a training mode refuses", paused_before: true, training: 1, ask: false },
+        Kept { name: "an unpause of a running game", paused_before: false, training: 0, ask: false },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -613,17 +599,10 @@ struct Leave {
 /// then `SetWorldClocksStopped(0)` at 0x006925F5]
 #[test]
 fn the_cutscene_modes_leave_starts_the_clocks_after_its_end_script() {
+    #[rustfmt::skip]
     let rows = [
-        Leave {
-            name: "to explore",
-            conversation_waits: false,
-            after: GameMode::Explore,
-        },
-        Leave {
-            name: "to a conversation waiting",
-            conversation_waits: true,
-            after: GameMode::Dialog,
-        },
+        Leave { name: "to explore", conversation_waits: false, after: GameMode::Explore },
+        Leave { name: "to a conversation waiting", conversation_waits: true, after: GameMode::Dialog },
     ];
     for row in rows {
         let mut w = bare_world();

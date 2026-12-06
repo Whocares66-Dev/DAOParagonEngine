@@ -75,42 +75,15 @@ struct Oriented {
 /// than 1e-3 held as east (1, 0, 0). [`SETORIENTATION` 0x00655340, `CCObject::SetOrientation` 0x00694CE0]
 #[test]
 fn set_orientation_holds_the_unit_vector_with_its_tilt() {
+    #[rustfmt::skip]
     let rows = [
-        Oriented {
-            name: "tilted",
-            given: Vec3::new(0.0, 3.0, 4.0),
-            held: Vec3::new(0.0, 0.6, 0.8),
-        },
-        Oriented {
-            name: "flat",
-            given: Vec3::new(3.0, 4.0, 0.0),
-            held: Vec3::new(0.6, 0.8, 0.0),
-        },
-        Oriented {
-            name: "vertical, kept",
-            given: Vec3::new(0.0, 0.0, -2.0),
-            held: Vec3::new(0.0, 0.0, -1.0),
-        },
-        Oriented {
-            name: "none: east",
-            given: Vec3::ZERO,
-            held: Vec3::X,
-        },
-        Oriented {
-            name: "half a millimetre: east",
-            given: Vec3::new(0.0, 5e-4, 0.0),
-            held: Vec3::X,
-        },
-        Oriented {
-            name: "half a millimetre down: east",
-            given: Vec3::new(0.0, 0.0, -5e-4),
-            held: Vec3::X,
-        },
-        Oriented {
-            name: "two millimetres: its direction",
-            given: Vec3::new(0.0, 2e-3, 0.0),
-            held: Vec3::Y,
-        },
+        Oriented { name: "tilted", given: Vec3::new(0.0, 3.0, 4.0), held: Vec3::new(0.0, 0.6, 0.8) },
+        Oriented { name: "flat", given: Vec3::new(3.0, 4.0, 0.0), held: Vec3::new(0.6, 0.8, 0.0) },
+        Oriented { name: "vertical, kept", given: Vec3::new(0.0, 0.0, -2.0), held: Vec3::new(0.0, 0.0, -1.0) },
+        Oriented { name: "none: east", given: Vec3::ZERO, held: Vec3::X },
+        Oriented { name: "half a millimetre: east", given: Vec3::new(0.0, 5e-4, 0.0), held: Vec3::X },
+        Oriented { name: "half a millimetre down: east", given: Vec3::new(0.0, 0.0, -5e-4), held: Vec3::X },
+        Oriented { name: "two millimetres: its direction", given: Vec3::new(0.0, 2e-3, 0.0), held: Vec3::Y },
     ];
     for row in rows {
         let (mut w, area) = world();

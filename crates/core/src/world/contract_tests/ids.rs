@@ -109,33 +109,16 @@ struct Range {
 /// `AddObject` 0x004D6760]
 #[test]
 fn an_id_is_of_the_pool_whose_range_holds_it() {
+    #[rustfmt::skip]
     let rows = [
         Range { id: 1, pool: 0 },
-        Range {
-            id: 0x3FFF_FFFF,
-            pool: 0,
-        },
-        Range {
-            id: 0x4000_0000,
-            pool: 1,
-        },
-        Range {
-            id: 0x7FFF_FFFF,
-            pool: 1,
-        },
-        Range {
-            id: 0x8000_0000,
-            pool: 2,
-        },
-        Range {
-            id: 0xFFFF_FFFE,
-            pool: 2,
-        },
+        Range { id: 0x3FFF_FFFF, pool: 0 },
+        Range { id: 0x4000_0000, pool: 1 },
+        Range { id: 0x7FFF_FFFF, pool: 1 },
+        Range { id: 0x8000_0000, pool: 2 },
+        Range { id: 0xFFFF_FFFE, pool: 2 },
         Range { id: 0, pool: 1 },
-        Range {
-            id: OBJECT_INVALID,
-            pool: 1,
-        },
+        Range { id: OBJECT_INVALID, pool: 1 },
     ];
     for row in rows {
         assert_eq!(fresh_ids().pool_of(row.id), row.pool, "{:#x}", row.id);

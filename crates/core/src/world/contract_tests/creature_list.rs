@@ -97,27 +97,12 @@ fn a_placed_objects_template_and_tag_stand_for_each_other() {
         tag: &'static str,
         made: (&'static str, &'static str),
     }
+    #[rustfmt::skip]
     let rows = [
-        Names {
-            template: "",
-            tag: "wp",
-            made: ("wp", "wp"),
-        },
-        Names {
-            template: "utc",
-            tag: "",
-            made: ("utc", "utc"),
-        },
-        Names {
-            template: "utc",
-            tag: "tag",
-            made: ("utc", "tag"),
-        },
-        Names {
-            template: "pre200cr_wolf",
-            tag: "pre200cr_wolf_t12",
-            made: ("pre200cr_wolf", "pre200cr_wolf_t12"),
-        },
+        Names { template: "", tag: "wp", made: ("wp", "wp") },
+        Names { template: "utc", tag: "", made: ("utc", "utc") },
+        Names { template: "utc", tag: "tag", made: ("utc", "tag") },
+        Names { template: "pre200cr_wolf", tag: "pre200cr_wolf_t12", made: ("pre200cr_wolf", "pre200cr_wolf_t12") },
     ];
     for row in rows {
         let (template, tag) = crate::world::area::names(row.template, row.tag);

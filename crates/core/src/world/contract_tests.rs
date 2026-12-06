@@ -1292,16 +1292,14 @@ pub(super) fn activation_clip_lengths() -> crate::test_support::Clips {
 /// left beneath: what the stack holds after.
 pub(super) fn set_object_active(w: &mut World, o: u32, active: bool, animation: i32, vfx: i32) -> Vec<Value> {
     use crate::scripting::machine::{Machine, Op};
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(Value::Int(9)),
         Op::Const(Value::Int(vfx)),
         Op::Const(Value::Int(animation)),
         Op::Const(Value::Int(active.into())),
         Op::Const(Value::Object(o)),
-        Op::Action {
-            command: crate::scripting::commands::names::SET_OBJECT_ACTIVE,
-            args: 4,
-        },
+        Op::Action { command: crate::scripting::commands::names::SET_OBJECT_ACTIVE, args: 4 },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));
@@ -1626,13 +1624,11 @@ pub(super) fn owner_of(w: &World, a: u32) -> u32 {
 /// failure.
 pub(super) fn get_name_strref(w: &mut World, cell: Value) -> Result<Vec<Value>, String> {
     use crate::scripting::machine::{Machine, Op};
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(Value::Int(5)),
         Op::Const(cell),
-        Op::Action {
-            command: crate::scripting::commands::names::GET_NAME_STRREF,
-            args: 1,
-        },
+        Op::Action { command: crate::scripting::commands::names::GET_NAME_STRREF, args: 1 },
         Op::Retn,
     ];
     let script = Arc::new(Script::assemble("test", ops));

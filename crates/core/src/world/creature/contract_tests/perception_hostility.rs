@@ -300,13 +300,11 @@ fn a_change_in_an_earlier_turn_is_announced_by_a_later_turn_of_the_same_frame() 
     queue_command(&mut w, a, crate::game::commands::WAIT);
     w.start_next(a, &crate::game::NoTables);
     w.complete(&crate::game::NoTables, a, crate::game::commands::SUCCESSFUL);
+    #[rustfmt::skip]
     let ops = vec![
         Op::Const(I(2)),
         Op::Const(O(a)),
-        Op::Action {
-            command: SET_GROUP_ID,
-            args: 2,
-        },
+        Op::Action { command: SET_GROUP_ID, args: 2 },
         Op::Retn,
     ];
     let handler = Handler(std::sync::Arc::new(Script::assemble("a_handler", ops)));

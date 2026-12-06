@@ -143,19 +143,10 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
         ..crate::test_support::Collision::default()
     };
     // (case, into another area with an appearance and the snap's host, the place given, where it ends)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "moved within its area onto the trigger",
-            false,
-            Vec3::new(5.0, 0.0, 0.0),
-            Vec3::new(5.0, 0.0, 0.0),
-        ),
-        (
-            "snapped from outside onto the trigger",
-            true,
-            Vec3::new(5.0, 0.0, 0.0),
-            SAFE_SPOT,
-        ),
+        ("moved within its area onto the trigger", false, Vec3::new(5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0)),
+        ("snapped from outside onto the trigger", true, Vec3::new(5.0, 0.0, 0.0), SAFE_SPOT),
     ];
     for (case, snapped, given, ends) in cases {
         let mut p = places();

@@ -62,28 +62,11 @@ struct BuiltIn {
 /// 0x00686CDA, 0x00686CDE, 0x00686CFC; `GetCreatureById` 0x005D58C0]
 #[test]
 fn the_tree_holds_every_creature_in_a_room_dead_or_inactive_too() {
+    #[rustfmt::skip]
     let rows = [
-        BuiltIn {
-            name: "dead: built in",
-            dead: true,
-            active: true,
-            roomless: false,
-            order: [0, 1],
-        },
-        BuiltIn {
-            name: "inactive: built in",
-            dead: false,
-            active: false,
-            roomless: false,
-            order: [0, 1],
-        },
-        BuiltIn {
-            name: "in no room: left out",
-            dead: false,
-            active: true,
-            roomless: true,
-            order: [1, 0],
-        },
+        BuiltIn { name: "dead: built in", dead: true, active: true, roomless: false, order: [0, 1] },
+        BuiltIn { name: "inactive: built in", dead: false, active: false, roomless: false, order: [0, 1] },
+        BuiltIn { name: "in no room: left out", dead: false, active: true, roomless: true, order: [1, 0] },
     ];
     for row in rows {
         let (mut w, _, here) = tree_area();
@@ -130,37 +113,13 @@ struct Flags {
 /// 2 0x0067A329; `SpatialQueryNode` 0x00685B50: 0x00685B84..0x00685B92]
 #[test]
 fn a_creature_is_met_only_if_alive_and_active_at_the_last_build() {
+    #[rustfmt::skip]
     let rows = [
-        Flags {
-            name: "alive and active",
-            built: (false, true),
-            asked: (false, true),
-            met: true,
-        },
-        Flags {
-            name: "dead at the build, revived since",
-            built: (true, true),
-            asked: (false, true),
-            met: false,
-        },
-        Flags {
-            name: "inactive at the build",
-            built: (false, false),
-            asked: (false, true),
-            met: false,
-        },
-        Flags {
-            name: "died since the build",
-            built: (false, true),
-            asked: (true, true),
-            met: true,
-        },
-        Flags {
-            name: "deactivated since the build",
-            built: (false, true),
-            asked: (false, false),
-            met: true,
-        },
+        Flags { name: "alive and active", built: (false, true), asked: (false, true), met: true },
+        Flags { name: "dead at the build, revived since", built: (true, true), asked: (false, true), met: false },
+        Flags { name: "inactive at the build", built: (false, false), asked: (false, true), met: false },
+        Flags { name: "died since the build", built: (false, true), asked: (true, true), met: true },
+        Flags { name: "deactivated since the build", built: (false, true), asked: (false, false), met: true },
     ];
     for row in rows {
         let (mut w, _, here) = tree_area();
@@ -334,67 +293,20 @@ struct Bit {
 /// 0x0067B8BF, 0x0067B8C4..0x0067B8EE]
 #[test]
 fn a_rooms_mask_is_its_one_bit_of_128() {
+    #[rustfmt::skip]
     let rows = [
-        Bit {
-            name: "room 0",
-            room: 0,
-            bit: Some(0),
-        },
-        Bit {
-            name: "room 31",
-            room: 31,
-            bit: Some(31),
-        },
-        Bit {
-            name: "room 63, the low half's last",
-            room: 63,
-            bit: Some(63),
-        },
-        Bit {
-            name: "room 64, the high half's first",
-            room: 64,
-            bit: Some(64),
-        },
-        Bit {
-            name: "room 127",
-            room: 127,
-            bit: Some(127),
-        },
-        Bit {
-            name: "no room, -1",
-            room: -1,
-            bit: None,
-        },
-        Bit {
-            name: "the layout chunk, -3",
-            room: crate::world::rooms::LAYOUT_CHUNK,
-            bit: None,
-        },
-        Bit {
-            name: "-2",
-            room: -2,
-            bit: None,
-        },
-        Bit {
-            name: "i32::MIN",
-            room: i32::MIN,
-            bit: None,
-        },
-        Bit {
-            name: "128",
-            room: 128,
-            bit: None,
-        },
-        Bit {
-            name: "200",
-            room: 200,
-            bit: None,
-        },
-        Bit {
-            name: "i32::MAX",
-            room: i32::MAX,
-            bit: None,
-        },
+        Bit { name: "room 0", room: 0, bit: Some(0) },
+        Bit { name: "room 31", room: 31, bit: Some(31) },
+        Bit { name: "room 63, the low half's last", room: 63, bit: Some(63) },
+        Bit { name: "room 64, the high half's first", room: 64, bit: Some(64) },
+        Bit { name: "room 127", room: 127, bit: Some(127) },
+        Bit { name: "no room, -1", room: -1, bit: None },
+        Bit { name: "the layout chunk, -3", room: crate::world::rooms::LAYOUT_CHUNK, bit: None },
+        Bit { name: "-2", room: -2, bit: None },
+        Bit { name: "i32::MIN", room: i32::MIN, bit: None },
+        Bit { name: "128", room: 128, bit: None },
+        Bit { name: "200", room: 200, bit: None },
+        Bit { name: "i32::MAX", room: i32::MAX, bit: None },
     ];
     for row in rows {
         let want = RoomMask(row.bit.map_or(0, |b| 1u128 << b));

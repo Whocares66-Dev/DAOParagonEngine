@@ -185,31 +185,12 @@ struct Built {
 #[test]
 fn a_lists_area_is_made_under_the_saved_id_its_entrys_or_the_next_free() {
     let no_id = crate::world::transition::NO_AREA_ID;
+    #[rustfmt::skip]
     let rows = [
-        Built {
-            name: "the entry's id",
-            entry: Some(700),
-            saved: None,
-            asked: Some(700),
-        },
-        Built {
-            name: "the save's id over the entry's",
-            entry: Some(700),
-            saved: Some(900),
-            asked: Some(900),
-        },
-        Built {
-            name: "an entry of id 0xFFFFFFFF",
-            entry: Some(no_id),
-            saved: None,
-            asked: None,
-        },
-        Built {
-            name: "an entry of no id",
-            entry: None,
-            saved: None,
-            asked: None,
-        },
+        Built { name: "the entry's id", entry: Some(700), saved: None, asked: Some(700) },
+        Built { name: "the save's id over the entry's", entry: Some(700), saved: Some(900), asked: Some(900) },
+        Built { name: "an entry of id 0xFFFFFFFF", entry: Some(no_id), saved: None, asked: None },
+        Built { name: "an entry of no id", entry: None, saved: None, asked: None },
     ];
     for row in rows {
         let mut w = bare_world();

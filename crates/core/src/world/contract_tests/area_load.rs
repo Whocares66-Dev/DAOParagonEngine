@@ -103,27 +103,12 @@ struct Controlled {
 /// 0x006C931A; `CScriptEvent` 0x0069BB03]
 #[test]
 fn the_load_events_come_from_the_controlled_creature() {
+    #[rustfmt::skip]
     let rows = [
-        Controlled {
-            name: "the hero",
-            selection: &[0],
-            creator: Some(0),
-        },
-        Controlled {
-            name: "a member controlled, not the hero",
-            selection: &[1, 0],
-            creator: Some(1),
-        },
-        Controlled {
-            name: "an id of nothing",
-            selection: &[2],
-            creator: None,
-        },
-        Controlled {
-            name: "nobody selected",
-            selection: &[],
-            creator: None,
-        },
+        Controlled { name: "the hero", selection: &[0], creator: Some(0) },
+        Controlled { name: "a member controlled, not the hero", selection: &[1, 0], creator: Some(1) },
+        Controlled { name: "an id of nothing", selection: &[2], creator: None },
+        Controlled { name: "nobody selected", selection: &[], creator: None },
     ];
     for row in rows {
         for saved in [false, true] {
