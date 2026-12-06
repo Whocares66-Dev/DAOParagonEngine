@@ -546,8 +546,8 @@ mod tests {
     use crate::conversation::cutscene::step;
     use crate::conversation::cutscene::tests_support::near_turn;
 
-    /// Fixture: a spoken line of the cut's first actor, as made, its file stop `file_stop`.
-    fn line_actor(start: f32, file_stop: f32) -> step::Actor {
+    /// Fixture: an action of `kind` of the cut's first actor, as made, its file stop `file_stop`.
+    fn made_actor(kind: ActionKind, start: f32, file_stop: f32) -> step::Actor {
         step::Actor {
             id: 1,
             origin_position: Vec3::ZERO,
@@ -556,128 +556,73 @@ mod tests {
             previous_pose: None,
             camera_target: None,
             actions: vec![step::Action {
-                kind_type: ActionKind::SpeakLine as u8,
+                kind_type: kind as u8,
                 start,
-                stop: made_stop(ActionKind::SpeakLine as u8, file_stop),
+                stop: made_stop(kind as u8, file_stop),
                 text: 7,
                 ..Default::default()
             }],
         }
     }
 
-    /// FSTP [ESI+0x8] at 0x007DC3EC: a spoken line's stop is the constructor's 1e10, whatever the file wrote; `Action::Action`
-    /// (0x007DA530) leaves the file's stop on every other kind.
+    /// A spoken line's and a face's stop is the constructor's 1e10, whatever the file wrote (FSTP [ESI+0x8] at 0x007DC3EC,
+    /// and at 0x007DD367), a line with NoVOIngame too (the jump past the voice, JNZ 0x007DC3DF at 0x007DC2E3, lands on the
+    /// FLD of the stop); `Action::Action` (0x007DA530) leaves the file's stop on every other kind, a movie's included
+    /// (`ActionPlayMovie::ActionPlayMovie` 0x007DCF20 writes nothing to +0x8).
     #[test]
-    fn action_speak_line_0x007dc0d0_a_line_keeps_1e10_whatever_the_file_wrote() {
-        for file_stop in [0.0, 2.0, 30.0] {
-            assert_eq!(made_stop(ActionKind::SpeakLine as u8, file_stop), MADE_STOP);
+    fn action_speak_line_0x007dc0d0_and_animate_face_0x007dd1b0_keep_1e10_whatever_the_file_wrote() {
+        for kind in [ActionKind::SpeakLine, ActionKind::AnimateFace] {
+            for file_stop in [0.0, 2.0, 30.0] {
+                assert_eq!(made_stop(kind as u8, file_stop), MADE_STOP, "{kind:?}");
+            }
         }
         for kind in [ActionKind::PlayAnimation, ActionKind::Sound, ActionKind::PlayMovie] {
-            assert_eq!(made_stop(kind as u8, 2.0), 2.0);
+            assert_eq!(made_stop(kind as u8, 2.0), 2.0, "{kind:?}");
         }
     }
 
-    /// The jump past the voice (JNZ 0x007DC3DF at 0x007DC2E3) lands on the FLD of the stop: a line with NoVOIngame asks for no
-    /// voice yet still keeps the 1e10 stop, which takes no part of the voice.
+    /// 0x007DC2E3: NoVOIngame (field 5565) set skips the event; clear, a line with a Text and a bank asks for its voice. A
+    /// line with no Text field (JZ at 0x007DC312) builds no event name, so no instance is made (0x007DC33D).
     #[test]
-    fn action_speak_line_0x007dc0d0_a_line_with_no_voice_in_game_still_keeps_1e10() {
-        assert!(!action_speak_line_voice(7, "vo_bank", true));
-        assert_eq!(made_stop(ActionKind::SpeakLine as u8, 2.0), MADE_STOP);
-    }
-
-    /// 0x007DC2E3: NoVOIngame (field 5565) set skips the event; clear, a line with a Text and a bank asks for its voice.
-    #[test]
-    fn action_speak_line_0x007dc0d0_no_voice_in_game_asks_for_no_voice() {
-        assert!(!action_speak_line_voice(7, "vo_bank", true));
+    fn action_speak_line_0x007dc0d0_asks_for_a_voice_only_with_text_and_in_game_voice() {
         assert!(action_speak_line_voice(7, "vo_bank", false));
-    }
-
-    /// JZ at 0x007DC312: a line with no Text field builds no event name, so no instance is made (0x007DC33D).
-    #[test]
-    fn action_speak_line_0x007dc0d0_a_line_with_no_text_asks_for_no_voice() {
+        assert!(!action_speak_line_voice(7, "vo_bank", true));
         assert!(!action_speak_line_voice(u32::MAX, "vo_bank", false));
         assert!(!action_speak_line_voice(u32::MAX, "vo_bank", true));
     }
 
-    /// The made stop with `ActionSpeakLine::Update`'s gate ([`player::starts`]): a line whose file stop lies before its start
-    /// would never be live, yet with the constructor's stop it begins at its first run in the window, and is still live well
-    /// past where the file had it stop.
+    /// The made stop with `ActionSpeakLine::Update`'s and `ActionAnimateFace::Update`'s gates ([`player::starts`]): a line
+    /// or a face whose file stop lies before its start would never be live, yet with the constructor's stop it begins at
+    /// its first run in the window, and is still live well past where the file had it stop.
     #[test]
-    fn action_speak_line_0x007dc0d0_a_line_begins_whatever_its_file_stop() {
-        let actors = [line_actor(1.0, 0.5)];
-        let mut started = std::collections::HashSet::new();
-        assert_eq!(
-            player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started),
-            [player::Started::Line(0, 0)]
-        );
-        assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
+    fn a_line_or_a_face_begins_whatever_its_file_stop() {
+        for (kind, begun) in [
+            (ActionKind::SpeakLine, player::Started::Line(0, 0)),
+            (ActionKind::AnimateFace, player::Started::Face(0, 0)),
+        ] {
+            let actors = [made_actor(kind, 1.0, 0.5)];
+            let mut started = std::collections::HashSet::new();
+            assert_eq!(player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started), [begun]);
+            assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
+        }
     }
 
-    /// `CutscenePlayer::CollectStepTimes` (0x007DA0F0) reads each action's +0x8: a line's file stop, overwritten by the
-    /// constructor, is never one of the step's times, while another kind's stop is.
+    /// `CutscenePlayer::CollectStepTimes` (0x007DA0F0) reads each action's +0x8: a line's or a face's file stop, overwritten
+    /// by the constructor, is never one of the step's times, while another kind's stop is.
     #[test]
-    fn action_speak_line_0x007dc0d0_a_lines_file_stop_is_no_step_time() {
+    fn a_lines_or_a_faces_file_stop_is_no_step_time() {
         let made = |kind: ActionKind| (1.0, made_stop(kind as u8, 2.0));
-        let line = step_times([made(ActionKind::SpeakLine)], [], 1.5, 3.0);
-        assert_eq!(line, [3.0]);
-        let movie = step_times([made(ActionKind::PlayMovie)], [], 1.5, 3.0);
-        assert_eq!(movie, [2.0, 3.0]);
-    }
-
-    /// Fixture: a face of the cut's first actor, as made, its file stop `file_stop`.
-    fn face_actor(start: f32, file_stop: f32) -> step::Actor {
-        step::Actor {
-            id: 1,
-            origin_position: Vec3::ZERO,
-            origin_orientation: Quat::IDENTITY,
-            pose: None,
-            previous_pose: None,
-            camera_target: None,
-            actions: vec![step::Action {
-                kind_type: ActionKind::AnimateFace as u8,
-                start,
-                stop: made_stop(ActionKind::AnimateFace as u8, file_stop),
-                text: 7,
-                ..Default::default()
-            }],
+        for kind in [ActionKind::SpeakLine, ActionKind::AnimateFace] {
+            assert_eq!(step_times([made(kind)], [], 1.5, 3.0), [3.0], "{kind:?}");
         }
-    }
-
-    /// FSTP [ESI+0x8] at 0x007DD367: a face's stop is the constructor's 1e10, whatever the file wrote, as a spoken line's.
-    #[test]
-    fn action_animate_face_0x007dd1b0_a_face_keeps_1e10_whatever_the_file_wrote() {
-        for file_stop in [0.0, 2.0, 30.0] {
-            assert_eq!(made_stop(ActionKind::AnimateFace as u8, file_stop), MADE_STOP);
-        }
-        for kind in [ActionKind::PlayAnimation, ActionKind::Sound, ActionKind::PlayMovie] {
-            assert_eq!(made_stop(kind as u8, 2.0), 2.0);
-        }
-    }
-
-    /// The made stop with `ActionAnimateFace::Update`'s gate ([`player::starts`]): a face whose file stop lies before its
-    /// start would never be live, yet with the constructor's stop it begins at its first run in the window, and is still
-    /// live well past where the file had it stop.
-    #[test]
-    fn action_animate_face_0x007dd1b0_a_face_begins_whatever_its_file_stop() {
-        let actors = [face_actor(1.0, 0.5)];
-        let mut started = std::collections::HashSet::new();
-        assert_eq!(
-            player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started),
-            [player::Started::Face(0, 0)]
-        );
-        assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
-    }
-
-    /// `CutscenePlayer::CollectStepTimes` (0x007DA0F0) reads each action's +0x8: a face's file stop, overwritten by the
-    /// constructor, is never one of the step's times.
-    #[test]
-    fn action_animate_face_0x007dd1b0_a_faces_file_stop_is_no_step_time() {
-        let made = (1.0, made_stop(ActionKind::AnimateFace as u8, 2.0));
-        assert_eq!(step_times([made], [], 1.5, 3.0), [3.0]);
+        assert_eq!(step_times([made(ActionKind::PlayMovie)], [], 1.5, 3.0), [2.0, 3.0]);
     }
 
     /// `~ActionAnimateFace` 0x007D98D0 asks nothing of the face it stops (no test of the face between the player's fetch at
-    /// 0x007D990A and the CALL at 0x007D9932): the stop is decided by the player's two bytes alone, and is always made.
+    /// 0x007D990A and the CALL at 0x007D9932): the stop is decided by the player's two bytes alone, and is always made. Its
+    /// rest flag is never set (`PUSH 0x0` at 0x007D992E); the voice is stopped where the skipped byte +0x119 is clear
+    /// (`CMP [player+0x119], 0` / `SETZ CL`, 0x007D991E-0x007D992A); `CancelFadeOut` only where +0x1B4 is set, whatever
+    /// +0x119 (`CMP [player+0x1B4], 0` / `JZ` at 0x007D9944).
     #[test]
     fn action_animate_face_destructor_stops_whatever_face_by_the_players_bytes_alone() {
         for skipped in [false, true] {
@@ -695,26 +640,6 @@ mod tests {
         }
     }
 
-    /// `PUSH 0x0` at 0x007D992E: the stop's first argument, the rest flag, is never set by the destructor.
-    #[test]
-    fn action_animate_face_destructor_stops_with_rest_clear() {
-        for skipped in [false, true] {
-            for stop_on_release in [false, true] {
-                assert!(!action_animate_face_destructor(skipped, stop_on_release).rest);
-            }
-        }
-    }
-
-    /// `CMP [player+0x119], 0` / `SETZ CL` (0x007D991E-0x007D992A): the voice is stopped where the skipped byte is clear,
-    /// kept where it is set.
-    #[test]
-    fn action_animate_face_destructor_stops_the_voice_unless_skipped() {
-        assert!(action_animate_face_destructor(false, false).stop_voice);
-        assert!(!action_animate_face_destructor(true, false).stop_voice);
-        assert!(action_animate_face_destructor(false, true).stop_voice);
-        assert!(!action_animate_face_destructor(true, true).stop_voice);
-    }
-
     /// `~ActionSpeakLine` 0x007D9760: a cut skipped to its end (+0x1B4 set) frees its line's voice, one let go otherwise pins
     /// it to play out; its face is stopped as a face action's destructor stops it, whatever the bytes.
     #[test]
@@ -728,16 +653,6 @@ mod tests {
                     action_animate_face_destructor(played_through, stop_on_release)
                 );
             }
-        }
-    }
-
-    /// `CMP [player+0x1B4], 0` / `JZ` at 0x007D9944: `CancelFadeOut` only where +0x1B4 is set, whatever +0x119; the
-    /// skipped byte does not reach the fade.
-    #[test]
-    fn action_animate_face_destructor_cancels_the_fade_only_where_0x1b4_is_set() {
-        for skipped in [false, true] {
-            assert!(action_animate_face_destructor(skipped, true).cancel_fade);
-            assert!(!action_animate_face_destructor(skipped, false).cancel_fade);
         }
     }
 
@@ -791,7 +706,8 @@ mod tests {
     }
 
     /// The instance leaves the cut on both branches (`VectorRemoveValue` 0x007D91F4 before the +0x1B4 test, +0x28 zeroed
-    /// at 0x007D922E after either): the cut holds none after, the pinned ones too, so a second release stops nothing
+    /// at 0x007D922E after either), each action's destructor reading the same player's +0x1B4 (0x007D91FC), so a cut's
+    /// sounds are all stopped or all left playing: the cut holds none after, the pinned ones too, so a second release stops nothing
     /// and a later cut's release, with the byte set, does not reach a sound an earlier cut left playing.
     #[test]
     fn action_sound_destructor_takes_every_sound_off_the_cuts_list() {
@@ -805,18 +721,6 @@ mod tests {
         assert!(kept.is_empty(), "pinned: playing, but the cut's no more");
         kept.push((9, false)); // the next cut's sound
         assert_eq!(action_sound_destructor(&mut kept, true, |s| s.1), vec![(9, false)]);
-    }
-
-    /// One byte decides for all of a cut's sounds: each action's destructor reads the same player's +0x1B4 (0x007D91FC),
-    /// so a cut's sounds are all stopped or all left playing, never some of each.
-    #[test]
-    fn action_sound_destructor_decides_alike_for_every_sound() {
-        let mut kept = vec![(1u32, false), (2, false), (3, false), (4, false)];
-        let stopped = action_sound_destructor(&mut kept, true, |s| s.1);
-        assert!(stopped.len() == 4 && kept.is_empty());
-        let mut kept = vec![(1u32, false), (2, false), (3, false), (4, false)];
-        let stopped = action_sound_destructor(&mut kept, false, |s| s.1);
-        assert!(stopped.is_empty() && kept.is_empty());
     }
 
     /// `ActionMakeActiveCamera::Update` (0x007D11E0): an id of -1 (0x007D11E8) keeps the active camera, whatever it is.
@@ -913,27 +817,33 @@ mod tests {
         (w, object)
     }
 
-    /// 0x007D44E7, 0x007D44EC: a mapped creature's `IsActive` (0x00699FA0) is what `SetVisible` is given; an active creature
-    /// with no deactivation pending is set visible.
+    /// 0x007D44E7, 0x007D44EC: a mapped creature's `IsActive` (0x00699FA0) is what `SetVisible` is given: an active
+    /// creature with no deactivation pending is set visible, one whose active byte is clear (0x00699FA0 answers 0 at
+    /// 0x00699FA7) or with a deactivation pending (0x00699FA9) not. With nothing mapped (`GetMappedCreature` 0x007CDD10
+    /// none, 0x007D44DD), an object that is no creature (`GetCreatureById` 0x005D58C0's type test at 0x005D58EF) whatever
+    /// its activity, or an id of no object (0x005D58EA), the actor is set visible (0x007D44F7).
     #[test]
-    fn action_change_visibility_reset_0x007d44d0_an_active_creature_is_visible() {
-        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, false);
-        assert!(action_change_visibility_reset(&w, Some(c)));
-    }
-
-    /// 0x007D44E7: a mapped creature whose active byte is clear (0x00699FA0 answers 0 at 0x00699FA7) is set not visible.
-    #[test]
-    fn action_change_visibility_reset_0x007d44d0_an_inactive_creature_is_not_visible() {
-        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
-        assert!(!action_change_visibility_reset(&w, Some(c)));
-    }
-
-    /// 0x007D44E7 calls `IsActive` (0x00699FA0), which also asks the pending deactivation (0x00699FA9): an active creature
-    /// with one pending is set not visible.
-    #[test]
-    fn action_change_visibility_reset_0x007d44d0_a_pending_deactivation_is_not_visible() {
-        let (w, c) = reset_world(crate::world::state::object::ObjectType::Creature, true, true);
-        assert!(!action_change_visibility_reset(&w, Some(c)));
+    fn action_change_visibility_reset_0x007d44d0_is_a_mapped_creatures_activity() {
+        use crate::world::state::object::ObjectType::{Creature, Placeable};
+        for (kind, active, deactivating, visible) in [
+            (Creature, true, false, true),
+            (Creature, false, false, false),
+            (Creature, true, true, false),
+            (Placeable, false, false, true),
+            (Placeable, true, true, true),
+            (Placeable, true, false, true),
+        ] {
+            let (w, o) = reset_world(kind, active, deactivating);
+            assert_eq!(
+                action_change_visibility_reset(&w, Some(o)),
+                visible,
+                "{kind:?} {active} {deactivating}"
+            );
+        }
+        let (mut w, c) = reset_world(Creature, false, false);
+        assert!(action_change_visibility_reset(&w, None), "nothing mapped");
+        w.destroy(c);
+        assert!(action_change_visibility_reset(&w, Some(c)), "no object");
     }
 
     /// 0x007CFCA0 with a creature mapped (`GetMappedCreature` 0x007CDD10 non-null, 0x007CFCAE): the creature's appearance
@@ -1008,32 +918,6 @@ mod tests {
         assert_eq!(action_set_gore_update(&w, None, "", ""), None);
     }
 
-    /// 0x007D44DD, 0x007D44F7: with nothing mapped to the actor (`GetMappedCreature` 0x007CDD10 answers none) the actor is
-    /// set visible.
-    #[test]
-    fn action_change_visibility_reset_0x007d44d0_nothing_mapped_is_visible() {
-        let (w, _) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
-        assert!(action_change_visibility_reset(&w, None));
-    }
-
-    /// `GetCreatureById` (0x005D58C0, the type test at 0x005D58EF) answers none for an object that is no creature, so the
-    /// actor is set visible (0x007D44F7) whatever that object's own activity.
-    #[test]
-    fn action_change_visibility_reset_0x007d44d0_an_object_that_is_no_creature_is_visible() {
-        for (active, deactivating) in [(false, false), (true, true), (true, false)] {
-            let (w, p) = reset_world(crate::world::state::object::ObjectType::Placeable, active, deactivating);
-            assert!(action_change_visibility_reset(&w, Some(p)));
-        }
-    }
-
-    /// `GetCreatureById` (0x005D58C0) finds no object for the id (0x005D58EA): the actor is set visible (0x007D44F7).
-    #[test]
-    fn action_change_visibility_reset_0x007d44d0_an_id_of_no_object_is_visible() {
-        let (mut w, c) = reset_world(crate::world::state::object::ObjectType::Creature, false, false);
-        w.destroy(c);
-        assert!(action_change_visibility_reset(&w, Some(c)));
-    }
-
     /// 0x007D44D0 writes nothing itself: the creature's activity is as it was after the ask (its effects are `SetVisible`'s,
     /// which it only answers for).
     #[test]
@@ -1105,7 +989,8 @@ mod tests {
         assert_eq!(list, [Some(ActionKind::Sound as u8)]);
     }
 
-    /// `ActionPlayMovie::Update` 0x007CE740: not started, the movie starts only where `tLocal < 0.001` (0x007CE795) and
+    /// `ActionPlayMovie::Update` 0x007CE740 (an action just made has its started byte +0x44 clear,
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 at 0x007DD031): not started, the movie starts only where `tLocal < 0.001` (0x007CE795) and
     /// `tLocal - dt <= 0` (0x007CE7AA); out of that window the run only moves it on (0x007CE841 -> 0x007CE80D).
     #[test]
     fn play_movie_update_starts_only_in_its_first_run_window() {
@@ -1146,52 +1031,18 @@ mod tests {
         assert_eq!(movie_step(true, 0.0, 0.1, 5.0), MovieStep::Advance, "not started again");
     }
 
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: a name with an extension has a '.', so `find('.')` is at least 0 and
-    /// the `JGE` at 0x007DCFBA skips the append: the name is asked for as written.
+    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: a name with a '.' anywhere (`find('.', 0)` at 0x007DCFB3 searches the
+    /// whole name, so it is at least 0 and the `JGE` at 0x007DCFBA skips the append) is asked for as written; with none,
+    /// ".bik" (0x00B235F8) is appended to the end (operator+ at 0x007DCFC8, assigned back at 0x007DCFD5), so an empty name
+    /// (the read's default at 0x00ADEF14) becomes the bare extension.
     #[test]
-    fn action_play_movie_0x007dcf20_keeps_a_name_with_an_extension() {
-        assert_eq!(action_play_movie("intro.bik"), "intro.bik");
-        assert_eq!(action_play_movie("intro.BIK"), "intro.BIK");
-        assert_eq!(action_play_movie("intro.wmv"), "intro.wmv");
-    }
-
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: `find('.', 0)` (0x007DCFB3) searches the whole name, so a '.' at its
-    /// start or in its middle also means nothing is appended.
-    #[test]
-    fn action_play_movie_0x007dcf20_counts_a_dot_anywhere() {
-        assert_eq!(action_play_movie("a.b_c"), "a.b_c");
-        assert_eq!(action_play_movie(".intro"), ".intro");
-        assert_eq!(action_play_movie("intro."), "intro.");
-    }
-
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: with no '.' (`find` below 0 at 0x007DCFBA), ".bik" (0x00B235F8) is
-    /// appended to the end (operator+ at 0x007DCFC8, assigned back at 0x007DCFD5).
-    #[test]
-    fn action_play_movie_0x007dcf20_appends_the_extension_to_a_bare_name() {
-        assert_eq!(action_play_movie("intro"), format!("intro{MOVIE_EXTENSION}"));
+    fn action_play_movie_0x007dcf20_appends_the_extension_only_to_a_name_with_no_dot() {
+        for name in ["intro.bik", "intro.BIK", "intro.wmv", "a.b_c", ".intro", "intro."] {
+            assert_eq!(action_play_movie(name), name);
+        }
         assert_eq!(MOVIE_EXTENSION, ".bik");
-    }
-
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20: an empty name (the read's default at 0x00ADEF14) has no '.', so it
-    /// becomes the bare extension.
-    #[test]
-    fn action_play_movie_0x007dcf20_makes_an_empty_name_the_bare_extension() {
+        assert_eq!(action_play_movie("intro"), format!("intro{MOVIE_EXTENSION}"));
         assert_eq!(action_play_movie(""), MOVIE_EXTENSION);
-    }
-
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 clears the started byte (+0x44, 0x007DD031): an action that was just
-    /// made starts on its first run inside the window (`ActionPlayMovie::Update` 0x007CE740).
-    #[test]
-    fn action_play_movie_0x007dcf20_begins_not_started() {
-        assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
-    }
-
-    /// `ActionPlayMovie::ActionPlayMovie` 0x007DCF20 writes nothing to +0x8: a movie action keeps the file's stop as
-    /// `Action::Action` 0x007DA530 read it, unlike a spoken line (0x007DC3EC).
-    #[test]
-    fn action_play_movie_0x007dcf20_keeps_the_files_stop() {
-        assert_eq!(made_stop(ActionKind::PlayMovie as u8, 5.0), 5.0);
-        assert_eq!(made_stop(ActionKind::SpeakLine as u8, 5.0), MADE_STOP);
     }
 }
 
@@ -1200,11 +1051,14 @@ mod tests {
 mod cutscene_tests {
     use crate::conversation::cutscene::actions::ActionKind;
     use crate::conversation::cutscene::actions::LookPlace;
+    use crate::conversation::cutscene::actions::PitchPlaces;
     use crate::conversation::cutscene::actions::action_speak_line_update;
     use crate::conversation::cutscene::actions::apply_look_at_height;
+    use crate::conversation::cutscene::actions::apply_look_at_pitch;
     use crate::conversation::cutscene::actions::first_run_starts;
     use crate::conversation::cutscene::actions::make_active_camera;
     use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
+    use crate::conversation::cutscene::actor::get_height;
     use crate::conversation::cutscene::actor_list::HENCHMAN_TARGET;
     use crate::conversation::cutscene::actor_list::actor_dependencies;
     use crate::conversation::cutscene::tests_support::Act;
@@ -1214,6 +1068,7 @@ mod cutscene_tests {
     use crate::conversation::cutscene::tests_support::act;
     use crate::conversation::cutscene::tests_support::apply;
     use crate::conversation::cutscene::tests_support::look;
+    use crate::math::Quat;
     use crate::math::Vec3;
 
     /// `ActionSpeakLine::Update` (0x007CF840): the text its first run hands `SetSubtitle` (CALL 0x007CFA94) is the line's
@@ -1225,62 +1080,34 @@ mod cutscene_tests {
         assert_eq!(action_speak_line_update(u32::MAX), None);
     }
 
-    /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1): the voice starts only at a run within 0.001 s of the action's
-    /// start that follows one at or before it.
+    /// ActionSpeakLine::Update 0x007CF840 (0x007CF877..0x007CF8B1) and ActionAnimateFace::Update 0x007CE9A0 (0x007CE9B3,
+    /// 0x007CE9C8, 0x007CE9DA): the voice starts, and the face begins, only at a run within 0.001 s of the action's start
+    /// that follows one at or before it; any later run takes the seek path, which never acts (the player's state 5,
+    /// 0x007CEA56), so a line or a face first run late never plays. The window's edges: `local` is held as a float and
+    /// compared as a double with 0.001 (FCOM at 0x007CE9A5, JP at 0x007CE9B3), so a local of 0.001 f32 (just above the
+    /// double) is outside it; `local - dt` of exactly zero is inside it (TEST AH, 0x41 at 0x007CE9C5 takes equality as at
+    /// or below), a hair above is not.
     #[test]
-    fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
-        assert!(first_run_starts(0.0, 0.033), "the run at the action's start");
-        assert!(first_run_starts(0.0005, 0.033), "within 0.001 s of it");
-        assert!(!first_run_starts(0.001, 0.033), "0.001 s in is too late");
-        assert!(!first_run_starts(0.2, 0.033), "a line first run later never sounds");
-        assert!(
-            !first_run_starts(0.0005, 0.0001),
-            "the run before was already inside the action"
-        );
-    }
-
-    /// ActionAnimateFace::Update 0x007CE9A0 (0x007CE9B3, 0x007CE9C8, 0x007CE9DA): the face begins only at its first run, within
-    /// 0.001 s of the action's start after a run at or before it; any later run takes the seek path,
-    /// which never acts (the player's state 5, 0x007CEA56), so a face first run late never plays.
-    #[test]
-    fn action_animate_face_update_begins_the_face_only_at_its_first_run() {
-        /// Fixture: a frame's seconds since the run before.
-        const FRAME: f32 = 0.033;
-        /// Fixture: a first run well into the action.
-        const LATE: f32 = 0.2;
-        /// Fixture: a run within the 0.001 s window.
-        const INSIDE: f32 = 0.0005;
-        /// Fixture: a step shorter than `INSIDE`, so the run before was inside the action too.
-        const SHORT: f32 = 0.0001;
-        assert!(first_run_starts(0.0, FRAME), "the run at the action's start");
-        assert!(!first_run_starts(LATE, FRAME), "a face first run later never plays");
-        assert!(!first_run_starts(INSIDE, SHORT), "the run before was already inside it");
-    }
-
-    /// ActionAnimateFace::Update 0x007CE9A0: the window's edges. `local` is held as a float and compared as a double with
-    /// 0.001 (FCOM at 0x007CE9A5, JP at 0x007CE9B3), so a local of 0.001 f32 (just above the double) is outside it; `local -
-    /// dt` of exactly zero is inside it (TEST AH, 0x41 at 0x007CE9C5 takes equality as at or below), a hair above is not.
-    #[test]
-    fn action_animate_face_update_window_edges() {
-        /// Fixture: a run inside the window.
-        const INSIDE: f32 = 0.0009;
-        assert!(
-            !first_run_starts(0.001, 0.001),
-            "0.001 as a float is past the double 0.001"
-        );
-        assert!(first_run_starts(INSIDE, INSIDE), "local - dt of zero is at the start");
-        assert!(
-            !first_run_starts(INSIDE, INSIDE / 2.0),
-            "the run before already inside the action"
-        );
-        assert!(first_run_starts(0.0, 0.0), "a run of no time at the start");
+    fn a_line_or_a_face_starts_only_at_its_first_run() {
+        for (local, dt, starts, case) in [
+            (0.0, 0.033, true, "the run at the action's start"),
+            (0.0005, 0.033, true, "within 0.001 s of it"),
+            (0.001, 0.033, false, "0.001 s in is too late"),
+            (0.001, 0.001, false, "0.001 as a float is past the double 0.001"),
+            (0.2, 0.033, false, "a first run later never plays"),
+            (0.0005, 0.0001, false, "the run before was already inside the action"),
+            (0.0009, 0.0009, true, "local - dt of zero is at the start"),
+            (0.0009, 0.00045, false, "the run before already inside the action"),
+            (0.0, 0.0, true, "a run of no time at the start"),
+        ] {
+            assert_eq!(first_run_starts(local, dt), starts, "{case}");
+        }
     }
 
     /// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true (0x00B232E0, 0x00B23608,
     /// 0x00B231F0, 0x00B232B8: AnimateFace, PlayMovie, Sound, SpeakLine) are not updated; the base's answers false.
     #[test]
     fn actor_advance_skips_the_four_kinds_that_skip_when_seeking() {
-        use crate::conversation::cutscene::actions::ActionKind;
         use crate::conversation::cutscene::actor::skips_when_seeking;
         let skipped: Vec<ActionKind> = ActionKind::ALL
             .into_iter()
@@ -1310,31 +1137,6 @@ mod cutscene_tests {
         assert!(tags("").is_empty());
     }
 
-    /// ApplyLookAtHeight 0x007DE060 (0x007DE0A0..0x007DE1B7, the loop back): over the places an actor jumped to, each ground delta, and for type 1 the
-    /// actor's height less 1.75, divided by their count; a place no actor jumped to counts for nothing; none at all adds 0.
-    #[test]
-    fn apply_look_at_height_averages_the_places_actors_jumped_to() {
-        use crate::conversation::cutscene::actions::LookPlace;
-        use crate::conversation::cutscene::actions::apply_look_at_height;
-        let places = [
-            LookPlace {
-                ground_delta: 0.5,
-                actor_height: Some(2.25),
-            },
-            LookPlace {
-                ground_delta: 100.0,
-                actor_height: None,
-            },
-            LookPlace {
-                ground_delta: -0.5,
-                actor_height: Some(1.75),
-            },
-        ];
-        assert!((apply_look_at_height(3, &places) - 0.0).abs() < 1e-6);
-        assert!((apply_look_at_height(1, &places) - 0.25).abs() < 1e-6);
-        assert_eq!(apply_look_at_height(1, &[]), 0.0);
-    }
-
     /// A place with the ground `delta` that an actor of `height` jumped to, or none did.
     fn look_place(delta: f32, height: Option<f32>) -> LookPlace {
         LookPlace {
@@ -1343,8 +1145,8 @@ mod cutscene_tests {
         }
     }
 
-    /// ApplyLookAtHeight 0x007DE060: each place an actor jumped to adds its ground delta and counts once (0x007DE0D1,
-    /// 0x007DE1A1); the lift is the sum over the count (0x007DE1D1..0x007DE1DD).
+    /// ApplyLookAtHeight 0x007DE060 (its loop 0x007DE0A0..0x007DE1B7): each place an actor jumped to adds its ground delta
+    /// and counts once (0x007DE0D1, 0x007DE1A1); the lift is the sum over the count (0x007DE1D1..0x007DE1DD).
     #[test]
     fn apply_look_at_height_0x007de060_averages_the_ground_deltas_of_the_places_counted() {
         let h = Some(LOOK_AT_HEIGHT);
@@ -1405,9 +1207,6 @@ mod cutscene_tests {
     /// delta alone (1.75 less 1.75), one with a record by its height less 1.75 too.
     #[test]
     fn get_height_0x007ce5e0_an_actor_with_no_record_adds_only_its_ground_delta() {
-        use crate::conversation::cutscene::actions::LookPlace;
-        use crate::conversation::cutscene::actions::apply_look_at_height;
-        use crate::conversation::cutscene::actor::get_height;
         let place = |record| LookPlace {
             ground_delta: 0.5,
             actor_height: Some(get_height(record)),
@@ -1427,43 +1226,10 @@ mod cutscene_tests {
         assert_eq!(make_active_camera(Some(10), &[10, 11, 11], 11), Some(11));
     }
 
-    /// ApplyLookAtPitch 0x007DE220 (0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d being its
-    /// z less place A's; its turn is multiplied by the pitch atan(vertical / horizontal) about its own X axis.
-    #[test]
-    fn apply_look_at_pitch_lifts_the_camera_and_tilts_it_toward_the_place() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::math::Quat;
-        // A camera 2 m above place A, looking along +y; place B 10 m ahead. Actor A is as tall as the default, so the height
-        // lift is only the ground delta; B's actor is 2.75 m, so the vertical part is 1 m less the lift of 0.5.
-        let places = PitchPlaces {
-            height_a: 1.75,
-            ground_delta_a: 0.5,
-            ground_delta_b: 0.0,
-            height_b: 2.75,
-            place_a: Vec3::new(0.0, 0.0, 0.0),
-            place_b: Vec3::new(0.0, 10.0, 0.0),
-        };
-        let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &places);
-        assert!((position.z - 2.5).abs() < 1e-5, "{position:?}");
-        let expected = (0.5f32 / 10.0).atan();
-        let forward = turn.rotate(Vec3::new(0.0, 1.0, 0.0));
-        assert!((forward.z.asin() - expected).abs() < 1e-4, "{forward:?}");
-        // The height of A scales the camera's height over it: a 3.5 m actor doubles d.
-        let tall = PitchPlaces {
-            height_a: 3.5,
-            ground_delta_a: 0.0,
-            ..places
-        };
-        let (position, _) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 2.0), Quat::IDENTITY, &tall);
-        assert!((position.z - 4.0).abs() < 1e-5, "{position:?}");
-    }
-
     /// Places for the ApplyLookAtPitch 0x007DE220 tests: both actors of the default height, no ground deltas, A at the
     /// origin and B 10 m along +y.
-    fn pitch_places() -> crate::conversation::cutscene::actions::PitchPlaces {
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        crate::conversation::cutscene::actions::PitchPlaces {
+    fn pitch_places() -> PitchPlaces {
+        PitchPlaces {
             height_a: LOOK_AT_HEIGHT,
             ground_delta_a: 0.0,
             ground_delta_b: 0.0,
@@ -1474,16 +1240,13 @@ mod cutscene_tests {
     }
 
     /// Whether two quaternions are the same within 1e-5, component by component.
-    fn quat_near(a: crate::math::Quat, b: crate::math::Quat) -> bool {
+    fn quat_near(a: Quat, b: Quat) -> bool {
         a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
     }
 
     /// ApplyLookAtPitch 0x007DE220 writes only the camera's z (+0x58, 0x007DE430): its x and y come back as they went in.
     #[test]
     fn apply_look_at_pitch_0x007de220_keeps_the_cameras_x_and_y() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::math::Quat;
         let places = PitchPlaces {
             height_a: 3.5,
             ground_delta_a: 0.5,
@@ -1495,13 +1258,9 @@ mod cutscene_tests {
         assert!((position.z - 3.0).abs() > 0.1, "{position:?}");
     }
 
-    /// 0x007DE31C..0x007DE387: the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d its z less place A's world z.
+    /// 0x007DE31C..0x007DE387 (ApplyLookAtPitch 0x007DE220, 0x007DE35C..0x007DE439): the camera's z gains d * (heightA / 1.75) - d + groundDeltaA, d its z less place A's world z.
     #[test]
     fn apply_look_at_pitch_0x007de220_lifts_the_camera_by_as_height_over_1_75_and_as_ground_delta() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         let at = Vec3::new(0.0, 0.0, 3.0);
         // d is 2 (A at z 1): a default-height actor lifts by the ground delta alone.
         let even = PitchPlaces {
@@ -1531,10 +1290,6 @@ mod cutscene_tests {
     /// camera, and an actor with no record (`GetHeight` 0x007CE5E0's default) scales d by one.
     #[test]
     fn apply_look_at_pitch_0x007de220_lifts_by_as_ground_delta_not_bs() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::get_height;
-        use crate::math::Quat;
         let at = Vec3::new(0.0, 0.0, 2.0);
         let b_only = PitchPlaces {
             height_a: get_height(None),
@@ -1556,10 +1311,6 @@ mod cutscene_tests {
     /// lift; the camera's forward comes to that angle above the horizontal.
     #[test]
     fn apply_look_at_pitch_0x007de220_pitches_by_the_atan_of_bs_rise_less_the_lift_over_the_distance() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         // The camera at A, so the lift is A's ground delta, 0.25; B's actor rises 1 over the default and its ground 0.5.
         let places = PitchPlaces {
             ground_delta_a: 0.25,
@@ -1586,10 +1337,6 @@ mod cutscene_tests {
     /// already pitched, its forward has a z, so the lifted position would project differently.
     #[test]
     fn apply_look_at_pitch_0x007de220_measures_the_horizontal_from_the_unlifted_camera() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         let a = 0.3f32;
         let orientation = Quat::from_rotation_x(a);
         // d is 2 and A twice the default height: a lift of 2. B rises 3, so the vertical is 1.
@@ -1616,10 +1363,6 @@ mod cutscene_tests {
     /// counts, so B set aside sideways pitches the camera the same.
     #[test]
     fn apply_look_at_pitch_0x007de220_counts_only_the_way_to_b_along_the_cameras_forward() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         let ahead = PitchPlaces {
             height_b: LOOK_AT_HEIGHT + 1.0,
             ..pitch_places()
@@ -1641,10 +1384,6 @@ mod cutscene_tests {
     /// turned in yaw pitches up about its own right, not the world's +x.
     #[test]
     fn apply_look_at_pitch_0x007de220_puts_the_pitch_about_the_cameras_own_x_on_the_left() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         let orientation = Quat::from_rotation_z(0.7);
         let forward = orientation.y_axis();
         let places = PitchPlaces {
@@ -1667,8 +1406,6 @@ mod cutscene_tests {
     /// leaves the turn as it was.
     #[test]
     fn apply_look_at_pitch_0x007de220_with_nothing_to_rise_keeps_the_turn() {
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::math::Quat;
         let orientation = Quat::from_rotation_z(0.7);
         let (position, turn) = apply_look_at_pitch(Vec3::new(0.0, 0.0, 0.0), orientation, &pitch_places());
         assert!(quat_near(turn, orientation), "{turn:?}");
@@ -1681,10 +1418,6 @@ mod cutscene_tests {
     /// the sum is 0, no pitch; worked wide it is -3 * 2^-27, and the camera pitches down by that over the 10 m.
     #[test]
     fn apply_look_at_pitch_0x007de220_rounds_bs_rise_once_and_the_quotient_before_the_arctangent() {
-        use crate::conversation::cutscene::actions::PitchPlaces;
-        use crate::conversation::cutscene::actions::apply_look_at_pitch;
-        use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
-        use crate::math::Quat;
         let (height_b, ground_delta_b) = (0.1f32, 1.65f32);
         assert_eq!(
             (height_b - LOOK_AT_HEIGHT) + ground_delta_b,
@@ -1705,7 +1438,7 @@ mod cutscene_tests {
     }
 
     /// CutscenePlayer::ApplyHenchmanActions 0x007DF120, the first loop: the henchman's animations from the last down to index 1 are
-    /// removed (0x007DF193), the action at 0 is never examined (0x007DF1AC), and an action of another type stays.
+    /// removed (0x007DF193), the action at 0 is never examined (0x007DF1AA, 0x007DF1AC), and an action of another type stays.
     #[test]
     fn apply_henchman_actions_removes_later_animations_and_keeps_the_first() {
         let other = Act {
@@ -1736,22 +1469,6 @@ mod cutscene_tests {
 
     /// Fixture: a type byte `CreateAction` 0x007DDAA0's switch has no case for.
     const UNMADE_KIND: u8 = 5;
-
-    /// 0x007DF155, 0x007DF1AA: the strip stops before index 0, so an animation first in the list stays whatever follows, and a
-    /// list of one action is not walked at all.
-    #[test]
-    fn apply_henchman_actions_0x007df120_never_examines_the_henchmans_first_action() {
-        let mut actors = vec![vec![
-            act(ActionKind::PlayAnimation, 'a'),
-            act(ActionKind::PlayAnimation, 'b'),
-            act(ActionKind::PlayAnimation, 'c'),
-        ]];
-        apply(&mut actors, HENCHMAN, &[]);
-        assert_eq!(actors[HENCHMAN], [act(ActionKind::PlayAnimation, 'a')]);
-        let mut alone = vec![vec![act(ActionKind::PlayAnimation, 'a')]];
-        apply(&mut alone, HENCHMAN, &[]);
-        assert_eq!(alone[HENCHMAN], [act(ActionKind::PlayAnimation, 'a')]);
-    }
 
     /// The strip reads only the henchman's list (+0x22C): another actor's animations, its first or later, all stay; with the
     /// henchman second in the list, the first actor's are kept too.
