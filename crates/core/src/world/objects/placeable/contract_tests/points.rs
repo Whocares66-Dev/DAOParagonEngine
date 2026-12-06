@@ -238,45 +238,24 @@ fn only_a_door_or_base_type_8_blocks_sight() {
 /// 0x0074CCD1..0x0074CCE6, 0x0074CD59..0x0074CE07, 0x0074CE11, 0x0074CE3F]
 #[test]
 fn a_placeables_height_is_its_types_or_its_boxs_top() {
-    struct Case {
-        name: &'static str,
-        height: Option<f32>,
-        corners: Option<[f32; 8]>,
-        z: f32,
-        top: f32,
-    }
-    const fn row(name: &'static str, height: Option<f32>, corners: Option<[f32; 8]>, z: f32, top: f32) -> Case {
-        Case {
-            name,
-            height,
-            corners,
-            z,
-            top,
-        }
-    }
     #[rustfmt::skip]
     let cases = [
-        row("the type's height as it stands", Some(2.5), Some([9.0; 8]), 1.0, 2.5),
-        row("a negative type height", Some(-1.5), None, 3.0, -1.5),
-        row("no type height: the box", None, Some([9.0; 8]), 1.0, 8.0),
-        row("a type height of 0: the box", Some(0.0), Some([9.0; 8]), 1.0, 8.0),
-        row("a type height of -0: the box", Some(-0.0), Some([9.0; 8]), 1.0, 8.0),
-        row("no type height, no box", None, None, 1.0, 0.0),
-        row("a type height of 0, no box", Some(0.0), None, 1.0, 0.0),
-        row("the highest corner, third", None, Some([1.0, 2.0, 7.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0, 7.0),
-        row("the highest corner, first", None, Some([9.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0, 9.0),
-        row("the highest corner, last", None, Some([1.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 8.0]), 0.0, 8.0),
-        row("a NaN later is passed over", None, Some([1.0, f32::NAN, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 0.0, 2.0),
-        row("above its z", None, Some([4.0; 8]), 1.5, 2.5),
-        row("below its z", None, Some([1.0; 8]), 3.0, -2.0),
+        ("the type's height as it stands", Some(2.5), Some([9.0; 8]), 1.0, 2.5),
+        ("a negative type height", Some(-1.5), None, 3.0, -1.5),
+        ("no type height: the box", None, Some([9.0; 8]), 1.0, 8.0),
+        ("a type height of 0: the box", Some(0.0), Some([9.0; 8]), 1.0, 8.0),
+        ("a type height of -0: the box", Some(-0.0), Some([9.0; 8]), 1.0, 8.0),
+        ("no type height, no box", None, None, 1.0, 0.0),
+        ("a type height of 0, no box", Some(0.0), None, 1.0, 0.0),
+        ("the highest corner, third", None, Some([1.0, 2.0, 7.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0, 7.0),
+        ("the highest corner, first", None, Some([9.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 6.0]), 0.0, 9.0),
+        ("the highest corner, last", None, Some([1.0, 2.0, 1.0, 3.0, 0.0, 4.0, 5.0, 8.0]), 0.0, 8.0),
+        ("a NaN later is passed over", None, Some([1.0, f32::NAN, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 0.0, 2.0),
+        ("above its z", None, Some([4.0; 8]), 1.5, 2.5),
+        ("below its z", None, Some([1.0; 8]), 3.0, -2.0),
     ];
-    for case in cases {
-        assert_eq!(
-            model_top_height(case.height, case.corners, case.z),
-            case.top,
-            "{}",
-            case.name
-        );
+    for (name, height, corners, z, top) in cases {
+        assert_eq!(model_top_height(height, corners, z), top, "{}", name);
     }
     assert!(
         model_top_height(Some(f32::NAN), Some([9.0; 8]), 1.0).is_nan(),
