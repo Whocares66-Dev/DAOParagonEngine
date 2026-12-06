@@ -125,12 +125,16 @@ impl Particle {
     }
 }
 
+/// The float at 0x00BF8BF0 (`s_twoPi`) turning a spin's revolutions a second into radians (0x0057C81D, 0x0057C98A;
+/// the mesh particle's 0x005ACD34).
+pub const TWO_PI: f32 = std::f32::consts::TAU;
+
 /// A spin and angle stepped by `dt` (see [`Particle::spin_by`]); gives the step's turn.
 pub fn step_spin(spin: &mut f32, angle: &mut f32, spin_acceleration: f32, dt: f32) -> f32 {
     if spin_acceleration != 0.0 {
         *spin += spin_acceleration * dt;
     }
-    let turn = *spin * dt * std::f32::consts::TAU;
+    let turn = *spin * dt * TWO_PI;
     *angle += turn;
     turn
 }

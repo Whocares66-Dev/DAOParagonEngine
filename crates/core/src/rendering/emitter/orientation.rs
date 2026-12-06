@@ -98,15 +98,12 @@ pub fn sprite_particle_init_orientation(
     }
 }
 
-/// The float at 0x00BF8BF0 (`s_twoPi`) turning a spin's revolutions a second into radians (0x0057C81D, 0x0057C98A).
-pub const TWO_PI: f32 = std::f32::consts::TAU;
-
 /// `GraphicsStructures::SpriteParticle::UpdateOrientation` (0x0057C7B0), after its movement spread
 /// (`ApplyMovementSpread` 0x0057C340, the caller's here: called first, for a spread x or y, params +0x44 and +0x48, not
 /// exactly 0, 0x0057C7D6-0x0057C7E8):
 /// - the spin (+0x2C, revolutions a second) gains the spin's acceleration (params +0x34) times `dt` when that
 ///   acceleration is not exactly 0 (0x0057C7FC-0x0057C80E), stored once;
-/// - the step's turn is spin * `dt` * [`TWO_PI`], added on the x87 stack to the angle (+0x70), stored once
+/// - the step's turn is spin * `dt` * [`TWO_PI`](super::particle::TWO_PI), added on the x87 stack to the angle (+0x70), stored once
 ///   (0x0057C811-0x0057C82A); the facings take the turn as a float (0x0057C8FF, and worked again at 0x0057C984-0x0057C990);
 /// - then the axes by the facing (params +0x4):
 ///   - 0: A = -up and B = right (0x0057C840-0x0057C873); at an angle of exactly 0 that is all (0x0057C87E), else
@@ -201,6 +198,7 @@ fn update_axes(facing: u32, eye: &Eye, position: Vec3, velocity: Vec3, angle: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rendering::emitter::particle::TWO_PI;
 
     /// An eye at (1, -5, 2) looking along +y, its up +z made twice as long (so a made-unit A shows), right +x.
     fn eye() -> Eye {

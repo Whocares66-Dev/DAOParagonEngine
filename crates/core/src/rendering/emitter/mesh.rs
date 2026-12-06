@@ -65,7 +65,7 @@ pub fn get_orientation(velocity: Vec3, up_axis: Vec3, roll_axis: Vec3, angle: f3
 mod tests {
     use super::*;
     use crate::rendering::emitter::particle::{
-        FALL as MESH_PARTICLE_FALL, Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE,
+        FALL as MESH_PARTICLE_FALL, Pull as MeshParticleTarget, REACHES_EVERYWHERE as MESH_PARTICLE_EVERYWHERE, TWO_PI,
         apply_movement_spread, mesh_spread_axes, step_spin,
     };
     use crate::rendering::emitter::test_frames::assert_close;
@@ -75,7 +75,6 @@ mod tests {
 
     const MESH_PARTICLE_HALF: f32 = 0.5;
     const MESH_PARTICLE_SIGNED_SHIFT: f32 = 1.0;
-    const MESH_PARTICLE_TWO_PI: f32 = std::f32::consts::TAU;
     const MESH_PARTICLE_CARRY_STEP: f32 = 1e-6;
 
     /// Whether the step carries the particle with its frame: inheritance, and a step over 1e-6 s (0x005AC605).
@@ -544,19 +543,19 @@ mod tests {
         assert!(spin.is_nan());
     }
 
-    /// 0x005ACD34-0x005ACD41: the angle gains dt x the spin after its acceleration x [`MESH_PARTICLE_TWO_PI`].
+    /// 0x005ACD34-0x005ACD41: the angle gains dt x the spin after its acceleration x [`TWO_PI`].
     #[test]
     fn the_angle_gains_dt_times_the_new_spin_times_two_pi() {
         let (_, spin, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 1.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
         assert_eq!(spin, 1.0);
-        let want = (0.25 * 1.0 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
+        let want = (0.25 * 1.0 * f64::from(TWO_PI) + 1.0) as f32;
         assert_eq!(angle, want);
         // With the spin before its acceleration it would be a half of that turn.
-        let old = (0.25 * 0.5 * f64::from(MESH_PARTICLE_TWO_PI) + 1.0) as f32;
+        let old = (0.25 * 0.5 * f64::from(TWO_PI) + 1.0) as f32;
         assert_ne!(angle, old);
         let (_, _, angle, _) = spin_step(Vec3::new(1.0, 0.0, 0.0), -2.0, 0.5, [0.0, 0.0], 0.0, 0.0, 0.5, &[]);
-        assert_eq!(angle, (0.5 * -2.0 * f64::from(MESH_PARTICLE_TWO_PI) + 0.5) as f32);
-        assert_eq!(MESH_PARTICLE_TWO_PI, std::f32::consts::TAU);
+        assert_eq!(angle, (0.5 * -2.0 * f64::from(TWO_PI) + 0.5) as f32);
+        assert_eq!(TWO_PI, std::f32::consts::TAU);
     }
 
     /// 0x005ACD1F-0x005ACD41: no spin and no acceleration leave both the spin and the angle.

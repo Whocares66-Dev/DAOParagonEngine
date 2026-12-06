@@ -132,12 +132,6 @@ pub fn prepare_age_map(keys: &mut [AgeKey]) {
     }
 }
 
-/// A particle's axes A and B (+0x40, +0x50) and their normal (+0x60), as its birth and its steps left them
-/// (`InitOrientation` 0x0057C520, `UpdateOrientation` 0x0057C7B0).
-fn axes_of(p: &Particle) -> (Vec3, Vec3, Vec3) {
-    (p.axes.a, p.axes.b, p.axes.normal)
-}
-
 /// A vertex of the engine's 32-byte particle vertex: place, TEXCOORD0 (u, v, frame, alternate), colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Corner {
@@ -269,8 +263,9 @@ pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f3
             // The object's scale twice, as read (0x00550B0A), for the 32-byte fill alone.
             let object = if tangents { 1.0 } else { scale * scale };
             let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
-            let (axis_a, axis_b, normal) = axes_of(p);
-            let (a, b) = (axis_a * sa, axis_b * sb);
+            // The particle's axes as its birth and steps left them (`InitOrientation` 0x0057C520, `UpdateOrientation`
+            // 0x0057C7B0).
+            let (a, b) = (p.axes.a * sa, p.axes.b * sb);
             let pc = p.position;
             let alternate = if tangents { 1.0 } else { 0.0 };
             let corner = |at: Vec3, u: f32, v: f32| Corner {
@@ -285,9 +280,9 @@ pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f3
                     corner(pc + a + b, 1.0, 1.0),
                     corner(pc - a + b, 1.0, 0.0),
                 ],
-                across: axis_a,
-                along: axis_b,
-                normal: Some(normal),
+                across: p.axes.a,
+                along: p.axes.b,
+                normal: Some(p.axes.normal),
             }
         })
         .collect()
@@ -320,13 +315,12 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
         let (colour, _, sy) = evaluate_age_map(&emitter.age_map, life_share(p));
         (vertex_bytes(times(colour, live.colour)), sy * live.scale_y * p.size)
     };
-    let axis_b = |p: &Particle| axes_of(p).1;
     let first = &sim.particles[0];
     let (_, mut sy) = sample(first);
     let (raw, _, _) = evaluate_age_map(&emitter.age_map, life_share(first));
     let [r, g, b, a] = times(raw, live.colour);
     let mut colour = vertex_bytes(saturated([r, g, b, a * opacity]));
-    let mut w = axis_b(first) * sy;
+    let mut w = first.axes.b * sy;
     let mut at = first.position;
     let mut u_prev = 0.0;
     let mut quads = Vec::with_capacity(count);
@@ -344,11 +338,11 @@ pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opaci
         let v0 = corner(at + w, 1.0, u0, colour);
         let v1 = corner(at - w, 0.0, u0, colour);
         if let Some(next) = sim.particles.get(i + 1) {
-            w = (axis_b(c) + axis_b(next)).divide_scalar(JOINT_AXES).normalized() * sy;
+            w = (c.axes.b + next.axes.b).divide_scalar(JOINT_AXES).normalized() * sy;
             at = next.position;
             (colour, sy) = sample(next);
         } else {
-            w = axis_b(c) * sy;
+            w = c.axes.b * sy;
             at = emitter_at;
         }
         quads.push(Quad {
