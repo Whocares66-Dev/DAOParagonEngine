@@ -384,10 +384,12 @@ mod atmosphere_tests {
     fn set_atmosphere_0x00664a10_tests_the_area_before_the_parameter() {
         let (mut w, _area) = world();
         w.party_state_mut().selection.put(&[]); // nobody controlled: no area
-        assert!(
-            run(&mut w, SET_ATMOSPHERE, &[I(8), F(1.0)]).is_ok(),
-            "no area: a bad id returns"
-        );
+        for id in [0, 3, 29, 8, 30, -1] {
+            assert!(
+                run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_ok(),
+                "no area (JZ at 0x00664A59): id {id} returns"
+            );
+        }
         assert!(
             run(&mut w, SET_ATMOSPHERE_RGB, &[I(5), F(1.0), F(1.0), F(1.0)]).is_ok(),
             "no area: a bad id returns"
@@ -432,15 +434,21 @@ mod atmosphere_tests {
         assert_eq!(w.interface().atmosphere.len(), 25);
     }
 
-    /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept.
+    /// 0x00664A10: a second set of one id writes the same slot again, so the last value is the one kept; it stores the popped
+    /// float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
     #[test]
-    fn set_atmosphere_0x00664a10_a_second_set_replaces_the_first() {
+    fn set_atmosphere_0x00664a10_a_second_set_replaces_the_first_and_stores_the_float_unchecked() {
         let (mut w, _area) = world();
         run(&mut w, SET_ATMOSPHERE, &[I(29), F(1.0)]).unwrap();
         run(&mut w, SET_ATMOSPHERE, &[I(29), F(2.5)]).unwrap();
         let entries: Vec<_> = w.interface().atmosphere.iter().filter(|(p, _)| *p == 29).collect();
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].1[0], 2.5);
+        for value in [-7.5, 0.0, 12345.0, 1.0e-3] {
+            run(&mut w, SET_ATMOSPHERE, &[I(5), F(value)]).unwrap();
+            let stored = w.interface().atmosphere.iter().find(|(p, _)| *p == 5).map(|e| e.1[0]);
+            assert_eq!(stored, Some(value));
+        }
     }
 
     /// 0x00664A10: the colour ids, any id above 29 and a negative id (`CMP ECX, 0x1D; JA` at 0x00664A71, unsigned) fail the
@@ -454,17 +462,6 @@ mod atmosphere_tests {
         assert!(w.interface().atmosphere.is_empty());
     }
 
-    /// 0x00664A10: with no controlled area (`JZ` at 0x00664A59) a good id is not set either, and the command succeeds.
-    #[test]
-    fn set_atmosphere_0x00664a10_no_area_sets_nothing() {
-        let (mut w, _area) = world();
-        w.party_state_mut().selection.put(&[]);
-        for id in [0, 3, 29, 8, 30, -1] {
-            assert!(run(&mut w, SET_ATMOSPHERE, &[I(id), F(1.0)]).is_ok(), "id {id}");
-        }
-        assert!(w.interface().atmosphere.is_empty());
-    }
-
     /// 0x00664A10: a first cell that is no int (`JNZ` at 0x00664A25 not taken) or a second that is no float (`JZ` at
     /// 0x00664A43) fails the command with -639 (0x00664A27), and nothing is set.
     #[test]
@@ -474,17 +471,6 @@ mod atmosphere_tests {
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), I(1)]).is_err(), "no float second");
         assert!(run(&mut w, SET_ATMOSPHERE, &[I(3), Value::String("x".into())]).is_err());
         assert!(w.interface().atmosphere.is_empty());
-    }
-
-    /// 0x00664A10 stores the popped float as it is (FLD, FSTP of a float): no clamp, a negative, a large value and zero kept.
-    #[test]
-    fn set_atmosphere_0x00664a10_stores_the_float_unchecked() {
-        let (mut w, _area) = world();
-        for value in [-7.5, 0.0, 12345.0, 1.0e-3] {
-            run(&mut w, SET_ATMOSPHERE, &[I(5), F(value)]).unwrap();
-            let stored = w.interface().atmosphere.iter().find(|(p, _)| *p == 5).map(|e| e.1[0]);
-            assert_eq!(stored, Some(value));
-        }
     }
 
     /// 0x00664A10 pushes nothing (no StackPush call): a cell under the call is all that is left.
@@ -577,9 +563,10 @@ mod atmosphere_tests {
     }
 
     /// SETATMOSPHERE_RGB 0x00664D60, id 20 (0x00664E4C): the three floats go to block +0x28, +0x2C and +0x30, SetAtmosphere's
-    /// ids 0, 1 and 2, in the order popped.
+    /// ids 0, 1 and 2, in the order popped; id 21 (0x00664E25): to block +0x68, +0x6C and +0x70, SetAtmosphere's ids 11, 12
+    /// and 13.
     #[test]
-    fn set_atmosphere_rgb_0x00664d60_sun_writes_the_floats_of_ids_0_to_2() {
+    fn set_atmosphere_rgb_0x00664d60_sun_writes_the_floats_of_ids_0_to_2_and_clouds_11_to_13() {
         let (mut w, _area) = world();
         assert!(rgb(&mut w, SUN_COLOUR, [0.1, 0.2, 0.3]).is_ok());
         assert_eq!(SUN_COLOUR_FLOATS, [0, 1, 2]);
@@ -587,11 +574,6 @@ mod atmosphere_tests {
         assert_eq!(sky(&w, 1), Some([0.2, 0.0, 0.0]));
         assert_eq!(sky(&w, 2), Some([0.3, 0.0, 0.0]));
         assert_eq!(w.interface().atmosphere.len(), 3);
-    }
-
-    /// 0x00664D60, id 21 (0x00664E25): the floats go to block +0x68, +0x6C and +0x70, SetAtmosphere's ids 11, 12 and 13.
-    #[test]
-    fn set_atmosphere_rgb_0x00664d60_clouds_write_the_floats_of_ids_11_to_13() {
         let (mut w, _area) = world();
         assert!(rgb(&mut w, CLOUD_COLOUR, [0.4, 0.5, 0.6]).is_ok());
         assert_eq!(CLOUD_COLOUR_FLOATS, [11, 12, 13]);
@@ -668,20 +650,9 @@ mod atmosphere_tests {
         assert!(w.interface().atmosphere.is_empty());
     }
 
-    /// 0x00664D60 stores each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above
-    /// 1 are kept, for the shared floats as for the fog's.
-    #[test]
-    fn set_atmosphere_rgb_0x00664d60_stores_the_floats_unclamped() {
-        let (mut w, _area) = world();
-        rgb(&mut w, SUN_COLOUR, [-1.5, 255.0, 1.0e9]).unwrap();
-        assert_eq!(sky(&w, 0), Some([-1.5, 0.0, 0.0]));
-        assert_eq!(sky(&w, 1), Some([255.0, 0.0, 0.0]));
-        assert_eq!(sky(&w, 2), Some([1.0e9, 0.0, 0.0]));
-        rgb(&mut w, FOG_COLOUR, [-0.25, 2.0, -300.0]).unwrap();
-        assert_eq!(sky(&w, FOG_COLOUR), Some([-0.25, 2.0, -300.0]));
-    }
-
-    /// 0x00664D60 pops its four cells (0x00664D6D..0x00664DB4) and pushes nothing: the cell under the call is left.
+    /// 0x00664D60 pops its four cells (0x00664D6D..0x00664DB4) and pushes nothing: the cell under the call is left. It stores
+    /// each float as popped (FLD, FSTP at 0x00664DFF..0x00664E5E), with no clamp: values below 0 and above 1 are kept, for
+    /// the shared floats as for the fog's.
     #[test]
     fn set_atmosphere_rgb_0x00664d60_stores_unclamped_and_pushes_nothing() {
         let (mut w, _area) = world();
@@ -690,6 +661,12 @@ mod atmosphere_tests {
         let stack = crate::test_support::call_counted(&mut w, hero, SET_ATMOSPHERE_RGB, &cells, 4);
         assert_eq!(stack, [I(77)]);
         assert_eq!(sky(&w, FOG_COLOUR), Some([-2.0, 300.0, 0.0]));
+        rgb(&mut w, SUN_COLOUR, [-1.5, 255.0, 1.0e9]).unwrap();
+        assert_eq!(sky(&w, 0), Some([-1.5, 0.0, 0.0]));
+        assert_eq!(sky(&w, 1), Some([255.0, 0.0, 0.0]));
+        assert_eq!(sky(&w, 2), Some([1.0e9, 0.0, 0.0]));
+        rgb(&mut w, FOG_COLOUR, [-0.25, 2.0, -300.0]).unwrap();
+        assert_eq!(sky(&w, FOG_COLOUR), Some([-0.25, 2.0, -300.0]));
     }
 
     /// RESETATMOSPHERE 0x00664E80: the live block copied back from the area's own (0x005CFB70): every float SetAtmosphere set
@@ -797,18 +774,14 @@ mod tests {
     }
 
     /// The id is looked up in the talk table (LocString 0x004D1C70, GetText 0x004D1EB0) and its text pushed (StackPushString at
-    /// 0x006506F7); the command answers 0 and the script goes on.
+    /// 0x006506F7); the command answers 0 and the script goes on. An id the talk table lacks (GetString fails, `JZ` at
+    /// 0x004D1DBA) or no talk table at all (`JZ` at 0x004D1D9A) leaves the LocString's text empty (0x004D1E49): the empty
+    /// string is pushed and the script goes on.
     #[test]
-    fn get_string_by_strid_0x00650680_pushes_the_talk_tables_text() {
+    fn get_string_by_strid_0x00650680_pushes_the_talk_tables_text_or_empty_for_an_id_not_found() {
         let (result, stack) = get_string_by_string_id(Some(&talk()), I(42));
         assert!(result.is_ok());
         assert_eq!(stack, [Value::String("Ostagar".into())]);
-    }
-
-    /// An id the talk table lacks (GetString fails, `JZ` at 0x004D1DBA) or no talk table at all (`JZ` at 0x004D1D9A) leaves the
-    /// LocString's text empty (0x004D1E49): the empty string is pushed and the script goes on.
-    #[test]
-    fn get_string_by_strid_0x00650680_pushes_empty_for_an_id_not_found() {
         let (result, stack) = get_string_by_string_id(Some(&talk()), I(43));
         assert!(result.is_ok());
         assert_eq!(stack, [Value::String("".into())]);
@@ -827,7 +800,8 @@ mod tests {
     }
 
     /// StackPopString (0x00A2F4C0) asks for a string's tag 5 (0x00A2F4E7): an int, a float, an object or a resource (tag
-    /// 0x60) on top fails the pop, and the command returns -639 (0x0065D034), failing the script.
+    /// 0x60) on top fails the pop, and the command returns -639 (0x0065D034), failing the script; it answers 0 for a stack
+    /// with no cell (the JG at 0x00A2F4D5 not taken), which fails the same.
     #[test]
     fn play_or_stop_music_0x0065cfd0_fails_the_script_without_a_string() {
         use crate::scripting::commands::names::{PLAY_MUSIC, STOP_MUSIC};
@@ -842,16 +816,7 @@ mod tests {
                     .0
                     .is_err()
             );
-        }
-    }
-
-    /// StackPopString (0x00A2F4C0) answers 0 for a stack with no cell (the JG at 0x00A2F4D5 not taken), and the command
-    /// returns -639 (0x0065D034), failing the script.
-    #[test]
-    fn play_or_stop_music_0x0065cfd0_fails_the_script_on_an_empty_stack() {
-        use crate::scripting::commands::names::{PLAY_MUSIC, STOP_MUSIC};
-        for command in [PLAY_MUSIC, STOP_MUSIC] {
-            assert!(run_one_argument(command, &[]).0.is_err());
+            assert!(run_one_argument(command, &[]).0.is_err(), "an empty stack");
         }
     }
 
@@ -963,7 +928,8 @@ mod tests {
     }
 
     /// The object alone (`CMP argc,1 / JLE` at 0x0066A106): no kind popped, kind 0 (0x0066A0FE), the talents', spells' and
-    /// skills' vectors emptied, the item ability kept; the cell below is not taken for a kind.
+    /// skills' vectors emptied, the item ability kept; the cell below is not taken for a kind. The command answers 0 (`XOR EAX,EAX`
+    /// at 0x0066A146) and pushes nothing: that cell stays.
     #[test]
     fn clear_ability_list_0x0066a0d0_without_a_kind_clears_as_kind_0() {
         let (mut w, area) = crate::test_support::world();
@@ -994,23 +960,17 @@ mod tests {
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
     }
 
-    /// A first cell that is no object (`JNZ` at 0x0066A0EC not taken) fails the command, -639 (0x0066A0EE); nothing removed.
+    /// A first cell that is no object (`JNZ` at 0x0066A0EC not taken) fails the command, -639 (0x0066A0EE); with two
+    /// arguments, a kind that is no int (`JZ 0x0066A0EE` at 0x0066A11A) fails it the same; nothing removed.
     #[test]
-    fn clear_ability_list_0x0066a0d0_a_first_cell_no_object_fails() {
+    fn clear_ability_list_0x0066a0d0_a_first_cell_no_object_or_a_kind_no_int_fails() {
         let (mut w, area) = crate::test_support::world();
         let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[I(c as i32), I(0)]);
-        assert!(!ok);
+        assert!(!ok, "no object first");
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
-    }
-
-    /// With two arguments, a kind that is no int (`JZ 0x0066A0EE` at 0x0066A11A) fails the command with -639; nothing removed.
-    #[test]
-    fn clear_ability_list_0x0066a0d0_a_kind_no_int_fails() {
-        let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
         let (ok, _) = clear_ability_list_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
-        assert!(!ok);
+        assert!(!ok, "no int kind");
         assert_eq!(held(&w, c), [100, 101, 102, 103]);
     }
 
@@ -1064,15 +1024,5 @@ mod tests {
             .collect();
         slots.sort_unstable();
         assert_eq!(slots, [((0, 1), 103)]);
-    }
-
-    /// `XOR EAX,EAX` at 0x0066A146: the command answers 0 and pushes nothing, the cell below its arguments left alone.
-    #[test]
-    fn clear_ability_list_0x0066a0d0_pushes_nothing() {
-        let (mut w, area) = crate::test_support::world();
-        let c = holder(&mut w, area, crate::world::state::object::ObjectType::Creature);
-        let (ok, stack) = clear_ability_list_run(&mut w, &[Value::Object(c), I(2)]);
-        assert!(ok);
-        assert_eq!(stack, [I(5)]);
     }
 }
