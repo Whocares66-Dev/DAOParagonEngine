@@ -360,6 +360,69 @@ mod acting_places {
         );
     }
 
+    /// When a script places a creature in a frame (`SetPosition` writes the object's place at once, 0x006B5EF0) before
+    /// the creature's turn, the creature's command step of that frame shall begin from the script's place: the step reads
+    /// the creature's place off its drawing (`CommandHost::here`), which is moved there before the step (#417: a pooled
+    /// creature taken from its parking found no path from it).
+    #[test]
+    fn a_creature_placed_by_a_script_begins_its_command_from_that_place_in_the_same_frame() {
+        use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
+        /// Fixture: where the creature is drawn before the script places it (a pooled creature's parking, #417).
+        const PARKED: Vec3 = Vec3::new(65505.0, 65505.0, 0.0);
+        /// Fixture: where the script puts it.
+        const PUT: Vec3 = Vec3::new(4.0, 5.0, 6.0);
+        /// Where the creature's step found its drawing as it began.
+        #[derive(Resource, Default)]
+        struct Began(Option<Vec3>);
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.add_message::<crate::render::vfx::PlaceTeleport>()
+            .init_resource::<Began>()
+            .add_schedule(schedule(CreatureStep))
+            .add_systems(
+                CreatureStep,
+                (
+                    place_early,
+                    |pass: Res<PassCreature>, at: Query<&Transform>, mut began: ResMut<Began>| {
+                        began.0 = pass.entity.and_then(|e| at.get(e).ok()).map(|t| t.translation);
+                    },
+                )
+                    .chain(),
+            );
+        let id = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.add(
+                ObjectType::Area,
+                "area",
+                "area",
+                w.module(),
+                paragon_core::math::Vec3::ZERO,
+            );
+            w.add(ObjectType::Creature, "c", "c", area, PARKED.core())
+        };
+        let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(PARKED));
+        // The script's SetPosition, in the frame, before the creature's turn.
+        {
+            let w = rules::rules_mut(app.world_mut());
+            w.place_mut(id).unwrap().position = PUT.core();
+            w.placed.push(id);
+        }
+        app.world_mut().insert_resource(PassCreature {
+            id,
+            entity: Some(drawn),
+            turn: paragon_core::frame::Turn {
+                id,
+                ..Default::default()
+            },
+        });
+        app.world_mut().run_schedule(CreatureStep);
+        assert_eq!(
+            app.world().resource::<Began>().0,
+            Some(PUT),
+            "begun from the script's place"
+        );
+    }
+
     /// A model's crust node is placed where its world matrix's translation column puts it (`GetWorldTranslation`
     /// 0x0055DDF0 reads +0x6C, +0x7C, +0x8C), not at its local offset from its parent.
     #[test]
