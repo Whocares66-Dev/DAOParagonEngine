@@ -4,8 +4,7 @@ use crate::conversation::cutscene::playing::quat;
 use crate::conversation::cutscene::sounds::stop_clip;
 use crate::conversation::cutscene::stage::apply_henchman_actions;
 use crate::conversation::cutscene::{
-    ANIMATE_FACE, ANIMATION, Acted, Acting, CHANGE_VISIBILITY, CutHidden, CutsceneSound, Figure, ORIENTATION, POSITION,
-    Playing, Released, SPEAK_LINE,
+    ANIMATE_FACE, Acted, Acting, CHANGE_VISIBILITY, CutHidden, CutsceneSound, Figure, Playing, Released, SPEAK_LINE,
 };
 use crate::scripting::Draws;
 use crate::vector::ToCore;
@@ -178,11 +177,9 @@ pub(super) fn bind(
             acted.pose_bound = true;
             acted.state.pose.update_pose_transition(None);
         }
-        let acts = actor
-            .actions
-            .iter()
-            .any(|x| matches!(x.kind.number(), ANIMATION | POSITION | ORIENTATION));
-        // The null model draws nothing.
+        // `Actor::Bind` (0x007E36B0, daodecomp CutscenePlayer.cpp:1220-1306) makes the model of any actor that names one, or
+        // the figure of its template, and adds it to the scene, tracks or not: one placed by a JumpToPlace alone, or standing
+        // at its origin, is drawn. The null model draws nothing.
         let null = actor.model.eq_ignore_ascii_case("tools_null");
         // An effect's model (fxm_, fxa_: the mercury, a transition's glow) is the effects' to draw
         // (#28), not a figure's.
@@ -192,7 +189,7 @@ pub(super) fn bind(
         let Some(own) = rules::player::bind_own_model(&actor.model, &actor.creature) else {
             continue;
         };
-        if actor.master || !acts || effect || pair.null_model || null {
+        if actor.master || effect || pair.null_model || null {
             continue;
         }
         let template = match own {
@@ -526,6 +523,7 @@ fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conversation::cutscene::ANIMATION;
     use crate::conversation::cutscene::LineKey;
     use crate::conversation::cutscene::tests_support::{action_of, blank_actor, blank_cut};
     use crate::vector::ToCore;

@@ -114,7 +114,9 @@ pub(crate) use playing::value_at;
 const DEFAULT_FOV: f32 = 40.0;
 /// The action types played here.
 const ANIMATION: u8 = ActionKind::PlayAnimation as u8;
+#[cfg(test)]
 const POSITION: u8 = ActionKind::MoveSpline as u8;
+#[cfg(test)]
 const ORIENTATION: u8 = ActionKind::Rotate as u8;
 /// ActionAnimateFace (vtable 0xB232E0, constructor 0x007DD1B0, update 0x007CE9A0): the face animation of a line on the
 /// actor, "<Text strref>_m" (0x007DD298-0x007DD2BE), begun once at its start and run to its own end: its stop is set to
