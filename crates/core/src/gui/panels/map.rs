@@ -81,7 +81,7 @@ pub struct MiniMapInfo<'a> {
 /// - The rest of the load is other Rust's: the save's record of the area and its objects (`ReadFromSave` 0x006882C0,
 ///   paragon's save/savegame.rs and world/level.rs), the rooms seen (0x0068B470 to 0x0068B52B, paragon's
 ///   world/rooms.rs), `ApplyAreaDataGrade` (0x0067AFD0, frame_effects/lists.rs) and the explored grid (0x0068BACF to
-///   0x0068BDC0, paragon's `Fog::make` over [`super::fog::Grid`]).
+///   0x0068BDC0, [`super::fog::Grid::of_area`]).
 /// - +0x234, the flag of an area being read from a save (0x0068B36D), has nothing to gate: scripts run here only after
 ///   the load (combat/aoe.rs, `region_event`).
 /// - +0x22C, the grid's byte count (0x0068B404), the reserves (0x0068B3A7, 0x0068B3B3, 0x0068B54E) and the message
@@ -138,6 +138,22 @@ pub fn area_load_minimap(
         pixels: (0.0, 0.0),
         resref: String::new(),
     })
+}
+
+/// A level's own bounds, which [`area_load_minimap`] takes where the level has no `_mmi.gff`: the union of its rooms'
+/// boxes (the `.arl`'s rooms, each its lower and upper corner), left, bottom, right, top. A room whose corners lack an
+/// x or a y is passed over; none where no room has both.
+pub fn layout_bounds<'a>(rooms: impl IntoIterator<Item = (&'a [f32], &'a [f32])>) -> Option<(f32, f32, f32, f32)> {
+    let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for (lo, hi) in rooms {
+        if let ([a, b, ..], [c, d, ..]) = (lo, hi) {
+            left = left.min(*a);
+            bottom = bottom.min(*b);
+            right = right.max(*c);
+            top = top.max(*d);
+        }
+    }
+    (left <= right).then_some((left, bottom, right, top))
 }
 
 /// `CCWayPoint::UpdateMapNoteList` (0x007C4370): whether a waypoint stands in the map note list
@@ -228,6 +244,155 @@ pub fn rebuild_plot_destinations(
         }
     }
     pins
+}
+
+/// The plot givers, the plot destinations and the map notes of the player's area (`area`, none with no player creature
+/// placed), as the engine's lists hold them.
+///
+/// - Plot givers (`Journal::RebuildPlotGivers` 0x006F1FE0): the creatures and placeables `SetPlotGiver` flagged
+///   (+0x25A), in the plot lists' area ([`plot_pin_area`]) and in the world (active, 0x00699FA0), only with the
+///   PlotAssist option on.
+/// - Plot destinations ([`rebuild_plot_destinations`]).
+/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`update_map_note_list`]): the waypoints with HasMapNote
+///   and MapNoteEnabled in the controlled creature's area; the pin's picture is `icon` of the note's type (the Icon of
+///   its waypointtypes row), its text `text` of the note's string.
+///
+/// `MapNoteVisible` is the object's flag (+0x25C), false as the object is made, so an object pinned by more than one
+/// list shows alike on each, on the minimap as on the full map. Only the full map's show writes it (`GUIMap::OnShow`
+/// 0x0072F410): `shown` is the area's grid in the frame the full map comes up, when each pin's flag is worked out over
+/// the three lists (`UpdateMapNoteVisibility` 0x007C9E30, [`super::fog::Grid::update_map_note_visibility`]: within
+/// 34.2 m of an explored cell, every plot destination with the PlotAssist option above 1) and answered with the pins,
+/// for the host to keep; with no grid, as with no show, the flags stay as they are. `name` names a pinned object.
+///
+/// Left: the lists' own order. The exe keeps the plot givers in the order `Journal::AddPlotGiver` (0x006F4640) took
+/// their ids (`plotGiverIds`, which `RebuildPlotGivers` walks) and the map notes in the order `UpdateMapNoteList`
+/// (0x007C4370) pushed each waypoint; here both are drawn from the objects' flags, by id, so only the pins' indexes in
+/// their lists can differ. Keeping the exe's order needs the journal to hold the ids as `SetPlotGiver` gives them and
+/// the note list to be kept at each of its three callers.
+pub fn pins(
+    w: &World,
+    area: Option<u32>,
+    (plot_assist, plot_assist_level): (bool, i32),
+    shown: Option<&super::fog::Grid>,
+    name: &mut dyn FnMut(&crate::world::state::object::Object) -> String,
+    icon: &dyn Fn(i32) -> String,
+    text: &dyn Fn(u32) -> String,
+) -> (
+    (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>),
+    Option<HashMap<u32, bool>>,
+) {
+    use crate::world::state::object::ObjectType;
+    if area.is_none() {
+        return ((Vec::new(), Vec::new(), Vec::new()), None);
+    }
+    let (mut givers, mut destinations, mut notes) = (Vec::new(), Vec::new(), Vec::new());
+    // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
+    let plot_area = plot_pin_area(w);
+    // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
+    let mut object = |id: u32| {
+        let (o, place) = (w.get(id)?, w.place(id)?);
+        Some((
+            id,
+            MapObject {
+                name: name(o),
+                x: place.position.x,
+                y: place.position.y,
+                visible: true,
+            },
+        ))
+    };
+    let mut ids = w.ids();
+    ids.sort_unstable();
+    if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
+        for &id in &ids {
+            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+                continue;
+            };
+            if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
+                && place.area == plot_area
+                && w.activity(id).is_some_and(|a| a.is_active())
+                && w.standing(id).is_some_and(|s| s.map_marker.plot_giver)
+            {
+                givers.extend(object(id));
+            }
+        }
+    }
+    for (id, tooltip, active) in rebuild_plot_destinations(w, plot_assist, text) {
+        if let Some((id, object)) = object(id) {
+            destinations.push((
+                id,
+                DestinationView {
+                    object,
+                    tooltip,
+                    active,
+                },
+            ));
+        }
+    }
+    for &id in &ids {
+        let Some(place) = w.place(id) else { continue };
+        if !update_map_note_list(w, id) {
+            continue;
+        }
+        let Some(note) = w.waypoint(id).map(|wp| &wp.map_note).filter(|n| n.has) else {
+            continue;
+        };
+        let icon = icon(note.kind);
+        let text = note.text.map_or_else(String::new, |t| text(t as u32));
+        notes.push((
+            id,
+            NoteView {
+                at: MapObject {
+                    name: format!("{text}|{icon}"),
+                    x: place.position.x,
+                    y: place.position.y,
+                    visible: true,
+                },
+                text,
+                icon,
+            },
+        ));
+    }
+    // One flag per object, whatever list it is pinned by: the show's answer, else the object's as kept.
+    let fresh = shown.map(|g| {
+        g.update_map_note_visibility(
+            w,
+            &notes.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            &givers.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            &destinations.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            plot_assist_level,
+        )
+    });
+    let shown = |id: u32| {
+        fresh
+            .as_ref()
+            .and_then(|f| f.get(&id).copied())
+            .unwrap_or_else(|| w.standing(id).is_some_and(|s| s.map_marker.map_note_visible))
+    };
+    let lists = (
+        givers
+            .into_iter()
+            .map(|(id, o)| MapObject {
+                visible: shown(id),
+                ..o
+            })
+            .collect(),
+        destinations
+            .into_iter()
+            .map(|(id, mut d)| {
+                d.object.visible = shown(id);
+                d
+            })
+            .collect(),
+        notes
+            .into_iter()
+            .map(|(id, mut n)| {
+                n.at.visible = shown(id);
+                n
+            })
+            .collect(),
+    );
+    (lists, fresh)
 }
 
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
@@ -1382,6 +1547,59 @@ mod tests {
         assert!(update_map_note_list(&w, wp) && update_map_note_list(&w, wp));
         let listed: Vec<u32> = w.ids().into_iter().filter(|&id| update_map_note_list(&w, id)).collect();
         assert_eq!(listed, [wp]);
+    }
+
+    /// The pins (`RebuildPlotGivers` 0x006F1FE0, `UpdateMapNoteList` 0x007C4370): a flagged, active plot giver in the
+    /// controlled creature's area is pinned with the PlotAssist option on and not with it off; an enabled map note is
+    /// pinned with its text and its type's icon; with no show each pin's `MapNoteVisible` is the object's flag as kept;
+    /// with no area nothing is pinned.
+    #[test]
+    fn pins_list_the_plot_givers_and_the_map_notes_with_their_kept_flags() {
+        use super::{MapObject, pins};
+        let (mut w, area) = plot_world();
+        let giver = w.add(ObjectType::Creature, "giver", "giver", area, Vec3::new(1.0, 2.0, 0.0));
+        w.standing_mut(giver).unwrap().map_marker.plot_giver = true;
+        w.standing_mut(giver).unwrap().map_marker.map_note_visible = true;
+        let note = waypoint(&mut w, area, 1, 1);
+        let map_note = &mut w.waypoint_mut(note).unwrap().map_note;
+        (map_note.kind, map_note.text) = (3, Some(7));
+        let mut name = |o: &crate::world::state::object::Object| o.tag.clone();
+        let icon = |kind: i32| format!("icon{kind}");
+        let text = |id: u32| format!("text{id}");
+        let ((givers, _, notes), fresh) = pins(&w, Some(area), (true, 1), None, &mut name, &icon, &text);
+        assert_eq!(fresh, None, "no show, no flags worked out");
+        let at = |name: &str, visible| MapObject {
+            name: name.into(),
+            x: 1.0,
+            y: 2.0,
+            visible,
+        };
+        assert_eq!(givers, [at("giver", true)]);
+        let [n] = notes.as_slice() else {
+            panic!("one note: {notes:?}")
+        };
+        assert_eq!((n.text.as_str(), n.icon.as_str()), ("text7", "icon3"));
+        assert_eq!((n.at.name.as_str(), n.at.visible), ("text7|icon3", false));
+        let ((givers, ..), _) = pins(&w, Some(area), (false, 1), None, &mut name, &icon, &text);
+        assert!(givers.is_empty(), "PlotAssist off");
+        let ((givers, destinations, notes), _) = pins(&w, None, (true, 1), None, &mut name, &icon, &text);
+        assert!(
+            givers.is_empty() && destinations.is_empty() && notes.is_empty(),
+            "no area"
+        );
+    }
+
+    /// A level without a `_mmi.gff` is mapped over its own bounds: the union of its rooms' boxes; a room whose corners
+    /// lack an x or a y is passed over, and no room leaves no bounds.
+    #[test]
+    fn layout_bounds_are_the_union_of_the_rooms_boxes() {
+        let rooms: [(&[f32], &[f32]); 3] = [
+            (&[0.0, 5.0, 1.0], &[10.0, 20.0, 3.0]),
+            (&[-4.0, 8.0], &[6.0, 30.0]),
+            (&[-99.0], &[99.0, 99.0]),
+        ];
+        assert_eq!(super::layout_bounds(rooms), Some((-4.0, 5.0, 10.0, 30.0)));
+        assert_eq!(super::layout_bounds(std::iter::empty()), None);
     }
 
     fn rebuild(w: &World, plot_assist: bool) -> Vec<(u32, String, bool)> {

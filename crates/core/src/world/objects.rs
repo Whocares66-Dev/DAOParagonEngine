@@ -125,3 +125,21 @@ pub fn creature_get_height(appearance: Option<f32>, use_appearance: bool, head: 
         _ => head.unwrap_or(crate::game::combat::attack::line_of_sight::DEFAULT_HEAD),
     }
 }
+
+/// [`creature_get_height`] as the camera's `UpdateTargetHeight` (0x007EEA70) asks it of the followed creature: the
+/// argument is whether the creature is on the follow list (`on_list`: the controller's +0x30, `SetObjectFollowed`
+/// 0x007EED00, core's `Interface::camera_followed`). The creature has an appearance object where its apr_base row
+/// (`appearance`, 0 with no creature drawn) is above 0; its height is the one its sizing stored (`sized`,
+/// [`crate::world::creature::appearance::size_from_apr_base`]), else `apr_height` (its row's, never sized). `head` (the
+/// `head` node's height over its model) is asked only where the appearance's is not taken.
+pub fn followed_height(
+    on_list: bool,
+    appearance: i32,
+    sized: Option<f32>,
+    apr_height: impl FnOnce() -> f32,
+    head: impl FnOnce() -> Option<f32>,
+) -> f32 {
+    let appearance = (appearance > 0 && !on_list).then(|| sized.unwrap_or_else(apr_height));
+    let head = if appearance.is_some() { None } else { head() };
+    creature_get_height(appearance, on_list, head)
+}

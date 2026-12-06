@@ -193,10 +193,8 @@ pub(super) fn update_camera(
     };
     let game = &mut *game;
     let controlled = paragon_core::game::party::selection::controlled(world.party_state());
-    let data = followed
-        .install
-        .as_ref()
-        .map(|install| InstallData::new(&install.0, None));
+    let install = followed.install.as_deref();
+    let data = InstallData::of(install.map(|i| &*i.0));
     let space_of = |id: u32| {
         let data = as_data(&data);
         paragon_core::game::combat::attack::reach::per_space_of(
@@ -205,28 +203,23 @@ pub(super) fn update_camera(
         )
     };
     let target = followed.walkers.single().ok().map(|(walker, at, object, tree)| {
-        // Its height (`UpdateTargetHeight` 0x007EEA70): `CCCreature::GetHeight` 0x006A1A30 asked whether it is on the
-        // follow list (the controller's +0x30, `SetObjectFollowed` 0x007EED00: core's `camera_followed`). Off it, its
-        // appearance's (the height its sizing stored, core's `appearance::height`); on it, or with no appearance, its
-        // `head` bone's height over its model, 1.75 with none.
+        // Its height (`UpdateTargetHeight` 0x007EEA70, core's `followed_height`): its apr_base row read from the
+        // install (none before it is read), the row's height kept by row and gender, the `head` bone's height over its
+        // model.
         let o = object.and_then(|d| world.drawn(d));
         let on_list = o.is_some_and(|o| interface.camera_followed.contains(&o.id));
-        let stored = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
-        let appearance = object
-            .and_then(|d| world.drawn_model_state(d))
-            .filter(|m| m.appearance > 0 && !on_list)
-            .zip(followed.install.as_ref())
-            .map(|(m, install)| {
-                let (appearance, gender) = tree.map_or((m.appearance, 0), |t| (t.appearance, t.gender));
-                stored.unwrap_or_else(|| {
-                    *followed.heights.entry((appearance, gender)).or_insert_with(|| {
-                        crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
-                    })
-                })
-            });
-        let head = if appearance.is_some() {
-            None
-        } else {
+        let sized = o.and_then(|o| world.creature(o.id)).and_then(|c| c.appearance_height);
+        let row = install
+            .and(object.and_then(|d| world.drawn_model_state(d)))
+            .map_or(0, |m| m.appearance);
+        let apr_height = || {
+            let install = install.expect("a row above 0 is read with the install");
+            let (appearance, gender) = tree.map_or((row, 0), |t| (t.appearance, t.gender));
+            *followed.heights.entry((appearance, gender)).or_insert_with(|| {
+                crate::world::level::creature_spawn::appearance_height(&install.0, appearance, gender)
+            })
+        };
+        let head = || {
             crate::transforms::head_transform(walker, &followed.children, &followed.names, &followed.transforms)
                 .map(|head| crate::coords::to_game(head).z - at.translation.z)
         };
@@ -234,7 +227,7 @@ pub(super) fn update_camera(
         Target {
             place: at.translation.core(),
             forward: paragon_core::math::Vec3::new(-facing.sin(), facing.cos(), 0.0),
-            height: paragon_core::world::objects::creature_get_height(appearance, on_list, head),
+            height: paragon_core::world::objects::followed_height(on_list, row, sized, apr_height, head),
             space: space_of(controlled),
         }
     });

@@ -29,7 +29,8 @@ pub(crate) mod cursor;
 pub(crate) mod target_cycle;
 pub(crate) mod word;
 
-pub use bindings::{ActionKeys, Inputs, KeyMessage};
+pub use bindings::{ActionKeys, Inputs};
+pub use paragon_core::input::bindings::KeyMessage;
 
 use crate::scripting::install_data::{InstallData, as_data};
 use bevy::prelude::*;

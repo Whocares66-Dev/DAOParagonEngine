@@ -68,6 +68,44 @@ impl Grid {
         }
     }
 
+    /// The grid of the area tagged `tag`, made as the exe's area load makes it (0x0068BB75 to 0x0068BDC0) over the
+    /// area's map: the bits the area kept (this session's, the interface's `explored`, else `saved`'s, the save
+    /// tree's) taken where they are as many as the grid's own ([`Self::load`]), and those of each area
+    /// `LinkAreaMiniMaps` joined to it OR-ed in ([`Self::merge`]; the pairs keep the script's case, the tags are
+    /// matched without it, as an area's name is everywhere else). None where the map's rectangle is empty.
+    pub fn of_area(
+        world: &crate::world::World,
+        saved: impl Fn(&str) -> Option<Vec<u8>>,
+        tag: &str,
+        map: &super::map::AreaMap,
+    ) -> Option<Self> {
+        if !(map.right > map.left && map.top > map.bottom) {
+            return None;
+        }
+        let mut grid = Self::new(map.left, map.bottom, map.right, map.top);
+        let kept = |tag: &str| -> Vec<u8> {
+            world
+                .interface()
+                .explored
+                .get(tag)
+                .cloned()
+                .or_else(|| saved(tag))
+                .unwrap_or_default()
+        };
+        grid.load(&kept(tag));
+        for (a, b) in &world.interface().minimap_links {
+            let other = if a.eq_ignore_ascii_case(tag) {
+                b
+            } else if b.eq_ignore_ascii_case(tag) {
+                a
+            } else {
+                continue;
+            };
+            grid.merge(&kept(other));
+        }
+        Some(grid)
+    }
+
     /// The bits, as SavegameAreaMap keeps them.
     pub fn bytes(&self) -> &[u8] {
         &self.bits
@@ -486,6 +524,46 @@ mod tests {
     /// West Brecilian Forest's rectangle (dev/FEASIBILITY.md): 264 by 217 m, 44 by 36 cells.
     fn forest() -> Grid {
         Grid::new(-8.2475, 32.0926, 255.8165, 249.1079)
+    }
+
+    /// The area load's grid (0x0068BB75 to 0x0068BDC0): the session's bits before the save's, taken only where they
+    /// are the grid's size; a linked area's bits OR-ed in, its tag matched without case; none over an empty rectangle.
+    #[test]
+    fn the_area_loads_grid_takes_the_kept_bits_and_ors_in_the_linked_areas() {
+        let map = super::super::map::AreaMap {
+            left: -8.2475,
+            bottom: 32.0926,
+            right: 255.8165,
+            top: 249.1079,
+            ..Default::default()
+        };
+        let size = forest().bytes().len();
+        let bits = |byte: u8| vec![byte; size];
+        let mut w = crate::world::World::default();
+        let saved = |tag: &str| match tag {
+            "a" => Some(bits(0x10)),
+            "b" => Some(bits(0x02)),
+            _ => None,
+        };
+        let grid = |w: &crate::world::World, tag: &str| Grid::of_area(w, saved, tag, &map).expect("a rectangle");
+        assert_eq!(
+            grid(&w, "a").bytes(),
+            bits(0x10),
+            "the save's, with none kept this session"
+        );
+        w.interface_mut().explored.insert("a".into(), bits(0x01));
+        assert_eq!(grid(&w, "a").bytes(), bits(0x01), "the session's before the save's");
+        w.interface_mut().explored.insert("a".into(), vec![0xFF; size + 1]);
+        assert_eq!(
+            grid(&w, "a").bytes(),
+            forest().bytes(),
+            "bits not the grid's size are not taken"
+        );
+        w.interface_mut().explored.insert("a".into(), bits(0x01));
+        w.interface_mut().minimap_links.push(("B".into(), "A".into()));
+        assert_eq!(grid(&w, "a").bytes(), bits(0x03), "the linked area's OR-ed in");
+        let empty = super::super::map::AreaMap::default();
+        assert_eq!(Grid::of_area(&w, saved, "a", &empty), None, "an empty rectangle");
     }
 
     #[test]

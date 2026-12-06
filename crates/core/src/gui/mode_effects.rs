@@ -402,7 +402,30 @@ impl PartyPickerPhase {
     pub fn mouse_over_description(label: &str, level: i32, class: &str) -> String {
         format!("{label} {level} {class}")
     }
+
+    /// [`Self::mouse_over_description`] of `creature`, its parts read as the update reads them: the level its
+    /// `GetLevel` gives (the total of [`crate::game::creature_update::LEVEL`] truncated), the class's name (the Classes
+    /// row of its class, [`crate::game::abilities::gate::CURRENT_CLASS`], by its NameStrRef: `Stats.ClassName`) and
+    /// [`PICKER_LEVEL_LABEL`]'s text, each empty where the tables or the talk table have none.
+    pub fn entry_description(
+        world: &crate::world::World,
+        data: &dyn crate::world::game::Data,
+        creature: u32,
+    ) -> String {
+        use crate::world::properties::PropertyValue::Total;
+        let level = world.property(creature, crate::game::creature_update::LEVEL, Total) as i32;
+        let class = world.property(creature, crate::game::abilities::gate::CURRENT_CLASS, Total) as i32;
+        let class = crate::tables::cla_data::name_str_ref(data, class)
+            .and_then(|name| data.string(name))
+            .unwrap_or_default();
+        let label = data.string(PICKER_LEVEL_LABEL).unwrap_or_default();
+        Self::mouse_over_description(&label, level, &class)
+    }
 }
+
+/// The talk table's string the picker's description begins with, "Level" (`GameModePartyPicker::Update` 0x0076C720,
+/// 0x0076C9E2).
+pub const PICKER_LEVEL_LABEL: i32 = 0x4F7B7;
 
 /// The credits file's name (`GameModePregame::MakeCreditsFileName` 0x0064CD70): the name lowercased (`String::ToLowerAscii`
 /// 0x0064CE01, A to Z only) with its spaces removed (`ReplaceAll` 0x0064CE49), then `_`, the client options' language
@@ -1316,6 +1339,30 @@ mod tests {
             "Level 7 Warrior"
         );
         assert_eq!(PartyPickerPhase::mouse_over_description("L", 12, "Mage"), "L 12 Mage");
+    }
+
+    /// The description's parts (0x0076C9E1 to 0x0076CADB): the level is the total of property 15 truncated
+    /// (`GetLevel` 0x00630460), the class's name the Classes row of property 27's NameStrRef, the label string
+    /// 0x4F7B7's text; a part the tables or the talk table do not have is empty.
+    #[test]
+    fn update_0x0076c720_description_reads_the_level_the_class_and_the_label() {
+        use crate::test_support::{Fixture, Strings, TableRows};
+        use crate::world::properties::BASE;
+        let mut w = crate::world::World::default();
+        let hero = w.hero();
+        let properties = w.properties_mut(hero).unwrap();
+        properties.store(crate::game::creature_update::LEVEL, BASE, 7.9);
+        properties.store(crate::game::abilities::gate::CURRENT_CLASS, BASE, 2.0);
+        let data = Fixture::default()
+            .tables(TableRows::default().int(crate::tables::cla_data::ID, "NameStrRef", 2, 42))
+            .strings(
+                Strings::default()
+                    .string(42, "Mage")
+                    .string(PICKER_LEVEL_LABEL, "Level"),
+            );
+        assert_eq!(PartyPickerPhase::entry_description(&w, &data, hero), "Level 7 Mage");
+        let none = Fixture::default();
+        assert_eq!(PartyPickerPhase::entry_description(&w, &none, hero), " 7 ");
     }
 
     /// `GameModes::DistanceToFocus2D` (0x007C4A10): with no rig (any of the three null tests, JZ 0x007C4A58) it answers the

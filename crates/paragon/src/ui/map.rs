@@ -11,7 +11,7 @@
 //! showed); our Ruffle fork draws it normally there. The movie then blends the picture with `mapmask`, a picture the engine makes
 //! of what the party has explored (no file has it): fog.rs keeps that record and paints it, and it is registered under its name
 //! for atlas.rs to find. The same module's grid says which of the area's plot givers, plot destinations and map notes show
-//! (`MapNoteVisible`), and [`pins`] builds those three lists the movie observes.
+//! (`MapNoteVisible`), and core's [`pins`] builds those three lists the movie observes.
 //!
 //! **The world map.** The movie shows core's record (`world::worldmap`) as `panels::world_map::WorldMapView` gives it, its
 //! picture the row of worldmaps (table 171) names; its messages and the journey's leg each frame are core's too
@@ -32,9 +32,8 @@ use paragon_gui::gfx::Image;
 use std::collections::HashMap;
 
 use paragon_core::gui::panels::map::{
-    AreaMap, Built, DestinationView, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapObject,
-    MapView, MiniMapInfo, NoteView, area_load_minimap, camera_orientation, shared_map_batch_due,
-    update_shared_map_creatures,
+    AreaMap, Built, MAP_ON_SHOW_DT, MMI_LOWER_LEFT, MMI_TEXTURE_COORDS, MMI_UPPER_RIGHT, MapView, MiniMapInfo,
+    area_load_minimap, camera_orientation, layout_bounds, pins, shared_map_batch_due, update_shared_map_creatures,
 };
 use paragon_core::gui::panels::world_map::{TravelPoll, WorldMapView};
 use paragon_core::world::worldmap::maps::map_image_name;
@@ -60,22 +59,18 @@ fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<A
         lower_left: lo,
         upper_right: hi,
     });
-    // The layout's bounds: the union of its rooms' boxes in the .arl (3016 the rooms, 3140 and 3141 a room's corners).
+    // The layout's bounds (core's `layout_bounds`) from its rooms in the .arl: 3016 the rooms, 3140 and 3141 a room's
+    // corners.
     let bounds = || {
         let bytes = install.read(&format!("{layout}.arl")).ok()?;
         let file = Gff4::parse(&bytes).ok()?;
-        let root = file.root()?;
-        let (mut left, mut bottom, mut right, mut top) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for room in root.list(3016) {
-            let (lo, hi) = (room.floats(3140), room.floats(3141));
-            if let (Some(a), Some(b), Some(c), Some(d)) = (lo.first(), lo.get(1), hi.first(), hi.get(1)) {
-                left = left.min(*a);
-                bottom = bottom.min(*b);
-                right = right.max(*c);
-                top = top.max(*d);
-            }
-        }
-        (left <= right).then_some((left, bottom, right, top))
+        let rooms: Vec<_> = file
+            .root()?
+            .list(3016)
+            .into_iter()
+            .map(|room| (room.floats(3140), room.floats(3141)))
+            .collect();
+        layout_bounds(rooms.iter().map(|(lo, hi)| (&lo[..], &hi[..])))
     };
     let mut map = area_load_minimap(layout, resref, info, |name| install.has(name), bounds)?;
     // The load sets the map whether or not its picture is there (no test of it but the `_mmap_ph` one): a picture not
@@ -112,39 +107,6 @@ pub struct Fog {
     brush: Option<Option<(Vec<u8>, usize, usize)>>,
     /// The map's picture, decoded once for the texture it was read for.
     picture: Option<(String, Option<Image>)>,
-}
-
-impl Fog {
-    /// The grid of an area, made as the exe's area load makes it (0x0068BB75 to 0x0068BDC0): taken from what the area kept
-    /// (this session's or the save tree's) when it is as big as the grid, the areas `LinkAreaMiniMaps` joined OR-ed in.
-    fn make(world: &paragon_core::world::World, tree: Option<&SaveTree>, tag: &str, map: &AreaMap) -> Option<Grid> {
-        if !(map.right > map.left && map.top > map.bottom) {
-            return None;
-        }
-        let mut grid = Grid::new(map.left, map.bottom, map.right, map.top);
-        let kept = |tag: &str| -> Vec<u8> {
-            world
-                .interface()
-                .explored
-                .get(tag)
-                .cloned()
-                .or_else(|| tree.and_then(|t| t.area(tag)).map(|a| a.explored))
-                .unwrap_or_default()
-        };
-        grid.load(&kept(tag));
-        for (a, b) in &world.interface().minimap_links {
-            // The pairs keep the script's case; the area tags are matched without it, as an area's name is everywhere else.
-            let other = if a.eq_ignore_ascii_case(tag) {
-                b
-            } else if b.eq_ignore_ascii_case(tag) {
-                a
-            } else {
-                continue;
-            };
-            grid.merge(&kept(other));
-        }
-        Some(grid)
-    }
 }
 
 /// What the batch builder keeps between frames.
@@ -226,7 +188,9 @@ pub fn map_view(
     // The fog: the grid of the player's area, the cell of the controlled creature marked as it changes (0x007C9D20).
     let tag = hero_area.map(|a| a.tag.to_ascii_lowercase()).unwrap_or_default();
     if !tag.is_empty() && (fog.tag != tag || fog.layout != layout || fog.grid.is_none() && !map.texture.is_empty()) {
-        fog.grid = Fog::make(world, saves.as_deref(), &tag, &map);
+        // The save tree's record of an area is what it kept before this session.
+        let saved = |tag: &str| saves.as_deref().and_then(|t| t.area(tag)).map(|a| a.explored);
+        fog.grid = Grid::of_area(world, saved, &tag, &map);
         fog.tag = tag.clone();
         fog.layout = layout.clone();
         fog.version += 1;
@@ -373,13 +337,26 @@ pub fn map_view(
         }
     }
     let Fog { grid, .. } = &mut *fog;
+    // A pin's name its object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads
+    // it; a map note's picture the Icon column of waypointtypes (table 106), a type with none drawing nothing.
+    let mut name = |o: &paragon_core::world::state::object::Object| o.name.get_text(|id| talks.string(id));
+    let icon = |kind: i32| {
+        install
+            .0
+            .worksheet_cell(106, kind, "Icon")
+            .ok()
+            .and_then(|c| c.text().map(str::to_owned))
+            .unwrap_or_default()
+    };
+    let text = |id: u32| talks.string(id).unwrap_or_default();
     let ((givers, destinations, notes), notes_visible) = pins(
         world,
         area,
-        &install.0,
-        &talks,
         (plot_assist, plot_assist_level),
         grid.as_ref().filter(|_| shown_now),
+        &mut name,
+        &icon,
+        &text,
     );
     told.notes_visible = notes_visible;
     let view = MapView {
@@ -464,167 +441,6 @@ pub fn world_map_view(
     {
         t.worldmap = view;
     }
-}
-
-/// The plot givers, the plot destinations and the map notes of the player's area, as the engine's lists hold them.
-///
-/// - Plot givers (`Journal::RebuildPlotGivers` 0x006F1FE0): the objects `SetPlotGiver` flagged (+0x25A), in the player's area
-///   and in the world (active, 0x00699FA0), only with the PlotAssist option on.
-/// - Plot destinations (0x006F20E0): for each tag the journal's destination map holds (0x0075F7E0 adds a flag's
-///   PlotAssistList), its objects in the area and in the world; the tooltip is the name of the first plot naming the tag or of
-///   the journal's active one, which makes it an active destination. PlotAssist on only.
-/// - Map notes (`CCWayPoint::UpdateMapNoteList` 0x007C4370, [`paragon_core::gui::panels::map::update_map_note_list`]): the waypoints
-///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes
-///   row (table 106) of the note's type.
-///
-/// `MapNoteVisible` is the object's flag (+0x25C), false as the object is made, so an object pinned by more than one list
-/// shows alike on each, on the minimap as on the full map. Only the full map's show writes it (`GUIMap::OnShow` 0x0072F410):
-/// `shown` is the area's grid in the frame the full map comes up, when each pin's flag is worked out over the three lists
-/// (`UpdateMapNoteVisibility` 0x007C9E30, [`paragon_core::gui::panels::fog::Grid::update_map_note_visibility`]: within
-/// 34.2 m of an explored cell, every plot destination with the PlotAssist option above 1) and answered with the pins, for
-/// [`world_map_view`] to keep; with no grid, as with no show, the flags stay as they are.
-fn pins(
-    w: &paragon_core::world::World,
-    area: Option<u32>,
-    install: &daolib_sys::Index,
-    talks: &Talks,
-    (plot_assist, plot_assist_level): (bool, i32),
-    shown: Option<&Grid>,
-) -> (
-    (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>),
-    Option<HashMap<u32, bool>>,
-) {
-    use paragon_core::world::state::object::ObjectType;
-    let mut givers = Vec::new();
-    let mut destinations = Vec::new();
-    let mut notes = Vec::new();
-    if area.is_none() {
-        return ((Vec::new(), Vec::new(), Vec::new()), None);
-    }
-    // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
-    let plot_area = paragon_core::gui::panels::map::plot_pin_area(w);
-    // The pins' objects, each list in its order; their flags are laid after, by `UpdateMapNoteVisibility` (0x007C9E30).
-    let object = |id: u32| {
-        let o = w.get(id)?;
-        let place = w.place(id)?;
-        Some((
-            id,
-            MapObject {
-                // The object's `.Name` (`LocString::GetText` 0x004D1EB0 of its +0xD4), as each list's movie reads it.
-                name: o.name.get_text(|id| talks.string(id)),
-                x: place.position.x,
-                y: place.position.y,
-                visible: true,
-            },
-        ))
-    };
-    // Left: the lists' own order. The exe keeps the plot givers in the order `Journal::AddPlotGiver` (0x006F4640) took
-    // their ids (`plotGiverIds`, which `RebuildPlotGivers` walks) and the map notes in the order `UpdateMapNoteList`
-    // (0x007C4370) pushed each waypoint; here both are drawn from the objects' flags, by id, so only the pins' indexes in
-    // their lists can differ. Keeping the exe's order needs the journal to hold the ids as `SetPlotGiver` gives them and
-    // the note list to be kept at each of its three callers.
-    let mut ids = w.ids();
-    ids.sort_unstable();
-    if let Some(plot_area) = plot_area.filter(|_| plot_assist) {
-        for &id in &ids {
-            let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
-                continue;
-            };
-            if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
-                && place.area == plot_area
-                && w.activity(id).is_some_and(|a| a.is_active())
-                && w.standing(id).is_some_and(|s| s.map_marker.plot_giver)
-            {
-                givers.extend(object(id));
-            }
-        }
-    }
-    for (id, tooltip, active) in paragon_core::gui::panels::map::rebuild_plot_destinations(w, plot_assist, &|name| {
-        talks.string(name).unwrap_or_default()
-    }) {
-        if let Some((id, object)) = object(id) {
-            destinations.push((
-                id,
-                DestinationView {
-                    object,
-                    tooltip,
-                    active,
-                },
-            ));
-        }
-    }
-    for &id in &ids {
-        let (Some(_), Some(place)) = (w.get(id), w.place(id)) else {
-            continue;
-        };
-        // The map note list (`CCWayPoint::UpdateMapNoteList` 0x007C4370).
-        if !paragon_core::gui::panels::map::update_map_note_list(w, id) {
-            continue;
-        }
-        let Some(note) = crate::ui::fog::map_note_of(w.waypoint(id)) else {
-            continue;
-        };
-        // The Icon column of waypointtypes (table 106); a type with none draws nothing.
-        let icon = install
-            .worksheet_cell(106, note.kind, "Icon")
-            .ok()
-            .and_then(|c| c.text().map(str::to_owned))
-            .unwrap_or_default();
-        let text = talks.string(note.text).unwrap_or_default();
-        notes.push((
-            id,
-            NoteView {
-                at: MapObject {
-                    name: format!("{text}|{icon}"),
-                    x: place.position.x,
-                    y: place.position.y,
-                    visible: true,
-                },
-                text,
-                icon,
-            },
-        ));
-    }
-    // One flag per object, whatever list it is pinned by: the show's answer, else the object's as kept.
-    let fresh = shown.map(|g| {
-        g.update_map_note_visibility(
-            w,
-            &notes.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            &givers.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            &destinations.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            plot_assist_level,
-        )
-    });
-    let shown = |id: u32| {
-        fresh
-            .as_ref()
-            .and_then(|f| f.get(&id).copied())
-            .unwrap_or_else(|| w.standing(id).is_some_and(|s| s.map_marker.map_note_visible))
-    };
-    let lists = (
-        givers
-            .into_iter()
-            .map(|(id, o)| MapObject {
-                visible: shown(id),
-                ..o
-            })
-            .collect(),
-        destinations
-            .into_iter()
-            .map(|(id, mut d)| {
-                d.object.visible = shown(id);
-                d
-            })
-            .collect(),
-        notes
-            .into_iter()
-            .map(|(id, mut n)| {
-                n.at.visible = shown(id);
-                n
-            })
-            .collect(),
-    );
-    (lists, fresh)
 }
 
 /// A leg of a journey, each frame (paragon-core's `panels::world_map::travel_with`).

@@ -1,8 +1,8 @@
 //! The keys' devices, files and messages for core's rules ([`paragon_core::input::bindings`]: the actions' keys, a key's
 //! messages, a numbered input's bindings and the state query): the install's keymap and the player's `KeyBindings.ini`
 //! read for [`ActionKeys`], the window's records of the keys and buttons as the frame's events ([`records`]) and Bevy's
-//! keys and buttons as the devices' state ([`Held`]), the messages core's dispatch lets through sent as [`KeyMessage`]s
-//! and the frame's numbered inputs kept ([`Inputs`]).
+//! keys and buttons as the devices' state ([`Held`]), the messages core's dispatch lets through sent as core's
+//! [`KeyMessage`]s and the frame's numbered inputs kept ([`Inputs`]).
 
 use super::word::{held, mouse_code, scancode};
 use bevy::input::ButtonState;
@@ -11,7 +11,8 @@ use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::window::WindowEvent;
 use paragon_core::input::bindings::{
-    Bindings, Devices, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point, swapped_mouse_code,
+    Bindings, Devices, KeyMessage, Mapper, Pressed, RawInput, Record, WHEEL_DELTA, held_cursor_point,
+    swapped_mouse_code,
 };
 use paragon_core::input::tables::NumberedInput;
 use paragon_data::tables::Tables;
@@ -110,132 +111,6 @@ impl Pressed for Held<'_> {
         self.buttons
             .get_pressed()
             .any(|b| engine_mouse_code(*b, self.swapped) == Some(code))
-    }
-}
-
-/// A key's message, sent when its key's event comes and the groups on let its text through. The text is the
-/// engine's (what the groups compare); the variants are what Paragon acts on.
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyMessage {
-    /// `SelectPartyMemberIndexMessage <index> <inclusive>`.
-    SelectPartyMember {
-        index: u8,
-        inclusive: bool,
-    },
-    ToggleFullPartySelect,
-    /// `SelectNextCharacterMessage` (true) or `SelectPreviousCharacterMessage` (false).
-    SelectAdjacentCharacter(bool),
-    ToggleHoldParty,
-    ToggleRunWalk,
-    /// `InvokeCallbackMessage Quickbar Quickbar.SwitchWeaponSet`.
-    SwitchWeaponSet,
-    /// `InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot <n>`, from 1.
-    ActivateQuickslot(u8),
-    CameraZoomIn,
-    CameraZoomOut,
-    UserTogglePause,
-    /// `ToggleFullScreenGUIMessage <screen>`: the screen's name.
-    ToggleScreen(&'static str),
-    /// `CycleFullScreenGUIRightMessage` (true) or `...LeftMessage` (false): the next or previous menu of the ring.
-    CycleScreen(bool),
-    PerformPrimaryActionUnderCursor,
-    PerformSecondaryActionUnderCursor,
-    /// `PreMoveCharacterToLocationMessage`: the act button's press over bare ground.
-    PreMoveCharacterToLocation,
-    /// `MoveCharacterToLocationMessage`: its release.
-    MoveCharacterToLocation,
-    /// `SelectPartyMemberUnderCursorMessage <0|1>`, 1 adding to the selection.
-    SelectPartyMemberUnderCursor {
-        inclusive: bool,
-    },
-    SelectHostileUnderCursor,
-    /// `CenterOnObjectUnderCursorMessage`: the select button's double click on a party member.
-    CenterOnObjectUnderCursor,
-    /// `PerformAbilityOnTargetUnderCursorMessage`: the select button's release while an ability is aimed.
-    PerformAbilityOnTargetUnderCursor,
-    /// `SaveGameMessage -1 2`.
-    QuickSave,
-    /// `LoadGameMessage -1 2`.
-    QuickLoad,
-    /// `EnableObjectGlowMessage` or `DisableObjectGlowMessage`.
-    ObjectGlow(bool),
-    /// `ShowAllGuiLabelsMessage <1|0>`.
-    ShowAllGuiLabels(bool),
-    ToggleMainInterface,
-    TakeScreenshot,
-    OpenConsole,
-    SkipCutscene,
-    SkipDialog,
-    SkipMovie,
-    /// `PopGUIScreenMessage`: the screen on top closed.
-    PopGUIScreen,
-    /// `CancelAbilityTargetingMessage`.
-    CancelAbilityTargeting,
-    /// `SelectResponseMessage <n>`, from 0.
-    SelectResponse(u8),
-    /// Any other message text, as the engine names it.
-    Other(&'static str),
-}
-
-impl KeyMessage {
-    /// The message a text names.
-    pub fn from_text(text: &'static str) -> Self {
-        let mut words = text.split(' ');
-        let name = words.next().unwrap_or("");
-        let args: Vec<&'static str> = words.collect();
-        let n = |i: usize| args.get(i).and_then(|a| a.parse::<u8>().ok());
-        match (name, args.as_slice()) {
-            ("SelectPartyMemberIndexMessage", _) => match (n(0), n(1)) {
-                (Some(index), Some(inclusive)) => Self::SelectPartyMember {
-                    index,
-                    inclusive: inclusive != 0,
-                },
-                _ => Self::Other(text),
-            },
-            ("ToggleFullPartySelectMessage", []) => Self::ToggleFullPartySelect,
-            ("SelectNextCharacterMessage", []) => Self::SelectAdjacentCharacter(true),
-            ("SelectPreviousCharacterMessage", []) => Self::SelectAdjacentCharacter(false),
-            ("ToggleHoldPartyMessage", []) => Self::ToggleHoldParty,
-            ("ToggleRunWalkMessage", []) => Self::ToggleRunWalk,
-            ("InvokeCallbackMessage", ["Quickbar", "Quickbar.SwitchWeaponSet"]) => Self::SwitchWeaponSet,
-            ("InvokeCallbackMessage", ["Quickbar", "Quickbar.ActivateQuickslot", _]) => {
-                n(2).map_or(Self::Other(text), Self::ActivateQuickslot)
-            }
-            ("CameraZoomInMessage", []) => Self::CameraZoomIn,
-            ("CameraZoomOutMessage", []) => Self::CameraZoomOut,
-            ("UserTogglePauseMessage", []) => Self::UserTogglePause,
-            ("ToggleFullScreenGUIMessage", [screen]) => Self::ToggleScreen(screen),
-            ("CycleFullScreenGUIRightMessage", []) => Self::CycleScreen(true),
-            ("CycleFullScreenGUILeftMessage", []) => Self::CycleScreen(false),
-            ("PerformPrimaryActionOnTargetUnderCursorMessage", []) => Self::PerformPrimaryActionUnderCursor,
-            ("PerformSecondaryActionOnTargetUnderCursorMessage", []) => Self::PerformSecondaryActionUnderCursor,
-            ("PreMoveCharacterToLocationMessage", []) => Self::PreMoveCharacterToLocation,
-            ("MoveCharacterToLocationMessage", []) => Self::MoveCharacterToLocation,
-            ("SelectPartyMemberUnderCursorMessage", [_]) => match n(0) {
-                Some(inclusive) => Self::SelectPartyMemberUnderCursor {
-                    inclusive: inclusive != 0,
-                },
-                None => Self::Other(text),
-            },
-            ("SelectHostileUnderCursorMessage", []) => Self::SelectHostileUnderCursor,
-            ("CenterOnObjectUnderCursorMessage", []) => Self::CenterOnObjectUnderCursor,
-            ("PerformAbilityOnTargetUnderCursorMessage", []) => Self::PerformAbilityOnTargetUnderCursor,
-            ("SaveGameMessage", ["-1", "2"]) => Self::QuickSave,
-            ("LoadGameMessage", ["-1", "2"]) => Self::QuickLoad,
-            ("EnableObjectGlowMessage", []) => Self::ObjectGlow(true),
-            ("DisableObjectGlowMessage", []) => Self::ObjectGlow(false),
-            ("ShowAllGuiLabelsMessage", [on]) => Self::ShowAllGuiLabels(*on != "0"),
-            ("ToggleMainInterfaceMessage", []) => Self::ToggleMainInterface,
-            ("TakeScreenshotMessage", []) => Self::TakeScreenshot,
-            ("OpenConsoleMessage", []) => Self::OpenConsole,
-            ("SkipCutsceneMessage", []) => Self::SkipCutscene,
-            ("SkipDialogMessage", []) => Self::SkipDialog,
-            ("SkipMovieMessage", []) => Self::SkipMovie,
-            ("PopGUIScreenMessage", []) => Self::PopGUIScreen,
-            ("CancelAbilityTargetingMessage", []) => Self::CancelAbilityTargeting,
-            ("SelectResponseMessage", [_]) => n(0).map_or(Self::Other(text), Self::SelectResponse),
-            _ => Self::Other(text),
-        }
     }
 }
 
@@ -484,30 +359,6 @@ mod tests {
                 Record::Wheel(-WHEEL_DELTA),
                 Record::Key { code: f1, down: false },
             ]
-        );
-    }
-
-    #[test]
-    fn the_texts_name_their_messages() {
-        assert_eq!(
-            KeyMessage::from_text("SelectPartyMemberIndexMessage 2 1"),
-            KeyMessage::SelectPartyMember {
-                index: 2,
-                inclusive: true
-            }
-        );
-        assert_eq!(
-            KeyMessage::from_text("InvokeCallbackMessage Quickbar Quickbar.ActivateQuickslot 10"),
-            KeyMessage::ActivateQuickslot(10)
-        );
-        assert_eq!(
-            KeyMessage::from_text("ToggleFullScreenGUIMessage Inventory"),
-            KeyMessage::ToggleScreen("Inventory")
-        );
-        assert_eq!(KeyMessage::from_text("SaveGameMessage -1 2"), KeyMessage::QuickSave);
-        assert_eq!(
-            KeyMessage::from_text("NextPageMessage"),
-            KeyMessage::Other("NextPageMessage")
         );
     }
 }

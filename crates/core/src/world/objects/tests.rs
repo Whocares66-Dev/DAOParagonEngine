@@ -2129,6 +2129,29 @@ fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
     assert_eq!(creature_get_height(None, true, Some(2.9)), 2.9);
 }
 
+/// `UpdateTargetHeight` (0x007EEA70) asks `GetHeight` (0x006A1A30) with the follow list's answer: off the list, a
+/// creature with an appearance (a row above 0) is the height its sizing stored, else its row's, the head not looked
+/// at; on the list, or with no appearance, its head's, 1.75 with none.
+#[test]
+fn update_target_height_0x007eea70_asks_the_appearance_off_the_follow_list_else_the_head() {
+    let no_head = || -> Option<f32> { panic!("the head is not looked at") };
+    let no_row = || -> f32 { panic!("the row is not read") };
+    assert_eq!(followed_height(false, 4, Some(1.55), no_row, no_head), 1.55, "sized");
+    assert_eq!(followed_height(false, 4, None, || 2.1, no_head), 2.1, "never sized");
+    for (case, on_list, appearance) in [("on the list", true, 4), ("no appearance", false, 0)] {
+        assert_eq!(
+            followed_height(on_list, appearance, Some(1.55), no_row, || Some(1.9)),
+            1.9,
+            "{case}"
+        );
+        assert_eq!(
+            followed_height(on_list, appearance, Some(1.55), no_row, || None),
+            crate::game::combat::attack::line_of_sight::DEFAULT_HEAD,
+            "{case}, no head"
+        );
+    }
+}
+
 /// `CCCreature::GetHeight` (0x006A1A30): on the head path with no model, animation base or `head` node (0x006A1A8F,
 /// 0x006A1A9D, 0x006A1AAE, 0x006A1AF6), 1.75 (0x00B0F44C), even with an appearance asked past.
 #[test]
