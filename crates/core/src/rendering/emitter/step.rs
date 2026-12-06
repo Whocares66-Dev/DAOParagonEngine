@@ -417,7 +417,7 @@ mod tests {
     use crate::math::{Quat, Vec2, Vec3};
     #[allow(unused_imports)]
     use crate::rendering::emitter::blueprint::*;
-    use crate::rendering::emitter::orientation::{Axes, Eye};
+    use crate::rendering::emitter::orientation::{Axes, Eye, WORLD_AXES};
     use crate::rendering::emitter::physics::SCENE_GRAVITY as PARTICLE_GRAVITY;
     #[allow(unused_imports)]
     use crate::rendering::emitter::sim::*;
@@ -2322,6 +2322,7 @@ mod tests {
     fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
+        p.axes = WORLD_AXES;
         let still = Emitter {
             movement_spread_x: 0.0,
             movement_spread_y: 0.0,
@@ -2496,6 +2497,7 @@ mod tests {
         };
         let mut older = sprite(0.01, 0.0, 0.0);
         older.velocity = Vec3::new(0.0, 0.0, 1.0);
+        older.axes = WORLD_AXES;
         let mut younger = older;
         younger.inv_life = 0.02;
         younger.velocity = Vec3::new(1.0, 0.0, 0.0);
@@ -2568,6 +2570,7 @@ mod tests {
     fn spinner(spin: f32) -> Particle {
         Particle {
             spin,
+            axes: WORLD_AXES,
             ..mesh_particle(Vec3::new(4.0, 2.0, 2.0), Vec3::Z, 0.0)
         }
     }
