@@ -384,8 +384,8 @@ pub fn order_modal_off(
 
 #[cfg(test)]
 mod tests {
-    //! The creature's appearance as SetAppearanceType and EnableWeaponTrail read the first model's kinds: the creature's
-    //! (left here by the abilities' rollout, beside game/combat/tests.rs's set_appearance_type tests).
+    //! The creature's appearance as SetAppearanceType and EnableWeaponTrail read the first model's kinds: the
+    //! creature's (left here by the abilities' rollout, beside game/combat/tests.rs's set_appearance_type tests).
     use crate::math::Vec3;
     use crate::scripting::commands::names::{ENABLE_WEAPON_TRAIL, SET_APPEARANCE_TYPE};
     use crate::scripting::events::EventData;
@@ -429,8 +429,8 @@ mod tests {
         }
     }
 
-    /// The kinds a creature's animation base is made with, by the row it was made for (apr_base's ModelType: a humanoid's
-    /// P is 15, a bear's S is 1); the kind a row asks, as core's `ModelKind` gives it.
+    /// The kinds a creature's animation base is made with, by the row it was made for (apr_base's ModelType: a
+    /// humanoid's P is 15, a bear's S is 1); the kind a row asks, as core's `ModelKind` gives it.
     struct Kinds;
 
     impl crate::world::game::Data for Kinds {
@@ -452,40 +452,47 @@ mod tests {
         }
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
+    /// `command` run by `c`'s own script with `tables`: `ints` pushed in order, then the creature itself.
+    fn run_on_self(world: &mut World, tables: &dyn crate::world::game::Data, c: u32, command: u16, ints: &[i32]) {
+        let mut ops: Vec<Op> = ints.iter().map(|&i| Op::Const(Value::Int(i))).collect();
+        ops.push(Op::SelfObject);
+        ops.push(Op::Action {
+            command,
+            args: ints.len() as u8 + 1,
+        });
+        ops.push(Op::Retn);
+        let script = Arc::new(Script::assemble("run", ops));
+        let mut f = crate::scripting::delivery::functions(world);
+        f.game.tables = Some(tables);
+        crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+    }
+
+    /// SetAppearanceType(row) on `c`.
+    fn set_appearance(world: &mut World, tables: &dyn crate::world::game::Data, c: u32, row: i32) {
+        run_on_self(world, tables, c, SET_APPEARANCE_TYPE, &[0, row]);
+    }
+
+    fn appearance(world: &World, c: u32) -> i32 {
+        world.model_state(c).unwrap().appearance
+    }
+
         }
     }
 
     #[test]
     fn a_humanoid_that_became_a_bear_keeps_the_kinds_of_its_first_model_and_returns() {
-        // The kind mask is the first appearance's (+0x10, written by the constructors alone), so a hero that took a bear's
-        // row can take a humanoid's again, by SetAppearanceType(-1) or by a row (0x00674C80, DAOLib dev/CHARACTERS.md).
+        // The kind mask is the first appearance's (+0x10, written by the constructors alone), so a hero that took a
+        // bear's row can take a humanoid's again, by SetAppearanceType(-1) or by a row (0x00674C80, DAOLib
+        // dev/CHARACTERS.md).
         let (mut world, c) = scene();
-        assert_eq!(world.model_state(c).unwrap().appearance, HUMANOID);
-        let set = |world: &mut World, row| {
-            let mut f = crate::scripting::delivery::functions(world);
-            f.game.tables = Some(&Kinds);
-            let script = Arc::new(Script::assemble(
-                "set",
-                vec![
-                    Op::Const(Value::Int(0)),
-                    Op::Const(Value::Int(row)),
-                    Op::SelfObject,
-                    Op::Action {
-                        command: SET_APPEARANCE_TYPE,
-                        args: 3,
-                    },
-                    Op::Retn,
-                ],
-            ));
-            crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-        };
-        set(&mut world, BEAR);
-        assert_eq!(world.model_state(c).unwrap().appearance, BEAR);
-        set(&mut world, OTHER_HUMANOID);
-        assert_eq!(world.model_state(c).unwrap().appearance, OTHER_HUMANOID);
-        set(&mut world, BEAR);
-        set(&mut world, -1);
-        assert_eq!(world.model_state(c).unwrap().appearance, HUMANOID);
+        assert_eq!(appearance(&world, c), HUMANOID);
+        set_appearance(&mut world, &Kinds, c, BEAR);
+        assert_eq!(appearance(&world, c), BEAR);
+        set_appearance(&mut world, &Kinds, c, OTHER_HUMANOID);
+        assert_eq!(appearance(&world, c), OTHER_HUMANOID);
+        set_appearance(&mut world, &Kinds, c, BEAR);
+        set_appearance(&mut world, &Kinds, c, -1);
+        assert_eq!(appearance(&world, c), HUMANOID);
     }
 
     #[test]
@@ -494,27 +501,12 @@ mod tests {
         // (AnimBase::Create 0x00A61770), so SETAPPEARANCETYPE (0x00674C80) tests nothing and the script's row is taken.
         let (mut world, c) = scene();
         world.model_state_mut(c).unwrap().appearance = 0;
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Kinds);
-        let script = Arc::new(Script::assemble(
-            "set",
-            vec![
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(BEAR)),
-                Op::SelfObject,
-                Op::Action {
-                    command: SET_APPEARANCE_TYPE,
-                    args: 3,
-                },
-                Op::Retn,
-            ],
-        ));
-        crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-        assert_eq!(world.model_state(c).unwrap().appearance, BEAR);
+        set_appearance(&mut world, &Kinds, c, BEAR);
+        assert_eq!(appearance(&world, c), BEAR);
     }
 
-    /// `ForScript_EnableWeaponTrail` (0x006A01B0): the flag is stored only for a creature with an animation base (0x006A01C0), which a
-    /// first row of no kind never has (`AnimBase::Create` 0x00A61770).
+    /// `ForScript_EnableWeaponTrail` (0x006A01B0): the flag is stored only for a creature with an animation base
+    /// (0x006A01C0), which a first row of no kind never has (`AnimBase::Create` 0x00A61770).
     #[test]
     fn enable_weapon_trail_is_kept_only_by_a_creature_with_a_base() {
         let (mut world, c) = scene();
@@ -522,21 +514,7 @@ mod tests {
             world.model_state_mut(c).unwrap().appearance = appearance;
             world.creature_data_mut(c).first_appearance = None;
             world.creature_data_mut(c).weapon_trail = false;
-            let mut f = crate::scripting::delivery::functions(world);
-            f.game.tables = Some(&Kinds);
-            let script = Arc::new(Script::assemble(
-                "trail",
-                vec![
-                    Op::Const(Value::Int(1)),
-                    Op::SelfObject,
-                    Op::Action {
-                        command: ENABLE_WEAPON_TRAIL,
-                        args: 2,
-                    },
-                    Op::Retn,
-                ],
-            ));
-            crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
+            run_on_self(world, &Kinds, c, ENABLE_WEAPON_TRAIL, &[1]);
             world.creature_data(c).weapon_trail
         };
         assert!(!trail(&mut world, 0), "no kind, no base: unchanged");
@@ -547,22 +525,7 @@ mod tests {
     fn a_row_the_loaded_model_cannot_take_leaves_the_creature_as_it_is() {
         // SETAPPEARANCETYPE 0x00674C80 applies the copy only where the model's kind bits overlap the new row's.
         let (mut world, c) = scene();
-        let script = Arc::new(Script::assemble(
-            "set",
-            vec![
-                Op::Const(Value::Int(0)),
-                Op::Const(Value::Int(UNFIT_ROW)),
-                Op::SelfObject,
-                Op::Action {
-                    command: SET_APPEARANCE_TYPE,
-                    args: 3,
-                },
-                Op::Retn,
-            ],
-        ));
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Unfit);
-        crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-        assert_eq!(world.model_state(c).unwrap().appearance, 3);
+        set_appearance(&mut world, &Unfit, c, UNFIT_ROW);
+        assert_eq!(appearance(&world, c), HUMANOID);
     }
 }

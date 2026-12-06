@@ -60,6 +60,29 @@
 
 use crate::game::combat::contract_support::*;
 
+/// prj_base's Arrow row: 60 m/s, swept against the level.
+const ARROW: crate::game::combat::ability::Flight = crate::game::combat::ability::Flight {
+    initial: 60.0,
+    acceleration: 0.0,
+    min: 60.0,
+    top: 60.0,
+    simulation: false,
+    mass: 0.0,
+    static_collisions: true,
+    dynamic_collisions: false,
+    length: 0.0,
+    width: 0.0,
+};
+
+/// An id no object has.
+const GONE: u32 = 0x7FFF_0000;
+
+/// The creature `o` made a placeable, its creature's fields gone.
+fn into_placeable(w: &mut World, o: u32) {
+    w.get_mut(o).unwrap().kind = ObjectType::Placeable;
+    w.remove_part::<crate::game::combat::CreatureData>(o);
+}
+
 mod cast;
 mod deathblow;
 mod flight;

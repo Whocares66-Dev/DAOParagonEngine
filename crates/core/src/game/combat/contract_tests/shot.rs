@@ -7,26 +7,13 @@ use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, LONGEST_FLIGHT, RESULT_BLOCKED, Struck};
 use crate::game::combat::projectile_manager::pick_target_hook;
 use crate::game::effects::projectiles::{Arrived, Projectile, ProjectileHost};
+use crate::scripting::event_types::attack_impact::{AT, HEADING, RESULT};
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// Fixture: the record's damage effect, and the arrow's prj_base row.
 const EFFECT: i32 = 4;
 const ROW: i32 = 1;
-
-/// Fixture: a straight prj_base flight at 60 m/s, swept against the level.
-const FLOWN: crate::game::combat::ability::Flight = crate::game::combat::ability::Flight {
-    initial: 60.0,
-    acceleration: 0.0,
-    min: 60.0,
-    top: 60.0,
-    simulation: false,
-    mass: 0.0,
-    static_collisions: true,
-    dynamic_collisions: false,
-    length: 0.0,
-    width: 0.0,
-};
 
 /// When a shooter's arrow is loaded, the projectile manager shall start it with no hook and no roll where the load made
 /// it with no target, and else with the hook its attack record's result picks; the load shall make the arrow with no
@@ -36,8 +23,6 @@ const FLOWN: crate::game::combat::ability::Flight = crate::game::combat::ability
 #[test]
 fn a_loaded_arrow_has_no_target_and_no_hook_where_its_target_is_not_active() {
     use crate::game::combat::projectile_manager::start_hook;
-    /// Fixture: an id that names no object.
-    const GONE: u32 = 0x7FFF_0000;
     assert_eq!(start_hook(OBJECT_INVALID, 1, || panic!("no roll with no target")), 0);
     assert_eq!(start_hook(7, 0, || 13), pick_target_hook(0, || 13));
     let (mut w, shooter, target) = stage(5.0, 1);
@@ -80,11 +65,11 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
     (w, shooter, target)
 }
 
-/// The clip's "Projectile Load": the arrow made, flown with [`FLOWN`].
+/// The clip's "Projectile Load": the arrow made, flown with [`ARROW`].
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
     let id =
         crate::game::effects::projectiles::load_attack_projectile(w, None, shooter, target, ROW).expect("an arrow");
-    w.projectile_mut(id).unwrap().flight = Some(FLOWN);
+    w.projectile_mut(id).unwrap().flight = Some(ARROW);
     id
 }
 
@@ -127,7 +112,7 @@ fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
     );
     w.take_due_for_test()
         .into_iter()
-        .filter(|(at, e)| *at == to && e.kind == crate::game::combat::attack::ATTACK_IMPACT)
+        .filter(|(at, e)| *at == to && e.kind == ATTACK_IMPACT)
         .map(|(_, e)| e)
         .collect()
 }
@@ -174,17 +159,9 @@ fn a_shots_attack_impact_comes_from_its_arrow_when_it_arrives() {
     assert_eq!(impact.data.ints(), [1, EFFECT, 0]);
     // It flies straight from the shooter's hand height to where the target stands.
     let aim = Vec3::new(5.0, 0.0, 0.0);
-    assert!(
-        impact
-            .data
-            .get(crate::scripting::event_types::attack_impact::AT)
-            .distance(aim)
-            < 0.011,
-        "{:?}",
-        impact.data.vectors()
-    );
+    assert!(impact.data.get(AT).distance(aim) < 0.011, "{:?}", impact.data.vectors());
     let way = (aim - Vec3::Z * crate::game::swing::ARROW_LAUNCH_HEIGHT).normalized();
-    let heading = impact.data.get(crate::scripting::event_types::attack_impact::HEADING);
+    let heading = impact.data.get(HEADING);
     assert!(heading.distance(way) < 1e-4, "{heading:?}");
     assert!(matches!(level.ended[..], [Some(_)]));
 }
@@ -252,11 +229,7 @@ fn a_stopped_arrow_is_blocked_unless_it_missed() {
         let [impact] = &given[..] else {
             panic!("{case}: one impact: {given:?}");
         };
-        assert_eq!(
-            impact.data.get(crate::scripting::event_types::attack_impact::RESULT),
-            wanted,
-            "{case}"
-        );
+        assert_eq!(impact.data.get(RESULT), wanted, "{case}");
     }
 }
 

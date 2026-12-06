@@ -3569,7 +3569,7 @@ mod tests {
             Value::Int(colour),
             Value::Float(duration),
         ];
-        crate::game::combat::tests::call(
+        crate::test_support::call(
             &mut h.w,
             hero,
             crate::scripting::commands::names::DISPLAY_FLOATY_MESSAGE,
@@ -3742,7 +3742,7 @@ mod tests {
     fn signal(h: &mut Host, damager: u32, target: u32) -> bool {
         use crate::scripting::value::Value;
         let hero = h.w.hero();
-        crate::game::combat::tests::call(
+        crate::test_support::call(
             &mut h.w,
             hero,
             crate::scripting::commands::names::SIGNAL_DAMAGE,

@@ -25,33 +25,19 @@ fn all_places() -> Vec<usize> {
 /// MeleeRing::Clear 0x007CBDD0: 0x007CBE0F..0x007CBE98]
 #[test]
 fn a_ring_nobody_claims_is_emptied_at_its_owners_refresh() {
-    /// Whether the claimant leaves before the second refresh.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Claimant {
-        Leaves,
-        Stays,
-    }
-    /// What the second refresh leaves of the body's marks.
-    #[derive(Clone, Copy, PartialEq)]
-    enum After {
-        Emptied,
-        Kept,
-    }
-    use {After::*, Claimant::*};
-    // (case, the owner's row, the ring read, the claimant, the body's marks after the second refresh)
+    // (case, the owner's row, the ring read, the claimant leaves before the second refresh, the body's marks kept after
+    // it)
     #[rustfmt::skip]
     let cases = [
-        ("its claimant left: emptied", HUMAN, 0, Leaves, Emptied),
-        ("a claimant still on it: kept", HUMAN, 0, Stays, Kept),
-        ("update-always: kept with no claimant", ALWAYS, 0, Leaves, Kept),
-        ("a meleering ring lacking the column keeps ring 0's update-always", SPARSE, 1, Leaves, Kept),
+        ("its claimant left: emptied", HUMAN, 0, true, false),
+        ("a claimant still on it: kept", HUMAN, 0, false, true),
+        ("update-always: kept with no claimant", ALWAYS, 0, true, true),
+        ("a meleering ring lacking the column keeps ring 0's update-always", SPARSE, 1, true, true),
     ];
     const NODE: Vec3 = xyz(20.0, 0.0, 0.0);
-    for (case, row, ring, claimant, after) in cases {
-        let (leaves, kept) = (claimant == Leaves, after == Kept);
+    for (case, row, ring, leaves, kept) in cases {
         let mut world = World::default();
-        let owner = creature(&mut world, row, Vec3::ZERO);
-        world.model_state_mut(owner).unwrap().posed.crust_nodes = vec![(LEFT, NODE)];
+        let owner = with_nodes(&mut world, row, Vec3::ZERO, &[(LEFT, NODE)]);
         let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
         claim(&mut world, a, owner).unwrap();
         let c = centre(&mut world, owner, ring);
@@ -71,15 +57,10 @@ fn a_ring_nobody_claims_is_emptied_at_its_owners_refresh() {
     let owner = creature(&mut world, HUMAN, Vec3::ZERO);
     let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
     claim(&mut world, a, owner).unwrap();
-    let walled = RingWalls {
-        ring_clear: &|_, _| false,
-        wedge_clear: &|_| false,
-        cell_height: &|_| 0.0,
-    };
-    refresh(&mut world, owner, &walled);
+    walled(&mut world, owner, &|_, _| false, &|_| false);
     assert_eq!(given(&mut world, owner, 20, RING_FAR), None, "walled all round");
     crate::game::combat::melee_ring::release_melee_ring_claim(&mut world, a, owner);
-    refresh(&mut world, owner, &walled);
+    walled(&mut world, owner, &|_, _| false, &|_| false);
     assert_eq!(
         given(&mut world, owner, 20, RING_FAR),
         Some(20),
@@ -104,25 +85,15 @@ fn the_refresh_marks_the_perceived_creatures_up_to_the_owners_own_id() {
         /// An id naming no object.
         Missing,
     }
-    /// A walk's case: the perceived set and the bodies listed, lowest place first.
-    struct Case {
-        case: &'static str,
-        perceived: &'static [Who],
-        listed: &'static [Who],
-    }
     use Who::*;
+    // (case, the perceived set, the bodies listed, lowest place first)
     #[rustfmt::skip]
-    let cases = [
-        Case { case: "the owner's own id ends the walk", perceived: &[Low, Owner, High], listed: &[Low] },
-        Case { case: "in ascending id whatever the order perceived", perceived: &[High, Low], listed: &[Low, High] },
-        Case { case: "a placeable and a missing id passed over", perceived: &[Chest, Missing, High], listed: &[High] },
+    let cases: [(&str, &[Who], &[Who]); 3] = [
+        ("the owner's own id ends the walk", &[Low, Owner, High], &[Low]),
+        ("in ascending id whatever the order perceived", &[High, Low], &[Low, High]),
+        ("a placeable and a missing id passed over", &[Chest, Missing, High], &[High]),
     ];
-    for Case {
-        case,
-        perceived,
-        listed: want,
-    } in cases
-    {
+    for (case, perceived, want) in cases {
         let mut world = World::default();
         let low = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, middle(10), human_ring()));
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
@@ -153,87 +124,30 @@ fn the_refresh_marks_the_perceived_creatures_up_to_the_owners_own_id() {
 /// 0x007CB700; PlaceCoveredByCircle 0x007CB790; PointAtRingHeight 0x007CAF30]
 #[test]
 fn a_body_is_listed_on_the_places_its_personal_space_reaches() {
-    /// Whether the places listed are exactly the row's, or include them.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Listed {
-        Exactly,
-        AtLeast,
-    }
-    use Listed::*;
-    /// A covering's case: the body's row, its bearing, distance and height from the centre, a near-only place, and the
-    /// places listed.
-    struct Case {
-        case: &'static str,
-        row: i32,
-        bearing: f32,
-        distance: f32,
-        height: f32,
-        near_only: Option<usize>,
-        places: &'static [usize],
-        listed: Listed,
-    }
-    fn row(
-        case: &'static str,
-        row: i32,
-        bearing: f32,
-        distance: f32,
-        height: f32,
-        near_only: Option<usize>,
-        places: &'static [usize],
-        listed: Listed,
-    ) -> Case {
-        Case {
-            case,
-            row,
-            bearing,
-            distance,
-            height,
-            near_only,
-            places,
-            listed,
-        }
-    }
     const R: f32 = HUMAN_SPACE + MELEE_REACH + PAD;
     const HALF: [usize; 20] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    // A covering's case: the body's row, its bearing, distance and height from the centre, a near-only place, the
+    // places listed, and whether exactly those (else at least those).
     #[rustfmt::skip]
-    let cases = [
-        row("a narrow body on a place's middle: that place", NARROW, 4.5, R, 0.0, None, &[0], Exactly),
-        row("a human: the places its circle reaches", HUMAN, 4.5, R, 0.0, None, &[0, 1, 39], Exactly),
-        row("inside the radius: tested on it", HUMAN, 4.5, 0.5, 0.0, None, &[0, 1, 39], Exactly),
-        row("high above the ring: the places under it", HUMAN, 94.5, R, 20.0, None, &[9, 10, 11], Exactly),
-        row("a wider body: more places", WIDE, 4.5, R, 0.0, None, &[0, 1, 2, 3, 4, 36, 37, 38, 39], Exactly),
-        row("on the centre: the half ring it faces, due east", HUMAN, 90.0, 0.0005, 0.0, None, &HALF, Exactly),
-        row("past its radius and personal space: nowhere", HUMAN, 4.5, 2.01, 0.0, None, &[], Exactly),
-        row("within them: the place under it", HUMAN, 4.5, 1.99, 0.0, None, &[0], AtLeast),
-        row("a near-only place stops that way", HUMAN, 4.5, R, 0.0, Some(1), &[0, 39], Exactly),
+    let cases: [(&str, i32, f32, f32, f32, Option<usize>, &[usize], bool); 9] = [
+        ("a narrow body on a place's middle: that place", NARROW, 4.5, R, 0.0, None, &[0], true),
+        ("a human: the places its circle reaches", HUMAN, 4.5, R, 0.0, None, &[0, 1, 39], true),
+        ("inside the radius: tested on it", HUMAN, 4.5, 0.5, 0.0, None, &[0, 1, 39], true),
+        ("high above the ring: the places under it", HUMAN, 94.5, R, 20.0, None, &[9, 10, 11], true),
+        ("a wider body: more places", WIDE, 4.5, R, 0.0, None, &[0, 1, 2, 3, 4, 36, 37, 38, 39], true),
+        ("on the centre: the half ring it faces, due east", HUMAN, 90.0, 0.0005, 0.0, None, &HALF, true),
+        ("past its radius and personal space: nowhere", HUMAN, 4.5, 2.01, 0.0, None, &[], true),
+        ("within them: the place under it", HUMAN, 4.5, 1.99, 0.0, None, &[0], false),
+        ("a near-only place stops that way", HUMAN, 4.5, R, 0.0, Some(1), &[0, 39], true),
     ];
-    for Case {
-        case,
-        row,
-        bearing: b,
-        distance: d,
-        height: z,
-        near_only: wall,
-        places: want,
-        listed,
-    } in cases
-    {
-        let exact = listed == Exactly;
+    for (case, row, b, d, z, wall, want, exact) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
         let body = creature(&mut world, row, at_bearing(Vec3::ZERO, b, d) + xyz(0.0, 0.0, z));
         perceive(&mut world, owner, &[body]);
         let ring_clear = |_: Vec2, _: f32| wall.is_none();
         let wedge_clear = |t: [Vec2; 3]| Some(place_of((t[1] + t[2]) * 0.5, t[0])) != wall;
-        refresh(
-            &mut world,
-            owner,
-            &RingWalls {
-                ring_clear: &ring_clear,
-                wedge_clear: &wedge_clear,
-                cell_height: &|_| 0.0,
-            },
-        );
+        walled(&mut world, owner, &ring_clear, &wedge_clear);
         let mut got = places_of(&world, owner, body);
         got.sort_unstable();
         if exact {
@@ -249,22 +163,14 @@ fn a_body_is_listed_on_the_places_its_personal_space_reaches() {
 /// id]
 #[test]
 fn a_place_two_bodies_cover_is_the_nearer_ones() {
-    /// Which of the two bodies keeps place 0.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Keeps {
-        LowerId,
-        HigherId,
-    }
-    use Keeps::*;
     let r = human_ring();
-    // (case, the lower id's distance, the higher id's, both due north of place 0's middle; who keeps place 0)
+    // (case, the lower id's distance, the higher id's, both due north of place 0's middle; the lower id keeps place 0)
     let cases = [
-        ("the same spot: the lower id", r, r, LowerId),
-        ("a nearer higher id takes it", r, 0.8, HigherId),
-        ("a farther higher id leaves it", 0.8, r, LowerId),
+        ("the same spot: the lower id", r, r, true),
+        ("a nearer higher id takes it", r, 0.8, false),
+        ("a farther higher id leaves it", 0.8, r, true),
     ];
-    for (case, low_at, high_at, keeps) in cases {
-        let low_keeps = keeps == LowerId;
+    for (case, low_at, high_at, low_keeps) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
         let low = creature(&mut world, HUMAN, at_bearing(Vec3::ZERO, middle(0), low_at));
@@ -281,21 +187,13 @@ fn a_place_two_bodies_cover_is_the_nearer_ones() {
 /// 0x007CCA91..0x007CCAB3; MarkMargin 0x007CB920; PlaceFree 0x007CAED0: 0x007CAEEC..0x007CAF06]
 #[test]
 fn a_body_holds_its_places_and_two_beyond_against_every_other_attacker() {
-    /// Who claims after the body is marked: another, narrow, attacker due north, or the body itself.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Asker {
-        Another,
-        TheBody,
-    }
-    use Asker::*;
-    // (case, the body's row, who claims, the place given)
+    // (case, the body's row, another narrow attacker due north claims (else the body itself), the place given)
     let cases = [
-        ("a narrow body on place 0 holds 38 to 2", NARROW, Another, 37),
-        ("a human body on 39 to 1 holds 37 to 3", HUMAN, Another, 36),
-        ("its places are free to the body itself", HUMAN, TheBody, 0),
+        ("a narrow body on place 0 holds 38 to 2", NARROW, true, 37),
+        ("a human body on 39 to 1 holds 37 to 3", HUMAN, true, 36),
+        ("its places are free to the body itself", HUMAN, false, 0),
     ];
-    for (case, row, asker, want) in cases {
-        let other = asker == Another;
+    for (case, row, other, want) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
         let body = creature(&mut world, row, at_bearing(Vec3::ZERO, middle(0), human_ring()));
@@ -370,68 +268,27 @@ fn a_body_stays_on_the_ring_until_the_owners_perception_loses_it() {
 /// FloorToPlace 0x007CAE30; CeilToPlace 0x007CAE80; PlaceFree 0x007CAED4]
 #[test]
 fn the_disabled_arc_is_closed_from_the_owners_facing_at_its_refresh() {
-    /// Whether the owner refreshes the ring at all.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Refresh {
-        Refreshed,
-        Never,
-    }
-    use Refresh::*;
-    /// An arc's case: the owner's row, its facing at the first refresh and at a second (none: no second), whether it
-    /// refreshes, and the places closed.
-    struct Case {
-        case: &'static str,
-        row: i32,
-        facing: Vec3,
-        then: Option<Vec3>,
-        refresh: Refresh,
-        closed: &'static [usize],
-    }
-    const fn row(
-        case: &'static str,
-        row: i32,
-        facing: Vec3,
-        then: Option<Vec3>,
-        refresh: Refresh,
-        closed: &'static [usize],
-    ) -> Case {
-        Case {
-            case,
-            row,
-            facing,
-            then,
-            refresh,
-            closed,
-        }
-    }
     const FRONT: [usize; 10] = [0, 1, 2, 3, 4, 35, 36, 37, 38, 39];
     const RIGHT_SIDE: [usize; 10] = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
     const BACK: [usize; 25] = [
         8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
     ];
+    // An arc's case: the owner's row, its facing at the first refresh and at a second (none: no second), whether it
+    // refreshes, and the places closed.
     #[rustfmt::skip]
-    let cases = [
-        row("no arc: none", ALWAYS, Vec3::Y, None, Refreshed, &[]),
-        row("before any refresh: none", ARC, Vec3::Y, None, Never, &[]),
-        row("-45 to 45 facing +Y", ARC, Vec3::Y, None, Refreshed, &FRONT),
-        row("the arc turns with the facing", ARC, Vec3::X, None, Refreshed, &RIGHT_SIDE),
-        row("a new facing opens the old arc", ARC, Vec3::Y, Some(Vec3::X), Refreshed, &RIGHT_SIDE),
-        row("18 degrees: two places", ARC_18, Vec3::Y, None, Refreshed, &[0, 1]),
-        row("18.5 degrees reaches a third", ARC_18_5, Vec3::Y, None, Refreshed, &[0, 1, 2]),
-        row("350 to 10 goes round through place 0", WRAP_10, Vec3::Y, None, Refreshed, &[0, 38, 39]),
-        row("a broodmother's 75 to -67 closes her back", BROOD, Vec3::Y, None, Refreshed, &BACK),
-        row("a start a turn past its end closes none", PAST_TURN, Vec3::Y, None, Refreshed, &[]),
+    let cases: [(&str, i32, Vec3, Option<Vec3>, bool, &[usize]); 10] = [
+        ("no arc: none", ALWAYS, Vec3::Y, None, true, &[]),
+        ("before any refresh: none", ARC, Vec3::Y, None, false, &[]),
+        ("-45 to 45 facing +Y", ARC, Vec3::Y, None, true, &FRONT),
+        ("the arc turns with the facing", ARC, Vec3::X, None, true, &RIGHT_SIDE),
+        ("a new facing opens the old arc", ARC, Vec3::Y, Some(Vec3::X), true, &RIGHT_SIDE),
+        ("18 degrees: two places", ARC_18, Vec3::Y, None, true, &[0, 1]),
+        ("18.5 degrees reaches a third", ARC_18_5, Vec3::Y, None, true, &[0, 1, 2]),
+        ("350 to 10 goes round through place 0", WRAP_10, Vec3::Y, None, true, &[0, 38, 39]),
+        ("a broodmother's 75 to -67 closes her back", BROOD, Vec3::Y, None, true, &BACK),
+        ("a start a turn past its end closes none", PAST_TURN, Vec3::Y, None, true, &[]),
     ];
-    for Case {
-        case,
-        row,
-        facing,
-        then,
-        refresh,
-        closed: want,
-    } in cases
-    {
-        let refreshed = refresh == Refreshed;
+    for (case, row, facing, then, refreshed, want) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, row, Vec3::ZERO);
         world.place_mut(owner).unwrap().orientation = facing;
@@ -461,64 +318,30 @@ fn a_place_a_wall_cuts_off_is_near_only() {
         NoGrid,
         OpenGrid,
     }
-    /// A wall's case: the walls, and the places refused to an attacker from afar.
-    struct Case {
-        case: &'static str,
-        ground: Ground,
-        refused: Vec<usize>,
-    }
-    fn row(case: &'static str, ground: Ground, refused: Vec<usize>) -> Case {
-        Case { case, ground, refused }
-    }
+    // A wall's case: the walls, and the places refused to an attacker from afar.
     #[rustfmt::skip]
-    let cases = [
-        row("a wall east: the east half", Ground::East, (0..20).collect()),
-        row("a wall west: the west half", Ground::West, (20..40).collect()),
-        row("the wall moved: marked afresh", Ground::EastThenWest, (20..40).collect()),
-        row("the whole ring clear: none, whatever a triangle says", Ground::ClearRing, vec![]),
-        row("no walk grid: every place", Ground::NoGrid, all_places()),
-        row("an open walk grid: none", Ground::OpenGrid, vec![]),
+    let cases: [(&str, Ground, Vec<usize>); 6] = [
+        ("a wall east: the east half", Ground::East, (0..20).collect()),
+        ("a wall west: the west half", Ground::West, (20..40).collect()),
+        ("the wall moved: marked afresh", Ground::EastThenWest, (20..40).collect()),
+        ("the whole ring clear: none, whatever a triangle says", Ground::ClearRing, vec![]),
+        ("no walk grid: every place", Ground::NoGrid, all_places()),
+        ("an open walk grid: none", Ground::OpenGrid, vec![]),
     ];
     let c = xyz(10.0, 10.0, 0.0);
-    for Case {
-        case,
-        ground,
-        refused: want,
-    } in cases
-    {
+    for (case, ground, want) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, c);
         let east = |t: [Vec2; 3]| t.iter().all(|p| p.x <= c.x + 0.2);
         let west = |t: [Vec2; 3]| t.iter().all(|p| p.x >= c.x - 0.2);
-        let walls = |wedge: &dyn Fn([Vec2; 3]) -> bool, world: &mut World| {
-            refresh(
-                world,
-                owner,
-                &RingWalls {
-                    ring_clear: &|_, _| false,
-                    wedge_clear: wedge,
-                    cell_height: &|_| 0.0,
-                },
-            );
-        };
         match ground {
-            Ground::East => walls(&east, &mut world),
-            Ground::West => walls(&west, &mut world),
+            Ground::East => walled(&mut world, owner, &|_, _| false, &east),
+            Ground::West => walled(&mut world, owner, &|_, _| false, &west),
             Ground::EastThenWest => {
-                walls(&east, &mut world);
-                walls(&west, &mut world);
+                walled(&mut world, owner, &|_, _| false, &east);
+                walled(&mut world, owner, &|_, _| false, &west);
             }
-            Ground::ClearRing => {
-                refresh(
-                    &mut world,
-                    owner,
-                    &RingWalls {
-                        ring_clear: &|_, _| true,
-                        wedge_clear: &|_| false,
-                        cell_height: &|_| 0.0,
-                    },
-                );
-            }
+            Ground::ClearRing => walled(&mut world, owner, &|_, _| true, &|_| false),
             Ground::NoGrid => {
                 crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid)
             }
@@ -540,35 +363,19 @@ fn a_place_a_wall_cuts_off_is_near_only() {
 /// distance. [PlaceFree 0x007CAED0: 0x007CAEDF..0x007CAEEA; Claim 0x007CC2B0: 0x007CC38C..0x007CC39D]
 #[test]
 fn a_near_only_place_is_given_only_to_an_attacker_inside_the_stand_distance() {
-    /// Which places are walled.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Walled {
-        AllRound,
-        EastHalf,
-    }
-    use Walled::*;
-    // (case, the walls, the narrow attacker's bearing and distance, the place given)
+    // (case, walled all round (else the east half), the narrow attacker's bearing and distance, the place given)
     #[rustfmt::skip]
     let cases = [
-        ("walled all round, from afar: none", AllRound, middle(0), RING_FAR, None),
-        ("walled all round, from inside: the place under it", AllRound, middle(0), 1.0, Some(0)),
-        ("walled east, from afar east: the first place west", EastHalf, 90.0, RING_FAR, Some(20)),
-        ("walled east, from inside east: the place under it", EastHalf, 90.0, 1.0, Some(10)),
+        ("walled all round, from afar: none", true, middle(0), RING_FAR, None),
+        ("walled all round, from inside: the place under it", true, middle(0), 1.0, Some(0)),
+        ("walled east, from afar east: the first place west", false, 90.0, RING_FAR, Some(20)),
+        ("walled east, from inside east: the place under it", false, 90.0, 1.0, Some(10)),
     ];
-    for (case, walled, b, d, want) in cases {
-        let all = walled == AllRound;
+    for (case, all, b, d, want) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, Vec3::ZERO);
         let wedge_clear = |t: [Vec2; 3]| !all && t.iter().all(|p| p.x <= 0.2);
-        refresh(
-            &mut world,
-            owner,
-            &RingWalls {
-                ring_clear: &|_, _| false,
-                wedge_clear: &wedge_clear,
-                cell_height: &|_| 0.0,
-            },
-        );
+        walled(&mut world, owner, &|_, _| false, &wedge_clear);
         let a = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, b, d));
         let given = claim(&mut world, a, owner).map(|p| place_of(p, Vec2::ZERO));
         assert_eq!(given, want, "{case}");
@@ -587,37 +394,17 @@ fn a_place_on_a_slope_over_60_degrees_is_near_only() {
         LedgeEast,
         OnePlace,
     }
-    /// A slope's case: the owner's height, the ground, and the places refused to an attacker from afar.
-    struct Case {
-        case: &'static str,
-        height: f32,
-        ground: Ground,
-        refused: Vec<usize>,
-    }
-    fn row(case: &'static str, height: f32, ground: Ground, refused: Vec<usize>) -> Case {
-        Case {
-            case,
-            height,
-            ground,
-            refused,
-        }
-    }
+    // A slope's case: the owner's height, the ground, and the places refused to an attacker from afar.
     #[rustfmt::skip]
-    let cases = [
-        row("level ground: none", 0.0, Ground::Level, vec![]),
-        row("a ledge 4 m up east of the centre: the places over it", 0.0, Ground::LedgeEast, (1..19).collect()),
-        row("a target 4 m above ground at 0: every place", 4.0, Ground::Level, all_places()),
-        row("ground 100 m up under place 10's middle alone: place 10", 0.0, Ground::OnePlace, vec![10]),
+    let cases: [(&str, f32, Ground, Vec<usize>); 4] = [
+        ("level ground: none", 0.0, Ground::Level, vec![]),
+        ("a ledge 4 m up east of the centre: the places over it", 0.0, Ground::LedgeEast, (1..19).collect()),
+        ("a target 4 m above ground at 0: every place", 4.0, Ground::Level, all_places()),
+        ("ground 100 m up under place 10's middle alone: place 10", 0.0, Ground::OnePlace, vec![10]),
     ];
     // A place's middle is the middle of its chord: radius x cos 4.5 degrees from the centre.
     let middle_10 = at_bearing(Vec3::ZERO, middle(10), human_ring() * (STEP / 2.0).to_radians().cos()).xy();
-    for Case {
-        case,
-        height: z,
-        ground,
-        refused: want,
-    } in cases
-    {
+    for (case, z, ground, want) in cases {
         let mut world = World::default();
         let owner = creature(&mut world, ALWAYS, xyz(0.0, 0.0, z));
         let height = |p: Vec2| match ground {

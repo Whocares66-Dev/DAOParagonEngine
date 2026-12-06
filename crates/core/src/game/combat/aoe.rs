@@ -1047,7 +1047,7 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
 #[cfg(test)]
 pub(crate) fn update_areas_of_effect(functions: &mut crate::scripting::commands::Functions<'_>, elapsed_ms: u32) {
     for aoe in functions.game.world.ids() {
-        crate::game::combat::aoe::update_area_of_effect(&mut functions.game, aoe, elapsed_ms as f32);
+        update_area_of_effect(&mut functions.game, aoe, elapsed_ms as f32);
     }
 }
 
@@ -1209,8 +1209,7 @@ mod trigger_membership_tests {
     use crate::test_support::{call, creature, events, set_health, world};
     use crate::world::state::object::ObjectType;
 
-    /// script.ldf's `EVENT_TYPE_ENTER`.
-    const ENTER: i32 = 8;
+    use super::ENTER;
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set not yet refreshed.
     fn plate(at: Vec3) -> (crate::world::World, u32, u32) {

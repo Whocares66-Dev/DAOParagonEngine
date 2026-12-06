@@ -10,40 +10,62 @@ use crate::game::combat::attack::tests_support::{
     Table, Tables as Kinds, command_result as result_is, fight as scripted, pending_ran, shot, turn, turn_scene,
 };
 use crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED;
-use crate::game::effects::EffectData;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::world;
-use crate::world::World;
-use crate::world::state::object::ObjectType;
 
-/// Where the scenes' target stands from the attacker at the origin: 2 m along +x.
-const TWO_AHEAD: Vec3 = Vec3::new(2.0, 0.0, 0.0);
 /// [`Kinds`]' appearance rows: a humanoid, and a humanoid whose DefaultEffectFlags are the table's flags.
 const HUMANOID: i32 = 1;
 const FLAGGED: i32 = 4;
-
-/// An effect whose flags are `flags`, held by `o`.
-fn hold_flags(w: &mut World, o: u32, flags: i32) {
-    w.effects_mut(o).unwrap().push(EffectData {
-        flags,
-        ..EffectData::default()
-    });
-}
 
 /// What a case does to the scene before the run.
 #[derive(Clone, Copy, Debug)]
 enum Scene {
     Plain,
     AttackerDead,
+    AttackerDeadDisabledTargetGone,
     AttackerPlaceable,
     AttackerGone,
     AttackerDisabled,
     AttackerDisabledTargetGone,
+    TargetDestroyed,
     TargetGone,
     TargetDead,
     TargetPlaceableNoHealth,
     TargetAt(Vec3),
     NoSight,
+}
+
+impl Scene {
+    /// The scene of attacker `a` and target `t` changed as the case says: the attacker, the target and whether the
+    /// attacker sees.
+    fn apply(self, w: &mut World, mut a: u32, mut t: u32) -> (u32, u32, bool) {
+        let area = w.place(a).unwrap().area;
+        let mut sight = true;
+        match self {
+            Scene::Plain => {}
+            Scene::AttackerDead => w.set_dead_for_test(a, true),
+            Scene::AttackerDeadDisabledTargetGone => {
+                hold_flags(w, a, FLAG_SWING_DISABLED);
+                w.set_dead_for_test(a, true);
+                t = OBJECT_INVALID;
+            }
+            Scene::AttackerPlaceable => a = placeable(w, area, Vec3::ZERO, 5),
+            Scene::AttackerGone => a = OBJECT_INVALID,
+            Scene::AttackerDisabled => hold_flags(w, a, FLAG_SWING_DISABLED),
+            Scene::AttackerDisabledTargetGone => {
+                hold_flags(w, a, FLAG_SWING_DISABLED);
+                t = OBJECT_INVALID;
+            }
+            Scene::TargetDestroyed => {
+                w.destroy(t);
+            }
+            Scene::TargetGone => t = OBJECT_INVALID,
+            Scene::TargetDead => set_health(w, t, 0.0),
+            Scene::TargetPlaceableNoHealth => t = placeable(w, area, TWO_AHEAD, 0),
+            Scene::TargetAt(at) => w.place_mut(t).unwrap().position = at,
+            Scene::NoSight => sight = false,
+        }
+        (a, t, sight)
+    }
 }
 
 /// If a swing's first run fails, then the attack command shall immediately answer before the scripts, in this order: no
@@ -61,7 +83,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
         ("an attacker that is no object", Scene::AttackerGone, Err(FAILED)),
         ("a disabled attacker", Scene::AttackerDisabled, Err(DISABLED)),
         ("disabled, the target gone: disabled first", Scene::AttackerDisabledTargetGone, Err(DISABLED)),
-        ("a target gone", Scene::TargetGone, Err(TARGET_DESTROYED)),
+        ("a target gone", Scene::TargetDestroyed, Err(TARGET_DESTROYED)),
         ("a dead target", Scene::TargetDead, Err(TARGET_DESTROYED)),
         ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
         ("out of striking reach", Scene::TargetAt(Vec3::new(30.0, 0.0, 0.0)), Err(FAILED)),
@@ -72,37 +94,8 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
         ("unseen", Scene::NoSight, Err(FAILED)),
     ];
     for (case, scene, expected) in cases {
-        let (mut w, mut scripts, mut a, mut t) = scripted(HIT, 0);
-        let area = w.place(a).unwrap().area;
-        let mut sight = true;
-        match scene {
-            Scene::Plain => {}
-            Scene::AttackerDead => w.set_dead_for_test(a, true),
-            Scene::AttackerPlaceable => {
-                a = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-                if let Some(h) = w.placeable_mut(a) {
-                    h.durability.health = 5;
-                }
-            }
-            Scene::AttackerGone => a = OBJECT_INVALID,
-            Scene::AttackerDisabled => hold_flags(&mut w, a, FLAG_SWING_DISABLED),
-            Scene::AttackerDisabledTargetGone => {
-                hold_flags(&mut w, a, FLAG_SWING_DISABLED);
-                t = OBJECT_INVALID;
-            }
-            Scene::TargetGone => {
-                w.destroy(t);
-            }
-            Scene::TargetDead => set_health(&mut w, t, 0.0),
-            Scene::TargetPlaceableNoHealth => {
-                t = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
-                if let Some(h) = w.placeable_mut(t) {
-                    h.durability.health = 0;
-                }
-            }
-            Scene::TargetAt(at) => w.place_mut(t).unwrap().position = at,
-            Scene::NoSight => sight = false,
-        }
+        let (mut w, mut scripts, a, t) = scripted(HIT, 0);
+        let (a, t, sight) = scene.apply(&mut w, a, t);
         let got = swing(&mut w, &mut scripts, a, t, sight).map(|_| ());
         assert_eq!(got, expected, "{case}");
         if expected.is_err() {
@@ -145,7 +138,7 @@ fn a_swing_under_way_tests_only_its_attacker() {
     let (mut w, area) = world();
     let me = armed(&mut w, area, HUMANOID, None);
     let held = armed(&mut w, area, FLAGGED, None);
-    let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::X);
+    let chest = placeable(&mut w, area, Vec3::X, 0);
     let disabled = Kinds {
         flags: FLAG_SWING_DISABLED,
     };
@@ -198,7 +191,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
         ("it goes on", Scene::Plain, Ok(())),
         ("a shooter that is a placeable", Scene::AttackerPlaceable, Err(NO_SHOOTER)),
         ("a shooter that is no object", Scene::AttackerGone, Err(NO_SHOOTER)),
-        ("a dead shooter, disabled, the target gone", Scene::AttackerDead, Err(NO_SHOOTER)),
+        ("a dead shooter, disabled, the target gone", Scene::AttackerDeadDisabledTargetGone, Err(NO_SHOOTER)),
         ("disabled, the target gone: disabled first", Scene::AttackerDisabledTargetGone, Err(DISABLED)),
         ("a disabled shooter", Scene::AttackerDisabled, Err(DISABLED)),
         ("a target that is no object", Scene::TargetGone, Err(TARGET_DESTROYED)),
@@ -206,36 +199,8 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
         ("a placeable with no health", Scene::TargetPlaceableNoHealth, Err(TARGET_DESTROYED)),
     ];
     for (case, scene, expected) in cases {
-        let (mut w, mut scripts, mut a, mut t) = turn_scene(TWO_AHEAD, result_is(1));
-        let area = w.place(a).unwrap().area;
-        match scene {
-            Scene::AttackerDead => {
-                hold_flags(&mut w, a, FLAG_SWING_DISABLED);
-                w.set_dead_for_test(a, true);
-                t = OBJECT_INVALID;
-            }
-            Scene::AttackerPlaceable => {
-                a = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-                if let Some(h) = w.placeable_mut(a) {
-                    h.durability.health = 5;
-                }
-            }
-            Scene::AttackerGone => a = OBJECT_INVALID,
-            Scene::AttackerDisabled => hold_flags(&mut w, a, FLAG_SWING_DISABLED),
-            Scene::AttackerDisabledTargetGone => {
-                hold_flags(&mut w, a, FLAG_SWING_DISABLED);
-                t = OBJECT_INVALID;
-            }
-            Scene::TargetGone => t = OBJECT_INVALID,
-            Scene::TargetDead => set_health(&mut w, t, 0.0),
-            Scene::TargetPlaceableNoHealth => {
-                t = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
-                if let Some(h) = w.placeable_mut(t) {
-                    h.durability.health = 0;
-                }
-            }
-            _ => {}
-        }
+        let (mut w, mut scripts, a, t) = turn_scene(TWO_AHEAD, result_is(1));
+        let (a, t, _) = scene.apply(&mut w, a, t);
         let got = shot(&mut w, &mut scripts, a, t).map(|_| ());
         assert_eq!(got, expected, "{case}");
         if expected.is_err() && w.get(a).is_some() {
@@ -245,10 +210,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     // A placeable with health left is shot at, the scripts asked.
     let (mut w, mut scripts, a, t) = turn_scene(TWO_AHEAD, result_is(1));
     let area = w.place(t).unwrap().area;
-    let p = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
-    if let Some(h) = w.placeable_mut(p) {
-        h.durability.health = 3;
-    }
+    let p = placeable(&mut w, area, TWO_AHEAD, 3);
     assert!(shot(&mut w, &mut scripts, a, p).is_ok());
     assert!(pending_ran(&w, a));
     // The command result decides, not the hands: none set and the result 1 goes on, the result 0 fails -1 (0x007A65FC).

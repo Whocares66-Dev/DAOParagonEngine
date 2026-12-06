@@ -4,9 +4,7 @@ use super::*;
 use crate::game::combat::attack::reach::RANGED_CAP;
 use crate::game::combat::attack::tests_support::{Kit, PLAIN, ranged, start_with};
 use crate::game::commands::CommandData;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::world;
-use crate::world::state::object::ObjectType;
 
 /// Fixture: an id no object has.
 const NO_OBJECT: u32 = 9999;

@@ -9,16 +9,13 @@ use crate::game::combat::attack::line_of_sight::{
     SIGHT_BLOCKING_DOOR, attack_sight_ray, head_height, line_of_sight_passes, line_of_sight_raised, point_sight_ray,
     ranged_sight_offset, sight_ray,
 };
-use crate::game::combat::attack::tests_support::PLAIN;
+use crate::game::combat::attack::tests_support::{PLAIN, weapon};
 use crate::game::combat::combat_data::DrawnHand;
 use crate::game::combat::perception::EYE_HEIGHT;
-use crate::game::items::{ItemData, ItemTemplate, SLOT_MAIN};
+use crate::game::items::SLOT_MAIN;
 use crate::game::swing::aim_wait_failure;
 use crate::scripting::commands::names::CHECK_LINE_OF_SIGHT_OBJECT;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{call, creature, world};
-use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// [`PLAIN`]'s base items: a bow, a staff and a sword; and the humanoid's appearance row.
 const BOW: i32 = 10;
@@ -85,15 +82,7 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
             Held::Active(item) => armed(&mut w, area, HUMANOID, item),
             Held::InactiveBowActiveSword => {
                 let c = armed(&mut w, area, HUMANOID, Some(SWORD));
-                let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
-                w.insert_part(
-                    bow,
-                    ItemData::of(&ItemTemplate {
-                        base_item: BOW,
-                        stack: 1,
-                        ..Default::default()
-                    }),
-                );
+                let bow = weapon(&mut w, BOW);
                 w.holdings_mut(c).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
                 c
             }
@@ -163,21 +152,15 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
         "{unshifted:?}"
     );
     // The attack's own ray takes the shift of a drawn bow on the level, though the target is higher.
+    /// Fixture: bitm_base's row 9, a bow (Type 6).
+    const BOW_ROW: i32 = 9;
     const BOWS: Tables = Tables {
-        ints: &[(6, "Type", 9, 6)],
+        ints: &[(6, "Type", BOW_ROW, 6)],
         ..Tables::NONE
     };
     let (mut w, _, a, t) = crate::game::combat::attack::tests_support::fight(HIT, 0);
     w.place_mut(t).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
-    let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
-    w.insert_part(
-        bow,
-        ItemData::of(&ItemTemplate {
-            base_item: 9,
-            stack: 1,
-            ..Default::default()
-        }),
-    );
+    let bow = weapon(&mut w, BOW_ROW);
     w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, bow);
     let start = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
@@ -225,14 +208,8 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     ];
     for (case, base, tag, transition) in cases {
         let d = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), tag);
-        if base == 0 {
-            if let Some(h) = w.placeable_mut(d) {
-                h.base_type = None;
-            }
-        } else {
-            if let Some(h) = w.placeable_mut(d) {
-                h.base_type = Some(base);
-            }
+        if let Some(h) = w.placeable_mut(d) {
+            h.base_type = (base != 0).then_some(base);
         }
         assert_eq!(
             crate::game::combat::attack::line_of_sight::has_los_mask(&w, d),

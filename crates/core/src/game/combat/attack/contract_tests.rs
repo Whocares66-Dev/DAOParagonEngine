@@ -23,7 +23,8 @@
 //!   0x006A41A0, `RaiseAttackImpact` 0x006A6080);
 //! - the creature: `CCCreature`'s own answers (personal space 0x006A21A0, the strike point, reach);
 //! - the area: `CCArea::LineOfSight` 0x0067C700 and the sight ray's hits (the world's; lodged here until its rollout);
-//! - the placeable: `CCPlaceable`'s strike point and sight block, moved to world/objects/placeable/contract_tests/points.rs.
+//! - the placeable: `CCPlaceable`'s strike point and sight block, moved to
+//!   world/objects/placeable/contract_tests/points.rs.
 //!
 //! The stage's attacker has the body of the carriers' own tests ([`Recorded`]): it stands on open ground, has a swing
 //! clip of [`CLIP`] seconds with its impact event at [`IMPACT`] and a "Left" one at [`LEFT_IMPACT`], and takes a turn
@@ -48,6 +49,26 @@
 //!    a shot's impact is its projectile's (`CProjectile::RaiseAttackImpact` 0x007E87C0), the record part's.
 
 use crate::game::combat::contract_support::*;
+
+/// Where the scripted scenes' target stands from the attacker at the origin: 2 m along +x.
+const TWO_AHEAD: Vec3 = Vec3::new(2.0, 0.0, 0.0);
+
+/// An effect whose flags are `flags`, held by `o`.
+fn hold_flags(w: &mut World, o: u32, flags: i32) {
+    w.effects_mut(o).unwrap().push(EffectData {
+        flags,
+        ..EffectData::default()
+    });
+}
+
+/// A placeable in `area` at `at` of health `health`.
+fn placeable(w: &mut World, area: u32, at: Vec3, health: i32) -> u32 {
+    let p = w.add(ObjectType::Placeable, "p", "p", area, at);
+    if let Some(h) = w.placeable_mut(p) {
+        h.durability.health = health;
+    }
+    p
+}
 
 mod impact;
 mod lunge;

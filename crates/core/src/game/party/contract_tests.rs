@@ -49,7 +49,7 @@
 //!     over the stage's frames needs the stage's state in core (it is the app's ui/picker_stage.rs).
 
 use crate::ai::ai_level::{AI_CONTROLLED, AI_MEMBER, ai_level};
-use crate::game::combat::tests::call;
+use crate::test_support::call;
 use crate::game::party::approval::{ApprovalRecord, approval_records};
 use crate::game::party::follow::party_follow;
 use crate::game::party::follower_info::{FollowerInfo, FollowerState, record};

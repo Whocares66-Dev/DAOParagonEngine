@@ -234,7 +234,7 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use crate::game::party::membership::ACTIVE;
     use crate::game::party::tests_support::OTHER_AREA;
     use crate::game::party::tests_support::banded_creature;

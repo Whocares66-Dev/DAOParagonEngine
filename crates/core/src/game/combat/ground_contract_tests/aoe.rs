@@ -7,6 +7,15 @@
 
 use crate::game::combat::contract_support::*;
 
+/// A floor plate (the Dwarf Noble's bdn200ip_floor_pad) at `at` in `area`, its health 1.
+fn plate_at(w: &mut World, area: u32, at: Vec3) -> u32 {
+    let plate = w.add(ObjectType::Placeable, "pad", "pad", area, at);
+    if let Some(h) = w.placeable_mut(plate) {
+        h.durability.health = 1;
+    }
+    plate
+}
+
 mod end;
 mod load;
 mod placement;

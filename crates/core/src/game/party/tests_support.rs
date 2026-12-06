@@ -1,6 +1,6 @@
 //! Fixtures the party's tests share.
 
-use crate::game::combat::tests::call;
+use crate::test_support::call;
 use crate::game::party::approval::{ApprovalRecord, approval_records, restore_approval};
 use crate::game::party::membership::ACTIVE;
 use crate::game::party::membership::members;

@@ -10,10 +10,7 @@ use crate::game::combat::attack::turn_toward::{
     PENDING_TURN_LEFT, PENDING_TURN_RIGHT, TURN_DISABLED, TurnRun, turn_goal, turn_to_object_way, turn_to_point_way,
     turn_toward_run,
 };
-use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::world;
-use crate::world::World;
-use crate::world::state::object::ObjectType;
 
 /// [`Kinds`]' and [`PLAIN`]'s appearance rows: a humanoid, a beast, and a humanoid whose DefaultEffectFlags are the
 /// table's flags; their base items: a bow, a staff, a sword.
@@ -150,36 +147,28 @@ fn a_turns_way_is_the_unit_way_to_its_goal() {
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&disabled);
     let on = turn_to_point_way(here, here);
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), me, on, Vec3::Y.to_angle()),
-        TurnRun::Turning
-    );
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), me, on, Vec3::X.to_angle()),
-        TurnRun::Done
-    );
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), me, here - here, Vec3::Y.to_angle()),
-        TurnRun::Done
-    );
-    // A goal ahead: what TurnToward answers.
     let target = f
         .game
         .world
         .add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 5.0, 0.0));
-    let way = turn_to_object_way(turn_goal(&mut f.game, me, target).unwrap(), Vec3::ZERO);
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), me, way, Vec3::Y.to_angle()),
-        TurnRun::Done
-    );
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), me, way, Vec3::X.to_angle()),
-        TurnRun::Turning
-    );
-    assert_eq!(
-        turn_toward_run(f.game.world, f.game.tables(), held, way, Vec3::X.to_angle()),
-        TurnRun::Disabled
-    );
+    let ahead = turn_to_object_way(turn_goal(&mut f.game, me, target).unwrap(), Vec3::ZERO);
+    // (case, who turns, the way, its facing's direction, the run); a goal ahead: what TurnToward answers.
+    #[rustfmt::skip]
+    let runs = [
+        ("on the owner, facing +y", me, on, Vec3::Y, TurnRun::Turning),
+        ("on the owner, facing +x", me, on, Vec3::X, TurnRun::Done),
+        ("a way of no length", me, here - here, Vec3::Y, TurnRun::Done),
+        ("a goal ahead, facing it", me, ahead, Vec3::Y, TurnRun::Done),
+        ("a goal ahead, facing +x", me, ahead, Vec3::X, TurnRun::Turning),
+        ("a goal ahead, held, facing +x", held, ahead, Vec3::X, TurnRun::Disabled),
+    ];
+    for (case, c, way, facing, run) in runs {
+        assert_eq!(
+            turn_toward_run(f.game.world, f.game.tables(), c, way, facing.to_angle()),
+            run,
+            "{case}"
+        );
+    }
 }
 
 /// When an attack's pending turn goes on, the attack command shall immediately play 179 and face up x way for a target

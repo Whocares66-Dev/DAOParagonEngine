@@ -1,6 +1,6 @@
 //! Fixtures the creature's tests share.
 
-use crate::game::combat::tests::call;
+use crate::test_support::call;
 use crate::math::Vec3;
 use crate::scripting::value::Value;
 use crate::scripting::value::Value::Int as I;

@@ -52,10 +52,9 @@ mod combat_tests {
         use crate::scripting::value::Value::{Float, Int, Object};
         /// Fixture: `PROPERTY_VALUE_CURRENT`, the value kind of a depletable's current.
         const CURRENT: crate::world::properties::PropertyValue = crate::world::properties::CURRENT;
-        /// Fixture: health before.
+        /// Fixture: the health before, and where the two creatures stand.
         const HEALTH_BEFORE: f32 = 25.0;
         const QUIET_AT: Vec3 = Vec3::new(1.0, 0.0, 0.0);
-        /// Fixture: killed at.
         const KILLED_AT: Vec3 = Vec3::new(2.0, 0.0, 0.0);
         let (mut w, area) = world();
         let hero = w.hero();

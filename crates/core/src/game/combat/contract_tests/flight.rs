@@ -13,20 +13,6 @@ use crate::math::Quat;
 use crate::random::Randoms;
 use crate::scripting::value::OBJECT_INVALID;
 
-/// prj_base's Arrow row: 60 m/s, swept against the level.
-const ARROW: Flight = Flight {
-    initial: 60.0,
-    acceleration: 0.0,
-    min: 60.0,
-    top: 60.0,
-    simulation: false,
-    mass: 0.0,
-    static_collisions: true,
-    dynamic_collisions: false,
-    length: 0.0,
-    width: 0.0,
-};
-
 /// A ballistic row: 30 m/s, mass 2, swept.
 const TRAP: Flight = Flight {
     initial: 30.0,
@@ -76,6 +62,11 @@ fn step(p: &mut Flying, flight: &Flight, dt: f32, aim: Vec3) -> (Option<ArrowSto
     )
 }
 
+/// One update of `p` of `dt` toward `aim` with a skip of `skip` whose sweeps meet nothing.
+fn fly(p: &mut Flying, flight: &Flight, dt: f32, aim: Vec3, skip: f32) -> (Option<ArrowStop>, bool) {
+    p.update(flight, dt, aim, skip, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None)
+}
+
 /// A projectile at `at` launched by its first update toward `aim`: nothing moves.
 fn launched(at: Vec3, flight: &Flight, aim: Vec3) -> Flying {
     let mut p = Flying::new(at);
@@ -109,6 +100,16 @@ enum Held {
     Held,
 }
 
+impl Held {
+    /// A projectile at `at` so held.
+    fn at(self, at: Vec3) -> Flying {
+        match self {
+            Held::Loose => Flying::new(at),
+            Held::Held => Flying::new(at).held_in(hold_turn()),
+        }
+    }
+}
+
 /// When a projectile not yet launched is updated, the projectile shall immediately take the initial speed along its
 /// launch turn, toward the aim or along a held model's y axis, and move nothing. [Launch 0x007E80E0: 0x007E816F,
 /// 0x007E81D9, 0x007E82A6..0x007E82F3; GetLaunchRotation 0x007E7F20]
@@ -127,10 +128,7 @@ fn a_launch_takes_the_initial_speed_along_its_turn_and_moves_nothing() {
         ("held, ballistic, past the arc's reach: its turn", Held::Held, TRAP, Vec3::X * 80.0, Vec3::Z),
     ];
     for (case, held, flight, aim, way) in cases {
-        let mut p = match held {
-            Held::Loose => Flying::new(at),
-            Held::Held => Flying::new(at).held_in(hold_turn()),
-        };
+        let mut p = held.at(at);
         assert_eq!(step(&mut p, &flight, 0.5, at + aim), (None, false), "{case}");
         assert_eq!(
             (p.at, p.flown, p.launched(), p.lost()),
@@ -307,16 +305,7 @@ fn a_straight_projectile_flies_its_stepped_speed_at_its_aim() {
     }
     // The aim moves: the velocity turns to it, its length the row's.
     let mut p = launched(Vec3::ZERO, &ARROW, Vec3::new(10.0, 0.0, 0.0));
-    p.update(
-        &ARROW,
-        0.01,
-        Vec3::new(0.0, 10.0, 0.0),
-        0.0,
-        SHOOTER,
-        TARGET,
-        &mut || 0,
-        &mut |_, _, _| None,
-    );
+    fly(&mut p, &ARROW, 0.01, Vec3::new(0.0, 10.0, 0.0), 0.0);
     assert!(p.at.x.abs() < 1e-6 && (p.at.y - 0.6).abs() < 1e-5, "{:?}", p.at);
     assert!((p.speed() - ARROW.initial).abs() < 1e-3);
 }
@@ -327,22 +316,13 @@ fn a_straight_projectile_flies_its_stepped_speed_at_its_aim() {
 fn a_ballistic_projectile_falls_by_its_mass_and_is_not_re_aimed() {
     let mut p = launched(Vec3::ZERO, &TRAP, Vec3::new(20.0, 0.0, 0.0));
     let before = p.velocity;
-    p.update(
-        &TRAP,
-        0.1,
-        Vec3::new(0.0, 20.0, 0.0),
-        0.0,
-        SHOOTER,
-        TARGET,
-        &mut || 0,
-        &mut |_, _, _| None,
-    );
+    fly(&mut p, &TRAP, 0.1, Vec3::new(0.0, 20.0, 0.0), 0.0);
     assert_eq!(p.velocity, before + GRAVITY * TRAP.mass * 0.1, "the aim moved aside");
     let aim = Vec3::new(30.0, 0.0, 0.0);
     let mut p = launched(Vec3::ZERO, &TRAP, aim);
     let v0 = p.velocity;
     for _ in 0..5 {
-        p.update(&TRAP, 0.1, aim, 1.6, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None);
+        fly(&mut p, &TRAP, 0.1, aim, 1.6);
     }
     assert!((p.velocity.z - (v0.z - 9.81)).abs() < 1e-3);
     assert_eq!(p.velocity.x, v0.x);
@@ -362,16 +342,7 @@ fn a_step_ends_on_an_aim_nearer_than_it() {
     for (case, aim, end) in cases {
         let mut p = launched(Vec3::ZERO, &TRAP, Vec3::new(20.0, 0.0, 0.0));
         p.velocity = Vec3::new(10.0, 0.0, 0.0);
-        let got = p.update(
-            &weightless,
-            0.1,
-            aim,
-            0.0,
-            SHOOTER,
-            TARGET,
-            &mut || 0,
-            &mut |_, _, _| None,
-        );
+        let got = fly(&mut p, &weightless, 0.1, aim, 0.0);
         assert_eq!(
             (got, p.at),
             ((None, false), end),
@@ -436,14 +407,11 @@ fn a_ballistic_flight_lands_on_its_aim_and_ends_there() {
     ];
     for (case, aim, wide) in cases {
         let mut p = Flying::new(Vec3::ZERO).with_wide_angle(wide);
-        assert_eq!(
-            p.update(&TRAP, 0.0, aim, 0.0, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None),
-            (None, false)
-        );
+        assert_eq!(fly(&mut p, &TRAP, 0.0, aim, 0.0), (None, false));
         assert!((p.speed() - TRAP.initial).abs() < 1e-3, "{case}");
         let (mut peak, mut ended) = (0.0f32, false);
         for _ in 0..4000 {
-            let (stop, arrived) = p.update(&TRAP, 0.002, aim, 0.0, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None);
+            let (stop, arrived) = fly(&mut p, &TRAP, 0.002, aim, 0.0);
             assert_eq!(stop, None, "{case}");
             peak = peak.max(p.at.z);
             if arrived {
@@ -470,7 +438,7 @@ fn caster_world(appearance: i32) -> (World, u32, u32) {
 /// The caster's skip over the attack's appearance table.
 fn skip_of(world: &mut World, caster: u32) -> f32 {
     let mut f = crate::scripting::delivery::functions(world);
-    f.game.tables = Some(&crate::game::combat::attack::tests_support::Appearances);
+    f.game.tables = Some(&crate::game::combat::attack::tests_support::APPEARANCES);
     arrow_sweep_skip(f.game.world, f.game.tables(), caster)
 }
 
@@ -637,10 +605,7 @@ fn a_falling_projectile_sticks_along_the_heading_it_had_going_into_the_step() {
     let flight = Flight { length: 2.0, ..TRAP };
     let aim = Vec3::new(30.0, 0.0, 0.0);
     let mut p = launched(Vec3::ZERO, &flight, aim);
-    assert_eq!(
-        p.update(&flight, 0.1, aim, 0.0, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None),
-        (None, false)
-    );
+    assert_eq!(fly(&mut p, &flight, 0.1, aim, 0.0), (None, false));
     let before = p.heading();
     let hit = Vec3::new(5.0, 0.0, 1.0);
     let (stop, _) = p.update(&flight, 0.1, aim, 0.0, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| {
@@ -761,10 +726,7 @@ fn a_misss_launch_leaves_along_the_scatters_way() {
     ];
     for (case, flight, held) in cases {
         let mut random = Randoms::default();
-        let mut arrow = match held {
-            Held::Loose => Flying::new(p),
-            Held::Held => Flying::new(p).held_in(hold_turn()),
-        };
+        let mut arrow = held.at(p);
         let aim = scatter_miss_aim(&mut random, &mut arrow, Some(&flight), a);
         let way = (aim - p).normalized();
         let turn = arrow.rotation().expect("turned by the scatter");
@@ -791,17 +753,14 @@ fn a_misss_arc_is_tested_toward_the_usual_aim() {
     ];
     for (case, held, a, lost) in cases {
         let mut random = Randoms::default();
-        let mut arrow = match held {
-            Held::Loose => Flying::new(Vec3::ZERO),
-            Held::Held => Flying::new(Vec3::ZERO).held_in(hold_turn()),
-        };
+        let mut arrow = held.at(Vec3::ZERO);
         let aim = scatter_miss_aim(&mut random, &mut arrow, Some(&TRAP), a);
         assert_eq!(arrow.lost(), lost, "{case}");
         let mut by_hand = Randoms::default();
         by_hand.crt_rand();
         by_hand.crt_rand();
         assert_eq!(random.crt_rand(), by_hand.crt_rand(), "{case}: two draws");
-        let ended = arrow.update(&TRAP, 0.1, aim, 0.0, SHOOTER, TARGET, &mut || 0, &mut |_, _, _| None);
+        let ended = fly(&mut arrow, &TRAP, 0.1, aim, 0.0);
         assert_eq!(ended, (None, lost), "{case}");
         assert_eq!(arrow.speed() > 0.0, !lost, "{case}");
     }

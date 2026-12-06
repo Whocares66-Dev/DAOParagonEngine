@@ -85,7 +85,7 @@ pub(crate) fn portraits_told(world: &crate::world::World) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use crate::math::Vec3;
     use crate::scripting::commands::names::ADD_CREATURE_MONEY;
     use crate::scripting::commands::names::SET_CREATURE_MONEY;

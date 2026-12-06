@@ -6,11 +6,8 @@
 //! event a command, a script or a save is given. The approach ending -5 with no place and the shared end's release are
 //! also asked through a whole attack (`rings/approach.rs`, `rings/release.rs`).
 //!
-//! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
-//! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
-//! returns), `at the next update`, `within N updates` or `within N ms`, `for`, `until`, `before`, `after`, `never`, `in
-//! this order`; a continuous value carries its tolerance. Several cases of one requirement are one test with a named
-//! case table. A test that states Paragon's own side of an item of the open list begins "Open item N:".
+//! Each requirement is one sentence in the form `contract_tests.rs` gives. A test that states Paragon's own side of an
+//! item of the open list begins "Open item N:".
 //!
 //! # Components
 //!
@@ -45,8 +42,8 @@
 //!    tables have no such gap. Settled by the add-ins' meleering tables checked for a gap.
 //! 2. A creature whose model was never built: in the exe its ring vector is empty, a claim on it fails and
 //!    GetMeleeRingPosition answers (0, 0, 0) (0x0066CAC0), as Paragon's play does; the tests build the rings at the
-//!    first ask (`build_if_never_built`, a test build's alone), and every ring fixture relies on that build standing for
-//!    the model's (every creature in play is built at its load, `OnModelLoaded` 0x006C04C0).
+//!    first ask (`build_if_never_built`, a test build's alone), and every ring fixture relies on that build standing
+//!    for the model's (every creature in play is built at its load, `OnModelLoaded` 0x006C04C0).
 //! 3. How many attackers a ring of 40 places holds from one side: the run-and-margin rule applied in turn from each
 //!    attacker's bearing; a requirement wants the count worked out for named bearings, or measured in the running game.
 //! 4. The claim's 41st candidate: `MeleeRing::Claim` counts to 41 (0x007CC453 `JBE`), the 41st try being the 40th's

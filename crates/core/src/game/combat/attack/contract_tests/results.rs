@@ -14,7 +14,6 @@ use crate::game::combat::projectile::RESULT_BLOCKED;
 use crate::game::swing::{NO_LIST_ANSWER, SWING_SECONDS, SWING_TABLE};
 use crate::random::Randoms;
 use crate::test_support::TableRows;
-use crate::world::World;
 
 /// The scripts' results: a critical and a backstab (COMBAT_RESULT_CRITICAL, COMBAT_RESULT_BACKSTAB).
 const CRITICAL: i32 = 2;
@@ -238,8 +237,8 @@ fn a_swing_plays_a_row_for_its_result_never_the_same_twice_running() {
 }
 
 /// After the first swing reads table 104, the attack command shall pick every later swing's row from the rows first
-/// filed, until the game ends, and play that row's AttackerAnimation. [CombatAnimTable::Load 0x00A3B240, from Initialize
-/// 0x007AB8D0; the row's AttackerAnimation read at the swing, 0x007A8A47]
+/// filed, until the game ends, and play that row's AttackerAnimation. [CombatAnimTable::Load 0x00A3B240, from
+/// Initialize 0x007AB8D0; the row's AttackerAnimation read at the swing, 0x007A8A47]
 #[test]
 fn the_swing_table_is_read_at_the_first_swing_and_kept() {
     /// A main hand's hit and the mask of a creature that holds one weapon.

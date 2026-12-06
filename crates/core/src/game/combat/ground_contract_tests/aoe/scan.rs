@@ -48,38 +48,31 @@ fn an_area_effect_holds_what_its_shape_holds() {
         ..AoeData::default()
     };
     let v = Vec3::new;
-    /// Whether the shape holds the point.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Holds {
-        Inside,
-        Outside,
-    }
-    use Holds::*;
     // (case, shape, its centre now, the point, whether it holds it)
     #[rustfmt::skip]
     let cases = [
-        ("a sphere: its centre", &sphere(2.0), Vec3::ZERO, Vec3::ZERO, Inside),
-        ("a sphere: within its radius", &sphere(2.0), Vec3::ZERO, v(-1.0, 1.0, -1.0), Inside),
-        ("a sphere: on its radius", &sphere(5.0), v(1.0, 1.0, 1.0), v(4.0, 5.0, 1.0), Inside),
-        ("a sphere: the height counts", &sphere(5.0), v(1.0, 1.0, 1.0), v(4.0, 5.0, 1.5), Outside),
-        ("a sphere: past its radius", &sphere(5.0), v(1.0, 1.0, 1.0), v(6.5, 1.0, 1.0), Outside),
-        ("a rectangle: its centre", &rect, Vec3::ZERO, Vec3::ZERO, Inside),
-        ("a rectangle: on an edge across", &rect, Vec3::ZERO, v(2.0, 0.0, 0.0), Inside),
-        ("a rectangle: on an edge along", &rect, Vec3::ZERO, v(0.0, -1.0, 0.0), Inside),
-        ("a rectangle: past an edge across", &rect, Vec3::ZERO, v(-2.1, 0.0, 0.0), Outside),
-        ("a rectangle: past an edge along", &rect, Vec3::ZERO, v(0.0, 1.1, 0.0), Outside),
-        ("a rectangle: above, within its radius", &rect, Vec3::ZERO, v(0.0, 0.0, 2.0), Inside),
-        ("a rectangle: above, past its radius", &rect, Vec3::ZERO, v(0.0, 0.0, 2.5), Outside),
-        ("a rectangle turned: its length", &turned, Vec3::ZERO, v(0.0, 1.9, 0.0), Inside),
-        ("a rectangle turned: its width", &turned, Vec3::ZERO, v(-0.4, 0.0, 0.0), Inside),
-        ("a rectangle turned: past its width", &turned, Vec3::ZERO, v(-0.6, 0.0, 0.0), Outside),
-        ("a rectangle moved: its edges stay laid", &rect, v(5.0, 0.0, 0.0), v(5.0, 0.0, 0.0), Outside),
-        ("a rectangle moved: within the edges laid", &rect, v(1.0, 0.0, 0.0), v(1.5, 0.0, 0.0), Inside),
-        ("no shape: not its centre", &none, Vec3::ZERO, Vec3::ZERO, Outside),
-        ("no shape: nothing within its radius", &none, Vec3::ZERO, v(1.0, 0.0, 0.0), Outside),
+        ("a sphere: its centre", &sphere(2.0), Vec3::ZERO, Vec3::ZERO, true),
+        ("a sphere: within its radius", &sphere(2.0), Vec3::ZERO, v(-1.0, 1.0, -1.0), true),
+        ("a sphere: on its radius", &sphere(5.0), v(1.0, 1.0, 1.0), v(4.0, 5.0, 1.0), true),
+        ("a sphere: the height counts", &sphere(5.0), v(1.0, 1.0, 1.0), v(4.0, 5.0, 1.5), false),
+        ("a sphere: past its radius", &sphere(5.0), v(1.0, 1.0, 1.0), v(6.5, 1.0, 1.0), false),
+        ("a rectangle: its centre", &rect, Vec3::ZERO, Vec3::ZERO, true),
+        ("a rectangle: on an edge across", &rect, Vec3::ZERO, v(2.0, 0.0, 0.0), true),
+        ("a rectangle: on an edge along", &rect, Vec3::ZERO, v(0.0, -1.0, 0.0), true),
+        ("a rectangle: past an edge across", &rect, Vec3::ZERO, v(-2.1, 0.0, 0.0), false),
+        ("a rectangle: past an edge along", &rect, Vec3::ZERO, v(0.0, 1.1, 0.0), false),
+        ("a rectangle: above, within its radius", &rect, Vec3::ZERO, v(0.0, 0.0, 2.0), true),
+        ("a rectangle: above, past its radius", &rect, Vec3::ZERO, v(0.0, 0.0, 2.5), false),
+        ("a rectangle turned: its length", &turned, Vec3::ZERO, v(0.0, 1.9, 0.0), true),
+        ("a rectangle turned: its width", &turned, Vec3::ZERO, v(-0.4, 0.0, 0.0), true),
+        ("a rectangle turned: past its width", &turned, Vec3::ZERO, v(-0.6, 0.0, 0.0), false),
+        ("a rectangle moved: its edges stay laid", &rect, v(5.0, 0.0, 0.0), v(5.0, 0.0, 0.0), false),
+        ("a rectangle moved: within the edges laid", &rect, v(1.0, 0.0, 0.0), v(1.5, 0.0, 0.0), true),
+        ("no shape: not its centre", &none, Vec3::ZERO, Vec3::ZERO, false),
+        ("no shape: nothing within its radius", &none, Vec3::ZERO, v(1.0, 0.0, 0.0), false),
     ];
     for (case, a, centre, at, holds) in cases {
-        assert_eq!(a.contains(centre, at), holds == Inside, "{case}");
+        assert_eq!(a.contains(centre, at), holds, "{case}");
     }
 }
 
@@ -97,26 +90,13 @@ fn a_placed_rectangle_lays_its_corners_turned_by_its_facing() {
     a.set_shape();
     assert_eq!(a.radius, 5.0f32.sqrt());
     // (case, facing, corners)
-    struct Case {
-        case: &'static str,
-        facing: f32,
-        corners: [(f32, f32); 4],
-    }
-    const fn row(case: &'static str, facing: f32, corners: [(f32, f32); 4]) -> Case {
-        Case { case, facing, corners }
-    }
     #[rustfmt::skip]
-    let cases = [
-        row("facing 0 looks along +y", 0.0, [(12.0, 21.0), (12.0, 19.0), (8.0, 19.0), (8.0, 21.0)]),
-        row("facing 90 looks along -x", 90.0, [(9.0, 22.0), (11.0, 22.0), (11.0, 18.0), (9.0, 18.0)]),
-        row("facing 180 looks along -y", 180.0, [(8.0, 19.0), (8.0, 21.0), (12.0, 21.0), (12.0, 19.0)]),
+    let cases: [(&str, f32, [(f32, f32); 4]); 3] = [
+        ("facing 0 looks along +y", 0.0, [(12.0, 21.0), (12.0, 19.0), (8.0, 19.0), (8.0, 21.0)]),
+        ("facing 90 looks along -x", 90.0, [(9.0, 22.0), (11.0, 22.0), (11.0, 18.0), (9.0, 18.0)]),
+        ("facing 180 looks along -y", 180.0, [(8.0, 19.0), (8.0, 21.0), (12.0, 21.0), (12.0, 19.0)]),
     ];
-    for Case {
-        case,
-        facing,
-        corners: want,
-    } in cases
-    {
+    for (case, facing, want) in cases {
         let mut laid = a.clone();
         laid.place_corners(xyz(10.0, 20.0, 5.0), facing);
         for (g, w) in laid.corners.iter().zip(want) {
@@ -151,76 +131,21 @@ fn a_scan_enters_those_inside_and_exits_those_listed_outside() {
     }
     // (case, shape, the centre given, creature at x, listed before, how it stands (0 alive, 1 inactive, 2 dead, 3 a
     // waypoint), listed after, events)
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Before {
-        Listed,
-        Unlisted,
-    }
-    use Before::*;
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum After {
-        Stays,
-        Leaves,
-    }
-    use After::*;
-    struct Case {
-        case: &'static str,
-        shape: Shape,
-        centre: Option<f32>,
-        x: f32,
-        before: Before,
-        stands: u8,
-        after: After,
-        events: &'static [i32],
-    }
-    const fn row(
-        case: &'static str,
-        shape: Shape,
-        centre: Option<f32>,
-        x: f32,
-        before: Before,
-        stands: u8,
-        after: After,
-        events: &'static [i32],
-    ) -> Case {
-        Case {
-            case,
-            shape,
-            centre,
-            x,
-            before,
-            stands,
-            after,
-            events,
-        }
-    }
     use Shape::{Rect, Sphere, Wide};
     #[rustfmt::skip]
-    let cases = [
-        row("inside, not listed: ENTER", Sphere, None, 0.5, Unlisted, 0, Stays, &[ENTER]),
-        row("outside, not listed: nothing", Sphere, None, 1.5, Unlisted, 0, Leaves, &[]),
-        row("outside, listed: EXIT", Sphere, None, 1.2, Listed, 0, Leaves, &[EXIT]),
-        row("inside, listed: nothing", Sphere, None, 0.5, Listed, 0, Stays, &[]),
-        row("a sphere measures from the centre given", Sphere, Some(5.0), 5.0, Unlisted, 0, Stays, &[ENTER]),
-        row("a rectangle asks its own place", Rect, Some(0.0), 10.0, Unlisted, 0, Stays, &[ENTER]),
-        row("a sphere given another centre", Wide, Some(0.0), 10.0, Unlisted, 0, Leaves, &[]),
-        row("inactive: passed over", Sphere, None, 0.5, Unlisted, 1, Leaves, &[]),
-        row("dead and listed: kept", Sphere, None, 5.0, Listed, 2, Stays, &[]),
-        row("a waypoint inside: nothing", Sphere, None, 0.0, Unlisted, 3, Leaves, &[]),
+    let cases: [(&str, Shape, Option<f32>, f32, bool, u8, bool, &[i32]); 10] = [
+        ("inside, not listed: ENTER", Sphere, None, 0.5, false, 0, true, &[ENTER]),
+        ("outside, not listed: nothing", Sphere, None, 1.5, false, 0, false, &[]),
+        ("outside, listed: EXIT", Sphere, None, 1.2, true, 0, false, &[EXIT]),
+        ("inside, listed: nothing", Sphere, None, 0.5, true, 0, true, &[]),
+        ("a sphere measures from the centre given", Sphere, Some(5.0), 5.0, false, 0, true, &[ENTER]),
+        ("a rectangle asks its own place", Rect, Some(0.0), 10.0, false, 0, true, &[ENTER]),
+        ("a sphere given another centre", Wide, Some(0.0), 10.0, false, 0, false, &[]),
+        ("inactive: passed over", Sphere, None, 0.5, false, 1, false, &[]),
+        ("dead and listed: kept", Sphere, None, 5.0, true, 2, true, &[]),
+        ("a waypoint inside: nothing", Sphere, None, 0.0, false, 3, false, &[]),
     ];
-    for Case {
-        case,
-        shape,
-        centre,
-        x,
-        before: before_is,
-        stands,
-        after: after_is,
-        events,
-    } in cases
-    {
-        let before = before_is == Listed;
-        let after = after_is == Stays;
+    for (case, shape, centre, x, before, stands, after, events) in cases {
         let (mut w, area) = scan_world();
         let kind = if stands == 3 {
             ObjectType::Waypoint
@@ -317,47 +242,17 @@ fn a_scans_walk_starts_at_its_radius_and_margin_below_the_least_x() {
 /// 0x007E5C95..0x007E5CB3, 0x007E5D04..0x007E5D57]
 #[test]
 fn a_scans_walk_stops_past_its_radius_beyond_the_greatest_x() {
-    // (case, the stopper's kind and place, the listed one's place, its EXIT)
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Walk {
-        WalkGoesOn,
-        WalkStops,
-    }
-    use Walk::*;
-    struct Case {
-        case: &'static str,
-        kind: ObjectType,
-        stopper: Vec3,
-        at: Vec3,
-        exits: Walk,
-    }
-    const fn row(case: &'static str, kind: ObjectType, stopper: Vec3, at: Vec3, exits: Walk) -> Case {
-        Case {
-            case,
-            kind,
-            stopper,
-            at,
-            exits,
-        }
-    }
+    // (case, the stopper's kind and place, the listed one's place, the walk goes on to its EXIT)
     use ObjectType::{Creature, Waypoint};
     const AT_5: Vec3 = xyz(5.0, 0.0, 0.0);
     const AT_6: Vec3 = xyz(6.0, 0.0, 0.0);
     #[rustfmt::skip]
-    let cases = [
-        row("a waypoint past the radius stops it", Waypoint, AT_5, AT_6, WalkStops),
-        row("a creature outside past the radius stops it", Creature, AT_5, AT_6, WalkStops),
-        row("one not past the radius goes on", Creature, xyz(2.0, 3.0, 0.0), xyz(2.5, 3.0, 0.0), WalkGoesOn),
+    let cases: [(&str, ObjectType, Vec3, Vec3, bool); 3] = [
+        ("a waypoint past the radius stops it", Waypoint, AT_5, AT_6, false),
+        ("a creature outside past the radius stops it", Creature, AT_5, AT_6, false),
+        ("one not past the radius goes on", Creature, xyz(2.0, 3.0, 0.0), xyz(2.5, 3.0, 0.0), true),
     ];
-    for Case {
-        case,
-        kind,
-        stopper,
-        at,
-        exits: exits_is,
-    } in cases
-    {
-        let exits = exits_is == WalkGoesOn;
+    for (case, kind, stopper, at, exits) in cases {
         let (mut w, area) = scan_world();
         joined_at(&mut w, kind, area, stopper);
         let after = joined_at(&mut w, Creature, area, at);
@@ -399,40 +294,13 @@ fn a_scan_takes_the_later_joiner_first_at_one_x() {
 #[test]
 fn a_moved_sphere_enters_and_exits_what_it_passed() {
     // (case, x offset of the whole scene, in a conversation, the passed one's events)
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Talk {
-        InConversation,
-        OutOfConversation,
-    }
-    use Talk::*;
-    struct Case {
-        case: &'static str,
-        off: f32,
-        talking: Talk,
-        passed_events: &'static [i32],
-    }
-    const fn row(case: &'static str, off: f32, talking: Talk, passed_events: &'static [i32]) -> Case {
-        Case {
-            case,
-            off,
-            talking,
-            passed_events,
-        }
-    }
     #[rustfmt::skip]
-    let cases = [
-        row("from the origin: ENTER then EXIT", 0.0, OutOfConversation, &[ENTER, EXIT]),
-        row("in a conversation the swept ENTER is still queued", 0.0, InConversation, &[ENTER, EXIT]),
-        row("far from the origin: missed", 100.0, OutOfConversation, &[]),
+    let cases: [(&str, f32, bool, &[i32]); 3] = [
+        ("from the origin: ENTER then EXIT", 0.0, false, &[ENTER, EXIT]),
+        ("in a conversation the swept ENTER is still queued", 0.0, true, &[ENTER, EXIT]),
+        ("far from the origin: missed", 100.0, false, &[]),
     ];
-    for Case {
-        case,
-        off,
-        talking: talking_is,
-        passed_events,
-    } in cases
-    {
-        let talking = talking_is == InConversation;
+    for (case, off, talking, passed_events) in cases {
         let (mut w, area) = scan_world();
         let passed = creature_at(&mut w, area, off + 5.0);
         let there = creature_at(&mut w, area, off + 10.0);

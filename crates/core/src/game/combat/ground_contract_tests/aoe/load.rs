@@ -40,39 +40,13 @@ fn a_loaded_area_effect_holds_its_saved_fields() {
         ..AoeData::default()
     };
     // (case, shape saved, radius, width, length saved, radius held)
-    struct Case {
-        case: &'static str,
-        shape: u8,
-        radius: f32,
-        width: f32,
-        length: f32,
-        held: f32,
-    }
-    const fn row(case: &'static str, shape: u8, radius: f32, width: f32, length: f32, held: f32) -> Case {
-        Case {
-            case,
-            shape,
-            radius,
-            width,
-            length,
-            held,
-        }
-    }
-    let cases = [
-        row("a rectangle: its radius the half diagonal", b'R', 9.0, 3.0, 4.0, 2.5),
-        row("a sphere: its sizes as saved", b'S', 5.0, 3.0, 4.0, 5.0),
-        row("no shape: its sizes as saved", 0, 7.0, 8.0, 9.0, 7.0),
-        row("another byte: as saved", b'X', 5.0, 3.0, 4.0, 5.0),
+    let cases: [(&str, u8, f32, f32, f32, f32); 4] = [
+        ("a rectangle: its radius the half diagonal", b'R', 9.0, 3.0, 4.0, 2.5),
+        ("a sphere: its sizes as saved", b'S', 5.0, 3.0, 4.0, 5.0),
+        ("no shape: its sizes as saved", 0, 7.0, 8.0, 9.0, 7.0),
+        ("another byte: as saved", b'X', 5.0, 3.0, 4.0, 5.0),
     ];
-    for Case {
-        case,
-        shape,
-        radius,
-        width,
-        length,
-        held,
-    } in cases
-    {
+    for (case, shape, radius, width, length, held) in cases {
         let (w, id) = loaded(saved(shape, radius, width, length));
         let a = record(&w, id);
         let fields = |a: &AoeData| {
@@ -245,68 +219,14 @@ fn placing(same_area: bool) -> (World, u32, u32, u32, u32) {
 fn a_pending_placing_puts_the_area_effect_at_its_owner() {
     // (case, the area effect in its owner's area already, the owner (0 its own, else that id), place after, area after
     // its owner's, still pending)
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Where {
-        InOwners,
-        Elsewhere,
-    }
-    use Where::*;
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum JoinsOwner {
-        Joins,
-        JoinsNo,
-    }
-    use JoinsOwner::*;
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Placing {
-        Pending,
-        Cleared,
-    }
-    use Placing::*;
-    struct Case {
-        case: &'static str,
-        same: Where,
-        owner_id: u32,
-        at: Vec3,
-        in_owners: JoinsOwner,
-        pending: Placing,
-    }
-    const fn row(
-        case: &'static str,
-        same: Where,
-        owner_id: u32,
-        at: Vec3,
-        in_owners: JoinsOwner,
-        pending: Placing,
-    ) -> Case {
-        Case {
-            case,
-            same,
-            owner_id,
-            at,
-            in_owners,
-            pending,
-        }
-    }
     #[rustfmt::skip]
-    let cases = [
-        row("elsewhere: joins the owner's area at its place", Elsewhere, 0, xyz(4.0, 0.0, 0.0), Joins, Cleared),
-        row("in the owner's already: stays, cleared", InOwners, 0, Vec3::ZERO, Joins, Cleared),
-        row("no owner: stays pending", Elsewhere, OBJECT_INVALID, Vec3::ZERO, JoinsNo, Pending),
-        row("an owner not there: stays pending", Elsewhere, 0x7777, Vec3::ZERO, JoinsNo, Pending),
+    let cases: [(&str, bool, u32, Vec3, bool, bool); 4] = [
+        ("elsewhere: joins the owner's area at its place", false, 0, xyz(4.0, 0.0, 0.0), true, false),
+        ("in the owner's already: stays, cleared", true, 0, Vec3::ZERO, true, false),
+        ("no owner: stays pending", false, OBJECT_INVALID, Vec3::ZERO, false, true),
+        ("an owner not there: stays pending", false, 0x7777, Vec3::ZERO, false, true),
     ];
-    for Case {
-        case,
-        same: same_is,
-        owner_id,
-        at,
-        in_owners: in_owners_is,
-        pending: pending_is,
-    } in cases
-    {
-        let same = same_is == InOwners;
-        let in_owners = in_owners_is == Joins;
-        let pending = pending_is == Pending;
+    for (case, same, owner_id, at, in_owners, pending) in cases {
         let (mut w, area, held, _, aoe) = placing(same);
         if owner_id != 0 {
             record_mut(&mut w, aoe).owner = owner_id;

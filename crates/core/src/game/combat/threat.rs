@@ -243,7 +243,7 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
 pub(crate) fn decay_threat(f: &mut crate::scripting::commands::Functions<'_>, ms: f32) {
     for id in f.game.world.update_order() {
         if crate::frame::turn_of(f.game.world, id).is_some_and(|t| t.statue_block) {
-            crate::game::combat::threat::threat_update(&mut f.game, id, ms);
+            threat_update(&mut f.game, id, ms);
         }
     }
 }

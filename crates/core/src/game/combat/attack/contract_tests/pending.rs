@@ -7,12 +7,11 @@ use crate::game::combat::attack::tests_support::{
     command_result as result_is, fight as scripted, pending, pending_ran, shot, turn, turn_scene,
 };
 use crate::game::combat::combat_data::WeaponStyle;
-use crate::world::World;
 
-/// Where the scenes' target stands from the attacker at the origin: 2 m along +x.
-const TWO_AHEAD: Vec3 = Vec3::new(2.0, 0.0, 0.0);
 /// The attack command's type, as COMMAND_PENDING of an attack's turn gives it in int 0.
 const ATTACK_TYPE: i32 = ATTACK;
+/// Frames enough for a shooter in range to draw standing and turn before its shot.
+const FRAMES_TO_THE_SHOT: usize = 40;
 
 /// The attacker's script's record of COMMAND_PENDING: its type, ints 0 and 1, creator, objects 0 and 1.
 fn recorded(w: &World, o: u32) -> (Option<i32>, Option<i32>, Option<i32>, [Option<u32>; 3]) {
@@ -88,14 +87,8 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
     attack(&mut s, a, t, 0);
     until_swing(&mut s, a);
     assert_eq!(
-        (s.seen(a, "kind"), s.seen(a, "i0"), s.seen(a, "i1")),
-        (COMMAND_PENDING, 1, 1)
-    );
-    let o = s.w.script_state(a).unwrap();
-    let object = |name: &str| o.locals.objects.get(name).copied();
-    assert_eq!(
-        (object("creator"), object("o0"), object("o1")),
-        (Some(a), Some(a), Some(t))
+        recorded(&s.w, a),
+        (Some(COMMAND_PENDING), Some(1), Some(1), [Some(a), Some(a), Some(t)])
     );
 }
 
@@ -121,8 +114,6 @@ fn a_shot_goes_on_only_with_the_command_result_1() {
         }
     }
     // Through the stage: a shooter whose script leaves 0 fails with -1; one that sets 1 goes on.
-    /// Frames enough for a shooter in range to draw standing and turn before its shot.
-    const FRAMES_TO_THE_SHOT: usize = 40;
     let (mut s, a) = shooter(0, Some(0));
     until_ended(&mut s, a);
     assert_eq!(s.ran(a, COMMAND_PENDING), 1);
@@ -196,8 +187,6 @@ fn a_forced_result_runs_no_command_pending() {
     until_swing(&mut s, a);
     assert_eq!(s.ran(a, COMMAND_PENDING), 0);
     assert_eq!(hands(&s, a).map(|h| h.result), [0, 0]);
-    /// Frames enough for a shooter in range to draw standing and turn before its shot.
-    const FRAMES_TO_THE_SHOT: usize = 40;
     let (mut s, a) = shooter(HIT, None);
     for _ in 0..FRAMES_TO_THE_SHOT {
         if hands(&s, a)[0].result == HIT {

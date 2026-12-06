@@ -4,13 +4,9 @@
 use super::*;
 use crate::game::combat::attack::swing::{FLAG_MOVEMENT_DISABLED, LUNGE_CONE, swing_lunge, turn_attack_wanted};
 use crate::game::combat::attack::tests_support::fight as scripted;
-use crate::game::combat::melee_ring::{RingFit, striking_point};
-use crate::game::effects::EffectData;
-use crate::game::swing::NO_SPACE;
-use crate::math::{Quat, Vec2};
-use crate::world::World;
+use crate::game::combat::melee_ring::striking_point;
+use crate::math::Quat;
 use crate::world::game::human_spaces;
-use crate::world::state::object::ObjectType;
 
 /// Where the scripted scene's attacker stands for a lunge: 1.9 m off along -x from the origin, its target 2 m along +x
 /// from the origin, so 3.9 m apart; facing +x (the engine angle -90).
@@ -96,10 +92,7 @@ fn a_swing_lunges_to_its_ring_place_when_off_it_and_facing_it() {
                 w.creature_data_mut(a).root_motion.clear_flags();
                 w.place_mut(a).unwrap().set_facing(way.to_angle() + degrees);
             }
-            Case::Flags(flags) => w.effects_mut(a).unwrap().push(EffectData {
-                flags,
-                ..EffectData::default()
-            }),
+            Case::Flags(flags) => hold_flags(&mut w, a, flags),
             Case::HighTarget => {
                 w.place_mut(t).unwrap().position.z = HIGH;
                 let at = w.place(a).unwrap().position;

@@ -919,7 +919,7 @@ mod creature_list_tests {
         w.standing_mut(foe).unwrap().allegiance.group = 1;
         w.creature_data_mut(hero).perception.replace([foe, friend]);
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
-        crate::game::combat::tests::call(
+        crate::test_support::call(
             &mut w,
             hero,
             SHOW_AS_ALLY_ON_MAP,

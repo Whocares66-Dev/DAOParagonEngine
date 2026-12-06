@@ -16,38 +16,6 @@ fn polar(world: &mut World, target: u32, ring: i32, p: Vec2) -> (f32, f32) {
 /// 0x007CBA90]
 #[test]
 fn a_claim_answers_the_middle_of_the_place_under_the_attacker_at_the_stand_distance() {
-    /// A claim's case: the target's row and crust nodes, the attacker's row and place, and the ring, place and distance
-    /// from the ring's centre it is given.
-    struct Case {
-        case: &'static str,
-        target_row: i32,
-        nodes: &'static [(i32, Vec3)],
-        attacker_row: i32,
-        at: Vec3,
-        ring: i32,
-        place: usize,
-        distance: f32,
-    }
-    /// A claim on a target of `target_row` with no crust nodes, given ring 0.
-    fn on_ring_0(
-        case: &'static str,
-        target_row: i32,
-        attacker_row: i32,
-        at: Vec3,
-        place: usize,
-        distance: f32,
-    ) -> Case {
-        Case {
-            case,
-            target_row,
-            nodes: &[],
-            attacker_row,
-            at,
-            ring: 0,
-            place,
-            distance,
-        }
-    }
     const T: Vec3 = xyz(10.0, 10.0, 0.0);
     const NORTH: Vec3 = xyz(10.0, 15.0, 0.0);
     const HAND: Vec3 = xyz(13.0, 10.0, 0.0);
@@ -58,35 +26,25 @@ fn a_claim_answers_the_middle_of_the_place_under_the_attacker_at_the_stand_dista
     let wide_attacker = stand(radius(HUMAN_SPACE), WIDE_SPACE, 0.0);
     let offset = stand(radius(HUMAN_SPACE), HUMAN_SPACE, OFFSET * OFFSET_SHARE);
     let wide_target = stand(radius(WIDE_SPACE), HUMAN_SPACE, 0.0);
-    let dragon = on_ring_0("a dragon's nearer hand", HANDS, HUMAN, T, 0, 0.0);
+    // (case, the target's row and crust nodes, the attacker's row and place, the ring, place and distance from the
+    // ring's centre it is given)
     #[rustfmt::skip]
-    let cases = [
-        on_ring_0("due north: place 0", HUMAN, HUMAN, NORTH, 0, human),
-        on_ring_0("due east: place 10", HUMAN, HUMAN, xyz(15.0, 10.0, 0.0), 10, human),
-        on_ring_0("just west of north: the last place", HUMAN, HUMAN, xyz(9.99, 15.0, 0.0), 39, human),
-        on_ring_0("a bearing inside a place: that place", HUMAN, HUMAN, thirteen, 1, human),
-        on_ring_0("far above the ring: as if level", HUMAN, HUMAN, xyz(10.0, 15.0, 50.0), 0, human),
-        on_ring_0("on the centre: due east", HUMAN, HUMAN, T, 10, human),
-        on_ring_0("a wider attacker farther out", HUMAN, WIDE, NORTH, 0, wide_attacker),
-        on_ring_0("the attacker's own ring offset", HUMAN, OFFSET_ROW, NORTH, 0, offset),
-        on_ring_0("not the target's offset", OFFSET_ROW, HUMAN, NORTH, 0, human),
-        on_ring_0("a wide target's ring", WIDE, HUMAN, NORTH, 0, wide_target),
-        Case { at: xyz(18.0, 10.0, 0.0), nodes: DRAGON_NODES, ring: 1, place: 10, distance: on_hand, ..dragon },
+    let cases: [(&str, i32, &[(i32, Vec3)], i32, Vec3, i32, usize, f32); 11] = [
+        ("due north: place 0", HUMAN, &[], HUMAN, NORTH, 0, 0, human),
+        ("due east: place 10", HUMAN, &[], HUMAN, xyz(15.0, 10.0, 0.0), 0, 10, human),
+        ("just west of north: the last place", HUMAN, &[], HUMAN, xyz(9.99, 15.0, 0.0), 0, 39, human),
+        ("a bearing inside a place: that place", HUMAN, &[], HUMAN, thirteen, 0, 1, human),
+        ("far above the ring: as if level", HUMAN, &[], HUMAN, xyz(10.0, 15.0, 50.0), 0, 0, human),
+        ("on the centre: due east", HUMAN, &[], HUMAN, T, 0, 10, human),
+        ("a wider attacker farther out", HUMAN, &[], WIDE, NORTH, 0, 0, wide_attacker),
+        ("the attacker's own ring offset", HUMAN, &[], OFFSET_ROW, NORTH, 0, 0, offset),
+        ("not the target's offset", OFFSET_ROW, &[], HUMAN, NORTH, 0, 0, human),
+        ("a wide target's ring", WIDE, &[], HUMAN, NORTH, 0, 0, wide_target),
+        ("a dragon's nearer hand", HANDS, DRAGON_NODES, HUMAN, xyz(18.0, 10.0, 0.0), 1, 10, on_hand),
     ];
-    for Case {
-        case,
-        target_row,
-        nodes,
-        attacker_row,
-        at,
-        ring,
-        place,
-        distance,
-    } in cases
-    {
+    for (case, target_row, nodes, attacker_row, at, ring, place, distance) in cases {
         let mut world = World::default();
-        let target = creature(&mut world, target_row, T);
-        world.model_state_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
+        let target = with_nodes(&mut world, target_row, T, nodes);
         let attacker = creature(&mut world, attacker_row, at);
         let p = claim(&mut world, attacker, target).expect(case);
         let (b, d) = polar(&mut world, target, ring, p);
@@ -131,21 +89,6 @@ fn a_claim_tries_the_places_in_this_order() {
         /// No point that fits the walk grid over them.
         NoFit,
     }
-    /// An order's case: how the places are shut, which, and the place given.
-    struct Case {
-        case: &'static str,
-        shut: Shut,
-        places: &'static [usize],
-        given: usize,
-    }
-    const fn row(case: &'static str, shut: Shut, places: &'static [usize], given: usize) -> Case {
-        Case {
-            case,
-            shut,
-            places,
-            given,
-        }
-    }
     const ALL_BUT_20: [usize; 39] = {
         let mut out = [0; 39];
         let mut i = 0;
@@ -155,22 +98,17 @@ fn a_claim_tries_the_places_in_this_order() {
         }
         out
     };
-    let cases = [
-        row("the place under it", Shut::Wall, &[], 0),
-        row("then one below", Shut::Wall, &[0], 39),
-        row("then one above", Shut::Wall, &[0, 39], 1),
-        row("then two below", Shut::Wall, &[0, 39, 1], 38),
-        row("then two above", Shut::Wall, &[0, 39, 1, 38], 2),
-        row("a place with no point that fits is passed over", Shut::NoFit, &[0], 39),
-        row("and on round the ring", Shut::NoFit, &ALL_BUT_20, 20),
+    // An order's case: how the places are shut, which, and the place given.
+    let cases: [(&str, Shut, &[usize], usize); 7] = [
+        ("the place under it", Shut::Wall, &[], 0),
+        ("then one below", Shut::Wall, &[0], 39),
+        ("then one above", Shut::Wall, &[0, 39], 1),
+        ("then two below", Shut::Wall, &[0, 39, 1], 38),
+        ("then two above", Shut::Wall, &[0, 39, 1, 38], 2),
+        ("a place with no point that fits is passed over", Shut::NoFit, &[0], 39),
+        ("and on round the ring", Shut::NoFit, &ALL_BUT_20, 20),
     ];
-    for Case {
-        case,
-        shut,
-        places,
-        given: want,
-    } in cases
-    {
+    for (case, shut, places, want) in cases {
         let mut world = World::default();
         let target = creature(&mut world, ALWAYS, Vec3::ZERO);
         let shut_here = |p: Vec2| places.contains(&place_of(p, Vec2::ZERO));
@@ -179,15 +117,7 @@ fn a_claim_tries_the_places_in_this_order() {
             let middle = (t[1] + t[2]) * 0.5;
             !matches!(shut, Shut::Wall) || !shut_here(middle)
         };
-        refresh(
-            &mut world,
-            target,
-            &RingWalls {
-                ring_clear: &ring_clear,
-                wedge_clear: &wedge_clear,
-                cell_height: &|_: Vec2| 0.0,
-            },
-        );
+        walled(&mut world, target, &ring_clear, &wedge_clear);
         // A narrow attacker: a run of one place, its bearing place 0's middle.
         let attacker = creature(&mut world, NARROW, at_bearing(Vec3::ZERO, middle(0), RING_FAR));
         let fits = |p: Vec2| (!matches!(shut, Shut::NoFit) || !shut_here(p)).then_some(0.0);
@@ -202,36 +132,16 @@ fn a_claim_tries_the_places_in_this_order() {
 /// 0x007CAED0]
 #[test]
 fn a_claim_holds_its_run_and_two_places_beyond_each_end_against_other_attackers() {
-    /// A run's case: the first attacker's row, the second's, and the place the second is given; both come from due
-    /// north.
-    struct Case {
-        case: &'static str,
-        first_row: i32,
-        second_row: i32,
-        second_given: usize,
-    }
-    const fn row(case: &'static str, first_row: i32, second_row: i32, second_given: usize) -> Case {
-        Case {
-            case,
-            first_row,
-            second_row,
-            second_given,
-        }
-    }
+    // A run's case: the first attacker's row, the second's, and the place the second is given; both come from due
+    // north.
     #[rustfmt::skip]
-    let cases = [
-        row("a human holds 39 to 1 and its margin 37, 38, 2, 3", HUMAN, HUMAN, 35),
-        row("a narrow attacker stands beside the margin", HUMAN, NARROW, 36),
-        row("a wide attacker holds 37 to 3 and its margin 35, 36, 4, 5", WIDE, HUMAN, 33),
-        row("a narrow attacker holds place 0 and its margin 38, 39, 1, 2", NARROW, NARROW, 37),
+    let cases: [(&str, i32, i32, usize); 4] = [
+        ("a human holds 39 to 1 and its margin 37, 38, 2, 3", HUMAN, HUMAN, 35),
+        ("a narrow attacker stands beside the margin", HUMAN, NARROW, 36),
+        ("a wide attacker holds 37 to 3 and its margin 35, 36, 4, 5", WIDE, HUMAN, 33),
+        ("a narrow attacker holds place 0 and its margin 38, 39, 1, 2", NARROW, NARROW, 37),
     ];
-    for Case {
-        case,
-        first_row,
-        second_row,
-        second_given: want,
-    } in cases
-    {
+    for (case, first_row, second_row, want) in cases {
         let mut world = World::default();
         let target = creature(&mut world, HUMAN, Vec3::ZERO);
         let north = at_bearing(Vec3::ZERO, middle(0), RING_FAR);
@@ -292,8 +202,7 @@ fn a_find_answers_the_place_a_claim_would_give_and_changes_no_claim() {
     assert_eq!(place_of(beside, Vec2::ZERO), 35, "and holds its run");
     for row in [TWO, TWO_CLOSED_1] {
         let mut world = World::default();
-        let t = creature(&mut world, row, Vec3::ZERO);
-        world.model_state_mut(t).unwrap().posed.crust_nodes = vec![(LEFT, xyz(20.0, 0.0, 0.0))];
+        let t = with_nodes(&mut world, row, Vec3::ZERO, &[(LEFT, xyz(20.0, 0.0, 0.0))]);
         let c = creature(&mut world, HUMAN, xyz(15.0, 0.0, 0.0));
         assert!(find(&mut world, c, t).is_some());
         assert!(
@@ -308,60 +217,26 @@ fn a_find_answers_the_place_a_claim_would_give_and_changes_no_claim() {
 /// 0x007CC69C; BuildEdgeDistanceKeys 0x007CBCA0: 0x007CBD13..0x007CBDB1; the sort 0x007CC0B0]
 #[test]
 fn a_targets_rings_are_tried_nearest_edge_first() {
-    /// A nearest-edge case: the target's row, place and crust nodes, the attacker's place, and the ring it claims.
-    struct Case {
-        case: &'static str,
-        row: i32,
-        at: Vec3,
-        nodes: &'static [(i32, Vec3)],
-        from: Vec3,
-        claims: usize,
-    }
-    const fn row(
-        case: &'static str,
-        row: i32,
-        at: Vec3,
-        nodes: &'static [(i32, Vec3)],
-        from: Vec3,
-        claims: usize,
-    ) -> Case {
-        Case {
-            case,
-            row,
-            at,
-            nodes,
-            from,
-            claims,
-        }
-    }
     const O: Vec3 = Vec3::ZERO;
     const fn x(d: f32) -> Vec3 {
         xyz(d, 0.0, 0.0)
     }
     const FAR_OFF: Vec3 = xyz(500.0, 500.0, 0.0);
+    // A nearest-edge case: the target's row, place and crust nodes, the attacker's place, and the ring it claims.
     #[rustfmt::skip]
-    const CASES: &[Case] = &[
-        row("ring 1 nearer than ring 0", TWO, O, &[(LEFT, x(20.0))], x(15.0), 1),
-        row("equal keys: ring 0", TWO, O, &[(LEFT, x(4.0))], x(2.0), 0),
-        row("equal keys, the rings swapped: ring 0", TWO, x(4.0), &[(LEFT, O)], x(2.0), 0),
-        row("a nearer ring closed all round is passed over", TWO_CLOSED_1, O, &[(LEFT, x(20.0))], x(15.0), 0),
-        row("a dragon's nearer hand", HANDS, O, &[(LEFT, x(3.0)), (RIGHT, x(-3.0))], x(8.0), 1),
-        row("the height counts", EDGE, FAR_OFF, &[(LEFT, xyz(0.0, 0.0, 8.0)), (RIGHT, x(5.0))], O, 2),
-        row("a key below zero inside a smaller ring", EDGE, FAR_OFF, &[(LEFT, x(3.0)), (RIGHT, O)], O, 2),
-        row("the distance less the radius, not squared", EDGE, FAR_OFF, &[(LEFT, x(-6.0)), (RIGHT, x(3.6))], O, 1),
+    const CASES: &[(&str, i32, Vec3, &[(i32, Vec3)], Vec3, usize)] = &[
+        ("ring 1 nearer than ring 0", TWO, O, &[(LEFT, x(20.0))], x(15.0), 1),
+        ("equal keys: ring 0", TWO, O, &[(LEFT, x(4.0))], x(2.0), 0),
+        ("equal keys, the rings swapped: ring 0", TWO, x(4.0), &[(LEFT, O)], x(2.0), 0),
+        ("a nearer ring closed all round is passed over", TWO_CLOSED_1, O, &[(LEFT, x(20.0))], x(15.0), 0),
+        ("a dragon's nearer hand", HANDS, O, &[(LEFT, x(3.0)), (RIGHT, x(-3.0))], x(8.0), 1),
+        ("the height counts", EDGE, FAR_OFF, &[(LEFT, xyz(0.0, 0.0, 8.0)), (RIGHT, x(5.0))], O, 2),
+        ("a key below zero inside a smaller ring", EDGE, FAR_OFF, &[(LEFT, x(3.0)), (RIGHT, O)], O, 2),
+        ("the distance less the radius, not squared", EDGE, FAR_OFF, &[(LEFT, x(-6.0)), (RIGHT, x(3.6))], O, 1),
     ];
-    for &Case {
-        case,
-        row,
-        at,
-        nodes,
-        from,
-        claims: want,
-    } in CASES
-    {
+    for &(case, row, at, nodes, from, want) in CASES {
         let mut world = World::default();
-        let target = creature(&mut world, row, at);
-        world.model_state_mut(target).unwrap().posed.crust_nodes = nodes.to_vec();
+        let target = with_nodes(&mut world, row, at, nodes);
         let attacker = creature(&mut world, HUMAN, from);
         claim(&mut world, attacker, target).expect(case);
         for ring in 0..3 {
@@ -377,27 +252,13 @@ fn a_targets_rings_are_tried_nearest_edge_first() {
 /// Claim 0x007CC2B0: 0x007CC2DA..0x007CC2E5, 0x007CC453..0x007CC459]
 #[test]
 fn with_no_ring_giving_a_place_the_claim_answers_none() {
-    /// Whether the attacker claimed first, with every point fitting.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Before {
-        NoClaim,
-        Claimed,
-    }
-    /// Whether any point fits the walk grid now.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Ground {
-        NoPointFits,
-        EveryPointFits,
-    }
-    use {Before::*, Ground::*};
-    // (case, the target's row, a claim before, the ground now)
+    // (case, the target's row, claimed before with every point fitting, every point fits now)
     let cases = [
-        ("no point fits", HUMAN, NoClaim, NoPointFits),
-        ("ring 0 closed all round and no other", CLOSED, NoClaim, EveryPointFits),
-        ("the earlier claim stays released", HUMAN, Claimed, NoPointFits),
+        ("no point fits", HUMAN, false, false),
+        ("ring 0 closed all round and no other", CLOSED, false, true),
+        ("the earlier claim stays released", HUMAN, true, false),
     ];
-    for (case, row, before, ground) in cases {
-        let (before, fits_now) = (before == Claimed, ground == EveryPointFits);
+    for (case, row, before, fits_now) in cases {
         let mut world = World::default();
         let target = creature(&mut world, row, Vec3::ZERO);
         let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
@@ -421,39 +282,19 @@ fn with_no_ring_giving_a_place_the_claim_answers_none() {
 /// s_standPointStepFraction 0x00C111D4, s_standPointMinStep 0x00C111D8]
 #[test]
 fn an_attacker_inside_the_stand_distance_may_be_given_a_point_nearer_in() {
-    /// A retry's case: the attacker's distance due north, the farthest from the centre a point fits, the distance
-    /// given.
-    struct Case {
-        case: &'static str,
-        from: f32,
-        fits_within: f32,
-        given: Option<f32>,
-    }
-    const fn row(case: &'static str, from: f32, fits_within: f32, given: Option<f32>) -> Case {
-        Case {
-            case,
-            from,
-            fits_within,
-            given,
-        }
-    }
     let at_stand = stand(radius(HUMAN_SPACE), HUMAN_SPACE, 0.0);
+    // A retry's case: the attacker's distance due north, the farthest from the centre a point fits, the distance
+    // given.
     #[rustfmt::skip]
-    let cases = [
-        row("the stand distance fits", RING_FAR, f32::INFINITY, Some(at_stand)),
-        row("from outside, nothing inward is tried", RING_FAR, 1.85, None),
-        row("from 0.9 m inside, steps of 0.09 m", 1.0, 1.85, Some(1.81)),
-        row("the outermost radius that fits", 1.0, 1.75, Some(1.72)),
-        row("steps of the 1 cm floor, over the attacker's distance", 1.85, 1.865, Some(1.86)),
-        row("none at or under the attacker's distance", 1.85, 1.84, None),
+    let cases: [(&str, f32, f32, Option<f32>); 6] = [
+        ("the stand distance fits", RING_FAR, f32::INFINITY, Some(at_stand)),
+        ("from outside, nothing inward is tried", RING_FAR, 1.85, None),
+        ("from 0.9 m inside, steps of 0.09 m", 1.0, 1.85, Some(1.81)),
+        ("the outermost radius that fits", 1.0, 1.75, Some(1.72)),
+        ("steps of the 1 cm floor, over the attacker's distance", 1.85, 1.865, Some(1.86)),
+        ("none at or under the attacker's distance", 1.85, 1.84, None),
     ];
-    for Case {
-        case,
-        from,
-        fits_within: limit,
-        given: want,
-    } in cases
-    {
+    for (case, from, limit, want) in cases {
         let mut world = World::default();
         let target = creature(&mut world, HUMAN, Vec3::ZERO);
         let a = creature(&mut world, HUMAN, xyz(0.0, from, 0.0));
@@ -471,38 +312,18 @@ fn an_attacker_inside_the_stand_distance_may_be_given_a_point_nearer_in() {
 /// PointFits 0x007CB0E0: 0x007CB103, 0x007CB10E, 0x007CB13F against the double at 0x00B03BF8]
 #[test]
 fn a_point_is_taken_on_ground_at_most_60_degrees_from_the_centre() {
-    /// A slope's case: the target's height, the ground's height everywhere, the height of the point given.
-    struct Case {
-        case: &'static str,
-        target_z: f32,
-        ground: f32,
-        given_z: Option<f32>,
-    }
-    const fn row(case: &'static str, target_z: f32, ground: f32, given_z: Option<f32>) -> Case {
-        Case {
-            case,
-            target_z,
-            ground,
-            given_z,
-        }
-    }
     // The stand point is 1.9 m out: ground 3 m up is 57.7 degrees above the centre, 3.4 m up 60.8 degrees.
-    let cases = [
-        row("level ground", 0.0, 0.0, Some(0.0)),
-        row("ground under 60 degrees up", 0.0, 3.0, Some(3.0)),
-        row("ground over 60 degrees up", 0.0, 3.4, None),
-        row("ground over 60 degrees down", 0.0, -3.4, None),
-        row("a raised target over its own ground", 10.0, 10.0, Some(10.0)),
-        row("a raised target over ground at 0", 10.0, 0.0, None),
-        row("ground that is not a number", 0.0, f32::NAN, None),
+    // A slope's case: the target's height, the ground's height everywhere, the height of the point given.
+    let cases: [(&str, f32, f32, Option<f32>); 7] = [
+        ("level ground", 0.0, 0.0, Some(0.0)),
+        ("ground under 60 degrees up", 0.0, 3.0, Some(3.0)),
+        ("ground over 60 degrees up", 0.0, 3.4, None),
+        ("ground over 60 degrees down", 0.0, -3.4, None),
+        ("a raised target over its own ground", 10.0, 10.0, Some(10.0)),
+        ("a raised target over ground at 0", 10.0, 0.0, None),
+        ("ground that is not a number", 0.0, f32::NAN, None),
     ];
-    for Case {
-        case,
-        target_z: z,
-        ground,
-        given_z: want,
-    } in cases
-    {
+    for (case, z, ground, want) in cases {
         let mut world = World::default();
         let target = creature(&mut world, HUMAN, xyz(0.0, 0.0, z));
         let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, z));

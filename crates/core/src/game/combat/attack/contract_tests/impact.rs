@@ -9,9 +9,7 @@ use crate::game::combat::attack::swing::{
     LEFT_SWING, impact_hand, on_anim_event_attack_impact, on_attack_impact_reaction_event, swing_is_main_hand,
 };
 use crate::game::combat::attack::tests_support::{fight as scripted, impact_effect, pending};
-use crate::scripting::value::OBJECT_INVALID;
-use crate::world::World;
-use crate::world::state::object::ObjectType;
+use crate::scripting::event_types::attack_impact;
 
 /// The main hand's and the off hand's results and damage effects in [`both_hands`].
 const MAIN: (i32, i32) = (1, 3);
@@ -41,10 +39,18 @@ fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, 
         .map(|e| {
             (
                 e.target,
-                e.data.get(crate::scripting::event_types::attack_impact::RESULT),
-                e.data.get(crate::scripting::event_types::attack_impact::EFFECT),
+                e.data.get(attack_impact::RESULT),
+                e.data.get(attack_impact::EFFECT),
             )
         })
+        .collect()
+}
+
+/// The results of the ATTACK_IMPACT events the stage has queued, taken off the queue.
+fn results_raised(s: &mut Stage) -> Vec<i32> {
+    impacts(s)
+        .iter()
+        .map(|(_, e)| e.data.get(attack_impact::RESULT))
         .collect()
 }
 
@@ -165,17 +171,13 @@ fn an_impact_event_named_left_raises_the_off_hands_record() {
     attack(&mut s, a, t, 0);
     let began = until_swing(&mut s, a);
     until(&mut s, began, LEFT_IMPACT + FRAME_MS / 1000.0);
-    let left: Vec<i32> = impacts(&mut s)
-        .iter()
-        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
-        .collect();
-    assert_eq!(left, [HIT], "the off hand's at the Left event");
+    assert_eq!(results_raised(&mut s), [HIT], "the off hand's at the Left event");
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let plain: Vec<i32> = impacts(&mut s)
-        .iter()
-        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
-        .collect();
-    assert_eq!(plain, [RESULT_MISS], "the main hand's at the plain event");
+    assert_eq!(
+        results_raised(&mut s),
+        [RESULT_MISS],
+        "the main hand's at the plain event"
+    );
 }
 
 /// When an impact's on-hit events are chosen, the attack command shall immediately take the off hand's weapon for an
@@ -236,11 +238,7 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     let (first, second) = (crate::test_support::effect_cell(), crate::test_support::effect_cell());
     s.cmd(a, SET_ATTACK_RESULT, &[O(a), I(RESULT_MISS), first, I(0), second]);
     until(&mut s, began, IMPACT + FRAME_MS / 1000.0);
-    let raised: Vec<i32> = impacts(&mut s)
-        .iter()
-        .map(|(_, e)| e.data.get(crate::scripting::event_types::attack_impact::RESULT))
-        .collect();
-    assert_eq!(raised, [RESULT_MISS]);
+    assert_eq!(results_raised(&mut s), [RESULT_MISS]);
     // A forced result's swing, no script having written its records, raises none at its clip's events.
     let (mut s, a, t) = fight(CLOSE);
     attack(&mut s, a, t, HIT);

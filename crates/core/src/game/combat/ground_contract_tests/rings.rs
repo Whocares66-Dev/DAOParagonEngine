@@ -10,6 +10,32 @@
 
 use crate::game::combat::contract_support::*;
 
+/// A creature of `row` at `at` with crust nodes `nodes`.
+fn with_nodes(world: &mut World, row: i32, at: Vec3, nodes: &[(i32, Vec3)]) -> u32 {
+    let c = creature(world, row, at);
+    world.model_state_mut(c).unwrap().posed.crust_nodes = nodes.to_vec();
+    c
+}
+
+/// `owner`'s refresh with the walk grid's ring and triangle tests given and the ground at 0.
+fn walled(
+    world: &mut World,
+    owner: u32,
+    ring_clear: &dyn Fn(Vec2, f32) -> bool,
+    wedge_clear: &dyn Fn([Vec2; 3]) -> bool,
+) {
+    let cell_height = |_: Vec2| 0.0;
+    refresh(
+        world,
+        owner,
+        &RingWalls {
+            ring_clear,
+            wedge_clear,
+            cell_height: &cell_height,
+        },
+    );
+}
+
 mod approach;
 mod build;
 mod claim;

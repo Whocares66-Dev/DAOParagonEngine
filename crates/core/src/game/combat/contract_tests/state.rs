@@ -11,20 +11,20 @@ use crate::scripting::commands::names::{
     ADD_COMMAND, CLEAR_ALL_COMMANDS, COMMAND_WAIT, GET_COMBAT_STATE, SET_COMBAT_STATE,
 };
 
-/// Fixture: the apr_base row of a humanoid's look, whose `CombatModelTree` names combat_humanoid (`ForScript_IsHumanoid`
-/// 0x006A25A0, [`combat_humanoid`](crate::game::combat::attack::deathblow_start::combat_humanoid)); a beast's look is a
-/// row with none.
+/// Fixture: the apr_base row of a humanoid's look, whose `CombatModelTree` names combat_humanoid
+/// (`ForScript_IsHumanoid` 0x006A25A0,
+/// [`combat_humanoid`](crate::game::combat::attack::deathblow_start::combat_humanoid)); a beast's look is a row with
+/// none.
 const HUMANOID_LOOK: i32 = 7;
 /// The install's apr_base as far as the combat state reads it: the humanoid's look and no other.
 const LOOKS: Tables = Tables {
-    ints: &[],
-    floats: &[],
     strings: &[(
         crate::TABLE_APPEARANCE,
         "CombatModelTree",
         HUMANOID_LOOK,
         "combat_humanoid",
     )],
+    ..Tables::NONE
 };
 
 /// The look of a humanoid, or of a beast.
@@ -113,6 +113,12 @@ fn command(kind: i32) -> CommandData {
 /// The commands queued on `c` but the Wait, as (kind, int 0).
 fn queued_but_wait(w: &World, c: u32) -> Vec<(i32, i32)> {
     queued(w, c).into_iter().filter(|(kind, _)| *kind != WAIT).collect()
+}
+
+/// A script's Wait of a second queued on `c` (CommandWait, AddCommand).
+fn queue_script_wait(w: &mut World, c: u32) {
+    let wait = call(w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
+    call(w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
 }
 
 /// What `c`'s body was asked, in order.
@@ -272,8 +278,7 @@ fn the_enter_plays_in_front_and_the_draw_waits_its_turn() {
         let c = in_area(&mut w, Vec3::ZERO);
         w.model_state_mut(c).unwrap().appearance = look(humanoid);
         if waiting {
-            let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
-            call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+            queue_script_wait(&mut w, c);
         }
         set_combat_state(&mut w, c, c, 1);
         let o = w.orders(c).unwrap();
@@ -303,8 +308,7 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = HUMANOID_LOOK;
-    let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
-    call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+    queue_script_wait(&mut w, c);
     assert!(
         w.start_next(c, &crate::game::NoTables).is_some(),
         "the creature's step starts the wait"
@@ -331,8 +335,7 @@ fn a_hard_clear_after_the_change_frees_the_draw_or_the_sheathe() {
         assert!(!queued_but_wait(&w, c).is_empty(), "{case}: queued");
         call(&mut w, c, CLEAR_ALL_COMMANDS, &[O(c), I(1)]);
         assert!(w.orders(c).unwrap().commands.is_empty(), "{case}");
-        let wait = call(&mut w, c, COMMAND_WAIT, &[F(1.0)]).remove(0);
-        call(&mut w, c, ADD_COMMAND, &[O(c), wait, I(0), I(0)]);
+        queue_script_wait(&mut w, c);
         let kinds: Vec<i32> = w.orders(c).unwrap().commands.iter().map(|q| q.kind).collect();
         assert_eq!(kinds, [WAIT], "{case}");
     }

@@ -62,30 +62,19 @@ fn table(w: &World, c: u32) -> Entries {
         .map_or_else(Entries::default, |c| c.combat.threat().rows())
 }
 
-/// A script's change to a table.
-struct Change {
-    case: &'static str,
-    before: Entries,
-    enemy: u32,
-    change: f32,
-    after: Entries,
-}
-
 /// A script's change to a table: the case, the table before and after in [`entries`]' notation, the enemy and its
 /// change.
-fn change(case: &'static str, before: &str, enemy: u32, by: f32, after: &str) -> Change {
-    Change {
-        case,
-        before: entries(before),
-        enemy,
-        change: by,
-        after: entries(after),
-    }
-}
+type Change = (&'static str, &'static str, u32, f32, &'static str);
 
-/// The creature whose table a script changes: the case's enemies are bare ids, which the command does not check.
-fn with_ids(w: &mut World) -> u32 {
-    in_area(w, Vec3::ZERO)
+/// Each case's table put on a creature, its change made by UpdateThreatTable, and the table after checked.
+fn check_changes(cases: &[Change]) {
+    for &(case, before, enemy, change, after) in cases {
+        let mut w = World::default();
+        let c = in_area(&mut w, Vec3::ZERO);
+        set(&mut w, c, &entries(before));
+        call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(enemy), F(change)]);
+        assert_eq!(table(&w, c), entries(after), "{case}");
+    }
 }
 
 /// When a script updates an enemy's threat, the threat table shall immediately move a listed enemy's threat by the
@@ -94,36 +83,23 @@ fn with_ids(w: &mut World) -> u32 {
 #[test]
 fn a_scripts_change_moves_or_lists_the_enemy_and_sorts_the_table() {
     #[rustfmt::skip]
-    let cases = [
-        change("a listed enemy moves by the change, its proximity kept", "1:10+7 2:1", 1, 3.0, "1:13+7 2:1"),
-        change("of an enemy listed twice the later entry is changed", "1:10 1:5", 1, 2.0, "1:10 1:7"),
-        change("a threat lowered below 0 is 0 (0x00741DF8)", "1:10+4 2:3", 1, -25.0, "1:0+4 2:3"),
-        change("a new enemy is appended with no proximity", "1:50 2:20+5", 3, 4.0, "1:50 2:20+5 3:4"),
-        change("a new enemy's negative change lists it at 0", "1:5", 2, -4.0, "1:5 2:0"),
-        change("the first enemy of an empty table is its only entry", "", 7, 2.0, "7:2"),
-        change("the enemy is not checked: OBJECT_INVALID is an entry", "", OBJECT_INVALID, 2.0, "none:2"),
-        change("a raised enemy moves ahead (0x00741E8F, 0x00741E9A)", "1:10 2:5", 2, 6.0, "2:11 1:10"),
-        change("a new enemy is sorted into place", "1:10 2:5", 3, 7.0, "1:10 3:7 2:5"),
-        change("the order is by threat plus proximity", "1:10 2:5+30 3:20 4:0+1", 4, 0.0, "2:5+30 3:20 1:10 4:0+1"),
-        change("equal hatreds keep their order", "1:5+5 2:10 3:1 4:0+10", 3, 0.0, "1:5+5 2:10 4:0+10 3:1"),
-        change("a single entry stays as it is", "9:3+4", 9, 0.0, "9:3+4"),
-        change("two script changes add up and the larger leads", "1:5 2:3", 2, 4.0, "2:7 1:5"),
-        change("equal changes keep the order listed", "3:4 1:4", 2, 4.0, "3:4 1:4 2:4"),
+    let cases: [Change; 14] = [
+        ("a listed enemy moves by the change, its proximity kept", "1:10+7 2:1", 1, 3.0, "1:13+7 2:1"),
+        ("of an enemy listed twice the later entry is changed", "1:10 1:5", 1, 2.0, "1:10 1:7"),
+        ("a threat lowered below 0 is 0 (0x00741DF8)", "1:10+4 2:3", 1, -25.0, "1:0+4 2:3"),
+        ("a new enemy is appended with no proximity", "1:50 2:20+5", 3, 4.0, "1:50 2:20+5 3:4"),
+        ("a new enemy's negative change lists it at 0", "1:5", 2, -4.0, "1:5 2:0"),
+        ("the first enemy of an empty table is its only entry", "", 7, 2.0, "7:2"),
+        ("the enemy is not checked: OBJECT_INVALID is an entry", "", OBJECT_INVALID, 2.0, "none:2"),
+        ("a raised enemy moves ahead (0x00741E8F, 0x00741E9A)", "1:10 2:5", 2, 6.0, "2:11 1:10"),
+        ("a new enemy is sorted into place", "1:10 2:5", 3, 7.0, "1:10 3:7 2:5"),
+        ("the order is by threat plus proximity", "1:10 2:5+30 3:20 4:0+1", 4, 0.0, "2:5+30 3:20 1:10 4:0+1"),
+        ("equal hatreds keep their order", "1:5+5 2:10 3:1 4:0+10", 3, 0.0, "1:5+5 2:10 4:0+10 3:1"),
+        ("a single entry stays as it is", "9:3+4", 9, 0.0, "9:3+4"),
+        ("two script changes add up and the larger leads", "1:5 2:3", 2, 4.0, "2:7 1:5"),
+        ("equal changes keep the order listed", "3:4 1:4", 2, 4.0, "3:4 1:4 2:4"),
     ];
-    for Change {
-        case,
-        before,
-        enemy,
-        change,
-        after,
-    } in cases
-    {
-        let mut w = World::default();
-        let c = with_ids(&mut w);
-        set(&mut w, c, &before);
-        call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(enemy), F(change)]);
-        assert_eq!(table(&w, c), after, "{case}");
-    }
+    check_changes(&cases);
 }
 
 /// If a script updates a new enemy's threat at a table of five, then the threat table shall immediately refuse it below
@@ -138,31 +114,18 @@ fn a_table_of_five_takes_a_sixth_only_at_the_fifths_hatred_and_keeps_six_at_most
     const RANKED_SIX: &str = "1:60 2:50 3:40 4:30 5:20 6:10";
     const FIFTH_CLOSE: &str = "1:90 2:80 3:70 4:60 5:1+50";
     #[rustfmt::skip]
-    let cases = [
-        change("below the fifth's hatred: refused, the table left unsorted", UNSORTED_FIVE, 6, 9.5, UNSORTED_FIVE),
-        change("at the fifth's hatred: listed sixth (0x00741E37)", FIVE, 6, 10.0, "1:50 2:40 3:30 4:20 5:2+8 6:10"),
-        change("below five any newcomer is listed", "1:50 2:40 3:30 4:20", 5, 0.0, "1:50 2:40 3:30 4:20 5:0"),
-        change("at six a change erases the last-ranked after the sort", SIX, 1, -100.0, "2:40 3:30 4:20 5:2+8 6:1"),
-        change("at six a newcomer leads, the sixth goes", RANKED_SIX, 7, 100.0, "7:100 1:60 2:50 3:40 4:30 6:10"),
-        change("at five the fifth's threat plus proximity refuses", FIFTH_CLOSE, 6, 10.0, FIFTH_CLOSE),
-        change("at five a newcomer at it is listed", FIFTH_CLOSE, 6, 51.0, "1:90 2:80 3:70 4:60 5:1+50 6:51"),
-        change("a newcomer ranked last stays", "1:5 2:4 3:3 4:2 5:1 6:1", 7, 0.1, "1:5 2:4 3:3 4:2 5:1 7:0.1"),
-        change("at five a change erases nothing (0x00741EA2)", FIVE, 1, 1.0, "1:51 2:40 3:30 4:20 5:2+8"),
+    let cases: [Change; 9] = [
+        ("below the fifth's hatred: refused, the table left unsorted", UNSORTED_FIVE, 6, 9.5, UNSORTED_FIVE),
+        ("at the fifth's hatred: listed sixth (0x00741E37)", FIVE, 6, 10.0, "1:50 2:40 3:30 4:20 5:2+8 6:10"),
+        ("below five any newcomer is listed", "1:50 2:40 3:30 4:20", 5, 0.0, "1:50 2:40 3:30 4:20 5:0"),
+        ("at six a change erases the last-ranked after the sort", SIX, 1, -100.0, "2:40 3:30 4:20 5:2+8 6:1"),
+        ("at six a newcomer leads, the sixth goes", RANKED_SIX, 7, 100.0, "7:100 1:60 2:50 3:40 4:30 6:10"),
+        ("at five the fifth's threat plus proximity refuses", FIFTH_CLOSE, 6, 10.0, FIFTH_CLOSE),
+        ("at five a newcomer at it is listed", FIFTH_CLOSE, 6, 51.0, "1:90 2:80 3:70 4:60 5:1+50 6:51"),
+        ("a newcomer ranked last stays", "1:5 2:4 3:3 4:2 5:1 6:1", 7, 0.1, "1:5 2:4 3:3 4:2 5:1 7:0.1"),
+        ("at five a change erases nothing (0x00741EA2)", FIVE, 1, 1.0, "1:51 2:40 3:30 4:20 5:2+8"),
     ];
-    for Change {
-        case,
-        before,
-        enemy,
-        change,
-        after,
-    } in cases
-    {
-        let mut w = World::default();
-        let c = with_ids(&mut w);
-        set(&mut w, c, &before);
-        call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(enemy), F(change)]);
-        assert_eq!(table(&w, c), after, "{case}");
-    }
+    check_changes(&cases);
 }
 
 /// If a script's change to an enemy's threat is not a number, then the threat table shall immediately store it, for a
@@ -179,7 +142,7 @@ fn a_change_that_is_not_a_number_is_kept_and_never_refused() {
     ];
     for (case, before, enemy, size) in cases {
         let mut w = World::default();
-        let c = with_ids(&mut w);
+        let c = in_area(&mut w, Vec3::ZERO);
         set(&mut w, c, &before);
         call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(enemy), F(f32::NAN)]);
         let after = table(&w, c);
@@ -205,10 +168,20 @@ fn a_scripts_clear_of_one_enemy_erases_its_entry() {
     ];
     for (case, before, enemy, after) in cases {
         let mut w = World::default();
-        let c = with_ids(&mut w);
+        let c = in_area(&mut w, Vec3::ZERO);
         set(&mut w, c, &before);
         call(&mut w, c, CLEAR_ENEMY_THREAT, &[O(c), O(enemy)]);
         assert_eq!(table(&w, c), after, "{case}");
+    }
+}
+
+/// What `o`'s GetThreatEnemy and GetThreatValueByIndex answer at `index`, each its one cell.
+fn at_index(w: &mut World, o: u32, index: i32) -> (u32, f32) {
+    let enemy = call(w, o, GET_THREAT_ENEMY, &[O(o), I(index)]);
+    let value = call(w, o, GET_THREAT_VALUE_BY_INDEX, &[O(o), I(index)]);
+    match (&enemy[..], &value[..]) {
+        ([O(enemy)], [F(value)]) => (*enemy, *value),
+        _ => panic!("one object and one float: {enemy:?} {value:?}"),
     }
 }
 
@@ -225,30 +198,12 @@ fn a_cleared_threat_table_holds_no_entry() {
     call(&mut w, c, CLEAR_THREAT_TABLE, &[O(c)]);
     assert_eq!(call(&mut w, c, GET_THREAT_TABLE_SIZE, &[O(c)]), [I(0)]);
     for i in [0, 1] {
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(i)]),
-            [O(OBJECT_INVALID)],
-            "index {i}"
-        );
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(i)]),
-            [F(0.0)],
-            "index {i}"
-        );
+        assert_eq!(at_index(&mut w, c, i), (OBJECT_INVALID, 0.0), "index {i}");
     }
     assert_eq!(call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(c), O(a)]), [F(0.0)]);
     let never = beside(&mut w, c, Vec3::ZERO);
     for i in [0, 1, -1] {
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_ENEMY, &[O(never), I(i)]),
-            [O(OBJECT_INVALID)],
-            "never filled, {i}"
-        );
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(never), I(i)]),
-            [F(0.0)],
-            "never filled, {i}"
-        );
+        assert_eq!(at_index(&mut w, never, i), (OBJECT_INVALID, 0.0), "never filled, {i}");
     }
     assert_eq!(
         call(&mut w, c, GET_THREAT_VALUE_BY_OBJECT_ID, &[O(never), O(a)]),
@@ -277,19 +232,8 @@ fn a_script_reads_the_table_by_index_and_by_enemy() {
     ];
     set(&mut w, c, &[(b, 4.0, 3.0), (a, 5.0, 0.0)]);
     for (case, index, enemy, hatred) in cases {
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_ENEMY, &[O(c), I(index)]),
-            [O(enemy)],
-            "{case}"
-        );
-        assert_eq!(
-            call(&mut w, c, GET_THREAT_VALUE_BY_INDEX, &[O(c), I(index)]),
-            [F(hatred)],
-            "{case}"
-        );
+        assert_eq!(at_index(&mut w, c, index), (enemy, hatred), "{case}");
     }
-    /// An id no object has.
-    const GONE: u32 = 0x7777;
     // (case, the table, the enemy asked, its threat plus proximity)
     #[rustfmt::skip]
     let by_enemy: [(&str, Entries, u32, f32); 7] = [
@@ -320,8 +264,7 @@ fn a_script_reads_the_tables_size() {
     let c = in_area(&mut w, Vec3::ZERO);
     let [a, b] = [Vec3::ZERO; 2].map(|at| beside(&mut w, c, at));
     let p = beside(&mut w, c, Vec3::ZERO);
-    w.get_mut(p).unwrap().kind = ObjectType::Placeable;
-    w.remove_part::<crate::game::combat::CreatureData>(p);
+    into_placeable(&mut w, p);
     let size = |w: &mut World, o: u32| call(w, c, GET_THREAT_TABLE_SIZE, &[O(o)]);
     assert_eq!(size(&mut w, c), [I(0)], "never filled");
     call(&mut w, c, UPDATE_THREAT_TABLE, &[O(c), O(a), F(5.0)]);
@@ -360,8 +303,6 @@ fn update(w: &mut World, c: u32, ms: f32) {
 /// 0x006AB679, 0x006AB68F-0x006AB6C7; UpdateAndSort 0x00741B20]
 #[test]
 fn threat_moves_by_the_rate_times_the_seconds_at_each_update_in_combat() {
-    /// An id no object has.
-    const GONE: u32 = 0x7FFF_0000;
     // (case, the rate's base, its modifier, the creature's state, dead, the update's ms, the threats before, after)
     type Case = (&'static str, f32, f32, CombatState, bool, f32, f32, f32);
     #[rustfmt::skip]
@@ -457,8 +398,7 @@ fn an_enemy_close_by_is_hated_more() {
         w.place_mut(c).unwrap().position = at;
         let e = beside(&mut w, c, enemy_at.unwrap_or(Vec3::ZERO));
         if enemy_at.is_none() {
-            w.get_mut(e).unwrap().kind = ObjectType::Placeable;
-            w.remove_part::<crate::game::combat::CreatureData>(e);
+            into_placeable(&mut w, e);
         }
         set(&mut w, c, &[(e, 1.0, 9.0)]);
         update(&mut w, c, 1000.0);
@@ -470,8 +410,6 @@ fn an_enemy_close_by_is_hated_more() {
     }
     let mut w = World::default();
     let (c, _) = in_combat(&mut w, 0.0);
-    /// An id no object has.
-    const GONE: u32 = 0x7FFF_0000;
     set(&mut w, c, &[(GONE, 4.0, 9.0)]);
     update(&mut w, c, 1000.0);
     assert_eq!(table(&w, c), [(GONE, 4.0, 0.0)], "an id no object has is not near");
@@ -573,11 +511,7 @@ const BENEATH: Value = I(7);
 /// 0x0065A0A0, GetThreatValueByObjectID 0x0065A140]
 #[test]
 fn each_threat_command_pops_its_creature_first_and_pushes_its_answer() {
-    let (_, c, a, b, d) = {
-        let mut w = World::default();
-        let (c, a, b, d) = three_threats(&mut w);
-        (w, c, a, b, d)
-    };
+    let (c, a, b, d) = three_threats(&mut World::default());
     // The two tables three_threats leaves, and what the two changes leave of c's.
     let c_table: Entries = vec![(a, 5.0, 0.0), (b, 4.0, 0.0), (d, 3.0, 0.0)];
     let a_table: Entries = vec![(c, 1.5, 0.0)];

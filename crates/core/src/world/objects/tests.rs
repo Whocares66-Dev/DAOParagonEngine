@@ -4,7 +4,7 @@ use super::plot_actions::PlotActions;
 use super::script_commands::OBJECTS;
 use super::shapes::STEALTH_RADIUS;
 use super::*;
-use crate::game::combat::tests::call;
+use crate::test_support::call;
 use crate::game::commands::Location;
 use crate::game::effects::EFFECT;
 use crate::gui::GameMode;

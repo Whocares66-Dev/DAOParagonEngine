@@ -13,7 +13,6 @@ pub(crate) use crate::game::combat::melee_ring::{
     RingFit, RingWalls, Walls, built_ring_centre, claimants, creatures_in_ring, melee_ring_place, melee_ring_spot,
     nearest_usable_ring, refresh_melee_ring,
 };
-pub(crate) use crate::game::combat::tests::call;
 pub(crate) use crate::game::commands::contract_tests::{FRAME_MS, Stage, on, open_body};
 pub(crate) use crate::game::commands::{ATTACK, CLEARED, COMMAND_COMPLETE, SUCCESSFUL};
 pub(crate) use crate::game::effects::EffectData;
@@ -31,6 +30,7 @@ pub(crate) use crate::scripting::events::{EventData, Scripts};
 pub(crate) use crate::scripting::machine::{Machine, Op, Script};
 pub(crate) use crate::scripting::value::OBJECT_INVALID;
 pub(crate) use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
+pub(crate) use crate::test_support::call;
 pub(crate) use crate::test_support::{ANY, Tables, set_health};
 pub(crate) use crate::world::World;
 pub(crate) use crate::world::state::object::ObjectType;
@@ -583,8 +583,8 @@ pub(crate) const ABILITY: i32 = 7;
 pub(crate) const EFFECT_ID: i32 = 41;
 /// The visual row the effect's engine int 2 names in [`aoe_effect`].
 pub(crate) const VISUAL_ROW: i32 = 5;
-/// objects.rs's array of objects (`object[]`), the type GetCreaturesInAOE answers.
-pub(crate) const OBJECTS: u8 = 0x43;
+/// The array of objects (`object[]`), the type GetCreaturesInAOE answers.
+pub(crate) use crate::game::combat::OBJECTS;
 
 /// The area effect's script, "plate": prints its event's type, creator, target, int 0 and object 0, and whether the
 /// target is listed in OBJECT_SELF (IsInAOE).
@@ -820,7 +820,8 @@ pub(crate) fn rectangle_at(w: &mut World, area: u32, x: f32) -> u32 {
     aoe
 }
 
-/// `c` listed in `aoe` with no event, as a scan left it (a creature's region list: an object of another class has none).
+/// `c` listed in `aoe` with no event, as a scan left it (a creature's region list: an object of another class has
+/// none).
 pub(crate) fn list_on(w: &mut World, c: u32, aoe: u32) {
     if let Some(c) = w.creature_mut(c) {
         c.regions.push(aoe);

@@ -27,11 +27,16 @@ use crate::world::properties::TreeOrder;
 /// A creature under a deathblow command, in no area.
 fn attacker(w: &mut World) -> u32 {
     let a = w.add(ObjectType::Creature, "attacker", "attacker", 0, Vec3::ZERO);
-    w.orders_mut(a).unwrap().current = Some(CommandData {
+    under_blow(w, a);
+    a
+}
+
+/// `c` given a deathblow command under way.
+fn under_blow(w: &mut World, c: u32) {
+    w.orders_mut(c).unwrap().current = Some(CommandData {
         kind: DEATHBLOW,
         ..CommandData::default()
     });
-    a
 }
 
 /// `a`'s deathblow command ended with `status`, over no walk grid.
@@ -153,8 +158,8 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
     assert_eq!(w.take_placed(), [unsafe_place], "only the one moved is placed");
 }
 
-/// The search's walk grid: the ground at [`crate::test_support::GROUND_UNDER`] everywhere, and each place the safe place is
-/// looked for about kept, none found.
+/// The search's walk grid: the ground at [`crate::test_support::GROUND_UNDER`] everywhere, and each place the safe
+/// place is looked for about kept, none found.
 struct SearchedFrom(std::cell::RefCell<Vec<Vec3>>);
 
 impl crate::world::game::Data for SearchedFrom {
@@ -189,10 +194,7 @@ impl crate::world::game::Data for SearchedFrom {
 fn a_deathblows_end_looks_for_the_safe_place_about_the_snapped_place() {
     let (mut w, area) = world();
     let a = creature(&mut w, area, 0, Vec3::new(2.0, 0.0, 0.0));
-    w.orders_mut(a).unwrap().current = Some(CommandData {
-        kind: DEATHBLOW,
-        ..CommandData::default()
-    });
+    under_blow(&mut w, a);
     w.place_mut(a).unwrap().placement.manual = true;
     let grid = SearchedFrom(std::cell::RefCell::new(Vec::new()));
     end_over(&mut w, &grid, a, CLEARED);
@@ -220,18 +222,15 @@ fn a_deathblows_end_sets_the_interaction_count_to_one() {
     }
 }
 
-/// When a creature's deathblow ends with its manual placement set, the creature shall immediately clear it and be snapped
-/// to the ground inside the end; without it, it shall not be snapped. [DeathblowEnd: CCCreature::EndManualPlacement
-/// 0x006BA870, SnapToGround 0x006B1790]
+/// When a creature's deathblow ends with its manual placement set, the creature shall immediately clear it and be
+/// snapped to the ground inside the end; without it, it shall not be snapped. [DeathblowEnd:
+/// CCCreature::EndManualPlacement 0x006BA870, SnapToGround 0x006B1790]
 #[test]
 fn a_deathblows_end_gives_the_manual_placement_back() {
     for (case, placed) in [("with the manual placement", true), ("without it", false)] {
         let (mut w, area) = world();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
-        w.orders_mut(a).unwrap().current = Some(CommandData {
-            kind: DEATHBLOW,
-            ..CommandData::default()
-        });
+        under_blow(&mut w, a);
         if placed {
             w.place_mut(a).unwrap().placement.manual = true;
         }
@@ -405,8 +404,6 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
 /// 0x00745F00, 0x00745F54..0x00745F92; GetCurrentCommand 0x0073C5F0]
 #[test]
 fn an_automatic_blow_gives_a_busy_or_fallen_target_the_plain_death() {
-    /// Fixture: a script's deathblow type.
-    const SCRIPT_ROW: i32 = 5;
     // (case, the target's command, the script's type, the animation playing, the row)
     #[rustfmt::skip]
     let cases = [
@@ -680,7 +677,6 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
         assert_eq!((d[0].creator, d[0].script.ints().to_vec()), (a, ints), "{case}");
     }
     // Through the whole command: a script's CommandDeathBlow given and the attacker's first frame stepped.
-    use crate::game::commands::contract_tests::{FRAME_MS, Stage, open_body};
     /// Every appearance a combat humanoid's, and every animation row named: the cast the start adds is a play of a row
     /// the animation table knows (`CSSubActionHandler::PlayAnimation` 0x007A4390 fails a row without a name).
     const HUMANOIDS: Tables = Tables {
@@ -700,9 +696,6 @@ fn a_deathblow_kills_its_victim_with_the_row_or_the_plain_death() {
         ],
         ..Tables::NONE
     };
-    /// Where the attacker stands, and how far along +x its target is: within a human's reach.
-    const HERE: Vec3 = Vec3::new(10.0, 10.0, 0.0);
-    const CLOSE: f32 = 1.8;
     let mut s = Stage::new();
     s.data = Some(&HUMANOIDS);
     let a = s.creature(HERE);
@@ -1002,7 +995,7 @@ impl Data for Table102 {
 
 /// A row of table 102 of a blade (PiercingType 1) in one weapon (WeaponWield 1), every other column 0.
 fn blade_row(id: i32) -> (i32, [Option<i32>; 5]) {
-    (id, [Some(1), Some(0), Some(0), Some(1), Some(0)])
+    weapon_row(id, BLADE.0, BLADE.1)
 }
 
 /// A row of table 102 of `piercing` and `wield`, every other column 0.
@@ -1040,7 +1033,6 @@ fn picked_from(table: &dyn Data, weapon: (i32, i32), roll: u32) -> (i32, u32) {
 /// 0x00A3B321, 0x00A3B3A6, 0x00A3B3B5, 0x00A3B3B7, 0x00A3B493, 0x00A3B4D4]
 #[test]
 fn table_102_is_filed_from_row_1_below_its_count_by_id() {
-    const BLADE: (i32, i32) = (1, 1);
     let first_four = vec![blade_row(0), blade_row(1), blade_row(2), blade_row(3)];
     let mut gappy = vec![blade_row(1)];
     for missing in 0..5 {
@@ -1072,7 +1064,6 @@ fn table_102_is_filed_from_row_1_below_its_count_by_id() {
 /// 0x00A3A4B0..0x00A3A4C4, 0x00A3A4CC, 0x00A3A4CE, 0x00A3A4D5, 0x00A3A505]
 #[test]
 fn a_deathblows_row_is_rand_mod_n_of_its_keys_rows() {
-    const BLADE: (i32, i32) = (1, 1);
     let table = |ids: &[i32]| Table102 {
         count: 24,
         rows: ids.iter().map(|&id| blade_row(id)).collect(),

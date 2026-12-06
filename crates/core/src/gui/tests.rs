@@ -1870,7 +1870,7 @@ fn conversations_and_modes_share_one_queue() {
 /// was popped as a string.
 #[test]
 fn load_cutscene_0x0066d230_takes_the_cut_as_a_resource() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     // The fourth and fifth arguments are arrays (StackPopArray at 0x0066D336 and 0x0066D34A), here empty.
@@ -1936,7 +1936,7 @@ fn load_cutscene_0x0066d230_pops_its_six_arguments_only() {
 /// 0x0066D493-0x0066D4EA, BindObjectIdToActorByTag 0x007E3390), in the tags' order.
 #[test]
 fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let a = w.add(ObjectType::Creature, "a", "a", w.module(), Vec3::ZERO);
@@ -1964,7 +1964,7 @@ fn load_cutscene_0x0066d230_binds_each_tag_to_the_object_at_its_index() {
 /// its bindings are the same whatever they hold.
 #[test]
 fn load_cutscene_0x0066d230_ignores_its_player_and_flags() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
     let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
@@ -2613,7 +2613,7 @@ fn quickslots_and_counts_are_kept() {
 
 #[test]
 fn atmosphere_colours_clear_abilities_completion() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use Value::{Float as F, Int as I, Object as O};
     let mut w = World::default();
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
@@ -2657,7 +2657,7 @@ fn atmosphere_colours_clear_abilities_completion() {
 /// script that asks for creation with it on shows the button, and the level-up, whatever it is given, leaves it as it was.
 #[test]
 fn start_chargen_import_flag_belongs_to_creation() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
     let hero = w.hero();
@@ -2885,7 +2885,7 @@ fn start_char_gen_0x0066b0e0_asks_for_the_mode_for_any_other_mode() {
 /// ends at its message (the jump to 0x0066B394) and asks for no mode.
 #[test]
 fn start_chargen_asks_for_character_creations_mode_and_the_controller_takes_it() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use Value::{Int as I, Object as O};
     let mut w = World::default();
     w.ask_and_take(GameMode::Explore, true);
@@ -2997,7 +2997,7 @@ fn finish_full_screen_gui_for_mode_0x0060b200_finishes_the_gui_mode() {
 /// else. SetMapPatchState aborts the script, as the exe's null function does (waypatches.md).
 #[test]
 fn map_pins_are_waypoints_and_patches_abort() {
-    use crate::game::combat::tests::call;
+    use crate::test_support::call;
     use Value::{Int as I, Object as O};
     let mut world = World::default();
     let pin = world.add(ObjectType::Waypoint, "wp", "wp", world.module(), Vec3::ZERO);
@@ -5632,7 +5632,7 @@ fn game_mode_loading_enter_clears_the_interruptible_byte() {
 fn floaty_message(world: &mut World, args: &[Value]) -> crate::gui::FloatyRequest {
     let hero = world.hero();
     world.interface_mut().floaties.clear();
-    crate::game::combat::tests::call(world, hero, DISPLAY_FLOATY_MESSAGE, args);
+    crate::test_support::call(world, hero, DISPLAY_FLOATY_MESSAGE, args);
     assert_eq!(world.interface().floaties.len(), 1, "one message per call");
     world.interface_mut().floaties.pop().unwrap()
 }

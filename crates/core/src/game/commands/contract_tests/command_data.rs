@@ -5,7 +5,7 @@
 //! [`CommandData::to_saved`]).
 
 use super::{action, command_of};
-use crate::game::combat::tests::call;
+use crate::test_support::call;
 use crate::game::commands::queue::queue_player_command;
 use crate::game::commands::saved::SavedCommand;
 use crate::game::commands::{

@@ -40,23 +40,15 @@ fn a_commands_end_releases_its_claim_on_that_targets_rings() {
         /// Another creature's attack on the target, that creature holding nothing there.
         AnotherHoldingNothing,
     }
-    /// The claim on the target after the end.
-    #[derive(Clone, Copy, PartialEq)]
-    enum Claim {
-        Released,
-        Kept,
-    }
-    use Claim::*;
-    // (case, whose command ends on what, the claim on the target after)
+    // (case, whose command ends on what, the claim on the target kept after)
     let cases = [
-        ("the claim on the command's target goes", Ends::OnTheTarget, Released),
-        ("on every ring of that target", Ends::OnADragon, Released),
-        ("a command on another target keeps it", Ends::OnAnother, Kept),
-        ("a command on no creature releases nothing", Ends::OnNoCreature, Kept),
-        ("another creature's end keeps it", Ends::AnotherHoldingNothing, Kept),
+        ("the claim on the command's target goes", Ends::OnTheTarget, false),
+        ("on every ring of that target", Ends::OnADragon, false),
+        ("a command on another target keeps it", Ends::OnAnother, true),
+        ("a command on no creature releases nothing", Ends::OnNoCreature, true),
+        ("another creature's end keeps it", Ends::AnotherHoldingNothing, true),
     ];
-    for (case, ends, after) in cases {
-        let kept = after == Kept;
+    for (case, ends, kept) in cases {
         let mut world = World::default();
         let dragon = matches!(ends, Ends::OnADragon);
         let target = creature(&mut world, if dragon { HANDS } else { HUMAN }, Vec3::ZERO);
@@ -163,15 +155,7 @@ fn a_ring_its_last_claimant_leaves_keeps_its_marks_until_the_owners_refresh() {
     let owner = creature(&mut world, HUMAN, Vec3::ZERO);
     let a = creature(&mut world, HUMAN, xyz(0.0, RING_FAR, 0.0));
     claim(&mut world, a, owner).unwrap();
-    refresh(
-        &mut world,
-        owner,
-        &RingWalls {
-            ring_clear: &|_, _| false,
-            wedge_clear: &|_| false,
-            cell_height: &|_| 0.0,
-        },
-    );
+    walled(&mut world, owner, &|_, _| false, &|_| false);
     crate::game::combat::melee_ring::release_melee_ring_claim(&mut world, a, owner);
     let from_afar = given(&mut world, owner, 20, RING_FAR);
     assert_eq!(from_afar, None, "near-only all round until the refresh");

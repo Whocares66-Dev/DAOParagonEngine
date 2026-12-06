@@ -6,6 +6,7 @@ use crate::game::combat::attack::attack_record::Swing;
 use crate::game::combat::attack::swing::attack_pending;
 use crate::game::combat::attack::turn_toward::PendingTurn;
 use crate::game::combat::attack::turn_toward::attack_pending_turn;
+use crate::game::combat::contract_support::{DURATION, set_duration, set_results};
 use crate::game::commands::ATTACK;
 use crate::game::commands::CommandData;
 use crate::game::effects::EFFECT;
@@ -15,8 +16,6 @@ use crate::game::items::ItemTemplate;
 use crate::math::Vec3;
 use crate::scripting::commands::names::EFFECT_IMPACT;
 use crate::scripting::commands::names::GET_ATTACK_IMPACT_DAMAGE_EFFECT;
-use crate::scripting::commands::names::SET_ATTACK_DURATION;
-use crate::scripting::commands::names::SET_ATTACK_RESULT;
 use crate::scripting::events::Scripts;
 use crate::scripting::machine::Op;
 use crate::scripting::machine::Script;
@@ -40,21 +39,14 @@ impl Scripts for Table {
     }
 }
 
-/// apr_base's PerSpace: appearance 7 a giant spider's 0.7, the rest unknown.
-pub(crate) struct Appearances;
-
-impl crate::world::game::Data for Appearances {
-    fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
-        None
-    }
-    fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
-        // A giant spider's, every other appearance a human's.
-        (table == TABLE_APPEARANCE && column == "PerSpace").then_some(if row == 7 { 0.7 } else { 0.35 })
-    }
-    fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-        None
-    }
-}
+/// apr_base's PerSpace: appearance 7 a giant spider's 0.7, every other a human's 0.35.
+pub(crate) const APPEARANCES: crate::test_support::Tables = crate::test_support::Tables {
+    floats: &[
+        (TABLE_APPEARANCE, "PerSpace", 7, 0.7),
+        (TABLE_APPEARANCE, "PerSpace", crate::test_support::ANY, 0.35),
+    ],
+    ..crate::test_support::Tables::NONE
+};
 
 /// EffectImpact(damage, OBJECT_INVALID, 0, 0, 0) pushed.
 pub(crate) fn impact(damage: f32) -> Vec<Op> {
@@ -71,8 +63,8 @@ pub(crate) fn impact(damage: f32) -> Vec<Op> {
     ]
 }
 
-/// An attacker whose script answers COMMAND_PENDING with SetAttackResult(self, result1,
-/// impact 5, result2, impact 9) and SetAttackDuration(self, 1.25); and its target.
+/// An attacker whose script answers COMMAND_PENDING with [`set_results`]`(result1, result2)` and
+/// [`set_duration`]`(`[`DURATION`]`)`; and its target, a giant spider (appearance 7).
 pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -91,21 +83,8 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
         },
     );
     world.start_next(attacker, &crate::game::NoTables);
-    let mut ops = impact(9.0);
-    ops.push(Op::Const(Value::Int(result2)));
-    ops.extend(impact(5.0));
-    ops.push(Op::Const(Value::Int(result1)));
-    ops.push(Op::Const(Value::Object(attacker)));
-    ops.push(Op::Action {
-        command: SET_ATTACK_RESULT,
-        args: 5,
-    });
-    ops.push(Op::Const(Value::Float(1.25)));
-    ops.push(Op::Const(Value::Object(attacker)));
-    ops.push(Op::Action {
-        command: SET_ATTACK_DURATION,
-        args: 2,
-    });
+    let mut ops = set_results(result1, result2);
+    ops.extend(set_duration(DURATION));
     ops.push(Op::Retn);
     let scripts = Table(HashMap::from([(
         "attacker_core".to_owned(),
@@ -114,10 +93,26 @@ pub(crate) fn fight(result1: i32, result2: i32) -> (World, Table, u32, u32) {
     (world, scripts, attacker, target)
 }
 
+/// The swing's pending of `attacker` at `target` (`attack_pending`, melee).
 pub(crate) fn pending(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
+    attack_pending_with(world, scripts, attacker, target, false)
+}
+
+/// The shot's pending of `attacker` at `target` (`attack_pending`, ranged).
+pub(crate) fn shot(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
+    attack_pending_with(world, scripts, attacker, target, true)
+}
+
+fn attack_pending_with(
+    world: &mut World,
+    scripts: &mut Table,
+    attacker: u32,
+    target: u32,
+    ranged: bool,
+) -> Result<Swing, i32> {
     let mut f = crate::scripting::delivery::functions(world);
     f.game.scripts = Some(scripts);
-    attack_pending(&mut f.game, attacker, target, false)
+    attack_pending(&mut f.game, attacker, target, ranged)
 }
 
 pub(crate) fn swing_of(result: i32) -> Swing {
@@ -149,7 +144,7 @@ pub(crate) fn kept_effect(id: i32, mark: f32) -> EffectData {
 
 /// GetAttackImpactDamageEffect(attacker, id): the effect it hands the script.
 pub(crate) fn impact_effect(world: &mut World, attacker: u32, id: i32) -> EffectData {
-    let stack = crate::game::combat::tests::call(
+    let stack = crate::test_support::call(
         world,
         attacker,
         GET_ATTACK_IMPACT_DAMAGE_EFFECT,
@@ -162,12 +157,6 @@ pub(crate) fn impact_effect(world: &mut World, attacker: u32, id: i32) -> Effect
         panic!("no effect")
     };
     e.clone()
-}
-
-pub(crate) fn shot(world: &mut World, scripts: &mut Table, attacker: u32, target: u32) -> Result<Swing, i32> {
-    let mut f = crate::scripting::delivery::functions(world);
-    f.game.scripts = Some(scripts);
-    attack_pending(&mut f.game, attacker, target, true)
 }
 
 /// The current event stored on OBJECT_SELF as locals: ints 0 and 1 as "i0" and "i1", objects 0 and 1 as "o0" and "o1",
@@ -266,9 +255,9 @@ pub(crate) fn pending_ran(world: &World, o: u32) -> bool {
         .is_some_and(|kind| *kind != 0)
 }
 
-/// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of `PerSpace` 0,
-/// 4 a humanoid whose `DefaultEffectFlags` are `flags`; bitm_base (6): base item 10 a bow (Type 6, Range 45), 11 a bow with no
-/// Range, 12 a staff (5), 13 a sword (2).
+/// apr_base (2): appearance 1 a humanoid (`CombatModelTree` naming combat_humanoid), 2 a beast, 3 a humanoid of
+/// `PerSpace` 0, 4 a humanoid whose `DefaultEffectFlags` are `flags`; bitm_base (6): base item 10 a bow (Type 6, Range
+/// 45), 11 a bow with no Range, 12 a staff (5), 13 a sword (2).
 pub(crate) struct Tables {
     pub(super) flags: i32,
 }
@@ -304,24 +293,27 @@ pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option
     w.model_state_mut(c).unwrap().appearance = appearance;
     set_health(w, c, 10.0);
     if let Some(base_item) = base_item {
-        let item = w.add(
-            ObjectType::Item,
-            "i",
-            "i",
-            crate::scripting::value::OBJECT_INVALID,
-            Vec3::ZERO,
-        );
-        w.insert_part(
-            item,
-            ItemData::of(&ItemTemplate {
-                base_item,
-                stack: 1,
-                ..Default::default()
-            }),
-        );
-        w.holdings_mut(c).unwrap().equipped.insert(0, item);
+        let item = weapon(w, base_item);
+        w.holdings_mut(c)
+            .unwrap()
+            .equipped
+            .insert(crate::game::items::SLOT_MAIN, item);
     }
     c
+}
+
+/// An item of `base_item`, one of a stack, held by no one.
+pub(crate) fn weapon(w: &mut World, base_item: i32) -> u32 {
+    let item = w.add(ObjectType::Item, "i", "i", OBJECT_INVALID, Vec3::ZERO);
+    w.insert_part(
+        item,
+        ItemData::of(&ItemTemplate {
+            base_item,
+            stack: 1,
+            ..Default::default()
+        }),
+    );
+    item
 }
 
 /// `has_ranged_weapon` of `c` over `data`.
@@ -331,8 +323,8 @@ pub(crate) fn ranged(w: &mut World, data: Option<&dyn Data>, c: u32) -> bool {
     crate::game::combat::attack::reach::has_ranged_weapon(&mut f.game, c)
 }
 
-/// For `Commands::AttackStart`: apr_base (2) every row a humanoid, `PerSpace` 0.35 for row 1, 0.45 for row 5, 0.25 for row 6;
-/// bitm_base (6) base item 10 a bow (Type 6) of Range `range`, 11 a bow with no Range, 13 a sword (Type 2).
+/// For `Commands::AttackStart`: apr_base (2) every row a humanoid, `PerSpace` 0.35 for row 1, 0.45 for row 5, 0.25 for
+/// row 6; bitm_base (6) base item 10 a bow (Type 6) of Range `range`, 11 a bow with no Range, 13 a sword (Type 2).
 pub(crate) struct Kit {
     pub(super) range: f32,
 }
@@ -361,8 +353,8 @@ impl Data for Kit {
 
 pub(crate) const KIT: Kit = Kit { range: 45.0 };
 
-/// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`: the approach step it adds first
-/// (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::carry_out::attack_steps`]).
+/// `attack_start` over `data` of `attacker`'s attack at `target`, the command `command`: the approach step it adds
+/// first (`Commands::AttackStart` 0x00742FD0, [`crate::game::swing::carry_out::attack_steps`]).
 pub(crate) fn start_with(
     w: &mut World,
     data: &dyn Data,

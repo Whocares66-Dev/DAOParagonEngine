@@ -7,13 +7,10 @@ use crate::game::combat::attack::reach::{
     APPEARANCE_RADIUS, MELEE_REACH, STRIKING_EXTRA, in_striking_reach, per_space, per_space_of, ranged_run,
     ranged_spaces, reach,
 };
-use crate::game::combat::attack::tests_support::{Appearances, PLAIN, fight as scripted};
+use crate::game::combat::attack::tests_support::{APPEARANCES, PLAIN, fight as scripted};
 use crate::game::combat::melee_ring::{create_melee_rings, in_melee_reach};
-use crate::math::Vec2;
-use crate::scripting::value::OBJECT_INVALID;
 use crate::test_support::{TableRows, world};
-use crate::world::game::human_spaces;
-use crate::world::state::object::ObjectType;
+use crate::world::game::{Data, human_spaces};
 
 /// apr_base row 9 a wolf: PerSpace 0.45 and MeleeRingOffset 0.4 (the other rows 0.35 and 0).
 const WOLF: i32 = 9;
@@ -41,7 +38,7 @@ fn a_creatures_personal_space_is_its_appearances_per_space() {
         ..Tables::NONE
     };
     // (case, tables, appearance, the space)
-    let cases: [(&str, Option<&dyn crate::world::game::Data>, i32, f32); 6] = [
+    let cases: [(&str, Option<&dyn Data>, i32, f32); 6] = [
         ("the cell", Some(&SPACES), 5, 0.45),
         ("a cell of 0", Some(&SPACES), 3, 0.0),
         ("a 0 in the plain tables", Some(&PLAIN), 3, 0.0),
@@ -125,35 +122,35 @@ fn two_objects_spaces_are_their_creatures_personal_spaces_summed() {
 /// creature's space with no tables. [InMeleeReach 0x006A3D00; PersonalSpaces 0x00695320]
 #[test]
 fn a_melee_reach_is_both_spaces_and_1_2_m() {
-    let (mut w, _, a, t) = scripted(HIT, 0);
+    let (mut w, _, a, spider) = scripted(HIT, 0);
     let area = w.place(a).unwrap().area;
     let chest = w.add(ObjectType::Placeable, "c", "c", area, Vec3::X);
-    w.model_state_mut(chest).unwrap().appearance = WOLF;
+    let wolf = w.add(ObjectType::Creature, "w", "w", area, Vec3::X);
+    for o in [chest, wolf] {
+        w.model_state_mut(o).unwrap().appearance = WOLF;
+    }
     let mut f = crate::scripting::delivery::functions(&mut w);
     // (case, tables, attacker, target, the reach)
-    assert!(
-        (reach(f.game.world, f.game.tables(), a, t) - (2.0 * APPEARANCE_RADIUS + MELEE_REACH)).abs() < TOLERANCE,
-        "no tables"
-    );
-    f.game.tables = Some(&Appearances);
-    assert!(
-        (reach(f.game.world, f.game.tables(), a, t) - (0.35 + 0.7 + MELEE_REACH)).abs() < TOLERANCE,
-        "a human at a giant spider"
-    );
-    f.game.tables = Some(&WOLVES);
-    assert!(
-        (reach(f.game.world, f.game.tables(), a, chest) - (0.35 + MELEE_REACH)).abs() < TOLERANCE,
-        "at a placeable"
-    );
-    f.game.world.model_state_mut(t).unwrap().appearance = WOLF;
-    assert!(
-        (reach(f.game.world, f.game.tables(), a, t) - (0.35 + 0.45 + MELEE_REACH)).abs() < TOLERANCE,
-        "at a wolf"
-    );
-    assert!(
-        (reach(f.game.world, f.game.tables(), chest, t) - (0.45 + MELEE_REACH)).abs() < TOLERANCE,
-        "a placeable's"
-    );
+    let cases: [(&str, Option<&dyn Data>, u32, u32, f32); 5] = [
+        ("no tables", None, a, spider, 2.0 * APPEARANCE_RADIUS + MELEE_REACH),
+        (
+            "a human at a giant spider",
+            Some(&APPEARANCES),
+            a,
+            spider,
+            0.35 + 0.7 + MELEE_REACH,
+        ),
+        ("at a placeable", Some(&WOLVES), a, chest, 0.35 + MELEE_REACH),
+        ("at a wolf", Some(&WOLVES), a, wolf, 0.35 + 0.45 + MELEE_REACH),
+        ("a placeable's", Some(&WOLVES), chest, wolf, 0.45 + MELEE_REACH),
+    ];
+    for (case, data, attacker, target, expected) in cases {
+        f.game.tables = data;
+        assert!(
+            (reach(f.game.world, f.game.tables(), attacker, target) - expected).abs() < TOLERANCE,
+            "{case}"
+        );
+    }
 }
 
 /// When a swing asks its striking reach, the attack command shall immediately answer true for a target no creature, or
@@ -261,7 +258,7 @@ fn a_swings_striking_reach_is_measured_to_the_rings_centre() {
         o.position = AT;
         o.set_facing(facing);
         let mut f = crate::scripting::delivery::functions(&mut w);
-        let data: &dyn crate::world::game::Data = if all_closed { &closed } else { &WOLVES };
+        let data: &dyn Data = if all_closed { &closed } else { &WOLVES };
         f.game.tables = Some(data);
         create_melee_rings(f.game.world, f.game.tables(), t);
         assert_eq!(
