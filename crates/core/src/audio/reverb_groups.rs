@@ -281,15 +281,32 @@ mod tests {
         }
     }
 
-    // ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, from the start at 0 to the target at 1,
-    // either way round.
+    /// ReverbChannelGroup_BlendInt 0x005BFC00: start + (target - start) * progress, a row each:
+    /// - from the start at 0 to the target at 1, either way round;
+    /// - the blend is cut toward zero (_ftol2_sse), never rounded to the nearest;
+    /// - the target is taken as the integer it is (0x005BFC12): from 0 toward 2^24 + 1 by just under 2^-24 the blend is
+    ///   1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0;
+    /// - the blend is worked at double precision and rounded to a float once (0x005BFC24): 1 + 25165824 * (2/3 as a
+    ///   float) is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept at
+    ///   16777216.
     #[test]
     fn blend_int_runs_from_the_start_at_nought_to_the_target_at_one() {
-        assert_eq!(blend_int(100, 200, 0.0), 100);
-        assert_eq!(blend_int(100, 200, 1.0), 200);
-        assert_eq!(blend_int(100, 200, 0.25), 125);
-        assert_eq!(blend_int(200, 100, 0.25), 175);
-        assert_eq!(blend_int(-10000, 0, 0.5), -5000);
+        let just_under = ((1u32 << 24) - 1) as f64 / (1u64 << 48) as f64;
+        for (start, target, progress, want) in [
+            (100, 200, 0.0, 100),
+            (100, 200, 1.0, 200),
+            (100, 200, 0.25, 125),
+            (200, 100, 0.25, 175),
+            (-10000, 0, 0.5, -5000),
+            (0, 11, 0.5, 5),
+            (0, -11, 0.5, -5),
+            (0, 10, 0.99, 9),
+            (0, -10, 0.99, -9),
+            (0, (1 << 24) + 1, just_under, 1),
+            (1, 1 + 3 * (1 << 23), f64::from(2.0f32 / 3.0), 16_777_218),
+        ] {
+            assert_eq!(blend_int(start, target, progress), want, "{start} {target} {progress}");
+        }
     }
 
     // The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
@@ -304,30 +321,6 @@ mod tests {
         let done = g.update_fade(REVERB_BLEND_S / 2.0);
         assert_eq!(done, vec![(1, 1.0)]);
         assert_eq!(blend_int(-10000, -2000, done[0].1), -2000);
-    }
-
-    // The blend is cut toward zero (_ftol2_sse), never rounded to the nearest.
-    #[test]
-    fn blend_int_cuts_toward_zero() {
-        assert_eq!(blend_int(0, 11, 0.5), 5);
-        assert_eq!(blend_int(0, -11, 0.5), -5);
-        assert_eq!(blend_int(0, 10, 0.99), 9);
-        assert_eq!(blend_int(0, -10, 0.99), -9);
-    }
-
-    // The target is taken as the integer it is (0x005BFC12): from 0 toward 2^24 + 1 by just under 2^-24 the blend is
-    // 1 - 2^-48, which the float rounds to 1; a target rounded to 2^24 first would give 1 - 2^-24, cut to 0.
-    #[test]
-    fn blend_int_takes_the_target_exactly() {
-        let progress = ((1u32 << 24) - 1) as f64 / (1u64 << 48) as f64;
-        assert_eq!(blend_int(0, (1 << 24) + 1, progress), 1);
-    }
-
-    // The blend is worked at double precision and rounded to a float once (0x005BFC24): 1 + 25165824 * (2/3 as a float)
-    // is 16777217.5, which rounds to 16777218; rounding the product first (16777216) would give a tie, kept at 16777216.
-    #[test]
-    fn blend_int_rounds_the_blend_to_a_float_once() {
-        assert_eq!(blend_int(1, 1 + 3 * (1 << 23), f64::from(2.0f32 / 3.0)), 16_777_218);
     }
 
     fn names(g: &ReverbGroups) -> (&str, &str, &str) {
@@ -352,33 +345,19 @@ mod tests {
         g
     }
 
-    // CContentRenderer_FMOD::SetReverbPresets 0x005C37F0: name i goes on group i + 1.
+    // CContentRenderer_FMOD::SetReverbPresets 0x005C37F0: name i goes on group i + 1. Each group is set with a time of
+    // 0: the presets are sent at once, a fade already running included.
     #[test]
-    fn set_reverb_presets_puts_each_name_on_its_group() {
-        let g = abc();
-        assert_eq!(names(&g), ("a", "b", "c"));
-        assert_eq!(g.name(0), "");
-    }
-
-    // Each group is set with a time of 0: the presets are sent at once, a fade already running included.
-    #[test]
-    fn set_reverb_presets_sends_the_presets_at_once() {
+    fn set_reverb_presets_puts_each_name_on_its_group_at_once() {
         let mut g = ReverbGroups::default();
         g.set_reverb_channel_group_preset(1, "x", -1.0);
         g.set_reverb_channel_group_preset(2, "y", -1.0);
         g.set_reverb_presets(&list(&["a", "b", "c"]));
+        assert_eq!(names(&g), ("a", "b", "c"));
+        assert_eq!(g.name(0), "");
         for group in 1..REVERB_GROUPS {
             assert_eq!(g.last_set(group).apply, Some(ReverbApply::Now), "{group}");
         }
-    }
-
-    // The names become the configured three that SetReverb swaps and refills from: group 1's old "a" is configured, so
-    // the group holding the new name takes it.
-    #[test]
-    fn set_reverb_presets_configures_the_names_set_reverb_reads() {
-        let mut g = abc();
-        assert!(g.set_reverb("b", -1.0));
-        assert_eq!(names(&g), ("b", "a", "c"));
     }
 
     // A short list leaves the missing names empty: groups 2 and 3 hold "", and "" is configured (group 2 holding the
@@ -422,71 +401,53 @@ mod tests {
         assert_eq!(names(&g), ("x", "d", ""));
     }
 
-    // CContentRenderer_FMOD::SetReverb 0x005C35F0: group 1 takes the name with the caller's time, and true comes back.
+    /// `CContentRenderer_FMOD::SetReverb` 0x005C35F0 over the groups holding a, b and c configured, a row each (the
+    /// presets set on groups first, the calls, the names after, the groups fading):
+    /// 1. Group 1 takes the name with the caller's time, and true comes back.
+    /// 2. Neither group 2 nor 3 holds the name: they keep their presets.
+    /// 3. Group 2 is looked at before group 3: with both holding the name, only group 2 takes the old one.
+    /// 4. The old name read before group 1 is set, and configured: the group that held the name takes it, faded to (-1).
+    ///    The names `SetReverbPresets` configured are the ones swapped: group 1's old "a" is configured, so the group
+    ///    holding the new name takes it.
+    /// 5. The old name not configured: groups 2 and 3 take, in order, the configured names other than the name, with the
+    ///    caller's time.
+    /// 6. The refill stops once group 3 is set: with no configured name equal to the name, the third is never used.
+    /// 7. The names compare exactly: "B" is not "b", so group 2 holding "b" is not touched.
     #[test]
-    fn set_reverb_gives_group_one_the_name_with_the_callers_time() {
-        let mut g = abc();
-        assert!(g.set_reverb("z", -1.0));
-        assert_eq!(g.name(1), "z");
-        assert!(fading(&mut g).contains(&1));
-    }
-
-    // Neither group 2 nor 3 holds the name: they keep their presets.
-    #[test]
-    fn set_reverb_leaves_groups_two_and_three_when_neither_holds_the_name() {
-        let mut g = abc();
-        assert!(g.set_reverb("z", 0.0));
-        assert_eq!(names(&g), ("z", "b", "c"));
-    }
-
-    // Group 2 is looked at before group 3: with both holding the name, only group 2 takes the old one.
-    #[test]
-    fn set_reverb_deals_with_group_two_before_group_three() {
-        let mut g = abc();
-        g.set_reverb_channel_group_preset(2, "x", 0.0);
-        g.set_reverb_channel_group_preset(3, "x", 0.0);
-        assert!(g.set_reverb("x", 0.0));
-        assert_eq!(names(&g), ("x", "a", "x"));
-    }
-
-    // The old name read before group 1 is set, and configured: the group that held the name takes it, faded to (-1).
-    #[test]
-    fn set_reverb_swaps_a_configured_old_name_onto_the_group_holding_the_name_with_a_fade() {
-        let mut g = abc();
-        assert!(g.set_reverb("c", 0.0));
-        assert_eq!(names(&g), ("c", "b", "a"));
-        assert!(fading(&mut g).contains(&3));
-    }
-
-    // The old name not configured: groups 2 and 3 take, in order, the configured names other than the name, with the
-    // caller's time.
-    #[test]
-    fn set_reverb_refills_from_the_configured_names_when_the_old_one_is_not_configured() {
-        let mut g = abc();
-        assert!(g.set_reverb("z", 0.0));
-        assert!(g.set_reverb("b", -1.0));
-        assert_eq!(names(&g), ("b", "a", "c"));
-        let f = fading(&mut g);
-        assert!(f.contains(&2) && f.contains(&3), "{f:?}");
-    }
-
-    // The refill stops once group 3 is set: with no configured name equal to the name, the third is never used.
-    #[test]
-    fn set_reverb_refills_no_further_than_group_three() {
+    fn set_reverb_swaps_or_refills_groups_two_and_three() {
+        type Row<'a> = (
+            &'a [(usize, &'a str)],
+            &'a [(&'a str, f32)],
+            (&'a str, &'a str, &'a str),
+            &'a [usize],
+        );
+        let rows: [Row; 8] = [
+            (&[], &[("z", -1.0)], ("z", "b", "c"), &[1]),
+            (&[], &[("z", 0.0)], ("z", "b", "c"), &[]),
+            (&[(2, "x"), (3, "x")], &[("x", 0.0)], ("x", "a", "x"), &[]),
+            (&[], &[("c", 0.0)], ("c", "b", "a"), &[3]),
+            (&[], &[("b", -1.0)], ("b", "a", "c"), &[]),
+            (&[], &[("z", 0.0), ("b", -1.0)], ("b", "a", "c"), &[2, 3]),
+            (&[(1, "y"), (2, "x")], &[("x", 0.0)], ("x", "a", "b"), &[]),
+            (&[], &[("B", 0.0)], ("B", "b", "c"), &[]),
+        ];
+        for (i, (presets, calls, after, fades)) in rows.into_iter().enumerate() {
+            let mut g = abc();
+            for &(group, preset) in presets {
+                g.set_reverb_channel_group_preset(group, preset, 0.0);
+            }
+            for &(name, time) in calls {
+                assert!(g.set_reverb(name, time), "row {i}");
+            }
+            assert_eq!(names(&g), after, "row {i}");
+            let f = fading(&mut g);
+            assert!(fades.iter().all(|group| f.contains(group)), "row {i}: {f:?}");
+        }
         let mut g = abc();
         g.set_reverb_channel_group_preset(1, "y", 0.0);
         g.set_reverb_channel_group_preset(2, "x", 0.0);
         assert!(g.set_reverb("x", 0.0));
-        assert_eq!(names(&g), ("x", "a", "b"));
         assert_eq!(g.find_reverb_channel_group_index("c"), None);
-    }
-
-    // The names compare exactly: "B" is not "b", so group 2 holding "b" is not touched.
-    #[test]
-    fn set_reverb_compares_names_exactly() {
-        let mut g = abc();
-        assert!(g.set_reverb("B", 0.0));
-        assert_eq!(names(&g), ("B", "b", "c"));
     }
 
     // SoundManager::SetReverbPreset 0x005B7790 hands the name and time to the renderer's SetReverb (slot +0x38, call at
@@ -503,15 +464,6 @@ mod tests {
         assert_eq!(g.fade_progress(1), Some(0.0));
         g.update_fade(REVERB_BLEND_S / 2.0);
         assert_eq!(g.fade_progress(1), Some(0.5));
-    }
-
-    // It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group 1 being always set, whatever the name.
-    #[test]
-    fn sound_manager_set_reverb_preset_returns_true_when_group_one_is_set() {
-        let mut g = abc();
-        assert!(g.set_reverb("hall", 0.0));
-        assert!(g.set_reverb("", -1.0));
-        assert!(g.set_reverb("b", -1.0));
     }
 
     // On success every live event's send is applied again (0x005B77F0..0x005B7825, ApplyReverbInstance 0x005B69D0): one
@@ -547,11 +499,12 @@ mod tests {
     }
 
     // The name kept as the manager's current preset (+0x74, 0x005B782F) is the name group 1 holds after the call, a swap
-    // or a refill of groups 2 and 3 included.
+    // or a refill of groups 2 and 3 included. It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group 1
+    // being always set, whatever the name.
     #[test]
-    fn sound_manager_set_reverb_preset_keeps_the_name_group_one_holds() {
+    fn sound_manager_set_reverb_preset_keeps_the_name_group_one_holds_and_answers_true() {
         let mut g = abc();
-        for name in ["c", "z", "b", "", "a"] {
+        for name in ["hall", "c", "z", "b", "", "a"] {
             assert!(g.set_reverb(name, -1.0));
             assert_eq!(g.name(1), name);
         }
