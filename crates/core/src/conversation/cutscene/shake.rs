@@ -158,7 +158,8 @@ pub fn correlated_half_width(freq: f32) -> usize {
 }
 
 /// `CutsceneShake_MakeNoise` (0x00A3C530): the noise of a shake before the curves, for `n` samples of a run of `duration`
-/// seconds, ramped in and out: n = trunc(duration / 0.01) + 1 (0x00A3C543..0x00A3C553). Its draws are the CRT stream's of
+/// seconds, ramped in and out: n = trunc(duration / [`DT`]) + 1 (0x00A3C543..0x00A3C553), the float 0.01 widened, not the
+/// decimal: a duration of 0.7 has 71 samples, not 70. Its draws are the CRT stream's of
 /// `random`, reseeded with `seed` (`srand` at 0x00A3C659 for a type 0, [`fractal`]'s for types 1 and 2) and left after its
 /// last draw.
 ///
@@ -181,7 +182,8 @@ pub fn noise(
     ramp_out: f32,
     random: &mut Randoms,
 ) -> Option<Vec<f32>> {
-    let n = (f64::from(duration) / 0.01) as usize + 1;
+    // `1 - (int)(duration / -DT)` (FDIV qword [0x00B58D30] at 0x00A3C543, the double 0xBF847AE140000000).
+    let n = (f64::from(duration) / DT) as usize + 1;
     let mut table = match kind {
         0 => {
             random.crt_srand(seed); // 0x00A3C659
@@ -575,10 +577,11 @@ mod tests {
         (0..count).map(|_| (f64::from(rand()) / 16383.5 - 1.0) as f32).collect()
     }
 
-    /// 0x00A3C53B..0x00A3C553: n = trunc(duration / 0.01) + 1 samples.
+    /// 0x00A3C53B..0x00A3C553: n = trunc(duration / DT) + 1 samples, DT the float 0.01 widened (the double at 0x00B58D30,
+    /// 0xBF847AE140000000, negated): 0.7 s is 70.0000004 of them, so 71 samples, where the decimal 0.01 would give 70.
     #[test]
     fn make_noise_0x00a3c530_has_a_sample_every_hundredth_and_one_more() {
-        for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2)] {
+        for (duration, n) in [(1.0, 101), (0.5, 51), (2.0, 201), (0.0, 1), (0.015, 2), (0.7, 71)] {
             for kind in [0, 1, 2] {
                 let table =
                     noise(duration, 3, 10.0, kind, false, 0.5, 0.0, 0.0, &mut Randoms::default()).expect("a table");
