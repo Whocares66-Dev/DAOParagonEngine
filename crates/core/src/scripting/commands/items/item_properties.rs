@@ -1,4 +1,5 @@
-//! The item property script commands' handlers (AddItemProperty, RemoveItemProperty, GetItemPropertyPower, GetItemProperties), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The item property script commands' handlers (AddItemProperty, RemoveItemProperty, GetItemPropertyPower,
+//! GetItemProperties), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::items::item_props;
 use crate::scripting::commands::Functions;
@@ -8,7 +9,8 @@ use crate::scripting::value::Value;
 impl Functions<'_> {
     /// AddItemProperty (`ScriptCommand::ADDITEMPROPERTY` 0x00665290): the item, the property and its power popped;
     /// on an item (`GetItemById`), with both above 0, the property is added (`CCItem::AddProperty`, and the wearer's
-    /// `ForScript_AddItemProperty` where a creature wears it): [`add_item_property`](crate::game::items::item_props::add_item_property).
+    /// `ForScript_AddItemProperty` where a creature wears it):
+    /// [`add_item_property`](crate::game::items::item_props::add_item_property).
     pub(crate) fn add_item_property_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let item = m.pop_object()?;
         let (id, power) = (m.pop_int()?, m.pop_int()?);
@@ -98,8 +100,8 @@ mod tests {
         }
     }
 
-    /// An item worn by the hero with the properties (ids with powers), each with an effect of its own on the hero, made by
-    /// the item, whose id the item keeps at the property's index.
+    /// An item worn by the hero with the properties (ids with powers), each with an effect of its own on the hero, made
+    /// by the item, whose id the item keeps at the property's index.
     fn worn(w: &mut World, props: &[(i32, i32)]) -> (u32, u32) {
         let hero = w.hero();
         let area = w.place(hero).unwrap().area;
@@ -129,8 +131,8 @@ mod tests {
         (hero, item)
     }
 
-    /// The properties whose visuals are on the item: its valid effects (an ended one stays listed, invalid, until the item's
-    /// update).
+    /// The properties whose visuals are on the item: its valid effects (an ended one stays listed, invalid, until the
+    /// item's update).
     fn shown(w: &World, item: u32) -> Vec<i32> {
         let listed = w.effects(item).unwrap();
         listed.iter().filter(|e| !e.invalid).map(|e| e.ability).collect()
@@ -154,8 +156,8 @@ mod tests {
             .collect()
     }
 
-    /// The script's `GetItemPropertyPower(oItem, nProperty, bIncludeSubItems)` (`GETITEMPROPERTYPOWER` 0x00665570 pops the
-    /// object, the id, then the flag): the int pushed.
+    /// The script's `GetItemPropertyPower(oItem, nProperty, bIncludeSubItems)` (`GETITEMPROPERTYPOWER` 0x00665570 pops
+    /// the object, the id, then the flag): the int pushed.
     fn power_of(f: &mut Functions<'_>, item: u32, id: i32, sub_items: i32) -> i32 {
         let mut m = Machine::default();
         m.push(Value::Int(sub_items));
@@ -251,8 +253,8 @@ mod tests {
         assert!(property_vfx::is_current_vfx_property(f.game.world, item, 10));
     }
 
-    /// `RemoveProperty` (0x007562E0) takes the first entry with the id: the later ones move up, and a second entry of the
-    /// id stays, with its own effect on the wearer.
+    /// `RemoveProperty` (0x007562E0) takes the first entry with the id: the later ones move up, and a second entry of
+    /// the id stays, with its own effect on the wearer.
     #[test]
     fn remove_item_property_removes_only_the_first_entry_with_the_id() {
         let mut w = World::default();
@@ -264,8 +266,8 @@ mod tests {
         assert_eq!(on_hero(f.game.world, hero), [101, 102]);
     }
 
-    /// The property was the one shown (IsCurrentVfxProperty, asked before the removal at 0x006B35C1): its visual goes and
-    /// the last on-hit property left is shown in its place (0x00759880, at 0x006B35E5), though it is weaker.
+    /// The property was the one shown (IsCurrentVfxProperty, asked before the removal at 0x006B35C1): its visual goes
+    /// and the last on-hit property left is shown in its place (0x00759880, at 0x006B35E5), though it is weaker.
     #[test]
     fn remove_item_property_of_the_shown_one_shows_the_last_on_hit_left() {
         let mut w = World::default();
@@ -298,8 +300,8 @@ mod tests {
         );
     }
 
-    /// The script's `AddItemProperty(oItem, nProperty, nPower)`: the command pops the object, then the id, then the power
-    /// (0x006652B6, 0x006652D5, 0x006652E8), so they are pushed the other way round.
+    /// The script's `AddItemProperty(oItem, nProperty, nPower)`: the command pops the object, then the id, then the
+    /// power (0x006652B6, 0x006652D5, 0x006652E8), so they are pushed the other way round.
     fn add(f: &mut Functions<'_>, item: u32, id: i32, power: i32) {
         let mut m = Machine::default();
         m.push(Value::Int(power));
@@ -308,8 +310,8 @@ mod tests {
         f.call(&mut m, ADD_ITEM_PROPERTY, 0).unwrap();
     }
 
-    /// `ADDITEMPROPERTY` 0x00665290 on an item with no wearer: `CCItem::AddProperty` (0x00665357) appends the id and its
-    /// power to the item's lists.
+    /// `ADDITEMPROPERTY` 0x00665290 on an item with no wearer: `CCItem::AddProperty` (0x00665357) appends the id and
+    /// its power to the item's lists.
     #[test]
     fn add_item_property_0x00665290_stores_the_id_and_power_on_an_unworn_item() {
         let mut w = World::default();
@@ -320,8 +322,8 @@ mod tests {
         assert_eq!(item_property_power(f.game.world, item, 14, false), 5);
     }
 
-    /// With no wearer (`GetCreatureById` of +0x4A8 null, the JZ at 0x0066532A) only AddProperty runs: nothing is applied,
-    /// no effect is made and the new entry keeps no effect id.
+    /// With no wearer (`GetCreatureById` of +0x4A8 null, the JZ at 0x0066532A) only AddProperty runs: nothing is
+    /// applied, no effect is made and the new entry keeps no effect id.
     #[test]
     fn add_item_property_0x00665290_applies_nothing_for_an_unworn_item() {
         let mut w = World::default();
@@ -332,8 +334,9 @@ mod tests {
         assert_eq!(kept_effects(f.game.world, item), [-1]);
     }
 
-    /// A worn item: `ForScript_AddItemProperty` (0x006AC9A0) adds and applies the new last entry to the wearer, created by
-    /// the item (`ApplyProperty` 0x00759190), its effect id kept at the entry; the older entries are not applied again.
+    /// A worn item: `ForScript_AddItemProperty` (0x006AC9A0) adds and applies the new last entry to the wearer, created
+    /// by the item (`ApplyProperty` 0x00759190), its effect id kept at the entry; the older entries are not applied
+    /// again.
     #[test]
     fn add_item_property_0x00665290_applies_the_new_property_to_the_wearer_at_once() {
         let mut w = World::default();
@@ -394,8 +397,8 @@ mod tests {
         assert_eq!(kept_effects(f.game.world, item), [100]);
     }
 
-    /// An object that is not an item (`GetItemById` null, the JZ at 0x00665306) changes nothing: the hero given in its place
-    /// keeps its effects, and the item it wears its properties.
+    /// An object that is not an item (`GetItemById` null, the JZ at 0x00665306) changes nothing: the hero given in its
+    /// place keeps its effects, and the item it wears its properties.
     #[test]
     fn add_item_property_0x00665290_on_an_object_that_is_not_an_item_changes_nothing() {
         let mut w = World::default();
@@ -479,8 +482,8 @@ mod tests {
         assert_eq!(item_properties(f.game.world, item), [(12, 1)]);
     }
 
-    /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect or
-    /// visual id (-1, -1); a property whose row makes neither keeps both at -1 after the apply.
+    /// `CCCreature::ForScript_AddItemProperty` 0x006AC9A0: `AddProperty` (0x006AC9B8) appends the entry with no effect
+    /// or visual id (-1, -1); a property whose row makes neither keeps both at -1 after the apply.
     #[test]
     fn for_script_add_item_property_0x006ac9a0_appends_the_entry_with_no_ids() {
         let mut w = World::default();
@@ -507,8 +510,8 @@ mod tests {
         assert_eq!(kept_effects(f.game.world, item), [100, -1]);
     }
 
-    /// The item is the outer item (`PUSH ESI` at 0x006AC9F5): the effect on the wearer is created by the item, kept while
-    /// it is worn (duration type 4), and its id is kept at the new entry.
+    /// The item is the outer item (`PUSH ESI` at 0x006AC9F5): the effect on the wearer is created by the item, kept
+    /// while it is worn (duration type 4), and its id is kept at the new entry.
     #[test]
     fn for_script_add_item_property_0x006ac9a0_makes_the_item_the_effects_creator() {
         let mut w = World::default();
@@ -523,9 +526,9 @@ mod tests {
         assert_eq!(kept_effects(f.game.world, item), [id]);
     }
 
-    /// `ScriptBackend::ForScript_GetItemPropertyPower` 0x007556D0: every entry with the id adds its power (the loop goes
-    /// on after a match, 0x0075575F); the other ids' are not counted. An id the item lacks adds nothing to the caller's
-    /// 0.
+    /// `ScriptBackend::ForScript_GetItemPropertyPower` 0x007556D0: every entry with the id adds its power (the loop
+    /// goes on after a match, 0x0075575F); the other ids' are not counted. An id the item lacks adds nothing to the
+    /// caller's 0.
     #[test]
     fn for_script_get_item_property_power_0x007556d0_sums_every_entry_with_the_id() {
         let mut w = World::default();
@@ -544,7 +547,8 @@ mod tests {
         assert_eq!(item_property_power(&w, item, 13, false), 2);
     }
 
-    /// With sub-items each rune's power for the id is added, a rune's own runes' too (the recursion passes 1, 0x007557C9).
+    /// With sub-items each rune's power for the id is added, a rune's own runes' too (the recursion passes 1,
+    /// 0x007557C9).
     #[test]
     fn for_script_get_item_property_power_0x007556d0_with_sub_items_adds_the_runes_recursively() {
         let mut w = World::default();
@@ -556,7 +560,8 @@ mod tests {
         assert_eq!(item_property_power(&w, first, 13, true), 12);
     }
 
-    /// A rune slot whose id is no item adds nothing (`GetItemById` null, the JZ at 0x007557BF); the runes after it count.
+    /// A rune slot whose id is no item adds nothing (`GetItemById` null, the JZ at 0x007557BF); the runes after it
+    /// count.
     #[test]
     fn for_script_get_item_property_power_0x007556d0_passes_over_a_rune_that_is_no_item() {
         let mut w = World::default();
@@ -566,8 +571,8 @@ mod tests {
         assert_eq!(item_property_power(&w, item, 13, true), 6);
     }
 
-    /// Through the command: any non-zero flag includes the runes (`local_10 != 0`), and an object that is no item gets the
-    /// command's 0 pushed (the call skipped).
+    /// Through the command: any non-zero flag includes the runes (`local_10 != 0`), and an object that is no item gets
+    /// the command's 0 pushed (the call skipped).
     #[test]
     fn for_script_get_item_property_power_0x007556d0_through_the_command() {
         let mut w = World::default();
@@ -597,8 +602,8 @@ mod tests {
         assert!(m.pop().is_err());
     }
 
-    /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag (0x00674297,
-    /// 0x006742C3), and pushes an int array of the ids.
+    /// The script's `GetItemProperties(oItem, bIncludeSubItems)`: the command pops the object, then the flag
+    /// (0x00674297, 0x006742C3), and pushes an int array of the ids.
     fn properties_of(f: &mut Functions<'_>, item: u32, sub_items: i32) -> Vec<i32> {
         use crate::scripting::commands::names::GET_ITEM_PROPERTIES;
         let mut m = Machine::default();
@@ -637,8 +642,8 @@ mod tests {
         assert_eq!(properties_of(&mut f, item, 0), [10]);
     }
 
-    /// With bIncludeSubItems any non-zero int (the SETNZ at 0x006742FC), the runes' ids follow the item's, rune by rune, a
-    /// rune's own runes included (the recursion with 1 at 0x00756A2A).
+    /// With bIncludeSubItems any non-zero int (the SETNZ at 0x006742FC), the runes' ids follow the item's, rune by
+    /// rune, a rune's own runes included (the recursion with 1 at 0x00756A2A).
     #[test]
     fn get_item_properties_0x00674260_with_sub_items_adds_the_runes_ids_recursively() {
         let mut w = World::default();

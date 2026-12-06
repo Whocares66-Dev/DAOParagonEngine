@@ -1,4 +1,5 @@
-//! The script commands' handlers of an item's own values (its getters and setters, sub-items, visual effects, stats), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of an item's own values (its getters and setters, sub-items, visual effects, stats),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::animation::character;
 use crate::game::effects::property_vfx;
@@ -21,9 +22,9 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::tables::bitm_base;
 
 impl Functions<'_> {
-    // ADDITEMSUBITEM (822) and REMOVEITEMSUBITEM (823), not in script.ldf (0x00654E40, 0x00654F30): the item, then the rune (822
-    // alone) and the slot; each sends the item the message its rune screen sends (AttachRuneToItem 0x00759B00, DetachRuneFromItem
-    // 0x00759C60), nothing for an item that is none.
+    // ADDITEMSUBITEM (822) and REMOVEITEMSUBITEM (823), not in script.ldf (0x00654E40, 0x00654F30): the item, then the
+    // rune (822 alone) and the slot; each sends the item the message its rune screen sends (AttachRuneToItem
+    // 0x00759B00, DetachRuneFromItem 0x00759C60), nothing for an item that is none.
     /// The handler of `ADD_ITEM_SUB_ITEM | REMOVE_ITEM_SUB_ITEM`.
     pub(crate) fn add_item_sub_item(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let item = m.pop_object()?;
@@ -181,7 +182,8 @@ impl Functions<'_> {
                 i.heraldry = heraldry; // 0x0065D820
                 (i.owner, i.base_item) // 0x0065D826
             });
-            // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at 0x0065D83D).
+            // GetCreatureById 0x005D58C0: a holder that is no creature (a store, a placeable) is none (JZ at
+            // 0x0065D83D).
             let holder = holder.filter(|&(h, _)| self.game.world.creature(h).is_some());
             if let Some((holder, base)) = holder {
                 let mask = bitm_base::equippable_slots(self.game.tables(), base) as u32;
@@ -194,14 +196,18 @@ impl Functions<'_> {
                 equipment::build_model(&mut self.game, holder, false);
             }
         } else {
-            // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8, must be -1).
+            // SetItemDamaged does nothing to an item being worn (`CCItem::SetDamaged` 0x00753250: its wearer, +0x4A8,
+            // must be -1).
             let worn = item_props::wearer(self.game.world, item).is_some();
             if let Some(i) = self.game.world.item_mut(item) {
                 match command {
                     SET_ITEM_DROPPABLE => i.droppable = v != 0,
-                    // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the holder told)
+                    // SetItemIrremovable 0x006654B0 (ForScript_SetItemIrremovable 0x00752BF0: the attribute set, the
+                    // holder told)
                     SET_ITEM_IRREMOVABLE => i.irremovable = v != 0,
-                    // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set, the holder told, then one more virtual call of the item's, slot 25 (0x64), which for CCItem is Stub::NoOp 0x005BDCF0)
+                    // SetItemIndestructible 0x00665510 (ForScript_SetItemIndestructible 0x00752C30: the attribute set,
+                    // the holder told, then one more virtual call of the item's, slot 25 (0x64), which for CCItem is
+                    // Stub::NoOp 0x005BDCF0)
                     SET_ITEM_INDESTRUCTIBLE => i.indestructible = v != 0,
                     _ if worn => {}
                     _ => i.damaged = v != 0,
@@ -213,7 +219,8 @@ impl Functions<'_> {
             if matches!(command, SET_ITEM_IRREMOVABLE | SET_ITEM_INDESTRUCTIBLE)
                 || (command == SET_ITEM_DAMAGED && !worn)
             {
-                inventory::notify_holder(&mut self.game, item); // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
+                // CALL EAX at 0x00752C1E (irremovable), 0x00752C5E (indestructible)
+                inventory::notify_holder(&mut self.game, item);
             }
         }
         Ok(())

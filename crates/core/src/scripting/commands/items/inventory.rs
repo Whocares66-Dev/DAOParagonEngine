@@ -1,4 +1,5 @@
-//! The inventory script commands' handlers (the items a creature holds: created, moved, counted, removed, equipped, stored), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The inventory script commands' handlers (the items a creature holds: created, moved, counted, removed, equipped,
+//! stored), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::is_creature;
 use crate::game::effects::shimmer;
@@ -69,7 +70,8 @@ impl Functions<'_> {
         let option = m.pop_int()?;
         let base = m.pop_int()?;
         let tag = m.pop_string()?;
-        // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone (`006724F7`), else 0.
+        // GetItemsInInventory 180 (0x00672410): bIgnorePlotItems is popped for more than 4 arguments alone
+        // (`006724F7`), else 0.
         let ignore_plot = (if args > 4 { m.pop_int()? } else { 0 }) != 0;
         let matches_tag = |object: &crate::world::state::object::Object| tag.is_empty() || *object.tag == *tag;
         let found: Vec<u32> = match self.game.world.get(o).map(|o| o.kind) {
@@ -172,8 +174,8 @@ impl Functions<'_> {
 
     pub(crate) fn remove_item_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let item = m.pop_object()?;
-        // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it stays
-        // -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
+        // REMOVEITEMFROMINVENTORY 0x0066C400 (RemoveItem): the count is popped for 2 or more arguments alone, else it
+        // stays -1, the whole item (`CMP argc,2 / JL` at 0x0066C45D, the -1 set at 0x0066C455).
         let n = if args >= 2 { m.pop_int()? } else { -1 };
         crate::game::items::inventory::remove_item(&mut self.game, item, n);
         Ok(())
@@ -186,8 +188,8 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         // The count is popped for 3 or more arguments alone, else it stays -1, all (`CMP argc,3 / JL` at 0x00666161).
         let n = if args >= 3 { m.pop_int()? } else { -1 };
-        // The tag match is exact (`std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30); `held_by_tag_in` ignores
-        // case.
+        // The tag match is exact (`std::operator==` in `ItemLocation::RemoveByTag` 0x00761B30); `held_by_tag_in`
+        // ignores case.
         let exact = |f: &Self, option| {
             let mut items = crate::game::items::inventory::held_by_tag_in(f.game.world, o, &tag, option);
             items.retain(|&i| f.game.world.get(i).is_some_and(|i| *i.tag == *tag));
@@ -196,9 +198,9 @@ impl Functions<'_> {
         let matches = exact(self, OPTION_BACKPACK); // the slot-8 call at 0x006661A1
         let moved = if self.game.world.is_inventory(o) {
             // `Inventory::RemoveByTag` (0x00740430), a creature's or the party's: the Backpack's (+0x8) first
-            // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked the
-            // whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28) is never
-            // walked.
+            // (0x007404A1); the PlotItems' (+0x18) where that one fell short or for all (0x007404A3..0x007404BE), asked
+            // the whole count again (0x007404CF), its items appended (0x007404ED) but not its count. The Money (+0x28)
+            // is never walked.
             let list = |f: &Self, i: u32| f.game.world.item(i).map(InventoryList::of);
             let (backpack, plot): (Vec<u32>, Vec<u32>) = matches
                 .into_iter()
@@ -227,8 +229,8 @@ impl Functions<'_> {
     pub(crate) fn count_items_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         // CountItemsByTag (0x00666210, inventory.md): a stack counts its size where the
         // item stacks, else 1; a creature's backpack and equipment. A placeable's, a store's and the party's
-        // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a possessor
-        // with none answering 0 and an empty move: the same walk over what it holds.
+        // (`ItemPossessor::CountItemsByTag` 0x007630D0, `TakeItemsByTag` 0x00763070) go to its one inventory, a
+        // possessor with none answering 0 and an empty move: the same walk over what it holds.
         let o = m.pop_object()?;
         let tag = m.pop_string()?;
         let count = crate::game::items::inventory::held_by_tag(self.game.world, o, &tag)
@@ -300,7 +302,9 @@ impl Functions<'_> {
             && crate::game::items::inventory::possessor(self.game.world, to)
             && self.game.world.item(item).is_some()
         {
-            // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at 0x00763462.
+            // g_inventoryFlags (0x00C371B4) is OR'd with 0x10 (NO_CAN_ADD) around ForScript_MoveItem and restored
+            // (0x00665FCF); the move is `ForScript_MoveItem`'s call at 0x00665FE4, whose `MoveItemToSlot` is called at
+            // 0x00763462.
             crate::game::items::inventory::with_flags(&mut self.game, NO_CAN_ADD, |game| {
                 crate::game::items::inventory::move_into(game, item, to)
             }); // MoveItemToSlot's call, 0x00763462
@@ -345,7 +349,8 @@ impl Functions<'_> {
                 crate::game::items::inventory::move_into(game, item, chest);
             }
         });
-        shimmer::set_object_interactive(&mut self.game, chest, true); // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
+        // CCObject::SetObjectInteractive(1) 0x0069BA70, CALL at 0x00638E85
+        shimmer::set_object_interactive(&mut self.game, chest, true);
         Ok(())
     }
 
@@ -410,7 +415,8 @@ impl Functions<'_> {
     // RestoreFollowerInventory 0x00665E50: handler (DAOLib dev/script_commands)
     pub(crate) fn restore_follower_inventory(&mut self, m: &mut Machine) -> Result<(), String> {
         // RestoreFollowerInventory (0x00639290, inventory.md): the placeable's items noted
-        // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at 0x00639467).
+        // with the follower back to their slot and set, the slot's refusal not asked (g_inventoryFlags |= 0x100 at
+        // 0x00639467).
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
         if !crate::game::items::inventory::is_placeable(self.game.world, chest)
@@ -559,8 +565,8 @@ mod tests {
         assert!(list(&mut w, c, 0, COPPER, "", 0).is_empty());
     }
 
-    /// `Inventory::FindLocationFor` (0x0073F710) tests the plot byte first: a plot copper item is a PlotItems' item, and
-    /// is listed after the Backpack's without bIgnorePlotItems.
+    /// `Inventory::FindLocationFor` (0x0073F710) tests the plot byte first: a plot copper item is a PlotItems' item,
+    /// and is listed after the Backpack's without bIgnorePlotItems.
     #[test]
     fn get_items_in_inventory_0x00672410_lists_plot_copper_with_the_plot_items() {
         let (mut w, area) = world();
@@ -598,7 +604,8 @@ mod tests {
         assert!(list(&mut w, c, 1, 5, "", 0).is_empty());
     }
 
-    /// 0x006725DE and `std::operator==` (0x004C0DE0): an empty tag matches anything, another only that tag, case and all.
+    /// 0x006725DE and `std::operator==` (0x004C0DE0): an empty tag matches anything, another only that tag, case and
+    /// all.
     #[test]
     fn get_items_in_inventory_0x00672410_matches_the_tag_exactly() {
         let (mut w, area) = world();

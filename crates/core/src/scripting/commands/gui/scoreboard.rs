@@ -7,14 +7,15 @@ use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
     pub(crate) fn add_general_scoreboard_entry(&mut self, m: &mut Machine) -> Result<(), String> {
-        // AddGeneralScoreboardEntry (0x00663210, ForScript_AddGeneralScoreboardEntry 0x0072D860): an entry appended to the scoreboard scene's list, no cap.
-        // The name, then five ints (victories, defeats, fatalities, qualified, dead); a cell of another kind fails the
-        // command (-639, the jumps to 0x00663262). The two flags are any non-zero (`SETNZ` at 0x00663319, 0x00663320).
-        // Left: the two null tests before the append. The GUI system (`ClientExoApp`+0x158, 0x00663304) is there
-        // while a script runs, and its slot 0x60 (`GUISystem::Scene` 0x00523FD0, a lookup in the scene map at +0x58,
-        // called with 0x18 at 0x0066330F) always finds the scene: the system's constructor makes
-        // `GUIGeneralScoreboard` and adds it under 0x18 (`AddScene` 0x005240D0 at 0x006153A8) whatever the install
-        // has, shown or not, so an entry added before ShowGeneralScoreboardGUI is kept.
+        // AddGeneralScoreboardEntry (0x00663210, ForScript_AddGeneralScoreboardEntry 0x0072D860): an entry appended to
+        // the scoreboard scene's list, no cap. The name, then five ints (victories, defeats, fatalities, qualified,
+        // dead); a cell of another kind fails the command (-639, the jumps to 0x00663262). The two flags are any
+        // non-zero (`SETNZ` at 0x00663319, 0x00663320). Left: the two null tests before the append. The GUI system
+        // (`ClientExoApp`+0x158, 0x00663304) is there while a script runs, and its slot 0x60 (`GUISystem::Scene`
+        // 0x00523FD0, a lookup in the scene map at +0x58, called with 0x18 at 0x0066330F) always finds the scene: the
+        // system's constructor makes `GUIGeneralScoreboard` and adds it under 0x18 (`AddScene` 0x005240D0 at
+        // 0x006153A8) whatever the install has, shown or not, so an entry added before ShowGeneralScoreboardGUI is
+        // kept.
         let name = m.pop_string()?.to_string();
         let (victories, defeats, fatalities) = (m.pop_int()?, m.pop_int()?, m.pop_int()?);
         let (qualified, dead) = (m.pop_int()? != 0, m.pop_int()? != 0);
@@ -32,13 +33,13 @@ impl Functions<'_> {
 
     /// The handler of `SET_CHAMPIONSHIP_SCOREBOARD_ENTRY | SET_TOURNAMENT_SCOREBOARD_ENTRY`.
     pub(crate) fn set_championship_scoreboard_entry(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // SetChampionshipScoreboardEntry (0x00663380, ForScript_SetChampionshipScoreboardEntry 0x0072C210, ids 0 to 30) and SetTournamentScoreboardEntry (0x006634B0, ForScript_SetTournamentScoreboardEntry 0x0072B690, ids 0 to
-        // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned) is
-        // dropped.
-        // SetChampionshipScoreboardEntry pops the id, the name, the winner flag and the is-player flag (0x006633C1,
-        // 0x006633E6, 0x00663419, 0x00663435); a cell of another kind fails the command (-639, 0x006633FC). The flags
-        // are any non-zero (`SETNZ` at 0x00663460, 0x00663468). Left: its two null tests before the write. The GUI
-        // system (`ClientExoApp`+0x158, 0x0066344A) is there while a script runs, and its slot 0x60
+        // SetChampionshipScoreboardEntry (0x00663380, ForScript_SetChampionshipScoreboardEntry 0x0072C210, ids 0 to 30)
+        // and SetTournamentScoreboardEntry (0x006634B0, ForScript_SetTournamentScoreboardEntry 0x0072B690, ids 0 to
+        // 14): the fixed slot's name, winner (or defeated) and is-player flags; an id out of range (compared unsigned)
+        // is dropped. SetChampionshipScoreboardEntry pops the id, the name, the winner flag and the is-player flag
+        // (0x006633C1, 0x006633E6, 0x00663419, 0x00663435); a cell of another kind fails the command (-639,
+        // 0x006633FC). The flags are any non-zero (`SETNZ` at 0x00663460, 0x00663468). Left: its two null tests before
+        // the write. The GUI system (`ClientExoApp`+0x158, 0x0066344A) is there while a script runs, and its slot 0x60
         // (`GUISystem::Scene` 0x00523FD0, a lookup in the scene map at +0x58, called with 0x19 at 0x00663455) always
         // finds the scene: the system's constructor makes `GUIChampionshipScoreboard` (0x0072C890) and adds it under
         // 0x19 (`AddScene` 0x005240D0 at 0x006153E1) whatever the install has, shown or not, so an entry set before
@@ -155,8 +156,8 @@ mod tests {
         }
     }
 
-    /// A second set of a slot replaces its name, flag and is-player (the writes to the entry's +0x58, +0x80 and +0x90 in
-    /// 0x0072B690); the championship bracket is left alone.
+    /// A second set of a slot replaces its name, flag and is-player (the writes to the entry's +0x58, +0x80 and +0x90
+    /// in 0x0072B690); the championship bracket is left alone.
     #[test]
     fn set_tournament_scoreboard_entry_0x006634b0_a_second_set_replaces_the_slot() {
         let mut w = World::default();

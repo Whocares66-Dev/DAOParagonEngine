@@ -1,4 +1,5 @@
-//! The journal script commands' handlers (LogStoryEvent, CloseQuestGroup, RemoveQuest, SetStoryPlot), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The journal script commands' handlers (LogStoryEvent, CloseQuestGroup, RemoveQuest, SetStoryPlot), each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
@@ -18,11 +19,12 @@ impl Functions<'_> {
     /// The handler of `CLOSE_QUEST_GROUP | REMOVE_QUEST`.
     pub(crate) fn close_quest_group(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         // CloseQuestGroup (0x00663F00) and RemoveQuest (0x00663FE0): a name among the journal's headings
-        // (Journal::IsInPlotGroups 0x006EBAC0, which the plots' load fills with every heading plot) is a group: CloseQuestGroup completes its entries (CompletePlotGroup 0x006F5DA0, no event) and
-        // RemoveQuest does nothing; any other name is one plot, which CloseQuestGroup completes (CompletePlot 0x006F5380,
-        // no event) and RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0).
-        // A cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken). Nothing more without a journal,
-        // the module's (`GetJournal` 0x005D5810 null without a module: `JZ` at 0x00663F7B, and RemoveQuest's after its call).
+        // (Journal::IsInPlotGroups 0x006EBAC0, which the plots' load fills with every heading plot) is a group:
+        // CloseQuestGroup completes its entries (CompletePlotGroup 0x006F5DA0, no event) and RemoveQuest does nothing;
+        // any other name is one plot, which CloseQuestGroup completes (CompletePlot 0x006F5380, no event) and
+        // RemoveQuest takes out of the journal's lists (RemovePlot 0x006EF5E0). A cell that is no string fails the
+        // command (-639, `JNZ` at 0x00663F52 not taken). Nothing more without a journal, the module's (`GetJournal`
+        // 0x005D5810 null without a module: `JZ` at 0x00663F7B, and RemoveQuest's after its call).
         let name = m.pop_string()?; // StackPopString, CALL 0x00A2F4C0 at 0x00663F4B
         if self.game.world.get(self.game.world.module()).is_none() {
             return Ok(()); // CALL 0x005D5810 at 0x00663F72
@@ -129,7 +131,8 @@ mod tests {
     }
 
     /// The three journal commands each answer 0 and push nothing: the script goes on. `SetStoryPlot` (0x00663DA0) at
-    /// `XOR EAX,EAX` 0x00663E65, `CloseQuestGroup` (0x00663F00) at 0x00663FB8, `RemoveQuest` (0x00663FE0) at 0x0066408A.
+    /// `XOR EAX,EAX` 0x00663E65, `CloseQuestGroup` (0x00663F00) at 0x00663FB8, `RemoveQuest` (0x00663FE0) at
+    /// 0x0066408A.
     #[test]
     fn the_journal_commands_answer_0_and_push_nothing() {
         for (command, name) in [
@@ -145,8 +148,8 @@ mod tests {
     }
 
     /// A cell that is no string fails each journal command and changes nothing: `SetStoryPlot` (0x00663DA0, -639,
-    /// `JNZ` at 0x00663DF3 not taken) keeps the story plot, `CloseQuestGroup` (0x00663F00, -639, `JNZ` at 0x00663F52 not
-    /// taken) completes nothing, `RemoveQuest` (0x00663FE0, -639, `JNZ` at 0x00664032 not taken) removes nothing.
+    /// `JNZ` at 0x00663DF3 not taken) keeps the story plot, `CloseQuestGroup` (0x00663F00, -639, `JNZ` at 0x00663F52
+    /// not taken) completes nothing, `RemoveQuest` (0x00663FE0, -639, `JNZ` at 0x00664032 not taken) removes nothing.
     #[test]
     fn the_journal_commands_fail_on_a_cell_that_is_no_string() {
         for command in [SET_STORY_PLOT, CLOSE_QUEST_GROUP, REMOVE_QUEST] {
@@ -160,9 +163,9 @@ mod tests {
         }
     }
 
-    /// With no module there is no journal (`GetJournal` 0x005D5810 null): `SetStoryPlot` (0x00663DA0, `JZ` at 0x00663E31)
-    /// stores nothing, `CloseQuestGroup` (0x00663F00, `JZ` at 0x00663F7B) completes nothing and `RemoveQuest`
-    /// (0x00663FE0, `JZ` at 0x0066405B) removes nothing.
+    /// With no module there is no journal (`GetJournal` 0x005D5810 null): `SetStoryPlot` (0x00663DA0, `JZ` at
+    /// 0x00663E31) stores nothing, `CloseQuestGroup` (0x00663F00, `JZ` at 0x00663F7B) completes nothing and
+    /// `RemoveQuest` (0x00663FE0, `JZ` at 0x0066405B) removes nothing.
     #[test]
     fn the_journal_commands_do_nothing_without_a_module() {
         for command in [SET_STORY_PLOT, CLOSE_QUEST_GROUP, REMOVE_QUEST] {
@@ -195,8 +198,8 @@ mod tests {
         }
     }
 
-    /// `SetStoryPlot` (0x00663DA0): a plot not known leaves `ForScript_GetPlotResRef`'s string empty (0x0075F0CE), which
-    /// the journal takes all the same: the story plot is cleared.
+    /// `SetStoryPlot` (0x00663DA0): a plot not known leaves `ForScript_GetPlotResRef`'s string empty (0x0075F0CE),
+    /// which the journal takes all the same: the story plot is cleared.
     #[test]
     fn set_story_plot_clears_the_story_plot_for_a_plot_not_known() {
         let (mut w, _) = crate::test_support::world();
@@ -232,8 +235,8 @@ mod tests {
     }
 
     /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but
-    /// `CompletePlotGroup` (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed under
-    /// another case stays, and the name is not taken as a plot either.
+    /// `CompletePlotGroup` (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed
+    /// under another case stays, and the name is not taken as a plot either.
     #[test]
     fn close_quest_group_a_group_found_without_case_completes_exact_matches() {
         let (mut w, _) = crate::test_support::world();
@@ -246,8 +249,8 @@ mod tests {
         assert_eq!(completed(&w), ["b"]);
     }
 
-    /// `CloseQuestGroup` (0x00663F00): a name that is no group is one plot, completed (`CompletePlot` 0x006F5380, CALL at
-    /// 0x00663FA2): marked completed and moved to the completed list.
+    /// `CloseQuestGroup` (0x00663F00): a name that is no group is one plot, completed (`CompletePlot` 0x006F5380, CALL
+    /// at 0x00663FA2): marked completed and moved to the completed list.
     #[test]
     fn close_quest_group_completes_a_plot_that_is_no_group() {
         let (mut w, _) = crate::test_support::world();
@@ -273,8 +276,8 @@ mod tests {
         assert!(!w.has_queued(crate::world::plots::told::PLOT_COMPLETED));
     }
 
-    /// `RemoveQuest` (0x00663FE0): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00664064, without
-    /// case) does nothing (`JNZ` at 0x0066406B): an entry of that name, or filed under it, stays.
+    /// `RemoveQuest` (0x00663FE0): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00664064,
+    /// without case) does nothing (`JNZ` at 0x0066406B): an entry of that name, or filed under it, stays.
     #[test]
     fn remove_quest_leaves_a_group_alone() {
         let (mut w, _) = crate::test_support::world();
@@ -286,8 +289,8 @@ mod tests {
     }
 
     /// `RemoveQuest` (0x00663FE0): any other name goes to `Journal::RemovePlot` (0x006EF5E0, CALL at 0x00664074): the
-    /// first entry of that resref, exactly, out of each of the three lists; another entry, or one of the name in another
-    /// case, stays.
+    /// first entry of that resref, exactly, out of each of the three lists; another entry, or one of the name in
+    /// another case, stays.
     #[test]
     fn remove_quest_removes_the_plot_from_each_list() {
         let (mut w, _) = crate::test_support::world();

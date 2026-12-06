@@ -1,4 +1,5 @@
-//! The saving script commands' handlers (DoAutoSave, SaveGamePostCampaign), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The saving script commands' handlers (DoAutoSave, SaveGamePostCampaign), each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::gui::may_autosave;
 use crate::scripting::commands::Functions;

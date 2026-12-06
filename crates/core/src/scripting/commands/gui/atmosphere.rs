@@ -1,4 +1,5 @@
-//! The atmosphere and frame-effect script commands' handlers (SetAtmosphere, SetAtmosphereRGB, ResetAtmosphere, FB_SetEffectResource), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The atmosphere and frame-effect script commands' handlers (SetAtmosphere, SetAtmosphereRGB, ResetAtmosphere,
+//! FB_SetEffectResource), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::selection;
 use crate::gui::script_commands::{CLOUD_COLOUR, CLOUD_COLOUR_FLOATS, FOG_COLOUR, SUN_COLOUR, SUN_COLOUR_FLOATS};
@@ -16,7 +17,8 @@ impl Functions<'_> {
         for c in &mut rgb {
             *c = m.pop_float()?;
         }
-        // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any parameter returns 0.
+        // The area test comes first (GetControlledArea's call at 0x00664DCA, JZ at 0x00664DD1): with none, any
+        // parameter returns 0.
         let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664DCA
         if area.is_none() {
             return Ok(());
@@ -40,8 +42,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn fb_set_effect_resource(&mut self, m: &mut Machine) -> Result<(), String> {
-        // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, set on the current area's list
-        // before the command returns; an unknown effect or a resource that is not a float is ignored.
+        // FB_SetEffectResource (0x00651880): the effect, its float resource and the value, set on the current area's
+        // list before the command returns; an unknown effect or a resource that is not a float is ignored.
         let effect = m.pop_string()?.to_string();
         let resource = m.pop_string()?.to_string();
         let value = m.pop_float()?;
@@ -61,12 +63,13 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_atmosphere_command(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetAtmosphere (0x00664A10): one float into the live sky block by parameter id (30 cases; the colour ids 8, 19, 20,
-        // 21 and 23, and any above 29, return -640 and fail the script). Id 29 writes block +0x7C. Nothing without a
-        // controlled area.
+        // SetAtmosphere (0x00664A10): one float into the live sky block by parameter id (30 cases; the colour ids 8,
+        // 19, 20, 21 and 23, and any above 29, return -640 and fail the script). Id 29 writes block +0x7C. Nothing
+        // without a controlled area.
         let param = m.pop_int()?;
         let value = m.pop_float()?;
-        // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any parameter returns 0.
+        // The area test comes first (GetControlledArea's call at 0x00664A52, JZ at 0x00664A59): with none, any
+        // parameter returns 0.
         let area = selection::get_controlled_area(self.game.world); // GetControlledArea's call, 0x00664A52
         if area.is_none() {
             return Ok(());

@@ -1,4 +1,5 @@
-//! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the
+//! inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::is_creature;
 use crate::game::store::visit;
@@ -19,7 +20,8 @@ impl Functions<'_> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660F17
         // SETLOADHINT 0x00660EE0 (COMMAND_SETLOADHINT 322): the 2DA reference is popped for 2 or more arguments alone
         // (`CMP argc,2 / JL` at 0x00660F38), else it stays 206 (0xCE, set at 0x00660F3D).
-        let table = if args >= 2 { m.pop_int()? } else { 206 }; // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call: `Functions::call`)
+        // CALL 0x00A2F3C0 at 0x00660F52 (206 for a shorter call)
+        let table = if args >= 2 { m.pop_int()? } else { 206 };
         // Looked up at the call: a table or row not found returns before ForScript_SetLoadHint (0x00660F8A,
         // 0x00660FA6), the earlier hint kept.
         if let Some(strref) = set_load_hint(self.game.tables(), table, hint) {
@@ -29,12 +31,12 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_game_mode(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0, the CALL at 0x0065E511, with force 0 and
-        // no data). A number script.ldf does not name (outside -1 to 12) indexes the controller's mode table at
-        // +0x58 unbounded (0x006414D8): undefined in the exe, and no script asks for one (every call names a GM_*
-        // constant), so it is dropped here.
-        // The request is filed only: the controller takes it at its next update (`World::tick`), so GetGameMode in the same run
-        // still answers the old mode, and requests made in one frame collapse to the last (0x006414A0).
+        // SetGameMode(nGameMode) (0x0065E4E0, then GameModeController::SetGameMode 0x006414A0, the CALL at 0x0065E511,
+        // with force 0 and no data). A number script.ldf does not name (outside -1 to 12) indexes the controller's mode
+        // table at +0x58 unbounded (0x006414D8): undefined in the exe, and no script asks for one (every call names a
+        // GM_* constant), so it is dropped here.
+        // The request is filed only: the controller takes it at its next update (`World::tick`), so GetGameMode in the
+        // same run still answers the old mode, and requests made in one frame collapse to the last (0x006414A0).
         let mode = m.pop_int()?;
         match GameMode::try_from(mode) {
             Ok(mode) => self.game.world.set_game_mode(mode, false), // CALL 0x0065E511
@@ -48,10 +50,11 @@ impl Functions<'_> {
         // bActorsHaveWeapons): the cutscene is loaded and plays at once, in GM_CUTSCENE (5),
         // PlayCutscene doing nothing after (DAOLib dev/CUTSCENES.md); the host plays it and runs
         // its end script. oPlayer, bPlayImmediately and bActorsHaveWeapons are popped and not
-        // used; each tag of aTags is the name of the actor played by the object at the same place of aReplacements, bound
-        // as the cut loads (`BindObjectIdToActorByTag` 0x007E3390: `cutscene::player::bind_object_id_to_actor_by_tag`).
-        // The cut's name is a resource: LoadCutscene pops it with StackPopResource (CALL 0x00A2F5F0 at 0x0066D2A3), as
-        // shipped scripts push it (bhm000ar_generic_area's `bhmcs_intro.cut`, the Harrowing's intro).
+        // used; each tag of aTags is the name of the actor played by the object at the same place of aReplacements,
+        // bound as the cut loads (`BindObjectIdToActorByTag` 0x007E3390:
+        // `cutscene::player::bind_object_id_to_actor_by_tag`). The cut's name is a resource: LoadCutscene pops it with
+        // StackPopResource (CALL 0x00A2F5F0 at 0x0066D2A3), as shipped scripts push it (bhm000ar_generic_area's
+        // `bhmcs_intro.cut`, the Harrowing's intro).
         let cutscene = m.stack_pop_resource()?.to_string(); // CALL 0x00A2F5F0 at 0x0066D2A3
         m.pop()?;
         m.pop()?;
@@ -84,18 +87,16 @@ impl Functions<'_> {
         // PREGAME's place, but only `-autologin` or command.ini writes it (0x00404B10), so a normal game always
         // takes the PREGAME path (game_modes.md "Byte and pending module"); the telemetry is not sent. The
         // credits' scene and the main menu are the host's.
-        // The flag is popped only with an argument (`CMP argc,0 / JLE` at 0x0066A5DC; 0 else, 0x0066A5D4: `Functions::call`
-        // puts it under a call without one); a cell that is no int fails the command with -639 (0x0066A5F2).
         // SHOWSTARTMENU 0x0066A5A0: bShowCredits is popped for 1 or more arguments alone (`CMP argc,0 / JLE` at
-        // 0x0066A5DC), else it stays 0 (0x0066A5D4).
+        // 0x0066A5DC), else it stays 0 (0x0066A5D4); a cell that is no int fails the command with -639 (0x0066A5F2).
         let credits = (if args >= crate::scripting::commands::SHOW_START_MENU_CREDITS_ARGS {
             m.pop_int()?
         } else {
             0
         }) != 0; // StackPopInteger, CALL 0x0066A5E9
         self.game.world.interface_mut().end_credits_music = credits; // 0x0066A61D
-        // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and GM_PREGAME
-        // filed, not switched (the controller's update takes it).
+        // `ReturnToStartMenu(credits)`, the CALL at 0x0066A633: unpaused through SetPaused, the pregame scene, and
+        // GM_PREGAME filed, not switched (the controller's update takes it).
         self.game.world.return_to_start_menu(credits); // CALL 0x0066A633
         self.game.print(
             if credits {
@@ -182,9 +183,10 @@ impl Functions<'_> {
         // (`GameModeMovie::QueueMovie` 0x006DC660), and mode 10 is asked unforced whatever the name (0x006DC6CE), so an
         // empty name gives a movie mode that finds its queue empty and finishes at its first update (0x006DC200). The
         // host plays the queue (paragon's video.rs) and ends the mode as it empties (`World::finish_movie`). Under the
-        // mode's no-movies byte (+0x99, DragonAge.ini's [DebugOptions] DisableMovies) nothing is done (`World::play_movie`).
-        // StackPopResource at 0x0065ECFB: a top cell that is no resource (an int, a string, the empty stack) fails the
-        // command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked for.
+        // mode's no-movies byte (+0x99, DragonAge.ini's [DebugOptions] DisableMovies) nothing is done
+        // (`World::play_movie`). StackPopResource at 0x0065ECFB: a top cell that is no resource (an int, a string, the
+        // empty stack) fails the command with -639 (`JNZ` at 0x0065ED02) before the movie is queued or the mode asked
+        // for.
         let name = m.stack_pop_resource()?.to_string(); // StackPopResource at 0x0065ECFB
         // Queued, filed (ForScript_PlayMovie's `SetGameMode(10, 0)`, the CALL at 0x006DC6D0), the OnMovie ducking event
         // played (0x006DC6FD) and the not-finished byte set (0x006DC713): the controller takes the mode at its update.
@@ -236,7 +238,8 @@ impl Functions<'_> {
         let hint = m.pop_int()?; // CALL 0x00A2F3C0 at 0x00660DF7
         // SETDEATHHINT 0x00660DC0 (COMMAND_SETDEATHHINT 321: `00676ff5 PUSH 0x660dc0 / PUSH 0x141`): the 2DA reference
         // is popped for 2 or more arguments alone (`00660e25`), else it stays 205 (0xCD).
-        let table = if args >= 2 { m.pop_int()? } else { 205 }; // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call: `Functions::call`)
+        // CALL 0x00A2F3C0 at 0x00660E32 (205 for a shorter call)
+        let table = if args >= 2 { m.pop_int()? } else { 205 };
         if let Some(strref) = set_death_hint(self.game.tables(), table, hint) {
             self.game.world.interface_mut().death_hint = Some(strref);
         }
@@ -259,8 +262,10 @@ impl Functions<'_> {
         // ShowPartyPickerGUI (0x006635E0, DAOLib dev/script_commands/inventory.md "Which modes take it", corrected
         // 2026-10-23): ShowPartyPickerMessage always goes to the mode at index 0 (explore), whatever the mode, whose
         // handler (0x007183A0) only asks SetGameMode(12, 0, 0), with no test of the mode: taken at once from explore,
-        // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither).
-        // Filed here (CALL 0x007183B1); the controller's update takes it, and the host's party picker runs its enter.
+        // combat or GUI, and under a conversation or a cutscene (not interruptible) it waits until they end
+        // (`GameModeController::TakeRequest` 0x00640C60: a mode that is neither a base mode, finished nor interruptible
+        // takes no request, 0x00640CAE; a conversation's and a cutscene's modes override neither). Filed here (CALL
+        // 0x007183B1); the controller's update takes it, and the host's party picker runs its enter.
         self.game.world.set_game_mode(GameMode::PartyPicker, false); // CALL 0x007183B1
         self.game.print("gui: party picker".into());
         Ok(())
@@ -268,8 +273,8 @@ impl Functions<'_> {
 
     pub(crate) fn open_store(&mut self, m: &mut Machine) -> Result<(), String> {
         // OpenStore (0x0065A8B0): a store object alone is sent OpenStoreMessage, whose handler binds it to the data
-        // tree's `Store` and sends `SetFullScreenGUIMessage("Store")` (0x007EB9D0: the GUI mode, which pauses); anything
-        // else nothing.
+        // tree's `Store` and sends `SetFullScreenGUIMessage("Store")` (0x007EB9D0: the GUI mode, which pauses);
+        // anything else nothing.
         let store = m.pop_object()?;
         if visit::open(self.game.world, store) {
             openers::ask(self.game.world, ScreenAsk::FullScreen(Screen::Store));
@@ -281,8 +286,8 @@ impl Functions<'_> {
     pub(crate) fn set_party_picker_stage(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetPartyPickerStage (0x0065F8F0, DAOLib dev/script_commands/plotman.md): the stage
         // area's name, then the table's, into the module, unchecked (`CCModule::SetSharedCharAreaName` 0x00652370 and
-        // `SetSharedChar2DAName` 0x006523D0; the picker reads the table back by `GetPartyPicker` 0x0062EE20). The party picker's GUI
-        // and stage are the host's.
+        // `SetSharedChar2DAName` 0x006523D0; the picker reads the table back by `GetPartyPicker` 0x0062EE20). The party
+        // picker's GUI and stage are the host's.
         let area = m.pop_string()?.to_string();
         let table = m.pop_string()?.to_string();
         self.game.world.interface_mut().party_picker_area = area;
@@ -328,8 +333,8 @@ mod tests {
     /// `SHOWCHAMPIONSHIPSCOREBOARDGUI` 0x006630D0 and `SHOWTOURNAMENTSCOREBOARDGUI` 0x00663170, read nothing from the
     /// script's stack and push nothing (no StackPop or StackPush call in 0x00663030..0x006630C2,
     /// 0x006630D0..0x00663162 and 0x00663170..0x00663202: the arity is 0), and answer 0 on their only path, with no
-    /// condition before it (`XOR EAX, EAX` at 0x006630B1, 0x00663151 and 0x006631F1): the cells under two calls stay and
-    /// the script runs on to what follows. The championship's and the tournament's ask for the full-screen scenes
+    /// condition before it (`XOR EAX, EAX` at 0x006630B1, 0x00663151 and 0x006631F1): the cells under two calls stay
+    /// and the script runs on to what follows. The championship's and the tournament's ask for the full-screen scenes
     /// "ChampionshipScoreboard" (the name at 0xB07F7C, sent at 0x0066312A) and "TournamentScoreboard" (0xB07FAC, sent
     /// at 0x006631CA), which the install has no movie for (dev/GUI_SCENES.md rows 0x19 and 0x1A): the request is the
     /// log's line, once per call, and nothing else.
@@ -357,9 +362,9 @@ mod tests {
         }
     }
 
-    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 reads nothing from the script's stack (`RET 0x8` at 0x0066365A, no
-    /// StackPop call), answers 0 on its only path (`XOR EAX, EAX` at 0x00663649) and pushes nothing: the cells under the
-    /// call stay and the script runs on to what follows.
+    /// `ScriptCommand::SHOWPARTYPICKERGUI` 0x006635E0 reads nothing from the script's stack (`RET 0x8` at 0x0066365A,
+    /// no StackPop call), answers 0 on its only path (`XOR EAX, EAX` at 0x00663649) and pushes nothing: the cells under
+    /// the call stay and the script runs on to what follows.
     #[test]
     fn show_party_picker_gui_0x006635e0_takes_no_argument() {
         let mut w = World::default();
@@ -445,8 +450,8 @@ mod tests {
     }
 
     /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660 pops one int (StackPopInteger, CALL 0x00A2F3C0 at
-    /// 0x00663673) and no more, answers 0 on success (`XOR EAX, EAX` at 0x0066369F) and pushes nothing: the cell under it
-    /// stays, the command's arity is 1, and the script runs on.
+    /// 0x00663673) and no more, answers 0 on success (`XOR EAX, EAX` at 0x0066369F) and pushes nothing: the cell under
+    /// it stays, the command's arity is 1, and the script runs on.
     #[test]
     fn set_party_picker_gui_status_0x00663660_pops_one_int() {
         let mut w = World::default();
@@ -473,8 +478,8 @@ mod tests {
         }
     }
 
-    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660: the attribute holds one value, so a second call replaces the
-    /// first.
+    /// `ScriptCommand::SETPARTYPICKERGUISTATUS` 0x00663660: the attribute holds one value, so a second call replaces
+    /// the first.
     #[test]
     fn set_party_picker_gui_status_0x00663660_a_later_call_replaces_the_status() {
         let mut w = World::default();
@@ -642,8 +647,8 @@ mod tests {
         assert!(request.data.is_none());
     }
 
-    /// PlayCutscene's popped object is never used (only EAX, the pop's result, is read from 0x00651258): no cutscene, no
-    /// GUI, nothing pushed, the interface as it was.
+    /// PlayCutscene's popped object is never used (only EAX, the pop's result, is read from 0x00651258): no cutscene,
+    /// no GUI, nothing pushed, the interface as it was.
     #[test]
     fn play_cutscene_0x00651240_changes_nothing() {
         let (mut w, _) = crate::test_support::world();
@@ -656,8 +661,8 @@ mod tests {
         assert_eq!(format!("{:?}", w.interface()), before);
     }
 
-    /// PlayCutscene: a failed pop (EAX 0) gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651258-0x00651261 the value -0x27F (-639),
-    /// so the script fails; a pop that succeeds gives 0 and the script goes on.
+    /// PlayCutscene: a failed pop (EAX 0) gives `NEG`/`SBB`/`AND`/`ADD` at 0x00651258-0x00651261 the value -0x27F
+    /// (-639), so the script fails; a pop that succeeds gives 0 and the script goes on.
     #[test]
     fn play_cutscene_0x00651240_fails_the_script_on_an_empty_stack() {
         let (result, _) = run_one_argument(PLAY_CUTSCENE, &[]);
@@ -716,9 +721,9 @@ mod tests {
         }
     }
 
-    /// `ForScript_PlayMovie` (0x006DC680): each call plays `audio_categories/ducking/OnMovie` once, with no object and no
-    /// place (`ForScript_PlaySound(path, 0, 0, 0)`, the CALL at 0x006DC6FD), an empty name's call too; a pop that fails
-    /// (0x0065ED02) ends PlayMovie before ForScript_PlayMovie, so no event is played.
+    /// `ForScript_PlayMovie` (0x006DC680): each call plays `audio_categories/ducking/OnMovie` once, with no object and
+    /// no place (`ForScript_PlaySound(path, 0, 0, 0)`, the CALL at 0x006DC6FD), an empty name's call too; a pop that
+    /// fails (0x0065ED02) ends PlayMovie before ForScript_PlayMovie, so no event is played.
     #[test]
     fn play_movie_0x006dc680_plays_the_on_movie_event_once_per_call() {
         let mut w = World::default();
@@ -782,9 +787,9 @@ mod tests {
         assert_eq!(w.game_mode_controller().mode(), GameMode::Movie);
     }
 
-    /// `ForScript_PlayMovie` (0x006DC680, the `JNZ` at 0x006DC6AD): with the movie mode's no-movies byte set (+0x99, the
-    /// constructor's copy of `[DebugOptions] DisableMovies`, 0x006DC62D) nothing is done: no name queued, no mode asked
-    /// for, no ducking event, the byte +0x84 left clear.
+    /// `ForScript_PlayMovie` (0x006DC680, the `JNZ` at 0x006DC6AD): with the movie mode's no-movies byte set (+0x99,
+    /// the constructor's copy of `[DebugOptions] DisableMovies`, 0x006DC62D) nothing is done: no name queued, no mode
+    /// asked for, no ducking event, the byte +0x84 left clear.
     #[test]
     fn play_movie_0x006dc680_does_nothing_with_the_no_movies_byte_set() {
         let mut w = World::default();
@@ -796,9 +801,9 @@ mod tests {
         assert!(!w.interface().movie.active);
     }
 
-    /// `GameModeMovie::PlayStartupMovies` (0x006DC730): with a list and the no-movies byte clear the list's end is to go
-    /// to the start menu (+0x98) and the mode is asked for with no name (the CALL at 0x006DC835); with the byte set, or
-    /// no list, nothing, and the answer false (0x006DC861).
+    /// `GameModeMovie::PlayStartupMovies` (0x006DC730): with a list and the no-movies byte clear the list's end is to
+    /// go to the start menu (+0x98) and the mode is asked for with no name (the CALL at 0x006DC835); with the byte set,
+    /// or no list, nothing, and the answer false (0x006DC861).
     #[test]
     fn play_startup_movies_0x006dc730_asks_for_the_list_unless_the_no_movies_byte_is_set() {
         let list = ["a.bik".to_owned()];
@@ -843,9 +848,9 @@ mod tests {
     }
 
     /// `Store::HandleMessage_OpenStoreMessage` 0x007EB9D0: the `Store` token is bound to each store sent the message,
-    /// unconditionally (`TokenManager::SetObject` at 0x007EBA41 overwrites), so a second store opened replaces the first.
-    /// It asks for the full-screen `Store` GUI at every message (`SetFullScreenGUIMessage("Store")` sent at 0x007EBA9F,
-    /// no test before it): opening the store already bound asks again, still over that store.
+    /// unconditionally (`TokenManager::SetObject` at 0x007EBA41 overwrites), so a second store opened replaces the
+    /// first. It asks for the full-screen `Store` GUI at every message (`SetFullScreenGUIMessage("Store")` sent at
+    /// 0x007EBA9F, no test before it): opening the store already bound asks again, still over that store.
     #[test]
     fn handle_message_open_store_message_0x007eb9d0_binds_the_token_and_asks_each_time() {
         let mut w = World::default();
@@ -879,10 +884,10 @@ mod tests {
         assert_eq!(w.interface().store, Some(store));
     }
 
-    /// An id with no object (`GetObjectById` null, `JZ` at 0x0065A912): OBJECT_INVALID, an id never made and a destroyed
-    /// store open nothing, and the command succeeds. OpenStore answers 0 (`XOR EAX,EAX` at 0x0065A95E) on every path
-    /// past the pop and pushes nothing: the 5 under its argument is all that is left, whether the object was a store or
-    /// not.
+    /// An id with no object (`GetObjectById` null, `JZ` at 0x0065A912): OBJECT_INVALID, an id never made and a
+    /// destroyed store open nothing, and the command succeeds. OpenStore answers 0 (`XOR EAX,EAX` at 0x0065A95E) on
+    /// every path past the pop and pushes nothing: the 5 under its argument is all that is left, whether the object was
+    /// a store or not.
     #[test]
     fn open_store_0x0065a8b0_an_id_with_no_object_opens_nothing() {
         let mut w = World::default();
@@ -911,8 +916,8 @@ mod tests {
         }
     }
 
-    /// A hint host: tables 205, 206 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given here;
-    /// row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
+    /// A hint host: tables 205, 206 and 272, each with rows 1 to 4 whose StrRef (by its column hash alone) is given
+    /// here; row 5 of 205 and of 206 has a StrRef of 0 and row 6 of -1.
     struct Hints;
 
     impl crate::world::game::Data for Hints {
@@ -1096,7 +1101,8 @@ mod tests {
         assert_eq!(w.interface().load_hint, Some(20601));
     }
 
-    /// The command pushes nothing (0x00660FD7); a failed pop of either int fails it (-639, 0x00660F20) and sets nothing.
+    /// The command pushes nothing (0x00660FD7); a failed pop of either int fails it (-639, 0x00660F20) and sets
+    /// nothing.
     #[test]
     fn set_load_hint_0x00660ee0_pushes_nothing_and_fails_a_failed_pop() {
         let mut w = World::default();

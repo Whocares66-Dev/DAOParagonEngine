@@ -1,6 +1,7 @@
-//! The stores' script commands: a store's money, the most it pays for a sale, and its two percentages. Each finds its store
-//! by the object popped (the object's "as a store" cast, slot +0x50, which only a `Store` answers); for anything else a
-//! getter pushes its default and a setter does nothing. The prices they change are [`crate::game::store::Store`]'s.
+//! The stores' script commands: a store's money, the most it pays for a sale, and its two percentages. Each finds its
+//! store by the object popped (the object's "as a store" cast, slot +0x50, which only a `Store` answers); for anything
+//! else a getter pushes its default and a setter does nothing. The prices they change are
+//! [`crate::game::store::Store`]'s.
 
 use crate::game::store::{get, get_mut};
 use crate::scripting::commands::Functions;
@@ -13,11 +14,11 @@ const NO_STORE_COPPER: i32 = -1;
 const NO_STORE_PERCENT: i32 = 100;
 
 impl Functions<'_> {
-    /// GetStoreMoney (448) and SetStoreMoney (449): one handler in the exe (`ScriptCommand::STOREGETMONEY_STORESETMONEY`
-    /// 0x0065A980, registered for both by `InitializeCommands`, 0x00677881 and 0x00677897). It pops the object and
-    /// pushes its store's money, -1 where the object is no store. So SetStoreMoney sets nothing: nMoney is never popped,
-    /// and the script's stack is then two cells off what its compiler expected, as in the exe (whose VM does not check the
-    /// depth). No shipped script calls it.
+    /// GetStoreMoney (448) and SetStoreMoney (449): one handler in the exe
+    /// (`ScriptCommand::STOREGETMONEY_STORESETMONEY` 0x0065A980, registered for both by `InitializeCommands`,
+    /// 0x00677881 and 0x00677897). It pops the object and pushes its store's money, -1 where the object is no store. So
+    /// SetStoreMoney sets nothing: nMoney is never popped, and the script's stack is then two cells off what its
+    /// compiler expected, as in the exe (whose VM does not check the depth). No shipped script calls it.
     pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
@@ -26,8 +27,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the most the store pays for a sale, -1 where
-    /// the object is no store.
+    /// GetStoreMaxBuyPrice (`ScriptCommand::STOREGETMAXBUYPRICE` 0x0065A9F0): the most the store pays for a sale, -1
+    /// where the object is no store.
     pub(crate) fn get_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
@@ -38,8 +39,8 @@ impl Functions<'_> {
 
     /// GetStoreMarkUp (452) and GetStoreMarkDown (313): one handler in the exe
     /// (`ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN` 0x0065AB50, registered for both, 0x006778D9 and 0x00677905).
-    /// It pushes the most the store pays for a sale (+0x478), not either percentage; 100 where the object is no store. No
-    /// shipped script calls either.
+    /// It pushes the most the store pays for a sale (+0x478), not either percentage; 100 where the object is no store.
+    /// No shipped script calls either.
     pub(crate) fn get_store_mark_up_or_down(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
@@ -48,7 +49,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object, then the copper, set as given.
+    /// SetStoreMaxBuyPrice (`ScriptCommand::STORESETMAXBUYPRICE` 0x0065AA60): the object, then the copper, set as
+    /// given.
     pub(crate) fn set_store_max_buy_price(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         let copper = m.pop_int()?;
@@ -131,8 +133,8 @@ mod tests {
         }
     }
 
-    /// For an object that is no store, or no object, the getters push their default: -1 for the money and the limit, 100
-    /// for the mark-up and mark-down.
+    /// For an object that is no store, or no object, the getters push their default: -1 for the money and the limit,
+    /// 100 for the mark-up and mark-down.
     #[test]
     fn the_store_getters_of_a_non_store_or_no_object_push_their_default() {
         let mut s = priced_store();

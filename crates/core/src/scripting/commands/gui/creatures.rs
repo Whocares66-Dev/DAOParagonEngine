@@ -1,4 +1,5 @@
-//! The script commands' handlers of a creature's presentation (EnableWeaponTrail, SetPhysicsController, SetSoundSet, SetLookAtEnabled, CreatePool), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of a creature's presentation (EnableWeaponTrail, SetPhysicsController, SetSoundSet,
+//! SetLookAtEnabled, CreatePool), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::movement;
 use crate::game::combat::is_creature;
@@ -13,10 +14,11 @@ use crate::world::placement;
 impl Functions<'_> {
     // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
     pub(crate) fn enable_weapon_trail(&mut self, m: &mut Machine) -> Result<(), String> {
-        // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has an
-        // animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a first
-        // appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads it:
-        // `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons' trails by it.
+        // EnableWeaponTrail (0x006A01B0): the flag (+0xB6D) is kept, and the weapons told, only where the creature has
+        // an animation base (the virtual 0x60 of its +0x70, tested at 0x006A01C0): one made once at its load for a
+        // first appearance row whose model kind is not 0 (`AnimBase::Create` 0x00A61770, as `SetAppearanceType` reads
+        // it: `Data::model_takes_appearance` answers none for a row with no kind). The host switches its weapons'
+        // trails by it.
         let o = m.pop_object()?;
         let on = m.pop_int()?;
         let data = self.game.tables();
@@ -80,9 +82,10 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_look_at_enabled(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled` 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C).
-        // A case of the creature cast alone (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): any other object falls
-        // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
+        // SetLookAtEnabled(oCreature, bEnabled) (case 0x325 of 0x0066BE50, into `CCCreature::SetLookAtEnabled`
+        // 0x0069EA50): the look-at applies it, on its next update (the byte +0x76C). A case of the creature cast alone
+        // (slot 0x10 at 0x0066BEB8, `JZ` at 0x0066BEC2): any other object falls through to cases that do not take
+        // 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
         if is_creature(self.game.world, o)
@@ -101,14 +104,15 @@ impl Functions<'_> {
         let template = m.stack_pop_resource()?; // StackPopResource, 0x0065991D
         let size = m.pop_int()?; // StackPopInteger, 0x0065994D
         let area = selection::get_controlled_creature_area(self.game.world); // CALL 0x005D6B30 at 0x0065995C
-        let made = area.is_some_and(|area| create::create_pool(self.game.world, area, &template, size)); // CALL 0x00687410 at 0x00659981
+        // CALL 0x00687410 at 0x00659981
+        let made = area.is_some_and(|area| create::create_pool(self.game.world, area, &template, size));
         m.push(Value::Int(made.into())); // StackPushInteger, 0x00659992
         Ok(())
     }
 }
 
-/// `ScriptCommand::CREATEPOOL` (0x006598D0): the template resource and the size popped, the pool asked of the controlled
-/// creature's area (`CCArea::CreatePool` 0x00687410), its answer pushed.
+/// `ScriptCommand::CREATEPOOL` (0x006598D0): the template resource and the size popped, the pool asked of the
+/// controlled creature's area (`CCArea::CreatePool` 0x00687410), its answer pushed.
 #[cfg(test)]
 mod create_pool_tests {
     use crate::gui::GameMode;
@@ -243,8 +247,8 @@ mod tests {
         }
     }
 
-    /// `SetSoundSet` (0x00664350): an object that is no creature (`GetCreatureById` 0x005D58C0 null, `JZ` at 0x006643F5)
-    /// takes nothing.
+    /// `SetSoundSet` (0x00664350): an object that is no creature (`GetCreatureById` 0x005D58C0 null, `JZ` at
+    /// 0x006643F5) takes nothing.
     #[test]
     fn set_sound_set_0x00664350_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, _) = crate::test_support::world();
@@ -342,8 +346,8 @@ mod tests {
     }
 
     /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
-    /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off. The two arguments are popped and nothing pushed:
-    /// the cell beneath them stays.
+    /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off. The two arguments are popped and nothing
+    /// pushed: the cell beneath them stays.
     #[test]
     fn enable_weapon_trail_0x0065e420_gives_a_creature_the_flag_as_a_bool() {
         let (mut w, _) = crate::test_support::world();
@@ -356,7 +360,8 @@ mod tests {
         }
     }
 
-    /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes on.
+    /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes
+    /// on.
     #[test]
     fn enable_weapon_trail_0x0065e420_does_nothing_for_no_creature() {
         let (mut w, area) = crate::test_support::world();

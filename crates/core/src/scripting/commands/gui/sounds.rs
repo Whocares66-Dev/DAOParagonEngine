@@ -1,4 +1,5 @@
-//! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume
+//! state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::is_creature;
 use crate::gui::sound::SoundRequest;
@@ -75,10 +76,10 @@ impl Functions<'_> {
     /// 0x0067C230 and `SetActive` 0x007C2190): the tag and the int popped; each sound object of the tag in the
     /// controlled creature's area (the area's own list, whose objects its load makes: `world::area::add_sound`) given
     /// Active, any non-zero as 1, and played or stopped where that changes it; the same value again restarts nothing.
-    /// Sound objects of other areas are not touched. The playing flag goes with Active here because the audio host makes
-    /// an object's event with the object; in the exe `Play` (0x007C20F0) and `Stop` (0x007C1FF0) change the flag only
-    /// where the object has an event instance (`audio::sound_object::SoundObjectState::set_active`), so an object whose
-    /// event could not be made keeps its flag, which the host's hand-back gives this object at its next tick.
+    /// Sound objects of other areas are not touched. The playing flag goes with Active here because the audio host
+    /// makes an object's event with the object; in the exe `Play` (0x007C20F0) and `Stop` (0x007C1FF0) change the flag
+    /// only where the object has an event instance (`audio::sound_object::SoundObjectState::set_active`), so an object
+    /// whose event could not be made keeps its flag, which the host's hand-back gives this object at its next tick.
     pub(crate) fn activate_sound_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
@@ -97,9 +98,10 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0): the tag and the int popped;
-    /// each music-volume trigger (`CCTriggerAudioMusicVolume`) of the tag in the controlled creature's area given the
-    /// state, unchecked, as its `SetEnterState` (0x00799350) stores it; a trigger of another class is passed over.
+    /// SetMusicVolumeStateByTag (`ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG` 0x0065D1B0): the tag and the int
+    /// popped; each music-volume trigger (`CCTriggerAudioMusicVolume`) of the tag in the controlled creature's area
+    /// given the state, unchecked, as its `SetEnterState` (0x00799350) stores it; a trigger of another class is passed
+    /// over.
     pub(crate) fn set_music_volume_state_by_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
@@ -382,8 +384,8 @@ mod tests {
     }
 
     /// SetMusicVolumeStateByTag's pops fail the script, nothing touched: the tag is popped first, so a top cell that is
-    /// not a string fails it (0x0065D201, -0x27F); the state second, so a cell under the tag that is not an int fails it
-    /// (0x0065D22D).
+    /// not a string fails it (0x0065D201, -0x27F); the state second, so a cell under the tag that is not an int fails
+    /// it (0x0065D22D).
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_a_tag_or_an_int() {
         for ops in [
@@ -465,8 +467,8 @@ mod tests {
         assert_eq!(asked, [a.min(b), a.max(b)]);
     }
 
-    /// The state is stored as popped, unchecked (0x0079935B): negatives and large values, and the same value again, each
-    /// stored and told.
+    /// The state is stored as popped, unchecked (0x0079935B): negatives and large values, and the same value again,
+    /// each stored and told.
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_stores_the_state_unchecked_every_time() {
         for n in [-3, 0, 1000] {

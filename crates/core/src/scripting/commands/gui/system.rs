@@ -1,4 +1,5 @@
-//! The script commands' handlers of the game's settings and platform (ReadIniEntry, the options, the time, the add-ins, the debug console), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of the game's settings and platform (ReadIniEntry, the options, the time, the add-ins,
+//! the debug console), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::script_commands::NOTHING_YET;
 use crate::scripting::commands::Functions;
@@ -8,8 +9,8 @@ use std::sync::Arc;
 
 impl Functions<'_> {
     pub(crate) fn set_zoom_level(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0, 1)
-        // x 2 - 1, which the camera's update takes (camera.rs).
+        // SetZoomLevel (0x00666790; DAOLib dev/CAMERA.md): the explore controller's pending zoom (+0x50), clamp(z, 0,
+        // 1) x 2 - 1, which the camera's update takes (camera.rs).
         let z = m.pop_float()?;
         // 0x006667CC: `TEST AH,0x41` is also true for an unordered compare, so a NaN takes the <= 0 path and stores -1.
         let z = if z.is_nan() { 0.0 } else { z.clamp(0.0, 1.0) };
@@ -17,10 +18,10 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of the commands `NOTHING_YET` lists, which pops `cells` cells and does nothing, but for the three whose
-    /// exe handlers test the call's count (`count`), which pop as those do: TakeScreenshot (0x00653700) four integers and
-    /// a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more than 2 arguments;
-    /// OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
+    /// The handler of the commands `NOTHING_YET` lists, which pops `cells` cells and does nothing, but for the three
+    /// whose exe handlers test the call's count (`count`), which pop as those do: TakeScreenshot (0x00653700) four
+    /// integers and a string for any argument at all; Screenshot (0x0064E7B0) two strings, then an integer for more
+    /// than 2 arguments; OpenJournalPRCTab (0x00666CB0) a string for any argument at all.
     pub(crate) fn take_screenshot(&mut self, m: &mut Machine, command: u16, count: u8) -> Result<(), String> {
         let Some(&(_, cells)) = NOTHING_YET.iter().find(|n| n.0 == command) else {
             return Err(format!("script function {command} is not one NOTHING_YET lists"));
@@ -97,7 +98,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
+    // SetCheatUsedFlag 0x00665890 (ForScript_SetCheatUsedFlag 0x00643570: the save's version struct's field 0x3E87 set
+    // to 1 when the struct has it). Kept here; the host's save writer is to write it (the VERS struct's cheat byte).
     pub(crate) fn set_cheat_used_flag(&mut self) -> Result<(), String> {
         let ui = self.game.world.interface_mut();
         ui.cheat_used = true;
@@ -126,9 +128,12 @@ impl Functions<'_> {
     }
 
     // GetPlayTime: this playthrough's seconds, from the save's time played. `ForScript_GetPlayTime` 0x0069D340 adds
-    // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total can
-    // be up to a second behind this one, which truncates the sum.
-    // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what truncating `play_time` gives.
+    // each call the whole seconds the frame clock has moved since the last call (a truncation per call), so its total
+    // can be up to a second behind this one, which truncates the sum.
+    // GetPlayTime 0x00666B40 (ForScript_GetPlayTime 0x0069D340: the frame clock's whole seconds, the change since its
+    // last reading added to the running total). Each reading's added change telescopes to the clock's whole seconds now
+    // less those at the sample the reset or load took (`World::set_clocks`, `reset_play_time`), which is what
+    // truncating `play_time` gives.
     pub(crate) fn get_play_time(&mut self, m: &mut Machine) -> Result<(), String> {
         m.push(Value::Int(self.game.world.play_time() as i32));
         Ok(())
@@ -201,9 +206,9 @@ impl Functions<'_> {
 
     // StackPushInteger, 0x00653C38
     // IsPRCAvailable (0x0066D930): 1 where the add-in manager lists any add-in (the vector's size over 0x2A4 above 0:
-    // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C, 0x1D0 an
-    // entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon makes no such
-    // connection, so it lists none and only the add-ins count.
+    // 0x0066D97B, `SETG` at 0x0066D97E, answered at 0x0066D9C8..0x0066D9D2), else the online features' list (+0x6D1C,
+    // 0x1D0 an entry: 0x0066D99B..0x0066D9C0). That list is filled over the network by the store's offers; Paragon
+    // makes no such connection, so it lists none and only the add-ins count.
     pub(crate) fn is_prc_available(&mut self, m: &mut Machine) -> Result<(), String> {
         let listed = self.game.tables().addin_count() > 0; // the manager's list, CALL 0x0066D955
         m.push(Value::Int(listed.into())); // StackPushInteger, CALL 0x0066D9DF
@@ -358,8 +363,8 @@ mod tests {
     }
 
     /// The world timer's total seconds (slot +0x14 of ClientExoApp+0xD4, 0x00653C6B) through `_ftol2_sse` (0x00653C6D),
-    /// which truncates: 12.9 s answers 12, under a second 0. No pop between 0x00653C50 and 0x00653C8C: a cell already on
-    /// the stack stays under the pushed seconds.
+    /// which truncates: 12.9 s answers 12, under a second 0. No pop between 0x00653C50 and 0x00653C8C: a cell already
+    /// on the stack stays under the pushed seconds.
     #[test]
     fn get_time_0x00653c50_pushes_the_timers_whole_seconds() {
         let mut w = World::default();
@@ -403,8 +408,8 @@ mod tests {
         assert_eq!(stack, [I(9), Value::Float(1.5), I(42)]);
     }
 
-    /// The count is of whole seconds crossed since the reset's sample (the truncation at 0x0069D355, the change added at
-    /// 0x0069D368): reset at 10.7 s, 10.9 s answers 0 and 11.1 s answers 1.
+    /// The count is of whole seconds crossed since the reset's sample (the truncation at 0x0069D355, the change added
+    /// at 0x0069D368): reset at 10.7 s, 10.9 s answers 0 and 11.1 s answers 1.
     #[test]
     fn get_time_played_second_0x00666b40_counts_whole_seconds_crossed() {
         let mut w = World::default();
@@ -442,7 +447,8 @@ mod tests {
         }
     }
 
-    /// A top cell that is no string (an int, a resource, none) fails the command with -639 (0x00666BE8), nothing pushed.
+    /// A top cell that is no string (an int, a resource, none) fails the command with -639 (0x00666BE8), nothing
+    /// pushed.
     #[test]
     fn buy_download_0x00666b80_fails_the_script_when_the_pop_fails() {
         for cells in [vec![], vec![I(7)], vec![Value::Resource("dlc".into())]] {

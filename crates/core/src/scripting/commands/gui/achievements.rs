@@ -37,16 +37,20 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and their targets are those the offline achievements' initialiser makes of achievements.gda (below).
+    // IncrementAchievementCountByID 0x00651E20 (ForScript_IncrementAchievementCountByID 0x0047EB30: adds to record
+    // `index` (0x124 bytes each) count +0x114 and, once it reaches the record's target +0x110, pins it there and, if
+    // not yet unlocked (+0x10C), unlocks it with `UnlockAchievementByIndex`; a bad index does nothing). The records and
+    // their targets are those the offline achievements' initialiser makes of achievements.gda (below).
     pub(crate) fn increment_achievement_count_by_id(&mut self, m: &mut Machine) -> Result<(), String> {
         let tables = self.game.tables();
         let ui = self.game.world.interface_mut();
         // The threshold is achievements.gda's `UnlockedAt`, which `InitializeOfflineAchievements` 0x00486B80 reads into
-        // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on reaching it the count is held there and, if the
-        // record was not unlocked, it is (`UnlockAchievementByIndex` 0x0047DAC0) and the command answers TRUE; else FALSE.
-        // An id from 0 to the table's largest has a record (the array is sized to the largest id plus one); one with
-        // no row holds the default `Achievement` (target `FIRST_ACHIEVEMENT_TARGET`, count 0, not unlocked), which counts and unlocks as the
-        // rest (the call at 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state.
+        // the record (column 0xE43D219B; 1 where the cell is empty, -1 where it is below 0: `achievement_target`): on
+        // reaching it the count is held there and, if the record was not unlocked, it is (`UnlockAchievementByIndex`
+        // 0x0047DAC0) and the command answers TRUE; else FALSE. An id from 0 to the table's largest has a record (the
+        // array is sized to the largest id plus one); one with no row holds the default `Achievement` (target
+        // `FIRST_ACHIEVEMENT_TARGET`, count 0, not unlocked), which counts and unlocks as the rest (the call at
+        // 0x00651E72). Ids above the largest, or negative, have none: FALSE, no state.
         let id = m.pop_int()?;
         let by = m.pop_int()?;
         let threshold = if achievements::achievement_id(tables, id).is_some() {
@@ -109,7 +113,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online layer on; the answer comes back later by a callback): nothing here, 0.0.
+    // GetOnlineStatistic 0x00652050 (ForScript_GetOnlineStatistic 0x00480980: asks the service, only with the online
+    // layer on; the answer comes back later by a callback): nothing here, 0.0.
     pub(crate) fn get_online_statistic(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_string()?;
         m.pop_int()?;
@@ -128,9 +133,9 @@ mod tests {
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
 
-    /// The one handler (0x00651BE0) for UnlockAchievement and UnlockAchievementByID: a pop that fails (StackPopString at
-    /// 0x00651C35 for a cell that is no string, a resource's included; StackPopInteger at 0x00651C8B for one that is no int;
-    /// either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
+    /// The one handler (0x00651BE0) for UnlockAchievement and UnlockAchievementByID: a pop that fails (StackPopString
+    /// at 0x00651C35 for a cell that is no string, a resource's included; StackPopInteger at 0x00651C8B for one that is
+    /// no int; either on an empty stack) returns -0x27F (-639, 0x00651C4F) and the script fails, before any unlock.
     #[test]
     fn unlock_achievement_0x00651be0_fails_the_script_when_the_pop_fails() {
         use crate::scripting::commands::names::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
@@ -145,8 +150,8 @@ mod tests {
         }
     }
 
-    /// A pop that succeeds ends at `XOR EAX,EAX` (0x00651CC6): 0, nothing pushed, the cell beneath the argument untouched
-    /// and the script going on.
+    /// A pop that succeeds ends at `XOR EAX,EAX` (0x00651CC6): 0, nothing pushed, the cell beneath the argument
+    /// untouched and the script going on.
     #[test]
     fn unlock_achievement_0x00651be0_takes_its_argument_alone_and_goes_on() {
         use crate::scripting::commands::names::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
@@ -160,8 +165,8 @@ mod tests {
         }
     }
 
-    /// GetHasAchievement (0x00651CF0, command 0x275) for a name whose record is not unlocked, or that no record has, pushes 0
-    /// (BL left 0 from 0x00651D23, pushed at 0x00651DD7).
+    /// GetHasAchievement (0x00651CF0, command 0x275) for a name whose record is not unlocked, or that no record has,
+    /// pushes 0 (BL left 0 from 0x00651D23, pushed at 0x00651DD7).
     #[test]
     fn get_has_achievement_0x00651cf0_answers_0_for_a_name_not_unlocked() {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT;
@@ -179,8 +184,8 @@ mod tests {
         assert_eq!(stack, [I(1)]);
     }
 
-    /// GetHasAchievementByID (command 0x25B) pushes the record's unlocked byte (+0x10C, `HasAchievementByIndex` 0x0047A5C0 at
-    /// 0x00651DC2) as 1 or 0.
+    /// GetHasAchievementByID (command 0x25B) pushes the record's unlocked byte (+0x10C, `HasAchievementByIndex`
+    /// 0x0047A5C0 at 0x00651DC2) as 1 or 0.
     #[test]
     fn get_has_achievement_0x00651cf0_by_id_answers_the_records_unlocked_byte() {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT_BY_ID;
@@ -205,9 +210,9 @@ mod tests {
         }
     }
 
-    /// A pop that fails (StackPopString at 0x00651D44 for a cell that is no string, a resource's included; StackPopInteger at
-    /// 0x00651D9D for one that is no int; either on an empty stack) returns -0x27F (-639, 0x00651D5E): the script fails and
-    /// no answer is pushed.
+    /// A pop that fails (StackPopString at 0x00651D44 for a cell that is no string, a resource's included;
+    /// StackPopInteger at 0x00651D9D for one that is no int; either on an empty stack) returns -0x27F (-639,
+    /// 0x00651D5E): the script fails and no answer is pushed.
     #[test]
     fn get_has_achievement_0x00651cf0_fails_the_script_when_the_pop_fails() {
         use crate::scripting::commands::names::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
@@ -242,8 +247,8 @@ mod tests {
         }
     }
 
-    /// GetAchievementCount (0x00666810): the id popped (0x00666833) and the record's count (+0x114, loaded at 0x0066687F)
-    /// pushed as an int (0x00666896), the cell beneath untouched.
+    /// GetAchievementCount (0x00666810): the id popped (0x00666833) and the record's count (+0x114, loaded at
+    /// 0x0066687F) pushed as an int (0x00666896), the cell beneath untouched.
     #[test]
     fn get_achievement_count_0x00666810_pushes_the_records_count() {
         use crate::scripting::commands::names::GET_ACHIEVEMENT_COUNT_BY_ID;

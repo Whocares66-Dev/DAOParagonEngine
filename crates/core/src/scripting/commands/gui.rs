@@ -1,4 +1,5 @@
-//! The interface's script commands: the handlers' files, a family a file (the commands' table is scripting/commands/table.rs).
+//! The interface's script commands: the handlers' files, a family a file (the commands' table is
+//! scripting/commands/table.rs).
 
 mod achievements;
 mod atmosphere;

@@ -1,4 +1,5 @@
-//! The level-up and character generation script commands' handlers (SetAutoLevelUp, GetMaxLevel, StartCharGen, CharGen_ClearAbilityList), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The level-up and character generation script commands' handlers (SetAutoLevelUp, GetMaxLevel, StartCharGen,
+//! CharGen_ClearAbilityList), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::abilities::giving;
 use crate::game::combat::is_creature;
@@ -20,11 +21,11 @@ impl Functions<'_> {
         // SetAutoLevelUp (0x00719B10, DAOLib dev/script_commands/inventory.md): the int as
         // given on the creature's party data (tested at +0x1B4, whose quick bars are here: the hero has it, a creature
         // that left the pool keeps it), which a member of the party pool gets at its join: the pool join
-        // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsureCreatureAbilities at 0x0063A11C makes the data, so on a
-        // first join it does nothing (inventory.md); nothing for a creature without the data.
+        // 0x0063A020 calls SetAutoLevelUp at 0x0063A0C1, before EnsureCreatureAbilities at 0x0063A11C makes the data,
+        // so on a first join it does nothing (inventory.md); nothing for a creature without the data.
         // The handler (0x0066B900): the object, then the int (a cell of another kind fails the command, -639: the jumps
-        // to 0x0066B91E), then the creature by `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B956), so an id the party
-        // data's map still holds after its creature was destroyed changes nothing.
+        // to 0x0066B91E), then the creature by `GetCreatureById` (0x005D58C0, the `JZ` at 0x0066B956), so an id the
+        // party data's map still holds after its creature was destroyed changes nothing.
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B915
         let auto = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066B93C
         let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B94F
@@ -63,9 +64,10 @@ impl Functions<'_> {
         // CharGen_ClearAbilityList (0x0071F160, DAOLib dev/script_commands/spells_combat.md): a creature's abilities
         // of a type removed, by abi_base's AbilityType: 0 for the vectors of talents, spells and skills (1 to 3, the
         // vector of 4 skipped: 0x0071F18B), 1 to 3 that one alone; any other kind nothing (0x0071F17C: the loop
-        // starts and ends at 0). Each vector is emptied from its front by `RemoveAbility(ability, type, 0, 1)` (0x0071EF00,
-        // the call at 0x0071F1D0), the abilities in the order given ([`crate::game::abilities::held`]); the creature must
-        // be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList` (the call at 0x0066A141).
+        // starts and ends at 0). Each vector is emptied from its front by `RemoveAbility(ability, type, 0, 1)`
+        // (0x0071EF00, the call at 0x0071F1D0), the abilities in the order given ([`crate::game::abilities::held`]);
+        // the creature must be a creature (0x0066A126), the vectors emptied by `ForScript_CharGen_ClearAbilityList`
+        // (the call at 0x0066A141).
         let o = m.pop_object()?;
         // CHARGEN_CLEARABILITYLIST 0x0066A0D0: the kind is popped for more than 1 argument alone (`CMP argc,1 / JLE`
         // at 0x0066A106), else 0.
@@ -98,34 +100,36 @@ impl Functions<'_> {
 
     pub(crate) fn start_char_gen(&mut self, m: &mut Machine) -> Result<(), String> {
         // StartCharGen(oCreature, nMode, bImportEnabled) (0x0066B0E0, DAOLib dev/CHARGEN.md): mode 0 publishes the
-        // creature as `CharGenCreature`, gives it to the creation screen (GUI screen 1) and asks for game mode 11 (character
-        // creation); mode 1 gives it to the level-up screen (0x2E). The screens are the host's, which takes the request and
-        // shows the one the mode's enter shows (a creation already made, as PARAGON_NEW_GAME makes one, opens none).
+        // creature as `CharGenCreature`, gives it to the creation screen (GUI screen 1) and asks for game mode 11
+        // (character creation); mode 1 gives it to the level-up screen (0x2E). The screens are the host's, which takes
+        // the request and shows the one the mode's enter shows (a creation already made, as PARAGON_NEW_GAME makes one,
+        // opens none).
         let creature = m.pop_object()?;
         let mode = m.pop_int()?;
         let import_enabled = m.pop_int()? != 0;
-        // Creation (mode 0) is skipped in a run started with the command line's runcutscene (EclipseGame +0x251, `CMP` at
-        // 0x0066B19D), which also sets the byte tested before it (0x0066B18B): DebugOptions' SkipCharGen (ClientOptions
-        // +0x5F4, the options at +0x57C and the attribute at their +0x78, registered 0 by 0x006F8A80 at 0x006F8EB9), set to
-        // 1 by the options' load under +0x251 (0x005E66C5). The whole test is `mode != 0 || (+0x250 == 0 && !SkipCharGen
-        // && +0x251 == 0)`. Left: that byte as DragonAge.ini's [DebugOptions] SkipCharGen gives it (registered false;
-        // Paragon keeps DebugOptions at their registered values), and the first test, EclipseGame +0x250 (0x0066B173),
-        // the `capturemovie` start's, which Paragon has not.
+        // Creation (mode 0) is skipped in a run started with the command line's runcutscene (EclipseGame +0x251, `CMP`
+        // at 0x0066B19D), which also sets the byte tested before it (0x0066B18B): DebugOptions' SkipCharGen
+        // (ClientOptions +0x5F4, the options at +0x57C and the attribute at their +0x78, registered 0 by 0x006F8A80 at
+        // 0x006F8EB9), set to 1 by the options' load under +0x251 (0x005E66C5). The whole test is `mode != 0 || (+0x250
+        // == 0 && !SkipCharGen && +0x251 == 0)`. Left: that byte as DragonAge.ini's [DebugOptions] SkipCharGen gives it
+        // (registered false; Paragon keeps DebugOptions at their registered values), and the first test, EclipseGame
+        // +0x250 (0x0066B173), the `capturemovie` start's, which Paragon has not.
         if mode == 0 && self.game.tables().run_cutscene_launch() {
             return Ok(());
         }
-        // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
-        // alone), so no screen is asked for and no import flag stored.
+        // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a
+        // creature alone), so no screen is asked for and no import flag stored.
         if !is_creature(self.game.world, creature) {
             return Ok(());
         }
-        // A level-up of a creature whose auto level-up is on (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0 at 0x0066B1E3,
-        // 0 without party data) is sent AutoLevelUpMessage (0x0064DC30) to the "GUILevelUp" token's object, the level-up
-        // screen, whose handler (`GUICharGenBase::HandleMessage_AutoLevelUpMessage` 0x007FCF60) delivers CHARGEN_AUTOLEVEL
-        // to the module at once, inside this command (`Messages::Send` 0x004D20C0 at 0x0066B22C). Then it ends (the jump at
-        // 0x0066B2C2): no screen and no mode. For the party's hero (0x0066B253) the exe then records the story so far
-        // (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, through the app's save game, which it always has), after the
-        // online telemetry ('GAME' 'LAUT', 0x0047D4D0), which Paragon does not send (no online service).
+        // A level-up of a creature whose auto level-up is on (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0 at
+        // 0x0066B1E3, 0 without party data) is sent AutoLevelUpMessage (0x0064DC30) to the "GUILevelUp" token's object,
+        // the level-up screen, whose handler (`GUICharGenBase::HandleMessage_AutoLevelUpMessage` 0x007FCF60) delivers
+        // CHARGEN_AUTOLEVEL to the module at once, inside this command (`Messages::Send` 0x004D20C0 at 0x0066B22C).
+        // Then it ends (the jump at 0x0066B2C2): no screen and no mode. For the party's hero (0x0066B253) the exe then
+        // records the story so far (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, through the app's save game, which
+        // it always has), after the online telemetry ('GAME' 'LAUT', 0x0047D4D0), which Paragon does not send (no
+        // online service).
         let auto = mode == 1
             && self
                 .game
@@ -150,17 +154,19 @@ impl Functions<'_> {
         }
         self.game.world.interface_mut().start_chargen = Some((creature, mode));
         self.game.print(format!("gui: character creation, mode {mode}"));
-        // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at 0x0066B377), for any
-        // mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the CALL at 0x0066B38D): it
-        // goes on the controller's stack and is taken where the mode allows (`World::takes_request_now`).
+        // The mode's level-up byte (+0x84) is whether this is a level-up (`SETZ CL` at 0x0066B374, stored at
+        // 0x0066B377), for any mode, then character creation's mode asked for, unforced (`SetGameMode(0xB, 0, 0)`, the
+        // CALL at 0x0066B38D): it goes on the controller's stack and is taken where the mode allows
+        // (`World::takes_request_now`).
         self.game.world.interface_mut().chargen.level_up = mode == 1;
         self.game.world.set_game_mode(GameMode::CharGen, false);
         Ok(())
     }
 
     pub(crate) fn set_can_level_up(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // SetCanLevelUp (0x00662EA0): the flag argument is popped (where the call has it: `Functions::call`) and unused; the creature's flag (+0xB84, GetCanLevelUp and
-        // the quickbar's PortraitLevelUp) is worked out from its points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
+        // SetCanLevelUp (0x00662EA0): the flag argument is popped (where the call has it, below) and
+        // unused; the creature's flag (+0xB84, GetCanLevelUp and the quickbar's PortraitLevelUp) is worked out from its
+        // points by `CCCreature::UpdateCanLevelUp` (0x006ACA10).
         let o = m.pop_object()?;
         // SETCANLEVELUP 0x00662EA0 (registered as 0x2F8: `00679063 PUSH 0x662ea0 / PUSH 0x2f8 / CALL 0x0064dd40`, at
         // 0x00679068): `00662ec5 CMP dword ptr [ESP+0xc],0x2 / JL 0x00662ee0`.
@@ -179,7 +185,8 @@ impl Functions<'_> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
         let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B8CA
         let ui = self.game.world.interface();
-        m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
+        // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
+        m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into()));
         Ok(())
     }
 
@@ -272,7 +279,8 @@ mod tests {
         assert_eq!(get_can_level_up_run(&mut w, O(not)), (true, vec![I(5), I(0)]));
     }
 
-    /// The command reads the stored byte: points spent are seen only after the flag is worked out again (SetCanLevelUp).
+    /// The command reads the stored byte: points spent are seen only after the flag is worked out again
+    /// (SetCanLevelUp).
     #[test]
     fn get_can_level_up_0x0066b8a0_reads_the_stored_flag_not_the_points() {
         let (mut w, area) = crate::test_support::world();
@@ -283,8 +291,8 @@ mod tests {
         assert_eq!(get_can_level_up_run(&mut w, O(c)).1, [I(5), I(0)]);
     }
 
-    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B8D1): 0 (ESI zeroed at 0x0066B8C8) for a placeable, an id with
-    /// no object, OBJECT_INVALID and a creature destroyed after its flag was set.
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B8D1): 0 (ESI zeroed at 0x0066B8C8) for a placeable, an id
+    /// with no object, OBJECT_INVALID and a creature destroyed after its flag was set.
     #[test]
     fn get_can_level_up_0x0066b8a0_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
@@ -393,8 +401,8 @@ mod tests {
     }
 
     /// ForScript_SetAutoLevelUp (CALL 0x00719B10 at 0x0066B96E): the int as given on the party data, read back by
-    /// GetAutoLevelUp; a later call replaces it. `XOR EAX,EAX` at 0x0066B973: 0 answered, nothing pushed, the cell below
-    /// the arguments kept.
+    /// GetAutoLevelUp; a later call replaces it. `XOR EAX,EAX` at 0x0066B973: 0 answered, nothing pushed, the cell
+    /// below the arguments kept.
     #[test]
     fn set_auto_level_up_0x0066b900_stores_the_int_as_given() {
         let (mut w, area) = crate::test_support::world();
@@ -448,8 +456,8 @@ mod tests {
     }
 
     /// `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0, CALL at 0x0066B9CC): a creature with party data answers its value
-    /// as set, whatever int it is; one never set answers 0. One cell popped, one int pushed: the 5 below the argument is
-    /// kept.
+    /// as set, whatever int it is; one never set answers 0. One cell popped, one int pushed: the 5 below the argument
+    /// is kept.
     #[test]
     fn get_auto_level_up_0x0066b980_answers_the_party_datas_value() {
         let (mut w, area) = crate::test_support::world();

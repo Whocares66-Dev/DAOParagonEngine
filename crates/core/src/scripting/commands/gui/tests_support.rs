@@ -27,7 +27,8 @@ pub(crate) mod tests {
         (ran.ok(), ran.stack, ran.printed)
     }
 
-    /// `command` run over the cells `cells` (the last on top) with one argument: the run's result and the stack it leaves.
+    /// `command` run over the cells `cells` (the last on top) with one argument: the run's result and the stack it
+    /// leaves.
     pub(crate) fn run_one_argument(command: u16, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
         run_one_argument_in(&mut World::default(), command, cells)
     }

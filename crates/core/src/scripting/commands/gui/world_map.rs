@@ -14,8 +14,8 @@ impl Functions<'_> {
         Some(self.game.world.world_map_mut())
     }
 
-    /// `SetWorldMapLocationStatus(pin, status[, suppress flash])` (0x0066DC90 over `MapLocation::SetStatus` 0x0066DA00):
-    /// the flag is popped only for more than two arguments (0x0066DCD2), else no suppression.
+    /// `SetWorldMapLocationStatus(pin, status[, suppress flash])` (0x0066DC90 over `MapLocation::SetStatus`
+    /// 0x0066DA00): the flag is popped only for more than two arguments (0x0066DCD2), else no suppression.
     pub(crate) fn set_world_map_location_status(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let pin = m.pop_object()?;
         let status = m.pop_int()?;
@@ -60,8 +60,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `SetWorldMapLocationLocName(pin, strref)` (0x006651C0): the object popped first, the int second; the int's bits are
-    /// the string id (`LocString::LocString` 0x004D1C70 takes it unsigned), so a negative one is that id.
+    /// `SetWorldMapLocationLocName(pin, strref)` (0x006651C0): the object popped first, the int second; the int's bits
+    /// are the string id (`LocString::LocString` 0x004D1C70 takes it unsigned), so a negative one is that id.
     pub(crate) fn set_world_map_location_loc_name(&mut self, m: &mut Machine) -> Result<(), String> {
         let pin = m.pop_object()?;
         let id = m.pop_int()?;
@@ -69,8 +69,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// `WorldMapStartTravelling(area, waypoint[, start pin])` (0x00665060): the start pin is popped only for more than two
-    /// arguments (0x006650FF) and taken where it is a pin (`GetMapLocationById` 0x005D5A50).
+    /// `WorldMapStartTravelling(area, waypoint[, start pin])` (0x00665060): the start pin is popped only for more than
+    /// two arguments (0x006650FF) and taken where it is a pin (`GetMapLocationById` 0x005D5A50).
     pub(crate) fn world_map_start_travelling(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_string()?;
         let waypoint = m.pop_string()?;

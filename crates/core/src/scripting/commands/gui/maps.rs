@@ -1,4 +1,5 @@
-//! The map script commands' handlers (the area map's pins and patches, RevealCurrentMap, OpenFadeMap, SetLocName), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The map script commands' handlers (the area map's pins and patches, RevealCurrentMap, OpenFadeMap, SetLocName), each
+//! a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::selection;
 use crate::gui::panels::openers;
@@ -9,8 +10,8 @@ use crate::scripting::value::Value;
 impl Functions<'_> {
     // RevealCurrentMap 0x00665030 (the interface records the area; the host fills the bitmap).
     pub(crate) fn reveal_current_map(&mut self) -> Result<(), String> {
-        // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF; nothing
-        // without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
+        // RevealCurrentMap (0x00665030): the explored-map bitmap of the controlled creature's area filled with 0xFF;
+        // nothing without a controlled creature (the host owns the bitmap and the minimap refresh 0x007C9D70).
         // `GetControlledCreatureArea` CALL 0x00665036, JZ at 0x0066503D: no area of the controlled creature, nothing.
         if let Some(area) = selection::get_controlled_creature_area(self.game.world)
             && !self.game.world.interface().revealed_maps.contains(&area)
@@ -37,8 +38,8 @@ impl Functions<'_> {
         // SetLocName (0x00664440, DAOLib dev/script_commands/bio_appearance.md): the object's
         // name attribute (+0xD4) given the string id with its text empty, so a name SetName
         // gave it is gone; the strref is not checked. Nothing for no object. GetNameStrref (838,
-        // 0x00669370) reads the dword at +4 of the +0xD4 attribute, the strref of the same attribute (SetLocName's slot +0x130, 0x00699F80, writes
-        // the name attribute at object+0xD4: DAOLib bio_appearance.md, checked).
+        // 0x00669370) reads the dword at +4 of the +0xD4 attribute, the strref of the same attribute (SetLocName's slot
+        // +0x130, 0x00699F80, writes the name attribute at object+0xD4: DAOLib bio_appearance.md, checked).
         let o = m.pop_object()?;
         let id = m.pop_int()?;
         if let Some(x) = self.game.world.get_mut(o) {
@@ -50,9 +51,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn set_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetMapPinState (0x0065ED90, `CCWayPoint::ForScript_SetMapPinState` 0x007C4930, DAOLib dev/script_commands/waypatches.md): a
-        // waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint, nothing.
-        // Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
+        // SetMapPinState (0x0065ED90, `CCWayPoint::ForScript_SetMapPinState` 0x007C4930, DAOLib
+        // dev/script_commands/waypatches.md): a waypoint's MapNoteEnabled, any non-zero as 1; anything not a waypoint,
+        // nothing. Whether the map shows it (the engine's shown-pins list: HasMapNote set, in the
         // player's area) is the map's to judge.
         let pin = m.pop_object()?;
         let on = m.pop_int()? != 0;
@@ -64,8 +65,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_map_pin_state(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled (+0x444) as its load or SetMapPinState
-        // left it, 0 as made; -1 for anything not a waypoint.
+        // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled (+0x444) as its load or
+        // SetMapPinState left it, 0 as made; -1 for anything not a waypoint.
         let pin = m.pop_object()?;
         let v = match self.game.world.waypoint(pin) {
             None => -1,
@@ -147,8 +148,8 @@ mod tests {
     }
 
     /// `CCModule::ForScript_LinkAreaMiniMaps` 0x00602AF0 answers TRUE (`MOV AL, 1` at 0x00602B4E), which the command
-    /// pushes for the script (0x0065F884) on every success, a repeat included; the two strings alone are popped, the one
-    /// int pushed above the cell beneath.
+    /// pushes for the script (0x0065F884) on every success, a repeat included; the two strings alone are popped, the
+    /// one int pushed above the cell beneath.
     #[test]
     fn link_area_mini_maps_0x00602af0_answers_true() {
         let mut w = World::default();
@@ -176,8 +177,8 @@ mod tests {
         }
     }
 
-    /// A world whose hero (the controlled creature) stands in an area, and a waypoint there with a map note (+0x440) and
-    /// MapNoteEnabled (+0x444) as given.
+    /// A world whose hero (the controlled creature) stands in an area, and a waypoint there with a map note (+0x440)
+    /// and MapNoteEnabled (+0x444) as given.
     fn pin_world(enabled: bool) -> (World, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
@@ -216,8 +217,8 @@ mod tests {
         }
     }
 
-    /// `SETNZ CL` at 0x0065EDE6 into +0x444 (0x007C4934): any non-zero as 1, 0 as 0, so the note turns off as well as on.
-    /// `XOR EAX,EAX` at 0x0065EDF1: 0, nothing pushed, the cell beneath the two arguments untouched.
+    /// `SETNZ CL` at 0x0065EDE6 into +0x444 (0x007C4934): any non-zero as 1, 0 as 0, so the note turns off as well as
+    /// on. `XOR EAX,EAX` at 0x0065EDF1: 0, nothing pushed, the cell beneath the two arguments untouched.
     #[test]
     fn set_map_pin_state_0x0065ed90_stores_the_flag_as_a_bool() {
         let (mut w, pin) = pin_world(false);
@@ -230,8 +231,8 @@ mod tests {
         }
     }
 
-    /// `UpdateMapNoteList` (CALL 0x007C4370 at 0x007C493A): a noted waypoint in the controlled area joins the list as it
-    /// is enabled and leaves it as it is disabled.
+    /// `UpdateMapNoteList` (CALL 0x007C4370 at 0x007C493A): a noted waypoint in the controlled area joins the list as
+    /// it is enabled and leaves it as it is disabled.
     #[test]
     fn set_map_pin_state_0x0065ed90_updates_the_map_note_list() {
         let (mut w, pin) = pin_world(false);
@@ -243,7 +244,8 @@ mod tests {
     }
 
     /// `ForScript_SetMapPinState` (0x007C4930) writes the flag alone; `UpdateMapNoteList` (0x007C4370) still asks for a
-    /// map note (+0x440) and the controlled creature's area, so an enabled pin without a note or elsewhere is not listed.
+    /// map note (+0x440) and the controlled creature's area, so an enabled pin without a note or elsewhere is not
+    /// listed.
     #[test]
     fn for_script_set_map_pin_state_0x007c4930_lists_only_what_update_map_note_list_admits() {
         let (mut w, noteless) = pin_world(false);
@@ -346,8 +348,8 @@ mod tests {
         assert_eq!(name_strref(&mut w, c), [I(77)], "a second call replaces the first");
     }
 
-    /// 0x00664440: the LocString is built with empty text (`LocString::LocString` 0x004D1C70), so a name SetName gave is
-    /// gone.
+    /// 0x00664440: the LocString is built with empty text (`LocString::LocString` 0x004D1C70), so a name SetName gave
+    /// is gone.
     #[test]
     fn set_loc_name_0x00664440_clears_the_name_set_name_gave() {
         let (mut w, area) = crate::test_support::world();
@@ -360,8 +362,8 @@ mod tests {
         assert_ne!(call(&mut w, hero, GET_NAME, &[O(c)]), [st("Rex")]);
     }
 
-    /// 0x00664440 looks the id up with `GetObjectById` (0x005D5BE0), any object, and the slot is CCObject's: a placeable
-    /// and a waypoint take the name as a creature does.
+    /// 0x00664440 looks the id up with `GetObjectById` (0x005D5BE0), any object, and the slot is CCObject's: a
+    /// placeable and a waypoint take the name as a creature does.
     #[test]
     fn set_loc_name_0x00664440_names_any_kind_of_object() {
         let (mut w, area) = crate::test_support::world();
@@ -372,8 +374,8 @@ mod tests {
         }
     }
 
-    /// 0x00664440 passes the int to the LocString as it is (0x006644BC..0x006644C5, no compare): 0, a negative id and one
-    /// no talk table has are all stored.
+    /// 0x00664440 passes the int to the LocString as it is (0x006644BC..0x006644C5, no compare): 0, a negative id and
+    /// one no talk table has are all stored.
     #[test]
     fn set_loc_name_0x00664440_does_not_check_the_strref() {
         let (mut w, area) = crate::test_support::world();

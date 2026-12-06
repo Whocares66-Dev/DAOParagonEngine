@@ -1,4 +1,5 @@
-//! The quickbar script commands' handlers (SetQuickslot, GetQuickslot, SetQuickslotBar, LockQuickslotBar), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The quickbar script commands' handlers (SetQuickslot, GetQuickslot, SetQuickslotBar, LockQuickslotBar), each a slot
+//! of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::quickbar::{QUICKBARS, set_quickslot};
 use crate::scripting::commands::Functions;

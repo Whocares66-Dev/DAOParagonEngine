@@ -1,4 +1,5 @@
-//! The message script commands' handlers (the floaty, portrait and status messages, ShowPopup, the notifications), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The message script commands' handlers (the floaty, portrait and status messages, ShowPopup, the notifications), each
+//! a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::is_creature;
 use crate::gui::views::Invoke;
@@ -30,9 +31,8 @@ impl Functions<'_> {
 
     pub(crate) fn show_area_unlocked_notification(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // ShowAreaUnlockedNotification (0x00663BD0 over `ForScript_ShowAreaUnlockedNotification` 0x00629360): a type 10
-        // notification with the area name and the image as given (no lookup). A cell that is no string fails the command
-        // (-639, the jumps to 0x00663C30); the image is popped only for more than 1 argument (`Functions::call` puts ""
-        // under a shorter call, 0x00663C5A).
+        // notification with the area name and the image as given (no lookup). A cell that is no string fails the
+        // command (-639, the jumps to 0x00663C30).
         let text = m.pop_string()?.to_string(); // StackPopString, CALL 0x00A2F4C0 at 0x00663C27
         // SHOWAREAUNLOCKEDNOTIFICATION 0x00663BD0 (command 723): the image is popped for more than 1 argument alone
         // (`00663c55 CMP argc,1 / JLE 0x00663c70`), else it stays the empty string (constructed at 0x00663C12).
@@ -68,16 +68,16 @@ impl Functions<'_> {
 
     pub(crate) fn display_floaty_message(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // DisplayFloatyMessage (oCreature, sMessage, nStyle, nColour, nDuration), 0x00662180: popped in that
-        // order, the duration only with five arguments (0.0 else, 0x006621C8: `Functions::call` puts it under a shorter
-        // call; the compiler always pushes five). A failed pop fails the command (-639, 0x006621FF). The object resolved
-        // (0x00662281), the 50 m range (0x007C4AE0) and the object's handler are `FloatyLayer::requests_taken`'s
-        // (`FloatyRequest`).
+        // order (the compiler always pushes five). A failed pop fails the command (-639, 0x006621FF). The object
+        // resolved (0x00662281), the 50 m range (0x007C4AE0) and the object's handler are
+        // `FloatyLayer::requests_taken`'s (`FloatyRequest`).
         let object = m.pop_object()?;
         let text = m.pop_string()?;
         let style = m.pop_int()?;
         let colour = m.pop_int()? as u32;
         // DisplayFloatyMessage 744 (`ScriptCommand::DISPLAYFLOATYMESSAGE` 0x00662180): the duration is popped for more
-        // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at 0x006621C8).
+        // than 4 arguments alone (`00662258 CMP argc,4 / JLE`), else it stays 0.0 (`FLDZ` 0x006621C0, stored at
+        // 0x006621C8).
         let duration = if args > 4 { m.pop_float()? } else { 0.0 };
         self.game.print(format!("floaty: {text}"));
         let ui = self.game.world.interface_mut();
@@ -95,9 +95,9 @@ impl Functions<'_> {
     pub(crate) fn display_portrait_message(&mut self, m: &mut Machine) -> Result<(), String> {
         // DisplayPortraitMessage (oPlayerCreature, sMessage, nColour), 0x00661F40: the message "<object id> <colour>
         // <text>" (the id and the colour in decimal) sent as an InvokeCallbackMessage for the movie "Portraits" and
-        // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`), whose
-        // handler runs it with the rest of the line as its one string argument (the GUI system's InvokeCallback handler; the host reads
-        // the `Invoke` told).
+        // `SharedLibrary.Portrait.DisplayPortraitMessage` (0x00662050) to the GUI system (`[ClientExoApp+0x158]`),
+        // whose handler runs it with the rest of the line as its one string argument (the GUI system's InvokeCallback
+        // handler; the host reads the `Invoke` told).
         let object = m.pop_object()?;
         let text = m.pop_string()?;
         let colour = m.pop_int()?; // StackPopInteger, called at 0x00662008

@@ -1,4 +1,5 @@
-//! The training and tutorial script commands' handlers (BeginTrainingStep, HighlightGuiElement, SetTrainingMode, ShowTutorial), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The training and tutorial script commands' handlers (BeginTrainingStep, HighlightGuiElement, SetTrainingMode,
+//! ShowTutorial), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::gui::GUI_HIGHLIGHTS;
 use crate::scripting::commands::Functions;
@@ -7,11 +8,11 @@ use crate::scripting::machine::Machine;
 impl Functions<'_> {
     pub(crate) fn begin_training_step(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginTrainingStep (0x00663760 over 0x00693190): the step, the event the tutorial waits for and its argument
-        // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the argument
-        // 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command (-639, the
-        // jumps to 0x00663777); the argument is popped only for more than 2 arguments (`Functions::call` puts a 0 under a
-        // shorter call). The step is stored only with a module (`GetModule` 0x005D4FC0 null, the jump at 0x006637C8:
-        // nothing); the control's own null test (0x006637DC) is left: the control is a value of the world's interface.
+        // (0 for any), kept where TutorialControl::send_event reads them (0x00693290: an event of the type, and the
+        // argument 0 or equal), then every GUI highlight cleared (0x0060EAE0). A cell that is no int fails the command
+        // (-639, the jumps to 0x00663777). The step is stored only with a module (`GetModule` 0x005D4FC0 null, the jump
+        // at 0x006637C8: nothing); the control's own null test (0x006637DC) is left: the control is a value of the
+        // world's interface.
         let step = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066376E
         let kind = m.pop_int()?; // StackPopInteger at 0x0066378D
         // BeginTrainingStep (0x00663760): the event argument is popped only for more than 2 arguments, else it is 0
@@ -31,8 +32,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn highlight_gui_element(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // HighlightGuiElement (0x00663D30 over 0x0060EA60): the element's on flag and argument, for an element below the
-        // array's count (unsigned); never turned off by this command.
+        // HighlightGuiElement (0x00663D30 over 0x0060EA60): the element's on flag and argument, for an element below
+        // the array's count (unsigned); never turned off by this command.
         let element = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         // HighlightGuiElement (0x00663D30): the argument is popped only for more than 1 argument, else it is 0
         // (`00663d5e JLE 0x00663d73` after `CMP argc,1` at 0x00663d52, the local zeroed at 0x00663d57).
@@ -105,7 +106,8 @@ mod tests {
         command_between(w, HIGHLIGHT_GUI_ELEMENT, cells, args, after)
     }
 
-    /// `BeginTrainingStep` (0x00663760) with three arguments: a cell that is no int fails the command and stores nothing.
+    /// `BeginTrainingStep` (0x00663760) with three arguments: a cell that is no int fails the command and stores
+    /// nothing.
     #[test]
     fn begin_training_step_0x00663760_fails_on_a_cell_that_is_no_int() {
         let rows = [
@@ -251,10 +253,10 @@ mod tests {
         }
     }
 
-    /// `SetGuiHighlight` (0x0060EA60): an index below the array's count (`JNC` at 0x0060EA87) has its `Highlight` set to
-    /// the flag, which `HighlightGuiElement` passes as true (`PUSH 0x1` at 0x00663D8B), and its `HighlightArg` to the
-    /// argument. `HighlightGuiElement` reaches every slot of the gui's array, which the constructor (0x00613B40) makes
-    /// 0x20 long: the last, 0x1F, is set.
+    /// `SetGuiHighlight` (0x0060EA60): an index below the array's count (`JNC` at 0x0060EA87) has its `Highlight` set
+    /// to the flag, which `HighlightGuiElement` passes as true (`PUSH 0x1` at 0x00663D8B), and its `HighlightArg` to
+    /// the argument. `HighlightGuiElement` reaches every slot of the gui's array, which the constructor (0x00613B40)
+    /// makes 0x20 long: the last, 0x1F, is set.
     #[test]
     fn set_gui_highlight_0x0060ea60_turns_an_in_range_slot_on_with_its_argument() {
         /// Fixture: the last of the array's 0x20 slots.
@@ -280,8 +282,8 @@ mod tests {
         }
     }
 
-    /// `SetGuiHighlight` (0x0060EA60): an index at the count or past it, compared unsigned (`JNC` at 0x0060EA87), writes
-    /// nothing, a negative one included.
+    /// `SetGuiHighlight` (0x0060EA60): an index at the count or past it, compared unsigned (`JNC` at 0x0060EA87),
+    /// writes nothing, a negative one included.
     #[test]
     fn set_gui_highlight_0x0060ea60_writes_nothing_past_the_count_or_for_a_negative_index() {
         let (mut w, _) = crate::test_support::world();
@@ -320,8 +322,8 @@ mod tests {
         assert_eq!(w.interface().gui_highlights, [None; GUI_HIGHLIGHTS]);
     }
 
-    /// `ForScript_SetTrainingMode` (0x00692E90): the same mode again returns before the ending's branch (0x00693064), so
-    /// `SetAllGuiHighlights` is not called and the highlights stay.
+    /// `ForScript_SetTrainingMode` (0x00692E90): the same mode again returns before the ending's branch (0x00693064),
+    /// so `SetAllGuiHighlights` is not called and the highlights stay.
     #[test]
     fn set_all_gui_highlights_0x0060eae0_not_called_for_the_same_training_mode() {
         let (mut w, _) = crate::test_support::world();
@@ -357,8 +359,8 @@ mod tests {
     }
 
     /// A failed pop (EAX 0: the stack empty, or a top cell that is no int) gives `NEG`/`SBB`/`AND`/`ADD` at
-    /// 0x00651798-0x006517A1 the value -0x27F (-639), so the script fails; an int popped gives 0 and the script goes on.
-    /// `StackPopInteger` (CALL 0x00A2F3C0 at 0x00651793) takes the one int off the top; the cell beneath it stays.
+    /// 0x00651798-0x006517A1 the value -0x27F (-639), so the script fails; an int popped gives 0 and the script goes
+    /// on. `StackPopInteger` (CALL 0x00A2F3C0 at 0x00651793) takes the one int off the top; the cell beneath it stays.
     #[test]
     fn show_tutorial_0x00651780_fails_the_script_when_no_int_is_popped() {
         assert!(run_one_argument(SHOW_TUTORIAL, &[]).0.is_err());
