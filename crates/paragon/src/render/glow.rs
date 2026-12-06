@@ -134,10 +134,7 @@ fn hover(
         glow.hover
     };
     if w.game_mode_controller().mode().is_explore_or_combat() {
-        let cursor = match *under {
-            UnderCursor::Object(id) => Some(id),
-            _ => None,
-        };
+        let cursor = under.object();
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         paragon_core::world::interact::update_hover_object(w, Some(&data), selected, before, cursor, over.over)
     } else {
