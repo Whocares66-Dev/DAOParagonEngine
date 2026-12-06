@@ -1207,18 +1207,15 @@ mod tests {
         assert_eq!(stage.camera.view().0, target_of(stage.position, 0, None).unwrap().place);
     }
 
-    /// 0x007B38F7: every `UpdateCamera` stores `s_pitchDegrees` at +0x164 first, whichever preset it is for.
+    /// 0x007B38F7: every `UpdateCamera` stores `s_pitchDegrees` at +0x164 first, whichever preset it is for. 0x007B397F
+    /// and 0x007B3E97: both presets' orientation (+0x1B0) is `FromYawPitchRoll(s_yawDegrees, pitch, 0)`.
     #[test]
-    fn update_camera_0x007b38a0_sets_the_pitch_back_first() {
+    fn update_camera_0x007b38a0_sets_the_pitch_back_first_and_orients_both_presets() {
         let mut stage = doll();
         stage.camera.pitch = 5.0;
         assert!(stage.update_camera(None));
         assert_eq!(stage.camera.pitch, PITCH);
-    }
 
-    /// 0x007B397F and 0x007B3E97: both presets' orientation (+0x1B0) is `FromYawPitchRoll(s_yawDegrees, pitch, 0)`.
-    #[test]
-    fn update_camera_0x007b38a0_orients_both_presets_by_the_yaw_and_the_pitch() {
         let expect = Quat::from_yaw_pitch_roll(YAW, PITCH, 0.0);
         assert_eq!(target_of(mark(), 0, None).unwrap().orientation, expect);
         assert_eq!(
@@ -1300,19 +1297,15 @@ mod tests {
     }
 
     /// 0x007B38A0, the head's branch: the camera's x and y start from the paperdoll's own place (+0x130 copied to +0x180);
-    /// only its height is the head's. A head off the figure's mark moves the pivot, not the camera across the floor.
+    /// only its height is the head's. A head off the figure's mark moves the pivot, not the camera across the floor. The
+    /// branch leaves at once with no creature, after the pitch is set back; the body's needs none in character creation.
     #[test]
-    fn the_head_presets_camera_keeps_the_paperdolls_own_x_and_y() {
+    fn the_head_presets_camera_keeps_the_paperdolls_own_x_and_y_and_needs_a_creature() {
         let over = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap();
         let aside = target_of(mark(), 1, Some(Vec3::new(1.3, 1.8, 2.4))).unwrap();
         assert_eq!(aside.place, over.place);
         assert_eq!(aside.pivot, Vec3::new(1.3, 1.8, 2.4));
-    }
 
-    /// 0x007B38A0: the head's branch leaves at once with no creature, after the pitch is set back; the body's needs none
-    /// in character creation.
-    #[test]
-    fn the_head_preset_with_no_creature_leaves_the_camera_as_it_was() {
         let mut stage = doll();
         assert!(stage.update_camera(None), "the body's preset needs no creature");
         let before = stage.camera.view();
@@ -1322,30 +1315,6 @@ mod tests {
         assert_eq!(stage.camera.view(), before);
         assert!(!stage.camera.blending());
         assert_eq!(stage.camera.pitch, PITCH);
-    }
-
-    #[test]
-    fn the_first_camera_is_put_at_once_and_a_later_one_blends_from_the_current_place() {
-        let mut cam = PaperdollCamera::default();
-        let body = target_of(mark(), 0, None).unwrap();
-        cam.set_camera_target(body);
-        assert_eq!(cam.view().0, body.place);
-        assert!((cam.rig.fov - FOV).abs() < 1e-6);
-        let head = target_of(mark(), 1, Some(Vec3::new(1.0, 2.0, 2.4))).unwrap();
-        cam.set_camera_target(head);
-        assert_eq!(cam.view().0, body.place, "a new preset leaves the camera where it is");
-        // Update 0x007B4BB0: the first step's fraction is dt / 4, from the current place.
-        cam.update(1.0);
-        let expect = body.place.lerp(head.place, 0.25);
-        assert!(near(cam.view().0, expect, 1e-5));
-        // The next step lerps from there at 2 / 4: faster than a lerp from the start would be.
-        cam.update(1.0);
-        let expect = expect.lerp(head.place, 0.5);
-        assert!(near(cam.view().0, expect, 1e-5));
-        // Past 4 seconds it is the target and the blend is over.
-        cam.update(2.5);
-        assert_eq!(cam.view().0, head.place);
-        assert!(cam.blending.is_none());
     }
 
     #[test]
@@ -1383,25 +1352,6 @@ mod tests {
         assert_eq!(Paperdoll::new(|| 39).twitch_in, 49.0);
     }
 
-    /// 0x007B4BB0: the wait runs down outside the head's preset; spent, the row is drawn first (`rand() % 5 + 0x280`) and
-    /// the wait second (`rand() % 0x28 + 10`), added to what is left of the old one.
-    #[test]
-    fn the_twitch_draws_its_row_and_then_its_wait_and_never_in_the_head_preset() {
-        let mut stage = doll();
-        stage.twitch_in = 1.0;
-        let mut draws = [7u32, 43].into_iter();
-        let mut rand = || draws.next().expect("two draws");
-        assert_eq!(stage.twitch(0.25, &mut rand), None);
-        assert_eq!(stage.twitch_in, 0.75);
-        assert_eq!(stage.twitch(1.0, &mut rand), Some(0x280 + 2), "7 % 5");
-        assert_eq!(stage.twitch_in, -0.25 + 3.0 + 10.0, "43 % 40, and ten more");
-        // The head's preset: the wait stands still.
-        stage.preset = 1;
-        stage.twitch_in = 0.5;
-        assert_eq!(stage.twitch(5.0, || panic!("no draw")), None);
-        assert_eq!(stage.twitch_in, 0.5);
-    }
-
     /// A camera whose blend from the whole body's preset to the head's has begun: the camera, and the two targets.
     fn blending_camera() -> (PaperdollCamera, Target, Target) {
         let mut cam = PaperdollCamera::default();
@@ -1434,9 +1384,11 @@ mod tests {
         assert!(!update_runs(&tree(3, Screen::None)), "a new game's opening");
     }
 
-    /// 0x007B4BC9: the wait (+0x1CC) loses `dt` in any camera mode but 1, where the FSUB is jumped over.
+    /// 0x007B4BC9: the wait (+0x1CC) loses `dt` in any camera mode but 1, where the FSUB is jumped over. 0x007B4BDF:
+    /// `FLDZ; FCOMP wait; TEST AH, 1; JNZ` skips only where 0 is below the wait, so a wait of exactly 0 fires, in the
+    /// head's mode too (the test is of the wait alone), and any wait above 0 does not.
     #[test]
-    fn update_0x007b4bb0_runs_the_wait_down_except_in_the_head_mode() {
+    fn update_0x007b4bb0_runs_the_wait_down_except_in_the_head_mode_and_fires_at_zero() {
         let mut stage = doll();
         stage.twitch_in = 8.0;
         assert_eq!(stage.twitch(0.5, || panic!("no draw")), None);
@@ -1444,12 +1396,7 @@ mod tests {
         stage.preset = 1;
         assert_eq!(stage.twitch(0.5, || panic!("no draw")), None);
         assert_eq!(stage.twitch_in, 7.5);
-    }
 
-    /// 0x007B4BDF: `FLDZ; FCOMP wait; TEST AH, 1; JNZ` skips only where 0 is below the wait, so a wait of exactly 0
-    /// fires, in the head's mode too (the test is of the wait alone), and any wait above 0 does not.
-    #[test]
-    fn update_0x007b4bb0_fires_the_twitch_at_a_wait_of_exactly_zero() {
         let mut stage = doll();
         stage.twitch_in = 0.5;
         assert!(stage.twitch(0.5, || 0).is_some(), "0.5 - 0.5 is 0: it fires");
@@ -1484,13 +1431,24 @@ mod tests {
     }
 
     /// 0x007B4C5D: the gain is added to the wait as it stands (`FADD [ESI + 0x1CC]`), so what the wait overshot below 0
-    /// comes off the next one.
+    /// comes off the next one. With the first draw 7 and the second 43 a wait of 1 run down by 1.25 draws the row
+    /// `0x280 + 7 % 5` and leaves `-0.25 + 43 % 40 + 10`.
     #[test]
     fn update_0x007b4bb0_adds_the_gain_to_what_is_left_of_the_wait() {
         let mut stage = doll();
         stage.twitch_in = 1.0;
         assert!(stage.twitch(3.0, || 0).is_some());
         assert_eq!(stage.twitch_in, -2.0 + 10.0);
+
+        let mut stage = doll();
+        stage.twitch_in = 1.0;
+        let mut draws = [7u32, 43].into_iter();
+        assert_eq!(
+            stage.twitch(1.25, || draws.next().expect("two draws")),
+            Some(0x280 + 2),
+            "7 % 5"
+        );
+        assert_eq!(stage.twitch_in, -0.25 + 3.0 + 10.0, "43 % 40, and ten more");
     }
 
     /// 0x007B4C0D: with no creature only the play is jumped over; the row's draw is already taken and the wait's follows
