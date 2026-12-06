@@ -6,6 +6,16 @@ use crate::gui::GameMode;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::pool::PARKING;
 
+/// CreateObject of a creature from the template "hurlock" at [`spot`] in `area`, every template loading: what it made.
+fn hurlock(w: &mut World, area: u32) -> u32 {
+    create(
+        w,
+        Some(&crate::test_support::EveryTemplate),
+        Made::of(CREATURE_BIT, "hurlock"),
+        spot(area),
+    )
+}
+
 /// A row of CreatePool: the mode, the template and size asked, and whether a pool of that many empty slots is opened.
 struct Opened {
     name: &'static str,
@@ -225,15 +235,7 @@ fn the_pool_creatures_are_made_in_the_pool_maps_order() {
 fn create_object_hands_over_the_first_available_member_of_the_pool() {
     let (mut w, area, [first, second]) = pooled();
     let made = object_count(&w);
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        first
-    );
+    assert_eq!(hurlock(&mut w, area), first);
     assert_eq!(
         (is_active(&w, first), position_of(&w, first), available(&w, first)),
         (true, spot(area).position, false)
@@ -248,16 +250,7 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
         second,
         "the name in any case"
     );
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        OBJECT_INVALID,
-        "exhausted"
-    );
+    assert_eq!(hurlock(&mut w, area), OBJECT_INVALID, "exhausted");
     assert_eq!(object_count(&w), made, "nothing made");
     let (mut w, area, [first, _]) = pooled();
     let inactive = Made {
@@ -282,28 +275,10 @@ fn create_object_hands_over_the_first_available_member_of_the_pool() {
     );
     let (mut w, area, [first, second]) = pooled();
     destroyed(&mut w, first);
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        second,
-        "a gone slot passed over"
-    );
+    assert_eq!(hurlock(&mut w, area), second, "a gone slot passed over");
     let (mut w, area, [first, second]) = pooled();
     pool_available(&mut w, first, false);
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        second,
-        "an unavailable one passed over"
-    );
+    assert_eq!(hurlock(&mut w, area), second, "an unavailable one passed over");
 }
 
 /// When CreateObject asks for a template by a name with its extension, the area shall immediately make a new object and
@@ -336,15 +311,7 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
         first
     );
     assert_eq!(state_of(&w, first, "creature.profile.no_permanent_death"), Some(1));
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        second
-    );
+    assert_eq!(hurlock(&mut w, area), second);
     assert_eq!(state_of(&w, second, "creature.profile.no_permanent_death"), Some(0));
     let new = create(
         &mut w,
@@ -365,34 +332,16 @@ fn a_pooled_creature_alone_keeps_a_non_zero_no_perm_death() {
 fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
     let (mut w, area, [first, second]) = pooled();
     for _ in 0..2 {
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area),
-        );
+        hurlock(&mut w, area);
     }
     decapitated(&mut w, second);
     deactivated(&mut w, first);
     deactivated(&mut w, second);
     assert_eq!((available(&w, first), available(&w, second)), (true, false));
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        first
-    );
+    assert_eq!(hurlock(&mut w, area), first);
     let (mut w, area, [_, second]) = pooled();
     for _ in 0..2 {
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area),
-        );
+        hurlock(&mut w, area);
     }
     assert!(
         is_active(&w, second) && !available(&w, second),
@@ -406,28 +355,12 @@ fn a_deactivated_pooled_creature_is_lent_again_unless_beheaded() {
 #[test]
 fn a_pooled_corpse_is_freed_at_the_end_of_its_decay_and_never_destroyed() {
     let (mut w, area, [first, _]) = pooled();
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        first
-    );
+    assert_eq!(hurlock(&mut w, area), first);
     decayed(&mut w, first);
     assert!(exists(&w, first), "not destroyed");
     assert_eq!((is_active(&w, first), available(&w, first)), (false, true));
     pool_available(&mut w, first, true);
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        first
-    );
+    assert_eq!(hurlock(&mut w, area), first);
 }
 
 /// A row of a pooled creature's reset: whether it was taken, and the team, health and idle plays it ends with.
@@ -540,15 +473,7 @@ fn a_reset_puts_the_creature_at_the_end_of_its_original_team_in_an_area() {
         team_changed(&mut w, o, 2);
         teams(&mut w, o, 2, 2);
     }
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        id
-    );
+    assert_eq!(hurlock(&mut w, area), id);
     assert_eq!(team_now(&w, id), 2, "the original the read gave");
     assert_eq!(team_list(&w, area, 2), [other, id], "the end of the list");
     assert_eq!(idle_plays(&w), [id, id], "CreateObject and its handler each reset it");
@@ -563,15 +488,7 @@ fn a_taken_corpse_is_alive_again_with_its_original_team() {
     health_total(&mut w, first, 30.0);
     dead(&mut w, first);
     assert!(is_dead(&w, first));
-    assert_eq!(
-        create(
-            &mut w,
-            Some(&crate::test_support::EveryTemplate),
-            Made::of(CREATURE_BIT, "hurlock"),
-            spot(area)
-        ),
-        first
-    );
+    assert_eq!(hurlock(&mut w, area), first);
     assert!(!is_dead(&w, first));
     assert_eq!(state_of(&w, first, "allegiance.team"), Some(2));
 }
