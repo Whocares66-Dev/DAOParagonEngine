@@ -771,60 +771,30 @@ mod tests {
         assert_eq!((g.fade_progress(1), g.fade_progress(3)), (Some(0.0), Some(0.0)));
     }
 
-    // FindReverbChannelGroupIndex 0x005C18C0: a group holding the name is found at its index.
+    /// FindReverbChannelGroupIndex 0x005C18C0, a row each: a group holding the name is found at its index; the search runs
+    /// from group 0 up and stops at the first match, so the lowest index holding the name wins; std::operator== on the
+    /// whole string, so another case, a prefix or a longer name does not match; no group holding the name, nothing is
+    /// found; group 0 is searched too: it never takes a preset, so the empty name every group starts with finds index 0.
     #[test]
-    fn find_reverb_channel_group_index_finds_the_group_holding_the_name() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(1, "cave", 0.0);
-        g.set_reverb_channel_group_preset(2, "hall", 0.0);
-        g.set_reverb_channel_group_preset(3, "forest", 0.0);
-        assert_eq!(g.find_reverb_channel_group_index("cave"), Some(1));
-        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(2));
-        assert_eq!(g.find_reverb_channel_group_index("forest"), Some(3));
-    }
-
-    // The search runs from group 0 up and stops at the first match: the lowest index holding the name wins.
-    #[test]
-    fn find_reverb_channel_group_index_takes_the_lowest_group() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(1, "a", 0.0);
-        g.set_reverb_channel_group_preset(2, "hall", 0.0);
-        g.set_reverb_channel_group_preset(3, "hall", 0.0);
-        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(2));
-    }
-
-    // std::operator== on the whole string: another case, a prefix or a longer name does not match.
-    #[test]
-    fn find_reverb_channel_group_index_matches_the_whole_name_exactly() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(1, "hall", 0.0);
-        g.set_reverb_channel_group_preset(2, "x", 0.0);
-        g.set_reverb_channel_group_preset(3, "y", 0.0);
-        assert_eq!(g.find_reverb_channel_group_index("Hall"), None);
-        assert_eq!(g.find_reverb_channel_group_index("hal"), None);
-        assert_eq!(g.find_reverb_channel_group_index("halls"), None);
-        assert_eq!(g.find_reverb_channel_group_index("hall"), Some(1));
-    }
-
-    // No group holding the name: nothing is found.
-    #[test]
-    fn find_reverb_channel_group_index_finds_nothing_without_a_match() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_channel_group_preset(1, "a", 0.0);
-        g.set_reverb_channel_group_preset(2, "b", 0.0);
-        g.set_reverb_channel_group_preset(3, "c", 0.0);
-        assert_eq!(g.find_reverb_channel_group_index("d"), None);
-    }
-
-    // Group 0 is searched too: it never takes a preset, so the empty name every group starts with finds index 0.
-    #[test]
-    fn find_reverb_channel_group_index_searches_group_nought() {
+    fn find_reverb_channel_group_index_finds_the_lowest_group_holding_the_whole_name() {
         let mut g = ReverbGroups::default();
         assert_eq!(g.find_reverb_channel_group_index(""), Some(0));
-        for i in 1..REVERB_GROUPS {
-            g.set_reverb_channel_group_preset(i, "set", 0.0);
+        for (group, name) in [(1, "cave"), (2, "hall"), (3, "hall")] {
+            g.set_reverb_channel_group_preset(group, name, 0.0);
         }
-        assert_eq!(g.find_reverb_channel_group_index(""), Some(0));
+        for (name, found) in [
+            ("cave", Some(1)),
+            ("hall", Some(2)),
+            ("Hall", None),
+            ("hal", None),
+            ("halls", None),
+            ("d", None),
+            ("", Some(0)),
+        ] {
+            assert_eq!(g.find_reverb_channel_group_index(name), found, "{name}");
+        }
+        g.set_reverb_channel_group_preset(3, "forest", 0.0);
+        assert_eq!(g.find_reverb_channel_group_index("forest"), Some(3));
     }
 
     // The name looked up is the preset the group was last given (+0x8, written by SetPreset): a new preset replaces
@@ -839,35 +809,27 @@ mod tests {
         assert_eq!(g.find_reverb_channel_group_index("new"), Some(2));
     }
 
-    // ReverbChannelGroup_BlendFloat 0x005BFC40: with the fade just started (+0x198 at 1, progress 0) the field is the start.
+    /// ReverbChannelGroup_BlendFloat 0x005BFC40, a row each: with the fade just started (+0x198 at 1, progress 0) the
+    /// field is the start; with the fade done (+0x198 at 0, progress 1) the target exactly; in between, start + (target -
+    /// start) * progress, linear in the progress; no clamp and no abs: a target below the start and negative values blend
+    /// the same way.
     #[test]
-    fn blend_is_the_start_as_the_fade_starts() {
-        assert_eq!(blend(2.5, 7.0, 0.0), 2.5);
-        assert_eq!(blend(0.1, 1000.0, 0.0), 0.1);
-    }
-
-    // With the fade done (+0x198 at 0, progress 1) the field is the target exactly.
-    #[test]
-    fn blend_is_the_target_exactly_when_the_fade_is_done() {
-        assert_eq!(blend(2.5, 7.0, 1.0), 7.0);
-        assert_eq!(blend(0.1, 0.3, 1.0), 0.3);
-        assert_eq!(blend(1000.0, 0.001, 1.0), 0.001);
-    }
-
-    // In between, start + (target - start) * progress: linear in the progress.
-    #[test]
-    fn blend_runs_linearly_from_the_start_to_the_target() {
-        assert_eq!(blend(2.0, 6.0, 0.5), 4.0);
-        assert_eq!(blend(2.0, 6.0, 0.25), 3.0);
-        assert_eq!(blend(2.0, 6.0, 0.75), 5.0);
-    }
-
-    // No clamp and no abs: a target below the start and negative values blend the same way.
-    #[test]
-    fn blend_runs_down_and_through_negative_values() {
-        assert_eq!(blend(6.0, 2.0, 0.25), 5.0);
-        assert_eq!(blend(-4.0, 4.0, 0.5), 0.0);
-        assert_eq!(blend(-1.0, -5.0, 0.75), -4.0);
+    fn blend_runs_linearly_from_the_start_to_the_target_exactly() {
+        for (start, target, progress, want) in [
+            (2.5, 7.0, 0.0, 2.5),
+            (0.1, 1000.0, 0.0, 0.1),
+            (2.5, 7.0, 1.0, 7.0),
+            (0.1, 0.3, 1.0, 0.3),
+            (1000.0, 0.001, 1.0, 0.001),
+            (2.0, 6.0, 0.5, 4.0),
+            (2.0, 6.0, 0.25, 3.0),
+            (2.0, 6.0, 0.75, 5.0),
+            (6.0, 2.0, 0.25, 5.0),
+            (-4.0, 4.0, 0.5, 0.0),
+            (-1.0, -5.0, 0.75, -4.0),
+        ] {
+            assert_eq!(blend(start, target, progress), want, "{start} {target} {progress}");
+        }
     }
 
     // The progress is 1 less the group's fade still to run (+0x198), as update_fade hands it on: half the fade run is
@@ -884,55 +846,34 @@ mod tests {
         assert_eq!(blend(1.0, 0.3, done[0].1), 0.3);
     }
 
-    // 0x005C1B40: audio_cat events keep their sends, gui/music/master events are dry, every other event is wet into one
-    // reverb: its own preset's group, else the listener's.
+    /// `ApplyReverbInstance` 0x005C1B40 and `SetEventReverbInstance` 0x005BE6A0 over the a, b, c groups, a row each:
+    /// - audio_cat events keep their sends, gui/music/master events are dry, every other event is wet into one reverb:
+    ///   its own preset's group, else the listener's.
+    /// - A negative instance mutes the event on every instance (0x005BE6C3, flags 0xF7, Room -10000) and skips the send
+    ///   (JL at 0x005BE6EA). The dry byte's -1 (0x005C1B86) does it even for an event whose own preset a group holds.
+    /// - An instance of 0 to 2 is sent to alone (Room 0 with flag 0x10 << instance, 0x005BE6F8..0x005BE706): the group
+    ///   holding the event's preset, less one (0x005C1B7A).
+    /// - No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1 holds.
+    /// - A preset no group holds: the search answers false (JZ at 0x005C1B74) and the group stays 1, instance 0. The name
+    ///   is compared exactly, so another case is not found.
     #[test]
     fn an_event_sends_to_exactly_one_reverb_unless_authored_or_dry() {
         let g = abc();
-        assert_eq!(reverb_send("audio_cat/x", "", false, &g), ReverbSend::Authored);
-        assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
-        assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
-        assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
-    }
-
-    /// `SetEventReverbInstance` 0x005BE6A0: a negative instance mutes the event on every instance (0x005BE6C3, flags 0xF7,
-    /// Room -10000) and skips the send (JL at 0x005BE6EA). The dry byte's -1 (0x005C1B86) does it even for an event whose
-    /// own preset a group holds.
-    #[test]
-    fn set_event_reverb_instance_negative_mutes_every_instance() {
-        let g = abc();
-        assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
-        assert_eq!(reverb_send("amb/x", "b", true, &g), ReverbSend::Dry);
-    }
-
-    /// An instance of 0 to 2 is sent to alone (Room 0 with flag 0x10 << instance, 0x005BE6F8..0x005BE706): the group
-    /// holding the event's preset, less one (0x005C1B7A).
-    #[test]
-    fn set_event_reverb_instance_sends_to_the_one_instance_of_the_presets_group() {
-        let g = abc();
-        assert_eq!(reverb_send("amb/x", "a", false, &g), ReverbSend::Instance(0));
-        assert_eq!(reverb_send("amb/x", "b", false, &g), ReverbSend::Instance(1));
-        assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
-    }
-
-    /// No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1 holds.
-    #[test]
-    fn set_event_reverb_instance_without_a_preset_sends_to_instance_nought() {
-        let g = abc();
-        assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
-        assert_eq!(
-            reverb_send("amb/x", "", false, &ReverbGroups::default()),
-            ReverbSend::Instance(0)
-        );
-    }
-
-    /// A preset no group holds: the search answers false (JZ at 0x005C1B74) and the group stays 1, instance 0. The name is
-    /// compared exactly, so another case is not found.
-    #[test]
-    fn set_event_reverb_instance_with_a_preset_no_group_holds_sends_to_instance_nought() {
-        let g = abc();
-        assert_eq!(reverb_send("amb/x", "nowhere", false, &g), ReverbSend::Instance(0));
-        assert_eq!(reverb_send("amb/x", "C", false, &g), ReverbSend::Instance(0));
+        for (path, preset, dry, send) in [
+            ("audio_cat/x", "", false, ReverbSend::Authored),
+            ("amb/x", "", true, ReverbSend::Dry),
+            ("amb/x", "b", true, ReverbSend::Dry),
+            ("amb/x", "a", false, ReverbSend::Instance(0)),
+            ("amb/x", "b", false, ReverbSend::Instance(1)),
+            ("amb/x", "c", false, ReverbSend::Instance(2)),
+            ("amb/x", "", false, ReverbSend::Instance(0)),
+            ("amb/x", "nowhere", false, ReverbSend::Instance(0)),
+            ("amb/x", "C", false, ReverbSend::Instance(0)),
+        ] {
+            assert_eq!(reverb_send(path, preset, dry, &g), send, "{path} {preset:?} {dry}");
+        }
+        let none = ReverbGroups::default();
+        assert_eq!(reverb_send("amb/x", "", false, &none), ReverbSend::Instance(0));
     }
 
     /// The music themes pass -1 (0x005C303C, 0x005C4F76, 0x005C4FC0), and so does an event of a `gui`, `music` or `master`
