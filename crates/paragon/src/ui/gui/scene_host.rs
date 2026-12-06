@@ -19,14 +19,14 @@ pub(super) fn book_blur(
     mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
 ) {
     let (up, back_up) = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         (t.book_up(), t.bookback.back_up)
     };
     effects.follow_book(up, back_up);
 }
 
 pub(super) fn screens(tree: Res<SharedTree>, mut nodes: Query<(&MovieNode, &mut Visibility)>) {
-    let tree = tree.0.lock().unwrap();
+    let tree = tree.lock();
     for (node, mut visibility) in &mut nodes {
         let want = if tree.screen_open(&node.0) {
             Visibility::Inherited
@@ -58,7 +58,7 @@ pub(super) fn hud_on_mode_change(
         return;
     }
     let training = rules::rules(world).interface().training_mode;
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     t.training = training != 0;
     let mode = rules::rules(world).game_mode_controller().mode();
     // The screens' report, made every frame, is the interface's own state.
@@ -88,7 +88,7 @@ pub(super) fn scene_events(world: &mut World) {
     if !super::scripts_ready(world) {
         return;
     }
-    let up = tree.0.lock().unwrap().scenes_up();
+    let up = tree.lock().scenes_up();
     let gone: Vec<i32> = rules::rules(world)
         .interface()
         .gui_shown
@@ -122,7 +122,7 @@ pub(super) fn saving_scene(world: &mut World) {
         crate::save::saving::quicksave(world);
     }
     let mut saving = world.resource_mut::<crate::save::saving::Saving>();
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if std::mem::take(&mut t.saving_key_frame) {
         saving.screen.key_frame = true;
     }
@@ -139,7 +139,7 @@ pub(super) fn saving_scene(world: &mut World) {
 /// world map serving as the loading screen (`GameModeLoading::UseWorldMapAsScreen` 0x006C60D5) turns the black backing on, its
 /// close (0x0072EF61) off.
 pub(super) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was_map: Local<bool>) {
-    tree.0.lock().unwrap().book_scene(&mut was_up, &mut was_map);
+    tree.lock().book_scene(&mut was_up, &mut was_map);
 }
 
 /// The book's messages, which bookback.gfx and bookfront.gfx send: `GUIBookback.ShowBookContents` (0x00716A40: the pages
@@ -156,12 +156,12 @@ pub(super) fn book_scene(tree: Res<SharedTree>, mut was_up: Local<bool>, mut was
 /// registered to GUIBookback's `HandleMessage` (0x00717120, [`paragon_core::gui::views::BookBack::hide_book_back`]).
 pub(super) fn book_message(message: &str, tree: &SharedTree, world: &paragon_core::world::World) -> bool {
     let state = world.world_map().travel_state().number();
-    tree.0.lock().unwrap().book_message(message, state)
+    tree.lock().book_message(message, state)
 }
 
 /// Exit Game (the Escape menu's): the application quits.
 pub(super) fn quit_asked(tree: Res<SharedTree>, mut exit: MessageWriter<AppExit>) {
-    if tree.0.lock().unwrap().quit {
+    if tree.lock().quit {
         exit.write(AppExit::Success);
     }
 }
@@ -176,10 +176,7 @@ pub(super) fn screen_pause(world: &mut World, mut follow: Local<paragon_core::gu
     if !rules::has_rules(world) {
         return;
     }
-    tree.0
-        .lock()
-        .unwrap()
-        .follow_gui_mode(rules::rules_mut(world), &mut follow);
+    tree.lock().follow_gui_mode(rules::rules_mut(world), &mut follow);
 }
 
 /// `GameModeExplore::Enter` (0x0070E820, the combat mode's enter too) has the GUI system select its default character
@@ -187,7 +184,7 @@ pub(super) fn screen_pause(world: &mut World, mut follow: Local<paragon_core::gu
 /// left selected goes back to the controlled creature. Not in the GUI mode, so no summon's redirect (0x0060C8FF). Run at
 /// the enter of explore or combat (crate::modes).
 pub(super) fn explore_select_default(tree: Res<SharedTree>) {
-    tree.0.lock().unwrap().select_default_character(None);
+    tree.lock().select_default_character(None);
 }
 
 /// The front end's steps the engine takes outside the movies: the module's load New Game asked for (MODULE_LOAD and
@@ -220,7 +217,7 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
         None
     };
     let front = {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         t.movie_playing = busy;
         // New Game's module load asked for (`CClientExoApp::LoadModule` 0x005D95C0, a kind 8 request): the loading mode's
         // routine makes it (savegame::loading::new_game_routine).
@@ -273,7 +270,7 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
 fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::world::World, inside: &mut bool) {
     let now = world.game_mode_controller().mode() == GameMode::CharGen;
     if now && !*inside {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         let enter = paragon_core::gui::mode_effects::game_mode_char_gen_entered(world, &mut t);
         if enter.screen == Screen::LevelUp.id() {
             t.full_screens.show_only(Screen::LevelUp);
@@ -289,9 +286,9 @@ fn chargen_mode(tree: &SharedTree, world: &mut paragon_core::world::World, insid
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paragon_core::gui::tree::{Hud, Tree};
+    use paragon_core::game_modes::game_mode_controller::NoHost;
+    use paragon_core::gui::tree::Hud;
     use paragon_core::gui::views::BookBack;
-    use std::sync::{Arc, Mutex};
 
     /// `GameModeExplore::Enter` (0x0070E820) calls `SelectDefaultCharacter` (0x0060C890, at 0x0070E959): entering explore
     /// from a screen, or combat from explore, puts the screens' creature back on the controlled one.
@@ -305,16 +302,16 @@ mod tests {
         crate::ui::gui::add_mode_hooks(&mut app);
         app.update();
         let tree = app.world().resource::<SharedTree>().clone();
-        tree.0.lock().unwrap().set_selected_char(Some(2));
+        tree.lock().set_selected_char(Some(2));
         app.update();
-        assert_eq!(tree.0.lock().unwrap().selected_char, Some(2), "still in the GUI mode");
+        assert_eq!(tree.lock().selected_char, Some(2), "still in the GUI mode");
         crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
         app.update();
-        assert_eq!(tree.0.lock().unwrap().selected_char, None);
-        tree.0.lock().unwrap().set_selected_char(Some(2));
+        assert_eq!(tree.lock().selected_char, None);
+        tree.lock().set_selected_char(Some(2));
         crate::modes::enter_for_test(app.world_mut(), GameMode::Combat);
         app.update();
-        assert_eq!(tree.0.lock().unwrap().selected_char, None);
+        assert_eq!(tree.lock().selected_char, None);
     }
 
     /// The front end run for one frame on a StartCharGen level-up request (mode 1) for `creature`, with the creature's
@@ -331,11 +328,11 @@ mod tests {
         if entered {
             world.interface_mut().chargen.level_up = true;
             world.set_game_mode(GameMode::CharGen, true);
-            world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+            world.update_game_mode(&mut NoHost);
         }
         let tree = SharedTree::default();
         // Past the start menu (0 lists the heroes) and not waiting on creation (3).
-        tree.0.lock().unwrap().front_end = 2;
+        tree.lock().front_end = 2;
         let mut app = App::new();
         rules::rules_into(app.world_mut(), world);
         app.insert_resource(tree.clone())
@@ -354,7 +351,7 @@ mod tests {
             "the request is taken"
         );
         let paused = rules::rules(app.world()).paused();
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         Some((t.full_screens.base(), t.levelup, paused))
     }
 
@@ -385,19 +382,30 @@ mod tests {
         assert!(!paused);
     }
 
+    /// A world in explore that has asked for character creation's mode (the controller enters it at the tick), with the
+    /// level-up byte `level_up` and paused by `paused`; the tree's front end at `front_end`.
+    fn chargen_asked(front_end: u8, level_up: bool, paused: bool) -> (SharedTree, paragon_core::world::World) {
+        let tree = SharedTree::default();
+        tree.lock().front_end = front_end;
+        let mut world = paragon_core::world::World::default();
+        world.set_game_mode(GameMode::Explore, true);
+        world.update_game_mode(&mut NoHost);
+        world.interface_mut().chargen.level_up = level_up;
+        if paused {
+            assert!(world.set_paused(true));
+        }
+        world.set_game_mode(GameMode::CharGen, false);
+        world.tick(0.0);
+        (tree, world)
+    }
+
     /// Character creation's mode entered by the controller (core's take): the enter pauses the game (0x00719610), remembering it
     /// was not (0x00719602), and unpauses the animation manager for creation (0x0071966D); the creation screen's hide finishes
     /// the mode (0x0060B200 → 0x00719290), the controller's next update leaves it for the base mode, and the leave unpauses
     /// what the enter paused (0x00719741).
     #[test]
     fn creations_mode_pauses_the_world_but_not_its_figure_and_its_leave_unpauses() {
-        let tree = SharedTree::default();
-        tree.0.lock().unwrap().front_end = 1;
-        let mut world = paragon_core::world::World::default();
-        world.set_game_mode(GameMode::Explore, true);
-        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        world.set_game_mode(GameMode::CharGen, false);
-        world.tick(0.0);
+        let (tree, mut world) = chargen_asked(1, false, false);
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
         assert!(world.paused());
@@ -414,18 +422,10 @@ mod tests {
     /// level-up's enter jumps past the unpause, 0x00719657), and its leave leaves the game paused (the byte +0x85 set, 0x00719739).
     #[test]
     fn a_level_up_entered_paused_shows_its_screen_and_leaves_the_game_paused() {
-        let tree = SharedTree::default();
-        tree.0.lock().unwrap().front_end = 2;
-        let mut world = paragon_core::world::World::default();
-        world.set_game_mode(GameMode::Explore, true);
-        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        world.interface_mut().chargen.level_up = true;
-        assert!(world.set_paused(true));
-        world.set_game_mode(GameMode::CharGen, false);
-        world.tick(0.0);
+        let (tree, mut world) = chargen_asked(2, true, true);
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
-        assert_eq!(tree.0.lock().unwrap().full_screens.base(), Screen::LevelUp);
+        assert_eq!(tree.lock().full_screens.base(), Screen::LevelUp);
         assert!(world.clock().animation_pause.paused());
         assert!(world.finish_chargen(true));
         world.tick(0.0);
@@ -438,13 +438,7 @@ mod tests {
     /// is finished at its enter, and the controller's next update leaves it, the pause let go.
     #[test]
     fn a_creation_with_no_screen_up_is_finished_at_its_enter() {
-        let tree = SharedTree::default();
-        tree.0.lock().unwrap().front_end = 2;
-        let mut world = paragon_core::world::World::default();
-        world.set_game_mode(GameMode::Explore, true);
-        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
-        world.set_game_mode(GameMode::CharGen, false);
-        world.tick(0.0);
+        let (tree, mut world) = chargen_asked(2, false, false);
         let mut inside = false;
         chargen_mode(&tree, &mut world, &mut inside);
         assert!(world.interface().chargen.finished);
@@ -460,9 +454,9 @@ mod tests {
     fn the_escape_menus_show_hides_the_hud_and_turns_the_tutorials_off() {
         let mut world = paragon_core::world::World::default();
         world.set_game_mode(GameMode::Combat, false);
-        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        world.update_game_mode(&mut NoHost);
         world.set_game_mode(GameMode::Explore, false);
-        world.update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        world.update_game_mode(&mut NoHost);
         assert!(world.interface().tutorials.enabled);
         let tree = SharedTree::default();
         let mut app = App::new();
@@ -470,15 +464,12 @@ mod tests {
         app.insert_resource(tree.clone())
             .add_systems(Update, hud_on_mode_change);
         app.update();
-        assert_eq!(tree.0.lock().unwrap().hud, Hud::Up);
+        assert_eq!(tree.lock().hud, Hud::Up);
         assert!(rules::rules(app.world()).interface().tutorials.enabled);
-        tree.0.lock().unwrap().full_screens.show_and_push(Screen::MainMenu);
+        tree.lock().full_screens.show_and_push(Screen::MainMenu);
         app.update();
-        {
-            let t = tree.0.lock().unwrap();
-            assert_eq!(t.hud, Hud::Down);
-            assert!(!rules::rules(app.world()).interface().hud_closed, "hidden, not closed");
-        }
+        assert_eq!(tree.lock().hud, Hud::Down);
+        assert!(!rules::rules(app.world()).interface().hud_closed, "hidden, not closed");
         assert!(!rules::rules(app.world()).interface().tutorials.enabled);
         // Only the show does it: the menu left up, a tutorial switched back on stays on.
         rules::rules_mut(app.world_mut()).interface_mut().tutorials.enabled = true;
@@ -486,32 +477,28 @@ mod tests {
         assert!(rules::rules(app.world()).interface().tutorials.enabled);
     }
 
-    /// A game past the start menu with these screens up, its GUI mode entered (`screen_pause`, GameModeGUI's enter
-    /// 0x007187D0), the app that runs the mode's enter and leave.
-    fn screens_up(screen: Screen, pushed: &[Screen]) -> (SharedTree, App) {
+    /// A tree past the start menu with `screen` alone up.
+    fn tree_with(screen: Screen) -> SharedTree {
         let tree = SharedTree::default();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_and_push(screen);
-            for s in pushed {
-                t.full_screens.show_and_push(*s);
-            }
+        let mut t = tree.lock();
+        t.front_end = 2;
+        t.full_screens.show_only(screen);
+        drop(t);
+        tree
+    }
+
+    /// The app that runs the GUI mode's enter and leave (`screen_pause`, GameModeGUI's enter 0x007187D0) over `tree`, then
+    /// the head of the world's frame as `world_pass::world_frame` makes it: the controller's update.
+    fn gui_mode_app(tree: &SharedTree) -> App {
+        fn frame_head(world: &mut World) {
+            rules::rules_mut(world).update_game_mode(&mut NoHost);
         }
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.insert_resource(tree.clone())
             .init_resource::<Time<Virtual>>()
             .add_systems(Update, (screen_pause, frame_head).chain());
-        app.update();
-        assert_eq!(rules::rules(app.world()).game_mode_controller().mode(), GameMode::Gui);
-        (tree, app)
-    }
-
-    /// The head of the world's frame as `world_pass::world_frame` makes it, for an app of the interface's systems alone: the
-    /// controller's update.
-    fn frame_head(world: &mut World) {
-        rules::rules_mut(world).update_game_mode(&mut paragon_core::game_modes::game_mode_controller::NoHost);
+        app
     }
 
     fn paused(app: &App) -> bool {
@@ -526,10 +513,13 @@ mod tests {
     /// paused (+0x94, 0x00718870), so the leave unpauses it (0x007189A4).
     #[test]
     fn game_mode_gui_enter_0x007187d0_pauses_a_running_game() {
-        let (tree, mut app) = screens_up(Screen::Inventory, &[]);
+        let tree = tree_with(Screen::Inventory);
+        let mut app = gui_mode_app(&tree);
+        app.update();
+        assert_eq!(mode(&app), GameMode::Gui);
         assert!(paused(&app));
         assert!(!rules::rules(app.world()).interface().gui_was_paused);
-        tree.0.lock().unwrap().full_screens.pop_all();
+        tree.lock().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
         assert!(!paused(&app), "the leave unpauses");
@@ -539,23 +529,14 @@ mod tests {
     /// leaves the game paused (0x007189A4).
     #[test]
     fn game_mode_gui_enter_0x007187d0_keeps_a_pause_already_there() {
-        let tree = SharedTree::default();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_only(Screen::Inventory);
-        }
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.insert_resource(tree.clone())
-            .init_resource::<Time<Virtual>>()
-            .add_systems(Update, (screen_pause, frame_head).chain());
+        let tree = tree_with(Screen::Inventory);
+        let mut app = gui_mode_app(&tree);
         rules::rules_mut(app.world_mut()).set_paused(true);
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         assert!(paused(&app));
         assert!(rules::rules(app.world()).interface().gui_was_paused);
-        tree.0.lock().unwrap().full_screens.pop_all();
+        tree.lock().full_screens.pop_all();
         app.update();
         assert_ne!(mode(&app), GameMode::Gui);
         assert!(paused(&app), "the pause stays");
@@ -565,45 +546,42 @@ mod tests {
     /// taken; with none asked for, the controlled creature (`None`).
     #[test]
     fn game_mode_gui_enter_0x007187d0_selects_the_default_character() {
-        let tree = SharedTree::default();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_only(Screen::Inventory);
-            t.gui_follower = Some(4);
-        }
-        let mut app = App::new();
-        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.insert_resource(tree.clone())
-            .init_resource::<Time<Virtual>>()
-            .add_systems(Update, (screen_pause, frame_head).chain());
+        let tree = tree_with(Screen::Inventory);
+        tree.lock().gui_follower = Some(4);
+        let mut app = gui_mode_app(&tree);
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
         // The selection is the enter's, made once the mode is entered.
         app.update();
         {
-            let t = tree.0.lock().unwrap();
+            let t = tree.lock();
             assert_eq!(t.selected_char, Some(4));
             assert_eq!(t.gui_follower, None, "the request taken");
         }
         // Left and entered again with none asked for: the controlled creature.
-        tree.0.lock().unwrap().full_screens.pop_all();
+        tree.lock().full_screens.pop_all();
         app.update();
-        tree.0.lock().unwrap().full_screens.show_only(Screen::Inventory);
+        tree.lock().full_screens.show_only(Screen::Inventory);
         app.update();
         app.update();
         assert_eq!(mode(&app), GameMode::Gui);
-        assert_eq!(tree.0.lock().unwrap().selected_char, None);
+        assert_eq!(tree.lock().selected_char, None);
     }
 
-    /// A fresh tree, shared as the book's messages are given it.
-    fn book_tree() -> SharedTree {
-        SharedTree(Arc::new(Mutex::new(Tree::default())))
+    /// The book backing after `message` is given a fresh tree whose backing is `before`, with no travel: whether the
+    /// book took the message, and the backing.
+    fn book_after(message: &str, before: BookBack) -> (bool, BookBack) {
+        let tree = SharedTree::default();
+        tree.lock().bookback = before;
+        let taken = book_message(message, &tree, &paragon_core::world::World::default());
+        let after = tree.lock().bookback;
+        (taken, after)
     }
 
-    /// A fresh tree behind the lock the message routing takes.
-    fn shared_tree() -> SharedTree {
-        SharedTree(Arc::new(Mutex::new(Tree::default())))
+    /// The backings the "touches nothing else" tests start from: of the three fields other than the one the message
+    /// sets, all off, all on, and the second off.
+    fn others() -> [(bool, bool, bool); 3] {
+        [(false, false, false), (true, true, true), (true, false, true)]
     }
 
     /// `GUIBookback::GUIBookback` (0x007178B0) registers the texts ShowBookContentsMessage, ShowBookFrontMessage,
@@ -611,33 +589,34 @@ mod tests {
     /// reaches its handler and is taken; text it did not register is not.
     #[test]
     fn gui_bookback_0x007178b0_registers_the_four_book_messages_by_text() {
-        let world = paragon_core::world::World::default();
-        let tree = shared_tree();
-        assert!(book_message("ShowBookContentsMessage", &tree, &world));
-        assert!(tree.0.lock().unwrap().bookback.show_contents, "0x00716A40 ran");
+        let (taken, after) = book_after("ShowBookContentsMessage", BookBack::default());
+        assert!(taken);
+        assert!(after.show_contents, "0x00716A40 ran");
 
-        let tree = shared_tree();
-        assert!(book_message("ShowBookFrontMessage", &tree, &world));
-        assert!(tree.0.lock().unwrap().bookback.front_up, "0x007170C0 ran");
+        let (taken, after) = book_after("ShowBookFrontMessage", BookBack::default());
+        assert!(taken);
+        assert!(after.front_up, "0x007170C0 ran");
 
-        let tree = shared_tree();
-        tree.0.lock().unwrap().bookback.front_up = true;
-        assert!(book_message("HideBookFrontMessage", &tree, &world));
-        assert!(!tree.0.lock().unwrap().bookback.front_up, "0x00717100 ran");
+        let front = BookBack {
+            front_up: true,
+            ..default()
+        };
+        let (taken, after) = book_after("HideBookFrontMessage", front);
+        assert!(taken);
+        assert!(!after.front_up, "0x00717100 ran");
 
-        let tree = shared_tree();
-        tree.0.lock().unwrap().bookback.back_up = true;
-        assert!(book_message("HideBookBackMessage", &tree, &world));
-        assert!(!tree.0.lock().unwrap().bookback.back_up, "0x00717120 ran");
+        let back = BookBack {
+            back_up: true,
+            ..default()
+        };
+        let (taken, after) = book_after("HideBookBackMessage", back);
+        assert!(taken);
+        assert!(!after.back_up, "0x00717120 ran");
 
         for other in ["ShowBookBackMessage", "SetShowBlackMessage", "BookBack", ""] {
-            let tree = shared_tree();
-            assert!(!book_message(other, &tree, &world), "{other:?} is not registered");
-            assert_eq!(
-                tree.0.lock().unwrap().bookback,
-                BookBack::default(),
-                "{other:?} changes nothing"
-            );
+            let (taken, after) = book_after(other, BookBack::default());
+            assert!(!taken, "{other:?} is not registered");
+            assert_eq!(after, BookBack::default(), "{other:?} changes nothing");
         }
     }
 
@@ -648,13 +627,10 @@ mod tests {
     fn register_handler_show_book_contents_message_0x007172a0_routes_the_message_to_show_contents() {
         let world = paragon_core::world::World::default();
         for message in ["ShowBookContentsMessage", "GUIBookback.ShowBookContentsMessage"] {
-            let tree = shared_tree();
-            assert_eq!(
-                tree.0.lock().unwrap().get("GUIBookback.ShowContents").as_deref(),
-                Some("0")
-            );
+            let tree = SharedTree::default();
+            assert_eq!(tree.lock().get("GUIBookback.ShowContents").as_deref(), Some("0"));
             book_message(message, &tree, &world);
-            let t = tree.0.lock().unwrap();
+            let t = tree.lock();
             assert!(
                 t.bookback.show_contents,
                 "{message}: HandleMessage 0x00716A40 sets ShowContents"
@@ -667,26 +643,20 @@ mod tests {
     /// (0x00716A40) sets ShowContents alone, leaving the scenes shown and ShowBlack as they were.
     #[test]
     fn register_handler_show_book_contents_message_0x007172a0_is_taken_by_the_book_and_touches_nothing_else() {
-        let world = paragon_core::world::World::default();
-        for (front_up, back_up, show_black) in [(false, false, false), (true, true, true), (true, false, true)] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback = BookBack {
+        for (front_up, back_up, show_black) in others() {
+            let before = BookBack {
                 show_contents: false,
                 show_black,
                 front_up,
                 back_up,
             };
-            assert!(
-                book_message("ShowBookContentsMessage", &tree, &world),
-                "the book backing takes the message"
-            );
+            let (taken, after) = book_after("ShowBookContentsMessage", before);
+            assert!(taken, "the book backing takes the message");
             let expected = BookBack {
                 show_contents: true,
-                show_black,
-                front_up,
-                back_up,
+                ..before
             };
-            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+            assert_eq!(after, expected);
         }
     }
 
@@ -709,14 +679,14 @@ mod tests {
             let mut world = paragon_core::world::World::default();
             in_travel_state(&mut world, state);
             for message in ["ShowBookFrontMessage", "GUIBookback.ShowBookFrontMessage"] {
-                let tree = shared_tree();
-                assert!(!tree.0.lock().unwrap().bookback.front_up);
+                let tree = SharedTree::default();
+                assert!(!tree.lock().bookback.front_up);
                 assert!(
                     book_message(message, &tree, &world),
                     "{message}: the book backing takes it"
                 );
                 assert!(
-                    tree.0.lock().unwrap().bookback.front_up,
+                    tree.lock().bookback.front_up,
                     "{message}, travel state {state}: 0x007170C0 shows scene 0x3C"
                 );
             }
@@ -730,13 +700,13 @@ mod tests {
         let mut world = paragon_core::world::World::default();
         in_travel_state(&mut world, 2);
         for front_up in [false, true] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback.front_up = front_up;
+            let tree = SharedTree::default();
+            tree.lock().bookback.front_up = front_up;
             assert!(
                 book_message("ShowBookFrontMessage", &tree, &world),
                 "the message is handled"
             );
-            assert_eq!(tree.0.lock().unwrap().bookback.front_up, front_up);
+            assert_eq!(tree.lock().bookback.front_up, front_up);
         }
     }
 
@@ -744,26 +714,22 @@ mod tests {
     /// (0x007170C0) touches the front scene alone, leaving the contents, ShowBlack and the back scene as they were.
     #[test]
     fn register_handler_show_book_front_message_0x00717320_is_taken_by_the_book_and_touches_nothing_else() {
-        let world = paragon_core::world::World::default();
-        for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback = BookBack {
+        for (show_contents, show_black, back_up) in others() {
+            let before = BookBack {
                 show_contents,
                 show_black,
                 front_up: false,
                 back_up,
             };
-            assert!(
-                book_message("ShowBookFrontMessage", &tree, &world),
-                "the book backing takes the message"
+            let (taken, after) = book_after("ShowBookFrontMessage", before);
+            assert!(taken, "the book backing takes the message");
+            assert_eq!(
+                after,
+                BookBack {
+                    front_up: true,
+                    ..before
+                }
             );
-            let expected = BookBack {
-                show_contents,
-                show_black,
-                front_up: true,
-                back_up,
-            };
-            assert_eq!(tree.0.lock().unwrap().bookback, expected);
         }
     }
 
@@ -776,11 +742,11 @@ mod tests {
             let mut world = paragon_core::world::World::default();
             in_travel_state(&mut world, state);
             for message in ["HideBookFrontMessage", "GUIBookback.HideBookFrontMessage"] {
-                let tree = shared_tree();
-                tree.0.lock().unwrap().bookback.front_up = true;
+                let tree = SharedTree::default();
+                tree.lock().bookback.front_up = true;
                 book_message(message, &tree, &world);
                 assert!(
-                    !tree.0.lock().unwrap().bookback.front_up,
+                    !tree.lock().bookback.front_up,
                     "{message}, travel state {state}: 0x00717100 hides scene 0x3C"
                 );
             }
@@ -791,38 +757,31 @@ mod tests {
     /// returns 1 (0x00717114), whether or not the front scene was up.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_is_taken_by_the_book() {
-        let world = paragon_core::world::World::default();
         for front_up in [false, true] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback.front_up = front_up;
-            assert!(
-                book_message("HideBookFrontMessage", &tree, &world),
-                "front_up {front_up}: the book backing takes the message"
-            );
-            assert!(!tree.0.lock().unwrap().bookback.front_up);
+            let (taken, after) = book_after("HideBookFrontMessage", BookBack { front_up, ..default() });
+            assert!(taken, "front_up {front_up}: the book backing takes the message");
+            assert!(!after.front_up);
         }
     }
 
     /// The handler 0x00717100 hides only scene 0x3C: the contents, ShowBlack and the back scene (0x3B) stay as they were.
     #[test]
     fn register_handler_hide_book_front_message_0x007173a0_touches_nothing_else() {
-        let world = paragon_core::world::World::default();
-        for (show_contents, show_black, back_up) in [(false, false, false), (true, true, true), (true, false, true)] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback = BookBack {
+        for (show_contents, show_black, back_up) in others() {
+            let before = BookBack {
                 show_contents,
                 show_black,
                 front_up: true,
                 back_up,
             };
-            book_message("HideBookFrontMessage", &tree, &world);
-            let expected = BookBack {
-                show_contents,
-                show_black,
-                front_up: false,
-                back_up,
-            };
-            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+            let (_, after) = book_after("HideBookFrontMessage", before);
+            assert_eq!(
+                after,
+                BookBack {
+                    front_up: false,
+                    ..before
+                }
+            );
         }
     }
 
@@ -834,16 +793,15 @@ mod tests {
         let world = paragon_core::world::World::default();
         for (front_end, screen) in [(2, Screen::None), (2, Screen::MainMenu), (0, Screen::Journal)] {
             for message in ["HideBookBackMessage", "GUIBookback.HideBookBackMessage"] {
-                let tree = shared_tree();
+                let tree = tree_with(screen);
                 {
-                    let mut t = tree.0.lock().unwrap();
+                    let mut t = tree.lock();
                     t.front_end = front_end;
-                    t.full_screens.show_only(screen);
                     t.bookback.back_up = true;
                 }
                 book_message(message, &tree, &world);
                 assert!(
-                    !tree.0.lock().unwrap().bookback.back_up,
+                    !tree.lock().bookback.back_up,
                     "{message}, front end {front_end}, {screen:?}: 0x00717120 hides scene 0x3B"
                 );
             }
@@ -856,19 +814,14 @@ mod tests {
     fn register_handler_hide_book_back_message_0x00717420_keeps_the_back_while_a_book_screen_is_up() {
         let world = paragon_core::world::World::default();
         for screen in [Screen::Journal, Screen::Inventory, Screen::WorldMap] {
-            let tree = shared_tree();
-            {
-                let mut t = tree.0.lock().unwrap();
-                t.front_end = 2;
-                t.full_screens.show_only(screen);
-                t.bookback.back_up = true;
-            }
+            let tree = tree_with(screen);
+            tree.lock().bookback.back_up = true;
             assert!(
                 book_message("HideBookBackMessage", &tree, &world),
                 "{screen:?}: the book backing takes the message"
             );
             assert!(
-                tree.0.lock().unwrap().bookback.back_up,
+                tree.lock().bookback.back_up,
                 "{screen:?}: GetShowBookBack is true, so 0x3B stays up"
             );
         }
@@ -879,26 +832,21 @@ mod tests {
     /// puts ShowContents to 0 (0x007170BB): ShowBlack and the front scene (0x3C) stay as they were.
     #[test]
     fn register_handler_hide_book_back_message_0x00717420_is_taken_and_touches_nothing_else() {
-        let world = paragon_core::world::World::default();
-        for (show_contents, show_black, front_up) in [(false, false, false), (true, true, true), (true, false, true)] {
-            let tree = shared_tree();
-            tree.0.lock().unwrap().bookback = BookBack {
+        for (show_contents, show_black, front_up) in others() {
+            let before = BookBack {
                 show_contents,
                 show_black,
                 front_up,
                 back_up: true,
             };
-            assert!(
-                book_message("HideBookBackMessage", &tree, &world),
-                "the book backing takes the message"
-            );
+            let (taken, after) = book_after("HideBookBackMessage", before);
+            assert!(taken, "the book backing takes the message");
             let expected = BookBack {
                 show_contents: false,
-                show_black,
-                front_up,
                 back_up: false,
+                ..before
             };
-            assert_eq!(tree.0.lock().unwrap().bookback, expected);
+            assert_eq!(after, expected);
         }
     }
 
@@ -913,66 +861,57 @@ mod tests {
     /// map as the loading screen turned on (0x006C60D5) stays while the map is up and is off once it is closed; off stays off.
     #[test]
     fn close_0x0072ef40_turns_the_black_backing_off() {
-        let tree = book_tree();
+        let tree = tree_with(Screen::WorldMap);
         {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_only(Screen::WorldMap);
+            let mut t = tree.lock();
             t.loading_map = true;
             t.loading_up = true;
         }
         let mut app = book_app(&tree);
         app.update();
-        assert!(tree.0.lock().unwrap().bookback.show_black, "on under the load");
-        tree.0.lock().unwrap().loading_up = false;
+        assert!(tree.lock().bookback.show_black, "on under the load");
+        tree.lock().loading_up = false;
         app.update();
-        assert!(tree.0.lock().unwrap().bookback.show_black, "the map still up");
-        tree.0.lock().unwrap().pop_full_screens();
+        assert!(tree.lock().bookback.show_black, "the map still up");
+        tree.lock().pop_full_screens();
         app.update();
-        assert!(!tree.0.lock().unwrap().bookback.show_black, "off at the close");
+        assert!(!tree.lock().bookback.show_black, "off at the close");
 
         // Already off: the close leaves it off.
-        let tree = book_tree();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_only(Screen::WorldMap);
-        }
+        let tree = tree_with(Screen::WorldMap);
         let mut app = book_app(&tree);
         app.update();
-        assert!(!tree.0.lock().unwrap().bookback.show_black);
-        tree.0.lock().unwrap().pop_full_screens();
+        assert!(!tree.lock().bookback.show_black);
+        tree.lock().pop_full_screens();
         app.update();
-        assert!(!tree.0.lock().unwrap().bookback.show_black);
+        assert!(!tree.lock().bookback.show_black);
     }
 
     /// SetShowBlack (0x00716A00) writes ShowBlack (+0xD0) alone: the world map closed off a book screen still up leaves
     /// ShowContents and the two book scenes (0x3B, 0x3C) as they were.
     #[test]
     fn close_0x0072ef40_changes_only_show_black() {
-        let tree = book_tree();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.front_end = 2;
-            t.full_screens.show_only(Screen::Journal);
-            t.full_screens.show_and_push(Screen::WorldMap);
-        }
+        let tree = tree_with(Screen::Journal);
+        tree.lock().full_screens.show_and_push(Screen::WorldMap);
         let mut app = book_app(&tree);
         app.update();
         let before = {
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             t.bookback.show_contents = true;
             t.bookback.show_black = true;
-            (t.bookback.show_contents, t.bookback.front_up, t.bookback.back_up)
+            t.bookback
         };
         app.update();
-        tree.0.lock().unwrap().full_screens.hide_and_unstack(Screen::WorldMap);
+        tree.lock().full_screens.hide_and_unstack(Screen::WorldMap);
         app.update();
-        let t = tree.0.lock().unwrap();
-        assert!(!t.bookback.show_black);
+        let after = tree.lock().bookback;
+        assert!(!after.show_black);
         assert_eq!(
-            (t.bookback.show_contents, t.bookback.front_up, t.bookback.back_up),
-            before
+            after,
+            BookBack {
+                show_black: false,
+                ..before
+            }
         );
     }
 }
