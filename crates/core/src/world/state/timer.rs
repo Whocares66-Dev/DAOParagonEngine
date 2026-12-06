@@ -3,7 +3,6 @@
 
 use crate::world::World;
 
-/// Every object, by id; the engine structures the scripts hold, by handle; the events waiting.
 /// The real minutes a game hour lasts, the only count the world timer is ever given: the constructor's argument to
 /// `SetMinutesPerHour` (`PUSH 0x5` at 0x00A35F5D in `EC::WorldTimer::WorldTimer` 0x00A35F30).
 pub const MINUTES_PER_HOUR: u8 = 5;

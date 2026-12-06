@@ -242,7 +242,8 @@ impl World {
     }
 
     /// The objects told to the host as placed ([`Placed`]), in ascending id order, each once, taken.
-    pub fn take_placed(&mut self) -> Vec<u32> {
+    #[cfg(test)]
+    pub(crate) fn take_placed(&mut self) -> Vec<u32> {
         let mut placed: Vec<u32> = self.take_told::<Placed>().into_iter().map(|p| p.object).collect();
         placed.sort_unstable();
         placed.dedup();
