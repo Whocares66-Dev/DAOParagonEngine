@@ -170,7 +170,7 @@ pub(crate) fn get_plot_summary(text: &str) -> &str {
 
 /// The last model level of detail `Lod::IsModelLevelAtMost2` (0x007C4990) lets through: `CMP EAX, 0x2` at 0x007C499F, `SETLE`
 /// at 0x007C49A2 (signed, so no model's -1 is in).
-pub const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
+pub(crate) const VFX_INSTANT_LAST_MODEL_LEVEL: i32 = 2;
 
 /// `CCObject::OnAnimEventVFXInstant` (0x00696DE0), the animation event 38 "VFXInstant" of a clip: the event's string is
 /// the visual effect's row (`ForScript_StringToInt`, 0x004C0950, `wcstol` with base 0); a row of 0, or a model whose
@@ -558,6 +558,11 @@ mod tests {
         machine.stack().to_vec()
     }
 
+    /// `anim_event_vfx_instant` over a game with no tables, for the object `o` and the event's string `text`.
+    fn vfx_instant(w: &mut World, o: u32, text: &str) {
+        super::anim_event_vfx_instant(&mut crate::scripting::delivery::functions(w).game, o, text);
+    }
+
     const FROM: Vec3 = Vec3::new(1.0, 2.0, 0.5);
     const TO: Vec3 = Vec3::new(3.0, 4.0, -1.0);
 
@@ -666,11 +671,7 @@ mod tests {
                 ..AoeData::default()
             },
         );
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            aoe,
-            "7",
-        );
+        vfx_instant(&mut w, aoe, "7");
         assert_eq!(w.visuals().played_once().len(), 1);
         assert_eq!(w.visuals().played_once()[0].1.creator, owner);
     }
@@ -682,23 +683,11 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         for text in ["0", "", "none"] {
-            crate::world::objects::script_commands::anim_event_vfx_instant(
-                &mut crate::scripting::delivery::functions(&mut w).game,
-                c,
-                text,
-            );
+            vfx_instant(&mut w, c, text);
         }
         assert!(w.visuals().played_once().is_empty());
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "0x10",
-        );
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "12abc",
-        );
+        vfx_instant(&mut w, c, "0x10");
+        vfx_instant(&mut w, c, "12abc");
         let rows: Vec<&[i32]> = w.visuals().played_once().iter().map(|(_, e)| e.script.ints()).collect();
         assert_eq!(rows, [&[16][..], &[12][..]]);
     }
@@ -708,22 +697,11 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_skips_a_model_above_level_2() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.insert_model_level(
-            c,
-            crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL + 1,
-        );
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "5",
-        );
+        w.insert_model_level(c, super::VFX_INSTANT_LAST_MODEL_LEVEL + 1);
+        vfx_instant(&mut w, c, "5");
         assert!(w.visuals().played_once().is_empty());
-        w.insert_model_level(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "5",
-        );
+        w.insert_model_level(c, super::VFX_INSTANT_LAST_MODEL_LEVEL);
+        vfx_instant(&mut w, c, "5");
         assert_eq!(w.visuals().played_once().len(), 1);
     }
 
@@ -737,11 +715,7 @@ mod tests {
             w.get_model_lod_level(c),
             crate::rendering::model_lod_level::NO_MODEL_LEVEL
         );
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "5",
-        );
+        vfx_instant(&mut w, c, "5");
         assert_eq!(w.visuals().played_once().len(), 1);
     }
 
@@ -750,11 +724,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_an_instant_visual_effect_of_the_row() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "1514",
-        );
+        vfx_instant(&mut w, c, "1514");
         let (target, e) = &w.visuals().played_once()[0];
         assert_eq!(*target, c);
         assert_eq!(e.kind, crate::game::effects::TYPE_VISUAL_EFFECT);
@@ -768,11 +738,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_makes_the_object_its_creator() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "3",
-        );
+        vfx_instant(&mut w, c, "3");
         assert_eq!(w.visuals().played_once()[0].1.creator, c);
     }
 
@@ -783,11 +749,7 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::ZERO);
-        crate::world::objects::script_commands::anim_event_vfx_instant(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            "3",
-        );
+        vfx_instant(&mut w, c, "3");
         assert_eq!(w.visuals().played_once().len(), 1);
         assert_eq!(w.visuals().played_once()[0].0, c);
         crate::game::effects::age::expire_effects(&mut crate::scripting::delivery::functions(&mut w));
@@ -1204,8 +1166,11 @@ mod orientation_tests {
 /// `GameModeDialog::ReactivateHostiles` (0x0068F7A0), from dialogue mode's leave (0x006910D0): the objects the
 /// conversation's begin deactivated (`DeactivateHostiles` 0x0068F6B0, at its first shown line) activated again, through
 /// the mode switch as the game runs it.
+///
+/// `GameModeDialog::DeactivateHostiles` (0x0068F6B0), from `BeginConversation` (0x006913E0): over `ClientAIMaster`'s id list,
+/// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
 #[cfg(test)]
-mod reactivate_hostiles_tests {
+mod hostiles_tests {
     use crate::gui::GameMode;
     use crate::math::Vec3;
     use crate::world::World;
@@ -1232,6 +1197,16 @@ mod reactivate_hostiles_tests {
 
     fn active(w: &World, o: u32) -> bool {
         w.activity(o).unwrap().active
+    }
+
+    /// `DeactivateHostiles` over a game with no tables.
+    fn deactivate(w: &mut World) {
+        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(w).game);
+    }
+
+    /// `ReactivateHostiles` over a game with no tables.
+    fn reactivate(w: &mut World) {
+        super::reactivate_hostiles(&mut crate::scripting::delivery::functions(w).game);
     }
 
     /// While the dialogue mode is entered and its conversation has shown no line, the hostiles shall stay active, and
@@ -1260,7 +1235,7 @@ mod reactivate_hostiles_tests {
         let alive = grouped(&mut w, area, 1);
         let dying = grouped(&mut w, area, 1);
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(!active(&w, alive) && !active(&w, dying));
         w.set_dead_for_test(dying, true);
         w.leave_dialogue();
@@ -1276,7 +1251,7 @@ mod reactivate_hostiles_tests {
         let gone = grouped(&mut w, area, 1);
         let kept = grouped(&mut w, area, 1);
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(!active(&w, gone) && !active(&w, kept));
         crate::world::destroy::queue(&mut w, gone, 0);
         w.destroy_due();
@@ -1293,11 +1268,11 @@ mod reactivate_hostiles_tests {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         w.leave_dialogue();
         assert!(active(&w, c));
         w.set_active(c, false);
-        super::reactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        reactivate(&mut w);
         assert!(!active(&w, c));
     }
 
@@ -1313,7 +1288,7 @@ mod reactivate_hostiles_tests {
             grouped(&mut w, area, 1),
         ];
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(listed.iter().all(|&c| !active(&w, c)));
         w.visuals_mut().take(|o| matches!(o, VisualOrder::Activity(_)));
         w.leave_dialogue();
@@ -1335,45 +1310,12 @@ mod reactivate_hostiles_tests {
         let hostile = grouped(&mut w, area, 1);
         let friend = grouped(&mut w, area, 2);
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, friend), "a friend is not deactivated, so not listed");
         w.set_active(friend, false);
         w.leave_dialogue();
         assert!(active(&w, hostile));
         assert!(!active(&w, friend));
-    }
-}
-
-/// `GameModeDialog::DeactivateHostiles` (0x0068F6B0), from `BeginConversation` (0x006913E0): over `ClientAIMaster`'s id list,
-/// each creature alive, cached hostile and active is deactivated (slot 0x140 with 0) and put on the +0x1B8 list.
-#[cfg(test)]
-mod deactivate_hostiles_tests {
-    use crate::gui::GameMode;
-    use crate::math::Vec3;
-    use crate::world::World;
-    use crate::world::state::object::ObjectType;
-
-    /// A world whose controlled creature is in an area, and the area.
-    fn scene() -> (World, u32) {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "area", "area", w.module(), Vec3::ZERO);
-        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::new(500.0, 500.0, 0.0));
-        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
-        (w, area)
-    }
-
-    /// A living creature of `group` in `area`, its hostility cached as its grouping writes it (group 1 hostile to the
-    /// party's, group 2 not).
-    fn grouped(w: &mut World, area: u32, group: i32) -> u32 {
-        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        w.standing_mut(c).unwrap().allegiance.group = group;
-        crate::game::combat::perception::cache_hostility(w, c);
-        w.set_dead_for_test(c, false);
-        c
-    }
-
-    fn active(w: &World, o: u32) -> bool {
-        w.activity(o).unwrap().active
     }
 
     /// Alive (0x0068F734), cached hostile (0x0068F74C) and active (0x0068F75B): slot 0x140 with 0 (0x0068F769) and the id
@@ -1384,7 +1326,7 @@ mod deactivate_hostiles_tests {
         let c = grouped(&mut w, area, 1);
         assert!(w.creature_data(c).hostility.is_hostile);
         w.ask_and_take(GameMode::Dialog, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(!active(&w, c));
         assert_eq!(w.dialog_deactivated, [c]);
     }
@@ -1397,7 +1339,7 @@ mod deactivate_hostiles_tests {
         let friend = grouped(&mut w, area, 2);
         w.set_group_hostility(0, 2, 1);
         assert!(!w.creature_data(friend).hostility.is_hostile);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, friend));
         assert!(w.dialog_deactivated.is_empty());
     }
@@ -1408,7 +1350,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let dead = grouped(&mut w, area, 1);
         w.set_dead_for_test(dead, true);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, dead));
         assert!(w.dialog_deactivated.is_empty());
     }
@@ -1422,7 +1364,7 @@ mod deactivate_hostiles_tests {
         let pending = grouped(&mut w, area, 1);
         w.set_active(inactive, false);
         w.activity_mut(pending).unwrap().deactivating = true;
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(w.dialog_deactivated.is_empty());
         assert!(!active(&w, inactive));
         let p = w.activity(pending).unwrap();
@@ -1435,7 +1377,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let c = grouped(&mut w, area, 1);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, p));
         assert_eq!(w.dialog_deactivated, [c], "the walk goes on past it");
     }
@@ -1450,7 +1392,7 @@ mod deactivate_hostiles_tests {
         // Joining put it in the party's group; a script's SetGroupId after makes it hostile again.
         w.standing_mut(ally).unwrap().allegiance.group = 1;
         crate::game::combat::perception::cache_hostility(&mut w, ally);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, ally));
         assert_eq!(w.dialog_deactivated, [ally]);
     }
@@ -1465,10 +1407,10 @@ mod deactivate_hostiles_tests {
         let c = grouped(&mut w, area, 1);
         w.visible_order.retain(|&v| v != a);
         w.visible_order.push(a);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert_eq!(w.dialog_deactivated, [b, c, a]);
         let d = grouped(&mut w, area, 1);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert_eq!(w.dialog_deactivated, [b, c, a, d]);
     }
 
@@ -1478,7 +1420,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let off = grouped(&mut w, area, 1);
         w.visible_order.retain(|&v| v != off);
-        super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
+        deactivate(&mut w);
         assert!(active(&w, off));
         assert!(w.dialog_deactivated.is_empty());
     }
@@ -2043,12 +1985,15 @@ mod creature_set_active_tests {
 
 /// `ScriptCommand::SETHEALTH` (0x0065A250), SetPlaceableHealth: the object found by `GetObjectById` (0x005D5BE0), its slot
 /// 0x124 called with the value's low 16 bits and the flag 1; nothing pushed.
+///
+/// `ScriptCommand::GETMAXHEALTH` (0x0065A2C0), Deprecated_GetMaxHealth: the object found by `GetObjectById` (0x005D5BE0),
+/// its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
 #[cfg(test)]
-mod set_health_tests {
+mod health_tests {
     use crate::game::combat::HEALTH;
     use crate::game::effects::DURATION_DEATH;
     use crate::math::Vec3;
-    use crate::scripting::commands::names::{GET_HEALTH, SET_PLACEABLE_HEALTH};
+    use crate::scripting::commands::names::{DEPRECATED_GET_MAX_HEALTH, GET_HEALTH, SET_PLACEABLE_HEALTH};
     use crate::scripting::machine::Machine;
     use crate::scripting::machine::Op;
     use crate::scripting::machine::Script;
@@ -2059,12 +2004,12 @@ mod set_health_tests {
     use crate::world::properties::definitions::Row;
     use crate::world::properties::definitions::Rows;
     use crate::world::properties::property::Kind;
-    use crate::world::properties::{BASE, CURRENT};
+    use crate::world::properties::{BASE, CURRENT, MODIFIER};
     use crate::world::state::object::ObjectType;
     use std::sync::Arc;
 
-    /// A world whose health is a depletable from 0 to 999, and a creature at 50 of 50.
-    fn creature_world() -> (World, u32, u32) {
+    /// A world whose health is a depletable from 0 to 999.
+    fn health_world() -> (World, u32) {
         let (mut w, area) = world();
         let mut rows = Rows::new();
         rows.insert(
@@ -2079,6 +2024,12 @@ mod set_health_tests {
             },
         );
         w.set_property_rows(rows);
+        (w, area)
+    }
+
+    /// A world whose health is a depletable from 0 to 999, and a creature at 50 of 50.
+    fn creature_world() -> (World, u32, u32) {
+        let (mut w, area) = health_world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::world::creature::life::set_property(&mut f.game, c, HEALTH, BASE, 50.0);
@@ -2196,52 +2147,10 @@ mod set_health_tests {
         assert_eq!(stack, [Value::Int(5)]);
         assert_eq!(get_health(&mut w, p), [Value::Int(7)]);
     }
-}
-
-/// `ScriptCommand::GETMAXHEALTH` (0x0065A2C0), Deprecated_GetMaxHealth: the object found by `GetObjectById` (0x005D5BE0),
-/// its slot 0x128's int pushed; -1 (0x0065A2E8) where none is found.
-#[cfg(test)]
-mod get_max_health_tests {
-    use crate::game::combat::HEALTH;
-    use crate::math::Vec3;
-    use crate::scripting::commands::names::DEPRECATED_GET_MAX_HEALTH;
-    use crate::scripting::machine::Machine;
-    use crate::scripting::machine::Op;
-    use crate::scripting::machine::Script;
-    use crate::scripting::value::OBJECT_INVALID;
-    use crate::scripting::value::Value;
-    use crate::test_support::{call, creature, world};
-    use crate::world::World;
-
-    use crate::world::properties::definitions::Row;
-    use crate::world::properties::definitions::Rows;
-    use crate::world::properties::property::Kind;
-    use crate::world::properties::{BASE, CURRENT, MODIFIER};
-    use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
 
     fn get_max_health(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
         call(w, hero, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(o)])
-    }
-
-    /// A world whose health is a depletable from 0 to 999.
-    fn health_world() -> (World, u32) {
-        let (mut w, area) = world();
-        let mut rows = Rows::new();
-        rows.insert(
-            HEALTH,
-            Row {
-                kind: Kind::Depletable,
-                min: 0.0,
-                max: 999.0,
-                link: 0,
-                regen: 0,
-                regen_combat: 0,
-            },
-        );
-        w.set_property_rows(rows);
-        (w, area)
     }
 
     /// `CCCreature::GetMaxHealth` (0x006AB530): Health's total, base and modifier, truncated (0x008E34F0); not the current.
