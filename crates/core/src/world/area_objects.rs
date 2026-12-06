@@ -57,12 +57,6 @@ pub const EXIT: i32 = 9;
 /// into +0x3C4 (0x00699B45) and +0x3C8 (0x00699B53).
 pub const NO_TEAM: i32 = -1;
 
-/// An object's team (+0x3C4): what SetTeamId or its template stored, else the constructor's [`NO_TEAM`]. Every reader of
-/// the team reads it here.
-pub fn team_id(standing: &crate::world::state::standing::Standing) -> i32 {
-    standing.allegiance.team
-}
-
 /// Whether an object's entry into an area tells the area's script: `CCArea::AddObject`'s flag (0x0068C061), which
 /// `CCObject::SetLocation` passes as `mode != 1` (the script's command and the LOCATION event pass mode 0, 0x0065B446 and
 /// 0x006A26AF; mode 1 takes the object out and puts it back in the same area).
@@ -406,9 +400,10 @@ impl World {
         self.add_event_delta_time_by(creature, area, 0, 0, event, None);
     }
 
-    /// An object's team (+0x3C4, [`team_id`]), [`NO_TEAM`] for no object.
+    /// An object's team (+0x3C4): what SetTeamId or its template stored, else the constructor's [`NO_TEAM`]; [`NO_TEAM`]
+    /// for no object.
     pub fn team_of(&self, object: u32) -> i32 {
-        self.standing(object).map_or(NO_TEAM, team_id)
+        self.standing(object).map_or(NO_TEAM, |s| s.allegiance.team)
     }
 
     /// `CCArea::AddObjectToTeam` (0x00687980, called from `CCObject::SetLocation` at 0x0069703B whether or not the object
@@ -546,22 +541,6 @@ impl World {
     pub fn mark_spawned(&mut self, object: u32) {
         if let Some(lifecycle) = self.lifecycle_mut(object) {
             lifecycle.spawned = true;
-        }
-    }
-
-    /// An object the area's load made, its fields and any save's over them read, entering its area as the load's
-    /// `SetLocation` does: its SPAWN where it is new ([`World::add_to_area`]) or none where a save restored it
-    /// ([`World::mark_spawned`]), then its team joined (`AddObjectToTeam` 0x00687980 at 0x0069703B).
-    pub fn enter_loaded(&mut self, object: u32, restored: bool) {
-        if restored {
-            self.mark_spawned(object);
-        } else {
-            self.add_to_area(object);
-        }
-        self.add_to_team(object);
-        // `CCPlaceable::SetLocation` (0x00750B10): an active placeable stamps its patch where the area's grid is read.
-        if self.get(object).is_some_and(|o| o.kind == ObjectType::Placeable) {
-            self.placeable_entered(object);
         }
     }
 }

@@ -261,7 +261,7 @@ pub fn die_if_saved_dead(game: &mut Game<'_>, o: u32) {
             .world
             .effects(o)
             .is_some_and(|x| crate::game::effects::death::has_top_death_effect(x, false));
-    if dead_on_top && properties::health_of(game.world, o) > 0 {
+    if dead_on_top && game.world.health_of(o) > 0 {
         set_property(game, o, HEALTH, CURRENT, 0.0);
     }
 }

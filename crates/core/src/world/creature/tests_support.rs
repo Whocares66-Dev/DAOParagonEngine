@@ -123,7 +123,7 @@ pub(crate) fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
         crate::world::properties::CURRENT,
         value,
     );
-    crate::world::properties::property_current(w, c, crate::game::combat::HEALTH)
+    w.property(c, crate::game::combat::HEALTH, crate::world::properties::CURRENT)
 }
 
 /// A creature holding `ranks` as its class list (+0x544), as a save loads it.

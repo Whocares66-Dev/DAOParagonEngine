@@ -86,8 +86,9 @@ pub(crate) const MODIFIER: PropertyValue = PropertyValue::Modifier;
 pub(crate) const PROPERTIES_TABLE: i32 = definitions::TABLE;
 
 impl World {
-    /// A property of an object as `GetCreatureProperty` answers it; 0 for no object. A party-wide id reads the one
-    /// party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
+    /// A property of an object as `GetCreatureProperty` answers it (its total `GetTotal` 0x006435C0, worked out on every
+    /// read; its base `GetBase` 0x006436B0; its current `GetCurrent` 0x006437A0); 0 for no object. A party-wide id reads
+    /// the one party-wide set whichever object asks (`CMP EDI, 0x7D0` at 0x0064360C).
     pub fn property(&self, object: u32, id: i32, value: PropertyValue) -> f32 {
         let Some(o) = self.properties(object) else { return 0.0 };
         match List::of(id) {
@@ -189,16 +190,28 @@ impl World {
         }
     }
 
-    /// `GetHealth`'s answer for an object ([`health_of`]).
+    /// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233, 0x0065A1E0) and IsDead
+    /// (237, 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300). A creature's health current, truncated to an int
+    /// (0.4 is 0); a placeable's health (+0x66C, `CCPlaceable::GetHealth` 0x00750F50, its maximum `GetMaxHealth`
+    /// 0x00750F60; 0 where none was set: `InitFields` 0x0074EA90 stores 0, and `ReadFields` 0x00750370 reads "Health" as
+    /// a short defaulting to the current value); a waypoint's slot answers 1; every other object, and no object, -1.
     pub fn health_of(&self, object: u32) -> i32 {
-        health_of(self, object)
+        let Some(o) = self.get(object) else { return -1 };
+        match o.kind {
+            ObjectType::Creature => self
+                .properties(object)
+                .map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32),
+            ObjectType::Placeable => self.placeable(object).map_or(0, |h| h.durability.health),
+            ObjectType::Waypoint => 1,
+            _ => -1,
+        }
     }
 
     /// `IsDead` (0x0065A3A0 -> 0x00695300): the slot +0x120's health at or below 0, for an object that exists, else FALSE.
     /// There is no dead flag; so a placeable with no health, an item or a trigger answers dead too (-1), as the exe's does.
     /// Code that means a creature dead asks `creature_dead`.
     pub fn is_dead(&self, object: u32) -> bool {
-        self.get(object).is_some() && health_of(self, object) <= 0
+        self.get(object).is_some() && self.health_of(object) <= 0
     }
 
     /// For tests: the creature's health 0 (dead), or, with `false`, 5 (alive).
@@ -210,44 +223,20 @@ impl World {
 
     /// A creature that is dead (`is_dead`); false for any other object.
     pub fn creature_dead(&self, object: u32) -> bool {
-        self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) && health_of(self, object) <= 0
+        self.get(object).is_some_and(|o| o.kind == ObjectType::Creature) && self.health_of(object) <= 0
     }
-}
-
-/// What the object's slot +0x120 answers, the int under both GetHealth (`ScriptCommand` 233, 0x0065A1E0) and IsDead (237,
-/// 0x0065A3A0 into `CCObject::ForScript_IsDead` 0x00695300). A creature's health current, truncated to an int (0.4 is
-/// 0); a placeable's health (+0x66C, `CCPlaceable::GetHealth` 0x00750F50, its maximum `GetMaxHealth` 0x00750F60; 0 where none was set: `InitFields` 0x0074EA90
-/// stores 0, and `ReadFields` 0x00750370 reads "Health" as a short defaulting to the current value); a waypoint's slot
-/// answers 1; every other object, and no object, -1.
-pub fn health_of(world: &World, object: u32) -> i32 {
-    let Some(o) = world.get(object) else { return -1 };
-    match o.kind {
-        ObjectType::Creature => world
-            .properties(object)
-            .map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32),
-        ObjectType::Placeable => world.placeable(object).map(|h| h.durability.health).unwrap_or(0),
-        ObjectType::Waypoint => 1,
-        _ => -1,
-    }
-}
-
-/// A creature's current value of a property (GetCurrent 0x006437A0), for the host's bars.
-pub fn property_current(world: &World, object: u32, id: i32) -> f32 {
-    world.property(object, id, CURRENT)
-}
-
-/// A creature's total of a property (GetTotal 0x006435C0), worked out on every read.
-pub fn property_total(world: &World, object: u32, id: i32) -> f32 {
-    world.property(object, id, TOTAL)
-}
-
-/// A creature's base of a property (GetBase 0x006436B0).
-pub fn property_base(world: &World, object: u32, id: i32) -> f32 {
-    world.property(object, id, BASE)
 }
 
 /// The attribute, skill and talent points a level-up spends (properties 34, 35, 36).
 const LEVEL_UP_POINTS: [i32; 3] = [34, 35, 36];
+
+/// The sum of a creature's attribute, skill and talent points' totals (a property it lacks counts 0).
+fn level_up_points(world: &World, creature: u32) -> f32 {
+    LEVEL_UP_POINTS
+        .iter()
+        .map(|&p| world.property(creature, p, TOTAL))
+        .sum()
+}
 
 /// `CCCreature::UpdateCanLevelUp` (0x006ACA10): the creature's level-up flag (+0xB84) is whether its attribute, skill and
 /// talent points (a property it lacks counts 0) add to more than 0. Read by `GetCanLevelUp` (633) and the party bar's
@@ -258,11 +247,7 @@ pub fn update_can_level_up(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    let points: f32 = LEVEL_UP_POINTS
-        .iter()
-        .map(|p| property_total(world, creature, *p))
-        .sum();
-    let flag = points > 0.0;
+    let flag = level_up_points(world, creature) > 0.0;
     if flag == world.interface().can_level_up.contains(&creature) {
         return;
     }
@@ -310,21 +295,16 @@ impl SpecialisationRow {
 /// than 0, or it has a specialisation point (property 38 above 0) and a row of the classes table is a specialisation open
 /// to it ([`SpecialisationRow::open_to`]). Unlike [`update_can_level_up`]'s stored flag it is worked out when asked.
 pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
-    let points: f32 = LEVEL_UP_POINTS
-        .iter()
-        .map(|p| property_total(world, creature, *p))
-        .sum();
-    if points > 0.0 {
+    if level_up_points(world, creature) > 0.0 {
         return true;
     }
-    let has_specialisation_point = property_total(world, creature, SPECIALISATION_POINTS) > 0.0;
-    if !has_specialisation_point {
+    if world.property(creature, SPECIALISATION_POINTS, TOTAL) <= 0.0 {
         return false;
     }
     let Some(o) = world.abilities(creature) else {
         return false;
     };
-    let class = property_total(world, creature, CLASS_PROPERTY) as i32;
+    let class = world.property(creature, CLASS_PROPERTY, TOTAL) as i32;
     let rows = tables.m2da_rows(TABLE_CLASSES, "").unwrap_or(0);
     (0..rows)
         .filter_map(|index| tables.m2da_row_id(TABLE_CLASSES, index, ""))
@@ -340,12 +320,6 @@ pub fn can_level_up(world: &World, tables: &dyn Data, creature: u32) -> bool {
                 |name| world.interface().has_achievement_by_name(Some(tables), name),
             )
         })
-}
-
-/// The definitions read when the engine starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of
-/// a creature's properties sees the kinds, the limits and the engine links from the first frame.
-pub fn load_property_rows(world: &mut World, tables: &dyn Data) {
-    read_property_tables(world, tables);
 }
 
 /// One element of a creature's attribute mirror, the interface's `Attributes.<id>` (a `CCreatureAttribute`: Base +0x58,
@@ -415,8 +389,10 @@ pub enum TreeOrder {
 /// The definitions tables read once, where the functions have them: properties.gda's and HeroicStats' rows into the
 /// prototypes; and, once the hero is set up, HeroicPartyStats' rows into the party-wide set (the second half of
 /// `LoadHeroicDefinitions` 0x007966D0 runs for the hero alone: `isHero != 1` returns before it, the `JNZ` at
-/// 0x00796811). Tables that give no rows leave the definitions of a world with no tables.
-pub(crate) fn read_property_tables(world: &mut World, tables: &dyn Data) {
+/// 0x00796811). Tables that give no rows leave the definitions of a world with no tables. The engine reads them when it
+/// starts (`CreatureProperties::LoadDefinitions` 0x007964F0), so a host's reading of a creature's properties sees the
+/// kinds, the limits and the engine links from the first frame.
+pub fn read_property_tables(world: &mut World, tables: &dyn Data) {
     if !world.property_tables_read {
         world.property_tables_read = true;
         let rows = definitions::read_creature_rows(tables);

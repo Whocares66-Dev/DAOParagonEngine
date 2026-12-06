@@ -638,7 +638,7 @@ pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u
         // ever set, so the exe's BaseType test there changes nothing.
         placeable.set_door_moving(false);
     }
-    if crate::world::properties::health_of(world, o) <= 0 && removed_when_dead(data, appearance) {
+    if world.health_of(o) <= 0 && removed_when_dead(data, appearance) {
         crate::world::objects::scene::set_visibility_target(world, o, false);
         crate::world::destroy::queue(world, o, DEAD_REMOVAL_DELAY_MS);
     }
@@ -704,9 +704,7 @@ impl Functions<'_> {
             placeable.set_door_moving(true);
         }
         let (look, loops) = if at_once {
-            if crate::world::properties::health_of(self.game.world, o) <= 0
-                && removed_when_dead(self.game.tables, appearance)
-            {
+            if self.game.world.health_of(o) <= 0 && removed_when_dead(self.game.tables, appearance) {
                 crate::world::destroy::queue(self.game.world, o, 0);
             }
             (Look::Idle { state }, None)

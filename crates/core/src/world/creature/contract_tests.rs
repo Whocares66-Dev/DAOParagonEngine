@@ -235,7 +235,7 @@ pub(super) fn world_with(changed: &[(i32, Option<Row>)]) -> (World, u32) {
 }
 
 /// A world whose properties are read from the install's `tables` (properties.gda 98, HeroicStats, HeroicPartyStats) as
-/// the engine reads them at its start (`load_property_rows`), with its hero set up (a character type) or not yet.
+/// the engine reads them at its start (`read_property_tables`), with its hero set up (a character type) or not yet.
 pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_set_up: bool) -> (World, u32) {
     let (mut w, area) = crate::test_support::world();
     if !hero_set_up {
@@ -244,7 +244,7 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(tables);
-    crate::world::properties::load_property_rows(f.game.world, f.game.tables());
+    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
     (w, area)
 }
 
@@ -897,7 +897,7 @@ pub(super) fn set_up_hero(w: &mut World, tables: &crate::test_support::TableRows
     w.creature_data_mut(hero).profile.char_type = 1;
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(tables);
-    crate::world::properties::load_property_rows(f.game.world, f.game.tables());
+    crate::world::properties::read_property_tables(f.game.world, f.game.tables());
 }
 
 /// The object a health case asks of: a creature whose health's current a save holds (none: its row's default, Min 1),

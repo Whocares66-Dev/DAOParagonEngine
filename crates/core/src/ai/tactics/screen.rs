@@ -392,7 +392,7 @@ mod tests {
     fn set_behaviour_sets_property_18_and_other_messages_are_not_taken() {
         let (mut w, _, a, _) = party();
         assert!(send(&mut w, a, "SetBehaviour 2"));
-        assert_eq!(crate::world::properties::property_total(&w, a, 18), 2.0);
+        assert_eq!(w.property(a, 18, crate::world::properties::TOTAL), 2.0);
         let mut none = |_: &str, _: &mut ItemDisplay| {};
         assert!(!super::message(
             &mut crate::scripting::delivery::functions(&mut w),

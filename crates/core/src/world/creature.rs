@@ -8,7 +8,7 @@
 //! 0x006A86F0 and `GetHandWeaponArmourPenetration` 0x006A87E0 are `weapon_column` (the same file), `GetHandItems` 0x006A2B40 its
 //! `hands`; `FindItemByTag` 0x006A2E60, `CountItemsByTag` 0x006A2EA0 and `TakeItemsByTag` 0x006B3410 are the arms 675, 380 and 379
 //! (scripting/commands/items/inventory.rs); `ForScript_EndHeartbeat` 0x0069F460 is the arm 343 (party.rs); `GetHealth` 0x006AB4B0 is
-//! [`crate::world::properties::health_of`] and `SetCurrentHealth` 0x006A7DD0 `World::set_property` of the current health (the
+//! [`crate::world::World::health_of`] and `SetCurrentHealth` 0x006A7DD0 `World::set_property` of the current health (the
 //! spawn-dead creature's death, effects/death.rs); `AddAbility` 0x006A8A70 and `RemoveAbility` 0x006A8A40, the party's per-member
 //! item-ability instances, are party/item_abilities.rs (called from 0x0062FB25, 0x0062FC4F, 0x0062FCAC);
 //! `ForScript_GetClassRank` 0x006B1560 and `ForScript_SetClassRank` 0x006B6120 are the arms 623 and 325 below.
@@ -94,7 +94,7 @@ pub(crate) fn get_nearest_objects(
             && (what.tag.is_empty() || o.tag.eq_ignore_ascii_case(&what.tag))
             && (what.group == -1 || world.standing(o.id).is_some_and(|s| s.allegiance.group == what.group))
             && (!what.hostile || combat::hostile_to(world, o.id, from))
-            && (!living || properties::health_of(world, o.id) > 0)
+            && (!living || world.health_of(o.id) > 0)
             && (!perceived || seen.contains(&o.id))
     };
     // GetNearestObjects (0x006849C0): the area's list sorted by x, the source found in it (0x00684AEE and 0x00684B02: none, no result),

@@ -1156,7 +1156,7 @@ mod tests {
         assert_eq!(set_health_current(&mut w, c, 0.0), 0.0);
         call(&mut w, c, ENGINE_SET_IMMORTAL, &[O(c), I(1)]);
         assert_eq!(
-            crate::world::properties::property_current(&w, c, crate::game::combat::HEALTH),
+            w.property(c, crate::game::combat::HEALTH, crate::world::properties::CURRENT),
             0.0
         );
         assert_eq!(set_health_current(&mut w, c, 0.0), 1.0);

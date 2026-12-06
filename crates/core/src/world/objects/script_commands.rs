@@ -343,7 +343,7 @@ pub(crate) fn pop_objects(m: &mut Machine) -> Result<Vec<u32>, String> {
 /// and the flag 1 (0x0065A2A5). A creature's is `CCCreature::SetCurrentHealth` (0x006A7DD0): property 7's current, which
 /// kills at 0 as any health change does; a placeable's `CCPlaceable::SetCurrentHealth` (0x0074E8E0). Any other object
 /// gets its own class's slot 0x124, while GetHealth's slot 0x120 answers a waypoint 1 and every other object -1
-/// (`properties::health_of`), so Paragon stores no value for it.
+/// (`World::health_of`), so Paragon stores no value for it.
 pub fn set_health(game: &mut Game<'_>, o: u32, value: i32) {
     let value = i32::from(value as i16); // 0x0065A298
     match game.world.object(o).map(|x| x.kind) {

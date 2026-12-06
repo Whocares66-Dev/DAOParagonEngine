@@ -52,7 +52,7 @@ pub(crate) fn share(link: i32, total: impl Fn(i32) -> f32) -> f32 {
 }
 
 /// [`BASELINE`] as the resistances' formulas load it, a double.
-const WIDE_BASELINE: f64 = 10.0;
+const WIDE_BASELINE: f64 = BASELINE as f64;
 
 /// A resistance's sum made a float, halved, and made a float again (0x0079D0CC to 0x0079D0DA).
 fn halved(sum: f64) -> f32 {

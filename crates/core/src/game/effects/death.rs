@@ -663,7 +663,7 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         .get(creature)
         .is_some_and(|o| o.kind == ObjectType::Placeable)
     {
-        // A placeable's health is its state's (`properties::health_of`): slot 0x124 writes it (0x007AB33B).
+        // A placeable's health is its state's (`World::health_of`): slot 0x124 writes it (0x007AB33B).
         if game.world.health_of(creature) > 0 {
             if let Some(p) = game.world.properties_mut(creature) {
                 p.store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);

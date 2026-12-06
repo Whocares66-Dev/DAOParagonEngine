@@ -647,8 +647,8 @@ pub fn keeps_world_map_up(world_map_kind: bool, map_shown: bool, travel_state: u
 /// empty bar). The values are properties.gda's value types 3 (current) and 1 (total) through the engine's own answer.
 pub fn bar_value(world: &crate::world::World, id: u32, property: i32) -> (f32, f32) {
     // GetCurrent 0x006437A0 and GetTotal 0x006435C0.
-    let now = crate::world::properties::property_current(world, id, property);
-    let total = crate::world::properties::property_total(world, id, property);
+    let now = world.property(id, property, crate::world::properties::CURRENT);
+    let total = world.property(id, property, crate::world::properties::TOTAL);
     (now, crate::gui::views::fill_of(now, total))
 }
 

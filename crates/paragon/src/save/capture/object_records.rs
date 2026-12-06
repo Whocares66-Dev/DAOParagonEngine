@@ -262,7 +262,7 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         plot: standing.protection.plot,
         // A group not given is the constructor's -1 (0x00699670, +0x3C0), as the core reads it.
         group: standing.allegiance.group,
-        team: paragon_core::world::area_objects::team_id(standing),
+        team: standing.allegiance.team,
         race: c.identity.race,
         rank: c.profile.rank,
         // `CCCreature::SaveToStruct` (0x006B2470): the importance +0xCF8 as 0x3F87 (0x006B24CB), NoPermDeath +0xBD8 as
@@ -383,7 +383,7 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         max_items: Some(world.max_slots(id)), // CALL 0x007CA82B
         treasure_group: h.container.treasure_category,
         rank: h.container.treasure_rank,
-        team: paragon_core::world::area_objects::team_id(&standing),
+        team: standing.allegiance.team,
         pick_lock: h.lock.pick_lock,
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
         // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
