@@ -1,5 +1,6 @@
 //! The sound script commands' handlers (PlaySound, StopSound, the sound objects, the music's intensity and volume state, PlaySoundSet), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat::is_creature;
 use crate::gui::sound::SoundRequest;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -122,7 +123,7 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let entry = m.pop_int()?;
         let probability = if args > 2 { m.pop_float()? } else { 0.0 };
-        if self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        if is_creature(self.game.world, o) {
             self.game.world.tell(SoundRequest::SoundSet {
                 creature: o,
                 entry,

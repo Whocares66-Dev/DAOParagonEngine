@@ -1,6 +1,7 @@
 //! The script commands' handlers of a creature's presentation (EnableWeaponTrail, SetPhysicsController, SetSoundSet, SetLookAtEnabled, CreatePool), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::movement;
+use crate::game::combat::is_creature;
 use crate::game::party::selection;
 use crate::gui::PHYSICS_DISABLED;
 use crate::scripting::commands::Functions;
@@ -8,7 +9,6 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::world::objects::create;
 use crate::world::placement;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // EnableWeaponTrail 0x0065E420 (the creature's +0xB6D byte).
@@ -50,7 +50,7 @@ impl Functions<'_> {
         // from the gates, so such a creature is only taken out of the controllers' interaction (the count's 0, below).
         let (o, enable) = Self::pop_object_property_value(m, args)?;
         let enable = enable != 0;
-        if !self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if !is_creature(self.game.world, o) {
             return Ok(()); // the creature cast, slot 0x10 at 0x0066BEB8
         }
         let had = placement::has_controller(self.game.world, self.game.tables(), o);
@@ -85,7 +85,7 @@ impl Functions<'_> {
         // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
-        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+        if is_creature(self.game.world, o)
             && let Some(look) = self.game.world.look_at(o)
         {
             look.set_look_at_enabled(enabled); // CALL 0x0069EA50 at 0x0066BFE3

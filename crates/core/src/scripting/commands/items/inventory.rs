@@ -1,5 +1,6 @@
 //! The inventory script commands' handlers (the items a creature holds: created, moved, counted, removed, equipped, stored), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat::is_creature;
 use crate::game::effects::shimmer;
 use crate::game::items::inventory::InventoryList;
 use crate::game::items::script_commands::MAX_INVENTORY;
@@ -29,7 +30,7 @@ impl Functions<'_> {
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
         // controlled the -1 it answers is no creature, and the command -1.
         let o = or_controlled(self.game.world, m.pop_object()?);
-        let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
+        let creature = is_creature(self.game.world, o);
         m.push(Value::Int(if creature { self.game.world.max_slots(o) } else { -1 }));
         Ok(())
     }
@@ -43,7 +44,7 @@ impl Functions<'_> {
         // controlled nothing is set. Nothing is dropped when the size falls below the count.
         let size = m.pop_int()?;
         let o = or_controlled(self.game.world, m.pop_object()?);
-        if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
+        if is_creature(self.game.world, o) {
             let pack = self.game.world.pack_of(o);
             if let Some(p) = self.game.world.holdings_mut(pack) {
                 p.purse.max_slots = size.clamp(1, MAX_INVENTORY);
@@ -210,7 +211,7 @@ impl Functions<'_> {
             }
             // `CCCreature::TakeItemsByTag` (0x006B3410): short of `n`, the equipment's move for the rest is answered in
             // place of the Inventory's (0x006B34CF), whose items are out of their lists and destroyed by no one.
-            if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) && taken < n {
+            if is_creature(self.game.world, o) && taken < n {
                 let worn = exact(self, OPTION_EQUIPPED);
                 moved = crate::game::items::inventory::remove_by_tag(&mut self.game, &worn, n - taken).0;
             }
@@ -359,11 +360,7 @@ impl Functions<'_> {
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
         if !crate::game::items::inventory::is_placeable(self.game.world, chest)
-            || self
-                .game
-                .world
-                .get(follower)
-                .is_none_or(|o| o.kind != ObjectType::Creature)
+            || !is_creature(self.game.world, follower)
         {
             return Ok(());
         }
@@ -417,11 +414,7 @@ impl Functions<'_> {
         let follower = m.pop_object()?;
         let chest = m.pop_object()?;
         if !crate::game::items::inventory::is_placeable(self.game.world, chest)
-            || self
-                .game
-                .world
-                .get(follower)
-                .is_none_or(|o| o.kind != ObjectType::Creature)
+            || !is_creature(self.game.world, follower)
         {
             return Ok(());
         }

@@ -1,5 +1,6 @@
 //! The script commands' handlers that open the game's screens (SetGameMode, the cutscene, the start menu, the inventory, the party picker, the store, the death screen), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat::is_creature;
 use crate::game::store::visit;
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
@@ -115,11 +116,7 @@ impl Functions<'_> {
         let container = m.pop_object()?;
         let player = m.pop_object()?;
         let can_add = (if args > 2 { m.pop_int()? } else { 0 }) != 0;
-        let opener = self
-            .game
-            .world
-            .get(player)
-            .is_some_and(|p| p.kind == ObjectType::Creature);
+        let opener = is_creature(self.game.world, player);
         let kind = self.game.world.get(container).map(|o| o.kind);
         let inventory = matches!(
             kind,

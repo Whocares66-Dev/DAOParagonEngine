@@ -1,12 +1,12 @@
 //! The message script commands' handlers (the floaty, portrait and status messages, ShowPopup, the notifications), each a slot of the exe's `CVirtualMachineCommands` table.
 
+use crate::game::combat::is_creature;
 use crate::gui::views::Invoke;
 use crate::gui::{FloatyRequest, Popup};
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::cla_data;
-use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 impl Functions<'_> {
@@ -49,12 +49,7 @@ impl Functions<'_> {
         // replaced by the layer (`ShowFloatyIcon` 0x0063FCF0).
         let creature = m.pop_object()?;
         let icon = m.pop_string()?;
-        if self
-            .game
-            .world
-            .get(creature)
-            .is_some_and(|o| o.kind == ObjectType::Creature)
-        {
+        if is_creature(self.game.world, creature) {
             self.game.world.interface_mut().floaties.push(FloatyRequest::Icon {
                 creature,
                 icon: icon.to_string(),

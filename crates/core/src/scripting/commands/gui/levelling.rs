@@ -1,6 +1,7 @@
 //! The level-up and character generation script commands' handlers (SetAutoLevelUp, GetMaxLevel, StartCharGen, CharGen_ClearAbilityList), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::abilities::giving;
+use crate::game::combat::is_creature;
 use crate::game_modes::chargen::gui_char_gen_base;
 use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
@@ -8,7 +9,6 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 use crate::tables::exptable;
 use crate::world::properties;
-use crate::world::state::object::ObjectType;
 
 /// The experience property, properties.gda's row whose Max caps the levels (`CCParty::CCParty` 0x0063A3C0 reads row
 /// 0x13 at 0x0063B7A5).
@@ -27,7 +27,7 @@ impl Functions<'_> {
         // data's map still holds after its creature was destroyed changes nothing.
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B915
         let auto = m.pop_int()?; // StackPopInteger, CALL 0x00A2F3C0 at 0x0066B93C
-        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B94F
+        let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B94F
         if creature && self.game.world.interface().quickbars.contains_key(&o) {
             // ForScript_SetAutoLevelUp, CALL 0x00719B10 at 0x0066B96E; its party-data test at 0x00719B17
             self.game.world.interface_mut().auto_level_up.insert(o, auto);
@@ -81,7 +81,7 @@ impl Functions<'_> {
             3 => &[AbilityType::Skill],
             _ => &[],
         };
-        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
+        if is_creature(self.game.world, o) {
             for &vector in vectors {
                 // The list's first ability removed until the list is empty (the call at 0x0071F1D0).
                 while let Some(&ability) = self.game.world.abilities(o).and_then(|c| c.of_type(vector).first()) {
@@ -119,12 +119,7 @@ impl Functions<'_> {
         }
         // No creature of that id: nothing is done (`0066b1bd` after GetCreatureById 0x005D58C0, which answers a creature
         // alone), so no screen is asked for and no import flag stored.
-        if self
-            .game
-            .world
-            .get(creature)
-            .is_none_or(|c| c.kind != crate::world::state::object::ObjectType::Creature)
-        {
+        if !is_creature(self.game.world, creature) {
             return Ok(());
         }
         // A level-up of a creature whose auto level-up is on (`CCCreatureStats::GetAutoLevelUp` 0x0071A1F0 at 0x0066B1E3,
@@ -185,7 +180,7 @@ impl Functions<'_> {
     // (-639, 0x0066B8ED..0x0066B8F6), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
     pub(crate) fn get_can_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B8AB
-        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B8CA
+        let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B8CA
         let ui = self.game.world.interface();
         m.push(Value::Int((creature && ui.can_level_up.contains(&o)).into())); // StackPushInteger, CALL 0x00A2D650 at 0x0066B8E8
         Ok(())
@@ -200,7 +195,7 @@ impl Functions<'_> {
     // (-639, 0x0066B9DF..0x0066B9E8), the VM stack unable to grow: `Machine::push` grows a `Vec` and cannot fail.
     pub(crate) fn get_auto_level_up(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // StackPopObject, CALL 0x00A2F6D0 at 0x0066B993
-        let creature = self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature); // CALL 0x005D58C0 at 0x0066B9B2
+        let creature = is_creature(self.game.world, o); // CALL 0x005D58C0 at 0x0066B9B2
         let auto = if creature {
             self.game.world.interface().auto_level_up_of(o) // CALL 0x0071A1F0 at 0x0066B9CC
         } else {
