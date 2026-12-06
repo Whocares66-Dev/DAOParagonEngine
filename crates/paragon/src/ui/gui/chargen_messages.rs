@@ -19,10 +19,6 @@ use paragon_core::gui::tree::{Invoke, Member, Tree};
 pub(crate) struct CharGenState {
     /// What the player has spent, as the paperdoll keeps it for the character file (0x007B70C0, 0x007B8900).
     picks: paragon_core::game_modes::chargen::Picks,
-    pub(super) gender: i32,
-    race: i32,
-    class: i32,
-    background: i32,
     /// chargenmorphcfg.xml's lists (the appearance sliders' ranges), read once.
     morph_config: Option<daolib_sys::MorphConfig>,
     /// The head preset the sliders stand on: the Preset slider's value as the paperdoll keeps it (+0x298, 0x0080ACA8), whose
@@ -46,11 +42,62 @@ pub(crate) struct CharGenState {
     pub(crate) save_info_due: bool,
 }
 
+/// What the appearance page is made for: the creature's own race, gender and background (property 37), as the scripts
+/// left them. The select handlers keep none of the choices (0x00736760 to 0x00736C80 only raise the events, whose
+/// scripts set them on the creature), so they are read off the creature: the world's hero where a handler has just run
+/// its events, the tree's `CharGenCreature` (read from the hero each frame) in the frame's own pass.
+#[derive(Clone, Copy)]
+struct Looks {
+    race: i32,
+    /// The appearance's gender, 2 female and any other 1 (the race and gender's row, `race_gender`).
+    gender: i32,
+    background: i32,
+}
+
+/// The creature's property that is its background (`Attributes.37`, as the creation movie reads it for the background
+/// defaults' row, CreatureUtils.BackgroundDefaultsIndex).
+const BACKGROUND: i32 = 37;
+/// The appearance's female gender; any other is made male.
+const FEMALE: i32 = 2;
+const MALE: i32 = 1;
+
+impl Looks {
+    fn new(race: i32, gender: i32, background: f32) -> Self {
+        Looks {
+            race,
+            gender: if gender == FEMALE { FEMALE } else { MALE },
+            background: background as i32,
+        }
+    }
+
+    /// The world's hero, the creature creation works on.
+    fn of_hero(world: &paragon_core::world::World) -> Self {
+        let hero = world.hero();
+        let c = world.creature(hero);
+        Self::new(
+            c.map_or(0, |c| c.identity.race),
+            paragon_core::world::creature::appearance::gender(c),
+            world.property(hero, BACKGROUND, paragon_core::world::properties::PropertyValue::Total),
+        )
+    }
+
+    /// The creature as the tree last read it.
+    fn of_member(m: &Member) -> Self {
+        Self::new(m.race, m.gender, m.attributes.get(&BACKGROUND).map_or(0.0, |a| a.1))
+    }
+}
+
 /// The appearance page's groups and sliders made again for the race and gender chosen (GUIPaperdoll builds them for the
 /// hero's, 0x0080ADA0), their first values read back from the head preset at `state.preset_at` (0x0080AC50,
 /// gui_appearance.rs). The movie's values written for the old ones are let go.
-fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
-    if state.race == 0 {
+fn appearance_sliders(
+    state: &mut CharGenState,
+    looks: Looks,
+    tree: &mut Tree,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
+    if looks.race == 0 {
         return;
     }
     if state.morph_config.is_none() {
@@ -62,15 +109,18 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
         state.morph_config = Some(daolib_sys::MorphConfig::load(&bytes));
     }
     let Some(config) = &state.morph_config else { return };
-    let gender = if state.gender == 2 { 2 } else { 1 };
-    let rg = paragon_core::gui::panels::appearance::race_gender(state.race, gender);
+    let Looks {
+        race,
+        gender,
+        background,
+    } = looks;
+    let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
     let lists = crate::ui::appearance::lists(config, rg);
     state.preset = paragon_core::gui::panels::appearance::preset(&lists, state.preset_at)
         .and_then(|name| install.read(&name.to_ascii_lowercase()).ok())
         .filter(|file| paragon_core::gui::panels::appearance::load_head_preset_by_name(Some(file)).is_some())
         .unwrap_or_default();
-    state.loaded =
-        crate::ui::appearance::loaded_edits(install, &state.preset, state.race, gender, state.background, config);
+    state.loaded = crate::ui::appearance::loaded_edits(install, &state.preset, race, gender, background, config);
     let mut loaded = daolib_sys::HeadPreset::parse(&state.preset).ok();
     if let Some(p) = loaded.as_mut() {
         for edit in &state.loaded {
@@ -84,9 +134,9 @@ fn appearance_sliders(state: &mut CharGenState, tree: &mut Tree, install: &daoli
         groups: paragon_core::gui::panels::appearance::groups(&name),
         sliders: paragon_core::gui::panels::appearance::sliders(
             &lists,
-            state.race,
+            race,
             gender,
-            state.background,
+            background,
             preset.as_ref().map(crate::ui::appearance::preset_head).as_ref(),
             &models,
             state.preset_at,
@@ -118,13 +168,22 @@ pub(super) fn appearance_head(
     mut state: ResMut<CharGenState>,
 ) {
     let mut t = tree.0.lock().unwrap();
-    make_appearance_head(&mut state, &mut t, &install.0, &talks);
+    let Some(looks) = t.chargen_creature.as_ref().map(Looks::of_member) else {
+        return;
+    };
+    make_appearance_head(&mut state, looks, &mut t, &install.0, &talks);
 }
 
 /// [`appearance_head`]'s work, which `CommitHeadMorph` (0x00803000) also has done before it takes the head: the
 /// paperdoll's queued commands run (0x00803060 to 0x00803116), so the head is the one the sliders stand on.
-fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib_sys::Index, talks: &Talks) {
-    if t.front_end != 1 || state.race == 0 || t.appearance.sliders.is_empty() {
+fn make_appearance_head(
+    state: &mut CharGenState,
+    looks: Looks,
+    t: &mut Tree,
+    install: &daolib_sys::Index,
+    talks: &Talks,
+) {
+    if t.front_end != 1 || looks.race == 0 || t.appearance.sliders.is_empty() {
         return;
     }
     // The sliders the movie has moved, with their values.
@@ -133,7 +192,7 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
     if let Some(&(_, at)) = now.iter().find(|(id, _)| *id == 0x28) {
         // `SetHeadPreset` (0x0080AD80) gives the value as the movie sets it to `LoadHeadPreset`, which keeps it (+0x298).
         state.preset_at = at;
-        appearance_sliders(state, t, install, talks);
+        appearance_sliders(state, looks, t, install, talks);
         now = moved(t);
     }
     let key = (state.preset_at, now);
@@ -141,11 +200,15 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
         return;
     }
     let Some(config) = &state.morph_config else { return };
-    let gender = if state.gender == 2 { 2 } else { 1 };
+    let Looks {
+        race,
+        gender,
+        background,
+    } = looks;
     let head = crate::ui::appearance::HeadOf {
         config,
-        race: state.race,
-        background: state.background,
+        race,
+        background,
         gender,
         preset: &state.preset,
         loaded: &state.loaded,
@@ -162,7 +225,7 @@ fn make_appearance_head(state: &mut CharGenState, t: &mut Tree, install: &daolib
     // which the movie is shown (seen in the game: they stay 0 when the beard is taken off again). The build's own setters
     // ask for no other head (`CommandCreateMorph::Execute` 0x007C11D0's building byte): the head stands made from the
     // sliders as they are left.
-    let rg = paragon_core::gui::panels::appearance::race_gender(state.race, gender);
+    let rg = paragon_core::gui::panels::appearance::race_gender(race, gender);
     let Tree {
         appearance, written, ..
     } = t;
@@ -273,23 +336,6 @@ pub(super) fn chargen_message(
     // set, the paper creature is rebuilt (the figure follows the hero, stage.rs) and the head's first preset loaded (the
     // sliders go back to it). Creation's screen always has its paperdoll.
     if let Some(select) = select {
-        let chosen = select.new;
-        match select.kind {
-            SelectKind::Gender => state.gender = chosen,
-            SelectKind::Race => {
-                state.race = chosen;
-                tree.chargen_race = chosen;
-            }
-            SelectKind::Class => {
-                state.class = chosen;
-                tree.chargen_class = chosen;
-            }
-            SelectKind::Background => {
-                state.background = chosen;
-                tree.chargen_background = chosen;
-            }
-            SelectKind::Specialization => {}
-        }
         drop(tree);
         let module = world.module();
         for step in select.handle_message(module, true) {
@@ -322,7 +368,8 @@ pub(super) fn chargen_message(
                 }
                 SelectStep::LoadHeadPreset => {
                     state.preset_at = 0.0;
-                    appearance_sliders(state, &mut shared.0.lock().unwrap(), install, talks);
+                    let looks = Looks::of_hero(world);
+                    appearance_sliders(state, looks, &mut shared.0.lock().unwrap(), install, talks);
                 }
             }
         }
@@ -434,7 +481,7 @@ pub(super) fn chargen_message(
                                 .map(|(p, v)| (p.clone(), v.clone()))
                                 .collect()
                         };
-                        appearance_sliders(state, &mut tree, install, talks);
+                        appearance_sliders(state, Looks::of_hero(world), &mut tree, install, talks);
                         tree.written.extend(kept);
                     }
                 }
@@ -464,7 +511,7 @@ pub(super) fn chargen_message(
                     ResetCreatureStep::ClearCharGenCreature => tree.chargen_creature = None,
                     ResetCreatureStep::RefreshPaperdoll(hero) => {
                         state.preset_at = 0.0;
-                        appearance_sliders(state, &mut tree, install, talks);
+                        appearance_sliders(state, Looks::of_hero(world), &mut tree, install, talks);
                         info!("character creation: the hero made again ({hero})");
                     }
                     ResetCreatureStep::SetCharGenCreature(_) => {}
@@ -613,11 +660,12 @@ pub(super) fn chargen_message(
                     paragon_core::game_modes::chargen::gui_char_gen::AppearanceAndSoundSetStep::CommitHeadMorph => {
                         let hero = world.hero();
                         let hero = world.get(hero).map(|_| hero);
+                        let looks = Looks::of_hero(world);
                         crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
                             crate::creature::character::commit_head_morph(
                                 f,
                                 hero.is_some(),
-                                || make_appearance_head(state, &mut shared.0.lock().unwrap(), install, talks),
+                                || make_appearance_head(state, looks, &mut shared.0.lock().unwrap(), install, talks),
                                 hero,
                             );
                         });
@@ -702,10 +750,18 @@ pub(super) fn chargen_message(
             };
             // Every choice was run as it was made: only the end is left.
             match crate::scripting::chargen::end_character(world, install, cache, Some(talks), &end, true, host) {
-                Ok(_) => info!(
-                    "front end: the hero made (race {}, class {}, background {}, exit {})",
-                    state.race, state.class, state.background, end.exit
-                ),
+                Ok(_) => {
+                    let looks = Looks::of_hero(world);
+                    let class = world.property(
+                        world.hero(),
+                        paragon_core::game::abilities::gate::CURRENT_CLASS,
+                        paragon_core::world::properties::PropertyValue::Total,
+                    );
+                    info!(
+                        "front end: the hero made (race {}, class {class}, background {}, exit {})",
+                        looks.race, looks.background, end.exit
+                    )
+                }
                 Err(e) => warn!("front end: {e}"),
             }
             state.character_portrait_due |= portrait_due;

@@ -39,7 +39,9 @@ impl Tree {
 
     /// A path below the creature being made, under either of its names (`CharGenCreature`, or the screen's
     /// `GUI.SelectedChar` while creation is up); none outside creation, or before its creature is read for a path
-    /// beyond its ID, race, class and background.
+    /// beyond its ID. Its race, class (property 27) and background (property 37), which the movie asks for the background
+    /// defaults' row (CreatureUtils.BackgroundDefaultsIndex), are the creature's own as the scripts left them: the select
+    /// handlers keep no choice (0x00736760 to 0x00736C80 only raise the events).
     pub(crate) fn creation_creature_path(&self, path: &str) -> Option<Option<String>> {
         if self.front_end != IN_CREATION {
             return None;
@@ -47,18 +49,11 @@ impl Tree {
         let tail = path
             .strip_prefix("CharGenCreature.")
             .or_else(|| path.strip_prefix("GUI.SelectedChar."))?;
-        // Its race, and its class (property 27) and background (property 37) as the creation movie asks them for the
-        // background defaults' row (CreatureUtils.BackgroundDefaultsIndex).
-        match tail {
-            "Stats.Race" => return Some(Some(self.chargen_race.to_string())),
-            "Attributes.27.Total" => return Some(Some(self.chargen_class.to_string())),
-            "Attributes.37.Total" => return Some(Some(self.chargen_background.to_string())),
-            // The ID every page's message carries (CharGen.as observes `CharGenCreature.ID` for CharGen.CreatureID; the
-            // game answers the hero's, 130 in a new game, read through Eluvian), so FindAbilityChains and the assignments
-            // name the hero. It is there before the hero's first reading (the movie's CharGen.StartScene observes it on
-            // its first frame).
-            "ID" => return Some(Some(self.hero.to_string())),
-            _ => {}
+        // The ID every page's message carries (CharGen.as observes `CharGenCreature.ID` for CharGen.CreatureID; the game
+        // answers the hero's, 130 in a new game, read through Eluvian), so FindAbilityChains and the assignments name the
+        // hero. It is there before the hero's first reading (the movie's CharGen.StartScene observes it on its first frame).
+        if tail == "ID" {
+            return Some(Some(self.hero.to_string()));
         }
         let m = self.chargen_creature.as_ref()?;
         let parts: Vec<&str> = tail.split('.').collect();
@@ -76,15 +71,6 @@ impl Tree {
                 .and_then(|c| c.field(rest)),
             rest => self.member_fields(m, false, rest),
         })
-    }
-
-    /// A path below `CharGenCreature` outside creation and the level-up: its ID and race.
-    pub(crate) fn chargen_creature_path(&self, rest: &[&str]) -> Option<String> {
-        match rest {
-            ["ID"] => Some("1".into()),
-            ["Stats", "Race"] => Some(self.chargen_race.to_string()),
-            _ => None,
-        }
     }
 
     /// A path below `GUICharGen`.

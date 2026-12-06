@@ -61,7 +61,6 @@ impl Tree {
             "SaveLoad" => self.save_load_path(rest),
             "ClientOptions" => self.client_options_path(rest),
             "InputMappings" => self.input_mappings_path(rest),
-            "CharGenCreature" => self.chargen_creature_path(rest),
             "GUICharGen" => self.chargen_scene_path(rest),
             "Paperdoll" => self.paperdoll_path(rest),
             "Conversation" => self.conversation_path(rest),
@@ -908,6 +907,28 @@ mod tests {
         assert_eq!(t.get("CharGenCreature.Attributes.35.Total").as_deref(), Some("0"));
         assert_eq!(t.get("CharGenCreature.Attributes.1.Modifier").as_deref(), Some("0"));
         assert_eq!(t.get("GUI.SelectedChar.Attributes.1.Total").as_deref(), Some("15"));
+    }
+
+    /// The select handlers (0x00736760 race, 0x007369F0 class, 0x00736C80 background) only raise the events, whose scripts
+    /// set the creature: creation's race, class (property 27) and background (property 37) are the creature's own. Outside
+    /// creation and the level-up `CharGenCreature` is cleared (`ClearToken`, 0x00738410, 0x007386B0; filed only by
+    /// STARTCHARGEN 0x0066B0E0), so nothing below it answers.
+    #[test]
+    fn creations_race_class_and_background_are_the_creatures_own() {
+        let mut t = tree();
+        t.front_end = 1;
+        let mut hero = t.members[0].clone();
+        hero.race = 3;
+        hero.attributes.insert(27, (2.0, 2.0));
+        hero.attributes.insert(37, (5.0, 5.0));
+        t.chargen_creature = Some(hero);
+        assert_eq!(t.get("CharGenCreature.Stats.Race").as_deref(), Some("3"));
+        assert_eq!(t.get("CharGenCreature.Attributes.27.Total").as_deref(), Some("2"));
+        assert_eq!(t.get("GUI.SelectedChar.Attributes.37.Total").as_deref(), Some("5"));
+        t.front_end = crate::gui::tree::IN_GAME;
+        t.chargen_creature = None;
+        assert_eq!(t.get("CharGenCreature.Stats.Race"), None);
+        assert_eq!(t.get("CharGenCreature.ID"), None);
     }
 
     #[test]

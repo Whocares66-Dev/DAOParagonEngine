@@ -195,10 +195,6 @@ pub struct Tree {
     pub paperdoll: PaperdollView,
     /// Character creation's appearance page: its slider groups and sliders (`GUICharGen.AppearanceSlider*`).
     pub appearance: super::panels::appearance::AppearanceView,
-    /// What character creation has chosen so far (`CharGenCreature.*`).
-    pub chargen_race: i32,
-    pub chargen_class: i32,
-    pub chargen_background: i32,
     /// `GUICharGen.ImportEnabled`: StartCharGen's bImportEnabled (core `interface.chargen_import_enabled`), which shows the
     /// movie's import button.
     pub chargen_import: bool,

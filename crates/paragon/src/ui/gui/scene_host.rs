@@ -231,10 +231,8 @@ pub(super) fn front_end(world: &mut World, mut listed: Local<bool>, mut in_charg
             Some((_, 0)) if t.front_end == 3 => {
                 t.front_end = 1;
                 t.chargen_import = rules::rules(world).interface().chargen_import_enabled;
-                let mut state = world.resource_mut::<CharGenState>();
-                *state = CharGenState::default();
+                *world.resource_mut::<CharGenState>() = CharGenState::default();
                 crate::creature::character::make_head(None);
-                state.gender = 1;
                 info!("front end: character creation");
             }
             // The level-up (0x0066B0E0, mode 1; an auto level-up core has answered in the command and asks nothing): scene
