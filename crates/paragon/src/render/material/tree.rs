@@ -70,7 +70,7 @@ impl Default for DaoTreeParams {
 /// The SpeedTree materials (SPT_Branch.mat, SPT_Fronds.mat, SPT_LeafCards.mat, the billboards'), their vertex
 /// shaders' placing and pixel shaders' lighting ported (`shaders/dao_tree.wesl`). Textures are
 /// bound as stored (not sRGB).
-#[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
+#[derive(Asset, TypePath, AsBindGroup, Clone, Debug, Default)]
 #[bind_group_data(DaoTreeKey)]
 pub struct DaoTree {
     #[uniform(0)]
@@ -219,13 +219,9 @@ mod tests {
     use super::{DaoTree, DaoTreeKey, TreePart};
     use bevy::prelude::*;
 
+    /// A material of `part` drawn at g_fAlphaMultiplier `alpha_multiplier`.
     fn tree(part: TreePart, alpha_multiplier: f32) -> DaoTree {
-        let mut material = DaoTree {
-            params: default(),
-            diffuse: default(),
-            normal_map: default(),
-            wind: default(),
-        };
+        let mut material = DaoTree::default();
         material.params.variant.x = part as u8 as f32;
         material.params.variant.w = alpha_multiplier;
         material

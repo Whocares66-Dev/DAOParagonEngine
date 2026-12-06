@@ -1883,12 +1883,7 @@ mod tests {
                 LodSlot::LeafMesh(_) => TreePart::LeafMesh,
                 LodSlot::Billboard => TreePart::Billboard,
             };
-            let mut material = DaoTree {
-                params: default(),
-                diffuse: default(),
-                normal_map: default(),
-                wind: default(),
-            };
+            let mut material = DaoTree::default();
             material.params.variant.x = part as u8 as f32;
             let handle = world.resource_mut::<Assets<DaoTree>>().add(material);
             parts.push(
