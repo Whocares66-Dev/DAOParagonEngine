@@ -17,6 +17,7 @@
 //! ([`RootMotion::start_lunge`], 0x006A3C50) sets its target and flags beside whatever clip is held.
 
 use super::{lerp_toward, lerp_yaw, ms_seconds, root_motion_update, rotation_turns};
+use crate::ai::ai_slice::MS_PER_SECOND;
 use crate::math::{Quat, Vec3};
 use std::sync::Arc;
 
@@ -56,12 +57,9 @@ impl GobClip for Clip {
 /// A creature's root motion record, as the world holds it.
 pub type Record = RootMotion<Clip>;
 
-/// The milliseconds in a second as `AnimClip::GetLengthMs` (0x00A38ED0) multiplies the length by: the double 1000.0 at
-/// 0x00AEBC00 (at 0x00A38F0B), then `ftol`.
-const MS_PER_SECOND: f32 = 1000.0;
-
-/// `AnimClip::GetLengthMs` (0x00A38ED0): the clip's length in whole milliseconds. The product is the double's (`FMUL double`
-/// at 0x00A38F0B), exact before the truncation, so no length a float step under a millisecond rounds up to it.
+/// `AnimClip::GetLengthMs` (0x00A38ED0): the clip's length in whole milliseconds, times the double 1000.0 at 0x00AEBC00
+/// ([`MS_PER_SECOND`]) then `ftol`. The product is the double's (`FMUL double` at 0x00A38F0B), exact before the
+/// truncation, so no length a float step under a millisecond rounds up to it.
 pub fn length_ms(clip: &impl GobClip) -> i32 {
     (f64::from(clip.length()) * f64::from(MS_PER_SECOND)) as i32
 }

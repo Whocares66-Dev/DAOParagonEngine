@@ -192,9 +192,10 @@ impl SpeedColumn {
         }
     }
 
-    /// The column's cell of `appearance`'s row (`CRules::GetFloat` 0x00A2CC80 of table 2, the `PUSH 0x2` at 0x00A63188), or
+    /// The table part of `GetSpeed` (0x00A63120) in its moving states: the column's cell of `appearance`'s apr_base row
+    /// (the controller's +0xEC, `CRules::GetFloat` 0x00A2CC80 of table 2 at 0x00A6318A, the `PUSH 0x2` at 0x00A63188), or
     /// [`GET_SPEED_PRESET`] where the row or the cell is absent: `GetFloat` then answers false and writes nothing.
-    fn cell(self, tables: &dyn Data, appearance: i32) -> f32 {
+    pub fn table_speed(self, tables: &dyn Data, appearance: i32) -> f32 {
         let kept = |cell: Option<f32>| cell.unwrap_or(GET_SPEED_PRESET);
         match self {
             SpeedColumn::Walk => kept(apr_base::game_walk_speed(tables, appearance)),
@@ -211,15 +212,9 @@ impl SpeedColumn {
 /// (`LoadAppearance` 0x00A6B2B0 presets the same columns to 1 for the anim controller's own copies, [`load_appearance`].)
 pub const GET_SPEED_PRESET: f32 = 5.0;
 
-/// The table part of `GetSpeed` (0x00A63120) in its moving states: the cell of `column` in `appearance`'s apr_base row (the
-/// controller's +0xEC, the row of `GetFloat` at 0x00A6318A), or [`GET_SPEED_PRESET`] where it is absent.
-pub fn table_speed(tables: &dyn Data, appearance: i32, column: SpeedColumn) -> f32 {
-    column.cell(tables, appearance)
-}
-
 /// `MovementController::GetSpeed` (0x00A63120): the speed `creature`'s controller wants, which `UpdateSpeed` (0x00A635D0,
 /// its one caller) writes as the target speed and eases toward. In the moving states (1 and 2, the jump table's entries at
-/// 0x00A63174) it is [`table_speed`] of the creature's appearance for `column` ([`SpeedColumn::of`] the controller's flags,
+/// 0x00A63174) it is [`SpeedColumn::table_speed`] of the creature's appearance for `column` ([`SpeedColumn::of`] the controller's flags,
 /// [`movement_controller::MovementController::speed_column`]) plus the speed offset (+0xDC, the followers' catch-up: `FADD`
 /// at 0x00A63195), times the speed multiplier (+0xD4: `FLD` at 0x00A6319D, `FMUL` at 0x00A631A4), the product of the
 /// creature's movement rate effects (`CCCreature::SetMovementSpeedMultiplier` 0x006A3700 from `ApplyMovementRate` 0x007A0610
@@ -233,7 +228,7 @@ pub fn get_speed(world: &World, tables: &dyn Data, creature: u32, column: SpeedC
     // A creature of the world has its appearance row; an id of none has no row, and `GetFloat` leaves the preset.
     let table = world
         .model_state(creature)
-        .map_or(GET_SPEED_PRESET, |o| table_speed(tables, o.appearance, column));
+        .map_or(GET_SPEED_PRESET, |o| column.table_speed(tables, o.appearance));
     let offset = world.party_state().catch_up.get(&creature).copied().unwrap_or(0.0);
     let multiplier = world
         .creature(creature)
@@ -1245,13 +1240,10 @@ pub fn disable_controller_collision(world: &mut World, creature: u32) {
     set_controller_interaction_count(world, creature, 0);
 }
 
-/// The clip event that turns a creature's controller back on: 36, case 0x24 of `CCCreature::OnAnimationEvent` (0x006C0BF0; the
-/// byte table at 0x006C0DB0 sends it to 0x006C0CCF, the CALL of `EnableControllerCollision` 0x006A0E10). A flight clip's
-/// impact, which `CSSubActionHandler::Fly` (0x007A2B60) reads the time of (0x007A2F9D).
-pub const CONTROLLER_ON_EVENT: u32 = 0x24;
-
-/// `CCCreature::EnableControllerCollision` (0x006A0E10), from the animation event 0x24 ([`CONTROLLER_ON_EVENT`]) and from
-/// `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
+/// `CCCreature::EnableControllerCollision` (0x006A0E10), from the animation event 0x24 (36, a flight clip's impact, which
+/// `CSSubActionHandler::Fly` 0x007A2B60 reads the time of at 0x007A2F9D: case 0x24 of `CCCreature::OnAnimationEvent`
+/// 0x006C0BF0, switched on the id less one at 0x006C0C29, whose byte table at 0x006C0DB0 sends it to the CALL at
+/// 0x006C0CCF) and from `Commands::FlyEnd` (0x00747330): `SetControllerInteractionCount(this, 1)` (0x0069EBB0 at 0x006A0E15: the count to 1, whatever
 /// it was) and the creature's slot +0x178 (`EndManualPlacement` 0x006BA870, the JMP at 0x006A0E25), which gives back what
 /// [`disable_controller_collision`] took. The function is a CCCreature's: nothing for an object that is no creature.
 pub fn enable_controller_collision(world: &mut World, tables: &dyn Data, creature: u32) {
@@ -2424,9 +2416,8 @@ mod tests {
 // A creature's controller turned off (`CCCreature::DisableControllerCollision` 0x006A0DF0).
 mod controller_tests {
     use crate::ai::movement::{
-        CONTROLLER_ON_EVENT, apply_controller_interaction, controller_included, disable_controller_collision,
-        enable_controller_collision, obstacles, plain_placed, refresh_controller_interaction,
-        set_controller_interaction_count,
+        apply_controller_interaction, controller_included, disable_controller_collision, enable_controller_collision,
+        obstacles, plain_placed, refresh_controller_interaction, set_controller_interaction_count,
     };
     use crate::math::Vec2;
     use crate::math::Vec3;
@@ -2616,14 +2607,6 @@ mod controller_tests {
         assert!(w.creature(door).is_none());
         assert!(place.placement.manual);
         assert!(!snapped(&w, door));
-    }
-
-    /// The switch is on the id less one (`ADD EAX, -0x1` at 0x006C0C29, bound by `CMP EAX, 0x27`): id 0x24 (36) is the one
-    /// sent to `EnableControllerCollision` (0x006C0CCF), the id after 0x23's `DisableControllerCollision` (0x006C0CC6).
-    #[test]
-    fn on_animation_event_0x006c0bf0_controller_on_is_event_0x24() {
-        assert_eq!(CONTROLLER_ON_EVENT, 0x24);
-        assert_eq!(CONTROLLER_ON_EVENT, 36);
     }
 
     /// `CCCreature::ApplyControllerInteraction` (0x0069EB60): INCLUDE where the count's low byte is not 0 (the byte

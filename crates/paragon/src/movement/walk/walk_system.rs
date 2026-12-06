@@ -687,7 +687,7 @@ fn walk_one(
         let pace = match object {
             Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
             None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
-                paragon_core::ai::movement::table_speed(tables, p.appearance_row, column)
+                column.table_speed(tables, p.appearance_row)
             }),
         };
         // The ground's normal under a creature that may step this frame (the frame's +0x20, `RefreshGroundCache`).
