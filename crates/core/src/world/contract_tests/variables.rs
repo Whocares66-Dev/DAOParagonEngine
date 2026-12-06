@@ -566,7 +566,7 @@ fn an_engine_written_local_is_saved() {
     let (mut w, c) = declared_creature();
     ambient_restored(&mut w, c);
     let names: Vec<String> = saved_vars(&w, c).into_iter().map(|(n, _)| n).collect();
-    assert_eq!(names, ["AMBIENT_ANIM_PATTERN", "AMBIENT_SYSTEM_STATE"]);
+    assert_eq!(names, ["AMBIENT_SYSTEM_STATE", "AMBIENT_ANIM_PATTERN"]);
 }
 
 /// When a load stores a saved variable, the variable table shall mark it changed, so the next save writes it again.
@@ -751,10 +751,10 @@ fn an_instances_variables_are_stored_changed_and_saved() {
     assert_eq!(
         saved_locals(&l),
         [
-            ("F".to_owned(), SavedVar::Float(1.5)),
             ("I".to_owned(), SavedVar::Int(2)),
-            ("R".to_owned(), SavedVar::Resource("res".into())),
+            ("F".to_owned(), SavedVar::Float(1.5)),
             ("S".to_owned(), SavedVar::Text("text".into())),
+            ("R".to_owned(), SavedVar::Resource("res".into())),
         ]
     );
 }

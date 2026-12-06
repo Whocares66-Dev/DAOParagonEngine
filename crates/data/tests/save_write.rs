@@ -816,6 +816,95 @@ fn every_saves_story_so_far_round_trips() {
     );
 }
 
+/// Every variable list of every `.das` under PARAGON_TEST_SAVES (a scratch copy of saves, never the player's profile) that
+/// the exe wrote into an empty list, read into an object's table as a load reads it and written as a save writes it,
+/// comes back in the file's order: `ScriptVariableTable::WriteToSave` (0x00705A70) writes the buckets by type (SVI1, SVF1,
+/// SVS1, SVO1, SVR1), each in the order its variables were made, and a load makes them in the file's order
+/// (`ReadFromSave` 0x00705E90). A list the exe wrote over the one the save it came from held keeps that list's order with
+/// the new ones after it (the writer's in-place pass, which the save's writer does over the file too): its elements are
+/// not grouped by type, and it is left out (119 of the 315,453 lists of the review's 61 saves, 2026-12-05). The module's,
+/// the areas', the creatures', the placeables' and the triggers' lists are asked; at least one is.
+#[test]
+fn every_variable_list_the_exe_wrote_whole_writes_back_in_its_order() {
+    use daolib_sys::save::{Var, VarValue};
+    use paragon_core::world::state::script_variables::{Locals, SavedVar};
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
+                out.push(p);
+            }
+        }
+    }
+    /// A saved value as core's table holds it, and its bucket's place in the writer's walk.
+    fn held(value: &VarValue) -> (SavedVar, u8) {
+        match value {
+            VarValue::Int(v) => (SavedVar::Int(*v), 1),
+            VarValue::Float(v) => (SavedVar::Float(*v), 2),
+            VarValue::Text(v) => (SavedVar::Text(v.clone()), 3),
+            VarValue::Object(v) => (SavedVar::Object(*v), 4),
+            VarValue::Resource(v) => (SavedVar::Resource(v.clone()), 12),
+        }
+    }
+    let mut saves = Vec::new();
+    files(std::path::Path::new(&root), &mut saves);
+    let mut asked = 0;
+    let mut bad = Vec::new();
+    for path in &saves {
+        let save = savegame::open(path).expect("save");
+        let mut lists: Vec<&[Var]> = vec![save.campaign.vars.as_slice()];
+        let creatures = std::iter::once(&save.hero).chain(&save.party.pool);
+        lists.extend(creatures.map(|c| c.vars.as_slice()));
+        for area in &save.areas {
+            lists.push(&area.vars);
+            lists.extend(area.creatures.iter().map(|c| c.vars.as_slice()));
+            lists.extend(area.placeables.iter().map(|p| p.vars.as_slice()));
+            lists.extend(area.triggers.iter().map(|t| t.vars.as_slice()));
+        }
+        for list in lists {
+            let file: Vec<(String, SavedVar, u8)> = list
+                .iter()
+                .map(|v| {
+                    let (value, bucket) = held(&v.value);
+                    (v.name.clone(), value, bucket)
+                })
+                .collect();
+            if !file.is_sorted_by_key(|v| v.2) {
+                continue;
+            }
+            asked += 1;
+            let mut locals = Locals::default();
+            for (name, value, _) in &file {
+                locals.read_from_save(name, value.clone());
+            }
+            let written = locals.write_to_save();
+            let expected: Vec<(String, SavedVar)> = file.into_iter().map(|(n, v, _)| (n, v)).collect();
+            if written != expected {
+                bad.push(format!(
+                    "{}: {:?}",
+                    path.display(),
+                    written.iter().map(|w| &w.0).collect::<Vec<_>>()
+                ));
+            }
+        }
+    }
+    assert!(saves.is_empty() || asked > 0, "no variable list read");
+    assert!(
+        bad.is_empty(),
+        "written in another order:
+{}",
+        bad.join(
+            "
+"
+        )
+    );
+}
+
 /// The journal's conversations (the story so far, 16516 to 16520) read from the save, are written back as they were, and a
 /// changed list comes back: a line added to the newest and a record dropped, the player's line with speaker 0.
 #[test]

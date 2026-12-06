@@ -123,21 +123,25 @@ pub enum LocalKind {
     Resource,
 }
 
-/// One type's variables of an object: a `ScriptVariableTable` bucket. Every write through it sets the variable's changed byte
-/// (the record's +0x10), as the exe's table setters do, so no writer can leave an engine-set value out of a save;
-/// `ScriptVariableTable::WriteToSave` (0x00705A70) writes only the changed ones. Only [`Vars::declare`], the template's
-/// declaration of a variable, leaves the byte clear. Reads are the map's.
+/// One type's variables of an object: a `ScriptVariableTable` bucket (`byType[type]`), in the order its variables were
+/// made (`CreateVariable` 0x00703A00 appends to the bucket; nothing takes one out), which is the order
+/// `ScriptVariableTable::WriteToSave` (0x00705A70) writes them in. Every write through it sets the variable's changed
+/// byte (the record's +0x10), as the exe's table setters do, so no writer can leave an engine-set value out of a save;
+/// `WriteToSave` writes only the changed ones. Only [`Vars::declare`], the template's declaration of a variable, leaves
+/// the byte clear. Reads are by name.
 #[derive(Clone, Debug)]
 pub struct Vars<T> {
-    map: HashMap<String, T>,
-    changed: HashSet<String>,
+    /// Each variable's name, value and changed byte, in the order it was made.
+    entries: Vec<(String, T, bool)>,
+    /// Each name's place in `entries`.
+    index: HashMap<String, usize>,
 }
 
 impl<T> Default for Vars<T> {
     fn default() -> Self {
         Vars {
-            map: HashMap::new(),
-            changed: std::collections::HashSet::new(),
+            entries: Vec::new(),
+            index: HashMap::new(),
         }
     }
 }
@@ -147,81 +151,100 @@ impl<T> Vars<T> {
     where
         String: Borrow<Q>,
     {
-        self.map.get(name)
+        self.index.get(name).map(|&at| &self.entries[at].1)
     }
     pub fn contains_key<Q: ?Sized + Hash + Eq>(&self, name: &Q) -> bool
     where
         String: Borrow<Q>,
     {
-        self.map.contains_key(name)
+        self.index.contains_key(name)
     }
+    /// The variables in the order they were made.
     pub fn iter(&self) -> impl Iterator<Item = (&String, &T)> {
-        self.map.iter()
+        self.into_iter()
     }
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.entries.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.entries.is_empty()
     }
     /// Whether the variable's changed byte is set.
     pub fn is_changed<Q: ?Sized + Hash + Eq>(&self, name: &Q) -> bool
     where
         String: Borrow<Q>,
     {
-        self.changed.contains(name)
+        self.index.get(name).is_some_and(|&at| self.entries[at].2)
     }
     /// Every variable becomes the template's declaration: the changed bytes are cleared.
     pub fn mark_all_declared(&mut self) {
-        self.changed.clear();
+        self.entries.iter_mut().for_each(|e| e.2 = false);
+    }
+    /// The value stored under `name`, the variable made at the end where there is none (its changed byte clear), and
+    /// its changed byte set where `changed`: the value it had, if any.
+    fn store(&mut self, name: String, value: T, changed: bool) -> Option<T> {
+        match self.index.get(&name) {
+            Some(&at) => {
+                let entry = &mut self.entries[at];
+                entry.2 |= changed;
+                Some(std::mem::replace(&mut entry.1, value))
+            }
+            None => {
+                self.index.insert(name.clone(), self.entries.len());
+                self.entries.push((name, value, changed));
+                None
+            }
+        }
     }
     /// A setter's store: the value is kept and the changed byte set.
     pub fn insert(&mut self, name: String, value: T) -> Option<T> {
-        self.changed.insert(name.clone());
-        self.map.insert(name, value)
+        self.store(name, value, true)
     }
     /// The template's declaration of a variable: the value is kept and the changed byte left as it is.
     pub fn declare(&mut self, name: String, value: T) -> Option<T> {
-        self.map.insert(name, value)
+        self.store(name, value, false)
     }
     /// A table setter's store with create 1 (`ScriptBackend::ForScript_SetLocalInt` 0x00703DB0 and its siblings, as the
     /// VarTable reader 0x00704240 calls them): the value is kept, and the changed byte is set where `changed` is true
     /// (`MOV byte [EAX + 0x10], 1` at 0x00703DD3) and left as it is where it is false (the `JZ` at 0x00703DD1).
     pub fn set_local(&mut self, name: String, value: T, changed: bool) -> Option<T> {
-        if changed {
-            self.insert(name, value)
-        } else {
-            self.declare(name, value)
-        }
+        self.store(name, value, changed)
     }
     /// A variable edited in place: the changed byte is set.
     pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
-        let v = self.map.get_mut(name)?;
-        self.changed.insert(name.to_owned());
-        Some(v)
+        let entry = &mut self.entries[*self.index.get(name)?];
+        entry.2 = true;
+        Some(&mut entry.1)
     }
+    /// The variable taken out, those made after it keeping their order.
     pub fn remove(&mut self, name: &str) -> Option<T> {
-        self.changed.remove(name);
-        self.map.remove(name)
+        let at = self.index.remove(name)?;
+        let (_, value, _) = self.entries.remove(at);
+        self.index.values_mut().filter(|i| **i > at).for_each(|i| *i -= 1);
+        Some(value)
     }
     pub fn clear(&mut self) {
-        self.map.clear();
-        self.changed.clear();
+        self.entries.clear();
+        self.index.clear();
     }
 }
 
 impl<T> std::ops::Index<&str> for Vars<T> {
     type Output = T;
     fn index(&self, name: &str) -> &T {
-        &self.map[name]
+        &self.entries[self.index[name]].1
     }
 }
 
+/// A variable's name and value of its entry in [`Vars`].
+type Pair<'a, T> = fn(&'a (String, T, bool)) -> (&'a String, &'a T);
+
 impl<'a, T> IntoIterator for &'a Vars<T> {
     type Item = (&'a String, &'a T);
-    type IntoIter = std::collections::hash_map::Iter<'a, String, T>;
+    type IntoIter = std::iter::Map<std::slice::Iter<'a, (String, T, bool)>, Pair<'a, T>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.map.iter()
+        let pair: Pair<'a, T> = |e| (&e.0, &e.1);
+        self.entries.iter().map(pair)
     }
 }
 
@@ -239,7 +262,10 @@ impl Locals {
     /// The variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them, for every object (creature,
     /// placeable, item, area, module): only a record whose changed byte (+0x10) is set, and only the five types
     /// `GetSaveLabelForType` (0x007024A0) and `WriteValueField` (0x00702BC0) handle: int 1, float 2, string 3, object 4,
-    /// resource 12. A player or item-property variable is not written. By name, the kinds of one name in that order.
+    /// resource 12. A player or item-property variable is not written. In the writer's order: the buckets by type
+    /// (`byType[0..13]`), each in the order its variables were made. The writer puts a variable the save's list already
+    /// holds in its place there and appends the others in this order (`missing`); the save's writer does the same with
+    /// this list.
     pub fn write_to_save(&self) -> Vec<(String, SavedVar)> {
         let mut out = Vec::new();
         for (name, v) in &self.ints {
@@ -267,7 +293,6 @@ impl Locals {
                 out.push((name.clone(), SavedVar::Resource(v.clone())));
             }
         }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
         out
     }
 
@@ -406,6 +431,36 @@ mod tests {
         assert!(w.ecs().get::<DeclaredVars>(entity).is_some(), "on its entity");
         w.despawn_object(area);
         assert_eq!(declared(&w, area), None, "gone with the object");
+    }
+
+    /// When a table is written to a save, the changed variables shall be written bucket by bucket (ints, floats,
+    /// strings, objects, resources), each bucket in the order its variables were made, a declared one in its place
+    /// once set, whatever their names. [`ScriptVariableTable::WriteToSave` 0x00705A70: `for (slot = 0; slot < 13;
+    /// ++slot) for (idx = 0; idx < byType[slot].GetSize(); ++idx)`; `CreateVariable` 0x00703A00 appends]
+    #[test]
+    fn write_to_save_0x00705a70_writes_by_type_in_the_order_made() {
+        let mut l = Locals::default();
+        l.ints.declare("ZULU".into(), 0);
+        l.objects.declare("PARTY_LEADER_STORE".into(), OBJECT_INVALID);
+        l.ints.declare("UNTOUCHED".into(), 0);
+        l.resources.insert("R".into(), "res".into());
+        l.ints.insert("ALPHA".into(), 1);
+        l.strings.insert("S".into(), "s".into());
+        l.objects.insert("PARTY_LEADER_STORE".into(), 7);
+        l.ints.insert("ZULU".into(), 2);
+        l.floats.insert("F".into(), 0.5);
+        let written: Vec<(String, SavedVar)> = l.write_to_save();
+        assert_eq!(
+            written,
+            [
+                ("ZULU".to_owned(), SavedVar::Int(2)),
+                ("ALPHA".to_owned(), SavedVar::Int(1)),
+                ("F".to_owned(), SavedVar::Float(0.5)),
+                ("S".to_owned(), SavedVar::Text("s".into())),
+                ("PARTY_LEADER_STORE".to_owned(), SavedVar::Object(7)),
+                ("R".to_owned(), SavedVar::Resource("res".into())),
+            ]
+        );
     }
 
     /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the

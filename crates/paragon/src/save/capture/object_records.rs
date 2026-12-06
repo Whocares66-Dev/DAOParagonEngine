@@ -458,8 +458,9 @@ mod tests {
     use paragon_core::world::state::object::ObjectType;
 
     /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only the five
-    /// types of `GetSaveLabelForType` (0x007024A0): a variable never set stays out, and a player or item-property variable is
-    /// not written at all, however it was set. Written into an original's format and read back, a creature's list is exactly those.
+    /// types of `GetSaveLabelForType` (0x007024A0), bucket by bucket (int, float, string, object, resource): a variable never
+    /// set stays out, and a player or item-property variable is not written at all, however it was set. Written into an
+    /// original's format and read back, a creature's list is exactly those.
     #[test]
     fn only_changed_variables_of_the_five_types_are_written() {
         use paragon_core::scripting::value::Value;
@@ -476,8 +477,8 @@ mod tests {
         let names: Vec<&str> = vars.iter().map(|v| v.name.as_str()).collect();
         assert_eq!(
             names,
-            ["F", "O", "R", "S", "SET"],
-            "DECLARED was never set; P and IP are not of the five types, so nothing writes them"
+            ["SET", "F", "S", "O", "R"],
+            "by type; DECLARED was never set; P and IP are not of the five types, so nothing writes them"
         );
 
         let mut save = Save::from_parts(
@@ -518,9 +519,7 @@ mod tests {
         let written = save.write_original(&blank).expect("written");
         let back = paragon_data::savegame::parse(&written.bytes).expect("reads");
         let area = back.area("bhn100ar_castle_cousland").expect("the area reads back");
-        let mut got: Vec<_> = area.creatures[0].vars.clone();
-        got.sort_by(|a, b| a.name.cmp(&b.name));
-        assert_eq!(got, vars);
+        assert_eq!(area.creatures[0].vars, vars);
         assert_eq!(area.placeables[0].vars.len(), vars.len());
         assert_eq!(area.vars.len(), vars.len());
     }
