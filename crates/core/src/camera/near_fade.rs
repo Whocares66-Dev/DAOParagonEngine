@@ -20,8 +20,8 @@ pub const NEAR_FADE_ALPHA: f32 = 0.05;
 pub const NEAR_FADE_RATE: f32 = 5.0;
 
 /// `CameraRig::GetObjectFade` (0x006C2550): the fade the object's model was last given (`CCObject::GetAppliedFade`
-/// 0x00695140, [`crate::world::objects::scene::scene_alpha`]), 1 for an id `CClientExoApp::GetObjectById` (0x005D5BE0) finds no
-/// object for (the `FLD1` at 0x006C2555).
+/// 0x00695140, [`crate::world::objects::scene::scene_alpha`]), 1 for an id `CClientExoApp::GetObjectById` (0x005D5BE0)
+/// finds no object for (the `FLD1` at 0x006C2555).
 pub fn get_object_fade(world: &World, object: u32) -> f32 {
     if world.object(object).is_some() {
         crate::world::objects::scene::scene_alpha(world, object)
@@ -31,11 +31,11 @@ pub fn get_object_fade(world: &World, object: u32) -> f32 {
 }
 
 /// `CameraRig::SetObjectFade` (0x006C2520): the alpha stored as the object's fade (`CCObject::SetFade` 0x00695060,
-/// [`crate::world::objects::scene::set_fade`]), nothing for an id `GetObjectById` finds no object for. The flag it passes, false
-/// (+0x1A4), is not modelled.
+/// [`crate::world::objects::scene::set_fade`]), nothing for an id `GetObjectById` finds no object for. The flag it
+/// passes, false (+0x1A4), is not modelled.
 ///
-/// Left: an object out of the scene (hidden, its fade ended at nothing: [`crate::world::objects::scene::in_scene`]) is not
-/// written. The exe's write there moves a number no model draws, the hide having taken the model out of the scene
+/// Left: an object out of the scene (hidden, its fade ended at nothing: [`crate::world::objects::scene::in_scene`]) is
+/// not written. The exe's write there moves a number no model draws, the hide having taken the model out of the scene
 /// (`CCObject::SetVisible` 0x0069A950, 0x0069AA2D-0x0069AA58; `UpdateFade` 0x00695A90's end, slot 67); here an alpha
 /// above 0 is what keeps a model in the scene, so the write would bring a hidden object back into the picture.
 pub fn set_object_fade(world: &mut World, object: u32, alpha: f32) {
@@ -60,16 +60,17 @@ impl<K> Default for NearFade<K> {
 }
 
 impl<K: Copy + Eq + Hash> NearFade<K> {
-    /// `CameraRig::IsFadedObject` (0x006C37A0): whether the rig holds the object in its fade list (`this + 0xA8`, a map from
-    /// object id; an entry leaves it when its alpha is back at 1, as [`Self::fade_nearby_objects`] removes it). The cursor's
-    /// pick passes over such an object (`GameModeExplore::PickUnderCursor` 0x0070EAA0, the call at 0x0070EBF4).
+    /// `CameraRig::IsFadedObject` (0x006C37A0): whether the rig holds the object in its fade list (`this + 0xA8`, a map
+    /// from object id; an entry leaves it when its alpha is back at 1, as [`Self::fade_nearby_objects`] removes it).
+    /// The cursor's pick passes over such an object (`GameModeExplore::PickUnderCursor` 0x0070EAA0, the call at
+    /// 0x0070EBF4).
     pub fn is_faded_object(&self, object: K) -> bool {
         self.targets.contains_key(&object)
     }
 
-    /// `CameraRig::SetNearFadeTarget` (0x006C3C80): the target the object's alpha moves toward, written in the rig's fade
-    /// list (`this + 0xA8`, by 0x005007F0, which adds the object when the list has not got it). With no object (the exe's
-    /// id of -1) every object the list holds is given the target, and none is added.
+    /// `CameraRig::SetNearFadeTarget` (0x006C3C80): the target the object's alpha moves toward, written in the rig's
+    /// fade list (`this + 0xA8`, by 0x005007F0, which adds the object when the list has not got it). With no object
+    /// (the exe's id of -1) every object the list holds is given the target, and none is added.
     pub fn set_near_fade_target(&mut self, target: f32, object: Option<K>) {
         match object {
             Some(object) => _ = self.targets.insert(object, target),
@@ -106,8 +107,8 @@ impl<K: Copy + Eq + Hash> NearFade<K> {
     /// - The corpse's decay writes the same stored fade in the exe (`UpdateCorpseDecay` 0x006BC670 through `SetFade`
     ///   0x00695060); here it is kept apart (`CorpseDecay::fade`, `party::scene_alpha`'s doc), so a corpse's fade and
     ///   the near fade do not meet.
-    /// - The list is walked in key order (`std::map`, from its leftmost node, 0x006C423F-0x006C4246); each object's step
-    ///   reads and writes its own entry and object alone, so the order changes nothing.
+    /// - The list is walked in key order (`std::map`, from its leftmost node, 0x006C423F-0x006C4246); each object's
+    ///   step reads and writes its own entry and object alone, so the order changes nothing.
     /// - The `_invalid_parameter_noinfo` calls (0x006C4273, 0x006C427D, 0x006C42B0, 0x006C42C2, 0x006C4344, 0x006C43BC)
     ///   are the checked iterator's, taken only for an iterator of no container or at the end: the loop sets the
     ///   container at 0x006C4248 and leaves at the end (0x006C4349-0x006C434F) before any read. The reads of +0xB4 and
@@ -336,7 +337,8 @@ mod tests {
     /// The modes whose sphere is not asked (0x006C417A-0x006C418F: 6, 4, 5).
     const SCENE_MODES: [GameMode; 3] = [GameMode::FlyCam, GameMode::Dialog, GameMode::Cutscene];
 
-    /// `SetNearFadeTarget(1, -1)` at 0x006C416A: every held object's target is 1 before anything else, and none is added.
+    /// `SetNearFadeTarget(1, -1)` at 0x006C416A: every held object's target is 1 before anything else, and none is
+    /// added.
     #[test]
     fn every_held_object_is_first_given_a_target_of_one() {
         let mut near = holding(&[(3, (0.5, NEAR_FADE_ALPHA)), (4, (NEAR_FADE_ALPHA, NEAR_FADE_ALPHA))]);
@@ -391,8 +393,8 @@ mod tests {
         }
     }
 
-    /// 0x006C41D0-0x006C4203: each hit's object is given 0.05 (0x00C038E8); one the list has not got is added, one named
-    /// by several hits is held once, and a held one not met keeps the 1 of the reset.
+    /// 0x006C41D0-0x006C4203: each hit's object is given 0.05 (0x00C038E8); one the list has not got is added, one
+    /// named by several hits is held once, and a held one not met keeps the 1 of the reset.
     #[test]
     fn each_hits_object_is_given_the_near_target_and_added_once() {
         assert_eq!(NEAR_FADE_ALPHA, 0.05);
@@ -469,8 +471,8 @@ mod tests {
         );
     }
 
-    /// 0x006C4354-0x006C43E5: an object whose alpha after the step is exactly 1 leaves the list, having been handed that
-    /// 1; any other stays, one at 0.05 for as long as the sphere meets it.
+    /// 0x006C4354-0x006C43E5: an object whose alpha after the step is exactly 1 leaves the list, having been handed
+    /// that 1; any other stays, one at 0.05 for as long as the sphere meets it.
     #[test]
     fn an_object_back_at_one_leaves_the_list_and_any_other_stays() {
         let mut near = holding(&[(3, (0.5, 1.0)), (4, (NEAR_FADE_ALPHA, 1.0)), (5, (0.125, 1.0))]);

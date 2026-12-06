@@ -1,16 +1,16 @@
 //! `CameraRig`, the one camera every game mode moves (0x120 bytes, no vtable; constructor 0x006C3E80): a place, an
-//! orientation and a field of view, a list of behaviour records kept in key order, the orbit's angles and eased zoom, the
-//! pull-in out of walls, the trail behind a walking creature and the shake. The near fade's list, the rig's seventh part
-//! (+0xA8), is [`super::near_fade`]'s, kept by the host by its own key.
+//! orientation and a field of view, a list of behaviour records kept in key order, the orbit's angles and eased zoom,
+//! the pull-in out of walls, the trail behind a walking creature and the shake. The near fade's list, the rig's seventh
+//! part (+0xA8), is [`super::near_fade`]'s, kept by the host by its own key.
 //!
-//! A behaviour record ([`Behaviour`], the exe's 0xA0-byte `CameraRigBehaviour`, constructor 0x006C23F0) is a kind, a key
-//! and the kind's data ([`Data`]): position blend (0), rotation blend (1), orbit (2), look-at (3), the cutscene player's
-//! camera (4), scalar blend (5, the field of view). The exe's variation among cameras is that kind number and the switch
-//! in `CameraRig::Update` (0x006C4C60), not a class hierarchy; [`CameraRig::update_around`] is that update.
+//! A behaviour record ([`Behaviour`], the exe's 0xA0-byte `CameraRigBehaviour`, constructor 0x006C23F0) is a kind, a
+//! key and the kind's data ([`Data`]): position blend (0), rotation blend (1), orbit (2), look-at (3), the cutscene
+//! player's camera (4), scalar blend (5, the field of view). The exe's variation among cameras is that kind number and
+//! the switch in `CameraRig::Update` (0x006C4C60), not a class hierarchy; [`CameraRig::update_around`] is that update.
 //!
-//! The ease kinds of a blend (the record's +0x90): 1 is [`sine_ease_lookup`] of the progress p, 2 is the mean of it and p,
-//! 3 is 2 (table(p / 2 + 0.5) - 0.5), anything else is linear. A kind of 4 or more also leaves the progress where it is,
-//! which only a caller that sets it by hand uses.
+//! The ease kinds of a blend (the record's +0x90): 1 is [`sine_ease_lookup`] of the progress p, 2 is the mean of it and
+//! p, 3 is 2 (table(p / 2 + 0.5) - 0.5), anything else is linear. A kind of 4 or more also leaves the progress where it
+//! is, which only a caller that sets it by hand uses.
 
 use super::{
     MANAGER_STEP, ORBIT_DAMP, ORBIT_GAIN, PULL_BACK_DOT, PULL_EPSILON, PULL_IN, PULL_MASK, PULL_RADIUS, RELEASE_BAND,
@@ -23,11 +23,11 @@ use crate::math::Vec3;
 /// The sine ease's table size less one: the table has 1001 entries (0x00AF16A8).
 const TABLE_STEPS: usize = 1000;
 
-/// `Math::SineEaseLookup` (0x004EDF40): the table entry at `trunc(t x 1000)`, clamped to 0..=1000 (a negative t is entry 0,
-/// above 1 is entry 1000). The exe's table is 1001 floats of (1 - cos(pi i / 1000)) / 2, computed here rather than copied: it
-/// agrees with the exe's to 3e-8 at most, which no picture, script or state shows. The float to int conversion is the exe's
-/// (0x004EDF4E `CVTTSS2SI`): a NaN or a value past the int range is the indefinite 0x80000000, a negative index, which is
-/// entry 0 (0x004EDF59).
+/// `Math::SineEaseLookup` (0x004EDF40): the table entry at `trunc(t x 1000)`, clamped to 0..=1000 (a negative t is
+/// entry 0, above 1 is entry 1000). The exe's table is 1001 floats of (1 - cos(pi i / 1000)) / 2, computed here rather
+/// than copied: it agrees with the exe's to 3e-8 at most, which no picture, script or state shows. The float to int
+/// conversion is the exe's (0x004EDF4E `CVTTSS2SI`): a NaN or a value past the int range is the indefinite 0x80000000,
+/// a negative index, which is entry 0 (0x004EDF59).
 pub fn sine_ease_lookup(t: f32) -> f32 {
     // The double 1000 at 0x00AEBC00.
     let scaled = t * 1000.0;
@@ -74,8 +74,8 @@ pub const FOV_KEY: i32 = 3;
 /// The object id that stands for none (-1): the record then works about its focus point.
 pub const NO_OBJECT: u32 = u32::MAX;
 
-/// The look-at record's data (`StartLookAt` 0x006C4A00): the object looked at (-1 for none), the offset added to it and the
-/// focus point used when there is no object.
+/// The look-at record's data (`StartLookAt` 0x006C4A00): the object looked at (-1 for none), the offset added to it and
+/// the focus point used when there is no object.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LookAt {
     pub object: u32,
@@ -83,11 +83,11 @@ pub struct LookAt {
     pub focus: [f32; 4],
 }
 
-/// The orbit record's data (`StartOrbit` 0x006C4790, refreshed by `SetOrbit` 0x006C30D0): the object orbited (-1 from the
-/// explore controller: the focus point, +0x90 and +0x50), the pivot's offset from it (+0x10), the close and far radii
-/// (+0x40, +0x30) and the close pitch (+0x48) of the two blends, the live pitch from straight above (+0x38), the lag's yaw
-/// and pitch speeds (+0x80, +0x84), and the zoom the rig's eases toward with the ease's speed (+0x88, +0x8C). The record's
-/// yaw at the start (+0x34) is written by the exe and read by nothing, so it is not kept.
+/// The orbit record's data (`StartOrbit` 0x006C4790, refreshed by `SetOrbit` 0x006C30D0): the object orbited (-1 from
+/// the explore controller: the focus point, +0x90 and +0x50), the pivot's offset from it (+0x10), the close and far
+/// radii (+0x40, +0x30) and the close pitch (+0x48) of the two blends, the live pitch from straight above (+0x38), the
+/// lag's yaw and pitch speeds (+0x80, +0x84), and the zoom the rig's eases toward with the ease's speed (+0x88, +0x8C).
+/// The record's yaw at the start (+0x34) is written by the exe and read by nothing, so it is not kept.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Orbit {
     pub object: u32,
@@ -117,8 +117,8 @@ pub enum Data {
         duration: f32,
         ease: u32,
     },
-    /// +0x60 the end, +0x70 the start, +0x80 the rate (seconds, or degrees a second), +0x84 the angle to cover, +0x88 the
-    /// progress, +0x90 whether the rate is seconds (nonzero) or degrees a second (0).
+    /// +0x60 the end, +0x70 the start, +0x80 the rate (seconds, or degrees a second), +0x84 the angle to cover, +0x88
+    /// the progress, +0x90 whether the rate is seconds (nonzero) or degrees a second (0).
     Rotation {
         to: Quat,
         from: Quat,
@@ -146,8 +146,8 @@ pub struct Behaviour {
     pub data: Data,
 }
 
-/// The rig's collision mode (+0x30, written by `SetCollisionMode` 0x006C2890), which `CameraRig::Update` (0x006C4C60) runs
-/// the pull-in by.
+/// The rig's collision mode (+0x30, written by `SetCollisionMode` 0x006C2890), which `CameraRig::Update` (0x006C4C60)
+/// runs the pull-in by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CollisionMode {
     /// 0: nothing cast (every mode but explore and combat; the tactical end in a level of rooms).
@@ -193,7 +193,8 @@ pub struct CameraRig {
     pub blended: [f32; 4],
     pub orientation: Quat,
     pub fov: f32,
-    /// The trail behind a creature walking a path (+0, +4), which the steering and the creature's movement arm and clear.
+    /// The trail behind a creature walking a path (+0, +4), which the steering and the creature's movement arm and
+    /// clear.
     pub trail: Trail,
     /// The shake (+0x114).
     pub shake: CameraShake,
@@ -214,7 +215,8 @@ pub struct CameraRig {
     pull_in: f32,
     release_speed: f32,
     release_allowed: bool,
-    /// The orbit's radius mode is 1 (+0x40, the controller's pitch lock): radius and pitch are both blended by the zoom.
+    /// The orbit's radius mode is 1 (+0x40, the controller's pitch lock): radius and pitch are both blended by the
+    /// zoom.
     blend_pitch: bool,
     /// This frame's yaw and pitch input rates (+0x44, +0x48).
     yaw_rate: f32,
@@ -275,15 +277,15 @@ fn lanes(point: Vec3) -> [f32; 4] {
     [point.x, point.y, point.z, 0.0]
 }
 
-/// The orientation `UpdateLookAt` (0x006C3010) gives a camera looking along `way`: yaw its bearing, pitch its elevation,
-/// no roll, normalized (0x006C309E); a way of no length looks along +x (`Vector3::Normalized`).
+/// The orientation `UpdateLookAt` (0x006C3010) gives a camera looking along `way`: yaw its bearing, pitch its
+/// elevation, no roll, normalized (0x006C309E); a way of no length looks along +x (`Vector3::Normalized`).
 pub fn looking_along(way: Vec3) -> Quat {
     let unit = way.normalized();
     Quat::from_yaw_pitch_roll(unit.to_angle(), unit.elevation(), 0.0).normalize()
 }
 
-/// `CameraRig::GetBehaviourCentre` (0x006C2950): the orbited object's place if its id finds one, else the record's focus;
-/// plus the pivot's offset.
+/// `CameraRig::GetBehaviourCentre` (0x006C2950): the orbited object's place if its id finds one, else the record's
+/// focus; plus the pivot's offset.
 fn centre_of(orbit: &Orbit, around: &Around) -> Vec3 {
     (around.find)(orbit.object).map_or(orbit.focus, point) + orbit.pivot_offset
 }
@@ -293,10 +295,11 @@ impl CameraRig {
         &self.behaviours
     }
 
-    /// `AddBehaviour` (0x006C4430): a new record of `kind` under `key`, in the list sorted by key. The scan goes along the
-    /// list: at the first record of the same key, a record whose kind excludes the new one (the masks) is dropped, and the new
-    /// one is put before it; at the first record of a greater key the new one goes before that; past them all it goes last.
-    /// Answers the record's index. A kind past 5 has no mask and excludes nothing (the exe reads past its table).
+    /// `AddBehaviour` (0x006C4430): a new record of `kind` under `key`, in the list sorted by key. The scan goes along
+    /// the list: at the first record of the same key, a record whose kind excludes the new one (the masks) is dropped,
+    /// and the new one is put before it; at the first record of a greater key the new one goes before that; past them
+    /// all it goes last. Answers the record's index. A kind past 5 has no mask and excludes nothing (the exe reads past
+    /// its table).
     pub fn add_behaviour(&mut self, kind: u32, key: i32) -> usize {
         let fresh = Behaviour {
             kind,
@@ -333,8 +336,8 @@ impl CameraRig {
         self.find_behaviour(kind, key).is_some()
     }
 
-    /// `RemoveBehaviour` (0x006C3960): the records of that kind and key. The exe's loop steps past the record after a removal
-    /// (its index is not held back), so of two such records in a row the second stays.
+    /// `RemoveBehaviour` (0x006C3960): the records of that kind and key. The exe's loop steps past the record after a
+    /// removal (its index is not held back), so of two such records in a row the second stays.
     pub fn remove_behaviour(&mut self, kind: u32, key: i32) {
         let mut index = 0;
         while index < self.behaviours.len() {
@@ -390,9 +393,9 @@ impl CameraRig {
     }
 
     /// `StartOrbit` (0x006C4790): with no object and no focus the orbit is removed; else its record (kind 2, key 0) is
-    /// made anew, taking the rig's measured pitch as its pitch and the rig's zoom as the zoom it eases toward, its speeds
-    /// 0; the rig's far radius is `far`, the pitch kept the measured one, and the yaw the camera is placed with the
-    /// measured one.
+    /// made anew, taking the rig's measured pitch as its pitch and the rig's zoom as the zoom it eases toward, its
+    /// speeds 0; the rig's far radius is `far`, the pitch kept the measured one, and the yaw the camera is placed with
+    /// the measured one.
     pub fn start_orbit(
         &mut self,
         object: u32,
@@ -438,9 +441,10 @@ impl CameraRig {
         self.far_radius = far;
     }
 
-    /// `StartLookAt` (0x006C4A00): with no object (-1) and no focus the look-at is removed; else its record (kind 3, key 1)
-    /// is made with the object and the offset, and the focus if one is given. The record is a new one (`AddBehaviour` drops
-    /// the look-at it replaces), so with no focus it is the zero `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) left.
+    /// `StartLookAt` (0x006C4A00): with no object (-1) and no focus the look-at is removed; else its record (kind 3,
+    /// key 1) is made with the object and the offset, and the focus if one is given. The record is a new one
+    /// (`AddBehaviour` drops the look-at it replaces), so with no focus it is the zero
+    /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) left.
     pub fn start_look_at(&mut self, object: u32, offset: [f32; 4], focus: Option<[f32; 4]>) {
         if object == NO_OBJECT && focus.is_none() {
             self.remove_behaviour(LOOK_AT, LOOK_AT_KEY);
@@ -468,8 +472,8 @@ impl CameraRig {
         }
     }
 
-    /// `SetFOV` (0x006C4B20): at once with no seconds (and the blend is removed), else a scalar blend (kind 5, key 3) from the
-    /// present field of view to `fov` over `seconds` by ease kind `ease`.
+    /// `SetFOV` (0x006C4B20): at once with no seconds (and the blend is removed), else a scalar blend (kind 5, key 3)
+    /// from the present field of view to `fov` over `seconds` by ease kind `ease`.
     pub fn set_fov(&mut self, fov: f32, seconds: f32, ease: u32) {
         if seconds == 0.0 {
             self.fov = fov;
@@ -486,8 +490,8 @@ impl CameraRig {
         };
     }
 
-    /// `SetPosition` (0x006C45F0): at once (the final place) with no seconds or a move shorter than 1e-6 m (x, y, z), else a
-    /// position blend (kind 0, key 0) from the present final place to `to` over `seconds` by ease kind `ease`.
+    /// `SetPosition` (0x006C45F0): at once (the final place) with no seconds or a move shorter than 1e-6 m (x, y, z),
+    /// else a position blend (kind 0, key 0) from the present final place to `to` over `seconds` by ease kind `ease`.
     pub fn set_position(&mut self, to: [f32; 4], seconds: f32, ease: u32) {
         let d = [to[0] - self.place[0], to[1] - self.place[1], to[2] - self.place[2]];
         if seconds == 0.0 || (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() < 1e-6 {
@@ -517,12 +521,14 @@ impl CameraRig {
         }
     }
 
-    /// `SetOrientation` (0x006C4EC0): a rotation blend (kind 1, key 0) from the present orientation to `to`. `rate` is seconds
-    /// when `in_seconds`, else degrees a second over the angle between them (acos of the dot of the two, times 57.29582: the
-    /// exe's measure). With a rate of 0 the camera is turned at once: the rig is updated by 0 seconds, which ends the blend.
+    /// `SetOrientation` (0x006C4EC0): a rotation blend (kind 1, key 0) from the present orientation to `to`. `rate` is
+    /// seconds when `in_seconds`, else degrees a second over the angle between them (acos of the dot of the two, times
+    /// 57.29582: the exe's measure). With a rate of 0 the camera is turned at once: the rig is updated by 0 seconds,
+    /// which ends the blend.
     ///
-    /// That update is `CameraRig::Update(0)` whole in the exe; here it asks nothing of the scene ([`Around::nothing`]), the
-    /// callers being the modes that set no collision (the dialogue, the cutscene, the picker, the fly camera, the paperdoll).
+    /// That update is `CameraRig::Update(0)` whole in the exe; here it asks nothing of the scene ([`Around::nothing`]),
+    /// the callers being the modes that set no collision (the dialogue, the cutscene, the picker, the fly camera, the
+    /// paperdoll).
     pub fn set_orientation(&mut self, to: Quat, rate: f32, in_seconds: bool) {
         let at = self.add_behaviour(ROTATION_BLEND, POSITION_KEY);
         let from = self.orientation;
@@ -550,7 +556,8 @@ impl CameraRig {
         self.yaw = yaw;
     }
 
-    /// `SetPitch` (0x006C2BC0): the orbit record's live pitch if there is one, the rig's measured pitch and the pitch kept.
+    /// `SetPitch` (0x006C2BC0): the orbit record's live pitch if there is one, the rig's measured pitch and the pitch
+    /// kept.
     pub fn set_pitch(&mut self, pitch: f32) {
         if let Some(orbit) = self.orbit_mut() {
             orbit.pitch = pitch;
@@ -559,8 +566,8 @@ impl CameraRig {
         self.pitch_kept = pitch;
     }
 
-    /// `SetZoom` (0x006C2BF0): with an orbit record, the zoom the rig's eases toward; with none (a switch of mode cleared
-    /// the list), the rig's zoom itself, at once.
+    /// `SetZoom` (0x006C2BF0): with an orbit record, the zoom the rig's eases toward; with none (a switch of mode
+    /// cleared the list), the rig's zoom itself, at once.
     pub fn set_zoom(&mut self, zoom: f32) {
         match self.orbit_mut() {
             Some(orbit) => orbit.zoom_target = zoom,
@@ -568,7 +575,8 @@ impl CameraRig {
         }
     }
 
-    /// `SetCollisionMode` (0x006C2890), with `ClearPullIn` (0x006C2350) when asked: the pull and its release speed to 0.
+    /// `SetCollisionMode` (0x006C2890), with `ClearPullIn` (0x006C2350) when asked: the pull and its release speed
+    /// to 0.
     pub fn set_collision_mode(&mut self, mode: CollisionMode, clear_pull_in: bool) {
         self.collision_mode = mode;
         if clear_pull_in {
@@ -583,8 +591,8 @@ impl CameraRig {
         self.pitch_max = max;
     }
 
-    /// What the controller's base update hands the rig each frame (0x007EEB70): whether the orbit blends its pitch by the
-    /// zoom (+0x40, the pitch lock) and the frame's yaw and pitch rates (+0x44, +0x48).
+    /// What the controller's base update hands the rig each frame (0x007EEB70): whether the orbit blends its pitch by
+    /// the zoom (+0x40, the pitch lock) and the frame's yaw and pitch rates (+0x44, +0x48).
     pub fn set_input(&mut self, blend_pitch: bool, yaw_rate: f32, pitch_rate: f32) {
         self.blend_pitch = blend_pitch;
         self.yaw_rate = yaw_rate;
@@ -661,8 +669,8 @@ impl CameraRig {
     /// `CameraRig::Update` (0x006C4C60), every mode's each frame; whether the tactical view's sphere test flags the
     /// controller as blocked (`FlagControllerBlocked` 0x006C2930).
     /// 1. `dt` is capped at 0.15 s; the place the behaviours write starts from the final one.
-    /// 2. Substeps of at most 0.015 s ([`substeps`]); in each, every record in the list's order by its kind, a record that
-    ///    answers true (its blend is over) taken out.
+    /// 2. Substeps of at most 0.015 s ([`substeps`]); in each, every record in the list's order by its kind, a record
+    ///    that answers true (its blend is over) taken out.
     /// 3. By the collision mode: the pull-in's sweep, or the tactical view's sphere test of the place.
     /// 4. The final place is the behaviours' plus the pull toward the orbit's centre (`GetOrbitDirection` 0x006C31F0).
     /// 5. The pull-in's release, the input rates zeroed, the shake: each with the capped `dt`.
@@ -733,8 +741,8 @@ impl CameraRig {
                 progress,
                 in_seconds,
             } => {
-                // 0x006C2680: a rate of 0 ends it on the target; in degrees a second the step is rate x dt / angle, else
-                // dt / rate. Always the sine table.
+                // 0x006C2680: a rate of 0 ends it on the target; in degrees a second the step is rate x dt / angle,
+                // else dt / rate. Always the sine table.
                 let mut over = true;
                 if *rate != 0.0 {
                     *progress += if *in_seconds { dt / *rate } else { *rate * dt / *angle };
@@ -792,11 +800,11 @@ impl CameraRig {
     /// 3. The pitch: the record's plus the pitch speed x h, held to the rig's limits.
     /// 4. The zoom: within 1e-6 of the record's target it is the target and the speed 0; else the speed is
     ///    min(speed + 20 x gap x h, 2) and the zoom moves by min(speed x h, gap) toward the target.
-    /// 5. The radius: zoom x close + (1 - zoom) x far (`GetOrbitRadius` 0x006C2360); with the pitch blended too (mode 1),
-    ///    between the record's close pair and the rig's far pair (`OrbitCloseOffset` 0x006C29B0, `OrbitFarOffset`
+    /// 5. The radius: zoom x close + (1 - zoom) x far (`GetOrbitRadius` 0x006C2360); with the pitch blended too (mode
+    ///    1), between the record's close pair and the rig's far pair (`OrbitCloseOffset` 0x006C29B0, `OrbitFarOffset`
     ///    0x006C29D0), which replaces step 3's pitch.
-    /// 6. The trail: its countdown falls by h; while it is on the yaw is the measured one (the place's own, turned by the
-    ///    step) instead of the yaw last placed with plus the step.
+    /// 6. The trail: its countdown falls by h; while it is on the yaw is the measured one (the place's own, turned by
+    ///    the step) instead of the yaw last placed with plus the step.
     /// 7. The place is the centre plus the spherical offset (`Vector3::FromSpherical` 0x004D4990); the measured yaw and
     ///    pitch, the yaw used and the record's pitch are kept.
     fn update_orbit(&mut self, h: f32, orbit: &mut Orbit, around: &Around) {
@@ -849,11 +857,11 @@ impl CameraRig {
         }
     }
 
-    /// `ApplyPullInHit` (0x006C32C0): want = min(the hit's distance from the place, the centre's less 0.25). If taking it
-    /// would move the camera from where it is against the way it looks (the orientation's y axis), nothing changes. A
-    /// want above the pull is approached at 15 m/s, and taken at once where the ray from the new place to the centre is
-    /// blocked (`World::IsRayClear` 0x00648DA0); a want at or below the pull is taken at once. The release's speed is
-    /// zeroed.
+    /// `ApplyPullInHit` (0x006C32C0): want = min(the hit's distance from the place, the centre's less 0.25). If taking
+    /// it would move the camera from where it is against the way it looks (the orientation's y axis), nothing changes.
+    /// A want above the pull is approached at 15 m/s, and taken at once where the ray from the new place to the centre
+    /// is blocked (`World::IsRayClear` 0x00648DA0); a want at or below the pull is taken at once. The release's speed
+    /// is zeroed.
     fn apply_pull_in_hit(&mut self, hit: Vec3, centre: Vec3, dt: f32, scene: &dyn Sweeps) {
         let raw = point(self.blended);
         let way = (centre - raw).normalized();
@@ -875,10 +883,10 @@ impl CameraRig {
         self.release_speed = 0.0;
     }
 
-    /// `ReleasePullIn` (0x006C35A0), every frame in every mode, unless the controller holds it (+0x3C): a pull above 1e-6
-    /// lets out by min(speed, 15) x dt; in the close view, if the capsule swept from the camera to the place that gives
-    /// hits, the speed is zeroed and the pull kept; else the pull is the new one and the speed grows by 10 a second (30
-    /// times that in the band). A pull at or below 1e-6 is cleared with its speed.
+    /// `ReleasePullIn` (0x006C35A0), every frame in every mode, unless the controller holds it (+0x3C): a pull above
+    /// 1e-6 lets out by min(speed, 15) x dt; in the close view, if the capsule swept from the camera to the place that
+    /// gives hits, the speed is zeroed and the pull kept; else the pull is the new one and the speed grows by 10 a
+    /// second (30 times that in the band). A pull at or below 1e-6 is cleared with its speed.
     fn release_pull_in(&mut self, dt: f32, around: &Around) {
         if !self.release_allowed {
             return;
@@ -913,16 +921,17 @@ impl CameraRig {
     }
 }
 
-/// The rig's trail behind a creature that walks a click's path (`CameraRig::UpdateOrbit` 0x006C2C20, its tail at 0x006C2F2E).
-/// While `following` the orbit's yaw is not the rigid one (the stored yaw and this frame's turn) but the azimuth of the
-/// camera's last place about the creature's new centre (plus the turn), so the camera stays where it was and swings round the
-/// creature as it walks away: it trails it. The state is the rig's byte +0 and float +4 (a countdown, negative for none).
-/// - `CCCreature::UpdateMovement` (0x006BB890): the controlled creature's movement controller answering false clears both
-///   ([`Trail::clear`]); answering true, with path points, not driven (+0xB24) and the trail not on and no countdown,
-///   starts the countdown at 0.5 s (0x00B0F28C, [`Trail::arm`]).
-/// - `CameraControllerBase::ReadInput` (0x007EDC60, at 0x007EE460) clears them on a latched orbit drag or while the controller's
-///   slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag equal to 1) holds; `PlayerSteering::UpdateDirection` (0x00763CD0) on
-///   any key direction.
+/// The rig's trail behind a creature that walks a click's path (`CameraRig::UpdateOrbit` 0x006C2C20, its tail at
+/// 0x006C2F2E). While `following` the orbit's yaw is not the rigid one (the stored yaw and this frame's turn) but the
+/// azimuth of the camera's last place about the creature's new centre (plus the turn), so the camera stays where it was
+/// and swings round the creature as it walks away: it trails it. The state is the rig's byte +0 and float +4 (a
+/// countdown, negative for none).
+/// - `CCCreature::UpdateMovement` (0x006BB890): the controlled creature's movement controller answering false clears
+///   both ([`Trail::clear`]); answering true, with path points, not driven (+0xB24) and the trail not on and no
+///   countdown, starts the countdown at 0.5 s (0x00B0F28C, [`Trail::arm`]).
+/// - `CameraControllerBase::ReadInput` (0x007EDC60, at 0x007EE460) clears them on a latched orbit drag or while the
+///   controller's slot 2 (`IsTacticalCamera` 0x0076EF50, the view flag equal to 1) holds;
+///   `PlayerSteering::UpdateDirection` (0x00763CD0) on any key direction.
 /// - The countdown runs in the orbit's update, by each substep's seconds; once it passes below 0 the trail is on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trail {
@@ -956,8 +965,8 @@ impl Trail {
         }
     }
 
-    /// The orbit's update of the countdown in one substep of `dt` (0x006C2F46..0x006C2F76): a countdown not negative runs
-    /// down by `dt`, and passing below 0 turns the trail on. Whether the camera trails in this substep.
+    /// The orbit's update of the countdown in one substep of `dt` (0x006C2F46..0x006C2F76): a countdown not negative
+    /// runs down by `dt`, and passing below 0 turns the trail on. Whether the camera trails in this substep.
     pub fn step(&mut self, dt: f32) -> bool {
         if self.wait >= 0.0 {
             self.wait -= dt;
@@ -970,9 +979,10 @@ impl Trail {
 }
 
 /// The camera rig's shake (`CameraRigShake`, the rig's +0x114): started by a temporary camera shake effect
-/// (`EffectsManager::ApplyCameraShake` 0x0079F300 -> `Camera::StartShake` 0x0079D4D0 -> `CameraRig::StartShake` 0x006C2390), advanced
-/// each frame (`CameraRigShake::Update` 0x006C2440) and read as an offset (`CameraRig::GetShakeOffset` 0x006C23E0, +0x20), which
-/// `CClientExoApp::FrameUpdate` (0x005D7560) hands the scene camera (its slot 0x10; what that does with it is unread).
+/// (`EffectsManager::ApplyCameraShake` 0x0079F300 -> `Camera::StartShake` 0x0079D4D0 -> `CameraRig::StartShake`
+/// 0x006C2390), advanced each frame (`CameraRigShake::Update` 0x006C2440) and read as an offset
+/// (`CameraRig::GetShakeOffset` 0x006C23E0, +0x20), which `CClientExoApp::FrameUpdate` (0x005D7560) hands the scene
+/// camera (its slot 0x10; what that does with it is unread).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraShake {
     /// The effect's four floats: the frequencies (x, y) then the amplitudes (x, y).
@@ -986,7 +996,8 @@ pub struct CameraShake {
 }
 
 impl CameraShake {
-    /// `CameraRig::StartShake`: refused (false) while a shake is still running; otherwise it replaces the last one from time 0.
+    /// `CameraRig::StartShake`: refused (false) while a shake is still running; otherwise it replaces the last one from
+    /// time 0.
     pub fn start(&mut self, frequency: [f32; 2], amplitude: [f32; 2], seconds: f32) -> bool {
         if self.time < self.duration {
             return false;
@@ -1001,12 +1012,13 @@ impl CameraShake {
         true
     }
 
-    /// `CCObject::ApplyCameraShake` (0x00695FE0), the holder's slot 0x48 that `EffectsManager::ApplyCameraShake` (0x0079F300)
-    /// calls for a temporary shake: the effect's length (+0x2C, read at 0x00695FE9, its milliseconds over 1000 as
-    /// `VfxManager::StartCameraShake` 0x0079D4E8 divides them, the effect's [`EffectData::duration_ms`] over 1000) and its own
-    /// floats 0 to 3 (`CDataArrays::GetFloat` 0x00A5A250 on the effect itself, 0x00695FEE..0x00696017; 0.0 for one the list
-    /// has not, the `FLDZ` at 0x00A5A279) handed in that order to `CameraRig::StartShake` (0x006C2390): the frequencies x and
-    /// y, then the amplitudes. Whether the rig took it ([`CameraShake::start`]).
+    /// `CCObject::ApplyCameraShake` (0x00695FE0), the holder's slot 0x48 that `EffectsManager::ApplyCameraShake`
+    /// (0x0079F300) calls for a temporary shake: the effect's length (+0x2C, read at 0x00695FE9, its milliseconds over
+    /// 1000 as `VfxManager::StartCameraShake` 0x0079D4E8 divides them, the effect's [`EffectData::duration_ms`]
+    /// over 1000) and its own floats 0 to 3 (`CDataArrays::GetFloat` 0x00A5A250 on the effect itself,
+    /// 0x00695FEE..0x00696017; 0.0 for one the list has not, the `FLDZ` at 0x00A5A279) handed in that order to
+    /// `CameraRig::StartShake` (0x006C2390): the frequencies x and y, then the amplitudes. Whether the rig took it
+    /// ([`CameraShake::start`]).
     ///
     /// [`EffectData::duration_ms`]: crate::game::effects::EffectData::duration_ms
     pub fn apply_camera_shake(&mut self, effect: &crate::game::effects::EffectData) -> bool {
@@ -1050,10 +1062,10 @@ impl CameraShake {
     }
 
     /// The turn the shake gives the view, (yaw, pitch) in degrees: `CClientExoApp::FrameUpdate` (0x005D7560) builds
-    /// `Quaternion::FromYawPitchRoll(SHAKE_DEGREES x offset.x, SHAKE_DEGREES x offset.y, 0)` (0x004EE200, degrees scaled by
-    /// 0.0174533), turned about the rig's own up (yaw) and right (pitch) axes, and multiplies it onto the rig's orientation
-    /// (`orientation x shake x FromYawPitchRoll(0, 90, 0)`, the last a fixed change of the scene camera's frame) every frame, in
-    /// every mode.
+    /// `Quaternion::FromYawPitchRoll(SHAKE_DEGREES x offset.x, SHAKE_DEGREES x offset.y, 0)` (0x004EE200, degrees
+    /// scaled by 0.0174533), turned about the rig's own up (yaw) and right (pitch) axes, and multiplies it onto the
+    /// rig's orientation (`orientation x shake x FromYawPitchRoll(0, 90, 0)`, the last a fixed change of the scene
+    /// camera's frame) every frame, in every mode.
     pub fn view_turn(&self) -> (f32, f32) {
         (SHAKE_DEGREES * self.offset.x, SHAKE_DEGREES * self.offset.y)
     }
@@ -1063,9 +1075,9 @@ impl CameraShake {
 mod tests {
     use super::*;
 
-    /// `GameModeCutscene::MarkFinished` (0x00691F40)'s calls on the rig, in its order: the final place, the orientation and the
-    /// field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0 seconds, `SetOrientation`
-    /// 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds).
+    /// `GameModeCutscene::MarkFinished` (0x00691F40)'s calls on the rig, in its order: the final place, the orientation
+    /// and the field of view the rig holds, each set again at once (`SetPosition` 0x00691FA3 with 0 seconds,
+    /// `SetOrientation` 0x00691FB8 with rate 0, `SetFOV` 0x00691FD2 with 0 seconds).
     fn mark_finished(rig: &mut CameraRig) {
         let (place, orientation, fov) = (rig.place, rig.orientation, rig.fov);
         rig.set_position(place, 0.0, 0);
@@ -1083,8 +1095,8 @@ mod tests {
         assert!(!rig.is_position_blending());
     }
 
-    /// 0x00691FB8: a turn under way is replaced by a rotation to the present orientation at rate 0, which runs out at once:
-    /// the orientation is where the turn had come to and no rotation record is left.
+    /// 0x00691FB8: a turn under way is replaced by a rotation to the present orientation at rate 0, which runs out at
+    /// once: the orientation is where the turn had come to and no rotation record is left.
     #[test]
     fn mark_finished_0x00691f40_ends_a_turn_where_it_stands() {
         let mut rig = CameraRig::default();
@@ -1103,8 +1115,8 @@ mod tests {
         assert_eq!(rig.orientation, midway, "nothing turns it on");
     }
 
-    /// 0x00691FD2: a field-of-view blend under way is dropped (its scalar record removed) and the field of view stays at the
-    /// value it had come to.
+    /// 0x00691FD2: a field-of-view blend under way is dropped (its scalar record removed) and the field of view stays
+    /// at the value it had come to.
     #[test]
     fn mark_finished_0x00691f40_drops_a_field_of_view_blend() {
         let mut rig = CameraRig::default();
@@ -1124,18 +1136,18 @@ mod tests {
         assert_eq!(rig.fov, midway);
     }
 
-    /// `GameModeCutscene::Leave` (0x00692450)'s calls on the rig: the place, orientation and field of view kept at the cut's
-    /// enter, each given back at once (`SetPosition` 0x006924C7 with 0 seconds, `SetOrientation` 0x006924DD with rate 0 not in
-    /// seconds, `SetFOV` 0x006924F8 with 0 seconds).
+    /// `GameModeCutscene::Leave` (0x00692450)'s calls on the rig: the place, orientation and field of view kept at the
+    /// cut's enter, each given back at once (`SetPosition` 0x006924C7 with 0 seconds, `SetOrientation` 0x006924DD with
+    /// rate 0 not in seconds, `SetFOV` 0x006924F8 with 0 seconds).
     fn leave(rig: &mut CameraRig, kept: ([f32; 4], Quat, f32)) {
         rig.set_position(kept.0, 0.0, 0);
         rig.set_orientation(kept.1, 0.0, false);
         rig.set_fov(kept.2, 0.0, 0);
     }
 
-    /// 0x006924C7..0x006924F8: a turn and a field-of-view blend under way in the cut are dropped and the rig stands at once on
-    /// what the enter kept, and stays there as it updates. (A 0-second `SetPosition` sets the place and leaves a position
-    /// blend in the list, 0x006C45F0's early return; the cut leaves none.)
+    /// 0x006924C7..0x006924F8: a turn and a field-of-view blend under way in the cut are dropped and the rig stands at
+    /// once on what the enter kept, and stays there as it updates. (A 0-second `SetPosition` sets the place and leaves
+    /// a position blend in the list, 0x006C45F0's early return; the cut leaves none.)
     #[test]
     fn leave_0x00692450_gives_the_rig_back_the_kept_pose_at_once() {
         let mut rig = CameraRig::default();
@@ -1201,8 +1213,8 @@ mod tests {
         assert!(sine_ease_lookup(0.9995) < 1.0);
     }
 
-    /// Math::SineEaseLookup 0x004EDF73: the table at 0x00AF16A8 rises from 0 to 1 as (1 - cos(pi i / 1000)) / 2, within 3e-8
-    /// of the exe's bits (entry 1 is 0x3625959C), and is symmetric about entry 500.
+    /// Math::SineEaseLookup 0x004EDF73: the table at 0x00AF16A8 rises from 0 to 1 as (1 - cos(pi i / 1000)) / 2, within
+    /// 3e-8 of the exe's bits (entry 1 is 0x3625959C), and is symmetric about entry 500.
     #[test]
     fn math_sine_ease_lookup_0x004edf73_follows_the_cosine_ease() {
         assert!((sine_ease_lookup(0.0015) - f32::from_bits(0x3625_959c)).abs() < 3e-8);
@@ -1253,8 +1265,8 @@ mod tests {
         }
     }
 
-    /// An object makes the look-at record (kind 3, key 1, 0x006C4A30) with the object (+0x90, 0x006C4A5E) and the offset
-    /// (+0x10, 0x006C4A96), all four lanes.
+    /// An object makes the look-at record (kind 3, key 1, 0x006C4A30) with the object (+0x90, 0x006C4A5E) and the
+    /// offset (+0x10, 0x006C4A96), all four lanes.
     #[test]
     fn start_look_at_records_the_object_and_the_offset() {
         let mut rig = CameraRig::default();
@@ -1278,8 +1290,8 @@ mod tests {
         assert_eq!(look_at_of(&rig).focus, [1.0, 1.0, 1.0, 1.0]);
     }
 
-    /// A second look-at takes the first one's place (`AddBehaviour` drops it, its mask meeting itself): one record, the new
-    /// values, nothing of the old one's offset or object.
+    /// A second look-at takes the first one's place (`AddBehaviour` drops it, its mask meeting itself): one record, the
+    /// new values, nothing of the old one's offset or object.
     #[test]
     fn start_look_at_again_replaces_the_look_at() {
         let mut rig = CameraRig::default();
@@ -1315,8 +1327,8 @@ mod tests {
         );
     }
 
-    /// `HasBehaviour` (0x006C29F0) answers true for a record of the kind (+0, 0x006C2A66) and the key (+4, 0x006C2A3A) asked;
-    /// `IsPositionBlending` (0x006C3240) asks it for the position blend under its key.
+    /// `HasBehaviour` (0x006C29F0) answers true for a record of the kind (+0, 0x006C2A66) and the key (+4, 0x006C2A3A)
+    /// asked; `IsPositionBlending` (0x006C3240) asks it for the position blend under its key.
     #[test]
     fn has_behaviour_finds_a_record_of_that_kind_and_key() {
         let mut rig = CameraRig::default();
@@ -1328,8 +1340,8 @@ mod tests {
         assert!(rig.is_position_blending());
     }
 
-    /// A record of the key but another kind, or of the kind under another key, is passed by (0x006C2A3D, 0x006C2A68): with
-    /// none that has both the answer is false (0x006C2A7B).
+    /// A record of the key but another kind, or of the kind under another key, is passed by (0x006C2A3D, 0x006C2A68):
+    /// with none that has both the answer is false (0x006C2A7B).
     #[test]
     fn has_behaviour_needs_both_the_kind_and_the_key() {
         let mut rig = CameraRig::default();
@@ -1357,8 +1369,8 @@ mod tests {
         assert!(!rig.has_behaviour(ORBIT, 2));
     }
 
-    /// The walk goes over the whole list (0x006C29FE to 0x006C2A6A), so a record is found at any place: first, between and
-    /// last, after records of lower keys.
+    /// The walk goes over the whole list (0x006C29FE to 0x006C2A6A), so a record is found at any place: first, between
+    /// and last, after records of lower keys.
     #[test]
     fn has_behaviour_searches_the_whole_list() {
         let mut rig = CameraRig::default();
@@ -1374,8 +1386,8 @@ mod tests {
         }
     }
 
-    /// `IsPositionBlending` (0x006C3240) is `HasBehaviour` (0x006C29F0) of kind 0 under key 0: true exactly while that record
-    /// is in the list.
+    /// `IsPositionBlending` (0x006C3240) is `HasBehaviour` (0x006C29F0) of kind 0 under key 0: true exactly while that
+    /// record is in the list.
     #[test]
     fn position_blending_is_a_position_blend_in_the_list() {
         let mut rig = CameraRig::default();
@@ -1420,7 +1432,8 @@ mod tests {
         assert!(!rig.is_position_blending());
     }
 
-    /// `RemoveBehaviour` (0x006C3960) takes out the record of the kind (+0, 0x006C39D5) and the key (+4, 0x006C39AB) asked.
+    /// `RemoveBehaviour` (0x006C3960) takes out the record of the kind (+0, 0x006C39D5) and the key (+4, 0x006C39AB)
+    /// asked.
     #[test]
     fn remove_behaviour_takes_out_the_record_of_that_kind_and_key() {
         let mut rig = CameraRig::default();
@@ -1481,7 +1494,8 @@ mod tests {
         rig.remove_behaviour(6, POSITION_KEY);
         assert_eq!(rig.behaviours().len(), 1);
         assert!(rig.has_behaviour(6, POSITION_KEY));
-        // The orbit (mask 3) and the scalar blend (mask 4) do not exclude each other: orbit, scalar, orbit under one key.
+        // The orbit (mask 3) and the scalar blend (mask 4) do not exclude each other: orbit, scalar, orbit under one
+        // key.
         let mut rig = CameraRig::default();
         rig.add_behaviour(ORBIT, 5);
         rig.add_behaviour(SCALAR_BLEND, 5);
@@ -1493,8 +1507,8 @@ mod tests {
         assert_eq!(kinds, [SCALAR_BLEND]);
     }
 
-    /// `ReleaseAllBehaviours` (0x006C3D60) empties the list whatever it holds (`ECDynArray::Clear` at 0x006C3DC3); an empty
-    /// list stays empty.
+    /// `ReleaseAllBehaviours` (0x006C3D60) empties the list whatever it holds (`ECDynArray::Clear` at 0x006C3DC3); an
+    /// empty list stays empty.
     #[test]
     fn release_all_behaviours_empties_the_list() {
         let mut rig = CameraRig::default();
@@ -1510,8 +1524,8 @@ mod tests {
         assert!(rig.behaviours().is_empty());
     }
 
-    /// Only the list is touched: the place, orientation and field of view keep the values the blends under way had given
-    /// them, and the next update moves nothing.
+    /// Only the list is touched: the place, orientation and field of view keep the values the blends under way had
+    /// given them, and the next update moves nothing.
     #[test]
     fn release_all_behaviours_leaves_the_camera_where_it_is() {
         let mut rig = CameraRig::default();
@@ -1553,8 +1567,8 @@ mod tests {
         assert!(rig.behaviours().is_empty());
     }
 
-    /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds no
-    /// data, also where it takes the place of a filled one under its key, and running it moves nothing.
+    /// `CameraRigBehaviour::CameraRigBehaviour` (0x006C23F0) clears every record the pool hands out: a new record holds
+    /// no data, also where it takes the place of a filled one under its key, and running it moves nothing.
     #[test]
     fn a_new_record_holds_nothing_of_the_one_before() {
         let mut rig = CameraRig::default();
@@ -1580,8 +1594,9 @@ mod tests {
         );
     }
 
-    /// The rotation blend's end (+0x60) and start (+0x70) begin as the unit quaternion, w = 1 at +0x6C and +0x7C (0x006C242C,
-    /// 0x006C242F), with no progress: a blend from the rig's first orientation to that quaternion starts and stays on it.
+    /// The rotation blend's end (+0x60) and start (+0x70) begin as the unit quaternion, w = 1 at +0x6C and +0x7C
+    /// (0x006C242C, 0x006C242F), with no progress: a blend from the rig's first orientation to that quaternion starts
+    /// and stays on it.
     #[test]
     fn a_new_rotation_blend_starts_on_the_unit_quaternion() {
         let mut rig = CameraRig::default();
@@ -1600,8 +1615,8 @@ mod tests {
         }
     }
 
-    /// The look-at's focus (+0x20) is written by `StartLookAt` (0x006C4A00) only when one is given (0x006C4A9A); else it is
-    /// the zero of the new record (0x006C23FD), also when it replaces a look-at that had a focus.
+    /// The look-at's focus (+0x20) is written by `StartLookAt` (0x006C4A00) only when one is given (0x006C4A9A); else
+    /// it is the zero of the new record (0x006C23FD), also when it replaces a look-at that had a focus.
     #[test]
     fn a_look_at_given_no_focus_has_the_zero_focus() {
         let mut rig = CameraRig::default();
@@ -1609,8 +1624,8 @@ mod tests {
         rig.start_look_at(9, [0.0; 4], None);
         assert_eq!(&look_at_of(&rig).focus[..3], &[0.0, 0.0, 0.0]);
         assert_eq!(rig.behaviours().len(), 1);
-        // With no object found the aim is at that focus: from (0, -1, 0) it looks along +y, bearing 0 and no elevation, the
-        // unit orientation.
+        // With no object found the aim is at that focus: from (0, -1, 0) it looks along +y, bearing 0 and no elevation,
+        // the unit orientation.
         rig.place = [0.0, -1.0, 0.0, 0.0];
         rig.update_blends(0.1);
         assert!(
@@ -1651,8 +1666,8 @@ mod tests {
         );
     }
 
-    /// The record goes before the first of a greater key, the keys compared signed (JG at 0x006C44C3), and the answer is
-    /// that index.
+    /// The record goes before the first of a greater key, the keys compared signed (JG at 0x006C44C3), and the answer
+    /// is that index.
     #[test]
     fn add_behaviour_goes_before_the_first_greater_key_signed() {
         let mut rig = CameraRig::default();
@@ -1708,8 +1723,8 @@ mod tests {
         );
     }
 
-    /// Only the first record of the key is weighed (the return at 0x006C454B): a later one of that key stays even when its
-    /// mask meets the new kind's.
+    /// Only the first record of the key is weighed (the return at 0x006C454B): a later one of that key stays even when
+    /// its mask meets the new kind's.
     #[test]
     fn add_behaviour_weighs_only_the_first_record_of_its_key() {
         let mut rig = CameraRig::default();
@@ -1755,8 +1770,8 @@ mod tests {
         }
     }
 
-    /// 0x006C4ECA: `AddBehaviour(1, 0)`. The rotation blend takes the place of an earlier rotation blend under key 0 (mask 2
-    /// meets mask 2, 0x00B107D0), but not of the position blend (mask 1): it goes in before it and both stand.
+    /// 0x006C4ECA: `AddBehaviour(1, 0)`. The rotation blend takes the place of an earlier rotation blend under key 0
+    /// (mask 2 meets mask 2, 0x00B107D0), but not of the position blend (mask 1): it goes in before it and both stand.
     #[test]
     fn set_orientation_0x006c4ec0_puts_one_rotation_record_under_key_0() {
         let mut rig = CameraRig::default();
@@ -1772,8 +1787,8 @@ mod tests {
         assert!(rig.is_position_blending());
     }
 
-    /// 0x006C4EFA..0x006C4F13 and 0x006C4F9E..0x006C4FBF: the end is the given orientation, the start the rig's own at the
-    /// call.
+    /// 0x006C4EFA..0x006C4F13 and 0x006C4F9E..0x006C4FBF: the end is the given orientation, the start the rig's own at
+    /// the call.
     #[test]
     fn set_orientation_0x006c4ec0_blends_from_the_present_orientation_to_the_given_one() {
         let mut rig = CameraRig {
@@ -1798,8 +1813,8 @@ mod tests {
         assert_eq!((rate, in_seconds), (40.0, false));
     }
 
-    /// 0x006C4FC2..0x006C4FD5: a rate of 0 updates the rig by 0 seconds, which ends the blend on the target, in either unit and
-    /// over a turn under way.
+    /// 0x006C4FC2..0x006C4FD5: a rate of 0 updates the rig by 0 seconds, which ends the blend on the target, in either
+    /// unit and over a turn under way.
     #[test]
     fn set_orientation_0x006c4ec0_with_rate_0_turns_at_once() {
         for in_seconds in [true, false] {
@@ -1846,7 +1861,8 @@ mod tests {
         assert_eq!(rig.orientation, to);
     }
 
-    /// 0x006C5019..0x006C5055: in degrees a second the angle is acos(dot4(from, to)) x 57.295826 (the double at 0x00AF0E50).
+    /// 0x006C5019..0x006C5055: in degrees a second the angle is acos(dot4(from, to)) x 57.295826 (the double at
+    /// 0x00AF0E50).
     #[test]
     fn set_orientation_0x006c4ec0_in_degrees_measures_the_angle_by_the_dot() {
         let from = Quat::from_rotation_z(0.4);
@@ -1862,8 +1878,8 @@ mod tests {
         assert!((angle - 0.5 * 57.295_826).abs() < 1e-3, "{angle}");
     }
 
-    /// 0x006C501E..0x006C502C: a dot of 1 or more is taken as 1, so the same orientation is an angle of 0 (not a NaN); the
-    /// blend's first step (rate x dt / 0) then ends it on the target.
+    /// 0x006C501E..0x006C502C: a dot of 1 or more is taken as 1, so the same orientation is an angle of 0 (not a NaN);
+    /// the blend's first step (rate x dt / 0) then ends it on the target.
     #[test]
     fn set_orientation_0x006c4ec0_in_degrees_to_the_same_orientation_has_angle_0() {
         let mut rig = CameraRig::default();
@@ -1874,7 +1890,8 @@ mod tests {
         assert_eq!(rig.orientation, Quat::IDENTITY);
     }
 
-    /// A rig holding one scalar blend (kind 5, key 3) of the field of view, filled by hand: from, to, progress, duration, ease.
+    /// A rig holding one scalar blend (kind 5, key 3) of the field of view, filled by hand: from, to, progress,
+    /// duration, ease.
     fn scalar_rig(from: f32, to: f32, progress: f32, duration: f32, ease: u32) -> CameraRig {
         CameraRig {
             fov: from,
@@ -1898,8 +1915,8 @@ mod tests {
         fov_record(rig).map(|record| record.2)
     }
 
-    /// 0x006C2228..0x006C2243: for an ease kind of 3 or less the step adds dt / duration to the progress (one step of 0.01 s,
-    /// under the 0.015 s substep); for 4 or more the progress is left where it is.
+    /// 0x006C2228..0x006C2243: for an ease kind of 3 or less the step adds dt / duration to the progress (one step of
+    /// 0.01 s, under the 0.015 s substep); for 4 or more the progress is left where it is.
     #[test]
     fn update_scalar_blend_0x006c2220_advances_the_progress_only_below_ease_4() {
         for ease in [0, 1, 2, 3] {
@@ -1915,8 +1932,8 @@ mod tests {
         }
     }
 
-    /// 0x006C2249..0x006C2256 to 0x006C2307: a duration of 0 ends the blend on its end value whatever the progress, even a
-    /// NaN one (0 / 0 with no time passing), and the record is taken out of the list.
+    /// 0x006C2249..0x006C2256 to 0x006C2307: a duration of 0 ends the blend on its end value whatever the progress,
+    /// even a NaN one (0 / 0 with no time passing), and the record is taken out of the list.
     #[test]
     fn update_scalar_blend_0x006c2220_with_duration_0_ends_on_the_end_value() {
         let mut rig = scalar_rig(60.0, 30.0, 0.1, 0.0, 4);
@@ -1930,8 +1947,8 @@ mod tests {
         assert_eq!(scalar_progress(&rig), None);
     }
 
-    /// 0x006C225C..0x006C2269 to 0x006C2307: a progress of 1 or more, 1 itself included, ends the blend on the end value and
-    /// the record goes; just below 1 it stays.
+    /// 0x006C225C..0x006C2269 to 0x006C2307: a progress of 1 or more, 1 itself included, ends the blend on the end
+    /// value and the record goes; just below 1 it stays.
     #[test]
     fn update_scalar_blend_0x006c2220_ends_at_progress_1_or_more() {
         // 0.5 + 0.01 / 0.02 is exactly 1.
@@ -2000,8 +2017,8 @@ mod tests {
         assert!((fovs[2] - (fovs[0] + fovs[1]) / 2.0).abs() < 1e-6, "{fovs:?}");
     }
 
-    /// 0x006C225C..0x006C2269: a NaN progress (a NaN duration: dt / NaN) is not 1 or more, so the blend goes on, writing the
-    /// NaN it computes, and its record stays.
+    /// 0x006C225C..0x006C2269: a NaN progress (a NaN duration: dt / NaN) is not 1 or more, so the blend goes on,
+    /// writing the NaN it computes, and its record stays.
     #[test]
     fn update_scalar_blend_0x006c2220_a_nan_progress_does_not_end_the_blend() {
         let mut rig = CameraRig::default();
@@ -2015,8 +2032,8 @@ mod tests {
         assert!(rig.has_behaviour(SCALAR_BLEND, FOV_KEY));
     }
 
-    /// A rig holding one position blend (kind 0, key 0), filled by hand: start, target, progress, duration, ease. The rig's
-    /// place is the start.
+    /// A rig holding one position blend (kind 0, key 0), filled by hand: start, target, progress, duration, ease. The
+    /// rig's place is the start.
     fn position_rig(start: [f32; 4], target: [f32; 4], progress: f32, duration: f32, ease: u32) -> CameraRig {
         CameraRig {
             place: start,
@@ -2044,8 +2061,8 @@ mod tests {
     const START: [f32; 4] = [1.0, 2.0, 3.0, 0.0];
     const TARGET: [f32; 4] = [5.0, -2.0, 7.0, 0.0];
 
-    /// 0x006C2590..0x006C25AA: for an ease kind of 3 or less the step adds dt / duration to the progress (one 0.01 s step);
-    /// for 4 or more the progress stays and the place is the lerp by it.
+    /// 0x006C2590..0x006C25AA: for an ease kind of 3 or less the step adds dt / duration to the progress (one 0.01 s
+    /// step); for 4 or more the progress stays and the place is the lerp by it.
     #[test]
     fn update_position_blend_0x006c2580_advances_the_progress_only_below_ease_4() {
         for ease in [0, 1, 2, 3] {
@@ -2061,8 +2078,8 @@ mod tests {
         }
     }
 
-    /// 0x006C25B0..0x006C25C5: a progress of 1 or more, 1 itself included, puts the blended place on the target and the record
-    /// goes; just below 1 it stays.
+    /// 0x006C25B0..0x006C25C5: a progress of 1 or more, 1 itself included, puts the blended place on the target and the
+    /// record goes; just below 1 it stays.
     #[test]
     fn update_position_blend_0x006c2580_ends_on_the_target_at_progress_1_or_more() {
         // 0.5 + 0.01 / 0.02 is exactly 1.
@@ -2085,8 +2102,8 @@ mod tests {
         assert_ne!(rig.blended, TARGET);
     }
 
-    /// 0x006C2649..0x006C2669: below 1 the blended place is `Vector3::Lerp` (0x005B0DB0) of the record's start and target, each
-    /// lane (1 - t) a + t b in floats, and the blend goes on.
+    /// 0x006C2649..0x006C2669: below 1 the blended place is `Vector3::Lerp` (0x005B0DB0) of the record's start and
+    /// target, each lane (1 - t) a + t b in floats, and the blend goes on.
     #[test]
     fn update_position_blend_0x006c2580_below_1_lerps_start_to_target() {
         let mut rig = position_rig(START, TARGET, 0.5, 2.0, 4);
@@ -2106,8 +2123,8 @@ mod tests {
         assert_eq!(rig.blended[..3], [3.0, 0.0, 5.0]);
     }
 
-    /// 0x006C25DA..0x006C2642: the advanced progress is eased by the record's kind: 1 the sine table (0x004EDF40), 2 the mean
-    /// of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other p itself.
+    /// 0x006C25DA..0x006C2642: the advanced progress is eased by the record's kind: 1 the sine table (0x004EDF40), 2
+    /// the mean of the table and p, 3 twice (table(p / 2 + 0.5) - 0.5), any other p itself.
     #[test]
     fn update_position_blend_0x006c2580_eases_the_progress_by_its_kind() {
         let p: f32 = 0.25 + 0.01 / 2.0;
@@ -2125,8 +2142,9 @@ mod tests {
         }
     }
 
-    /// 0x006C25BD: a NaN progress (a NaN duration) is not 1 or more, so the blend goes on and its record stays; there is no
-    /// check of the duration, and a duration of 0 makes the progress infinite (dt / 0), which ends it on the target.
+    /// 0x006C25BD: a NaN progress (a NaN duration) is not 1 or more, so the blend goes on and its record stays; there
+    /// is no check of the duration, and a duration of 0 makes the progress infinite (dt / 0), which ends it on the
+    /// target.
     #[test]
     fn update_position_blend_0x006c2580_nan_goes_on_and_duration_0_ends() {
         let mut rig = position_rig(START, TARGET, 0.0, f32::NAN, 0);
@@ -2165,8 +2183,8 @@ mod tests {
         rig.has_behaviour(ROTATION_BLEND, POSITION_KEY).then(|| rotation(rig).4)
     }
 
-    /// 0x006C26E0..0x006C271D: a rate of 0 ends the blend on the end orientation at once, whatever the progress; a NaN rate
-    /// is not 0 and goes on to the step.
+    /// 0x006C26E0..0x006C271D: a rate of 0 ends the blend on the end orientation at once, whatever the progress; a NaN
+    /// rate is not 0 and goes on to the step.
     #[test]
     fn update_rotation_blend_0x006c2680_with_rate_0_ends_on_the_end() {
         let (from, to) = (Quat::from_rotation_z(0.2), Quat::from_rotation_z(1.2));
@@ -2225,9 +2243,9 @@ mod tests {
         assert_ne!(rig.orientation, to);
     }
 
-    /// 0x006C2756..0x006C27A0: below 1 the orientation is `Quaternion::Slerp` (0x004CBC10) from the record's start (+0x70) to
-    /// its end (+0x60) by the sine table (0x004EDF40) of the progress, never the progress itself, and from the record's start
-    /// rather than the rig's present orientation.
+    /// 0x006C2756..0x006C27A0: below 1 the orientation is `Quaternion::Slerp` (0x004CBC10) from the record's start
+    /// (+0x70) to its end (+0x60) by the sine table (0x004EDF40) of the progress, never the progress itself, and from
+    /// the record's start rather than the rig's present orientation.
     #[test]
     fn update_rotation_blend_0x006c2680_slerps_by_the_sine_table() {
         let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
@@ -2240,8 +2258,8 @@ mod tests {
         assert!(rig.has_behaviour(ROTATION_BLEND, POSITION_KEY));
     }
 
-    /// 0x006C2754: a NaN progress is not 1 or more, so the blend goes on and its record stays: from a NaN rate, or in degrees
-    /// a second from an angle of 0 with no time passing (rate x 0 / 0).
+    /// 0x006C2754: a NaN progress is not 1 or more, so the blend goes on and its record stays: from a NaN rate, or in
+    /// degrees a second from an angle of 0 with no time passing (rate x 0 / 0).
     #[test]
     fn update_rotation_blend_0x006c2680_a_nan_progress_does_not_end_the_blend() {
         let (from, to) = (Quat::from_rotation_z(0.0), Quat::from_rotation_z(1.0));
@@ -2282,8 +2300,8 @@ mod tests {
         })
     }
 
-    /// 0x006C2AE2 and 0x006C2B0E: the first argument is the kind (+0), the second the key (+4); the record matching both is
-    /// answered, wherever it stands in the list.
+    /// 0x006C2AE2 and 0x006C2B0E: the first argument is the kind (+0), the second the key (+4); the record matching
+    /// both is answered, wherever it stands in the list.
     #[test]
     fn find_behaviour_0x006c2a90_answers_the_record_of_that_kind_and_key() {
         let rig = rig_of(&[
@@ -2296,8 +2314,8 @@ mod tests {
         assert_eq!(tag_of(rig.find_behaviour(SCALAR_BLEND, FOV_KEY)), Some(3));
     }
 
-    /// 0x006C2AE5 and 0x006C2B10: a record of the kind under another key, or of the key with another kind, is passed over;
-    /// the kind and the key are not taken for each other.
+    /// 0x006C2AE5 and 0x006C2B10: a record of the kind under another key, or of the key with another kind, is passed
+    /// over; the kind and the key are not taken for each other.
     #[test]
     fn find_behaviour_0x006c2a90_needs_both_the_kind_and_the_key() {
         let rig = rig_of(&[tagged(SCALAR_BLEND, FOV_KEY, 1), tagged(LOOK_AT, 5, 2)]);
@@ -2340,8 +2358,8 @@ mod tests {
         }
     }
 
-    /// 0x006C45F9..0x006C4622 to 0x006C4782: with 0 seconds the final place is the given one at once, all four lanes, and no
-    /// record is made.
+    /// 0x006C45F9..0x006C4622 to 0x006C4782: with 0 seconds the final place is the given one at once, all four lanes,
+    /// and no record is made.
     #[test]
     fn set_position_0x006c45f0_with_0_seconds_sets_the_place_at_once() {
         let mut rig = CameraRig::default();
@@ -2350,8 +2368,9 @@ mod tests {
         assert!(rig.behaviours().is_empty());
     }
 
-    /// 0x006C4628..0x006C4664: a move shorter than 1e-6 (the float at 0x00B107FC), measured over x, y and z only, is set at
-    /// once whatever the seconds; one of 2e-6 blends; a move in the fourth lane alone is of no length and is set at once.
+    /// 0x006C4628..0x006C4664: a move shorter than 1e-6 (the float at 0x00B107FC), measured over x, y and z only, is
+    /// set at once whatever the seconds; one of 2e-6 blends; a move in the fourth lane alone is of no length and is set
+    /// at once.
     #[test]
     fn set_position_0x006c45f0_a_move_under_1e_6_is_set_at_once() {
         let mut rig = CameraRig::default();
@@ -2370,8 +2389,8 @@ mod tests {
         assert!(rig.is_position_blending());
     }
 
-    /// 0x006C4781: the at-once return leaves the list alone, so a position blend under way stays (with its target), and the
-    /// next update carries the place on from the new one towards it.
+    /// 0x006C4781: the at-once return leaves the list alone, so a position blend under way stays (with its target), and
+    /// the next update carries the place on from the new one towards it.
     #[test]
     fn set_position_0x006c45f0_at_once_keeps_a_blend_under_way() {
         let mut rig = CameraRig::default();
@@ -2385,8 +2404,9 @@ mod tests {
         assert_eq!(position_record(&rig).0, [10.0, 0.0, 0.0, 0.0]);
     }
 
-    /// 0x006C466A..0x006C4754: the record (`AddBehaviour(0, 0)` 0x006C4430) has the given place as its target (+0x10), the
-    /// rig's final place as its start (+0x20), progress 0 (+0x80), the seconds as its duration (+0x84) and the ease (+0x90).
+    /// 0x006C466A..0x006C4754: the record (`AddBehaviour(0, 0)` 0x006C4430) has the given place as its target (+0x10),
+    /// the rig's final place as its start (+0x20), progress 0 (+0x80), the seconds as its duration (+0x84) and the ease
+    /// (+0x90).
     #[test]
     fn set_position_0x006c45f0_fills_the_blend_record() {
         let mut rig = CameraRig::default();
@@ -2398,8 +2418,8 @@ mod tests {
         );
     }
 
-    /// 0x006C4670: `AddBehaviour(0, 0)` puts the new blend in the place of the one under way (mask 1 meets mask 1), its start
-    /// the final place as it stands, but beside a rotation blend under the same key (mask 2) that stays.
+    /// 0x006C4670: `AddBehaviour(0, 0)` puts the new blend in the place of the one under way (mask 1 meets mask 1), its
+    /// start the final place as it stands, but beside a rotation blend under the same key (mask 2) that stays.
     #[test]
     fn set_position_0x006c45f0_replaces_a_position_blend_and_keeps_a_rotation() {
         let mut rig = CameraRig::default();
@@ -2496,8 +2516,9 @@ mod tests {
         assert!(rig.has_behaviour(LOOK_AT, LOOK_AT_KEY));
     }
 
-    /// 0x006C4B4C..0x006C4C51: with seconds the field of view is left as it is and a scalar record holds the present field of
-    /// view as its start (+0x88), `fov` as its end (+0x8c), progress 0 (+0x80), the seconds (+0x84) and the ease (+0x90).
+    /// 0x006C4B4C..0x006C4C51: with seconds the field of view is left as it is and a scalar record holds the present
+    /// field of view as its start (+0x88), `fov` as its end (+0x8c), progress 0 (+0x80), the seconds (+0x84) and the
+    /// ease (+0x90).
     #[test]
     fn set_fov_0x006c4b20_seconds_start_a_blend_from_the_present_field_of_view() {
         let mut rig = CameraRig::default();
@@ -2520,8 +2541,8 @@ mod tests {
         assert!(duration.is_nan());
     }
 
-    /// 0x006C4B4C: `AddBehaviour` drops the blend under way (kind 5's mask meets itself), so a second call leaves one record,
-    /// starting from where the first had come to, its progress back at 0.
+    /// 0x006C4B4C: `AddBehaviour` drops the blend under way (kind 5's mask meets itself), so a second call leaves one
+    /// record, starting from where the first had come to, its progress back at 0.
     #[test]
     fn set_fov_0x006c4b20_a_second_blend_replaces_the_first_from_where_it_stands() {
         let mut rig = CameraRig::default();
@@ -2542,7 +2563,8 @@ mod tests {
         assert_eq!(fov_record(&rig), Some((midway, 80.0, 0.0, 1.0, 2)));
     }
 
-    /// The blend `SetFOV` starts, run by `UpdateScalarBlend` (0x006C2220) past its seconds, ends on `fov` with its record gone.
+    /// The blend `SetFOV` starts, run by `UpdateScalarBlend` (0x006C2220) past its seconds, ends on `fov` with its
+    /// record gone.
     #[test]
     fn set_fov_0x006c4b20_the_blend_ends_on_the_target() {
         let mut rig = CameraRig::default();
@@ -2563,8 +2585,8 @@ mod tests {
         use crate::camera::fixture::{Asked, Stage, shake_effect};
         use crate::camera::{CLOSE_RADIUS, FAR_RADIUS};
 
-        /// Fixture: the orbit's centre, the place its behaviours leave the camera at (10 m from it along +y), the orbit's
-        /// one radius (close and far alike, so the zoom does not move the place) and a frame's seconds.
+        /// Fixture: the orbit's centre, the place its behaviours leave the camera at (10 m from it along +y), the
+        /// orbit's one radius (close and far alike, so the zoom does not move the place) and a frame's seconds.
         const CENTRE: Vec3 = Vec3::ZERO;
         const RAW: Vec3 = Vec3::new(0.0, 10.0, 0.0);
         const RADIUS: f32 = 10.0;
@@ -2663,10 +2685,10 @@ mod tests {
             );
         }
 
-        /// `UpdateOrbit`'s trail (0x006C2F2E..0x006C2FAB): while the trail is on, the yaw is not the one last placed with
-        /// but the azimuth of the camera's last place about the centre, plus the substep's turn. A countdown that runs
-        /// out in a frame's first substep gives it from that substep; one that runs out in the second measures the place
-        /// the first substep wrote, which is at the yaw last placed with.
+        /// `UpdateOrbit`'s trail (0x006C2F2E..0x006C2FAB): while the trail is on, the yaw is not the one last placed
+        /// with but the azimuth of the camera's last place about the centre, plus the substep's turn. A countdown that
+        /// runs out in a frame's first substep gives it from that substep; one that runs out in the second measures the
+        /// place the first substep wrote, which is at the yaw last placed with.
         #[test]
         fn update_orbit_0x006c2c20_the_trails_yaw_is_the_azimuth_of_the_last_place_about_the_centre() {
             /// Fixture: the yaw the camera was last placed with, the camera's last place and the creature's new centre.
@@ -2704,8 +2726,8 @@ mod tests {
             assert!(close_to(turned, azimuth + 60.0 * SHORT * SHORT), "{turned}");
         }
 
-        /// `UpdateOrbit`'s countdown (0x006C2F46..0x006C2F76): a countdown not negative falls by each substep's seconds,
-        /// and the substep it passes below 0 in turns the trail on; a negative one does not run.
+        /// `UpdateOrbit`'s countdown (0x006C2F46..0x006C2F76): a countdown not negative falls by each substep's
+        /// seconds, and the substep it passes below 0 in turns the trail on; a negative one does not run.
         #[test]
         fn update_orbit_0x006c2c20_the_trail_counts_down_in_the_substeps() {
             let after = |wait: f32| {
@@ -2780,8 +2802,8 @@ mod tests {
             assert_eq!((ZOOM_EASE_GAIN, ZOOM_EASE_MAX), (20.0, 2.0));
         }
 
-        /// `CameraRig::Update` (0x006C4C60) runs the orbit in each substep, so the zoom ease's speed is carried from one
-        /// substep to the next within a frame.
+        /// `CameraRig::Update` (0x006C4C60) runs the orbit in each substep, so the zoom ease's speed is carried from
+        /// one substep to the next within a frame.
         #[test]
         fn camera_rig_update_0x006c4c60_the_zoom_ease_runs_in_the_substeps() {
             let mut rig = orbit_rig();
@@ -2800,9 +2822,9 @@ mod tests {
             );
         }
 
-        /// `CameraRig::Update` (0x006C4C60, the store at 0x006C4C9E) starts the place the behaviours write from the final
-        /// one, the pull included: the trail's yaw is measured from where the camera was, not from where the orbit had
-        /// put it before the pull.
+        /// `CameraRig::Update` (0x006C4C60, the store at 0x006C4C9E) starts the place the behaviours write from the
+        /// final one, the pull included: the trail's yaw is measured from where the camera was, not from where the
+        /// orbit had put it before the pull.
         #[test]
         fn camera_rig_update_0x006c4c60_the_trail_swings_about_the_cameras_last_place() {
             /// Fixture: the pull, and the centre the creature has walked to.
@@ -2855,10 +2877,10 @@ mod tests {
             assert_eq!(rig.pitch_min.to_bits(), 0x3C8E_FA2E);
         }
 
-        /// `CameraRig::Update` (0x006C4E2F..0x006C4E6A): the final place is the place the behaviours wrote plus the pull
-        /// along `GetOrbitDirection` (0x006C31F0), the unit way from that place to the orbit's centre, +x where the way
-        /// has no length (`Vector3::Normalized` 0x00451A30); it is set before the release lets the pull out. With no pull
-        /// it is the behaviours' place itself.
+        /// `CameraRig::Update` (0x006C4E2F..0x006C4E6A): the final place is the place the behaviours wrote plus the
+        /// pull along `GetOrbitDirection` (0x006C31F0), the unit way from that place to the orbit's centre, +x where
+        /// the way has no length (`Vector3::Normalized` 0x00451A30); it is set before the release lets the pull out.
+        /// With no pull it is the behaviours' place itself.
         #[test]
         fn camera_rig_update_0x006c4c60_places_the_camera_by_the_pull_toward_the_centre() {
             let mut rig = orbit_rig();
@@ -2995,8 +3017,8 @@ mod tests {
             assert!(rooms.asked().is_empty());
         }
 
-        /// `CameraRig::Update`'s dispatch (0x006C4CE0..0x006C4DD0): in one update each record steps by its own kind, and
-        /// a kind with no updater stays in the list and does nothing.
+        /// `CameraRig::Update`'s dispatch (0x006C4CE0..0x006C4DD0): in one update each record steps by its own kind,
+        /// and a kind with no updater stays in the list and does nothing.
         #[test]
         fn camera_rig_update_0x006c4c60_dispatches_each_record_by_its_kind() {
             /// Fixture: a kind past the six the rig has, and a key of its own.
@@ -3036,7 +3058,8 @@ mod tests {
         }
 
         /// `CameraRig::Update` (0x006C4D9B..0x006C4DC6) takes a record that ends out of the list and goes on with the
-        /// ones after it, which still run every substep: the seven substeps of 0.1 s sum to a tenth of a second's blend.
+        /// ones after it, which still run every substep: the seven substeps of 0.1 s sum to a tenth of a second's
+        /// blend.
         #[test]
         fn camera_rig_update_0x006c4c60_removes_a_finished_record_and_goes_on() {
             let mut rig = CameraRig::default();
@@ -3048,8 +3071,9 @@ mod tests {
             assert!((rig.fov - 57.0).abs() < 1e-4, "{}", rig.fov);
         }
 
-        /// `ReleasePullIn` (0x006C35A0): a pull above 1e-6 lets out by min(speed, 15) x dt, never under 0, and the speed
-        /// grows by 10 a second, 30 times that in mode 2 alone; a let-out that changes nothing still grows the speed.
+        /// `ReleasePullIn` (0x006C35A0): a pull above 1e-6 lets out by min(speed, 15) x dt, never under 0, and the
+        /// speed grows by 10 a second, 30 times that in mode 2 alone; a let-out that changes nothing still grows the
+        /// speed.
         #[test]
         fn release_pull_in_0x006c35a0_lets_the_pull_out_and_grows_the_speed_by_its_mode() {
             use CollisionMode::{Band, Close, Off, Tactical};
@@ -3089,9 +3113,9 @@ mod tests {
             assert_eq!((RELEASE_MAX, RELEASE_GAIN, RELEASE_BAND), (15.0, 10.0, 30.0));
         }
 
-        /// `ReleasePullIn`'s sweep (0x006C3618..0x006C3660), mode 1's alone and only where the let-out changes the pull:
-        /// a 0.25 m capsule under 0x1024 from the final place to the behaviours' place plus the way times the let-out
-        /// pull; a hit zeroes the speed and keeps the pull.
+        /// `ReleasePullIn`'s sweep (0x006C3618..0x006C3660), mode 1's alone and only where the let-out changes the
+        /// pull: a 0.25 m capsule under 0x1024 from the final place to the behaviours' place plus the way times the
+        /// let-out pull; a hit zeroes the speed and keeps the pull.
         #[test]
         fn release_pull_in_0x006c35a0_sweeps_the_way_out_in_the_close_view() {
             let way = (CENTRE - RAW).normalized();
@@ -3123,8 +3147,8 @@ mod tests {
             assert!(pull == 2.0 && close_to(speed, RELEASE_GAIN * DT));
         }
 
-        /// `ReleasePullIn` (0x006C35A0): nothing moves while the release is not allowed (+0x3C, 0x006C35AC); a pull at or
-        /// under 1e-6 is cleared with its speed (`ClearPullIn` 0x006C2350).
+        /// `ReleasePullIn` (0x006C35A0): nothing moves while the release is not allowed (+0x3C, 0x006C35AC); a pull at
+        /// or under 1e-6 is cleared with its speed (`ClearPullIn` 0x006C2350).
         #[test]
         fn release_pull_in_0x006c35a0_is_held_by_the_controller_and_clears_a_pull_of_nothing() {
             let mut rig = pulled(2.0, 5.0);
@@ -3146,9 +3170,9 @@ mod tests {
             rig.apply_pull_in_hit(hit, CENTRE, dt, stage.scene.as_ref().expect("a stage with a scene"));
         }
 
-        /// `ApplyPullInHit` (0x006C32C0): the pull wanted is the distance from the behaviours' place to the hit, at most
-        /// the distance to the centre less 0.25, never under 0; a want at, under or within 1e-6 of the pull is taken at
-        /// once.
+        /// `ApplyPullInHit` (0x006C32C0): the pull wanted is the distance from the behaviours' place to the hit, at
+        /// most the distance to the centre less 0.25, never under 0; a want at, under or within 1e-6 of the pull is
+        /// taken at once.
         #[test]
         fn apply_pull_in_hit_0x006c32c0_wants_the_hits_distance_capped_short_of_the_centre() {
             let stage = Stage::with_scene();
@@ -3243,8 +3267,8 @@ mod tests {
         }
 
         /// `UpdatePullIn` (0x006C3710): one capsule of 0.25 m under 0x1024 swept from the orbit's centre
-        /// (`GetBehaviourCentre` 0x006C2950) to the place the behaviours wrote (`World::SweepCapsuleNearest` 0x006490B0);
-        /// a sweep that touches nothing, or a world with no scene, leaves the pull and its speed.
+        /// (`GetBehaviourCentre` 0x006C2950) to the place the behaviours wrote (`World::SweepCapsuleNearest`
+        /// 0x006490B0); a sweep that touches nothing, or a world with no scene, leaves the pull and its speed.
         #[test]
         fn update_pull_in_0x006c3710_sweeps_from_the_centre_to_the_place() {
             let stage = Stage::with_scene();
@@ -3266,8 +3290,8 @@ mod tests {
         }
 
         /// `IsSphereClear` (0x006C28B0): one sphere at the place given under 0x1024, of 0.25 m or, wide, ten times that
-        /// (10.0 at 0x00C038F0); clear where it meets nothing (`World::OverlapSphereNearest` 0x006493E0), and in a world
-        /// with no scene.
+        /// (10.0 at 0x00C038F0); clear where it meets nothing (`World::OverlapSphereNearest` 0x006493E0), and in a
+        /// world with no scene.
         #[test]
         fn is_sphere_clear_0x006c28b0_asks_a_quarter_metre_sphere_or_ten_times_it_under_0x1024() {
             let at = Vec3::new(1.0, 2.0, 20.0);
@@ -3346,7 +3370,8 @@ mod tests {
         }
 
         /// `SetPitch` (0x006C2BC0) writes the orbit record's live pitch, the rig's measured pitch and the pitch kept
-        /// (+0x50), which is the far pitch `GetOrbitPlace` (0x006C3270) reads; with no orbit record, the rig's two alone.
+        /// (+0x50), which is the far pitch `GetOrbitPlace` (0x006C3270) reads; with no orbit record, the rig's two
+        /// alone.
         #[test]
         fn set_pitch_0x006c2bc0_sets_the_live_the_measured_and_the_kept_pitch() {
             let centre = Vec3::new(5.0, 6.0, 0.0);
@@ -3406,8 +3431,8 @@ mod tests {
             assert!(shake.running());
         }
 
-        /// `CameraRig::StartShake` (0x006C2390) writes the frequencies, the amplitudes, the length and the time, not the
-        /// offset (+0x20): a shake taken after another starts with that one's last offset until its first update.
+        /// `CameraRig::StartShake` (0x006C2390) writes the frequencies, the amplitudes, the length and the time, not
+        /// the offset (+0x20): a shake taken after another starts with that one's last offset until its first update.
         #[test]
         fn a_start_leaves_the_offset_as_it_was() {
             let mut shake = CameraShake::default();
@@ -3427,8 +3452,8 @@ mod tests {
         }
 
         /// `UpdateLookAt` (0x006C3010, the turn at 0x006C309E): the rig is turned to look from the place the behaviours
-        /// wrote to the object's place plus the record's offset (yaw the bearing, pitch the elevation, no roll), and the
-        /// record stays. An object at -x is a quarter turn about z; one straight above is pitched a quarter turn.
+        /// wrote to the object's place plus the record's offset (yaw the bearing, pitch the elevation, no roll), and
+        /// the record stays. An object at -x is a quarter turn about z; one straight above is pitched a quarter turn.
         #[test]
         fn camera_rig_update_look_at_0x006c3010_turns_the_rig_to_the_object() {
             /// Fixture: the object looked at.
@@ -3450,8 +3475,9 @@ mod tests {
             assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
         }
 
-        /// `UpdateLookAt` (0x006C3027): an id that finds no object looks at the record's focus; a way of no length looks
-        /// along +x (`Vector3::Normalized` 0x00451A30), a quarter turn back from the +y an unturned rig looks along.
+        /// `UpdateLookAt` (0x006C3027): an id that finds no object looks at the record's focus; a way of no length
+        /// looks along +x (`Vector3::Normalized` 0x00451A30), a quarter turn back from the +y an unturned rig looks
+        /// along.
         #[test]
         fn camera_rig_update_look_at_0x006c3010_without_an_object_uses_the_focus() {
             let mut rig = CameraRig::default();

@@ -7,9 +7,9 @@
 //! in view, again by `TacticalStep` (0x00771060; [`crate::camera::Told::read_again`]).
 
 /// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
-/// (`DelayCameraLookOffset`, ClientOptions +0x634: its default the float at 0x00ADEBCC, `FLD` at 0x006F904D in DebugOptions'
-/// registration 0x006F8A80; read at 0x007EDE37 and made a whole number at 0x007EDE42; latched past it either way,
-/// 0x007EDF31-0x007EDF43).
+/// (`DelayCameraLookOffset`, ClientOptions +0x634: its default the float at 0x00ADEBCC, `FLD` at 0x006F904D in
+/// DebugOptions' registration 0x006F8A80; read at 0x007EDE37 and made a whole number at 0x007EDE42; latched past it
+/// either way, 0x007EDF31-0x007EDF43).
 pub const LATCH_TRAVEL: f32 = 30.0;
 
 /// The latch (+0x10) and the mickeys moved by the act button's presses since the last latch, x and y summed with their
@@ -22,8 +22,8 @@ pub struct LookLatch {
 }
 
 impl LookLatch {
-    /// The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame. Latched, it
-    /// and its travel go once neither the act button (`look`, input 14) nor the middle one (`pan`, input 16) is held
+    /// The latch of `CameraControllerBase::ReadInput` (0x007EDC60, +0x10 and its travel +0x18) for the frame. Latched,
+    /// it and its travel go once neither the act button (`look`, input 14) nor the middle one (`pan`, input 16) is held
     /// (0x007EE030). Unlatched with neither held, nothing is written (0x007EE008 jumps past it all): the travel of a
     /// press let go before it latched stays, and the next press adds to it. Unlatched with one held, the middle button
     /// or both buttons (`both`, input 6 `LookAndRunForward`) latch at once (0x007EDE74); the act button alone adds the
@@ -31,9 +31,9 @@ impl LookLatch {
     /// `IsTacticalView` at 0x007EDEBF), and latches once the travel is past [`LATCH_TRAVEL`] either way
     /// (0x007EDF31-0x007EDF43). Latching clears the travel (0x007EDF4D).
     ///
-    /// Left: the latch by time (0x007EDE05, `DelayCameraLookTime` ClientOptions +0x624 against the held seconds +0x14) is
-    /// never taken, the option being 0 (DebugOptions' registration 0x006F8A80), so the seconds are not kept; input 13's
-    /// mickeys (0x007EDEE6-0x007EDF17) are never added, input 15 being bound to the act button with any modifiers
+    /// Left: the latch by time (0x007EDE05, `DelayCameraLookTime` ClientOptions +0x624 against the held seconds +0x14)
+    /// is never taken, the option being 0 (DebugOptions' registration 0x006F8A80), so the seconds are not kept; input
+    /// 13's mickeys (0x007EDEE6-0x007EDF17) are never added, input 15 being bound to the act button with any modifiers
     /// (input/tables.rs's registrations), so it is down whenever input 14 is.
     pub fn read_input(&mut self, look: bool, pan: bool, both: bool, tactical: bool, delta: [f32; 2]) {
         if !look && !pan {
@@ -60,8 +60,8 @@ impl LookLatch {
 mod tests {
     use super::*;
 
-    /// `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EDE74, 0x007EDF41): unlatched, the middle button or both buttons
-    /// (input 6) latch at once, and the travel is cleared.
+    /// `CameraControllerBase::ReadInput` (0x007EDC60, 0x007EDE74, 0x007EDF41): unlatched, the middle button or both
+    /// buttons (input 6) latch at once, and the travel is cleared.
     #[test]
     fn read_input_latches_the_middle_button_or_both_buttons_at_once() {
         let mut latch = LookLatch::default();
@@ -75,9 +75,9 @@ mod tests {
         assert_eq!(latch.travel, 0.0);
     }
 
-    /// `ReadInput` (0x007EDEB7, 0x007EDEDE, 0x007EDF31-0x007EDF4D): the act button alone adds the frame's whole mickeys, x
-    /// and y with their signs, and latches once the travel is past `DelayCameraLookOffset` either way, not at it; the
-    /// latch clears the travel.
+    /// `ReadInput` (0x007EDEB7, 0x007EDEDE, 0x007EDF31-0x007EDF4D): the act button alone adds the frame's whole
+    /// mickeys, x and y with their signs, and latches once the travel is past `DelayCameraLookOffset` either way, not
+    /// at it; the latch clears the travel.
     #[test]
     fn read_input_latches_the_act_button_past_its_travel_either_way() {
         // 20 right and 10 down is exactly the offset, not past it; one more latches.

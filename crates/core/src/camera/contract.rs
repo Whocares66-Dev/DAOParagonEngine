@@ -1,8 +1,10 @@
-//! The camera's contract (the area's page, part 5): one test a property, at the area's boundary, which is a frame of the
-//! explore camera run on the player's input and the scene's answers, and the pose that comes out. Each test says whether
-//! its property is exact (an integer, a tie, a threshold or an order) or held to a tolerance (a continuous value).
+//! The camera's contract (the area's page, part 5): one test a property, at the area's boundary, which is a frame of
+//! the explore camera run on the player's input and the scene's answers, and the pose that comes out. Each test says
+//! whether its property is exact (an integer, a tie, a threshold or an order) or held to a tolerance (a continuous
+//! value).
 //!
-//! [`Bench`] is that boundary: a creature on open ground, the controller and the rig, and one explore frame ([`update`]).
+//! [`Bench`] is that boundary: a creature on open ground, the controller and the rig, and one explore frame
+//! ([`update`]).
 
 use super::fixture::{CLIENT, GROUND_SCALE, SENSITIVITY, TALL, close, ground, member_at, options, target_at};
 use super::look_latch::LookLatch;
@@ -35,8 +37,8 @@ struct In {
     edge: Option<[f32; 2]>,
 }
 
-/// The scene's answers: a wall as a sphere about `centre` that a sweep leaving it stops at, the rays blocked or not, and
-/// where a sphere meets the level (past `blocked_far` metres from the centre, or past `blocked_beyond_x`).
+/// The scene's answers: a wall as a sphere about `centre` that a sweep leaving it stops at, the rays blocked or not,
+/// and where a sphere meets the level (past `blocked_far` metres from the centre, or past `blocked_beyond_x`).
 #[derive(Default)]
 struct FakeScene {
     centre: Vec3,
@@ -157,8 +159,8 @@ impl Bench {
         run(&mut self.controller, &mut self.rig, &frame)
     }
 
-    /// The load-time reset behind the creature (`GameModeLoading::BeginFade` 0x006C60F0), in the loading mode, the switch
-    /// into which cleared the rig's behaviours.
+    /// The load-time reset behind the creature (`GameModeLoading::BeginFade` 0x006C60F0), in the loading mode, the
+    /// switch into which cleared the rig's behaviours.
     fn reset(&mut self) {
         self.rig.clear_behaviours();
         self.with_frame(In::default(), |controller, rig, frame| {
@@ -247,9 +249,9 @@ fn wheel(notches: i32) -> In {
     }
 }
 
-/// Property 1, two views and nothing between (`UpdateViewSwitch` 0x0076FBF0, `UpdatePitch` 0x0076F1B0, `UpdateFieldOfView`
-/// 0x0076F120, `UpdateOrbit` 0x006C2C20). Exact: the setting's snap to -1 and its lift to 0.5. To a tolerance: the radius,
-/// the pitch and the field of view.
+/// Property 1, two views and nothing between (`UpdateViewSwitch` 0x0076FBF0, `UpdatePitch` 0x0076F1B0,
+/// `UpdateFieldOfView` 0x0076F120, `UpdateOrbit` 0x006C2C20). Exact: the setting's snap to -1 and its lift to 0.5. To a
+/// tolerance: the radius, the pitch and the field of view.
 #[test]
 fn two_views_and_nothing_between_0x0076fbf0() {
     let mut b = Bench::new();
@@ -284,7 +286,8 @@ fn two_views_and_nothing_between_0x0076fbf0() {
         }
     }
     assert!(band > 10);
-    // The close view takes over at s = 0.75: the field of view 60, the radius between the two, the pitch as the band left it.
+    // The close view takes over at s = 0.75: the field of view 60, the radius between the two, the pitch as the band
+    // left it.
     assert_eq!(b.setting(), 0.5);
     assert!(close(b.zoom(), 0.5, 1e-5));
     assert!(close(b.fov(), 60.0, 1e-3));
@@ -292,8 +295,8 @@ fn two_views_and_nothing_between_0x0076fbf0() {
     assert!(close(b.pitch(), 75f32.to_radians(), 1e-2), "{}", b.pitch());
 }
 
-/// Property 1's end: where the far place is inside the level the zoom-out stops at 0.5 (`IsTacticalViewClear` 0x0076F380,
-/// `OnZoomChanged` 0x0076FAA0). Exact.
+/// Property 1's end: where the far place is inside the level the zoom-out stops at 0.5 (`IsTacticalViewClear`
+/// 0x0076F380, `OnZoomChanged` 0x0076FAA0). Exact.
 #[test]
 fn a_zoom_out_into_the_level_stops_at_the_close_views_edge_0x0076f380() {
     let mut b = Bench::new();
@@ -422,7 +425,8 @@ fn the_look_drag_turns_once_latched_at_a_clamped_rate_through_the_lag_0x007edc60
 }
 
 /// Property 4, the reset behind the controlled creature (`ResetBehind` 0x00770FF0, `TurnBehind` 0x007EE880,
-/// `SetPitchFromZoom` 0x0076F550). Exact: the setting kept. To a tolerance: the yaw, the pitch, the pan and the pull gone.
+/// `SetPitchFromZoom` 0x0076F550). Exact: the setting kept. To a tolerance: the yaw, the pitch, the pan and the pull
+/// gone.
 #[test]
 fn after_a_load_the_camera_is_behind_the_controlled_creature_0x00770ff0() {
     let mut b = Bench::new();
@@ -509,8 +513,8 @@ fn the_pull_in_goes_in_at_fifteen_a_second_and_lets_out_from_rest_0x006c3710() {
 }
 
 /// Property 6, the tactical pan (`TacticalStep` 0x00771060, `PlayerPan` 0x007703F0, `PartyInView` 0x00770230,
-/// `PanClearsLevel` 0x0076F420, `EaseFocusBackToTarget` 0x0076F470). Exact: no pan off the tactical view. To a tolerance:
-/// the pan's speed, where it is refused, the ease back.
+/// `PanClearsLevel` 0x0076F420, `EaseFocusBackToTarget` 0x0076F470). Exact: no pan off the tactical view. To a
+/// tolerance: the pan's speed, where it is refused, the ease back.
 #[test]
 fn the_tactical_pan_moves_the_focus_and_is_refused_out_of_sight_0x00771060() {
     let right = In {
@@ -660,8 +664,8 @@ fn a_shake_turns_the_view_fades_out_and_is_not_replaced_0x006c2390() {
 
 /// The reshape's first property: the rig eases the zoom after the controller's whole update
 /// (`GameModeExplore::UpdateCamera` 0x0070B6C0: `CameraControllerExplore::Update` 0x007714B0, then `CameraRig::Update`
-/// 0x006C4C60), so the pivot's height a frame places the camera about is blended by the zoom as the frame found it, not as
-/// the frame's ease left it. To a tolerance.
+/// 0x006C4C60), so the pivot's height a frame places the camera about is blended by the zoom as the frame found it, not
+/// as the frame's ease left it. To a tolerance.
 #[test]
 fn the_rig_eases_the_zoom_after_the_controller_0x0070b6c0() {
     let mut b = Bench::tactical();
@@ -682,9 +686,9 @@ fn the_rig_eases_the_zoom_after_the_controller_0x0070b6c0() {
 
 // Rules of the area that the page's properties do not reach, pinned at the same boundary.
 
-/// `PullToParty` (0x0076FDD0): with a pan kept and no party member in view, the pull's speed grows by 30 m/s a second and
-/// the pan moves by it toward the member nearest the focus; back in view the speed falls by 900 a second to nothing. To a
-/// tolerance.
+/// `PullToParty` (0x0076FDD0): with a pan kept and no party member in view, the pull's speed grows by 30 m/s a second
+/// and the pan moves by it toward the member nearest the focus; back in view the speed falls by 900 a second to
+/// nothing. To a tolerance.
 #[test]
 fn a_party_out_of_view_pulls_the_pan_back_0x0076fdd0() {
     let mut b = Bench::tactical();
@@ -763,8 +767,9 @@ fn a_snap_puts_the_focus_on_the_creature_and_drops_the_pan_0x0076fce0() {
     assert_eq!(b.focus().x, b.at.x);
 }
 
-/// The constructors (`CameraRig` 0x006C3E80, `CameraControllerExplore` 0x0076F890): a process starts with the setting at
-/// the close end and the view close, the rig's field of view 60 degrees, no behaviours, no collision and no pull. Exact.
+/// The constructors (`CameraRig` 0x006C3E80, `CameraControllerExplore` 0x0076F890): a process starts with the setting
+/// at the close end and the view close, the rig's field of view 60 degrees, no behaviours, no collision and no pull.
+/// Exact.
 #[test]
 fn a_process_starts_in_the_close_view_with_an_empty_rig_0x0076f890() {
     let (controller, rig) = (CameraController::default(), CameraRig::default());
@@ -778,9 +783,10 @@ fn a_process_starts_in_the_close_view_with_an_empty_rig_0x0076f890() {
     );
 }
 
-/// After a switch of mode the zoom is on the setting at once (`ClearBehaviours` 0x006C4410 zeroes the rig's zoom with its
-/// records; `SetZoom` 0x006C2BF0, finding no orbit, writes it straight, from `SyncZoomToScene` 0x0076FD70 on the entry to
-/// explore and from the update's base step before `ApplyOrbit` 0x0076EFA0 starts the orbit anew). To a tolerance.
+/// After a switch of mode the zoom is on the setting at once (`ClearBehaviours` 0x006C4410 zeroes the rig's zoom with
+/// its records; `SetZoom` 0x006C2BF0, finding no orbit, writes it straight, from `SyncZoomToScene` 0x0076FD70 on the
+/// entry to explore and from the update's base step before `ApplyOrbit` 0x0076EFA0 starts the orbit anew). To a
+/// tolerance.
 #[test]
 fn after_a_switch_of_mode_the_zoom_is_on_the_setting_at_once_0x006c2bf0() {
     let mut b = Bench::new();
@@ -800,8 +806,8 @@ fn after_a_switch_of_mode_the_zoom_is_on_the_setting_at_once_0x006c2bf0() {
 }
 
 /// `World::IsObjectOnScreen` (0x007C4D20) for the rig's camera: a point nearer than the near plane is off the screen; a
-/// pixel within one left of the client still counts (the pixel is truncated toward zero); the margins are taken from both
-/// ends. Exact.
+/// pixel within one left of the client still counts (the pixel is truncated toward zero); the margins are taken from
+/// both ends. Exact.
 #[test]
 fn a_point_is_on_the_screen_past_the_near_plane_and_inside_the_margins_0x007c4d20() {
     let mut b = Bench::new();
@@ -835,8 +841,8 @@ fn a_frame_is_cut_into_substeps_of_fifteen_milliseconds_and_the_rest_0x006c4c60(
 }
 
 /// `ReadInput` (0x007EDC60), the keys: a turn key's rate is 0.1 at once and grows 3 a second to 1, left negative, and
-/// is nothing while a drag is latched; `InvertXAxis` turns the yaw's rate over; a pitch key adds 0.4 to the pitch's. To a
-/// tolerance (a settled rate r turns the camera by 3 x r a second through the lag).
+/// is nothing while a drag is latched; `InvertXAxis` turns the yaw's rate over; a pitch key adds 0.4 to the pitch's. To
+/// a tolerance (a settled rate r turns the camera by 3 x r a second through the lag).
 #[test]
 fn the_turn_keys_ramp_the_axes_invert_and_the_pitch_keys_tilt_0x007edc60() {
     let left = In {
@@ -938,8 +944,8 @@ fn the_screens_edge_pans_the_tactical_view_as_a_key_does_0x007edc60() {
 }
 
 /// The blocked tactical view (`CameraRig::UpdateTacticalCollision` 0x006C3180, `OnZoomChanged` 0x0076FAA0,
-/// `ReleaseBlockedTactical` 0x0076FBC0): a tactical camera whose place is in the level takes the setting back to 0.5 with
-/// no input and holds it there; once the wide test of the far place passes the setting goes back to -1. Exact.
+/// `ReleaseBlockedTactical` 0x0076FBC0): a tactical camera whose place is in the level takes the setting back to 0.5
+/// with no input and holds it there; once the wide test of the far place passes the setting goes back to -1. Exact.
 #[test]
 fn a_tactical_camera_in_the_level_comes_in_until_its_far_place_is_clear_0x0076fbc0() {
     let mut b = Bench::tactical();

@@ -1,18 +1,18 @@
 //! The camera (issue #392): one camera for the whole game, as the exe has it. [`CameraRig`] is the camera itself, the
-//! one every game mode moves; [`CameraController`] is the player's intent for the explore and combat camera; [`update`] is
-//! a frame of those two modes (`GameModeExplore::UpdateCamera` 0x0070B6C0: the controller's update, then the rig's), and
-//! [`settle`] the load-time placing behind the creature. Every other mode updates the rig alone
+//! one every game mode moves; [`CameraController`] is the player's intent for the explore and combat camera; [`update`]
+//! is a frame of those two modes (`GameModeExplore::UpdateCamera` 0x0070B6C0: the controller's update, then the rig's),
+//! and [`settle`] the load-time placing behind the creature. Every other mode updates the rig alone
 //! (`GameMode::UpdateCamera` 0x006942C0: [`CameraRig::update_around`]) and places it with the rig's setters.
 //!
-//! Places are the game's (x, y, z, z up), angles radians unless a name says degrees, and nothing here knows an engine, a
-//! clock or a window: the host hands a frame's input, the followed creature, the party, the scene's answers and the
+//! Places are the game's (x, y, z, z up), angles radians unless a name says degrees, and nothing here knows an engine,
+//! a clock or a window: the host hands a frame's input, the followed creature, the party, the scene's answers and the
 //! frame's seconds ([`Frame`]), and takes the rig's place, orientation and field of view. The frame's seconds are the
 //! frame clock's, not the world's: the camera runs while the game is paused (`CClientExoApp::FrameUpdate` 0x005D7560).
 //!
-//! The zoom: the controller's setting z from -1 (tactical) to 1 (close), the rig's zoom s = (z + 1) / 2 eased toward it,
-//! the orbit's radius s x 3 + (1 - s) x 20 m. The close view is s from 0.75 up; zooming out past it goes all the way to
-//! the tactical view (s = 0), zooming in from there back to s = 0.75. Between, by t = 1 - s / 0.75, the pitch goes to 45
-//! degrees, the pivot's height to 1.8 m and the field of view from 60 to 42.5 degrees.
+//! The zoom: the controller's setting z from -1 (tactical) to 1 (close), the rig's zoom s = (z + 1) / 2 eased toward
+//! it, the orbit's radius s x 3 + (1 - s) x 20 m. The close view is s from 0.75 up; zooming out past it goes all the
+//! way to the tactical view (s = 0), zooming in from there back to s = 0.75. Between, by t = 1 - s / 0.75, the pitch
+//! goes to 45 degrees, the pivot's height to 1.8 m and the field of view from 60 to 42.5 degrees.
 
 pub mod camera_rig;
 #[cfg(test)]
@@ -28,12 +28,12 @@ use crate::math::angle::degrees_to_radians;
 use crate::math::{Vec2, Vec3};
 use std::f32::consts::FRAC_1_SQRT_2;
 
-/// `g_closeDistance` (0x00C0E010) and `g_farDistance` (0x00C0E00C): the orbit's radius at the close and the tactical end,
-/// metres, which `CameraControllerExplore::Update` (0x007714B0) writes into the controller every frame.
+/// `g_closeDistance` (0x00C0E010) and `g_farDistance` (0x00C0E00C): the orbit's radius at the close and the tactical
+/// end, metres, which `CameraControllerExplore::Update` (0x007714B0) writes into the controller every frame.
 pub const CLOSE_RADIUS: f32 = 3.0;
 pub const FAR_RADIUS: f32 = 20.0;
-/// `CameraControllerExplore::s_closeViewZoom` (0x00C0DFFC): the eased zoom (-1 to 1) under which the view is the tactical
-/// one (`UpdateViewSwitch` 0x0076FBF0), which is 0.75 on the rig's 0 to 1.
+/// `CameraControllerExplore::s_closeViewZoom` (0x00C0DFFC): the eased zoom (-1 to 1) under which the view is the
+/// tactical one (`UpdateViewSwitch` 0x0076FBF0), which is 0.75 on the rig's 0 to 1.
 pub const CLOSE_VIEW_ZOOM: f32 = 0.5;
 /// `s_tacticalPitchDegrees` (0x00C0E014) and `s_closeViewPitchDegrees` (0x00C0E018): the tactical view's pitch and the
 /// pitch the close view resumes at, degrees from straight above.
@@ -44,8 +44,9 @@ pub const TACTICAL_HEIGHT: f32 = 1.8;
 /// `s_closeFieldOfView` (0x00C0E000) and `s_tacticalFieldOfView` (0x00C0E004): vertical, degrees.
 pub const FOV_CLOSE: f32 = 60.0;
 pub const FOV_TACTICAL: f32 = 42.5;
-/// The area camera's near plane (`EclipseGame::CreateScene` 0x0040AE60: the float at 0x00ADEEA8, handed at 0x0040AF82 to
-/// `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750).
+/// The area camera's near plane (`EclipseGame::CreateScene` 0x0040AE60: the float at 0x00ADEEA8, handed at 0x0040AF82
+/// to `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear`
+/// 0x00465750).
 pub const AREA_NEAR: f32 = 0.15;
 /// The half `ICameraInternal::ProjectToScreen` (0x00465BB0, the double at 0x00AE70F8) scales and shifts the projected x
 /// and y by into the viewport.
@@ -60,15 +61,16 @@ pub const MANAGER_STEP: f32 = 0.149_999_99;
 pub const SHAKE_DEGREES: f32 = 50.0;
 /// The step the load-time sites give the controller's update and the rig's (`GameModeLoading::Enter` 0x006C5950,
 /// `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0) and `ResetBehind` (0x00770FF0) the party's height: the
-/// float 65505 at 0x00B07ECC. It ends every ease at once, and the base update tells it from a frame's step by its value.
+/// float 65505 at 0x00B07ECC. It ends every ease at once, and the base update tells it from a frame's step by its
+/// value.
 pub const SETTLE_STEP: f32 = 65505.0;
 
 /// The wheel's step a notch over `MouseZoomSensitivity` (0x00C0E008), and the zoom keys' notches a second over it
 /// (0x00B02CD0).
 pub const ZOOM_STEP: f32 = 0.05;
 pub const ZOOM_KEY_RATE: f32 = 5.0;
-/// `UpdatePitch::s_closeViewMinPitchDegrees` (0x00C0E050) and `s_closeViewMaxPitchDegrees` (0x00C0E054): the close view's
-/// pitch limits, degrees.
+/// `UpdatePitch::s_closeViewMinPitchDegrees` (0x00C0E050) and `s_closeViewMaxPitchDegrees` (0x00C0E054): the close
+/// view's pitch limits, degrees.
 pub const PITCH_MIN: f32 = 30.0;
 pub const PITCH_MAX: f32 = 150.0;
 /// The orbit's lag (`UpdateOrbit` 0x006C2C20): v += (60 x rate - 20 x v) x h.
@@ -91,8 +93,8 @@ const KEY_TURN_GAIN: f32 = 3.0;
 pub const TILT_KEY_RATE: f32 = 0.4;
 
 /// The pull-in capsule's and the clearance sphere's radius (0x3E800000) and their mask (level geometry, placeables,
-/// trees); the wide sphere's scale (`CameraRig::IsSphereClear` 0x006C28B0, 10.0 at 0x00C038F0) and the tactical ray's mask
-/// (`IsTacticalViewClear` 0x0076F380).
+/// trees); the wide sphere's scale (`CameraRig::IsSphereClear` 0x006C28B0, 10.0 at 0x00C038F0) and the tactical ray's
+/// mask (`IsTacticalViewClear` 0x0076F380).
 pub const PULL_RADIUS: f32 = 0.25;
 pub const PULL_MASK: u32 = 0x1024;
 const WIDE_SCALE: f32 = 10.0;
@@ -108,12 +110,13 @@ const RELEASE_BAND: f32 = 30.0;
 const PULL_EPSILON: f32 = 1e-6;
 /// `ApplyPullInHit`'s back-move test: a move's dot with the look under the float 0.0 at 0x00B190A4 is against it.
 const PULL_BACK_DOT: f32 = 0.0;
-/// The seconds the close view's resume pitch eases over (`UpdatePitch` 0x0076F1B0, 0x00C0E01C) and the gap, degrees, under
-/// which it is put on its goal (0x00B1D930).
+/// The seconds the close view's resume pitch eases over (`UpdatePitch` 0x0076F1B0, 0x00C0E01C) and the gap, degrees,
+/// under which it is put on its goal (0x00B1D930).
 const CLOSE_PITCH_EASE: f32 = 0.1;
 const CLOSE_PITCH_EPSILON: f32 = 1e-6;
 
-/// How far under the party's highest member its height may be (0.25 x 20 m x cos 45: 0x00C0E00C, 0x00C0E014, 0x00C0E034).
+/// How far under the party's highest member its height may be (0.25 x 20 m x cos 45: 0x00C0E00C, 0x00C0E014,
+/// 0x00C0E034).
 const PARTY_MARGIN: f32 = 0.25 * 20.0 * FRAC_1_SQRT_2;
 /// `ScreenEdgePanningPixels` (DebugOptions' default, 0x006F9140).
 const EDGE_PIXELS: f32 = 1.0;
@@ -135,8 +138,8 @@ const BACK_FAR: f32 = 60.0;
 const FOCUS_EASE_SECONDS: f32 = 0.6;
 const FOCUS_EASE_MIN_SECONDS: f32 = 0.3;
 const FOCUS_EASE_MAX_DISTANCE: f32 = 15.0;
-/// `PullToParty`'s acceleration (0x00C0E038), its least squared pan (0x00B1D930) and the squared distance its search for
-/// the nearest member starts from (0x00B07ECC).
+/// `PullToParty`'s acceleration (0x00C0E038), its least squared pan (0x00B1D930) and the squared distance its search
+/// for the nearest member starts from (0x00B07ECC).
 const PARTY_PULL: f32 = 30.0;
 const PAN_MIN_SQ: f32 = 1e-6;
 const NEAREST_START: f32 = 65505.0;
@@ -147,8 +150,8 @@ const PARTY_SNAP: f32 = 1e-6;
 /// (0x00B24554).
 const TARGET_HEIGHT_EASE_SECONDS: f32 = 0.15;
 const TARGET_HEIGHT_SNAP: f32 = 1e-6;
-/// The three quarters of a turn `TurnBehind` adds to the creature's bearing (the double 270.0 at 0x00B10808): the bearing
-/// counts from +y, the yaw from +x, and the camera stands on the far side from the creature's forward.
+/// The three quarters of a turn `TurnBehind` adds to the creature's bearing (the double 270.0 at 0x00B10808): the
+/// bearing counts from +y, the yaw from +x, and the camera stands on the far side from the creature's forward.
 const BEHIND_TURN_DEGREES: f32 = 270.0;
 
 /// What the physics scene answers the camera.
@@ -213,8 +216,8 @@ pub struct Target {
     pub space: f32,
 }
 
-/// A member of the active party (`CollectActivePartyMembers` 0x00770E80): its place, whether the selection holds it, and
-/// its personal space.
+/// A member of the active party (`CollectActivePartyMembers` 0x00770E80): its place, whether the selection holds it,
+/// and its personal space.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Member {
     pub place: Vec3,
@@ -268,8 +271,8 @@ pub fn settle(controller: &mut CameraController, rig: &mut CameraRig, frame: &Fr
     update(controller, rig, frame, SETTLE_STEP)
 }
 
-/// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch` from
-/// straight above (+z): r (sin p cos y, sin p sin y, cos p). The orbit's place about its pivot.
+/// `Vector3::FromSpherical` (0x004D4990): the point at `radius` from the origin, `yaw` from +x toward +y and `pitch`
+/// from straight above (+z): r (sin p cos y, sin p sin y, cos p). The orbit's place about its pivot.
 pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
     let (sin_yaw, cos_yaw) = yaw.sin_cos();
     let (sin_pitch, cos_pitch) = pitch.sin_cos();
@@ -280,8 +283,8 @@ pub fn from_spherical(radius: f32, yaw: f32, pitch: f32) -> Vec3 {
     )
 }
 
-/// `Vector3::ToSpherical` (0x004D4A40): a point's radius, yaw and pitch, the other way from [`from_spherical`]; a point at
-/// the origin has a pitch of 0.
+/// `Vector3::ToSpherical` (0x004D4A40): a point's radius, yaw and pitch, the other way from [`from_spherical`]; a point
+/// at the origin has a pitch of 0.
 pub fn to_spherical(point: Vec3) -> (f32, f32, f32) {
     let radius = point.length();
     let yaw = point.y.atan2(point.x);
@@ -294,8 +297,9 @@ pub fn to_spherical(point: Vec3) -> (f32, f32, f32) {
 }
 
 /// The lengths of the substeps `CameraRig::Update` (0x006C4C60) cuts a frame of `dt` seconds (already at most the rig's
-/// longest step) into: 1 + trunc(dt / 0.015) of them (0x006C4CB2), each the time left if that is under 0.015, else 0.015,
-/// the time left falling by 0.015 after each (0x006C4DE0). On a whole multiple of 0.015 the last one is of no length.
+/// longest step) into: 1 + trunc(dt / 0.015) of them (0x006C4CB2), each the time left if that is under 0.015, else
+/// 0.015, the time left falling by 0.015 after each (0x006C4DE0). On a whole multiple of 0.015 the last one is of no
+/// length.
 pub fn substeps(dt: f32) -> impl Iterator<Item = f32> {
     let count = 1 - (dt / -SUBSTEP) as i32;
     let mut left = dt;
@@ -317,9 +321,9 @@ pub fn get_view_blend(zoom: f32) -> f32 {
     }
 }
 
-/// A wheel notch's worth of the zoom (`AddWheelZoomIn` 0x007EDB60, `AddWheelZoomOut` 0x007EDB90, from the explore mode's
-/// `CameraZoomInMessage` and `CameraZoomOutMessage` handlers 0x0070BD70 and 0x0070BD90): the notch counts only while
-/// input 23 (the zoom-in key) is not down, for the out notch too.
+/// A wheel notch's worth of the zoom (`AddWheelZoomIn` 0x007EDB60, `AddWheelZoomOut` 0x007EDB90, from the explore
+/// mode's `CameraZoomInMessage` and `CameraZoomOutMessage` handlers 0x0070BD70 and 0x0070BD90): the notch counts only
+/// while input 23 (the zoom-in key) is not down, for the out notch too.
 pub fn wheel_notch(notch: i32, zoom_in_held: bool) -> i32 {
     if zoom_in_held { 0 } else { notch }
 }
@@ -350,8 +354,8 @@ pub fn party_height(members: &[Member]) -> Option<f32> {
     Some((top - PARTY_MARGIN).max(mean))
 }
 
-/// `CameraControllerBase::TurnBehind` (0x007EE880): the rig's yaw that puts the camera behind a creature whose forward is
-/// `forward`: its bearing (`Vector3::ToAngle` 0x004EE570) plus [`BEHIND_TURN_DEGREES`], wrapped into 0..360
+/// `CameraControllerBase::TurnBehind` (0x007EE880): the rig's yaw that puts the camera behind a creature whose forward
+/// is `forward`: its bearing (`Vector3::ToAngle` 0x004EE570) plus [`BEHIND_TURN_DEGREES`], wrapped into 0..360
 /// (`Angle::Wrap` 0x004EDD70), in radians.
 pub fn turn_behind(forward: Vec3) -> f32 {
     let degrees = crate::math::angle::wrap_degrees(forward.to_angle() + BEHIND_TURN_DEGREES, 0.0, 360.0);
@@ -359,9 +363,9 @@ pub fn turn_behind(forward: Vec3) -> f32 {
 }
 
 /// `Rect::ContainsPointWithMargin` (0x0070A9B0): the point `p` is in the rect at `origin` (left +0, top +4) of `size`
-/// (width +8, height +0xC) less `margin` from each end of its axis: on each, from origin + margin inclusive, up to short of
-/// origin + size - margin. The exe's are ints, its sums exact: the callers give whole pixels, which keep the floats' sums as
-/// exact.
+/// (width +8, height +0xC) less `margin` from each end of its axis: on each, from origin + margin inclusive, up to
+/// short of origin + size - margin. The exe's are ints, its sums exact: the callers give whole pixels, which keep the
+/// floats' sums as exact.
 pub fn contains_point_with_margin(origin: [f32; 2], size: [f32; 2], p: [f32; 2], margin: [f32; 2]) -> bool {
     origin[0] + margin[0] <= p[0]
         && p[0] < size[0] - margin[0] + origin[0]
@@ -720,9 +724,9 @@ mod tests {
         assert_eq!(get_roof_cutoff_height(true, u32::MAX), ROOF_CUTOFF_DEFAULT);
     }
 
-    /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on the camera
-    /// stays where it was while the creature walks away, so the yaw swings round to behind the walk; a clear (the orbit, a key)
-    /// puts it back to the rigid yaw.
+    /// `CameraRig::UpdateOrbit`'s trail (0x006C2F2E): armed by a click's walk, 0.5 s on it turns on, and while it is on
+    /// the camera stays where it was while the creature walks away, so the yaw swings round to behind the walk; a clear
+    /// (the orbit, a key) puts it back to the rigid yaw.
     #[test]
     fn the_camera_trails_a_creature_half_a_second_after_a_click_walk_begins() {
         let mut trail = Trail::default();
@@ -743,8 +747,8 @@ mod tests {
         assert_eq!(trail.wait, Trail::WAIT);
     }
 
-    /// `CCCreature::UpdateMovement` (0x006BB9ED..0x006BBA1D): the countdown starts at 0.5 s (0x00B0F28C) only with the rig's
-    /// byte off and its float negative; a countdown running (0 or more) or a trail on is left as it is.
+    /// `CCCreature::UpdateMovement` (0x006BB9ED..0x006BBA1D): the countdown starts at 0.5 s (0x00B0F28C) only with the
+    /// rig's byte off and its float negative; a countdown running (0 or more) or a trail on is left as it is.
     #[test]
     fn update_movement_arms_the_trail_only_when_off_with_no_countdown() {
         let mut trail = Trail {
@@ -772,8 +776,8 @@ mod tests {
         );
     }
 
-    /// `CCCreature::UpdateMovement` (0x006BBB49..0x006BBB52): the controller answering false clears the trail, the byte 0 and the
-    /// float -1.0 (0x00AE2E00), from any state.
+    /// `CCCreature::UpdateMovement` (0x006BBB49..0x006BBB52): the controller answering false clears the trail, the byte
+    /// 0 and the float -1.0 (0x00AE2E00), from any state.
     #[test]
     fn update_movement_clears_the_trail_to_off_and_minus_one() {
         for (following, wait) in [(true, -1.0), (false, 0.3), (true, 0.2)] {
@@ -789,8 +793,8 @@ mod tests {
         }
     }
 
-    /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the bottom,
-    /// +1 x and -1 y; elsewhere nothing.
+    /// ReadInput's edge (0x007EE515): within a pixel of the left or the top edge, -1 x and +1 y; of the right or the
+    /// bottom, +1 x and -1 y; elsewhere nothing.
     #[test]
     fn the_screens_edge_pans_within_a_pixel() {
         let size = [1920.0, 1080.0];
@@ -803,9 +807,9 @@ mod tests {
         assert_eq!(edge_pan([0.0, 0.0], size), [-1.0, 1.0]);
     }
 
-    /// `TurnBehind` (0x007EE880): the bearing plus 270 is wrapped into 0..360 (`Angle::Wrap` 0x004EDD70 with 0 and 360), so
-    /// the yaw is never negative: facing +y (bearing 0) is 270 degrees, not -90; facing +x (bearing -90) is 180, not -180;
-    /// facing -y (bearing 180) is 450 brought back to 90.
+    /// `TurnBehind` (0x007EE880): the bearing plus 270 is wrapped into 0..360 (`Angle::Wrap` 0x004EDD70 with 0 and
+    /// 360), so the yaw is never negative: facing +y (bearing 0) is 270 degrees, not -90; facing +x (bearing -90) is
+    /// 180, not -180; facing -y (bearing 180) is 450 brought back to 90.
     #[test]
     fn turn_behind_0x007ee880_wraps_the_yaw_into_a_turn() {
         let close = |forward: Vec3, degrees: f32| {
@@ -834,8 +838,8 @@ mod tests {
                 .any(allowed)
     }
 
-    /// The handler is `GameModeExplore`'s, which combat inherits: the message is allowed by the explore and combat modes'
-    /// groups and no other (input/tables.rs), so a dialogue or a screen drops it.
+    /// The handler is `GameModeExplore`'s, which combat inherits: the message is allowed by the explore and combat
+    /// modes' groups and no other (input/tables.rs), so a dialogue or a screen drops it.
     #[test]
     fn handle_message_camera_zoom_in_message_0x0070bd70_is_explore_and_combats_alone() {
         assert!(allowed_in_explore_and_combat_alone("CameraZoomInMessage"));
@@ -847,8 +851,8 @@ mod tests {
         assert!(allowed_in_explore_and_combat_alone("CameraZoomOutMessage"));
     }
 
-    /// `StartShake` with none running (a fresh rig, 0 and 0, or a shake that is over) is true and takes the new frequencies,
-    /// amplitudes and length.
+    /// `StartShake` with none running (a fresh rig, 0 and 0, or a shake that is over) is true and takes the new
+    /// frequencies, amplitudes and length.
     #[test]
     fn a_shake_with_none_running_is_taken_with_its_values() {
         let mut shake = CameraShake::default();
@@ -898,8 +902,8 @@ mod tests {
         assert!(!shake.running());
     }
 
-    /// `CameraRigShake::Update` (0x006C2440, the JNZ at 0x006C2459): with the time not short of the length, nothing changes,
-    /// neither for a rig that never shook nor for a shake that is over.
+    /// `CameraRigShake::Update` (0x006C2440, the JNZ at 0x006C2459): with the time not short of the length, nothing
+    /// changes, neither for a rig that never shook nor for a shake that is over.
     #[test]
     fn update_0x006c2440_does_nothing_with_no_shake_running() {
         let mut never = CameraShake::default();
@@ -915,8 +919,8 @@ mod tests {
         assert_eq!(over, before);
     }
 
-    /// `CameraRigShake::Update` (0x006C24A0..0x006C2503): x = sin(f_x p) a_x (1 - p), y = cos(f_y p) a_y (1 - p), z = 0, for
-    /// the progress before the step: the first update reads p = 0, the second p = 0.1 of the 1 s.
+    /// `CameraRigShake::Update` (0x006C24A0..0x006C2503): x = sin(f_x p) a_x (1 - p), y = cos(f_y p) a_y (1 - p), z =
+    /// 0, for the progress before the step: the first update reads p = 0, the second p = 0.1 of the 1 s.
     #[test]
     fn update_0x006c2440_offset_is_of_the_progress_before_the_step() {
         let mut shake = CameraShake::default();
@@ -930,8 +934,8 @@ mod tests {
         assert_eq!(at.z, 0.0);
     }
 
-    /// `CameraRigShake::Update` (0x006C2506..0x006C250C) adds the frame's time after the offset: three steps of 0.1 take a
-    /// 0.25 s shake past its length, the third's offset still of the progress 0.8.
+    /// `CameraRigShake::Update` (0x006C2506..0x006C250C) adds the frame's time after the offset: three steps of 0.1
+    /// take a 0.25 s shake past its length, the third's offset still of the progress 0.8.
     #[test]
     fn update_0x006c2440_adds_the_frames_time_after_the_offset() {
         let mut shake = CameraShake::default();
@@ -945,8 +949,8 @@ mod tests {
         assert!((shake.offset().y - 0.2).abs() < 1e-6, "{:?}", shake.offset());
     }
 
-    /// A shake stepped past its length stops running with the offset it last made: `CameraRigShake::Update` (0x006C2440)
-    /// zeroes it only in its end branch, which a time already past the length never reaches.
+    /// A shake stepped past its length stops running with the offset it last made: `CameraRigShake::Update`
+    /// (0x006C2440) zeroes it only in its end branch, which a time already past the length never reaches.
     #[test]
     fn update_0x006c2440_a_shake_stepped_past_its_end_keeps_its_last_offset() {
         let mut shake = CameraShake::default();
@@ -977,8 +981,8 @@ mod tests {
         assert!((at.x - p.sin() * (1.0 - p)).abs() < 1e-6, "{at:?}");
     }
 
-    /// `CCObject::ApplyCameraShake` (0x00695FE0) hands floats 0 and 1 as the frequencies and 2 and 3 as the amplitudes, in
-    /// that order (0x00696020..0x0069603F, `CameraRig::StartShake` 0x006C2390).
+    /// `CCObject::ApplyCameraShake` (0x00695FE0) hands floats 0 and 1 as the frequencies and 2 and 3 as the amplitudes,
+    /// in that order (0x00696020..0x0069603F, `CameraRig::StartShake` 0x006C2390).
     #[test]
     fn apply_camera_shake_0x00695fe0_hands_the_floats_in_order() {
         let mut applied = CameraShake::default();
@@ -986,8 +990,8 @@ mod tests {
         assert!(applied.apply_camera_shake(&shake_effect(1000, &[2.0, 3.0, 0.5, 0.25])));
         assert!(started.start([2.0, 3.0], [0.5, 0.25], 1.0));
         assert_eq!(applied, started);
-        // The second update reads the progress 0.1 of the 1 s: x is float 0 as frequency and float 2 as amplitude, y floats
-        // 1 and 3, each faded by 0.9 (`CameraRigShake::Update` 0x006C2440).
+        // The second update reads the progress 0.1 of the 1 s: x is float 0 as frequency and float 2 as amplitude, y
+        // floats 1 and 3, each faded by 0.9 (`CameraRigShake::Update` 0x006C2440).
         applied.update(0.1);
         applied.update(0.1);
         let at = applied.offset();
@@ -1022,8 +1026,8 @@ mod tests {
         assert_eq!(applied, expected);
     }
 
-    /// `CameraRig::GetShakeOffset` (0x006C23E0) reads the shake's +0x20, what `CameraRigShake::Update` last wrote there: each
-    /// update's offset in turn, and reads between updates see the same one.
+    /// `CameraRig::GetShakeOffset` (0x006C23E0) reads the shake's +0x20, what `CameraRigShake::Update` last wrote
+    /// there: each update's offset in turn, and reads between updates see the same one.
     #[test]
     fn the_shake_offset_is_the_last_update_s() {
         let mut shake = CameraShake::default();
@@ -1044,7 +1048,8 @@ mod tests {
         assert_eq!(CameraShake::default().offset(), Vec3::ZERO);
     }
 
-    /// `Rect::ContainsPointWithMargin` (0x0070A9B0, JL at 0x0070A9C4): x at left + marginX is inside, one short of it is not.
+    /// `Rect::ContainsPointWithMargin` (0x0070A9B0, JL at 0x0070A9C4): x at left + marginX is inside, one short of it
+    /// is not.
     #[test]
     fn a_point_on_the_low_x_bound_is_inside() {
         let inside = |x: f32| contains_point_with_margin([0.0; 2], [800.0, 400.0], [x, 200.0], [10.0, 0.0]);
@@ -1060,7 +1065,8 @@ mod tests {
         assert!(inside(789.0));
     }
 
-    /// 0x0070A9B0 (JL at 0x0070A9E0, JGE at 0x0070A9EB): y at top + marginY is inside, at top + height - marginY outside.
+    /// 0x0070A9B0 (JL at 0x0070A9E0, JGE at 0x0070A9EB): y at top + marginY is inside, at top + height - marginY
+    /// outside.
     #[test]
     fn the_y_bounds_are_inclusive_low_and_exclusive_high() {
         let inside = |y: f32| contains_point_with_margin([0.0; 2], [800.0, 400.0], [400.0, y], [0.0, 20.0]);
@@ -1070,8 +1076,8 @@ mod tests {
         assert!(inside(379.0));
     }
 
-    /// 0x0070A9B0: marginX (the second argument) moves only the x bounds and marginY (the third) only the y bounds, each in
-    /// from both ends.
+    /// 0x0070A9B0: marginX (the second argument) moves only the x bounds and marginY (the third) only the y bounds,
+    /// each in from both ends.
     #[test]
     fn each_margin_moves_only_its_own_axis_from_both_ends() {
         let inside = |p: [f32; 2]| contains_point_with_margin([0.0; 2], [800.0, 400.0], p, [10.0, 20.0]);
@@ -1081,7 +1087,8 @@ mod tests {
         assert!(!inside([400.0, 385.0]), "y past 380");
     }
 
-    /// 0x0070A9B0: the bounds run from the rect's left (+0) and top (+4), its width (+8) and height (+0xC) measured from them.
+    /// 0x0070A9B0: the bounds run from the rect's left (+0) and top (+4), its width (+8) and height (+0xC) measured
+    /// from them.
     #[test]
     fn the_bounds_are_offset_by_the_rects_origin() {
         let inside = |p: [f32; 2]| contains_point_with_margin([100.0, 50.0], [800.0, 400.0], p, [10.0, 20.0]);
@@ -1095,9 +1102,10 @@ mod tests {
         assert!(inside([400.0, 429.0]));
     }
 
-    /// 0x0070A9B0 with no margins, as `RebuildDragSelection` calls it (0 and 0 pushed at 0x007123A7, 0x007123A9) with the
-    /// drag's box in whole pixels: width + left is the far corner itself (0x0070A9C6..0x0070A9CB, ints), so the near
-    /// corner's pixel is inside, the last pixel short of the far corner is inside, and the far corner's on either axis is not.
+    /// 0x0070A9B0 with no margins, as `RebuildDragSelection` calls it (0 and 0 pushed at 0x007123A7, 0x007123A9) with
+    /// the drag's box in whole pixels: width + left is the far corner itself (0x0070A9C6..0x0070A9CB, ints), so the
+    /// near corner's pixel is inside, the last pixel short of the far corner is inside, and the far corner's on either
+    /// axis is not.
     #[test]
     fn without_margins_the_far_bound_is_the_far_corner_itself() {
         let (near, far) = ([1237.0, 613.0], [1911.0, 1079.0]);
@@ -1132,8 +1140,8 @@ mod tests {
         assert!(!crate::game::combat::hostile_to(&world, leader, crate_));
     }
 
-    /// `CameraRig::Update` (0x006C4CB2, 0x006C4DE0): 1 + trunc(dt / 0.015) substeps, each 0.015 s or what is left: two for
-    /// 0.02 s, and eleven for the manager's 0.15 s, the last of no length.
+    /// `CameraRig::Update` (0x006C4CB2, 0x006C4DE0): 1 + trunc(dt / 0.015) substeps, each 0.015 s or what is left: two
+    /// for 0.02 s, and eleven for the manager's 0.15 s, the last of no length.
     #[test]
     fn camera_rig_update_0x006c4c60_substeps_are_fifteen_milliseconds_then_the_remainder() {
         let steps: Vec<f32> = substeps(0.02).collect();

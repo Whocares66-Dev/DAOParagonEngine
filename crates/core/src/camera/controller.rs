@@ -1,25 +1,25 @@
-//! `CameraController`, the player's intent for the explore and combat camera: the exe's `CameraControllerBase` (abstract,
-//! vtable 0x00B2456C, constructor 0x007EE9B0) and `CameraControllerExplore` (0x1D0 bytes, vtable 0x00B1D954, constructor
-//! 0x0076F890), the only class derived from it, as one type. It holds the zoom setting and a script's target for it, the
-//! view (close or tactical) and the pitches it hands the rig, the focus and the pan, the eases of a change of creature, and
-//! it is updated only in the explore and combat modes (`GameModeExplore::UpdateCamera` 0x0070B6C0): in every other mode it
-//! stands still.
+//! `CameraController`, the player's intent for the explore and combat camera: the exe's `CameraControllerBase`
+//! (abstract, vtable 0x00B2456C, constructor 0x007EE9B0) and `CameraControllerExplore` (0x1D0 bytes, vtable 0x00B1D954,
+//! constructor 0x0076F890), the only class derived from it, as one type. It holds the zoom setting and a script's
+//! target for it, the view (close or tactical) and the pitches it hands the rig, the focus and the pan, the eases of a
+//! change of creature, and it is updated only in the explore and combat modes (`GameModeExplore::UpdateCamera`
+//! 0x0070B6C0): in every other mode it stands still.
 //!
 //! Held elsewhere:
-//! - the look latch (+0x10, +0x14, +0x18: [`super::look_latch::LookLatch`]) is stepped by the input's side, which decides
-//!   a click from it in the same pass, and comes in as [`Input::latched`]; the tactical step's second read of it
-//!   (`TacticalStep` 0x00771060) is the host's, told by [`Told::read_again`];
-//! - the followed creature's id (+8, resolved by `FindCreature` 0x007EE810) is the host's, which calls [`CameraController::target_changed`] when it changes and
-//!   hands the creature's facts each frame ([`Target`]); the list of objects asked for a different height (+0x30) is
-//!   the world's, read by the host for [`Target::height`];
+//! - the look latch (+0x10, +0x14, +0x18: [`super::look_latch::LookLatch`]) is stepped by the input's side, which
+//!   decides a click from it in the same pass, and comes in as [`Input::latched`]; the tactical step's second read of
+//!   it (`TacticalStep` 0x00771060) is the host's, told by [`Told::read_again`];
+//! - the followed creature's id (+8, resolved by `FindCreature` 0x007EE810) is the host's, which calls
+//!   [`CameraController::target_changed`] when it changes and hands the creature's facts each frame ([`Target`]); the
+//!   list of objects asked for a different height (+0x30) is the world's, read by the host for [`Target::height`];
 //! - the roof fade's switch and height (+0x9C, +0xA0, `UpdateRoofFade` 0x0076F5A0) are the host's roof fade's, which
 //!   compares the rises the update tells ([`Told::reset`], [`Told::rise`]) with the area's cutoff height;
 //! - the chunk viewer (+0xB0) and the usage counters (+0x1B0 on, `UpdateUsageStats` 0x0076F750): an area is loaded
 //!   whole, and no telemetry is sent.
 //!
-//! Left out of `ReadInput` (0x007EDC60), as the default bindings and options cannot reach them: the analog look and zoom
-//! (inputs 7 and 8), the look delay by time (`DelayCameraLookTime` is 0), and the mouse's y as zoom in the tactical view
-//! (input 13, which only counts with input 15 up, and 15 is bound to the look button itself).
+//! Left out of `ReadInput` (0x007EDC60), as the default bindings and options cannot reach them: the analog look and
+//! zoom (inputs 7 and 8), the look delay by time (`DelayCameraLookTime` is 0), and the mouse's y as zoom in the
+//! tactical view (input 13, which only counts with input 15 up, and 15 is bound to the look button itself).
 
 use super::camera_rig::{CameraRig, CollisionMode, NO_OBJECT};
 use super::*;
@@ -218,8 +218,8 @@ impl CameraController {
         self.setting = setting.clamp(-1.0, 1.0);
     }
 
-    /// `GetFocus` (0x0076EC30, slot 12): the focus, which the pathfinder's far-goal test, the off-screen indicators and the
-    /// map read.
+    /// `GetFocus` (0x0076EC30, slot 12): the focus, which the pathfinder's far-goal test, the off-screen indicators and
+    /// the map read.
     pub fn focus(&self) -> Vec3 {
         self.focus
     }
@@ -234,20 +234,20 @@ impl CameraController {
         self.drag_anchor.is_some()
     }
 
-    /// `ScriptCommand::SETCAMERAZOOM` (0x00666790)'s store: the target a script's `SetZoomLevel` leaves, on the setting's
-    /// scale.
+    /// `ScriptCommand::SETCAMERAZOOM` (0x00666790)'s store: the target a script's `SetZoomLevel` leaves, on the
+    /// setting's scale.
     pub fn set_script_zoom(&mut self, target: f32) {
         self.script_zoom = Some(target);
     }
 
-    /// The reset byte set (`GameModeController::RequestCameraReset` 0x006949C0 and the load-time sites): the next update
-    /// resets the view behind the creature.
+    /// The reset byte set (`GameModeController::RequestCameraReset` 0x006949C0 and the load-time sites): the next
+    /// update resets the view behind the creature.
     pub fn request_reset(&mut self) {
         self.reset_pending = true;
     }
 
-    /// `GetNormalizedZoom` (0x007EE7D0, over `NormalizeZoom` 0x007EE770 and `GetZoomRange` 0x007EE750, the range being -1
-    /// to 1): the setting on the rig's 0 to 1.
+    /// `GetNormalizedZoom` (0x007EE7D0, over `NormalizeZoom` 0x007EE770 and `GetZoomRange` 0x007EE750, the range being
+    /// -1 to 1): the setting on the rig's 0 to 1.
     fn normalized_zoom(&self) -> f32 {
         (self.setting + 1.0) / 2.0
     }
@@ -276,8 +276,8 @@ impl CameraController {
         }
     }
 
-    /// `SetTarget` (0x007EE840) past its test of the id, which is the host's: `OnTargetChanged` (0x007709B0, slot 0) for
-    /// the creature now followed, `old` the place of the one before if there was one. In the tactical view the pan
+    /// `SetTarget` (0x007EE840) past its test of the id, which is the host's: `OnTargetChanged` (0x007709B0, slot 0)
+    /// for the creature now followed, `old` the place of the one before if there was one. In the tactical view the pan
     /// becomes the focus less the new creature's place, flat, so the picture stays; in the close view the focus eases
     /// from the old creature ([`Self::begin_focus_ease`]).
     pub fn target_changed(&mut self, new: &Target, old: Option<Vec3>) {
@@ -308,17 +308,18 @@ impl CameraController {
         }
     }
 
-    /// `SnapToTarget` (0x0076FCE0, slot 8), the centring messages': the focus at the creature at once, no pan. A running
-    /// ease goes on, and the next update's focus is its value again.
+    /// `SnapToTarget` (0x0076FCE0, slot 8), the centring messages': the focus at the creature at once, no pan. A
+    /// running ease goes on, and the next update's focus is its value again.
     pub fn snap_to_target(&mut self, target: Vec3) {
         self.focus = target;
         self.clear_pan();
     }
 
-    /// `CameraControllerExplore::Update` (0x007714B0), in the exe's order: the view's switch with the pitch and the field
-    /// of view; the base update (the pending reset, the height, the input, the zoom); the focus; the orbit and look-at
-    /// records; the rig's collision mode; the release of a blocked tactical view. The zoom step, the close radius and the
-    /// far radius the exe writes first are [`ZOOM_STEP`] times the option, [`CLOSE_RADIUS`] and [`FAR_RADIUS`] where used.
+    /// `CameraControllerExplore::Update` (0x007714B0), in the exe's order: the view's switch with the pitch and the
+    /// field of view; the base update (the pending reset, the height, the input, the zoom); the focus; the orbit and
+    /// look-at records; the rig's collision mode; the release of a blocked tactical view. The zoom step, the close
+    /// radius and the far radius the exe writes first are [`ZOOM_STEP`] times the option, [`CLOSE_RADIUS`] and
+    /// [`FAR_RADIUS`] where used.
     pub fn update(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
         self.update_view_switch(rig, dt);
         let mut told = self.base_update(rig, frame, dt);
@@ -370,8 +371,8 @@ impl CameraController {
     }
 
     /// `UpdatePitch` (0x0076F1B0). In the close view the rig's pitch limits are 30 and 150 degrees and the pitch is the
-    /// player's. Under it with a pitch kept and z off -1 (going out): the lock is let go and the rig's pitch is the kept
-    /// one blended toward 45 degrees. Else (at -1, or coming in): the close pitch eases toward 85, or 45 while the
+    /// player's. Under it with a pitch kept and z off -1 (going out): the lock is let go and the rig's pitch is the
+    /// kept one blended toward 45 degrees. Else (at -1, or coming in): the close pitch eases toward 85, or 45 while the
     /// tactical view is blocked, over 0.1 s; the rig's pitch is set to 45, which with the lock makes the orbit blend it
     /// toward the close pitch by the zoom; the kept pitch is cleared.
     fn update_pitch(&mut self, rig: &mut CameraRig, z: f32, dt: f32) {
@@ -403,11 +404,11 @@ impl CameraController {
     }
 
     /// `CameraControllerBase::Update` (0x007EEB70): the pending reset; the height's ease; the input read, its pitch
-    /// dropped under the lock, and the rates handed to the rig negated with the lock as the orbit's blend mode; the zoom
-    /// change, or a script's zoom, which runs the setting at 1 a second toward the target's side until it passes an end
-    /// of its range (the target itself is never tested, the player's zoom is ignored meanwhile, and the load-time step
-    /// of 65505 s does not move it); the setting handed to the rig as its zoom; the target of a position blend, if the
-    /// rig runs one.
+    /// dropped under the lock, and the rates handed to the rig negated with the lock as the orbit's blend mode; the
+    /// zoom change, or a script's zoom, which runs the setting at 1 a second toward the target's side until it passes
+    /// an end of its range (the target itself is never tested, the player's zoom is ignored meanwhile, and the
+    /// load-time step of 65505 s does not move it); the setting handed to the rig as its zoom; the target of a position
+    /// blend, if the rig runs one.
     fn base_update(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
         let mut told = Told::default();
         if std::mem::take(&mut self.reset_pending) {
@@ -481,8 +482,9 @@ impl CameraController {
         self.setting == 1.0 || delta > 0.0
     }
 
-    /// `IsTacticalViewClear` (0x0076F380): true in a level of rooms; else the rig's far place must be clear of the level
-    /// (`CameraRig::IsSphereClear`), and when `wide` the ray from there to the pivot too (`World::IsRayClear`, mask 0x20).
+    /// `IsTacticalViewClear` (0x0076F380): true in a level of rooms; else the rig's far place must be clear of the
+    /// level (`CameraRig::IsSphereClear`), and when `wide` the ray from there to the pivot too (`World::IsRayClear`,
+    /// mask 0x20).
     fn is_tactical_view_clear(&self, rig: &CameraRig, frame: &Frame, wide: bool) -> bool {
         if self.room_level {
             return true;
@@ -497,10 +499,10 @@ impl CameraController {
                     .is_none_or(|scene| scene.ray_clear(place, pivot, TACTICAL_RAY_MASK)))
     }
 
-    /// `ResetBehind` (0x00770FF0, slot 9, over the base's 0x007EE9A0 and its `TurnBehind` 0x007EE880): the yaw behind the
-    /// creature's facing;
-    /// the pitch from the normalised setting n, (1 - n) x 45 + n x the close pitch (`SetPitchFromZoom` 0x0076F550); no
-    /// pan; no collision and no pull-in; in the tactical view the party's height at once.
+    /// `ResetBehind` (0x00770FF0, slot 9, over the base's 0x007EE9A0 and its `TurnBehind` 0x007EE880): the yaw behind
+    /// the creature's facing; the pitch from the normalised setting n, (1 - n) x 45 + n x the close pitch
+    /// (`SetPitchFromZoom` 0x0076F550); no pan; no collision and no pull-in; in the tactical view the party's height at
+    /// once.
     fn reset_behind(&mut self, rig: &mut CameraRig, frame: &Frame) {
         if let Some(target) = &frame.target {
             rig.set_yaw(turn_behind(target.forward));
@@ -516,8 +518,8 @@ impl CameraController {
         }
     }
 
-    /// `UpdateTargetHeight` (0x007EEA70): the pivot's height moves toward the creature's by min(gap x dt / 0.15, gap), and
-    /// is put on it within 1e-6.
+    /// `UpdateTargetHeight` (0x007EEA70): the pivot's height moves toward the creature's by min(gap x dt / 0.15, gap),
+    /// and is put on it within 1e-6.
     fn update_target_height(&mut self, tall: f32, dt: f32) {
         let gap = (tall - self.height).abs();
         if gap < TARGET_HEIGHT_SNAP {
@@ -530,16 +532,16 @@ impl CameraController {
 
     /// `ReadInput` (0x007EDC60), the base update's without the pan and `TacticalStep`'s with it:
     /// 1. the pan keys (inputs 19 to 22: left wins over right, up over down);
-    /// 2. latched with the look button down, the mouse's movement (its y not in the tactical view); latched with only the
-    ///    pan button down and no pan key, the pan is the movement negated;
+    /// 2. latched with the look button down, the mouse's movement (its y not in the tactical view); latched with only
+    ///    the pan button down and no pan key, the pan is the movement negated;
     /// 3. for a step above 1e-6 s: the yaw's rate clamp(dx x sensitivity x 0.04 x 0.05 / dt, +-20); with no y movement
     ///    the zoom is the held key's `MouseZoomSensitivity` x dt x 5 (in before out) or the wheel's notches, else the
     ///    pitch's rate as the yaw's; with no yaw, the turn keys' rate, -0.1 or 0.1 at once and 3 a second to 1 (left
     ///    before right, none while latched);
     /// 4. latched, or in the tactical view, the rig's trail is switched off;
     /// 5. the axes' inversions, then the pitch keys' 0.4;
-    /// 6. with no pan key, the option on and the pan button up, the screen's edge ([`edge_pan`]); a cursor the input does
-    ///    not have clears the pan.
+    /// 6. with no pan key, the option on and the pan button up, the screen's edge ([`edge_pan`]); a cursor the input
+    ///    does not have clears the pan.
     fn read_input(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32, pan_asked: bool) -> Read {
         let (input, options) = (&frame.input, &frame.options);
         let mut read = Read::default();
@@ -619,9 +621,9 @@ impl CameraController {
 
     /// `UpdateFocus` (0x00771250), with a creature followed: the tactical step, the eases' step (`StepFocusEase`
     /// 0x0076FB60: the focus's ease toward the creature's place now, the height's ramp toward the pivot's height now),
-    /// then the focus: the ease's value while it runs, else the creature's place plus the two offsets
-    /// (`GetFocusOffset` 0x0076EBB0), its z under 0.5 of the zoom blended toward the party's height by the view's blend.
-    /// The creature's place is kept as its last.
+    /// then the focus: the ease's value while it runs, else the creature's place plus the two offsets (`GetFocusOffset`
+    /// 0x0076EBB0), its z under 0.5 of the zoom blended toward the party's height by the view's blend. The creature's
+    /// place is kept as its last.
     fn update_focus(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> bool {
         let Some(target) = &frame.target else {
             return false;
@@ -646,8 +648,9 @@ impl CameraController {
         read_again
     }
 
-    /// `GetPivotOffset` (0x0076F640, slot 13, over the base's 0x007EDC40): the pivot's height over the focus: the ramp's
-    /// value while it runs, else the eased height; under 0.5 of the zoom blended toward 1.8 m by the view's blend.
+    /// `GetPivotOffset` (0x0076F640, slot 13, over the base's 0x007EDC40): the pivot's height over the focus: the
+    /// ramp's value while it runs, else the eased height; under 0.5 of the zoom blended toward 1.8 m by the view's
+    /// blend.
     pub fn pivot_height(&self, rig: &CameraRig) -> f32 {
         let height = if self.height_ramp.active {
             self.height_ramp.current
@@ -663,8 +666,8 @@ impl CameraController {
         }
     }
 
-    /// `EaseTacticalHeight` (0x00770030): the party's height moves toward [`party_height`] by min(gap x dt / 0.33, gap),
-    /// and is put on it within 1e-6; with no member it stays.
+    /// `EaseTacticalHeight` (0x00770030): the party's height moves toward [`party_height`] by min(gap x dt / 0.33,
+    /// gap), and is put on it within 1e-6; with no member it stays.
     fn ease_tactical_height(&mut self, dt: f32, frame: &Frame) {
         if let Some(goal) = party_height(&frame.party.members) {
             let gap = goal - self.party_height;
@@ -732,9 +735,9 @@ impl CameraController {
             .any(|(place, space)| on_screen(rig, frame, place + shift(space), NO_MARGIN))
     }
 
-    /// `PullToParty` (0x0076FDD0): with no pan kept (under 1e-6 squared) the speed is 0. Else, toward the member nearest
-    /// the focus on the ground: the speed grows by 30 m/s a second while the party is out of view and falls by 900 to
-    /// nothing while it is in, and the pan moves along the way from the focus to that member by the speed.
+    /// `PullToParty` (0x0076FDD0): with no pan kept (under 1e-6 squared) the speed is 0. Else, toward the member
+    /// nearest the focus on the ground: the speed grows by 30 m/s a second while the party is out of view and falls by
+    /// 900 to nothing while it is in, and the pan moves along the way from the focus to that member by the speed.
     fn pull_to_party(&mut self, frame: &Frame, in_view: bool, dt: f32) {
         if self.pan.length_squared() < PAN_MIN_SQ {
             self.pull_speed = 0.0;
@@ -763,8 +766,8 @@ impl CameraController {
         }
     }
 
-    /// The camera's forward and right on the ground (+0x110, +0x120, which `TacticalStep` makes each frame it pans): the
-    /// orientation's y axis flattened and normalised, and its cross with up.
+    /// The camera's forward and right on the ground (+0x110, +0x120, which `TacticalStep` makes each frame it pans):
+    /// the orientation's y axis flattened and normalised, and its cross with up.
     fn flat_axes(rig: &CameraRig) -> (Vec3, Vec3) {
         let mut forward = rig.orientation.y_axis();
         forward.z = 0.0;
@@ -819,8 +822,8 @@ impl CameraController {
     /// offset takes the creature's flat move since last frame, so the view holds still, where a hostile target is in
     /// the centre (`IsHostileTargetInCentre` 0x00770A10: on the screen inside 33% of its width and height) and every
     /// selected member is on the screen inside a quarter of the width, if the creature moved along the camera's right,
-    /// and of the height, if along its forward; or, failing that, where the creature itself is off the screen. Last, the
-    /// kept offset is no longer than the creature's flat distance from the focus.
+    /// and of the height, if along its forward; or, failing that, where the creature itself is off the screen. Last,
+    /// the kept offset is no longer than the creature's flat distance from the focus.
     fn keep_in_view(&mut self, rig: &CameraRig, frame: &Frame, target: &Target) {
         if self.drag_anchor.take().is_some() {
             self.pan += self.drag;
@@ -868,9 +871,9 @@ impl CameraController {
         }
     }
 
-    /// `ApplyOrbit` (0x0076EFA0): unless the rig has both an orbit and a look-at (a switch of mode removes them), they are
-    /// started about the focus; then every frame both are refreshed with the pivot's offset, the radii, the close pitch
-    /// and the focus, and the rig's release runs only while no focus ease does.
+    /// `ApplyOrbit` (0x0076EFA0): unless the rig has both an orbit and a look-at (a switch of mode removes them), they
+    /// are started about the focus; then every frame both are refreshed with the pivot's offset, the radii, the close
+    /// pitch and the focus, and the rig's release runs only while no focus ease does.
     fn apply_orbit(&mut self, rig: &mut CameraRig) {
         let offset = Vec3::new(0.0, 0.0, self.pivot_height(rig));
         let (offset4, focus4) = (
@@ -920,17 +923,17 @@ mod tests {
     /// Fixture: a frame's seconds under the rig's substep, so one update is one substep.
     const SHORT: f32 = 0.01;
 
-    /// A rig as made (at the origin, looking along +y, its right +x, 60 degrees) with no orbit record, whose eased zoom,
-    /// on the setting's -1 to 1, is `z` (`SetZoom` 0x006C2BF0 writes it at once where there is no orbit).
+    /// A rig as made (at the origin, looking along +y, its right +x, 60 degrees) with no orbit record, whose eased
+    /// zoom, on the setting's -1 to 1, is `z` (`SetZoom` 0x006C2BF0 writes it at once where there is no orbit).
     fn rig_zoomed(z: f32) -> CameraRig {
         let mut rig = CameraRig::default();
         rig.set_zoom((z + 1.0) / 2.0);
         rig
     }
 
-    /// `UpdateCollisionMode` (0x0076F0B0) by the rig's eased zoom on the setting's scale, not by the setting or the view
-    /// flag: off -1, mode 1 from 0.5 up (0x0076F0F3) and mode 2 under it; at -1 (0x0076F0C9), mode 0 in a level of rooms
-    /// and mode 3 outside one. The level's kind counts only at -1.
+    /// `UpdateCollisionMode` (0x0076F0B0) by the rig's eased zoom on the setting's scale, not by the setting or the
+    /// view flag: off -1, mode 1 from 0.5 up (0x0076F0F3) and mode 2 under it; at -1 (0x0076F0C9), mode 0 in a level of
+    /// rooms and mode 3 outside one. The level's kind counts only at -1.
     #[test]
     fn update_collision_mode_0x0076f0b0_is_by_the_eased_zoom_and_the_levels_kind() {
         for (zoom, rooms, mode) in [
@@ -959,8 +962,8 @@ mod tests {
         }
     }
 
-    /// `UpdateCollisionMode` (0x0076F0B0) calls `SetCollisionMode` (0x006C2890) without the clear: a pull the close view
-    /// left is kept across the change of mode, for the release to let out.
+    /// `UpdateCollisionMode` (0x0076F0B0) calls `SetCollisionMode` (0x006C2890) without the clear: a pull the close
+    /// view left is kept across the change of mode, for the release to let out.
     #[test]
     fn update_collision_mode_0x0076f0b0_keeps_the_pull() {
         /// Fixture: the orbit's one radius, and a wall met halfway along it.
@@ -980,8 +983,8 @@ mod tests {
     }
 
     /// `GameModeExplore::UpdateCamera` (0x0070B6C0) and `CameraRig::FlagControllerBlocked` (0x006C2930): the rig's
-    /// tactical sphere test (`UpdateTacticalCollision` 0x006C3180) only raises the controller's byte (+0x26). A place in
-    /// the level raises it; a clear place does not lower one still up, which a script's zoom under way leaves up
+    /// tactical sphere test (`UpdateTacticalCollision` 0x006C3180) only raises the controller's byte (+0x26). A place
+    /// in the level raises it; a clear place does not lower one still up, which a script's zoom under way leaves up
     /// through the controller's update (`ApplyZoomDelta` 0x007EDBD0, its one reader, is not called then).
     #[test]
     fn flag_controller_blocked_0x006c2930_only_raises_the_flag() {
@@ -3147,9 +3150,9 @@ mod tests {
         }
     }
 
-    /// The zoom and the view: the constructors, the zoom's change and a script's zoom, the view switch with the pitch lock
-    /// and the field of view, the reset behind the creature, the pivot's height and the focus with their eases, the
-    /// tests of the level and of the screen.
+    /// The zoom and the view: the constructors, the zoom's change and a script's zoom, the view switch with the pitch
+    /// lock and the field of view, the reset behind the creature, the pivot's height and the focus with their eases,
+    /// the tests of the level and of the screen.
     mod zoom_and_view {
         use super::super::*;
         use super::rig_zoomed;
@@ -3157,8 +3160,8 @@ mod tests {
 
         /// Fixture: a frame shorter than the rig's substep, seconds.
         const STEP: f32 = 0.01;
-        /// Fixture: a sphere radius from which the scene answers "met": every sphere, and the wide sphere alone (between
-        /// the 0.25 m of the narrow test and the 2.5 m of the wide one).
+        /// Fixture: a sphere radius from which the scene answers "met": every sphere, and the wide sphere alone
+        /// (between the 0.25 m of the narrow test and the 2.5 m of the wide one).
         const EVERY_SPHERE: f32 = 0.0;
         const WIDE_SPHERE_ONLY: f32 = 1.0;
         /// Fixture: the client of the flat screen tests and of the tactical ones, pixels.
@@ -3193,10 +3196,10 @@ mod tests {
         }
 
         /// The constructors (`CameraControllerBase` 0x007EE9B0, `CameraControllerExplore` 0x0076F890): no script zoom,
-        /// the rig's blocked flag clear, the key turn's rate and the eased height 0, the close pitch 85 degrees, no pitch
-        /// kept, not a level of rooms, no tactical block, both pan offsets zero with no drag, the pull's speed and the
-        /// party's height 0, no focus ease and no height ramp. With the flag clear a first frame of no zoom input sends
-        /// no tutorial event though the setting is at its most.
+        /// the rig's blocked flag clear, the key turn's rate and the eased height 0, the close pitch 85 degrees, no
+        /// pitch kept, not a level of rooms, no tactical block, both pan offsets zero with no drag, the pull's speed
+        /// and the party's height 0, no focus ease and no height ramp. With the flag clear a first frame of no zoom
+        /// input sends no tutorial event though the setting is at its most.
         #[test]
         fn camera_controller_explore_0x0076f890_starts_with_nothing_pending_kept_or_eased() {
             let mut c = CameraController::default();
@@ -3218,8 +3221,8 @@ mod tests {
         }
 
         /// One case of the zoom's change: the controller before, whether the level meets every sphere, the option, the
-        /// change, and what is left: the setting, the tactical block, whether the tutorial's event is due and whether the
-        /// level was asked.
+        /// change, and what is left: the setting, the tactical block, whether the tutorial's event is due and whether
+        /// the level was asked.
         struct ZoomCase {
             name: &'static str,
             start: CameraController,
@@ -3235,9 +3238,10 @@ mod tests {
         /// `ApplyZoomDelta` (0x007EDBD0) with `CameraControllerExplore::OnZoomChanged` (0x0076FAA0) and the base's
         /// (0x007EE680). The setting moves by the change times `MouseZoomSensitivity` x 0.05. In the tactical view a
         /// change the rig's flag let through lifts the setting to 0.5 at least and marks the view blocked; with no flag
-        /// nothing is tested or lifted. In the close view a change out asks the level and stops at 0.5 where it is met, a
-        /// change in lifts the block without asking, and a zero change does neither. Every path then clamps the setting
-        /// to -1..1 and clears the flag, and the event is due when the setting is at its most or the change was in.
+        /// nothing is tested or lifted. In the close view a change out asks the level and stops at 0.5 where it is met,
+        /// a change in lifts the block without asking, and a zero change does neither. Every path then clamps the
+        /// setting to -1..1 and clears the flag, and the event is due when the setting is at its most or the change was
+        /// in.
         #[test]
         fn apply_zoom_delta_0x007edbd0_moves_the_setting_and_tells_on_zoom_changed() {
             let cases = [
@@ -3457,10 +3461,10 @@ mod tests {
             (c.setting, c.script_zoom)
         }
 
-        /// `CameraControllerBase::Update` (0x007EEB70), a script's zoom (+0x50): the setting moves by the frame's seconds
-        /// toward the target's side, down when the target is the setting itself, the player's notches dropped and the
-        /// target kept; it ends only past an end of the range, where the setting is that end and the target is gone; a
-        /// target inside the range is swung about without end; the load-time step of 65505 s moves nothing.
+        /// `CameraControllerBase::Update` (0x007EEB70), a script's zoom (+0x50): the setting moves by the frame's
+        /// seconds toward the target's side, down when the target is the setting itself, the player's notches dropped
+        /// and the target kept; it ends only past an end of the range, where the setting is that end and the target is
+        /// gone; a target inside the range is swung about without end; the load-time step of 65505 s moves nothing.
         #[test]
         fn update_0x007eeb70_runs_a_scripts_zoom_by_dt_to_an_end_of_the_range() {
             let dt = 0.1;
@@ -3496,8 +3500,9 @@ mod tests {
             ] {
                 assert_eq!(script_zoomed(setting, target, dt, wheel), want, "{name}");
             }
-            // A target inside the range is never reached: the setting passes it, turns back the frame after (the side is
-            // read anew each frame, 0x007EEBF4), and swings about it within a frame's step for as long as the game runs.
+            // A target inside the range is never reached: the setting passes it, turns back the frame after (the side
+            // is read anew each frame, 0x007EEBF4), and swings about it within a frame's step for as long as the game
+            // runs.
             let mut c = CameraController {
                 setting: 0.5,
                 script_zoom: Some(0.0),
@@ -3512,8 +3517,8 @@ mod tests {
             assert!(c.setting.abs() < dt + 0.01, "{}", c.setting);
         }
 
-        /// `CameraControllerBase::Update` (0x007EEB70): under the pitch lock (+0x5C) the pitch rate handed to the rig is 0
-        /// while the yaw rate goes through, negated; without the lock the pitch rate goes through too. Read as the
+        /// `CameraControllerBase::Update` (0x007EEB70): under the pitch lock (+0x5C) the pitch rate handed to the rig
+        /// is 0 while the yaw rate goes through, negated; without the lock the pitch rate goes through too. Read as the
         /// orbit's lag speeds after one substep of the rig.
         #[test]
         fn update_0x007eeb70_drops_the_tilt_while_the_pitch_is_locked() {
@@ -3650,8 +3655,8 @@ mod tests {
         }
 
         /// `UpdateFieldOfView` (0x0076F120) inside `UpdateViewSwitch` (0x0076FBF0): under 0.5 of the rig's zoom the
-        /// field of view is (1 - t) x 60 + t x 42.5 by the view's blend t, 51.25 degrees at -0.25; and it is set at once
-        /// (`SetFOV` with no seconds), a blend under way dropped.
+        /// field of view is (1 - t) x 60 + t x 42.5 by the view's blend t, 51.25 degrees at -0.25; and it is set at
+        /// once (`SetFOV` with no seconds), a blend under way dropped.
         #[test]
         fn update_field_of_view_0x0076f120_blends_close_to_tactical_at_once() {
             let fov_at = |z: f32| {
@@ -3733,8 +3738,8 @@ mod tests {
         }
 
         /// `SetPitchFromZoom` (0x0076F550) sets the pitch through `CameraRig::SetPitch` (0x006C2BC0): the orbit's live
-        /// pitch, the rig's measured pitch and the pitch kept for the far place, so `GetOrbitPlace` (0x006C3270) after a
-        /// reset is at the reset's pitch.
+        /// pitch, the rig's measured pitch and the pitch kept for the far place, so `GetOrbitPlace` (0x006C3270) after
+        /// a reset is at the reset's pitch.
         #[test]
         fn set_pitch_from_zoom_0x0076f550_sets_both_the_pitch_and_the_far_pitch() {
             /// Fixture: a close pitch, degrees, and a setting whose normalised value is 0.75.
@@ -3838,8 +3843,8 @@ mod tests {
             assert_eq!(told.rise, before - c.focus().z);
         }
 
-        /// `GameModeController::RequestCameraReset` (0x006949C0) sets a byte (+0x25): asked twice before an update it is
-        /// one reset, which the next base update runs and clears, in either view.
+        /// `GameModeController::RequestCameraReset` (0x006949C0) sets a byte (+0x25): asked twice before an update it
+        /// is one reset, which the next base update runs and clears, in either view.
         #[test]
         fn request_camera_reset_0x006949c0_asked_twice_is_one_reset() {
             for tactical in [false, true] {
@@ -3877,8 +3882,8 @@ mod tests {
         }
 
         /// The load-time placing ([`crate::camera::settle`]: `GameModeLoading::BeginFade` 0x006C60F0): a focus ease and
-        /// its height ramp under way are ended by the step of 65505 s, the focus on the creature's place and the pivot's
-        /// height the creature's.
+        /// its height ramp under way are ended by the step of 65505 s, the focus on the creature's place and the
+        /// pivot's height the creature's.
         #[test]
         fn begin_fade_0x006c60f0_ends_the_focus_ease_and_its_height_ramp() {
             /// Fixture: the creature's place.
@@ -4161,8 +4166,8 @@ mod tests {
             assert_eq!(idle, VectorEase::default());
         }
 
-        /// `StepFocusEase` (0x0076FB60) inside `UpdateFocus` (0x00771250) writes the ease's end from the creature's place
-        /// each step: the value heads for where the creature is now.
+        /// `StepFocusEase` (0x0076FB60) inside `UpdateFocus` (0x00771250) writes the ease's end from the creature's
+        /// place each step: the value heads for where the creature is now.
         #[test]
         fn vector_ease_update_0x0076f7f0_heads_for_the_creature_where_it_is_now() {
             let mut c = CameraController::default();
@@ -4223,8 +4228,8 @@ mod tests {
             assert_eq!(c.pivot_height(&rig), 4.0);
         }
 
-        /// `GetPivotOffset` (0x0076F640): the running ramp's value, else the eased height; from 0.5 of the rig's zoom up
-        /// as it is, under it blended toward 1.8 m by the view's blend, the ramp's value as the height's.
+        /// `GetPivotOffset` (0x0076F640): the running ramp's value, else the eased height; from 0.5 of the rig's zoom
+        /// up as it is, under it blended toward 1.8 m by the view's blend, the ramp's value as the height's.
         #[test]
         fn get_pivot_offset_0x0076f640_is_the_ramp_or_the_height_blended_under_the_close_view() {
             // name, the zoom, the running ramp's value, the eased height, the pivot's height and its tolerance.
@@ -4290,8 +4295,8 @@ mod tests {
         }
 
         /// `UpdateFocus` (0x00771250): while the focus's ease runs after its step the focus is the ease's value, at
-        /// either end of the zoom, the offsets and the party's height left out; an ease that ends in this step gives the
-        /// creature's place plus the offsets the same frame.
+        /// either end of the zoom, the offsets and the party's height left out; an ease that ends in this step gives
+        /// the creature's place plus the offsets the same frame.
         #[test]
         fn update_focus_0x00771250_is_the_eases_place_while_it_runs() {
             /// Fixture: the creature's place.
@@ -4321,9 +4326,9 @@ mod tests {
 
         /// `UpdateFocus` (0x00771250) with no ease: the focus is the creature's place plus the kept offset and the
         /// drag's (`GetFocusOffset` 0x0076EBB0); from 0.5 of the rig's zoom up with its own height, under it with the
-        /// height blended toward the party's by the view's blend, read from the rig's zoom and not from the setting. The
-        /// creature's place is kept as its last (+0x80). The creature stands behind the camera with no party listed, so
-        /// the tactical step finds no one in view and leaves the offsets as they are.
+        /// height blended toward the party's by the view's blend, read from the rig's zoom and not from the setting.
+        /// The creature's place is kept as its last (+0x80). The creature stands behind the camera with no party
+        /// listed, so the tactical step finds no one in view and leaves the offsets as they are.
         #[test]
         fn update_focus_0x00771250_is_the_creature_plus_the_offsets_blended_to_the_partys_height() {
             /// Fixture: the creature's place, behind a rig as made, and a drag's offset.
@@ -4404,8 +4409,8 @@ mod tests {
             edge
         }
 
-        /// `PartyInView` (0x00770230) with no place offered: the creature on the screen is enough; with the creature off
-        /// it any one listed member on the screen answers true, in either order; no one on it answers false; and no
+        /// `PartyInView` (0x00770230) with no place offered: the creature on the screen is enough; with the creature
+        /// off it any one listed member on the screen answers true, in either order; no one on it answers false; and no
         /// one is displaced, whatever its personal space.
         #[test]
         fn party_in_view_0x00770230_the_creature_or_any_member_on_the_screen() {
@@ -4557,9 +4562,9 @@ mod tests {
             assert!(!view_holds(FLAT_CLIENT, vec![behind]));
         }
 
-        /// `GameModeExplore::UpdateCamera` (0x0070B6C0, [`crate::camera::update`]): `UpdateFieldOfView` (0x0076F120) runs
-        /// in the controller's update, before the rig eases the zoom, so the frame's field of view is of the zoom as the
-        /// frame found it.
+        /// `GameModeExplore::UpdateCamera` (0x0070B6C0, [`crate::camera::update`]): `UpdateFieldOfView` (0x0076F120)
+        /// runs in the controller's update, before the rig eases the zoom, so the frame's field of view is of the zoom
+        /// as the frame found it.
         #[test]
         fn update_field_of_view_0x0076f120_reads_the_zoom_before_the_frames_ease() {
             let mut c = CameraController::default();
@@ -4578,9 +4583,9 @@ mod tests {
             assert_ne!(rig.fov, fov_of(c.zoom(&rig)));
         }
 
-        /// `GameModeExplore::UpdateCamera` (0x0070B6C0, [`crate::camera::update`]): the rig's update orbits the pivot the
-        /// controller's update made this frame: two creatures apart give cameras apart by the same way, each within the
-        /// close radius of its focus on the ground.
+        /// `GameModeExplore::UpdateCamera` (0x0070B6C0, [`crate::camera::update`]): the rig's update orbits the pivot
+        /// the controller's update made this frame: two creatures apart give cameras apart by the same way, each within
+        /// the close radius of its focus on the ground.
         #[test]
         fn update_camera_0x0070b6c0_the_rig_orbits_this_frames_pivot() {
             /// Fixture: the second creature's place, and a frame at 60 a second.
