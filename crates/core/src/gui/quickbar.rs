@@ -1407,78 +1407,34 @@ mod tests {
         assert_eq!(r.queued_uses(), 2);
     }
 
-    /// `NextFreeQuickslot` 0x0062AD80 (0x0062ADDE): SetQuickslot with slot -1 on an empty bar takes slot 1 (max(from, 1)), and
-    /// the next free one after it, 0 only being reached where the bar holds keys above it.
+    /// `NextFreeQuickslot` 0x0062AD80: SetQuickslot with slot -1 answers, for the current bar's keys, (0x0062ADDE) on an
+    /// empty bar slot 1 (max(from, 1)), 0 only being reached where the bar holds keys above it; (0x0062ADD3) `from` itself
+    /// below the bar's smallest key (a skill's `from` is 9); (0x0062AE97, 0x0062AEAE, 0x0062AEE6) the walk passes
+    /// neighbouring keys and gaps at or below `from`, and answers max(from, lower key + 1) at the first gap above it;
+    /// (0x0062AF34..0x0062AF43) with no gap above `from`, max(from, largest key + 1), keys at or below a skill's 9 with
+    /// nothing above leaving it 9.
     #[test]
-    fn next_free_quickslot_0x0062ad80_starts_an_empty_bar_at_slot_1() {
-        let mut r = Rig::new();
-        r.set(-1, SPELL, "", "");
-        assert_eq!(r.slot(0).map(|s| s.ability), None);
-        assert_eq!(r.slot(1).map(|s| s.ability), Some(SPELL));
-        r.set(5, SPELL + 10, "", "");
-        r.set(-1, SPELL + 20, "", "");
-        assert_eq!(
-            r.slot(0).map(|s| s.ability),
-            Some(SPELL + 20),
-            "the smallest key above from: from itself"
-        );
-    }
-
-    /// `NextFreeQuickslot` 0x0062AD80 (0x0062ADD3): `from` below the bar's smallest key is the answer itself.
-    #[test]
-    fn next_free_quickslot_0x0062ad80_answers_from_below_the_smallest_key() {
-        let mut r = Rig::new();
-        r.bar().slots.insert((0, 3), QuickSlot::ability(SPELL));
-        r.set(-1, SPELL + 10, "", "");
-        assert_eq!(r.slot(0).map(|s| s.ability), Some(SPELL + 10));
-        let mut r = Rig::new();
-        r.bar().slots.insert((0, 12), QuickSlot::ability(SPELL));
-        r.set(-1, SKILL, "", "");
-        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL), "a skill's from, 9");
-    }
-
-    /// `NextFreeQuickslot` 0x0062AD80 (0x0062AE97, 0x0062AEAE, 0x0062AEE6): the walk passes neighbouring keys and gaps at or
-    /// below `from`, and answers max(from, lower key + 1) at the first gap above it.
-    #[test]
-    fn next_free_quickslot_0x0062ad80_takes_the_first_gap_above_from() {
-        let mut r = Rig::new();
-        for s in [0, 1, 2, 5] {
-            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
+    fn next_free_quickslot_0x0062ad80_answers_the_first_free_key_from_from() {
+        // (case, the bar's keys, the ability set at slot -1, the slot it lands in)
+        for (case, keys, ability, expected) in [
+            ("an empty bar", &[][..], SPELL, 1),
+            ("the smallest key above from: from itself", &[1, 5][..], SPELL + 20, 0),
+            ("from below the smallest key", &[3][..], SPELL + 10, 0),
+            ("a skill's from, 9, below the smallest key", &[12][..], SKILL, 9),
+            ("the gap after 0, 1, 2", &[0, 1, 2, 5][..], SPELL + 100, 3),
+            ("a skill, the gap after 9, 10", &[0, 2, 9, 10, 13][..], SKILL, 11),
+            ("a skill inside the gap of 0 and 20", &[0, 20][..], SKILL, 9),
+            ("past the last key", &[0, 1, 2, 3][..], SPELL + 100, 4),
+            ("a skill past its keys, 9", &[0, 3][..], SKILL, 9),
+        ] {
+            let mut r = Rig::new();
+            for s in keys {
+                r.bar().slots.insert((0, *s), QuickSlot::ability(SPELL + s));
+            }
+            r.set(-1, ability, "", "");
+            assert_eq!(r.slot(expected).map(|s| s.ability), Some(ability), "{case}");
+            assert_eq!(r.bar().slots.len(), keys.len() + 1, "{case}");
         }
-        r.set(-1, SPELL + 100, "", "");
-        assert_eq!(r.slot(3).map(|s| s.ability), Some(SPELL + 100), "the gap after 0, 1, 2");
-        // A skill from 9: keys 0, 2 (a gap at or below 9) and 9, 10, 13: the gap after 10.
-        let mut r = Rig::new();
-        for s in [0, 2, 9, 10, 13] {
-            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
-        }
-        r.set(-1, SKILL, "", "");
-        assert_eq!(r.slot(11).map(|s| s.ability), Some(SKILL));
-        // Keys 0 and 20 around a skill's 9: from itself, inside the gap.
-        let mut r = Rig::new();
-        for s in [0, 20] {
-            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
-        }
-        r.set(-1, SKILL, "", "");
-        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL));
-    }
-
-    /// `NextFreeQuickslot` 0x0062AD80 (0x0062AF34..0x0062AF43): with no gap above `from`, max(from, largest key + 1); keys
-    /// at or below a skill's 9 with nothing above leave it 9.
-    #[test]
-    fn next_free_quickslot_0x0062ad80_past_the_last_key() {
-        let mut r = Rig::new();
-        for s in 0..4 {
-            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
-        }
-        r.set(-1, SPELL + 100, "", "");
-        assert_eq!(r.slot(4).map(|s| s.ability), Some(SPELL + 100));
-        let mut r = Rig::new();
-        for s in [0, 3] {
-            r.bar().slots.insert((0, s), QuickSlot::ability(SPELL + s));
-        }
-        r.set(-1, SKILL, "", "");
-        assert_eq!(r.slot(9).map(|s| s.ability), Some(SKILL));
     }
 
     /// `NextFreeQuickslot` 0x0062AD80 (0x0062AD83..0x0062AD91): only the current bar's keys count; another bar's slots
@@ -3275,44 +3231,26 @@ mod saved_tests {
     }
 
     /// `SetQuickslotBar` 0x00719AE0 (0x00719AFB, 0x00719B07): a bar from 0 to 4 other than the current becomes the
-    /// current, and the bar is to be rebuilt.
+    /// current, and the bar is to be rebuilt. 0x00719AF4: the bar that is current already changes nothing, so a clean bar
+    /// stays clean. 0x00719AF9 (`JGE` 5): a bar of QUICKBARS or more is refused, the current bar and the flag kept; the
+    /// compare is signed, so a negative bar is taken and the bar marked dirty.
     #[test]
-    fn set_quickslot_bar_0x00719ae0_takes_a_new_bar_and_marks_it_dirty() {
-        let (mut world, hero) = hero_with_clean_bar(0);
-        set_quickslot_bar(&mut world, hero, 2);
-        assert_eq!(bar_state(&world, hero), (2, true));
-        world.interface_mut().quickbars.get_mut(&hero).unwrap().dirty = false;
-        set_quickslot_bar(&mut world, hero, QUICKBARS - 1);
-        assert_eq!(bar_state(&world, hero), (QUICKBARS - 1, true), "the last bar");
-        world.interface_mut().quickbars.get_mut(&hero).unwrap().dirty = false;
-        set_quickslot_bar(&mut world, hero, 0);
-        assert_eq!(bar_state(&world, hero), (0, true));
-    }
-
-    /// 0x00719AF4: the bar that is current already changes nothing, so a clean bar stays clean.
-    #[test]
-    fn set_quickslot_bar_0x00719ae0_the_current_bar_changes_nothing() {
-        let (mut world, hero) = hero_with_clean_bar(3);
-        set_quickslot_bar(&mut world, hero, 3);
-        assert_eq!(bar_state(&world, hero), (3, false));
-    }
-
-    /// 0x00719AF9 (`JGE` 5): a bar of QUICKBARS or more is refused, the current bar and the flag kept.
-    #[test]
-    fn set_quickslot_bar_0x00719ae0_refuses_a_bar_of_5_or_more() {
-        let (mut world, hero) = hero_with_clean_bar(1);
-        for bar in [QUICKBARS, QUICKBARS + 1, 100] {
+    fn set_quickslot_bar_0x00719ae0_takes_a_bar_below_5_and_refuses_the_rest() {
+        // (case, the current bar, the bar asked for, the bar after and whether it is to be rebuilt)
+        for (case, current, bar, expected) in [
+            ("a new bar", 0, 2, (2, true)),
+            ("the last bar", 2, QUICKBARS - 1, (QUICKBARS - 1, true)),
+            ("bar 0", 4, 0, (0, true)),
+            ("the current bar", 3, 3, (3, false)),
+            ("QUICKBARS", 1, QUICKBARS, (1, false)),
+            ("QUICKBARS + 1", 1, QUICKBARS + 1, (1, false)),
+            ("100", 1, 100, (1, false)),
+            ("a negative bar", 0, -1, (-1, true)),
+        ] {
+            let (mut world, hero) = hero_with_clean_bar(current);
             set_quickslot_bar(&mut world, hero, bar);
-            assert_eq!(bar_state(&world, hero), (1, false), "bar {bar}");
+            assert_eq!(bar_state(&world, hero), expected, "{case}");
         }
-    }
-
-    /// 0x00719AF9: the compare is signed, so a negative bar is taken and the bar marked dirty.
-    #[test]
-    fn set_quickslot_bar_0x00719ae0_stores_a_negative_bar() {
-        let (mut world, hero) = hero_with_clean_bar(0);
-        set_quickslot_bar(&mut world, hero, -1);
-        assert_eq!(bar_state(&world, hero), (-1, true));
     }
 
     /// 0x00719AE8: a creature without party data is ignored, and none is made for it.
