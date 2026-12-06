@@ -644,7 +644,8 @@ impl Interface {
 
 /// Whether the game mode controller lets a save be made now (0x006CB740, DAOLib dev/script_commands/players.md "The slot
 /// and the gates"): not while a switch to loading (9) is queued (an area transition asked for and not yet begun), nor in
-/// the loading mode's state 2 (a saved game's load) or 3 (saving). Every other mode lets it, combat, a conversation, a
+/// the loading mode with a load of kind 2 (a saved game's load) or 3 (saving), the kind `GetLoadKind` (0x006C58D0)
+/// answers. Every other mode lets it, combat, a conversation, a
 /// cutscene and GM_DEAD included: the exe refuses none of them (the proxy's +0x5C, which GM_DEAD turns off, gates manual
 /// and quick saves only).
 ///
