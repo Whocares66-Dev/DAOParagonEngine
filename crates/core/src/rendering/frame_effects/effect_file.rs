@@ -594,11 +594,9 @@ mod tests {
     /// zero, not to the nearest.
     #[test]
     fn a_clear_channel_is_its_float_times_255_truncated() {
-        assert_eq!(set_clear_color(0.0, 0.0, 0.5, 0.0), 127);
-        assert_eq!(set_clear_color(0.0, 0.0, 0.705, 0.0), 179);
-        assert_eq!(set_clear_color(0.0, 0.0, 1.0, 0.0), 255);
-        assert_eq!(set_clear_color(0.0, 0.0, 0.999, 0.0), 254);
-        assert_eq!(set_clear_color(0.0, 0.0, 0.0, 0.0), 0);
+        for (blue, byte) in [(0.5, 127), (0.705, 179), (1.0, 255), (0.999, 254), (0.0, 0)] {
+            assert_eq!(set_clear_color(0.0, 0.0, blue, 0.0), byte, "{blue}");
+        }
     }
 
     /// The dword at +0x104 is ARGB: the 4th argument the top byte, then the 1st, the 2nd and the 3rd (0x008684E2 to
@@ -634,72 +632,44 @@ mod tests {
         );
     }
 
-    /// 0x004F88F8: FlipbookCoord (0xF) is the render context's +0xE0.
+    /// Graphics::ProvideFloatParameter 0x004F88C0, a row a provided usage: its constant's number and what it provides.
     #[test]
-    fn flipbook_coord_provides_the_render_contexts_frame() {
-        assert_eq!(
-            provide_float_parameter(USAGE_FLIPBOOK_COORD),
-            Some(FloatParameter::FlipbookCoord)
-        );
-        assert_eq!(USAGE_FLIPBOOK_COORD, 0xF);
-    }
-
-    /// 0x004F8904-0x004F890F: 0x13 is the current shader parameter's float resource.
-    #[test]
-    fn usage_0x13_provides_the_frame_effects_float() {
-        assert_eq!(
-            provide_float_parameter(USAGE_FRAME_EFFECT_FLOAT),
-            Some(FloatParameter::FrameEffectFloat)
-        );
-        assert_eq!(USAGE_FRAME_EFFECT_FLOAT, 0x13);
-    }
-
-    /// 0x004F88DA: ApplicationTime (0x29) is the application's time.
-    #[test]
-    fn application_time_provides_the_application_time() {
-        assert_eq!(
-            provide_float_parameter(USAGE_APPLICATION_TIME),
-            Some(FloatParameter::Runtime(Runtime::ApplicationTime))
-        );
-        assert_eq!(USAGE_APPLICATION_TIME, 0x29);
-    }
-
-    /// 0x004F88E5: FocalPlane (0x2A) is g_sceneFocalPlane, the same value as the `scene_focalplane` runtime resource.
-    #[test]
-    fn focal_plane_provides_the_scenes_focal_plane() {
-        assert_eq!(
-            provide_float_parameter(USAGE_FOCAL_PLANE),
-            Some(FloatParameter::Runtime(Runtime::FocalPlane))
-        );
+    fn each_usage_provides_its_float() {
+        let rows = [
+            // 0x004F88F8: FlipbookCoord (0xF) is the render context's +0xE0.
+            (USAGE_FLIPBOOK_COORD, 0xF, FloatParameter::FlipbookCoord),
+            // 0x004F8904-0x004F890F: 0x13 is the current shader parameter's float resource.
+            (USAGE_FRAME_EFFECT_FLOAT, 0x13, FloatParameter::FrameEffectFloat),
+            // 0x004F88DA: ApplicationTime (0x29) is the application's time.
+            (
+                USAGE_APPLICATION_TIME,
+                0x29,
+                FloatParameter::Runtime(Runtime::ApplicationTime),
+            ),
+            // 0x004F88E5: FocalPlane (0x2A) is g_sceneFocalPlane, the same value as the `scene_focalplane` runtime
+            // resource.
+            (USAGE_FOCAL_PLANE, 0x2A, FloatParameter::Runtime(Runtime::FocalPlane)),
+            // 0x004F88ED: FrameTime (0x2B) is `g_graphics+0x3C`, the frame's seconds, not the application time.
+            (USAGE_FRAME_TIME, 0x2B, FloatParameter::Runtime(Runtime::FrameTime)),
+        ];
+        for (usage, number, provided) in rows {
+            assert_eq!(provide_float_parameter(usage), Some(provided));
+            assert_eq!(usage, number);
+        }
         assert_eq!(runtime_of("scene_focalplane"), Some(Runtime::FocalPlane));
-        assert_eq!(USAGE_FOCAL_PLANE, 0x2A);
-    }
-
-    /// 0x004F88ED: FrameTime (0x2B) is `g_graphics+0x3C`, the frame's seconds, not the application time.
-    #[test]
-    fn frame_time_provides_the_frames_seconds() {
-        assert_eq!(
-            provide_float_parameter(USAGE_FRAME_TIME),
-            Some(FloatParameter::Runtime(Runtime::FrameTime))
-        );
         assert_ne!(
             provide_float_parameter(USAGE_FRAME_TIME),
             provide_float_parameter(USAGE_APPLICATION_TIME)
         );
-        assert_eq!(USAGE_FRAME_TIME, 0x2B);
     }
 
     /// 0x004F88C7 / 0x004F8932: every other usage provides nothing, those beside the cases too.
     #[test]
     fn any_other_usage_provides_nothing() {
         let provided = [0xF, 0x13, 0x29, 0x2A, 0x2B];
-        for usage in -1..0x40 {
-            if !provided.contains(&usage) {
-                assert_eq!(provide_float_parameter(usage), None, "{usage:#x}");
-            }
+        for usage in (-1..0x40).filter(|u| !provided.contains(u)).chain([i32::MIN, i32::MAX]) {
+            assert_eq!(provide_float_parameter(usage), None, "{usage:#x}");
         }
-        assert_eq!(provide_float_parameter(i32::MIN), None);
-        assert_eq!(provide_float_parameter(i32::MAX), None);
     }
 
     /// SetUsage 0x00509870's words: a parameter named for a provided engine usage gets its value; FlipbookCoord's and the
@@ -713,17 +683,25 @@ mod tests {
         assert_eq!(engine_value("applicationtime"), Some(Runtime::ApplicationTime));
         assert_eq!(engine_value("FOCALPLANE"), Some(Runtime::FocalPlane));
         assert_eq!(engine_value("frameTime"), Some(Runtime::FrameTime));
-        assert_eq!(engine_value("Frame Time"), None);
-        assert_eq!(engine_value(""), None);
-        assert_eq!(engine_value("FlipbookCoord"), None);
-        assert_eq!(engine_value("ExternalColor"), None);
-        assert_eq!(engine_value("fFocalPlane"), None);
-        assert_eq!(engine_value("fBlurWidth"), None);
+        for word in [
+            "Frame Time",
+            "",
+            "FlipbookCoord",
+            "ExternalColor",
+            "fFocalPlane",
+            "fBlurWidth",
+        ] {
+            assert_eq!(engine_value(word), None, "{word}");
+        }
+    }
+
+    /// A file's attributes as the reader hands them over.
+    fn owned(attributes: &[(&str, &str)]) -> Vec<(String, String)> {
+        attributes.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
     }
 
     fn target(attributes: &[(&str, &str)]) -> RenderTarget {
-        let owned: Vec<(String, String)> = attributes.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
-        RenderTarget::from_attributes(&owned)
+        RenderTarget::from_attributes(&owned(attributes))
     }
 
     /// The constructor 0x00458620, its InitFields 0x0045DD80 and ReadBackBufferSize 0x0045D9D0: back buffer size, format
@@ -771,58 +749,51 @@ mod tests {
         assert_eq!(target(&[("format", "r32f"), ("format", "x")]).format, FORMAT_DEFAULT);
     }
 
-    /// 0x00461695: a format attribute sets flag 0x1 whatever its word.
-    #[test]
-    fn a_format_attribute_sets_the_format_flag() {
-        assert_eq!(target(&[("format", "r32f")]).flags, TARGET_FORMAT);
-        assert_eq!(target(&[("Format", "nonsense")]).flags, TARGET_FORMAT);
-        assert_eq!(target(&[("format", "")]).flags, TARGET_FORMAT);
-    }
-
     /// 0x004616B6-0x004616D0: d24x8 is 0x1D, any other depth word 0x1C.
     #[test]
     fn a_depth_attribute_sets_the_depth_format() {
-        assert_eq!(target(&[("depth", "d24x8")]).depth_format, DEPTH_FORMAT_D24X8);
-        assert_eq!(target(&[("depth", "D24X8")]).depth_format, DEPTH_FORMAT_D24X8);
-        assert_eq!(target(&[("depth", "d24s8")]).depth_format, DEPTH_FORMAT);
-        assert_eq!(target(&[("depth", "backbuffer")]).depth_format, DEPTH_FORMAT);
-        assert_eq!(target(&[("depth", "d24x8"), ("depth", "x")]).depth_format, DEPTH_FORMAT);
+        let rows: [(&[(&str, &str)], u32); 5] = [
+            (&[("depth", "d24x8")], DEPTH_FORMAT_D24X8),
+            (&[("depth", "D24X8")], DEPTH_FORMAT_D24X8),
+            (&[("depth", "d24s8")], DEPTH_FORMAT),
+            (&[("depth", "backbuffer")], DEPTH_FORMAT),
+            (&[("depth", "d24x8"), ("depth", "x")], DEPTH_FORMAT),
+        ];
+        for (attributes, format) in rows {
+            assert_eq!(target(attributes).depth_format, format, "{attributes:?}");
+        }
     }
 
-    /// 0x004616DF / 0x004616E8: backbuffer is the back buffer's depth (0x4), any other word, d24x8 too, a depth of its own (0x2).
+    /// ParseAttribute 0x00461640's flags, a row a target's attributes and the flags (+0x4C) they leave.
     #[test]
-    fn a_depth_attribute_sets_its_depth_flag() {
-        assert_eq!(target(&[("depth", "BACKBUFFER")]).flags, TARGET_BACKBUFFER_DEPTH);
-        assert_eq!(target(&[("depth", "d24x8")]).flags, TARGET_DEPTH);
-        assert_eq!(target(&[("depth", "")]).flags, TARGET_DEPTH);
-    }
-
-    /// 0x00461703-0x00461719: only the whole word backbuffer_width sets 0x20.
-    #[test]
-    fn a_back_buffer_width_sets_its_flag() {
-        assert_eq!(target(&[("width", "BackBuffer_Width")]).flags, TARGET_BACKBUFFER_WIDTH);
-        assert_eq!(target(&[("width", "backbuffer_width/2")]).flags, 0);
-        assert_eq!(target(&[("width", "256")]).flags, 0);
-        assert_eq!(target(&[("width", "backbuffer_height")]).flags, 0);
-    }
-
-    /// 0x00461734-0x0046174A: only the whole word backbuffer_height sets 0x40.
-    #[test]
-    fn a_back_buffer_height_sets_its_flag() {
-        assert_eq!(
-            target(&[("height", "BACKBUFFER_HEIGHT")]).flags,
-            TARGET_BACKBUFFER_HEIGHT
-        );
-        assert_eq!(target(&[("height", "backbuffer_height*2")]).flags, 0);
-        assert_eq!(target(&[("height", "backbuffer_width")]).flags, 0);
-    }
-
-    /// 0x00461765-0x00461777: shared="true" sets 0x10, any other word nothing.
-    #[test]
-    fn shared_true_sets_the_shared_flag() {
-        assert_eq!(target(&[("shared", "TRUE")]).flags, TARGET_SHARED);
-        assert_eq!(target(&[("shared", "false")]).flags, 0);
-        assert_eq!(target(&[("shared", "1")]).flags, 0);
+    fn each_attribute_sets_its_flag() {
+        let rows: [(&[(&str, &str)], u32); 16] = [
+            // 0x00461695: a format attribute sets flag 0x1 whatever its word.
+            (&[("format", "r32f")], TARGET_FORMAT),
+            (&[("Format", "nonsense")], TARGET_FORMAT),
+            (&[("format", "")], TARGET_FORMAT),
+            // 0x004616DF / 0x004616E8: backbuffer is the back buffer's depth (0x4), any other word, d24x8 too, a depth
+            // of its own (0x2).
+            (&[("depth", "BACKBUFFER")], TARGET_BACKBUFFER_DEPTH),
+            (&[("depth", "d24x8")], TARGET_DEPTH),
+            (&[("depth", "")], TARGET_DEPTH),
+            // 0x00461703-0x00461719: only the whole word backbuffer_width sets 0x20.
+            (&[("width", "BackBuffer_Width")], TARGET_BACKBUFFER_WIDTH),
+            (&[("width", "backbuffer_width/2")], 0),
+            (&[("width", "256")], 0),
+            (&[("width", "backbuffer_height")], 0),
+            // 0x00461734-0x0046174A: only the whole word backbuffer_height sets 0x40.
+            (&[("height", "BACKBUFFER_HEIGHT")], TARGET_BACKBUFFER_HEIGHT),
+            (&[("height", "backbuffer_height*2")], 0),
+            (&[("height", "backbuffer_width")], 0),
+            // 0x00461765-0x00461777: shared="true" sets 0x10, any other word nothing.
+            (&[("shared", "TRUE")], TARGET_SHARED),
+            (&[("shared", "false")], 0),
+            (&[("shared", "1")], 0),
+        ];
+        for (attributes, flags) in rows {
+            assert_eq!(target(attributes).flags, flags, "{attributes:?}");
+        }
         assert_eq!(target(&[("shared", "false")]), RenderTarget::default());
     }
 
@@ -835,36 +806,29 @@ mod tests {
         assert_eq!(target(&[("autoclear", "none")]).flags, TARGET_AUTOCLEAR);
     }
 
-    /// 0x004617D1-0x0046180C: up to four floats as a stream reads them, white space skipped, signs, points and
-    /// exponents taken.
+    /// The autoclear colour a target's attributes leave, a row each.
     #[test]
-    fn autoclear_reads_four_floats_into_the_clear() {
-        assert_eq!(
-            target(&[("autoclear", "0.5 0.5 0.5 0.705")]).clear,
-            [0.5, 0.5, 0.5, 0.705]
-        );
-        assert_eq!(
-            target(&[("autoclear", " \t-0.25\n+.5 2e1 1.5E-1 ")]).clear,
-            [-0.25, 0.5, 20.0, 0.15]
-        );
-        // A number ends at the first other character, and the next read starts there.
-        assert_eq!(target(&[("autoclear", "1.5x 2")]).clear, [1.5, 0.0, 0.0, 1.0]);
-    }
-
-    /// 0x004617F0: a failed read leaves its slot and every one after it; no fifth number is read.
-    #[test]
-    fn autoclear_stops_at_the_first_failed_read() {
-        assert_eq!(target(&[("autoclear", "0.25")]).clear, [0.25, 0.0, 0.0, 1.0]);
-        assert_eq!(target(&[("autoclear", "0.25 x 0.5 0.5")]).clear, [0.25, 0.0, 0.0, 1.0]);
-        // An exponent with no digit fails the read.
-        assert_eq!(target(&[("autoclear", "0.25 1e 0.5")]).clear, [0.25, 0.0, 0.0, 1.0]);
-        assert_eq!(target(&[("autoclear", ". 0.5")]).clear, [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(target(&[("autoclear", "1 2 3 4 5")]).clear, [1.0, 2.0, 3.0, 4.0]);
-        // A second autoclear reads over the first, keeping what it does not reach.
-        assert_eq!(
-            target(&[("autoclear", "1 2 3 4"), ("autoclear", "9")]).clear,
-            [9.0, 2.0, 3.0, 4.0]
-        );
+    fn autoclear_reads_the_clear() {
+        let rows: [(&[(&str, &str)], [f32; 4]); 9] = [
+            // 0x004617D1-0x0046180C: up to four floats as a stream reads them, white space skipped, signs, points and
+            // exponents taken.
+            (&[("autoclear", "0.5 0.5 0.5 0.705")], [0.5, 0.5, 0.5, 0.705]),
+            (&[("autoclear", " \t-0.25\n+.5 2e1 1.5E-1 ")], [-0.25, 0.5, 20.0, 0.15]),
+            // A number ends at the first other character, and the next read starts there.
+            (&[("autoclear", "1.5x 2")], [1.5, 0.0, 0.0, 1.0]),
+            // 0x004617F0: a failed read leaves its slot and every one after it; no fifth number is read.
+            (&[("autoclear", "0.25")], [0.25, 0.0, 0.0, 1.0]),
+            (&[("autoclear", "0.25 x 0.5 0.5")], [0.25, 0.0, 0.0, 1.0]),
+            // An exponent with no digit fails the read.
+            (&[("autoclear", "0.25 1e 0.5")], [0.25, 0.0, 0.0, 1.0]),
+            (&[("autoclear", ". 0.5")], [0.0, 0.0, 0.0, 1.0]),
+            (&[("autoclear", "1 2 3 4 5")], [1.0, 2.0, 3.0, 4.0]),
+            // A second autoclear reads over the first, keeping what it does not reach.
+            (&[("autoclear", "1 2 3 4"), ("autoclear", "9")], [9.0, 2.0, 3.0, 4.0]),
+        ];
+        for (attributes, clear) in rows {
+            assert_eq!(target(attributes).clear, clear, "{attributes:?}");
+        }
     }
 
     /// _wcsicmp 0x008E687B: names and words are matched without regard to case.
@@ -917,18 +881,16 @@ mod tests {
     /// The method is called per attribute on the one target: parsing one at a time is the file's fold.
     #[test]
     fn one_attribute_at_a_time_is_the_files_fold() {
+        let attributes = [
+            ("width", "backbuffer_width/2"),
+            ("format", "r32f"),
+            ("autoclear", "0.5"),
+        ];
         let mut t = RenderTarget::default();
-        t.fb_render_target_resource_parse_attribute("width", "backbuffer_width/2");
-        t.fb_render_target_resource_parse_attribute("format", "r32f");
-        t.fb_render_target_resource_parse_attribute("autoclear", "0.5");
-        assert_eq!(
-            t,
-            target(&[
-                ("width", "backbuffer_width/2"),
-                ("format", "r32f"),
-                ("autoclear", "0.5")
-            ])
-        );
+        for (name, value) in attributes {
+            t.fb_render_target_resource_parse_attribute(name, value);
+        }
+        assert_eq!(t, target(&attributes));
         assert_eq!(parse_size(&t.width, 800, 600), 400);
     }
 
@@ -944,45 +906,97 @@ mod tests {
         assert_eq!(parse_size("BACKBUFFER", 1920, 1080), 0);
     }
 
-    fn default_of(list: &[(&str, &str)]) -> f32 {
-        let list: Vec<_> = list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        float_default(&list)
-    }
-
-    /// SetAttribute 0x0045DDE0 matches attribute names by _wcsicmp (0x0045DDEE, 0x0045DF0E).
+    /// FBFloat32Resource::SetAttribute 0x0045DDE0, a row a float's attributes and the value they leave.
     #[test]
-    fn attribute_names_ignore_case() {
-        assert_eq!(default_of(&[("Range", "0 2"), ("VALUE", "9")]), 2.0);
-    }
-
-    /// With no range read (both ends 0), a value is stored as given (0x0045DE39 to 0x0045DE85).
-    #[test]
-    fn no_range_clamps_nothing() {
-        assert_eq!(default_of(&[("value", "-7.5")]), -7.5);
-        assert_eq!(default_of(&[("value", "1000")]), 1000.0);
-    }
-
-    /// A value at or below the low end becomes the low end (0x0045DE45, 0x0045DE4D).
-    #[test]
-    fn a_value_at_or_below_low_is_low() {
-        assert_eq!(default_of(&[("range", "1 3"), ("value", "1")]), 1.0);
-        assert_eq!(default_of(&[("range", "1 3"), ("value", "0.5")]), 1.0);
-    }
-
-    /// A value at or above the high end becomes the high end; one inside the range is kept (0x0045DE60 to 0x0045DE7D).
-    #[test]
-    fn a_value_at_or_above_high_is_high_and_inside_is_kept() {
-        assert_eq!(default_of(&[("range", "1 3"), ("value", "3")]), 3.0);
-        assert_eq!(default_of(&[("range", "1 3"), ("value", "4")]), 3.0);
-        assert_eq!(default_of(&[("range", "1 3"), ("value", "2.5")]), 2.5);
-    }
-
-    /// Only a range read before the value clamps it; one written after leaves the stored value (0x0045DF5B writes only
-    /// the range).
-    #[test]
-    fn a_range_after_the_value_clamps_nothing() {
-        assert_eq!(default_of(&[("value", "9"), ("range", "0 2")]), 9.0);
-        assert_eq!(default_of(&[("range", "0 2"), ("value", "9")]), 2.0);
+    fn a_floats_attributes_give_its_value() {
+        let rows: &[(&[(&str, &str)], f32)] = &[
+            // SetAttribute 0x0045DDE0 matches attribute names by _wcsicmp (0x0045DDEE, 0x0045DF0E).
+            (&[("Range", "0 2"), ("VALUE", "9")], 2.0),
+            // With no range read (both ends 0), a value is stored as given (0x0045DE39 to 0x0045DE85).
+            (&[("value", "-7.5")], -7.5),
+            (&[("value", "1000")], 1000.0),
+            // A value at or below the low end becomes the low end (0x0045DE45, 0x0045DE4D).
+            (&[("range", "1 3"), ("value", "1")], 1.0),
+            (&[("range", "1 3"), ("value", "0.5")], 1.0),
+            // A value at or above the high end becomes the high end; one inside the range is kept (0x0045DE60 to
+            // 0x0045DE7D).
+            (&[("range", "1 3"), ("value", "3")], 3.0),
+            (&[("range", "1 3"), ("value", "4")], 3.0),
+            (&[("range", "1 3"), ("value", "2.5")], 2.5),
+            // Only a range read before the value clamps it; one written after leaves the stored value (0x0045DF5B
+            // writes only the range).
+            (&[("value", "9"), ("range", "0 2")], 9.0),
+            (&[("range", "0 2"), ("value", "9")], 2.0),
+            // A range whose width is not a number (both ends overflowing to infinity) clamps nothing: the unordered
+            // compare takes the jump at 0x0045DE39.
+            (&[("range", "1e40 1e40"), ("value", "5")], 5.0),
+            // `value` is read as __wtof 0x008E19CD reads it: white space skipped, the leading number, 0 where none
+            // starts.
+            (&[("value", "  1.5f")], 1.5),
+            (&[("value", "\t-2e1x")], -20.0),
+            (&[("value", "3e")], 3.0),
+            (&[("value", ".5")], 0.5),
+            (&[("value", "abc")], 0.0),
+            (&[("value", "")], 0.0),
+            // In a `value`, `d` and `D` mark an exponent as `e` does: __wtof (0x0045DE03) is the C runtime's string to
+            // double.
+            (&[("value", "2d1")], 20.0),
+            (&[("value", "5D-1")], 0.5),
+            (&[("value", "2d")], 2.0),
+            // __wtof's double is stored as a float (FSTP float at 0x0045DE08).
+            (&[("value", "0.1")], 0.1f64 as f32),
+            (&[("value", "1e300")], f32::INFINITY),
+            // `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, and a
+            // missing or unreadable second sets only the low end. Both ends kept: 1 3 still clamps.
+            (&[("range", "1 3"), ("range", "x 0"), ("value", "9")], 3.0),
+            // Only the low end set: 0 and 3.
+            (&[("range", "1 3"), ("range", "0"), ("value", "-1")], 0.0),
+            (&[("range", "1 3"), ("range", "0 x"), ("value", "9")], 3.0),
+            // Each %f of a `range` reads on from where the last stopped, needing no blank between, and an `e` with no
+            // digits after it is taken from the text and adds nothing to the number (swscanf 0x008E6A43, called at
+            // 0x0045DF61). "1-2" is 1 and -2: a value of 0 is at or below 1.
+            (&[("range", "1-2"), ("value", "0")], 1.0),
+            (&[("range", "1-2"), ("value", "5")], -2.0),
+            // "2e 3" is 2 and 3.
+            (&[("range", "2e 3"), ("value", "9")], 3.0),
+            (&[("range", "2e 3"), ("value", "0")], 2.0),
+            // An exponent with its digits is the number's.
+            (&[("range", "1e1 2e1"), ("value", "50")], 20.0),
+            // A `d` is no exponent to %f: the second number fails on it, and the high end stays.
+            (&[("range", "1 4"), ("range", "2d1 9"), ("value", "50")], 4.0),
+            // A later range replaces an earlier one, and a later value an earlier one, clamped to the range then.
+            (&[("range", "0 2"), ("range", "0 5"), ("value", "4")], 4.0),
+            (&[("range", "0 2"), ("value", "1"), ("value", "9")], 2.0),
+            (
+                &[("range", "0 2"), ("value", "9"), ("range", "0 5"), ("value", "4")],
+                4.0,
+            ),
+            // `expose`, `animatable` and any other attribute change no value (0x0045DED6, 0x0045DF34, 0x0045DF69).
+            (
+                &[
+                    ("range", "0 2"),
+                    ("value", "1.5"),
+                    ("expose", "slider"),
+                    ("animatable", "true"),
+                    ("other", "7"),
+                ],
+                1.5,
+            ),
+            // Nor the range: the value read after them is still clamped to 0..2.
+            (
+                &[
+                    ("range", "0 2"),
+                    ("expose", "5 6"),
+                    ("animatable", "5 6"),
+                    ("slider", "5 6"),
+                    ("value", "9"),
+                ],
+                2.0,
+            ),
+        ];
+        for &(attributes, value) in rows {
+            assert_eq!(float_default(&owned(attributes)), value, "{attributes:?}");
+        }
     }
 
     /// A range no wider than 1e-6 (0x00AE7714) clamps nothing (0x0045DE2E, 0x0045DE39).
@@ -991,192 +1005,58 @@ mod tests {
         let low = 2.0f32;
         let high = low + RANGE_LEAST / 2.0;
         let range = format!("{low} {high}");
+        let default_of = |attributes: &[(&str, &str)]| float_default(&owned(attributes));
         assert_eq!(default_of(&[("range", &range), ("value", "9")]), 9.0);
         assert_eq!(default_of(&[("range", "2 2"), ("value", "-9")]), -9.0);
         assert_eq!(default_of(&[("range", "2 2.001"), ("value", "9")]), 2.001);
     }
 
-    /// A range whose width is not a number (both ends overflowing to infinity) clamps nothing: the unordered compare
-    /// takes the jump at 0x0045DE39.
+    /// FBEclipseResource::SetAttribute 0x0045DF70, a row a runtime resource's attributes and the value they leave.
     #[test]
-    fn an_unordered_range_width_clamps_nothing() {
-        assert_eq!(default_of(&[("range", "1e40 1e40"), ("value", "5")]), 5.0);
-    }
-
-    /// `value` is read as __wtof 0x008E19CD reads it: white space skipped, the leading number, 0 where none starts.
-    #[test]
-    fn a_value_is_read_as_wtof_reads_it() {
-        assert_eq!(default_of(&[("value", "  1.5f")]), 1.5);
-        assert_eq!(default_of(&[("value", "\t-2e1x")]), -20.0);
-        assert_eq!(default_of(&[("value", "3e")]), 3.0);
-        assert_eq!(default_of(&[("value", ".5")]), 0.5);
-        assert_eq!(default_of(&[("value", "abc")]), 0.0);
-        assert_eq!(default_of(&[("value", "")]), 0.0);
-    }
-
-    /// In a `value`, `d` and `D` mark an exponent as `e` does: __wtof (0x0045DE03) is the C runtime's string to double.
-    #[test]
-    fn a_value_takes_a_d_exponent() {
-        assert_eq!(default_of(&[("value", "2d1")]), 20.0);
-        assert_eq!(default_of(&[("value", "5D-1")]), 0.5);
-        assert_eq!(default_of(&[("value", "2d")]), 2.0);
-    }
-
-    /// __wtof's double is stored as a float (FSTP float at 0x0045DE08).
-    #[test]
-    fn a_value_is_a_double_made_a_float() {
-        assert_eq!(default_of(&[("value", "0.1")]), 0.1f64 as f32);
-        assert_eq!(default_of(&[("value", "1e300")]), f32::INFINITY);
-    }
-
-    /// `range` is read by swscanf "%f %f" (0x0045DF61): an unreadable first number leaves both ends, and a missing or
-    /// unreadable second sets only the low end.
-    #[test]
-    fn a_range_is_read_as_swscanf_reads_it() {
-        // Both ends kept: 1 3 still clamps.
-        assert_eq!(default_of(&[("range", "1 3"), ("range", "x 0"), ("value", "9")]), 3.0);
-        // Only the low end set: 0 and 3.
-        assert_eq!(default_of(&[("range", "1 3"), ("range", "0"), ("value", "-1")]), 0.0);
-        assert_eq!(default_of(&[("range", "1 3"), ("range", "0 x"), ("value", "9")]), 3.0);
-    }
-
-    /// Each %f of a `range` reads on from where the last stopped, needing no blank between, and an `e` with no digits
-    /// after it is taken from the text and adds nothing to the number (swscanf 0x008E6A43, called at 0x0045DF61).
-    #[test]
-    fn a_range_reads_on_from_each_number() {
-        // "1-2" is 1 and -2: a value of 0 is at or below 1.
-        assert_eq!(default_of(&[("range", "1-2"), ("value", "0")]), 1.0);
-        assert_eq!(default_of(&[("range", "1-2"), ("value", "5")]), -2.0);
-        // "2e 3" is 2 and 3.
-        assert_eq!(default_of(&[("range", "2e 3"), ("value", "9")]), 3.0);
-        assert_eq!(default_of(&[("range", "2e 3"), ("value", "0")]), 2.0);
-        // An exponent with its digits is the number's.
-        assert_eq!(default_of(&[("range", "1e1 2e1"), ("value", "50")]), 20.0);
-        // A `d` is no exponent to %f: the second number fails on it, and the high end stays.
-        assert_eq!(
-            default_of(&[("range", "1 4"), ("range", "2d1 9"), ("value", "50")]),
-            4.0
-        );
-    }
-
-    /// A later range replaces an earlier one, and a later value an earlier one, clamped to the range then.
-    #[test]
-    fn later_attributes_replace_earlier_ones() {
-        assert_eq!(default_of(&[("range", "0 2"), ("range", "0 5"), ("value", "4")]), 4.0);
-        assert_eq!(default_of(&[("range", "0 2"), ("value", "1"), ("value", "9")]), 2.0);
-        assert_eq!(
-            default_of(&[("range", "0 2"), ("value", "9"), ("range", "0 5"), ("value", "4")]),
-            4.0
-        );
-    }
-
-    /// `expose`, `animatable` and any other attribute change no value (0x0045DED6, 0x0045DF34, 0x0045DF69).
-    #[test]
-    fn other_attributes_change_no_value() {
-        assert_eq!(
-            default_of(&[
-                ("range", "0 2"),
-                ("value", "1.5"),
-                ("expose", "slider"),
-                ("animatable", "true"),
-                ("other", "7"),
-            ]),
-            1.5
-        );
-        // Nor the range: the value read after them is still clamped to 0..2.
-        assert_eq!(
-            default_of(&[
-                ("range", "0 2"),
-                ("expose", "5 6"),
-                ("animatable", "5 6"),
-                ("slider", "5 6"),
-                ("value", "9"),
-            ]),
-            2.0
-        );
-    }
-
-    fn runtime_from(list: &[(&str, &str)]) -> Option<Runtime> {
-        let list: Vec<_> = list.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        fb_eclipse_resource_set_attribute(&list)
-    }
-
-    /// The four words pick kinds 0 to 3 (0x0045DFA7, 0x0045DFBC, 0x0045DFD5, 0x0045DFEE).
-    #[test]
-    fn the_four_words_pick_their_runtime_values() {
-        assert_eq!(
-            runtime_from(&[("value", "backbuffer_width")]),
-            Some(Runtime::BackBufferWidth)
-        );
-        assert_eq!(
-            runtime_from(&[("value", "backbuffer_height")]),
-            Some(Runtime::BackBufferHeight)
-        );
-        assert_eq!(runtime_from(&[("value", "effect_time")]), Some(Runtime::EffectTime));
-        assert_eq!(
-            runtime_from(&[("value", "scene_focalplane")]),
-            Some(Runtime::FocalPlane)
-        );
-    }
-
-    /// The word is matched by _wcsicmp 0x008E687B, without regard to case.
-    #[test]
-    fn the_runtime_word_ignores_case() {
-        assert_eq!(
-            runtime_from(&[("value", "BackBuffer_Width")]),
-            Some(Runtime::BackBufferWidth)
-        );
-        assert_eq!(
-            runtime_from(&[("value", "SCENE_FOCALPLANE")]),
-            Some(Runtime::FocalPlane)
-        );
-    }
-
-    /// The attribute's name is matched without regard to case (0x0045DF7E).
-    #[test]
-    fn the_runtime_attribute_name_ignores_case() {
-        assert_eq!(runtime_from(&[("VALUE", "effect_time")]), Some(Runtime::EffectTime));
-        assert_eq!(
-            runtime_from(&[("Value", "backbuffer_height")]),
-            Some(Runtime::BackBufferHeight)
-        );
-    }
-
-    /// Any other word leaves no runtime value (kind 4, 0x0045DF94).
-    #[test]
-    fn an_unknown_runtime_word_is_none() {
-        assert_eq!(runtime_from(&[("value", "application_time")]), None);
-        assert_eq!(runtime_from(&[("value", "")]), None);
-        assert_eq!(runtime_from(&[("value", " effect_time")]), None);
-        assert_eq!(runtime_from(&[]), None);
-    }
-
-    /// Each `value` resets the kind to none before matching (0x0045DF94), so the last one decides.
-    #[test]
-    fn the_last_runtime_value_decides() {
-        assert_eq!(runtime_from(&[("value", "effect_time"), ("value", "foo")]), None);
-        assert_eq!(
-            runtime_from(&[("value", "effect_time"), ("value", "backbuffer_width")]),
-            Some(Runtime::BackBufferWidth)
-        );
-        assert_eq!(
-            runtime_from(&[("value", "foo"), ("value", "effect_time")]),
-            Some(Runtime::EffectTime)
-        );
-    }
-
-    /// `expose`, `range` and others leave the runtime value (0x0045E004 to 0x0045E06D).
-    #[test]
-    fn other_runtime_attributes_change_no_value() {
-        assert_eq!(
-            runtime_from(&[
-                ("value", "effect_time"),
-                ("expose", "true"),
-                ("range", "0 1"),
-                ("other", "backbuffer_width"),
-            ]),
-            Some(Runtime::EffectTime)
-        );
-        assert_eq!(runtime_from(&[("range", "0 1"), ("expose", "false")]), None);
+    fn a_runtime_resources_attributes_give_its_value() {
+        use Runtime::{BackBufferHeight, BackBufferWidth, EffectTime, FocalPlane};
+        let rows: &[(&[(&str, &str)], Option<Runtime>)] = &[
+            // The four words pick kinds 0 to 3 (0x0045DFA7, 0x0045DFBC, 0x0045DFD5, 0x0045DFEE).
+            (&[("value", "backbuffer_width")], Some(BackBufferWidth)),
+            (&[("value", "backbuffer_height")], Some(BackBufferHeight)),
+            (&[("value", "effect_time")], Some(EffectTime)),
+            (&[("value", "scene_focalplane")], Some(FocalPlane)),
+            // The word is matched by _wcsicmp 0x008E687B, without regard to case.
+            (&[("value", "BackBuffer_Width")], Some(BackBufferWidth)),
+            (&[("value", "SCENE_FOCALPLANE")], Some(FocalPlane)),
+            // The attribute's name is matched without regard to case (0x0045DF7E).
+            (&[("VALUE", "effect_time")], Some(EffectTime)),
+            (&[("Value", "backbuffer_height")], Some(BackBufferHeight)),
+            // Any other word leaves no runtime value (kind 4, 0x0045DF94).
+            (&[("value", "application_time")], None),
+            (&[("value", "")], None),
+            (&[("value", " effect_time")], None),
+            (&[], None),
+            // Each `value` resets the kind to none before matching (0x0045DF94), so the last one decides.
+            (&[("value", "effect_time"), ("value", "foo")], None),
+            (
+                &[("value", "effect_time"), ("value", "backbuffer_width")],
+                Some(BackBufferWidth),
+            ),
+            (&[("value", "foo"), ("value", "effect_time")], Some(EffectTime)),
+            // `expose`, `range` and others leave the runtime value (0x0045E004 to 0x0045E06D).
+            (
+                &[
+                    ("value", "effect_time"),
+                    ("expose", "true"),
+                    ("range", "0 1"),
+                    ("other", "backbuffer_width"),
+                ],
+                Some(EffectTime),
+            ),
+            (&[("range", "0 1"), ("expose", "false")], None),
+        ];
+        for &(attributes, runtime) in rows {
+            assert_eq!(
+                fb_eclipse_resource_set_attribute(&owned(attributes)),
+                runtime,
+                "{attributes:?}"
+            );
+        }
     }
 }
