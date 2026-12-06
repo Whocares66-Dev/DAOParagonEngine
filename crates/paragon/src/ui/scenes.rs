@@ -30,7 +30,7 @@
 //!
 //! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
 //! - Done by the screen's own system when it shows: Skills and
-//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's lists and paperdoll (0x00731280), the record's paperdoll at its show
+//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: core's gui/panels/abilities.rs), the inventory's lists and paperdoll (0x00731280), the record's paperdoll at its show
 //!   and its close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and
 //!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
 //! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
@@ -131,20 +131,31 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_screen_that_goes_is_told_before_the_one_that_comes() {
-        let row = |screen| SCREENS.iter().position(|s| *s == screen).unwrap();
+    /// The screen's row in [`SCREENS`].
+    fn row(screen: Screen) -> usize {
+        SCREENS.iter().position(|s| *s == screen).expect("a scene of the table")
+    }
+
+    /// The edges from no screen up to `first` alone, then to `then` alone (none: nothing up).
+    fn from_to(first: Screen, then: Option<Screen>) -> (Vec<usize>, Vec<usize>) {
         let mut was = vec![false; SCREENS.len()];
         let mut now = was.clone();
-        now[row(Screen::Options)] = true;
-        assert_eq!(edges(&mut was, &now), (vec![], vec![row(Screen::Options)]));
+        now[row(first)] = true;
+        assert_eq!(edges(&mut was, &now), (vec![], vec![row(first)]));
         // Nothing changed: nothing told.
         assert_eq!(edges(&mut was, &now), (vec![], vec![]));
+        now[row(first)] = false;
+        if let Some(then) = then {
+            now[row(then)] = true;
+        }
+        edges(&mut was, &now)
+    }
+
+    #[test]
+    fn a_screen_that_goes_is_told_before_the_one_that_comes() {
         // A Tab from the options to the Escape menu: the one that went, and the one that came.
-        now[row(Screen::Options)] = false;
-        now[row(Screen::MainMenu)] = true;
         assert_eq!(
-            edges(&mut was, &now),
+            from_to(Screen::Options, Some(Screen::MainMenu)),
             (vec![row(Screen::Options)], vec![row(Screen::MainMenu)])
         );
         // The options carry the hooks of the revert, the inventory's the backpack view made anew (0x00731280) and the
@@ -158,14 +169,7 @@ mod tests {
     /// 0x0072EC11 to `GUIScene::Close` 0x00A55910).
     #[test]
     fn close_0x0072ec00_reverts_whenever_the_options_screen_goes() {
-        let row = |screen| SCREENS.iter().position(|s| *s == screen).unwrap();
-        let mut was = vec![false; SCREENS.len()];
-        let mut now = was.clone();
-        now[row(Screen::Options)] = true;
-        edges(&mut was, &now);
-        now[row(Screen::Options)] = false;
-        now[row(Screen::Journal)] = true;
-        let (gone, _) = edges(&mut was, &now);
+        let (gone, _) = from_to(Screen::Options, Some(Screen::Journal));
         assert_eq!(gone, vec![row(Screen::Options)]);
         assert_eq!(
             on_close(Screen::Options).map(|h| h as usize),
@@ -176,13 +180,7 @@ mod tests {
     /// The journal's `Close` (0x00707CB0) runs as its screen goes, after the base close (0x00707CD6) has taken it down.
     #[test]
     fn the_journal_runs_its_close_when_its_screen_goes() {
-        let row = SCREENS.iter().position(|s| *s == Screen::Journal).unwrap();
-        let mut was = vec![false; SCREENS.len()];
-        let mut now = was.clone();
-        now[row] = true;
-        edges(&mut was, &now);
-        now[row] = false;
-        assert_eq!(edges(&mut was, &now), (vec![row], vec![]));
+        assert_eq!(from_to(Screen::Journal, None), (vec![row(Screen::Journal)], vec![]));
         assert!(on_close(Screen::Journal).is_some());
     }
 }

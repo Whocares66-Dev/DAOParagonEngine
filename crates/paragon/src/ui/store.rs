@@ -29,6 +29,7 @@ use crate::conversation::dialogue::talks::Talks;
 use crate::ui::gui::SharedTree;
 use bevy::prelude::*;
 use paragon_core::gui::full_screen::Screen;
+use paragon_core::gui::tree::{Invoke, Tree};
 
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
@@ -47,8 +48,8 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// The callback `Store::BuyItem` (0x007ECF00 at 0x007ED14C) sends when the backpack refuses: `Store.FlashFullOverlay` with the text of
 /// the move's message, `LocString::GetText`. Nothing writes the message of an `ItemMove` (its constructor 0x007617F0 resets it and
 /// `MoveItemToSlot` 0x00762C40 never sets it), and an unset one resolves to no text, so the argument is the empty string.
-fn flash_full_overlay() -> paragon_core::gui::tree::Invoke {
-    let mut invoke = paragon_core::gui::tree::Invoke::new("store", "Store", "FlashFullOverlay");
+fn flash_full_overlay() -> Invoke {
+    let mut invoke = Invoke::new("store", "Store", "FlashFullOverlay");
     invoke.argument = Some(String::new());
     invoke
 }
@@ -123,7 +124,7 @@ pub(crate) fn message(
 /// both views, the party's backpack (+0xC0) and the store's (+0xD0), by `FilteredGroupedItemView::SetFilterByKey`
 /// (0x007FBBD0); the tree's one category stands for both, and both lists are rebuilt from it. Always handled (AL = 1 at
 /// 0x00729A63).
-pub(crate) fn handle_message_set_item_list_filter_message(t: &mut paragon_core::gui::tree::Tree, key: i32) -> bool {
+fn handle_message_set_item_list_filter_message(t: &mut Tree, key: i32) -> bool {
     t.category = key;
     true
 }
@@ -131,11 +132,7 @@ pub(crate) fn handle_message_set_item_list_filter_message(t: &mut paragon_core::
 /// `GUI::GUIStore::HandleMessage_SetBackpackSortMessage` 0x00729A70: the message's sort (+4) is the party's backpack sort
 /// (`CCParty::SetBackpackSort` 0x00630380), and the backpack's view is rebuilt in it (`Refresh` 0x007FB570; the tree's
 /// sort is what the list is built by). The store's own view is not touched. Always handled (AL = 1 at 0x00729AB9).
-pub(crate) fn handle_message_set_backpack_sort_message(
-    t: &mut paragon_core::gui::tree::Tree,
-    world: &mut paragon_core::world::World,
-    sort: i32,
-) -> bool {
+fn handle_message_set_backpack_sort_message(t: &mut Tree, world: &mut paragon_core::world::World, sort: i32) -> bool {
     world.party_state_mut().backpack_sort = sort;
     t.sort = sort;
     true
@@ -143,19 +140,19 @@ pub(crate) fn handle_message_set_backpack_sort_message(
 
 /// `GUI::DragonAgeGUISystem::HandleMessage_ShowItemSplitDialogMessage` 0x0060B960: the popup layer up (shown only if it is
 /// not), then `PopupLayer.ShowItemSplitDialogFromGame` on its movie. Always handled (AL = 1 at 0x0060B9B0).
-pub(crate) fn handle_message_show_item_split_dialog_message(t: &mut paragon_core::gui::tree::Tree) -> bool {
+fn handle_message_show_item_split_dialog_message(t: &mut Tree) -> bool {
     t.popup = true;
-    t.invokes.push(paragon_core::gui::tree::Invoke::new(
-        "popuplayer",
-        "PopupLayer",
-        "ShowItemSplitDialogFromGame",
-    ));
+    t.invokes
+        .push(Invoke::new("popuplayer", "PopupLayer", "ShowItemSplitDialogFromGame"));
     true
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::gui::panels::item_list::{ItemFilter, refresh};
+    use paragon_core::gui::tree::{ItemView, StoreView};
+    use paragon_core::world::World;
 
     /// `Store::BuyItem` 0x007ECF00: the refusal callback carries the (empty) text of the move's message.
     #[test]
@@ -165,198 +162,119 @@ mod tests {
         assert_eq!(invoke.argument.as_deref(), Some(""));
     }
 
-    /// `ItemMove::ItemMove` 0x007617F0 clears the success byte (+0, 0x0076181B): a move that stops at the default, here
-    /// `CCCreature::Unequip` and `Equip` of an id that is no item, is answered not done.
-    #[test]
-    fn a_default_item_move_is_not_done() {
-        let mut w = paragon_core::world::World::default();
-        let mut f = paragon_core::scripting::delivery::functions(&mut w);
-        assert!(!paragon_core::game::items::equipment::unequip(
-            &mut f.game,
-            0x7FFF_0001,
-            0x7FFF_0000
-        ));
-        assert!(!paragon_core::game::items::equipment::equip(
-            &mut f.game,
-            0x7FFF_0001,
-            0x7FFF_0000,
-            255,
-            -1
-        ));
-        assert!(!paragon_core::game::items::GuiItemMove::default().done);
+    /// Items of ids 1, 2, 3 made by `with` from the location's order of `fields`.
+    fn items<T: Copy>(fields: [T; 3], with: impl Fn(u32, T) -> ItemView) -> Vec<ItemView> {
+        (1..).zip(fields).map(|(id, f)| with(id, f)).collect()
     }
-
-    /// `ItemMove::ItemMove` 0x007617F0 leaves the moved items empty (+0x20, 0x0076183D) and the merge byte 0 (+0x30,
-    /// 0x00761849): a move that stops at the default moves nothing, so the screen gets no click and no full overlay.
-    #[test]
-    fn a_move_that_stops_at_the_default_moves_nothing() {
-        let mut w = paragon_core::world::World::default();
-        let mut f = paragon_core::scripting::delivery::functions(&mut w);
-        let none = paragon_core::game::items::GuiItemMove::default();
-        assert_eq!(
-            paragon_core::game::items::unequip_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
-            none
-        );
-        assert_eq!(
-            paragon_core::game::items::drop_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000),
-            none
-        );
-        assert_eq!(
-            paragon_core::game::items::equip_item_gui(&mut f.game, 0x7FFF_0001, 0x7FFF_0000, 255),
-            none
-        );
-        assert_eq!((none.sound_row, none.flash_full), (None, false));
-    }
-
-    use paragon_core::gui::panels::item_list::{ItemFilter, refresh};
 
     /// Two swords (slot mask 1, the main hand) and a shield (mask 2, the off hand alone).
-    fn armoury() -> Vec<paragon_core::gui::tree::ItemView> {
-        let with = |id, slots| paragon_core::gui::tree::ItemView {
+    fn armoury() -> Vec<ItemView> {
+        items([1, 2, 1], |id, slots| ItemView {
             id,
             slots,
             ..Default::default()
-        };
-        vec![with(1, 1), with(2, 2), with(3, 1)]
-    }
-
-    /// A list as the screen builds it from the tree's one category (gui.rs, the backpack's and the store's).
-    fn listed(t: &paragon_core::gui::tree::Tree) -> Vec<u32> {
-        refresh(armoury(), ItemFilter::from_key(t.category), &[], 0, false)
-            .iter()
-            .map(|i| i.id)
-            .collect::<Vec<_>>()
-    }
-
-    /// 0x00729A63: AL = 1 on every path; the message is handled.
-    #[test]
-    fn set_item_list_filter_is_always_handled() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        assert!(handle_message_set_item_list_filter_message(&mut t, 1));
-        assert!(handle_message_set_item_list_filter_message(&mut t, 0));
-        assert!(handle_message_set_item_list_filter_message(&mut t, 42));
-    }
-
-    /// 0x00729A1A..0x00729A27: the key is the backpack view's filter; its list holds only what that filter accepts.
-    #[test]
-    fn set_item_list_filter_filters_the_backpack_by_the_key() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        handle_message_set_item_list_filter_message(&mut t, 2);
-        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Armour);
-        assert_eq!(listed(&t), [2]);
-    }
-
-    /// 0x00729A46..0x00729A53: the same key is the store view's filter, the same filter as the backpack's.
-    #[test]
-    fn set_item_list_filter_gives_the_store_the_backpacks_filter() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        handle_message_set_item_list_filter_message(&mut t, 1);
-        // One category is read by both lists: the store's filter is the backpack's.
-        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::Weapons);
-        let mut ids = listed(&t);
-        ids.sort();
-        assert_eq!(ids, [1, 3]);
-    }
-
-    /// SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed again.
-    #[test]
-    fn set_item_list_filter_with_an_unknown_key_lists_everything() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        handle_message_set_item_list_filter_message(&mut t, 2);
-        handle_message_set_item_list_filter_message(&mut t, 42);
-        assert_eq!(ItemFilter::from_key(t.category), ItemFilter::All);
-        assert_eq!(listed(&t).len(), 3);
-    }
-
-    /// The filter is set, not combined: the last tab chosen is the one shown.
-    #[test]
-    fn set_item_list_filter_replaces_the_earlier_key() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        handle_message_set_item_list_filter_message(&mut t, 1);
-        handle_message_set_item_list_filter_message(&mut t, 2);
-        assert_eq!(t.category, 2);
-        assert_eq!(listed(&t), [2]);
+        })
     }
 
     /// Three items named "b", "c", "a" (ids 1, 2, 3), in the location's order.
-    fn named() -> Vec<paragon_core::gui::tree::ItemView> {
-        let with = |id, name: &str| paragon_core::gui::tree::ItemView {
+    fn named() -> Vec<ItemView> {
+        items(["b", "c", "a"], |id, name| ItemView {
             id,
             name: name.into(),
             ..Default::default()
-        };
-        vec![with(1, "b"), with(2, "c"), with(3, "a")]
+        })
     }
 
-    /// The backpack's list as the screen builds it, by the tree's sort.
-    fn backpack(t: &paragon_core::gui::tree::Tree) -> Vec<u32> {
-        refresh(named(), ItemFilter::All, &[], t.sort, false)
-            .iter()
-            .map(|i| i.id)
-            .collect()
+    /// A list's ids as the screen builds it from `items` by the tree's category and `sort`.
+    fn listed(items: Vec<ItemView>, filter: ItemFilter, sort: i32) -> Vec<u32> {
+        refresh(items, filter, &[], sort, false).iter().map(|i| i.id).collect()
     }
 
-    /// 0x00729AB9: AL = 1 on every path; the message is handled.
+    /// The message's keys, in order, and the category, filter and backpack list (sorted ids) they leave; each row named by
+    /// the rule it holds to.
     #[test]
-    fn set_backpack_sort_is_always_handled() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 1));
-        assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, 0));
+    fn set_item_list_filter_0x00729a00() {
+        let rows: [(&str, &[i32], ItemFilter, &[u32]); 4] = [
+            // 0x00729A1A..0x00729A27: the key is the backpack view's filter; its list holds only what that filter
+            // accepts.
+            ("the key filters the backpack", &[2], ItemFilter::Armour, &[2]),
+            // 0x00729A46..0x00729A53: the same key is the store view's filter, the same filter as the backpack's (one
+            // category is read by both lists).
+            (
+                "the store takes the backpack's filter",
+                &[1],
+                ItemFilter::Weapons,
+                &[1, 3],
+            ),
+            // SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed again.
+            ("an unknown key lists everything", &[2, 42], ItemFilter::All, &[1, 2, 3]),
+            // The filter is set, not combined: the last tab chosen is the one shown.
+            ("a key replaces the earlier key", &[1, 2], ItemFilter::Armour, &[2]),
+        ];
+        for (rule, keys, filter, ids) in rows {
+            let mut t = Tree::default();
+            for &key in keys {
+                // 0x00729A63: AL = 1 on every path; the message is handled.
+                assert!(handle_message_set_item_list_filter_message(&mut t, key), "{rule}");
+            }
+            assert_eq!(t.category, *keys.last().expect("a key"), "{rule}");
+            assert_eq!(ItemFilter::from_key(t.category), filter, "{rule}");
+            let mut backpack = listed(armoury(), ItemFilter::from_key(t.category), 0);
+            backpack.sort();
+            assert_eq!(backpack, ids, "{rule}");
+        }
+    }
+
+    /// The tree and world after the backpack sort messages of `sorts`, each answered handled (0x00729AB9: AL = 1 on
+    /// every path).
+    fn sorted(sorts: &[i32]) -> (Tree, World) {
+        let (mut t, mut w) = (Tree::default(), World::default());
+        for &sort in sorts {
+            assert!(handle_message_set_backpack_sort_message(&mut t, &mut w, sort));
+        }
+        (t, w)
     }
 
     /// 0x00729A95..0x00729A9B: the value is the party's backpack sort (`CCParty::SetBackpackSort` 0x00630380).
     #[test]
     fn set_backpack_sort_sets_the_partys_backpack_sort() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        assert_eq!(w.party_state().backpack_sort, 0);
-        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
-        assert_eq!(w.party_state().backpack_sort, 1);
+        assert_eq!(sorted(&[]).1.party_state().backpack_sort, 0);
+        assert_eq!(sorted(&[1]).1.party_state().backpack_sort, 1);
     }
 
     /// 0x00729AAB: the backpack view is rebuilt in the sort just set (1, by name).
     #[test]
     fn set_backpack_sort_rebuilds_the_backpack_in_the_new_sort() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
+        let (t, _) = sorted(&[1]);
         assert_eq!(t.sort, 1);
-        assert_eq!(backpack(&t), [3, 1, 2]);
+        assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 1, 2]);
     }
 
     /// Only the backpack view (+0xC0) is told: the store's view (+0xD0) and its list are left as they were.
     #[test]
     fn set_backpack_sort_leaves_the_stores_list_alone() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        t.store = Some(paragon_core::gui::tree::StoreView {
+        let (mut t, mut w) = sorted(&[]);
+        t.store = Some(StoreView {
             id: 9,
             items: named(),
             ..Default::default()
         });
         handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
-        let ids: Vec<u32> = t.store.as_ref().unwrap().items.iter().map(|i| i.id).collect();
+        let ids: Vec<u32> = t
+            .store
+            .as_ref()
+            .expect("the store")
+            .items
+            .iter()
+            .map(|i| i.id)
+            .collect();
         assert_eq!(ids, [1, 2, 3]);
     }
 
     /// The sort is set, not combined: the last one given is the party's and the list's.
     #[test]
     fn set_backpack_sort_replaces_the_earlier_sort() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        handle_message_set_backpack_sort_message(&mut t, &mut w, 1);
-        handle_message_set_backpack_sort_message(&mut t, &mut w, 2);
+        let (t, w) = sorted(&[1, 2]);
         assert_eq!((w.party_state().backpack_sort, t.sort), (2, 2));
     }
 
@@ -364,63 +282,40 @@ mod tests {
     /// outside 0..=2 is kept unclamped, and the list leaves it in the reversed order as it does newest first.
     #[test]
     fn set_backpack_sort_keeps_any_value_as_given() {
-        let (mut t, mut w) = (
-            paragon_core::gui::tree::Tree::default(),
-            paragon_core::world::World::default(),
-        );
-        handle_message_set_backpack_sort_message(&mut t, &mut w, 7);
+        let (t, w) = sorted(&[7]);
         assert_eq!((w.party_state().backpack_sort, t.sort), (7, 7));
-        assert_eq!(backpack(&t), [3, 2, 1]);
-        handle_message_set_backpack_sort_message(&mut t, &mut w, -1);
+        assert_eq!(listed(named(), ItemFilter::All, t.sort), [3, 2, 1]);
+        let (t, w) = sorted(&[7, -1]);
         assert_eq!((w.party_state().backpack_sort, t.sort), (-1, -1));
     }
 
-    /// The item split's invokes queued on the tree.
-    fn split_invokes(t: &paragon_core::gui::tree::Tree) -> usize {
-        t.invokes
-            .iter()
-            .filter(|i| {
-                i.movie == "popuplayer" && i.object == "PopupLayer" && i.method == "ShowItemSplitDialogFromGame"
-            })
-            .count()
-    }
-
-    /// 0x0060B9B0: AL = 1 on every path; the message is handled.
-    #[test]
-    fn show_item_split_dialog_is_always_handled() {
-        let mut t = paragon_core::gui::tree::Tree::default();
+    /// The tree after the item split's message, from a popup layer up or not; the message is handled (0x0060B9B0: AL = 1
+    /// on every path).
+    fn split(popup: bool) -> Tree {
+        let mut t = Tree {
+            popup,
+            ..Default::default()
+        };
         assert!(handle_message_show_item_split_dialog_message(&mut t));
-        assert!(handle_message_show_item_split_dialog_message(&mut t));
+        t
     }
 
     /// 0x0060B973..0x0060B983: the popup layer (Scene 0x1E) is shown when it is not up.
-    #[test]
-    fn show_item_split_dialog_brings_the_popup_layer_up() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        assert!(!t.popup);
-        handle_message_show_item_split_dialog_message(&mut t);
-        assert!(t.popup);
-    }
-
     /// 0x0060B99D..0x0060B9AA: one `PopupLayer.ShowItemSplitDialogFromGame` on the popup layer's movie, no argument.
-    #[test]
-    fn show_item_split_dialog_invokes_the_popup_layer_once_without_argument() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        handle_message_show_item_split_dialog_message(&mut t);
-        assert_eq!(t.invokes.len(), 1);
-        assert_eq!(split_invokes(&t), 1);
-        assert_eq!(t.invokes[0].argument, None);
-    }
-
     /// 0x0060B97A: a popup layer already up is not shown again; it stays up and the movie is still invoked once.
     #[test]
-    fn show_item_split_dialog_over_an_up_popup_layer_keeps_it_up_and_invokes_once() {
-        let mut t = paragon_core::gui::tree::Tree {
-            popup: true,
-            ..Default::default()
-        };
-        handle_message_show_item_split_dialog_message(&mut t);
-        assert!(t.popup);
-        assert_eq!(split_invokes(&t), 1);
+    fn show_item_split_dialog_0x0060b960_brings_the_popup_layer_up_and_invokes_it_once() {
+        for up in [false, true] {
+            let t = split(up);
+            assert!(t.popup, "up before: {up}");
+            let [invoke] = t.invokes.as_slice() else {
+                panic!("one invoke, up before: {up}")
+            };
+            assert_eq!(
+                (invoke.movie.as_str(), invoke.object.as_str(), invoke.method.as_str()),
+                ("popuplayer", "PopupLayer", "ShowItemSplitDialogFromGame")
+            );
+            assert_eq!(invoke.argument, None);
+        }
     }
 }

@@ -243,69 +243,6 @@ mod tests {
         assert!(t.up(Screen::Credits));
     }
 
-    /// EndCreditsMusic with +0x94 set: the theme `music/_menu`, and no track (it returns at 0x005BBB7B).
-    #[test]
-    fn the_credits_end_after_the_game_sets_the_menu_theme() {
-        let mut t = paragon_core::gui::tree::Tree {
-            end_credits: true,
-            ..Default::default()
-        };
-        match end_credits_music(&mut t) {
-            MusicCommand::Theme(name) => assert_eq!(name, END_CREDITS_THEME),
-            other => panic!("expected the theme, got {other:?}"),
-        }
-    }
-
-    /// EndCreditsMusic clears +0x94 (0x005BBB64): a second close of the credits asks for the track `main`.
-    #[test]
-    fn the_credits_end_clears_the_end_of_game_flag_so_the_next_end_plays_main() {
-        let mut t = paragon_core::gui::tree::Tree {
-            end_credits: true,
-            ..Default::default()
-        };
-        end_credits_music(&mut t);
-        assert!(!t.end_credits);
-        assert!(matches!(
-            end_credits_music(&mut t),
-            MusicCommand::Track { ref name, .. } if name == END_CREDITS_TRACK
-        ));
-    }
-
-    /// EndCreditsMusic without +0x94: SetTrack(`main`, 0, 0), at once and with no hand-back; no theme is set, and the
-    /// flag stays clear.
-    #[test]
-    fn the_credits_end_without_the_flag_asks_for_main_at_once_without_hand_back() {
-        let mut t = paragon_core::gui::tree::Tree::default();
-        match end_credits_music(&mut t) {
-            MusicCommand::Track {
-                name,
-                return_to_main,
-                delay,
-            } => {
-                assert_eq!(name, END_CREDITS_TRACK);
-                assert!(!return_to_main);
-                assert_eq!(delay, 0.0);
-            }
-            other => panic!("expected the track, got {other:?}"),
-        }
-        assert!(!t.end_credits);
-    }
-
-    /// EndCreditsMusic reads only +0x94: the chargen flag (+0x95, which the credits' start reads) changes nothing at the
-    /// end and is left as it is.
-    #[test]
-    fn the_credits_end_ignores_the_chargen_flag() {
-        let mut t = paragon_core::gui::tree::Tree {
-            credits_chargen: true,
-            ..Default::default()
-        };
-        assert!(matches!(
-            end_credits_music(&mut t),
-            MusicCommand::Track { ref name, .. } if name == END_CREDITS_TRACK
-        ));
-        assert!(t.credits_chargen);
-    }
-
     /// With one entry the movie calls ShowCredits(0): the base file, no chargen music; before a refresh, or past the
     /// list's end, nothing is shown (0x0064D09F).
     #[test]
@@ -325,92 +262,93 @@ mod tests {
         assert!(t.up(Screen::Credits));
     }
 
-    /// The theme a command sets, or none for any other command.
-    fn theme(c: &MusicCommand) -> Option<&str> {
+    /// A command as the theme it sets and the track it asks for (its name, hand-back flag and delay), one of them none.
+    fn parts(c: &MusicCommand) -> (Option<&str>, Option<(&str, bool, f32)>) {
         match c {
-            MusicCommand::Theme(name) => Some(name),
-            _ => None,
-        }
-    }
-
-    /// The track a command asks for, with its hand-back flag and delay, or none for any other command.
-    fn track(c: &MusicCommand) -> Option<(&str, bool, f32)> {
-        match c {
+            MusicCommand::Theme(name) => (Some(name), None),
             MusicCommand::Track {
                 name,
                 return_to_main,
                 delay,
-            } => Some((name, *return_to_main, *delay)),
-            _ => None,
+            } => (None, Some((name, *return_to_main, *delay))),
+            other => panic!("a theme or a track, not {other:?}"),
         }
     }
 
-    /// With the end-of-game flag (+0x94, tested at 0x005BBA46) the theme `music/_EndOfGameCredits` is set
-    /// (`SetTheme`, 0x005BBA6E) and no track is asked for.
+    /// `MusicController::StartCreditsMusic` 0x005BBA20 by its two flags, each row named by the rule it holds to. The start
+    /// writes no flag (it takes them by value): the end (0x005BBB00) is what clears +0x94.
     #[test]
-    fn end_of_game_credits_set_their_theme() {
-        let c = start_credits_music(true, false);
-        assert_eq!(theme(&c), Some(END_OF_GAME_CREDITS_THEME));
-        assert!(track(&c).is_none());
-    }
-
-    /// +0x94 comes first: the chargen flag (+0x95) is not looked at on that branch.
-    #[test]
-    fn end_of_game_credits_ignore_the_chargen_flag() {
-        let c = start_credits_music(true, true);
-        assert_eq!(theme(&c), Some(END_OF_GAME_CREDITS_THEME));
-        assert!(track(&c).is_none());
-    }
-
-    /// The theme is set whether or not a theme plays: the null test of +0x58 (0x005BBA79) is on the other branch alone, and
-    /// a theme command does not go through the track gate.
-    #[test]
-    fn end_of_game_credits_need_no_theme_playing() {
-        let c = start_credits_music(true, false);
-        assert!(matches!(c, MusicCommand::Theme(_)));
-        assert!(track(&c).is_none());
-    }
-
-    /// Credits opened from character creation (+0x95 set, +0x94 clear) ask for the track `chargen` at once, not handing back
-    /// to `main` (`SetTrack(name, 0, 0)` at 0x005BBAAA).
-    #[test]
-    fn chargen_credits_ask_for_the_chargen_track_at_once() {
-        let c = start_credits_music(false, true);
-        assert_eq!(track(&c), Some((CHARGEN_CREDITS_TRACK, false, 0.0)));
-        assert!(theme(&c).is_none());
-    }
-
-    /// With neither flag the track `credits_df` is asked for at once, not handing back to `main` (0x005BBAD7).
-    #[test]
-    fn other_credits_ask_for_the_default_track_at_once() {
-        let c = start_credits_music(false, false);
-        assert_eq!(track(&c), Some((DEFAULT_CREDITS_TRACK, false, 0.0)));
-        assert!(theme(&c).is_none());
-    }
-
-    /// Without +0x94 the credits ask the theme playing for their track at once (no delay); with no theme the music
-    /// controller refuses it (`PlayTrack` 0x005B70C8, core's `MusicController::play_track`).
-    #[test]
-    fn a_credits_track_is_asked_for_at_once() {
-        for chargen in [false, true] {
-            let (_, _, delay) = track(&start_credits_music(false, chargen)).expect("a track");
-            assert!(delay <= 0.0);
+    fn start_credits_music_0x005bba20() {
+        let at_once = |name| (None, Some((name, false, 0.0)));
+        for (rule, end_credits, chargen, wanted) in [
+            // With the end-of-game flag (+0x94, tested at 0x005BBA46) the theme `music/_EndOfGameCredits` is set
+            // (`SetTheme`, 0x005BBA6E) and no track is asked for. The theme is set whether or not a theme plays: the null
+            // test of +0x58 (0x005BBA79) is on the other branch alone, and a theme command does not go through the track
+            // gate.
+            (
+                "end-of-game credits set their theme",
+                true,
+                false,
+                (Some(END_OF_GAME_CREDITS_THEME), None),
+            ),
+            // +0x94 comes first: the chargen flag (+0x95) is not looked at on that branch.
+            (
+                "end-of-game credits ignore the chargen flag",
+                true,
+                true,
+                (Some(END_OF_GAME_CREDITS_THEME), None),
+            ),
+            // Credits opened from character creation (+0x95 set, +0x94 clear) ask for the track `chargen` at once, not
+            // handing back to `main` (`SetTrack(name, 0, 0)` at 0x005BBAAA).
+            (
+                "chargen credits ask for the chargen track",
+                false,
+                true,
+                at_once(CHARGEN_CREDITS_TRACK),
+            ),
+            // With neither flag the track `credits_df` is asked for at once, not handing back to `main` (0x005BBAD7).
+            // Without +0x94 the credits ask the theme playing for their track at once (no delay); with no theme the
+            // music controller refuses it (`PlayTrack` 0x005B70C8, core's `MusicController::play_track`).
+            (
+                "other credits ask for the default track",
+                false,
+                false,
+                at_once(DEFAULT_CREDITS_TRACK),
+            ),
+        ] {
+            assert_eq!(parts(&start_credits_music(end_credits, chargen)), wanted, "{rule}");
         }
     }
 
-    /// The start writes no flag: the tree's `end_credits` and `credits_chargen` are as before, and the end (0x005BBB00)
-    /// is what clears +0x94.
+    /// `MusicController::EndCreditsMusic` 0x005BBB00 from the tree's two flags: the command, and the flags it leaves.
     #[test]
-    fn starting_the_credits_music_leaves_the_flags() {
-        let tree = SharedTree::default();
-        {
-            let mut t = tree.0.lock().unwrap();
-            t.end_credits = true;
-            t.credits_chargen = true;
+    fn end_credits_music_0x005bbb00() {
+        let main = (None, Some((END_CREDITS_TRACK, false, 0.0)));
+        for (rule, end_credits, credits_chargen, wanted) in [
+            // EndCreditsMusic with +0x94 set: the theme `music/_menu`, and no track (it returns at 0x005BBB7B).
+            (
+                "after the game: the menu theme",
+                true,
+                false,
+                (Some(END_CREDITS_THEME), None),
+            ),
+            // EndCreditsMusic without +0x94: SetTrack(`main`, 0, 0), at once and with no hand-back; no theme is set, and
+            // the flag stays clear.
+            ("without the flag: main at once without hand-back", false, false, main),
+            // EndCreditsMusic reads only +0x94: the chargen flag (+0x95, which the credits' start reads) changes nothing
+            // at the end and is left as it is.
+            ("the chargen flag is ignored", false, true, main),
+        ] {
+            let mut t = paragon_core::gui::tree::Tree {
+                end_credits,
+                credits_chargen,
+                ..Default::default()
+            };
+            assert_eq!(parts(&end_credits_music(&mut t)), wanted, "{rule}");
+            // EndCreditsMusic clears +0x94 (0x005BBB64): a second close of the credits asks for the track `main`.
+            assert!(!t.end_credits, "{rule}");
+            assert_eq!(t.credits_chargen, credits_chargen, "{rule}");
+            assert_eq!(parts(&end_credits_music(&mut t)), main, "{rule}: the next end");
         }
-        let t = tree.0.lock().unwrap();
-        start_credits_music(t.end_credits, t.credits_chargen);
-        assert!(t.end_credits);
-        assert!(t.credits_chargen);
     }
 }
