@@ -623,7 +623,7 @@ mod tests {
     /// template, `Resolve` 0x005BA530) decoded to as many samples as its header says.
     #[test]
     fn a_line_of_the_mage_origin_decodes_from_its_bank() {
-        let Some(game) = crate::audio::soundbank::tests::game() else {
+        let Some(game) = crate::test_support::game() else {
             return;
         };
         let voices = InstallVoices::new(&game);

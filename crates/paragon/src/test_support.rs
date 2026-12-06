@@ -12,18 +12,19 @@ use daolib_sys::Index;
 
 use crate::movement::ground::Ground;
 
+/// The install PARAGON_GAME names, else GOG's; none where it is not there.
+pub fn game() -> Option<PathBuf> {
+    let game = std::env::var("PARAGON_GAME").map_or_else(|_| PathBuf::from(crate::GOG_INSTALL), PathBuf::from);
+    game.join("bin_ship").exists().then_some(game)
+}
+
 /// The install's index, built once per process; none where the game is not installed (the test then has nothing to read
 /// and returns).
 pub fn install() -> Option<Arc<Index>> {
     static INSTALL: OnceLock<Option<Arc<Index>>> = OnceLock::new();
     INSTALL
         .get_or_init(|| {
-            let game = std::env::var("PARAGON_GAME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
-            if !game.join("bin_ship").exists() {
-                return None;
-            }
+            let game = game()?;
             let cache = std::env::temp_dir().join("paragon-index");
             Some(Arc::new(Index::build(&game, None, Some(&cache)).expect("index")))
         })

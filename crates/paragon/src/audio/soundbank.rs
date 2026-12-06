@@ -407,16 +407,10 @@ pub fn decode_mpeg(bytes: Vec<u8>) -> Result<(Vec<i16>, u32, u16), String> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
 
-    /// The install PARAGON_GAME names, else GOG's; none where it is not there.
-    pub(crate) fn game() -> Option<PathBuf> {
-        let game = std::env::var("PARAGON_GAME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
-        game.join("bin_ship").exists().then_some(game)
-    }
+    use crate::test_support::game;
 
     #[test]
     fn the_mage_origin_main_plays_the_tower_piece_in_state_3_and_nothing_in_state_0() {

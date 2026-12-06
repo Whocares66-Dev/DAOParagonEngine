@@ -278,14 +278,8 @@ mod chargen_tests {
     use super::*;
     use crate::scripting::install_data::InstallData;
     use crate::scripting::{InstallScripts, world_of_campaign};
-    use std::path::PathBuf;
 
-    fn game() -> Option<PathBuf> {
-        let game = std::env::var("PARAGON_GAME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
-        game.join("bin_ship").exists().then_some(game)
-    }
+    use crate::test_support::game;
 
     /// The hero a creation makes, its world kept.
     fn made(c: &Chargen) -> Option<(World, std::sync::Arc<daolib_sys::Index>)> {
