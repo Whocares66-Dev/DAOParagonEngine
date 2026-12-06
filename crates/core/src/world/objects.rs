@@ -64,10 +64,6 @@ pub mod scene;
 #[cfg(test)]
 mod tests;
 
-/// A placeable's maximum health (+0x670), as SetMaxHealth keeps it (combat.rs); its health is
-/// "health" (+0x66C).
-pub const MAX_HEALTH: &str = "placeable.durability.max_health";
-
 /// What an object's `GetHeight(0)` (slot 0x1B0) answers: how far above its place `CCObject::UpdateRoom` (0x00695D70, the
 /// call at 0x00695DA5) starts the ray that finds its room. By class:
 /// - a creature (`CCCreature::GetHeight` 0x006A1A30): its appearance's height (`[+0x7B0]+0x64`, 0x006A1A6B), which

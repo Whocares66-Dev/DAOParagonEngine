@@ -4,6 +4,7 @@ use super::plot_actions::PlotActions;
 use super::script_commands::OBJECTS;
 use super::shapes::STEALTH_RADIUS;
 use super::*;
+use crate::game::combat::tests::call;
 use crate::game::commands::Location;
 use crate::game::effects::EFFECT;
 use crate::gui::GameMode;
@@ -12,12 +13,14 @@ use crate::math::Vec3;
 use crate::scripting::commands::NO_PERM_DEATH_CLEAR;
 use crate::scripting::commands::names::{
     APPLY_EFFECT_VISUAL_EFFECT, BEGIN_CONVERSATION, CHECK_LINE_OF_SIGHT_OBJECT, CHECK_LINE_OF_SIGHT_VECTOR,
-    CREATE_OBJECT, GET_PC_SPEAKER, GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY,
-    GET_VISUAL_EFFECT_LOCATION, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, LOCATION as LOCATION_COMMAND, SET_PLACEABLE_STATE,
+    CREATE_OBJECT, DIALOG_IS_AMBIENT, GET_CLUSTER_CENTER, GET_CONVERSATION_ENTRY_PARAMETER, GET_PC_SPEAKER,
+    GET_PLACEABLE_STATE, GET_PLOT_ACTION_STATE, GET_TEAM, GET_TRAP_DETECTION_DIFFICULTY, GET_VISUAL_EFFECT_LOCATION,
+    HAS_CONVERSATION, IS_LOCATION_SAFE, IS_OBJECT_HOSTILE, LOCATION as LOCATION_COMMAND, SET_PLACEABLE_STATE,
     SET_PLOT_ACTION_STATE, SET_POSITION, SET_TRAP_DETECTED,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::machine::{Op, Script};
+use crate::scripting::value::Value::{Int as I, Object as O};
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::area::creature_tree::rebuild_creature_trees;
@@ -46,15 +49,27 @@ fn object(o: u32) -> Op {
     }
 }
 
-/// Runs the instructions for `caller` and gives what they left on the stack.
-fn run(world: &mut World, caller: u32, mut ops: Vec<Op>) -> Vec<Value> {
+/// Runs the instructions for `caller` over the host's data `data` (none: the world's own) and gives what they left on the
+/// stack.
+fn run_with(
+    world: &mut World,
+    data: Option<&dyn crate::world::game::Data>,
+    caller: u32,
+    mut ops: Vec<Op>,
+) -> Vec<Value> {
     ops.push(Op::Retn);
     let script = Arc::new(Script::assemble("test", ops));
     let mut machine = Machine::default();
     machine.caller = caller;
     let mut functions = crate::scripting::delivery::functions(world);
+    functions.game.tables = data;
     machine.run(&script, &mut functions).unwrap();
     machine.stack().to_vec()
+}
+
+/// Runs the instructions for `caller` and gives what they left on the stack.
+fn run(world: &mut World, caller: u32, ops: Vec<Op>) -> Vec<Value> {
+    run_with(world, None, caller, ops)
 }
 
 fn area_with(world: &mut World) -> u32 {
@@ -100,15 +115,7 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
     let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(8.0, 9.0, 0.5));
     let far = w.add(ObjectType::Creature, "f", "f", other, Vec3::new(1.0, 2.0, 0.5));
     let rays = Rays(Default::default());
-    let run = |w: &mut World, caller: u32, ops: Vec<Op>| {
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&rays);
-        machine.run(&script, &mut f).unwrap();
-        machine.stack().to_vec()
-    };
+    let run = |w: &mut World, caller: u32, ops: Vec<Op>| run_with(w, Some(&rays), caller, ops);
     let los = |x: u32, y: u32| {
         vec![
             object(y),
@@ -117,7 +124,6 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
                 command: CHECK_LINE_OF_SIGHT_OBJECT,
                 args: 2,
             },
-            Op::Retn,
         ]
     };
     assert_eq!(run(&mut w, a, los(a, b)), [Value::Int(1)]);
@@ -139,7 +145,6 @@ fn line_of_sight_commands_cast_from_eye_to_eye() {
             command: CHECK_LINE_OF_SIGHT_VECTOR,
             args: 2,
         });
-        ops.push(Op::Retn);
         ops
     };
     let r = run(&mut w, a, vector(Vec3::new(1.0, 2.0, 0.0), Vec3::new(3.0, 4.0, 0.0)));
@@ -217,12 +222,8 @@ fn a_creature_put_inside_a_shape_lands_at_the_nearest_safe_place() {
                 command: SET_POSITION,
                 args: 3,
             },
-            Op::Retn,
         ];
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&Crate);
-        Machine::default().run(&script, &mut f).unwrap();
+        run_with(w, Some(&Crate), OBJECT_INVALID, ops);
     };
     run(&mut w, Vec3::new(5.0, 0.0, 0.0));
     assert_eq!(w.place(c).unwrap().position, Vec3::new(6.5, 0.0, 7.0));
@@ -387,6 +388,21 @@ fn create_object_0x00651a90_sets_the_script_asked_over_the_one_held() {
 /// Fixture: `OBJECT_TYPE_CREATURE`, script constant 32 (the type argument of CreateObject).
 const CREATURE_TYPE: i32 = 32;
 
+/// CreateObject's creature of the template `resref` in `area` over the host's data `data`, with no script asked.
+fn create_creature(world: &mut World, data: &dyn crate::world::game::Data, area: u32, resref: &str) -> u32 {
+    let mut f = crate::scripting::delivery::functions(world);
+    f.game.tables = Some(data);
+    crate::world::objects::create::create_object(
+        &mut f.game,
+        CREATURE_TYPE,
+        resref,
+        here(area),
+        "",
+        true,
+        NO_PERM_DEATH_CLEAR,
+    )
+}
+
 /// A creature template `wolf.utc` with its own tag and script, and nothing else.
 struct WolfTemplate;
 
@@ -416,21 +432,8 @@ fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
     let mut w = World::default();
     let area = area_with(&mut w);
     let before = w.ids().len();
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&WolfTemplate);
-    assert_eq!(
-        crate::world::objects::create::create_object(
-            &mut f.game,
-            CREATURE_TYPE,
-            "bear",
-            here(area),
-            "",
-            true,
-            NO_PERM_DEATH_CLEAR
-        ),
-        OBJECT_INVALID
-    );
-    assert_eq!(f.game.world.ids().len(), before);
+    assert_eq!(create_creature(&mut w, &WolfTemplate, area, "bear"), OBJECT_INVALID);
+    assert_eq!(w.ids().len(), before);
 }
 
 /// `CCCreature::LoadTemplate` (0x006A27B0): a utc that is there is read into the creature (slot 0x5C at 0x006A2877)
@@ -439,20 +442,10 @@ fn load_template_0x006a27b0_a_missing_utc_makes_no_creature() {
 fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&WolfTemplate);
-    let id = crate::world::objects::create::create_object(
-        &mut f.game,
-        CREATURE_TYPE,
-        "wolf",
-        here(area),
-        "",
-        true,
-        NO_PERM_DEATH_CLEAR,
-    );
-    let o = f.game.world.get(id).expect("made");
+    let id = create_creature(&mut w, &WolfTemplate, area, "wolf");
+    let o = w.get(id).expect("made");
     assert_eq!(o.kind, ObjectType::Creature);
-    let script = f.game.world.script_state(id).expect("made").script.as_str();
+    let script = w.script_state(id).expect("made").script.as_str();
     assert_eq!((o.tag.as_str(), script), ("grey_wolf", "wolf_core"));
 }
 
@@ -463,24 +456,9 @@ fn load_template_0x006a27b0_reads_the_templates_fields_into_the_creature() {
 fn load_template_0x006a27b0_keeps_the_resref_getresref_answers() {
     let mut w = World::default();
     let area = area_with(&mut w);
-    let mut f = crate::scripting::delivery::functions(&mut w);
-    f.game.tables = Some(&WolfTemplate);
-    let id = crate::world::objects::create::create_object(
-        &mut f.game,
-        CREATURE_TYPE,
-        "wolf",
-        here(area),
-        "",
-        true,
-        NO_PERM_DEATH_CLEAR,
-    );
+    let id = create_creature(&mut w, &WolfTemplate, area, "wolf");
     assert_ne!(id, OBJECT_INVALID);
-    let answer = crate::game::combat::tests::call(
-        &mut w,
-        id,
-        crate::scripting::commands::names::GET_RES_REF,
-        &[Value::Object(id)],
-    );
+    let answer = call(&mut w, id, crate::scripting::commands::names::GET_RES_REF, &[O(id)]);
     assert_eq!(answer, [Value::String("wolf".into())]);
 }
 
@@ -578,9 +556,6 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
 /// (`ForScript_HasConversation` 0x00A29F60 non-zero, pushed as 1 at 0x0065DBB8).
 #[test]
 fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::HAS_CONVERSATION;
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -594,9 +569,6 @@ fn has_conversation_0x0065db60_an_object_with_a_dialog_answers_1() {
 /// HasConversation (0x0065DB60): an object with no dialog, or an empty one, answers 0.
 #[test]
 fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::HAS_CONVERSATION;
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -609,9 +581,6 @@ fn has_conversation_0x0065db60_an_object_without_a_dialog_answers_0() {
 /// HasConversation (0x0065DB60): an id `GetObjectById` (0x005D5BE0) does not find answers 0 (the `JZ` at 0x0065DB9C).
 #[test]
 fn has_conversation_0x0065db60_no_object_answers_0() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::HAS_CONVERSATION;
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -623,9 +592,6 @@ fn has_conversation_0x0065db60_no_object_answers_0() {
 /// whatever flag they carry.
 #[test]
 fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::HAS_CONVERSATION;
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -642,10 +608,7 @@ fn has_conversation_0x0065db60_an_area_the_module_or_the_party_answers_0() {
 /// template's (`CCObject::ReadFields` 0x0069AAD0, CopyLowered at 0x0069B21F) answers 0, a set one over none 1.
 #[test]
 fn has_conversation_0x0065db60_follows_the_instance_conversation() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::HAS_CONVERSATION;
     use crate::world::area::{InstanceReactions, load_template_dialog};
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -810,21 +773,15 @@ fn create(world: &mut World, area: u32, template: &str, script: &str, active: i3
             args: 3,
         },
         Op::Const(Value::Resource(Arc::from(template))),
-        int(32),
+        int(CREATURE_TYPE),
         Op::Action {
             command: CREATE_OBJECT,
             args: 6,
         },
-        Op::Retn,
     ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = area;
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(&Templates);
-    machine.run(&script, &mut functions).unwrap();
-    let [Value::Object(made)] = machine.stack()[..] else {
-        panic!("{:?}", machine.stack())
+    let stack = run_with(world, Some(&Templates), area, ops);
+    let [Value::Object(made)] = stack[..] else {
+        panic!("{stack:?}")
     };
     made
 }
@@ -1120,8 +1077,6 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     world.set_dead_for_test(c, true);
     assert_eq!(run(&mut world, c, ops.clone())[0], Value::Int(1));
     // The host's grid has the say too: IsFree refusing a place makes it unsafe with no creature near.
-    let mut f = crate::scripting::delivery::functions(&mut world);
-    f.game.tables = Some(&Walled);
     let mut ops = location(area, 12.0, 0.0, 0.0);
     ops.push(Op::Action {
         command: IS_LOCATION_SAFE,
@@ -1132,12 +1087,7 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
         command: IS_LOCATION_SAFE,
         args: 1,
     });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    machine.caller = c;
-    machine.run(&script, &mut f).unwrap();
-    assert_eq!(machine.stack(), [Value::Int(0), Value::Int(1)]);
+    assert_eq!(run_with(&mut world, Some(&Walled), c, ops), [I(0), I(1)]);
 }
 
 /// Fixture: the creator's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game ships
@@ -1377,7 +1327,6 @@ fn no_cluster() -> Location {
 /// reads, and pushes one location: the value under the five stays.
 #[test]
 fn get_cluster_center_pops_five_and_pushes_one_location() {
-    use crate::scripting::commands::names::GET_CLUSTER_CENTER;
     let (mut world, area, me, _) = cluster_world(&[(Vec3::new(5.0, 5.0, 0.0), 1)], true);
     // No tables: the radius is 0, so the enemy is a cluster of one.
     let args = [
@@ -1746,8 +1695,6 @@ fn a_visual_effects_location_and_the_traps() {
 /// answers 0 (DAOLib dev/script_commands/aoe.md).
 #[test]
 fn aoe_flags_on_what_is_not_an_area_of_effect() {
-    use crate::game::combat::tests::call;
-    use Value::{Int as I, Object as O};
     let mut world = World::default();
     let area = area_with(&mut world);
     let chest = world.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
@@ -1760,8 +1707,6 @@ fn aoe_flags_on_what_is_not_an_area_of_effect() {
 /// which the conversation's last action or condition set and left (0x007EEDC0, 0x007F0420).
 #[test]
 fn the_conversation_globals_are_the_last_actions() {
-    use crate::game::combat::tests::call;
-    use Value::Int as I;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1779,8 +1724,6 @@ fn the_conversation_globals_are_the_last_actions() {
 /// clear before any conversation action or condition has run.
 #[test]
 fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1795,8 +1738,6 @@ fn dialog_is_ambient_0x0065dc00_pushes_the_ambient_byte_as_one_or_zero() {
 /// the flag neither cleared nor restored.
 #[test]
 fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1811,7 +1752,6 @@ fn dialog_is_ambient_0x0065dc00_leaves_the_flag_as_it_is() {
 /// `DIALOGISAMBIENT` (0x0065DC00) pops nothing: what lay on the stack stays under the one int pushed, whatever the caller.
 #[test]
 fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
-    use crate::scripting::commands::names::DIALOG_IS_AMBIENT;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1841,8 +1781,6 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
 /// conversation action or condition has run, then the last one's ScriptParameter, a negative one as it is.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1863,8 +1801,6 @@ fn get_conversation_entry_parameter_0x0065dbd0_pushes_the_last_parameter_set() {
 /// answers the same, the value neither cleared nor restored.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
-    use crate::game::combat::tests::call;
-    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -1886,7 +1822,6 @@ fn get_conversation_entry_parameter_0x0065dbd0_leaves_the_parameter_as_it_is() {
 /// one int pushed, and the caller, an object or none, does not change the answer.
 #[test]
 fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller() {
-    use crate::scripting::commands::names::GET_CONVERSATION_ENTRY_PARAMETER;
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
@@ -2050,14 +1985,8 @@ fn begin_conversation_answers_whether_the_file_opens() {
                 command: BEGIN_CONVERSATION,
                 args: 3,
             },
-            Op::Retn,
         ];
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(world);
-        functions.game.tables = Some(&data);
-        machine.run(&script, &mut functions).unwrap();
-        machine.stack().to_vec()
+        run_with(world, Some(&data), OBJECT_INVALID, ops)
     };
     assert_eq!(ask(&mut world, ""), [Value::Int(0)], "no conversation of its own");
     world.get_mut(talker).unwrap().dialog.conversation = "talker_own".into();
@@ -2079,7 +2008,6 @@ fn begin_conversation(
     target: u32,
     named: &str,
 ) -> Vec<Value> {
-    let data = Conversations(opens);
     let ops = vec![
         Op::Const(Value::Resource(Arc::from(named))),
         object(target),
@@ -2088,14 +2016,8 @@ fn begin_conversation(
             command: BEGIN_CONVERSATION,
             args: 3,
         },
-        Op::Retn,
     ];
-    let script = Arc::new(Script::assemble("test", ops));
-    let mut machine = Machine::default();
-    let mut functions = crate::scripting::delivery::functions(world);
-    functions.game.tables = Some(&data);
-    machine.run(&script, &mut functions).unwrap();
-    machine.stack().to_vec()
+    run_with(world, Some(&Conversations(opens)), OBJECT_INVALID, ops)
 }
 
 /// A live, active creature of its own conversation "own", in an area, and another creature to start it.

@@ -59,14 +59,14 @@ impl Default for PlotActions {
 }
 
 /// plotactiondefines' number in the data tables (`LoadArmyInfosFromGda` 0x006FDA30: `PUSH 0x8e` at 0x006FDA69).
-pub const PLOT_ACTION_DEFINES: i32 = 0x8E;
+const PLOT_ACTION_DEFINES: i32 = 0x8E;
 
 /// An action's count (`Health`, ArmyInfo +0x7C) as `ArmyInfo::ArmyInfo` (0x006FCBD0) makes it, before a script sets one:
 /// -1, which the bar's movie shows as no counter.
 pub const ARMY_INFO_DEFAULT_COUNT: i32 = -1;
 
 /// The number of slots the set's list is padded to (ForScript_SetPlotActionSet 0x006FDB40: `5 - size` empty entries).
-pub const PLOT_ACTION_SLOTS: usize = 5;
+const PLOT_ACTION_SLOTS: usize = 5;
 
 impl PlotActions {
     /// The engine's action list from the rows of plotactiondefines, `(ID, ActionSet)` in the merged table's row order
@@ -110,7 +110,7 @@ impl PlotActions {
     }
 
     /// `ArmyControl::FindArmyInfoById` (0x006FCA50): the action of that id in the list, the last if the table repeats one.
-    pub fn find_army_info_by_id(&self, id: i32) -> Option<usize> {
+    fn find_army_info_by_id(&self, id: i32) -> Option<usize> {
         self.table.iter().rposition(|&(i, _)| i == id)
     }
 
@@ -254,7 +254,7 @@ impl Functions<'_> {
 }
 
 /// The event type a click on a plot action sends (`HandleMessage_UsePlotActionMessage` 0x006FC480 sets +0x20 to 0x44).
-pub const USE_PLOT_ACTION: i32 = 0x44;
+const USE_PLOT_ACTION: i32 = 0x44;
 
 /// The event a click on plot action `id` sends (`ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480): made by the
 /// controlled creature (its object id, the attribute at creature+4, set at 0x006FC535), int 0 the action's id, the target
@@ -307,7 +307,7 @@ impl Functions<'_> {
     /// action's id (its +0x5C, `SetInteger(0, ..)` 0x006FC9D7) and the script, where it has one, the event's own script
     /// (+0x2C, 0x006FC9EC: where the wstring's length +0xE0 is not 0), run in place of the target's. The cooldown stays at 0
     /// afterwards, so the event is sent once.
-    pub fn update_army_cooldowns(&mut self, dt: f32) {
+    fn update_army_cooldowns(&mut self, dt: f32) {
         if self.game.world.paused() {
             return;
         }
@@ -346,6 +346,8 @@ impl Functions<'_> {
 mod tests {
     use super::*;
     use crate::math::Vec3;
+    use crate::scripting::machine::{Machine, Op, Script};
+    use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O, String as S};
 
     fn actions() -> PlotActions {
         let mut a = PlotActions::default();
@@ -471,25 +473,18 @@ mod tests {
     /// plot-action command lists the table's actions.
     #[test]
     fn set_plot_action_set_0x006fdb40_the_script_command_lists_the_loaded_table() {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions = PlotActions::default();
         w.plots_mut().actions.read_from_save(4, 1, 0, None);
         let defines = Defines(vec![(Some(4), Some(2)), (Some(8), Some(2))]);
-        let ops = vec![
-            Op::Const(I(2)),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_PLOT_ACTION_SET,
-                args: 1,
-            },
-            Op::Retn,
-        ];
-        let script = std::sync::Arc::new(Script::assemble("set", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&defines);
-        machine.run(&script, &mut f).unwrap();
+        let (ok, _) = run_action(
+            &mut w,
+            crate::scripting::commands::names::SET_PLOT_ACTION_SET,
+            1,
+            &[I(2)],
+            Some(&defines),
+        );
+        assert!(ok);
         assert_eq!(w.plots().actions.shown, [4, 0, 0, 0, 0]);
         assert!(w.plots().actions.new_set);
     }
@@ -498,25 +493,15 @@ mod tests {
     /// a non-integer on top fails the call (0xFFFFFD81 at 0x006658F4) and the set is left as it was.
     #[test]
     fn set_plot_action_set_0x006658e0_pops_one_int_and_pushes_nothing() {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value::Int as I;
-        let run = |w: &mut crate::world::World, top: crate::scripting::value::Value| {
-            let ops = vec![
-                Op::Const(I(9)),
-                Op::Const(top),
-                Op::Action {
-                    command: crate::scripting::commands::names::SET_PLOT_ACTION_SET,
-                    args: 1,
-                },
-                Op::Retn,
-            ];
-            let script = std::sync::Arc::new(Script::assemble("set", ops));
-            let mut machine = crate::scripting::machine::Machine::default();
-            let defines = Defines(vec![(Some(4), Some(2))]);
-            let mut f = crate::scripting::delivery::functions(w);
-            f.game.tables = Some(&defines);
-            let ok = machine.run(&script, &mut f).is_ok();
-            (ok, machine.stack().to_vec())
+        let defines = Defines(vec![(Some(4), Some(2))]);
+        let run = |w: &mut crate::world::World, top: Value| {
+            run_action(
+                w,
+                crate::scripting::commands::names::SET_PLOT_ACTION_SET,
+                1,
+                &[I(9), top],
+                Some(&defines),
+            )
         };
         let (mut w, _, _) = army();
         w.plots_mut().actions = PlotActions::default();
@@ -524,31 +509,94 @@ mod tests {
         assert!(ok);
         assert_eq!(stack, [I(9)]);
         assert_eq!(w.plots().actions.set, 2);
-        let (ok, _) = run(&mut w, crate::scripting::value::Value::Float(3.0));
+        let (ok, _) = run(&mut w, F(3.0));
         assert!(!ok);
         assert_eq!(w.plots().actions.set, 2);
     }
 
-    /// `SETPLOTACTIONSENABLED` (0x00665930) run over `w` with 9 under `top`: whether the call succeeded and the stack after.
-    fn run_set_plot_actions_enabled(
+    /// A plot-action command run over `w` with `pushed` on the stack, the last pushed on top, and `data` the host's tables
+    /// (none: the world's own): whether the call succeeded and the stack after.
+    fn run_action(
         w: &mut crate::world::World,
-        top: crate::scripting::value::Value,
-    ) -> (bool, Vec<crate::scripting::value::Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let ops = vec![
-            Op::Const(crate::scripting::value::Value::Int(9)),
-            Op::Const(top),
-            Op::Action {
-                command: crate::scripting::commands::names::SET_PLOT_ACTIONS_ENABLED,
-                args: 1,
-            },
-            Op::Retn,
-        ];
-        let script = std::sync::Arc::new(Script::assemble("enabled", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
+        command: u16,
+        args: u8,
+        pushed: &[Value],
+        data: Option<&dyn crate::world::game::Data>,
+    ) -> (bool, Vec<Value>) {
+        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
+        ops.push(Op::Action { command, args });
+        ops.push(Op::Retn);
+        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let mut machine = Machine::default();
         let mut f = crate::scripting::delivery::functions(w);
+        f.game.tables = data;
         let ok = machine.run(&script, &mut f).is_ok();
         (ok, machine.stack().to_vec())
+    }
+
+    /// `SETPLOTACTIONSENABLED` (0x00665930) over `w` with 9 under `top`.
+    fn run_set_plot_actions_enabled(w: &mut crate::world::World, top: Value) -> (bool, Vec<Value>) {
+        run_action(
+            w,
+            crate::scripting::commands::names::SET_PLOT_ACTIONS_ENABLED,
+            1,
+            &[I(9), top],
+            None,
+        )
+    }
+
+    /// `SETPLOTACTIONSTATE` (0x00665980) over `w` with `pushed` on the stack.
+    fn run_set_plot_action_state(w: &mut crate::world::World, pushed: &[Value]) -> (bool, Vec<Value>) {
+        run_action(
+            w,
+            crate::scripting::commands::names::SET_PLOT_ACTION_STATE,
+            2,
+            pushed,
+            None,
+        )
+    }
+
+    /// `SETPLOTACTIONCOUNT` (0x00665A50) over `w` with `pushed` on the stack.
+    fn run_set_plot_action_count(w: &mut crate::world::World, pushed: &[Value]) -> (bool, Vec<Value>) {
+        run_action(
+            w,
+            crate::scripting::commands::names::SET_PLOT_ACTION_COUNT,
+            2,
+            pushed,
+            None,
+        )
+    }
+
+    /// `GETPLOTACTIONCOUNT` (0x00665AB0) over `w` with `pushed` on the stack and `data` the host's tables.
+    fn run_get_plot_action_count(
+        w: &mut crate::world::World,
+        pushed: &[Value],
+        data: Option<&Defines>,
+    ) -> (bool, Vec<Value>) {
+        let data = data.map(|d| d as &dyn crate::world::game::Data);
+        run_action(
+            w,
+            crate::scripting::commands::names::GET_PLOT_ACTION_COUNT,
+            1,
+            pushed,
+            data,
+        )
+    }
+
+    /// `GETPLOTACTIONSTATE` (0x006659E0) over `w` with `pushed` on the stack and `data` the host's tables.
+    fn run_get_plot_action_state(
+        w: &mut crate::world::World,
+        pushed: &[Value],
+        data: Option<&Defines>,
+    ) -> (bool, Vec<Value>) {
+        let data = data.map(|d| d as &dyn crate::world::game::Data);
+        run_action(
+            w,
+            crate::scripting::commands::names::GET_PLOT_ACTION_STATE,
+            1,
+            pushed,
+            data,
+        )
     }
 
     /// 0x00665966 `SETNZ DL`, stored as the byte at 0x006FC462: any non-zero int is Enabled.
@@ -557,7 +605,7 @@ mod tests {
         for v in [1, -1, 7] {
             let (mut w, _, _) = army();
             w.plots_mut().actions.enabled = false;
-            let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(v));
+            let (ok, _) = run_set_plot_actions_enabled(&mut w, I(v));
             assert!(ok);
             assert!(w.plots().actions.enabled, "{v}");
         }
@@ -568,9 +616,9 @@ mod tests {
     fn set_plot_actions_enabled_0x00665930_zero_disables_and_back() {
         let (mut w, _, _) = army();
         assert!(w.plots().actions.enabled, "on until a script says otherwise");
-        run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
+        run_set_plot_actions_enabled(&mut w, I(0));
         assert!(!w.plots().actions.enabled);
-        run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(1));
+        run_set_plot_actions_enabled(&mut w, I(1));
         assert!(w.plots().actions.enabled);
     }
 
@@ -578,16 +626,16 @@ mod tests {
     #[test]
     fn set_plot_actions_enabled_0x00665930_pops_one_int_and_pushes_nothing() {
         let (mut w, _, _) = army();
-        let (ok, stack) = run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
+        let (ok, stack) = run_set_plot_actions_enabled(&mut w, I(0));
         assert!(ok);
-        assert_eq!(stack, [crate::scripting::value::Value::Int(9)]);
+        assert_eq!(stack, [I(9)]);
     }
 
     /// A non-integer on top fails the call (0xFFFFFD81 at 0x00665944) before anything is stored.
     #[test]
     fn set_plot_actions_enabled_0x00665930_non_int_fails_and_keeps_enabled() {
         let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Float(0.0));
+        let (ok, _) = run_set_plot_actions_enabled(&mut w, F(0.0));
         assert!(!ok);
         assert!(w.plots().actions.enabled);
     }
@@ -599,7 +647,7 @@ mod tests {
         let (mut w, _, _) = army();
         w.plots_mut().actions.set_plot_action_count(1, 3);
         let before = w.plots().actions.clone();
-        run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
+        run_set_plot_actions_enabled(&mut w, I(0));
         let a = &w.plots().actions;
         assert_eq!(a.set, before.set);
         assert_eq!(a.shown, before.shown);
@@ -622,37 +670,16 @@ mod tests {
             get(Some(&view), "ArmyControl.Enabled").flatten()
         };
         let (mut w, _, _) = army();
-        run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(0));
+        run_set_plot_actions_enabled(&mut w, I(0));
         assert_eq!(enabled(&w).as_deref(), Some("0"));
-        run_set_plot_actions_enabled(&mut w, crate::scripting::value::Value::Int(2));
+        run_set_plot_actions_enabled(&mut w, I(2));
         assert_eq!(enabled(&w).as_deref(), Some("1"));
-    }
-
-    /// `SETPLOTACTIONSTATE` (0x00665980) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
-    /// succeeded and the stack after.
-    fn run_set_plot_action_state(
-        w: &mut crate::world::World,
-        pushed: &[crate::scripting::value::Value],
-    ) -> (bool, Vec<crate::scripting::value::Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: crate::scripting::commands::names::SET_PLOT_ACTION_STATE,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("state", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::delivery::functions(w);
-        let ok = machine.run(&script, &mut f).is_ok();
-        (ok, machine.stack().to_vec())
     }
 
     /// The first int popped (0x0066598E) is the action, the second (0x006659AC) its state, handed on as (id, state)
     /// (0x006659D1-0x006659D3): the state is the action's after.
     #[test]
     fn set_plot_action_state_0x00665980_pops_the_id_then_the_state() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_state(&mut w, &[I(7), I(2)]);
         assert!(ok);
@@ -663,7 +690,6 @@ mod tests {
     /// An id the list lacks is stored nowhere (`FindArmyInfoById` null in 0x006FD150).
     #[test]
     fn set_plot_action_state_0x00665980_an_unknown_action_is_left_alone() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let before = w.plots().actions.clone();
         let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), I(9)]);
@@ -676,7 +702,6 @@ mod tests {
     /// Nothing pushed (`XOR EAX, EAX` at 0x006659D8): only the two ints are taken, the value below kept.
     #[test]
     fn set_plot_action_state_0x00665980_pushes_nothing() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, stack) = run_set_plot_action_state(&mut w, &[I(9), I(1), I(2)]);
         assert!(ok);
@@ -686,9 +711,8 @@ mod tests {
     /// A non-int first (on top) fails the call (0xFFFFFD81 at 0x00665997) and sets nothing.
     #[test]
     fn set_plot_action_state_0x00665980_a_non_int_id_fails() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), crate::scripting::value::Value::Float(2.0)]);
+        let (ok, _) = run_set_plot_action_state(&mut w, &[I(1), F(2.0)]);
         assert!(!ok);
         assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
     }
@@ -696,9 +720,8 @@ mod tests {
     /// A non-int state fails the call (the `JZ` at 0x006659B3) and the action's state is left.
     #[test]
     fn set_plot_action_state_0x00665980_a_non_int_state_fails() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_state(&mut w, &[crate::scripting::value::Value::Float(1.0), I(2)]);
+        let (ok, _) = run_set_plot_action_state(&mut w, &[F(1.0), I(2)]);
         assert!(!ok);
         assert_eq!(w.plots().actions.get_plot_action_state(2), 0);
         assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
@@ -708,7 +731,6 @@ mod tests {
     /// empties the slot.
     #[test]
     fn set_plot_action_state_0x00665980_raises_and_hides_on_the_shown_list() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         run_set_plot_action_state(&mut w, &[I(1), I(2)]);
         assert_eq!(w.plots().actions.shown, [1, 2, 0, 0, 0]);
@@ -717,31 +739,10 @@ mod tests {
         assert_eq!(w.plots().actions.shown, [1, 0, 0, 0, 0]);
     }
 
-    /// `SETPLOTACTIONCOUNT` (0x00665A50) run over `w` with `pushed` on the stack, the last pushed on top: whether the call
-    /// succeeded and the stack after.
-    fn run_set_plot_action_count(
-        w: &mut crate::world::World,
-        pushed: &[crate::scripting::value::Value],
-    ) -> (bool, Vec<crate::scripting::value::Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: crate::scripting::commands::names::SET_PLOT_ACTION_COUNT,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("count", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::delivery::functions(w);
-        let ok = machine.run(&script, &mut f).is_ok();
-        (ok, machine.stack().to_vec())
-    }
-
     /// The first int popped (0x00665A5E) is the action, the second (0x00665A7C) its count, handed on as (id, count)
     /// (0x00665AA1-0x00665AA3): the count is the action's after, 0 and negatives too.
     #[test]
     fn set_plot_action_count_0x00665a50_pops_the_id_then_the_count() {
-        use crate::scripting::value::Value::Int as I;
         for count in [4, 0, -2] {
             let (mut w, _, _) = army();
             let (ok, _) = run_set_plot_action_count(&mut w, &[I(count), I(2)]);
@@ -760,7 +761,6 @@ mod tests {
     /// An id the list lacks stores nothing (`FindArmyInfoById` null in 0x006FD050): its count still answers 0.
     #[test]
     fn set_plot_action_count_0x00665a50_an_unknown_action_is_left_alone() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, _) = run_set_plot_action_count(&mut w, &[I(5), I(9)]);
         assert!(ok);
@@ -771,7 +771,6 @@ mod tests {
     /// Nothing pushed (`XOR EAX, EAX` at 0x00665AA8): only the two ints are taken, the value below kept.
     #[test]
     fn set_plot_action_count_0x00665a50_pushes_nothing() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, stack) = run_set_plot_action_count(&mut w, &[I(9), I(3), I(2)]);
         assert!(ok);
@@ -781,9 +780,8 @@ mod tests {
     /// A non-int id (on top) fails the call (0xFFFFFD81 at 0x00665A67) and stores no count.
     #[test]
     fn set_plot_action_count_0x00665a50_a_non_int_id_fails() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_count(&mut w, &[I(3), crate::scripting::value::Value::Float(2.0)]);
+        let (ok, _) = run_set_plot_action_count(&mut w, &[I(3), F(2.0)]);
         assert!(!ok);
         assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
     }
@@ -791,9 +789,8 @@ mod tests {
     /// A non-int count fails the call (the `JZ` at 0x00665A83) and the action's count is left.
     #[test]
     fn set_plot_action_count_0x00665a50_a_non_int_count_fails() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let (ok, _) = run_set_plot_action_count(&mut w, &[crate::scripting::value::Value::Float(3.0), I(2)]);
+        let (ok, _) = run_set_plot_action_count(&mut w, &[F(3.0), I(2)]);
         assert!(!ok);
         assert_eq!(w.plots().actions.get_plot_action_count(2), ARMY_INFO_DEFAULT_COUNT);
     }
@@ -801,7 +798,6 @@ mod tests {
     /// 0x006FD050 writes the count alone: the states, Updated, the shown list and the set are as they were.
     #[test]
     fn set_plot_action_count_0x00665a50_touches_only_the_count() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let before = w.plots().actions.clone();
         run_set_plot_action_count(&mut w, &[I(6), I(1)]);
@@ -937,35 +933,10 @@ mod tests {
         assert_eq!(a.set, before.set);
     }
 
-    /// `GETPLOTACTIONCOUNT` (0x00665AB0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
-    /// host's tables: whether the call succeeded and the stack after.
-    fn run_get_plot_action_count(
-        w: &mut crate::world::World,
-        pushed: &[crate::scripting::value::Value],
-        data: Option<&Defines>,
-    ) -> (bool, Vec<crate::scripting::value::Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: crate::scripting::commands::names::GET_PLOT_ACTION_COUNT,
-            args: 1,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("get_count", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::delivery::functions(w);
-        if let Some(d) = data {
-            f.game.tables = Some(d);
-        }
-        let ok = machine.run(&script, &mut f).is_ok();
-        (ok, machine.stack().to_vec())
-    }
-
     /// One int popped (0x00665ABF), the action's count pushed (0x00665AFA) over the value below: what SetPlotActionCount
     /// stored, 0 and negatives too.
     #[test]
     fn get_plot_action_count_0x00665ab0_pushes_the_stored_count() {
-        use crate::scripting::value::Value::Int as I;
         for count in [5, 0, -3] {
             let (mut w, _, _) = army();
             w.plots_mut().actions.set_plot_action_count(2, count);
@@ -978,7 +949,6 @@ mod tests {
     /// An action of the list no script gave a count answers the constructor's (0x006FCBD0), -1.
     #[test]
     fn get_plot_action_count_0x00665ab0_an_unset_action_answers_the_default() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, stack) = run_get_plot_action_count(&mut w, &[I(2)], None);
         assert!(ok);
@@ -988,7 +958,6 @@ mod tests {
     /// An id the list lacks answers 0 (`FindArmyInfoById` 0x006FCA50 null in 0x006FD080), a count stored for it or not.
     #[test]
     fn get_plot_action_count_0x00665ab0_an_unknown_action_answers_0() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions.counts.insert(9, 4);
         let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9)], None);
@@ -999,10 +968,9 @@ mod tests {
     /// A non-int fails the call (0xFFFFFD81 at 0x00665AC8) and no count is pushed.
     #[test]
     fn get_plot_action_count_0x00665ab0_a_non_int_fails_and_pushes_nothing() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions.set_plot_action_count(1, 6);
-        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), crate::scripting::value::Value::Float(1.0)], None);
+        let (ok, stack) = run_get_plot_action_count(&mut w, &[I(9), F(1.0)], None);
         assert!(!ok);
         assert!(!stack.contains(&I(6)));
         assert!(!stack.contains(&I(ARMY_INFO_DEFAULT_COUNT)));
@@ -1012,7 +980,6 @@ mod tests {
     /// an action that table defines is found and its count answered.
     #[test]
     fn get_plot_action_count_0x00665ab0_reads_the_loaded_table() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions = PlotActions::default();
         w.plots_mut().actions.read_from_save(4, 1, 8, None);
@@ -1022,35 +989,10 @@ mod tests {
         assert_eq!(stack, [I(8)]);
     }
 
-    /// `GETPLOTACTIONSTATE` (0x006659E0) run over `w` with `pushed` on the stack, the last pushed on top, and `data` the
-    /// host's tables: whether the call succeeded and the stack after.
-    fn run_get_plot_action_state(
-        w: &mut crate::world::World,
-        pushed: &[crate::scripting::value::Value],
-        data: Option<&Defines>,
-    ) -> (bool, Vec<crate::scripting::value::Value>) {
-        use crate::scripting::machine::{Op, Script};
-        let mut ops: Vec<Op> = pushed.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: crate::scripting::commands::names::GET_PLOT_ACTION_STATE,
-            args: 1,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("get", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
-        let mut f = crate::scripting::delivery::functions(w);
-        if let Some(d) = data {
-            f.game.tables = Some(d);
-        }
-        let ok = machine.run(&script, &mut f).is_ok();
-        (ok, machine.stack().to_vec())
-    }
-
     /// One int popped (0x006659EF), the action's state pushed (0x00665A2A) over the value below: what SetPlotActionState
     /// stored, 0 and negatives too.
     #[test]
     fn get_plot_action_state_0x006659e0_pushes_the_stored_state() {
-        use crate::scripting::value::Value::Int as I;
         for state in [1, 7, -3, 0] {
             let (mut w, _, _) = army();
             w.plots_mut().actions.set_state(2, state);
@@ -1063,7 +1005,6 @@ mod tests {
     /// An action of the list no script set answers the constructor's state, 0.
     #[test]
     fn get_plot_action_state_0x006659e0_an_unset_action_answers_0() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         let (ok, stack) = run_get_plot_action_state(&mut w, &[I(2)], None);
         assert!(ok);
@@ -1073,7 +1014,6 @@ mod tests {
     /// An id the list lacks answers 0 (`FindArmyInfoById` 0x006FCA50 null in 0x006FD020), a state stored for it or not.
     #[test]
     fn get_plot_action_state_0x006659e0_an_unknown_action_answers_0() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions.states.insert(9, 4);
         let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9)], None);
@@ -1124,9 +1064,8 @@ mod tests {
     /// A non-int fails the call (0xFFFFFD81 at 0x006659F8) and nothing is pushed.
     #[test]
     fn get_plot_action_state_0x006659e0_a_non_int_fails_and_pushes_nothing() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
-        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9), crate::scripting::value::Value::Float(1.0)], None);
+        let (ok, stack) = run_get_plot_action_state(&mut w, &[I(9), F(1.0)], None);
         assert!(!ok);
         assert!(!stack.contains(&I(1)));
         assert!(stack.len() <= 2);
@@ -1136,7 +1075,6 @@ mod tests {
     /// an action that table defines is found and its state answered.
     #[test]
     fn get_plot_action_state_0x006659e0_reads_the_loaded_table() {
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, _) = army();
         w.plots_mut().actions = PlotActions::default();
         w.plots_mut().actions.read_from_save(4, 3, 0, None);
@@ -1272,8 +1210,6 @@ mod tests {
     /// GetPlotActionCount of an action no script touched answers the constructor's -1.
     #[test]
     fn load_army_infos_from_gda_0x006fda30_the_scripts_see_the_loaded_list() {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let (mut w, _, target) = army();
         w.plots_mut().actions = PlotActions::default();
         let defines = Defines(vec![(Some(4), Some(1))]);
@@ -1293,7 +1229,7 @@ mod tests {
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("count", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
+        let mut machine = Machine::default();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&defines);
         machine.run(&script, &mut f).unwrap();
@@ -1515,8 +1451,6 @@ mod tests {
     /// the popped object as its target (+0xC8).
     #[test]
     fn set_plot_action_cooldown_0x006fcf40_the_caller_is_the_scripts() {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, hero, target) = army();
         let ops = vec![
             Op::Const(S("named".into())),
@@ -1531,7 +1465,7 @@ mod tests {
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("caller", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
+        let mut machine = Machine::default();
         machine.caller = hero;
         let mut f = crate::scripting::delivery::functions(&mut w);
         machine.run(&script, &mut f).unwrap();
@@ -1544,7 +1478,6 @@ mod tests {
     /// target and the script (0x00665B5D-0x00665BD7), and pushes nothing (`XOR EAX,EAX` at 0x00665C53).
     #[test]
     fn set_plot_action_cooldown_0x00665b20_pops_five_and_pushes_nothing() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, hero, target) = army();
         let left = crate::test_support::call(
             &mut w,
@@ -1564,7 +1497,6 @@ mod tests {
     /// 0x00665BB8, and the value under the four arguments is left on the stack.
     #[test]
     fn set_plot_action_cooldown_0x00665b20_four_arguments_leave_the_stack_below() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, hero, target) = army();
         let left = crate::test_support::call_counted(
             &mut w,
@@ -1582,7 +1514,6 @@ mod tests {
     /// An empty fifth argument is popped and stored as the empty script, the same as a call of four.
     #[test]
     fn set_plot_action_cooldown_0x00665b20_an_empty_script_is_none() {
-        use crate::scripting::value::Value::{Float as F, Int as I, Object as O, String as S};
         let (mut w, hero, target) = army();
         let left = crate::test_support::call(
             &mut w,
@@ -1597,8 +1528,6 @@ mod tests {
     /// Each failed pop jumps to 0x00665BF1 (-639): a value of the wrong type fails the script and sets no cooldown.
     #[test]
     fn set_plot_action_cooldown_0x00665b20_a_wrong_type_fails_and_sets_nothing() {
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         let (mut w, hero, target) = army();
         // The seconds given as an int: StackPopFloat (0x00665B7B) fails.
         let ops = vec![
@@ -1614,7 +1543,7 @@ mod tests {
             Op::Retn,
         ];
         let script = std::sync::Arc::new(Script::assemble("wrong", ops));
-        let mut machine = crate::scripting::machine::Machine::default();
+        let mut machine = Machine::default();
         machine.caller = hero;
         let result = machine.run(&script, &mut crate::scripting::delivery::functions(&mut w));
         assert!(result.is_err());
@@ -1779,8 +1708,6 @@ mod tests {
 
     /// `SetLocalInt(object, name, value)` (64).
     fn set_int(object: u32, name: &str, value: i32) -> Vec<crate::scripting::machine::Op> {
-        use crate::scripting::machine::Op;
-        use crate::scripting::value::Value::{Int as I, Object as O, String as S};
         vec![
             Op::Const(I(value)),
             Op::Const(S(name.into())),
@@ -1963,8 +1890,6 @@ mod tests {
     /// (`DeliverNow` 0x006FCA11), so an action that event's script takes off the list (state 0) keeps its time this frame.
     #[test]
     fn update_cooldowns_0x006fc7b0_reads_the_list_again_after_each_event() {
-        use crate::scripting::machine::Op;
-        use crate::scripting::value::Value::Int as I;
         let (mut w, _, target) = army();
         w.plots_mut().actions.set_state(2, 1);
         assert_eq!(w.plots().actions.shown, [1, 2, 0, 0, 0]);
