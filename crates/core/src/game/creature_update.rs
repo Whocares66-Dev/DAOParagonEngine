@@ -171,20 +171,15 @@ pub fn party_byte(world: &World, id: u32) -> bool {
     world.creature(id).is_some_and(|o| o.timers.party_byte)
 }
 
-/// The statue block's refresh of [`party_byte`] for one creature.
+/// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0), which its
+/// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
+/// or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     let on = crate::game::party::membership::in_party(world, id)
         || crate::game::party::membership::is_non_party_follower(world, id);
     if let Some(o) = world.creature_mut(id) {
         o.timers.party_byte = on;
     }
-}
-
-/// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0), which its
-/// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
-/// or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
-pub(crate) fn statue_party_byte(world: &mut World, id: u32) {
-    refresh_party_byte(world, id);
 }
 
 /// `CheckRoamDistance` (0x006A2D30, in the statue block after the threat table and the approach timer) for one creature at
@@ -263,7 +258,7 @@ pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
             continue;
         };
         if turn.statue_block {
-            statue_party_byte(world, id);
+            refresh_party_byte(world, id);
             check_roam_distance(world, id, ms);
         }
         heartbeat(world, id, ms);
@@ -334,7 +329,6 @@ pub fn ambient(
     };
     let Some(s) = world.script_state(id) else { return };
     let state = s.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-    let Some(_) = world.get(id) else { return };
     let Some(c) = world.creature_mut(id) else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
@@ -1896,7 +1890,7 @@ mod tests {
         }
         crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
         crate::ai::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
-            statue_party_byte(w, id);
+            refresh_party_byte(w, id);
             check_roam_distance(w, id, 1000.0);
             heartbeat(w, id, 1000.0);
         });

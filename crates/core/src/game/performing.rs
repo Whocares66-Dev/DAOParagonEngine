@@ -174,7 +174,7 @@ impl<N: Copy> ClipCache<N> {
         self.get(row).is_some()
     }
 
-    /// A row's clip for the arrangement now (a row loaded, or given by the host).
+    /// A row's clip for the arrangement now (a row loaded, `load_row`, or given by the host).
     pub fn insert(&mut self, row: i32, clip: (N, f32)) {
         self.insert_for(self.trees.stamp(), row, clip);
     }
@@ -184,11 +184,6 @@ impl<N: Copy> ClipCache<N> {
     pub fn insert_for(&mut self, stamp: u64, row: i32, clip: (N, f32)) {
         self.known.insert(row);
         self.rows.insert((row, stamp), clip);
-    }
-
-    /// A row found for the order now (`load_row`).
-    pub fn insert_loaded(&mut self, row: i32, clip: (N, f32)) {
-        self.insert(row, clip);
     }
 
     /// A clip made from a file, for whatever rows find that file.
@@ -264,19 +259,19 @@ pub fn stance_step(seconds: f32) -> f32 {
 }
 
 /// anim_combat 100 `enter`, the draw's animation (`DrawOrSheathe` 0x007A26E0: `CMP EBP, 0x64` at 0x007A28EF).
-pub const DRAW_ANIMATION: i32 = 100;
+const DRAW_ANIMATION: i32 = 100;
 /// anim_combat 101 `exit`, the sheathe's animation (`CMP EBP, 0x65` at 0x007A28F9).
-pub const SHEATHE_ANIMATION: i32 = 101;
+const SHEATHE_ANIMATION: i32 = 101;
 /// anim_combat 177 `quick_enter`, the draw's animation while the combat state is set (`MOV EBP, 0xB1` at 0x007A281C).
 pub const QUICK_DRAW_ANIMATION: i32 = 177;
 /// anim_combat 178 `quick_exit`, the sheathe's animation while the combat state is set (`MOV EBP, 0xB2` at 0x007A2828).
-pub const QUICK_SHEATHE_ANIMATION: i32 = 178;
+const QUICK_SHEATHE_ANIMATION: i32 = 178;
 /// What the unarmed draw is above the draw (`LEA EBX, [EBP + 0xA]` at 0x007A28F4): anim_combat 110 `unarmed_enter`.
-pub const UNARMED_OFFSET: i32 = 10;
+const UNARMED_OFFSET: i32 = 10;
 /// anim_combat 110 `unarmed_enter`, played for a draw the creature has no clip for (0x007A28F4).
-pub const UNARMED_DRAW_ANIMATION: i32 = DRAW_ANIMATION + UNARMED_OFFSET;
+const UNARMED_DRAW_ANIMATION: i32 = DRAW_ANIMATION + UNARMED_OFFSET;
 /// anim_combat 111 `unarmed_exit`, played for a sheathe the creature has no clip for (`MOV EBX, 0x6F` at 0x007A28FE).
-pub const UNARMED_SHEATHE_ANIMATION: i32 = 111;
+const UNARMED_SHEATHE_ANIMATION: i32 = 111;
 
 /// Sub-action 48's skip (`DrawOrSheathe` 0x007A26E0, at 0x007A273A): flag 0 of its data set and the combat state 1
 /// (`IsInCombat`, 0x006A2580) end it at once.
@@ -332,12 +327,6 @@ pub fn combat_trees_asked_by(row: i32) -> Option<bool> {
         101 | 111 => Some(false),
         _ => None,
     }
-}
-
-/// A Sheathing command's delay (int 1, ms) in seconds, 0 for none: its wait's (sub-action 36, `Commands::SheathingStart`
-/// 0x007429F0), a negative one no time (`SubAction::RemainingMs` 0x007A1AE0 answers 0 for a Length not above 0).
-pub fn sheathing_wait(command: &CommandData) -> f32 {
-    command.ints.get(1).copied().unwrap_or(0).max(0) as f32 / 1000.0
 }
 
 /// A Sheathing command's asked state (int 0 of 0 sheathes, 1 draws, any other toggles), `was` the state now.
@@ -428,7 +417,7 @@ pub fn finished_animation_ends_stance(
 
 /// The weight a finished row is left at: the 0.0 `CCObject::FadeOutFinishedAnimation` hands `SetWeightById` (the `FLDZ` at
 /// 0x00694EB4).
-pub const FINISHED_WEIGHT: f32 = 0.0;
+const FINISHED_WEIGHT: f32 = 0.0;
 
 /// `CCObject::FadeOutFinishedAnimation` (0x00694E90, the object's slot 0xD0, which Done 0x00696C50 calls for a row its tree
 /// flags override or additive): `tween` is the weight tween of the finished row's clip (`AnimationEvent::GetAnimationId`
@@ -454,12 +443,12 @@ pub fn fade_out_finished_animation(tween: &mut crate::animation::clip_set::Weigh
 /// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
 /// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
 /// `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and stops the clip.
-pub const OVERRIDE_WEIGHT: f32 = 1.0;
-pub const OVERRIDE_RISE: f32 = 0.20;
+const OVERRIDE_WEIGHT: f32 = 1.0;
+const OVERRIDE_RISE: f32 = 0.20;
 /// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, so 1/3 s: a blend is the weight's change a second
 /// (`WeightTween::SetLinear` 0x00815130 sets the rate to blend / |target - weight|, `Update` 0x008151F0 takes it up over the time
 /// stepped), as for the flinch's 5.0, 0.2 s.
-pub const UPPER_RISE: f32 = 1.0 / 3.0;
+const UPPER_RISE: f32 = 1.0 / 3.0;
 
 /// The weight of a layer `t` seconds after it began (`upper`: the equip overlay's rise, else the flinch's): it rises over the blend
 /// it was played at and holds to the clip's end.
@@ -649,7 +638,7 @@ pub fn runs<P: Copy + Into<Vec3>>(flag: bool, fighting: bool, start: Vec3, goal:
 /// on the ground (`MOVAPS` of +0x60 and +0x30 at 0x00A62E50, not the first and last waypoints), or the squares of
 /// the waypoint legs' ground lengths summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg
 /// added and tested in turn.
-pub fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], limit: f32) -> bool {
+fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], limit: f32) -> bool {
     let n = path.len();
     if n >= 5 {
         return true;
@@ -678,11 +667,11 @@ pub fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], l
 /// A man's size, which the band distance takes a creature's over (the float at 0x00C33B10, `FDIV` at 0x006171BA): made at
 /// start-up (0x00AD06E0) as the root of the double at 0x00B03C18 (the float 3.5525 widened) rounded to a float,
 /// 1.8848077 (0x3FF14161), not the 1.8848 its square was written from.
-pub const MAN_SIZE: f32 = 1.884_807_7;
+const MAN_SIZE: f32 = 1.884_807_7;
 
 /// The band distance's factor for a creature's size over a man's (0x006170F0, [`MAN_SIZE`]; DAOLib dev/PARTY.md): x1.5
 /// under 0.7, x0.5 over 2, none for no size.
-pub fn size_factor(size: f32) -> f32 {
+fn size_factor(size: f32) -> f32 {
     if size <= 1e-6 {
         return 1.0;
     }
@@ -702,7 +691,7 @@ pub fn size_factor(size: f32) -> f32 {
 /// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
 /// `GameMode::Enter` 0x00694B99; each a float store of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due on the first call that takes time.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct BandCountdown(f32);
+struct BandCountdown(f32);
 
 impl BandCountdown {
     /// One `LodManager::Update` call with `dt` seconds: whether the pass is due now (the timer then reloads).
@@ -773,12 +762,12 @@ impl ChunkOrigin {
 /// The band distance of an object not measured (`LodManager::BandDistance` 0x006170F0's start, the float 1000.0 at
 /// 0x00ADDCB0): one in no area or another area than the controlled creature's, or with no model. It is returned as it is,
 /// no factor on it (the jumps to 0x00617257).
-pub const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
+const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
 
 /// The factor on a dead creature's band distance where it is not an active party member (the double 1.2 at 0x00AFEBC0,
 /// 0x00617229): a double, so the float distance is multiplied by 1.2 as a double has it and the product stored as a float
 /// (`FMUL double ptr`, `FSTP float ptr` 0x0061722F), which is not always the float product by the float 1.2.
-pub const DEAD_BAND_FACTOR: f64 = 1.2;
+const DEAD_BAND_FACTOR: f64 = 1.2;
 
 /// `LodManager::BandDistance` 0x006170F0, an object's distance for the band pass from the pass's point `eye`
 /// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and `AnimBase::GetPosition`
@@ -822,16 +811,16 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
 
 /// What an object adds to a band's tally (`CCObject` +0x244): 1.0, the `FLD1` the constructor stores (`CCObject::CCObject`
 /// 0x00699670, at 0x00699A8F); only the copy constructor writes it after (0x00751959, the source's value).
-pub const OBJECT_BAND_COST: f32 = 1.0;
+const OBJECT_BAND_COST: f32 = 1.0;
 
 /// Each of bands 0 to 2's cap on its tally (`LodBand` +8, `SetBandEdge` 0x00616FF0's third argument), the same in every mode
 /// (`GameMode::SetLodBandEdges` 0x006942E0, `GameModeCutscene::SetLodBandEdges` 0x00691E70): the float 10.0 at 0x00AE72F8
 /// for bands 0 and 2, 0 for band 1 (`FLDZ` at 0x006942FC and 0x00691E92). Band 3 has none (0x00618528).
-pub const BAND_CAP: [f32; 3] = [10.0, 0.0, 10.0];
+const BAND_CAP: [f32; 3] = [10.0, 0.0, 10.0];
 
 /// The outermost band, which has no cap: the band `UpdateObjectBand` (0x00618A90) puts an object beyond band 2's outer edge
 /// in (`PutInBand(.., 3, ..)`), and the one `PutInBand` (0x006184E0) takes any object in (`CMP EBX, 0x3` at 0x00618528).
-pub const FAR_BAND: i32 = 3;
+const FAR_BAND: i32 = 3;
 
 /// What a band pass needs of the frame.
 #[derive(Clone, Copy, Debug)]
@@ -990,7 +979,7 @@ impl LodManager {
     /// distance and the model's band, then `PutInBand`), the processed ones removed; with a budget the tick count is read
     /// after each entry and the work stops, there and in the queues after it, once more than `budget_ms` have passed since
     /// the call began. What is left waits for the next update.
-    pub fn classify_distances_timed(
+    fn classify_distances_timed(
         &mut self,
         game: &mut crate::game::Game<'_>,
         cx: PassContext,
@@ -2499,7 +2488,7 @@ mod tests {
         let mut trees = TreeSet::default();
         trees.add("a");
         cache.follow(&trees, |_, _| None);
-        cache.insert_loaded(250, (5u32, 2.1));
+        cache.insert(250, (5u32, 2.1));
         cache.insert_file("a.250.ani", (5, 2.1));
         assert_eq!(cache.get(&250), Some(&(5, 2.1)));
         trees.add("b");

@@ -279,7 +279,7 @@ pub(crate) fn load_row_with(
     if from == Tree::Own
         && let Some(&made) = performer.clips.file_clip(&file)
     {
-        performer.clips.insert_loaded(row, made);
+        performer.clips.insert(row, made);
         return Some(made);
     }
     let clip = paragon_data::animation_clips::read_clip(install, &file).ok()?;
@@ -293,7 +293,7 @@ pub(crate) fn load_row_with(
         Tree::Lent => _ = performer.borrowed_clips.insert(row, (node, clip.length)),
         Tree::Own => {
             performer.clips.insert_file(&file, (node, clip.length));
-            performer.clips.insert_loaded(row, (node, clip.length));
+            performer.clips.insert(row, (node, clip.length));
             performer
                 .cast_events
                 .entry(row)

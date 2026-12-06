@@ -788,7 +788,7 @@ fn statue_block_with(
     }
     // V8f: the statue block (0x006BE7A9): the party byte (0x006BE7E8), the threat table (0x006BE7EE), the roam check
     // (0x006BE7FA), ClearTargetIfGone (0x006BE805), regeneration (0x006BE829), the rings (0x006BE853).
-    crate::game::creature_update::statue_party_byte(f.game.world, id);
+    crate::game::creature_update::refresh_party_byte(f.game.world, id);
     crate::game::combat::threat::threat_update(&mut f.game, id, ms);
     crate::game::creature_update::check_roam_distance(f.game.world, id, ms);
     crate::game::combat::combat_data::clear_creatures_target_if_gone(f.game.world, id);
