@@ -1313,8 +1313,8 @@ mod tests {
             0,
             Vec3::ZERO,
         );
-        w.model_levels.insert(far, MOVEMENT_SOUND_QUIET_LEVEL);
-        w.model_levels.insert(near, 2);
+        w.insert_model_level(far, MOVEMENT_SOUND_QUIET_LEVEL);
+        w.insert_model_level(near, 2);
         assert!(!should_play_movement_sound(
             "Medium",
             w.get_model_lod_level(far),

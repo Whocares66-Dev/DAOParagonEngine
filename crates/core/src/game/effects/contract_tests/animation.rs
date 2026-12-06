@@ -2357,7 +2357,7 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
         if dwarf {
             w.model_state_mut(other).unwrap().appearance = DWARF_APPEARANCE;
         }
-        w.sync_align_mut(holder).set_dwarf_offset(HELD_OFFSET);
+        w.sync_align_mut(holder).unwrap().set_dwarf_offset(HELD_OFFSET);
         let maker = if made_by_holder { holder } else { other };
         let mut e = EffectData {
             engine: DataArrays::from(Lists {
@@ -2432,7 +2432,7 @@ fn a_removed_sync_half_gives_back_what_it_took_in_order() {
         let partner = pair_creature(&mut w, Vec3::ZERO);
         set_controller_interaction_count(&mut w, holder, 0);
         w.place_mut(holder).unwrap().placement.manual = true;
-        let record = w.sync_align_mut(holder).record_mut();
+        let record = w.sync_align_mut(holder).unwrap().record_mut();
         record.creature = Some(partner);
         record.a = Some(1);
         record.b = Some(2);

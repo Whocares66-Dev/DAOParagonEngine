@@ -880,7 +880,9 @@ pub(crate) fn square_trigger(w: &mut World, area: u32) -> u32 {
 /// `world`'s game mode the running conversation's, with `creatures` its participants.
 pub(crate) fn in_conversation(world: &mut World, creatures: &[u32]) {
     world.game_mode_controller.set_mode_for_test(GameMode::Dialog);
-    world.frozen.extend(creatures.iter().copied());
+    for &c in creatures {
+        world.insert_frozen(c);
+    }
 }
 
 // The ground's rows: the short names a case row writes a point with, so that a row stays on one line.

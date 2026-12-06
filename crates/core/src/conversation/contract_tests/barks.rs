@@ -116,7 +116,7 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
     let (mut w, area) = arm_world();
     let listed = w.add(ObjectType::Creature, "l", "l", area, Vec3::ZERO);
     let stranger = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
-    w.frozen.insert(listed);
+    w.insert_frozen(listed);
     w.enter_mode(GameMode::Explore);
     // (case, the game mode, the speaker, refused)
     let cases = [
@@ -148,7 +148,7 @@ fn a_bark_line_of_a_dialogues_participant_is_refused() {
     let speaker = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
     w.switch_mode_at_once(GameMode::Explore, true);
     w.switch_mode_at_once(GameMode::Dialog, true);
-    w.frozen.insert(speaker);
+    w.insert_frozen(speaker);
     assert!(speaker_in_dialogue(&w, speaker));
     let mut during = None;
     w.leave_dialogue_with(|w| during = Some(speaker_in_dialogue(w, speaker)));
@@ -328,7 +328,7 @@ fn a_bark_line_turns_its_speaker_and_listener_to_each_other() {
         ("no speaker object", OBJECT_INVALID, listener, &[]),
     ];
     for (case, s, l, set) in cases {
-        world.look_at_writes.clear();
+        world.clear_look_at_writes();
         play_line_look_ats(&mut world, s, l);
         assert_eq!(
             crate::test_support::conversation_written(&world),
@@ -358,7 +358,7 @@ fn a_bark_lines_listener_is_its_tags_object_or_the_other_party() {
         ("no other party (a slideshow's)", "nobody", OBJECT_INVALID, None),
     ];
     for (case, tag, other, turned_to) in cases {
-        world.look_at_writes.clear();
+        world.clear_look_at_writes();
         let heard = listener_of(&world, speaker, tag, other);
         play_line_look_ats(&mut world, speaker, heard);
         let expected: Vec<(u32, Option<u32>)> =
@@ -426,7 +426,7 @@ fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
         ),
     ];
     for (case, owner, other, cleared) in cases {
-        world.look_at_writes.clear();
+        world.clear_look_at_writes();
         end_entry_look_ats(&mut world, owner, other);
         assert_eq!(
             crate::test_support::conversation_written(&world),
@@ -435,7 +435,7 @@ fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
         );
     }
     // The pair a line set is undone after it, on the owner and the other party.
-    world.look_at_writes.clear();
+    world.clear_look_at_writes();
     play_line_look_ats(&mut world, speaker, listener);
     end_entry_look_ats(&mut world, speaker, listener);
     assert_eq!(

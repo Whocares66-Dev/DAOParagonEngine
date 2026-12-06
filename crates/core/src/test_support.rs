@@ -67,10 +67,10 @@ pub(crate) fn look_at_writes<T: Clone>(
     w: &World,
     of: impl Fn(&crate::animation::looking::LookAtWrites) -> &[T],
 ) -> Vec<(u32, T)> {
-    let mut ids: Vec<u32> = w.look_at_writes.keys().copied().collect();
-    ids.sort_unstable();
-    ids.into_iter()
-        .flat_map(|id| of(&w.look_at_writes[&id]).iter().map(move |t| (id, t.clone())))
+    w.ids_holding::<crate::animation::looking::LookAtWrites>()
+        .into_iter()
+        .filter_map(|id| w.look_at_written(id).map(|l| (id, l)))
+        .flat_map(|(id, l)| of(l).iter().map(move |t| (id, t.clone())))
         .collect()
 }
 

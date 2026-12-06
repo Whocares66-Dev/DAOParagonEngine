@@ -46,7 +46,9 @@ pub fn set_animation_paused(world: &mut crate::world::World, o: u32, paused: boo
         c.animation_paused = paused;
         c.root_motion.set_paused(paused);
     }
-    let look = world.look_at(o);
+    let Some(look) = world.look_at(o) else {
+        return;
+    };
     if paused {
         look.disable();
     } else {

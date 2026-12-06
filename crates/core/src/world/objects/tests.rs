@@ -1982,13 +1982,13 @@ fn a_vfx_instant_event_plays_its_row_once_and_keeps_nothing() {
     let mut world = World::default();
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    world.model_levels.insert(c, 3);
+    world.insert_model_level(c, 3);
     {
         let mut f = crate::scripting::delivery::functions(&mut world);
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "0");
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
         assert!(f.game.world.visuals.played_once().is_empty());
-        f.game.world.model_levels.insert(c, 0);
+        f.game.world.insert_model_level(c, 0);
         crate::world::objects::script_commands::anim_event_vfx_instant(&mut f.game, c, "1514");
     }
     assert_eq!(world.visuals.played_once().len(), 1);

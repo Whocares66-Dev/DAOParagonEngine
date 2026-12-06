@@ -194,14 +194,16 @@ impl Conversation {
     /// are the mode's, so frozen.
     pub(super) fn freeze_participants(&mut self, world: &mut World) {
         self.freezes = true;
-        world.frozen.extend(self.participants.ids());
+        for id in self.participants.ids() {
+            world.insert_frozen(id);
+        }
     }
 
     /// `AddParticipant` (0x007F19E0): listed, and frozen where the conversation is the mode's.
     fn admit(&mut self, world: &mut World, id: u32) {
         self.participants.add_participant(id);
         if self.freezes {
-            world.frozen.insert(id);
+            world.insert_frozen(id);
         }
     }
 
@@ -689,7 +691,9 @@ pub fn conversation_end_look_ats(world: &mut World, participants: &[u32]) {
         if !is_creature(world, id) {
             continue;
         }
-        let look = world.look_at(id);
+        let Some(look) = world.look_at(id) else {
+            continue;
+        };
         look.release_eye_offset();
         look.set_conversation_target(None);
         look.resume();

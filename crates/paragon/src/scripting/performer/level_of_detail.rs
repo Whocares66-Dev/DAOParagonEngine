@@ -150,12 +150,12 @@ pub(in crate::scripting) fn lod_bands(
         // mode with no conversation open the player's bound objects (with one open the answer is its participant list's alone,
         // `World::frozen`, which `World::is_participant` reads itself, 0x0068CC30); in a cutscene the player's bound objects
         // (`GameModeCutscene::HasActor`).
-        let cut_bound = || playing.as_ref().map(|p| p.2.clone()).unwrap_or_default();
-        world.scene_bound = match mode {
-            GameMode::Dialog if dialogue_playing => Default::default(),
-            GameMode::Dialog | GameMode::Cutscene => cut_bound().into_iter().collect(),
-            _ => Default::default(),
+        let bound: &[u32] = match (mode, &playing) {
+            (GameMode::Dialog, _) if dialogue_playing => &[],
+            (GameMode::Dialog | GameMode::Cutscene, Some(p)) => &p.2,
+            _ => &[],
         };
+        world.set_scene_bound(bound);
         // An activation, a party join or a mode's entry asks for the pass at once (the exe's timer set to -1).
         if std::mem::take(&mut world.band_pass_due) {
             manager.ask();

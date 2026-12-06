@@ -173,8 +173,8 @@ fn a_creature_set_at_a_place_is_listed_in_the_triggers_it_stands_in() {
         assert!(crate::game::combat::aoe::listed(&p.w, c, trigger), "{case}");
         if snapped {
             assert_eq!(
-                p.w.map_icons.get(&c),
-                Some(&Some((SAFE_SPOT.x, SAFE_SPOT.y))),
+                p.w.map_icon(c).map(|icon| icon.0),
+                Some(Some((SAFE_SPOT.x, SAFE_SPOT.y))),
                 "{case}: the map icon where it landed"
             );
         }
@@ -353,10 +353,10 @@ fn a_creature_set_into_an_area_joins_its_pool() {
 #[test]
 fn a_creatures_map_icon_is_put_at_its_place() {
     let (mut w, c, _, there) = creature_in_two_areas();
-    w.map_icons.insert(c, Some((3.0, 3.0)));
+    w.map_icon_mut(c).unwrap().0 = Some((3.0, 3.0));
     class_set_location(&mut w, c, there, GIVEN, SET_LOCATION_MODE_MOVE);
-    assert_eq!(w.map_icons.get(&c), Some(&Some((GIVEN.x, GIVEN.y))));
-    let shown = w.map_icons.get_mut(&c).unwrap();
+    assert_eq!(w.map_icon(c).map(|icon| icon.0), Some(Some((GIVEN.x, GIVEN.y))));
+    let shown = &mut w.map_icon_mut(c).unwrap().0;
     let drawn = crate::gui::panels::map::update_map_icon_position(shown, (GIVEN.x, GIVEN.y), 0.1, false);
     assert_eq!(drawn, (GIVEN.x, GIVEN.y), "drawn there at once");
 }

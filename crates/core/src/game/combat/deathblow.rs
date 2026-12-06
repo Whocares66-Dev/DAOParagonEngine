@@ -203,8 +203,7 @@ pub fn deathblow_start(
     // The record's dwarf offset: 1.0 (0x0074618F, the store of the float 1.0 at the record's +0x14).
     if let Some(r) = game
         .world
-        .sync_aligns
-        .get_mut(&attacker)
+        .part_mut::<crate::animation::sync_align::SyncAlign>(attacker)
         .and_then(|s| s.record_mut_if_made())
     {
         r.dwarf_offset = 1.0;
@@ -279,9 +278,9 @@ pub fn deathblow_bind(
     let value = target_appearance
         .and_then(|row| tables.m2da_float(table, COLUMN_DWARF_OFFSET, row, ""))
         .unwrap_or(0.0);
-    world
-        .sync_align_mut(attacker)
-        .set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
+    if let Some(s) = world.sync_align_mut(attacker) {
+        s.set_dwarf_offset_from_table(attacker_appearance == Some(DWARF_APPEARANCE), value);
+    }
     if let Some(o) = world.place_mut(attacker) {
         o.placement.manual = true;
     }

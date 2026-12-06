@@ -172,7 +172,7 @@ pub(super) fn creature(w: &mut World, area: u32, group: i32, at: Vec3) -> u32 {
     ] {
         set(w, c, p, kind, v);
     }
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     c
 }
@@ -231,9 +231,9 @@ pub(super) fn world_from_tables(tables: &crate::test_support::TableRows, hero_se
 /// A creature in a conversation as one of its participants (the dialogue's frozen set), or out of it again.
 pub(super) fn talking(w: &mut World, c: u32, on: bool) {
     if on {
-        w.frozen.insert(c);
+        w.insert_frozen(c);
     } else {
-        w.frozen.remove(&c);
+        w.remove_frozen(c);
     }
 }
 
@@ -508,7 +508,7 @@ pub(super) fn leader(w: &mut World, at: Vec3) -> u32 {
     for (p, kind, v) in [(HEALTH, BASE, 100.0), (HEALTH, CURRENT, 50.0)] {
         set(w, hero, p, kind, v);
     }
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     hero
 }

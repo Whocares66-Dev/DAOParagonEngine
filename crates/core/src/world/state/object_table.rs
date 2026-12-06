@@ -23,6 +23,7 @@ use crate::world::World;
 use crate::world::objects::trigger::TriggerOutline;
 use crate::world::properties::set::CreatureProperties;
 use crate::world::state::activity::Activity;
+use crate::world::state::animation_scene::AnimationSceneParts;
 use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::movement_controller::MovementParts;
@@ -330,6 +331,7 @@ impl World {
             let parts = KindParts::take(&mut made.0.entity_mut(entity));
             let movement = MovementParts::take(&mut made.0.entity_mut(entity));
             let outline = made.0.entity_mut(entity).take::<TriggerOutline>();
+            let animation_scene = AnimationSceneParts::take(&mut made.0.entity_mut(entity));
             if let Some((
                 kind,
                 object,
@@ -374,6 +376,7 @@ impl World {
                 if let Some(outline) = outline {
                     spawned.insert(outline);
                 }
+                animation_scene.put(&mut spawned);
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;

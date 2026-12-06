@@ -194,7 +194,7 @@ fn a_deathblows_end_reverses_a_running_sync_rate() {
         let mut w = World::default();
         let a = attacker(&mut w);
         let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(1.0, 0.0, 0.0));
-        let r = w.sync_align_mut(a).record_mut();
+        let r = w.sync_align_mut(a).unwrap().record_mut();
         r.creature = Some(t);
         r.a = Some(1);
         r.b = Some(2);
@@ -761,7 +761,7 @@ fn a_dwarfs_offset_is_the_victims_rows() {
     for (case, row, target_row, kind, hand, offset) in cases {
         let mut w = World::default();
         let (a, t) = pair(&mut w, row, target_row.unwrap_or(PLAIN));
-        w.sync_align_mut(a).set_dwarf_offset(HELD);
+        w.sync_align_mut(a).unwrap().set_dwarf_offset(HELD);
         start(
             &mut w,
             a,
@@ -789,7 +789,7 @@ fn a_dwarfs_offset_is_the_victims_rows() {
         let mut w = World::default();
         let a = attacker(&mut w);
         let t = w.add(ObjectType::Creature, "target", "target", 0, Vec3::new(3.0, 0.0, 0.0));
-        w.sync_align_mut(a).set_dwarf_offset(HELD);
+        w.sync_align_mut(a).unwrap().set_dwarf_offset(HELD);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&DWARF);
         deathblow_bind(

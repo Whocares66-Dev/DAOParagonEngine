@@ -451,10 +451,10 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     if w.world_held() {
         return;
     }
+    // In ascending id order, as the sync-aligns are visited.
     let running: Vec<u32> = w
-        .sync_aligns
-        .keys()
-        .copied()
+        .sync_aligned()
+        .into_iter()
         .filter(|&id| w.sync_rate_runs(id))
         .collect();
     if running.is_empty() {

@@ -394,16 +394,21 @@ pub fn play_line_look_ats(world: &mut World, speaker: u32, listener: u32) {
     if speaker == listener || !is_creature(world, speaker) || !is_creature(world, listener) {
         return;
     }
-    world.look_at(speaker).set_conversation_target(Some(listener));
-    world.look_at(listener).set_conversation_target(Some(speaker));
+    for (me, other) in [(speaker, listener), (listener, speaker)] {
+        if let Some(look) = world.look_at(me) {
+            look.set_conversation_target(Some(other));
+        }
+    }
 }
 
 /// What `EndEntry` (0x006FF020) undoes of [`play_line_look_ats`]: the conversation look-at target cleared on the entry's
 /// owner (0x006FF10D) and on its conversation's other party (+0x2C, 0x006FF12E), each where it is a creature.
 pub fn end_entry_look_ats(world: &mut World, owner: u32, other: u32) {
     for id in [owner, other] {
-        if is_creature(world, id) {
-            world.look_at(id).set_conversation_target(None);
+        if is_creature(world, id)
+            && let Some(look) = world.look_at(id)
+        {
+            look.set_conversation_target(None);
         }
     }
 }

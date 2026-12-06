@@ -38,9 +38,8 @@ fn status_of(world: &World, loading: bool) -> Value {
     let talking = world.resource::<Dialogue>().is_playing();
     // sf-creatures: the scripts' game mode (GM_*: 2 GM_DEAD once the party is dead).
     let mode = state.game_mode_controller.mode() as i32;
-    // A conversation's participants, whose update stops (World.frozen).
-    let mut frozen: Vec<u32> = state.frozen.iter().copied().collect();
-    frozen.sort_unstable();
+    // A conversation's participants, whose update stops (`Frozen`).
+    let frozen = state.frozen_ids();
     let held = world
         .get_resource::<crate::conversation::dialogue::open_conversation::RepliesHeld>()
         .is_some_and(|h| h.0);

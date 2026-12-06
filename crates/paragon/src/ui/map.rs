@@ -372,9 +372,9 @@ pub fn map_view(
         let Some(step) = shared_map_batch_due(&mut batch.since, dt, minimap) else {
             continue;
         };
-        // The icons' places are the creatures' (`World::map_icons`, +0xD10), the build's from the last build of the frame
-        // or else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
-        let icons = told.icons.get_or_insert_with(|| world.map_icons.clone());
+        // The icons' places are the creatures' (`MapIcon`, +0xD10), the build's from the last build of the frame or
+        // else the world's, kept by [`world_map_view`]: the build reads no icon of the world's.
+        let icons = told.icons.get_or_insert_with(|| world.map_icons());
         let mut built = update_shared_map_creatures(world, &map, (pivot, look), step, scale, minimap, icons);
         batch.serial += 1;
         built.serial = batch.serial;
@@ -421,6 +421,10 @@ pub fn world_map_view(
     In(told): In<MapViewTold>,
     tree: Res<SharedTree>,
     mut state: rules::StateMut,
+    (objects, mut map_icons): (
+        Res<paragon_core::world::state::object_table::Objects>,
+        Query<&mut paragon_core::world::creature::minimap::MapIcon>,
+    ),
     install: Res<Install>,
     talks: Res<Talks>,
 ) {
@@ -430,9 +434,13 @@ pub fn world_map_view(
     if let Some((tag, cells)) = told.explored {
         state.interface.explored.insert(tag, cells);
     }
-    // The minimap's own state, kept in the world.
+    // The minimap's own state, kept on the creatures.
     if let Some(icons) = told.icons {
-        state.map_icons = icons;
+        for (id, at) in icons {
+            if let Some(mut icon) = objects.entity(id).and_then(|e| map_icons.get_mut(e).ok()) {
+                icon.0 = at;
+            }
+        }
     }
     if !told.screens_up {
         return;

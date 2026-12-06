@@ -94,7 +94,9 @@ pub(crate) fn on_revive(world: &mut World, creature: u32) {
     if world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
-    world.look_at(creature).enable(); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
+    if let Some(look) = world.look_at(creature) {
+        look.enable(); // LookAt::Enable CALL 0x006CAB00 at 0x006B369D
+    }
     crate::ai::ai_level::update_ai_level(world, creature); // JMP EDX at 0x006B36CB, slot 0x154
 }
 

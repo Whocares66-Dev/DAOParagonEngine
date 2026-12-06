@@ -341,7 +341,7 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });
     w.insert_move_direction(hero, Vec2::new(0.0, 4.0));
-    w.frozen.insert(hero);
+    w.insert_frozen(hero);
     on_game(&mut w, Some(&host), |g| {
         crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
     });

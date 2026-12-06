@@ -1262,7 +1262,7 @@ mod animation_tests {
         let rows = anim_base(vec![(20, 2, 0, 0), (21, 3, 0, 0), (22, 0, 0, 0)]);
         assert_eq!(play_row(&mut w, &rows, c, 20, -1.0), None);
         assert_eq!(play_row(&mut w, &rows, c, 21, -1.0), None);
-        let queued = &w.animation_requests[&c];
+        let queued = w.animation_requests(c).unwrap();
         assert_eq!(queued.once.len(), 1);
         assert_eq!(queued.held.len(), 1);
         assert_eq!((queued.once[0].row, queued.once[0].mode), (20, 0));
@@ -1315,7 +1315,7 @@ mod animation_tests {
         };
         assert_eq!(ask(&mut w, c, 150, true).map(|p| p.row), Some(60));
         assert_eq!(crate::test_support::look_at_resumes(&w, c), 1);
-        w.look_at_writes.clear();
+        w.clear_look_at_writes();
         assert_eq!(ask(&mut w, c, 151, true), None);
         assert_eq!(ask(&mut w, door, 150, true), None);
         assert_eq!(

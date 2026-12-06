@@ -67,12 +67,12 @@ pub struct Heard {
     pub disables_look_at: bool,
 }
 
-/// What the world's callers wrote to one creature's look-at since its last update, each kind in the order of its calls. The
-/// exe makes each call on the creature's `LookAt` itself (`CCCreature+0x768`); the look-at here is the creature's figure's,
-/// which hears the record at its next update ([`LookAt::hear`], or [`LookAt::take_writes`] where the creature is not
-/// updated). One record a creature, found by its id ([`World::look_at`]); every record is let go once heard
-/// ([`writes_heard`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the world's callers wrote to one creature's look-at since its last update, each kind in the order of its calls.
+/// The exe makes each call on the creature's `LookAt` itself (`CCCreature+0x768`); the look-at here is the creature's
+/// figure's, which hears the record at its next update ([`LookAt::hear`], or [`LookAt::take_writes`] where the creature
+/// is not updated). One record a creature, a component of its entity found by its id ([`World::look_at`]); every record
+/// is let go once heard ([`writes_heard`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct LookAtWrites {
     /// Disabled (false) and enabled (true), in the order of the calls.
     switches: Vec<bool>,
@@ -153,14 +153,19 @@ impl LookAtWrites {
 
 impl World {
     /// The record of what is written to the look-at of the creature `o` since its last update, made empty where none is
-    /// ([`LookAtWrites`]).
-    pub fn look_at(&mut self, o: u32) -> &mut LookAtWrites {
-        self.look_at_writes.entry(o).or_default()
+    /// ([`LookAtWrites`]); none for an id naming no object.
+    pub fn look_at(&mut self, o: u32) -> Option<&mut LookAtWrites> {
+        self.made_part(o, LookAtWrites::default)
     }
 
     /// What is written to the look-at of `o` since its last update, none where nothing is.
     pub fn look_at_written(&self, o: u32) -> Option<&LookAtWrites> {
-        self.look_at_writes.get(&o)
+        self.part(o)
+    }
+
+    /// Every record of writes to a look-at let go ([`writes_heard`]).
+    pub fn clear_look_at_writes(&mut self) {
+        self.remove_from_all::<LookAtWrites>();
     }
 }
 
@@ -607,5 +612,5 @@ impl LookAt {
 /// the commands' ends and each creature's record ([`LookAtWrites`]).
 pub fn writes_heard(world: &mut World) {
     world.commands_ended.clear();
-    world.look_at_writes.clear();
+    world.clear_look_at_writes();
 }

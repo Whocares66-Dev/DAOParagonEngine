@@ -594,10 +594,10 @@ fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32, u32) {
 fn paired(w: &mut World, c: u32) -> u32 {
     let area = w.place(c).unwrap().area;
     let partner = creature(w, area, 0, Vec3::new(9.0, 9.0, 0.0));
-    w.sync_align_mut(c).partner = Some(partner);
-    let r = w.sync_align_mut(c).record_mut();
+    w.sync_align_mut(c).unwrap().partner = Some(partner);
+    let r = w.sync_align_mut(c).unwrap().record_mut();
     (r.creature, r.rate) = (Some(partner), 3.0);
-    let r = w.sync_align_mut(partner).record_mut();
+    let r = w.sync_align_mut(partner).unwrap().record_mut();
     (r.creature, r.rate) = (Some(c), 3.0);
     assert!(w.sync_rate_runs(c) && w.sync_rate_runs(partner), "fixture: paired");
     partner

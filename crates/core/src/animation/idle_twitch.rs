@@ -2,8 +2,8 @@
 //! looks about. It is a countdown on the creature that runs down while it stands idle, near the party, and queues one
 //! of the five twitch rows as a PlayAnimation command when it runs out.
 //!
-//! What this holds: nothing of its own; each creature's countdown is the world's (`World::twitch_countdowns`,
-//! `CCCreature+0x7E0`).
+//! What this holds: each creature's countdown, [`TwitchCountdown`] (`CCCreature+0x7E0`), a component of the creature's
+//! entity from its first roll.
 //!
 //! What happens, in order, at a creature's twitch pass ([`update`]; `CCCreature::UpdateIdleTwitch` 0x006AB6E0):
 //! 1. A countdown is rolled where the creature has none yet (its load's) and where a command of it ended since.
@@ -24,6 +24,27 @@ use crate::game::commands::{CommandData, PLAY_ANIMATION};
 use crate::gui::GameMode;
 use crate::world::World;
 use crate::world::game::Data;
+
+/// A creature's idle twitch countdown, milliseconds (`CCCreature+0x7E0`): rolled at its first twitch pass and at every
+/// command's end, run down while it stands idle ([`update`]). A component of the creature's entity from its first roll;
+/// none before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+pub struct TwitchCountdown(pub i32);
+
+impl World {
+    /// The idle twitch countdown of the object of id `id`; none before its first roll and for an id naming no object.
+    pub fn twitch_countdown(&self, id: u32) -> Option<&TwitchCountdown> {
+        self.part(id)
+    }
+
+    /// The idle twitch countdown of the object of id `id` set to `ms`, made where it had none; nothing for an id naming
+    /// no object.
+    pub fn insert_twitch_countdown(&mut self, id: u32, ms: i32) {
+        if let Some(countdown) = self.made_part(id, || TwitchCountdown(ms)) {
+            countdown.0 = ms;
+        }
+    }
+}
 
 /// The `Value` column of `globals.gda` (the hash `CRules::GetGlobalFloat` is given at 0x006A5A42) and the rows of
 /// `IDLE_TIME_PARTY_MEMBERS_MS`, `IDLE_TIME_HOSTILES_MS`, `IDLE_TIME_FRIENDLIES_MS` and `IDLE_TIME_GUI_MS`.
@@ -195,10 +216,10 @@ const TWITCH_RANGE_SQUARED: f32 = 2500.0;
 /// while the combat trees are on and the twitch itself, which then runs as any PlayAnimation does. `rand()` is the C
 /// runtime's (`Randoms::crt_rand`), a stream of its own.
 pub fn update(world: &mut World, object: u32, party: &Party, frame: &Frame, data: &dyn Data) {
-    let mut countdown = world.twitch_countdowns.get(&object).copied();
+    let mut countdown = world.twitch_countdown(object).map(|c| c.0);
     run(world, object, party, frame, &mut countdown, data);
     if let Some(left) = countdown {
-        world.twitch_countdowns.insert(object, left);
+        world.insert_twitch_countdown(object, left);
     }
 }
 
@@ -273,8 +294,10 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
         }
         // A queued twitch disables the creature's look-at (0x006AB8CC `GetLookAt`, 0x006AB8D7 `LookAt::Disable`): it goes
         // back to neutral for the twitch. No twitch (0x006AB848), no disable.
-        if row != 0 {
-            world.look_at(object).disable();
+        if row != 0
+            && let Some(look) = world.look_at(object)
+        {
+            look.disable();
         }
     }
     // Every path out of the expired countdown reloads it last (0x006AB8E0), so its draw follows the pick's.

@@ -187,13 +187,13 @@ pub struct Released {
 /// `AddParticipant` (0x007F19E0) as the world sees it: listed, so frozen.
 pub fn admit(world: &mut crate::world::World, list: &mut Participants, id: u32) {
     list.add_participant(id);
-    world.frozen.insert(id);
+    world.insert_frozen(id);
 }
 
 /// Records erased from the list: no longer participants, so no longer frozen.
 pub fn erase(world: &mut crate::world::World, erased: &[u32]) {
-    for id in erased {
-        world.frozen.remove(id);
+    for &id in erased {
+        world.remove_frozen(id);
     }
 }
 
@@ -265,7 +265,7 @@ pub fn bind_effects(world: &mut World, scripts: &mut dyn crate::conversation::Sc
     ) {
         world.clear_all_commands_hard(object);
     }
-    world.frozen.insert(object)
+    world.insert_frozen(object)
 }
 
 /// EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86) for a creature, told to the module from the creature and delivered at once
@@ -305,7 +305,7 @@ pub fn release_effects(
 /// order (cutscene.rs `finish`: before the end script).
 pub fn let_go(world: &mut crate::world::World, r: &Released) {
     if r.froze {
-        world.frozen.remove(&r.id);
+        world.remove_frozen(r.id);
     }
     if let Some(c) = world.creature_mut(r.id) {
         c.cut_worn = None;

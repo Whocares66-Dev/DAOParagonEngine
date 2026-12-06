@@ -411,7 +411,10 @@ pub fn dont_interpolate(e: &EffectData) -> bool {
 /// offset is set where the partner is a creature (`GetCreatureById` 0x005D58C0 at 0x007C160E: any other object answers null)
 /// whose appearance row is [`crate::game::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
 pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: &EffectData) {
-    if let Some(r) = world.sync_aligns.get_mut(&holder).and_then(|s| s.record_mut_if_made()) {
+    if let Some(r) = world
+        .part_mut::<crate::animation::sync_align::SyncAlign>(holder)
+        .and_then(|s| s.record_mut_if_made())
+    {
         r.dwarf_offset = 1.0;
     }
     let other = partner(holder, e);
@@ -429,9 +432,9 @@ pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: 
             "",
         )
         .unwrap_or(0.0);
-    world
-        .sync_align_mut(holder)
-        .set_dwarf_offset_from_table(kind_three, value);
+    if let Some(s) = world.sync_align_mut(holder) {
+        s.set_dwarf_offset_from_table(kind_three, value);
+    }
 }
 
 /// A sync death shown by sub-action 51 (a deathblow's, `PlayEffectOneShotPlaced` 0x007A7290 at 0x007AB1C7): the holder bound to its
@@ -903,17 +906,17 @@ mod tests {
         w.model_state_mut(dwarf).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         // The maker of a grab on a human: back to 1.0, no table value.
         *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, human)].into();
-        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(1.0));
         // On a dwarf: the table's offset.
         *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, dwarf)].into();
-        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(offset(&w, ogre), Some(TABLE_OFFSET));
         // The victim did not make its effect: its offset is left, its partner a dwarf or not.
         *w.effects_mut(human).unwrap() = vec![effect(TYPE_GRABBED, dwarf, 1, human)].into();
-        w.sync_align_mut(human).set_dwarf_offset(HELD);
+        w.sync_align_mut(human).unwrap().set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, human, TYPE_GRABBED);
         assert_eq!(offset(&w, human), Some(HELD));
     }
@@ -1258,7 +1261,7 @@ mod tests {
         );
         w.model_state_mut(thing).unwrap().appearance = crate::game::combat::deathblow::DWARF_APPEARANCE;
         *w.effects_mut(ogre).unwrap() = vec![effect(TYPE_GRABBING, ogre, 1, thing)].into();
-        w.sync_align_mut(ogre).set_dwarf_offset(HELD);
+        w.sync_align_mut(ogre).unwrap().set_dwarf_offset(HELD);
         sync_effect_record(&mut w, &dwarf_rows, ogre, TYPE_GRABBING);
         assert_eq!(
             w.sync_align(ogre).and_then(|s| s.record()).map(|r| r.dwarf_offset),

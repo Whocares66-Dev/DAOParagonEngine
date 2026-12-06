@@ -611,7 +611,7 @@ fn a_resume_enables_an_off_look_at_and_leaves_a_returning_one() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     let mut returning = a_look_at();
-    w.look_at(c).disable();
+    w.look_at(c).unwrap().disable();
     returning.hear(&w, &hearing(c));
     crate::animation::looking::writes_heard(&mut w);
     assert_eq!(returning.mode(), LookMode::Returning);
@@ -659,19 +659,19 @@ fn a_conversation_writes_slot_1_of_its_speaker_and_listener_alone() {
     assert_eq!(look.slots()[0], Some(speaker));
     let mut other = a_look_at();
     other.take_writes(&w, bystander);
-    w.look_at(bystander).set_conversation_target(Some(speaker));
+    w.look_at(bystander).unwrap().set_conversation_target(Some(speaker));
     other.take_writes(&w, bystander);
     crate::animation::looking::writes_heard(&mut w);
 
-    w.look_at(me).release_eye_offset();
-    w.look_at(me).set_conversation_target(None);
+    w.look_at(me).unwrap().release_eye_offset();
+    w.look_at(me).unwrap().set_conversation_target(None);
     look.take_writes(&w, me);
     other.take_writes(&w, bystander);
     assert_eq!(look.slots()[0], None, "cleared at the end");
     assert_eq!(other.slots()[0], Some(speaker), "another creature's is not taken");
     crate::animation::looking::writes_heard(&mut w);
 
-    w.look_at(me).set_conversation_target(Some(me));
+    w.look_at(me).unwrap().set_conversation_target(Some(me));
     look.take_writes(&w, me);
     assert_eq!(look.slots()[0], None, "never its own target");
 }

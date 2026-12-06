@@ -145,7 +145,7 @@ pub(super) struct CutFrame<'w, 's> {
 /// and when it answers false `MarkFinished` (0x00691F40) and the mode's leave ([`finish`]); else the focus room of the
 /// camera rig's place for the scene (light.rs, the host's room tracking) and a tick of the area's sound objects
 /// (`AIUpdate`, slot 0x160, over the area's vector at +0x408: audio/ambience.rs, which runs in every mode but loading);
-/// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `World::scene_bound`. Exclusive: the
+/// the bound objects `GameModeCutscene::HasActor` (0x00691EE0) answers for are `SceneBound`. Exclusive: the
 /// step and the finish are rules over the whole world (a finish runs the end script); the app's writes are made between
 /// them, and what a finish writes to the app is queued and applied after the frame's own, in the order made.
 pub(super) fn update(world: &mut World, frame: &mut SystemState<CutFrame>) {

@@ -318,7 +318,9 @@ fn creature_set_location_tail(game: &mut Game<'_>, object: u32, area: u32, posit
         game.world.add_pooled_object(area, object);
     }
     // Its map icon is drawn at its place from now (+0x120 copied to +0xD10, 0x006B6E43).
-    if let Some(at) = game.world.place(object).map(|o| (o.position.x, o.position.y)) {
-        game.world.map_icons.insert(object, Some(at));
+    if let Some(at) = game.world.place(object).map(|o| (o.position.x, o.position.y))
+        && let Some(icon) = game.world.map_icon_mut(object)
+    {
+        icon.0 = Some(at);
     }
 }

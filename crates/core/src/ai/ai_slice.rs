@@ -1344,7 +1344,7 @@ mod tests {
         run_pass(&mut w, 16.0, false, &mut |_, _| {});
         assert_eq!(w.update_ms(in_pass, 16.0), 0.0, "the first update only sets the timer");
         // Held from here, so that only the out-of-turn call reads its timer.
-        w.frozen.insert(out_of_turn);
+        w.insert_frozen(out_of_turn);
         run_pass(
             &mut w,
             (crate::world::state::timer::DAY_MS + 250) as f32,

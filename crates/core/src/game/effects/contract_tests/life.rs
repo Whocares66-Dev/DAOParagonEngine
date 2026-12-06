@@ -893,10 +893,10 @@ fn an_invalid_effect_leaves_at_the_holders_next_update_unheard() {
     let keeper = drawn(&mut w, "keeper");
     let rejecter = drawn(&mut w, "rejecter");
     apply_by(&mut w, None, keeper, rejecter, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-    w.frozen.insert(rejecter);
+    w.insert_frozen(rejecter);
     assert!(frame(&mut w, None).is_empty());
     assert_eq!(list_of(&w, rejecter).len(), 1, "a frozen holder keeps it");
-    w.frozen.remove(&rejecter);
+    w.remove_frozen(rejecter);
     assert!(frame(&mut w, None).is_empty(), "no REMOVE_EFFECT");
     assert!(list_of(&w, rejecter).is_empty(), "dropped at its first update after");
 }
@@ -1722,10 +1722,10 @@ fn an_effect_counts_its_holders_own_time() {
     frame(&mut w, None);
     w.effects_mut(c).unwrap().push(fx(1, BARE, DURATION_TEMPORARY));
     w.clock_mut().now = 2.0;
-    w.frozen.insert(c);
+    w.insert_frozen(c);
     frame(&mut w, None);
     assert_eq!(list_of(&w, c).len(), 1, "frozen: a participant's effect waits");
-    w.frozen.clear();
+    w.clear_frozen();
     frame(&mut w, None);
     assert!(list_of(&w, c).is_empty(), "and ends at its first update after");
     let long = EffectData {

@@ -1125,11 +1125,11 @@ mod tests {
         let c = corpse(&mut w, 0);
         let partner = corpse(&mut w, 0);
         w.creature_data_mut(c).profile.combatant = 1;
-        let r = w.sync_align_mut(c).record_mut();
+        let r = w.sync_align_mut(c).unwrap().record_mut();
         r.creature = Some(partner);
         r.rate = 1.0;
         update_corpse_decay(&mut w, c, 1.0);
-        let r = w.sync_aligns.get(&c).unwrap().record().unwrap();
+        let r = w.sync_align(c).unwrap().record().unwrap();
         assert_eq!((r.rate, r.creature), (0.0, None));
         assert_eq!(dead_ms(&w, c), 0.0, "refused: no time");
     }
@@ -1470,13 +1470,13 @@ mod tests {
         w.put_in_area(hidden, area);
         w.model_state_mut(hidden).unwrap().scene = crate::world::objects::scene::Scene::gone();
         crate::ai::ai_level::update_all_ai_levels(&mut w);
-        w.frozen.insert(shown);
-        w.frozen.insert(hidden);
+        w.insert_frozen(shown);
+        w.insert_frozen(hidden);
         let ms = |w: &World, c: u32| w.creature_data(c).decay.dead_ms;
         run(&mut w, 1.0, 1);
         assert!(ms(&w, shown) > 0.0);
         assert_eq!(ms(&w, hidden), 0.0);
-        w.frozen.clear();
+        w.clear_frozen();
         run(&mut w, 1.0, 1);
         assert!(ms(&w, hidden) > 0.0);
     }

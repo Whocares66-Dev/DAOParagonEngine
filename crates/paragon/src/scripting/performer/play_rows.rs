@@ -522,7 +522,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
     ) else {
         return;
     };
-    if !rules::has_rules(world) || rules::rules(world).animation_requests.is_empty() {
+    if !rules::has_rules(world) || !rules::rules(world).any_animation_requests() {
         return;
     }
     // Each body's playing row: GetPlayingAnimation 0x006956B0, the recorded +0x13C, 0 without a base.
@@ -546,7 +546,7 @@ pub(in crate::scripting) fn animation_requests(world: &mut World, bodies: &mut S
     let mut steps = Vec::new();
     for (entity, object, playing) in playing {
         let active = w.activity(object).is_some_and(|o| o.active);
-        let Some(requests) = w.animation_requests.get_mut(&object) else {
+        let Some(requests) = w.animation_requests_mut(object) else {
             continue;
         };
         steps.push((entity, requests.update_movement(active, Some(playing), dt)));

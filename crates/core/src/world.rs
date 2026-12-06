@@ -133,11 +133,6 @@ pub struct WorldState {
     /// with what it changed to, since the host last took them: it stores their update throttles' wake-up value for a show and 0
     /// for a hide (+0xD00, [`crate::game::creature_throttle::UpdateThrottle`]).
     pub visible_changed: Vec<(u32, bool)>,
-    /// Where each creature's map icon is drawn (`CCCreature` +0xD10), which `UpdateMapIconPosition` (0x006A9480,
-    /// [`crate::interface::panels::map::update_map_icon_position`](crate::gui::panels::map::update_map_icon_position)) moves toward its real place each time the map's batch is
-    /// built, and `CCCreature::SetLocation` (0x006B6BC0, the `MOVAPS` at 0x006B6E43) sets to its place, so a creature
-    /// placed is drawn there at once. None is a creature the map has not drawn yet.
-    pub map_icons: HashMap<u32, Option<(f32, f32)>>,
     /// Objects listening to another's events: (target, listener, event type).
     listeners: Vec<(u32, u32, i32)>,
     /// The party's plot manager: every plot of the install's files and the party's stored flags of it (world/plots).
@@ -213,19 +208,9 @@ pub struct WorldState {
     pub dying: Vec<Dying>,
     /// The corpses' decay globals and the corpses waiting to fade (decay.rs).
     pub decay: crate::game::combat::decay::Decays,
-    /// Objects whose update the engine skips while a conversation plays: its owner and the
-    /// player's character, or a staged cutscene's actors (CCCreature::Update returns at once for
-    /// them in GM_DIALOG, 0x006BE500, lib-agent-2's reading): no commands, no effect ageing, no
-    /// regeneration. The host fills it as a conversation starts and empties it as it ends.
-    pub frozen: std::collections::HashSet<u32>,
     /// The AIMaster's time slice: which creatures the world pass updates this frame and the time each is given
     /// ([`crate::ai::ai_slice::begin_frame`]).
     pub slice: crate::ai::ai_slice::SliceState,
-    /// The objects the cutscene player running has bound (`CutscenePlayer::IsObjectBound` 0x007D05B0): in dialogue mode the
-    /// dialogue's own player's while no conversation is open (`GameModeDialog` +0x208, asked at 0x0068CC56; empty while one
-    /// is, whose participant list, `frozen`, answers alone), in a cutscene the cutscene's (`GameModeCutscene::HasActor`).
-    /// The host fills it; read through [`World::is_participant`] and [`World::object_in_dialog_or_cutscene`].
-    pub scene_bound: std::collections::HashSet<u32>,
     /// The conversation being deleted (`Conversation` +0x94, set by `~Conversation` 0x007F0F50 as it begins, so while its end
     /// action runs and the participants are released; `HasParticipant` 0x007F0930 answers false then). The host sets it
     /// around the end.
@@ -256,9 +241,6 @@ pub struct WorldState {
     /// `DeathblowEnd` 0x00747360 and `ExecuteEffectEnd` 0x00747250): each is snapped to the ground, a blow's attacker before its
     /// safe place is looked for (`Functions::deathblow_safe_places`).
     pub placement_snaps: Vec<u32>,
-    /// Each creature's sync-align (creature +0x744, `SyncAlign`, made by the constructor 0x006B9ED0): the partner it is bound to and
-    /// its record. A creature with none has none bound ([`World::sync_align`]).
-    pub sync_aligns: std::collections::BTreeMap<u32, crate::animation::sync_align::SyncAlign>,
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
@@ -336,19 +318,10 @@ pub struct WorldState {
     /// The same ends, for the idle countdown's restart (`EndShared` 0x00746900 -> `ResetTwitchCountdown` 0x006A59D0); the
     /// idle twitch drains it.
     pub twitch_resets: Vec<u32>,
-    /// Each creature's idle twitch countdown, milliseconds (`CCCreature+0x7E0`): rolled at its first twitch pass and at
-    /// every command's end, run down while it stands idle ([`crate::animation::idle_twitch::update`]).
-    pub twitch_countdowns: std::collections::HashMap<u32, i32>,
-    /// What each creature's look-at was told since its last update, by the creature (calls on [`World::look_at`]: disabled
-    /// and enabled, a script's `SetLookAtEnabled`, resumed, its conversation slot written, its eye offset let go); heard by the
-    /// look-at and let go once every look-at has heard it ([`crate::animation::looking::writes_heard`]).
-    pub look_at_writes: std::collections::HashMap<u32, crate::animation::looking::LookAtWrites>,
     /// The creatures made a statue (true) or a creature again (false) since the host last looked (`CCCreature::SetIsStatue`
     /// 0x0069F4A0): the host replays a new statue's next animation and freezes it, or thaws a creature again
     /// ([`crate::world::creature::setters::set_is_statue`]).
     pub statues: Vec<(u32, bool)>,
-    /// The animation requests queued on objects (`CCObject` +0x168 and +0x178), by object.
-    pub animation_requests: std::collections::HashMap<u32, crate::animation::play::Requests>,
     /// The script machine the world's own calls run events with ([`crate::scripting::delivery::ScriptHost`]); none in a
     /// world that has no scripts.
     pub(crate) script_host: Option<crate::scripting::delivery::InstalledScriptHost>,
@@ -374,10 +347,6 @@ pub struct WorldState {
     /// explore camera's focus, a conversation camera's or a cutscene's LOD position, whichever wrote it last. None: no layout
     /// (the exe's null at 0x007C4B2D). The host writes it.
     pub layout_origin: Option<Vec3>,
-    /// The model level of detail each object with a model is drawn at, as `CCObject::GetModelLodLevel` (0x00695DE0) answers it (the
-    /// dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. An object not
-    /// here has no model, and the exe's answer is -1.
-    pub model_levels: HashMap<u32, i32>,
     /// The marks a save and a load leave for the holders ([`crate::save::marks`]).
     pub save_marks: crate::save::marks::SaveMarks,
     /// A saved game's load, held from the reading of the save until its party is placed ([`crate::save::game_load`]).
@@ -432,7 +401,6 @@ impl Default for WorldState {
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
-            map_icons: HashMap::new(),
             cutscene_mode: Default::default(),
             loading_mode: Default::default(),
             cutscenes_asked: Vec::new(),
@@ -461,9 +429,7 @@ impl Default for WorldState {
             party_properties: crate::world::properties::definitions::party_list_without_tables(),
             dying: Vec::new(),
             decay: crate::game::combat::decay::Decays::default(),
-            frozen: Default::default(),
             slice: Default::default(),
-            scene_bound: Default::default(),
             conversation_ending: false,
             keep_out: Default::default(),
             released_walkers: Vec::new(),
@@ -473,7 +439,6 @@ impl Default for WorldState {
             command_ends: Vec::new(),
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
-            sync_aligns: std::collections::BTreeMap::new(),
             sync_requests: Vec::new(),
             spawn_dead_pending: Vec::new(),
             combat_body: Vec::new(),
@@ -498,10 +463,7 @@ impl Default for WorldState {
             movement_path_setups: Vec::new(),
             failed_uses: Vec::new(),
             twitch_resets: Vec::new(),
-            twitch_countdowns: std::collections::HashMap::new(),
-            look_at_writes: std::collections::HashMap::new(),
             statues: Vec::new(),
-            animation_requests: std::collections::HashMap::new(),
             script_host: None,
             delivered_now: crate::scripting::events::Dispatched::default(),
             notes: Vec::new(),
@@ -511,7 +473,6 @@ impl Default for WorldState {
             visuals: crate::game::effects::visuals::Orders::default(),
             pictures: Pictures::default(),
             layout_origin: None,
-            model_levels: HashMap::new(),
             save_marks: crate::save::marks::SaveMarks::default(),
             game_load: None,
         }
@@ -555,6 +516,11 @@ impl std::fmt::Debug for World {
         let model_states: Vec<_> = self.ids().into_iter().map(|id| (id, self.model_state(id))).collect();
         let holdings: Vec<_> = self.ids().into_iter().map(|id| (id, self.holdings(id))).collect();
         let standings: Vec<_> = self.ids().into_iter().map(|id| (id, self.standing(id))).collect();
+        let animation_scene: Vec<_> = self
+            .ids()
+            .into_iter()
+            .map(|id| (id, self.animation_scene_debug(id)))
+            .collect();
         let kind_parts: Vec<_> = self
             .ids()
             .into_iter()
@@ -607,6 +573,7 @@ impl std::fmt::Debug for World {
             .field("kind_parts", &kind_parts)
             .field("movement", &movement)
             .field("trigger_outlines", &trigger_outlines)
+            .field("animation_scene", &animation_scene)
             .field("state", &**self)
             .field("clock", self.clock())
             .finish()

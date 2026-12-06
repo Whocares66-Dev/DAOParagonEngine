@@ -152,13 +152,13 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
             })
             .collect()
     };
-    // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_levels`, `ShouldStartEffectVisual` 0x007C4A60):
+    // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_level`, `ShouldStartEffectVisual` 0x007C4A60):
     // the world is written, and marked changed, only where a level moved.
     for &(_, object, lod) in &levels {
         if let Some(o) = object
-            && rules::rules(world).model_levels.get(&o) != Some(&(lod as i32))
+            && rules::rules(world).model_level(o).map(|l| l.0) != Some(lod as i32)
         {
-            rules::rules_mut(world).model_levels.insert(o, lod as i32);
+            rules::rules_mut(world).insert_model_level(o, lod as i32);
         }
     }
     let swapped = {

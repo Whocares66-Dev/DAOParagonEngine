@@ -31,7 +31,7 @@
 //! - An actor with a mapping tag drives the area's creature of that tag (LoadCutscene's replacement
 //!   first): at binding it is made active and shown, the module is sent
 //!   EVENT_TYPE_CREATURE_ENTERS_DIALOGUE (86), and its commands are cleared (0x007F2460); it is
-//!   held from its own update (World.frozen) while it acts. An actor with none (or a tag not found)
+//!   held from its own update (`Frozen`) while it acts. An actor with none (or a tag not found)
 //!   is a figure of its own (level.rs's `draw_figures`): its CreatureResRef assembled, or its model;
 //!   no object, no AI.
 //! - An animation (4) is a node of the cut's own blend tree (CutsceneBlendtree, by the action's

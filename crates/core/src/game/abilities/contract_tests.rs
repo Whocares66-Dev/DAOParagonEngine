@@ -818,7 +818,7 @@ pub(super) fn not_a_combatant(w: &mut World, c: u32) {
 
 /// `c` a participant of a conversation (the dialogue's frozen set).
 pub(super) fn talking(w: &mut World, c: u32) {
-    w.frozen.insert(c);
+    w.insert_frozen(c);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

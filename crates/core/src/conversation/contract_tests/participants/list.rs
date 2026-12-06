@@ -767,8 +767,8 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
     let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
     w.switch_mode_at_once(GameMode::Explore, true);
     w.switch_mode_at_once(GameMode::Dialog, true);
-    w.frozen.insert(a);
-    w.scene_bound.insert(a);
+    w.insert_frozen(a);
+    w.insert_scene_bound(a);
     w.conversation_ending = true;
     assert!(!w.is_participant(a) && !w.object_in_dialog_or_cutscene(a), "deleted");
     w.conversation_ending = false;
@@ -787,7 +787,7 @@ fn with_no_conversation_the_dialogues_cut_actors_are_its_participants() {
     let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
     let b = w.add(ObjectType::Creature, "b", "b", w.module(), Vec3::ZERO);
     w.switch_mode_at_once(GameMode::Dialog, true);
-    w.scene_bound.insert(a);
+    w.insert_scene_bound(a);
     assert!(w.is_participant(a) && w.object_in_dialog_or_cutscene(a));
     assert!(!w.is_participant(b));
 }
@@ -818,10 +818,10 @@ fn in_dialogue_or_cutscene_asks_the_modes_own_list() {
         let (mut w, a) = world_with(ObjectType::Creature, "a", Vec3::ZERO);
         w.game_mode_controller.set_mode_for_test(mode);
         if listed {
-            w.frozen.insert(a);
+            w.insert_frozen(a);
         }
         if bound {
-            w.scene_bound.insert(a);
+            w.insert_scene_bound(a);
         }
         assert_eq!(w.object_in_dialog_or_cutscene(a), answer, "{case}");
     }

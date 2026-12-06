@@ -927,11 +927,11 @@ fn a_held_holders_death_runs_at_its_first_update_after() {
     let (mut w, killer, v) = victim();
     scripted_death(&mut w, killer, v);
     play_death(&mut w, v, 0.5);
-    w.frozen.insert(v);
+    w.insert_frozen(v);
     tick(&mut w, None);
     tick(&mut w, None);
     assert!(heard(&mut w, v).is_empty(), "held: no DEATH");
-    w.frozen.remove(&v);
+    w.remove_frozen(v);
     tick(&mut w, None);
     assert_eq!(heard(&mut w, v), [death_heard(killer)]);
 }
@@ -1313,7 +1313,7 @@ fn a_revive_hands_the_host_one_look_at_enable() {
     ];
     for Case { case, happen, enables } in CASES {
         let (mut w, c, _) = standing_in_a_trigger();
-        w.look_at_writes.clear();
+        w.clear_look_at_writes();
         happen(&mut w, c);
         assert_eq!(
             crate::test_support::switches_written(&w),
@@ -1331,7 +1331,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     w.activity_mut(c).unwrap().ai_level.level = 7;
     let handles = get_effects(&mut w, c);
     assert_eq!(handles.len(), 2);
@@ -1352,7 +1352,7 @@ fn ending_a_simulated_death_revives_only_its_last_with_no_death_on_top() {
     let (mut w, c) = holder("");
     apply_kind(&mut w, None, c, TYPE_SIMULATE_DEATH, DURATION_PERMANENT, 0.0);
     apply_kind(&mut w, None, c, TYPE_DEATH, DURATION_DEATH, 0.0);
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     remove_kind(&mut w, c, TYPE_SIMULATE_DEATH);
     assert_eq!(listed(&w, c)[0], (TYPE_SIMULATE_DEATH, true), "ended");
     assert!(
@@ -1892,7 +1892,7 @@ fn a_blocked_weapon_sparks_on_a_creature_drawn_near() {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         if let Some(level) = level {
-            w.model_levels.insert(c, level);
+            w.insert_model_level(c, level);
         }
         crate::game::effects::engine_adds::on_anim_event_weapon_blocked(&mut w, c);
         let places = if placed {

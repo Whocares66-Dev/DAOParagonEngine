@@ -3822,7 +3822,7 @@ fn health_handler_world() -> (World, u32) {
     let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
     w.creature_data_mut(c).perception.insert(seen);
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     (w, c)
 }

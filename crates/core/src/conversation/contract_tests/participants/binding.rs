@@ -63,7 +63,7 @@ fn a_bound_object_is_made_active_and_shown() {
 fn a_bind_keeps_the_model_level_the_world_draws() {
     let (mut w, drawn) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
     let bare = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-    w.model_levels.insert(drawn, 2);
+    w.insert_model_level(drawn, 2);
     for (case, o, level) in [("drawn at level 2", drawn, 2), ("no model", bare, NO_MODEL_LEVEL)] {
         bind_effects(&mut w, &mut Watch::default(), o);
         assert_eq!(w.model_state(o).unwrap().saved_model_level, level, "{case}");

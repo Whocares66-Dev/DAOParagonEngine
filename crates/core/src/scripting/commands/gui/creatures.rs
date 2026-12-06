@@ -85,8 +85,10 @@ impl Functions<'_> {
         // through to cases that do not take 0x325, and nothing is asked. The flag is any non-zero (`SETNZ` at 0x0066BFDF).
         let (o, enabled) = Self::pop_object_property_value(m, args)?;
         let enabled = enabled != 0;
-        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature) {
-            self.game.world.look_at(o).set_look_at_enabled(enabled); // CALL 0x0069EA50 at 0x0066BFE3
+        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+            && let Some(look) = self.game.world.look_at(o)
+        {
+            look.set_look_at_enabled(enabled); // CALL 0x0069EA50 at 0x0066BFE3
         }
         Ok(())
     }

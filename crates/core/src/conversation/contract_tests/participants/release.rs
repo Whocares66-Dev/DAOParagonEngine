@@ -296,11 +296,11 @@ fn held_creature() -> (World, u32) {
     for _ in 0..2 {
         run_pass(&mut w, FRAME_MS, false, &mut |_, _| {});
     }
-    w.frozen.insert(c);
+    w.insert_frozen(c);
     for _ in 0..HELD_FRAMES {
         run_pass(&mut w, FRAME_MS, false, &mut |_, _| {});
     }
-    w.frozen.clear();
+    w.clear_frozen();
     (w, c)
 }
 
@@ -329,7 +329,7 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
             |w, c| {
                 w.switch_mode_at_once(GameMode::Explore, true);
                 w.switch_mode_at_once(GameMode::Dialog, true);
-                w.frozen.insert(c);
+                w.insert_frozen(c);
             },
             None,
         ),
@@ -338,7 +338,7 @@ fn ambient_continue_updates_the_creature_with_the_time_it_was_held() {
             |w, c| {
                 w.switch_mode_at_once(GameMode::Explore, true);
                 w.switch_mode_at_once(GameMode::Dialog, true);
-                w.frozen.insert(c);
+                w.insert_frozen(c);
                 w.conversation_ending = true;
             },
             Some(Owed {
@@ -571,11 +571,13 @@ fn a_release_restarts_the_objects_timer() {
     });
     pass(&mut w);
     pass(&mut w);
-    w.frozen.extend([released, held]);
+    for id in [released, held] {
+        w.insert_frozen(id);
+    }
     for _ in 0..HELD_FRAMES {
         pass(&mut w);
     }
-    w.frozen.clear();
+    w.clear_frozen();
     release_look_at(&mut crate::scripting::delivery::functions(&mut w).game, released, None);
     pass(&mut w);
     assert_eq!(
@@ -598,7 +600,9 @@ fn a_release_restarts_the_objects_timer() {
         w.activity_mut(id).unwrap().active = true;
         id
     });
-    w.frozen.extend([released, kept]);
+    for id in [released, kept] {
+        w.insert_frozen(id);
+    }
     pass(&mut w);
     for p in [released, kept] {
         assert_eq!(w.slice.object_timer_update(p), 0.0, "fixture: a timer not yet set");

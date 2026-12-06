@@ -251,7 +251,7 @@ fn a_dialogues_participant_starts_and_ends_nothing() {
             s.frames(3);
             assert!(s.w.finished(c), "{case}: run out");
         }
-        s.w.frozen.insert(c);
+        s.w.insert_frozen(c);
         s.frames(5);
         let expected = if under_way {
             (WAIT, vec![WAIT])
@@ -274,9 +274,9 @@ fn a_dialogues_participant_is_told_the_whole_time_after() {
     s.give(c, &second);
     s.frame(100.0);
     assert_eq!(s.current(c), WAIT);
-    s.w.frozen.insert(c);
+    s.w.insert_frozen(c);
     s.frames(5);
-    s.w.frozen.remove(&c);
+    s.w.remove_frozen(c);
     // The first step after is told 600 ms, past the wait's 300: its last sub-action answers 1 in it.
     s.frame(100.0);
     assert!(s.w.finished(c), "the whole time counted in one step");
@@ -1929,7 +1929,7 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
 
 /// A sync record of `owner` bound to `partner` and walking at a positive rate.
 fn running_rate(w: &mut World, owner: u32, partner: u32) {
-    let r = w.sync_align_mut(owner).record_mut();
+    let r = w.sync_align_mut(owner).unwrap().record_mut();
     r.creature = Some(partner);
     r.a = Some(1);
     r.b = Some(2);
@@ -1937,7 +1937,7 @@ fn running_rate(w: &mut World, owner: u32, partner: u32) {
 }
 
 fn rate(w: &World, owner: u32) -> f32 {
-    w.sync_aligns[&owner].record().unwrap().rate
+    w.sync_align(owner).unwrap().record().unwrap().rate
 }
 
 /// When a creature's ExecuteEffect or PlayAnimation ends, the type's end shall immediately turn its running sync rate
@@ -1979,7 +1979,7 @@ fn an_effect_end_stops_the_partners_sync_rate() {
         let partner = creature(&mut w, area, 1, Vec3::ZERO);
         running_rate(&mut w, c, partner);
         running_rate(&mut w, partner, c);
-        w.sync_align_mut(c).partner = Some(partner);
+        w.sync_align_mut(c).unwrap().partner = Some(partner);
         w.command_ended(c, &of(EXECUTE_EFFECT), status, false);
         assert_eq!(rate(&w, partner), 0.0, "result {status}");
     }

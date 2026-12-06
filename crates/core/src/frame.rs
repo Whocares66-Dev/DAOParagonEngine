@@ -1094,11 +1094,11 @@ mod tests {
             frame(&mut w, 16.0);
         }
         let before = w.creature_data(c).timers.heartbeat_s;
-        w.frozen.insert(c);
+        w.insert_frozen(c);
         for _ in 0..5 {
             frame(&mut w, 16.0);
         }
-        w.frozen.clear();
+        w.clear_frozen();
         assert_eq!(w.creature_data(c).timers.heartbeat_s, before, "held: no update");
         crate::conversation::scene_objects::send_ambient_continue(
             &mut crate::scripting::delivery::functions(&mut w).game,
@@ -1690,12 +1690,12 @@ mod tests {
         };
         // The first update only sets the timer.
         assert!(frame(&mut w, 100.0));
-        w.frozen.insert(c);
+        w.insert_frozen(c);
         for _ in 0..3 {
             assert!(!frame(&mut w, 100.0), "a participant's step does not run");
             assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
         }
-        w.frozen.remove(&c);
+        w.remove_frozen(c);
         assert!(frame(&mut w, 100.0));
         let counted = w.creature_data(c).timers.heartbeat_s;
         assert!((counted - 0.4).abs() < 1e-4, "{counted}");

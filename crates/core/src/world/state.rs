@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod ai_master;
+pub mod animation_scene;
 pub mod cc_player;
 pub mod client_master;
 pub mod command_sequence;

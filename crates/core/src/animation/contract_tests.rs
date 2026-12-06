@@ -126,7 +126,7 @@ fn a_play_falls_back_to_the_replacement_queues_a_look_row_and_varies_the_pause()
     assert_eq!(play_on(&mut w, c, ABSENT, 3.0), None);
 
     assert_eq!(play_on(&mut w, c, LOOK, 3.0), None, "nothing played on the body");
-    assert_eq!(w.animation_requests.get(&c).map(|r| r.once.len()), Some(1));
+    assert_eq!(w.animation_requests(c).map(|r| r.once.len()), Some(1));
 
     let mut stream = w.random;
     let expected = 1.0 + ((f64::from(stream.crt_rand() % 90) / 100.0) - 0.45) as f32;
@@ -233,9 +233,13 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
         combat_trees: false,
         command_ended: false,
     };
-    w.twitch_countdowns.insert(c, 0);
+    w.insert_twitch_countdown(c, 0);
     update(&mut w, c, &party, &standing(LOOP), &waits);
-    assert_eq!(w.twitch_countdowns.get(&c), Some(&0), "busy: the countdown waits");
+    assert_eq!(
+        w.twitch_countdown(c),
+        Some(&crate::animation::idle_twitch::TwitchCountdown(0)),
+        "busy: the countdown waits"
+    );
     assert!(w.orders(c).unwrap().commands.is_empty());
 
     update(&mut w, c, &party, &standing(PAUSE), &waits);
@@ -256,7 +260,7 @@ fn an_idle_creature_twitches_when_its_countdown_runs_out() {
     );
     assert!(twitch.flags[PLAY_INTERRUPTIBLE_FLAG]);
     assert!(crate::test_support::look_at_switches(&w, c).contains(&false));
-    let next = *w.twitch_countdowns.get(&c).unwrap();
+    let next = w.twitch_countdown(c).unwrap().0;
     assert!((wait..wait + wait / 2).contains(&next), "{next}");
 }
 

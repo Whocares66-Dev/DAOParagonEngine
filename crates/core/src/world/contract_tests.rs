@@ -641,9 +641,9 @@ pub(super) fn shown_at_once(w: &mut World, id: u32, shown: bool) {
 /// A conversation's participant frozen by the dialogue, or let go.
 pub(super) fn talking(w: &mut World, id: u32, on: bool) {
     if on {
-        w.frozen.insert(id);
+        w.insert_frozen(id);
     } else {
-        w.frozen.remove(&id);
+        w.remove_frozen(id);
     }
 }
 
@@ -1103,7 +1103,7 @@ pub(super) fn loaded_inactive(w: &mut World, o: u32) {
 /// `o` held by the conversation running in the dialogue mode (`Conversation::HasParticipant`), or by a cutscene.
 pub(super) fn held_by_scene(w: &mut World, o: u32, mode: crate::gui::GameMode) {
     w.game_mode_controller.set_mode_for_test(mode);
-    w.scene_bound.insert(o);
+    w.insert_scene_bound(o);
 }
 
 /// `o`'s alpha effects' scale (`SEffectsHolder::SetFadeScale` 0x00699F60, +0x94), as an alpha effect's apply leaves it.
@@ -1590,11 +1590,11 @@ pub(super) fn holds_root_motion(w: &World, c: u32) -> bool {
 /// `a` and `b` bound to each other by a sync, both rates running, `a`'s link naming `b`.
 pub(super) fn synced(w: &mut World, a: u32, b: u32) {
     for (owner, other) in [(a, b), (b, a)] {
-        let record = w.sync_align_mut(owner).record_mut();
+        let record = w.sync_align_mut(owner).unwrap().record_mut();
         record.creature = Some(other);
         record.rate = 1.0;
     }
-    w.sync_align_mut(a).partner = Some(b);
+    w.sync_align_mut(a).unwrap().partner = Some(b);
 }
 
 /// Whether `c`'s sync-align rate runs.

@@ -66,7 +66,7 @@ fn standing(how: Stands, script: &str) -> (World, u32) {
         _ => None,
     };
     if let Some(level) = level {
-        w.model_levels.insert(c, level);
+        w.insert_model_level(c, level);
     }
     if matches!(how, Stands::Dead | Stands::DeathEnded) {
         let death = EffectData {
@@ -924,7 +924,7 @@ fn an_instant_visual_applied_again_on_a_holder_drawn_far_off_is_dropped() {
         },
     );
     stop_all_effect_visuals(&mut w, c);
-    w.model_levels.insert(c, INSTANT_VISUAL_LAST_LEVEL + 1);
+    w.insert_model_level(c, INSTANT_VISUAL_LAST_LEVEL + 1);
     rule(&mut w, None, |f| {
         crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
     });

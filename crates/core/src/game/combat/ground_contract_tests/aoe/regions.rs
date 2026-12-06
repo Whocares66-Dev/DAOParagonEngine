@@ -225,7 +225,7 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
     in_conversation(&mut w, &[c]);
     enter_regions(&mut w, c, vec![aoe]);
     w.game_mode_controller.set_mode_for_test(mode);
-    w.frozen.remove(&c);
+    w.remove_frozen(c);
     enter_regions(&mut w, c, vec![aoe]);
     assert_eq!((told(&mut w), regions(&w, c)), (vec![(aoe, ENTER)], vec![aoe]));
     // A refresh finding none from none raises nothing; finding one keeps it and tells it.
@@ -621,7 +621,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     assert!(step(&mut w).is_empty(), "in the conversation: no ENTER");
     assert!(!listed(&w, c, aoe) && listed(&w, c, trigger));
     w.game_mode_controller.set_mode_for_test(mode);
-    w.frozen.remove(&c);
+    w.remove_frozen(c);
     assert_eq!(
         step(&mut w),
         printed(ENTER, OBJECT_INVALID, c, 0, aoe, WhileListed),

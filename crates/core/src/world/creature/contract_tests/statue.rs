@@ -131,7 +131,7 @@ fn a_statue_change_switches_the_look_at_in_order() {
         let (mut w, area) = world();
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
-        w.look_at_writes.clear();
+        w.clear_look_at_writes();
         let id = |who| match who {
             Who::A => a,
             Who::B => b,
@@ -157,7 +157,7 @@ fn a_statue_of_no_creature_changes_nothing() {
     let (mut w, area) = world();
     let p = placeable(&mut w, area, Vec3::ZERO);
     queue_command(&mut w, p, PLAY_ANIMATION);
-    w.look_at_writes.clear();
+    w.clear_look_at_writes();
     statue(&mut w, p, &[1, 0]);
     assert_eq!(commands_of(&w, p), (None, vec![PLAY_ANIMATION]));
     assert!(w.creature(p).is_none_or(|c| !c.statue.is_statue));

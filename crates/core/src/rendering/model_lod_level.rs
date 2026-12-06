@@ -27,21 +27,44 @@ pub fn forced_unavailable_levels(lod: i32) -> u8 {
     (!1u32.wrapping_shl(lod as u32) & u32::from(MODEL_LEVELS)) as u8
 }
 
+/// The model level of detail an object with a model is drawn at, as `CCObject::GetModelLodLevel` (0x00695DE0) answers
+/// it (the dword at model +0x150, which the band the object was handed chooses): the host writes it from its figures. A
+/// component of the object's entity; an object without it has no model, and the exe's answer is [`NO_MODEL_LEVEL`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
+pub struct ModelLevel(pub i32);
+
 impl World {
+    /// The model level the object of id `id` is drawn at ([`ModelLevel`]); none for an object with no model and for an
+    /// id naming no object.
+    pub fn model_level(&self, id: u32) -> Option<&ModelLevel> {
+        self.part(id)
+    }
+
+    /// The object of id `id` drawn at the model level `level` ([`ModelLevel`]); nothing for an id naming no object.
+    pub fn insert_model_level(&mut self, id: u32, level: i32) {
+        if let Some(drawn) = self.made_part(id, || ModelLevel(level)) {
+            drawn.0 = level;
+        }
+    }
+
+    /// The object of id `id` left with no model ([`ModelLevel`] taken off it).
+    pub fn remove_model_level(&mut self, id: u32) -> Option<ModelLevel> {
+        self.remove_part(id)
+    }
+
     /// `CCObject::GetModelLodLevel` (0x00695DE0): the level its model is drawn at (the dword at model +0x150,
-    /// [`crate::world::WorldState::model_levels`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
+    /// [`ModelLevel`]), [`NO_MODEL_LEVEL`] for an object with no model (0x00695DE6).
     pub fn get_model_lod_level(&self, object: u32) -> i32 {
-        self.model_levels.get(&object).copied().unwrap_or(NO_MODEL_LEVEL)
+        self.model_level(object).map_or(NO_MODEL_LEVEL, |l| l.0)
     }
 
     /// `CCObject::RestoreLodState` (0x006952C0), called by `Conversation::ReleaseLookAt` (0x007F2839): the object's kept levels
     /// set back and its keeping cleared ([`ModelState::restore_lod_state`]), and between the two the kept model level
     /// handed to slot 0x144 (CALL at 0x006952E0: `CCCreature::SetModelLodLevel` 0x0069F180 for a creature, which hands
     /// it to the model as a band, [`crate::rendering::lod_band::set_band`], as the band pass does). The model level
-    /// comes back on the restored levels; an object with no model ([`crate::world::WorldState::model_levels`] without
-    /// it) takes nothing (the null model at 0x00695E2B). A kept [`NO_MODEL_LEVEL`] is handed as no band: the model's
-    /// choice reads it as band 0's row (`LodManager::LevelOrderRow` 0x00617024), as
-    /// [`crate::rendering::model_node::lod_of_band`] reads no band.
+    /// comes back on the restored levels; an object with no model (no [`ModelLevel`]) takes nothing (the null model at
+    /// 0x00695E2B). A kept [`NO_MODEL_LEVEL`] is handed as no band: the model's choice reads it as band 0's row
+    /// (`LodManager::LevelOrderRow` 0x00617024), as [`crate::rendering::model_node::lod_of_band`] reads no band.
     ///
     /// Left: slot 0x144 of an object that is not a creature (`CCObject::SetModelLodLevel` 0x00695E00, a bound placeable's),
     /// which sets its model's level with no AI level to choose. Paragon keeps no band for a placeable
@@ -51,7 +74,7 @@ impl World {
         let Some(model_level) = self.model_state_mut(object).map(ModelState::restore_lod_state) else {
             return;
         };
-        if self.model_levels.contains_key(&object) {
+        if self.model_level(object).is_some() {
             let band = (model_level != NO_MODEL_LEVEL).then_some(model_level);
             crate::rendering::lod_band::set_band(self, object, band);
         }
@@ -173,7 +196,7 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_keeps_the_model_level() {
         let mut w = World::default();
         let hero = w.hero();
-        w.model_levels.insert(hero, 3);
+        w.insert_model_level(hero, 3);
         let level = w.get_model_lod_level(hero);
         assert_eq!(level, 3);
         w.model_state_mut(hero).unwrap().save_lod_state(level);
@@ -192,13 +215,13 @@ mod lod_state_tests {
     fn save_lod_state_0x006952a0_changes_nothing_it_reads() {
         let mut w = World::default();
         let hero = w.hero();
-        w.model_levels.insert(hero, 2);
+        w.insert_model_level(hero, 2);
         let level = w.get_model_lod_level(hero);
         w.model_state_mut(hero).unwrap().unavailable_levels = 0b1000;
         let o = w.model_state_mut(hero).unwrap();
         o.save_lod_state(level);
         assert_eq!(o.unavailable_levels, 0b1000);
-        assert_eq!(w.model_levels.get(&hero), Some(&2));
+        assert_eq!(w.model_level(hero), Some(&ModelLevel(2)));
     }
 
     /// Each save stores both values whole (0x006952AB, 0x006952B8): a second save replaces the first's, nothing combined.
@@ -219,7 +242,7 @@ mod lod_state_tests {
     fn modelled_creature(w: &mut World, level: i32) -> u32 {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
-        w.model_levels.insert(c, level);
+        w.insert_model_level(c, level);
         w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);

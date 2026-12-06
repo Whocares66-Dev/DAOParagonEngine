@@ -373,7 +373,7 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
         // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in the
         // update's whole milliseconds (`ftol(dt x 1000)` at 0x006BB8B0, which truncates; the dt is the throttle's,
         // `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update of every listed
-        // object, so a conversation's participant (World.frozen), whom `CCCreature::Update` skips, goes on counting; only a held
+        // object, so a conversation's participant (`Frozen`), whom `CCCreature::Update` skips, goes on counting; only a held
         // world, a pause or a mode that does not run the world stops it.
         let tick_dt = (!held)
             .then(|| crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()))

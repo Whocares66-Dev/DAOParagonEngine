@@ -728,7 +728,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_skips_a_model_above_level_2() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.model_levels.insert(
+        w.insert_model_level(
             c,
             crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL + 1,
         );
@@ -738,8 +738,7 @@ mod tests {
             "5",
         );
         assert!(w.visuals.played_once().is_empty());
-        w.model_levels
-            .insert(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
+        w.insert_model_level(c, crate::world::objects::script_commands::VFX_INSTANT_LAST_MODEL_LEVEL);
         crate::world::objects::script_commands::anim_event_vfx_instant(
             &mut crate::scripting::delivery::functions(&mut w).game,
             c,
@@ -753,7 +752,7 @@ mod tests {
     fn on_anim_event_vfx_instant_0x00696de0_passes_an_object_with_no_model() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        w.model_levels.remove(&c);
+        w.remove_model_level(c);
         assert_eq!(
             w.get_model_lod_level(c),
             crate::rendering::model_lod_level::NO_MODEL_LEVEL
@@ -1896,7 +1895,7 @@ mod creature_set_active_tests {
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         w.sync_bind(a, b);
-        w.sync_align_mut(a).record_mut().rate = 1.0;
+        w.sync_align_mut(a).unwrap().record_mut().rate = 1.0;
         crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::ACTIVE);
         w.set_active(a, false);
         assert!(w.sync_rate_runs(a), "a party member returns before the pair");

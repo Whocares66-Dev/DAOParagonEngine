@@ -51,11 +51,31 @@ pub enum RequestStep {
 
 /// An object's queued requests: the once-queue (`CCObject` +0x168, `QueueAnimationRequest` 0x0069A740) and the held queue
 /// (+0x178, 0x0069A6E0). Each is walked from its last to its first (0x00697CFA, 0x00697DE2), so the last queued is handed to
-/// the base first.
-#[derive(Clone, Debug, Default, PartialEq)]
+/// the base first. A component of the object's entity from its first request.
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct Requests {
     pub once: Vec<Request>,
     pub held: Vec<Request>,
+}
+
+impl World {
+    /// The animation requests queued on the object of id `id`; none before its first and for an id naming no object.
+    pub fn animation_requests(&self, id: u32) -> Option<&Requests> {
+        self.part(id)
+    }
+
+    /// [`World::animation_requests`], to change them.
+    pub fn animation_requests_mut(&mut self, id: u32) -> Option<&mut Requests> {
+        self.part_mut(id)
+    }
+
+    /// Whether any object has animation requests made ([`Requests`]): a host that runs them has nothing to do
+    /// otherwise.
+    pub fn any_animation_requests(&self) -> bool {
+        let ecs = self.ecs();
+        ecs.try_query_filtered::<(), bevy_ecs::query::With<Requests>>()
+            .is_some_and(|mut holders| holders.iter(ecs).next().is_some())
+    }
 }
 
 impl Requests {
@@ -187,11 +207,9 @@ pub fn play(
     }
     if is_request_row(data, row) {
         let looping = crate::game::performing::row_loops(data, row);
-        world
-            .animation_requests
-            .entry(object)
-            .or_default()
-            .queue_play_request(row, looping, speed);
+        if let Some(requests) = world.made_part(object, Requests::default) {
+            requests.queue_play_request(row, looping, speed);
+        }
         return None;
     }
     let creature = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature);
@@ -215,9 +233,10 @@ pub fn play(
             blend,
         });
     }
-    if creature {
-        // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at 0x006A53DB).
-        world.look_at(object).resume();
+    // Slot 0x114 called at 0x0069B5F3 is `CCCreature::ClearByte_0x250` (0x006A53D0, its jump to the resume at
+    // 0x006A53DB).
+    if creature && let Some(look) = world.look_at(object) {
+        look.resume();
     }
     played
 }
