@@ -273,16 +273,6 @@ pub struct CreatureData {
     pub lifecycle: crate::world::state::object::Lifecycle,
 }
 
-/// An object's property of a value type, as `GetCreatureProperty` answers it, for tests.
-#[cfg(test)]
-pub(crate) fn property(
-    properties: &crate::world::properties::set::CreatureProperties,
-    property: i32,
-    value: crate::world::properties::PropertyValue,
-) -> f32 {
-    properties.value(property, value)
-}
-
 /// Whether `a` and `b` are hostile, as the exe's IsObjectHostile (0x0064B900, DAOLib
 /// dev/script_commands/reaction.md) answers it: never unless both are creatures; of different
 /// groups, where either has a reaction override (SetReactionOverride), hostile if either's is 1
@@ -322,17 +312,6 @@ pub fn hostile_to_group(world: &World, group: i32, creature: u32) -> bool {
     }
 }
 
-/// A creature's own data; none for any other object (the exe's handlers find the creature with `GetCreatureById`
-/// 0x005D58C0, null for anything else): [`World::creature`].
-pub(crate) fn creature_data(world: &World, o: u32) -> Option<&CreatureData> {
-    world.creature(o)
-}
-
-/// [`creature_data`], to change it: [`World::creature_mut`].
-pub(crate) fn creature_only_mut(world: &mut World, o: u32) -> Option<&mut CreatureData> {
-    world.creature_mut(o)
-}
-
 pub(crate) fn is_creature(world: &World, o: u32) -> bool {
     world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
 }
@@ -349,7 +328,7 @@ pub(crate) fn is_creature(world: &World, o: u32) -> bool {
 /// (0x0067D390, asked again each turn), so the index is always inside it and the game never takes that branch.
 pub(crate) fn count_abilities(world: &World, tables: &dyn Data, o: u32, kind: i32, gui: i32) -> i32 {
     use crate::game::abilities::held::AbilityType;
-    if world.get(o).is_none_or(|c| c.kind != ObjectType::Creature) {
+    if !is_creature(world, o) {
         return 0;
     }
     let Some(c) = world.abilities(o) else {
@@ -424,23 +403,25 @@ pub(crate) fn conditions_met(world: &mut World, tables: &dyn Data, o: u32, abili
 /// minus negating, as `_Stoulx` does), `rest` left after them. No digits or a number past an unsigned int fails, the
 /// value left as it was; the caller's stream reads nothing more after a failure.
 pub fn read_unsigned(rest: &mut &str) -> Option<u32> {
-    let s = rest.trim_start();
-    let (negative, s) = match s.as_bytes().first() {
-        Some(b'-') => (true, &s[1..]),
-        Some(b'+') => (false, &s[1..]),
-        _ => (false, s),
-    };
-    let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    let value: u32 = s[..end].parse().ok()?;
-    *rest = &s[end..];
+    let (negative, digits, after) = split_number(rest);
+    let value: u32 = digits.parse().ok()?;
+    *rest = after;
     Some(if negative { value.wrapping_neg() } else { value })
 }
 
-/// The next int a wide string stream reads, `basic_istream<wchar_t>::operator>>(int&)` 0x004110F0 as the fscommands'
-/// argument streams use it: blanks skipped, a sign and decimal digits up to the first other character, `rest` left after
-/// them. No digits or a number past an int (`_Stolx`'s range) fails, the value left as it was; the caller's stream reads
-/// nothing more after a failure.
+/// The next int a wide string stream reads, `basic_istream<wchar_t>::operator>>(int&)` 0x004110F0, as
+/// [`read_unsigned`] reads but signed: a number past an int (`_Stolx`'s range) fails.
 pub fn read_int(rest: &mut &str) -> Option<i32> {
+    let (negative, digits, after) = split_number(rest);
+    let magnitude: i64 = digits.parse().ok()?;
+    let value = i32::try_from(if negative { -magnitude } else { magnitude }).ok()?;
+    *rest = after;
+    Some(value)
+}
+
+/// A number as the stream's `operator>>` splits it: blanks skipped, a sign, then the decimal digits up to the first
+/// other character; whether the sign was a minus, the digits and what follows them.
+fn split_number(rest: &str) -> (bool, &str, &str) {
     let s = rest.trim_start();
     let (negative, s) = match s.as_bytes().first() {
         Some(b'-') => (true, &s[1..]),
@@ -448,15 +429,7 @@ pub fn read_int(rest: &mut &str) -> Option<i32> {
         _ => (false, s),
     };
     let end = s.find(|c: char| !c.is_ascii_digit()).unwrap_or(s.len());
-    let magnitude: u64 = s[..end].parse().ok()?;
-    let value = i32::try_from(if negative {
-        -(magnitude as i128)
-    } else {
-        magnitude as i128
-    })
-    .ok()?;
-    *rest = &s[end..];
-    Some(value)
+    (negative, &s[..end], &s[end..])
 }
 
 /// `IsAbilityAvailable`'s tests (0x0071BEF0, [`ability_available`](crate::game::combat::ability_available)) over a creature's level, what it has and its

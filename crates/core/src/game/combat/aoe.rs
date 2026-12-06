@@ -552,7 +552,7 @@ pub fn creatures_moved(world: &mut World) {
     let creatures: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|&id| world.get(id).is_some_and(|o| o.kind == ObjectType::Creature))
+        .filter(|&id| crate::game::combat::is_creature(world, id))
         .collect();
     regions_found_again(world, creatures);
 }

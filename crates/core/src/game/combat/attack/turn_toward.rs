@@ -140,8 +140,7 @@ pub struct PendingTurn {
 /// (0x007A3614 `FLDZ; FCOMP`, `TEST AH, 0x5; JP`) picks 179 and `Cross(UnitZ, d)`; zero, less or NaN picks 180 and
 /// `Cross(d, UnitZ)` (0x007A363B).
 pub fn attack_pending_turn(game: &mut Game<'_>, owner: u32, target: u32) -> Result<PendingTurn, i32> {
-    use crate::world::state::object::ObjectType;
-    if game.world.get(owner).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, owner) {
         return Err(-3);
     }
     let flags = queries::effects_flags(game.world, Some(game.tables()), owner);

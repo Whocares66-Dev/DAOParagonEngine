@@ -155,7 +155,7 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         crate::test_support::set_health(&mut w, c, 5.0);
         crate::world::state::object::set_object_active(&mut w, c, false);
         assert_eq!(lod(&w, c), LOD_CLASS_CONSTRUCTED);
-        assert_eq!(crate::game::combat::perception::survival(&w).rank, 0);
+        assert_eq!(w.tracking().survival.rank, 0);
         let icon = |w: &World| crate::gui::floaty_stats::plot_icon(true, true, in_party(w, c), true, false);
         assert_eq!(icon(&w), "PlotDestination");
         w.forget_band_pass();
@@ -166,7 +166,7 @@ fn a_creature_joining_the_active_party_takes_the_partys_group_and_is_made_active
         assert_eq!(ai_level(&w, c), AI_MEMBER, "{case}");
         assert_eq!(lod(&w, c), LOD_CLASS_PARTY, "{case}");
         assert!(w.band_pass_asked(), "{case}");
-        assert_eq!(crate::game::combat::perception::survival(&w).rank, 2, "{case}");
+        assert_eq!(w.tracking().survival.rank, 2, "{case}");
         assert_eq!(icon(&w), "", "{case}");
         assert_eq!(ask(&mut w, IS_FOLLOWER, c), 1, "{case}");
         assert_eq!(selection(&w), [hero], "{case}");

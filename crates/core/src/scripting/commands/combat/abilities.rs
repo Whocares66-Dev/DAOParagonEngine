@@ -117,7 +117,10 @@ impl Functions<'_> {
         // is looked up with `GetAreaOfEffectObjectById` (0x005D5B90, called at 0x00673568): an id that names no
         // area of effect, a trigger or one gone, is skipped (0x0067356F).
         let o = m.pop_object()?;
-        let abilities: Vec<Value> = combat::creature_data(self.game.world, o)
+        let abilities: Vec<Value> = self
+            .game
+            .world
+            .creature(o)
             .filter(|_| combat::is_creature(self.game.world, o))
             .map(|c| c.regions.clone())
             .unwrap_or_default()

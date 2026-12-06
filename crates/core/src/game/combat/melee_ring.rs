@@ -488,7 +488,7 @@ fn rings_of_mut(world: &mut World, creature: u32) -> Option<&mut MeleeRings> {
 /// meleering rows ([`ring_datas`]), each read once here; then the centres made (CALL 0x006AC4F9). Its own claims on others'
 /// rings stay. Nothing for an object that is not a creature.
 pub fn create_melee_rings(world: &mut World, tables: &dyn Data, creature: u32) {
-    if !world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !crate::game::combat::is_creature(world, creature) {
         return;
     }
     let rings = ring_datas(world, tables, creature).into_iter().map(Ring::new).collect();

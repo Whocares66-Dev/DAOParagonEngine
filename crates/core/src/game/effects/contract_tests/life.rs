@@ -1098,7 +1098,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
         "the constructor keeps -1000 out: it is above 0 for none"
     );
     let o = world.properties(c).unwrap();
-    let total = crate::game::combat::property(o, 5, TOTAL);
+    let total = o.value(5, TOTAL);
     assert_eq!((o.value(5, MODIFIER), total), (2.0, 12.0), "one property");
     let mut all = effect_of(&stack[0]);
     all.script.push_int(ALL_ATTRIBUTES);
@@ -1123,7 +1123,7 @@ fn a_modify_property_effect_moves_the_properties_modifier_until_it_is_removed() 
     assert_eq!(
         (
             o.value(5, MODIFIER),
-            crate::game::combat::property(o, 5, TOTAL),
+            o.value(5, TOTAL),
             o.value(1, MODIFIER)
         ),
         (0.0, 10.0, 0.0),

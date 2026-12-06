@@ -21,7 +21,7 @@ const METRES: f32 = 0.01;
 
 /// The party's tracking as it is stored.
 fn survival(w: &World) -> crate::game::combat::perception::Survival {
-    crate::game::combat::perception::survival(w)
+    w.tracking().survival
 }
 
 /// Whether the party's tracked set holds `c`.

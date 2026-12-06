@@ -24,7 +24,6 @@
 use crate::game::Game;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::ObjectType;
 
 /// script.ldf's `EFFECT_TYPE_SHAPECHANGE`.
 pub const TYPE_SHAPECHANGE: i32 = 1004;
@@ -300,7 +299,7 @@ pub(crate) fn check_modal_abilities(
     ability: i32,
     shapechange: bool,
 ) {
-    if !game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
     let data = game.tables();

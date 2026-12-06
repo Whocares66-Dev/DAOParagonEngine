@@ -23,7 +23,7 @@ impl Functions<'_> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
         let yes = combat::is_creature(self.game.world, a)
-            && combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
+            && self.game.world.creature(a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -108,7 +108,10 @@ impl Functions<'_> {
         // vanilla answers. The object found by `GetObjectById` (0x00670DC2) is asked for its creature (its slot
         // +0x10, null for any other object, the `JZ` at 0x00670DD8): anything not a creature, or no object,
         // keeps the empty vector made at 0x00670DAA and answers an empty array.
-        let mut list = combat::creature_data(self.game.world, o)
+        let mut list = self
+            .game
+            .world
+            .creature(o)
             .filter(|_| combat::is_creature(self.game.world, o))
             .map_or(Vec::new(), |c| c.perception.perceived().collect());
         list.sort_unstable();
@@ -138,7 +141,7 @@ impl Functions<'_> {
     // none (OBJECT_INVALID).
     pub(crate) fn get_attack_target(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        let target = combat::creature_only_mut(self.game.world, o).and_then(|c| c.combat.attack_target());
+        let target = self.game.world.creature_mut(o).and_then(|c| c.combat.attack_target());
         m.push(Value::Object(target.unwrap_or(OBJECT_INVALID)));
         Ok(())
     }

@@ -77,7 +77,7 @@ fn bag_name(world: &World, creature: u32) -> (Option<String>, Option<i32>) {
 /// creature's droppable items, backpack then worn, and its money go into the bag when it is opened or the corpse decays
 /// (0x006B9620; decay.rs). Nothing for a creature in no area. The bag is the script world's: drawing it is the host's.
 pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
-    if game.world.get(creature).is_none_or(|o| o.kind != ObjectType::Creature) {
+    if !crate::game::combat::is_creature(game.world, creature) {
         return;
     }
     if decay::behaviour(game.world, game.tables(), creature) == 3 {

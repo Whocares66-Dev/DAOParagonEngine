@@ -201,7 +201,9 @@ pub(crate) fn clear_perception_list(world: &mut World, o: u32) {
 /// Whether a creature perceives a hostile (`IsPerceivingHostiles` 0x006AC230): each one it perceives asked
 /// `IsObjectHostile`, with no test of death or activity, so one that died counts until its perception drops it.
 pub(crate) fn perceives_hostiles(world: &World, o: u32) -> bool {
-    combat::creature_data(world, o).is_some_and(|c| c.perception.perceived().any(|p| hostile_to(world, o, p)))
+    world
+        .creature(o)
+        .is_some_and(|c| c.perception.perceived().any(|p| hostile_to(world, o, p)))
 }
 
 /// What perception takes once a frame, before the creatures' updates (`World_Update` 0x0064B010): the candidates, every
@@ -230,14 +232,12 @@ pub fn begin_perception(
     if !world.game_mode_controller().mode().perceives() {
         return None;
     }
-    let tracking = survival(world);
+    let tracking = world.tracking().survival;
     let mut candidates: Vec<u32> = world
         .ids()
         .into_iter()
         .filter(|&id| {
-            world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
-                && world.activity(id).is_some_and(|a| a.active)
-                && !world.creature_dead(id)
+            combat::is_creature(world, id) && world.activity(id).is_some_and(|a| a.active) && !world.creature_dead(id)
         })
         .collect();
     candidates.sort_unstable();
@@ -260,21 +260,17 @@ pub struct Senses<'a> {
     pub sight: &'a dyn Fn(&World, u32, u32) -> bool,
 }
 
-/// One creature's perception at its turn in the world's update (`UpdatePerception` 0x006B89B0, from `CCCreature::Update`'s
-/// combatant block, 0x006BE786): the steps of the module's head, what it queues queued in the exe's order for the next
-/// frame's drain. `data` gives the global table the stealth countdown is armed from ([`arm_stealth_check`]).
-pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, id: u32, data: &dyn Data, senses: Senses<'_>) {
-    if frame.candidates.binary_search(&id).is_err() {
-        return;
-    }
-    update_perception(world, id, frame, data, senses);
-}
-
-/// `CCCreature::UpdatePerception` (0x006B89B0) for one perceiver. Nothing for a dead creature (slot 0x1D0, 0x006B89F4), one
-/// in no area (0x00695180 null) or one in no room (+0x41C null, 0x006B8A11): all three jump to the end (0x006B8D08), so its
+/// One creature's perception at its turn in the world's update (`CCCreature::UpdatePerception` 0x006B89B0, from
+/// `CCCreature::Update`'s combatant block, 0x006BE786): the steps of the module's head, what it queues queued in the exe's
+/// order for the next frame's drain. `data` gives the global table the stealth countdown is armed from
+/// ([`arm_stealth_check`]). Nothing for one not a frame's candidate, a dead creature (slot 0x1D0, 0x006B89F4), one in no
+/// area (0x00695180 null) or one in no room (+0x41C null, 0x006B8A11): the last three jump to the end (0x006B8D08), so its
 /// set stays as it is.
-fn update_perception(world: &mut World, perceiver: u32, frame: &PerceptionFrame, data: &dyn Data, senses: Senses<'_>) {
-    if world.creature_dead(perceiver) || world.area(perceiver).is_none() || !(senses.view)(world, perceiver, perceiver)
+pub fn perceive_one(world: &mut World, frame: &PerceptionFrame, perceiver: u32, data: &dyn Data, senses: Senses<'_>) {
+    if frame.candidates.binary_search(&perceiver).is_err()
+        || world.creature_dead(perceiver)
+        || world.area(perceiver).is_none()
+        || !(senses.view)(world, perceiver, perceiver)
     {
         return;
     }
@@ -304,7 +300,7 @@ fn announce_hostility_changes(world: &mut World, perceiver: u32) {
         .map(|p| p.perception.take_pending())
         .unwrap_or_default();
     for o in pending {
-        if world.get(o).is_some_and(|x| x.kind == ObjectType::Creature) {
+        if combat::is_creature(world, o) {
             send_perception_appear(world, perceiver, o, true, false);
         }
     }
@@ -669,7 +665,7 @@ pub(crate) fn queue_perceived_of_group(world: &mut World, creature: u32, of: i32
     let queued: Vec<u32> = me
         .perception
         .perceived()
-        .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && group(world, p) == of)
+        .filter(|&p| combat::is_creature(world, p) && group(world, p) == of)
         .collect();
     for p in queued {
         put_pending(world, creature, p);
@@ -707,7 +703,7 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     let mine: Vec<u32> = me
         .perception
         .perceived()
-        .filter(|&p| world.get(p).is_some_and(|o| o.kind == ObjectType::Creature) && differs(group(world, p)))
+        .filter(|&p| combat::is_creature(world, p) && differs(group(world, p)))
         .collect();
     let theirs: Vec<u32> = world.area(creature).map_or_else(Vec::new, |area| {
         world
@@ -787,11 +783,6 @@ impl Default for Survival {
             appear_every_update: false,
         }
     }
-}
-
-/// The party's tracking as it was stored.
-pub fn survival(world: &World) -> Survival {
-    world.tracking().survival
 }
 
 /// `0x00631F30`: the party's tracking worked out again from its active members and stored ([`Tracking::survival`]). The

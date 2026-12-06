@@ -254,7 +254,7 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
         .world
         .ids()
         .into_iter()
-        .filter(|&i| game.world.get(i).is_some_and(|o| o.kind == ObjectType::Creature))
+        .filter(|&i| crate::game::combat::is_creature(game.world, i))
         .collect();
     for id in ids {
         if let Some(seconds) = game.world.client_secs(id, seconds) {
@@ -267,7 +267,7 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
 /// 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time (`ObjectTimer`
 /// +8), all the frames since its last update.
 pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
-    let hidden = game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature)
+    let hidden = crate::game::combat::is_creature(game.world, id)
         && game.world.model_state(id).is_some_and(|m| !m.scene.shown());
     if hidden {
         // The update's own whole milliseconds, as they are (`PUSH [ESP+0x1C]`), not made seconds and back.
@@ -330,10 +330,10 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         step(game, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
         // `CreateObject` ([`set_active`](crate::world::objects::script_commands::set_active)), dead as it is until it is taken.
-        if game.world.creature(id).is_some_and(|o| o.pool.is_some()) {
+        if pooled(game.world, id) {
             through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
         }
-        game.world.deaths_mut().decay.pending.retain(|&p| p != id);
+        game.world.deaths_mut().decay.forget(id);
         return;
     }
     let left = total - dead;
@@ -342,7 +342,7 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
         if left <= STEP_LEFT_MS && !stepped {
             step(game, id, false);
         }
-        game.world.deaths_mut().decay.pending.retain(|&p| p != id);
+        game.world.deaths_mut().decay.forget(id);
     } else if !game.world.deaths().decay.pending.contains(&id) {
         game.world.deaths_mut().decay.pending.push(id);
     }
