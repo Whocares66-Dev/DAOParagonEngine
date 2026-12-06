@@ -973,35 +973,27 @@ mod tests {
         assert!(played > 0 && refused > 0, "both sides of the roll seen");
     }
 
-    /// 0x006B5774 / 0x006B578C: entry 18 is forced whatever the caller's force; any other keeps the caller's.
+    /// `ForScript_PlaySoundSet` 0x006B5740's gate, a row each (entry, the caller's force, the voice playing, the set):
+    /// - 0x006B5774 / 0x006B578C: entry 18 is forced whatever the caller's force, so the voice playing does not stop it;
+    ///   any other keeps the caller's;
+    /// - 0x006B579F..0x006B57B6: an unforced line stops while the creature's voice plays; a forced one goes on;
+    /// - 0x006B57BC: a creature with no set stops, forced or not.
     #[test]
-    fn for_script_play_sound_set_0x006b5740_forces_combat_death() {
-        assert_eq!(
-            for_script_play_sound_set_gate(SOUND_SET_COMBAT_DEATH, false, false, "ss_x"),
-            Some(true)
-        );
-        assert_eq!(
-            for_script_play_sound_set_gate(SOUND_SET_COMBAT_DEATH, false, true, "ss_x"),
-            Some(true),
-            "forced, so the voice playing does not stop it"
-        );
-        assert_eq!(for_script_play_sound_set_gate(5, false, false, "ss_x"), Some(false));
-        assert_eq!(for_script_play_sound_set_gate(5, true, false, "ss_x"), Some(true));
-    }
-
-    /// 0x006B579F..0x006B57B6: an unforced line stops while the creature's voice plays; a forced one goes on.
-    #[test]
-    fn for_script_play_sound_set_0x006b5740_an_unforced_line_waits_for_the_voice() {
-        assert_eq!(for_script_play_sound_set_gate(5, false, true, "ss_x"), None);
-        assert_eq!(for_script_play_sound_set_gate(5, true, true, "ss_x"), Some(true));
-        assert_eq!(for_script_play_sound_set_gate(5, false, false, "ss_x"), Some(false));
-    }
-
-    /// 0x006B57BC: a creature with no set stops, forced or not.
-    #[test]
-    fn for_script_play_sound_set_0x006b5740_no_set_stops() {
-        for (entry, force) in [(5, false), (5, true), (SOUND_SET_COMBAT_DEATH, false)] {
-            assert_eq!(for_script_play_sound_set_gate(entry, force, false, ""), None);
+    fn for_script_play_sound_set_0x006b5740_forces_combat_death_and_stops_for_the_voice_or_no_set() {
+        let death = SOUND_SET_COMBAT_DEATH;
+        for (entry, force, voice_playing, set, goes_on) in [
+            (death, false, false, "ss_x", Some(true)),
+            (death, false, true, "ss_x", Some(true)),
+            (5, false, false, "ss_x", Some(false)),
+            (5, true, false, "ss_x", Some(true)),
+            (5, false, true, "ss_x", None),
+            (5, true, true, "ss_x", Some(true)),
+            (5, false, false, "", None),
+            (5, true, false, "", None),
+            (death, false, false, "", None),
+        ] {
+            let gate = for_script_play_sound_set_gate(entry, force, voice_playing, set);
+            assert_eq!(gate, goes_on, "{entry} {force} {voice_playing} {set:?}");
         }
     }
 
@@ -1227,49 +1219,27 @@ mod tests {
         assert_eq!(v.event, "ss_x/VO/12_m", "_m is not looked for");
     }
 
-    /// 0x0069FEFA..0x0069FF12: a forced line stops the creature's voice, even where its own event is missing.
-    #[test]
-    fn play_sound_set_voice_0x0069fe50_forced_stops_the_voice() {
-        let v = play_sound_set_voice("ss_x", 3, true, false, |_| false, "");
-        assert!(v.stop_previous);
-        assert_eq!(v.event, "ss_x/VO/3_m");
-    }
-
-    /// 0x0069FF40: an unforced line does not stop the voice itself (PlayVoice keeps it unless the line plays).
-    #[test]
-    fn play_sound_set_voice_0x0069fe50_unforced_keeps_the_voice() {
-        let v = play_sound_set_voice("ss_x", 3, false, true, |_| true, "");
-        assert!(!v.stop_previous);
-    }
-
-    /// 0x0069FF3F: the voice is given the reverb preset name the body emitter (+0x870) holds, none where it has none.
-    #[test]
-    fn play_sound_set_voice_0x0069fe50_takes_the_body_emitters_reverb() {
-        for force in [false, true] {
-            let v = play_sound_set_voice("ss_x", 3, force, false, |_| true, "cave");
-            assert_eq!(v.reverb, "cave");
-            let v = play_sound_set_voice("ss_x", 3, force, false, |_| true, "");
-            assert_eq!(v.reverb, "");
-        }
-    }
-
     /// 0x0069FF54: the line is played as the creature's voice whatever the force or the events there are: the function
-    /// has no gate of its own, and the line's event is the same forced or not.
+    /// has no gate of its own, and the line's event is the same forced or not. 0x0069FEFA..0x0069FF12: a forced line
+    /// stops the creature's voice, even where its own event is missing; 0x0069FF40: an unforced line does not stop the
+    /// voice itself (PlayVoice keeps it unless the line plays). 0x0069FF3F: the voice is given the reverb preset name
+    /// the body emitter (+0x870) holds, none where it has none.
     #[test]
     fn play_sound_set_voice_0x0069fe50_plays_as_the_creatures_voice_ungated() {
         for force in [false, true] {
             for exists in [false, true] {
-                let v = play_sound_set_voice("ss_y", 1, force, false, |_| exists, "hall");
-                assert_eq!(
-                    v,
-                    SoundSetVoice {
+                for reverb in ["hall", ""] {
+                    let v = play_sound_set_voice("ss_y", 1, force, false, |_| exists, reverb);
+                    let want = SoundSetVoice {
                         event: "ss_y/VO/1_m".into(),
                         stop_previous: force,
-                        reverb: "hall".into(),
-                    }
-                );
+                        reverb: reverb.into(),
+                    };
+                    assert_eq!(v, want);
+                }
             }
         }
+        assert!(!play_sound_set_voice("ss_x", 3, false, true, |_| true, "").stop_previous);
     }
 
     /// `BuildVoiceOverName` (0x007F2B70) as 0x0069FED3 calls it: `EventExists` is asked of the `_f` event alone
