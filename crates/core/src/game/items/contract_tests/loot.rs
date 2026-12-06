@@ -864,8 +864,9 @@ fn an_emptied_body_bag_is_made_not_interactive() {
     }
 }
 
-/// If an emptied body bag's corpse model is the coin bag, then the placeable shall immediately destroy itself.
-/// [HandleEmptiedContainer 0x0074E77C, GetBodyBagModelName 0x0074CB80 at 0x0074E7A5]
+/// If an emptied body bag's corpse model is the coin bag, then the placeable shall immediately queue its own destroy, and
+/// be destroyed when that event falls due. [HandleEmptiedContainer 0x0074E710 at 0x0074E77C, GetBodyBagModelName
+/// 0x0074CB80 at 0x0074E7A5, `ForScript_DestroyObject(0)` 0x00696A60]
 #[test]
 fn an_emptied_coin_bag_is_destroyed() {
     struct Row<T0, T1, T2, T3> {
@@ -911,7 +912,50 @@ fn an_emptied_coin_bag_is_destroyed() {
         }
         s.give(bag, "arrows", 3);
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, bag));
+        let pending = s.b.w.activity(bag).is_some_and(|a| a.destroy_pending);
+        assert_eq!(pending, destroyed, "{case}: the destroy queued");
+        assert!(s.b.w.get(bag).is_some(), "{case}: there until the event falls due");
+        s.b.w.destroy_due();
         assert_eq!(s.b.w.get(bag).is_none(), destroyed, "{case}");
+    }
+}
+
+/// When an item leaves a coin bag or a container destroyed when empty and leaves it empty, the container shall queue its
+/// destroy behind the INVENTORY_REMOVED the removal queued, once, and shall still be there until the destroy falls due.
+/// [OnItemRemoved 0x0074FC60: `ItemPossessor::OnItemRemoved` then HandleEmptiedContainer 0x0074E710; its two
+/// `ForScript_DestroyObject(0)` calls 0x00696A60, the second finding the flag set]
+#[test]
+fn an_emptied_containers_destroy_is_queued_behind_the_removal() {
+    for (case, coin) in [("a coin bag", true), ("destroyed when empty", false)] {
+        let mut s = scene();
+        let (_, bag) = s.emptied_bag(coin);
+        if let Some(h) = s.b.w.placeable_mut(bag) {
+            h.container.die_when_empty = true;
+        }
+        let item = s.give(bag, "sword", 1);
+        s.b.w.inventory_flags = 0;
+        let before = s.b.w.pending_events().len();
+        s.b.with(|f| crate::game::items::inventory::remove_item(&mut f.game, item, 1));
+        let to_bag: Vec<(i32, Option<i32>)> =
+            s.b.w
+                .pending_events()
+                .into_iter()
+                .skip(before)
+                .filter(|(to, _)| *to == bag)
+                .map(|(_, q)| (q.event.kind, q.event.plain))
+                .collect();
+        assert_eq!(
+            to_bag,
+            [
+                (crate::scripting::event_types::inventory_removed::KIND, None),
+                (
+                    crate::world::destroy::DESTROY_EVENT,
+                    Some(crate::world::destroy::DESTROY_EVENT)
+                ),
+            ],
+            "{case}"
+        );
+        assert!(s.b.w.get(bag).is_some(), "{case}");
     }
 }
 

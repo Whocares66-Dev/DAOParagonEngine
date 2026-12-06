@@ -237,7 +237,9 @@ fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
 /// The check after a removal from a placeable, which `Container.InventoryClosedMessage` runs too
 /// (0x0074E710): with the container not to be added to (+0x618) and its inventory empty, it is made not
 /// interactive; a body bag's creature is handled (`handle_emptied_body_bag`, 0x006A93F0, CALL 0x0074E7C9); a coin
-/// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
+/// bag (by its model's name) and a placeable with +0x614 have their destroy queued ([`crate::world::destroy::queue`]), so
+/// the container is still there for the rest of the check and is destroyed when the event falls due. An ordinary body bag
+/// stays.
 pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     if game
         .world
@@ -283,10 +285,10 @@ pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
     if let Some(creature) = creature.filter(|&c| game.world.get(c).is_some()) {
         handle_emptied_body_bag(game, creature, coin_bag);
     }
-    // The final empty check (0x0074E81E) runs after the destroy call on a container the exe still holds; the world's destroy
-    // removes it at once, so the effects are removed first.
-    shimmer::remove_markers(game, container);
+    // `ForScript_DestroyObject(0)` (0x00696A60), for the coin bag and then for +0x614: the destroy's flag set and event 0xB
+    // queued, behind the INVENTORY_REMOVED its removal queued; the second call finds the flag set.
     if destroy {
-        game.world.destroy(container);
+        crate::world::destroy::queue(game.world, container, 0);
     }
+    shimmer::remove_markers(game, container); // 0x0074E81E
 }

@@ -190,8 +190,8 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
 
 /// `CCPlaceable::InitBodyBagFromCreature` (0x007526F0), the decay step's last act on the bag: only for a body bag (+0x600, the
 /// test at 0x00752733). The emptied-container check runs first (`HandleEmptiedContainer` 0x0074E710, CALL 0x00752739), which
-/// destroys a coin bag or one to be destroyed when empty; the rest is skipped for a bag whose destroy is pending (+0x2BD,
-/// 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
+/// queues the destroy of a coin bag or one to be destroyed when empty; the rest is skipped for a bag whose destroy is pending
+/// (+0x2BD, 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
 /// caches its appearance at +0x668), the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
 /// model is set (`CCPlaceable::LoadModel` 0x00752600, CALL 0x0075277B), which the host draws by that name
 /// (`level::corpse_model_of`). Its model takes the corpse's model's orientation (`AnimBase::GetOrientation` 0x00A5CD00 into
@@ -666,7 +666,7 @@ mod tests {
     const DECAYING_APPEARANCE: i32 = 3;
 
     /// `InitBodyBagFromCreature` (0x007526F0) runs the emptied-container check first (CALL 0x00752739): an empty bag that is
-    /// destroyed when empty goes, and is not dressed; one whose destroy is pending (+0x2BD, 0x00752745) is not dressed
+    /// destroyed when empty has its destroy queued, and is not dressed; one whose destroy is pending (+0x2BD, 0x00752745) is not dressed
     /// either; a placeable that is not a body bag (+0x600, 0x00752733) is left alone.
     #[test]
     fn init_body_bag_from_creature_destroys_an_emptied_bag_first() {
@@ -694,7 +694,15 @@ mod tests {
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, bag, c);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, plain, c);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, dying, c);
-        assert!(w.get(bag).is_none(), "emptied and destroyed");
+        assert!(
+            w.activity(bag).is_some_and(|b| b.destroy_pending),
+            "emptied: its destroy queued"
+        );
+        assert_eq!(
+            w.placeable(bag).map(|h| h.container.is_body_bag),
+            Some(1),
+            "emptied: not dressed"
+        );
         assert_eq!(
             w.placeable(dying).map(|h| h.container.is_body_bag),
             Some(1),
