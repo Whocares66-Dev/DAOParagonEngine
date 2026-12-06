@@ -176,14 +176,7 @@ pub(super) fn screen_message(
         "GoToLevelUp" => {
             let asked = n.first().and_then(|c| u32::try_from(*c).ok());
             let flagged = n.get(1).is_some_and(|f| *f != 0);
-            let can = |c: u32| {
-                tree.0
-                    .lock()
-                    .unwrap()
-                    .members
-                    .iter()
-                    .any(|m| m.id == c && m.can_level_up)
-            };
+            let can = |c: u32| tree.0.lock().unwrap().creature(c).is_some_and(|m| m.can_level_up);
             let target = levelup_target(
                 controlled,
                 world.interface().can_level_up.contains(&controlled),

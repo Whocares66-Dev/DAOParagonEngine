@@ -543,33 +543,27 @@ impl Host for Hook {
                 ExternalValue::Undefined
             }
             // `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0: with exactly one argument (0x00714003), its creature
-            // (core's `gui_external_id`) answers whether it can level up (`CCCreature::CanLevelUp`), a bool; any other count,
-            // or no such creature (0x00714045), sets no value.
+            // (core's `gui_external_id`, `GetCreatureById`, any creature) answers whether it can level up
+            // (`CCCreature::CanLevelUp`), a bool; any other count, or no such creature (0x00714045), sets no value. The
+            // creatures the tree has views of are the bar's, the summons, the pool and the screens' creature: the record
+            // shows one of them, in camp any of the pool.
             "CanLevelUpFromCharacterSheet" => {
                 let [ExternalValue::Number(n)] = args else {
                     return ExternalValue::Undefined;
                 };
                 let id = paragon_core::gui::system::gui_external_id(*n);
                 let tree = self.tree.lock().unwrap();
-                tree.members
-                    .iter()
-                    .find(|m| m.id == id)
+                tree.creature(id)
                     .map_or(ExternalValue::Undefined, |m| ExternalValue::Bool(m.can_level_up))
             }
             // (GuiExternal::GetGender 0x007140C0): the creature's byte, 0 for no creature; any argument count but none (`JC` at
             // 0x007140E8). The id is core's `gui_external_id`, truncated.
             "GetGender" => {
                 let id = match args.first() {
-                    Some(ExternalValue::Number(n)) => i64::from(paragon_core::gui::system::gui_external_id(*n)),
+                    Some(ExternalValue::Number(n)) => paragon_core::gui::system::gui_external_id(*n),
                     _ => return ExternalValue::Undefined,
                 };
-                let tree = self.tree.lock().unwrap();
-                let gender = tree
-                    .members
-                    .iter()
-                    .chain(tree.chargen_creature.iter())
-                    .find(|m| i64::from(m.id) == id)
-                    .map_or(0, |m| m.gender);
+                let gender = self.tree.lock().unwrap().creature(id).map_or(0, |m| m.gender);
                 ExternalValue::Number(f64::from(gender))
             }
             // (GuiExternal::IgnoreItemRequirements 0x00713F00): one numeric argument (0x00713F23) and an item (0x00713F65), else no

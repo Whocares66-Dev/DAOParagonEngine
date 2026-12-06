@@ -161,6 +161,22 @@ mod tests {
         assert_eq!(tree.get("Party.Summons.4.ID"), None);
     }
 
+    /// `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0 answers for any creature by its id (`GetCreatureById`): the
+    /// tree finds a creature's view among the bar's members, the summons, the pool (in camp the record of a follower off
+    /// the bar), the screens' creature outside the party and creation's; an id it has no view of finds none.
+    #[test]
+    fn can_level_up_from_character_sheet_0x00713fe0_finds_any_creature_the_tree_shows() {
+        let mut tree = Tree::default();
+        tree.members.push(creature(4, "Hero"));
+        tree.summons[0] = Some(creature(30, "Wolf"));
+        tree.pool_members = vec![creature(4, "Hero"), creature(9, "Alistair")];
+        tree.outsider = Some(creature(12, "Dog"));
+        for id in [4, 30, 9, 12] {
+            assert_eq!(tree.creature(id).map(|m| m.id), Some(id));
+        }
+        assert!(tree.creature(77).is_none());
+    }
+
     /// `RebuildBar` sets the summons' array (`summons.Set` at 0x00635F2E), which tells its observers only when the slots
     /// differ: portraits.gfx observes `Party.Summons.<n>` (`Player1Summon_mc_init`) to show or hide a summon's portrait,
     /// and is told when a summon comes, not again while it stays. The pool's list is told the same way.
