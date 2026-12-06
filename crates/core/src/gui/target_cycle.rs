@@ -290,6 +290,137 @@ pub fn handle_message_select_previous_usable_object_message(
 mod tests {
     use super::*;
     use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::state::object::{Object, ObjectType};
+
+    /// Fixture: an id no object has.
+    const GONE: u32 = 0x7FFF_0000;
+
+    /// The console line's name: the object's tag.
+    fn tag(o: &Object) -> String {
+        o.tag.clone()
+    }
+
+    fn creature(id: u32, x: i32) -> Candidate {
+        Candidate {
+            id,
+            screen_x: x,
+            is_creature: true,
+            has_primary_action: true,
+            flag_23c: true,
+            selectable: true,
+            distance_to_camera: 10.0,
+            on_screen: true,
+        }
+    }
+
+    /// A usable candidate (not a creature, with a primary action) at screen x `x`.
+    fn usable_at(id: u32, x: i32) -> Candidate {
+        Candidate {
+            is_creature: false,
+            ..creature(id, x)
+        }
+    }
+
+    /// A candidate passing every check of `rule`.
+    fn passing(rule: TargetRule, id: u32, x: i32) -> Candidate {
+        match rule {
+            TargetRule::Usable => usable_at(id, x),
+            TargetRule::Creature | TargetRule::Hostile => creature(id, x),
+        }
+    }
+
+    /// `x` as the handler of `step` sees it: the previous handlers' layouts are the next handlers' mirrored.
+    fn at_x(step: i32, x: i32) -> i32 {
+        if step > 0 { x } else { 400 - x }
+    }
+
+    /// The six `SelectNext/Previous...Message` handlers.
+    #[derive(Clone, Copy, Debug)]
+    enum Cycle {
+        NextCreature,
+        PreviousCreature,
+        NextHostile,
+        PreviousHostile,
+        NextUsable,
+        PreviousUsable,
+    }
+
+    impl Cycle {
+        const ALL: [Cycle; 6] = [
+            Cycle::NextCreature,
+            Cycle::PreviousCreature,
+            Cycle::NextHostile,
+            Cycle::PreviousHostile,
+            Cycle::NextUsable,
+            Cycle::PreviousUsable,
+        ];
+
+        fn rule(self) -> TargetRule {
+            match self {
+                Cycle::NextCreature | Cycle::PreviousCreature => TargetRule::Creature,
+                Cycle::NextHostile | Cycle::PreviousHostile => TargetRule::Hostile,
+                Cycle::NextUsable | Cycle::PreviousUsable => TargetRule::Usable,
+            }
+        }
+
+        fn step(self) -> i32 {
+            match self {
+                Cycle::NextCreature | Cycle::NextHostile | Cycle::NextUsable => 1,
+                Cycle::PreviousCreature | Cycle::PreviousHostile | Cycle::PreviousUsable => -1,
+            }
+        }
+
+        /// The handler's address and, in it, the candidate rule's use, the step into `SelectTarget`, and the
+        /// `MOV AL, 1` that always takes the message.
+        fn at(self) -> &'static str {
+            match self {
+                Cycle::NextCreature => {
+                    "0x0070EE10: rule 0x0070EE3B, step 0x0070EE58 .. 0x0070EE60 (none: 0x007C5352 .. 0x007C5402), taken 0x0070EE76"
+                }
+                Cycle::PreviousCreature => {
+                    "0x0070EE90: rule 0x0070EEBB, step 0x0070EECA .. 0x0070EEE0 (none: 0x0070EEDD), taken 0x0070EEF6"
+                }
+                Cycle::NextHostile => {
+                    "0x0070F400: rule 0x0070F42B, step 0x0070F43A .. 0x0070F450 (none: 0x0070F44D), taken 0x0070F466"
+                }
+                Cycle::PreviousHostile => {
+                    "0x0070F480: rule 0x0070F4AB, step 0x0070F4BA .. 0x0070F4D0 (none: 0x0070F4CD), taken 0x0070F4E6"
+                }
+                Cycle::NextUsable => {
+                    "0x0070F500: rule 0x0070F52B, step 0x0070F53A .. 0x0070F550 (none: 0x0070F54D), taken 0x0070F566"
+                }
+                Cycle::PreviousUsable => {
+                    "0x0070F580: rule 0x0070F5AB, step 0x0070F5BA .. 0x0070F5D0 (none: 0x0070F5CD), taken 0x0070F5E6"
+                }
+            }
+        }
+
+        fn run(
+            self,
+            w: &World,
+            candidates: &[Candidate],
+            selected: &mut Option<u32>,
+            name: impl FnOnce(&Object) -> String,
+        ) -> Option<Option<String>> {
+            match self {
+                Cycle::NextCreature => {
+                    handle_message_select_next_creature_target_message(w, candidates, selected, name)
+                }
+                Cycle::PreviousCreature => {
+                    handle_message_select_previous_creature_target_message(w, candidates, selected, name)
+                }
+                Cycle::NextHostile => handle_message_select_next_hostile_target_message(w, candidates, selected, name),
+                Cycle::PreviousHostile => {
+                    handle_message_select_previous_hostile_target_message(w, candidates, selected, name)
+                }
+                Cycle::NextUsable => handle_message_select_next_usable_object_message(w, candidates, selected, name),
+                Cycle::PreviousUsable => {
+                    handle_message_select_previous_usable_object_message(w, candidates, selected, name)
+                }
+            }
+        }
+    }
 
     /// When the target is stepped, the targeting shall order the candidates by screen x with the game's library sort, so
     /// candidates at one screen x come in the order collected while there are 32 or fewer, and in that sort's own order
@@ -339,8 +470,7 @@ mod tests {
     /// 0x007C5430: only the controlled creature's area's objects are collected; none with nobody controlled or in no area.
     #[test]
     fn only_the_controlled_creatures_area_is_collected() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let (a, b) = (
             w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO),
             w.add(ObjectType::Area, "b", "b", 0, Vec3::ZERO),
@@ -362,8 +492,7 @@ mod tests {
     /// [AreaObjectsIterator::CollectCandidates 0x007C5430 walks area +0x690; CCArea::AddToObjectLists 0x00682450]
     #[test]
     fn the_areas_objects_are_collected_in_its_list_order_by_world_x() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, a);
@@ -381,8 +510,7 @@ mod tests {
     /// 0x007C5440: with nobody controlled nothing is collected, even with objects in areas.
     #[test]
     fn nothing_is_collected_with_nobody_controlled() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, a);
@@ -396,8 +524,7 @@ mod tests {
     /// 0x007C54BD: of the area's objects only those the rule accepts are candidates; a rejected one is never stepped to.
     #[test]
     fn only_the_objects_the_rule_accepts_are_stepped_to() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let a = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, a);
@@ -421,19 +548,6 @@ mod tests {
         }
     }
 
-    fn creature(id: u32, x: i32) -> Candidate {
-        Candidate {
-            id,
-            screen_x: x,
-            is_creature: true,
-            has_primary_action: true,
-            flag_23c: true,
-            selectable: true,
-            distance_to_camera: 10.0,
-            on_screen: true,
-        }
-    }
-
     /// `AreaObjectsIterator::IsCandidate` (0x007C4C90): an object is offered exactly when the iterator's own rule (its
     /// +0x8 slot, called at 0x007C4C98) accepts it, its answer unchanged. A creature without an action, an object with
     /// an action, and a creature with one: each rule offers its own set and no other.
@@ -443,10 +557,7 @@ mod tests {
             has_primary_action: false,
             ..creature(1, 100)
         };
-        let usable = Candidate {
-            is_creature: false,
-            ..creature(2, 200)
-        };
+        let usable = usable_at(2, 200);
         let acting_creature = creature(3, 300);
         let cs = [bare_creature, usable, acting_creature];
         let offered = |rule: TargetRule| {
@@ -514,10 +625,38 @@ mod tests {
         assert_eq!(step_sorted_target(&[], r, None, 1), None);
     }
 
+    /// 0x007C4F50: the sort is by screen x, smallest first, whatever the candidates' order or ids. 0x007C4F6E SETL: the
+    /// compare is signed, so a candidate left of the viewport (negative x) comes before x 0.
+    #[test]
+    fn the_sort_is_by_screen_x_smallest_first_and_signed() {
+        for (case, xs, order) in [
+            ("smallest first", [30, 10, 20], [2, 3, 1]),
+            ("a negative x first", [0, -50, 5], [2, 1, 3]),
+        ] {
+            let cs = [creature(1, xs[0]), creature(2, xs[1]), creature(3, xs[2])];
+            let mut at = None;
+            for id in order {
+                at = step_sorted_target(&cs, TargetRule::Creature, at, 1);
+                assert_eq!(at, Some(id), "{case}");
+            }
+        }
+    }
+
+    /// Strict <: two at one x are a tie, neither sorted past a candidate further right nor before one further left.
+    #[test]
+    fn equal_screen_x_is_a_tie_between_its_neighbours() {
+        let cs = [creature(1, 100), creature(2, 0), creature(3, 100), creature(4, 200)];
+        let r = TargetRule::Creature;
+        let after_left = step_sorted_target(&cs, r, Some(2), 1);
+        assert!(after_left == Some(1) || after_left == Some(3));
+        let before_right = step_sorted_target(&cs, r, Some(4), -1);
+        assert!(before_right == Some(1) || before_right == Some(3));
+        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
+    }
+
     /// A world with the hero controlled and alive, and a living creature `pending` beside it.
-    fn targeting_world() -> (crate::world::World, u32, u32) {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+    fn targeting_world() -> (World, u32, u32) {
+        let mut w = World::default();
         let hero = w.hero();
         w.party_state_mut().selection.put(&[hero]);
         w.set_dead_for_test(hero, false);
@@ -541,33 +680,29 @@ mod tests {
     }
 
     /// 0x0070C7FB .. 0x0070C802 (`ForScript_IsDead` 0x00695300: health at or below 0): a dead pending target, glowing or
-    /// not, is passed over for the selected target.
+    /// not, is passed over for the selected target. 0x0070C7F3 .. 0x0070C7F7: a living pending target whose slot 0x19C
+    /// answers false is passed over.
     #[test]
-    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_dead_pending_target() {
-        let (mut w, _, pending) = targeting_world();
-        w.set_dead_for_test(pending, true);
-        assert_eq!(
-            get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true),
-            Some(77)
-        );
-    }
-
-    /// 0x0070C7F3 .. 0x0070C7F7: a living pending target whose slot 0x19C answers false is passed over.
-    #[test]
-    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_pending_target_that_cannot_glow() {
-        let (w, _, pending) = targeting_world();
-        assert_eq!(
-            get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| false),
-            Some(77)
-        );
+    fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_dead_or_unglowing_pending_target() {
+        for (case, dead, glows) in [
+            ("dead", true, true),
+            ("dead and not glowing", true, false),
+            ("not glowing", false, false),
+        ] {
+            let (mut w, _, pending) = targeting_world();
+            w.set_dead_for_test(pending, dead);
+            assert_eq!(
+                get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| glows),
+                Some(77),
+                "{case}"
+            );
+        }
     }
 
     /// 0x0070C7E5 .. 0x0070C7E7: no pending target (-1), or one whose object is gone, is passed over, and slot 0x19C is
     /// not asked of it.
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_passes_over_a_missing_or_gone_pending_target() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
         let (w, _, _) = targeting_world();
         let mut asked = false;
         assert_eq!(
@@ -585,8 +720,6 @@ mod tests {
     /// or dead, and ahead of the controlled creature.
     #[test]
     fn get_targeting_start_object_id_0x0070c7d0_returns_the_selected_target_unchecked() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
         let (mut w, hero, pending) = targeting_world();
         assert_eq!(
             get_targeting_start_object_id(&w, None, Some(GONE), |_, _| true),
@@ -656,43 +789,30 @@ mod tests {
     }
 
     /// 0x0070D0BE: a new id is stored before its object is looked for, so an id whose object is gone is selected too.
-    #[test]
-    fn select_target_0x0070d030_stores_a_new_id_whether_or_not_its_object_is_there() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        assert!(select_target(&w, &mut selected, Some(GONE), |o| o.tag.clone()).is_some());
-        assert_eq!(selected, Some(GONE));
-    }
-
     /// 0x0070D0C6 .. 0x0070D10C: a new object that is there has the console sent its name (of the object itself) and
-    /// [`TARGETED`].
+    /// [`TARGETED`]; 0x0070D0A7 .. 0x0070D0C4: a new selection of none (-1), or of an id whose object is gone, sends no
+    /// console line but is still a change (the look-at and the hover after it are written). 0x0070D14C .. 0x0070D154:
+    /// after a change the hover object is the new g_selectedTarget, read back from the global (`MOV EAX, [0x00C06794]`):
+    /// the value `selected` holds when the answer is given is the id asked for.
     #[test]
-    fn select_target_0x0070d030_sends_the_console_the_name_and_targeted() {
+    fn select_target_0x0070d030_stores_the_new_id_and_sends_the_line_only_for_an_object_that_is_there() {
         let (w, _, pending) = targeting_world();
-        let mut selected = None;
-        let line = select_target(&w, &mut selected, Some(pending), |o| format!("<{}>", o.tag));
-        assert_eq!(line, Some(Some(format!("<p>{TARGETED}"))));
         assert_eq!(TARGETED, " targeted");
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070D0A7 .. 0x0070D0C4: a new selection of none (-1), or of an id whose object is gone, sends no console line, but
-    /// is still a change (the look-at and the hover after it are written).
-    #[test]
-    fn select_target_0x0070d030_of_none_or_a_gone_object_sends_no_line() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        assert_eq!(select_target(&w, &mut selected, None, |o| o.tag.clone()), Some(None));
-        assert_eq!(selected, None);
-        assert_eq!(
-            select_target(&w, &mut selected, Some(GONE), |o| o.tag.clone()),
-            Some(None)
-        );
-        assert_eq!(selected, Some(GONE));
+        for (case, from, to, line) in [
+            (
+                "an object that is there",
+                None,
+                Some(pending),
+                Some(format!("<p>{TARGETED}")),
+            ),
+            ("an id whose object is gone", Some(pending), Some(GONE), None),
+            ("none", Some(pending), None, None),
+        ] {
+            let mut selected = from;
+            let answer = select_target(&w, &mut selected, to, |o| format!("<{}>", o.tag));
+            assert_eq!(answer, Some(line), "{case}");
+            assert_eq!(selected, to, "{case}");
+        }
     }
 
     /// 0x0070D133 .. 0x0070D147: after any change the controlled creature's look-at slot 2 is given the new target, none
@@ -703,1071 +823,372 @@ mod tests {
         let mut selected = None;
         let mut changes = 0;
         for id in [Some(pending), Some(pending), Some(hero), None, None] {
-            if select_target(&w, &mut selected, id, |o| o.tag.clone()).is_some() {
+            if select_target(&w, &mut selected, id, tag).is_some() {
                 changes += 1;
             }
         }
         assert_eq!(changes, 3, "pending, hero, none: the repeats are not calls");
     }
 
-    /// 0x0070D14C .. 0x0070D154: after a change the hover object is the new g_selectedTarget, read back from the global
-    /// (`MOV EAX, [0x00C06794]`): the value `selected` holds when the answer is given is the id asked for.
-    #[test]
-    fn select_target_0x0070d030_leaves_the_new_id_for_the_hover() {
-        let (w, hero, _) = targeting_world();
-        let mut selected = Some(hero);
-        assert!(select_target(&w, &mut selected, None, |o| o.tag.clone()).is_some());
-        assert_eq!(selected, None, "the hover is set to none");
-        assert!(select_target(&w, &mut selected, Some(hero), |o| o.tag.clone()).is_some());
-        assert_eq!(selected, Some(hero));
-    }
-
-    /// 0x0070D661 .. 0x0070D669: the message selects the targeting start: the live glowing pending target over the selected
-    /// one; else the selected kept; else the controlled creature; else none.
-    #[test]
-    fn handle_message_activate_linear_target_mode_message_0x0070d650_selects_the_targeting_start() {
-        let (mut w, hero, pending) = targeting_world();
-        let other = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "o",
-            "o",
-            0,
-            Vec3::ZERO,
-        );
-        let tag = |o: &crate::world::state::object::Object| o.tag.clone();
-        let mut selected = Some(other);
-        handle_message_activate_linear_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
-        assert_eq!(selected, Some(pending), "the pending target");
-        let mut selected = Some(other);
-        handle_message_activate_linear_target_mode_message(&w, Some(pending), &mut selected, |_, _| false, tag);
-        assert_eq!(
-            selected,
-            Some(other),
-            "the selected target, the pending one not glowing"
-        );
-        let mut selected = None;
-        handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
-        assert_eq!(selected, Some(hero), "the controlled creature");
-        w.party_state_mut().selection.put(&[]);
-        let mut selected = None;
-        handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
-        assert_eq!(selected, None, "none");
-    }
-
-    /// 0x0070D669 into 0x0070D09B: a start that is the selected target already changes nothing: no console line, no
-    /// look-at or hover write.
-    #[test]
-    fn handle_message_activate_linear_target_mode_message_0x0070d650_of_the_selected_start_changes_nothing() {
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_activate_linear_target_mode_message(&w, None, &mut selected, |_, _| true, |o| o.tag.clone());
-        assert_eq!(answer, None);
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// A start other than the selected target (a live glowing pending target) becomes `g_selectedTarget` and has the
-    /// console sent its name and [`TARGETED`].
-    #[test]
-    fn handle_message_activate_linear_target_mode_message_0x0070d650_selects_a_new_start_with_its_line() {
-        let (w, hero, pending) = targeting_world();
-        let mut selected = Some(hero);
-        let answer = handle_message_activate_linear_target_mode_message(
-            &w,
-            Some(pending),
-            &mut selected,
-            |_, _| true,
-            |o| o.tag.clone(),
-        );
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070D66E (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected, the selected
-    /// target afterwards being the start the state gives.
-    #[test]
-    fn handle_message_activate_linear_target_mode_message_0x0070d650_always_takes_the_message() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, hero, pending) = targeting_world();
-        for (pending_id, before) in [
-            (None, None),
-            (Some(GONE), Some(GONE)),
-            (Some(pending), None),
-            (None, Some(hero)),
-        ] {
-            let mut selected = before;
-            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| true);
-            handle_message_activate_linear_target_mode_message(
-                &w,
-                pending_id,
-                &mut selected,
-                |_, _| true,
-                |o| o.tag.clone(),
-            );
-            assert_eq!(selected, start);
+    /// Calls the linear (0x0070D650) or the analog (0x0070D680) activate handler, the pending target glowing or not.
+    fn activate(
+        analog: bool,
+        w: &World,
+        pending: Option<u32>,
+        selected: &mut Option<u32>,
+        glows: bool,
+    ) -> Option<Option<String>> {
+        let can_glow = move |_: u32, _: &Object| glows;
+        if analog {
+            handle_message_activate_analog_target_mode_message(w, pending, selected, can_glow, tag)
+        } else {
+            handle_message_activate_linear_target_mode_message(w, pending, selected, can_glow, tag)
         }
     }
 
-    /// 0x0070D683 .. 0x0070D68B: the analog message selects the targeting start: the live glowing pending target, else the
-    /// selected one kept, else the controlled creature, else none.
+    /// 0x0070D661 .. 0x0070D669 (linear) and 0x0070D683 .. 0x0070D68B (analog): the message selects the targeting start:
+    /// the live glowing pending target over the selected one; else the selected kept; else the controlled creature;
+    /// else none. The two handlers differ only in the linear one's zeroing of the stick's +0xB4/+0xB8 (0x0070D650 ..
+    /// 0x0070D671 against 0x0070D680 .. 0x0070D693), so from one state they select the same.
     #[test]
-    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_the_targeting_start() {
-        let (mut w, hero, pending) = targeting_world();
-        let other = w.add(
-            crate::world::state::object::ObjectType::Creature,
-            "o",
-            "o",
-            0,
-            Vec3::ZERO,
-        );
-        let tag = |o: &crate::world::state::object::Object| o.tag.clone();
-        let mut selected = Some(other);
-        handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
-        assert_eq!(selected, Some(pending), "the pending target");
-        let mut selected = Some(other);
-        w.set_dead_for_test(pending, true);
-        handle_message_activate_analog_target_mode_message(&w, Some(pending), &mut selected, |_, _| true, tag);
-        assert_eq!(selected, Some(other), "the selected target, the pending one dead");
-        let mut selected = None;
-        handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
-        assert_eq!(selected, Some(hero), "the controlled creature");
-        w.party_state_mut().selection.put(&[]);
-        let mut selected = None;
-        handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, tag);
-        assert_eq!(selected, None, "none");
-    }
-
-    /// 0x0070D68B into 0x0070D09B: a start that is the selected target already changes nothing.
-    #[test]
-    fn handle_message_activate_analog_target_mode_message_0x0070d680_of_the_selected_start_changes_nothing() {
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_activate_analog_target_mode_message(&w, None, &mut selected, |_, _| true, |o| o.tag.clone());
-        assert_eq!(answer, None);
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// A new start becomes `g_selectedTarget` and has the console sent its name and [`TARGETED`].
-    #[test]
-    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_a_new_start_with_its_line() {
-        let (w, hero, pending) = targeting_world();
-        let mut selected = Some(hero);
-        let answer = handle_message_activate_analog_target_mode_message(
-            &w,
-            Some(pending),
-            &mut selected,
-            |_, _| true,
-            |o| o.tag.clone(),
-        );
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070D680 .. 0x0070D693 against 0x0070D650 .. 0x0070D671: the two handlers differ only in the linear one's
-    /// zeroing of the stick's +0xB4/+0xB8, so from one state they select the same and answer the same.
-    #[test]
-    fn handle_message_activate_analog_target_mode_message_0x0070d680_selects_as_the_linear_handler_does() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, hero, pending) = targeting_world();
-        for (pending_id, before, glows) in [
-            (Some(pending), Some(hero), true),
-            (Some(pending), Some(hero), false),
-            (None, Some(GONE), true),
-            (None, None, true),
-        ] {
-            let (mut analog, mut linear) = (before, before);
-            let a = handle_message_activate_analog_target_mode_message(
-                &w,
-                pending_id,
-                &mut analog,
-                |_, _| glows,
-                |o| o.tag.clone(),
+    fn the_activate_target_mode_messages_select_the_targeting_start() {
+        for analog in [false, true] {
+            let (mut w, hero, pending) = targeting_world();
+            let other = w.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
+            for (case, pending_id, before, glows, after) in [
+                ("the pending target", Some(pending), Some(other), true, Some(pending)),
+                (
+                    "the selected target, the pending one not glowing",
+                    Some(pending),
+                    Some(other),
+                    false,
+                    Some(other),
+                ),
+                ("the controlled creature", None, None, true, Some(hero)),
+            ] {
+                let mut selected = before;
+                activate(analog, &w, pending_id, &mut selected, glows);
+                assert_eq!(selected, after, "analog {analog}: {case}");
+            }
+            w.set_dead_for_test(pending, true);
+            let mut selected = Some(other);
+            activate(analog, &w, Some(pending), &mut selected, true);
+            assert_eq!(
+                selected,
+                Some(other),
+                "analog {analog}: the selected target, the pending one dead"
             );
-            let l = handle_message_activate_linear_target_mode_message(
-                &w,
-                pending_id,
-                &mut linear,
-                |_, _| glows,
-                |o| o.tag.clone(),
-            );
-            assert_eq!((a, analog), (l, linear));
+            w.party_state_mut().selection.put(&[]);
+            let mut selected = None;
+            activate(analog, &w, None, &mut selected, true);
+            assert_eq!(selected, None, "analog {analog}: none");
         }
     }
 
-    /// 0x0070D690 (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected.
+    /// 0x0070D669 into 0x0070D09B (and 0x0070D68B): a start that is the selected target already changes nothing: no
+    /// console line, no look-at or hover write. A new start (a live glowing pending target) becomes `g_selectedTarget`
+    /// and has the console sent its name and [`TARGETED`].
     #[test]
-    fn handle_message_activate_analog_target_mode_message_0x0070d680_always_takes_the_message() {
-        /// Fixture: an id no object has.
-        const GONE: u32 = 0x7FFF_0000;
-        let (w, hero, pending) = targeting_world();
-        for (pending_id, before) in [
-            (None, None),
-            (Some(GONE), Some(GONE)),
-            (Some(pending), None),
-            (None, Some(hero)),
-        ] {
-            let mut selected = before;
-            let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| true);
-            handle_message_activate_analog_target_mode_message(
-                &w,
-                pending_id,
-                &mut selected,
-                |_, _| true,
-                |o| o.tag.clone(),
-            );
-            assert_eq!(selected, start);
+    fn the_activate_target_mode_messages_send_a_line_for_a_new_start_only() {
+        for analog in [false, true] {
+            let (w, hero, pending) = targeting_world();
+            let mut selected = Some(pending);
+            assert_eq!(activate(analog, &w, None, &mut selected, true), None, "analog {analog}");
+            assert_eq!(selected, Some(pending), "analog {analog}");
+            let mut selected = Some(hero);
+            let answer = activate(analog, &w, Some(pending), &mut selected, true);
+            assert_eq!(answer, Some(Some(format!("p{TARGETED}"))), "analog {analog}");
+            assert_eq!(selected, Some(pending), "analog {analog}");
         }
     }
 
-    /// 0x0070EE58 .. 0x0070EE60: from the selected creature, the next one to its right on screen is selected.
+    /// 0x0070D66E and 0x0070D690 (`MOV AL, 1`): the message is always taken: whatever the state, the start is selected,
+    /// the selected target afterwards being the start the state gives, and both handlers answer alike.
     #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_selects_the_next_to_the_right() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(2);
-        let answer = handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(1));
+    fn the_activate_target_mode_messages_always_take_the_message() {
+        let (w, hero, pending) = targeting_world();
+        for glows in [true, false] {
+            for (pending_id, before) in [
+                (None, None),
+                (Some(GONE), Some(GONE)),
+                (Some(pending), None),
+                (None, Some(hero)),
+                (Some(pending), Some(hero)),
+            ] {
+                let start = get_targeting_start_object_id(&w, pending_id, before, |_, _| glows);
+                let (mut analog, mut linear) = (before, before);
+                let a = activate(true, &w, pending_id, &mut analog, glows);
+                let l = activate(false, &w, pending_id, &mut linear, glows);
+                assert_eq!(analog, start, "{pending_id:?} {before:?} {glows}");
+                assert_eq!((a, analog), (l, linear), "{pending_id:?} {before:?} {glows}");
+            }
+        }
     }
 
-    /// 0x007C5392 .. 0x007C53A6 into 0x0070D09B: at the rightmost the step is clamped, not wrapped: the same id is selected,
-    /// which changes nothing and sends no line.
+    /// Each of the six handlers steps from the selected target to the next (or previous) on screen, clamped at the end
+    /// and not wrapped, and the message is always taken (`MOV AL, 1`). 0x007C5392 .. 0x007C53A6 into 0x0070D09B: at the
+    /// end the same id is selected, which changes nothing and sends no line. 0x007C535B .. 0x007C5383: no selected
+    /// target (-1), or one not among the candidates, is index -1, so the leftmost is selected. Whatever the selection
+    /// the handler ends on `step_sorted_target`'s answer, a creature offered by none of the usable rule's candidates
+    /// included.
     #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_stops_at_the_right_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(1);
-        let mut named = false;
-        let answer = handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(1));
+    fn the_select_target_messages_step_clamp_and_are_always_taken() {
+        for h in Cycle::ALL {
+            let (w, _, _) = targeting_world();
+            let rule = h.rule();
+            let cs = [passing(rule, 1, 300), passing(rule, 2, 100), passing(rule, 3, 200)];
+            // The screen order is 2, 3, 1.
+            let cases: [(Option<u32>, u32); 5] = if h.step() > 0 {
+                [(None, 2), (Some(1), 1), (Some(2), 3), (Some(3), 1), (Some(99), 2)]
+            } else {
+                [(None, 2), (Some(1), 3), (Some(2), 2), (Some(3), 2), (Some(99), 2)]
+            };
+            for (before, after) in cases {
+                let mut selected = before;
+                let mut named = false;
+                let answer = h.run(&w, &cs, &mut selected, |o| {
+                    named = true;
+                    o.tag.clone()
+                });
+                assert_eq!(selected, Some(after), "{h:?} from {before:?}: {}", h.at());
+                assert_eq!(
+                    answer.is_none(),
+                    before == Some(after),
+                    "{h:?} from {before:?}: {}",
+                    h.at()
+                );
+                assert!(
+                    answer.is_some() || !named,
+                    "{h:?} from {before:?}: no line for no change"
+                );
+            }
+            let with_creature = [
+                passing(rule, 1, 300),
+                passing(rule, 2, 100),
+                passing(rule, 3, 200),
+                creature(4, 250),
+            ];
+            for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
+                let mut selected = before;
+                let expected = step_sorted_target(&with_creature, rule, before, h.step());
+                h.run(&w, &with_creature, &mut selected, tag);
+                assert_eq!(selected, expected, "{h:?} from {before:?}: {}", h.at());
+            }
+        }
     }
 
-    /// 0x007C535B .. 0x007C5383: no selected target (-1), or one not among the candidates, is index -1, so the leftmost is
-    /// selected.
+    /// Each handler's rule (0x0070BFA0 `IsCreatureTargetCandidate`, 0x0070EF20 `IsHostileTargetCandidate`, 0x0070EFA0
+    /// `IsUsableObjectCandidate`) is the candidate test: an object failing the rule's own head, hidden (+0x23C),
+    /// unselectable, far or off screen between the current target and the next is passed over, and at the radius is
+    /// within it. The hostile rule offers a non-creature with an action whatever its type; the usable rule passes over
+    /// a creature with one (0x0070EFC2).
     #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = None;
-        handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(99);
-        handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
+    fn the_select_target_messages_offer_only_the_rules_candidates() {
+        for h in Cycle::ALL {
+            let (w, _, _) = targeting_world();
+            let (rule, step) = (h.rule(), h.step());
+            let c = |id: u32, x: i32| passing(rule, id, at_x(step, x));
+            let mut head = c(10, 110);
+            match rule {
+                TargetRule::Creature => head.is_creature = false,
+                TargetRule::Hostile | TargetRule::Usable => head.has_primary_action = false,
+            }
+            let mut hidden = c(11, 120);
+            hidden.flag_23c = false;
+            let mut unselectable = c(12, 130);
+            unselectable.selectable = false;
+            let mut far = c(13, 140);
+            far.distance_to_camera = TARGET_RADIUS + 1.0;
+            let mut off = c(14, 150);
+            off.on_screen = false;
+            let mut edge = c(15, 400);
+            edge.distance_to_camera = TARGET_RADIUS;
+            let offered = match rule {
+                TargetRule::Hostile => Candidate {
+                    is_creature: false,
+                    ..c(3, 200)
+                },
+                TargetRule::Creature | TargetRule::Usable => c(3, 200),
+            };
+            let mut cs = vec![c(2, 100), head, hidden, unselectable, far, off, offered, edge];
+            if rule == TargetRule::Usable {
+                cs.push(creature(9, at_x(step, 105)));
+            }
+            let mut selected = Some(2);
+            h.run(&w, &cs, &mut selected, tag);
+            assert_eq!(selected, Some(3), "{h:?}: {}", h.at());
+            h.run(&w, &cs, &mut selected, tag);
+            assert_eq!(selected, Some(15), "{h:?}: at the radius is within it: {}", h.at());
+        }
     }
 
-    /// 0x0070EE3B (`IsCreatureTargetCandidate` 0x0070BFA0): a non-creature, a hidden (+0x23C), unselectable, far or
-    /// off-screen object between the current target and the next is passed over.
+    /// With no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the selection, a change with no
+    /// line; none to none changes nothing.
     #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_offers_only_creature_candidates() {
-        let (w, _, _) = targeting_world();
-        let mut placeable = creature(10, 110);
-        placeable.is_creature = false;
-        let mut hidden = creature(11, 120);
-        hidden.flag_23c = false;
-        let mut unselectable = creature(12, 130);
-        unselectable.selectable = false;
-        let mut far = creature(13, 140);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = creature(14, 150);
-        off.on_screen = false;
-        let mut edge = creature(15, 400);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [
-            creature(2, 100),
-            placeable,
-            hidden,
-            unselectable,
-            far,
-            off,
-            creature(3, 200),
-            edge,
-        ];
-        let mut selected = Some(2);
-        handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
-    }
-
-    /// 0x007C5352 .. 0x007C5402 into 0x0070EE60: with no candidates the selection becomes none (-1), a change with no line.
-    #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut far = creature(pending, 100);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut selected = Some(pending);
-        let answer = handle_message_select_next_creature_target_message(&w, &[far], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_next_creature_target_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
+    fn the_select_target_messages_with_no_candidates_select_none() {
+        for h in Cycle::ALL {
+            let (w, _, pending) = targeting_world();
+            let mut rejected = passing(h.rule(), pending, 100);
+            match h.rule() {
+                TargetRule::Creature => rejected.distance_to_camera = TARGET_RADIUS + 1.0,
+                TargetRule::Hostile => rejected.has_primary_action = false,
+                TargetRule::Usable => rejected.is_creature = true,
+            }
+            let mut selected = Some(pending);
+            let answer = h.run(&w, &[rejected], &mut selected, tag);
+            assert_eq!(answer, Some(None), "{h:?}: {}", h.at());
+            assert_eq!(selected, None, "{h:?}: {}", h.at());
+            let answer = h.run(&w, &[], &mut selected, tag);
+            assert_eq!(answer, None, "{h:?}: none to none changes nothing");
+        }
     }
 
     /// 0x0070D0D6 .. 0x0070D10C: a new target that is there sends the console its name and [`TARGETED`].
     #[test]
-    fn handle_message_select_next_creature_target_message_0x0070ee10_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [creature(hero, 100), creature(pending, 200)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_next_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070EECA .. 0x0070EEE0: from the selected creature, the previous one, to its left on screen, is selected.
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_selects_the_previous_to_the_left() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(1);
-        let answer = handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// `StepSortedTarget(-1)` clamps at index 0: at the leftmost the same id is selected, not the rightmost; that changes
-    /// nothing and sends no line (0x0070D09B).
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_stops_at_the_left_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(2);
-        let mut named = false;
-        let answer = handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(2));
-    }
-
-    /// No selected target (-1), or one not among the candidates, is index -1; -1 - 1 clamps to 0, the leftmost.
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = None;
-        handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(99);
-        handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// 0x0070EEBB (`IsCreatureTargetCandidate` 0x0070BFA0): a non-creature, hidden (+0x23C), unselectable, far or
-    /// off-screen object between the current target and the previous one is passed over; at the radius is within it.
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_offers_only_creature_candidates() {
-        let (w, _, _) = targeting_world();
-        let mut placeable = creature(10, 290);
-        placeable.is_creature = false;
-        let mut hidden = creature(11, 280);
-        hidden.flag_23c = false;
-        let mut unselectable = creature(12, 270);
-        unselectable.selectable = false;
-        let mut far = creature(13, 260);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = creature(14, 250);
-        off.on_screen = false;
-        let mut edge = creature(15, 50);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [
-            creature(2, 300),
-            placeable,
-            hidden,
-            unselectable,
-            far,
-            off,
-            creature(3, 200),
-            edge,
-        ];
-        let mut selected = Some(2);
-        handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
-    }
-
-    /// 0x0070EEDD .. 0x0070EEE0: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
-    /// selection, a change with no line; none to none changes nothing.
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut off = creature(pending, 100);
-        off.on_screen = false;
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_select_previous_creature_target_message(&w, &[off], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_previous_creature_target_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
-    }
-
-    /// 0x0070EEE0 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
-    /// and [`TARGETED`].
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [creature(hero, 200), creature(pending, 100)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070EEF6 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `StepSortedTarget(-1)`'s answer every time (the candidates in screen order are 2, 3, 1).
-    #[test]
-    fn handle_message_select_previous_creature_target_message_0x0070ee90_always_takes_the_message() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        for (before, after) in [(None, 2), (Some(1), 3), (Some(2), 2), (Some(3), 2), (Some(99), 2)] {
-            let mut selected = before;
-            handle_message_select_previous_creature_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, Some(after), "from {before:?}");
+    fn the_select_target_messages_send_the_new_targets_line() {
+        for h in Cycle::ALL {
+            let (w, hero, pending) = targeting_world();
+            let (rule, step) = (h.rule(), h.step());
+            let cs = [
+                passing(rule, hero, at_x(step, 100)),
+                passing(rule, pending, at_x(step, 200)),
+            ];
+            let mut selected = Some(hero);
+            let answer = h.run(&w, &cs, &mut selected, tag);
+            assert_eq!(answer, Some(Some(format!("p{TARGETED}"))), "{h:?}: {}", h.at());
+            assert_eq!(selected, Some(pending), "{h:?}: {}", h.at());
         }
     }
 
-    /// 0x0070F42B (`IsHostileTargetCandidate` 0x0070EF20): any object with a primary action is a candidate whatever its
-    /// type; one with no primary action, hidden (+0x23C), inactive, far or off screen is passed over; at the radius is
-    /// within it.
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_offers_only_hostile_candidates() {
-        let (w, _, _) = targeting_world();
-        let mut idle = creature(10, 110);
-        idle.has_primary_action = false;
-        let mut hidden = creature(11, 120);
-        hidden.flag_23c = false;
-        let mut inactive = creature(12, 130);
-        inactive.selectable = false;
-        let mut far = creature(13, 140);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = creature(14, 150);
-        off.on_screen = false;
-        let mut door = creature(3, 200);
-        door.is_creature = false;
-        let mut edge = creature(15, 400);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [creature(2, 100), idle, hidden, inactive, far, off, door, edge];
-        let mut selected = Some(2);
-        handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3), "a non-creature with an action is offered");
-        handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
+    /// One row of the candidate rules' table: the rule, its exe address, the case, how the case differs from a
+    /// candidate passing every check of the rule, and whether the rule accepts it.
+    type RuleRow = (TargetRule, &'static str, &'static str, fn(&mut Candidate), bool);
+
+    fn row(
+        rule: TargetRule,
+        addr: &'static str,
+        case: &'static str,
+        edit: fn(&mut Candidate),
+        accepted: bool,
+    ) -> RuleRow {
+        (rule, addr, case, edit, accepted)
     }
 
-    /// 0x0070F43A .. 0x0070F450: from the selected target, the next one to its right on screen is selected.
+    /// Each rule's five checks (the head, the flag at +0x23C, slot 0x6C `IsActive`, the radius, on screen): failing one
+    /// rejects, all passing accepts. The radius rejects only when it is less than the distance: exactly at it is accepted.
+    /// The creature rule's head is the type byte 6 (0x0070BFB5) and does not ask the primary action; the hostile rule's
+    /// is the primary action kind not 0 (0x0070EF40) and tests no type byte; the usable rule's is a primary action and
+    /// not a creature (0x0070EFC0, 0x0070EFC6).
     #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_selects_the_next_to_the_right() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(2);
-        let answer = handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(1));
-    }
-
-    /// `StepSortedTarget(1)` clamps at the last index: at the rightmost the same id is selected, not the leftmost; that
-    /// changes nothing and sends no line (0x0070D09B).
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_stops_at_the_right_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(1);
-        let mut named = false;
-        let answer = handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(1));
-    }
-
-    /// No selected target (-1), or one not among the candidates, is index -1; -1 + 1 is 0, the leftmost.
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = None;
-        handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(99);
-        handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// 0x0070F44D .. 0x0070F450: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
-    /// selection, a change with no line; none to none changes nothing.
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut idle = creature(pending, 100);
-        idle.has_primary_action = false;
-        let mut selected = Some(pending);
-        let answer = handle_message_select_next_hostile_target_message(&w, &[idle], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_next_hostile_target_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
-    }
-
-    /// 0x0070F450 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
-    /// and [`TARGETED`].
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [creature(hero, 100), creature(pending, 200)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070F466 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `step_sorted_target(Hostile, .., 1)`'s answer every time.
-    #[test]
-    fn handle_message_select_next_hostile_target_message_0x0070f400_always_takes_the_message() {
-        let (w, _, _) = targeting_world();
-        let mut door = creature(4, 250);
-        door.is_creature = false;
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200), door];
-        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
-            let mut selected = before;
-            let expected = step_sorted_target(&cs, TargetRule::Hostile, before, 1);
-            handle_message_select_next_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, expected);
+    fn the_candidate_rules_accept_exactly_what_passes_their_checks() {
+        use TargetRule::{Creature, Hostile, Usable};
+        let rows = [
+            row(
+                Creature,
+                "0x0070BFB5",
+                "not a creature",
+                |c| c.is_creature = false,
+                false,
+            ),
+            row(Creature, "0x0070BFBB", "flag 23c clear", |c| c.flag_23c = false, false),
+            row(Creature, "0x0070BFCD", "unselectable", |c| c.selectable = false, false),
+            row(
+                Creature,
+                "0x0070BFE5",
+                "at the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS,
+                true,
+            ),
+            row(
+                Creature,
+                "0x0070BFE5",
+                "past the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS + 0.01,
+                false,
+            ),
+            row(Creature, "0x0070BFF7", "off screen", |c| c.on_screen = false, false),
+            row(Creature, "0x0070C003", "every check passes", |_| {}, true),
+            row(
+                Creature,
+                "0x0070C003",
+                "no primary action (not asked)",
+                |c| c.has_primary_action = false,
+                true,
+            ),
+            row(
+                Hostile,
+                "0x0070EF40",
+                "no primary action, a creature",
+                |c| c.has_primary_action = false,
+                false,
+            ),
+            row(
+                Hostile,
+                "0x0070EF40",
+                "no primary action, not a creature",
+                |c| {
+                    c.has_primary_action = false;
+                    c.is_creature = false;
+                },
+                false,
+            ),
+            row(
+                Hostile,
+                "0x0070EF20",
+                "the type is not asked",
+                |c| c.is_creature = false,
+                true,
+            ),
+            row(Hostile, "0x0070EF49", "flag 23c clear", |c| c.flag_23c = false, false),
+            row(Hostile, "0x0070EF58", "unselectable", |c| c.selectable = false, false),
+            row(
+                Hostile,
+                "0x0070EF75",
+                "at the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS,
+                true,
+            ),
+            row(
+                Hostile,
+                "0x0070EF75",
+                "past the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS + 0.01,
+                false,
+            ),
+            row(Hostile, "0x0070EF88", "off screen", |c| c.on_screen = false, false),
+            row(Hostile, "0x0070EF8B", "every check passes", |_| {}, true),
+            row(
+                Usable,
+                "0x0070EFC0",
+                "no primary action",
+                |c| c.has_primary_action = false,
+                false,
+            ),
+            row(Usable, "0x0070EFC6", "a creature", |c| c.is_creature = true, false),
+            row(Usable, "0x0070EFCF", "flag 23c clear", |c| c.flag_23c = false, false),
+            row(Usable, "0x0070EFDE", "unselectable", |c| c.selectable = false, false),
+            row(
+                Usable,
+                "0x0070EFFB",
+                "at the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS,
+                true,
+            ),
+            row(
+                Usable,
+                "0x0070EFFB",
+                "past the radius",
+                |c| c.distance_to_camera = TARGET_RADIUS + 0.01,
+                false,
+            ),
+            row(Usable, "0x0070F00E", "off screen", |c| c.on_screen = false, false),
+            row(Usable, "0x0070F011", "every check passes", |_| {}, true),
+        ];
+        for (rule, addr, case, edit, accepted) in rows {
+            let mut c = passing(rule, 1, 0);
+            edit(&mut c);
+            assert_eq!(c.accepts(rule), accepted, "{rule:?} {addr}: {case}");
         }
-    }
-
-    /// 0x0070F4AB (`IsHostileTargetCandidate` 0x0070EF20): any object with a primary action is a candidate whatever its
-    /// type; one with no primary action, hidden (+0x23C), inactive, far or off screen is passed over; at the radius is
-    /// within it.
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_offers_only_hostile_candidates() {
-        let (w, _, _) = targeting_world();
-        let mut idle = creature(10, 290);
-        idle.has_primary_action = false;
-        let mut hidden = creature(11, 280);
-        hidden.flag_23c = false;
-        let mut inactive = creature(12, 270);
-        inactive.selectable = false;
-        let mut far = creature(13, 260);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = creature(14, 250);
-        off.on_screen = false;
-        let mut door = creature(3, 200);
-        door.is_creature = false;
-        let mut edge = creature(15, 50);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [creature(2, 300), idle, hidden, inactive, far, off, door, edge];
-        let mut selected = Some(2);
-        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3), "a non-creature with an action is offered");
-        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
-    }
-
-    /// 0x0070F4BA .. 0x0070F4D0: from the selected target, the previous one, to its left on screen, is selected.
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_selects_the_previous_to_the_left() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(1);
-        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// `StepSortedTarget(-1)` clamps at index 0: at the leftmost the same id is selected, not the rightmost; that changes
-    /// nothing and sends no line (0x0070D09B).
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_stops_at_the_left_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = Some(2);
-        let mut named = false;
-        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(2));
-    }
-
-    /// No selected target (-1), or one not among the candidates, is index -1; -1 - 1 clamps to 0, the leftmost.
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200)];
-        let mut selected = None;
-        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(99);
-        handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// 0x0070F4CD .. 0x0070F4D0: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
-    /// selection, a change with no line; none to none changes nothing.
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut idle = creature(pending, 100);
-        idle.has_primary_action = false;
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_select_previous_hostile_target_message(&w, &[idle], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_previous_hostile_target_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
-    }
-
-    /// 0x0070F4D0 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
-    /// and [`TARGETED`].
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [creature(hero, 200), creature(pending, 100)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070F4E6 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `step_sorted_target(Hostile, .., -1)`'s answer every time.
-    #[test]
-    fn handle_message_select_previous_hostile_target_message_0x0070f480_always_takes_the_message() {
-        let (w, _, _) = targeting_world();
-        let mut door = creature(4, 250);
-        door.is_creature = false;
-        let cs = [creature(1, 300), creature(2, 100), creature(3, 200), door];
-        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
-            let mut selected = before;
-            let expected = step_sorted_target(&cs, TargetRule::Hostile, before, -1);
-            handle_message_select_previous_hostile_target_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, expected);
-        }
-    }
-
-    /// A usable candidate (not a creature, with a primary action) at screen x `x`.
-    fn usable_at(id: u32, x: i32) -> Candidate {
-        Candidate {
-            is_creature: false,
-            ..creature(id, x)
-        }
-    }
-
-    /// 0x0070F52B (`IsUsableObjectCandidate` 0x0070EFA0): a non-creature with a primary action is a candidate; a
-    /// creature with an action (0x0070EFC2), one with no action, hidden (+0x23C), inactive, far or off screen is passed
-    /// over; at the radius is within it.
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_offers_only_usable_candidates() {
-        let (w, _, _) = targeting_world();
-        let person = creature(9, 105);
-        let mut idle = usable_at(10, 110);
-        idle.has_primary_action = false;
-        let mut hidden = usable_at(11, 120);
-        hidden.flag_23c = false;
-        let mut inactive = usable_at(12, 130);
-        inactive.selectable = false;
-        let mut far = usable_at(13, 140);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = usable_at(14, 150);
-        off.on_screen = false;
-        let mut edge = usable_at(15, 400);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [
-            usable_at(2, 100),
-            person,
-            idle,
-            hidden,
-            inactive,
-            far,
-            off,
-            usable_at(3, 200),
-            edge,
-        ];
-        let mut selected = Some(2);
-        handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3), "a creature with an action is not offered");
-        handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
-    }
-
-    /// 0x0070F53A .. 0x0070F550: from the selected object, the next one to its right on screen is selected.
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_selects_the_next_to_the_right() {
-        let (w, _, _) = targeting_world();
-        let cs = [usable_at(1, 300), usable_at(2, 100), usable_at(3, 200)];
-        let mut selected = Some(2);
-        let answer = handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(1));
-    }
-
-    /// `StepSortedTarget(1)` clamps at the last index: at the rightmost the same id is selected, not the leftmost; that
-    /// changes nothing and sends no line (0x0070D09B).
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_stops_at_the_right_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [usable_at(1, 300), usable_at(2, 100), usable_at(3, 200)];
-        let mut selected = Some(1);
-        let mut named = false;
-        let answer = handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(1));
-    }
-
-    /// No selected target (-1), or one not among the candidates (a creature, say), is index -1; -1 + 1 is 0, the
-    /// leftmost.
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [
-            usable_at(1, 300),
-            usable_at(2, 100),
-            usable_at(3, 200),
-            creature(4, 250),
-        ];
-        let mut selected = None;
-        handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(4);
-        handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// 0x0070F54D .. 0x0070F550: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
-    /// selection, a change with no line; none to none changes nothing.
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_select_next_usable_object_message(&w, &[creature(pending, 100)], &mut selected, |o| {
-                o.tag.clone()
-            });
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_next_usable_object_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
-    }
-
-    /// 0x0070F550 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
-    /// and [`TARGETED`].
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [usable_at(hero, 100), usable_at(pending, 200)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070F566 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on the usable object one to the right every time, the leftmost from none, a creature or a gone id, the
-    /// rightmost from itself.
-    #[test]
-    fn handle_message_select_next_usable_object_message_0x0070f500_always_takes_the_message() {
-        let (w, _, _) = targeting_world();
-        let cs = [
-            usable_at(1, 300),
-            usable_at(2, 100),
-            usable_at(3, 200),
-            creature(4, 250),
-        ];
-        let cases = [
-            (None, 2),
-            (Some(1), 1),
-            (Some(2), 3),
-            (Some(3), 1),
-            (Some(4), 2),
-            (Some(99), 2),
-        ];
-        for (before, after) in cases {
-            let mut selected = before;
-            handle_message_select_next_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, Some(after), "from {before:?}");
-        }
-    }
-
-    /// 0x0070F5AB (`IsUsableObjectCandidate` 0x0070EFA0): a non-creature with a primary action is a candidate; a
-    /// creature with an action (0x0070EFC2), one with no action, hidden (+0x23C), inactive, far or off screen is passed
-    /// over; at the radius is within it.
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_offers_only_usable_candidates() {
-        let (w, _, _) = targeting_world();
-        let person = creature(9, 295);
-        let mut idle = usable_at(10, 290);
-        idle.has_primary_action = false;
-        let mut hidden = usable_at(11, 280);
-        hidden.flag_23c = false;
-        let mut inactive = usable_at(12, 270);
-        inactive.selectable = false;
-        let mut far = usable_at(13, 260);
-        far.distance_to_camera = TARGET_RADIUS + 1.0;
-        let mut off = usable_at(14, 250);
-        off.on_screen = false;
-        let mut edge = usable_at(15, 50);
-        edge.distance_to_camera = TARGET_RADIUS;
-        let cs = [
-            usable_at(2, 300),
-            person,
-            idle,
-            hidden,
-            inactive,
-            far,
-            off,
-            usable_at(3, 200),
-            edge,
-        ];
-        let mut selected = Some(2);
-        handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3), "a creature with an action is not offered");
-        handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(15), "at the radius is within it");
-    }
-
-    /// 0x0070F5BA .. 0x0070F5D0: from the selected object, the previous one, to its left on screen, is selected.
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_selects_the_previous_to_the_left() {
-        let (w, _, _) = targeting_world();
-        let cs = [usable_at(1, 300), usable_at(2, 100), usable_at(3, 200)];
-        let mut selected = Some(1);
-        let answer = handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(3));
-        assert!(answer.is_some(), "a change");
-        handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// `StepSortedTarget(-1)` clamps at index 0: at the leftmost the same id is selected, not the rightmost; that changes
-    /// nothing and sends no line (0x0070D09B).
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_stops_at_the_left_end() {
-        let (w, _, _) = targeting_world();
-        let cs = [usable_at(1, 300), usable_at(2, 100), usable_at(3, 200)];
-        let mut selected = Some(2);
-        let mut named = false;
-        let answer = handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |_| {
-            named = true;
-            String::new()
-        });
-        assert_eq!(answer, None);
-        assert!(!named);
-        assert_eq!(selected, Some(2));
-    }
-
-    /// No selected target (-1), or one not among the candidates (a creature, say), is index -1; -1 - 1 clamps to 0, the
-    /// leftmost.
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_starts_at_the_leftmost() {
-        let (w, _, _) = targeting_world();
-        let cs = [
-            usable_at(1, 300),
-            usable_at(2, 100),
-            usable_at(3, 200),
-            creature(4, 250),
-        ];
-        let mut selected = None;
-        handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-        let mut selected = Some(4);
-        handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(selected, Some(2));
-    }
-
-    /// 0x0070F5CD .. 0x0070F5D0: with no candidates `StepSortedTarget` gives -1 and `SelectTarget(-1)` clears the
-    /// selection, a change with no line; none to none changes nothing.
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_with_no_candidates_selects_none() {
-        let (w, _, pending) = targeting_world();
-        let mut selected = Some(pending);
-        let answer =
-            handle_message_select_previous_usable_object_message(&w, &[creature(pending, 100)], &mut selected, |o| {
-                o.tag.clone()
-            });
-        assert_eq!(answer, Some(None));
-        assert_eq!(selected, None);
-        let answer = handle_message_select_previous_usable_object_message(&w, &[], &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, None, "none to none changes nothing");
-    }
-
-    /// 0x0070F5D0 into `SelectTarget` (0x0070D0D6 .. 0x0070D10C): a new target that is there sends the console its name
-    /// and [`TARGETED`].
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_sends_the_new_targets_line() {
-        let (w, hero, pending) = targeting_world();
-        let cs = [usable_at(hero, 200), usable_at(pending, 100)];
-        let mut selected = Some(hero);
-        let answer = handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-        assert_eq!(answer, Some(Some(format!("p{TARGETED}"))));
-        assert_eq!(selected, Some(pending));
-    }
-
-    /// 0x0070F5E6 (`MOV AL, 1`): the message is always taken. Whatever the selection, the handler steps and selects:
-    /// it ends on `step_sorted_target(Usable, .., -1)`'s answer every time.
-    #[test]
-    fn handle_message_select_previous_usable_object_message_0x0070f580_always_takes_the_message() {
-        let (w, _, _) = targeting_world();
-        let cs = [
-            usable_at(1, 300),
-            usable_at(2, 100),
-            usable_at(3, 200),
-            creature(4, 250),
-        ];
-        for before in [None, Some(1), Some(2), Some(3), Some(4), Some(99)] {
-            let mut selected = before;
-            let expected = step_sorted_target(&cs, TargetRule::Usable, before, -1);
-            handle_message_select_previous_usable_object_message(&w, &cs, &mut selected, |o| o.tag.clone());
-            assert_eq!(selected, expected);
-        }
-    }
-
-    /// Far, off-screen or unselectable objects are never offered; a usable object is not a creature.
-    #[test]
-    fn candidates_must_be_near_visible_and_of_the_rules_kind() {
-        let mut far = creature(1, 0);
-        far.distance_to_camera = TARGET_RADIUS + 0.1;
-        let mut off = creature(2, 0);
-        off.on_screen = false;
-        let mut door = creature(3, 0);
-        door.is_creature = false;
-        assert!(!far.accepts(TargetRule::Creature));
-        assert!(!off.accepts(TargetRule::Hostile));
-        assert!(door.accepts(TargetRule::Usable) && !door.accepts(TargetRule::Creature));
-        assert!(!creature(4, 0).accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070BFB5: an object whose type byte is not 6 is never a creature target, whatever else it passes.
-    #[test]
-    fn creature_rule_rejects_a_non_creature() {
-        let mut c = creature(1, 0);
-        c.is_creature = false;
-        assert!(!c.accepts(TargetRule::Creature));
-    }
-
-    /// 0x0070BFBB: the flag at +0x23C clear rejects the creature.
-    #[test]
-    fn creature_rule_rejects_flag_23c_clear() {
-        let mut c = creature(1, 0);
-        c.flag_23c = false;
-        assert!(!c.accepts(TargetRule::Creature));
-    }
-
-    /// 0x0070BFCD: slot 0x6C answering false rejects the creature.
-    #[test]
-    fn creature_rule_rejects_an_unselectable_creature() {
-        let mut c = creature(1, 0);
-        c.selectable = false;
-        assert!(!c.accepts(TargetRule::Creature));
-    }
-
-    /// 0x0070BFE5: rejected only when the radius is less than the distance; exactly at the radius is accepted.
-    #[test]
-    fn creature_rule_accepts_up_to_the_target_radius() {
-        let mut c = creature(1, 0);
-        c.distance_to_camera = TARGET_RADIUS;
-        assert!(c.accepts(TargetRule::Creature));
-        c.distance_to_camera = TARGET_RADIUS + 0.01;
-        assert!(!c.accepts(TargetRule::Creature));
-    }
-
-    /// 0x0070BFF7: a creature off screen is rejected.
-    #[test]
-    fn creature_rule_rejects_off_screen() {
-        let mut c = creature(1, 0);
-        c.on_screen = false;
-        assert!(!c.accepts(TargetRule::Creature));
-    }
-
-    /// 0x0070EF40: a primary action kind of 0 rejects, creature or not.
-    #[test]
-    fn hostile_rule_rejects_no_primary_action() {
-        let mut c = creature(1, 0);
-        c.has_primary_action = false;
-        assert!(!c.accepts(TargetRule::Hostile));
-        c.is_creature = false;
-        assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF20 tests no type byte: a non-creature with a primary action is accepted as a creature is.
-    #[test]
-    fn hostile_rule_does_not_ask_the_type() {
-        let mut c = creature(1, 0);
-        assert!(c.accepts(TargetRule::Hostile));
-        c.is_creature = false;
-        assert!(c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF49: the flag at +0x23C clear rejects.
-    #[test]
-    fn hostile_rule_rejects_flag_23c_clear() {
-        let mut c = creature(1, 0);
-        c.flag_23c = false;
-        assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF58: slot 0x6C answering false rejects.
-    #[test]
-    fn hostile_rule_rejects_unselectable() {
-        let mut c = creature(1, 0);
-        c.selectable = false;
-        assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF75: rejected only when the radius is less than the distance; exactly at it is accepted.
-    #[test]
-    fn hostile_rule_accepts_up_to_the_target_radius() {
-        let mut c = creature(1, 0);
-        c.distance_to_camera = TARGET_RADIUS;
-        assert!(c.accepts(TargetRule::Hostile));
-        c.distance_to_camera = TARGET_RADIUS + 0.01;
-        assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF88: off screen rejects.
-    #[test]
-    fn hostile_rule_rejects_off_screen() {
-        let mut c = creature(1, 0);
-        c.on_screen = false;
-        assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070EF8B: all five checks passing accepts.
-    #[test]
-    fn hostile_rule_accepts_when_every_check_passes() {
-        assert!(creature(1, 0).accepts(TargetRule::Hostile));
     }
 
     /// 0x0070EF3E tests the kind against 0 alone, and no type byte follows: an item, whose kind `GetPrimaryActionKind`
@@ -1775,14 +1196,12 @@ mod tests {
     #[test]
     fn hostile_rule_takes_an_item_by_its_kind() {
         use crate::gui::explore_actions::{KIND_ITEM, get_primary_action_kind};
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         let kind = get_primary_action_kind(&w, &NoData, item);
         assert_eq!(kind, KIND_ITEM);
-        let mut c = creature(item, 0);
-        c.is_creature = false;
+        let mut c = usable_at(item, 0);
         c.has_primary_action = kind != 0;
         assert!(c.accepts(TargetRule::Hostile));
     }
@@ -1791,11 +1210,10 @@ mod tests {
     /// with its deactivation pending, is no candidate, whatever its kind.
     #[test]
     fn hostile_rule_asks_is_active_of_the_object() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let id = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-        let candidate = |w: &crate::world::World| Candidate {
+        let candidate = |w: &World| Candidate {
             selectable: w.activity(id).unwrap().is_active(),
             ..creature(id, 0)
         };
@@ -1807,101 +1225,6 @@ mod tests {
         w.activity_mut(id).unwrap().deactivating = false;
         w.activity_mut(id).unwrap().active = false;
         assert!(!candidate(&w).accepts(TargetRule::Hostile));
-    }
-
-    /// A placeable-like candidate: not a creature, with a primary action, passing every other check.
-    fn usable(id: u32) -> Candidate {
-        Candidate {
-            is_creature: false,
-            ..creature(id, 0)
-        }
-    }
-
-    /// 0x0070EFC0: a primary action kind of 0 rejects.
-    #[test]
-    fn usable_rule_rejects_no_primary_action() {
-        let mut c = usable(1);
-        c.has_primary_action = false;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070EFC6: a creature is never a usable object, whatever else it passes.
-    #[test]
-    fn usable_rule_rejects_a_creature() {
-        let mut c = usable(1);
-        c.is_creature = true;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070EFCF: the flag at +0x23C clear rejects.
-    #[test]
-    fn usable_rule_rejects_flag_23c_clear() {
-        let mut c = usable(1);
-        c.flag_23c = false;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070EFDE: slot 0x6C answering false rejects.
-    #[test]
-    fn usable_rule_rejects_unselectable() {
-        let mut c = usable(1);
-        c.selectable = false;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070EFFB: rejected only when the radius is less than the distance; exactly at it is accepted.
-    #[test]
-    fn usable_rule_accepts_up_to_the_target_radius() {
-        let mut c = usable(1);
-        c.distance_to_camera = TARGET_RADIUS;
-        assert!(c.accepts(TargetRule::Usable));
-        c.distance_to_camera = TARGET_RADIUS + 0.01;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070F00E: off screen rejects.
-    #[test]
-    fn usable_rule_rejects_off_screen() {
-        let mut c = usable(1);
-        c.on_screen = false;
-        assert!(!c.accepts(TargetRule::Usable));
-    }
-
-    /// 0x0070F011: a non-creature with a primary action passing every check is accepted.
-    #[test]
-    fn usable_rule_accepts_when_every_check_passes() {
-        assert!(usable(1).accepts(TargetRule::Usable));
-    }
-
-    /// 0x007C4F50: the sort is by screen x, smallest first, whatever the candidates' order or ids.
-    #[test]
-    fn the_sort_is_by_screen_x_smallest_first() {
-        let cs = [creature(1, 30), creature(2, 10), creature(3, 20)];
-        let r = TargetRule::Creature;
-        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
-        assert_eq!(step_sorted_target(&cs, r, Some(2), 1), Some(3));
-        assert_eq!(step_sorted_target(&cs, r, Some(3), 1), Some(1));
-    }
-
-    /// 0x007C4F6E SETL: the compare is signed, so a candidate left of the viewport (negative x) comes before x 0.
-    #[test]
-    fn a_negative_screen_x_sorts_first() {
-        let cs = [creature(1, 0), creature(2, -50), creature(3, 5)];
-        let r = TargetRule::Creature;
-        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
-        assert_eq!(step_sorted_target(&cs, r, Some(2), 1), Some(1));
-    }
-
-    /// Strict <: two at one x are a tie, neither sorted past a candidate further right nor before one further left.
-    #[test]
-    fn equal_screen_x_is_a_tie_between_its_neighbours() {
-        let cs = [creature(1, 100), creature(2, 0), creature(3, 100), creature(4, 200)];
-        let r = TargetRule::Creature;
-        let after_left = step_sorted_target(&cs, r, Some(2), 1);
-        assert!(after_left == Some(1) || after_left == Some(3));
-        let before_right = step_sorted_target(&cs, r, Some(4), -1);
-        assert!(before_right == Some(1) || before_right == Some(3));
-        assert_eq!(step_sorted_target(&cs, r, None, 1), Some(2));
     }
 
     struct NoData;
@@ -1918,25 +1241,13 @@ mod tests {
     /// Action0 and Action1 are 0) has kind 0, so it is no candidate even though it is active.
     #[test]
     fn a_placeable_with_no_action_has_no_primary_kind() {
-        use crate::world::state::object::ObjectType;
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", 0, Vec3::ZERO);
         let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         let kind = crate::gui::explore_actions::get_primary_action_kind(&w, &NoData, chest);
         assert_eq!(kind, 0);
-        let mut c = creature(chest, 0);
-        c.is_creature = false;
+        let mut c = usable_at(chest, 0);
         c.has_primary_action = kind != 0;
         assert!(!c.accepts(TargetRule::Hostile));
-    }
-
-    /// 0x0070C003: all five checks passing accepts, whether or not the creature has a primary action (the creature rule
-    /// does not ask).
-    #[test]
-    fn creature_rule_accepts_when_every_check_passes() {
-        let mut c = creature(1, 0);
-        assert!(c.accepts(TargetRule::Creature));
-        c.has_primary_action = false;
-        assert!(c.accepts(TargetRule::Creature));
     }
 }
