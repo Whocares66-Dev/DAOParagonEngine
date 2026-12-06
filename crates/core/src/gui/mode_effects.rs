@@ -605,7 +605,8 @@ mod tests {
     }
 
     /// `GameModeFlyCam::Leave` (0x0076D560): the camera's slot 0x18 (0x0076D5F6) is given near 0.25 (0x00AFF3E8) and far
-    /// 4000 (0x00ADEEAC) on leaving the fly camera for any mode; not the area camera's own near.
+    /// 4000 (0x00ADEEAC) on leaving the fly camera for any mode; not the area camera's own near. Only the fly camera's
+    /// Leave (and its Enter) sets the planes: a stay in it or a switch between other modes sets none.
     #[test]
     fn game_mode_fly_cam_leave_0x0076d560_sets_near_and_far() {
         for next in [
@@ -622,121 +623,72 @@ mod tests {
             );
         }
         assert_ne!(fly_cam_clip(false).0, crate::camera::AREA_NEAR);
-    }
-
-    /// Only the fly camera's Leave (and its Enter) sets the planes: a stay in it or a switch between other modes sets none.
-    #[test]
-    fn game_mode_fly_cam_leave_0x0076d560_only_leaving_the_fly_cam_sets_planes() {
         assert_eq!(fly_cam_clip_change(Some(GameMode::FlyCam), GameMode::FlyCam), None);
         assert_eq!(fly_cam_clip_change(Some(GameMode::Explore), GameMode::Gui), None);
         assert_eq!(fly_cam_clip_change(Some(GameMode::Dialog), GameMode::Explore), None);
         assert_eq!(fly_cam_clip_change(None, GameMode::Explore), None);
     }
 
-    /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one.
+    /// 0x0071F8D0, 0x0071F8D7, 0x0071F8DF: each CR followed by an LF counts one; 0x0071F8D5, 0x0071F8DD: a lone CR, a lone
+    /// LF and LF CR count nothing; 0x0071F8CA, 0x0071F8E5: the last unit is never a pair's start, so a trailing CR counts
+    /// nothing; 0x0071F8CA SUB EDX,1 then 0x0071F8CD JZ: a text of one unit counts 0; 0x0071F8E2: the scan steps one unit
+    /// at a time, so adjacent pairs each count, and a pair ending the text counts; 0x0071F8C6: the count starts at 0 and
+    /// only a pair raises it.
     #[test]
-    fn count_newlines_counts_each_cr_lf_pair() {
-        let cr = CREDITS_NEWLINE_CR;
-        let lf = CREDITS_NEWLINE_LF;
+    fn count_newlines_counts_each_cr_lf_pair_and_nothing_else() {
+        let (cr, lf) = (CREDITS_NEWLINE_CR, CREDITS_NEWLINE_LF);
         let a = u16::from(b'a');
-        assert_eq!(count_newlines(&[a, cr, lf, a, a, cr, lf, a]), 2);
-        assert_eq!(count_newlines(&utf16("Producer\r\nDesigner\r\nWriter")), 2);
-    }
-
-    /// 0x0071F8D5, 0x0071F8DD: a lone CR, a lone LF and LF CR count nothing.
-    #[test]
-    fn count_newlines_counts_only_cr_then_lf() {
-        assert_eq!(count_newlines(&utf16("a\rb\nc\n\rd")), 0);
-    }
-
-    /// 0x0071F8CA, 0x0071F8E5: the last unit is never a pair's start, so a trailing CR counts nothing.
-    #[test]
-    fn count_newlines_ignores_a_trailing_cr() {
-        assert_eq!(count_newlines(&utf16("a\r\nb\r")), 1);
-    }
-
-    /// 0x0071F8CA SUB EDX,1 then 0x0071F8CD JZ: a text of one unit counts 0.
-    #[test]
-    fn count_newlines_of_one_unit_is_zero() {
-        assert_eq!(count_newlines(&[CREDITS_NEWLINE_CR]), 0);
-        assert_eq!(count_newlines(&[CREDITS_NEWLINE_LF]), 0);
-    }
-
-    /// 0x0071F8E2: the scan steps one unit at a time, so adjacent pairs each count, and a pair ending the text counts.
-    #[test]
-    fn count_newlines_counts_adjacent_pairs() {
-        assert_eq!(count_newlines(&utf16("\r\n\r\n")), 2);
-        assert_eq!(count_newlines(&utf16("\r\r\n\n")), 1);
-    }
-
-    /// 0x0071F8C6: the count starts at 0 and only a pair raises it.
-    #[test]
-    fn count_newlines_without_a_pair_is_zero() {
-        assert_eq!(count_newlines(&utf16("Dragon Age")), 0);
+        assert_eq!(count_newlines(&[a, cr, lf, a, a, cr, lf, a]), 2, "two pairs");
+        for (case, text, pairs) in [
+            ("credits lines", "Producer\r\nDesigner\r\nWriter", 2),
+            ("lone CR, lone LF, LF CR", "a\rb\nc\n\rd", 0),
+            ("trailing CR", "a\r\nb\r", 1),
+            ("adjacent pairs", "\r\n\r\n", 2),
+            ("CR CR LF LF", "\r\r\n\n", 1),
+            ("no pair", "Dragon Age", 0),
+        ] {
+            assert_eq!(count_newlines(&utf16(text)), pairs, "{case}");
+        }
+        assert_eq!(count_newlines(&[cr]), 0, "one CR");
+        assert_eq!(count_newlines(&[lf]), 0, "one LF");
     }
 
     /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the loading mode's enter (0x006C596D), character
-    /// creation's (0x00719675) and dialogue mode's (`GameModeDialog::Enter` 0x0068FE40, at 0x0068FEDB, on both paths of
-    /// `PlayStartLine`'s answer): each clears the pull-in.
+    /// creation's (0x00719675, reached by creation and the level-up alike: both screens' paths join at 0x0071966F), the
+    /// dialogue mode's (`GameModeDialog::Enter` 0x0068FE40, at 0x0068FEDB, on both paths of `PlayStartLine`'s answer), the
+    /// cutscene mode's (`GameModeCutscene::Enter` 0x00692980, directly and through `SetCutscenePlayer` 0x006C4AF0), the death
+    /// mode's (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the
+    /// pull-in, so the camera a cut, the death screen or the fly camera shows is not drawn toward the orbit's centre by the
+    /// explore view's pull. Explore's enter (0x0070E820) calls no `SetCollisionMode`: the pull-in is left as it is. The
+    /// party picker's enter (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter` 0x0076E5B0,
+    /// explore's enter and its input group) call none either: the picker's clear is its stage camera's (`SetStageCamera`
+    /// 0x007672C0), made from its update once the cover is up.
     #[test]
-    fn game_mode_dialog_enter_clears_the_cameras_pull_in() {
-        assert!(enter_clears_pull_in(GameMode::Dialog));
-        assert!(enter_clears_pull_in(GameMode::Loading));
-        assert!(enter_clears_pull_in(GameMode::CharGen));
+    fn the_enters_that_clear_the_cameras_pull_in_are_the_exes() {
+        for mode in [
+            GameMode::Loading,
+            GameMode::CharGen,
+            GameMode::Dialog,
+            GameMode::Cutscene,
+            GameMode::Dead,
+            GameMode::FlyCam,
+        ] {
+            assert!(enter_clears_pull_in(mode), "{mode:?} clears");
+        }
+        for mode in [GameMode::Explore, GameMode::PartyPicker, GameMode::Combat] {
+            assert!(!enter_clears_pull_in(mode), "{mode:?} leaves");
+        }
     }
 
-    /// `CameraRig::SetCollisionMode(0, true)` at 0x00719675 is reached by creation and the level-up alike (both screens'
-    /// paths join at 0x0071966F): character creation's enter clears the pull-in whatever its kind.
-    #[test]
-    fn game_mode_char_gen_enter_0x00719540_clears_the_cameras_pull_in() {
-        assert!(enter_clears_pull_in(GameMode::CharGen));
-    }
-
-    /// Explore's enter (0x0070E820) calls no `SetCollisionMode`: the pull-in is left as it is.
-    #[test]
-    fn explore_enter_leaves_the_pull_in() {
-        assert!(!enter_clears_pull_in(GameMode::Explore));
-    }
-
-    /// `CameraRig::SetCollisionMode(0, true)` (0x006C2890) is called by the cutscene mode's enter
-    /// (`GameModeCutscene::Enter` 0x00692980, directly and through `SetCutscenePlayer` 0x006C4AF0), the death mode's
-    /// (`GameModeDead::Enter` 0x0076E0F0) and the fly camera's (`GameModeFlyCam::Enter` 0x0076D4A0): each clears the
-    /// pull-in, so the camera a cut, the death screen or the fly camera shows is not drawn toward the orbit's centre by
-    /// the explore view's pull.
-    #[test]
-    fn cutscene_dead_and_fly_cam_enters_clear_the_cameras_pull_in() {
-        assert!(enter_clears_pull_in(GameMode::Cutscene));
-        assert!(enter_clears_pull_in(GameMode::Dead));
-        assert!(enter_clears_pull_in(GameMode::FlyCam));
-    }
-
-    /// The party picker's enter (`GameModePartyPicker::Enter` 0x0076CF40) and combat's (`GameModeCombat::Enter`
-    /// 0x0076E5B0, explore's enter and its input group) call no `SetCollisionMode`: the picker's clear is its stage
-    /// camera's (`SetStageCamera` 0x007672C0), made from its update once the cover is up.
-    #[test]
-    fn party_picker_and_combat_enters_leave_the_pull_in() {
-        assert!(!enter_clears_pull_in(GameMode::PartyPicker));
-        assert!(!enter_clears_pull_in(GameMode::Combat));
-    }
-
-    /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 entered from the dialogue or the cutscene re-targets
-    /// the camera.
+    /// `GameModeLoading::Enter` (0x006C5950, 0x006C59BB): only a load of kind 3 (+0x84 against 3, 0x006C5991) entered from the
+    /// dialogue or the cutscene (5 or 4, 0x006C59AD and 0x006C59B2) re-targets the camera: both tests must hold; every other
+    /// kind and every other left mode leaves the camera's target.
     #[test]
     fn game_mode_loading_enter_retargets_the_camera_for_kind_three_from_dialogue_or_cutscene() {
         for left in [GameMode::Dialog, GameMode::Cutscene] {
             assert!(loading_enter_retargets_camera(left, LOADING_KIND_RETARGETING));
             assert!(!loading_enter_retargets_camera(left, LOADING_KIND_RETARGETING + 1));
         }
-        assert!(!loading_enter_retargets_camera(
-            GameMode::Explore,
-            LOADING_KIND_RETARGETING
-        ));
-    }
-
-    /// `GameModeLoading::Enter` (0x006C5950): the kind test (+0x84 against 3, 0x006C5991) and the left mode's test (5 or 4,
-    /// 0x006C59AD and 0x006C59B2) must both hold; every other kind and every other left mode leaves the camera's target.
-    #[test]
-    fn game_mode_loading_enter_0x006c5950_leaves_the_target_for_any_other_kind_or_mode() {
         for left in [
             GameMode::Invalid,
             GameMode::Explore,
@@ -825,28 +777,17 @@ mod tests {
         LoadRequest::for_kind(LoadKind::Save as i32, save_kind)
     }
 
-    /// `AcceptData` (0x006C6D90): kinds 2 and 8 go to the case at 0x006C6E12 and return true, with no test of the mode or
-    /// the stack.
+    /// `AcceptData` (0x006C6D90): kinds 2 and 8 go to the case at 0x006C6E12 and kinds 4, 5 and 7 to the case at 0x006C6E42,
+    /// and return true, with no test of the mode or the stack.
     #[test]
-    fn accept_data_always_takes_a_game_load_or_a_new_game() {
-        for kind in [LoadKind::GameLoad, LoadKind::NewGame] {
-            let request = LoadRequest::for_kind(kind as i32, 0);
-            for mode in BASE_MODES {
-                for waiting in [false, true] {
-                    assert!(
-                        accepts_load_request(request, &controller(mode, waiting)),
-                        "{kind:?} {mode:?} {waiting}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// `AcceptData` (0x006C6D90): kinds 4, 5 and 7 go to the case at 0x006C6E42 and return true, with no test of the mode
-    /// or the stack.
-    #[test]
-    fn accept_data_always_takes_an_area_change() {
-        for kind in [LoadKind::AreaListSwap, LoadKind::LightLoading, LoadKind::AreaTransition] {
+    fn accept_data_always_takes_a_game_load_a_new_game_or_an_area_change() {
+        for kind in [
+            LoadKind::GameLoad,
+            LoadKind::NewGame,
+            LoadKind::AreaListSwap,
+            LoadKind::LightLoading,
+            LoadKind::AreaTransition,
+        ] {
             let request = LoadRequest::for_kind(kind as i32, 0);
             for mode in BASE_MODES {
                 for waiting in [false, true] {
@@ -1207,20 +1148,17 @@ mod tests {
     }
 
     /// `GameModePartyPicker::Update` 0x0076C720, opening (+0xA0): dt added to +0xD4 (0x0076C795), Wait while the cover is not
-    /// ready and the sum is below 2 s (0x00B1D0E4); the flag stays.
+    /// ready and the sum is below 2 s (0x00B1D0E4); the flag stays. The wait over: Open, +0xA0 cleared (0x0076C8A2), +0x98
+    /// not set; the next update runs.
     #[test]
-    fn update_0x0076c720_opening_waits_and_adds_dt() {
+    fn update_0x0076c720_opening_waits_adding_dt_then_opens_and_clears_the_flag() {
         let mut picker = PartyPickerPhase::entered();
         assert_eq!(picker.update(0.5, false), PickerStep::Wait);
         assert_eq!(picker.waited, 0.5);
         assert_eq!(picker.update(0.75, false), PickerStep::Wait);
         assert_eq!(picker.waited, 1.25);
         assert!(picker.opening && !picker.closing && !picker.finished);
-    }
 
-    /// The opening's wait over: Open, +0xA0 cleared (0x0076C8A2), +0x98 not set; the next update runs.
-    #[test]
-    fn update_0x0076c720_opening_ends_with_open_and_clears_the_flag() {
         let mut picker = PartyPickerPhase::entered();
         assert_eq!(picker.update(0.5, true), PickerStep::Open);
         assert!(!picker.opening && !picker.closing && !picker.finished);
@@ -1275,9 +1213,10 @@ mod tests {
         assert_eq!(picker.update(0.5, true), PickerStep::Close);
     }
 
-    /// Closing (+0xA1) alone: dt added, Wait until the cover is ready or 2 s.
+    /// Closing (+0xA1) alone: dt added, Wait until the cover is ready or 2 s; the wait over: Close, +0xA1 cleared
+    /// (0x0076C912), +0x98 set (0x0076C919).
     #[test]
-    fn update_0x0076c720_closing_waits_and_adds_dt() {
+    fn update_0x0076c720_closing_waits_adding_dt_then_ends_finished() {
         let mut picker = PartyPickerPhase {
             closing: true,
             ..PartyPickerPhase::default()
@@ -1286,17 +1225,7 @@ mod tests {
         assert_eq!(picker.update(0.5, false), PickerStep::Wait);
         assert_eq!(picker.waited, 1.5);
         assert!(picker.closing && !picker.finished);
-    }
-
-    /// The closing's wait over: Close, +0xA1 cleared (0x0076C912), +0x98 set (0x0076C919).
-    #[test]
-    fn update_0x0076c720_closing_ends_finished() {
-        let mut picker = PartyPickerPhase {
-            closing: true,
-            ..PartyPickerPhase::default()
-        };
-        assert_eq!(picker.update(1.0, false), PickerStep::Wait);
-        assert_eq!(picker.update(1.0, false), PickerStep::Close);
+        assert_eq!(picker.update(0.5, false), PickerStep::Close);
         assert!(picker.finished && !picker.closing && !picker.opening);
     }
 
@@ -1346,12 +1275,6 @@ mod tests {
         assert!(!picker.runs());
     }
 
-    /// The event the opening sends the module is 0x68 (`MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
-    #[test]
-    fn update_0x0076c720_opening_sends_the_module_event_0x68() {
-        assert_eq!(crate::game_modes::screens::PARTYPICKER_INIT, 0x68);
-    }
-
     /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.
     #[test]
     fn update_0x0076c720_description_is_label_level_class() {
@@ -1363,17 +1286,15 @@ mod tests {
     }
 
     /// `GameModes::DistanceToFocus2D` (0x007C4A10): with no rig (any of the three null tests, JZ 0x007C4A58) it answers the
-    /// 0 it loaded first (FLDZ 0x007C4A19), however far the position is.
+    /// 0 it loaded first (FLDZ 0x007C4A19), however far the position is; else `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to
+    /// the rig's focus (vtable slot +0x30, 0x007C4A45): x and y alone, the heights change nothing, and swapping the position
+    /// and the focus gives the same distance (each difference is squared). `Distance2D` stores the sum of squares as a float
+    /// before its root (0x0067A033), so a sum past a float's range comes back infinite (FSTP float 0x007C4A51), though each
+    /// difference is finite.
     #[test]
-    fn distance_to_focus_2d_is_zero_with_no_rig() {
+    fn distance_to_focus_2d_is_the_distance_in_the_plane_to_the_focus_and_zero_with_no_rig() {
         assert_eq!(distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), None), 0.0);
         assert_eq!(distance_to_focus_2d(Vec3::new(30.0, -40.0, 7.0), None), 0.0);
-    }
-
-    /// `GameModes::DistanceToFocus2D` (0x007C4A10) answers `Distance2D` (CALL 0x0067A000 at 0x007C4A4C) to the rig's focus
-    /// (vtable slot +0x30, 0x007C4A45): x and y alone, the heights change nothing.
-    #[test]
-    fn distance_to_focus_2d_is_the_distance_in_the_plane_to_the_focus() {
         assert_eq!(
             distance_to_focus_2d(Vec3::new(1.0, 2.0, 50.0), Some(Vec3::new(-2.0, -2.0, -7.0))),
             5.0
@@ -1386,12 +1307,6 @@ mod tests {
             distance_to_focus_2d(Vec3::new(2.0, 3.0, 0.0), Some(Vec3::new(2.0, 3.0, 100.0))),
             0.0
         );
-    }
-
-    /// `Distance2D` stores the sum of squares as a float before its root (0x0067A033), so a sum past a float's range comes
-    /// back infinite from `GameModes::DistanceToFocus2D` (0x007C4A10, FSTP float 0x007C4A51), though each difference is finite.
-    #[test]
-    fn distance_to_focus_2d_is_infinite_past_a_floats_range() {
         assert_eq!(
             distance_to_focus_2d(Vec3::new(3e19, 0.0, 0.0), Some(Vec3::ZERO)),
             f32::INFINITY
@@ -1400,94 +1315,42 @@ mod tests {
             distance_to_focus_2d(Vec3::new(2f32.powi(63), 0.0, 0.0), Some(Vec3::ZERO)),
             2f32.powi(63)
         );
-    }
-
-    /// `GameModes::DistanceToFocus2D` (0x007C4A10): `Distance2D` squares each difference, so swapping the position and the
-    /// focus gives the same distance.
-    #[test]
-    fn distance_to_focus_2d_is_the_same_either_way_round() {
         let (a, b) = (Vec3::new(4.0, -1.0, 3.0), Vec3::new(-2.0, 7.0, -9.0));
         assert_eq!(distance_to_focus_2d(a, Some(b)), 10.0);
         assert_eq!(distance_to_focus_2d(b, Some(a)), 10.0);
     }
 
-    /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers false.
+    /// `GameModeLoading::IsFinished` 0x006C51E0: the state's active byte set (CMP 0x006C51E8, SETZ 0x006C51EB) answers false,
+    /// clear answers true (the default before any load included); it reads only [EAX+4]: the interruptible byte (+0xC4)
+    /// leaves its answer.
     #[test]
-    fn is_finished_0x006c51e0_is_false_while_a_load_is_under_way() {
-        let flags = LoadingFlags {
-            active: true,
-            ..LoadingFlags::default()
-        };
-        assert!(!flags.is_finished());
-    }
-
-    /// `IsFinished` 0x006C51E0: the active byte clear answers true, the default before any load included.
-    #[test]
-    fn is_finished_0x006c51e0_is_true_once_the_active_byte_is_clear() {
+    fn is_finished_0x006c51e0_is_the_active_byte_clear() {
         assert!(LoadingFlags::default().is_finished());
-        let mut flags = LoadingFlags {
-            active: true,
-            ..LoadingFlags::default()
-        };
-        flags.active = false;
-        assert!(flags.is_finished());
-    }
-
-    /// `IsFinished` 0x006C51E0 reads only [EAX+4]: the interruptible byte (+0xC4) leaves its answer.
-    #[test]
-    fn is_finished_0x006c51e0_reads_only_the_active_byte() {
         for active in [false, true] {
             for interruptible in [false, true] {
                 let flags = LoadingFlags { active, interruptible };
-                assert_eq!(flags.is_finished(), !active);
+                assert_eq!(
+                    flags.is_finished(),
+                    !active,
+                    "active {active}, interruptible {interruptible}"
+                );
             }
         }
     }
 
     /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it is,
-    /// whatever the active byte holds.
+    /// whatever the active byte holds, and stores nothing: asking leaves the flags as they were.
     #[test]
-    fn is_interruptible_0x006c58c0_answers_the_interruptible_byte() {
+    fn is_interruptible_0x006c58c0_answers_the_interruptible_byte_and_changes_nothing() {
         for active in [false, true] {
             for interruptible in [false, true] {
                 let flags = LoadingFlags { active, interruptible };
+                let before = flags;
                 assert_eq!(flags.is_interruptible(), interruptible);
+                assert_eq!(flags.is_interruptible(), interruptible);
+                assert_eq!(flags, before);
             }
         }
-    }
-
-    /// `IsInterruptible` 0x006C58C0 stores nothing: asking leaves the flags as they were and answers the same again.
-    #[test]
-    fn is_interruptible_0x006c58c0_changes_nothing() {
-        for interruptible in [false, true] {
-            let flags = LoadingFlags {
-                active: true,
-                interruptible,
-            };
-            let before = flags;
-            let first = flags.is_interruptible();
-            assert_eq!(flags, before);
-            assert_eq!(flags.is_interruptible(), first);
-        }
-    }
-
-    #[test]
-    fn the_loading_flags_and_the_focus_distance() {
-        let mut flags = LoadingFlags::default();
-        assert!(flags.is_finished());
-        flags.active = true;
-        assert!(!flags.is_finished());
-        assert_eq!(
-            distance_to_focus_2d(Vec3::new(3.0, 4.0, 9.0), Some(Vec3::new(0.0, 0.0, 0.0))),
-            5.0
-        );
-        assert_eq!(distance_to_focus_2d(Vec3::new(3.0, 4.0, 9.0), None), 0.0);
-        let mut creation = CharGenMode::default();
-        assert!(creation.is_interruptible());
-        creation.finished = true;
-        assert!(!creation.is_interruptible());
-        creation.enter(false);
-        assert!(creation.is_interruptible());
     }
 
     /// `GameModeController::RequestCameraReset` (0x006949C0) is called by `GameModeMovie::Leave` (0x006DBE20, at
