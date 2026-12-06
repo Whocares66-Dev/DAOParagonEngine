@@ -263,7 +263,7 @@ pub enum Started {
 /// started.
 ///
 /// A face (`ActionAnimateFace::Update` 0x007CE9A0) is asked for at a run in the first-run window
-/// ([`crate::conversation::cutscene::actions::animate_face_starts`]); the drive marks it begun (+0x60, 0x007CEA3E) only once the face plays, so one that
+/// ([`crate::conversation::cutscene::actions::first_run_starts`]); the drive marks it begun (+0x60, 0x007CEA3E) only once the face plays, so one that
 /// cannot play is asked again while the window holds: it is not put in `started` here.
 ///
 /// A movie (`ActionPlayMovie::Update` 0x007CE740) is run at each of the step's times while the action is live
@@ -292,7 +292,7 @@ pub enum Started {
 ///   which acts only on a sound begun and ended: the clock never goes back, and a seek clears the byte by `Stop`;
 /// - a refused `Start` (0x007D32D1 stores its answer) asked again at the next run: the host's start answers nothing.
 ///
-/// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`crate::conversation::cutscene::actions::speak_line_starts`]) at one of the step's times: a
+/// A spoken line sounds only by `ActionSpeakLine::Update`'s gate ([`crate::conversation::cutscene::actions::first_run_starts`]) at one of the step's times: a
 /// line whose start the steps passed over, as a seek does, never sounds.
 pub fn starts(
     actors: &[step::Actor],
@@ -307,11 +307,12 @@ pub fn starts(
     const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
     const SOUND: u8 = ActionKind::Sound as u8;
     // Each run's `dt` is the time since the run before it (the first has none before it).
-    let first_run = |x: &step::Action, rule: fn(f32, f32) -> bool| {
+    let first_run = |x: &step::Action| {
         let mut previous = before;
         times.iter().any(|&s| {
             let dt = s - std::mem::replace(&mut previous, s);
-            crate::conversation::cutscene::actor::live(x.start, x.stop, s) && rule(s - x.start, dt)
+            crate::conversation::cutscene::actor::live(x.start, x.stop, s)
+                && crate::conversation::cutscene::actions::first_run_starts(s - x.start, dt)
         })
     };
     let mut out = Vec::new();
@@ -320,11 +321,7 @@ pub fn starts(
     }
     for (a, actor) in actors.iter().enumerate() {
         for (n, x) in actor.actions.iter().enumerate() {
-            if x.kind_type == ANIMATE_FACE
-                && x.text != u32::MAX
-                && !started.contains(&(a, n))
-                && first_run(x, crate::conversation::cutscene::actions::animate_face_starts)
-            {
+            if x.kind_type == ANIMATE_FACE && x.text != u32::MAX && !started.contains(&(a, n)) && first_run(x) {
                 out.push(Started::Face(a, n));
                 continue;
             }
@@ -365,7 +362,7 @@ pub fn starts(
             if x.kind_type != SPEAK_LINE || x.start - NEAR > t || x.stop < t - NEAR {
                 continue;
             }
-            if !first_run(x, crate::conversation::cutscene::actions::speak_line_starts) {
+            if !first_run(x) {
                 continue;
             }
             if !started.insert((a, n)) {

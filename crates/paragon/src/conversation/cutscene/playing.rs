@@ -499,8 +499,7 @@ impl Playing {
             .flat_map(|a| &mut a.actions)
             .chain(&mut cut.henchman_actions)
         {
-            let line_stop = rules::actions::action_speak_line(x.kind.number(), x.stop);
-            x.stop = rules::actions::action_animate_face(x.kind.number(), line_stop);
+            x.stop = rules::actions::made_stop(x.kind.number(), x.stop);
         }
         // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60): the
         // player keeps or drops each (`cutscene_player::keeps_skip_marker`).

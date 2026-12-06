@@ -77,16 +77,19 @@ impl ActionKind {
     }
 }
 
-/// The stop a spoken line's constructor gives it: the float 1e10 at 0x00B1FD44 (FLD at 0x007DC3DF), past any cut's end.
-pub const ACTION_SPEAK_LINE_STOP: f32 = 1e10;
+/// The stop a spoken line's and a face's constructor give it: the float 1e10 at 0x00B1FD44 (FLD at 0x007DC3DF and at
+/// 0x007DD35F), past any cut's end.
+pub const MADE_STOP: f32 = 1e10;
 
-/// `EC::Cutscene::Actor::ActionSpeakLine::ActionSpeakLine` (0x007DC0D0): the stop an action of `kind_type` keeps once it is
-/// made. `Action::Action` (0x007DA530) reads the file's stop into +0x8; a spoken line's constructor then overwrites it with
-/// [`ACTION_SPEAK_LINE_STOP`] (FSTP [ESI+0x8] at 0x007DC3EC), whatever the file wrote, so the line is live to the cut's end and
-/// its file stop is never one of the step's times. Every other kind keeps the file's stop.
+/// The stop an action of `kind_type` keeps once it is made. `Action::Action` (0x007DA530) reads the file's stop into +0x8;
+/// a spoken line's constructor (`ActionSpeakLine::ActionSpeakLine` 0x007DC0D0, FSTP [ESI+0x8] at 0x007DC3EC) and a face's
+/// (`ActionAnimateFace::ActionAnimateFace` 0x007DD1B0, CALL to the base at 0x007DD1E7, FSTP [ESI+0x8] at 0x007DD367: both
+/// branches past the face's load, JE at 0x007DD348 and 0x007DD34E, land on the FLD) then overwrite it with [`MADE_STOP`],
+/// whatever the file wrote, so the line or face is live to the cut's end and its file stop is never one of the step's
+/// times. Every other kind keeps the file's stop.
 ///
-/// The rest of the constructor is the host's when the voice is asked for: the line's NoVOIngame (5565, 0x007DC2DD) skips
-/// what follows; the voice's event is `Conversation::BuildVoiceOverName` (0x007F2B70, CALL 0x007DC329) of the line's
+/// The rest of the line's constructor is the host's when the voice is asked for: the line's NoVOIngame (5565, 0x007DC2DD)
+/// skips what follows; the voice's event is `Conversation::BuildVoiceOverName` (0x007F2B70, CALL 0x007DC329) of the line's
 /// string reference in the bank of field 5563, which only a line with a Text field builds and only an event that resolves
 /// plays (`SoundEventInstance::Resolve` 0x005BA530, its instance freed where it does not, 0x007DC385), on the actor's emitter
 /// (`SoundEmitter::AttachInstance` 0x005B9520).
@@ -99,31 +102,14 @@ pub const ACTION_SPEAK_LINE_STOP: f32 = 1e10;
 /// (`CutscenePlayer::LoadSoundProject` 0x007D8140 at 0x007DC2FA) is not loaded: the host plays a cut's events from the
 /// whole bank. The head move (field 5564, +0x68) and the begun bytes (+0x60..+0x62, cleared at 0x007DC27A) are the
 /// reader's and the step's.
-pub fn action_speak_line(kind_type: u8, stop: f32) -> f32 {
-    if kind_type == ActionKind::SpeakLine as u8 {
-        ACTION_SPEAK_LINE_STOP
-    } else {
-        stop
-    }
-}
-
-/// The stop a face's constructor gives it: the same float 1e10 at 0x00B1FD44 as a spoken line's (FLD at 0x007DD35F).
-pub const ACTION_ANIMATE_FACE_STOP: f32 = ACTION_SPEAK_LINE_STOP;
-
-/// `EC::Cutscene::Actor::ActionAnimateFace::ActionAnimateFace` (0x007DD1B0): the stop an action of `kind_type` keeps once it
-/// is made. As for a spoken line ([`action_speak_line`]), `Action::Action` (0x007DA530, CALL at 0x007DD1E7) reads the file's
-/// stop into +0x8 and the face's constructor then overwrites it with [`ACTION_ANIMATE_FACE_STOP`] (FSTP [ESI+0x8] at
-/// 0x007DD367), whatever the file wrote: both branches past the face's load (JE at 0x007DD348 and 0x007DD34E) land on the
-/// FLD, so every face is live to the cut's end and its file stop is never one of the step's times. Every other kind keeps
-/// the stop it is given.
 ///
-/// The rest of the constructor is the reader's and the host's: the face's name is its localised string's reference (read
-/// at 0x007DD23B) with `_m` added, the head move (field 5564, +0x64, 0x007DD336) and the begun byte
-/// (+0x60, cleared at 0x007DD2DF) are the reader's and the step's, and the face manager's `LoadAnimSet` (slot 0x20, CALL at
+/// The rest of the face's constructor is the reader's and the host's: the face's name is its localised string's
+/// reference (read at 0x007DD23B) with `_m` added, the head move (field 5564, +0x64, 0x007DD336) and the begun byte (+0x60,
+/// cleared at 0x007DD2DF) are the reader's and the step's, and the face manager's `LoadAnimSet` (slot 0x20, CALL at
 /// 0x007DD35D) is a prefetch the host's lookup by name does when the face plays.
-pub fn action_animate_face(kind_type: u8, stop: f32) -> f32 {
-    if kind_type == ActionKind::AnimateFace as u8 {
-        ACTION_ANIMATE_FACE_STOP
+pub fn made_stop(kind_type: u8, stop: f32) -> f32 {
+    if kind_type == ActionKind::SpeakLine as u8 || kind_type == ActionKind::AnimateFace as u8 {
+        MADE_STOP
     } else {
         stop
     }
@@ -138,12 +124,18 @@ pub fn action_speak_line_voice(text: u32, bank: &str, no_vo_in_game: bool) -> bo
     !no_vo_in_game && text != u32::MAX && !bank.is_empty()
 }
 
-/// Whether `ActionSpeakLine::Update` (0x007CF840) starts its line's voice at one run, `local` seconds into the action and `dt`
-/// since the actor's last run: only when `local < 0.001` (the double at 0x00B23130) and `local - dt <= 0` (against the float zero
-/// at 0x00ADE210); the player's +0x118 byte, tested at 0x007CF877..0x007CF8B1, is written by its constructors alone, as 0. A
-/// line first run later never sounds: the rest of the update only goes on with what is already begun. Once begun it is not
-/// begun again (the action's +0x48, tested at 0x007CF8B7 and set at 0x007CF8C5).
-pub fn speak_line_starts(local: f32, dt: f32) -> bool {
+/// Whether an action begins at one run, `local` seconds into it and `dt` since the actor's last run: only when
+/// `local < 0.001` (the double at 0x00B23130) and `local - dt <= 0` (against the float zero at 0x00ADE210). One window,
+/// tested by the same branches in three updates:
+/// - `ActionSpeakLine::Update` (0x007CF840, 0x007CF877..0x007CF8B1) starts its line's voice; the player's +0x118 byte it
+///   also tests is written by its constructors alone, as 0. A line first run later never sounds: the rest of the update
+///   only goes on with what is already begun. Once begun it is not begun again (the action's +0x48, tested at 0x007CF8B7
+///   and set at 0x007CF8C5).
+/// - `ActionAnimateFace::Update` (0x007CE9A0: `local` at 0x007CE9B3, `local - dt` at 0x007CE9C8, +0x118 at 0x007CE9DA)
+///   begins its face. A run outside it takes the seek path, which acts only in the player's state 5 (0x007CEA56), the scrub
+///   the player never enters: so a face first run late never plays and is never moved.
+/// - `ActionPlayMovie::Update` (0x007CE740) starts its movie ([`movie_step`]).
+pub fn first_run_starts(local: f32, dt: f32) -> bool {
     local < FIRST_RUN_WINDOW && local - dt <= 0.0
 }
 
@@ -151,7 +143,7 @@ pub fn speak_line_starts(local: f32, dt: f32) -> bool {
 /// and a movie.
 const FIRST_RUN_WINDOW: f32 = 0.001;
 
-/// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`speak_line_starts`]) hands
+/// `EC::Cutscene::Actor::ActionSpeakLine::Update` (0x007CF840): the subtitle a line's first run ([`first_run_starts`]) hands
 /// the cutscene's GUI (`GameModeCutscene::SetSubtitle` 0x00691FF0, CALL at 0x007CFA94), the line's string reference; a line
 /// with none hands the empty text, which shows nothing in place of the line before. Only that run sets it: a line run later,
 /// or one whose start a seek passed over, leaves the subtitle as it was. Set anew, the text is shown even where the same
@@ -164,15 +156,6 @@ const FIRST_RUN_WINDOW: f32 = 0.001;
 /// with no movie capture (`IsCapturingMovie` 0x0068CD60, CALL 0x007CF96F) the face is always handed the line's event.
 pub fn action_speak_line_update(text: u32) -> Option<u32> {
     (text != u32::MAX).then_some(text)
-}
-
-/// Whether `ActionAnimateFace::Update` (0x007CE9A0) begins its face at one run: the same first-run window as
-/// [`speak_line_starts`], tested by the same three branches (`local` against the double at 0x00B23130 at 0x007CE9B3, `local - dt`
-/// against zero at 0x007CE9C8, the player's +0x118 at 0x007CE9DA, never set). A run outside it takes the seek path, which acts
-/// only in the player's state 5 (0x007CEA56), the scrub the player never enters: so a face first run late never plays and is
-/// never moved.
-pub fn animate_face_starts(local: f32, dt: f32) -> bool {
-    speak_line_starts(local, dt)
 }
 
 /// `ActionJumpToPlace::OnBind` (0x007CD3C0): once per action after its actor is bound, the jump is made at once (`Update(0, 0)`) when
@@ -269,7 +252,7 @@ pub fn action_play_movie(movie: &str) -> String {
 }
 
 /// What `ActionPlayMovie::Update` (0x007CE740) does in a step (its state 5 branch, which does nothing, is never entered): the
-/// first step at or before `dt` into the action ([`speak_line_starts`]' window) starts the movie and the OnMovie ducking sound; once
+/// first step at or before `dt` into the action ([`first_run_starts`]' window) starts the movie and the OnMovie ducking sound; once
 /// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
 /// moves the movie on to `tLocal`. The run that starts the movie falls through to the advance (0x007CE809 -> 0x007CE80D),
 /// so it is moved on in the same run, never only started.
@@ -282,7 +265,7 @@ pub enum MovieStep {
 
 pub fn movie_step(started: bool, t_local: f32, dt: f32, length: f32) -> MovieStep {
     if !started {
-        return if speak_line_starts(t_local, dt) {
+        return if first_run_starts(t_local, dt) {
             MovieStep::StartAndAdvance
         } else {
             MovieStep::Advance
@@ -578,7 +561,7 @@ mod tests {
             actions: vec![step::Action {
                 kind_type: ActionKind::SpeakLine as u8,
                 start,
-                stop: action_speak_line(ActionKind::SpeakLine as u8, file_stop),
+                stop: made_stop(ActionKind::SpeakLine as u8, file_stop),
                 text: 7,
                 ..Default::default()
             }],
@@ -590,13 +573,10 @@ mod tests {
     #[test]
     fn action_speak_line_0x007dc0d0_a_line_keeps_1e10_whatever_the_file_wrote() {
         for file_stop in [0.0, 2.0, 30.0] {
-            assert_eq!(
-                action_speak_line(ActionKind::SpeakLine as u8, file_stop),
-                ACTION_SPEAK_LINE_STOP
-            );
+            assert_eq!(made_stop(ActionKind::SpeakLine as u8, file_stop), MADE_STOP);
         }
         for kind in [ActionKind::PlayAnimation, ActionKind::Sound, ActionKind::PlayMovie] {
-            assert_eq!(action_speak_line(kind as u8, 2.0), 2.0);
+            assert_eq!(made_stop(kind as u8, 2.0), 2.0);
         }
     }
 
@@ -605,10 +585,7 @@ mod tests {
     #[test]
     fn action_speak_line_0x007dc0d0_a_line_with_no_voice_in_game_still_keeps_1e10() {
         assert!(!action_speak_line_voice(7, "vo_bank", true));
-        assert_eq!(
-            action_speak_line(ActionKind::SpeakLine as u8, 2.0),
-            ACTION_SPEAK_LINE_STOP
-        );
+        assert_eq!(made_stop(ActionKind::SpeakLine as u8, 2.0), MADE_STOP);
     }
 
     /// 0x007DC2E3: NoVOIngame (field 5565) set skips the event; clear, a line with a Text and a bank asks for its voice.
@@ -643,7 +620,7 @@ mod tests {
     /// constructor, is never one of the step's times, while another kind's stop is.
     #[test]
     fn action_speak_line_0x007dc0d0_a_lines_file_stop_is_no_step_time() {
-        let made = |kind: ActionKind| (1.0, action_speak_line(kind as u8, 2.0));
+        let made = |kind: ActionKind| (1.0, made_stop(kind as u8, 2.0));
         let line = step_times([made(ActionKind::SpeakLine)], [], 1.5, 3.0);
         assert_eq!(line, [3.0]);
         let movie = step_times([made(ActionKind::PlayMovie)], [], 1.5, 3.0);
@@ -662,25 +639,21 @@ mod tests {
             actions: vec![step::Action {
                 kind_type: ActionKind::AnimateFace as u8,
                 start,
-                stop: action_animate_face(ActionKind::AnimateFace as u8, file_stop),
+                stop: made_stop(ActionKind::AnimateFace as u8, file_stop),
                 text: 7,
                 ..Default::default()
             }],
         }
     }
 
-    /// FSTP [ESI+0x8] at 0x007DD367: a face's stop is the constructor's 1e10, whatever the file wrote; every other kind,
-    /// a spoken line's included, keeps the stop it is given.
+    /// FSTP [ESI+0x8] at 0x007DD367: a face's stop is the constructor's 1e10, whatever the file wrote, as a spoken line's.
     #[test]
     fn action_animate_face_0x007dd1b0_a_face_keeps_1e10_whatever_the_file_wrote() {
         for file_stop in [0.0, 2.0, 30.0] {
-            assert_eq!(
-                action_animate_face(ActionKind::AnimateFace as u8, file_stop),
-                ACTION_ANIMATE_FACE_STOP
-            );
+            assert_eq!(made_stop(ActionKind::AnimateFace as u8, file_stop), MADE_STOP);
         }
-        for kind in [ActionKind::PlayAnimation, ActionKind::SpeakLine, ActionKind::PlayMovie] {
-            assert_eq!(action_animate_face(kind as u8, 2.0), 2.0);
+        for kind in [ActionKind::PlayAnimation, ActionKind::Sound, ActionKind::PlayMovie] {
+            assert_eq!(made_stop(kind as u8, 2.0), 2.0);
         }
     }
 
@@ -702,7 +675,7 @@ mod tests {
     /// constructor, is never one of the step's times.
     #[test]
     fn action_animate_face_0x007dd1b0_a_faces_file_stop_is_no_step_time() {
-        let made = (1.0, action_animate_face(ActionKind::AnimateFace as u8, 2.0));
+        let made = (1.0, made_stop(ActionKind::AnimateFace as u8, 2.0));
         assert_eq!(step_times([made], [], 1.5, 3.0), [3.0]);
     }
 
@@ -1247,11 +1220,8 @@ mod tests {
     /// `Action::Action` 0x007DA530 read it, unlike a spoken line (0x007DC3EC).
     #[test]
     fn action_play_movie_0x007dcf20_keeps_the_files_stop() {
-        assert_eq!(action_speak_line(ActionKind::PlayMovie as u8, 5.0), 5.0);
-        assert_eq!(
-            action_speak_line(ActionKind::SpeakLine as u8, 5.0),
-            ACTION_SPEAK_LINE_STOP
-        );
+        assert_eq!(made_stop(ActionKind::PlayMovie as u8, 5.0), 5.0);
+        assert_eq!(made_stop(ActionKind::SpeakLine as u8, 5.0), MADE_STOP);
     }
 }
 
@@ -1261,10 +1231,9 @@ mod cutscene_tests {
     use crate::conversation::cutscene::actions::ActionKind;
     use crate::conversation::cutscene::actions::LookPlace;
     use crate::conversation::cutscene::actions::action_speak_line_update;
-    use crate::conversation::cutscene::actions::animate_face_starts;
     use crate::conversation::cutscene::actions::apply_look_at_height;
+    use crate::conversation::cutscene::actions::first_run_starts;
     use crate::conversation::cutscene::actions::make_active_camera;
-    use crate::conversation::cutscene::actions::speak_line_starts;
     use crate::conversation::cutscene::actor::LOOK_AT_HEIGHT;
     use crate::conversation::cutscene::actor_list::HENCHMAN_TARGET;
     use crate::conversation::cutscene::actor_list::actor_dependencies;
@@ -1290,12 +1259,12 @@ mod cutscene_tests {
     /// start that follows one at or before it.
     #[test]
     fn action_speak_line_update_starts_the_voice_only_at_its_first_moment() {
-        assert!(speak_line_starts(0.0, 0.033), "the run at the action's start");
-        assert!(speak_line_starts(0.0005, 0.033), "within 0.001 s of it");
-        assert!(!speak_line_starts(0.001, 0.033), "0.001 s in is too late");
-        assert!(!speak_line_starts(0.2, 0.033), "a line first run later never sounds");
+        assert!(first_run_starts(0.0, 0.033), "the run at the action's start");
+        assert!(first_run_starts(0.0005, 0.033), "within 0.001 s of it");
+        assert!(!first_run_starts(0.001, 0.033), "0.001 s in is too late");
+        assert!(!first_run_starts(0.2, 0.033), "a line first run later never sounds");
         assert!(
-            !speak_line_starts(0.0005, 0.0001),
+            !first_run_starts(0.0005, 0.0001),
             "the run before was already inside the action"
         );
     }
@@ -1313,12 +1282,9 @@ mod cutscene_tests {
         const INSIDE: f32 = 0.0005;
         /// Fixture: a step shorter than `INSIDE`, so the run before was inside the action too.
         const SHORT: f32 = 0.0001;
-        assert!(animate_face_starts(0.0, FRAME), "the run at the action's start");
-        assert!(!animate_face_starts(LATE, FRAME), "a face first run later never plays");
-        assert!(
-            !animate_face_starts(INSIDE, SHORT),
-            "the run before was already inside it"
-        );
+        assert!(first_run_starts(0.0, FRAME), "the run at the action's start");
+        assert!(!first_run_starts(LATE, FRAME), "a face first run later never plays");
+        assert!(!first_run_starts(INSIDE, SHORT), "the run before was already inside it");
     }
 
     /// ActionAnimateFace::Update 0x007CE9A0: the window's edges. `local` is held as a float and compared as a double with
@@ -1329,18 +1295,15 @@ mod cutscene_tests {
         /// Fixture: a run inside the window.
         const INSIDE: f32 = 0.0009;
         assert!(
-            !animate_face_starts(0.001, 0.001),
+            !first_run_starts(0.001, 0.001),
             "0.001 as a float is past the double 0.001"
         );
+        assert!(first_run_starts(INSIDE, INSIDE), "local - dt of zero is at the start");
         assert!(
-            animate_face_starts(INSIDE, INSIDE),
-            "local - dt of zero is at the start"
-        );
-        assert!(
-            !animate_face_starts(INSIDE, INSIDE / 2.0),
+            !first_run_starts(INSIDE, INSIDE / 2.0),
             "the run before already inside the action"
         );
-        assert!(animate_face_starts(0.0, 0.0), "a run of no time at the start");
+        assert!(first_run_starts(0.0, 0.0), "a run of no time at the start");
     }
 
     /// Actor::Advance 0x007DA40F: with the step's flag clear (a seek) the actions whose slot 0x18 answers true (0x00B232E0, 0x00B23608,
