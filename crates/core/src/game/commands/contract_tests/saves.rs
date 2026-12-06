@@ -126,8 +126,7 @@ fn a_saved_queue_comes_back_in_order_under_new_sequence_numbers() {
         );
         assert!(!a.silent, "the signal word is 1 after a load");
     }
-    let mut ids: Vec<u64> = after.iter().map(|a| a.id).collect();
-    ids.dedup();
+    let ids: std::collections::BTreeSet<u64> = after.iter().map(|a| a.id).collect();
     assert_eq!(ids.len(), 3, "each has a sequence number of its own");
     assert_eq!(loaded.waiting(d), [WAIT, TURN, WAIT]);
     assert_eq!(loaded.current(d), 0, "no start handler runs in the load");
