@@ -695,8 +695,8 @@ mod tests {
     #[test]
     fn quit_game_0x0051bb50_asks_the_application_to_exit_successfully() {
         let tree = SharedTree::default();
-        gui_fs_command_quit_game(&mut tree.0.lock().unwrap());
-        assert!(tree.0.lock().unwrap().quit);
+        gui_fs_command_quit_game(&mut tree.lock());
+        assert!(tree.lock().quit);
         let mut app = quit_app(&tree);
         app.update();
         assert_eq!(app.should_exit(), Some(AppExit::Success));

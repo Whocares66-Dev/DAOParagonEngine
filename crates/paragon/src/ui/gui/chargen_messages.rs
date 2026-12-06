@@ -167,7 +167,7 @@ pub(super) fn appearance_head(
     talks: Res<Talks>,
     mut state: ResMut<CharGenState>,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let Some(looks) = t.chargen_creature.as_ref().map(Looks::of_member) else {
         return;
     };
@@ -329,7 +329,7 @@ pub(super) fn chargen_message(
         .and_then(SelectKind::from_name)
         .map(|kind| Select::parse(kind, &tokens));
     let shared = tree;
-    let mut tree = shared.0.lock().unwrap();
+    let mut tree = shared.lock();
     // CharGenSelectGender/Race/Class/Specialization/Background `<creature> <old> <new> <update appearance>`
     // (0x00736760, 0x00736860, 0x007369F0, 0x00736B80, 0x00736C80): the steps of `Select::handle_message`. The events
     // run at once on the module with the message's creature as object 0. Then, only where the message's update flag is
@@ -359,7 +359,7 @@ pub(super) fn chargen_message(
                     use crate::creature::character::hero_morph_bytes;
                     use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;
                     use paragon_core::game_modes::chargen::gui_char_gen::rebuild_paper_creature;
-                    let creature = shared.0.lock().unwrap().chargen_creature.is_some();
+                    let creature = shared.lock().chargen_creature.is_some();
                     let saved = || has_saved_player_morph(Some(hero_morph_bytes().as_slice()));
                     let rebuilt = rebuild_paper_creature(true, creature, saved);
                     if !rebuilt {
@@ -369,7 +369,7 @@ pub(super) fn chargen_message(
                 SelectStep::LoadHeadPreset => {
                     state.preset_at = 0.0;
                     let looks = Looks::of_hero(world);
-                    appearance_sliders(state, looks, &mut shared.0.lock().unwrap(), install, talks);
+                    appearance_sliders(state, looks, &mut shared.lock(), install, talks);
                 }
             }
         }
@@ -665,7 +665,7 @@ pub(super) fn chargen_message(
                             crate::creature::character::commit_head_morph(
                                 f,
                                 hero.is_some(),
-                                || make_appearance_head(state, looks, &mut shared.0.lock().unwrap(), install, talks),
+                                || make_appearance_head(state, looks, &mut shared.lock(), install, talks),
                                 hero,
                             );
                         });
@@ -686,7 +686,7 @@ pub(super) fn chargen_message(
             ) {
                 match step {
                     SelectNameStep::WriteTempCharName(name) => {
-                        shared.0.lock().unwrap().written.insert(TEMP_CHAR_NAME.to_owned(), name);
+                        shared.lock().written.insert(TEMP_CHAR_NAME.to_owned(), name);
                     }
                     SelectNameStep::DeliverNow(event) => {
                         let module = event.creator;
@@ -731,7 +731,7 @@ pub(super) fn chargen_message(
             let mut portrait_due = false;
             let mut stats_due = false;
             let host = |step: &paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep| {
-                let mut tree = shared.0.lock().unwrap();
+                let mut tree = shared.lock();
                 match step {
                     paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::SetGameModeLoading => {
                         tree.front_end = FRONT_END_GAME

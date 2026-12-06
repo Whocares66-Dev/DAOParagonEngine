@@ -156,7 +156,7 @@ fn drive_movies(
     } = shares;
     // The lists and `GUI.SelectedChar` set to what the views now hold, once a frame before any movie's observers look
     // (the tree's lists.rs): what changed tells the observers on its way.
-    tree.0.lock().unwrap().file_lists();
+    tree.lock().file_lists();
     // The party member whose portrait a left click landed on: the portrait's rollover wrote its id to
     // `GameModeExplore.GUITargetedPlayer` (Portrait.as:69-82), which the engine reads as the cursor's target; the click
     // selects it (Party::Select, Shift adds).
@@ -313,18 +313,18 @@ fn drive_movies(
     }
     let device = shared.0.device.lock().unwrap().clone();
     // The front screen: the last of the movies up that is not one of the HUD's; the message box's while one is up.
-    let popup = tree.0.lock().unwrap().popup;
+    let popup = tree.lock().popup;
     let front = if popup {
         movies.0.iter().position(|m| m.name == "popuplayer")
     } else {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         movies
             .0
             .iter()
             .rposition(|m| !HUD.contains(&m.name.as_str()) && t.screen_open(&m.name))
     };
     // The characters the front movie's text field cannot take (`FilterKeyboardInput`).
-    let illegal = tree.0.lock().unwrap().illegal.clone();
+    let illegal = tree.lock().illegal.clone();
     // `ScaleformManager::Update` 0x00516760: the keys go to the movie in front under the pointer as it stood at the last update,
     // then the moves (`SendMouseMoves` 0x00515680), then the movies are stepped.
     let keys_to = keep.pointer.front();
@@ -343,7 +343,7 @@ fn drive_movies(
         })
         .collect();
     let active: Vec<bool> = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         movies.0.iter().map(|m| !m.hid && t.screen_open(&m.name)).collect()
     };
     // `MoviesUnderPoint` 0x00515560: the movies whose view has a visible shape at the point, in the list's order.
@@ -369,7 +369,7 @@ fn drive_movies(
     ];
     // The manager's drag list (`StartDragging` 0x005159A0 adds Tooltips, `StopDragging` 0x005129F0 removes it): a movie that
     // joins has the capture's buttons brought to the input's first (0x00515A33).
-    let dragging: Vec<usize> = if tree.0.lock().unwrap().drag.active {
+    let dragging: Vec<usize> = if tree.lock().drag.active {
         movies
             .0
             .iter()
@@ -423,11 +423,11 @@ fn drive_movies(
             .iter()
             .rfind(|m| m.gui.is_some() && m.over)
             .map(|m| m.name.clone());
-        tree.0.lock().unwrap().drag.settle(front);
+        tree.lock().drag.settle(front);
     }
     // The loading task is the loading screen up, from the load's start until its outro begins.
     let loading_task = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         t.loading_up && !t.loading_outro
     };
     // What the step reads of the app, owned for it (the shared handles cloned), and what it writes, kept to be written
@@ -459,7 +459,7 @@ fn drive_movies(
             // shown has `StartSceneFromGame` called); one that stays closed is dropped below.
             if closed.contains(&movie.name.as_str()) && movie.started && !movie.finished {
                 stop_movie(movie, at);
-                if tree.0.lock().unwrap().screen_open(&movie.name) {
+                if tree.lock().screen_open(&movie.name) {
                     movie.started = false;
                     movie.finished = false;
                 }
@@ -476,7 +476,7 @@ fn drive_movies(
             // again when shown. A screen the engine closes is gone (`CloseScreen` 0x00523FF0): its movie told
             // `_root.FinishSceneFromGame` if nothing has told it yet, then its player dropped, and made again when it is
             // opened.
-            let open = tree.0.lock().unwrap().screen_open(&movie.name);
+            let open = tree.lock().screen_open(&movie.name);
             // `CloseHud` closed the HUD's seven: their movies are dropped, made again when the HUD is shown.
             let hud_closed = is_hud_movie(&movie.name) && hud_was_closed;
             if !open && !hud_closed && hidden_not_closed(&movie.name) && movie.gui.is_some() {
@@ -499,7 +499,7 @@ fn drive_movies(
                 if pointer::runs_in_load(loading_task, pointer::scene_flags(&movie.name))
                     && let Some(gui) = movie.gui.as_mut()
                 {
-                    gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
+                    gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
                 }
                 shared.0.frames.lock().unwrap()[i] = None;
                 continue;
@@ -605,7 +605,7 @@ fn drive_movies(
                     movie_size = own;
                     // `gui_movie` (0x0051A040) gives it its own name too (the engine's record name, which a message box's callbacks
                     // name the movie by) and starts its cursor again.
-                    let init = gui_movie(&mut tree.0.lock().unwrap(), &movie.name, own);
+                    let init = gui_movie(&mut tree.lock(), &movie.name, own);
                     let _device_phase = daolib_sys::profile::phase("gui Gui::on_device");
                     let mut gui = Gui::on_device(
                         device,
@@ -636,7 +636,7 @@ fn drive_movies(
                         error!("gui {}: {e}", movie.name);
                         movie.started = true;
                         if movie.name == "worldmap" {
-                            tree.0.lock().unwrap().map_movie = false;
+                            tree.lock().map_movie = false;
                         }
                         continue;
                     }
@@ -720,25 +720,25 @@ fn drive_movies(
             // scene when the movie names it in `_root.WaitingToBeStopped` (0x0051AE72). Loading alone: LightLoading's `b` has no
             // outro bit, so its close drops it at once (`GUIScene::Close` 0x00A55910, the load screen's `run`).
             if movie.name == "load_town" {
-                let outro = tree.0.lock().unwrap().loading_outro;
+                let outro = tree.lock().loading_outro;
                 if outro && !movie.outro_played {
                     play_outro_now(gui, &movie.name, &mut movie.outro_played);
                 } else if movie.outro_played
                     && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
                 {
-                    tree.0.lock().unwrap().loading_closed = true;
+                    tree.lock().loading_closed = true;
                 }
             }
             // The Saving scene's end likewise: its hide plays the Outro (its scene flags' bit 4, 0x00A55910), and the movie's frame
             // 31 names the scene to close (saving.rs).
             if movie.name == "savescreen" {
-                let outro = tree.0.lock().unwrap().saving_outro;
+                let outro = tree.lock().saving_outro;
                 if outro && !movie.outro_played {
                     play_outro_now(gui, &movie.name, &mut movie.outro_played);
                 } else if movie.outro_played
                     && matches!(gui.get_variable("_root.WaitingToBeStopped"), ExternalValue::String(s) if !s.is_empty())
                 {
-                    tree.0.lock().unwrap().saving_closed = true;
+                    tree.lock().saving_closed = true;
                 }
             }
             if !movie.art_hidden
@@ -749,19 +749,17 @@ fn drive_movies(
                 gui.set_variable(&format!("{clip}._visible"), ExternalValue::Bool(false));
             }
             // The data the movie observes, delivered as the engine delivers it.
-            tree.0.lock().unwrap().resolution = size;
+            tree.lock().resolution = size;
             // (The tree is locked per lookup: the callbacks the batch runs ask the hook for more.)
             if runs {
-                gui.pump_tokens(delta, &mut |path| tree.0.lock().unwrap().walk(path));
+                gui.pump_tokens(delta, &mut |path| tree.lock().walk(path));
             }
             // A travel's leg: the engine's load step 7 asks the world map's movie whether it is still travelling and animating its
             // route (GUIWorldMap 0x0072EDC0, WorldMap.as's `GetTravelling` and `GetAnimating`); gui_map.rs's `travel` holds the load.
-            if movie.name == "worldmap"
-                && tree.0.lock().unwrap().map_leg != paragon_core::gui::panels::world_map::Leg::None
-            {
+            if movie.name == "worldmap" && tree.lock().map_leg != paragon_core::gui::panels::world_map::Leg::None {
                 let travelling = matches!(gui.invoke("WorldMap", "GetTravelling", &[]), ExternalValue::Bool(true));
                 let animating = matches!(gui.invoke("WorldMap", "GetAnimating", &[]), ExternalValue::Bool(true));
-                tree.0.lock().unwrap().map_motion = Some((travelling, animating));
+                tree.lock().map_motion = Some((travelling, animating));
             }
             // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
             // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
@@ -786,7 +784,7 @@ fn drive_movies(
             // the movie cannot take them.
             if movie.name == "floatylayer" {
                 let batch = {
-                    let mut t = tree.0.lock().unwrap();
+                    let mut t = tree.lock();
                     t.floaty_ready = true;
                     std::mem::take(&mut t.floaty)
                 };
@@ -798,7 +796,7 @@ fn drive_movies(
             // second, the full map's when it is shown. Each is sent once its movie has started (the exe's gate: the scene's movie
             // found, `ScaleformManager::FindMovie`).
             let (pending, fogged) = if matches!(movie.name.as_str(), "minimap" | "map") && movie.started {
-                let t = tree.0.lock().unwrap();
+                let t = tree.lock();
                 let (built, sent) = if movie.name == "minimap" {
                     (&t.mapview.minimap_batch, &mut keep.map_batch.0)
                 } else {
@@ -848,7 +846,7 @@ fn drive_movies(
             }
             // The engine's calls into this movie (`InvokeCallbackMessage`, the message box's buttons, a screen's show).
             let calls: Vec<Invoke> = {
-                let mut t = tree.0.lock().unwrap();
+                let mut t = tree.lock();
                 for row in std::mem::take(&mut t.gui_sounds) {
                     sounds.push(row, "Click");
                 }
@@ -873,7 +871,7 @@ fn drive_movies(
             // The external drag's calls into the movies: Tooltips follows the pointer (`Tooltips.StartDragging(x, y)` after a move
             // to it, 0x0060F3D0), and the movie the drag began in is told it is over (0x0060F5E0).
             {
-                let mut t = tree.0.lock().unwrap();
+                let mut t = tree.lock();
                 let start = movie.name == "tooltips" && std::mem::take(&mut t.drag.tell_tooltips);
                 let stop = t.drag.end.as_deref() == Some(movie.name.as_str());
                 let end_value = t.drag.end_value;
@@ -1073,7 +1071,7 @@ fn drive_movies(
     pointer_over.over = keep.pointer.over_interface(true);
     // The default cursor (`ScaleformManager::Update` 0x00516760): the capture movie's, else the topmost one under the pointer's.
     {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         let cursor_of = |m: &Movie| {
             t.cursors
                 .get(&m.name)
@@ -1120,7 +1118,7 @@ fn drive_movies(
     // `HandleMessage_InvokeCallbackMessage` (0x0060ED40) finds the movie by name and calls it now, hidden or not, and comes to
     // nothing with none loaded: what the loop above has left of the callbacks.
     let left = {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         let (callbacks, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
             .into_iter()
             .partition(|c| c.argument.is_some());
@@ -1144,7 +1142,7 @@ fn drive_movies(
     // The posted stops the loop above has left (`HandleMessage_StopMovieMessage` 0x00511A50, delivered in the GUI update
     // after the movies' step): each stops the loaded movie of its name, hidden or not, and is dropped with none loaded.
     let stops = {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         let (stops, rest): (Vec<Invoke>, Vec<Invoke>) = std::mem::take(&mut t.invokes)
             .into_iter()
             .partition(Invoke::is_stop_movie);

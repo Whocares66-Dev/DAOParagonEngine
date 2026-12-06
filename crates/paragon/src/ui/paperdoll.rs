@@ -224,7 +224,7 @@ fn show_page(
     mut random: ResMut<paragon_core::random::Randoms>,
 ) -> (Option<Screen>, Option<u32>) {
     let (screen, member) = {
-        let tree = tree.0.lock().unwrap();
+        let tree = tree.lock();
         let page =
             tree.front_end == 2 && matches!(tree.full_screens.base(), Screen::Inventory | Screen::CharacterRecord);
         (

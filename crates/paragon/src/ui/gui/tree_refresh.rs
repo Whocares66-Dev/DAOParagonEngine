@@ -40,7 +40,7 @@ pub(super) fn quickbars_update(world: &mut World) {
         return;
     }
     let (selected, asks) = {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         (t.selected_char, std::mem::take(&mut t.selected_asks))
     };
     if !asks.is_empty() {
@@ -117,7 +117,7 @@ pub(super) fn refresh_tree(
 ) -> Refreshed {
     let (class_names, tints, race_names) = &mut *names;
     let w = rules::rules(world);
-    let mut tree = tree.0.lock().unwrap();
+    let mut tree = tree.lock();
     tree.hero = w.hero();
     tree.partyless = w.get(w.party()).is_none();
     if tree.names != w.party_state().names {

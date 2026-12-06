@@ -150,7 +150,7 @@ impl Plugin for StagePlugin {
 }
 
 fn open(tree: &SharedTree) -> bool {
-    tree.0.lock().unwrap().front_end == 1
+    tree.lock().front_end == 1
 }
 
 /// The module's shared character stage is switched to while creation or the party picker is up (`0x00707040` sets its byte +0x45C, and
@@ -158,7 +158,7 @@ fn open(tree: &SharedTree) -> bool {
 /// area is found over the rules; [`set_stage_area`] keeps it.
 fn switch_stage(tree: Res<SharedTree>, world: &World) -> Option<u32> {
     let up = {
-        let tree = tree.0.lock().unwrap();
+        let tree = tree.lock();
         tree.front_end == 1 || tree.picker.is_some()
     };
     let world = rules::rules(world);
@@ -413,7 +413,7 @@ fn twitch_figure(
             stage.twitching = Some(left - dt);
         }
     }
-    if !paragon_core::gui::paperdoll::update_runs(&tree.0.lock().unwrap()) {
+    if !paragon_core::gui::paperdoll::update_runs(&tree.lock()) {
         return;
     }
     let Some(row) = stage.twitch(dt, || random.crt_rand()) else {
@@ -441,7 +441,7 @@ fn tell_tree(
     install: Res<crate::world::level::Install>,
     mut tint: Local<Option<i32>>,
 ) {
-    let mut tree = tree.0.lock().unwrap();
+    let mut tree = tree.lock();
     tree.paperdoll.camera_mode = i32::from(stage.preset);
     tree.paperdoll.portrait = names.0.get(&crate::ui::portrait::PAPERDOLL).cloned();
     // The backdrop's frame is the paper creature's PortraitTint, which the Background slider (0x38) writes

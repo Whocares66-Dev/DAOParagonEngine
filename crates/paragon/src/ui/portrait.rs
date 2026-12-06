@@ -158,7 +158,7 @@ fn script_messages(mut calls: MessageReader<Invoke>, tree: Res<crate::ui::gui::S
     if calls.is_empty() {
         return;
     }
-    tree.0.lock().unwrap().invokes.extend(calls.read().cloned());
+    tree.lock().invokes.extend(calls.read().cloned());
 }
 
 pub struct PortraitPlugin;
@@ -492,7 +492,7 @@ fn ask(
         }
     }
     let mut members: Vec<(u32, String)> = {
-        let tree: std::sync::MutexGuard<Tree> = tree.0.lock().unwrap();
+        let tree: std::sync::MutexGuard<Tree> = tree.lock();
         // The bar's members and their summons, each joining the active party rendered (`CCParty::Add` 0x00637560 calls
         // `UpdatePortrait`), and in camp the rest of the pool (`UpdatePortraitsForArea` 0x00631EB0 ->
         // `UpdateInactivePortraits` 0x00631710), whose portraits the camp's screens show.
@@ -516,7 +516,7 @@ fn ask(
         subjects
     };
     // Character creation's paperdoll, while it is up (a figure of its own, the portrait circle of its pages).
-    let paper_up = paper.iter().next().is_some() && tree.0.lock().unwrap().front_end == 1;
+    let paper_up = paper.iter().next().is_some() && tree.lock().front_end == 1;
     if paper_up {
         members.push((PAPERDOLL, "paperdoll".into()));
     }
@@ -537,7 +537,7 @@ fn ask(
     }
     // A portrait slider moved: the paper creature's portrait is rendered again (each SetPortrait* ends in
     // CCCreature::RenderPortrait; the Background's does not, 0x007FF450).
-    let moves = rendering_moves(paper_moves(&tree.0.lock().unwrap()));
+    let moves = rendering_moves(paper_moves(&tree.lock()));
     if *last_moves != moves {
         *last_moves = moves;
         studio.asked.remove(&PAPERDOLL);
@@ -837,7 +837,7 @@ fn make(
     let original = original.unwrap_or(appearance);
     let mut pose = row_of(&install.0, &tag, appearance, original, record);
     if member == PAPERDOLL {
-        pose.apply_moves(&paper_moves(&tree.0.lock().unwrap()));
+        pose.apply_moves(&paper_moves(&tree.lock()));
     }
     // The appearance's type as a humanoid's or not (`ForScript_IsHumanoid` 0x006A25A0).
     let humanoid = paragon_data::install_data::is_combat_humanoid(&install.0, appearance);

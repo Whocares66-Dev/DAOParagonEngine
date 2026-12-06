@@ -78,7 +78,7 @@ fn activate(
     mut stage: ResMut<PickerStage>,
     mut effects: ResMut<paragon_core::rendering::frame_effects::FrameEffects>,
 ) {
-    let up = tree.0.lock().unwrap().picker.is_some();
+    let up = tree.lock().picker.is_some();
     if up == stage.previous.is_some() {
         return;
     }
@@ -244,7 +244,7 @@ fn clone_looks(
     sources: Query<(), (Without<PickerClone>, With<Children>)>,
     objects: crate::scripting::ObjectDrawings,
 ) -> CloneFrame {
-    let up = tree.0.lock().unwrap().picker.is_some();
+    let up = tree.lock().picker.is_some();
     if !up || stage.made || root.single().is_err() {
         return CloneFrame { up, made: None };
     }
@@ -252,7 +252,7 @@ fn clone_looks(
     // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
     // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
     let built = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         t.picker.as_ref().unwrap().entries.clone()
     };
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
@@ -628,7 +628,7 @@ fn clone_states(
     figures: Query<(Entity, &PickerClone), (With<Revealed>, Without<PickerPose>)>,
 ) -> Option<CloneStates> {
     let (chosen, locked, entries) = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         let picker = t.picker.as_ref()?;
         (picker.chosen.clone(), picker.locked.clone(), picker.entries.clone())
     };
@@ -792,7 +792,7 @@ fn pose_states(
     figures: Query<(Entity, &PickerPose)>,
 ) -> Option<std::collections::HashMap<Entity, i32>> {
     let (chosen, locked) = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         // A closing picker's update only waits (`GameModePartyPicker::Update` 0x0076C720, core's `runs`): the stage's area is
         // not updated (`CCArea::Update` at 0x0076CC60), so the clones stand in the pose they had.
         if !t.picker_phase.runs() {
@@ -915,7 +915,7 @@ fn crust(
 ) {
     use crate::render::vfx::playing::{advance_phase, end, spawn_visual, start_held_effect};
     // The entries are updated only while the picker is open (the loop at 0x0076CB70 is the update's run, core's `runs`).
-    if !tree.0.lock().unwrap().picker_phase.runs() {
+    if !tree.lock().picker_phase.runs() {
         return;
     }
     let Ok(level_root) = roots.single() else { return };
@@ -1099,7 +1099,7 @@ fn look(
         return;
     }
     let target = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         // The entries' update and the look target's move are the update's run (0x0076CB70, 0x0076CC08; core's `runs`).
         if !t.picker_phase.runs() {
             return;
@@ -1168,7 +1168,7 @@ fn camera(
     let Some((p, f)) = stage.hero.filter(|_| stage.made) else {
         return;
     };
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let runs = t.picker_phase.runs();
     let Some(picker) = t.picker.as_mut() else {
         return;

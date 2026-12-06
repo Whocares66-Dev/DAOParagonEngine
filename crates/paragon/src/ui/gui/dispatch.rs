@@ -32,7 +32,7 @@ pub(crate) struct Cx<'a> {
 /// cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer
 /// is. True where the message was one of them.
 pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
-    tree.0.lock().unwrap().drag_message(message)
+    tree.lock().drag_message(message)
 }
 
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
@@ -71,12 +71,12 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     }
     // `GUI.UpdateFloatyLayerStageSize <width> <height>`, the floaty movie's own message (0x00606840).
     if message.starts_with("GUI.UpdateFloatyLayerStageSize ") {
-        paragon_core::gui::floaty::stage_size(&mut tree.0.lock().unwrap(), message);
+        paragon_core::gui::floaty::stage_size(&mut tree.lock(), message);
         return true;
     }
     // `SetCursorMessage` (`GUISystem::HandleMessage_SetCursorMessage` 0x00523940): the name to `SetCursor`, the frame's cursor.
     if let Some(name) = paragon_core::gui::panels::messages::set_cursor_name(message) {
-        tree.0.lock().unwrap().cursor_asks.push(name);
+        tree.lock().cursor_asks.push(name);
         return true;
     }
     if drag_message(message, tree) {
@@ -87,7 +87,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         // AlmightyContainer.LoadAbilityContainers, read `CharGenCreature.Stats.*Chains` straight after their
         // FindAbilityChains), which the engine answers at once: the lists are made again as each of the screen's events
         // changes the hero.
-        if changes_hero(message) && tree.0.lock().unwrap().front_end == 1 {
+        if changes_hero(message) && tree.lock().front_end == 1 {
             let hero = world.hero();
             // FindAbilityChains' types (3 skills, 1 talents, 2 spells) in DISPLAYMODE_CHARGEN (1).
             for kind in [3, 1, 2] {
@@ -126,7 +126,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
             paragon_core::game::items::loot::acquire_item(&mut f.game, to, id)
         });
-        tree.0.lock().unwrap().gui_sounds.extend(loot.sound_row);
+        tree.lock().gui_sounds.extend(loot.sound_row);
         flash_if_full(tree, loot.failed);
     } else if let Some(id) = message
         .strip_prefix("Container.AcquireItem ")
@@ -144,7 +144,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
                 paragon_core::game::items::loot::close_container(&mut f.game, container)
             });
         }
-        let mut tree = tree.0.lock().unwrap();
+        let mut tree = tree.lock();
         // The hide's handler (`HideFullScreenGUIMessage` 0x0060B2E0, core's `handle_message_hide_full_screen_gui_message`)
         // finishes the GUI mode or character creation's (the hero's folder stands made, as the save writer makes it as it
         // first saves, savewrite.rs), then pops every full-screen screen, each movie told its `FinishScene` (where a level-up
@@ -271,7 +271,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 // the explore mode's vtable 0x00B16374, 0x00B163D8 → 0x0070B4E0) and, where it aims, selects the screens'
                 // character and has the screens hidden.
                 if world.game_mode_controller().mode() == paragon_core::gui::GameMode::Gui {
-                    let selected_char = tree.0.lock().unwrap().selected_char;
+                    let selected_char = tree.lock().selected_char;
                     let aiming = world.input().aim.is_in_targeting_mode();
                     let hide = paragon_core::gui::explore_targeting::handle_message_perform_ability_message_gui(
                         &mut paragon_core::scripting::delivery::functions(world),

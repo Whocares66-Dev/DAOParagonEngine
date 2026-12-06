@@ -8,9 +8,7 @@ use paragon_core::gui::tree::Invoke;
 /// movie ignores the message argument). The container's own take (0x0074FCC0) sends none.
 pub(super) fn flash_if_full(tree: &SharedTree, failed: bool) {
     if failed {
-        tree.0
-            .lock()
-            .unwrap()
+        tree.lock()
             .invokes
             .push(Invoke::new("inventory", "Inventory", "FlashFullOverlay"));
     }

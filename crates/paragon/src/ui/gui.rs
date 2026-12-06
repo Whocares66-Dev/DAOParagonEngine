@@ -90,6 +90,13 @@ struct Messages(Arc<Mutex<Vec<String>>>);
 #[derive(Resource, Clone, Default)]
 pub(crate) struct SharedTree(pub(crate) Arc<Mutex<Tree>>);
 
+impl SharedTree {
+    /// The tree, held until the guard drops.
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, Tree> {
+        self.0.lock().expect("a holder of the data tree panicked")
+    }
+}
+
 pub struct GuiPlugin(pub Vec<String>);
 
 /// The data tree's refresh, [`refresh_tree`] piped to [`refreshed`]: a piped system is named by a set, as a system with an
@@ -235,42 +242,43 @@ impl Plugin for GuiPlugin {
                     .chain()
                     .in_set(crate::frame::InterfaceUpdateSet),
             );
+        let plays = |movie: &str| self.0.iter().any(|m| m == movie);
         // Where the front end starts: the start menu if it is played, else creation if that is, else the game.
-        let front = if self.0.iter().any(|m| m == "startmenu2") {
+        let front = if plays("startmenu2") {
             0
         } else {
-            u8::from(!self.0.iter().any(|m| m == "chargen")) + 1
+            u8::from(!plays("chargen")) + 1
         };
         {
-            let mut tree = app.world().resource::<SharedTree>().0.lock().unwrap();
+            let mut tree = app.world().resource::<SharedTree>().lock();
             tree.front_end = front;
-            tree.map_movie = self.0.iter().any(|m| m == "worldmap");
+            tree.map_movie = plays("worldmap");
         }
-        if self.0.iter().any(|m| m == "load_town" || m == "load_light") {
+        if plays("load_town") || plays("load_light") {
             app.init_resource::<crate::ui::loadscreen::LoadScreen>()
                 .world_mut()
                 .resource_mut::<crate::ui::loadscreen::LoadScreen>()
                 .movie = true;
         }
-        if self.0.iter().any(|m| m == "portraits") {
+        if plays("portraits") {
             app.add_plugins(crate::ui::portrait::PortraitPlugin);
         }
-        if self.0.iter().any(|m| m == "inventory" || m == "characterrecord") {
+        if plays("inventory") || plays("characterrecord") {
             app.add_plugins(crate::ui::paperdoll::PaperdollPlugin);
         }
-        if self.0.iter().any(|m| m == "chargen") {
+        if plays("chargen") {
             app.add_plugins(crate::ui::stage::StagePlugin);
         }
-        if self.0.iter().any(|m| m == "quickbar") {
+        if plays("quickbar") {
             app.insert_resource(crate::ui::hud::RealHud);
         }
-        if self.0.iter().any(|m| m == "conversation") {
+        if plays("conversation") {
             app.insert_resource(crate::conversation::dialogue::RealConversation);
         }
-        if self.0.iter().any(|m| m == "floatylayer") {
+        if plays("floatylayer") {
             app.add_plugins(crate::ui::floaty::FloatyPlugin);
         }
-        if self.0.iter().any(|m| m == "savescreen") {
+        if plays("savescreen") {
             app.init_resource::<crate::save::saving::Saving>()
                 .world_mut()
                 .resource_mut::<crate::save::saving::Saving>()
