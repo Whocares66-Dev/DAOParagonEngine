@@ -100,52 +100,17 @@ struct Failing {
 fn a_failing_instruction_ends_the_run_there() {
     let float = |f| Op::Const(F(f));
     let vector = || [1.0, 2.0, 3.0].map(float).to_vec();
+    #[rustfmt::skip]
     let cases = vec![
-        Failing {
-            case: "int / 0",
-            ops: vec![i(7), i(0), Op::Div(Pair::IntInt)],
-            code: "-644",
-        },
-        Failing {
-            case: "int % 0",
-            ops: vec![i(7), i(0), Op::Mod],
-            code: "-644",
-        },
-        Failing {
-            case: "float / 0.0",
-            ops: vec![float(7.0), float(0.0), Op::Div(Pair::FloatFloat)],
-            code: "-644",
-        },
-        Failing {
-            case: "float / -0.0",
-            ops: vec![float(7.0), float(-0.0), Op::Div(Pair::FloatFloat)],
-            code: "-644",
-        },
-        Failing {
-            case: "float / int 0",
-            ops: vec![float(7.0), i(0), Op::Div(Pair::FloatInt)],
-            code: "-644",
-        },
-        Failing {
-            case: "int / 0.0",
-            ops: vec![i(7), float(0.0), Op::Div(Pair::IntFloat)],
-            code: "-644",
-        },
-        Failing {
-            case: "vector / 0.0",
-            ops: [vector(), vec![float(0.0), Op::Div(Pair::VectorFloat)]].concat(),
-            code: "-644",
-        },
-        Failing {
-            case: "0.0 and a vector",
-            ops: [vec![float(0.0)], vector(), vec![Op::Div(Pair::FloatVector)]].concat(),
-            code: "-644",
-        },
-        Failing {
-            case: "a jump into an instruction",
-            ops: vec![Op::Jsr(12), Op::Nop, action(PRINT_STRING, 0)],
-            code: "no instruction there",
-        },
+        Failing { case: "int / 0", ops: vec![i(7), i(0), Op::Div(Pair::IntInt)], code: "-644" },
+        Failing { case: "int % 0", ops: vec![i(7), i(0), Op::Mod], code: "-644" },
+        Failing { case: "float / 0.0", ops: vec![float(7.0), float(0.0), Op::Div(Pair::FloatFloat)], code: "-644" },
+        Failing { case: "float / -0.0", ops: vec![float(7.0), float(-0.0), Op::Div(Pair::FloatFloat)], code: "-644" },
+        Failing { case: "float / int 0", ops: vec![float(7.0), i(0), Op::Div(Pair::FloatInt)], code: "-644" },
+        Failing { case: "int / 0.0", ops: vec![i(7), float(0.0), Op::Div(Pair::IntFloat)], code: "-644" },
+        Failing { case: "vector / 0.0", ops: [vector(), vec![float(0.0), Op::Div(Pair::VectorFloat)]].concat(), code: "-644" },
+        Failing { case: "0.0 and a vector", ops: [vec![float(0.0)], vector(), vec![Op::Div(Pair::FloatVector)]].concat(), code: "-644" },
+        Failing { case: "a jump into an instruction", ops: vec![Op::Jsr(12), Op::Nop, action(PRINT_STRING, 0)], code: "no instruction there" },
     ];
     for Failing { case, ops, code } in cases {
         let script = [say("before"), vec![i(5)], ops, say("after"), vec![Op::Retn]].concat();
@@ -501,62 +466,19 @@ struct Compared {
 fn strings_and_resources_compare_by_text_without_ascii_case() {
     let eq = || Op::Equal(Pair::StringString);
     let ne = || Op::NotEqual(Pair::StringString);
+    #[rustfmt::skip]
     let cases = vec![
-        Compared {
-            case: "a tag in another case",
-            ops: vec![s("GEN00FL_Alistair"), s("gen00fl_alistair"), eq()],
-            answer: 1,
-        },
-        Compared {
-            case: "!= of a tag in another case",
-            ops: vec![s("GEN00FL_Alistair"), s("gen00fl_alistair"), ne()],
-            answer: 0,
-        },
-        Compared {
-            case: "a resource against a string",
-            ops: vec![r("None"), s("NONE"), eq()],
-            answer: 1,
-        },
-        Compared {
-            case: "an override left at none (gen00tr_talk)",
-            ops: vec![r("none"), s("NONE"), ne()],
-            answer: 0,
-        },
-        Compared {
-            case: "an override set",
-            ops: vec![r("bhm700_firstdoor.dlg"), s("NONE"), ne()],
-            answer: 1,
-        },
-        Compared {
-            case: "the resource on top",
-            ops: vec![s("None"), r("NONE"), eq()],
-            answer: 1,
-        },
-        Compared {
-            case: "two resources",
-            ops: vec![r("BHM700_FirstDoor.dlg"), r("bhm700_firstdoor.dlg"), eq()],
-            answer: 1,
-        },
-        Compared {
-            case: "a struct's string field",
-            ops: vec![i(1), s("Door"), i(1), s("door"), Op::Equal(Pair::Structs(8))],
-            answer: 1,
-        },
-        Compared {
-            case: "letters outside A to Z",
-            ops: vec![s("\u{c9}t\u{e9}"), s("\u{e9}t\u{e9}"), eq()],
-            answer: 0,
-        },
-        Compared {
-            case: "another length",
-            ops: vec![s("door"), s("doors"), eq()],
-            answer: 0,
-        },
-        Compared {
-            case: "another text",
-            ops: vec![s("door"), s("moor"), eq()],
-            answer: 0,
-        },
+        Compared { case: "a tag in another case", ops: vec![s("GEN00FL_Alistair"), s("gen00fl_alistair"), eq()], answer: 1 },
+        Compared { case: "!= of a tag in another case", ops: vec![s("GEN00FL_Alistair"), s("gen00fl_alistair"), ne()], answer: 0 },
+        Compared { case: "a resource against a string", ops: vec![r("None"), s("NONE"), eq()], answer: 1 },
+        Compared { case: "an override left at none (gen00tr_talk)", ops: vec![r("none"), s("NONE"), ne()], answer: 0 },
+        Compared { case: "an override set", ops: vec![r("bhm700_firstdoor.dlg"), s("NONE"), ne()], answer: 1 },
+        Compared { case: "the resource on top", ops: vec![s("None"), r("NONE"), eq()], answer: 1 },
+        Compared { case: "two resources", ops: vec![r("BHM700_FirstDoor.dlg"), r("bhm700_firstdoor.dlg"), eq()], answer: 1 },
+        Compared { case: "a struct's string field", ops: vec![i(1), s("Door"), i(1), s("door"), Op::Equal(Pair::Structs(8))], answer: 1 },
+        Compared { case: "letters outside A to Z", ops: vec![s("\u{c9}t\u{e9}"), s("\u{e9}t\u{e9}"), eq()], answer: 0 },
+        Compared { case: "another length", ops: vec![s("door"), s("doors"), eq()], answer: 0 },
+        Compared { case: "another text", ops: vec![s("door"), s("moor"), eq()], answer: 0 },
     ];
     for Compared { case, ops, answer } in cases {
         let ran = run(&mut world(), OBJECT_INVALID, [ops, vec![Op::Retn]].concat());
@@ -588,42 +510,15 @@ struct Left {
 /// zeroes the type at 0x00A31D53]
 #[test]
 fn a_run_answers_the_one_int_it_left() {
+    #[rustfmt::skip]
     let cases = vec![
-        Left {
-            case: "one int",
-            cells: vec![I(4)],
-            answer: Some(4),
-        },
-        Left {
-            case: "a negative int",
-            cells: vec![I(-3)],
-            answer: Some(-3),
-        },
-        Left {
-            case: "a float",
-            cells: vec![F(4.0)],
-            answer: None,
-        },
-        Left {
-            case: "a string",
-            cells: vec![st("4")],
-            answer: None,
-        },
-        Left {
-            case: "an object",
-            cells: vec![O(2)],
-            answer: None,
-        },
-        Left {
-            case: "nothing",
-            cells: vec![],
-            answer: None,
-        },
-        Left {
-            case: "two ints",
-            cells: vec![I(4), I(5)],
-            answer: None,
-        },
+        Left { case: "one int", cells: vec![I(4)], answer: Some(4) },
+        Left { case: "a negative int", cells: vec![I(-3)], answer: Some(-3) },
+        Left { case: "a float", cells: vec![F(4.0)], answer: None },
+        Left { case: "a string", cells: vec![st("4")], answer: None },
+        Left { case: "an object", cells: vec![O(2)], answer: None },
+        Left { case: "nothing", cells: vec![], answer: None },
+        Left { case: "two ints", cells: vec![I(4), I(5)], answer: None },
     ];
     for Left { case, cells, answer } in cases {
         let ops = cells.into_iter().map(Op::Const).chain([Op::Retn]).collect();
@@ -778,104 +673,25 @@ fn engine_structures_compare_by_their_contents() {
     let here = Vec3::new(1.0, 2.0, 3.0);
     let null_location = Value::Engine(Engine::null(LOCATION_TYPE));
     let row = |case, a, b, equal| Structures { case, a, b, equal };
+    #[rustfmt::skip]
     let rows = vec![
-        row(
-            "two copies of one location",
-            location_cell(7, here, Vec3::Y),
-            location_cell(7, here, Vec3::Y),
-            true,
-        ),
-        row(
-            "another area",
-            location_cell(7, here, Vec3::Y),
-            location_cell(8, here, Vec3::Y),
-            false,
-        ),
-        row(
-            "another orientation",
-            location_cell(7, here, Vec3::Y),
-            location_cell(7, here, Vec3::X),
-            false,
-        ),
-        row(
-            "another position",
-            location_cell(7, here, Vec3::Y),
-            location_cell(7, Vec3::ZERO, Vec3::Y),
-            false,
-        ),
-        row(
-            "two null locations",
-            null_location.clone(),
-            null_location.clone(),
-            false,
-        ),
-        row(
-            "a null location and a location",
-            null_location,
-            location_cell(7, here, Vec3::Y),
-            false,
-        ),
-        row(
-            "two events alike",
-            event_cell(5, 1, 2, &[3, 4], 0),
-            event_cell(5, 1, 2, &[3, 4], 0),
-            true,
-        ),
-        row(
-            "events of another type",
-            event_cell(5, 1, 2, &[3], 0),
-            event_cell(6, 1, 2, &[3], 0),
-            false,
-        ),
-        row(
-            "events of another target",
-            event_cell(5, 1, 2, &[3], 0),
-            event_cell(5, 1, 9, &[3], 0),
-            false,
-        ),
-        row(
-            "an int apart",
-            event_cell(5, 1, 2, &[3, 4], 0),
-            event_cell(5, 1, 2, &[3, 9], 0),
-            false,
-        ),
-        row(
-            "int lists of different lengths",
-            event_cell(5, 1, 2, &[3], 0),
-            event_cell(5, 1, 2, &[3, 4], 0),
-            true,
-        ),
-        row(
-            "ints on one side only",
-            event_cell(5, 1, 2, &[3], 0),
-            event_cell(5, 1, 2, &[], 0),
-            false,
-        ),
-        row(
-            "apart only in their effects",
-            event_cell(5, 1, 2, &[3], 0),
-            event_cell(5, 1, 2, &[3], 2),
-            true,
-        ),
-        row(
-            "copies of one effect, another type",
-            effect_cell(11, 1),
-            effect_cell(11, 2),
-            true,
-        ),
+        row("two copies of one location", location_cell(7, here, Vec3::Y), location_cell(7, here, Vec3::Y), true),
+        row("another area", location_cell(7, here, Vec3::Y), location_cell(8, here, Vec3::Y), false),
+        row("another orientation", location_cell(7, here, Vec3::Y), location_cell(7, here, Vec3::X), false),
+        row("another position", location_cell(7, here, Vec3::Y), location_cell(7, Vec3::ZERO, Vec3::Y), false),
+        row("two null locations", null_location.clone(), null_location.clone(), false),
+        row("a null location and a location", null_location, location_cell(7, here, Vec3::Y), false),
+        row("two events alike", event_cell(5, 1, 2, &[3, 4], 0), event_cell(5, 1, 2, &[3, 4], 0), true),
+        row("events of another type", event_cell(5, 1, 2, &[3], 0), event_cell(6, 1, 2, &[3], 0), false),
+        row("events of another target", event_cell(5, 1, 2, &[3], 0), event_cell(5, 1, 9, &[3], 0), false),
+        row("an int apart", event_cell(5, 1, 2, &[3, 4], 0), event_cell(5, 1, 2, &[3, 9], 0), false),
+        row("int lists of different lengths", event_cell(5, 1, 2, &[3], 0), event_cell(5, 1, 2, &[3, 4], 0), true),
+        row("ints on one side only", event_cell(5, 1, 2, &[3], 0), event_cell(5, 1, 2, &[], 0), false),
+        row("apart only in their effects", event_cell(5, 1, 2, &[3], 0), event_cell(5, 1, 2, &[3], 2), true),
+        row("copies of one effect, another type", effect_cell(11, 1), effect_cell(11, 2), true),
         row("two effects", effect_cell(11, 1), effect_cell(12, 1), false),
-        row(
-            "one player",
-            Value::Engine(Engine::player(9)),
-            Value::Engine(Engine::player(9)),
-            true,
-        ),
-        row(
-            "two players",
-            Value::Engine(Engine::player(9)),
-            Value::Engine(Engine::player(10)),
-            false,
-        ),
+        row("one player", Value::Engine(Engine::player(9)), Value::Engine(Engine::player(9)), true),
+        row("two players", Value::Engine(Engine::player(9)), Value::Engine(Engine::player(10)), false),
     ];
     for row in rows {
         let kind = match &row.a {

@@ -11,8 +11,6 @@ use crate::scripting::commands::names::{
     SET_LOCAL_INT, SIGNAL_EVENT,
 };
 
-/// Fixture: an id no object has.
-const STRAY: u32 = 0xDEAD;
 /// The frame the tests' slice opens, milliseconds.
 const FRAME_MS: f32 = 16.0;
 
@@ -484,7 +482,7 @@ fn an_event_signalled_or_delayed_to_no_receiver_runs_nothing() {
             let mut w = world();
             let module = w.module();
             let receiver = match to {
-                To::Stray => STRAY,
+                To::Stray => MISSING,
                 To::Invalid => OBJECT_INVALID,
                 To::Party => w.party(),
                 To::Map => w.add(ObjectType::Map, "m", "m", module, Vec3::ZERO),

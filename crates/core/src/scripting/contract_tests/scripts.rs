@@ -18,9 +18,7 @@ fn who() -> Vec<Op> {
 fn execute_script_runs_the_script_for_its_target() {
     let mut w = world();
     let dog = creature(&mut w, "");
-    /// An id no object has.
-    const NOBODY: u32 = 0x1234;
-    for (case, target, seen) in [("an object", dog, dog), ("an id of nothing", NOBODY, OBJECT_INVALID)] {
+    for (case, target, seen) in [("an object", dog, dog), ("an id of nothing", MISSING, OBJECT_INVALID)] {
         let mut book = Book::default().with("who", who());
         let ops = [executing("who", target), say("after"), vec![Op::Retn]].concat();
         let ran = run_with(&mut w, &mut book, OBJECT_INVALID, ops);

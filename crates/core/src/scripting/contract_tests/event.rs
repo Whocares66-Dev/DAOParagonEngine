@@ -15,9 +15,6 @@ use crate::scripting::commands::names::{
 };
 use std::f32::consts::FRAC_PI_2;
 
-/// Fixture: an id no object has.
-const STRAY: u32 = 0x0001_2345;
-
 /// When a script calls Event(t), the script command Event shall immediately push a new event of type t, its creator
 /// OBJECT_SELF as given, its target OBJECT_INVALID and every list empty, one apart from any other.
 /// [Event 0x006580D0: 0x00658102, operator_new 0x00658126, 0x0065814F, 0x00658152; CScriptEvent 0x0069BAC0: 0x0069BB03,
@@ -32,7 +29,7 @@ fn event_makes_a_new_event_of_the_type_from_the_scripts_object() {
     #[rustfmt::skip]
     let rows = [
         Row { case: "the hero's", caller: None, kind: 17 },
-        Row { case: "an id that is no object, not looked up", caller: Some(STRAY), kind: 1 },
+        Row { case: "an id that is no object, not looked up", caller: Some(MISSING), kind: 1 },
         Row { case: "type 0", caller: None, kind: 0 },
     ];
     for Row { case, caller, kind } in rows {
@@ -102,7 +99,7 @@ fn an_events_type_creator_and_target_read_as_stored() {
     #[rustfmt::skip]
     let rows = [
         Row { case: "the type", command: GET_EVENT_TYPE, null: false, answer: I(9) },
-        Row { case: "the creator, no object", command: GET_EVENT_CREATOR, null: false, answer: O(STRAY) },
+        Row { case: "the creator, no object", command: GET_EVENT_CREATOR, null: false, answer: O(MISSING) },
         Row { case: "the target, no object", command: GET_EVENT_TARGET, null: false, answer: O(0x2222) },
         Row { case: "the null event's type", command: GET_EVENT_TYPE, null: true, answer: I(0) },
         Row { case: "the null event's creator", command: GET_EVENT_CREATOR, null: true, answer: O(OBJECT_INVALID) },
@@ -116,7 +113,7 @@ fn an_events_type_creator_and_target_read_as_stored() {
     {
         let mut w = world();
         let hero = w.hero();
-        let mut stored = event(9, STRAY, 0x2222);
+        let mut stored = event(9, MISSING, 0x2222);
         stored.data.set_ints(vec![77]);
         let e = if null {
             null_event(&mut w)
@@ -394,7 +391,7 @@ fn an_events_type_or_creator_is_set_in_a_copy() {
     #[rustfmt::skip]
     let rows = [
         Row { case: "the type", command: SET_EVENT_TYPE, value: I(58), changed: |e| EventData { kind: 58, ..e } },
-        Row { case: "the creator, no object", command: SET_EVENT_CREATOR, value: O(STRAY), changed: |e| EventData { creator: STRAY, ..e } },
+        Row { case: "the creator, no object", command: SET_EVENT_CREATOR, value: O(MISSING), changed: |e| EventData { creator: MISSING, ..e } },
     ];
     for Row {
         case,
@@ -626,7 +623,7 @@ fn get_current_event_answers_a_copy_of_the_running_objects_own() {
             Runs::Area => a,
             Runs::Module => module,
             Runs::Party => party,
-            Runs::Stray => STRAY,
+            Runs::Stray => MISSING,
             Runs::Invalid => OBJECT_INVALID,
         };
         let got = call(&mut w, caller, GET_CURRENT_EVENT, &[]);
