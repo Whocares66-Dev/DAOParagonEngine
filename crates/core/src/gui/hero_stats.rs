@@ -519,19 +519,14 @@ mod tests {
         assert_eq!(written(&mut w, &Fixture::default(), "Ana"), None);
     }
 
-    /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`.
+    /// 0x007B8FF3 to 0x007B904A: the file is `<players><folder>\<folder>.xml`. 0x007BA6EF (0x004C3AE0, the byte copied at
+    /// 0x004C3B8D): the path SaveFile is given keeps each wide character's low byte, so one above 0xFF becomes another
+    /// character and one below is itself; the Folder attribute keeps the name.
     #[test]
-    fn write_hero_stats_xml_0x007b8ed0_names_the_file_by_the_folder_inside_it() {
+    fn write_hero_stats_xml_0x007b8ed0_names_the_file_by_the_folder_narrowed_to_each_characters_low_byte() {
         let mut w = World::default();
         let made = written(&mut w, &Fixture::default(), "Ana").unwrap();
         assert_eq!(made.path, Path::new("players").join("Ana").join("Ana.xml"));
-    }
-
-    /// 0x007BA6EF (0x004C3AE0, the byte copied at 0x004C3B8D): the path SaveFile is given keeps each wide character's low
-    /// byte, so one above 0xFF becomes another character and one below is itself; the Folder attribute keeps the name.
-    #[test]
-    fn write_hero_stats_xml_0x007b8ed0_narrows_the_path_to_each_characters_low_byte() {
-        let mut w = World::default();
         // U+0142 keeps its low byte 0x42, `B`; U+00E9 is its own low byte.
         let made = written(&mut w, &Fixture::default(), "E\u{142}k\u{e9}").unwrap();
         let narrow = "EBk\u{e9}";
@@ -655,40 +650,35 @@ mod tests {
         assert_eq!(player(&mut nowhere, &data).attribute("Area"), Some(""));
     }
 
-    /// 0x007B9621 to 0x007B9649: the purse of the hero's inventory.
+    /// 0x007B9621 to 0x007B9649: the purse of the hero's inventory. 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A: health's
+    /// and stamina's current (slot +0x24) and total (slot +0xC), each truncated toward zero. 0x007B978C and 0x007B9232 to
+    /// 0x007B9250: the level (`GetLevel` 0x00630460) and the experience's total truncated. 0x007B97E2 to 0x007B9800: the
+    /// portrait record's backdrop (+0x6C), truncated toward zero, as the tint.
     #[test]
-    fn write_hero_stats_xml_0x007b8ed0_writes_the_heros_money() {
+    fn write_hero_stats_xml_0x007b8ed0_writes_money_health_stamina_level_experience_and_tint() {
         let mut w = World::default();
         let hero = w.hero();
         w.set_money(hero, 10_203);
-        assert_eq!(player(&mut w, &Fixture::default()).attribute("Money"), Some("10203"));
-    }
-
-    /// 0x007B9680, 0x007B96CE, 0x007B971C, 0x007B976A: health's and stamina's current (slot +0x24) and total (slot +0xC),
-    /// each truncated toward zero.
-    #[test]
-    fn write_hero_stats_xml_0x007b8ed0_writes_health_and_stamina_current_and_total_truncated() {
-        let mut w = World::default();
         set(&mut w, HEALTH, BASE, 40.7);
         set(&mut w, HEALTH, CURRENT, 25.9);
         set(&mut w, MANA_STAMINA, BASE, 30.5);
         set(&mut w, MANA_STAMINA, CURRENT, 10.2);
-        let root = player(&mut w, &Fixture::default());
-        assert_eq!(root.attribute("CurrentHealth"), Some("25"));
-        assert_eq!(root.attribute("MaxHealth"), Some("40"));
-        assert_eq!(root.attribute("CurrentStamina"), Some("10"));
-        assert_eq!(root.attribute("MaxStamina"), Some("30"));
-    }
-
-    /// 0x007B978C and 0x007B9232 to 0x007B9250: the level (`GetLevel` 0x00630460) and the experience's total truncated.
-    #[test]
-    fn write_hero_stats_xml_0x007b8ed0_writes_the_level_and_the_experience() {
-        let mut w = World::default();
         set(&mut w, LEVEL, BASE, 7.0);
         set(&mut w, EXPERIENCE, BASE, 2_000.8);
+        w.creature_data_mut(hero).portrait_background = Some(3.9);
         let root = player(&mut w, &Fixture::default());
-        assert_eq!(root.attribute("Level"), Some("7"));
-        assert_eq!(root.attribute("XP"), Some("2000"));
+        for (attribute, expected) in [
+            ("Money", "10203"),
+            ("CurrentHealth", "25"),
+            ("MaxHealth", "40"),
+            ("CurrentStamina", "10"),
+            ("MaxStamina", "30"),
+            ("Level", "7"),
+            ("XP", "2000"),
+            ("Tint", "3"),
+        ] {
+            assert_eq!(root.attribute(attribute), Some(expected), "{attribute}");
+        }
     }
 
     /// 0x007B92B4 to 0x007B92D3: the rows are read in order and the walk stops at the first above the hero's experience
@@ -714,15 +704,6 @@ mod tests {
         );
         assert_eq!(needed(100.0, &Fixture::default()).as_deref(), Some("0"), "no table");
         assert_eq!(needed(100.0, &Fixture::default().experience(&[])).as_deref(), Some("0"));
-    }
-
-    /// 0x007B97E2 to 0x007B9800: the portrait record's backdrop (+0x6C), truncated toward zero.
-    #[test]
-    fn write_hero_stats_xml_0x007b8ed0_writes_the_portraits_backdrop_as_the_tint() {
-        let mut w = World::default();
-        let hero = w.hero();
-        w.creature_data_mut(hero).portrait_background = Some(3.9);
-        assert_eq!(player(&mut w, &Fixture::default()).attribute("Tint"), Some("3"));
     }
 
     /// 0x007B9845, 0x007B99B3, 0x007B9B1C: the vectors of types 2, 1 and 3, each ability an element with its place in
