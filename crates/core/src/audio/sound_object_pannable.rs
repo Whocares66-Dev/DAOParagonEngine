@@ -169,29 +169,23 @@ mod tests {
     use crate::audio::tests_support::fields;
 
     // CCSoundObjectPannable::CreateEventInstance 0x007C2750 (FLD1, FSTP to block +0x30 at 0x007C2778): after the base
-    // step, the cone's outside volume is 1, whether or not the base step applied the object's fields.
+    // step, the cone's outside volume is 1, whether or not the base step applied the object's fields. The 1 replaces what
+    // the base step left, so a ConeVolume of -60 dB, which silences a plain object's outside volume, leaves a pannable
+    // one's at 1.
     #[test]
     fn a_pannable_objects_cone_outside_volume_is_1_after_the_step() {
         for m in [0.0, -1.0, f32::NAN, 0.5, 3.0] {
-            for db in [0.0, -20.0, 3.0] {
+            for db in [0.0, -20.0, 3.0, -60.0] {
+                let f = SoundObjectFields {
+                    max_distance_mult: m,
+                    cone_volume_db: db,
+                    ..fields()
+                };
                 let mut e = event();
-                e.apply_object_fields_to_event(
-                    &SoundObjectFields {
-                        max_distance_mult: m,
-                        cone_volume_db: db,
-                        ..fields()
-                    },
-                    true,
-                );
+                e.apply_object_fields_to_event(&f, true);
                 assert_eq!(e.cone_outside_volume, 1.0, "{m} {db}");
             }
         }
-    }
-
-    // 0x007C2750: the 1 replaces what the base step left, so a ConeVolume of -60 dB, which silences a plain object's
-    // outside volume, leaves a pannable one's at 1.
-    #[test]
-    fn a_pannable_objects_1_overrides_a_silencing_cone_volume() {
         let silencing = SoundObjectFields {
             cone_volume_db: -60.0,
             ..fields()
@@ -199,9 +193,6 @@ mod tests {
         let mut plain = event();
         plain.apply_object_fields_to_event(&silencing, false);
         assert_eq!(plain.cone_outside_volume, 0.0);
-        let mut pannable = event();
-        pannable.apply_object_fields_to_event(&silencing, true);
-        assert_eq!(pannable.cone_outside_volume, 1.0);
     }
 
     // --- CCSoundObjectPannable::AIUpdate 0x007C2EE0 and what it calls ---
@@ -229,110 +220,82 @@ mod tests {
         panic!("rand() is drawn only when the timer restarts")
     }
 
-    /// 0x007C2F07-0x007C2F13: the timer gains the seconds first, even while loading or out of reach.
+    fn zero() -> u32 {
+        0
+    }
+
+    /// `p`'s tick in `mode` with the listener at (x, y, z), the region the square of radius 18 within [`REACH`].
+    fn tick(
+        p: &mut Pannable,
+        seconds: f32,
+        mode: GameMode,
+        at: [f32; 3],
+        inside: bool,
+        rand: fn() -> u32,
+    ) -> Option<PannableOrder> {
+        let [x, y, z] = at;
+        p.ai_update(
+            seconds,
+            mode,
+            Vec3::new(x, y, z),
+            square_region(18.0),
+            REACH,
+            inside,
+            rand,
+        )
+    }
+
+    /// A pannable object whose kept place is (20, 0, 0), its timer 0.
+    fn kept_at_20() -> Pannable {
+        Pannable {
+            listener_at: Vec3::new(20.0, 0.0, 0.0),
+            timer: 0.0,
+        }
+    }
+
+    /// 0x007C2F07-0x007C2F13: the timer gains the seconds first, even while loading or out of reach. 0x007C2F26: while
+    /// the manager's mode is Loading (9) nothing is placed, not even for a listener inside or far moved.
     #[test]
-    fn a_pannable_tick_adds_its_seconds_to_the_timer_whatever_follows() {
+    fn a_pannable_tick_adds_its_seconds_to_the_timer_and_places_nothing_while_loading() {
         let mut loading = Pannable::default();
-        assert_eq!(
-            loading.ai_update(
-                0.25,
-                GameMode::Loading,
-                Vec3::new(20.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                false,
-                no_rand
-            ),
-            None
-        );
-        assert_eq!(loading.timer, 0.25);
+        for inside in [true, false] {
+            assert_eq!(
+                tick(&mut loading, 0.25, GameMode::Loading, [20.0, 0.0, 0.0], inside, no_rand),
+                None
+            );
+        }
+        assert_eq!(loading.timer, 0.5);
+        assert_eq!(loading.listener_at, Vec3::ZERO);
         let mut far = Pannable::default();
         assert_eq!(
-            far.ai_update(
-                0.5,
-                GameMode::Explore,
-                Vec3::new(1000.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                false,
-                no_rand
-            ),
+            tick(&mut far, 0.5, GameMode::Explore, [1000.0, 0.0, 0.0], false, no_rand),
             None
         );
         assert_eq!(far.timer, 0.5);
-    }
-
-    /// 0x007C2F26: while the manager's mode is Loading (9) nothing is placed, not even for a listener inside or far moved.
-    #[test]
-    fn a_pannable_object_is_not_placed_while_loading() {
-        let mut p = Pannable::default();
-        assert_eq!(
-            p.ai_update(
-                1.0,
-                GameMode::Loading,
-                Vec3::new(20.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                true,
-                no_rand
-            ),
-            None
-        );
-        assert_eq!(
-            p.ai_update(
-                1.0,
-                GameMode::Loading,
-                Vec3::new(20.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                false,
-                no_rand
-            ),
-            None
-        );
-        assert_eq!(p.listener_at, Vec3::ZERO);
     }
 
     /// 0x007C2F8C-0x007C2FA2: the distance to the region's place less the event's max distance must not be above the
     /// radius; exactly the radius passes.
     #[test]
     fn a_pannable_object_is_placed_only_within_its_max_distance_of_the_regions_radius() {
+        let update = |p: &mut Pannable, x: f32, inside: bool| {
+            p.ai_update(
+                0.0,
+                GameMode::Explore,
+                Vec3::new(x, 0.0, 0.0),
+                square_region(10.0),
+                20.0,
+                inside,
+                no_rand,
+            )
+        };
         let mut edge = Pannable::default();
-        assert_eq!(
-            edge.ai_update(
-                0.0,
-                GameMode::Explore,
-                Vec3::new(30.0, 0.0, 0.0),
-                square_region(10.0),
-                20.0,
-                true,
-                no_rand
-            ),
-            Some(PannableOrder::Position(Vec3::new(30.0, 0.0, 0.0)))
-        );
+        let at_edge = Some(PannableOrder::Position(Vec3::new(30.0, 0.0, 0.0)));
+        assert_eq!(update(&mut edge, 30.0, true), at_edge);
         let mut beyond = Pannable::default();
+        assert_eq!(update(&mut beyond, 30.5, true), None);
         assert_eq!(
-            beyond.ai_update(
-                0.0,
-                GameMode::Explore,
-                Vec3::new(30.5, 0.0, 0.0),
-                square_region(10.0),
-                20.0,
-                true,
-                no_rand
-            ),
-            None
-        );
-        assert_eq!(
-            beyond.ai_update(
-                0.0,
-                GameMode::Explore,
-                Vec3::new(30.5, 0.0, 0.0),
-                square_region(10.0),
-                20.0,
-                false,
-                no_rand
-            ),
+            update(&mut beyond, 30.5, false),
             None,
             "out of reach the timer is not restarted however far the listener moved"
         );
@@ -342,33 +305,30 @@ mod tests {
     /// 0x007C2FC7-0x007C2FF9: inside the region the event is at the listener every tick; timer and kept place untouched.
     #[test]
     fn inside_its_region_a_pannable_object_is_at_the_listener() {
+        let kept = Vec3::new(1.0, 2.0, 3.0);
         let mut p = Pannable {
-            listener_at: Vec3::new(1.0, 2.0, 3.0),
+            listener_at: kept,
             timer: 0.5,
         };
-        assert_eq!(
-            p.ai_update(
-                0.1,
-                GameMode::Explore,
-                Vec3::new(2.0, -3.0, 1.5),
-                square_region(18.0),
-                REACH,
-                true,
-                no_rand
-            ),
-            Some(PannableOrder::Position(Vec3::new(2.0, -3.0, 1.5)))
+        let listener = Vec3::new(2.0, -3.0, 1.5);
+        let order = p.ai_update(
+            0.1,
+            GameMode::Explore,
+            listener,
+            square_region(18.0),
+            REACH,
+            true,
+            no_rand,
         );
+        assert_eq!(order, Some(PannableOrder::Position(listener)));
         assert_eq!(p.timer, 0.5 + 0.1);
-        assert_eq!(p.listener_at, Vec3::new(1.0, 2.0, 3.0));
+        assert_eq!(p.listener_at, kept);
     }
 
     /// 0x007C3027-0x007C3043: outside, a timer under 0.06 and a move of 4 or less (exactly 4 included) do nothing.
     #[test]
     fn outside_a_pannable_object_waits_for_its_time_or_a_move_over_4() {
-        let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
-        };
+        let mut p = kept_at_20();
         let at = Vec3::new(20.0 + PANNABLE_MARGIN, 0.0, 0.0);
         assert_eq!(
             p.ai_update(0.01, GameMode::Explore, at, square_region(18.0), REACH, false, no_rand),
@@ -381,58 +341,23 @@ mod tests {
     /// 0x007C3049-0x007C306A: the time reached, the timer restarts at rand() % 100 x 0.0003 - 0.005.
     #[test]
     fn a_pannable_timer_restarts_at_a_random_hundredth_step() {
-        let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
-        };
-        assert_eq!(
-            p.ai_update(
-                0.07,
-                GameMode::Explore,
-                Vec3::new(20.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                false,
-                || 150
-            ),
-            None,
-            "no move, so the event stays"
-        );
+        let mut p = kept_at_20();
+        let at = Vec3::new(20.0, 0.0, 0.0);
+        let order = p.ai_update(0.07, GameMode::Explore, at, square_region(18.0), REACH, false, || 150);
+        assert_eq!(order, None, "no move, so the event stays");
         let want = (50.0 * f64::from(PANNABLE_JITTER_STEP_S) - f64::from(PANNABLE_JITTER_OFFSET_S)) as f32;
         assert_eq!(p.timer, want);
         assert!((p.timer - 0.01).abs() < 1e-6);
-        let mut zero = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
-        };
-        zero.ai_update(
-            0.07,
-            GameMode::Explore,
-            Vec3::new(20.0, 0.0, 0.0),
-            square_region(18.0),
-            REACH,
-            false,
-            || 0,
-        );
-        assert_eq!(zero.timer, -PANNABLE_JITTER_OFFSET_S);
+        let mut restarted = kept_at_20();
+        tick(&mut restarted, 0.07, GameMode::Explore, [20.0, 0.0, 0.0], false, zero);
+        assert_eq!(restarted.timer, -PANNABLE_JITTER_OFFSET_S);
     }
 
     /// 0x007C303A: a move over 4 restarts the timer however little time passed.
     #[test]
     fn a_move_over_4_restarts_the_pannable_timer_before_its_time() {
-        let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
-        };
-        let order = p.ai_update(
-            0.0,
-            GameMode::Explore,
-            Vec3::new(20.0, 4.5, 0.0),
-            square_region(18.0),
-            REACH,
-            false,
-            || 0,
-        );
+        let mut p = kept_at_20();
+        let order = tick(&mut p, 0.0, GameMode::Explore, [20.0, 4.5, 0.0], false, zero);
         assert!(matches!(order, Some(PannableOrder::Panned { .. })));
         assert_eq!(p.listener_at, Vec3::new(20.0, 4.5, 0.0));
     }
@@ -440,13 +365,16 @@ mod tests {
     /// 0x007C3070-0x007C307F: after the restart, a move of 0.25 or less leaves the event and the kept place.
     #[test]
     fn a_move_of_a_quarter_or_less_leaves_a_pannable_object_where_it_was() {
-        let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
-        };
-        let at = Vec3::new(20.0 + PANNABLE_MIN_MOVE, 0.0, 0.0);
+        let mut p = kept_at_20();
         assert_eq!(
-            p.ai_update(0.07, GameMode::Explore, at, square_region(18.0), REACH, false, || 0),
+            tick(
+                &mut p,
+                0.07,
+                GameMode::Explore,
+                [20.0 + PANNABLE_MIN_MOVE, 0.0, 0.0],
+                false,
+                zero
+            ),
             None
         );
         assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 0.0));
@@ -454,31 +382,27 @@ mod tests {
     }
 
     /// 0x007C3085-0x007C3102: a move over 0.25 keeps the listener's place, puts the event at the outline's nearest point
-    /// at the listener's height facing the listener, and sets the timer to 0.06.
+    /// at the listener's height facing the listener, and sets the timer to 0.06. Constructor 0x007C2B20: kept place
+    /// (0, 0, 0) and timer 0, so a listener away from the origin is placed at once.
     #[test]
     fn a_pannable_object_moves_to_its_outlines_nearest_point_facing_the_listener() {
-        let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 0.0, 0.0),
-            timer: 0.0,
+        let mut p = kept_at_20();
+        let panned = |z: f32| PannableOrder::Panned {
+            position: Vec3::new(10.0, 0.0, z),
+            orientation: Vec3::X,
         };
-        let listener = Vec3::new(20.0, 0.0, 5.0);
         assert_eq!(
-            p.ai_update(
-                0.07,
-                GameMode::Explore,
-                listener,
-                square_region(18.0),
-                REACH,
-                false,
-                || 0
-            ),
-            Some(PannableOrder::Panned {
-                position: Vec3::new(10.0, 0.0, 5.0),
-                orientation: Vec3::new(1.0, 0.0, 0.0),
-            })
+            tick(&mut p, 0.07, GameMode::Explore, [20.0, 0.0, 5.0], false, zero),
+            Some(panned(5.0))
         );
-        assert_eq!(p.listener_at, listener);
+        assert_eq!(p.listener_at, Vec3::new(20.0, 0.0, 5.0));
         assert_eq!(p.timer, PANNABLE_WAIT_S);
+        let mut new = Pannable::default();
+        assert_eq!((new.listener_at, new.timer), (Vec3::ZERO, 0.0));
+        assert_eq!(
+            tick(&mut new, 0.0, GameMode::Explore, [20.0, 0.0, 0.0], false, zero),
+            Some(panned(0.0))
+        );
     }
 
     /// The doubles `AIUpdate` (0x007C2EE0) compares and computes with are floats widened, their bytes as the exe holds
@@ -496,12 +420,16 @@ mod tests {
     /// 0.06, above the float, and had such a tick wait.)
     #[test]
     fn after_a_placing_the_next_tick_looks_again_even_with_no_time() {
+        let listener = Vec3::new(20.0, 3.0, 5.0);
         let mut p = Pannable {
-            listener_at: Vec3::new(20.0, 3.0, 5.0),
+            listener_at: listener,
             timer: PANNABLE_WAIT_S,
         };
-        let listener = Vec3::new(20.0, 3.0, 5.0);
         let mut drawn = false;
+        let rand = || {
+            drawn = true;
+            0
+        };
         let order = p.ai_update(
             0.0,
             GameMode::Explore,
@@ -509,42 +437,11 @@ mod tests {
             square_region(18.0),
             REACH,
             false,
-            || {
-                drawn = true;
-                0
-            },
+            rand,
         );
         assert_eq!(order, None, "no move, so the event stays");
         assert!(drawn);
         assert_eq!(p.timer, -PANNABLE_JITTER_OFFSET_S);
-    }
-
-    /// Constructor 0x007C2B20: kept place (0, 0, 0) and timer 0, so a listener away from the origin is placed at once.
-    #[test]
-    fn a_new_pannable_object_is_placed_on_its_first_tick() {
-        let mut p = Pannable::default();
-        assert_eq!(
-            p,
-            Pannable {
-                listener_at: Vec3::ZERO,
-                timer: 0.0
-            }
-        );
-        assert_eq!(
-            p.ai_update(
-                0.0,
-                GameMode::Explore,
-                Vec3::new(20.0, 0.0, 0.0),
-                square_region(18.0),
-                REACH,
-                false,
-                || 0
-            ),
-            Some(PannableOrder::Panned {
-                position: Vec3::new(10.0, 0.0, 0.0),
-                orientation: Vec3::new(1.0, 0.0, 0.0),
-            })
-        );
     }
 
     /// 0x00798DE0: each edge corner to corner, the last to the first, in 3D; past an end the end, before a start the
