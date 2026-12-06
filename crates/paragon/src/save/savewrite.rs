@@ -861,6 +861,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `WriteMetadata` (0x00648110) makes the metadata fresh (`CreateMetaFile` 0x00648050) and sets the level and the area
+    /// from the game alone: the `.met` holds the level and area name the game gave, the save's own stats not asked.
+    #[test]
+    fn write_metadata_0x00648110_writes_the_games_level_and_area_into_a_fresh_file() {
+        let dir = scratch("meta");
+        let made = write_slot(
+            hero_save(),
+            None,
+            Some("Slot_1"),
+            "Camp",
+            &|_| false,
+            Meta {
+                character: "Test Hero".into(),
+                area: "Lothering".into(),
+                level: 7,
+                ..Default::default()
+            },
+            &Target {
+                characters: Some(&dir),
+                replace: true,
+                hero_folder: Some("TestHero"),
+                objects: None,
+            },
+        )
+        .expect("written");
+        let met = std::fs::read(made.folder.join("Camp.das.met")).expect("the .met beside it");
+        let meta = paragon_data::savegame::meta(&met).expect("the metadata reads");
+        assert_eq!((meta.level, meta.area.as_str()), (7, "Lothering"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// 0x00646386: a save with no name (an autosave's, a quicksave's) is `savegame.das`.
     #[test]
     fn save_game_write_0x00646280_names_a_save_without_a_name_savegame() {
