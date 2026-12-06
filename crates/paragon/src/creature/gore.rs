@@ -32,6 +32,7 @@
 //! sampler is wrap and linear, taken here, so a depth under 1/8 mixes the first and last slices); that the model's
 //! flag-4 second list, which this does not model, holds meshes of the same figure.
 
+use crate::render::render_path::PathMaterials;
 use crate::scripting::Draws;
 use crate::scripting::rules::Rules;
 use bevy::mesh::MeshTag;
@@ -56,10 +57,10 @@ pub fn drive_gore(
     rules: Rules,
     interface: Res<paragon_core::gui::Interface>,
     creatures: Query<(Entity, &Draws)>,
-    fresh: Query<Entity, Added<crate::render::render_path::PathMaterials>>,
+    fresh: Query<Entity, Added<PathMaterials>>,
     parents: Query<&ChildOf>,
     children: Query<&Children>,
-    paths: Query<&crate::render::render_path::PathMaterials>,
+    paths: Query<&PathMaterials>,
     mut last: Local<HashMap<Entity, f32>>,
 ) {
     let show = interface.show_gore;
@@ -102,7 +103,7 @@ pub fn set_model_gore_threshold(
     model: Entity,
     threshold: f32,
     children: &Query<&Children>,
-    paths: &Query<&crate::render::render_path::PathMaterials>,
+    paths: &Query<&PathMaterials>,
 ) {
     for mesh in std::iter::once(model).chain(children.iter_descendants(model)) {
         if paths

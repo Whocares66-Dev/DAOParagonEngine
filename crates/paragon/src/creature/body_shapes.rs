@@ -5,6 +5,7 @@
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use daolib_sys::{PhysicsShape, ShapeKind};
 use std::sync::Arc;
 
 /// The mask the Creatures flag of a .phy shape sets (DAOLib dev/COLLISION.md section 1).
@@ -13,18 +14,18 @@ pub(crate) const BODY_MASK: u32 = 0x2;
 /// A creature's body shapes (its parts' .phy shapes under mask 2) bound to its nodes: a component of its figure
 /// (figure.rs), whose nodes they are.
 #[derive(Component)]
-pub struct BodyShapes(pub(crate) Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
+pub struct BodyShapes(pub(crate) Vec<(Entity, Affine3A, PhysicsShape)>);
 
 /// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (render/vfx/start.rs
 /// `bind_shapes`: a later part's shapes under a bone take the place of an earlier part's).
 pub(crate) fn body_shapes(
     install: &daolib_sys::Index,
-    read: &mut HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>,
+    read: &mut HashMap<String, Arc<Vec<PhysicsShape>>>,
     owner: Entity,
     children: &Query<&Children>,
     parts: &Query<&crate::creature::model_parts::PhysicsPart>,
     names: &Query<&Name>,
-) -> Option<Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> {
+) -> Option<Vec<(Entity, Affine3A, PhysicsShape)>> {
     let mut found: Vec<&crate::creature::model_parts::PhysicsPart> = children
         .iter_descendants(owner)
         .filter_map(|e| parts.get(e).ok())
@@ -34,7 +35,7 @@ pub(crate) fn body_shapes(
         return None;
     }
     found.sort_by_key(|p| p.order);
-    let mut by_node: HashMap<String, Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>> = HashMap::new();
+    let mut by_node: HashMap<String, Vec<(Entity, Affine3A, PhysicsShape)>> = HashMap::new();
     for part in found {
         let model = part.model.to_ascii_lowercase();
         let shapes = read
@@ -62,7 +63,7 @@ pub(crate) fn body_shapes(
             let key = shape.node.to_ascii_lowercase();
             let Some(&node) = nodes.get(&key) else { continue };
             let list = own.entry(key).or_default();
-            if shape.mask & BODY_MASK != 0 && shape.kind != daolib_sys::ShapeKind::Other {
+            if shape.mask & BODY_MASK != 0 && shape.kind != ShapeKind::Other {
                 let q = shape.rotation;
                 let local = Affine3A::from_rotation_translation(
                     Quat::from_xyzw(q[0], q[1], q[2], q[3]).normalize(),
@@ -88,12 +89,12 @@ impl BodyShapes {
                 let at = globals.get(*node).ok()?.affine() * *local;
                 let radius = shape.radius * at.matrix3.y_axis.length();
                 match shape.kind {
-                    daolib_sys::ShapeKind::Capsule => Some((
+                    ShapeKind::Capsule => Some((
                         at.transform_point3(Vec3::new(0.0, -shape.height * 0.5, 0.0)),
                         at.transform_point3(Vec3::new(0.0, shape.height * 0.5, 0.0)),
                         radius,
                     )),
-                    daolib_sys::ShapeKind::Sphere => {
+                    ShapeKind::Sphere => {
                         let c = Vec3::from(at.translation);
                         Some((c, c, radius))
                     }

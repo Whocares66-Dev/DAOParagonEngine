@@ -51,6 +51,8 @@
 use crate::conversation::cutscene::{Acting, Cutscenes};
 use crate::conversation::dialogue::open_conversation::Dialogue;
 use crate::creature::clipset::ClipSet;
+use crate::input::controls::UnderCursor;
+use crate::input::cursor::ResetCursor;
 use crate::scripting::objects::{Naming, named};
 use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
@@ -66,6 +68,7 @@ use paragon_core::animation::look_at::{
 };
 use paragon_core::animation::looking::{Heard, Look, Track};
 use paragon_core::input::cursor::{HoverStep, cursor_hover_step};
+use paragon_core::scripting::value::OBJECT_INVALID;
 
 /// The bones the look turns, by name in lower case: the head's, the eyes' and the body's.
 pub const BONES: [&str; 9] = [
@@ -88,7 +91,7 @@ pub struct LookAtPlugin;
 
 impl Plugin for LookAtPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<crate::input::cursor::ResetCursor>()
+        app.add_message::<ResetCursor>()
             .add_systems(
                 Update,
                 (cursor_spot.pipe(controlled_look).in_set(crate::frame::ModeUpdateSet),),
@@ -125,7 +128,7 @@ pub(crate) fn controlled_look(
     input: Res<paragon_core::input::InputState>,
     inputs: Option<Res<crate::input::Inputs>>,
     camera: Option<Res<crate::camera::GameCamera>>,
-    under: Option<Res<crate::input::controls::UnderCursor>>,
+    under: Option<Res<UnderCursor>>,
     over: Option<Res<crate::ui::hud::PointerOverGui>>,
     cutoff: Option<Res<crate::camera::cutoff::Cutoff>>,
     controlled: Query<(Entity, Option<&Draws>, &Transform), With<crate::movement::follow::Controlled>>,
@@ -134,7 +137,7 @@ pub(crate) fn controlled_look(
     mut hover: Local<CursorHover>,
     mut was_active: Local<bool>,
     mut last_selected: Local<Option<u32>>,
-    mut resets: MessageWriter<crate::input::cursor::ResetCursor>,
+    mut resets: MessageWriter<ResetCursor>,
 ) {
     let dt = time.delta_secs().min(0.1);
     let lead = controlled.iter().next();
@@ -177,7 +180,7 @@ pub(crate) fn controlled_look(
         let over_interface = over.as_deref().is_some_and(|o| o.over);
         let aiming = input.aim.is_in_targeting_mode();
         let object = match under.as_deref() {
-            Some(crate::input::controls::UnderCursor::Object(_)) => Some(spot.is_some()),
+            Some(UnderCursor::Object(_)) => Some(spot.is_some()),
             _ => None,
         };
         let hovered = match cursor_hover_step(panning, over_interface, object, selecting, aiming) {
@@ -200,14 +203,14 @@ pub(crate) fn controlled_look(
     // Clearing a remembered look target (0x0070BF00) also sets the GUI cursor to "standard", unlike the selected
     // target's change.
     if cursor_cleared {
-        resets.write(crate::input::cursor::ResetCursor);
+        resets.write(ResetCursor);
     }
     *was_active = active;
     let lead_entity = lead.map(|l| l.0);
     let lead_object = lead
         .and_then(|l| l.1)
         .and_then(|d| ids.get(d.0).ok())
-        .map_or(paragon_core::scripting::value::OBJECT_INVALID, |id| id.0);
+        .map_or(OBJECT_INVALID, |id| id.0);
     for (of, mut look) in &mut figures {
         let mine = Some(of.0) == lead_entity;
         let (yaw, pitch) = if mine { offset } else { (0.0, 0.0) };
@@ -222,11 +225,9 @@ pub(crate) fn controlled_look(
 
 /// The object under the cursor (+0xCC) where it is a creature, with whether it is stealthed by its word +0x7F0: what
 /// [`controlled_look`]'s hover reads of the rules' objects.
-fn cursor_spot(rules: rules::Rules, under: Option<Res<crate::input::controls::UnderCursor>>) -> Option<(u32, bool)> {
+fn cursor_spot(rules: rules::Rules, under: Option<Res<UnderCursor>>) -> Option<(u32, bool)> {
     match under.as_deref() {
-        Some(crate::input::controls::UnderCursor::Object(id)) => {
-            rules.creature(*id).map(|o| (*id, o.concealment.stealthed()))
-        }
+        Some(UnderCursor::Object(id)) => rules.creature(*id).map(|o| (*id, o.concealment.stealthed())),
         _ => None,
     }
 }
@@ -524,11 +525,9 @@ fn talk_pair(dialogue: Option<&Dialogue>, hero: u32, controlled: u32) -> Option<
     }
     let partner = paragon_core::game_modes::staging::partner_is(
         controlled,
-        dialogue
-            .owner()
-            .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
+        dialogue.owner().unwrap_or(OBJECT_INVALID),
         hero,
-        paragon_core::scripting::value::OBJECT_INVALID,
+        OBJECT_INVALID,
     );
     Some((dialogue.speaker()?, partner))
 }
@@ -555,18 +554,15 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
         let Ok(f) = frame.get(world) else { return };
         let w = rules::rules(world);
         let dt = f.time.delta_secs().min(0.1);
-        let leader = f.controlled.iter().next().map(|d| {
-            d.and_then(|d| d.id(world))
-                .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID)
-        });
+        let leader = f
+            .controlled
+            .iter()
+            .next()
+            .map(|d| d.and_then(|d| d.id(world)).unwrap_or(OBJECT_INVALID));
         // The creature the glances go to: the controlled one (0x005D5CA0), the hero where none is.
         let player = leader.unwrap_or_else(|| w.hero());
         let talking = f.dialogue.as_ref().is_some_and(|d| d.is_playing());
-        let line = talk_pair(
-            f.dialogue.as_deref(),
-            w.hero(),
-            leader.unwrap_or(paragon_core::scripting::value::OBJECT_INVALID),
-        );
+        let line = talk_pair(f.dialogue.as_deref(), w.hero(), leader.unwrap_or(OBJECT_INVALID));
         // A cut's head tracking, by the entity that tracks: the action and where the actor it looks at has its eyes.
         let tracks: HashMap<Entity, Track> = f
             .cutscenes

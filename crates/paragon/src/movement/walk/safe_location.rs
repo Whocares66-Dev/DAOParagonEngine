@@ -3,11 +3,14 @@
 //! (`WalkGrid::get_safe_location` and `WalkGrid::nearest_free`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree`
 //! 0x0073E7F0) over the area's scene ([`crate::movement::walkgrid::SceneOf`]).
 
+use crate::movement::ground::{Ground, walk_scene};
+use crate::movement::walkgrid::SceneOf;
 use crate::vector::ToCore;
 use bevy::prelude::*;
 use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
-use paragon_core::world::placement::SafeSearch;
+use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::placement::{Placed, SafeProbe, SafeSearch};
 
 /// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving
 /// creature, 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least
@@ -19,11 +22,11 @@ pub fn safe_spot(
     max_radius: f32,
     reachable: bool,
     toward: Option<Vec2>,
-    probe: &paragon_core::world::placement::SafeProbe,
+    probe: &SafeProbe,
 ) -> Option<[f32; 3]> {
-    let ground = crate::movement::ground::walk_scene();
-    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-    let at = paragon_core::math::Vec3::from_array(at);
+    let ground = walk_scene();
+    let scene = SceneOf(ground.as_ref());
+    let at = CoreVec3::from_array(at);
     let spot = match toward {
         Some(dir) => grid.nearest_free(Some(&scene), at, dir.core(), max_radius, probe),
         None => {
@@ -43,15 +46,10 @@ pub fn safe_spot(
 }
 
 /// `CCArea::GetSafeLocation` (0x0073E370, core's `WalkGrid::get_safe_location`) over the area's scene, as asked.
-pub fn get_safe_location(
-    grid: &WalkGrid,
-    at: [f32; 3],
-    ask: SafeLocationAsk,
-    probe: &paragon_core::world::placement::SafeProbe,
-) -> SafeSearch {
-    let ground = crate::movement::ground::walk_scene();
-    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-    grid.get_safe_location(Some(&scene), paragon_core::math::Vec3::from_array(at), ask, probe)
+pub fn get_safe_location(grid: &WalkGrid, at: [f32; 3], ask: SafeLocationAsk, probe: &SafeProbe) -> SafeSearch {
+    let ground = walk_scene();
+    let scene = SceneOf(ground.as_ref());
+    grid.get_safe_location(Some(&scene), CoreVec3::from_array(at), ask, probe)
 }
 
 /// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and
@@ -60,20 +58,14 @@ pub fn get_safe_location(
 /// mover's own controller (flag 0x10 and the mover's id, 0x0067D0C9); the creatures' controllers, the mover's own among
 /// them, are tested here as capsules in the scene's order (INFERRED: a creature shape's flags byte is 0x10 and its id
 /// is the creature's).
-pub(crate) fn ray_clear(
-    ground: Option<&crate::movement::ground::Ground>,
-    probe: &paragon_core::world::placement::SafeProbe,
-    at: [f32; 3],
-) -> bool {
+pub(crate) fn ray_clear(ground: Option<&Ground>, probe: &SafeProbe, at: [f32; 3]) -> bool {
     const LIFT: f32 = paragon_core::world::placement::RAY_LIFT;
     let s = probe.half;
     let from = [at[0] - s, at[1] - s, at[2] + LIFT];
     let to = [at[0] + s, at[1] + s, at[2] + 2.0 * s + LIFT];
     let direction = Vec3::from_array(to) - Vec3::from_array(from);
     let reach = direction.length();
-    let along = |c: paragon_core::world::placement::Placed| {
-        crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach)
-    };
+    let along = |c: Placed| crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach);
     // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
     // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
     let level = ground.and_then(|g| g.segment_hit_distance(from, to));
@@ -91,25 +83,27 @@ pub(crate) fn ray_clear(
 /// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe`
 /// 0x0073DE70, creatureCheck 0): the grid's IsFree at the spot with the path's radius 0.5 halved
 /// ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the level and the probe's controllers.
-pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::world::placement::SafeProbe) -> bool {
+pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &SafeProbe) -> bool {
     // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06,
     // [`ray_clear`]).
-    let ground = crate::movement::ground::walk_scene();
-    let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
-    grid.is_location_safe_in(Some(&scene), paragon_core::math::Vec3::from_array(at), probe)
+    let ground = walk_scene();
+    let scene = SceneOf(ground.as_ref());
+    grid.is_location_safe_in(Some(&scene), CoreVec3::from_array(at), probe)
 }
 
 #[cfg(test)]
 mod physics_tests {
     use super::*;
     use crate::vector::ToCore;
+    use paragon_core::math::Vec2 as CoreVec2;
+    use paragon_core::world::placement::Controller;
 
     #[test]
     fn safety_rays_meet_controllers_at_the_correct_height() {
-        let controller = paragon_core::world::placement::Controller::new(1.7, 0.5);
-        let probe = paragon_core::world::placement::SafeProbe {
+        let controller = Controller::new(1.7, 0.5);
+        let probe = SafeProbe {
             half: 0.3,
-            others: vec![paragon_core::world::placement::Placed {
+            others: vec![Placed {
                 controller,
                 feet: Vec3::ZERO.core(),
             }],
@@ -119,7 +113,7 @@ mod physics_tests {
         assert!(!ray_clear(None, &probe, [0.0; 3]));
         assert!(ray_clear(None, &probe, [2.0, 0.0, 0.0]));
         assert!(ray_clear(None, &probe, [0.0, 0.0, 3.0]));
-        let point_probe = paragon_core::world::placement::SafeProbe { half: 0.0, ..probe };
+        let point_probe = SafeProbe { half: 0.0, ..probe };
         assert!(!ray_clear(None, &point_probe, [0.0; 3]));
     }
 
@@ -130,9 +124,9 @@ mod physics_tests {
     /// Fixture: its centre's height over the feet.
     const BODY_ABOVE: f32 = 0.9;
     /// Fixture: the feet of the nearer of two controllers along the ray's diagonal.
-    const NEAR_FEET: paragon_core::math::Vec3 = paragon_core::math::Vec3::new(-0.1, -0.1, 0.0);
+    const NEAR_FEET: CoreVec3 = CoreVec3::new(-0.1, -0.1, 0.0);
     /// Fixture: the feet of the farther.
-    const FAR_FEET: paragon_core::math::Vec3 = paragon_core::math::Vec3::new(0.25, 0.25, 0.0);
+    const FAR_FEET: CoreVec3 = CoreVec3::new(0.25, 0.25, 0.0);
     /// Fixture: the probe's half size.
     const PROBE_HALF: f32 = 0.35;
 
@@ -140,21 +134,19 @@ mod physics_tests {
     /// hit that passes (the flag test 0x0067D0C9 and the id test 0x0067D0D7), wherever the others stand behind it.
     #[test]
     fn is_segment_clear_except_mover_lets_only_the_closest_hit_decide() {
-        let body = |feet| paragon_core::world::placement::Placed {
-            controller: paragon_core::world::placement::Controller {
+        let body = |feet| Placed {
+            controller: Controller {
                 radius: BODY_RADIUS,
                 height: BODY_HEIGHT,
                 above: BODY_ABOVE,
             },
             feet,
         };
-        let probe = |mover: Option<paragon_core::math::Vec3>, other: Option<paragon_core::math::Vec3>| {
-            paragon_core::world::placement::SafeProbe {
-                half: PROBE_HALF,
-                others: other.map(body).into_iter().collect(),
-                mover: mover.map(body),
-                ..Default::default()
-            }
+        let probe = |mover: Option<CoreVec3>, other: Option<CoreVec3>| SafeProbe {
+            half: PROBE_HALF,
+            others: other.map(body).into_iter().collect(),
+            mover: mover.map(body),
+            ..Default::default()
         };
         let at = [0.0; 3];
         assert!(ray_clear(None, &probe(None, None), at), "nothing is hit");
@@ -186,7 +178,7 @@ mod physics_tests {
     #[test]
     fn is_segment_clear_except_mover_weighs_the_level_against_the_mover() {
         let ball = |at: [f32; 3]| {
-            let g = crate::movement::ground::Ground::empty();
+            let g = Ground::empty();
             let added = g.add_trees(&[daolib_sys::TreeActor {
                 objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
                     kind: 0,
@@ -201,10 +193,10 @@ mod physics_tests {
             assert_eq!(added, 1);
             g
         };
-        let probe = |mover: Option<paragon_core::math::Vec3>| paragon_core::world::placement::SafeProbe {
+        let probe = |mover: Option<CoreVec3>| SafeProbe {
             half: PROBE_HALF,
-            mover: mover.map(|feet| paragon_core::world::placement::Placed {
-                controller: paragon_core::world::placement::Controller {
+            mover: mover.map(|feet| Placed {
+                controller: Controller {
                     radius: BODY_RADIUS,
                     height: BODY_HEIGHT,
                     above: BODY_ABOVE,
@@ -224,7 +216,7 @@ mod physics_tests {
             !ray_clear(Some(&before), &probe(Some(NEAR_FEET)), at),
             "the level first, the mover behind"
         );
-        let empty = crate::movement::ground::Ground::empty();
+        let empty = Ground::empty();
         assert!(ray_clear(Some(&empty), &probe(None), at), "nothing is hit");
     }
 
@@ -233,8 +225,8 @@ mod physics_tests {
     /// segment answers 0 though nothing is hit, and one off it does not.
     #[test]
     fn is_location_safe_tests_creature_checks_discs_after_a_clear_ray() {
-        let empty = crate::movement::ground::Ground::empty();
-        let probe = |centre: paragon_core::math::Vec2| paragon_core::world::placement::SafeProbe {
+        let empty = Ground::empty();
+        let probe = |centre: CoreVec2| SafeProbe {
             half: PROBE_HALF,
             discs: vec![paragon_core::world::placement::Disc {
                 id: 1,
@@ -244,8 +236,8 @@ mod physics_tests {
             ..Default::default()
         };
         let at = [0.0; 3];
-        let on = paragon_core::math::Vec2::new(0.0, 0.0);
-        let off = paragon_core::math::Vec2::new(3.0, -3.0);
+        let on = CoreVec2::new(0.0, 0.0);
+        let off = CoreVec2::new(3.0, -3.0);
         assert!(!ray_clear(Some(&empty), &probe(on), at), "a disc on the footprint");
         assert!(ray_clear(Some(&empty), &probe(off), at), "a disc off it");
     }

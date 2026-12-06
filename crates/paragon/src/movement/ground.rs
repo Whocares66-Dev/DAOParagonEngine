@@ -43,17 +43,21 @@
 //! returns early at 0x00822B4E and 0x00822B79), and so does the area's one scene here ([`current`]): the rays are cast
 //! through it, a placeable alone blocking them, and the walk keeps the walk grid's heights there ([`Ground::walk`]).
 
+use crate::scripting::install_data::InstallData;
 use crate::vector::ToCore;
-use paragon_core::ai::movement::controller;
-use paragon_core::ai::pathfinding::placement::walk_segment;
-use paragon_core::physics::physics_scene::raycast_all_segment_casts;
-use paragon_data::tables::Tables;
-
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use daolib_sys::{Collision, Index};
+use daolib_sys::{Collision, Geometry, Hit, Index, TreeActor};
+use paragon_core::ai::movement::controller;
+use paragon_core::ai::pathfinding::placement::walk_segment;
+use paragon_core::input::pick::{NONWALKABLE, SELECTION};
+use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::physics::physics_scene::raycast_all_segment_casts;
 use paragon_core::world::objects::placeables::Shapes;
+use paragon_core::world::rooms::RoomMasks;
+use paragon_data::tables::Tables;
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The mask of the eye-to-eye ray: placeables and static geometry.
@@ -62,7 +66,6 @@ pub const SIGHT_MASK: u32 = 0x24;
 /// its selection-volume flag, which ORs in 0x20000 (0x00649841) before the scene's `RaycastAllRay` (0x0082E830, the
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
-use paragon_core::input::pick::{NONWALKABLE, SELECTION};
 /// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets
 /// few).
 const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
@@ -119,11 +122,11 @@ pub struct GroundScene {
     /// in (`GetRoomById` 0x005CFAF0). `IAreaLayout::Load` (0x005D1290) maps each element's place in the `.arl`'s list
     /// (field 0xBC8) to its room number (0xBD7) in the map at +0x448 (0x005D1899), and the load makes room `key` with
     /// the number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
-    room_masks: std::collections::HashMap<i32, paragon_core::world::rooms::RoomMasks>,
+    room_masks: std::collections::HashMap<i32, RoomMasks>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
     /// A creature's room as last cast, with the position it was cast at.
-    rooms: Mutex<HashMap<u32, (paragon_core::math::Vec3, i32)>>,
+    rooms: Mutex<HashMap<u32, (CoreVec3, i32)>>,
     /// The install, for the tables an object's `GetHeight` reads (its room's ray, [`Ground::room_of`]); none in a test.
     install: Option<Arc<Index>>,
     /// Each placeable in the scene by its prop: its owner, and what its actors hold for the trigger report ([`Prop`]).
@@ -241,7 +244,7 @@ pub fn walk_scene() -> Option<Ground> {
 /// at the instance's +0xE0) and the release of the one it held before with its actor (0x00531EC1 to 0x00531EFB), which
 /// are how the exe owns the actor; here the scene owns the shapes, and each read of a level makes a new scene
 /// ([`Ground::read`]), so no tree comes with an actor of an earlier attach.
-pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[daolib_sys::TreeActor]) -> bool {
+pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[TreeActor]) -> bool {
     let Some(scene) = scene else {
         return false;
     };
@@ -253,11 +256,11 @@ pub fn attach_to_physics_scene(scene: Option<&Ground>, trees: &[daolib_sys::Tree
 }
 
 /// A controller's posed capsule for stateless PhysX queries (0x006B1600, DAOLib dev/COLLISION.md section 5).
-pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> daolib_sys::Geometry {
+pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> Geometry {
     let c = placed.controller;
-    let paragon_core::math::Vec3 { x, y, z } = placed.feet;
+    let CoreVec3 { x, y, z } = placed.feet;
     let mid = z + c.above;
-    daolib_sys::Geometry::Capsule {
+    Geometry::Capsule {
         a: [x, y, mid - c.height * 0.5],
         b: [x, y, mid + c.height * 0.5],
         radius: c.radius,
@@ -404,7 +407,7 @@ impl Ground {
     /// unbounded, mask 0x24 in a chunked area (its hit not Nonwalkable) or 0x02000000; on a miss, ray 2
     /// from z + 100 m down, every hit, the one nearest the input z that is not Nonwalkable. Ray 2 is what
     /// brings a creature put below the ground back onto it (lib-agent-2, #72).
-    pub fn ground_height(&self, at: [f32; 3]) -> Option<daolib_sys::Hit> {
+    pub fn ground_height(&self, at: [f32; 3]) -> Option<Hit> {
         let c = self.0.collision.read().ok()?;
         let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
         let (from, to) = down(at[2] + LIFT);
@@ -469,7 +472,7 @@ impl Ground {
         feet: [f32; 3],
         to: [f32; 2],
         capsule: paragon_core::world::placement::Controller,
-        others: &[(paragon_core::math::Vec3, paragon_core::world::placement::Controller)],
+        others: &[(CoreVec3, paragon_core::world::placement::Controller)],
         slide: &mut controller::Slide,
         dt: f32,
     ) -> controller::Stepped {
@@ -479,9 +482,9 @@ impl Ground {
             .map(|(f, k)| [f.x, f.y, f.z + k.above - k.height * 0.5, k.height, k.radius])
             .collect();
         let way = controller::displacement(
-            paragon_core::math::Vec3::from_array(feet),
+            CoreVec3::from_array(feet),
             paragon_core::math::Vec2::from_array(to),
-            paragon_core::math::Vec3::from_array(normal),
+            CoreVec3::from_array(normal),
             slide,
             dt,
         );
@@ -513,7 +516,7 @@ impl Ground {
         });
         moved.map_or(
             controller::Stepped {
-                feet: paragon_core::math::Vec3::from_array(feet),
+                feet: CoreVec3::from_array(feet),
                 grounded: true,
                 flags: controller::Flags::default(),
             },
@@ -572,16 +575,16 @@ impl Ground {
         feet: [f32; 3],
         margin: f32,
         wanted: &dyn Fn(u32) -> bool,
-    ) -> std::collections::HashSet<(u32, u32)> {
+    ) -> HashSet<(u32, u32)> {
         use paragon_core::game::traps::PLACEABLE_MASK;
         use paragon_core::physics::physics_actor::{shape_groups_mask, trigger_twin_half_extents};
-        let mut found = std::collections::HashSet::new();
+        let mut found = HashSet::new();
         let Ok(props) = self.0.props.lock() else {
             return found;
         };
         let creature = controller_geometry(paragon_core::world::placement::Placed {
             controller: capsule,
-            feet: paragon_core::math::Vec3::from_array(feet),
+            feet: CoreVec3::from_array(feet),
         });
         for prop in props.values().filter(|p| p.on && wanted(p.owner)) {
             for (number, b) in (0u32..).zip(&prop.boxes) {
@@ -589,7 +592,7 @@ impl Ground {
                     continue;
                 }
                 let (_, rotation, centre) = (prop.placed * b.node * b.local).to_scale_rotation_translation();
-                let twin = daolib_sys::Geometry::Box {
+                let twin = Geometry::Box {
                     centre: centre.to_array(),
                     rotation: rotation.to_array(),
                     half_extents: trigger_twin_half_extents(b.half_extents.core(), margin).to_array(),
@@ -668,7 +671,7 @@ impl Ground {
 
     /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose
     /// owner is not known.
-    fn owner_of(&self, hit: &daolib_sys::Hit) -> Option<(u32, bool)> {
+    fn owner_of(&self, hit: &Hit) -> Option<(u32, bool)> {
         let prop = hit.prop?;
         self.0
             .props
@@ -705,7 +708,7 @@ impl Ground {
             .is_ok_and(|c| !c.overlaps_sphere(at, radius, mask))
     }
 
-    fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+    fn first_cast(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         self.0.collision.read().ok()?.cast(from, to, mask)
     }
 
@@ -728,7 +731,7 @@ impl Ground {
 
     #[cfg(feature = "remote")]
     /// The first thing a ray meets under a mask (debugging: the remote control's `paragon/sight`).
-    pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<daolib_sys::Hit> {
+    pub fn first_hit(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Option<Hit> {
         self.first_cast(from, to, mask)
     }
 
@@ -741,7 +744,7 @@ impl Ground {
     /// INFERRED (#169): PhysX reports its hits in its own order, and the one kept of an object's several is taken here
     /// as its nearest; and a face seen from its back is no hit (`cast_all_front`: an explore camera inside a blocking
     /// volume meets none of its faces, as the game's ray does not).
-    pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
+    pub fn cursor_hits(&self, eye: [f32; 3], direction: [f32; 3]) -> Vec<(Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
@@ -795,7 +798,7 @@ impl Ground {
     /// cast ([`raycast_all_segment_casts`]) therefore meets nothing. The query's flag of 1 (0x00A2C845, passed through
     /// at 0x00648BE2) is the report's +0x30 (`RaycastReportAll::RaycastReportAll` 0x008220C6), which has
     /// `RaycastReportAll::onHit` (0x00828612) work out each hit's edge angle ([`daolib_sys::Hit::edge_angle`]).
-    pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(daolib_sys::Hit, Option<u32>)> {
+    pub fn sound_ray(&self, from: [f32; 3], to: [f32; 3]) -> Vec<(Hit, Option<u32>)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
@@ -832,8 +835,7 @@ impl Ground {
     /// ([`raycast_all_segment`]) meets nothing.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         let side = {
-            let paragon_core::math::Vec3 { x, y, .. } =
-                Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
+            let CoreVec3 { x, y, .. } = Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
             // Divided by the 2.0 at 0x00AE1998 (0x004D47E0).
             Vec2::new(x, y).perp() * radius / 2.0
         };
@@ -875,12 +877,12 @@ impl Ground {
             return Some(room);
         }
         let height = self.0.install.as_deref().map_or(0.0, |install| {
-            let data = crate::scripting::install_data::InstallData::new(install, None);
+            let data = InstallData::new(install, None);
             let has_model = o.kind != paragon_core::world::state::object::ObjectType::Placeable
                 || crate::world::area::placeable_model(install, &o.resref).is_some();
             paragon_core::world::objects::get_height(world, &data, id, has_model)
         });
-        let paragon_core::math::Vec3 { x, y, z } = at;
+        let CoreVec3 { x, y, z } = at;
         let room = self.room_at([x, y, z + height]);
         kept.insert(id, (at, room));
         Some(room)
@@ -925,14 +927,14 @@ impl Ground {
     /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built
     /// it ([`paragon_core::world::rooms::RoomMasks::of`]): none for a room the layout does not hold.
     pub fn own_of(&self, room: i32) -> paragon_core::world::rooms::RoomMask {
-        paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).own
+        RoomMasks::of(&self.0.room_masks, room).own
     }
 
     /// The rooms a room sees, as its mask holds them (room +0x288, the half `KDCreatureBranch::Set` 0x0067F960 keeps of
     /// what `KDCreatureBranch::GetNodeMasks` 0x0067E420 hands it, and the half a query of the creature tree is made
     /// with), as the load built it ([`paragon_core::world::rooms::RoomMasks::of`]).
     pub fn seen_from(&self, room: i32) -> paragon_core::world::rooms::RoomMask {
-        paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).seen
+        RoomMasks::of(&self.0.room_masks, room).seen
     }
 
     /// [`Ground::seen_from`] a creature's room as it stands now
@@ -1032,7 +1034,7 @@ impl Ground {
     /// [`crate::render::trees::TreeActors`]), each collision object a shape at mask 0x01001020 that the controller, the
     /// camera's pull-in (mask 0x1024) and the walk-height rays (0x2011134) meet. The shapes added. Which scene takes
     /// them is [`attach_to_physics_scene`]'s.
-    pub fn add_trees(&self, trees: &[daolib_sys::TreeActor]) -> usize {
+    pub fn add_trees(&self, trees: &[TreeActor]) -> usize {
         self.0.collision.write().map_or(0, |mut c| c.add_trees(trees))
     }
 
@@ -1073,7 +1075,7 @@ impl Ground {
             self.owner_of(&hit),
             ignore,
         );
-        let point = paragon_core::math::Vec3::from_array;
+        let point = CoreVec3::from_array;
         paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised(passes, point(hit.point), point(end))
     }
 
@@ -1094,13 +1096,7 @@ impl Ground {
 /// meets, cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest
 /// first and at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
 /// (0x0082E4BD-0x0082E4C4).
-fn raycast_all_segment(
-    c: &Collision,
-    from: [f32; 3],
-    to: [f32; 3],
-    mask: u32,
-    capacity: usize,
-) -> Vec<daolib_sys::Hit> {
+fn raycast_all_segment(c: &Collision, from: [f32; 3], to: [f32; 3], mask: u32, capacity: usize) -> Vec<Hit> {
     if !raycast_all_segment_casts(from, to) {
         return Vec::new();
     }
@@ -1183,7 +1179,7 @@ pub(crate) fn placeable_shapes(
             ground.apply_shapes(prop, Shapes::Off, None);
         }
     }
-    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
+    let data = InstallData::new(&install.0, None);
     for id in w.ids() {
         let (Some(o), Some(place), Some(appearance)) =
             (w.get(id), w.place(id), w.model_state(id).map(|m| m.appearance))
@@ -1468,14 +1464,14 @@ mod tests {
     }
 
     /// A tree at `at`, unturned and unscaled, of one collision object of `kind` at `position` with `dimensions`.
-    fn tree(kind: i32, position: [f32; 3], dimensions: [f32; 3], at: [f32; 3]) -> daolib_sys::TreeActor {
+    fn tree(kind: i32, position: [f32; 3], dimensions: [f32; 3], at: [f32; 3]) -> TreeActor {
         let object = daolib_sys::TreeObject {
             kind,
             position,
             dimensions,
             angles: [0.0; 3],
         };
-        daolib_sys::TreeActor {
+        TreeActor {
             objects: Arc::new(vec![object]),
             at,
             yaw: 0.0,
@@ -1484,7 +1480,7 @@ mod tests {
     }
 
     /// One tree at x = 10 with a sphere of radius 1 for its collision object, which a sight ray along x meets.
-    fn one_tree() -> Vec<daolib_sys::TreeActor> {
+    fn one_tree() -> Vec<TreeActor> {
         vec![tree(0, [0.0; 3], [1.0, 0.0, 0.0], [10.0, 0.0, 0.0])]
     }
 
@@ -2543,27 +2539,15 @@ mod tests {
     fn creature_and_waypoint(at: [f32; 3]) -> (World, u32, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
-        let creature = w.add(
-            ObjectType::Creature,
-            "c",
-            "c",
-            area,
-            paragon_core::math::Vec3::from_array(at),
-        );
+        let creature = w.add(ObjectType::Creature, "c", "c", area, CoreVec3::from_array(at));
         w.model_state_mut(creature).unwrap().appearance = 1;
-        let waypoint = w.add(
-            ObjectType::Waypoint,
-            "w",
-            "w",
-            area,
-            paragon_core::math::Vec3::from_array(at),
-        );
+        let waypoint = w.add(ObjectType::Waypoint, "w", "w", area, CoreVec3::from_array(at));
         (w, creature, waypoint)
     }
 
     /// A creature's `GetHeight(0)` as the install gives it (`CCCreature::GetHeight` 0x006A1A30).
     fn creature_height(install: &Index, w: &World, id: u32) -> f32 {
-        let data = crate::scripting::install_data::InstallData::new(install, None);
+        let data = InstallData::new(install, None);
         paragon_core::world::objects::get_height(w, &data, id, true)
     }
 
@@ -2631,7 +2615,7 @@ mod tests {
         let (mut w, _, waypoint) = creature_and_waypoint(here);
         assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(here)));
         assert_ne!(g.room_of(&w, waypoint), Some(LAYOUT_CHUNK), "a room of the tower");
-        w.place_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
+        w.place_mut(waypoint).unwrap().position = CoreVec3::from_array(away);
         assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(away)));
     }
 
@@ -2651,13 +2635,7 @@ mod tests {
         let at = [x, y, z];
         let (mut w, creature, waypoint) = creature_and_waypoint(at);
         let area = w.place(creature).unwrap().area;
-        let placeable = w.add(
-            ObjectType::Placeable,
-            "p",
-            "",
-            area,
-            paragon_core::math::Vec3::from_array(at),
-        );
+        let placeable = w.add(ObjectType::Placeable, "p", "", area, CoreVec3::from_array(at));
         assert_eq!(
             g.room_of(&w, creature),
             Some(g.room_at([x, y, z + h])),
@@ -2820,7 +2798,7 @@ mod tests {
     }
 
     /// The trigger boxes of a placeable of `boxes` (one actor each, at the origin) a creature at `feet` overlaps.
-    fn triggers_met(boxes: &[[f32; 3]], feet: [f32; 3]) -> std::collections::HashSet<(u32, u32)> {
+    fn triggers_met(boxes: &[[f32; 3]], feet: [f32; 3]) -> HashSet<(u32, u32)> {
         let g = scene(&[]);
         add(&g, OWNER, &phy_of_actors(boxes), &[], [0.0; 3], false);
         g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true)

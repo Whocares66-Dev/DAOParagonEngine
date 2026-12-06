@@ -25,14 +25,18 @@
 //! ([`with_record`]), and the system that steps the record's pose through the creature's capsule into the rules' place,
 //! which the drawing follows.
 
+use crate::movement::ground::Ground;
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
+use crate::world::level::hero::Walker;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 use daolib_sys::{Gad, Index};
 use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
 use paragon_core::ai::movement::{controller_ms, plain_placement};
 use paragon_core::animation::sync_align::SyncRequest;
+use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::game::Data;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// A clip's root motion as the controller needs it before the clip plays.
@@ -85,8 +89,8 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32
         speed,
         clip.map(|(gad, playhead)| {
             (
-                paragon_core::math::Vec3::from_array(gad.travel()),
-                gad.position_at(playhead).map(paragon_core::math::Vec3::from_array),
+                CoreVec3::from_array(gad.travel()),
+                gad.position_at(playhead).map(CoreVec3::from_array),
             )
         }),
     )
@@ -102,8 +106,8 @@ impl GobClip for GadClip {
         self.0.length()
     }
 
-    fn translation_at(&self, seconds: f32) -> Option<paragon_core::math::Vec3> {
-        self.0.position_at(seconds).map(paragon_core::math::Vec3::from_array)
+    fn translation_at(&self, seconds: f32) -> Option<CoreVec3> {
+        self.0.position_at(seconds).map(CoreVec3::from_array)
     }
 
     fn rotation_at(&self, seconds: f32) -> Option<paragon_core::math::Quat> {
@@ -153,7 +157,7 @@ pub struct TransitionPlay {
     pub row: i32,
     /// The creature's place and orientation vector as the play began.
     pub place: Vec3,
-    pub orientation: paragon_core::math::Vec3,
+    pub orientation: CoreVec3,
     pub translation_scale: f32,
     pub yaw_scale: f32,
     pub rate: f32,
@@ -232,7 +236,7 @@ pub struct RootMotionSet;
 /// reverse steps toward them (0x006A33C7-0x006A33F7, 0x006A3532-0x006A3574); a creature not here had no update that
 /// frame, so its own place and orientation (the copies of +0x120 and +0x130 the update would have written over) stand.
 #[derive(Resource, Default)]
-struct SyncRootMotionOut(std::collections::HashMap<u32, (Option<Vec3>, Option<paragon_core::math::Vec3>)>);
+struct SyncRootMotionOut(std::collections::HashMap<u32, (Option<Vec3>, Option<CoreVec3>)>);
 
 pub struct RootMotionPlugin;
 
@@ -273,12 +277,12 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    let tables: &dyn paragon_core::world::game::Data = match &data {
+    let tables: &dyn Data = match &data {
         Some(d) => d,
         None => &paragon_core::game::NoTables,
     };
     // Where each creature stands, for the controller's step to meet them.
-    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> =
+    let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
     // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, the
     // clip re-based to the creature's place, or the record reset (`ResetRootMotion` 0x006A2150 -> `RootMotion::Reset`
@@ -346,7 +350,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             continue;
         };
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = crate::movement::ground::Ground::walk_of(world).is_some();
+        let has_ground = Ground::walk_of(world).is_some();
         let place = if plain {
             // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`):
             // `CreatePhysicsController` (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and
@@ -381,7 +385,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // ground there (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the
             // line is refused for stays where it is.
             let manual = w.place(object).is_some_and(|o| o.placement.manual);
-            let g = crate::movement::ground::Ground::walk_of(world).cloned();
+            let g = Ground::walk_of(world).cloned();
             let stepped = if manual {
                 None
             } else if place == here {
@@ -414,17 +418,17 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // step's chord from the clip's origin, not carried to the clip's place; one whose place the clip's already
             // is is not moved at all (`paragon_core::ai::movement::move_to`).
             let at = transform.translation;
-            let stepped = rules::body_scope::<crate::world::level::hero::Walker, _>(world, entity, |world, walker| {
+            let stepped = rules::body_scope::<Walker, _>(world, entity, |world, walker| {
                 let facing = walker.orientation;
                 let Some(target) = walker.move_to(origin, at.core(), place.core(), facing) else {
                     walker.orientation = orientation;
                     return None;
                 };
-                let stepped = world.resource_scope(|world, ground: Mut<crate::movement::ground::Ground>| {
+                let stepped = world.resource_scope(|world, ground: Mut<Ground>| {
                     crate::movement::walk::walk_system::controller_move(
                         &ground,
                         rules::rules_mut(world),
-                        data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
+                        data.as_ref().map(|d| d as &dyn Data),
                         object,
                         &positions,
                         at,
@@ -484,11 +488,11 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     let data = install
         .as_deref()
         .map(|i| crate::scripting::install_data::InstallData::new(i, None));
-    let tables: &dyn paragon_core::world::game::Data = match &data {
+    let tables: &dyn Data = match &data {
         Some(d) => d,
         None => &paragon_core::game::NoTables,
     };
-    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> =
+    let mut positions: std::collections::HashMap<u32, CoreVec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
     for creature in creatures {
         let Creature {
@@ -519,18 +523,18 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         };
         let goal = step.goal.glam();
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = crate::movement::ground::Ground::walk_of(world).is_some();
+        let has_ground = Ground::walk_of(world).is_some();
         let placed = if plain {
-            let g = crate::movement::ground::Ground::walk_of(world);
+            let g = Ground::walk_of(world);
             let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
             plain_placement(goal.core(), z).glam()
         } else if has_ground && walker.is_some() {
-            rules::body_scope::<crate::world::level::hero::Walker, _>(world, entity, |world, walker| {
-                world.resource_scope(|world, ground: Mut<crate::movement::ground::Ground>| {
+            rules::body_scope::<Walker, _>(world, entity, |world, walker| {
+                world.resource_scope(|world, ground: Mut<Ground>| {
                     crate::movement::walk::walk_system::controller_move(
                         &ground,
                         rules::rules_mut(world),
-                        data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
+                        data.as_ref().map(|d| d as &dyn Data),
                         object,
                         &positions,
                         start,
@@ -550,8 +554,7 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         turn_walker(world, entity, object, walker, turned);
         positions.insert(object, placed.core());
         place_creature(world, object, Some(placed), turned);
-        let ground_z =
-            crate::movement::ground::Ground::walk_of(world).map_or(placed.z, |g| g.height(placed.to_array()));
+        let ground_z = Ground::walk_of(world).map_or(placed.z, |g| g.height(placed.to_array()));
         rules::rules_mut(world).sync_reverse_step(object, dt, model, left.core(), ground_z, orientation);
     }
 }
@@ -568,7 +571,7 @@ struct Placed<'w, 's> {
         (
             Entity,
             &'static Transform,
-            Option<&'static crate::world::level::hero::Walker>,
+            Option<&'static Walker>,
             &'static crate::scripting::Draws,
             Option<&'static crate::creature::update_gate::UpdateGate>,
         ),
@@ -585,7 +588,7 @@ struct Creature {
     /// Its place and the bearing of its orientation vector, the rules' (+0x120 and +0x130), as its drawing shows them.
     at: Transform,
     /// Its walker's orientation vector, where it has a walker.
-    walker: Option<paragon_core::math::Vec3>,
+    walker: Option<CoreVec3>,
     /// The time its update steps by this frame, none where it is throttled ([`UpdateGate::dt`]).
     ///
     /// [`UpdateGate::dt`]: crate::creature::update_gate::UpdateGate::dt
@@ -619,15 +622,9 @@ impl Placed<'_, '_> {
 
 /// The walker, where the creature has one, turned to `orientation`, and the creature's orientation vector with it
 /// (`ApplyRootMotion` 0x006A3150's `SetOrientation`: the controller's vector is the creature's).
-fn turn_walker(
-    world: &mut World,
-    entity: Entity,
-    object: u32,
-    walker: Option<paragon_core::math::Vec3>,
-    orientation: paragon_core::math::Vec3,
-) {
+fn turn_walker(world: &mut World, entity: Entity, object: u32, walker: Option<CoreVec3>, orientation: CoreVec3) {
     let turned = walker.is_some()
-        && match world.get_mut::<crate::world::level::hero::Walker>(entity) {
+        && match world.get_mut::<Walker>(entity) {
             Some(mut held) => {
                 held.orientation = orientation;
                 true
@@ -643,7 +640,7 @@ fn turn_walker(
 /// 0x006A3150: `SetPosition`, or the controller's `MoveTo`, then `SetOrientation`;
 /// [`paragon_core::world::World::move_place`]), which its drawing follows (scripting/performer/places.rs
 /// `draw_places`).
-fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: paragon_core::math::Vec3) {
+fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: CoreVec3) {
     rules::rules_mut(world).move_place(object, place.map(|p| p.core()), Some(orientation));
 }
 
@@ -662,7 +659,7 @@ mod tests {
         assert!((t.travel - 0.813).abs() < 0.02 && t.end_yaw.abs() < 1.0, "{t:?}");
         assert!(totals(&install, "mh_m.mov_wf.ani").is_none());
         let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
-        let west = -paragon_core::math::Vec3::X;
+        let west = -CoreVec3::X;
         let mut motion = Record::start(record_clip(gad), Vec3::new(10.0, 0.0, 0.0).core(), west, 1.0, 1.0, 1.0);
         let half_ms = (t.length * 500.0) as i32;
         let half = motion.update(half_ms).and_then(|p| p.place).expect("a place");

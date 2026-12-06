@@ -39,8 +39,9 @@ use bevy::ecs::world::DeferredWorld;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::clip_end::{AnimationDone, EndedClip, clip_done};
-use paragon_core::animation::clip_set::{Sampling, normal_weight, share_weight};
+use paragon_core::animation::clip_set::{Sampling, WeightTween, normal_weight, share_weight};
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::world::game::Data;
 use paragon_core::world::state::object_table::ObjectId;
 
 /// The blend the animation set's Done plays the next clip at: the blend code 3.0, a third of a second
@@ -79,9 +80,6 @@ impl Next {
         }
     }
 }
-
-use paragon_core::animation::clip_set::WeightTween;
-use paragon_core::world::game::Data;
 
 /// A creature's clip set; on the entity of its [`AnimationPlayer`]. Put on a drawing, it brings its body's rows to the
 /// drawing's object ([`ClipSet::bodied`]); taken off, it takes them away ([`ClipSet::unbodied`]).

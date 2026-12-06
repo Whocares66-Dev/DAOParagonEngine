@@ -4,10 +4,12 @@ use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{GadTotals, RecordView, TransitionPlay};
 use crate::movement::transition::{ClipMotions, MvmtLock, SetOffset, SetTransition};
 use crate::movement::walk::walk_system::reaches_walker;
+use crate::scripting::performer::{MOVE_BLEND, Performer};
 use crate::scripting::rules;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
+use paragon_core::ai::movement::movement_controller::MovementController;
 use paragon_core::ai::movement::transition::{Held, Kind, start_translation_scale, stop_translation_scale};
 use paragon_core::animation::playing::PlayingRows;
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use std::sync::Arc;
 pub(super) fn transition_clip(
     motions: &mut ClipMotions,
     install: Option<&Install>,
-    performer: Option<&crate::scripting::performer::Performer>,
+    performer: Option<&Performer>,
     tree: Option<&ClipTree>,
     row: i32,
 ) -> Option<(AnimationNodeIndex, Arc<daolib_sys::Gad>, GadTotals)> {
@@ -89,25 +91,20 @@ pub(super) fn clear_transition(
         root.reset(commands, entity);
     }
     if let (Some(player), Some(transitions)) = (player, transitions) {
-        transitions.let_go(player, held.node, crate::scripting::performer::MOVE_BLEND);
+        transitions.let_go(player, held.node, MOVE_BLEND);
     }
 }
 
 /// The clip of a creature's next animation (AnimBase +0x140, its body's `rows`), whose weight `PlayTransition`
 /// (0x00A6A300) reads at 0x00A6A3A9 and sets to 0 at 0x00A6A6CE ([`ClipSet::play_transition`]): none for a row the
 /// creature has no clip of.
-pub(super) fn next_animation_clip(
-    rows: &PlayingRows,
-    performer: Option<&crate::scripting::performer::Performer>,
-) -> Option<AnimationNodeIndex> {
+pub(super) fn next_animation_clip(rows: &PlayingRows, performer: Option<&Performer>) -> Option<AnimationNodeIndex> {
     let row = rows.next();
     performer?.clips.get(&row).map(|&(node, _)| node)
 }
 
 /// The stop clip's row the chooser gives (`GetTransitionClipId` 0x00A69BA0), 0 for none.
-pub(super) fn stop_row_of(
-    controller: &paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
-) -> i32 {
+pub(super) fn stop_row_of(controller: &MovementController<AnimationNodeIndex>) -> i32 {
     paragon_core::ai::movement::transition::stop_row(controller.anim.stop_row()).unwrap_or(0)
 }
 
@@ -117,11 +114,11 @@ pub(super) fn stop_row_of(
 pub(super) fn enter_stop(
     commands: &mut Commands,
     entity: Entity,
-    walker: &paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
+    walker: &MovementController<AnimationNodeIndex>,
     at: &Transform,
     root: &mut RecordView,
     stop: Option<(TransitionClip, f32)>,
-    performer: Option<&crate::scripting::performer::Performer>,
+    performer: Option<&Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<(&mut ClipSet, &mut PlayingRows)>,
 ) -> Option<Held<AnimationNodeIndex>> {
@@ -149,7 +146,7 @@ pub(super) fn enter_stop(
         },
     );
     let next = next_animation_clip(rows, performer);
-    transitions.play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next);
+    transitions.play_transition(rows, player, node, MOVE_BLEND, next);
     Some(Held {
         kind: Kind::Stop,
         row,
@@ -173,13 +170,13 @@ pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNo
 pub(super) fn enter_start(
     commands: &mut Commands,
     entity: Entity,
-    walker: &mut paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
+    walker: &mut MovementController<AnimationNodeIndex>,
     at: &Transform,
     root: &mut RecordView,
     remaining: f32,
     target_speed: f32,
     clip_of: &mut impl FnMut(i32) -> Option<TransitionClip>,
-    performer: Option<&crate::scripting::performer::Performer>,
+    performer: Option<&Performer>,
     player: Option<&mut AnimationPlayer>,
     transitions: Option<(&mut ClipSet, &mut PlayingRows)>,
 ) -> Option<Held<AnimationNodeIndex>> {
@@ -207,7 +204,7 @@ pub(super) fn enter_start(
                 },
             );
             let next = next_animation_clip(rows, performer);
-            transitions.play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next);
+            transitions.play_transition(rows, player, node, MOVE_BLEND, next);
             Some(Held {
                 kind: Kind::Start,
                 row,
@@ -218,7 +215,7 @@ pub(super) fn enter_start(
             if let Some((cycle, rate)) = performer.and_then(|p| p.cycle(walker.running)) {
                 let phase = walker.anim.restart_loops_phase();
                 transitions
-                    .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
+                    .play_movement(rows, player, cycle, MOVE_BLEND)
                     .repeat()
                     .set_speed(rate)
                     .set_seek_time(phase);
@@ -351,6 +348,7 @@ mod clear_transition_tests {
     use bevy::ecs::system::RunSystemOnce;
     use paragon_core::ai::movement::root_motion::{Clip, GobClip, Record};
     use paragon_core::ai::movement::transition::{Held, Kind};
+    use paragon_core::math::Vec3 as CoreVec3;
 
     /// Fixture: the row of the transition clip held.
     const HELD_ROW: i32 = 7;
@@ -382,7 +380,7 @@ mod clear_transition_tests {
             "c",
             "c",
             module,
-            paragon_core::math::Vec3::ZERO,
+            CoreVec3::ZERO,
         );
         if let Some(motion) = motion {
             made.creature_mut(object).unwrap().root_motion = motion;
@@ -445,8 +443,8 @@ mod clear_transition_tests {
         fn length(&self) -> f32 {
             1.0
         }
-        fn translation_at(&self, _: f32) -> Option<paragon_core::math::Vec3> {
-            Some(paragon_core::math::Vec3::ZERO)
+        fn translation_at(&self, _: f32) -> Option<CoreVec3> {
+            Some(CoreVec3::ZERO)
         }
         fn rotation_at(&self, _: f32) -> Option<paragon_core::math::Quat> {
             Some(paragon_core::math::Quat::IDENTITY)
@@ -455,13 +453,13 @@ mod clear_transition_tests {
 
     /// The record holding a clip of `row`, or, with none, a lunge's (no clip held).
     fn motion(row: Option<i32>) -> Record {
-        let (here, facing) = (paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::Y);
+        let (here, facing) = (CoreVec3::ZERO, CoreVec3::Y);
         match row {
             Some(row) => Record::start(Clip(std::sync::Arc::new(Still)), here, facing, 1.0, 1.0, RATE).of_row(row),
             None => Record::lunge(
                 here,
                 facing,
-                paragon_core::math::Vec3::X,
+                CoreVec3::X,
                 paragon_core::game::combat::attack::swing::LUNGE_MS,
                 RATE,
             ),

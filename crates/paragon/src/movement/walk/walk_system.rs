@@ -10,6 +10,7 @@
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{RecordView, TransitionPlay};
+use crate::movement::ground::Ground;
 use crate::movement::transition::{ClipMotions, stop_clip_travel_left, stop_trigger_guard};
 use crate::movement::walk::grid_overlay::Route;
 use crate::movement::walk::start_stop::{
@@ -17,9 +18,9 @@ use crate::movement::walk::start_stop::{
     played_seconds, stop_row_of, transition_clip,
 };
 use crate::scripting::objects::{Draws, named};
+use crate::scripting::performer::MOVE_BLEND;
 use crate::scripting::rules;
-use crate::vector::ToCore;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam, yaw_rotation};
 use crate::world::level::hero::StrafeClips;
 use crate::world::level::{ClipTree, Install, Walker};
 use bevy::ecs::system::SystemState;
@@ -31,6 +32,8 @@ use paragon_core::ai::movement::movement_controller::{MovementController, Standi
 use paragon_core::ai::movement::transition::{Held, Kind, TurnClip, enter_turn_in_place, turn_row};
 use paragon_core::ai::movement::{Motion, MoveFlags, MoveInput, MoveShare, controller_ms, move_rate};
 use paragon_core::animation::playing::PlayingRows;
+use paragon_core::math::Vec3 as CoreVec3;
+use paragon_core::world::game::Data;
 
 /// The movement controller of a creature with an animation graph.
 type Controller = MovementController<AnimationNodeIndex>;
@@ -203,7 +206,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         );
         let next = next_animation_clip(rows, self.performer);
         transitions
-            .play_transition(rows, player, node, crate::scripting::performer::MOVE_BLEND, next)
+            .play_transition(rows, player, node, MOVE_BLEND, next)
             .set_speed(rate);
         Some(Held {
             kind: Kind::Turn,
@@ -234,7 +237,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         {
             let phase = anim.restart_loops_phase();
             transitions
-                .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
+                .play_movement(rows, player, cycle, MOVE_BLEND)
                 .repeat()
                 .set_speed(rate)
                 .set_seek_time(phase);
@@ -250,7 +253,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             self.transitions.as_deref_mut(),
             self.rows.as_deref_mut(),
         ) && transitions.main() == Some(*over)
-            && let Some(pause) = transitions.enter_idle(rows, player, p.pause, crate::scripting::performer::MOVE_BLEND)
+            && let Some(pause) = transitions.enter_idle(rows, player, p.pause, MOVE_BLEND)
         {
             pause.repeat();
         }
@@ -267,7 +270,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             self.rows.as_deref_mut(),
         ) && hands_back_to_pause(clips.main(), pause, &move_nodes(&self.clips, ended.copied()))
             // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81).
-            && let Some(pause) = clips.enter_idle(rows, player, pause, crate::scripting::performer::MOVE_BLEND)
+            && let Some(pause) = clips.enter_idle(rows, player, pause, MOVE_BLEND)
         {
             pause.repeat();
         }
@@ -437,9 +440,7 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             {
                 // The first leaf is the main clip: the others weigh against it (`ClipSet`'s shares).
                 if clip_set.main() != Some(set.nodes[0]) {
-                    clip_set
-                        .play_movement(rows, player, set.nodes[0], crate::scripting::performer::MOVE_BLEND)
-                        .repeat();
+                    clip_set.play_movement(rows, player, set.nodes[0], MOVE_BLEND).repeat();
                 }
             }
             for (i, (&node, weight)) in set.nodes.iter().zip(weights).enumerate() {
@@ -462,11 +463,11 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                             && let Some(rows) = rows.as_deref_mut()
                         {
                             clip_set
-                                .play_movement(rows, player, cycle, crate::scripting::performer::MOVE_BLEND)
+                                .play_movement(rows, player, cycle, MOVE_BLEND)
                                 .repeat()
                                 .set_speed(rate);
                         } else {
-                            clip_set.let_go(player, node, crate::scripting::performer::MOVE_BLEND);
+                            clip_set.let_go(player, node, MOVE_BLEND);
                         }
                     } else {
                         player.stop(node);
@@ -538,7 +539,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     let Some(frame_dt) = world.get_resource::<Time>().map(|t| t.delta_secs()) else {
         return;
     };
-    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
+    let ground = Ground::walk_of(world).cloned();
     let install = world.get_resource::<Install>().cloned();
     let data = install
         .as_ref()
@@ -549,7 +550,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     // Where each drawn creature stands this frame, as the rules have it, kept as each walker moves: the obstacles of
     // the walkers after it.
     let standing = rules::rules(world);
-    let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = drawn_walkers
+    let mut positions: std::collections::HashMap<u32, CoreVec3> = drawn_walkers
         .iter()
         .filter_map(|(_, _, object)| {
             let id = named(world, object)?;
@@ -614,7 +615,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
 struct WalkFrame<'a> {
     dt: f32,
     grid: &'a paragon_core::ai::pathfinding::grid::WalkGrid,
-    ground: Option<&'a crate::movement::ground::Ground>,
+    ground: Option<&'a Ground>,
     install: Option<&'a Install>,
     data: Option<&'a crate::scripting::install_data::InstallData<'a>>,
 }
@@ -637,7 +638,7 @@ fn walk_one(
     queue: &mut bevy::ecs::world::CommandQueue,
     motions: &mut ClipMotions,
     frame: &WalkFrame,
-    positions: &mut std::collections::HashMap<u32, paragon_core::math::Vec3>,
+    positions: &mut std::collections::HashMap<u32, CoreVec3>,
     body: WalkerBody,
 ) {
     let WalkerBody {
@@ -657,7 +658,7 @@ fn walk_one(
     let mut began_facing = None;
     if let Some(place) = object.and_then(|o| rules::rules(world).place(o)) {
         at.translation = place.position.glam();
-        at.rotation = crate::vector::yaw_rotation(place.orientation);
+        at.rotation = yaw_rotation(place.orientation);
         walker.orientation = place.orientation;
         began_facing = Some(place.orientation);
     }
@@ -691,7 +692,7 @@ fn walk_one(
         // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table
         // speed.
         let column = walker.speed_column(in_combat);
-        let tables: &dyn paragon_core::world::game::Data = frame.data.map_or(&paragon_core::game::NoTables, |d| d);
+        let tables: &dyn Data = frame.data.map_or(&paragon_core::game::NoTables, |d| d);
         let pace = match object {
             Some(o) => paragon_core::ai::movement::get_speed(w, tables, o, column),
             None => performer.map_or(paragon_core::ai::movement::GET_SPEED_PRESET, |p| {
@@ -747,7 +748,7 @@ fn walk_one(
             combat: performer.is_some_and(|p| p.exploring.as_ref().and_then(|s| s.run).map(|(node, _)| node) != *run),
         };
         let move_target = controller.move_target;
-        let aim = |from: paragon_core::math::Vec3| {
+        let aim = |from: CoreVec3| {
             move_target.map(|target| {
                 paragon_core::ai::strafe::direction_to_target(
                     from,
@@ -823,7 +824,7 @@ fn walk_one(
             // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
             // 0x00694CE0, called at 0x006BBA45).
             walker.orientation = turned;
-            at.rotation = crate::vector::yaw_rotation(walker.orientation);
+            at.rotation = yaw_rotation(walker.orientation);
             leave(world, entity, object, None, Some(walker.orientation));
         }
     } else if !moving
@@ -833,7 +834,7 @@ fn walk_one(
     {
         // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to
         // its target, attack.rs), is drawn too.
-        let facing = crate::vector::yaw_rotation(walker.orientation);
+        let facing = yaw_rotation(walker.orientation);
         if at.rotation.angle_between(facing) > 1e-3 {
             at.rotation = facing;
             leave(world, entity, object, None, Some(walker.orientation));
@@ -856,7 +857,7 @@ fn walk_one(
         (Some(g), Some(o)) => controller_move(
             g,
             rules::rules_mut(world),
-            frame.data.map(|d| d as &dyn paragon_core::world::game::Data),
+            frame.data.map(|d| d as &dyn Data),
             o,
             positions,
             at.translation,
@@ -893,7 +894,7 @@ pub(crate) fn leave(
     entity: Entity,
     object: Option<u32>,
     translation: Option<Vec3>,
-    orientation: Option<paragon_core::math::Vec3>,
+    orientation: Option<CoreVec3>,
 ) {
     if let Some(o) = object {
         rules::rules_mut(world).move_place(o, translation.map(|t| t.core()), orientation);
@@ -904,7 +905,7 @@ pub(crate) fn leave(
             drawn.translation = translation;
         }
         if let Some(orientation) = orientation {
-            drawn.rotation = crate::vector::yaw_rotation(orientation);
+            drawn.rotation = yaw_rotation(orientation);
         }
     }
 }
@@ -923,11 +924,11 @@ pub(super) type DrawnWalkers<'w, 's> = Query<
 /// along them, and its place is the capsule's, its z the floor the capsule stands on. The walk's step is this, and so
 /// is a root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
 pub(crate) fn controller_move(
-    ground: &crate::movement::ground::Ground,
+    ground: &Ground,
     world: &mut paragon_core::world::World,
-    data: Option<&dyn paragon_core::world::game::Data>,
+    data: Option<&dyn Data>,
     object: u32,
-    positions: &std::collections::HashMap<u32, paragon_core::math::Vec3>,
+    positions: &std::collections::HashMap<u32, CoreVec3>,
     at: Vec3,
     next: Vec2,
     walker: &mut Walker,
@@ -1028,8 +1029,7 @@ pub fn step_move_weights(
 #[cfg(test)]
 mod physics_tests {
     use super::*;
-    use crate::vector::ToCore;
-    use crate::vector::ToGlam;
+    use crate::vector::{ToCore, ToGlam};
 
     /// Fixture: how far a test's step goes along x.
     const STEP: f32 = 0.3;
@@ -1042,8 +1042,8 @@ mod physics_tests {
 
     /// A scene with a floor whose top is z 0, 40 m square about the origin (a tree's box, which the walk's mask meets),
     /// or none.
-    fn floor(with: bool) -> crate::movement::ground::Ground {
-        let g = crate::movement::ground::Ground::empty();
+    fn floor(with: bool) -> Ground {
+        let g = Ground::empty();
         if with {
             let added = g.add_trees(&[daolib_sys::TreeActor {
                 objects: std::sync::Arc::new(vec![daolib_sys::TreeObject {
@@ -1076,14 +1076,14 @@ mod physics_tests {
             "c",
             "c",
             area,
-            paragon_core::math::Vec3::from_array(at),
+            CoreVec3::from_array(at),
         );
         (w, id)
     }
 
     /// A host whose ground is at [`GROUND_Z`] everywhere, and nothing overlaps.
     struct Ground2;
-    impl paragon_core::world::game::Data for Ground2 {
+    impl Data for Ground2 {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1093,7 +1093,7 @@ mod physics_tests {
         fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
             None
         }
-        fn ground_height(&self, _: paragon_core::math::Vec3) -> Option<f32> {
+        fn ground_height(&self, _: CoreVec3) -> Option<f32> {
             Some(GROUND_Z)
         }
     }

@@ -38,6 +38,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::animation::tilt as tilt_rules;
 use paragon_core::animation::tilt::{Params, Tilt, limits_of, rate};
+use paragon_core::math::Vec3 as CoreVec3;
 use paragon_data::tables::Tables;
 
 /// apr_base's worksheet.
@@ -122,7 +123,7 @@ fn target(
     ground: &Ground,
     p: Params,
     at: Vec3,
-    orientation: paragon_core::math::Vec3,
+    orientation: CoreVec3,
     limits: (f32, f32),
     precision: i32,
 ) -> (f32, f32) {
@@ -130,7 +131,7 @@ fn target(
         |a| {
             ground
                 .ground_height(a.to_array())
-                .map(|h| paragon_core::math::Vec3::from_array(h.normal))
+                .map(|h| CoreVec3::from_array(h.normal))
         },
         p,
         at.core(),
@@ -285,7 +286,7 @@ struct Tilting<'w, 's> {
 struct Carrier {
     place: Transform,
     drawn: i32,
-    walker: Option<(u8, paragon_core::math::Vec3)>,
+    walker: Option<(u8, CoreVec3)>,
     clips: Option<(u32, i32, i32)>,
     dt: Option<f32>,
     object: Option<u32>,

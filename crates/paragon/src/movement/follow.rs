@@ -17,12 +17,14 @@
 //! A move that runs (the follow's always; a click's as the party's run/walk toggle says) runs at
 //! the appearance's Game_RunSpeed with its runf cycle (walk.rs, scripting/performer.rs's `runs`).
 
+use crate::camera::CameraTarget;
 use crate::input::KeyMessage;
 use crate::scripting::{Draws, rules};
 use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{hero::Player, hero::Walker};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
+use paragon_core::math::Vec3 as CoreVec3;
 
 /// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
 /// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
@@ -31,9 +33,9 @@ use bevy::prelude::*;
 /// On the grid's height.
 pub fn free_toward(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
-    spot: paragon_core::math::Vec3,
-    toward: paragon_core::math::Vec3,
-) -> Option<paragon_core::math::Vec3> {
+    spot: CoreVec3,
+    toward: CoreVec3,
+) -> Option<CoreVec3> {
     let (from, to) = (spot.xy(), toward.xy());
     let mover = paragon_core::ai::pathfinding::Mover::default();
     let at = if grid.is_free(from, mover.stamp_radius()) {
@@ -57,7 +59,7 @@ pub fn free_toward(
     // (lib-agent-2, #72).
     let grid_z = grid.cell_height(at);
     let z = crate::movement::ground::walk_scene().map_or(grid_z, |g| g.height([at.x, at.y, grid_z]));
-    Some(paragon_core::math::Vec3::new(at.x, at.y, z))
+    Some(CoreVec3::new(at.x, at.y, z))
 }
 
 pub struct FollowPlugin;
@@ -147,7 +149,7 @@ pub struct Controlled;
 pub(crate) fn mark_controlled(
     mut commands: Commands,
     party: Res<paragon_core::game::party::PartyData>,
-    mut targets: MessageWriter<crate::camera::CameraTarget>,
+    mut targets: MessageWriter<CameraTarget>,
     objects: crate::scripting::ObjectDrawings,
     walkers: Query<(), With<Walker>>,
     players: Query<Entity, With<Player>>,
@@ -182,8 +184,8 @@ pub(crate) fn mark_controlled(
         // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game
         // made, the view is reset behind it.
         targets.write(match was {
-            Some(from) => crate::camera::CameraTarget::Switched { from },
-            None => crate::camera::CameraTarget::Entered,
+            Some(from) => CameraTarget::Switched { from },
+            None => CameraTarget::Entered,
         });
     }
 }
@@ -241,9 +243,7 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
         let level = crate::movement::ground::Ground::walk_of(world).cloned();
         // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
         let grid = crate::movement::walk::current();
-        let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
-            free_toward(grid.as_deref()?, spot, toward)
-        };
+        let ground = |spot: CoreVec3, toward: CoreVec3| free_toward(grid.as_deref()?, spot, toward);
         let ground: paragon_core::game::party::follow::Ground = &ground;
         // `IsStillPerceived` (0x006A8D60) asks the rooms' view and the eye-to-eye ray alone, not the room walk.
         let view = |w: &paragon_core::world::World, a: u32, b: u32| level.as_ref().is_none_or(|g| g.views(w, a, b));
@@ -323,8 +323,7 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
     party.motion.extend(motion);
     // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]).
     let grid = crate::movement::walk::current();
-    let ground =
-        |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| free_toward(grid.as_deref()?, spot, toward);
+    let ground = |spot: CoreVec3, toward: CoreVec3| free_toward(grid.as_deref()?, spot, toward);
     let ground: paragon_core::game::party::follow::Ground = &ground;
     rules::with_game(world, |f| {
         paragon_core::game::party::follow::party_follow(&mut f.game, seconds, Some(ground));
@@ -334,6 +333,7 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scripting::objects::spawn_drawing;
 
     /// The hero drawn twice after a transition: the area left's stale drawing, marked and unseen,
     /// and the one walked in the area entered (`Player`): the mark moves to the walked one.
@@ -341,10 +341,9 @@ mod tests {
     fn the_mark_goes_to_the_drawing_seen() {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_message::<crate::camera::CameraTarget>()
-            .add_systems(Update, mark_controlled);
+        app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
         let hero = rules::rules(app.world()).hero();
-        let stale = crate::scripting::objects::spawn_drawing(
+        let stale = spawn_drawing(
             app.world_mut(),
             hero,
             (
@@ -354,7 +353,7 @@ mod tests {
                 Transform::default(),
             ),
         );
-        let fresh = crate::scripting::objects::spawn_drawing(
+        let fresh = spawn_drawing(
             app.world_mut(),
             hero,
             (
@@ -420,21 +419,20 @@ mod tests {
         use paragon_core::ai::movement::Motion;
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
-        app.add_message::<crate::camera::CameraTarget>()
-            .add_systems(Update, mark_controlled);
+        app.add_message::<CameraTarget>().add_systems(Update, mark_controlled);
         let hero = rules::rules(app.world()).hero();
         let walking = |driven| Walker {
             controller: paragon_core::ai::movement::movement_controller::MovementController {
                 motion: Motion::Moving,
                 speed: 4.0,
-                path: vec![paragon_core::math::Vec3::ZERO, paragon_core::math::Vec3::X],
+                path: vec![CoreVec3::ZERO, CoreVec3::X],
                 next: 1,
                 driven,
                 ..Default::default()
             },
             ..Default::default()
         };
-        let driven = crate::scripting::objects::spawn_drawing(
+        let driven = spawn_drawing(
             app.world_mut(),
             hero,
             (
@@ -444,7 +442,7 @@ mod tests {
                 Transform::default(),
             ),
         );
-        crate::scripting::objects::spawn_drawing(
+        spawn_drawing(
             app.world_mut(),
             hero,
             (

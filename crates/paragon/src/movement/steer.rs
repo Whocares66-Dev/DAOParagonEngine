@@ -17,11 +17,12 @@ use bevy::prelude::*;
 use paragon_core::ai::drive::steering::{PlayerSteering, read_direction, read_input};
 use paragon_core::ai::drive::{camera_latch, turn_to_angle, turning_camera, turns_to_camera};
 use paragon_core::input::tables::NumberedInput;
+use paragon_core::math::Vec3 as CoreVec3;
 
 /// The camera's way as the steering takes it, degrees (`Vector3::ToAngle` 0x004EE570 of its level forward: from the
 /// pivot away from the camera, the yaw being the way from the pivot to the camera).
 fn camera_angle(yaw: f32) -> f32 {
-    paragon_core::math::Vec3::new(-yaw.cos(), -yaw.sin(), 0.0).to_angle()
+    CoreVec3::new(-yaw.cos(), -yaw.sin(), 0.0).to_angle()
 }
 
 /// W, S, Q and E (`RunCharacter*`, inputs 2 to 5) drive the leader relative to the camera, as the game's keys do
@@ -217,10 +218,10 @@ pub(crate) fn drive_leader(
                     f.game.tables = tables;
                     turn_to_angle(&mut f.game, object, camera);
                 }
-                None => walker.turning = Some(paragon_core::math::Vec3::from_angle(camera)),
+                None => walker.turning = Some(CoreVec3::from_angle(camera)),
             }
         }
-        if direction == paragon_core::math::Vec3::ZERO {
+        if direction == CoreVec3::ZERO {
             if PlayerSteering::update_ends_drive(direction, walker.driven, rules::rules(world).world_clocks_stopped()) {
                 stop_drive(walker);
             }
@@ -247,8 +248,8 @@ pub(crate) fn drive_leader(
                 }
                 // No script object (a level shown alone): the controller is given the drive directly.
                 None => walker.give_drive(&paragon_core::ai::drive::Apply {
-                    direction: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
-                    facing: paragon_core::math::Vec3::from_angle(steer.heading).xy(),
+                    direction: CoreVec3::from_angle(steer.heading).xy(),
+                    facing: CoreVec3::from_angle(steer.heading).xy(),
                     run: steer.run,
                 }),
             }
@@ -406,7 +407,7 @@ mod tests {
             "c",
             "c",
             0,
-            paragon_core::math::Vec3::ZERO,
+            CoreVec3::ZERO,
         );
         paragon_core::world::objects::script_commands::set_health(
             &mut paragon_core::scripting::delivery::functions(script).game,

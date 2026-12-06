@@ -1,10 +1,11 @@
 //! The level's grid read, its overlay drawn, and the route of a click.
 
+use crate::movement::ground::walk_scene;
 use crate::movement::walk::LevelGrid;
+use crate::movement::walkgrid::SceneOf;
 use crate::render::frame_space::as_stored;
 use crate::scripting::rules;
-use crate::vector::ToCore;
-use crate::vector::ToGlam;
+use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelName, Walker};
 use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemState;
@@ -97,11 +98,11 @@ pub fn read_grid(
         .unwrap_or_default();
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        let ground = crate::movement::ground::walk_scene();
+        let ground = walk_scene();
         match grid.find_path(
             from.core(),
             to.core(),
-            Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
+            Some(&SceneOf(ground.as_ref())),
             &mut paragon_core::random::Randoms::default(),
         ) {
             Some(path) => {
@@ -259,11 +260,11 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             world.resource_mut::<Route>().start = None;
             return;
         }
-        let ground = crate::movement::ground::walk_scene();
+        let ground = walk_scene();
         match grid.find_path(
             place.truncate().core(),
             hit.core(),
-            Some(&crate::movement::walkgrid::SceneOf(ground.as_ref())),
+            Some(&SceneOf(ground.as_ref())),
             rules::rules_mut(world).random_mut(),
         ) {
             Some(path) => {
@@ -292,9 +293,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
         Some(start) => match grid.find_path(
             start.core(),
             hit.core(),
-            Some(&crate::movement::walkgrid::SceneOf(
-                crate::movement::ground::walk_scene().as_ref(),
-            )),
+            Some(&SceneOf(walk_scene().as_ref())),
             rules::rules_mut(world).random_mut(),
         ) {
             Some(path) => {
