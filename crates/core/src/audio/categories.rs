@@ -102,117 +102,95 @@ mod tests {
     use crate::audio::ducking::Ducking;
     use crate::audio::ducking::parse_duck_order;
 
-    /// Fixture: the gains a test's ducks hold.
-    const NEAR_SILENT: f32 = 0.1;
-    /// Fixture: a gain between the two.
-    const MIDDLE_GAIN: f32 = 0.5;
-
     // CContentRenderer_FMOD::SetCategory 0x005C3A80: a named duck reaches the category and its direct children (0x005C3BF7),
-    // not its parent or other categories; an empty name reaches every category (0x005C3A90).
+    // not its parent or other categories; an empty name reaches every category (0x005C3A90): the gains as `duck_gain`
+    // reads them from the ducks held.
     #[test]
-    fn set_category_ducks_the_category_and_its_children_and_an_empty_name_all() {
+    fn duck_gain_takes_the_category_its_parent_or_all_the_lesser_standing() {
         let ducks = |entries: &[(&str, f32)]| -> std::collections::HashMap<String, f32> {
             entries.iter().map(|&(n, g)| (n.to_owned(), g)).collect()
         };
-        let parent = ducks(&[("vfxambient", NEAR_SILENT)]);
-        assert_eq!(duck_gain("vfxambient", &parent), NEAR_SILENT);
-        assert_eq!(duck_gain("vfxamb_combat", &parent), NEAR_SILENT);
+        let parent = ducks(&[("vfxambient", 0.1)]);
+        assert_eq!(duck_gain("vfxambient", &parent), 0.1);
+        assert_eq!(duck_gain("vfxamb_combat", &parent), 0.1);
         assert_eq!(duck_gain("music", &parent), 1.0);
         // A child's own duck does not reach its parent.
-        let child = ducks(&[("vfxamb_combat", NEAR_SILENT)]);
+        let child = ducks(&[("vfxamb_combat", 0.1)]);
         assert_eq!(duck_gain("vfxambient", &child), 1.0);
         // The lesser gain stands.
-        let both = ducks(&[("vfxambient", MIDDLE_GAIN), ("vfxamb_combat", NEAR_SILENT)]);
-        assert_eq!(duck_gain("vfxamb_combat", &both), NEAR_SILENT);
-        assert_eq!(
-            duck_gain("music", &ducks(&[(ALL_CATEGORIES, MIDDLE_GAIN)])),
-            MIDDLE_GAIN
-        );
+        let both = ducks(&[("vfxambient", 0.5), ("vfxamb_combat", 0.1)]);
+        assert_eq!(duck_gain("vfxamb_combat", &both), 0.1);
+        assert_eq!(duck_gain("music", &ducks(&[(ALL_CATEGORIES, 0.5)])), 0.5);
     }
 
-    // 0x005C3BA6..0x005C3BB8 (`TEST AH,0x5; JP`): a named category takes a gain only where it is below the one it holds,
-    // so the smallest of several stands in either order.
+    /// `CContentRenderer_FMOD::SetCategory` 0x005C3A80, a row each (the writes in order, then the categories' gains):
+    /// - 0x005C3BA6..0x005C3BB8 (`TEST AH,0x5; JP`): a named category takes a gain only where it is below the one it
+    ///   holds, so the smallest of several stands in either order;
+    /// - 0x005C3BF7..0x005C3C7A: the gain goes by the same test to each direct child (the set at +0x2C); a child's own
+    ///   duck stays on the child, and is not the parent's;
+    /// - 0x005C3AF1..0x005C3AF3: the empty name writes every category with no compare: what was ducked lower comes up to
+    ///   it, and the later of two such writes stands, not the smaller;
+    /// - 0x005C3AF1 then 0x005C3BB3: after an empty-name write a named duck is compared with the gain that write gave; the
+    ///   others keep the empty name's;
+    /// - 0x005C3B54..0x005C3CF1: only the named node and its child set are written.
     #[test]
-    fn set_category_keeps_the_smaller_gain_of_a_named_category() {
-        let mut ducks = std::collections::HashMap::new();
-        set_category(&mut ducks, "music", 0.5);
-        set_category(&mut ducks, "music", 0.75);
-        assert_eq!(duck_gain("music", &ducks), 0.5);
-        set_category(&mut ducks, "music", 0.5);
-        assert_eq!(duck_gain("music", &ducks), 0.5);
-        set_category(&mut ducks, "music", 0.25);
-        assert_eq!(duck_gain("music", &ducks), 0.25);
-        let mut other_way = std::collections::HashMap::new();
-        set_category(&mut other_way, "music", 0.75);
-        set_category(&mut other_way, "music", 0.5);
-        assert_eq!(duck_gain("music", &other_way), 0.5);
-    }
-
-    // 0x005C3BF7..0x005C3C7A: the gain goes by the same test to each direct child (the set at +0x2C); a child's own duck
-    // stays on the child.
-    #[test]
-    fn set_category_gives_a_named_gain_to_the_direct_children_by_the_same_test() {
-        let mut ducks = std::collections::HashMap::new();
-        set_category(&mut ducks, "vfxamb_combat", 0.5);
-        set_category(&mut ducks, "vfxambient", 0.75);
-        assert_eq!(
-            duck_gain("vfxamb_combat", &ducks),
-            0.5,
-            "the child keeps its lower gain"
-        );
-        assert_eq!(
-            duck_gain("vfxambient", &ducks),
-            0.75,
-            "the child's duck is not the parent's"
-        );
-        set_category(&mut ducks, "vfxambient", 0.25);
-        assert_eq!(duck_gain("vfxamb_combat", &ducks), 0.25);
-        assert_eq!(duck_gain("vfxambient", &ducks), 0.25);
-    }
-
-    // 0x005C3AF1..0x005C3AF3: the empty name writes every category with no compare: what was ducked lower comes up to it,
-    // and the later of two such writes stands.
-    #[test]
-    fn set_category_of_the_empty_name_writes_every_category_whatever_it_holds() {
-        let mut ducks = std::collections::HashMap::new();
-        set_category(&mut ducks, "music", 0.25);
-        set_category(&mut ducks, "vfxambient", 0.125);
-        set_category(&mut ducks, ALL_CATEGORIES, 0.5);
-        for category in ["music", "vfxambient", "vfxamb_combat", "ambient"] {
-            assert_eq!(duck_gain(category, &ducks), 0.5, "{category}");
+    fn set_category_ducks_the_category_and_its_children_and_an_empty_name_all() {
+        let all = ALL_CATEGORIES;
+        type Row<'a> = (&'a [(&'a str, f32)], &'a [(&'a str, f32)]);
+        let rows: [Row; 9] = [
+            (&[("music", 0.5), ("music", 0.75), ("music", 0.5)], &[("music", 0.5)]),
+            (&[("music", 0.5), ("music", 0.75), ("music", 0.25)], &[("music", 0.25)]),
+            (&[("music", 0.75), ("music", 0.5)], &[("music", 0.5)]),
+            (
+                &[("vfxamb_combat", 0.5), ("vfxambient", 0.75)],
+                &[("vfxamb_combat", 0.5), ("vfxambient", 0.75)],
+            ),
+            (
+                &[("vfxamb_combat", 0.5), ("vfxambient", 0.75), ("vfxambient", 0.25)],
+                &[("vfxamb_combat", 0.25), ("vfxambient", 0.25)],
+            ),
+            (
+                &[("music", 0.25), ("vfxambient", 0.125), (all, 0.5)],
+                &[
+                    ("music", 0.5),
+                    ("vfxambient", 0.5),
+                    ("vfxamb_combat", 0.5),
+                    ("ambient", 0.5),
+                ],
+            ),
+            (
+                &[(all, 0.5), (all, 0.75), (all, 1.0)],
+                &[("music", 1.0), ("vfxamb_combat", 1.0)],
+            ),
+            (
+                &[(all, 0.5), ("music", 0.75), ("music", 0.25)],
+                &[("music", 0.25), ("ambient", 0.5)],
+            ),
+            (
+                &[("ambient", 0.5), ("vfxamb_combat", 0.25)],
+                &[
+                    ("ambient", 0.5),
+                    ("vfxambient", 1.0),
+                    ("rat_ambient", 1.0),
+                    ("music", 1.0),
+                ],
+            ),
+        ];
+        for (writes, gains) in rows {
+            let mut ducks = std::collections::HashMap::new();
+            for &(name, gain) in writes {
+                set_category(&mut ducks, name, gain);
+            }
+            for &(category, gain) in gains {
+                assert_eq!(duck_gain(category, &ducks), gain, "{writes:?}: {category}");
+            }
         }
-        set_category(&mut ducks, ALL_CATEGORIES, 0.75);
-        assert_eq!(duck_gain("music", &ducks), 0.75, "the later write, not the smaller");
-        set_category(&mut ducks, ALL_CATEGORIES, 1.0);
-        assert_eq!(duck_gain("vfxamb_combat", &ducks), 1.0);
-    }
-
-    // 0x005C3AF1 then 0x005C3BB3: after an empty-name write a named duck is compared with the gain that write gave.
-    #[test]
-    fn set_category_lowers_a_named_category_from_what_the_empty_name_gave() {
         let mut ducks = std::collections::HashMap::new();
-        set_category(&mut ducks, ALL_CATEGORIES, 0.5);
+        set_category(&mut ducks, all, 0.5);
         set_category(&mut ducks, "music", 0.75);
         assert_eq!(duck_gain("music", &ducks), 0.5, "a gain above it changes nothing");
-        set_category(&mut ducks, "music", 0.25);
-        assert_eq!(duck_gain("music", &ducks), 0.25);
-        assert_eq!(duck_gain("ambient", &ducks), 0.5, "the others keep the empty name's");
-    }
-
-    // 0x005C3B54..0x005C3CF1: only the named node and its child set are written.
-    #[test]
-    fn set_category_of_a_name_leaves_the_other_categories() {
-        let mut ducks = std::collections::HashMap::new();
-        set_category(&mut ducks, "ambient", 0.5);
-        set_category(&mut ducks, "vfxamb_combat", 0.25);
-        assert_eq!(duck_gain("ambient", &ducks), 0.5);
-        assert_eq!(
-            duck_gain("vfxambient", &ducks),
-            1.0,
-            "a child's duck does not reach its parent"
-        );
-        assert_eq!(duck_gain("rat_ambient", &ducks), 1.0);
-        assert_eq!(duck_gain("music", &ducks), 1.0);
+        set_category(&mut ducks, all, 0.75);
+        assert_eq!(duck_gain("music", &ducks), 0.75, "the later write, not the smaller");
     }
 
     // SoundManager::UpdateDucking 0x005BD56C: the frame starts with the empty name at gain 1, then the ducks are stored
