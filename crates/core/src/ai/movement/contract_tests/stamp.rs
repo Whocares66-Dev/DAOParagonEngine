@@ -44,6 +44,25 @@ fn at(x: f32, y: f32, ps: f32) -> CreatureStamp {
     }
 }
 
+/// `stamp` made soft.
+fn soft(stamp: CreatureStamp) -> CreatureStamp {
+    CreatureStamp { soft: true, ..stamp }
+}
+
+/// `stamp` made a ghost's.
+fn ghost(stamp: CreatureStamp) -> CreatureStamp {
+    CreatureStamp { ghost: true, ..stamp }
+}
+
+/// A mover of PersonalSpace `size` and class byte `class`, unbounded in time.
+fn mover(size: f32, class: u8) -> Mover {
+    Mover {
+        size,
+        class,
+        budget: None,
+    }
+}
+
 /// The cells whose byte meets `f`.
 fn count(g: &WalkGrid, f: impl Fn(u8) -> bool) -> usize {
     cell_bytes(g).iter().filter(|b| f(**b)).count()
@@ -160,16 +179,7 @@ fn a_stamp_is_soft_only_while_walking_or_running() {
         assert!(ringed(&g) > 0, "{}: a ring either way", case.name);
     }
     let mut g = ones();
-    place_obstacle(
-        &mut g,
-        1,
-        false,
-        true,
-        CreatureStamp {
-            ghost: true,
-            ..at(5.0, 5.0, HUMAN)
-        },
-    );
+    place_obstacle(&mut g, 1, false, true, ghost(at(5.0, 5.0, HUMAN)));
     assert_eq!(g.creature_stamp(1).map(|s| s.ghost), Some(true));
     assert_eq!((of_kind(&g, GHOST), of_kind(&g, STANDING), ringed(&g)), (4, 0, 0));
 }
@@ -187,14 +197,14 @@ fn a_stamp_is_placed_again_at_a_stop_a_move_a_ghost_flag_or_a_first_placing() {
         again: bool,
     }
     let here = at(5.0, 5.0, HUMAN);
-    let soft = CreatureStamp { soft: true, ..here };
+    let walking = soft(here);
     #[rustfmt::skip]
     let cases = [
-        Case { name: "a stop where nothing else changed", placed: Some(soft), now: here, stopped: true, again: true },
-        Case { name: "a walk cancelled where it stands: kept soft", placed: Some(soft), now: here, stopped: false, again: false },
-        Case { name: "setting off: kept hard until a step", placed: Some(here), now: soft, stopped: false, again: false },
+        Case { name: "a stop where nothing else changed", placed: Some(walking), now: here, stopped: true, again: true },
+        Case { name: "a walk cancelled where it stands: kept soft", placed: Some(walking), now: here, stopped: false, again: false },
+        Case { name: "setting off: kept hard until a step", placed: Some(here), now: walking, stopped: false, again: false },
         Case { name: "a move", placed: Some(here), now: at(5.25, 5.0, HUMAN), stopped: false, again: true },
-        Case { name: "the ghost flag", placed: Some(here), now: CreatureStamp { ghost: true, ..here }, stopped: false, again: true },
+        Case { name: "the ghost flag", placed: Some(here), now: ghost(here), stopped: false, again: true },
         Case { name: "no stamp yet", placed: None, now: here, stopped: false, again: true },
         Case { name: "a new PersonalSpace alone", placed: Some(here), now: at(5.0, 5.0, HUMAN * 2.0), stopped: false, again: false },
     ];
@@ -233,9 +243,9 @@ fn placing_again_lifts_the_old_stamp_first_and_starts_a_fresh_record() {
     // The flags given: a ghost, then soft, then hard, each over the last.
     let middle = at(7.25, 7.25, HUMAN);
     let mut g = ones();
-    g.place_creature(1, CreatureStamp { ghost: true, ..middle });
+    g.place_creature(1, ghost(middle));
     assert_eq!((g.kind(14, 14), g.ring_of(14, 15)), (GHOST, 0));
-    g.place_creature(1, CreatureStamp { soft: true, ..middle });
+    g.place_creature(1, soft(middle));
     assert_eq!((g.kind(14, 14), g.ring_of(14, 14), g.ring_of(14, 15)), (LIFTED, 1, 1));
     g.place_creature(1, middle);
     assert_eq!((g.kind(14, 14), g.ring_of(14, 14)), (STANDING, 0));
@@ -322,16 +332,10 @@ fn a_stamps_ring_reaches_its_band_past_the_radius() {
     }
     // The hard band is wider than the soft.
     let mut g = ones();
-    g.place_creature(
-        1,
-        CreatureStamp {
-            soft: true,
-            ..at(5.0, 5.0, HUMAN)
-        },
-    );
-    let soft = ringed(&g);
+    g.place_creature(1, soft(at(5.0, 5.0, HUMAN)));
+    let soft_ring = ringed(&g);
     g.place_creature(1, at(5.0, 5.0, HUMAN));
-    assert!(ringed(&g) > soft);
+    assert!(ringed(&g) > soft_ring);
 }
 
 /// When a stamp's core is written, the walk grid shall give each cell below kind 6 kind 6 (5 for a ghost), keeping its top
@@ -364,7 +368,7 @@ fn a_core_takes_kind_6_or_5_and_skips_a_cell_already_6_or_more() {
     let mut g = ones();
     let middle = at(5.25, 5.25, 0.0);
     g.place_creature(1, middle);
-    g.place_creature(2, CreatureStamp { ghost: true, ..middle });
+    g.place_creature(2, ghost(middle));
     assert_eq!(g.kind(10, 10), STANDING);
     g.lift_creature(2);
     assert_eq!(g.kind(10, 10), STANDING);
@@ -390,10 +394,7 @@ fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
     let i = 10 * 20 + 11;
     let low = (2 << 4) | 3;
     set_byte(&mut g, i, low);
-    let soft = CreatureStamp {
-        soft: true,
-        ..at(5.25, 5.25, 0.0)
-    };
+    let ringing = soft(at(5.25, 5.25, 0.0));
     struct Stamped {
         name: &'static str,
         id: u32,
@@ -408,7 +409,7 @@ fn a_ring_step_adds_one_under_3_and_keeps_the_low_six_bits() {
         Stamped { name: "the fifth likewise", id: 5, counter: RING_MOST },
     ];
     for case in stamps {
-        g.place_creature(case.id, soft);
+        g.place_creature(case.id, ringing);
         let read = (g.ring_of(10, 11), byte(&g, i) & 0x3F);
         assert_eq!(read, (case.counter, low), "{}", case.name);
     }
@@ -431,13 +432,9 @@ fn a_lift_takes_the_stamp_back_as_it_was_placed() {
     let middle = at(5.25, 5.25, HUMAN);
     for stamp in [
         middle,
-        CreatureStamp { soft: true, ..middle },
-        CreatureStamp { ghost: true, ..middle },
-        CreatureStamp {
-            ghost: true,
-            soft: true,
-            ..middle
-        },
+        soft(middle),
+        ghost(middle),
+        soft(ghost(middle)),
         at(5.0, 5.0, 0.45),
     ] {
         let mut g = ones();
@@ -607,20 +604,11 @@ fn the_stamp_radius_is_six_tenths_of_the_personal_space_and_at_least_a_tenth() {
 /// 0x00A469C0]
 #[test]
 fn a_hard_stamp_bars_an_ordinary_movers_straight_walk_and_not_a_ghosts() {
-    let human = Mover {
-        size: HUMAN,
-        class: 0,
-        budget: None,
-    };
-    let ghost = Mover {
-        size: HUMAN,
-        class: 1,
-        budget: None,
-    };
+    let (human, ghostly) = (mover(HUMAN, 0), mover(HUMAN, 1));
     let (a, b) = (Vec2::new(1.0, 5.0), Vec2::new(9.0, 5.0));
     let mut g = ones();
     g.place_creature(1, at(5.0, 5.0, HUMAN));
-    assert!(!g.direct(a, b, human) && g.direct(a, b, ghost));
+    assert!(!g.direct(a, b, human) && g.direct(a, b, ghostly));
     let route = g.find_route(a, b, human).expect("a route");
     assert!(route.points.len() > 2, "the search goes round: {:?}", route.points);
     // Lifted in place for its own search the line is clear; the stamp is back after; one with no stamp lifts nothing.
@@ -629,13 +617,7 @@ fn a_hard_stamp_bars_an_ordinary_movers_straight_walk_and_not_a_ghosts() {
     assert!(g.same_bytes(&before) && g.creature_stamp(1).is_some());
     assert!(!g.with_lifted(2, |same| same.direct(a, b, human)));
     let mut g = ones();
-    g.place_creature(
-        1,
-        CreatureStamp {
-            soft: true,
-            ..at(5.0, 5.0, HUMAN)
-        },
-    );
+    g.place_creature(1, soft(at(5.0, 5.0, HUMAN)));
     assert!(g.direct(a, b, Mover::default()), "a soft stamp bars no straight walk");
 }
 
@@ -646,11 +628,7 @@ fn a_hard_stamp_bars_an_ordinary_movers_straight_walk_and_not_a_ghosts() {
 fn a_start_inside_another_creatures_stamp_still_finds_the_whole_route() {
     // Two wolves 0.15 m apart as the Wilds pair at x about 912, shifted by (-900, -970).
     let (start, goal) = (Vec2::new(12.0, 8.3), Vec2::new(29.1, 18.4));
-    let wolf = Mover {
-        size: 0.8,
-        class: 0,
-        budget: None,
-    };
+    let wolf = mover(0.8, 0);
     let mut g = ones_of(120);
     g.place_creature(2, at(12.1, 8.2, 0.8));
     g.place_creature(1, at(12.0, 8.3, 0.8));
@@ -672,11 +650,7 @@ fn a_start_inside_another_creatures_stamp_still_finds_the_whole_route() {
             "lift {lift}: the whole route"
         );
     }
-    let bear = Mover {
-        size: 1.2,
-        class: 0,
-        budget: None,
-    };
+    let bear = mover(1.2, 0);
     assert!(bear.is_wide(g.cell));
     let mut g = ones_of(120);
     g.place_creature(2, at(12.1, 8.2, 0.8));

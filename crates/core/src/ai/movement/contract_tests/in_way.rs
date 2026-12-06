@@ -256,6 +256,11 @@ fn hero_and_member(w: &mut World, there: Vec3) -> (u32, u32) {
 /// The stretch a quarter metre along y the push requirements judge over.
 const AHEAD: Vec3 = Vec3::new(0.0, 0.25, 0.0);
 
+/// [`judged`] over `tables`: `list` in the way of `walker` at the origin toward [`AHEAD`], no follow move.
+fn judged_ahead(w: &mut World, tables: Option<&dyn Data>, walker: u32, list: &[u32]) -> Verdict {
+    on_game(w, tables, |f| judged(f, walker, Vec3::ZERO, AHEAD, list, false))
+}
+
 /// When a push is asked, the in-the-way handler shall push only a creature with its party byte, none queued and none
 /// under way but a Wait or PlayAnimation, never the controlled one in combat. [CanBePushedAside 0x006A8D10]
 #[test]
@@ -354,22 +359,9 @@ fn a_push_asks_a_spot_both_personal_spaces_off_the_walkers_line() {
     }
     // With every space 0.35: 0.7 off P = (0, 0.5) along (1, 0) + the way from the walker.
     let mut w = World::default();
-    let hero = w.hero();
-    w.activity_mut(hero).unwrap().active = true;
-    let one = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    crate::game::party::selection::restore_selected(&mut w, hero, hero);
+    let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     let tables = PushTables::even();
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Clear
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
     let spot = w
         .orders(one)
         .unwrap()
@@ -391,46 +383,20 @@ fn a_push_looks_within_five_of_the_pushed_ones_spaces_and_without_a_spot_blocks(
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     let tables = PushTables::sized(None);
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Blocked
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Blocked);
     let (_, reach) = tables.asked.get().expect("a safe spot asked for");
     assert!((reach - 5.0 * 0.5).abs() < 1e-6, "{reach}");
     assert!(queued_kinds(&w, one).is_empty());
     let even = PushTables::even();
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    assert_eq!(
-        on_game(&mut w, Some(&even), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Clear
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&even), hero, &[one]), Verdict::Clear);
     assert!((even.asked.get().unwrap().1 - 5.0 * 0.35).abs() < 1e-6);
     // No tables: no area to search a safe spot in; and an id with no creature.
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
-    assert_eq!(
-        on_game(&mut w, None, |f| judged(f, hero, Vec3::ZERO, AHEAD, &[one], false)),
-        Verdict::Blocked
-    );
-    assert_eq!(
-        on_game(&mut w, None, |f| judged(f, hero, Vec3::ZERO, AHEAD, &[9999], false)),
-        Verdict::Blocked
-    );
+    assert_eq!(judged_ahead(&mut w, None, hero, &[one]), Verdict::Blocked);
+    assert_eq!(judged_ahead(&mut w, None, hero, &[9999]), Verdict::Blocked);
     assert!(queued_kinds(&w, one).is_empty());
 }
 
@@ -445,17 +411,7 @@ fn a_creature_that_cannot_be_pushed_is_asked_nothing() {
         ..CommandData::default()
     });
     let tables = PushTables::sized(Some(Vec3::new(9.0, 9.0, 0.0)));
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Blocked
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Blocked);
     assert!(tables.asked.get().is_none());
     assert!(queued_kinds(&w, one).is_empty());
 }
@@ -470,17 +426,7 @@ fn a_pushed_creature_is_queued_a_running_move_to_the_spot_found() {
     let area = w.place(one).unwrap().area;
     let found = Vec3::new(4.0, 5.0, 1.0);
     let tables = PushTables::sized(Some(found));
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Clear
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
     let o = w.orders(one).unwrap();
     assert_eq!(o.commands.len(), 1);
     let moved = o.commands.front().cloned().unwrap();
@@ -505,17 +451,7 @@ fn a_pushed_creature_hears_player_command_added() {
     let mut w = World::default();
     let (hero, one) = hero_and_member(&mut w, Vec3::new(0.1, 0.5, 0.0));
     let tables = PushTables::even();
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            hero,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Clear
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), hero, &[one]), Verdict::Clear);
     let raised: Vec<(u32, i32)> = std::iter::from_fn(|| w.next_given())
         .map(|q| (q.event.target, q.event.kind))
         .collect();
@@ -606,7 +542,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
         } else {
             Some(&tables)
         };
-        let verdict = on_game(&mut w, tables, |f| judged(f, walker, Vec3::ZERO, AHEAD, &[met], false));
+        let verdict = judged_ahead(&mut w, tables, walker, &[met]);
         assert_eq!(verdict, case.verdict, "{}", case.name);
         assert_eq!(
             queued_kinds(&w, met) == [MOVE_TO_LOCATION],
@@ -624,28 +560,8 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
     let wolf = creature(&mut w, Vec3::ZERO);
     crate::game::party::selection::restore_selected(&mut w, hero, hero);
     let tables = PushTables::even();
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            ogre,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Clear
-    );
-    assert_eq!(
-        on_game(&mut w, Some(&tables), |f| judged(
-            f,
-            wolf,
-            Vec3::ZERO,
-            AHEAD,
-            &[one],
-            false
-        )),
-        Verdict::Blocked
-    );
+    assert_eq!(judged_ahead(&mut w, Some(&tables), ogre, &[one]), Verdict::Clear);
+    assert_eq!(judged_ahead(&mut w, Some(&tables), wolf, &[one]), Verdict::Blocked);
 }
 
 /// Out of combat, where apr_base has no BumpLevel for a creature's appearance, the in-the-way handler shall take its bump
@@ -690,9 +606,7 @@ fn a_bump_level_the_table_lacks_is_100() {
         let met = member(&mut w, Vec3::new(0.1, 0.5, 0.0));
         w.model_state_mut(met).unwrap().appearance = case.met;
         let tables = NoBumpFor4(PushTables::even());
-        on_game(&mut w, Some(&tables), |f| {
-            judged(f, walker, Vec3::ZERO, AHEAD, &[met], false)
-        });
+        judged_ahead(&mut w, Some(&tables), walker, &[met]);
         assert_eq!(
             queued_kinds(&w, met) == [MOVE_TO_LOCATION],
             case.pushed,
@@ -730,7 +644,7 @@ fn a_follow_move_meeting_the_controlled_one_is_done_at_once() {
     }
     // A stranger met by a follow move blocks.
     let mut w = World::default();
-    let (hero, _) = hero_and_member(&mut w, Vec3::new(5.0, 5.0, 0.0));
+    hero_and_member(&mut w, Vec3::new(5.0, 5.0, 0.0));
     let follower = member(&mut w, Vec3::ZERO);
     let stranger = creature(&mut w, Vec3::new(0.0, 0.5, 0.0));
     assert_eq!(
@@ -744,7 +658,6 @@ fn a_follow_move_meeting_the_controlled_one_is_done_at_once() {
         )),
         Verdict::Blocked
     );
-    let _ = hero;
 }
 
 /// Out of combat, the in-the-way handler shall judge every entry of the list, passing ghosts over and making every
@@ -783,9 +696,7 @@ fn every_entry_is_judged_in_the_lists_order_ghosts_passed_over() {
         };
         let list: Vec<u32> = case.list.iter().map(|n| named(n)).collect();
         let tables = PushTables::even();
-        let verdict = on_game(&mut w, Some(&tables), |f| {
-            judged(f, hero, Vec3::ZERO, AHEAD, &list, false)
-        });
+        let verdict = judged_ahead(&mut w, Some(&tables), hero, &list);
         assert_eq!(verdict, case.verdict, "{}", case.name);
         for &b in &list {
             let pushed = !queued_kinds(&w, b).is_empty();
@@ -918,10 +829,7 @@ fn a_ghost_walker_minds_its_way_only_in_combat() {
     let mut blocked = Blocked::Clear;
     react(&mut w, &mut blocked, a, &[b]);
     assert_eq!(blocked, Blocked::Clear);
-    assert_eq!(
-        on_game(&mut w, None, |f| judged(f, a, Vec3::ZERO, AHEAD, &[b], false)),
-        Verdict::Clear
-    );
+    assert_eq!(judged_ahead(&mut w, None, a, &[b]), Verdict::Clear);
 }
 
 /// The reaction's roll: below this (0x007A3A20's argument to RandomBelow 0x0053DF70), searching again at most
@@ -1004,31 +912,12 @@ fn between_party_members_control_then_slot_decide() {
         met: u32,
         repaths: bool,
     }
+    #[rustfmt::skip]
     let cases = [
-        Case {
-            name: "the controlled walker searches again",
-            walker: hero,
-            met: one,
-            repaths: true,
-        },
-        Case {
-            name: "a member meeting the controlled one waits",
-            walker: one,
-            met: hero,
-            repaths: false,
-        },
-        Case {
-            name: "the lower slot searches again",
-            walker: low,
-            met: high,
-            repaths: s1 != s2,
-        },
-        Case {
-            name: "the higher slot waits",
-            walker: high,
-            met: low,
-            repaths: false,
-        },
+        Case { name: "the controlled walker searches again", walker: hero, met: one, repaths: true },
+        Case { name: "a member meeting the controlled one waits", walker: one, met: hero, repaths: false },
+        Case { name: "the lower slot searches again", walker: low, met: high, repaths: s1 != s2 },
+        Case { name: "the higher slot waits", walker: high, met: low, repaths: false },
     ];
     for case in cases {
         let mut after = *w.random();

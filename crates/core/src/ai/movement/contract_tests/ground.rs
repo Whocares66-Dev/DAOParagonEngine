@@ -6,7 +6,9 @@ use super::*;
 use crate::ai::movement::controller::{
     Flags, MIN_DIST, MOVE_MASK, SKIN, SLOPE_LIMIT, STEP_OFFSET, Slide, displacement, retry_step_offset,
 };
-use crate::world::placement::{NEAREST_FREE_REACH, SNAP_REACH, on_position_changed};
+use crate::world::placement::{
+    NEAREST_FREE_REACH, SNAP_REACH, on_position_changed, set_position, snap_placement, snap_placement_forced,
+};
 
 /// The slide's growth a second on ground too steep, its most and the least that pushes (0x006B6940..0x006B6986,
 /// UpdateController's floats).
@@ -138,26 +140,14 @@ fn a_move_that_hit_overhead_is_made_again_without_a_step() {
         hit: Flags,
         again: bool,
     }
-    const SIDES: Flags = Flags {
-        sides: true,
-        up: false,
-        down: false,
-    };
-    const UP: Flags = Flags {
-        sides: false,
-        up: true,
-        down: false,
-    };
-    const DOWN: Flags = Flags {
-        sides: false,
-        up: false,
-        down: true,
-    };
-    const NONE: Flags = Flags {
-        sides: false,
-        up: false,
-        down: false,
-    };
+    #[rustfmt::skip]
+    const SIDES: Flags = Flags { sides: true, up: false, down: false };
+    #[rustfmt::skip]
+    const UP: Flags = Flags { sides: false, up: true, down: false };
+    #[rustfmt::skip]
+    const DOWN: Flags = Flags { sides: false, up: false, down: true };
+    #[rustfmt::skip]
+    const NONE: Flags = Flags { sides: false, up: false, down: false };
     #[rustfmt::skip]
     let cases = [
         Case { name: "overhead", bits: 2, hit: UP, again: true },
@@ -203,31 +193,13 @@ fn a_long_move_is_snapped_to_the_ground() {
             case.name
         );
     }
+    let flagged =
+        |w: &World| on_position_changed(w, &crate::game::NoTables, c, Vec3::ZERO, Vec3::new(5.0, 0.0, 0.0), true);
     w.place_mut(c).unwrap().placement.manual = true;
-    assert!(
-        !on_position_changed(
-            &w,
-            &crate::game::NoTables,
-            c,
-            Vec3::ZERO,
-            Vec3::new(5.0, 0.0, 0.0),
-            true
-        ),
-        "manual placement"
-    );
+    assert!(!flagged(&w), "manual placement");
     w.place_mut(c).unwrap().placement.manual = false;
     w.activity_mut(c).unwrap().active = false;
-    assert!(
-        !on_position_changed(
-            &w,
-            &crate::game::NoTables,
-            c,
-            Vec3::ZERO,
-            Vec3::new(5.0, 0.0, 0.0),
-            true
-        ),
-        "no controller"
-    );
+    assert!(!flagged(&w), "no controller");
     // Through SetPosition over flat ground at z 2: what the creature ends at.
     const GROUND: crate::test_support::Collision = flat_ground(2.0);
     struct Moved {
@@ -261,7 +233,7 @@ fn a_long_move_is_snapped_to_the_ground() {
                 .set_mode_for_test(crate::gui::GameMode::Loading);
         }
         on_game(&mut w, Some(&GROUND), |g| {
-            crate::world::placement::set_position(g.game.world, g.game.tables(), c, m.to, m.force)
+            set_position(g.game.world, g.game.tables(), c, m.to, m.force)
         });
         assert_eq!(position_of(&w, c), m.ends, "{}", m.name);
     }
@@ -299,9 +271,9 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         let host = SnapHost::new(case.overlap, case.answer);
         let ends = on_game(&mut w, Some(&host), |g| {
             if case.forced {
-                crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT)
+                snap_placement_forced(g.game.world, g.game.tables(), hero, PUT)
             } else {
-                crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
+                snap_placement(g.game.world, g.game.tables(), hero, PUT)
             }
         });
         assert_eq!(ends, case.ends, "{}", case.name);
@@ -315,8 +287,8 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
         let host = SnapHost::new(true, Some(FOUND));
         let ends = on_game(&mut w, Some(&host), |g| {
             (
-                crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT),
-                crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+                snap_placement(g.game.world, g.game.tables(), hero, PUT),
+                snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
             )
         });
         assert_eq!(ends, (PUT, PUT), "{name}");
@@ -330,28 +302,22 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let hero = hero_in_an_area(&mut w);
     w.place_mut(hero).unwrap().set_facing(33.0);
     let host = SnapHost::new(true, Some(FOUND));
-    on_game(&mut w, Some(&host), |g| {
-        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
-    });
+    let snap = |w: &mut World| {
+        on_game(w, Some(&host), |g| {
+            snap_placement(g.game.world, g.game.tables(), hero, PUT)
+        })
+    };
+    snap(&mut w);
     w.set_moving(hero, true);
     w.insert_move_direction(hero, Vec2::new(0.0, 4.0));
-    on_game(&mut w, Some(&host), |g| {
-        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
-    });
+    snap(&mut w);
     w.insert_move_direction(hero, Vec2::ZERO);
-    on_game(&mut w, Some(&host), |g| {
-        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
-    });
+    snap(&mut w);
     w.insert_move_direction(hero, Vec2::new(0.0, 4.0));
     w.insert_frozen(hero);
-    on_game(&mut w, Some(&host), |g| {
-        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
-    });
+    snap(&mut w);
     w.set_movement_enabled(hero, false);
-    let held = on_game(&mut w, Some(&host), |g| {
-        crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT)
-    });
-    assert_eq!(held, PUT, "held by a scene: no controller");
+    assert_eq!(snap(&mut w), PUT, "held by a scene: no controller");
     assert_eq!(
         host.asked(),
         vec![
@@ -373,8 +339,8 @@ fn a_snap_takes_the_ground_and_on_an_overlap_the_searchs_spot() {
     let hero = hero_in_an_area(&mut w);
     let ends = on_game(&mut w, Some(&void), |g| {
         (
-            crate::world::placement::snap_placement(g.game.world, g.game.tables(), hero, PUT),
-            crate::world::placement::snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
+            snap_placement(g.game.world, g.game.tables(), hero, PUT),
+            snap_placement_forced(g.game.world, g.game.tables(), hero, PUT),
         )
     });
     assert_eq!(ends, (PUT, Vec3::new(1.0, 2.0, 0.0)));
@@ -388,13 +354,7 @@ fn a_destroyed_creature_is_not_drawn_and_its_events_are_dropped() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     let other = beside(&mut w, c, Vec3::ZERO);
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        true,
-        0.0,
-        0.0,
-    );
+    show(&mut w, c);
     assert!(crate::world::objects::scene::controller_drawn(&w, c) && crate::ai::movement::on_anim_event(&w, c));
     assert!(w.destroy(c).is_some());
     assert!(w.get(c).is_none());

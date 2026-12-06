@@ -287,16 +287,6 @@ fn the_speed_wanted_is_the_appearances_column_of_the_controllers_flags() {
 /// (`CRules::GetFloat` 0x00A2CC80 answers false and writes nothing), 0x00A63195, 0x00A631A4]
 #[test]
 fn a_speed_whose_cell_is_absent_is_5() {
-    /// Another row's speeds, which are not the creature's.
-    const OTHER_ROW: crate::test_support::Tables = crate::test_support::Tables {
-        floats: &[
-            (crate::tables::apr_base::ID, "Game_WalkSpeed", SPEED_ROW + 1, 1.5),
-            (crate::tables::apr_base::ID, "Game_RunSpeed", SPEED_ROW + 1, 6.0),
-            (crate::tables::apr_base::ID, "Game_CbtSpeed", SPEED_ROW + 1, 4.0),
-            (crate::tables::apr_base::ID, "Game_CbtStrFSpeed", SPEED_ROW + 1, 2.5),
-        ],
-        ..crate::test_support::Tables::NONE
-    };
     // (case, running, combat, move target)
     let flags = [
         ("walking", false, false, None),
@@ -305,6 +295,8 @@ fn a_speed_whose_cell_is_absent_is_5() {
         ("in combat with a move target", false, true, Some(MOVE_TARGET)),
     ];
     let (mut w, c) = speed_creature();
+    // [`FOUR_SPEEDS`] are another row's: not the creature's.
+    w.model_state_mut(c).unwrap().appearance = SPEED_ROW + 1;
     for (case, running, combat, move_target) in flags {
         let mut controller = walker_in(if running { 2 } else { 1 });
         controller.move_target = move_target;
@@ -312,11 +304,11 @@ fn a_speed_whose_cell_is_absent_is_5() {
         let wanted =
             |w: &World, tables: &dyn crate::world::game::Data| crate::ai::movement::get_speed(w, tables, c, column);
         assert_eq!(wanted(&w, &crate::test_support::Tables::NONE), 5.0, "{case}: no table");
-        assert_eq!(wanted(&w, &OTHER_ROW), 5.0, "{case}: only another row's cell");
+        assert_eq!(wanted(&w, &FOUR_SPEEDS), 5.0, "{case}: only another row's cell");
         w.party_state_mut().catch_up.insert(c, 1.0);
         w.creature_mut(c).unwrap().speed_multiplier = Some(0.5);
         assert_eq!(
-            wanted(&w, &OTHER_ROW),
+            wanted(&w, &FOUR_SPEEDS),
             3.0,
             "{case}: (5 + the catch-up) times the multiplier"
         );

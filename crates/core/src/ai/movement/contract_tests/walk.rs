@@ -7,7 +7,6 @@
 
 use super::*;
 use crate::ai::move_update::{MoveCx, PathCall, PathContext, Walk, path_blocker, plain_goal, walk};
-use crate::ai::movement::search_block;
 use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::request_path::Answer;
 use crate::game::approach::Approach;
@@ -25,6 +24,17 @@ fn stamp_at(at: Vec2) -> CreatureStamp {
         personal_space: 0.5,
         ghost: false,
         soft: false,
+    }
+}
+
+/// A RequestPath call for `object` from `from` to `to`, its walker at waypoint 0, no coarse level asked.
+fn path_call(object: u32, from: Vec2, to: Vec2) -> PathCall {
+    PathCall {
+        object,
+        follower: 0,
+        level: None,
+        from,
+        to,
     }
 }
 
@@ -174,13 +184,7 @@ fn open_item_w2_the_movers_and_its_targets_stamps_are_put_back_as_they_were() {
     let stamp = stamp_at(g.centre(10, 9).xy());
     g.place_creature(target, stamp);
     let ctx = walk_context(&nowhere);
-    let call = PathCall {
-        object: mover,
-        follower: 0,
-        level: None,
-        from: a,
-        to: b,
-    };
+    let call = path_call(mover, a, b);
     let straight = |answer: &Answer| matches!(answer, Answer::Path { points, done: true } if points.len() == 2);
     w.orders_mut(mover).unwrap().current = Some(crate::game::commands::CommandData::default());
     let not_lifted = request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
@@ -218,13 +222,7 @@ fn a_creature_moved_to_a_free_start_is_stamped_there() {
     let mover = crate::test_support::creature(&mut w, area, 0, start.extend(0.0));
     g.place_creature(mover, stamp_at(start));
     let ctx = walk_context(&nowhere);
-    let call = PathCall {
-        object: mover,
-        follower: 0,
-        level: None,
-        from: start,
-        to: goal,
-    };
+    let call = path_call(mover, start, goal);
     request_on(&mut w, &crate::game::NoTables, &ctx, &mut g, &mut None, call);
     let moved = w.place(mover).expect("the mover").position.xy();
     assert_eq!(g.cell_of(moved), g.cell_of(pocket), "moved to the pocket");
@@ -272,20 +270,7 @@ fn search_to_answer(
     let mut search = None;
     let stamp = g.creature_stamp(object).copied();
     for _ in 0..20 {
-        let last = request_on(
-            w,
-            tables,
-            ctx,
-            g,
-            &mut search,
-            PathCall {
-                object,
-                follower: 0,
-                level: None,
-                from,
-                to,
-            },
-        );
+        let last = request_on(w, tables, ctx, g, &mut search, path_call(object, from, to));
         assert_eq!(g.creature_stamp(object).copied(), stamp, "the stamp is back");
         if !matches!(last, Answer::Searching | Answer::Path { done: false, .. }) {
             return last;
@@ -310,7 +295,7 @@ fn a_barred_path_notes_the_placeable_over_the_barred_cell() {
     };
     assert_eq!(w.path_blocker(object), Some(OBJECT_INVALID), "no placeable yet");
     // A 2 m patch over the barred cell is the blocker; one 2.5 m off it, within reach and first in the list, is not.
-    let barred = at.extend(g.ground(at));
+    let barred = at.extend(g.cell_height(at));
     let aside = placeable_at(&mut w, area, SMALL_PATCH, barred - Vec3::new(2.5, 0.0, 0.0));
     let over = placeable_at(&mut w, area, SMALL_PATCH, barred);
     assert_eq!(
@@ -964,24 +949,6 @@ fn the_move_update_searches_only_on_its_first_run_a_search_a_new_goal_or_a_repat
             Walk::Going(None)
         };
         assert_eq!(step, want, "{}", case.name);
-    }
-    struct Block {
-        name: &'static str,
-        chosen: bool,
-        repath: bool,
-        settles: bool,
-        restarts: bool,
-    }
-    #[rustfmt::skip]
-    let blocks = [
-        Block { name: "a goal chosen", chosen: true, repath: false, settles: true, restarts: true },
-        Block { name: "both: state 2 skips the restart", chosen: true, repath: true, settles: true, restarts: false },
-        Block { name: "state 2", chosen: false, repath: true, settles: true, restarts: false },
-        Block { name: "neither", chosen: false, repath: false, settles: false, restarts: false },
-    ];
-    for b in blocks {
-        let s = search_block(b.chosen, b.repath);
-        assert_eq!((s.settles, s.restarts), (b.settles, b.restarts), "{}", b.name);
     }
 }
 

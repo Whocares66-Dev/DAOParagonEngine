@@ -10,7 +10,7 @@ use crate::ai::drive::{
     drive_start, movement_mode, queue_turn_command, steer_drive, steering_input, turn_to_angle, turning_camera,
     turns_to_camera,
 };
-use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION, SUCCESSFUL, TURN, command_turn};
+use crate::game::commands::{CommandData, FLAG_RUN, MOVE_TO_LOCATION, SUCCESSFUL, TURN, WAIT, command_turn};
 
 /// A steering whose facing is its heading, no camera yaw.
 fn steer(heading: f32, run: bool) -> Steer {
@@ -32,7 +32,7 @@ fn apart(run: bool) -> Steer {
     }
 }
 
-/// A creature at (1, 2, 0) in an area of its own.
+/// A creature at (1, 2, 0) in an area of its own, for the drives and the turns.
 fn driver(w: &mut World) -> u32 {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     w.add(ObjectType::Creature, "c", "c", area, Vec3::new(1.0, 2.0, 0.0))
@@ -65,6 +65,14 @@ fn first_run(w: &mut World, c: u32, s: Steer) {
 /// The command under way on `c`.
 fn current(w: &World, c: u32) -> CommandData {
     w.orders(c).unwrap().current.clone().expect("a command under way")
+}
+
+/// A Wait command.
+fn wait() -> CommandData {
+    CommandData {
+        kind: WAIT,
+        ..CommandData::default()
+    }
 }
 
 /// The follow timer `ForceReplan` (0x0062EB90) leaves.
@@ -162,24 +170,12 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
         name: &'static str,
         before: Before,
     }
+    #[rustfmt::skip]
     let cases = [
-        Case {
-            name: "no command",
-            before: Before::Nothing,
-        },
-        Case {
-            name: "a drive queued and not begun: replaced, not refreshed",
-            before: Before::DriveQueued,
-        },
-        Case {
-            name: "a Wait begun and one queued: the queue cleared",
-            before: Before::WaitBegun,
-        },
+        Case { name: "no command", before: Before::Nothing },
+        Case { name: "a drive queued and not begun: replaced, not refreshed", before: Before::DriveQueued },
+        Case { name: "a Wait begun and one queued: the queue cleared", before: Before::WaitBegun },
     ];
-    let wait = CommandData {
-        kind: crate::game::commands::WAIT,
-        ..CommandData::default()
-    };
     for case in cases {
         let mut w = World::default();
         let a = driver(&mut w);
@@ -191,8 +187,8 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
             }
             Before::WaitBegun => {
                 let o = w.orders_mut(a).unwrap();
-                o.commands.push_back(wait.clone());
-                o.commands.push_back(wait.clone());
+                o.commands.push_back(wait());
+                o.commands.push_back(wait());
                 let _ = w.start_next(a, &crate::game::NoTables);
                 None
             }
@@ -218,7 +214,7 @@ fn without_a_drive_under_way_a_new_drive_is_queued_alone() {
             .unwrap()
             .current
             .as_ref()
-            .is_none_or(|q| q.kind == crate::game::commands::WAIT && q.floats.is_empty());
+            .is_none_or(|q| q.kind == WAIT && q.floats.is_empty());
         assert!(
             begun_untouched,
             "{}: the command begun takes none of the steering",
@@ -319,16 +315,10 @@ fn the_drive_steps_only_while_a_drive_is_under_way() {
     assert!(run(&mut w, c, Driven::Idle).is_none(), "queued, not under way");
     let mut w = World::default();
     let c = driver(&mut w);
-    w.add_command(
-        c,
-        CommandData {
-            kind: crate::game::commands::WAIT,
-            ..CommandData::default()
-        },
-    );
+    w.add_command(c, wait());
     let _ = w.start_next(c, &crate::game::NoTables);
     assert!(run(&mut w, c, Driven::Moving).is_none(), "a Wait under way");
-    assert_eq!(current(&w, c).kind, crate::game::commands::WAIT);
+    assert_eq!(current(&w, c).kind, WAIT);
 }
 
 /// If the creature's effects disable its movement, then the drive shall immediately fail with -8: nothing given, and no
@@ -705,20 +695,6 @@ fn the_camera_latch_turns_the_leader_once_a_camera_turn_ends_with_it_standing() 
     assert_eq!((turns(true), turns(false)), (0, 2));
 }
 
-/// A creature in an area of its own at the origin, for the turns.
-fn turner(w: &mut World) -> u32 {
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
-}
-
-/// A Wait command.
-fn wait() -> CommandData {
-    CommandData {
-        kind: crate::game::commands::WAIT,
-        ..CommandData::default()
-    }
-}
-
 /// When a turn command is queued for an angle, the drive shall immediately aim it at FromAngle of the angle to the bit,
 /// with no other datum. [QueueTurnCommand 0x006A22D0: 0x006A230D-0x006A238C, the negated radians, their sine and cosine
 /// each rounded to a float, z 0]
@@ -726,7 +702,7 @@ fn wait() -> CommandData {
 fn a_queued_turn_is_aimed_at_the_angles_way() {
     for angle in [0.0f32, 30.0, 90.0, -135.0, 180.0] {
         let mut w = World::default();
-        let c = turner(&mut w);
+        let c = driver(&mut w);
         assert!(on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, angle)));
         let radians = (-f64::from(angle) * crate::math::angle::RADIANS_PER_DEGREE) as f32;
         let (s, co) = f64::from(radians).sin_cos();
@@ -741,7 +717,7 @@ fn a_queued_turn_is_aimed_at_the_angles_way() {
         "90 degrees is (-1, 0, 0)"
     );
     let mut w = World::default();
-    let c = turner(&mut w);
+    let c = driver(&mut w);
     on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, 0.0));
     assert_eq!(w.orders(c).unwrap().commands[0].vectors, [Vec3::Y]);
 }
@@ -758,32 +734,15 @@ fn a_turn_is_queued_unless_a_command_is_under_way() {
         answer: bool,
         kinds: &'static [i32],
     }
+    #[rustfmt::skip]
     let cases = [
-        Case {
-            name: "idle: one turn",
-            current: None,
-            queued: None,
-            answer: true,
-            kinds: &[TURN],
-        },
-        Case {
-            name: "a command queued, none begun: behind it",
-            current: None,
-            queued: Some(wait()),
-            answer: true,
-            kinds: &[crate::game::commands::WAIT, TURN],
-        },
-        Case {
-            name: "a command under way: nothing",
-            current: Some(wait()),
-            queued: None,
-            answer: false,
-            kinds: &[],
-        },
+        Case { name: "idle: one turn", current: None, queued: None, answer: true, kinds: &[TURN] },
+        Case { name: "a command queued, none begun: behind it", current: None, queued: Some(wait()), answer: true, kinds: &[WAIT, TURN] },
+        Case { name: "a command under way: nothing", current: Some(wait()), queued: None, answer: false, kinds: &[] },
     ];
     for case in cases {
         let mut w = World::default();
-        let c = turner(&mut w);
+        let c = driver(&mut w);
         let o = w.orders_mut(c).unwrap();
         o.current = case.current.clone();
         o.commands.extend(case.queued.clone());
@@ -797,7 +756,7 @@ fn a_turn_is_queued_unless_a_command_is_under_way() {
         assert_eq!(w.orders(c).unwrap().current, case.current, "{}", case.name);
     }
     let mut w = World::default();
-    let c = turner(&mut w);
+    let c = driver(&mut w);
     on_game(&mut w, None, |f| queue_turn_command(&mut f.game, c, -45.0));
     let turn = &w.orders(c).unwrap().commands[0];
     assert!(!turn.is_static && !turn.player_issued);
@@ -825,59 +784,20 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
         ..command_turn(0.0)
     };
     let way = Vec3::from_angle(60.0);
+    #[rustfmt::skip]
     let cases = [
-        Case {
-            name: "no command: a turn queued",
-            current: None,
-            queued: vec![],
-            after: vec![aimed(way)],
-        },
-        Case {
-            name: "a turn queued first, none begun: re-aimed",
-            current: None,
-            queued: vec![command_turn(0.0)],
-            after: vec![aimed(way)],
-        },
-        Case {
-            name: "behind a queued Wait: re-aimed, nothing queued",
-            current: None,
-            queued: vec![wait(), command_turn(0.0)],
-            after: vec![wait(), aimed(way)],
-        },
-        Case {
-            name: "only the first queued turn",
-            current: None,
-            queued: vec![wait(), command_turn(10.0), command_turn(20.0)],
-            after: vec![wait(), aimed(way), command_turn(20.0)],
-        },
-        Case {
-            name: "behind a command under way: re-aimed",
-            current: Some(wait()),
-            queued: vec![command_turn(10.0)],
-            after: vec![aimed(way)],
-        },
-        Case {
-            name: "a turn under way: left, and none queued",
-            current: Some(to.clone()),
-            queued: vec![],
-            after: vec![],
-        },
-        Case {
-            name: "a turn under way: the turn behind it kept",
-            current: Some(to.clone()),
-            queued: vec![command_turn(10.0)],
-            after: vec![command_turn(10.0)],
-        },
-        Case {
-            name: "a command under way, no turn: nothing",
-            current: Some(wait()),
-            queued: vec![wait()],
-            after: vec![wait()],
-        },
+        Case { name: "no command: a turn queued", current: None, queued: vec![], after: vec![aimed(way)] },
+        Case { name: "a turn queued first, none begun: re-aimed", current: None, queued: vec![command_turn(0.0)], after: vec![aimed(way)] },
+        Case { name: "behind a queued Wait: re-aimed, nothing queued", current: None, queued: vec![wait(), command_turn(0.0)], after: vec![wait(), aimed(way)] },
+        Case { name: "only the first queued turn", current: None, queued: vec![wait(), command_turn(10.0), command_turn(20.0)], after: vec![wait(), aimed(way), command_turn(20.0)] },
+        Case { name: "behind a command under way: re-aimed", current: Some(wait()), queued: vec![command_turn(10.0)], after: vec![aimed(way)] },
+        Case { name: "a turn under way: left, and none queued", current: Some(to.clone()), queued: vec![], after: vec![] },
+        Case { name: "a turn under way: the turn behind it kept", current: Some(to.clone()), queued: vec![command_turn(10.0)], after: vec![command_turn(10.0)] },
+        Case { name: "a command under way, no turn: nothing", current: Some(wait()), queued: vec![wait()], after: vec![wait()] },
     ];
     for case in cases {
         let mut w = World::default();
-        let c = turner(&mut w);
+        let c = driver(&mut w);
         w.orders_mut(c).unwrap().current = case.current.clone();
         w.orders_mut(c).unwrap().commands.extend(case.queued.iter().cloned());
         on_game(&mut w, None, |f| turn_to_angle(&mut f.game, c, 60.0));
@@ -894,7 +814,7 @@ fn turning_to_an_angle_re_aims_the_first_queued_turn_or_queues_one() {
     // Re-aimed to the bit for any angle.
     for angle in [0.0f32, 90.0, -135.0, 180.0] {
         let mut w = World::default();
-        let c = turner(&mut w);
+        let c = driver(&mut w);
         w.orders_mut(c).unwrap().commands.extend([wait(), command_turn(10.0)]);
         on_game(&mut w, None, |f| turn_to_angle(&mut f.game, c, angle));
         assert_eq!(

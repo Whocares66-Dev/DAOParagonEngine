@@ -16,7 +16,7 @@ fn running_to(end: Vec3) -> MovementController<u8> {
         ..MovementController::default()
     };
     c.set_off();
-    c.anim.set_mode(crate::ai::movement::anim_controller::Mode::Motion);
+    c.anim.set_mode(Mode::Motion);
     c.anim.stop_row = STOP_ROW;
     c.speed = PACE;
     c
@@ -351,23 +351,11 @@ fn the_update_places_the_creature_only_when_the_controller_stepped() {
 fn a_clips_event_reaches_the_anim_controller_only_while_drawn() {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        true,
-        0.0,
-        0.0,
-    );
+    show(&mut w, c);
     assert!(on_anim_event(&w, c), "shown");
     hide(&mut w, c);
     assert!(!on_anim_event(&w, c), "hidden");
-    crate::world::objects::scene::set_visible(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c,
-        true,
-        0.0,
-        0.0,
-    );
+    show(&mut w, c);
     assert!(on_anim_event(&w, c), "shown again");
     w.destroy(c);
     assert!(!on_anim_event(&w, c), "gone");
@@ -383,18 +371,12 @@ fn a_search_settles_and_a_chosen_one_restarts_the_count() {
         repath: bool,
         block: SearchBlock,
     }
-    const SETTLES_AND_RESTARTS: SearchBlock = SearchBlock {
-        settles: true,
-        restarts: true,
-    };
-    const SETTLES: SearchBlock = SearchBlock {
-        settles: true,
-        restarts: false,
-    };
-    const NEITHER: SearchBlock = SearchBlock {
-        settles: false,
-        restarts: false,
-    };
+    #[rustfmt::skip]
+    const SETTLES_AND_RESTARTS: SearchBlock = SearchBlock { settles: true, restarts: true };
+    #[rustfmt::skip]
+    const SETTLES: SearchBlock = SearchBlock { settles: true, restarts: false };
+    #[rustfmt::skip]
+    const NEITHER: SearchBlock = SearchBlock { settles: false, restarts: false };
     #[rustfmt::skip]
     let cases = [
         Case { name: "a search chosen", chosen: true, repath: false, block: SETTLES_AND_RESTARTS },
@@ -415,24 +397,16 @@ fn a_walker_within_its_stop_radius_of_the_last_waypoint_is_put_on_it_and_stops()
     /// A millisecond's update: a step far shorter than the radius.
     const SHORT_MS: i32 = 1;
     let end = Vec3::new(0.0, 1.0, 0.0);
-    let inside = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS + 0.01, 0.0);
-    let mut c = on_path(&[Vec3::ZERO, end]);
-    c.set_off();
-    let (f, stepped) = step_frame(&mut c, frame(inside, Vec3::Y, SHORT_MS));
-    assert_eq!(
-        (f.position, stepped.expect("moving").stopped, look(&c).state),
-        (end, true, 3),
-        "inside the radius"
-    );
-    let outside = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS - 0.01, 0.0);
-    let mut c = on_path(&[Vec3::ZERO, end]);
-    c.set_off();
-    let (f, stepped) = step_frame(&mut c, frame(outside, Vec3::Y, SHORT_MS));
-    assert!(
-        !stepped.expect("moving").stopped && f.position.y < end.y,
-        "outside the radius: {:?}",
-        f.position
-    );
+    let from = |off: f32| {
+        let mut c = on_path(&[Vec3::ZERO, end]);
+        c.set_off();
+        let at = Vec3::new(0.0, 1.0 - crate::ai::movement::STOP_RADIUS + off, 0.0);
+        let (f, stepped) = step_frame(&mut c, frame(at, Vec3::Y, SHORT_MS));
+        (f.position, stepped.expect("moving").stopped, look(&c).state)
+    };
+    assert_eq!(from(0.01), (end, true, 3), "inside the radius");
+    let (position, stopped, _) = from(-0.01);
+    assert!(!stopped && position.y < end.y, "outside the radius: {position:?}");
 }
 
 /// When a walking creature's move turns backward or forward again, the movement tree's forward and backward walk weights
