@@ -46,13 +46,13 @@ pub(crate) fn direction(facing: f32) -> Vec3 {
 }
 
 /// The widest cone `Geometry::InCone2D` takes, in degrees: the float at 0x00AF14D0.
-pub(crate) const CONE_WIDEST: f32 = 180.0;
+const CONE_WIDEST: f32 = 180.0;
 
 /// The double at 0x00AE70F8 `Geometry::InCone2D` halves a cone's width by (0x004EB41A).
 const CONE_HALF: f64 = 0.5;
 
 /// The engine angle along a direction on the ground, -180 to 180: `Vector::ToAngle` 0x004EE570, atan2(-x, y).
-pub(super) fn facing_along(x: f32, y: f32) -> f32 {
+fn facing_along(x: f32, y: f32) -> f32 {
     Vec3::new(x, y, 0.0).to_angle()
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec
 /// 0x00670EB0, its test at 0x00671101; DAOLib dev/script_commands/get_nearest.md, 8cc56dc): a sphere (0x004EB340, the
 /// object's slot 39 its space) or a cone ([`in_cone_2d`] along the location's orientation vector); any other shape holds
 /// nothing. Measured on the ground. Whether the object is active, of the type and (with bExcludeDead) living is the caller's.
-pub(super) fn in_shape(at: Vec3, space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
+fn in_shape(at: Vec3, space: f32, shape: i32, l: &Location, a: f32, b: f32) -> bool {
     match shape {
         SHAPE_SPHERE => within(at, space, l.position, a),
         SHAPE_CONE => in_cone_2d(at, space, l.position, l.vector(), a, b),
@@ -179,7 +179,7 @@ pub(crate) fn touches_edge(p: Vec3, end: Vec3, q: Vec3, radius: f32) -> bool {
 /// squared distance is fy² + fx² plus the 0², stored as a float (0x004EAFDA). On the segment when 0 is at most the dot
 /// product (0x004EAFDC to 0x004EAFE5) and the dot product at most the whole (`FCOMPP`, 0x004EAFE7 to 0x004EAFEE): a NaN is
 /// off it.
-pub(crate) fn foot_on_segment(q: Vec3, p: Vec3, end: Vec3) -> (bool, f32) {
+fn foot_on_segment(q: Vec3, p: Vec3, end: Vec3) -> (bool, f32) {
     let (Vec3 { x: px, y: py, z: pz }, Vec3 { x: ex, y: ey, z: ez }, Vec3 { x: qx, y: qy, z: qz }) = (p, end, q);
     let [dx, dy, dz] = [ex - px, ey - py, ez - pz];
     let [wx, wy, wz] = [qx - px, qy - py, qz - pz];

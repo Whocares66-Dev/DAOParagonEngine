@@ -628,19 +628,9 @@ fn has_conversation_0x0065db60_follows_the_instance_conversation() {
     assert_eq!(call(&mut world, c, HAS_CONVERSATION, &[O(p)]), [I(1)]);
 }
 
-/// GetPCSpeaker run by `caller` over the int `under`: what the stack holds after.
-fn get_pc_speaker(world: &mut World, caller: u32, under: i32) -> Vec<Value> {
-    run(
-        world,
-        caller,
-        vec![
-            int(under),
-            Op::Action {
-                command: GET_PC_SPEAKER,
-                args: 0,
-            },
-        ],
-    )
+/// The argument-less command `command` run by `caller` over the int `under`: what the stack holds after.
+fn run_over(world: &mut World, caller: u32, command: u16, under: i32) -> Vec<Value> {
+    run(world, caller, vec![int(under), Op::Action { command, args: 0 }])
 }
 
 /// GetPCSpeaker (0x00661870): in a script run on a valid object, the controlled creature (GetControlledCreatureId
@@ -651,7 +641,7 @@ fn get_pc_speaker_0x00661870_answers_the_controlled_creature() {
     let hero = world.hero();
     crate::game::party::selection::set_selection(&mut world, hero, false);
     assert_eq!(
-        get_pc_speaker(&mut world, hero, 4),
+        run_over(&mut world, hero, GET_PC_SPEAKER, 4),
         [Value::Int(4), Value::Object(hero)]
     );
 }
@@ -669,7 +659,7 @@ fn get_pc_speaker_0x00661870_a_controlled_follower_is_answered_whoever_asks() {
     let module = world.module();
     for caller in [hero, follower, p, module] {
         assert_eq!(
-            get_pc_speaker(&mut world, caller, 4),
+            run_over(&mut world, caller, GET_PC_SPEAKER, 4),
             [Value::Int(4), Value::Object(follower)],
             "caller {caller}"
         );
@@ -685,7 +675,7 @@ fn get_pc_speaker_0x00661870_a_script_on_no_object_answers_invalid() {
     let hero = world.hero();
     crate::game::party::selection::set_selection(&mut world, hero, false);
     assert_eq!(
-        get_pc_speaker(&mut world, OBJECT_INVALID, 4),
+        run_over(&mut world, OBJECT_INVALID, GET_PC_SPEAKER, 4),
         [Value::Int(4), Value::Object(OBJECT_INVALID)]
     );
 }
@@ -1756,24 +1746,8 @@ fn dialog_is_ambient_0x0065dc00_pops_nothing_whatever_the_caller() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.conversation_state_mut().globals.ambient = true;
-    let script = std::sync::Arc::new(Script::assemble(
-        "test",
-        vec![
-            Op::Const(Value::Int(4)),
-            Op::Action {
-                command: DIALOG_IS_AMBIENT,
-                args: 0,
-            },
-            Op::Retn,
-        ],
-    ));
     for caller in [c, OBJECT_INVALID] {
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .unwrap();
-        assert_eq!(machine.stack(), [Value::Int(4), Value::Int(1)]);
+        assert_eq!(run_over(&mut world, caller, DIALOG_IS_AMBIENT, 4), [I(4), I(1)]);
     }
 }
 
@@ -1826,24 +1800,11 @@ fn get_conversation_entry_parameter_0x0065dbd0_pops_nothing_whatever_the_caller(
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     world.conversation_state_mut().globals.parameter = 9;
-    let script = std::sync::Arc::new(Script::assemble(
-        "test",
-        vec![
-            Op::Const(Value::Int(1)),
-            Op::Action {
-                command: GET_CONVERSATION_ENTRY_PARAMETER,
-                args: 0,
-            },
-            Op::Retn,
-        ],
-    ));
     for caller in [c, OBJECT_INVALID] {
-        let mut machine = Machine::default();
-        machine.caller = caller;
-        machine
-            .run(&script, &mut crate::scripting::delivery::functions(&mut world))
-            .unwrap();
-        assert_eq!(machine.stack(), [Value::Int(1), Value::Int(9)]);
+        assert_eq!(
+            run_over(&mut world, caller, GET_CONVERSATION_ENTRY_PARAMETER, 1),
+            [I(1), I(9)]
+        );
     }
 }
 

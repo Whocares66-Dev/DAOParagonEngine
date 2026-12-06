@@ -377,7 +377,7 @@ pub const MS_PER_SECOND: f64 = 1000.0;
 /// `EC::ITimer::GetDeltaMilliseconds` (0x004CB240): the timer's frame delta (`ITimer` +0x10, a float of seconds) in whole
 /// milliseconds. The float is loaded onto the x87 stack and multiplied by the double 1000.0 there (0x004CB240-0x004CB243),
 /// so the product is exact (24 bits by 10), and `_ftol2_sse` (0x008E34F0) truncates it toward zero.
-pub fn get_delta_milliseconds(delta: f32) -> i32 {
+fn get_delta_milliseconds(delta: f32) -> i32 {
     (f64::from(delta) * MS_PER_SECOND) as i32
 }
 
