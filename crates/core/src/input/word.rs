@@ -170,109 +170,80 @@ impl InputWord {
 mod tests {
     use super::*;
 
-    /// `InputWord::GetCode` 0x00880610: the word's low 16 bits, a key's scancode, a mouse word's mouse code.
+    /// `InputWord::GetCode` 0x00880610: the word's low 16 bits, a key's scancode, a mouse word's mouse code, 0 of no
+    /// word; it reads only the low word, so device, trigger and modifier bits leave the code as it is.
+    /// `InputWord::GetModifiers` 0x00880620: Shift 0x100000, Ctrl 0x200000 and Alt 0x400000, in any combination, the
+    /// device, the trigger bits 16-19 and the code masked off; a word without modifier bits, or no word, has none.
     #[test]
-    fn input_word_get_code_0x00880610_is_the_low_half() {
-        assert_eq!(InputWord::key(0x3B).code(), 0x3B);
-        assert_eq!(InputWord::mouse(mouse::WHEEL_DOWN).code(), mouse::WHEEL_DOWN);
-        assert_eq!(InputWord(0x0000_ABCD).code(), 0xABCD);
-        // Of no word it is 0.
-        assert_eq!(InputWord::NONE.code(), 0);
-    }
-
-    /// `InputWord::GetCode` 0x00880610 reads only the low word: device, trigger and modifier bits leave the code as it is.
-    #[test]
-    fn input_word_get_code_0x00880610_ignores_the_high_half() {
-        assert_eq!(InputWord(0x1000_003B).code(), 0x3B);
-        assert_eq!(InputWord(0x2070_000C).code(), 0x0C);
-        assert_eq!(InputWord(0x400F_0005).code(), 0x05);
-        assert_eq!(InputWord(0xFFFF_1234).code(), 0x1234);
-        assert_eq!(
-            InputWord::key(0x3B)
-                .with(Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT)
-                .code(),
-            0x3B
-        );
-    }
-
-    /// `InputWord::GetModifiers` 0x00880620: Shift 0x100000, Ctrl 0x200000 and Alt 0x400000, in any combination.
-    #[test]
-    fn input_word_get_modifiers_0x00880620_reads_shift_ctrl_alt() {
-        assert_eq!(InputWord(0x1010_003B).modifiers(), Modifiers::SHIFT);
-        assert_eq!(InputWord(0x1020_003B).modifiers(), Modifiers::CTRL);
-        assert_eq!(InputWord(0x1040_003B).modifiers(), Modifiers::ALT);
-        assert_eq!(InputWord(0x1050_003B).modifiers(), Modifiers::SHIFT | Modifiers::ALT);
-        assert_eq!(
-            InputWord(0x1070_003B).modifiers(),
-            Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT
-        );
+    fn input_word_get_code_0x00880610_and_get_modifiers_0x00880620_read_their_own_bits() {
+        let (shift, ctrl, alt) = (Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT);
+        let none = Modifiers::NONE;
+        for (word, code, modifiers) in [
+            (InputWord::key(0x3B), 0x3B, none),
+            (InputWord::mouse(mouse::WHEEL_DOWN), mouse::WHEEL_DOWN, none),
+            (InputWord::mouse(mouse::LEFT), mouse::LEFT, none),
+            (InputWord(0x0000_ABCD), 0xABCD, none),
+            (InputWord::NONE, 0, none),
+            (InputWord(0x1000_003B), 0x3B, none),
+            (InputWord(0x2070_000C), 0x0C, shift | ctrl | alt),
+            (InputWord(0x400F_0005), 0x05, none),
+            (InputWord(0xFFFF_1234), 0x1234, shift | ctrl | alt),
+            (InputWord(0x1010_003B), 0x3B, shift),
+            (InputWord(0x1020_003B), 0x3B, ctrl),
+            (InputWord(0x1040_003B), 0x3B, alt),
+            (InputWord(0x1050_003B), 0x3B, shift | alt),
+            (InputWord(0x1070_003B), 0x3B, shift | ctrl | alt),
+            (InputWord(0x1030_003B), 0x3B, shift | ctrl),
+            (InputWord(0x2030_000C), 0x0C, shift | ctrl),
+            (InputWord(0x403F_0005), 0x05, shift | ctrl),
+            (InputWord(0x0030_FFFF), 0xFFFF, shift | ctrl),
+            (InputWord(0x100F_FFFF), 0xFFFF, none),
+        ] {
+            assert_eq!((word.code(), word.modifiers()), (code, modifiers), "{:#x}", word.0);
+        }
         for m in Modifiers::every() {
             assert_eq!(InputWord::key(0x3B).with(m).modifiers(), m);
+            assert_eq!(InputWord::key(0x3B).with(m).code(), 0x3B);
         }
-    }
-
-    /// `InputWord::GetModifiers` 0x00880620 masks off the device, the trigger bits 16-19 and the code.
-    #[test]
-    fn input_word_get_modifiers_0x00880620_ignores_device_trigger_and_code() {
-        let shift_ctrl = Modifiers::SHIFT | Modifiers::CTRL;
-        assert_eq!(InputWord(0x1030_003B).modifiers(), shift_ctrl);
-        assert_eq!(InputWord(0x2030_000C).modifiers(), shift_ctrl);
-        assert_eq!(InputWord(0x403F_0005).modifiers(), shift_ctrl);
-        assert_eq!(InputWord(0x0030_FFFF).modifiers(), shift_ctrl);
-        assert_eq!(InputWord(0x100F_FFFF).modifiers(), Modifiers::NONE);
-        // A word without modifier bits, or no word, has none.
-        assert_eq!(InputWord::key(0x3B).modifiers(), Modifiers::NONE);
-        assert_eq!(InputWord::mouse(mouse::LEFT).modifiers(), Modifiers::NONE);
-        assert_eq!(InputWord::NONE.modifiers(), Modifiers::NONE);
     }
 
     /// `InputWord::StripModifiers` 0x008805F0 (the AND with 0xF00FFFFF at 0x008805F6): Shift 0x100000, Ctrl 0x200000 and
-    /// Alt 0x400000 go, in any combination; the stripped word has no modifiers.
+    /// Alt 0x400000 go, in any combination; the stripped word has no modifiers. It keeps the device nibble, the trigger
+    /// bits 16-19 and the code, and of a word without modifiers it is the word: stripping twice is stripping once.
     #[test]
-    fn input_word_strip_modifiers_0x008805f0_clears_shift_ctrl_alt() {
-        assert_eq!(InputWord(0x1010_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
-        assert_eq!(InputWord(0x1020_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
-        assert_eq!(InputWord(0x1040_003B).with(Modifiers::NONE), InputWord(0x1000_003B));
-        assert_eq!(InputWord(0x2072_000C).with(Modifiers::NONE), InputWord(0x2002_000C));
-        for m in Modifiers::every() {
-            let stripped = InputWord::key(0x3B).with(m).with(Modifiers::NONE);
-            assert_eq!(stripped, InputWord::key(0x3B));
-            assert_eq!(stripped.modifiers(), Modifiers::NONE);
+    fn input_word_strip_modifiers_0x008805f0_clears_shift_ctrl_alt_alone() {
+        for (word, stripped) in [
+            (0x1010_003B, 0x1000_003B),
+            (0x1020_003B, 0x1000_003B),
+            (0x1040_003B, 0x1000_003B),
+            (0x1070_003B, 0x1000_003B),
+            (0x2072_000C, 0x2002_000C),
+            (0x407F_ABCD, 0x400F_ABCD),
+            (0x0000_0000, 0x0000_0000),
+            (0x4003_0005, 0x4003_0005),
+        ] {
+            let once = InputWord(word).with(Modifiers::NONE);
+            assert_eq!(once, InputWord(stripped), "{word:#x}");
+            assert_eq!(once.with(Modifiers::NONE), once);
         }
-    }
-
-    /// `InputWord::StripModifiers` 0x008805F0 keeps the device nibble, the trigger bits 16-19 and the code.
-    #[test]
-    fn input_word_strip_modifiers_0x008805f0_keeps_device_trigger_and_code() {
         let all = Modifiers::SHIFT | Modifiers::CTRL | Modifiers::ALT;
         for word in [
             InputWord(0x1003_003B),
             InputWord(0x2005_0017),
             InputWord(0x300F_0001),
             InputWord(0x4001_FFFF),
-        ] {
-            let stripped = word.with(all).with(Modifiers::NONE);
-            assert_eq!(stripped, word);
-            assert_eq!(stripped.device(), word.device());
-            assert_eq!(stripped.code(), word.code());
-            assert_eq!(stripped.0 & 0x000F_0000, word.0 & 0x000F_0000);
-        }
-        assert_eq!(InputWord(0x407F_ABCD).with(Modifiers::NONE), InputWord(0x400F_ABCD));
-    }
-
-    /// `InputWord::StripModifiers` 0x008805F0 of a word without modifiers is the word: stripping twice is stripping once.
-    #[test]
-    fn input_word_strip_modifiers_0x008805f0_leaves_a_plain_word_alone() {
-        for word in [
-            InputWord::NONE,
             InputWord::key(0x3B),
             InputWord::mouse(mouse::LEFT),
-            InputWord(0x4003_0005),
         ] {
             assert_eq!(word.with(Modifiers::NONE), word);
+            let stripped = word.with(all).with(Modifiers::NONE);
+            assert_eq!(stripped, word);
+            assert_eq!(stripped.modifiers(), Modifiers::NONE);
+            assert_eq!((stripped.device(), stripped.code()), (word.device(), word.code()));
         }
-        let once = InputWord(0x1070_003B).with(Modifiers::NONE);
-        assert_eq!(once.with(Modifiers::NONE), once);
+        for m in Modifiers::every() {
+            assert_eq!(InputWord::key(0x3B).with(m).with(Modifiers::NONE), InputWord::key(0x3B));
+        }
     }
 
     /// `InputWord::ToDisplayText` 0x00881090 over the records `BuildKeyNames` 0x00882680 makes: the key's name is its row's
