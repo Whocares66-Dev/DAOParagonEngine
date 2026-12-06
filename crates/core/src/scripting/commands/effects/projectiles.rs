@@ -9,6 +9,12 @@ use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 
+/// EVENT_TYPE_SPELLSCRIPT_INDIVIDUAL_IMPACT: the event SetIndividualImpactAOEEvent queues.
+const INDIVIDUAL_IMPACT: i32 = 1066;
+
+/// The most milliseconds SetIndividualImpactAOEEvent adds to its delay at random (`Random(150)`).
+const IMPACT_SPREAD_MS: i32 = 150;
+
 impl Functions<'_> {
     pub(crate) fn set_projectile_impact_event(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetProjectileImpactEvent (0x00661E50, DAOLib dev/script_commands/objects.md): a
@@ -53,11 +59,11 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
-        let delay = delay.wrapping_add(self.random(150));
+        let delay = delay.wrapping_add(self.random(IMPACT_SPREAD_MS));
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
         if self.game.world.get(me).is_some() {
-            let mut e = EventData::new(1066);
+            let mut e = EventData::new(INDIVIDUAL_IMPACT);
             (e.creator, e.target) = (me, me);
             e.data.set_ints(vec![ability]);
             e.data.set_objects(vec![caster, target, l.area]);

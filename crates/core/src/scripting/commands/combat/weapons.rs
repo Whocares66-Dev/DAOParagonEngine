@@ -5,7 +5,7 @@ use crate::game::combat::script_commands::WEAPON_DEFAULT;
 use crate::game::items;
 use crate::game::items::equipment;
 use crate::scripting::commands::Functions;
-use crate::scripting::commands::names::GET_WEAPON_ARMOR_PENETRATION;
+use crate::scripting::commands::names::{GET_WEAPON_ARMOR_PENETRATION, GET_WEAPON_BASE_DAMAGE};
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
 
@@ -46,9 +46,9 @@ impl Functions<'_> {
         let valid =
             combat::is_creature(self.game.world, o) && target.is_none_or(|t| combat::is_creature(self.game.world, t));
         m.push(match (command, valid) {
-            (699, false) => Value::Int(-1),
+            (GET_WEAPON_BASE_DAMAGE, false) => Value::Int(-1),
             (_, false) => Value::Float(WEAPON_DEFAULT),
-            (699, true) => {
+            (GET_WEAPON_BASE_DAMAGE, true) => {
                 Value::Int(equipment::weapon_column(self.game.world, self.game.tables(), o, main_hand, command) as i32)
             }
             _ => Value::Float(equipment::weapon_column(

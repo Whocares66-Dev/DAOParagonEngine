@@ -12,8 +12,8 @@ use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
     EFFECT_MODIFY_PROPERTY_HOSTILE, GET_EFFECT_ABILITY_ID, GET_EFFECT_ANIMATION, GET_EFFECT_CREATOR,
     GET_EFFECT_DURATION_TYPE, GET_EFFECT_FLAGS, GET_EFFECT_FLOAT, GET_EFFECT_INTEGER, GET_EFFECT_OBJECT,
-    GET_EFFECT_TYPE, SET_EFFECT_CREATOR, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER, SET_EFFECT_ENGINE_VECTOR,
-    SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT,
+    GET_EFFECT_TYPE, SET_EFFECT_ABILITY_ID, SET_EFFECT_CREATOR, SET_EFFECT_ENGINE_FLOAT, SET_EFFECT_ENGINE_INTEGER,
+    SET_EFFECT_ENGINE_VECTOR, SET_EFFECT_FLAGS, SET_EFFECT_FLOAT, SET_EFFECT_INTEGER, SET_EFFECT_OBJECT,
 };
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
@@ -25,10 +25,7 @@ impl Functions<'_> {
         let kind = m.pop_int()?;
         // The creator is the caller's id only where it is a game object, an area of effect's replaced by its own
         // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
-        let creator = match self.game.world.get(m.caller) {
-            None => OBJECT_INVALID,
-            Some(_) => self.game.world.aoe(m.caller).map_or(m.caller, |a| a.creator),
-        };
+        let creator = script_commands::self_creator(self.game.world, m);
         let e = record::new_effect(self.game.world, self.game.tables, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
         let v = script_commands::effect_value(e);
         m.push(v);
@@ -50,9 +47,9 @@ impl Functions<'_> {
             return Ok(());
         };
         match (command, value) {
-            (613, Value::Object(o)) => e.creator = o,
-            (621, Value::Int(v)) => e.ability = v,
-            (609, Value::Int(v)) => e.flags = v,
+            (SET_EFFECT_CREATOR, Value::Object(o)) => e.creator = o,
+            (SET_EFFECT_ABILITY_ID, Value::Int(v)) => e.ability = v,
+            (SET_EFFECT_FLAGS, Value::Int(v)) => e.flags = v,
             (_, Value::Int(v)) => e.animation = v,
             _ => unreachable!("popped as the command wants"),
         }

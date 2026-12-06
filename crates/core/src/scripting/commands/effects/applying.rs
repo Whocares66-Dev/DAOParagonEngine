@@ -1,6 +1,7 @@
 //! The script commands' handlers that apply, remove and list the effects an object holds, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::ai_slice;
+use crate::game::combat::is_creature;
 use crate::game::effects::life;
 use crate::game::effects::modify_property;
 use crate::game::effects::queries;
@@ -19,6 +20,13 @@ use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::tables::effects;
 use crate::world::state::object::ObjectType;
+
+/// The type word of an effect array: the element type 3 (an effect) plus 0x50 (`ScriptArray::ScriptArray` 0x00A2E689).
+const EFFECTS: u8 = 0x53;
+
+/// The injuries' abilities: `EffectMatcher::AbilityIsInjury` (0x00651850) takes an ability above 500000 and below
+/// 0x7A184.
+const INJURIES: std::ops::RangeInclusive<i32> = 500_001..=500_099;
 
 impl Functions<'_> {
     pub(crate) fn engine_apply_effect_on_object(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
@@ -128,10 +136,8 @@ impl Functions<'_> {
     }
 
     pub(crate) fn remove_all_effects(&mut self, m: &mut Machine) -> Result<(), String> {
-        // RemoveAllEffects (0x00673AB0, effect_access.md; `EffectMatcher::AbilityIsInjury` 0x00651850 is an ability above 500000 and below 0x7A184, `IgnoreDeathIs` 0x00651830 the effect's IgnoreDeath against the asked value): bIgnoreInjuries leaves the
-        // injuries (abilities 500001 to 500099, `EffectMatcher::AbilityIsInjury` 0x00651850: above 500000 and below
-        // 0x7A184); bDeath takes only the types whose
-        // effects.gda IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830 over `CGameEffect::GetIgnoreDeath`
+        // RemoveAllEffects (0x00673AB0, effect_access.md): bIgnoreInjuries leaves the injuries ([`INJURIES`]); bDeath
+        // takes only the types whose effects.gda IgnoreDeath is 0 (`EffectMatcher::IgnoreDeathIs` 0x00651830 over `CGameEffect::GetIgnoreDeath`
         // 0x00A653A0, [`effects::ignore_death`]).
         let target = m.pop_object()?;
         let ignore_injuries = m.pop_int()? != 0;
@@ -139,7 +145,7 @@ impl Functions<'_> {
         let tables = self.game.tables();
         let ignores_death = |kind: i32| effects::ignore_death(tables, kind) != 0;
         life::remove_effects_where(&mut self.game, target, |e| {
-            !(ignore_injuries && (500_001..=500_099).contains(&e.ability)) && !(death && ignores_death(e.kind))
+            !(ignore_injuries && INJURIES.contains(&e.ability)) && !(death && ignores_death(e.kind))
         });
         Ok(())
     }
@@ -212,7 +218,7 @@ impl Functions<'_> {
             .into_iter()
             .map(crate::game::effects::script_commands::effect_value)
             .collect();
-        m.push(Value::array(0x53, handles));
+        m.push(Value::array(EFFECTS, handles));
         Ok(())
     }
 
@@ -224,7 +230,7 @@ impl Functions<'_> {
         let (object, flag, _) = Self::pop_object_property(m, args)?; // CALL 0x00A2F6D0 at 0x00668A2E
         let require_flag3 = flag > 0; // CALL 0x00A2F3C0 at 0x00668A5F
         let world = &*self.game.world;
-        let dying = world.get(object).is_some_and(|o| o.kind == ObjectType::Creature)
+        let dying = is_creature(world, object)
             && world
                 .effects(object)
                 .is_some_and(|e| has_top_death_effect(e, require_flag3)); // CALL 0x0079F4A0 at 0x00668B90
@@ -282,12 +288,9 @@ impl Functions<'_> {
         // any other effect, or an OBJECT_SELF not a creature, is ignored (0x0066B3C0,
         // effect_access.md). Validity is not checked; twice applied is twice added.
         let e = crate::game::effects::script_commands::pop_effect(m)?;
-        let creature = self
-            .game
-            .world
-            .get(m.caller)
-            .is_some_and(|o| o.kind == ObjectType::Creature);
-        if creature && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY) {
+        if is_creature(self.game.world, m.caller)
+            && (e.kind == TYPE_MODIFY_PROPERTY || e.kind == TYPE_DECREASE_PROPERTY)
+        {
             let sign = if command == REMOVE_EFFECT_MODIFY_PROPERTY {
                 -1.0
             } else {
@@ -327,13 +330,7 @@ impl Functions<'_> {
         // (`FloatyRequest::Damage`).
         let damager = m.pop_object()?;
         let target = m.pop_object()?;
-        let creature = |o: u32| {
-            self.game
-                .world
-                .get(o)
-                .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        };
-        if creature(damager) && creature(target) {
+        if is_creature(self.game.world, damager) && is_creature(self.game.world, target) {
             self.game
                 .world
                 .interface_mut()
@@ -380,7 +377,7 @@ impl Functions<'_> {
                 .into_iter()
                 .map(crate::game::effects::script_commands::effect_value)
                 .collect();
-            m.push(Value::array(0x53, handles));
+            m.push(Value::array(EFFECTS, handles));
         } else {
             m.push(Value::Int((!found.is_empty()).into()));
         }

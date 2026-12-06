@@ -155,7 +155,7 @@ impl Functions<'_> {
         // The modifiers are kept, ids of 1000 and up untouched; no event, no notice. A creature alone.
         let (o, _) = Self::pop_object_property_value(m, args)?;
         properties::read_property_tables(self.game.world, self.game.tables());
-        if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature)
+        if combat::is_creature(self.game.world, o)
             && let Some(p) = self.game.world.properties_mut(o)
         {
             p.reset_to_defaults();

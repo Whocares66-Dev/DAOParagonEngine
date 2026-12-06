@@ -90,11 +90,7 @@ impl Functions<'_> {
         // turning in place, whatever drives it, not only a move command. The host keeps those creatures in
         // `World::moving` as its walkers move.
         let o = m.pop_object()?;
-        let moving = self
-            .game
-            .world
-            .get(o)
-            .is_some_and(|c| c.kind == ObjectType::Creature && self.game.world.moving(o));
+        let moving = combat::is_creature(self.game.world, o) && self.game.world.moving(o);
         m.push(Value::Int(moving.into()));
         Ok(())
     }

@@ -21,8 +21,8 @@ impl Functions<'_> {
     pub(crate) fn is_perceiving(&mut self, m: &mut Machine) -> Result<(), String> {
         let a = m.pop_object()?;
         let b = m.pop_object()?;
-        let creature = |id| self.game.world.get(id).is_some_and(|o| o.kind == ObjectType::Creature);
-        let yes = creature(a) && combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
+        let yes = combat::is_creature(self.game.world, a)
+            && combat::creature_data(self.game.world, a).is_some_and(|c| c.perception.perceives(b));
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -32,8 +32,7 @@ impl Functions<'_> {
         // any hostile in the creature's perception list; FALSE for anything not a
         // creature.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let yes = creature && perception::perceives_hostiles(self.game.world, o);
+        let yes = combat::is_creature(self.game.world, o) && perception::perceives_hostiles(self.game.world, o);
         m.push(Value::Int(yes.into()));
         Ok(())
     }
@@ -43,8 +42,7 @@ impl Functions<'_> {
         // gate (FALSE unless it is a creature); the answer is the active party's, whoever
         // asks: any member perceiving a hostile. The pool outside the party is not asked.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let creature = self.game.world.get(o).is_some_and(|x| x.kind == ObjectType::Creature);
-        let yes = creature
+        let yes = combat::is_creature(self.game.world, o)
             && membership::members(self.game.world)
                 .into_iter()
                 .any(|p| perception::perceives_hostiles(self.game.world, p));

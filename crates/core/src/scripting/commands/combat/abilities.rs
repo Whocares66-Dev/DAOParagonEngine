@@ -39,7 +39,7 @@ impl Functions<'_> {
         let seconds = m.pop_float()?;
         // The tag for 4 or more arguments alone, else the empty string (`CMP argc,4 / JL` at 0x0066A1E6).
         let tag = if args >= 4 { m.pop_string()? } else { Arc::from("") };
-        if self.game.world.get(o).is_some_and(|c| c.kind == ObjectType::Creature)
+        if combat::is_creature(self.game.world, o)
             && let Some(c) = self.game.world.abilities_mut(o)
         {
             c.cooldowns_mut().set(ability, &tag, seconds);
