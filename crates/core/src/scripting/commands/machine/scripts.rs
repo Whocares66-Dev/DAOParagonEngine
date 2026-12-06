@@ -1,4 +1,5 @@
-//! The machine's own script commands' handlers (Deprecated_ExecuteScript, Random, IsPackageLoaded, RequestTarget), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The machine's own script commands' handlers (Deprecated_ExecuteScript, Random, IsPackageLoaded, RequestTarget), each
+//! a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::delivery;
@@ -19,12 +20,12 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // COMMAND_REQUESTTARGET (`ScriptCommand::REQUESTTARGET` 0x00664840; its only caller is vgk400ar_siege_ext_a, twice): pops an int
-    // (the target-type mask), two floats (the first the aim's radius; the second unused by `BeginScriptTargeting`), an int
-    // (the event number), an object (the event's recipient) and, with more than four arguments, a string. In the explore
-    // (0) or combat (1) mode alone (0x00664933; not the conversation mode) it begins the script aim
-    // (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller; the host begins it from the
-    // request. The command pushes nothing.
+    // COMMAND_REQUESTTARGET (`ScriptCommand::REQUESTTARGET` 0x00664840; its only caller is vgk400ar_siege_ext_a,
+    // twice): pops an int (the target-type mask), two floats (the first the aim's radius; the second unused by
+    // `BeginScriptTargeting`), an int (the event number), an object (the event's recipient) and, with more than four
+    // arguments, a string. In the explore (0) or combat (1) mode alone (0x00664933; not the conversation mode) it
+    // begins the script aim (`GameModeExplore::BeginScriptTargeting` 0x0070BB70) with OBJECT_SELF as the caller; the
+    // host begins it from the request. The command pushes nothing.
     pub(in crate::scripting::commands) fn request_target(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let target_type = m.pop_int()?;
         let radius = m.pop_float()?;
@@ -78,8 +79,8 @@ impl Functions<'_> {
             machine.run(&script, inner)
         });
         // EXECUTESCRIPT drops RunScript's answer (the CALL at 0x00653EA8, EAX unread before `XOR EAX,EAX` at
-        // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is a note for the host's log, as an
-        // event script's is (`run_event_script`).
+        // 0x00653ECC): a script that aborts ends alone, and the caller goes on. Its error is a note for the host's log,
+        // as an event script's is (`run_event_script`).
         if let Err(e) = result {
             self.game.note(format!("Deprecated_ExecuteScript {name}: {e}"));
         }

@@ -29,24 +29,24 @@ pub struct EventData {
     pub creator: u32,
     pub target: u32,
     /// Its arguments by index: the event's base class, the exe's `CDataArrays` (`CScriptEvent::CScriptEvent` 0x0069BAC0
-    /// constructs it first). A location's place is a vector (`SetEventLocation` 0x006585F0, `SetVector`), which is all of
-    /// a location `GetEventLocation` (0x00658470) reads, the area being the creator's as it asks. Its flags no script
-    /// command reads or writes (two raise sites set flag 0); a save writes every list (`CScriptEvent::WriteToSave`
-    /// 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60).
+    /// constructs it first). A location's place is a vector (`SetEventLocation` 0x006585F0, `SetVector`), which is all
+    /// of a location `GetEventLocation` (0x00658470) reads, the area being the creator's as it asks. Its flags no
+    /// script command reads or writes (two raise sites set flag 0); a save writes every list
+    /// (`CScriptEvent::WriteToSave` 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60).
     pub data: crate::game::data_arrays::DataArrays,
     pub resources: Vec<String>,
     /// Its effects: an APPLY_EFFECT or REMOVE_EFFECT event's effect is effect 0
     /// (`GetCurrentEffect`, effects.rs).
     pub effects: Vec<crate::game::effects::EffectData>,
-    /// The engine's own event id (`SavegameEventID`) where the event is one the engine's handler takes and no script runs,
-    /// kept so the save writes the event back as it was read (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24 with their
-    /// data, every other type its five base fields; `AIMaster::WriteEventQueue` 0x0064A9D0 writes each queued event whatever
-    /// its id). Two kinds: a plain engine event a save held (`EBAS`, no data: `kind` is its id and `creator` its caller,
-    /// `CAIEvent::ReadBaseFromSave` 0x0079BF60; `World::restore_plain_event`), and 24, a save's script-event record (SCE1)
-    /// that `CCCreature::EventHandler` (0x006A25C0) places a creature by (`World::restore_location_event`), which keeps its
-    /// data. None for a script event (handler id 10). It runs no script, but for 0x1D
-    /// ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's event type and which runs the script its string
-    /// 0 names ([`event_handler_runs_named_script`]).
+    /// The engine's own event id (`SavegameEventID`) where the event is one the engine's handler takes and no script
+    /// runs, kept so the save writes the event back as it was read (`CAIEvent::WriteToSave` 0x0079BF10: types 10 and 24
+    /// with their data, every other type its five base fields; `AIMaster::WriteEventQueue` 0x0064A9D0 writes each
+    /// queued event whatever its id). Two kinds: a plain engine event a save held (`EBAS`, no data: `kind` is its id
+    /// and `creator` its caller, `CAIEvent::ReadBaseFromSave` 0x0079BF60; `World::restore_plain_event`), and 24, a
+    /// save's script-event record (SCE1) that `CCCreature::EventHandler` (0x006A25C0) places a creature by
+    /// (`World::restore_location_event`), which keeps its data. None for a script event (handler id 10). It runs no
+    /// script, but for 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`]), whose `kind` is the script's
+    /// event type and which runs the script its string 0 names ([`event_handler_runs_named_script`]).
     pub plain: Option<i32>,
 }
 
@@ -110,8 +110,9 @@ pub fn run_event(
     target: u32,
     event: EventData,
 ) -> Result<(), Error> {
-    // `DeliverEventScript` (0x006985F0) keeps the event on the object for its script (`MOV [EBP+0x2A8], ECX`, 0x00698669) and puts
-    // back the one it had after (0x00698828); `GetCurrentEvent` reads the running object's own (0x0065825F).
+    // `DeliverEventScript` (0x006985F0) keeps the event on the object for its script (`MOV [EBP+0x2A8], ECX`,
+    // 0x00698669) and puts back the one it had after (0x00698828); `GetCurrentEvent` reads the running object's own
+    // (0x0065825F).
     let held = functions
         .game
         .world
@@ -135,9 +136,9 @@ pub const LISTENER: i32 = 21;
 /// The table of the engine's events, engineevents.gda (m2da_base 114): a script by event type.
 const ENGINE_EVENTS: i32 = 114;
 
-/// Whether an object has switched an event type off (`EnablevEvent`: the gate 0x00698490 over its
-/// disabled set, DAOLib dev/script_commands/events.md). The module's own is the same set at +0x178 (`CCModule::IsEventEnabled`
-/// 0x005FFE90: enabled when the type is not in it; `SetEventEnabled` 0x00601610, whose second argument is `bEnable`, inserts the
+/// Whether an object has switched an event type off (`EnablevEvent`: the gate 0x00698490 over its disabled set, DAOLib
+/// dev/script_commands/events.md). The module's own is the same set at +0x178 (`CCModule::IsEventEnabled` 0x005FFE90:
+/// enabled when the type is not in it; `SetEventEnabled` 0x00601610, whose second argument is `bEnable`, inserts the
 /// type when it is 0 and erases it otherwise, as 0x00600E40 and 0x006010C0 do for the object's).
 pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
     world
@@ -145,12 +146,11 @@ pub(crate) fn gated(world: &World, object: u32, kind: i32) -> bool {
         .is_some_and(|o| o.disabled_events.contains(&kind))
 }
 
-/// The script `RunEventScript` (0x00698960, events.md) runs an event with on an object:
-/// engineevents.gda's Script at the row whose ID is the event type where it names one (the shipped
-/// table sends 33 to 36 and 65, APPLY_EFFECT to COMMAND_COMPLETE and ITEM_ONHIT, to rules_core
-/// whatever the object's script); else the event's own (`own`: the wstring at the event's +0x2C, which
-/// `DELAYEVENT` 0x00657F30 sets from its scriptname argument at 0x00658020; used when its length, +0x40, is not 0); else the
-/// object's (+0x26C). Empty for none.
+/// The script `RunEventScript` (0x00698960, events.md) runs an event with on an object: engineevents.gda's Script at
+/// the row whose ID is the event type where it names one (the shipped table sends 33 to 36 and 65, APPLY_EFFECT to
+/// COMMAND_COMPLETE and ITEM_ONHIT, to rules_core whatever the object's script); else the event's own (`own`: the
+/// wstring at the event's +0x2C, which `DELAYEVENT` 0x00657F30 sets from its scriptname argument at 0x00658020; used
+/// when its length, +0x40, is not 0); else the object's (+0x26C). Empty for none.
 pub(crate) fn event_script(
     world: &World,
     data: Option<&dyn Data>,
@@ -182,7 +182,8 @@ pub fn dispatch(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn 
     dispatch_within(world, scripts, data, None)
 }
 
-/// `AIMaster::UpdateState::s_unboundedQueueLength` (0x00C0137C): above this many queued events the drain takes them all.
+/// `AIMaster::UpdateState::s_unboundedQueueLength` (0x00C0137C): above this many queued events the drain takes them
+/// all.
 const UNBOUNDED_QUEUE_LENGTH: usize = 500;
 /// `s_eventsPerBudgetStep` (0x00C01380), the divisor at 0x0064AE65 in `AIMaster::UpdateState` (0x0064AE30): the budget
 /// grows for each 10 events queued.
@@ -197,16 +198,17 @@ const BUDGET_BASE_US: i64 = 1000;
 const MOST_EVENTS_A_DISPATCH: usize = 10_000;
 
 /// The frame's drain of the AI events, `AIMaster::Update` (0x0064AF00) -> `AIMaster::UpdateState` (0x0064AE30), as
-/// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n` the
-/// events queued as it begins. The first event always runs; before each next one the slice's clock
-/// (`Clock::Microseconds`, [`crate::ai::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since it
-/// began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area load's
-/// own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
+/// `World_Update` (0x0064B010) runs it: [`dispatch`] within a time budget of `1000 + 100 x (n / 10)` microseconds, `n`
+/// the events queued as it begins. The first event always runs; before each next one the slice's clock
+/// (`Clock::Microseconds`, [`crate::ai::ai_slice::SliceState::now_us`]) is read and the drain stops once the time since
+/// it began is strictly past the budget: the rest wait for the next frame. No budget in the loading mode (9, the area
+/// load's own world update) or with more than 500 queued, nor in a world whose frame the host does not run (a test).
 ///
 /// The drain is made only where the exe's frame makes it ([`frame_drains`]): every queued event waits while the world
 /// clocks are stopped or the mode does not run the world, and such a frame delivers nothing from the queue. A delivery
-/// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue ([`World::deliver_now`]);
-/// what the deliveries at once since the last call ran and printed is handed back with this call's own.
+/// at once (`AIMaster::DeliverNow` 0x0064AD80) is not part of the drain and never on the queue
+/// ([`World::deliver_now`]); what the deliveries at once since the last call ran and printed is handed back with this
+/// call's own.
 pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let mode = world.game_mode_controller().mode();
     let stopped = world.world_clocks_stopped();
@@ -215,7 +217,8 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
         return world.take_delivered_now();
     }
     // 0x0064AE33 `CMP byte [ESP+0x18], 0; JZ` (the mode-9 call and character creation's are unbudgeted); 0x0064AE4A
-    // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 + 1000`.
+    // `CMP EAX, [0x00C0137C]; JBE` (more than 500 queued: unbudgeted); 0x0064AE65-0x0064AE76 the budget `n / 10 * 100 +
+    // 1000`.
     let n = world.queue_len();
     let budgeted = world.slice().has_pass()
         && !matches!(mode, crate::gui::GameMode::Loading | crate::gui::GameMode::CharGen)
@@ -235,18 +238,20 @@ pub fn dispatch_budgeted(world: &mut World, scripts: &mut dyn Scripts, data: Opt
 }
 
 /// Whether a frame in `mode` drains the AI events, by who calls `AIMaster::Update` (0x0064AF00) in the exe's frame:
-/// - a mode that runs the world (its slot +0x48 true, [`crate::gui::GameMode::runs_world`]): `GameModeController::Update`
-///   (0x00641F90, the slot asked at 0x00641FA8) calls `World_Update` (0x0064B010), which returns at once while the app's
-///   stopped byte (+0x100) is set (0x0064B01C, `JNZ` 0x0064B027) and else drains (0x0064B047). `stopped` is that byte
-///   (`CClientExoApp::SetWorldClocksStopped` 0x005D5540, set by the game's pause and by a cutscene's enter alike);
-/// - character creation: its slot is false, and `GameModeCharGen::Update` (0x007193C0) calls `AIMaster::Update(0)` itself
-///   every frame, with no test of the byte;
-/// - the loading mode: its slot is false, and the area load steps call the drain themselves (`GameModeLoading::AreaLoadSteps`
-///   0x006C8EF0, steps 4, 5 and 8), which the host's frame stands for here while the mode is at those steps (`area_steps`),
-///   a cutscene's hold (`held`) alone stopping it. Before them a load's routine drains only where it says so itself (the
-///   list swap's EXIT, [`controlled_exits_area`]), so a load taken this frame delivers nothing of the world it leaves;
-/// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse` 0x005C5E80), and
-///   no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
+/// - a mode that runs the world (its slot +0x48 true, [`crate::gui::GameMode::runs_world`]):
+///   `GameModeController::Update` (0x00641F90, the slot asked at 0x00641FA8) calls `World_Update` (0x0064B010), which
+///   returns at once while the app's stopped byte (+0x100) is set (0x0064B01C, `JNZ` 0x0064B027) and else drains
+///   (0x0064B047). `stopped` is that byte (`CClientExoApp::SetWorldClocksStopped` 0x005D5540, set by the game's pause
+///   and by a cutscene's enter alike);
+/// - character creation: its slot is false, and `GameModeCharGen::Update` (0x007193C0) calls `AIMaster::Update(0)`
+///   itself every frame, with no test of the byte;
+/// - the loading mode: its slot is false, and the area load steps call the drain themselves
+///   (`GameModeLoading::AreaLoadSteps` 0x006C8EF0, steps 4, 5 and 8), which the host's frame stands for here while the
+///   mode is at those steps (`area_steps`), a cutscene's hold (`held`) alone stopping it. Before them a load's routine
+///   drains only where it says so itself (the list swap's EXIT, [`controlled_exits_area`]), so a load taken this frame
+///   delivers nothing of the world it leaves;
+/// - any other mode (a cutscene, a movie, the party picker, the fixed camera: slot +0x48 `Stub::ReturnFalse`
+///   0x005C5E80), and no mode at all (`JZ` 0x00641FA4): nothing calls it, and the events wait for a mode that does.
 pub fn frame_drains(mode: crate::gui::GameMode, stopped: bool, held: bool, area_steps: bool) -> bool {
     match mode {
         crate::gui::GameMode::CharGen => true,
@@ -265,16 +270,16 @@ fn dispatch_within(
     let mut done = Dispatched::default();
     // Bounded, so a script that signals itself each time cannot hold the frame.
     for taken in 0..MOST_EVENTS_A_DISPATCH {
-        // 0x0064AEA0-0x0064AEA9: no test for the first event (BL) or an unbounded drain; 0x0064AEAB `CALL Clock::Microseconds`,
-        // 0x0064AEBE `CMP EAX, EDI; JA 0x0064AEF0` (strictly past the budget: return).
+        // 0x0064AEA0-0x0064AEA9: no test for the first event (BL) or an unbounded drain; 0x0064AEAB `CALL
+        // Clock::Microseconds`, 0x0064AEBE `CMP EAX, EDI; JA 0x0064AEF0` (strictly past the budget: return).
         if taken > 0
             && let Some((start, us)) = budget
             && world.slice().now_us() - start > us
         {
             break;
         }
-        // 0x0064AEC4 `PopEvent`, 0x0064AED4 `ProcessEvent`: the front, whatever its kind, each one a turn of the loop the
-        // budget's test above stood before.
+        // 0x0064AEC4 `PopEvent`, 0x0064AED4 `ProcessEvent`: the front, whatever its kind, each one a turn of the loop
+        // the budget's test above stood before.
         let (target, queued) = match world.next_due_event() {
             None => break,
             Some(crate::world::state::ai_master::Due::Handled) => continue,
@@ -282,7 +287,8 @@ fn dispatch_within(
                 let mut functions = crate::scripting::delivery::functions(world);
                 functions.game.scripts = Some(&mut *scripts);
                 functions.game.tables = data;
-                aoe::area_of_effect_destroy_event(&mut functions.game, aoe); // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                // CCAreaOfEffectObject::EventHandler, 0x007E4A50
+                aoe::area_of_effect_destroy_event(&mut functions.game, aoe);
                 done.log.append(&mut functions.game.take_printed());
                 continue;
             }
@@ -301,8 +307,9 @@ fn dispatch_within(
             world.queue_to(target, queued); // a queued event still (AddEventDeltaTime at 0x006C9320)
             continue;
         }
-        // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world update
-        // and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their creatures.
+        // Step 5 goes on with `CreatePoolCreatures` for the controlled creature's area (0x006C9186, after the world
+        // update and the list's scripts): the pools its scripts opened (`CreatePool`, loading mode only) get their
+        // creatures.
         if matches!(kind, 39 | 43) && std::mem::take(&mut world.pools_due) {
             let area = world
                 .object(selection::controlled(world.party_state()))
@@ -328,10 +335,10 @@ fn dispatch_within(
 }
 
 /// The head of an object's step (`CCObject::StepCommands` 0x0073D320, the last call of `CCCreature::Update` at
-/// 0x006BE958; `AIMaster::UpdateObjects` 0x0064B010 runs the steps after the drain, 0x0064AF00): a current command whose
-/// sub-actions a past step finished (`World::complete` with success) and that nothing has cleared since is ended with
-/// `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377): COMMAND_SUCCESSFUL, and, immediate, its COMMAND_COMPLETE run on the
-/// object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1;
+/// 0x006BE958; `AIMaster::UpdateObjects` 0x0064B010 runs the steps after the drain, 0x0064AF00): a current command
+/// whose sub-actions a past step finished (`World::complete` with success) and that nothing has cleared since is ended
+/// with `ClearCurrentCommand(1, 1, 1, 0)` (0x0073D377): COMMAND_SUCCESSFUL, and, immediate, its COMMAND_COMPLETE run on
+/// the object's script inside the end (0x00743DD0: `RunEventScript` 0x00698960 where the end's +0x4C is 1;
 /// [`World::deliver_now`]), so what the handler queues is started by the same step (`StartNextCommand` 0x0073C7D0
 /// follows the end, 0x0073D38B; here the host's runner, later in the frame). An object of no step (inactive, a held
 /// update) keeps its command (`World::take_finished`). One object's head, at its turn in the world pass (the levels 4
@@ -343,8 +350,8 @@ pub fn end_finished_command(world: &mut World, tables: &dyn Data, id: u32) {
     world.command_ended(tables, id, &command, crate::game::commands::SUCCESSFUL, true);
 }
 
-/// [`end_finished_command`] for every object in the pass's order so far, then the rest by id: what a test runs in place of
-/// the whole loop ([`crate::world_update`]).
+/// [`end_finished_command`] for every object in the pass's order so far, then the rest by id: what a test runs in place
+/// of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
     for id in world.update_order() {
@@ -352,22 +359,24 @@ pub(crate) fn end_finished_commands(world: &mut World, tables: &dyn Data) {
     }
 }
 
-/// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area left,
-/// the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s, 0x0069D2E0 at
-/// 0x0068B0F7..0x0068B115: the field `GetControlledCreatureId` 0x005D5CA0 reads, `party::controlled`; not the hero,
-/// party+0x1F8), through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`). Both kinds of transition reach it:
-/// - to another area list: the swap's first step (`GameModeLoading` state 4's 0x006C8800, state 1) takes each creature of the
-///   party out of its area (0x006C8720, slot 0xFC), and its `AIMaster::Update` delivers the EXIT before the area is saved;
-/// - within the list (state 5's 0x006C8420, step 0xD): the arrival (0x006C73C0) adds each party creature to the new area
-///   through slot 0xF8 (`CCCreature` 0x006B6BC0 -> `CCObject::SetLocation` 0x00696F90), which, the creature's area being
-///   another, first takes it out of it through slot 0xFC (`CCCreature::RemoveFromArea` 0x006B6E60 ->
-///   `CCObject::RemoveFromArea` 0x00697060 -> 0x0068B050), and then adds it (`CCArea::AddObject` 0x0068BF90, which queues
-///   ENTER (8) to the new area the same way): EXIT then ENTER.
+/// The party leaves its area for another: `CCArea::RemoveObject` (0x0068B050) queues `EVENT_TYPE_EXIT` (9) to the area
+/// left, the creature its creator, for the controlled creature and it alone (its id against `[[app+0xD0]+0x5C]`'s,
+/// 0x0069D2E0 at 0x0068B0F7..0x0068B115: the field `GetControlledCreatureId` 0x005D5CA0 reads, `party::controlled`; not
+/// the hero, party+0x1F8), through the area's disabled-set gate (0x006800F0, `deliver`'s `gated`). Both kinds of
+/// transition reach it:
+/// - to another area list: the swap's first step (`GameModeLoading` state 4's 0x006C8800, state 1) takes each creature
+///   of the party out of its area (0x006C8720, slot 0xFC), and its `AIMaster::Update` delivers the EXIT before the area
+///   is saved;
+/// - within the list (state 5's 0x006C8420, step 0xD): the arrival (0x006C73C0) adds each party creature to the new
+///   area through slot 0xF8 (`CCCreature` 0x006B6BC0 -> `CCObject::SetLocation` 0x00696F90), which, the creature's area
+///   being another, first takes it out of it through slot 0xFC (`CCCreature::RemoveFromArea` 0x006B6E60 ->
+///   `CCObject::RemoveFromArea` 0x00697060 -> 0x0068B050), and then adds it (`CCArea::AddObject` 0x0068BF90, which
+///   queues ENTER (8) to the new area the same way): EXIT then ENTER.
 ///
-/// Paragon lets the area left go as it writes it (`savegame::leave_areas`), where the engine keeps an area of the list in
-/// memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`) clears
-/// `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of nothing. Read
-/// 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
+/// Paragon lets the area left go as it writes it (`savegame::leave_areas`), where the engine keeps an area of the list
+/// in memory, so the EXIT is delivered here, before that, in both cases. The camp's script (`cam000ar_all_camps`)
+/// clears `MAIN_PLOT_GENERIC_PARTY_AT_CAMP` on it, the flag its ENTER set; the party's other creatures are told of
+/// nothing. Read 2026-10-25 in the GOG exe; the flag's clearing seen in Eluvian (camp, world map, forest).
 pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data: Option<&dyn Data>) -> Dispatched {
     let cleared = party_leaves_area(world);
     if !queue_controlled_exit(world) && !cleared {
@@ -376,13 +385,13 @@ pub fn controlled_exits_area(world: &mut World, scripts: &mut dyn Scripts, data:
     dispatch(world, scripts, data)
 }
 
-/// `GameModeLoading::RemovePartyFromArea` (0x006C8720): each creature of the party pool (party+0x244, walked in its order at
-/// 0x006C8794; the hero, always in it, and the members not in the active party too: `PlaceParty` 0x006C73C0 walks the same
-/// list on the other path) taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, at 0x006C87CD): for
-/// one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a transition's use, or
-/// any order under way, ends with the area left (#299: the use of the fort's stairs stood as the hero's command on the
-/// floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at 0x006C8752). Whether anything was
-/// cleared.
+/// `GameModeLoading::RemovePartyFromArea` (0x006C8720): each creature of the party pool (party+0x244, walked in its
+/// order at 0x006C8794; the hero, always in it, and the members not in the active party too: `PlaceParty` 0x006C73C0
+/// walks the same list on the other path) taken out of its area (slot 0xFC, `CCCreature::RemoveFromArea` 0x006B6E60, at
+/// 0x006C87CD): for one in an area (its slot 0xA0), `ForScript_ClearAllCommands(1, 0)` before the area's remove, so a
+/// transition's use, or any order under way, ends with the area left (#299: the use of the fort's stairs stood as the
+/// hero's command on the floor above). Nothing where the client has no party (`GetParty` 0x005D57C0, the JZ at
+/// 0x006C8752). Whether anything was cleared.
 fn party_leaves_area(world: &mut World) -> bool {
     if membership::get_party(world).is_none() {
         return false;
@@ -390,11 +399,12 @@ fn party_leaves_area(world: &mut World) -> bool {
     let mut cleared = false;
     for o in membership::pool(world) {
         cleared |= world.with_installed_tables(|f| {
-            // `CCCreature::RemoveFromArea` (0x006B6E60, slot 0xFC, from 0x006C8720) up to the items' effects: the barks, the
-            // path, the commands, the areas of effect.
+            // `CCCreature::RemoveFromArea` (0x006B6E60, slot 0xFC, from 0x006C8720) up to the items' effects: the
+            // barks, the path, the commands, the areas of effect.
             let cleared = script_commands::remove_from_area(&mut f.game, o);
             // Then the equipped items' effects taken off inside the same call, whether or not it was in an area
-            // (`SetEquippedItemsEffectsActive(false)`, the CALL at 0x006B6F44, after the physics controller's destruction).
+            // (`SetEquippedItemsEffectsActive(false)`, the CALL at 0x006B6F44, after the physics controller's
+            // destruction).
             suspend::set_equipped_items_effects_active(&mut f.game, o, false);
             cleared
         });
@@ -402,8 +412,9 @@ fn party_leaves_area(world: &mut World) -> bool {
     cleared
 }
 
-/// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false where
-/// nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests `CCObject::Area` first).
+/// `controlled_exits_area`'s EXIT: the area the controlled creature is in hears it ([`World::area_hears_exit`]); false
+/// where nobody is controlled (0x0069D2E0 null) or the controlled creature is in no area (0x00697060 tests
+/// `CCObject::Area` first).
 fn queue_controlled_exit(world: &mut World) -> bool {
     let controlled = selection::controlled(world.party_state());
     let Some(area) = world.place(controlled).map(|c| c.area) else {
@@ -450,9 +461,10 @@ pub(crate) fn deliver(
 ) {
     let kind = queued.event.kind;
     // ProcessEvent (0x0064A8C0) resolves the target by id (0x005D5840) and, if no object answers, frees the event
-    // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here. So is one for
-    // an object with no handler, neither a `CCObject` (its slot 0x18 cast, 0x0064A91D, answers none) nor an area (type 4,
-    // 0x0064A95F) nor the module (type 3): the party, a world map or a pin falls through to the same free (0x0064A9BF).
+    // silently (0x0064A9B5): an event for a destroyed object, or for one of an area let go, is dropped here. So is one
+    // for an object with no handler, neither a `CCObject` (its slot 0x18 cast, 0x0064A91D, answers none) nor an area
+    // (type 4, 0x0064A95F) nor the module (type 3): the party, a world map or a pin falls through to the same free
+    // (0x0064A9BF).
     if world.get(target).is_none_or(|o| !o.kind.has_script_state()) {
         return;
     }
@@ -460,13 +472,13 @@ pub(crate) fn deliver(
         event_handler_runs_named_script(world, scripts, data, done, target, queued.event);
         return;
     }
-    // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away (`RunAreaEventScript`
-    // 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the module's (`CCModule::EventHandler`
-    // 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes its +0x1F8 to `RunEventScript`
-    // 0x005FE840): engineevents.gda is not asked and the event's own script is passed over, there is no switched-off test, the
-    // event's target is left as it came, and no listeners are told after. Only `CCObject`'s delivery does those.
-    // The add-ins' scripts the module runs after its own (0x005FEB00's loop over +0x26C) are not run: add-ins last (the
-    // ledger's note for 0x005FEB00).
+    // An area's handler (`CCArea::EventHandler` 0x0067F180) runs the area's own script straight away
+    // (`RunAreaEventScript` 0x0067D6D0 passes the area's +0x38C to `CCArea::RunEventScript` 0x0067BFB0), and the
+    // module's (`CCModule::EventHandler` 0x005FF850) the module's own (`CCModule::RunEventScripts` 0x005FEB00 passes
+    // its +0x1F8 to `RunEventScript` 0x005FE840): engineevents.gda is not asked and the event's own script is passed
+    // over, there is no switched-off test, the event's target is left as it came, and no listeners are told after. Only
+    // `CCObject`'s delivery does those. The add-ins' scripts the module runs after its own (0x005FEB00's loop over
+    // +0x26C) are not run: add-ins last (the ledger's note for 0x005FEB00).
     let own_script_alone = world.get(target).is_some_and(|o| {
         matches!(
             o.kind,
@@ -492,21 +504,22 @@ pub(crate) fn deliver(
     }
 }
 
-/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`], `CMP EAX, 0x1d` at
-/// 0x00698B2D): the event becomes the object's current one (`MOV [ESI+0x2A8], EDI` at 0x00698B36) and the script its
-/// string 0 names (`CDataArrays::GetString(0)`, 0x00698BDD) is run on the object at once (`CVirtualMachine::RunScript`
-/// 0x00A31E70 at 0x00698BE9). `RunEventScript` (0x00698960) has no part in it: the object's switched-off types are not
-/// asked, engineevents.gda names no script for it, the event's target is left as queued and no listener is told. With no
-/// string 0, or an empty one, RunScript runs nothing (its name's length test, 0x00A31EA8).
+/// `CCObject::EventHandler` (0x00698A50), its case 0x1D ([`crate::world::state::ai_master::NAMED_SCRIPT_EVENT`], `CMP
+/// EAX, 0x1d` at 0x00698B2D): the event becomes the object's current one (`MOV [ESI+0x2A8], EDI` at 0x00698B36) and the
+/// script its string 0 names (`CDataArrays::GetString(0)`, 0x00698BDD) is run on the object at once
+/// (`CVirtualMachine::RunScript` 0x00A31E70 at 0x00698BE9). `RunEventScript` (0x00698960) has no part in it: the
+/// object's switched-off types are not asked, engineevents.gda names no script for it, the event's target is left as
+/// queued and no listener is told. With no string 0, or an empty one, RunScript runs nothing (its name's length test,
+/// 0x00A31EA8).
 ///
 /// The handler's other cases are elsewhere: the script event 10 (0x00698AFD) is the rest of [`deliver`], the destroy
 /// 0xB (0x00698B41) `world::destroy::deliver`. Left, each a case nothing here queues an event for (of
 /// `AIMaster::AddEventDeltaTime` 0x0064ACE0's callers, the exe's own pass 10, 0xB and 0x1D alone, but the two below):
 /// - 1 and 0x1C (0x00698A54, 0x00698A84), a stored script situation run (`RunScriptSituation` 0x00A320B0): queued by
-///   AssignFunction and DelayFunction (0x00653C90, 0x00653D20), commands no script of the game calls and this VM does not
-///   have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host fails;
+/// AssignFunction and DelayFunction (0x00653C90, 0x00653D20), commands no script of the game calls and this VM does not
+/// have, and by the client implementer's WaitFor and WaitUntil (0x006D3B70, 0x006D3BD0), which this host fails;
 /// - 3, 4, 5, 0xE and 2 (`Play`, `OnAnimationEvent`, `AddEffect`, `RemoveEffectById`, `RemoveFromArea`) and 8 and 0x13
-///   (the script of string 0 where object 0 is the caller, 0x00698BB5): no caller queues them.
+/// (the script of string 0 where object 0 is the caller, 0x00698BB5): no caller queues them.
 ///
 /// Left too: the exe does not put the object's earlier current event back (+0x2A8 keeps the pointer to an event
 /// `AIMaster::ProcessEvent` 0x0064A8C0 then frees); here it is put back as after any script ([`run_event`]).
@@ -524,14 +537,14 @@ pub(crate) fn event_handler_runs_named_script(
     run_logged(world, scripts, data, done, &name, object, event);
 }
 
-/// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each listener
-/// of its events of `kind` (`FindEventEntry` 0x00697350) is sent EVENT_TYPE_LISTENER with the object as its creator.
-/// The list is read again at each pass (0x0069880E) and the object's own LISTENER gate asked before each listener
-/// (0x00698724), so a listener's script that switches the type off on the object, or changes the list, is seen by the
-/// listeners after it. A listener that is no object is passed over (0x00698712). An object listener gets it as its own
-/// event (`RunEventScript`, so through this same delivery: its gate, its target set to it); an area or the module through
-/// its own script alone (`RunAreaEventScript` 0x0067D6D0, `CCModule::RunEventScripts`, its own script first), with no gate and no target set
-/// (0x006987A6, 0x006987D1).
+/// The listeners' part of `CCObject::DeliverEventScript` (0x006985F0) once the object's own script has run: each
+/// listener of its events of `kind` (`FindEventEntry` 0x00697350) is sent EVENT_TYPE_LISTENER with the object as its
+/// creator. The list is read again at each pass (0x0069880E) and the object's own LISTENER gate asked before each
+/// listener (0x00698724), so a listener's script that switches the type off on the object, or changes the list, is seen
+/// by the listeners after it. A listener that is no object is passed over (0x00698712). An object listener gets it as
+/// its own event (`RunEventScript`, so through this same delivery: its gate, its target set to it); an area or the
+/// module through its own script alone (`RunAreaEventScript` 0x0067D6D0, `CCModule::RunEventScripts`, its own script
+/// first), with no gate and no target set (0x006987A6, 0x006987D1).
 fn tell_listeners(
     world: &mut World,
     scripts: &mut dyn Scripts,
@@ -567,9 +580,9 @@ fn tell_listeners(
     }
 }
 
-/// The next listener of `object`'s events of `kind` to tell, from index `*next` of the list as it is now, moving `*next`
-/// on: none once the list is passed or the object has switched LISTENER off (0x00698724, asked before each listener). A
-/// listener that is no object is passed over (0x00698712).
+/// The next listener of `object`'s events of `kind` to tell, from index `*next` of the list as it is now, moving
+/// `*next` on: none once the list is passed or the object has switched LISTENER off (0x00698724, asked before each
+/// listener). A listener that is no object is passed over (0x00698712).
 pub(crate) fn next_listener(world: &World, object: u32, kind: i32, next: &mut usize) -> Option<u32> {
     loop {
         let listener = *world.listeners_of(object, kind).get(*next)?;
@@ -639,8 +652,8 @@ mod tests {
     }
 
     /// An area holding the controlled creature (the hero) and another creature whose AI level is stale, so that
-    /// `SetCurrent` (0x006880E0), which asks each of the area's objects its level, is seen. Answers the world, the area,
-    /// the hero, the other creature and the level the update gives it.
+    /// `SetCurrent` (0x006880E0), which asks each of the area's objects its level, is seen. Answers the world, the
+    /// area, the hero, the other creature and the level the update gives it.
     fn area_with_a_stale_level() -> (World, u32, u32, u32, i32) {
         let (mut world, area, hero) = hero_in_area();
         let other = world.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
@@ -660,8 +673,8 @@ mod tests {
     }
 
     /// `CCArea::RemoveObject` (0x0068B050): the controlled creature's removal also makes the area not current
-    /// (`SetCurrent(false)`, CALL 0x006880E0), which asks each of its objects its AI level again: a stale level of one is
-    /// put right.
+    /// (`SetCurrent(false)`, CALL 0x006880E0), which asks each of its objects its AI level again: a stale level of one
+    /// is put right.
     #[test]
     fn the_controlled_creature_leaving_asks_the_areas_objects_their_ai_level() {
         let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
@@ -676,7 +689,8 @@ mod tests {
     }
 
     /// RemoveObject: another object's removal, a creature not controlled or a placeable, queues no EXIT and leaves the
-    /// area current, its objects not asked their AI level (the id compared at 0x0068B115, JNZ to the return 0x0068B195).
+    /// area current, its objects not asked their AI level (the id compared at 0x0068B115, JNZ to the return
+    /// 0x0068B195).
     #[test]
     fn another_object_leaving_tells_the_area_nothing() {
         let (mut world, area, _, other, _) = area_with_a_stale_level();
@@ -749,8 +763,8 @@ mod tests {
         assert!(!world.has_queued(ENTER));
     }
 
-    /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on the
-    /// area's script now, and not at all where the area has switched the type off.
+    /// The controlled creature leaving its area (0x0068B050) is the one removal that tells the area: EXIT (9) run on
+    /// the area's script now, and not at all where the area has switched the type off.
     #[test]
     fn the_controlled_creature_leaving_its_area_exits_the_area() {
         let (mut world, area, hero) = hero_in_area();
@@ -770,11 +784,11 @@ mod tests {
         assert!(controlled_exits_area(&mut world, &mut rec(), None).ran.is_empty());
     }
 
-    /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER due
-    /// now, from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made current
-    /// after it (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level. The event's own creator is the
-    /// creature; its own target is left unset (the area is the queue entry's, and an area's delivery fills no target:
-    /// only `CCObject::DeliverEventScript` does, for a `CCObject`).
+    /// `CCArea::AddObject` (0x0068BF90): the controlled creature added with the flag 1 and ENTER enabled queues ENTER
+    /// due now, from the creature to the area (0x0068C0A4, 0x0068C0AB, the call at 0x0068C0C5), and the area is made
+    /// current after it (SetCurrent(true) at 0x0068C0CE): its objects are asked their AI level. The event's own creator
+    /// is the creature; its own target is left unset (the area is the queue entry's, and an area's delivery fills no
+    /// target: only `CCObject::DeliverEventScript` does, for a `CCObject`).
     #[test]
     fn the_controlled_creature_entering_queues_enter_and_makes_the_area_current() {
         let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
@@ -789,7 +803,8 @@ mod tests {
         );
     }
 
-    /// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made current.
+    /// AddObject: ENTER disabled in the area (0x0068C06F JNZ to 0x0068C0CA) queues no ENTER, but the area is made
+    /// current.
     #[test]
     fn an_area_with_enter_switched_off_is_still_made_current() {
         let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
@@ -803,8 +818,8 @@ mod tests {
         );
     }
 
-    /// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area enabling
-    /// it, but the area is made current.
+    /// AddObject: the flag not 1 (SetLocation's re-add, 0x0068C061 JNZ to 0x0068C0CA) queues no ENTER, the area
+    /// enabling it, but the area is made current.
     #[test]
     fn an_entry_without_the_arrival_flag_queues_no_enter() {
         let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
@@ -834,8 +849,8 @@ mod tests {
     }
 
     /// SetLocation with mode 1 (`SET_LOCATION_MODE_READD`) reaches AddObject with the flag 0 (`param_3 != 1`): the
-    /// controlled creature, in no area before (so no RemoveObject and its SetCurrent(false) run first), is added with no
-    /// ENTER and the area made current, its objects asked their level.
+    /// controlled creature, in no area before (so no RemoveObject and its SetCurrent(false) run first), is added with
+    /// no ENTER and the area made current, its objects asked their level.
     #[test]
     fn a_readd_makes_the_area_current_without_enter() {
         let (mut world, area, hero, other, fresh) = area_with_a_stale_level();
@@ -889,8 +904,8 @@ mod tests {
         assert!(world.has_queued(EXIT));
     }
 
-    /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1, 0)):
-    /// the use of a transition under way ends, the queue goes, a static command stays.
+    /// #299: a party creature taken out of its area has its commands cleared hard (0x006B6E60's ClearAllCommands(1,
+    /// 0)): the use of a transition under way ends, the queue goes, a static command stays.
     #[test]
     fn the_party_leaving_an_area_drops_its_orders() {
         let (mut world, _, hero) = hero_in_area();
@@ -931,8 +946,9 @@ mod tests {
         assert!(world.orders(f).unwrap().current.is_some());
     }
 
-    /// RemovePartyFromArea walks the party pool (party+0x244), not the active party: a follower AVAILABLE in the pool but
-    /// not in the party is taken out of its area (slot 0xFC at 0x006C87CD) as an active one is, its orders cleared hard.
+    /// RemovePartyFromArea walks the party pool (party+0x244), not the active party: a follower AVAILABLE in the pool
+    /// but not in the party is taken out of its area (slot 0xFC at 0x006C87CD) as an active one is, its orders cleared
+    /// hard.
     #[test]
     fn taking_the_party_out_takes_every_pool_member_out_of_its_area() {
         let (mut world, area, hero) = hero_in_area();
@@ -967,8 +983,8 @@ mod tests {
         assert_eq!(world.place(stranger).unwrap().area, area);
     }
 
-    /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only where
-    /// it has an area (slot 0xA0, 0x006B6EA6): its order stays.
+    /// A pool creature in no area goes through slot 0xFC too, but `CCCreature::RemoveFromArea` clears commands only
+    /// where it has an area (slot 0xA0, 0x006B6EA6): its order stays.
     #[test]
     fn taking_the_party_out_leaves_the_orders_of_a_member_in_no_area() {
         let (mut world, _, _) = hero_in_area();
@@ -979,8 +995,8 @@ mod tests {
         assert!(world.orders(away).unwrap().current.is_some());
     }
 
-    /// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool member),
-    /// so RemovePartyFromArea does not walk it: it stays in its area with its orders.
+    /// A non-party follower (party+0x260) is never in the pool (`AddNonPartyFollower` 0x006342E0 refuses a pool
+    /// member), so RemovePartyFromArea does not walk it: it stays in its area with its orders.
     #[test]
     fn taking_the_party_out_leaves_a_follower_its_orders() {
         let (mut world, area, _) = hero_in_area();
@@ -996,8 +1012,8 @@ mod tests {
     }
 
     /// An area load's step 5 (0x006C9186, `GameModeLoading::AreaLoadSteps`): the pools a script opened in the loading
-    /// mode get their creatures after the area's PRELOADEXIT and before its POSTLOADEXIT is delivered, in the controlled
-    /// creature's area.
+    /// mode get their creatures after the area's PRELOADEXIT and before its POSTLOADEXIT is delivered, in the
+    /// controlled creature's area.
     #[test]
     fn a_pools_creatures_are_made_between_preloadexit_and_postloadexit() {
         let (mut world, area, hero) = hero_in_area();
@@ -1023,9 +1039,9 @@ mod tests {
         assert!(world.first_available_pooled(area, "arl101cr_undead.utc").is_some());
     }
 
-    /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero: with a
-    /// follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no EXIT.
-    /// The event's own target is left unset (`CCArea::RemoveObject` writes its type and creator alone).
+    /// The EXIT's creator is the controlled creature (`[[app+0xD0]+0x5C]`, 0x0069D2E0 at 0x0068B0F7), not the hero:
+    /// with a follower controlled the hero's leaving tells the area nothing, the follower's does. Nobody controlled, no
+    /// EXIT. The event's own target is left unset (`CCArea::RemoveObject` writes its type and creator alone).
     #[test]
     fn the_exit_is_the_controlled_creatures_not_the_heros() {
         let (mut world, area, _) = hero_in_area();
@@ -1044,8 +1060,8 @@ mod tests {
     }
 
     /// `ArmyControl::HandleMessage_UsePlotActionMessage` 0x006FC480: the event (type 0x44) is made by the controlled
-    /// creature (the attribute at creature+4, 0x006FC535), carries the action's id as int 0 and leaves its target (+0x28)
-    /// invalid.
+    /// creature (the attribute at creature+4, 0x006FC535), carries the action's id as int 0 and leaves its target
+    /// (+0x28) invalid.
     #[test]
     fn use_plot_action_message_0x006fc480_is_made_by_the_controlled_creature_with_no_target() {
         let (w, _) = crate::test_support::world();

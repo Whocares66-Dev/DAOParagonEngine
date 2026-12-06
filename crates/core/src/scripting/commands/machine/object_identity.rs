@@ -1,4 +1,5 @@
-//! The script commands' handlers that say what an object is (IsObjectValid, GetObjectType, GetTag, GetObjectByTag, GetArea, GetModule), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that say what an object is (IsObjectValid, GetObjectType, GetTag, GetObjectByTag,
+//! GetArea, GetModule), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -38,7 +39,8 @@ impl Functions<'_> {
     // GetObjectType 0x00659470: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn get_object_type(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null answer's branch, 0x006594A9).
+        // The party is not answered by the object array's lookup (0x00659470, as IsObjectValid): type 0 (the null
+        // answer's branch, 0x006594A9).
         let kind = self.game.world.get(object).filter(|o| o.kind != ObjectType::Party);
         m.push(Value::Int(kind.map_or(0, |o| o.kind.bit())));
         Ok(())
@@ -57,9 +59,9 @@ impl Functions<'_> {
                 .creature(object)
                 .and_then(|c| c.pool.as_ref())
                 .map_or_else(|| o.resref.clone(), |p| p.name.clone()),
-            // An object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by its type byte alone, an area's (4,
-            // slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the party, a world map and a pin are none of
-            // these: the empty resref (`JNZ 0x00659641` at 0x006595EA), as an id of nothing.
+            // An object with no slot 0x18 (`JZ` at 0x0065958A) has its resref read by its type byte alone, an area's
+            // (4, slot 8's ResRef at +0x80) or the module's (3, slot 0x1C's); the party, a world map and a pin are none
+            // of these: the empty resref (`JNZ 0x00659641` at 0x006595EA), as an id of nothing.
             _ => String::new(),
         };
         m.push(text(resref));
@@ -70,9 +72,9 @@ impl Functions<'_> {
     pub(in crate::scripting::commands) fn get_tag(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let tag = match self.game.world.get(object) {
-            // An object with no slot 0x18 (0x00659730) has its tag read by its type byte alone, an area's (4, +0x180), the
-            // module's (3, +0x24C) or a pin's (0x11, +0x130); any other, the party and a world map, leaves the empty
-            // string (`JNZ 0x0065978f` at 0x0065976F), as an id of nothing.
+            // An object with no slot 0x18 (0x00659730) has its tag read by its type byte alone, an area's (4, +0x180),
+            // the module's (3, +0x24C) or a pin's (0x11, +0x130); any other, the party and a world map, leaves the
+            // empty string (`JNZ 0x0065978f` at 0x0065976F), as an id of nothing.
             Some(o) if !matches!(o.kind, ObjectType::Party | ObjectType::Map) => o.tag.clone(),
             _ => String::new(),
         };

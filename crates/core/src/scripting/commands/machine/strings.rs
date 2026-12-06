@@ -1,4 +1,5 @@
-//! The string script commands' handlers (the conversions to and from strings, the substring commands, PrintResource), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The string script commands' handlers (the conversions to and from strings, the substring commands, PrintResource),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;

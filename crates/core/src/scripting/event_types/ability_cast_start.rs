@@ -1,5 +1,5 @@
-//! script.ldf's `EVENT_TYPE_ABILITY_CAST_START`: a use begins, run at once on the caster with `ability_core`, which takes
-//! the cost.
+//! script.ldf's `EVENT_TYPE_ABILITY_CAST_START`: a use begins, run at once on the caster with `ability_core`, which
+//! takes the cost.
 
 use crate::game::data_arrays::{Int, Object};
 use crate::scripting::events::EventData;

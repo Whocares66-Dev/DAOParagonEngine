@@ -1,4 +1,5 @@
-//! The local variable script commands' handlers (GetLocalInt to SetLocalObject, GetLocalEvent, SetLocalEvent), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The local variable script commands' handlers (GetLocalInt to SetLocalObject, GetLocalEvent, SetLocalEvent), each a
+//! slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::names::{
     GET_LOCAL_FLOAT, GET_LOCAL_INT, GET_LOCAL_STRING, SET_LOCAL_FLOAT, SET_LOCAL_INT, SET_LOCAL_OBJECT,
@@ -11,7 +12,8 @@ use crate::scripting::strings::text;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 
 impl Functions<'_> {
-    // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler (DAOLib dev/script_commands)
+    // GetLocalInt 0x00655FA0, GetLocalFloat 0x00656290, GetLocalString 0x00656590, GetLocalObject 0x006568D0: handler
+    // (DAOLib dev/script_commands)
     /// The handler of `GET_LOCAL_INT | GET_LOCAL_FLOAT | GET_LOCAL_STRING | GET_LOCAL_OBJECT`.
     pub(in crate::scripting::commands) fn get_local_int(
         &mut self,
@@ -41,7 +43,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SetLocalInt 0x00656120, SetLocalFloat 0x00656420, SetLocalString 0x00656750, SetLocalObject 0x00656A50: handler (DAOLib dev/script_commands)
+    // SetLocalInt 0x00656120, SetLocalFloat 0x00656420, SetLocalString 0x00656750, SetLocalObject 0x00656A50: handler
+    // (DAOLib dev/script_commands)
     /// The handler of `SET_LOCAL_INT | SET_LOCAL_FLOAT | SET_LOCAL_STRING | SET_LOCAL_OBJECT`.
     pub(in crate::scripting::commands) fn set_local_int(
         &mut self,

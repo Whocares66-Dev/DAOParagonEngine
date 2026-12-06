@@ -1,4 +1,5 @@
-//! The conversion script commands' handlers (IntToFloat to FloatToString, GetStringLength), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The conversion script commands' handlers (IntToFloat to FloatToString, GetStringLength), each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::{Functions, float_to_string};
 use crate::scripting::machine::Machine;

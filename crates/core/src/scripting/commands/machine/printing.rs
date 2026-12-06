@@ -1,22 +1,23 @@
-//! The printing and logging script commands' handlers (PrintInteger to PrintToLogWindow, Probe), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The printing and logging script commands' handlers (PrintInteger to PrintToLogWindow, Probe), each a slot of the
+//! exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::{Functions, float_to_string};
 use crate::scripting::machine::Machine;
 
 impl Functions<'_> {
-    // PrintToLogWindow (handler 0x0064E370): pops the text (0x0064E3BA), and the prefix only with a second argument; it shows
-    // nothing (the log line here is Paragon's trace). A failed pop is the script's -639.
+    // PrintToLogWindow (handler 0x0064E370): pops the text (0x0064E3BA), and the prefix only with a second argument; it
+    // shows nothing (the log line here is Paragon's trace). A failed pop is the script's -639.
     // `ClientScriptCommand::PRINTTOLOGWINDOW` (0x006D4230) is the same body on the client's machine: the text popped
     // (0x006D4280), the prefix with 2 arguments or more (`CMP nArgs,2 / JL`, 0x006D4292-0x006D42A2; the pop at
-    // 0x006D42AF), a failed pop -639 (0x006D42DC), else 0 (0x006D434C).
-    // Left of it: the `GUI::PrintToLogWindowMessage` (text, prefix, true; 0x006D42F3) it sends to the GUI system
-    // (0x006D430E). No handler is filed for that class (its class info 0x00BF6EB0 is named by its own GetType and
-    // InitType alone), and the one for its parent `GUIMessage` is `GameModeController`'s (0x006405D0), not the
-    // receiver's; the GUI system's catch-all for `Message` (0x00523920, filed by 0x00523CF0) passes it to its
-    // `ScaleformManager` (+0x120, set at 0x00523E3B), whose handlers are the movie and cursor messages' alone: the
-    // lookup (`MessageRegistry::Find` 0x004D82A0) finds none there. Nothing is drawn or stored.
-    // Left too: its slot in the client's own table, 41 (0x006DB633, `CClientVirtualMachineCommands::InitializeCommands`
-    // 0x006DB420). Paragon runs every script on the one machine, by script.ldf's numbers, where this is 82.
+    // 0x006D42AF), a failed pop -639 (0x006D42DC), else 0 (0x006D434C). Left of it: the `GUI::PrintToLogWindowMessage`
+    // (text, prefix, true; 0x006D42F3) it sends to the GUI system (0x006D430E). No handler is filed for that class (its
+    // class info 0x00BF6EB0 is named by its own GetType and InitType alone), and the one for its parent `GUIMessage` is
+    // `GameModeController`'s (0x006405D0), not the receiver's; the GUI system's catch-all for `Message` (0x00523920,
+    // filed by 0x00523CF0) passes it to its `ScaleformManager` (+0x120, set at 0x00523E3B), whose handlers are the
+    // movie and cursor messages' alone: the lookup (`MessageRegistry::Find` 0x004D82A0) finds none there. Nothing is
+    // drawn or stored. Left too: its slot in the client's own table, 41 (0x006DB633,
+    // `CClientVirtualMachineCommands::InitializeCommands` 0x006DB420). Paragon runs every script on the one machine, by
+    // script.ldf's numbers, where this is 82.
     pub(in crate::scripting::commands) fn print_to_log_window(
         &mut self,
         m: &mut Machine,
@@ -31,9 +32,9 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SendGameEventRunDatabase (handler 0x0064E4E0): pops, each with its type checked (a failed pop is -639), an int, two
-    // objects, two ints and two strings, and a third string only with 8 arguments or more; else the exe fills a default
-    // string. It sends nothing, the game's telemetry.
+    // SendGameEventRunDatabase (handler 0x0064E4E0): pops, each with its type checked (a failed pop is -639), an int,
+    // two objects, two ints and two strings, and a third string only with 8 arguments or more; else the exe fills a
+    // default string. It sends nothing, the game's telemetry.
     pub(in crate::scripting::commands) fn send_game_event_run_database(
         &mut self,
         m: &mut Machine,
@@ -46,14 +47,16 @@ impl Functions<'_> {
         m.pop_int()?; // 0x0064E614
         m.pop_string()?; // 0x0064E628
         m.pop_string()?; // 0x0064E63C
-        // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E); a failed pop leaves by the error exit at 0x0064E6E9 (the pop's `?` here).
+        // 0x0064E4E0: `CMP argcount,8 / JL` at 0x0064E64D skips the eighth pop (0x0064E65E); a failed pop leaves by the
+        // error exit at 0x0064E6E9 (the pop's `?` here).
         if args >= 8 {
             m.pop_string()?;
         }
         Ok(())
     }
 
-    // PrintInteger 0x0064DF50: pops the value, then bPrepend; the exe writes nothing (the log line here is Paragon's trace).
+    // PrintInteger 0x0064DF50: pops the value, then bPrepend; the exe writes nothing (the log line here is Paragon's
+    // trace).
     pub(in crate::scripting::commands) fn print_integer(&mut self, m: &mut Machine) -> Result<(), String> {
         let n = m.pop_int()?;
         m.pop_int()?;

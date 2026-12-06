@@ -1,5 +1,5 @@
-//! script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`: a creature's mana or stamina fell from above 0 to 0 or below, queued to
-//! it.
+//! script.ldf's `EVENT_TYPE_MANA_STAM_DEPLETED`: a creature's mana or stamina fell from above 0 to 0 or below, queued
+//! to it.
 
 use crate::scripting::events::EventData;
 

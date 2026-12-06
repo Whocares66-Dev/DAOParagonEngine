@@ -5,19 +5,19 @@
 //! ([`crate::game::data_arrays::DataArrays`]) whose lists a raise site fills by index and a script reads back by the
 //! same index (`GetEventInteger` 0x00650740, `GetEventObject` 0x00650990). An event is not a struct a type, because a
 //! script may change any slot of an event it was handed and send it on (`SetEventInteger`, then `SignalEvent`,
-//! `DelayEvent` or `HandleEvent`), and a queued event is saved as its lists (`CScriptEvent::WriteToSave` 0x0069BF70); so
-//! the lists are the event, and the typing is at its making, in a constructor's parameters and in the slots' names its
-//! readers use (`event.data.get(attack_impact::RESULT)`).
+//! `DelayEvent` or `HandleEvent`), and a queued event is saved as its lists (`CScriptEvent::WriteToSave` 0x0069BF70);
+//! so the lists are the event, and the typing is at its making, in a constructor's parameters and in the slots' names
+//! its readers use (`event.data.get(attack_impact::RESULT)`).
 //!
 //! A module a type (or one for the few types one exe function raises with one layout), named as script.ldf names the
 //! type without its `EVENT_TYPE_` prefix. Each holds:
 //! - `KIND`, the type's number (the layouts hold one a type);
 //! - its slots, one `const` each, named for what the raise site puts there, the doc giving the setter's address; a
-//!   type's slots are one list whatever raises it, and where one index carries two things for two raisers it has two
-//!   names, each raiser's;
+//! type's slots are one list whatever raises it, and where one index carries two things for two raisers it has two
+//! names, each raiser's;
 //! - one constructor a raise site, named for who raises it, its doc the exe's raise site: the function, its address,
-//!   and what it leaves unset. Its body is that site's setters in the exe's order; a constructor whose order is the
-//!   existing code's, not yet read, says so in its doc.
+//! and what it leaves unset. Its body is that site's setters in the exe's order; a constructor whose order is the
+//! existing code's, not yet read, says so in its doc.
 //!
 //! No rule is here: whether an event is raised, with which values, to whom and when stays at the raise site. Delivery
 //! is `crate::scripting::delivery`'s and the world's queue's.

@@ -14,8 +14,8 @@ pub const CREATURE: Object = Object::at(1);
 /// The property's id, its itemprps row (`SetInteger(0, ..)` at 0x006AD0A4).
 pub const PROPERTY: Int = Int::at(0);
 
-/// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60, 0x006AD05B..0x006AD0A4): creator the creature, objects 0 and 1,
-/// int 0; no target field (the delivery makes it the creature).
+/// `CCCreature::MeetsItemPropertyCondition` (0x006ACF60, 0x006AD05B..0x006AD0A4): creator the creature, objects 0 and
+/// 1, int 0; no target field (the delivery makes it the creature).
 pub fn condition(creature: u32, item: u32, property: i32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

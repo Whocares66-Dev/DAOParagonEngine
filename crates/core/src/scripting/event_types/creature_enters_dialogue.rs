@@ -10,10 +10,10 @@ pub const KIND: i32 = 86;
 /// The creature that enters (`SetObject(0, ..)` at 0x007F2568 and at 0x0068E7A8).
 pub const CREATURE: Object = Object::at(0);
 
-/// The conversation's two raise sites, one layout: `Conversation::BindObjectForScene` (0x007F2460, 0x007F254D..0x007F2581)
-/// as a scene binds a creature, and `GameModeDialog::ShowLine` (0x0068E250, 0x0068E78D..0x0068E7C1) for a line with no
-/// cut whose speaker is a creature. Each sets creator the creature, object 0 the creature, then the target field the
-/// module.
+/// The conversation's two raise sites, one layout: `Conversation::BindObjectForScene` (0x007F2460,
+/// 0x007F254D..0x007F2581) as a scene binds a creature, and `GameModeDialog::ShowLine` (0x0068E250,
+/// 0x0068E78D..0x0068E7C1) for a line with no cut whose speaker is a creature. Each sets creator the creature, object 0
+/// the creature, then the target field the module.
 pub fn participant(creature: u32, module: u32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = creature;

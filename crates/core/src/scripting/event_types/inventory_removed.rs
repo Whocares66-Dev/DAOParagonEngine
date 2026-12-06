@@ -16,8 +16,8 @@ pub const TAKE_FLAG: Flag = Flag::at(0);
 /// read it as `bProcessImmediate`.
 pub const AT_ONCE: Int = Int::at(0);
 
-/// `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240): creator the owner, object 0 the item, flag 0 the flags' bit
-/// 0x20, int 0 whether it runs at once; no target field (the delivery makes it the owner).
+/// `ItemPossessor::RaiseInventoryRemovedEvent` (0x00763240): creator the owner, object 0 the item, flag 0 the flags'
+/// bit 0x20, int 0 whether it runs at once; no target field (the delivery makes it the owner).
 pub fn possessor(owner: u32, item: u32, take_flag: bool, at_once: bool) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = owner;

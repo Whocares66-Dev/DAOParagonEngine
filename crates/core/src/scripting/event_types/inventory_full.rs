@@ -1,5 +1,5 @@
-//! script.ldf's `EVENT_TYPE_INVENTORY_FULL`: an item add filled the party's backpack, delivered at once to the module at
-//! the party's next plan.
+//! script.ldf's `EVENT_TYPE_INVENTORY_FULL`: an item add filled the party's backpack, delivered at once to the module
+//! at the party's next plan.
 
 use crate::scripting::events::EventData;
 

@@ -2,9 +2,6 @@
 //! the command's number and the instruction's argument count and checks neither
 //! (`CVirtualMachineCommands::ExecuteCommand` 0x0064DD60): a handler pops what its own code pops, and one with an
 //! optional last argument pops it under its own test of the count.
-//!
-//! Here so far: printing, conversions, strings, local variables, objects by tag and their
-//! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
 use crate::game::Game;
 use crate::scripting::delivery;
@@ -29,7 +26,8 @@ pub(crate) mod world;
 /// The type byte of an event's handle: ENGINE_STRUCTURE_0 (script.ldf), 0x10 and up as NWN's.
 const EVENT: u8 = 0x10;
 
-/// `bNoPermDeath` of the script's `CreateObject` when none is wanted: its handler (0x00669550) keeps only a non-zero one.
+/// `bNoPermDeath` of the script's `CreateObject` when none is wanted: its handler (0x00669550) keeps only a non-zero
+/// one.
 pub const NO_PERM_DEATH_CLEAR: i32 = 0;
 
 /// The script functions for one script run on behalf of the machine's caller (`OBJECT_SELF`): the [`Game`] it runs in,
@@ -43,8 +41,9 @@ pub struct Functions<'a> {
     pub event: Option<EventData>,
 }
 
-/// The commands `ScriptCommand::GetObjectProperty` (0x00668A20) serves, registered by `InitializeCommands` (0x00675210):
-/// one handler that pops for them all ([`Functions::pop_object_property`]) and then switches on the number.
+/// The commands `ScriptCommand::GetObjectProperty` (0x00668A20) serves, registered by `InitializeCommands`
+/// (0x00675210): one handler that pops for them all ([`Functions::pop_object_property`]) and then switches on the
+/// number.
 pub(crate) const OBJECT_PROPERTY_GETTERS: [u16; 19] = [
     names::GET_OBJECT_ACTIVE,
     names::GET_WEAPONS_UNSHEATHED_STATUS,
@@ -112,12 +111,11 @@ impl<'a> Functions<'a> {
         Self { game, event: None }
     }
 
-    /// An event's handle, kept in the world.
-    /// Runs a script on an event at once, for `caller` (HandleEvent, HandleEvent_String): the
-    /// script by its name as given, the loader (0x00A2DC10) appending ".ncs" and `Resources::Find` (0x004D5BA0) lower-casing
-    /// it in ASCII and stripping nothing (DAOLib dev/FILES.md, "A name asked of `Resources::Find`", read 2026-10-29 by
-    /// lib-agent-2): a name with an extension misses ("x.ncs" is asked as "x.ncs.ncs"), so the commands that cut one
-    /// (HandleEvent, SetEventScript) cut it before. Empty runs nothing.
+    /// Runs a script on an event at once, for `caller` (HandleEvent, HandleEvent_String): the script by its name as
+    /// given, the loader (0x00A2DC10) appending ".ncs" and `Resources::Find` (0x004D5BA0) lower-casing it in ASCII and
+    /// stripping nothing (DAOLib dev/FILES.md, "A name asked of `Resources::Find`", read 2026-10-29 by lib-agent-2): a
+    /// name with an extension misses ("x.ncs" is asked as "x.ncs.ncs"), so the commands that cut one (HandleEvent,
+    /// SetEventScript) cut it before. Empty runs nothing.
     ///
     /// A script the install does not have runs nothing and the caller goes on (#232: Denerim's
     /// `denar_core` hands its events to `zz_denar_core`, which ships nowhere). The exe's delivery
@@ -156,11 +154,12 @@ impl<'a> Functions<'a> {
     /// [`Self::run_on_object`] with the event's own script (`own`, the wstring at the event's +0x2C), which
     /// `RunEventScript` (0x00698960) runs where engineevents.gda names none and before the object's own.
     ///
-    /// An area or the module is no `CCObject`: an event run at once on one reaches `CCArea::EventHandler` (0x0067F180) or
-    /// `CCModule::EventHandler` (0x005FF850), which run the receiver's own script whatever engineevents.gda or the event
-    /// names, with no gate, no target set and no listeners ([`Self::hand_on`]).
+    /// An area or the module is no `CCObject`: an event run at once on one reaches `CCArea::EventHandler` (0x0067F180)
+    /// or `CCModule::EventHandler` (0x005FF850), which run the receiver's own script whatever engineevents.gda or the
+    /// event names, with no gate, no target set and no listeners ([`Self::hand_on`]).
     fn run_on_object_with(&mut self, object: u32, e: EventData, own: Option<&str>) -> Result<(), String> {
-        // No machine in this call's hands: the world's own makes the delivery, inside this call ([`World::deliver_now`]).
+        // No machine in this call's hands: the world's own makes the delivery, inside this call
+        // ([`World::deliver_now`]).
         if self.game.scripts.is_none() {
             self.game.world.deliver_now(object, e, own.map(str::to_owned));
             return Ok(());
@@ -176,9 +175,9 @@ impl<'a> Functions<'a> {
         self.deliver(object, e, &name)
     }
 
-    /// `CCObject::RunEventScript` (0x00698960) as the orders call it: `Orders::OrderReceived` (0x007F6370), `Orders::UseObject`'s
-    /// PLACEABLE_ONCLICK (0x007F6550) and `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10) run their event at once on the
-    /// object's script ([`Self::run_on_object`]), a failure logged.
+    /// `CCObject::RunEventScript` (0x00698960) as the orders call it: `Orders::OrderReceived` (0x007F6370),
+    /// `Orders::UseObject`'s PLACEABLE_ONCLICK (0x007F6550) and `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10) run
+    /// their event at once on the object's script ([`Self::run_on_object`]), a failure logged.
     pub fn run_event_script(&mut self, object: u32, e: EventData) {
         self.run_event_script_with(object, e, None);
     }
@@ -215,8 +214,9 @@ impl<'a> Functions<'a> {
         let kind = e.kind;
         let ran = self.handle_event(object, e, name);
         let mut heard = Ok(());
-        // The listeners, as `events::tell_listeners` walks them: the list read again at each pass and the object's LISTENER
-        // gate asked before each one, an area or the module told through its own script with no gate and no target.
+        // The listeners, as `events::tell_listeners` walks them: the list read again at each pass and the object's
+        // LISTENER gate asked before each one, an area or the module told through its own script with no gate and no
+        // target.
         let mut next = 0;
         while let Some(listener) = events::next_listener(self.game.world, object, kind, &mut next) {
             let mut e = EventData::new(crate::scripting::events::LISTENER);
@@ -257,6 +257,7 @@ impl<'a> Functions<'a> {
         }
     }
 
+    /// An event's handle, kept in the world.
     pub(crate) fn event_value(&mut self, event: EventData) -> Value {
         let id = EngineData::Event(event);
         Value::Engine(Engine::new(EVENT, id))
@@ -272,7 +273,8 @@ impl<'a> Functions<'a> {
         Ok(self.pop_event_or_null(m)?.unwrap_or_else(|| EventData::new(0)))
     }
 
-    /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null pointer).
+    /// As [`Self::pop_event`], with `None` for the null event, the handle that stands for nothing (the exe's null
+    /// pointer).
     pub(crate) fn pop_event_or_null(&mut self, m: &mut Machine) -> Result<Option<EventData>, String> {
         match m.pop()? {
             Value::Engine(Engine { kind: EVENT, data: id }) => Ok(match id.as_deref() {
@@ -284,8 +286,9 @@ impl<'a> Functions<'a> {
     }
 }
 
-/// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>` by
-/// `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not OBJECT_INVALID.
+/// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>`
+/// by `resize(index + 1)` (0x0063D330, called at 0x00A5B9CF), which value-initialises the new slots to 0, not
+/// OBJECT_INVALID.
 pub const EVENT_OBJECT_FILL: u32 = 0;
 
 /// AddCommand's behaviour when the call carries none: the handler's local starts at -1 (0x0066E165 path).
@@ -316,7 +319,8 @@ pub fn is_here(command: u16) -> bool {
     table::HANDLERS.get(usize::from(command)).is_some_and(Option::is_some) || table::NULL_SLOTS.contains(&command)
 }
 
-/// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of OBJECT_TYPE_CREATURE.
+/// GetTeam's default object type number, the creature's (0x0066E5D6 keeps 6): floor(log2(mask)) + 1 of
+/// OBJECT_TYPE_CREATURE.
 pub(crate) const GET_TEAM_DEFAULT_TYPE: i32 = 6;
 
 /// The argument count from which its handler 0x00665B20 pops the script name (`00665bbd CMP argc,5 / JL`, 5).
@@ -342,9 +346,9 @@ impl Host for Functions<'_> {
     }
 }
 
-/// A local variable set as the backends' setters do (`FindOrCreateVariable` 0x00703BF0 with create 0): the name's record
-/// must already be there, made by the object's template, area or campaign file, or a load; a name the table lacks is
-/// left alone. A variable of the five saved types goes in as a setter's store (the changed byte set,
+/// A local variable set as the backends' setters do (`FindOrCreateVariable` 0x00703BF0 with create 0): the name's
+/// record must already be there, made by the object's template, area or campaign file, or a load; a name the table
+/// lacks is left alone. A variable of the five saved types goes in as a setter's store (the changed byte set,
 /// [`crate::world::state::script_variables::Vars`]); an event, effect or command variable is not saved.
 pub(crate) fn store<T, V: VarTable<T>>(vars: &mut V, name: String, value: T) {
     if vars.has(&name) {
@@ -391,15 +395,17 @@ const CRT_SIGNIFICANT_DIGITS: usize = 17;
 /// it is the one `$I10_OUTPUT` (0x009071FF) names "1#IND" (the sign and the mantissa 0xC0000000, tested at 0x00907302).
 const X87_INDEFINITE: u32 = 0xFFC0_0000;
 
-/// `ScriptCommand::FLOATTOSTRING` (0x00669100): the width clamped to 0..=18 and the decimals to 0..=9 (0x006691B0-0x006691E0),
-/// put in the format `%{width}.{decimals:02}f` (0x00B0836C for a width under 10, 0x00B08384 else; `ECString::Format` at
-/// 0x00669201) and the float, widened to a double (0x0066921F), written by it (the second Format, 0x00669228).
+/// `ScriptCommand::FLOATTOSTRING` (0x00669100): the width clamped to 0..=18 and the decimals to 0..=9
+/// (0x006691B0-0x006691E0), put in the format `%{width}.{decimals:02}f` (0x00B0836C for a width under 10, 0x00B08384
+/// else; `ECString::Format` at 0x00669201) and the float, widened to a double (0x0066921F), written by it (the second
+/// Format, 0x00669228).
 ///
 /// That `%f` is the exe's static CRT's (`__cftof_l` 0x008EF123 over `_fltout2` and `__fptostr` 0x00903479), not Rust's:
 /// the value is cut to [`CRT_SIGNIFICANT_DIGITS`] significant digits, zeros after them, and rounded at the precision by
 /// the next digit alone, 5 or more away from zero, so a tie (0.5 with no decimals, 0.125 with two) rounds up where Rust
-/// rounds it to even. The sign is the double's sign bit, so a value that rounds to nothing keeps its '-'. Right-aligned in
-/// the width with spaces (no '-' or '0' flag: a width of 0 is "%0.0Nf", the zero flag with no width, which pads nothing).
+/// rounds it to even. The sign is the double's sign bit, so a value that rounds to nothing keeps its '-'. Right-aligned
+/// in the width with spaces (no '-' or '0' flag: a width of 0 is "%0.0Nf", the zero flag with no width, which pads
+/// nothing).
 ///
 /// An infinity and a NaN go the same way, their digits `$I10_OUTPUT`'s names for them (0x009071FF: "1#INF", "1#IND" for
 /// [`X87_INDEFINITE`], "1#QNAN" for any other NaN), so the rounding raises a character of the name where the precision
@@ -414,7 +420,8 @@ fn float_to_string(f: f32, width: i32, decimals: i32) -> String {
     let decimals = decimals.clamp(0, FLOAT_TO_STRING_MAX_DECIMALS) as usize;
     let width = width.clamp(0, FLOAT_TO_STRING_MAX_WIDTH) as usize;
     // `$I10_OUTPUT` (0x009071FF): the significant characters and the decimal point's place (decpt: how many of them
-    // stand before it). A non-finite value's are its name's, the point after the '1' (`*fos = 1` at its 0x7FFF exponent).
+    // stand before it). A non-finite value's are its name's, the point after the '1' (`*fos = 1` at its 0x7FFF
+    // exponent).
     let (mantissa, mut decpt): (Vec<u8>, i64) = if f.is_infinite() {
         (b"1#INF".to_vec(), 1)
     } else if f.to_bits() == X87_INDEFINITE {
@@ -545,8 +552,8 @@ mod tests {
         assert_eq!(l.ints.get("N"), Some(&3));
     }
 
-    /// GetAttackTarget (0x00655000): the combat data's +4, written when an attack command begins and put back to none on
-    /// leaving combat (SetCombatState to 0); it outlasts the attack's end.
+    /// GetAttackTarget (0x00655000): the combat data's +4, written when an attack command begins and put back to none
+    /// on leaving combat (SetCombatState to 0); it outlasts the attack's end.
     #[test]
     fn get_attack_target_follows_the_attack_command() {
         let mut world = World::default();
@@ -660,7 +667,8 @@ mod tests {
         world.set_dead_for_test(foe, true);
         crate::game::combat::combat_data::clear_targets_if_gone(&mut world);
         assert_eq!(target(&mut world), [O(OBJECT_INVALID)]);
-        // The cast's end clears it for a party member out of combat, not in combat, not for a creature outside the party.
+        // The cast's end clears it for a party member out of combat, not in combat, not for a creature outside the
+        // party.
         chosen(&mut world, ally);
         ended(&mut world);
         assert_eq!(target(&mut world), [O(ally)], "not in the party");
@@ -804,8 +812,8 @@ mod tests {
         world.complete(&crate::game::NoTables, gossip, SUCCESSFUL);
         crate::scripting::events::end_finished_commands(&mut world, &crate::game::NoTables);
         assert!(world.idle(gossip));
-        // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object steps:
-        // StepCommands' head tests its byte +0x2C5).
+        // Once only: its next COMPLETE's handler keeps what it queues (made active again, as only an active object
+        // steps: StepCommands' head tests its byte +0x2C5).
         world.activity_mut(gossip).unwrap().active = true;
         let plain = move_to(&mut world, false);
         world.add_command(gossip, plain);
@@ -842,8 +850,9 @@ mod tests {
         assert_eq!(target, [O(b)]);
     }
 
-    /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (the call at 0x0066F03D:
-    /// `CDataArrays::SetObject` 0x00A5B950 takes the index as unsigned, so its `resize(index + 1)` is `resize(0)`).
+    /// SetCommandObject 0x0066EFC0: a negative index clears the objects and returns the command (the call at
+    /// 0x0066F03D: `CDataArrays::SetObject` 0x00A5B950 takes the index as unsigned, so its `resize(index + 1)` is
+    /// `resize(0)`).
     #[test]
     fn set_command_object_0x0066efc0_negative_index_clears_and_returns_the_command() {
         let (mut w, area) = crate::test_support::world();
@@ -867,7 +876,8 @@ mod tests {
         assert!(matches!(got.as_slice(), [Value::Array(_, _)]));
     }
 
-    /// GetNearestObjectToLocation 0x00671510: a count of 0 is 1, and the ids are cut to the count (0x006716AB, 0x00671845).
+    /// GetNearestObjectToLocation 0x00671510: a count of 0 is 1, and the ids are cut to the count (0x006716AB,
+    /// 0x00671845).
     #[test]
     fn get_nearest_object_to_location_0x00671510_count_is_at_least_one_and_cuts() {
         /// OBJECT_TYPE_CREATURE, the type mask asked for.
@@ -913,8 +923,8 @@ mod tests {
         ran.stack
     }
 
-    /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0) after the
-    /// call; nothing but another SetLoadHint changes it, not the death hint's own command beside it.
+    /// ScriptBackend::ForScript_SetLoadHint 0x00652730: the hint lives on in the Loading scene's attribute (+0xC0)
+    /// after the call; nothing but another SetLoadHint changes it, not the death hint's own command beside it.
     #[test]
     fn for_script_set_load_hint_0x00652730_keeps_the_hint_after_the_call() {
         let (mut w, _) = crate::test_support::world();
@@ -924,8 +934,8 @@ mod tests {
         assert_eq!(w.interface().death_hint, Some(1007));
     }
 
-    /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind 3,
-    /// which the host takes once.
+    /// ScriptCommand::SAVEGAMEPOSTCAMPAIGN 0x00660BE0: pops nothing and sends the save proxy a SaveGameMessage of kind
+    /// 3, which the host takes once.
     #[test]
     fn save_game_post_campaign_0x00660be0_asks_the_host_for_the_kind_3_save_once() {
         let (mut w, _) = crate::test_support::world();
@@ -952,8 +962,8 @@ mod tests {
     }
 
     /// ScriptCommand::SETACTIVE 0x006618B0: deactivating an active creature with an animation queues a PlayAnimation
-    /// command and marks the deactivation pending and the creature non-interactive (0x00661AA8); it is inactive only when
-    /// that command ends. A plain deactivation goes at once.
+    /// command and marks the deactivation pending and the creature non-interactive (0x00661AA8); it is inactive only
+    /// when that command ends. A plain deactivation goes at once.
     #[test]
     fn set_active_0x006618b0_queues_the_animated_deactivation() {
         let (mut w, area) = crate::test_support::world();

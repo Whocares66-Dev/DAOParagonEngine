@@ -62,15 +62,15 @@ impl Scripts for NoScripts {
     }
 }
 
-/// The script functions for a call over `world`, with no tables and no scripts given yet: with [`nested`], the one place a
-/// call's [`Game`] is made. The caller gives it the tables and the scripts it has.
+/// The script functions for a call over `world`, with no tables and no scripts given yet: with [`nested`], the one
+/// place a call's [`Game`] is made. The caller gives it the tables and the scripts it has.
 pub fn functions(world: &mut World) -> Functions<'_> {
     Functions::new(Game::new(world, None, None))
 }
 
-/// Runs `run` as a script call nested in `outer`'s (`HandleEvent`, `ExecuteScript`, a console's `runscript`, a script run
-/// for its answer): over the same world, tables and scripts, handling `event`; what the inner call printed follows what
-/// the outer one had printed, in order. `outer`'s scripts are lent to the inner call for its run.
+/// Runs `run` as a script call nested in `outer`'s (`HandleEvent`, `ExecuteScript`, a console's `runscript`, a script
+/// run for its answer): over the same world, tables and scripts, handling `event`; what the inner call printed follows
+/// what the outer one had printed, in order. `outer`'s scripts are lent to the inner call for its run.
 pub(crate) fn nested<T>(
     outer: &mut Game<'_>,
     event: Option<EventData>,
@@ -78,7 +78,8 @@ pub(crate) fn nested<T>(
 ) -> T {
     let mut scripts = outer.scripts.take();
     let (answer, printed) = {
-        // The cast shortens the scripts' object lifetime to the inner run's, which a `&mut` behind an option does not do alone.
+        // The cast shortens the scripts' object lifetime to the inner run's, which a `&mut` behind an option does not
+        // do alone.
         let lent = scripts.as_deref_mut().map(|s| s as &mut dyn Scripts);
         let mut inner = Functions::new(Game::new(&mut *outer.world, outer.tables, lent));
         inner.event = event;
@@ -90,9 +91,9 @@ pub(crate) fn nested<T>(
     answer
 }
 
-/// A rule of an area not yet given the `Game` (still a method of `Functions`, or taking one), called from a rule that is:
-/// run over the same world, tables and scripts, handling no event, what it prints following in order. Each call goes
-/// when the callee's area takes its turn of family 1; their count is that turn's work list.
+/// A rule of an area not yet given the `Game` (still a method of `Functions`, or taking one), called from a rule that
+/// is: run over the same world, tables and scripts, handling no event, what it prints following in order. Each call
+/// goes when the callee's area takes its turn of family 1; their count is that turn's work list.
 pub(crate) fn through_functions<T>(game: &mut Game<'_>, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
     nested(game, None, run)
 }
@@ -160,11 +161,12 @@ impl World {
         })
     }
 
-    /// Runs a rule that reads the game's tables, for a caller that holds only the world: `run` is called with the script
-    /// functions over this world and the installed machine's tables (none in a world with no machine), and no scripts of
-    /// its own, so an event the rule raises now is delivered by the installed machine as [`Self::deliver_now`] delivers
-    /// it. The exe's rules read their tables through `g_rules` (0x00C1D090), loaded before the first object exists, so no
-    /// caller in the game runs a rule without them. What the scripts printed is kept for the host's log.
+    /// Runs a rule that reads the game's tables, for a caller that holds only the world: `run` is called with the
+    /// script functions over this world and the installed machine's tables (none in a world with no machine), and no
+    /// scripts of its own, so an event the rule raises now is delivered by the installed machine as
+    /// [`Self::deliver_now`] delivers it. The exe's rules read their tables through `g_rules` (0x00C1D090), loaded
+    /// before the first object exists, so no caller in the game runs a rule without them. What the scripts printed is
+    /// kept for the host's log.
     pub fn with_installed_tables<T>(&mut self, run: impl FnOnce(&mut Functions<'_>) -> T) -> T {
         self.with_script_machine(|world, _, data| {
             let (answer, mut printed) = {

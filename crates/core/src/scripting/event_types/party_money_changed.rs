@@ -11,7 +11,8 @@ pub const KIND: i32 = 99;
 /// 0x0062FD60).
 pub const MONEY: Int = Int::at(0);
 
-/// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FF2D..0x0062FF47): creator the module, then int 0; no target field.
+/// `CCParty::UpdateMemberGuiStats` (0x0062FD60, 0x0062FF2D..0x0062FF47): creator the module, then int 0; no target
+/// field.
 pub fn update_member_gui_stats(module: u32, money: i32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = module;

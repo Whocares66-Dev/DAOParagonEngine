@@ -10,7 +10,8 @@ pub const KIND: i32 = 29;
 /// Who struck: the attacker (`SetObject(0, ..)` in `CCCreature::RaiseAttackImpact` 0x006A6080), the projectile's event
 /// target (`CProjectile::RaiseAttackImpact` 0x007E87C0).
 pub const STRIKER: Object = Object::at(0);
-/// The one struck by a swing (`SetObject(1, ..)`, 0x006A6080). Object 1 has a second name, the projectile's: [`STRUCK`].
+/// The one struck by a swing (`SetObject(1, ..)`, 0x006A6080). Object 1 has a second name, the projectile's:
+/// [`STRUCK`].
 pub const TARGET: Object = Object::at(1);
 /// The ids a shot struck, from object 1, or with no hit list the attack record's target (0x007E87C0, its loop from
 /// 0x007E88BD; 0x007E88AA).
@@ -27,8 +28,8 @@ pub const AT: Vector = Vector::at(0);
 /// 0x007E889E).
 pub const HEADING: Vector = Vector::at(1);
 
-/// `CCCreature::RaiseAttackImpact` (0x006A6080): one hand's blow, creator the attacker, then objects 0 and 1, the target
-/// field, ints 0 and 1.
+/// `CCCreature::RaiseAttackImpact` (0x006A6080): one hand's blow, creator the attacker, then objects 0 and 1, the
+/// target field, ints 0 and 1.
 pub fn swing(attacker: u32, target: u32, result: i32, effect: i32) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = attacker;
@@ -53,8 +54,8 @@ pub struct Shot<'a> {
     pub heading: Vec3,
 }
 
-/// `CProjectile::RaiseAttackImpact` (0x007E87C0): a shot's, creator the projectile and target its receiver; object 0 the
-/// receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from object 1.
+/// `CProjectile::RaiseAttackImpact` (0x007E87C0): a shot's, creator the projectile and target its receiver; object 0
+/// the receiver, ints 0 to 2, vectors 0 and 1, then the ids struck from object 1.
 pub fn projectile(shot: Shot<'_>) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = shot.projectile;

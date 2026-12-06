@@ -1,4 +1,5 @@
-//! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The event script commands' handlers (Event, SignalEvent, DelayEvent, HandleEvent, the event's getters and setters),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_FLOAT,
@@ -16,18 +17,17 @@ use std::sync::Arc;
 impl Functions<'_> {
     pub(in crate::scripting::commands) fn signal_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
-        // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the
-        // calling script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which
-        // waits for the next drain and while the world is held (`World::queue`).
-        // The object is the queue's recipient, apart from the event: its target field (+0x28) is not written here
-        // (0x00657E40 passes the id to 0x0064ACE0 alone), so an event copied from another keeps its target, as
-        // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver
-        // (0x006985F0, `events::dispatch`).
-        // Left: the game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x00657EC1): a script runs inside a
-        // loaded module alone, and the world always holds one. The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
-        // nothing (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one
-        // an undefined event variable holds, read as the empty event (`pop_event`). The freed event's
-        // destructor (0x00657F18): its drop here.
+        // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the calling
+        // script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which waits for
+        // the next drain and while the world is held (`World::queue`). The object is the queue's recipient,
+        // apart from the event: its target field (+0x28) is not written here (0x00657E40 passes the id to 0x0064ACE0
+        // alone), so an event copied from another keeps its target, as a trap's ENTER does for the creature that
+        // stepped in; delivery fills a target of -1 with the receiver (0x006985F0, `events::dispatch`). Left: the game
+        // pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x00657EC1): a script runs inside a loaded module alone,
+        // and the world always holds one. The null event, handed on unchecked (0x00657ECA, 0x00657EEC) and run by
+        // nothing (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one an
+        // undefined event variable holds, read as the empty event (`pop_event`). The freed event's destructor
+        // (0x00657F18): its drop here.
         let object = m.pop_object()?;
         let e = self.pop_event(m)?;
         // SIGNALEVENT 0x00657E40 (command 105): bProcessImmediate is popped for more than 2 arguments alone (`00657e84
@@ -66,11 +66,11 @@ impl Functions<'_> {
 
     // GetCurrentEvent 0x00658210: handler (DAOLib dev/script_commands)
     pub(in crate::scripting::commands) fn get_current_event(&mut self, m: &mut Machine) -> Result<(), String> {
-        // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's at
-        // +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
-        // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type). That
-        // null is the pointer itself (EDI zeroed at 0x0065821C, pushed as it is at 0x00658287), not a default
-        // event: GetEventInteger answers -1 for it, as for GetLocalEvent's.
+        // The running object's own current event (0x00658210: the object by command +8, its event at +0x2A8, an area's
+        // at +0x3C4 (0x0065825F), the module's at +0x390), the null event for an object with none or one with no
+        // variable table's class (the party, a map or a pin: slot 0x18 null and no area or module type). That null is
+        // the pointer itself (EDI zeroed at 0x0065821C, pushed as it is at 0x00658287), not a default event:
+        // GetEventInteger answers -1 for it, as for GetLocalEvent's.
         let e = self
             .game
             .world
@@ -84,7 +84,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetEventCreator 0x006582A0, GetEventType 0x00658390, GetEventTarget 0x00659030: handler (DAOLib dev/script_commands)
+    // GetEventCreator 0x006582A0, GetEventType 0x00658390, GetEventTarget 0x00659030: handler (DAOLib
+    // dev/script_commands)
     /// The handler of `GET_EVENT_CREATOR | GET_EVENT_TYPE | GET_EVENT_TARGET`.
     pub(in crate::scripting::commands) fn get_event_creator(
         &mut self,
@@ -132,7 +133,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetEventInteger 0x00650740, GetEventFloat 0x00650860, GetEventObject 0x00650990, GetEventString 0x00650AB0: handler (DAOLib dev/script_commands)
+    // GetEventInteger 0x00650740, GetEventFloat 0x00650860, GetEventObject 0x00650990, GetEventString 0x00650AB0:
+    // handler (DAOLib dev/script_commands)
     /// The handler of `GET_EVENT_INTEGER | GET_EVENT_FLOAT | GET_EVENT_OBJECT | GET_EVENT_STRING`.
     pub(in crate::scripting::commands) fn get_event_integer(
         &mut self,
@@ -151,8 +153,8 @@ impl Functions<'_> {
         m.push(match command {
             GET_EVENT_INTEGER => Value::Int(e.data.ints().get(index).copied().unwrap_or(0)),
             GET_EVENT_FLOAT => Value::Float(e.data.floats().get(index).copied().unwrap_or(0.0)),
-            // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers -1, not
-            // OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
+            // GetEventObject (handler 0x00650990, its CALL of CDataArrays::GetObject at 0x006509CF): GetObject answers
+            // -1, not OBJECT_INVALID, for an index outside the list, and the handler pushes it as it is (0x006509DB).
             GET_EVENT_OBJECT => Value::Object(e.data.objects().get(index).copied().unwrap_or(u32::MAX)),
             // GetEventString (handler 0x00650AB0, its CALL of CDataArrays::GetString 0x00A5A2E0 at 0x00650B3A): the
             // string GetString answers is copied (0x00650B44) and pushed (0x00650B54). Outside the list that is
@@ -165,7 +167,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SetEventFloat 0x006508F0, SetEventObject 0x00650A10, SetEventString 0x00650BC0: handler (DAOLib dev/script_commands)
+    // SetEventFloat 0x006508F0, SetEventObject 0x00650A10, SetEventString 0x00650BC0: handler (DAOLib
+    // dev/script_commands)
     /// The handler of `SET_EVENT_INTEGER | SET_EVENT_FLOAT | SET_EVENT_OBJECT | SET_EVENT_STRING`.
     pub(in crate::scripting::commands) fn set_event_integer(
         &mut self,
@@ -250,18 +253,18 @@ impl Functions<'_> {
     }
 
     pub(in crate::scripting::commands) fn delay_event(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
-        // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the
-        // event's own script (+0x2C), as given, the one command that gives an event one; its delivery
-        // takes engineevents.gda's first, then that one, then the object's (events::event_script).
-        // Left: an empty name leaves the event's +0x2C as it was (`JZ` at 0x00658011), and there is never a
-        // name there to keep: every event a script holds is a copy, and CScriptEvent_copy (0x0069CB10)
-        // constructs +0x2C empty (0x0069CB66) rather than copying it; the name rides the queued entry here
-        // (`Queued::script`). The game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at 0x0065800A): a script
-        // runs inside a loaded module alone, and the world always holds one. The null event, given no name (`JZ` at 0x00658019) and
-        // queued unchecked (0x00658063) for nothing to run (`CCObject::RunEventScript` 0x00698960 tests its
-        // data): the null handle here is also the one an undefined event variable holds, read as the empty
-        // event (`pop_event`), as SignalEvent takes it. The wide string's and the freed event's destructors
-        // (0x004C0DB0, the virtual call at 0x00658084, the event's deleting destructor): their drops here.
+        // DelayEvent (0x00657F30, DAOLib dev/script_commands/events.md): a non-empty scriptname is the event's own
+        // script (+0x2C), as given, the one command that gives an event one; its delivery takes engineevents.gda's
+        // first, then that one, then the object's (events::event_script). Left: an empty name leaves the event's +0x2C
+        // as it was (`JZ` at 0x00658011), and there is never a name there to keep: every event a script holds is a
+        // copy, and CScriptEvent_copy (0x0069CB10) constructs +0x2C empty (0x0069CB66) rather than copying it; the name
+        // rides the queued entry here (`Queued::script`). The game pointer's test (`[g_clientExoApp+0x1AC]`, `JZ` at
+        // 0x0065800A): a script runs inside a loaded module alone, and the world always holds one. The null event,
+        // given no name (`JZ` at 0x00658019) and queued unchecked (0x00658063) for nothing to run
+        // (`CCObject::RunEventScript` 0x00698960 tests its data): the null handle here is also the one an undefined
+        // event variable holds, read as the empty event (`pop_event`), as SignalEvent takes it. The wide string's and
+        // the freed event's destructors (0x004C0DB0, the virtual call at 0x00658084, the event's deleting destructor):
+        // their drops here.
         let seconds = m.pop_float()?;
         let object = m.pop_object()?;
         let e = self.pop_event(m)?;
@@ -269,11 +272,11 @@ impl Functions<'_> {
         // argc,4 / JL 0x00657fe8`), else it stays the empty string (constructed at 0x00657FA5): none given.
         let script = if args >= 4 { m.pop_string()? } else { Arc::from("") };
         let script = (!script.is_empty()).then(|| script.to_string());
-        // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object
-        // receives it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the
-        // timer's whole days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds`
-        // 0x00A35CF0, as DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one day's
-        // seconds is one day and no milliseconds (both loops take an equal count off).
+        // AddEventDeltaTime even at 0 s: delivered by AIMaster::Update alone, held with the world. The object receives
+        // it; the event's own target field is left as it was (see SignalEvent). The delay goes in as the timer's whole
+        // days and milliseconds of the seconds (`SecondsToDays` 0x00A35D80, `SecondsToDayMilliseconds` 0x00A35CF0, as
+        // DELAYEVENT 0x00657F30 passes them): a negative count is none, the milliseconds truncated, and exactly one
+        // day's seconds is one day and no milliseconds (both loops take an equal count off).
         let (days, ms) = (
             timer::seconds_to_days(seconds),
             timer::seconds_to_day_milliseconds(seconds),
@@ -380,8 +383,8 @@ mod tests {
         assert_ne!(call(&mut w, hero, GET_OBJECT_TYPE, &[O(hero)]), [I(0)]);
     }
 
-    /// `SwitchWeaponSet` (0x0065CCC0, into `ForScript_SwitchWeaponSet` 0x006A8FA0): a set below the count is switched to,
-    /// -1 is the next of the sets, any other number changes nothing (the unsigned test against the set count).
+    /// `SwitchWeaponSet` (0x0065CCC0, into `ForScript_SwitchWeaponSet` 0x006A8FA0): a set below the count is switched
+    /// to, -1 is the next of the sets, any other number changes nothing (the unsigned test against the set count).
     #[test]
     fn switch_weapon_set_0x0065ccc0_ignores_a_set_out_of_range() {
         let (mut w, area) = world();
@@ -394,8 +397,8 @@ mod tests {
     }
 
     /// `GetArraySize` (0x006608F0): a value's element count where it is an array the type chain 0x00660964 to
-    /// 0x006609AD lets through (`ScriptArray::Size` 0x00A2DB80, called at 0x006609B7, pushed at 0x006609C5), else 0 (ESI
-    /// zeroed at 0x00660918).
+    /// 0x006609AD lets through (`ScriptArray::Size` 0x00A2DB80, called at 0x006609B7, pushed at 0x006609C5), else 0
+    /// (ESI zeroed at 0x00660918).
     #[test]
     fn get_array_size_0x006608f0_answers_a_let_through_arrays_count_else_0() {
         let (mut w, _) = world();
@@ -479,7 +482,8 @@ mod tests {
         assert_eq!(w.interface().completion, 100.0);
     }
 
-    /// `GetCommandIsPlayerIssued` (0x00651090): the command's player flag, which `QueuePlayerCommand` sets (0x0073D060).
+    /// `GetCommandIsPlayerIssued` (0x00651090): the command's player flag, which `QueuePlayerCommand` sets
+    /// (0x0073D060).
     #[test]
     fn get_command_is_player_issued_0x00651090_reads_the_commands_flag() {
         let (mut w, area) = world();

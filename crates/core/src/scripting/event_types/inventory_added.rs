@@ -1,5 +1,5 @@
-//! script.ldf's `EVENT_TYPE_INVENTORY_ADDED`: an item arrived in an owner's inventory, told to the owner (queued, or run
-//! inside the call under the inventory flags' 0x400).
+//! script.ldf's `EVENT_TYPE_INVENTORY_ADDED`: an item arrived in an owner's inventory, told to the owner (queued, or
+//! run inside the call under the inventory flags' 0x400).
 
 use crate::game::data_arrays::{Int, Object};
 use crate::scripting::events::EventData;
@@ -13,8 +13,8 @@ pub const ITEM: Object = Object::at(0);
 /// read it as `bProcessImmediate`.
 pub const AT_ONCE: Int = Int::at(0);
 
-/// `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): creator the owner, object 0 the item, int 0 whether it runs at
-/// once; no target field (the delivery makes it the owner).
+/// `ItemPossessor::RaiseInventoryAddedEvent` (0x00763100): creator the owner, object 0 the item, int 0 whether it runs
+/// at once; no target field (the delivery makes it the owner).
 pub fn possessor(owner: u32, item: u32, at_once: bool) -> EventData {
     let mut e = EventData::new(KIND);
     e.creator = owner;

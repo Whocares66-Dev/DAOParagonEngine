@@ -1,4 +1,5 @@
-//! The maths and vector script commands' handlers (abs, the float functions, pow, the vector's magnitude and angle), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The maths and vector script commands' handlers (abs, the float functions, pow, the vector's magnitude and angle),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
@@ -64,7 +65,8 @@ impl Functions<'_> {
                     0.0
                 }
             }
-            // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a float.
+            // The product is made in double (`FMUL qword ptr` at 0x0064FD95 and 0x0064FDF5) and rounded once to a
+            // float.
             FEET_TO_METERS => (d * FEET_TO_METERS_FACTOR) as f32,
             _ => (d * YARDS_TO_METERS_FACTOR) as f32,
         }));
@@ -123,9 +125,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn angle_to_vector(&mut self, m: &mut Machine) -> Result<(), String> {
-        // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y
-        // and 90 is -X, counter-clockwise.
-        // The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4), so the angle is rounded to f32.
+        // AngleToVector 0x0064F260: a' = -angle * k (degrees), the vector (sin a', cos a', 0): 0 degrees is +Y and 90
+        // is -X, counter-clockwise. The product is stored to a float before `FSINCOS` (`FSTP dword ptr` at 0x0064F2B4),
+        // so the angle is rounded to f32.
         let a = f64::from((-f64::from(m.pop_float()?) * RADIANS_PER_DEGREE) as f32);
         m.push_vector(Vec3::new(a.sin() as f32, a.cos() as f32, 0.0));
         Ok(())

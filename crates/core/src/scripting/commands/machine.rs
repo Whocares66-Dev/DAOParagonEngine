@@ -1,4 +1,5 @@
-//! The machine's own script commands (printing, conversions, local variables, events, maths, strings): the handlers' files, a family a file (the commands' table is scripting/commands/table.rs).
+//! The machine's own script commands (printing, conversions, local variables, events, maths, strings): the handlers'
+//! files, a family a file (the commands' table is scripting/commands/table.rs).
 
 mod conversions;
 mod events;
