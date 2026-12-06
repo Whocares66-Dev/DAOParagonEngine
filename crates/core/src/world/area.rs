@@ -1039,8 +1039,9 @@ mod tests {
         let mut w = World::default();
         let p = w.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         let instance = Fields::of([(Name("TeamId"), Int(134)), (Name("PickLock"), Int(20))]);
-        let game = &mut crate::scripting::delivery::functions(&mut w).game;
-        crate::world::objects::placeable::saved::read_fields(game, p, &instance);
+        let mut f = crate::scripting::delivery::functions(&mut w);
+        crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &instance);
+        drop(f);
         let plot = InstanceReactions {
             plot: Some(true),
             ..Default::default()
