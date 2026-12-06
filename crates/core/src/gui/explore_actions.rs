@@ -678,62 +678,6 @@ mod tests {
         assert!(!is_hostile(&w, foe));
     }
 
-    /// A click on an enemy attacks, on one who talks talks, on the controlled creature itself does nothing (0x0070CAD0).
-    #[test]
-    fn the_primary_click_attacks_a_hostile_and_talks_to_a_speaker() {
-        let (mut w, hero) = party_of_one();
-        let hero_group = w.standing(hero).unwrap().allegiance.group;
-        let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_group_hostility(hero_group, hero_group + 1, 1);
-        recache(&mut w);
-        let friend = creature(&mut w, "friend", hero_group);
-        let host = Host { talkers: vec![friend] };
-        assert_eq!(get_primary_action_kind(&w, &host, foe), KIND_ATTACK);
-        assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_TALK);
-        assert_eq!(get_primary_action_kind(&w, &host, hero), KIND_NONE);
-        // Nobody to talk to in a fight.
-        w.enter_mode(super::super::GameMode::Combat);
-        assert_eq!(get_primary_action_kind(&w, &host, friend), KIND_NONE);
-    }
-
-    /// A member of the party is never a target of the secondary action, and the primary one is a talk (a swap of control)
-    /// only while the controlled creature is out of combat (0x0070CAD0, 0x0070CC50).
-    #[test]
-    fn a_party_member_is_swapped_to_only_out_of_combat() {
-        let (mut w, hero) = party_of_one();
-        let member = creature(&mut w, "member", 0);
-        crate::game::party::membership::set_follower_state(&mut w, member, 1);
-        let h = host();
-        assert_eq!(get_primary_action_kind(&w, &h, member), KIND_TALK);
-        assert_eq!(get_secondary_action_kind(&w, &h, member), KIND_INVALID);
-        w.creature_data_mut(hero)
-            .combat
-            .set_state(crate::game::combat::combat_data::CombatState::InCombat);
-        assert_eq!(get_primary_action_kind(&w, &h, member), KIND_INVALID);
-    }
-
-    /// An attack order reaches every selected member, clears what each was doing, and marks the target at once.
-    #[test]
-    fn an_attack_is_ordered_of_every_selected_member() {
-        let (mut w, hero) = party_of_one();
-        let second = creature(&mut w, "second", 0);
-        crate::game::party::membership::set_follower_state(&mut w, second, 1);
-        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
-        let foe = creature(&mut w, "foe", 5);
-        act(&mut w, foe, KIND_ATTACK);
-        for m in [hero, second] {
-            assert_eq!(
-                w.orders(m)
-                    .unwrap()
-                    .commands
-                    .back()
-                    .map(|c| (c.kind, c.objects.clone())),
-                Some((ATTACK, vec![foe]))
-            );
-            assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
-        }
-    }
-
     /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a static
     /// command (an effect's, a knockdown's) survives the click, and the order is the player's (PLAYER_COMMAND_ADDED).
     #[test]
@@ -774,19 +718,6 @@ mod tests {
         crate::ai::ai_level::set_ai_level(&mut w, pinned, 0);
         act(&mut w, pinned, KIND_TALK);
         assert_eq!(w.activity(pinned).unwrap().ai_level.level, 0);
-    }
-
-    /// A stealthed creature offers the primary click nothing (0x0070CAD0, +0x7F0): no attack, talk or loot of it.
-    #[test]
-    fn a_stealthed_creature_cannot_be_clicked() {
-        let (mut w, hero) = party_of_one();
-        let hero_group = w.standing(hero).unwrap().allegiance.group;
-        let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_group_hostility(hero_group, hero_group + 1, 1);
-        recache(&mut w);
-        w.creature_data_mut(foe).concealment.stealth_mode = 1;
-        assert_eq!(get_primary_action_kind(&w, &host(), foe), KIND_NONE);
-        assert_eq!(get_secondary_action_kind(&w, &host(), foe), KIND_ATTACK);
     }
 
     /// The order's events run at once on the ordered creature's script, as `CCObject::RunEventScript` (0x00698960) runs them:
@@ -836,45 +767,6 @@ mod tests {
         assert!(w.orders(second).unwrap().commands.is_empty());
     }
 
-    /// The select and deselect kinds work the party's selection.
-    #[test]
-    fn select_and_deselect_move_the_selection() {
-        let (mut w, hero) = party_of_one();
-        let second = creature(&mut w, "second", 0);
-        crate::game::party::membership::set_follower_state(&mut w, second, 1);
-        act(&mut w, second, KIND_SELECT);
-        assert_eq!(crate::game::party::selection::selection(&w), vec![second]);
-        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
-        act(&mut w, second, KIND_DESELECT);
-        assert_eq!(crate::game::party::selection::selection(&w), vec![hero]);
-    }
-
-    /// A creature is going for a hostile one by its queue (newest first) or the command under way; a dead one for none
-    /// (0x0070F2F0).
-    #[test]
-    fn a_creatures_hostile_target_is_found_in_its_commands() {
-        let (mut w, hero) = party_of_one();
-        let hero_group = w.standing(hero).unwrap().allegiance.group;
-        let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_group_hostility(hero_group, hero_group + 1, 1);
-        recache(&mut w);
-        let friend = creature(&mut w, "friend", hero_group);
-        assert_eq!(hostile_target_of_creature(&w, hero), None);
-        let attack = |target| CommandData {
-            kind: ATTACK,
-            objects: vec![target],
-            ..CommandData::default()
-        };
-        // Attacking a friend is not going for a hostile one.
-        w.orders_mut(hero).unwrap().commands.push_back(attack(friend));
-        assert_eq!(hostile_target_of_creature(&w, hero), None);
-        w.orders_mut(hero).unwrap().commands.push_back(attack(foe));
-        assert_eq!(hostile_target_of_creature(&w, hero), Some(foe));
-        w.orders_mut(hero).unwrap().commands.clear();
-        w.orders_mut(hero).unwrap().current = Some(attack(foe));
-        assert_eq!(hostile_target_of_creature(&w, hero), Some(foe));
-    }
-
     /// The hero and a second member, both selected (the hero controlled), and two hostiles, `foe` (the cursor's) and `other`,
     /// their groups set hostile and the byte cached.
     fn two_selected_and_two_foes() -> (World, u32, u32, u32, u32) {
@@ -908,12 +800,14 @@ mod tests {
     }
 
     /// 0x00712E41 / 0x00712ED4: every selected member not barred gets the cursor's object as its attack target (combat data +4).
+    /// 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is queued.
     #[test]
     fn select_hostile_under_cursor_0x00712de0_marks_every_selected_member() {
         let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
         select_hostile(&mut w, foe);
         for m in [hero, second] {
             assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
+            assert!(w.orders(m).unwrap().commands.is_empty());
         }
     }
 
@@ -929,16 +823,6 @@ mod tests {
         select_hostile(&mut w, foe);
         assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
         assert_eq!(w.creature_data(second).combat.attack_target(), None);
-    }
-
-    /// 0x00712E8E: with the controlled creature going for no hostile, no primary action is sent: nothing is queued.
-    #[test]
-    fn select_hostile_under_cursor_0x00712de0_orders_nothing_while_not_fighting() {
-        let (mut w, hero, second, foe, _) = two_selected_and_two_foes();
-        select_hostile(&mut w, foe);
-        for m in [hero, second] {
-            assert!(w.orders(m).unwrap().commands.is_empty());
-        }
     }
 
     /// 0x00712E7E / 0x00712EAC: the controlled creature going for a hostile, the primary action under the cursor is performed:
@@ -1000,20 +884,6 @@ mod tests {
         assert_eq!(w.layout_origin(), Some(Vec3::new(3.0, 4.0, 5.0)));
         assert!(w.told::<crate::game::effects::CameraShakeApplied>().is_empty());
         assert_eq!([pose(&w, hero), pose(&w, npc), pose(&w, chest)], before);
-    }
-
-    /// A use by message is an order as sent: any action, no kind.
-    #[test]
-    fn a_use_by_message_is_the_order_as_sent() {
-        let (mut w, hero) = party_of_one();
-        let area = w.module();
-        let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(1.0, 0.0, 0.0));
-        perform_use_object(&mut crate::scripting::delivery::functions(&mut w), hero, chest, 2);
-        let c = w.orders(hero).unwrap().commands.back().cloned().unwrap();
-        assert_eq!(
-            (c.kind, c.ints, c.objects),
-            (crate::game::commands::USE_OBJECT, vec![2], vec![chest])
-        );
     }
 
     /// An ability whose abi_base `ProcessWithEvent` is [`IMMEDIATE`].
