@@ -48,9 +48,13 @@ pub trait Scene {
     /// fan search's at 0x0073E1DC and 0x0073E2C9).
     fn segment_clear_except_creatures(&self, from: Vec3, to: Vec3) -> bool;
 
-    /// `WalkLine` (0x00685920): whether a mover of stamp radius `radius` walks the straight line between two points
-    /// through the level's shapes, climbing `clearance` at most (RequestPath's last fallback, 0x0073EE88).
-    fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool;
+    /// `CCArea::WalkLine` (0x00685920): whether a mover of width `radius` walks the straight line between two points
+    /// through the level's shapes, its three segments raised by `lift` (WalkLine's fourth argument, which it hands each
+    /// `WalkSegment` 0x00685790 as the segment's lift: [`walk_segment`]) and climbing `clearance` at most (the area
+    /// grid's, `GetGridClearance` 0x0067C950: [`World::grid_clearance`](crate::world::World::grid_clearance)).
+    /// RequestPath's last fallback lifts by [`WALK_SEGMENT_LIFT`] (0x0073EE88), `UpdateController`'s move of a creature
+    /// with no controller by its height ([`crate::ai::movement::no_capsule_move`]).
+    fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool;
 
     /// `CCArea::IsLocationSafe`'s ray at a candidate (0x0073DEA1 to 0x0073DF06 over 0x0067CFA0): across the probe's
     /// footprint at `at`, clear where its closest hit is nothing or the mover's own controller, and no creature of the
@@ -168,7 +172,8 @@ impl WalkGrid {
         const HEIGHTS: f32 = 0.5;
         let z = |p: Vec2| scene.map_or(self.ground(p), |g| g.ground_height(p.extend(self.ground(p))));
         let (a, b) = (start.extend(z(start)), goal.extend(z(goal)));
-        (a.z - b.z).abs() <= HEIGHTS && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), self.clearance))
+        (a.z - b.z).abs() <= HEIGHTS
+            && scene.is_none_or(|g| g.walk_line(a, b, m.stamp_radius(), WALK_SEGMENT_LIFT, self.clearance))
     }
 
     /// The engine's NearestFree (0x0073E7F0, DAOLib dev/PATHFINDING.md): the first probe is one step (half a cell) along

@@ -390,7 +390,7 @@ impl Scene for Rays {
     fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
         true
     }
-    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32) -> bool {
+    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32, _: f32) -> bool {
         true
     }
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
@@ -710,8 +710,8 @@ fn a_safe_location_is_the_point_or_the_first_safe_ring_point_on_the_ground() {
     );
 }
 
-/// A level whose physics walk line is clear, keeping the clearance each cast is given.
-struct Climbs(std::cell::RefCell<Vec<f32>>);
+/// A level whose physics walk line is clear, keeping the lift and the clearance each cast is given.
+struct Climbs(std::cell::RefCell<Vec<(f32, f32)>>);
 
 impl Scene for Climbs {
     fn ground_height(&self, at: Vec3) -> f32 {
@@ -720,8 +720,8 @@ impl Scene for Climbs {
     fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
         true
     }
-    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, clearance: f32) -> bool {
-        self.0.borrow_mut().push(clearance);
+    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, lift: f32, clearance: f32) -> bool {
+        self.0.borrow_mut().push((lift, clearance));
         true
     }
     fn location_ray_clear(&self, _: &SafeProbe, _: Vec3) -> bool {
@@ -732,10 +732,11 @@ impl Scene for Climbs {
     }
 }
 
-/// When the path request's last fallback casts the physics walk line, the area shall give it the grid's own clearance,
-/// whatever its ends. [GetGridClearance 0x0067C950: 0x0067C959; Grid::GetClearance 0x00A46830]
+/// When the path request's last fallback casts the physics walk line, the area shall give it the lift 0.5 and the grid's
+/// own clearance, whatever its ends. [RequestPath 0x0073EA80: the float at 0x00B1B7B4 pushed at 0x0073EED4;
+/// GetGridClearance 0x0067C950: 0x0067C959; Grid::GetClearance 0x00A46830]
 #[test]
-fn the_walk_line_climbs_the_grids_clearance_whatever_its_ends() {
+fn the_walk_line_lifts_half_a_metre_and_climbs_the_grids_clearance_whatever_its_ends() {
     for clearance in [2.5, 0.0, 0.75] {
         let mut g = make(vec![0u8; 100], 10);
         g.clearance = clearance;
@@ -747,7 +748,8 @@ fn the_walk_line_climbs_the_grids_clearance_whatever_its_ends() {
             let answer = request_once(&g, &mut None, start, goal, Some(&scene)).answer;
             assert!(matches!(answer, Answer::Path { done: true, .. }), "{answer:?}");
         }
-        assert_eq!(*scene.0.borrow(), [clearance, clearance]);
+        let cast = (WALK_SEGMENT_LIFT, clearance);
+        assert_eq!(*scene.0.borrow(), [cast, cast]);
     }
 }
 

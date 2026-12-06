@@ -19,6 +19,10 @@ use crate::world::objects::walk_patch::PlaceableTypes;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// The clearance `Pathfinding::World::GetClearance` (0x00A46830) answers for an area with no grid, or one of no columns
+/// or rows: the `1.0f` it starts its answer with.
+pub const NO_GRID_CLEARANCE: f32 = 1.0;
+
 /// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types that
 /// stamp them.
 #[derive(Default)]
@@ -91,6 +95,16 @@ impl World {
     /// The walk grid of `area` to write.
     pub fn walk_grid_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
         self.walk_grids.get_mut(area)
+    }
+
+    /// `CCArea::GetGridClearance` (0x0067C950, through `Pathfinding::World::GetClearance` 0x00A46830): the clearance of
+    /// `area`'s grid (+0x34, [`WalkGrid::clearance`]) where the map holds one with columns and rows, else
+    /// [`NO_GRID_CLEARANCE`]: the climb `CCArea::WalkSegment` (0x00685790) allows each segment of a walk line.
+    pub fn grid_clearance(&self, area: u32) -> f32 {
+        self.walk_grids
+            .get(area)
+            .filter(|g| g.columns > 0 && g.rows > 0)
+            .map_or(NO_GRID_CLEARANCE, |g| g.clearance)
     }
 
     /// The walk grid of the area `object` is in (its area id, +0x254, as `ApplyWalkPatch` 0x0074DBA0 and `RequestPath`
@@ -197,5 +211,32 @@ mod tests {
             third,
             "the draws in the calls stay drawn"
         );
+    }
+
+    /// When a walk line's segment is cast in an area, the area shall give it its grid's clearance as the climb, and 1.0
+    /// where it has no grid or one of no columns or rows. [GetGridClearance 0x0067C950 -> World::GetClearance 0x00A46830:
+    /// `result = 1.0f`, the grid's +0x34 only where its columns and rows are above 0]
+    #[test]
+    fn an_areas_clearance_is_its_grids_and_1_with_none() {
+        /// Fixture: the clearance the layout writes.
+        const CLEARANCE: f32 = 2.5;
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        assert_eq!(w.grid_clearance(area), NO_GRID_CLEARANCE, "no grid");
+        let grid = |columns| {
+            WalkGrid::new(Grid {
+                columns,
+                rows: 1,
+                cell_size: 1.0,
+                cells: vec![0; columns as usize],
+                heights: vec![0; columns as usize],
+                clearance: CLEARANCE,
+                ..Grid::default()
+            })
+        };
+        w.set_walk_grid(area, grid(0), Arc::new(NoTypes));
+        assert_eq!(w.grid_clearance(area), NO_GRID_CLEARANCE, "a grid of no columns");
+        w.set_walk_grid(area, grid(1), Arc::new(NoTypes));
+        assert_eq!(w.grid_clearance(area), CLEARANCE);
     }
 }

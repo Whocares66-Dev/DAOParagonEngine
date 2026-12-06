@@ -922,14 +922,12 @@ pub(crate) fn controller_move(
     let mut f = paragon_core::scripting::delivery::functions(world);
     f.game.tables = data;
     // A creature with no physics controller (a ghost, one playing dead, one whose script turned its physics off):
-    // `UpdateController` (0x006B6880)'s last branch moves it only where `CCArea::WalkLine` to the target answers 1, then
-    // to the ground there by `SetPosition`, with no capsule: no wall turns it and no creature stops it.
-    if let Some(walk) = paragon_core::ai::movement::no_capsule_walk(f.game.world, f.game.tables(), object) {
-        let target = Vec3::new(next.x, next.y, at.z);
-        if !ground.walk_line(at, target, walk.radius, walk.height) {
-            return at;
-        }
-        return Vec3::new(next.x, next.y, ground.walk_height(at.to_array(), [next.x, next.y]));
+    // `UpdateController` (0x006B6880)'s last branch, core's, from its place in the rules.
+    let tables = f.game.tables();
+    let target = Vec3::new(next.x, next.y, at.z).core();
+    let scene = crate::movement::walkgrid::SceneOf(Some(ground));
+    if let Some(moved) = paragon_core::ai::movement::no_capsule_move(f.game.world, tables, &scene, object, target) {
+        return moved.glam();
     }
     let capsule = paragon_core::world::placement::controller_of(f.game.world, f.game.tables(), object);
     let others = paragon_core::ai::movement::obstacles(f.game.world, f.game.tables(), object, positions, next.core());

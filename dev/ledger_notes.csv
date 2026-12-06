@@ -8068,7 +8068,7 @@ gog,decision,note
 0x006ba800,not-needed,CCCreature::GetItemLocation: getter of the item location
 0x006ba890,not-needed,CCCreature::CCCreature_Clone: the clone's constructor
 0x006bbf10,not-needed,CCCreature::RemoveItemGhostEffect: removes the ghost effect from a hand item; the effects manager's
-0x006bbfc0,replaced,"CCCreature::SetGhost: SetGhost: ""ghost"" is kept (643), and a ghost has no physics controller: no other creature's sweep meets it and it is moved without a capsule (placement::controller_stands, ai::movement::no_capsule_walk); the item effect (vfx 3007) and the pathfinder's ghost flag are movement's and effects' (proposal)"
+0x006bbfc0,replaced,"CCCreature::SetGhost: SetGhost: ""ghost"" is kept (643), and a ghost has no physics controller: no other creature's sweep meets it and it is moved without a capsule (placement::controller_stands, ai::movement::no_capsule_move); the item effect (vfx 3007) and the pathfinder's ghost flag are movement's and effects' (proposal)"
 0x006bc290,not-needed,CCCreature::RemoveItemStealthEffect: removes the stealth effect from a hand item; the effects manager's
 0x006bc340,not-needed,CCCreature::ClearHandItemStealth: clears the hand item's stealth effect; as above
 0x006bc360,not-needed,"CCCreature::ApplyHandItemStealth: applies the hand item's stealth effect (type 4, 0x186EB); as above"

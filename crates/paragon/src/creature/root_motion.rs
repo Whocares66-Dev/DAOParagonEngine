@@ -371,30 +371,36 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                 continue;
             }
             // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA), at
-            // the ground under it.
+            // the ground under it. Any other goes through `MoveTo` (0x006BBB70), which moves nothing where the clip's place
+            // is the creature's own, and then `UpdateController`'s last branch: the walk line and the ground there
+            // (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the line is refused
+            // for stays where it is.
             let manual = w.place(object).is_some_and(|o| o.placement.manual);
-            // Any other corpse has no capsule: `UpdateController`'s last branch, the walk line with its personal space
-            // and height, then the ground at the place (`SnapToGround(float*)` 0x006A5DE0) by `SetPosition`. A body
-            // the line is blocked for stays where it is.
-            let walk = paragon_core::ai::movement::no_capsule_walk(w, tables, object).filter(|_| !manual);
-            let g = world.get_resource::<crate::movement::ground::Ground>();
-            match (g, walk) {
-                (Some(g), Some(walk)) => {
-                    if place == here || !g.walk_line(here, place, walk.radius, walk.height) {
-                        continue;
-                    }
-                    let z = g.walk_height(here.to_array(), [place.x, place.y]);
-                    let placed = Vec3::new(place.x, place.y, z);
-                    positions.insert(object, placed.core());
-                    placed
-                }
-                _ => {
-                    let z = g.map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
-                    let placed = plain_placement(place.core(), z).glam();
-                    positions.insert(object, placed.core());
-                    placed
-                }
-            }
+            let g = world.get_resource::<crate::movement::ground::Ground>().cloned();
+            let stepped = if manual {
+                None
+            } else if place == here {
+                Some(here.core())
+            } else {
+                paragon_core::ai::movement::no_capsule_move(
+                    rules::rules_mut(world),
+                    tables,
+                    &crate::movement::walkgrid::SceneOf(g.as_ref()),
+                    object,
+                    place.core(),
+                )
+            };
+            let placed = stepped.map_or_else(
+                || {
+                    let z = g
+                        .as_ref()
+                        .map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
+                    plain_placement(place.core(), z).glam()
+                },
+                |p| p.glam(),
+            );
+            positions.insert(object, placed.core());
+            placed
         } else if has_ground && walker.is_some() {
             // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
             // controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.

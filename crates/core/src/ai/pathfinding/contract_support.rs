@@ -1273,7 +1273,7 @@ impl Scene for Ground {
     fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
         true
     }
-    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32) -> bool {
+    fn walk_line(&self, _: Vec3, _: Vec3, _: f32, _: f32, _: f32) -> bool {
         self.walks
     }
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {

@@ -46,7 +46,6 @@
 
 use crate::vector::ToCore;
 use paragon_core::ai::movement::controller;
-use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
 use paragon_core::ai::pathfinding::placement::walk_segment;
 use paragon_core::physics::physics_scene::raycast_all_segment_casts;
 use paragon_data::tables::Tables;
@@ -778,20 +777,22 @@ impl Ground {
             .collect()
     }
 
-    /// WalkLine (0x00685920), RequestPath's last fallback (0x0073EEFF; DAOLib dev/PATHFINDING.md section 1): the segment
-    /// from `from` to `to` and its two parallels half of `radius` to either side (`radius` the controller's +4, the stamp
-    /// radius max(0.6 x PersonalSpace, 0.1): the sides about 0.3 x PersonalSpace out), each tested by 0x00685790; clear
-    /// only where all three are, the first that fails ending it. The side offset is the flattened direction made unit
+    /// `CCArea::WalkLine` (0x00685920; DAOLib dev/PATHFINDING.md section 1): the segment from `from` to `to` and its two
+    /// parallels half of `radius` to either side, each tested by 0x00685790; clear only where all three are, the first
+    /// that fails ending it. RequestPath's last fallback (0x0073EEFF) gives the stamp radius max(0.6 x PersonalSpace, 0.1)
+    /// (the controller's +4: the sides about 0.3 x PersonalSpace out) and the lift
+    /// [`WALK_SEGMENT_LIFT`](paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT);
+    /// `UpdateController`'s move of a creature with no controller (0x006B6880) its appearance's radius and its height. The side offset is the flattened direction made unit
     /// (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by 2.0 (0x004D47E0 with
     /// 0x00AE1998).
     ///
-    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) with the lift RequestPath passes
-    /// ([`WALK_SEGMENT_LIFT`]) and `clearance`, the walk grid's AreaGridClearance. This scene gives it its two answers:
+    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) raised by `lift`, WalkLine's fourth argument,
+    /// and climbing `clearance` at most, the area grid's (`GetGridClearance` 0x0067C950). This scene gives it its two answers:
     /// GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0, `RaycastAllSegment`
     /// (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's static geometry and
     /// the placeables (a shut door's shapes; an open one's are Items only, DAOLib dev/COLLISION.md), as the eye-to-eye
     /// ray's: any hit answers 0 and fails it, and a segment too short to cast ([`raycast_all_segment`]) meets nothing.
-    pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
+    pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         let side = {
             let paragon_core::math::Vec3 { x, y, .. } =
                 Vec3::new(to.x - from.x, to.y - from.y, 0.0).core().normalized();
@@ -802,7 +803,7 @@ impl Ground {
             walk_segment(
                 (from + o.extend(0.0)).to_array(),
                 (to + o.extend(0.0)).to_array(),
-                WALK_SEGMENT_LIFT,
+                lift,
                 clearance,
                 |at| self.ground_height(at).map(|h| h.point[2]),
                 |start, end| {
@@ -1350,6 +1351,7 @@ fn apply_shapes(c: &mut Collision, prop: u32, shapes: Shapes, model: Option<&(Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
     use paragon_core::world::World;
     use paragon_core::world::state::object::ObjectType;
 
@@ -2217,12 +2219,12 @@ mod tests {
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
             let end = start + Vec3::new(dx, dy, 0.0);
             assert!(
-                !ground.walk_line(start, end, 0.3, grid.clearance),
+                !ground.walk_line(start, end, 0.3, WALK_SEGMENT_LIFT, grid.clearance),
                 "a line through the wall toward ({dx}, {dy})"
             );
         }
         let near = Vec3::new(3.8, 2.75, 0.528);
-        assert!(ground.walk_line(start, near, 0.3, grid.clearance));
+        assert!(ground.walk_line(start, near, 0.3, WALK_SEGMENT_LIFT, grid.clearance));
     }
 
     /// An empty scene but for one thin post, 2 cm square and 2 m tall from z 0, standing at `at`: a tree's box (the tree
@@ -2250,7 +2252,7 @@ mod tests {
     #[test]
     fn divide_scalar_puts_walk_lines_sides_half_the_radius_out() {
         let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
-        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, 1.0);
+        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, WALK_SEGMENT_LIFT, 1.0);
         assert!(walks(5.0), "a post far aside");
         assert!(!walks(0.5), "on the side at radius / 2");
         assert!(!walks(-0.5), "on the other side at -radius / 2");
@@ -2264,7 +2266,7 @@ mod tests {
     #[test]
     fn divide_scalar_keeps_the_side_offsets_direction() {
         let (from, to) = (Vec3::ZERO, Vec3::new(10.0, 10.0, 0.0));
-        let walks = |x: f32, y: f32| post([x, y]).walk_line(from, to, 2.0, 1.0);
+        let walks = |x: f32, y: f32| post([x, y]).walk_line(from, to, 2.0, WALK_SEGMENT_LIFT, 1.0);
         let h = std::f32::consts::FRAC_1_SQRT_2;
         // (-dy, dx) of the unit direction, times 2, halved: (-0.7071, 0.7071) and its negation.
         assert!(!walks(5.0, 5.0), "the middle line");
@@ -2280,7 +2282,7 @@ mod tests {
     #[test]
     fn walk_line_offsets_a_climbing_line_flat() {
         let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 1.0));
-        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, 1.0);
+        let walks = |x: f32| post([x, 10.0]).walk_line(from, to, 1.0, WALK_SEGMENT_LIFT, 1.0);
         assert!(!walks(0.5), "the left side line");
         assert!(!walks(-0.5), "the right side line");
         assert!(walks(0.55), "just beyond the half");
@@ -2308,7 +2310,7 @@ mod tests {
                 }]);
                 assert_eq!(added, 1);
             }
-            g.walk_line(from, to, 1.0, 1.0)
+            g.walk_line(from, to, 1.0, WALK_SEGMENT_LIFT, 1.0)
         };
         assert!(posts(&[]), "nothing on any line");
         assert!(!posts(&[0.0]), "the centre");
@@ -2326,7 +2328,7 @@ mod tests {
         const RADIUS: f32 = 4.0;
         const CLIMB: f32 = 10.0;
         let (from, to) = (Vec3::new(0.0, 0.0, -2.0), Vec3::new(0.0, 0.0, 2.0));
-        let walks = |at: [f32; 3]| boxes_at(&[(OWNER, at)]).walk_line(from, to, RADIUS, CLIMB);
+        let walks = |at: [f32; 3]| boxes_at(&[(OWNER, at)]).walk_line(from, to, RADIUS, WALK_SEGMENT_LIFT, CLIMB);
         assert!(!walks([0.0, RADIUS / 2.0, 1.0]), "on the +y side line");
         assert!(!walks([0.0, -RADIUS / 2.0, 1.0]), "on the -y side line");
         assert!(walks([RADIUS / 2.0, 0.0, 1.0]), "where an x offset would be");
@@ -3255,6 +3257,7 @@ mod tests {
             Vec3::new(-WALK_REACH, 0.0, 0.0),
             Vec3::new(WALK_REACH, 0.0, 0.0),
             0.0,
+            WALK_SEGMENT_LIFT,
             0.0,
         )
     }
@@ -3274,6 +3277,7 @@ mod tests {
             Vec3::new(-WALK_REACH, 0.0, 0.0),
             Vec3::new(WALK_REACH, 0.0, 0.0),
             0.0,
+            WALK_SEGMENT_LIFT,
             0.0
         ));
         assert!(walks_past([0.0, 4.0 * HALF_EXTENT, HALF_EXTENT]), "beside the box");
@@ -3295,7 +3299,10 @@ mod tests {
         assert!(walks_past([beyond, 0.0, HALF_EXTENT]), "past the end");
         assert!(walks_past([-beyond, 0.0, HALF_EXTENT]), "before the start");
         let g = boxes_at(&[(OWNER, [0.0, 0.0, HALF_EXTENT])]);
-        assert!(g.walk_line(Vec3::ZERO, Vec3::ZERO, 0.0, 0.0), "no length");
+        assert!(
+            g.walk_line(Vec3::ZERO, Vec3::ZERO, 0.0, WALK_SEGMENT_LIFT, 0.0),
+            "no length"
+        );
     }
 
     /// Fixture: a post's half height; a post is 2 cm square and twice this tall.
@@ -3324,6 +3331,7 @@ mod tests {
             Vec3::new(-WALK_REACH, 0.0, 0.0),
             Vec3::new(WALK_REACH, 0.0, 0.0),
             0.0,
+            WALK_SEGMENT_LIFT,
             clearance,
         )
     }

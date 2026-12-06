@@ -634,6 +634,7 @@ mod tests {
             from.extend(z(from)),
             to.extend(z(to)),
             Mover::default().stamp_radius(),
+            paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT,
             grid.clearance
         ));
         let bare = grid

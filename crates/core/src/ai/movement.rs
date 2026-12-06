@@ -1286,38 +1286,50 @@ pub fn plain_placed(world: &World, tables: &dyn Data, creature: u32) -> bool {
     !placement::has_controller(world, tables, creature)
 }
 
-/// What `CCCreature::UpdateController` (0x006B6880) moves a creature that has no physics controller by: its appearance's
-/// radius (`CAppearance` +0x60, the personal space, read at 0x006B6B1D's branch) and its height (`GetHeight(0)`), the two
-/// `CCArea::WalkLine` is asked with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NoCapsuleWalk {
-    pub radius: f32,
-    pub height: f32,
-}
-
-/// `UpdateController` (0x006B6880)'s last branch, for a creature with no physics controller (a ghost, one playing dead, one
-/// whose script turned its physics off, a corpse after its DEATH: [`placement::controller_stands`]) that is in an area:
-/// it is moved only where `WalkLine(position, target, radius, GetHeight(0), 0)` answers 1, then put on the ground there
-/// (`SnapToGround(float*)` 0x006A5DE0) by `SetPosition` unforced: no capsule, so no wall slide and no other creature
-/// stops it. None for a creature that has its controller, or is in no area. The test at 0x006B6B1D is of the creature's
-/// appearance (+0x7B0), which every creature has.
+/// `CCCreature::UpdateController` (0x006B6880)'s last branch (`CCCreature.cpp`, the move after the controller's tests), for
+/// a creature with no physics controller (a ghost, one playing dead, one whose script turned its physics off, a corpse
+/// after its DEATH: [`placement::controller_stands`]) that is in an area: the creature is moved toward `target` only where
+/// `CCArea::WalkLine` (0x00685920) from its place (+0x120, the rules' [`Place`](crate::world::state::object::place::Place))
+/// answers 1, asked with its appearance's radius (`CAppearance` +0x60, the personal space) and its `GetHeight(0)` as the
+/// lift (0x006B6B55 `push 0`, the collision out; 0x006B6B5A `push 0` and the `call eax` at 0x006B6B69, slot 0x1B0
+/// `GetHeight`, its answer stored as the fourth argument; `call 0x685920` at 0x006B6B8E), WalkLine handing that height to
+/// each `WalkSegment` (0x00685790) as the segments' lift while the climb is the area grid's clearance
+/// ([`World::grid_clearance`]). Where it answers 1, the target is put on the ground (`SnapToGround(float*)` 0x006A5DE0:
+/// GroundHeight under it asked from the creature's own z) and the creature set there (`CCObject::SetPosition`, unforced:
+/// [`World::move_place`]): no capsule, so no wall slide and no other creature stops it. The answer is the creature's place
+/// after the branch, its own where the line is refused; none for a creature that has its controller or is in no area,
+/// which this branch does not move. The test at 0x006B6B1D is of the creature's appearance (+0x7B0), which every
+/// creature has.
 ///
 /// Left: `SnapToGround(float*)`'s far-ground guard (a ground more than the creature's height from the one cached under
-/// it is taken only where a ray from the creature reaches it, else the cached ground's height stays): the host gives the
-/// ground under the target as its walk does.
-pub fn no_capsule_walk(world: &World, tables: &dyn Data, creature: u32) -> Option<NoCapsuleWalk> {
+/// it is taken only where a ray from the creature reaches it, else the cached ground's height stays).
+pub fn no_capsule_move(
+    world: &mut World,
+    tables: &dyn Data,
+    scene: &dyn crate::ai::pathfinding::placement::Scene,
+    creature: u32,
+    target: Vec3,
+) -> Option<Vec3> {
     let o = world.get(creature)?;
     let model = world.model_state(creature)?;
-    if o.kind != ObjectType::Creature
-        || placement::controller_stands(world, tables, creature)
-        || world.area(creature).is_none()
-    {
+    let area = world.area(creature)?;
+    if o.kind != ObjectType::Creature || placement::controller_stands(world, tables, creature) {
         return None;
     }
-    Some(NoCapsuleWalk {
-        radius: crate::game::combat::attack::reach::per_space_of(tables, model.appearance),
-        height: crate::world::objects::get_height(world, tables, creature, true),
-    })
+    let from = world.place(creature)?.position;
+    let radius = crate::game::combat::attack::reach::per_space_of(tables, model.appearance);
+    let lift = crate::world::objects::get_height(world, tables, creature, true);
+    if !scene.walk_line(from, target, radius, lift, world.grid_clearance(area)) {
+        return Some(from);
+    }
+    // SnapToGround(float*) (0x006A5DE0): the target's z made the creature's, then GroundHeight there.
+    let placed = Vec3::new(
+        target.x,
+        target.y,
+        scene.ground_height(Vec3::new(target.x, target.y, from.z)),
+    );
+    world.move_place(creature, Some(placed), None);
+    Some(placed)
 }
 
 /// How far from a step's target another creature can be and still be met by the controller's sweep (its fall is
@@ -2975,5 +2987,98 @@ mod controller_tests {
         assert!(!crate::ai::movement::plain_placed(&w, &d, alive));
         disable_controller_collision(&mut w, kept);
         assert!(crate::ai::movement::plain_placed(&w, &d, kept), "+0x420 set");
+    }
+
+    /// A scene whose walk line answers `clear`, writing down each line's ends, width, lift and climb, and whose ground is
+    /// [`Self::BELOW`] under the point it is asked at.
+    struct Line {
+        clear: bool,
+        lines: std::cell::RefCell<Vec<(Vec3, Vec3, f32, f32, f32)>>,
+        asked: std::cell::RefCell<Vec<Vec3>>,
+    }
+
+    impl Line {
+        /// Fixture: how far under the point asked the ground is met.
+        const BELOW: f32 = 0.25;
+
+        fn new(clear: bool) -> Self {
+            Self {
+                clear,
+                lines: Default::default(),
+                asked: Default::default(),
+            }
+        }
+    }
+
+    impl crate::ai::pathfinding::placement::Scene for Line {
+        fn ground_height(&self, at: Vec3) -> f32 {
+            self.asked.borrow_mut().push(at);
+            at.z - Self::BELOW
+        }
+        fn segment_clear_except_creatures(&self, _: Vec3, _: Vec3) -> bool {
+            true
+        }
+        fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
+            self.lines.borrow_mut().push((from, to, radius, lift, clearance));
+            self.clear
+        }
+        fn location_ray_clear(&self, _: &crate::world::placement::SafeProbe, _: Vec3) -> bool {
+            true
+        }
+        fn sphere_clear(&self, _: Vec3, _: f32, _: u32) -> bool {
+            true
+        }
+    }
+
+    /// When a creature with no physics controller (here a ghost) is moved, the controller update shall cast the walk line
+    /// from the creature's place to the target with its personal space as the width, its height as the segments' lift
+    /// and the area grid's clearance as the climb (1.0 with no grid), and only where the line is clear shall it stand at
+    /// the target on the ground asked from its own z; a refused line leaves it where it is, and a creature with its
+    /// controller is not moved by this branch. [UpdateController 0x006B6880: 0x006B6B55-0x006B6B8E, GetHeight(0) pushed as
+    /// WalkLine 0x00685920's fourth argument; GetGridClearance 0x0067C950 -> World::GetClearance 0x00A46830's 1.0f;
+    /// SnapToGround 0x006A5DE0]
+    #[test]
+    fn a_creature_with_no_controller_walks_the_line_lifted_by_its_height() {
+        use crate::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
+        use crate::game::NoTables;
+        let (mut w, area) = world();
+        /// Fixture: where the creature stands and where it is sent.
+        const FROM: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+        const TARGET: Vec3 = Vec3::new(4.0, 2.0, 7.0);
+        let c = creature(&mut w, area, 0, FROM);
+        let mover = creature(&mut w, area, 0, FROM);
+        let move_ = |w: &mut crate::world::World, c: u32, scene: &Line| {
+            crate::ai::movement::no_capsule_move(w, &NoTables, scene, c, TARGET)
+        };
+        let scene = Line::new(true);
+        assert_eq!(move_(&mut w, mover, &scene), None, "a creature with its controller");
+        assert!(scene.lines.borrow().is_empty());
+        w.creature_data_mut(c).controller.ghost = 1;
+        let refused = Line::new(false);
+        assert_eq!(move_(&mut w, c, &refused), Some(FROM), "a refused line");
+        assert_eq!(w.place(c).unwrap().position, FROM);
+        let height = crate::world::objects::get_height(&w, &NoTables, c, true);
+        assert_ne!(
+            height, WALK_SEGMENT_LIFT,
+            "the fixture tells the height from RequestPath's lift"
+        );
+        let radius = crate::game::combat::attack::reach::per_space_of(&NoTables, w.model_state(c).unwrap().appearance);
+        let expected_line = (
+            FROM,
+            TARGET,
+            radius,
+            height,
+            crate::ai::pathfinding::area_grids::NO_GRID_CLEARANCE,
+        );
+        assert_eq!(*refused.lines.borrow(), [expected_line]);
+        let placed = Vec3::new(TARGET.x, TARGET.y, FROM.z - Line::BELOW);
+        assert_eq!(move_(&mut w, c, &scene), Some(placed), "a clear line");
+        assert_eq!(*scene.lines.borrow(), [expected_line]);
+        assert_eq!(
+            *scene.asked.borrow(),
+            [Vec3::new(TARGET.x, TARGET.y, FROM.z)],
+            "the ground asked from its own z"
+        );
+        assert_eq!(w.place(c).unwrap().position, placed, "set where it went");
     }
 }

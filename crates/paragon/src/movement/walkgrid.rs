@@ -94,9 +94,9 @@ impl Scene for SceneOf<'_> {
         self.0.is_none_or(|g| g.sphere_clear(centre.to_array(), radius, mask))
     }
 
-    fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, clearance: f32) -> bool {
+    fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         self.0
-            .is_none_or(|g| g.walk_line(from.glam(), to.glam(), radius, clearance))
+            .is_none_or(|g| g.walk_line(from.glam(), to.glam(), radius, lift, clearance))
     }
 
     fn location_ray_clear(&self, probe: &SafeProbe, at: Vec3) -> bool {
@@ -108,6 +108,7 @@ impl Scene for SceneOf<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
 
     /// A square grid of half-metre cells with the bytes given, flat, its padding half a cell.
     pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> WalkGrid {
@@ -128,7 +129,13 @@ pub(crate) mod tests {
     #[test]
     fn raycast_all_segment_walk_answers_1_with_no_physics_scene() {
         let none = SceneOf(None);
-        assert!(none.walk_line(Vec3::new(-5.0, 0.0, 0.0), Vec3::new(5.0, 0.0, 0.0), 0.3, 0.0));
-        assert!(none.walk_line(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 0.0, 1.0));
+        assert!(none.walk_line(
+            Vec3::new(-5.0, 0.0, 0.0),
+            Vec3::new(5.0, 0.0, 0.0),
+            0.3,
+            WALK_SEGMENT_LIFT,
+            0.0
+        ));
+        assert!(none.walk_line(Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0), 0.0, WALK_SEGMENT_LIFT, 1.0));
     }
 }
