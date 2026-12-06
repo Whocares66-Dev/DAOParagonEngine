@@ -29,7 +29,6 @@ use paragon_core::audio::occlusion::Verdict;
 use paragon_core::audio::occlusion::direct_occlusion;
 use paragon_core::audio::occlusion::occluder_reach;
 use paragon_core::audio::occlusion::occlusion_passes_gates as passes_gates;
-use paragon_core::audio::occlusion::occlusion_ray_ends;
 use paragon_data::tables::Tables;
 
 pub struct OcclusionPlugin;
@@ -110,10 +109,11 @@ fn occlude(
             Verdict::Return => return,
             Verdict::Clear => 0.0,
             Verdict::Query => {
-                let (from, to) = occlusion_ray_ends(spec.at.core(), listener.at.core());
+                // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
+                // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
                 let hits = ground
                     .get()
-                    .map_or_else(Vec::new, |g| g.sound_ray(from.to_array(), to.to_array()));
+                    .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
                 let kinds: Vec<Occluder> = hits
                     .iter()
                     .map(|(hit, owner)| match hit.bits0 {

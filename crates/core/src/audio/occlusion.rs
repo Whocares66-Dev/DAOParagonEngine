@@ -236,12 +236,6 @@ pub fn occlusion_passes_gates(enabled: bool, occludable: bool, mode: GameMode, s
     enabled && occludable && mode != GameMode::PartyPicker && spatial
 }
 
-/// The ends of the ray `SoundOcclusionCache::Query` casts: from its first argument, the sound's position, to its second, the
-/// listener's (0x00A2C852: `World::CollectRayHits` from = the sound, to = the listener; the caller 0x005B7220 passes them so).
-pub fn occlusion_ray_ends(sound: Vec3, listener: Vec3) -> (Vec3, Vec3) {
-    (sound, listener)
-}
-
 #[cfg(test)]
 mod clip_sound_tests {
     use super::*;
@@ -424,18 +418,6 @@ mod occlusion_tests {
             direct_occlusion(&[Occluder::Placeable(f32::NAN), Occluder::Placeable(0.0)]),
             1.0
         );
-    }
-
-    // 0x00A2C852 with 0x005B7387: the ray runs from the sound's position to the listener's.
-    #[test]
-    fn query_0x00a2c700_casts_from_the_sound_to_the_listener() {
-        let sound = Vec3 { x: 1.0, y: 2.0, z: 3.0 };
-        let listener = Vec3 {
-            x: -4.0,
-            y: 5.0,
-            z: 0.5,
-        };
-        assert_eq!(occlusion_ray_ends(sound, listener), (sound, listener));
     }
 
     fn inputs() -> TestInputs {
@@ -806,13 +788,5 @@ mod occlusion_tests {
             Occluder::Placeable(0.2),
         ];
         assert_eq!(direct_occlusion(&near), 1.0);
-    }
-
-    // 0x00A2C852: CollectRayHits(from = the sound, to = the listener), not the other way.
-    #[test]
-    fn the_ray_runs_from_the_sound_to_the_listener() {
-        let (from, to) = occlusion_ray_ends(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0));
-        assert_eq!(from, Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(to, Vec3::new(4.0, 5.0, 6.0));
     }
 }
