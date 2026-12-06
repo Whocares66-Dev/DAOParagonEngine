@@ -304,111 +304,89 @@ mod tests {
         }
     }
 
-    /// Board 3's entries' Accepted, built with `active` as the journal's plots in progress (bears' and far_afield's visible
-    /// flags set).
-    fn accepted_with(active: &[&str]) -> Vec<(String, bool)> {
-        let (mut w, _) = board_world();
-        w.plots_mut().journal.in_progress = active
-            .iter()
+    /// A journal list of these resrefs.
+    fn journal(list: &[&str]) -> Vec<JournalEntry> {
+        list.iter()
             .map(|&resref| JournalEntry {
                 resref: resref.into(),
                 ..Default::default()
             })
-            .collect();
-        let mut f = functions(&mut w);
-        f.build_chanter_board(3)
-            .entries
-            .into_iter()
-            .map(|e| (e.plot_res_ref, e.accepted))
             .collect()
     }
 
-    fn states(list: &[(&str, bool)]) -> Vec<(String, bool)> {
-        list.iter().map(|&(r, a)| (r.to_owned(), a)).collect()
+    /// A board's entries' PlotRefs and Accepted.
+    fn states(board: &ChanterBoard) -> Vec<(&str, bool)> {
+        board
+            .entries
+            .iter()
+            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
+            .collect()
     }
 
-    /// `Journal::IsInPlotList` (0x006EBB70): a PlotRef equal to an in-progress entry's resref, anywhere in the list, is Accepted.
-    #[test]
-    fn is_in_plot_list_finds_an_entry_anywhere_in_the_list() {
-        assert_eq!(
-            accepted_with(&["other", "zzz", "wrd100pt_far_afield"]),
-            states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", true)])
-        );
-    }
-
-    /// `std::operator==` (0x004C0DE0, tested at 0x006EBBD3) is exact: an entry under another case is not the plot.
-    #[test]
-    fn is_in_plot_list_compares_case_and_all() {
-        assert_eq!(
-            accepted_with(&["LOT100PT_BEARS", "Wrd100pt_Far_Afield"]),
-            states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", false)])
-        );
-    }
-
-    /// An empty list, or one without the plot, answers false (0x006EBB95, 0x006EBBDF).
-    #[test]
-    fn is_in_plot_list_answers_false_for_an_empty_list_or_no_match() {
-        let none = states(&[("lot100pt_bears", false), ("wrd100pt_far_afield", false)]);
-        assert_eq!(accepted_with(&[]), none);
-        assert_eq!(accepted_with(&["lot100pt", "wrd100pt_far_afield_2"]), none);
-    }
-
-    /// Board 3's PlotRefs, built with `completed` as the journal's completed plots and `active` as those in progress (bears'
-    /// and far_afield's visible flags set).
-    fn listed_with(completed: &[&str], active: &[&str]) -> Vec<String> {
-        let entries = |list: &[&str]| -> Vec<JournalEntry> {
-            list.iter()
-                .map(|&resref| JournalEntry {
-                    resref: resref.into(),
-                    ..Default::default()
-                })
-                .collect()
-        };
+    /// Board 3 built with `completed` as the journal's completed plots and `active` as those in progress (bears' and
+    /// far_afield's visible flags set).
+    fn built_with(completed: &[&str], active: &[&str]) -> ChanterBoard {
         let (mut w, _) = board_world();
-        w.plots_mut().journal.completed = entries(completed);
-        w.plots_mut().journal.in_progress = entries(active);
-        let mut f = functions(&mut w);
-        f.build_chanter_board(3)
-            .entries
-            .into_iter()
-            .map(|e| e.plot_res_ref)
-            .collect()
+        w.plots_mut().journal.completed = journal(completed);
+        w.plots_mut().journal.in_progress = journal(active);
+        functions(&mut w).build_chanter_board(3)
     }
 
-    /// `Journal::IsInCompletedPlots` (0x006EBBF0): a PlotRef equal to a completed entry's resref, anywhere in the list,
-    /// leaves the row off the board.
+    /// `Journal::IsInPlotList` (0x006EBB70), each row's doc its contract: which of board 3's entries are Accepted, by the
+    /// journal's plots in progress.
+    #[test]
+    fn is_in_plot_list_marks_the_plots_in_progress_accepted() {
+        let cases: [(&str, &[&str], [bool; 2]); 4] = [
+            // A PlotRef equal to an in-progress entry's resref, anywhere in the list, is Accepted.
+            (
+                "anywhere in the list",
+                &["other", "zzz", "wrd100pt_far_afield"],
+                [false, true],
+            ),
+            // `std::operator==` (0x004C0DE0, tested at 0x006EBBD3) is exact: an entry under another case is not the plot.
+            (
+                "another case",
+                &["LOT100PT_BEARS", "Wrd100pt_Far_Afield"],
+                [false, false],
+            ),
+            // An empty list, or one without the plot, answers false (0x006EBB95, 0x006EBBDF).
+            ("an empty list", &[], [false, false]),
+            ("no match", &["lot100pt", "wrd100pt_far_afield_2"], [false, false]),
+        ];
+        for (case, active, [bears, far_afield]) in cases {
+            assert_eq!(
+                states(&built_with(&[], active)),
+                [("lot100pt_bears", bears), ("wrd100pt_far_afield", far_afield)],
+                "{case}"
+            );
+        }
+    }
+
+    /// `Journal::IsInCompletedPlots` (0x006EBBF0), each row's doc its contract: board 3's PlotRefs by the journal's
+    /// completed plots and those in progress.
     #[test]
     fn is_in_completed_plots_leaves_a_completed_plot_off_the_board() {
-        assert_eq!(
-            listed_with(&["other", "lot100pt_bears", "zzz"], &[]),
-            ["wrd100pt_far_afield"]
-        );
-    }
-
-    /// `std::operator==` (0x004C0DE0, tested at 0x006EBC51) is exact: a completed entry under another case is not the plot.
-    #[test]
-    fn is_in_completed_plots_compares_case_and_all() {
-        assert_eq!(
-            listed_with(&["LOT100PT_BEARS", "Wrd100pt_Far_Afield"], &[]),
-            ["lot100pt_bears", "wrd100pt_far_afield"]
-        );
-    }
-
-    /// An empty completed list, or one without the plot, answers false (0x006EBC15, 0x006EBC5F): every row stays.
-    #[test]
-    fn is_in_completed_plots_answers_false_for_an_empty_list_or_no_match() {
-        let all = ["lot100pt_bears", "wrd100pt_far_afield"];
-        assert_eq!(listed_with(&[], &[]), all);
-        assert_eq!(listed_with(&["lot100pt", "wrd100pt_far_afield_2"], &[]), all);
-    }
-
-    /// Only the completed list (+0x74) is asked: a plot in progress (+0x58) keeps its row.
-    #[test]
-    fn is_in_completed_plots_does_not_read_the_plots_in_progress() {
-        assert_eq!(
-            listed_with(&[], &["lot100pt_bears", "wrd100pt_far_afield"]),
-            ["lot100pt_bears", "wrd100pt_far_afield"]
-        );
+        const ALL: &[&str] = &["lot100pt_bears", "wrd100pt_far_afield"];
+        let cases: [(&str, &[&str], &[&str], &[&str]); 5] = [
+            // A PlotRef equal to a completed entry's resref, anywhere in the list, leaves the row off the board.
+            (
+                "anywhere in the list",
+                &["other", "lot100pt_bears", "zzz"],
+                &[],
+                &["wrd100pt_far_afield"],
+            ),
+            // `std::operator==` (0x004C0DE0, tested at 0x006EBC51) is exact: a completed entry under another case is not
+            // the plot.
+            ("another case", &["LOT100PT_BEARS", "Wrd100pt_Far_Afield"], &[], ALL),
+            // An empty completed list, or one without the plot, answers false (0x006EBC15, 0x006EBC5F): every row stays.
+            ("an empty list", &[], &[], ALL),
+            ("no match", &["lot100pt", "wrd100pt_far_afield_2"], &[], ALL),
+            // Only the completed list (+0x74) is asked: a plot in progress (+0x58) keeps its row.
+            ("in progress", &[], ALL, ALL),
+        ];
+        for (case, completed, active, listed) in cases {
+            assert_eq!(refs(&built_with(completed, active)), listed, "{case}");
+        }
     }
 
     /// `Journal::ClearChanterBoard` (0x006F2580): the board's attribute null afterwards (0x006F25C9), so Accept finds none.
@@ -439,17 +417,10 @@ mod tests {
             .push(entry("stale", 1));
         f.clear_chanter_board();
         f.show_chanters(3);
-        let refs: Vec<_> = f
-            .game
-            .world
-            .chanter_board()
-            .as_ref()
-            .unwrap()
-            .entries
-            .iter()
-            .map(|e| e.plot_res_ref.as_str())
-            .collect();
-        assert_eq!(refs, ["lot100pt_bears", "wrd100pt_far_afield"]);
+        assert_eq!(
+            refs(f.game.world.chanter_board().as_ref().unwrap()),
+            ["lot100pt_bears", "wrd100pt_far_afield"]
+        );
     }
 
     /// 0x006F2590: with no board nothing happens; clearing twice is harmless.
@@ -482,14 +453,8 @@ mod tests {
             .manager
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         f.show_chanters(3);
-        let board = f.game.world.chanter_board().as_ref().unwrap();
-        let entries: Vec<_> = board
-            .entries
-            .iter()
-            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
-            .collect();
         assert_eq!(
-            entries,
+            states(f.game.world.chanter_board().as_ref().unwrap()),
             [
                 ("lot100pt_bears", false),
                 ("wrd100pt_south_threat", false),
@@ -598,13 +563,8 @@ mod tests {
                 ("wrd100pt_far_afield", 6, 2, true),
             ],
         );
-        let refs: Vec<_> = board
-            .entries
-            .iter()
-            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
-            .collect();
         assert_eq!(
-            refs,
+            states(&board),
             [
                 ("wrd100pt_far_afield", false),
                 ("lot100pt_bears", false),
@@ -643,13 +603,10 @@ mod tests {
             .manager
             .load(&[("WRD100PT_SOUTH_THREAT".to_owned(), [1 << 6, 0, 0, 0])]);
         assert!(f.accept_chanters_quest(1));
-        let board = f.game.world.chanter_board().as_ref().unwrap();
-        let entries: Vec<_> = board
-            .entries
-            .iter()
-            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
-            .collect();
-        assert_eq!(entries, [("lot100pt_bears", false), ("wrd100pt_far_afield", true)]);
+        assert_eq!(
+            states(f.game.world.chanter_board().as_ref().unwrap()),
+            [("lot100pt_bears", false), ("wrd100pt_far_afield", true)]
+        );
     }
 
     /// 0x006EB963..0x006EB96F: SetPlotFlag(plot, AcceptedFlag, TRUE, callScript TRUE): the plot's script hears the flag set
@@ -815,58 +772,6 @@ mod tests {
         f
     }
 
-    #[test]
-    fn the_board_lists_the_visible_quests_not_done_and_accepting_sets_the_flag() {
-        let mut w = World::default();
-        chanter_plots().enter(&mut w);
-        w.plots_mut().journal.completed.push(JournalEntry {
-            resref: "lot100pt_done".into(),
-            ..Default::default()
-        });
-        w.plots_mut().journal.in_progress.push(JournalEntry {
-            resref: "wrd100pt_far_afield".into(),
-            ..Default::default()
-        });
-        // Bears' flag 3 and far_afield's flag 6 are set; south_threat's 6 is not.
-        w.plots_mut()
-            .manager
-            .load(&[("LOT100PT_BEARS".to_owned(), [1 << 3, 0, 0, 0])]);
-        w.plots_mut()
-            .manager
-            .load(&[("WRD100PT_FAR_AFIELD".to_owned(), [1 << 6, 0, 0, 0])]);
-        let mut f = functions(&mut w);
-        f.show_chanters(3);
-        let board = f.game.world.chanter_board().clone().unwrap();
-        assert_eq!(
-            (board.header.as_str(), board.label.as_str()),
-            ("text 337587", "Lothering")
-        );
-        let names: Vec<_> = board
-            .entries
-            .iter()
-            .map(|e| (e.plot_res_ref.as_str(), e.accepted))
-            .collect();
-        assert_eq!(names, [("lot100pt_bears", false), ("wrd100pt_far_afield", true)]);
-        assert_eq!(
-            (
-                board.entries[0].plot_name.as_str(),
-                board.entries[0].journal_text.as_str()
-            ),
-            ("text 500", "text 603")
-        );
-        // Accept: the flag 2 of the bears is set; an index past the end is refused; the board is not rebuilt.
-        assert!(f.accept_chanters_quest(0));
-        assert!(!f.accept_chanters_quest(2));
-        assert!(f.plot_flag("lot100pt_bears", 2, OBJECT_INVALID, false));
-        assert!(f.game.world.chanter_board().as_ref().unwrap().entries[0].accepted);
-        f.clear_chanter_board();
-        assert!(f.game.world.chanter_board().is_none() && !f.accept_chanters_quest(0));
-        // No header string: "?" and the label.
-        assert_eq!(f.build_chanter_board(7).header, "?Camp");
-        // A board with no row is empty.
-        assert!(f.build_chanter_board(9).entries.is_empty());
-    }
-
     /// One row of a test's `jobboardplots`, any cell of it missing: ID, BoardID, VisibleFlag, AcceptedFlag, PlotRef.
     #[derive(Clone, Copy)]
     struct PlotRow(Option<i32>, Option<i32>, Option<i32>, Option<i32>, Option<&'static str>);
@@ -940,17 +845,9 @@ mod tests {
 
     /// Board 1 shown over `sheet` (bears' flag 3 and far_afield's flag 6 set), the journal's lists as given; the board kept.
     fn shown(sheet: &Sheet, completed: &[&str], active: &[&str]) -> ChanterBoard {
-        let list = |l: &[&str]| -> Vec<JournalEntry> {
-            l.iter()
-                .map(|&resref| JournalEntry {
-                    resref: resref.into(),
-                    ..Default::default()
-                })
-                .collect()
-        };
         let (mut w, _) = board_world();
-        w.plots_mut().journal.completed = list(completed);
-        w.plots_mut().journal.in_progress = list(active);
+        w.plots_mut().journal.completed = journal(completed);
+        w.plots_mut().journal.in_progress = journal(active);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(sheet);
         f.show_chanters(BOARD);
@@ -1040,26 +937,31 @@ mod tests {
         );
     }
 
-    /// 0x006F4803: a nonzero HeaderStrID is the header's string.
+    /// The board's header and texture from its `jobboards` row, each row's doc its contract.
     #[test]
-    fn build_chanter_board_header_is_the_header_strings_text() {
-        assert_eq!(shown(&Sheet::with(Vec::new()), &[], &[]).header, "text 42");
-    }
-
-    /// 0x006F4808..0x006F483B: a zero HeaderStrID makes the header L"?" (0xAEC7B4) then the Label.
-    #[test]
-    fn build_chanter_board_zero_header_is_a_question_mark_and_the_label() {
-        let sheet = Sheet {
-            header: Some(0),
-            ..Sheet::with(Vec::new())
-        };
-        assert_eq!(shown(&sheet, &[], &[]).header, "?Camp");
-    }
-
-    /// 0x006F4851..0x006F486C: the texture is the row's Texture.
-    #[test]
-    fn build_chanter_board_texture_is_the_rows_texture() {
-        assert_eq!(shown(&Sheet::with(Vec::new()), &[], &[]).texture, "camp.tga");
+    fn build_chanter_board_takes_its_header_and_texture_from_the_row() {
+        let cases = [
+            // 0x006F4803: a nonzero HeaderStrID is the header's string. 0x006F4851..0x006F486C: the texture is the row's
+            // Texture.
+            ("a header string", Sheet::with(Vec::new()), "text 42"),
+            // 0x006F4808..0x006F483B: a zero HeaderStrID makes the header L"?" (0xAEC7B4) then the Label.
+            (
+                "a zero header",
+                Sheet {
+                    header: Some(0),
+                    ..Sheet::with(Vec::new())
+                },
+                "?Camp",
+            ),
+        ];
+        for (case, sheet, header) in cases {
+            let board = shown(&sheet, &[], &[]);
+            assert_eq!(
+                (board.header.as_str(), board.texture.as_str()),
+                (header, "camp.tga"),
+                "{case}"
+            );
+        }
     }
 
     /// 0x006F48ED, 0x006F4916: rows by index in table order, read by their IDs, only the board's own; not sorted, a plot
