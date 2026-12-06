@@ -217,7 +217,6 @@ fn a_released_participant_is_released_inside_the_call() {
         1,
         "its animation handed to the host"
     );
-    assert!(w.spawn_dead_pending.is_empty(), "no spawn-dead read left for later");
     assert_eq!(w.creature_data(c).cut_worn, None);
 }
 

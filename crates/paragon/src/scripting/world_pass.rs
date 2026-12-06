@@ -195,16 +195,6 @@ fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     part
 }
 
-/// CREATURE_SPAWN_DEAD for the creatures placed since the last frame (Functions::spawn_dead), read after their instance and
-/// before their SPAWN is delivered.
-fn spawn_dead(world: &mut World) {
-    for object in std::mem::take(&mut rules::rules_mut(world).spawn_dead_pending) {
-        rules::with_game(world, |f| {
-            paragon_core::game::effects::death::spawn_dead(&mut f.game, object)
-        });
-    }
-}
-
 /// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is, its entity the
 /// drawing its id finds now (`objects::drawing_in`).
 fn host_part(world: &mut World, part: HostPart) {
@@ -239,7 +229,6 @@ pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
     if *SLICE_PROFILE.get_or_init(|| std::env::var_os("PARAGON_SLICE_PROFILE").is_some()) {
         rules::rules_mut(world).slice_mut().set_profiling(true);
     }
-    spawn_dead(world);
     world.init_resource::<PassCreature>();
     while let Some(part) = next(world, &mut run) {
         if let (HostPart::Switched, Some(switch)) = (&part, run.switched()) {

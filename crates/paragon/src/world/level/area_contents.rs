@@ -1104,12 +1104,14 @@ fn make_area_contents(
                 // penetration 0.5 (DAOParagonEngine #22).
                 crate::scripting::with_world_functions(world, install, script_cache, None, |f| {
                     paragon_core::game::items::give_template_items(&mut f.game, object, &placed.template);
+                    // CREATURE_SPAWN_DEAD read inside the instance's read, after its equipment and before its ambient
+                    // idle (`CCCreature::ReadFields` 0x006C06F0 with flags 2: `ApplySpawnDead` 0x006BF710 called after
+                    // `LoadEquipItemList`), so before `RestoreState` and before its SPAWN is queued.
+                    paragon_core::game::effects::death::spawn_dead(&mut f.game, object);
                     // `CCArea::CreateObjectFromTemplate` (0x0068631A) ends in `RestoreState` (0x006A8AC0).
                     paragon_core::world::creature::restore_state::restore_state(f.game.world, object);
                 });
             }
-            // CREATURE_SPAWN_DEAD read after the instance (0x006BF710), before its SPAWN is delivered.
-            world.spawn_dead_pending.push(object);
             // Its ambient idle (`ChooseAmbientIdle` 0x006A26D0, at the end of the template's read, 0x006C0BB1): the first pose
             // of its AMBIENT_ANIM_PATTERN as its next animation, where its ambient state has ENABLED and SPAWNSTART.
             let data = crate::scripting::install_data::InstallData::new(install, None);

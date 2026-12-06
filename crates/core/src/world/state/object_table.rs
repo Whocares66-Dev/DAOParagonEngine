@@ -406,8 +406,8 @@ impl World {
     /// and ProcessEvent (0x0064A8C0) frees it silently when no object answers (0x0064A9B5, `dispatch`). So one not
     /// yet due reaches the object rebuilt under the same id, and one that falls due while the object is absent is
     /// dropped. A creator is never resolved, only passed through. The perception lists keep the dead ids until the
-    /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (the
-    /// not-yet-delivered CREATURE_SPAWN_DEAD, path blockers, the walkers' motion) is dropped here; what the rules told the
+    /// perceiver's next update drops them by lookup (perception.rs). What the host keeps by object id (path
+    /// blockers, the walkers' motion) is dropped here; what the rules told the
     /// host for an object's body (its additive animations, its release's play) finds no drawing of the object once its
     /// entity is gone. And the melee rings: released as the attacker's command ends (0x006A3610, 0x007CC060). A destroyed creature's
     /// command ends before it goes: `CCCreature::~CCCreature` (0x006BAFE0) and event 0xB's handler (`CCObject::EventHandler`
@@ -420,7 +420,6 @@ impl World {
         for id in ids {
             self.destroy(*id);
         }
-        self.spawn_dead_pending.retain(|o| !gone.contains(o));
         self.forget_path_blockers(&gone);
         self.party_state_mut().motion.retain(|o, _| !gone.contains(o));
         self.party_state_mut().membership.forget_unloaded(&gone);

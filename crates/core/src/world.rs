@@ -148,10 +148,6 @@ pub struct WorldState {
     /// What a sync-align's rate asked of the creature's animation base and root motion, for the host to carry out
     /// ([`crate::animation::sync_align::SyncRequest`]).
     pub sync_requests: Vec<crate::animation::sync_align::SyncRequest>,
-    /// Creatures whose CREATURE_SPAWN_DEAD the engine reads next (`Functions::spawn_dead`): one placed (after its instance is
-    /// read); the host runs them before the next dispatch, so before a placed creature's SPAWN. A creature a conversation or
-    /// staged scene lets go has it read in its release (`scene_objects::release_look_at`).
-    pub spawn_dead_pending: Vec<u32>,
     /// What changes of combat state asked of creatures' bodies, in the order asked, as (creature, change): the overlays
     /// and the trees `CCCreature::EnterCombat` (0x006ABA40) and `LeaveCombat` (0x006ABBF0) play and set inside the script's
     /// call ([`crate::game::combat::combat_state`]), which the host does at each creature's next turn.
@@ -253,7 +249,6 @@ impl Default for WorldState {
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
             sync_requests: Vec::new(),
-            spawn_dead_pending: Vec::new(),
             combat_body: Vec::new(),
             owed_updates: Vec::new(),
             bark_clears: Vec::new(),
