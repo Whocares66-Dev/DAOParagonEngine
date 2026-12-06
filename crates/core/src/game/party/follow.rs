@@ -41,7 +41,6 @@ use crate::game::commands::{
     CommandData, DEATHBLOW, FLAG_PLAYER, FLAG_REGOAL, FLAG_RUN, Location, MOVE_TO_LOCATION, PLAY_ANIMATION,
 };
 
-use crate::ai::move_update;
 use crate::game::Game;
 use crate::game::combat::attack::reach;
 use crate::game::combat::perception;
@@ -479,8 +478,9 @@ pub fn arrival_reach(
     spot: Vec3,
     leader_at: Vec3,
 ) -> Vec3 {
-    let mover = move_update::mover_of(game.world, data, follower);
-    if data.walk_straight(spot, leader_at, mover) != Some(false) {
+    // `MovementPath::Direct(1, 1)` judges the walk by the pathfinder's mover as the last search left it, not the
+    // follower's own (`Pathfinding::World::CanWalkStraight` 0x00A46710 reads +0xC4 and +0xC0).
+    if data.walk_straight(spot, leader_at, game.world.pathfinder_mover()) != Some(false) {
         return spot; // JNZ 0x007607D2 at 0x0076076D
     }
     let away =

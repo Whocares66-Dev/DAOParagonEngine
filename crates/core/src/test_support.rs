@@ -588,7 +588,12 @@ macro_rules! collision_answers {
         fn location_safe(&self, _: Vec3, _: &crate::world::placement::SafeProbe) -> Option<bool> {
             self$(.$at)?.location_safe
         }
-        fn walk_straight(&self, _: Vec3, _: Vec3, _: crate::ai::pathfinding::Mover) -> Option<bool> {
+        fn walk_straight(
+            &self,
+            _: Vec3,
+            _: Vec3,
+            _: crate::ai::pathfinding::area_grids::PathfinderMover,
+        ) -> Option<bool> {
             self$(.$at)?.walk_straight
         }
         fn snap_location(

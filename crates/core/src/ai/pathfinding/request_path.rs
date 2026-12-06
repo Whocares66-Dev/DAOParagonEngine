@@ -186,6 +186,7 @@ impl WalkGrid {
             return Request {
                 answer: Answer::Found,
                 moved_start: None,
+                stepped: false,
             };
         }
         let mut moved_start = None;
@@ -209,6 +210,7 @@ impl WalkGrid {
             return Request {
                 answer: Answer::NoPath,
                 moved_start,
+                stepped: false,
             };
         };
         let (start, goal) = (s.start, s.goal);
@@ -217,6 +219,7 @@ impl WalkGrid {
             points: vec![on_ground(start), on_ground(goal)],
             done: true,
         };
+        let mut stepped = false;
         let answer = if start.distance(goal) < 0.01 {
             // Already there: a path of one point.
             Answer::Path {
@@ -226,6 +229,7 @@ impl WalkGrid {
         } else if self.direct(start, goal, m) {
             straight()
         } else {
+            stepped = true;
             match s.driver.step(self, m, follower, far(goal)) {
                 Slice::Searching => Answer::Searching,
                 Slice::Partial => Answer::Path {
@@ -254,7 +258,11 @@ impl WalkGrid {
         if matches!(answer, Answer::Path { done: true, .. }) {
             s.found = true;
         }
-        Request { answer, moved_start }
+        Request {
+            answer,
+            moved_start,
+            stepped,
+        }
     }
 
     /// A path from one point of the level to another, each point on the ground; None where nothing
@@ -444,10 +452,13 @@ pub enum Answer {
     Barred(Vec2),
 }
 
-/// A RequestPath call's answer, and where the creature is to be put before it walks: a start that was not free moved by
-/// NearestFree (SetPosition 0x00695540, on the call that settles the ends).
+/// A RequestPath call's answer, where the creature is to be put before it walks (a start that was not free moved by
+/// NearestFree: SetPosition 0x00695540, on the call that settles the ends), and whether the call stepped the search
+/// (`MovementPath::Step`, its straight walk of the ends having failed), whose `Pathfinding::World::StepPath` (0x00A467A0)
+/// leaves the mover's stamp radius as the pathfinder's size.
 #[derive(Clone, Debug)]
 pub struct Request {
     pub answer: Answer,
     pub moved_start: Option<Vec2>,
+    pub stepped: bool,
 }

@@ -217,7 +217,12 @@ impl crate::world::game::Data for SlotGrid {
     fn free_formation_spot(&self, _: Vec3, _: Vec3) -> Option<Vec3> {
         self.free
     }
-    fn walk_straight(&self, from: Vec3, to: Vec3, _: crate::ai::pathfinding::Mover) -> Option<bool> {
+    fn walk_straight(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        _: crate::ai::pathfinding::area_grids::PathfinderMover,
+    ) -> Option<bool> {
         self.walked.set(Some((from, to)));
         Some(self.straight)
     }

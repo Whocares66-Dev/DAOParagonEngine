@@ -11,6 +11,7 @@ use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::movement::search_block;
 use crate::ai::pathfinding::CreatureStamp;
 use crate::ai::pathfinding::Mover;
+use crate::ai::pathfinding::area_grids::PathfinderMover;
 use crate::ai::pathfinding::grid::WalkGrid;
 use crate::ai::pathfinding::placement::Scene;
 use crate::ai::pathfinding::request_path::Answer;
@@ -111,6 +112,15 @@ pub fn request_path(
         from,
         to,
     } = call;
+    let mover = mover_of(world, tables, object);
+    // RequestPath leaves the creature's class and personal space in the pathfinder (daodecomp `CCObjectPath.cpp:63-64`)
+    // unless its path has answered 1 (the return before them).
+    if !search.as_ref().is_some_and(PathSearch::found) {
+        world.set_pathfinder_mover(PathfinderMover {
+            size: mover.size,
+            class: mover.class,
+        });
+    }
     if world.walk_grid_of(object).is_none() {
         return Answer::NoPath;
     }
@@ -119,7 +129,6 @@ pub fn request_path(
     let _search = world.slice().time_part(object, "search");
     // The creature's note of a barred path is made afresh by each search (0x00A476B0).
     world.remove_path_blocker(object);
-    let mover = mover_of(world, tables, object);
     let target = world
         .orders(object)
         .and_then(|o| o.current.as_ref())
@@ -184,6 +193,13 @@ pub fn request_path(
     let Some(request) = request else {
         return Answer::NoPath;
     };
+    // A stepped search leaves the path's radius as the pathfinder's size (`Pathfinding::World::StepPath` 0x00A467A0).
+    if request.stepped {
+        world.set_pathfinder_mover(PathfinderMover {
+            size: mover.stamp_radius(),
+            class: mover.class,
+        });
+    }
     let lift = world.slice().time_part(object, "lift");
     if let Some(grid) = world.walk_grid_of_mut(object) {
         for (id, stamp) in lifted {
@@ -368,19 +384,21 @@ pub fn walk<N>(approach: &mut Approach, cx: MoveCx<'_, '_, N>, goal: Vec2, flag:
         && approach.goal.is_some()
         && let Some(grid) = cx.game.world.walk_grid_of(cx.object)
     {
-        let mover = mover_of(cx.game.world, cx.game.tables(), cx.object);
+        // The area id the grid was found by (+0x254), as `CanWalkStraightInArea` is given it.
+        let area = cx.game.world.place(cx.object).map(|p| p.area);
         let mut path: Vec<Vec3> = cx.walker.path.clone();
         let z = path.last().map_or(cx.z, |p| p.z);
         // `Pathfinding::World::CanWalkStraightInArea` 0x00A46760 with flags 1, 1 (`Pathfinder::CanWalkStraight` 0x00A4BB80:
-        // the creature stamps, kinds 5 and 6, and the placeable counter not minded). The budget (0.003 s) is read against the
-        // pathfinding world's timer, restarted at the call ([`WalkGrid::restarted_timer`]).
+        // the creature stamps, kinds 5 and 6, and the placeable counter not minded), for the pathfinder's mover as the
+        // last search left it. The budget (0.003 s) is read against the pathfinding world's timer, restarted at the call
+        // ([`WalkGrid::restarted_timer`]).
         let cut = crate::game::approach::look_ahead_approach(
             &mut path,
             cx.walker.next,
             cx.here.extend(cx.z),
             goal.extend(z),
             crate::game::approach::LOOK_AHEAD_BUDGET,
-            |a, b| grid.direct_flagged(a, b, mover, true, true),
+            |a, b| area.is_some_and(|area| cx.game.world.can_walk_straight(area, a, b, true, true)),
             grid.restarted_timer(),
         );
         if cut {

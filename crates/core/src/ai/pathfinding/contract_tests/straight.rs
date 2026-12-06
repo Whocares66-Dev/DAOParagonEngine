@@ -59,7 +59,7 @@ fn row_5_line(g: &WalkGrid) -> (Vec3, Vec3) {
 }
 
 fn walks(g: &WalkGrid, (a, b): (Vec3, Vec3), m: Mover, f: Flags) -> bool {
-    g.direct_flagged(a, b, m, f.stamps_pass, f.counter_unasked)
+    g.straight_walk(a, b, m.size, m.class, f.stamps_pass, f.counter_unasked)
 }
 
 /// When a straight walk is asked, the pathfinder shall immediately refuse it if a sample's cell is kind 7 or more, or,
@@ -256,7 +256,14 @@ fn wide_is_the_personal_space_for_the_request_and_the_stamp_radius_inside_a_sear
     let (a, b) = (centre(&corridor, 5, 1), centre(&corridor, 5, 8));
     assert!(!corridor.direct(a, b, between), "wide by personal space");
     assert!(
-        corridor.direct_in_search(a.extend(0.0), b.extend(0.0), between),
+        corridor.straight_walk(
+            a.extend(0.0),
+            b.extend(0.0),
+            between.stamp_radius(),
+            between.class,
+            false,
+            false
+        ),
         "narrow by stamp radius"
     );
 }
@@ -341,15 +348,19 @@ fn a_straight_walk_is_sampled_by_its_3d_length_along_the_ground() {
     );
 }
 
-/// When a straight walk is asked of an area, the walk grid shall immediately answer false where the area has no grid,
-/// whatever the flags, else the grid's walk under the caller's flags. [World::CanWalkStraight 0x00A46710:
-/// 0x00A46728-0x00A4674E; CanWalkStraightInArea 0x00A46760: 0x00A46771-0x00A46799]
+/// When a straight walk is asked of an area, the pathfinding world shall immediately answer false where the area has no
+/// grid, whatever the flags, else the grid's walk under the caller's flags for the pathfinder's mover as the last search
+/// left it, whoever asks. [World::CanWalkStraight 0x00A46710: 0x00A46728-0x00A4674E; CanWalkStraightInArea 0x00A46760:
+/// 0x00A46771-0x00A46799; the pathfinder's +0xC4 and +0xC0, set by RequestPath 0x0073EA80 and StepPath 0x00A467A0]
 #[test]
-fn an_areas_straight_walk_is_its_grids_with_the_flags_given_and_false_with_no_grid() {
+fn an_areas_straight_walk_is_its_grids_for_the_pathfinders_mover_and_false_with_no_grid() {
+    use crate::ai::pathfinding::area_grids::PathfinderMover;
     let (a, b) = (Vec3::new(1.0, 1.0, 0.0), Vec3::new(4.0, 1.0, 0.0));
+    let (mut w, area) = crate::test_support::world();
+    let asker = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     for f in EVERY_FLAG_PAIR {
         assert!(
-            !WalkGrid::can_walk_straight(None, a, b, NARROW, f.stamps_pass, f.counter_unasked),
+            !w.can_walk_straight(area, a, b, f.stamps_pass, f.counter_unasked),
             "no grid, {f:?}"
         );
     }
@@ -373,11 +384,16 @@ fn an_areas_straight_walk_is_its_grids_with_the_flags_given_and_false_with_no_gr
         if cell.counter {
             g.add_counter(4, 4);
         }
+        crate::test_support::give_walk_grid(&mut w, asker, g.clone());
         let line = (g.centre(4, 1), g.centre(4, 8));
         for m in [NARROW, NARROW_GHOST] {
+            w.set_pathfinder_mover(PathfinderMover {
+                size: m.size,
+                class: m.class,
+            });
             for f in EVERY_FLAG_PAIR {
                 assert_eq!(
-                    WalkGrid::can_walk_straight(Some(&g), line.0, line.1, m, f.stamps_pass, f.counter_unasked),
+                    w.can_walk_straight(area, line.0, line.1, f.stamps_pass, f.counter_unasked),
                     walks(&g, line, m, f),
                     "{}, {m:?}, {f:?}",
                     cell.name
@@ -386,6 +402,7 @@ fn an_areas_straight_walk_is_its_grids_with_the_flags_given_and_false_with_no_gr
         }
     }
     // An area with no grid gives LookAheadApproach no clear waypoint: the path is left as it was.
+    let (bare, bare_area) = crate::test_support::world();
     let original = vec![Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
     let mut path = original.clone();
     let cut = crate::game::approach::look_ahead_approach(
@@ -394,7 +411,7 @@ fn an_areas_straight_walk_is_its_grids_with_the_flags_given_and_false_with_no_gr
         Vec3::ZERO,
         Vec3::new(3.0, 0.0, 0.0),
         crate::game::approach::LOOK_AHEAD_BUDGET,
-        |p, q| WalkGrid::can_walk_straight(None, p, q, NARROW, true, true),
+        |p, q| bare.can_walk_straight(bare_area, p, q, true, true),
         || 0.0,
     );
     assert!(!cut);

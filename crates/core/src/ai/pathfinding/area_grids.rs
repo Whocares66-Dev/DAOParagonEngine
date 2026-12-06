@@ -14,6 +14,7 @@
 //! The grids hold no saved state: a load reads the layout again and the objects stamp it again.
 
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::math::Vec3;
 use crate::world::World;
 use crate::world::objects::walk_patch::PlaceableTypes;
 use std::collections::BTreeMap;
@@ -22,6 +23,19 @@ use std::sync::Arc;
 /// The clearance `Pathfinding::World::GetClearance` (0x00A46830) answers for an area with no grid, or one of no columns
 /// or rows: the `1.0f` it starts its answer with.
 pub const NO_GRID_CLEARANCE: f32 = 1.0;
+
+/// The pathfinder's mover (`Pathfinding::Pathfinder` +0xC4, the size, and +0xC0, the stamp class: the one pathfinder the
+/// pathfinding world holds), as the last search left it: `CCObject::RequestPath` (0x0073EA80) sets
+/// the creature's personal space and ghost flag (daodecomp `CCObjectPath.cpp:63-64`, after its answer-1 return) and
+/// `Pathfinding::World::StepPath` (0x00A467A0) the path's radius, the stamp radius, before each search slice. The straight
+/// walks asked outside a search (`Pathfinding::World::CanWalkStraight` 0x00A46710, `CanWalkStraightInArea` 0x00A46760)
+/// read it, whoever asks ([`World::can_walk_straight`]). The constructor (0x00A4E3A0) clears the class and leaves the
+/// size unwritten: 0 here before any search (inferred, #169).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PathfinderMover {
+    pub size: f32,
+    pub class: u8,
+}
 
 /// The walk grids of the areas whose layouts are read, by area id, and what the install says of the placeable types that
 /// stamp them.
@@ -32,6 +46,8 @@ pub struct AreaGrids {
     types: Option<Arc<dyn PlaceableTypes>>,
     /// How many times a stamp the grid's copies follow has been written.
     revision: u64,
+    /// The pathfinder's mover as the last search left it.
+    mover: PathfinderMover,
 }
 
 impl std::fmt::Debug for AreaGrids {
@@ -95,6 +111,27 @@ impl World {
     /// The walk grid of `area` to write.
     pub fn walk_grid_mut(&mut self, area: u32) -> Option<&mut WalkGrid> {
         self.walk_grids.get_mut(area)
+    }
+
+    /// The pathfinder's mover as the last search left it ([`PathfinderMover`]).
+    pub fn pathfinder_mover(&self) -> PathfinderMover {
+        self.walk_grids.mover
+    }
+
+    /// A search leaves its mover in the pathfinder ([`PathfinderMover`]).
+    pub(crate) fn set_pathfinder_mover(&mut self, mover: PathfinderMover) {
+        self.walk_grids.mover = mover;
+    }
+
+    /// `Pathfinding::World::CanWalkStraight` (0x00A46710) and `CanWalkStraightInArea` (0x00A46760): the straight walk
+    /// ([`WalkGrid::straight_walk`]) on the grid of `area` (`AreaGridMap::Find` 0x00A486A0; none answers false,
+    /// 0x00A46728-0x00A4674E, 0x00A46771-0x00A46799) with the two flags as passed, for the pathfinder's mover as the last
+    /// search left it ([`PathfinderMover`]), not the asker's.
+    pub fn can_walk_straight(&self, area: u32, from: Vec3, to: Vec3, flag_a: bool, ignore_counter: bool) -> bool {
+        let m = self.walk_grids.mover;
+        self.walk_grids
+            .get(area)
+            .is_some_and(|g| g.straight_walk(from, to, m.size, m.class, flag_a, ignore_counter))
     }
 
     /// `CCArea::GetGridClearance` (0x0067C950, through `Pathfinding::World::GetClearance` 0x00A46830): the clearance of

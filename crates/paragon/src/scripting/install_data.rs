@@ -269,9 +269,14 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
     }
 
-    fn walk_straight(&self, from: CoreVec3, to: CoreVec3, mover: paragon_core::ai::pathfinding::Mover) -> Option<bool> {
+    fn walk_straight(
+        &self,
+        from: CoreVec3,
+        to: CoreVec3,
+        mover: paragon_core::ai::pathfinding::area_grids::PathfinderMover,
+    ) -> Option<bool> {
         // `MovementPath::Direct(1, 1)` (0x00A626F0 over `CanWalkStraight` 0x00A46710): both flags set.
-        crate::movement::walk::current().map(|grid| grid.direct_flagged(from, to, mover, true, true))
+        crate::movement::walk::current().map(|grid| grid.straight_walk(from, to, mover.size, mover.class, true, true))
     }
 
     fn safe_search_beyond(

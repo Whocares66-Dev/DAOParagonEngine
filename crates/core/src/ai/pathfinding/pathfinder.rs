@@ -65,55 +65,40 @@ impl WalkGrid {
     /// was blocked, the ring 0, 1, 2, 5, 8, 7, 6, 3 of the 3 by 3 (row major) is walked for 12 steps, and
     /// four directions in a row with a count of 0 fail (0x00A4BE5E to 0x00A4BEF3): walls on one side refuse
     /// the line, walls on both sides let it through.
-    /// The ends are on one height (z 0 both): [`WalkGrid::direct_flagged`] takes them with their heights.
+    /// This is RequestPath's own straight walk of its ends (`MovementPath::Direct(0, 0)` at 0x0073ED99): flags 0 and 0, the
+    /// ends on one height (z 0 both), the mover's personal space the size `CCObject::RequestPath` (0x0073EA80) has just
+    /// left in the pathfinder (daodecomp `CCObjectPath.cpp:63-64`) and its ghost flag the class; [`WalkGrid::straight_walk`] is the test whole.
     pub fn direct(&self, from: Vec2, to: Vec2, m: Mover) -> bool {
-        self.direct_flagged(from.extend(0.0), to.extend(0.0), m, false, false)
+        self.straight_walk(from.extend(0.0), to.extend(0.0), m.size, m.class, false, false)
     }
 
-    /// `Pathfinding::World::CanWalkStraight` (0x00A46710): the straight-walk test on the walk grid of the from location's
-    /// area. `grid` is the one `AreaGridMap::Find` (0x00A486A0, CALL at 0x00A46721) gives for that area (`MOV EAX, [EDI + 0x20]`
-    /// at 0x00A46717, EDI the first location; the goal is only passed on to the grid's test, 0x00A4673E): none
-    /// answers false (0x00A46728 to 0x00A4674E); otherwise it is the grid the test runs on (stored at +0xDC, 0x00A46733)
-    /// and the answer is [`WalkGrid::direct_flagged`]'s (0x00A4BB80) with the two flags as passed.
-    pub fn can_walk_straight(
-        grid: Option<&WalkGrid>,
-        from: Vec3,
-        to: Vec3,
-        m: Mover,
-        flag_a: bool,
-        ignore_counter: bool,
-    ) -> bool {
-        grid.is_some_and(|g| g.direct_flagged(from, to, m, flag_a, ignore_counter))
-    }
-
-    /// [`WalkGrid::direct`] with the flags `Pathfinder::CanWalkStraight` (0x00A4BB80) takes after the points: `flag_a` lets a
-    /// creature's stamp pass (kind 6 for class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter`
-    /// leaves the placeable counter unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach
-    /// passes both.
+    /// `Pathfinding::Pathfinder::CanWalkStraight` (0x00A4BB80), as every caller reaches it (`Pathfinding::World::
+    /// CanWalkStraight` 0x00A46710 and `CanWalkStraightInArea` 0x00A46760 on the grid of the area asked, none answering
+    /// false; the search slice on its own grid): the test of [`WalkGrid::direct`] with the ends at their heights, for the
+    /// pathfinder's mover size `mover_size` (+0xC4: the mover is wide when it is over the cell, 0x00A4BC2D) and stamp class
+    /// `class` (+0xC0), and the two flags it takes after the points: `flag_a` lets a creature's stamp pass (kind 6 for
+    /// class 0 and kind 5 for any other, 0x00A4BD78 and 0x00A4BD91) and `ignore_counter` leaves the placeable counter
+    /// unasked (0x00A4BD2C). `CanWalkStraightInArea` (0x00A46760) from the look-ahead approach passes both.
+    ///
+    /// The size is the pathfinder's, not the asker's: `CCObject::RequestPath` (0x0073EA80) sets it to the creature's
+    /// personal space (daodecomp `CCObjectPath.cpp:63-64`) and `Pathfinding::World::StepPath` (0x00A467A0) to the mover's stamp radius before a
+    /// search slice, so a creature of personal space between one cell and 1 / 0.6 cells is wide to RequestPath's straight
+    /// walk and narrow to the slice's.
     ///
     /// The step in t is half a cell over the line's length in three dimensions (`Vector3::Magnitude`'s sum of the whole
     /// difference, z too, 0x00A4BBDA-0x00A4BC08), while each sample moves half a cell along the line's unit on the ground
     /// (z cleared before `Vector3::Normalized`, 0x00A4BC76): a line that climbs takes more samples than its ground length
     /// holds, and they walk on past `to` by the difference.
-    ///
-    /// The mover is wide here when its personal space is over the cell: the size `CCObject::RequestPath` (0x0073EA80) leaves
-    /// in the pathfinder before its own straight walk, and the one every caller outside a search slice gives.
-    pub fn direct_flagged(&self, from: Vec3, to: Vec3, m: Mover, flag_a: bool, ignore_counter: bool) -> bool {
-        self.straight_walk(from, to, m.class, m.size > self.cell, flag_a, ignore_counter)
-    }
-
-    /// The straight walk as a search slice asks it (flags 0 and 0): the driver's own of the ends (0x00A4E21A), the
-    /// smoothing's collapse and corner cut. `Pathfinding::World::StepPath` (0x00A467A0) stores the follower's radius, the
-    /// mover's stamp radius (0.6 of its personal space), as the pathfinder's size before the slice, so the mover is wide here
-    /// only when that radius is over the cell ([`Mover::is_wide`]): a creature of personal space between one cell and
-    /// 1 / 0.6 cells is wide to RequestPath's straight walk ([`Self::direct_flagged`]) and narrow to the slice's.
-    pub fn direct_in_search(&self, from: Vec3, to: Vec3, m: Mover) -> bool {
-        self.straight_walk(from, to, m.class, m.is_wide(self.cell), false, false)
-    }
-
-    /// `Pathfinding::Pathfinder::CanWalkStraight` (0x00A4BB80) for a mover of stamp class `class` and wideness `wide` (the
-    /// pathfinder's size against the cell, 0x00A4BC2D): see [`Self::direct_flagged`].
-    fn straight_walk(&self, from: Vec3, to: Vec3, class: u8, wide: bool, flag_a: bool, ignore_counter: bool) -> bool {
+    pub fn straight_walk(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        mover_size: f32,
+        class: u8,
+        flag_a: bool,
+        ignore_counter: bool,
+    ) -> bool {
+        let wide = mover_size > self.cell;
         const RING: [usize; 8] = [0, 1, 2, 5, 8, 7, 6, 3];
         let blocked = |r: i32, c: i32| {
             let kind = self.kind(r, c);
@@ -698,10 +683,11 @@ impl Driver {
     ///   each, 4), W.44 zeroed before it (0x00A4E287); both ends in one region of a block (or a grid with no coarse
     ///   level) is the fine search alone, whose leg runs in the same call (7).
     /// - While the active byte is clear the ends' straight walk comes first (0x00A4E21A, flags 0 and 0,
-    ///   [`WalkGrid::direct_in_search`]): passing, the path is cleared and made the two ends and the call answers 1
-    ///   ([`Slice::Straight`]). RequestPath has asked the same ends before the driver with the mover's personal space
-    ///   ([`WalkGrid::request`]); this one judges wideness by the stamp radius, so a mover wide to the first and narrow to
-    ///   the second walks straight from here. The second test of the active byte (0x00A4E27E) repeats the first, nothing
+    ///   [`WalkGrid::straight_walk`] with the size `Pathfinding::World::StepPath` 0x00A467A0 leaves, the mover's stamp
+    ///   radius): passing, the path is cleared and made the two ends and the call answers 1 ([`Slice::Straight`]).
+    ///   RequestPath has asked the same ends before the driver with the mover's personal space ([`WalkGrid::direct`]);
+    ///   this one judges wideness by the stamp radius, so a mover wide to the first and narrow to the second walks
+    ///   straight from here. The second test of the active byte (0x00A4E27E) repeats the first, nothing
     ///   between them writing the byte.
     /// - On the [`REPLAN_CALL`]th call a long route's rest is planned ([`WalkGrid::replan`]), answering 4, 8 or 5.
     /// - Every pass answers 3 (`SmoothWindow` 0x00A4CE40, `CornerPass` 0x00A4D110, `CollapseTail` 0x00A4C5E0), and so does a
@@ -747,7 +733,14 @@ impl Driver {
         }
         if !self.active {
             if let Some((start, goal)) = self.ends
-                && grid.direct_in_search(start.extend(0.0), goal.extend(0.0), m)
+                && grid.straight_walk(
+                    start.extend(0.0),
+                    goal.extend(0.0),
+                    m.stamp_radius(),
+                    m.class,
+                    false,
+                    false,
+                )
             {
                 return Slice::Straight;
             }

@@ -2593,7 +2593,8 @@ fn the_flight_refuses_a_point_past_30_m_or_with_no_straight_way() {
         budget: None,
     };
     let (w, c) = flyer(Vec3::new(1.0, 2.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
-    let no_grid = |a: Vec3, b: Vec3| WalkGrid::can_walk_straight(None, a, b, mover, true, true);
+    let area = w.place(c).expect("the flyer").area;
+    let no_grid = |a: Vec3, b: Vec3| w.can_walk_straight(area, a, b, true, true);
     assert_eq!(
         fly_at(&w, c, &to, false, 1.0, &no_grid, &|_| true, &none),
         Fly::Failed(FLY_REFUSED),
@@ -2608,7 +2609,7 @@ fn the_flight_refuses_a_point_past_30_m_or_with_no_straight_way() {
         ..place(goal, 0.0)
     };
     let fly_on = |grid: &WalkGrid| {
-        let walks = |a: Vec3, b: Vec3| WalkGrid::can_walk_straight(Some(grid), a, b, mover, true, true);
+        let walks = |a: Vec3, b: Vec3| grid.straight_walk(a, b, mover.size, mover.class, true, true);
         fly_at(&w, c, &to, false, 1.0, &walks, &|_| true, &none)
     };
     assert_eq!(

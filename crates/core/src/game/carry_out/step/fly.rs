@@ -9,9 +9,7 @@
 //! [`super::play_animation`], placed at the place with the facing) and is done, so the play runs in the same step.
 //! `Commands::FlyEnd` (0x00747330) switches the collision back on however the command ends (core's `command_completed`).
 
-use crate::ai::move_update::mover_of;
 use crate::ai::movement;
-use crate::ai::pathfinding::grid::WalkGrid;
 use crate::game::carry_out;
 use crate::game::carry_out::Fly;
 use crate::game::carry_out::step::CommandHost;
@@ -42,20 +40,21 @@ pub(super) fn run<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) -> 
         .and_then(|o| o.current.as_ref())
         .and_then(|c| c.flags.first().copied())
         .unwrap_or(false);
-    let mover = mover_of(cx.game.world, cx.game.tables(), object);
     // `CCCreature::PersonalSpace` (0x006A21A0, slot 0x9C), within which the turn clips by angle are asked.
     let personal_space = reach::per_space(cx.game.world, cx.game.tables(), object);
     // The grid `CanWalkStraight` looks up is the from location's area's (+0x20), and Fly gives both of its locations the
     // creature's own area (+0x254 read at 0x007A2D29, stored at 0x007A2D51 and 0x007A2D62), never the command location's:
     // the grid of that area.
-    let grid = cx.game.world.walk_grid_of(object);
+    let area = cx.game.world.place(object).map(|p| p.area);
+    let world = &*cx.game.world;
     let walks = |from: Vec3, to: Vec3| {
         // `CanWalkStraight` (0x00A46710) with flags 1 and 1 (PUSH 1, PUSH 1 at 0x007A2D40): the creature stamps and the
-        // placeable counter not minded. In an area with no grid the walk test fails.
-        WalkGrid::can_walk_straight(grid, from, to, mover, true, true)
+        // placeable counter not minded, for the pathfinder's mover as the last search left it. In an area with no grid
+        // the walk test fails.
+        area.is_some_and(|area| world.can_walk_straight(area, from, to, true, true))
     };
     let flight = carry_out::fly_at(
-        cx.game.world,
+        world,
         object,
         &l,
         skip_walk_test,

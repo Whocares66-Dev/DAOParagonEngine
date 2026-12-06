@@ -189,8 +189,13 @@ pub trait Data {
     }
     /// `MovementPath::Direct(1, 1)` (0x00A626F0, which is `Pathfinding::World::CanWalkStraight` 0x00A46710 with flags 1 and 1:
     /// creature stamps and the placeable counter ignored) on the walk grid of the area shown, from `from` to `to` for
-    /// `mover`. None where the host has no walk grid.
-    fn walk_straight(&self, _from: Vec3, _to: Vec3, _mover: crate::ai::pathfinding::Mover) -> Option<bool> {
+    /// the pathfinder's `mover` as the last search left it (not the asker's). None where the host has no walk grid.
+    fn walk_straight(
+        &self,
+        _from: Vec3,
+        _to: Vec3,
+        _mover: crate::ai::pathfinding::area_grids::PathfinderMover,
+    ) -> Option<bool> {
         None
     }
     /// `CCArea::GetSafeLocation` (0x0073E370) the way `PartyFollow::SlotLocation` calls it (0x007607CD): about `at`, rings from
