@@ -560,7 +560,8 @@ mod tests {
 
     /// `ApproachRanged` (0x007AA200) arms the countdown at its first run as `ftol(float 5 x 1000.0)`, the float times
     /// the double on the x87 (0x007AA312) and truncated, the flag its being above 0 (0x007AA31F): 0.7 (a float of
-    /// 0.69999999) is 699. A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310).
+    /// 0.69999999) is 699. A float 5 of 0 or less, or a NaN, arms nothing (0x007AA310): no countdown runs and the
+    /// approach never times out.
     #[test]
     fn approach_ranged_arms_the_countdown_by_the_doubles_product_truncated() {
         // (float 5, the countdown, its flag)
@@ -580,6 +581,22 @@ mod tests {
             let a = timed(seconds);
             assert_eq!((a.countdown_ms, a.ticking), (ms, ticking), "{seconds}");
         }
+        for seconds in [0.0, -0.0, -2.0, f32::NAN] {
+            let mut a = timed(seconds);
+            a.tick_approach_timer(10_000);
+            assert!(!a.timed_out(), "{seconds}: never times out");
+        }
+    }
+
+    /// A later run answers -10 (0x007AA528) once the armed countdown is under 1 ms (`ApproachTimedOut` 0x007A2210).
+    #[test]
+    fn approach_ranged_times_out_once_the_countdown_runs_out() {
+        let mut a = timed(0.05);
+        a.tick_approach_timer(49);
+        assert!(!a.timed_out());
+        a.tick_approach_timer(1);
+        assert!(a.timed_out());
+        assert_eq!(TIMEOUT, -10);
     }
 
     /// `ApproachTimedOut` (0x007A2210) asks `UpdateApproachTimeout` (0x0069F150) only for a float 5 above 0 (FCOMP at
@@ -913,6 +930,9 @@ mod tests {
         // The band is the clamped one: a most below the least is raised to it.
         let mut a = Approach::default();
         assert!(a.ranged_over(ranged(3.0, 0.0, 1.0, 3.0, true), || unreachable!()));
+        // In the band without a sight it does not answer: it walks to the goal instead.
+        let mut a = Approach::default();
+        assert!(!a.ranged_over(ranged(6.0, 0.0, 10.0, 1.0, false), || Vec2::new(1.0, 0.0)));
     }
 
     /// Outside the band (nearer than the least, or farther than the most) or with no sight, the first run records the
@@ -930,6 +950,13 @@ mod tests {
             assert_eq!(a.seen, Vec2::new(target, 0.0), "{here} {sight}");
             assert!(a.regoaled, "{here} {sight}");
         }
+        // The plain branch always answers 1: float 4 of 0 never fails for want of a goal, and the plain goal is taken
+        // whatever it is, the origin too.
+        assert!(!asks_away_goal(0.0));
+        let mut a = Approach::default();
+        a.ranged_over(ranged(30.0, 0.0, 10.0, 1.0, true), || Vec2::ZERO);
+        assert_eq!(a.band_goal(), Some(Vec2::ZERO));
+        assert!(a.regoaled);
     }
 
     /// A later run whose target moved from vector 3 (ApproachGoalMoved 0x007A50F0) records its new place and chooses

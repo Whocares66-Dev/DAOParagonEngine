@@ -514,6 +514,24 @@ mod tests {
         ] {
             assert_eq!(aim_step(aim, ms), step, "{case}");
         }
+        // The shot's plan takes the speed from it: a time more than ten times the clip is a speed under 0.1.
+        let plan = plan_shot(
+            0.0,
+            20000,
+            0,
+            &ShotClips {
+                aim: Some(1.0),
+                aim_loop: true,
+                fire: Some(0.8),
+                withdraw: Some(0.4),
+            },
+            &ShotEvents {
+                aim_load: None,
+                fire_load: None,
+                fire_launch: None,
+            },
+        );
+        assert!((plan.aim_speed - 0.05).abs() < 1e-6, "{}", plan.aim_speed);
     }
 
     /// A shooter with no Aim clip (a staff's wielder without one) spends no time on the Aim, even with an attack time

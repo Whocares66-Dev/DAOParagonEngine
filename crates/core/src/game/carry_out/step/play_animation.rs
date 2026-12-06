@@ -239,3 +239,58 @@ pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
     o.tree_orders.push(order.clone());
     Answer::Done
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
+
+    /// One run of the trees' step for `object`, as the runner gives it: its answer.
+    fn run_apply_tree(w: &mut World, object: u32, order: &TreeOrder) -> Answer {
+        let mut f = crate::scripting::delivery::functions(w);
+        let mut cx = StepCx {
+            game: &mut f.game,
+            ctx: crate::ai::move_update::PathContext {
+                scene: None,
+                focus: None,
+                safe_spot: &crate::game::carry_out::tests::nowhere,
+            },
+            object,
+            now: 0.0,
+            frame_ms: 0.0,
+            update_ms: 0.0,
+        };
+        apply_tree(&mut cx, order)
+    }
+
+    /// When the trees' sub-action runs, it shall apply the tree named with the data's kind for a creature, and fail
+    /// with -1 for an owner that is no creature. [CSSubActionHandler::ApplyOrRemoveAnimationTree 0x007A2110
+    /// (`OR EAX,-1` 0x007A2157)]
+    #[test]
+    fn the_trees_sub_action_changes_only_a_creatures_trees() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
+        let order = TreeOrder::Apply {
+            kind: 1,
+            name: "t".into(),
+        };
+        // (case, the owner, the answer, the creature's tree orders after)
+        let cases = [
+            ("a creature applies", c, Answer::Done, vec![order.clone()]),
+            ("no creature fails", p, Answer::Failed(-1), vec![order.clone()]),
+        ];
+        for (case, owner, answer, orders) in cases {
+            assert_eq!(run_apply_tree(&mut w, owner, &order), answer, "{case}");
+            assert_eq!(
+                w.creature(c).map(|d| d.tree_orders.clone()),
+                Some(orders),
+                "{case}: the creature's trees"
+            );
+        }
+        assert!(w.creature(p).is_none(), "the placeable has no trees to change");
+    }
+}

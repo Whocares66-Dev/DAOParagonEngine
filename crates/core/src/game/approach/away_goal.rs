@@ -231,6 +231,25 @@ mod tests {
         assert_eq!(draws, [720, 20]);
         assert!((goal.x - 5.0).abs() < 1e-4 && goal.y.abs() < 1e-4, "{goal:?}");
 
+        // A mover exactly on the target's spot: Random(720) - 360 turns the default direction, and the goal is still
+        // `away` out from the target; two draws, the direction's and the jitter's.
+        let mut calls = 0;
+        let mut rng = |n: i32| {
+            calls += 1;
+            if n == 720 { 540 } else { 10 }
+        };
+        let on_the_spot = flee_goal(
+            Vec2::new(1.0, 1.0),
+            Vec2::new(1.0, 1.0),
+            5.0,
+            0.6,
+            &mut rng,
+            &|_, _| true,
+            &|_| true,
+        );
+        assert!(on_the_spot.is_some());
+        assert_eq!(calls, 2, "a direction's draw, and the jitter's");
+
         let mut draws = Vec::new();
         let mut rng = |n: i32| {
             draws.push(n);
@@ -319,6 +338,11 @@ mod tests {
         let asked = asked.into_inner();
         assert_eq!(&asked[..2], [false, true]);
         assert!(asked[2..].iter().all(|&s| s), "{asked:?}");
+        // With only the straight point free, and only loosely, it is the answer.
+        let mut rng = |_| 10;
+        let loose_only = |p: Vec2, strict: bool| !strict && p.y.abs() < 0.01;
+        let goal = east(&mut rng, &loose_only, &|_| true).unwrap();
+        assert!((goal.x - 13.0).abs() < 1e-3, "{goal:?}");
     }
 
     /// `_ftol2_sse` (0x008E34F0, `CVTTSD2SI` at 0x008E3505) answers 0x80000000 for a quotient past 32 bits, which is

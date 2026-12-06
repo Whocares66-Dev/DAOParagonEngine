@@ -514,6 +514,8 @@ mod tests {
             ("the cast holds it", bar(CONJURE, 0.25, false), CAST, 0, bar(CONJURE, 0.25, true)),
             ("the pending step holds it", bar(CONJURE, 0.25, false), PENDING, 0, bar(CONJURE, 0.25, true)),
             ("its own kind's is held", bar(ANIMATION, 0.25, false), ANIMATION, 0, bar(ANIMATION, 0.25, true)),
+            ("the cast holds an animation's", bar(ANIMATION, 0.25, false), CAST, 0, bar(ANIMATION, 0.25, true)),
+            ("pending holds an animation's", bar(ANIMATION, 0.25, false), PENDING, 0, bar(ANIMATION, 0.25, true)),
             ("taking a held one keeps the byte", bar(CONJURE, 0.0, true), ANIMATION, 0, bar(ANIMATION, 0.0, true)),
             ("the conjure taking a held one keeps it", bar(ANIMATION, 0.5, true), CONJURE, 0, bar(CONJURE, 0.0, true)),
         ];
@@ -521,6 +523,21 @@ mod tests {
             let mut record = found;
             record.begin(kind, spent);
             assert_eq!(record, left, "{case}");
+        }
+        // A step that has spent time leaves the record alone, whatever it holds: each record, either kind, each time.
+        let records = [
+            SubActionProgress::default(),
+            bar(CONJURE, 0.4, false),
+            bar(ANIMATION, 1.0, true),
+        ];
+        for record in records {
+            for kind in [CONJURE, ANIMATION] {
+                for spent in [1, 5, -3] {
+                    let mut left = record;
+                    left.begin(kind, spent);
+                    assert_eq!(left, record, "{record:?} kind {kind} spent {spent}");
+                }
+            }
         }
     }
 
@@ -537,19 +554,30 @@ mod tests {
             ("partway", bar(CONJURE, 0.5, true), CONJURE, 250, 1000, 0, bar(CONJURE, 0.25, false)),
             ("nothing spent: empty", bar(CONJURE, 0.5, true), CONJURE, 0, 1000, 0, bar(CONJURE, 0.0, true)),
             ("no length: whole", bar(CONJURE, 0.5, true), CONJURE, 300, 0, 0, bar(CONJURE, 1.0, true)),
+            ("a length of -1: whole", bar(CONJURE, 0.5, true), CONJURE, 300, -1, 0, bar(CONJURE, 1.0, true)),
             ("a negative length: whole", bar(CONJURE, 0.5, true), CONJURE, 300, -1000, 0, bar(CONJURE, 1.0, true)),
             ("past its length: 1, cleared", bar(CONJURE, 0.5, true), CONJURE, 1500, 1000, 0, bar(CONJURE, 1.0, false)),
             ("exactly its length: 1 itself", bar(CONJURE, 0.5, true), CONJURE, 1000, 1000, 0, bar(CONJURE, 1.0, true)),
             ("done", bar(CONJURE, 0.3, true), CONJURE, 100, 1000, 1, bar(CONJURE, 1.0, true)),
+            ("done with nothing spent", bar(CONJURE, 0.3, true), CONJURE, 0, 1000, 1, bar(CONJURE, 1.0, true)),
             ("done past its length", bar(CONJURE, 0.3, true), CONJURE, 5000, 1000, 1, bar(CONJURE, 1.0, true)),
             ("done with no length", bar(CONJURE, 0.3, true), CONJURE, 0, 0, 1, bar(CONJURE, 1.0, true)),
             ("failed", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, -1, bar(CONJURE, 0.0, true)),
             ("an answer of 2 fails", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, 2, bar(CONJURE, 0.0, true)),
+            ("an answer of 3 fails", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, 3, bar(CONJURE, 0.0, true)),
             ("the least int fails", bar(CONJURE, 0.7, true), CONJURE, 700, 1000, i32::MIN, bar(CONJURE, 0.0, true)),
+            ("an answer of -7 fails", bar(CONJURE, 0.0, false), CONJURE, 400, 1000, -7, bar(CONJURE, 0.0, false)),
             ("its kind kept", bar(ANIMATION, 0.5, false), CONJURE, 200, 1000, 0, bar(ANIMATION, 0.2, false)),
             ("its kind kept, done", bar(ANIMATION, 0.5, false), CONJURE, 200, 1000, 1, bar(ANIMATION, 1.0, false)),
+            ("its kind kept, failed", bar(ANIMATION, 0.5, false), CONJURE, 200, 1000, -1, bar(ANIMATION, 0.0, false)),
             ("an animation's: nothing", bar(CONJURE, 0.25, true), ANIMATION, 500, 1000, 0, bar(CONJURE, 0.25, true)),
+            ("an animation done: nothing", bar(CONJURE, 0.25, true), ANIMATION, 500, 1000, 1, bar(CONJURE, 0.25, true)),
+            ("an animation failed", bar(CONJURE, 0.25, true), ANIMATION, 500, 1000, -1, bar(CONJURE, 0.25, true)),
+            ("a cast going on stores nothing", bar(CONJURE, 0.25, true), CAST, 500, 1000, 0, bar(CONJURE, 0.25, true)),
             ("a cast stores nothing", bar(CONJURE, 0.25, true), CAST, 500, 1000, 1, bar(CONJURE, 0.25, true)),
+            ("a failed cast stores nothing", bar(CONJURE, 0.25, true), CAST, 500, 1000, -1, bar(CONJURE, 0.25, true)),
+            ("pending's going on: nothing", bar(CONJURE, 0.25, true), PENDING, 500, 1000, 0, bar(CONJURE, 0.25, true)),
+            ("pending's done: nothing", bar(CONJURE, 0.25, true), PENDING, 500, 1000, 1, bar(CONJURE, 0.25, true)),
             ("pending's: nothing", bar(CONJURE, 0.25, true), PENDING, 500, 1000, -1, bar(CONJURE, 0.25, true)),
         ];
         for (case, found, kind, spent, length, result, left) in rows {
@@ -557,6 +585,61 @@ mod tests {
             record.end(kind, spent, length, result);
             assert_eq!(record, left, "{case}");
         }
+    }
+
+    /// A conjure's bar fills with its time and ends full on success, empty on failure; another sub-action does not take
+    /// a bar that is partway (0x007A7300, 0x007A3130). One record through each step in turn.
+    #[test]
+    fn a_conjures_bar_follows_its_step_and_a_partway_bar_is_not_taken() {
+        let mut bar = SubActionProgress::default();
+        bar.begin(CONJURE, 0);
+        bar.end(CONJURE, 500, 1000, 0);
+        assert_eq!(bar.value, 0.5);
+        bar.begin(ANIMATION, 0);
+        assert!(
+            bar.held && bar.kind == CONJURE,
+            "an animation does not take a partway bar"
+        );
+        bar.end(CONJURE, 1000, 1000, 1);
+        assert_eq!(bar.value, 1.0);
+        bar.end(CONJURE, 0, 1000, -1);
+        assert_eq!(bar.value, 0.0);
+    }
+
+    /// Once made, the record is the one every later use reads (0x006AB46B: +0xB64 set, no new one): what a step left on
+    /// it, kind, value and held byte, stays from one sub-action to the next.
+    #[test]
+    fn a_creatures_progress_record_persists_between_uses() {
+        let (mut w, c, _) = two_creatures();
+        sub_action_begin(&mut w, c, CONJURE, 0);
+        sub_action_end(&mut w, c, CONJURE, 300, 1000, 0);
+        let left = *w.progress(c).unwrap();
+        assert_eq!(left.kind, CONJURE);
+        assert!((left.value - 0.3).abs() < 1e-6);
+        // A step that has spent time leaves it alone; the next sub-action finds the same partway bar and holds it.
+        sub_action_begin(&mut w, c, ANIMATION, 5);
+        assert_eq!(*w.progress(c).unwrap(), left);
+        sub_action_begin(&mut w, c, ANIMATION, 0);
+        let held = *w.progress(c).unwrap();
+        assert_eq!((held.kind, held.value, held.held), (left.kind, left.value, true));
+    }
+
+    /// A conjure begun after a held animation step takes the bar, and its first stored partway value releases the hold:
+    /// begin and store together over a creature's record (0x007A7300 around 0x007A3130).
+    #[test]
+    fn execute_a_conjure_after_a_held_step_takes_and_releases_the_bar() {
+        let (mut w, c, _) = two_creatures();
+        sub_action_begin(&mut w, c, CONJURE, 0);
+        sub_action_end(&mut w, c, CONJURE, 700, 1000, 0);
+        sub_action_begin(&mut w, c, ANIMATION, 0);
+        sub_action_end(&mut w, c, ANIMATION, 100, 1000, 0);
+        assert!(w.progress(c).unwrap().held);
+        sub_action_begin(&mut w, c, CONJURE, 0);
+        assert_eq!(*w.progress(c).unwrap(), bar(CONJURE, 0.0, true));
+        sub_action_end(&mut w, c, CONJURE, 200, 1000, 0);
+        let p = *w.progress(c).unwrap();
+        assert!((p.value - 0.2).abs() < 1e-6);
+        assert!(!p.held);
     }
 
     /// The action-bar floaty tells its movie only when the bar changed, first of all at once (`ActionBarFloaty::Update`
