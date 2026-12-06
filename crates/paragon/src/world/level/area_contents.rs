@@ -7,7 +7,7 @@ use crate::vector::ToCore;
 use crate::world::level::creature_spawn::Creature;
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::lights::LevelLights;
-use crate::world::level::loader::{Cache, Loader};
+use crate::world::level::loader::Cache;
 use crate::world::level::module_events::{ModuleLoaded, send_module_events};
 use crate::world::level::{AreaToShow, Install, LevelRoot, MaterialDefinitions, ShownArea, WarmUp};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -406,31 +406,11 @@ impl Pen {
             mut clips,
             mut graphs,
         } = draw.get_mut(world).ok()?;
-        let mut loader = Loader {
-            install,
-            shared: install.clone(),
-            definitions: &definitions.0,
-            meshes: &mut assets.meshes,
-            standard: &mut assets.standard,
-            statics: &mut assets.statics,
-            instances: &mut assets.instances,
-            terrains: &mut assets.terrains,
-            skies: &mut assets.skies,
-            clouds: &mut assets.clouds,
-            vistas: &mut assets.vistas,
-            distortions: &mut assets.distortions,
-            waters: &mut assets.waters,
-            flows: &mut assets.flows,
-            lavas: &mut assets.lavas,
-            characters: &mut assets.characters,
-            images: &mut assets.images,
-            defaults: &defaults,
-            lamps: std::mem::take(&mut self.lamps),
-            probes: std::mem::take(&mut self.probes),
-            look: *look,
-            cache: std::mem::take(&mut self.cache),
-            pending: std::mem::take(&mut self.pending),
-        };
+        let (mut loader, _) = assets.loader(install, &definitions.0, &defaults, *look, None);
+        loader.lamps = std::mem::take(&mut self.lamps);
+        loader.probes = std::mem::take(&mut self.probes);
+        loader.cache = std::mem::take(&mut self.cache);
+        loader.pending = std::mem::take(&mut self.pending);
         let mut d = Drawing {
             loader: &mut loader,
             commands: &mut commands,

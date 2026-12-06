@@ -195,6 +195,18 @@ impl Performer {
         changed
     }
 
+    /// How it wields by the weapon set its model was built with: [`Self::dual_wield`] for two weapons, and
+    /// [`Self::wield`] (2 two weapons, 3 two-handed, else 1).
+    pub fn set_weapon_set(&mut self, record: paragon_core::game::combat::combat_data::WeaponSet) {
+        use paragon_core::game::combat::combat_data::WeaponSet;
+        self.dual_wield = record == WeaponSet::DualWield;
+        self.wield = match record {
+            WeaponSet::DualWield => 2,
+            WeaponSet::TwoHanded => 3,
+            _ => 1,
+        };
+    }
+
     /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree), else
     /// its own.
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {

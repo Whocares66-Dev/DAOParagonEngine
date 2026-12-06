@@ -7,7 +7,6 @@ use crate::world::level::creature_spawn::{ClipRest, ClipTree, spawn_creature};
 use crate::world::level::drawing::{DrawAssets, Drawing};
 use crate::world::level::hero::Walker;
 use crate::world::level::lights::{LevelLights, LevelProbe, ObjectLighting};
-use crate::world::level::loader::{Cache, Loader};
 use crate::world::level::redraw::{Redress, keep_through_redress};
 use crate::world::level::{Install, LevelRoot, MaterialDefinitions};
 use bevy::mesh::skinning::SkinnedMeshInverseBindposes;
@@ -42,34 +41,7 @@ pub fn draw_figures(
     if figures.iter().all(|(_, f)| f.drawn) && paperdolls.iter().all(|(_, p)| p.drawn) && redressed.is_empty() {
         return;
     }
-    let (lamps, fills_from) = level_lights
-        .as_ref()
-        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
-    let mut loader = Loader {
-        install: &install.0,
-        shared: install.0.clone(),
-        definitions: &definitions.0,
-        meshes: &mut assets.meshes,
-        standard: &mut assets.standard,
-        statics: &mut assets.statics,
-        instances: &mut assets.instances,
-        terrains: &mut assets.terrains,
-        skies: &mut assets.skies,
-        clouds: &mut assets.clouds,
-        vistas: &mut assets.vistas,
-        distortions: &mut assets.distortions,
-        waters: &mut assets.waters,
-        flows: &mut assets.flows,
-        lavas: &mut assets.lavas,
-        characters: &mut assets.characters,
-        images: &mut assets.images,
-        defaults: &defaults,
-        lamps,
-        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
-        look: *look,
-        cache: Cache::default(),
-        pending: Vec::new(),
-    };
+    let (mut loader, fills_from) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
     let mut d = Drawing {
         loader: &mut loader,
         commands: &mut commands,
@@ -262,31 +234,7 @@ pub fn draw_sitters(
     if sitters.iter().all(|(_, s)| s.drawn) {
         return;
     }
-    let mut loader = Loader {
-        install: &install.0,
-        shared: install.0.clone(),
-        definitions: &definitions.0,
-        meshes: &mut assets.meshes,
-        standard: &mut assets.standard,
-        statics: &mut assets.statics,
-        instances: &mut assets.instances,
-        terrains: &mut assets.terrains,
-        skies: &mut assets.skies,
-        clouds: &mut assets.clouds,
-        vistas: &mut assets.vistas,
-        distortions: &mut assets.distortions,
-        waters: &mut assets.waters,
-        flows: &mut assets.flows,
-        lavas: &mut assets.lavas,
-        characters: &mut assets.characters,
-        images: &mut assets.images,
-        defaults: &defaults,
-        lamps: Vec::new(),
-        probes: Vec::new(),
-        look: *look,
-        cache: Cache::default(),
-        pending: Vec::new(),
-    };
+    let (mut loader, _) = assets.loader(&install.0, &definitions.0, &defaults, *look, None);
     for (entity, mut sitter) in &mut sitters {
         if sitter.drawn {
             continue;

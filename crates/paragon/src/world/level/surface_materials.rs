@@ -13,6 +13,26 @@ use bevy::prelude::*;
 use daolib_sys::LightmapPart;
 use paragon_core::rendering::material_instance::StaticVariant;
 
+/// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its colour.
+pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
+    sun.map(|(direction, colour)| {
+        (
+            bevy_space(direction).normalize_or_zero().extend(1.0),
+            colour.extend(1.0),
+        )
+    })
+}
+
+/// An area's fog as a material's uniforms: its colour with the squared intensity in w, and (1 - cap, 1, 0, 0).
+pub(super) fn fog_uniforms(fog: Option<(Vec3, f32, f32)>) -> Option<(Vec4, Vec4)> {
+    fog.map(|(colour, intensity, cap)| {
+        (
+            colour.extend(intensity * intensity),
+            Vec4::new(1.0 - cap, 1.0, 0.0, 0.0),
+        )
+    })
+}
+
 impl Loader<'_> {
     /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's texture
     /// variant ([`variant_told`]); one not told keeps the empty variant its instantiation bound (0x0057D23E).
@@ -217,13 +237,11 @@ impl Loader<'_> {
         params.variant.y = parameter("mml_freliefaspect")
             .and_then(|v| v.trim().parse().ok())
             .unwrap_or(1.0);
-        if let Some((direction, colour)) = self.look.sun {
-            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
+            (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, intensity, cap)) = self.look.fog {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
+            (params.fog_colour, params.fog) = (colour, fog);
         }
         let reflection = self.probe_cube(lighting);
         let handle = self.statics.add(DaoStatic {
@@ -323,13 +341,11 @@ impl Loader<'_> {
             uv_scale: [four(&scales, 0), four(&scales, 4)],
             ..default()
         };
-        if let Some((direction, colour)) = self.look.sun {
-            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
+            (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, intensity, cap)) = self.look.fog {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
+            (params.fog_colour, params.fog) = (colour, fog);
         }
         let reflection = self.probe_cube(lighting);
         let handle = self.terrains.add(crate::render::material::terrain::DaoTerrain {
@@ -397,13 +413,11 @@ impl Loader<'_> {
             ),
             ..default()
         };
-        if let Some((direction, colour)) = self.look.sun {
-            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some((direction, colour)) = sun_uniforms(self.look.sun) {
+            (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, intensity, cap)) = self.look.fog {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
+            (params.fog_colour, params.fog) = (colour, fog);
         }
         let handle = self.vistas.add(crate::render::material::terrain::DaoVista {
             params,

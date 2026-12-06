@@ -8,6 +8,7 @@ use crate::world::level::loader::Loader;
 use crate::world::level::material_object::MaterialObject;
 use crate::world::level::model_tree::{MorphNodeParameters, MorphValue};
 use crate::world::level::pictures::{Bake, REUSED_BAKES};
+use crate::world::level::surface_materials::{fog_uniforms, sun_uniforms};
 use bevy::prelude::*;
 use std::sync::Arc;
 
@@ -217,13 +218,11 @@ impl Loader<'_> {
             &object.pixel_shader,
         )));
         params.family.z = f32::from(u8::from(object.pixel_shader == "weapon1.psh"));
-        if let Some((direction, colour)) = self.look.sun_char {
-            params.sun_direction = bevy_space(direction).normalize_or_zero().extend(1.0);
-            params.sun_color = colour.extend(1.0);
+        if let Some((direction, colour)) = sun_uniforms(self.look.sun_char) {
+            (params.sun_direction, params.sun_color) = (direction, colour);
         }
-        if let Some((colour, intensity, cap)) = self.look.fog {
-            params.fog_colour = colour.extend(intensity * intensity);
-            params.fog = Vec4::new(1.0 - cap, 1.0, 0.0, 0.0);
+        if let Some((colour, fog)) = fog_uniforms(self.look.fog) {
+            (params.fog_colour, params.fog) = (colour, fog);
         }
         if let Some(probe) = lighting.probe.map(|i| &self.probes[i]) {
             for (row, v) in params.irradiance.iter_mut().zip(probe.irradiance.as_chunks::<4>().0) {

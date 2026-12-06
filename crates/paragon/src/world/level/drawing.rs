@@ -468,12 +468,7 @@ impl Drawing<'_, '_, '_, '_> {
         performer.kinds = kinds;
         performer.events = draw_events;
         performer.cast_events = cast_events;
-        performer.dual_wield = built.record == paragon_core::game::combat::combat_data::WeaponSet::DualWield;
-        performer.wield = match built.record {
-            paragon_core::game::combat::combat_data::WeaponSet::DualWield => 2,
-            paragon_core::game::combat::combat_data::WeaponSet::TwoHanded => 3,
-            _ => 1,
-        };
+        performer.set_weapon_set(built.record);
         for (row, stamp, at) in other_rows {
             performer.clips.insert_for(stamp, row, (nodes[at], lengths[at]));
         }
@@ -714,34 +709,8 @@ pub fn draw_made(
             commands.entity(entity).despawn();
         }
         if !made.is_empty() {
-            let (lamps, fills_from) = level_lights
-                .as_ref()
-                .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
-            let mut loader = Loader {
-                install: &install,
-                shared: install.clone(),
-                definitions: &definitions.0,
-                meshes: &mut assets.meshes,
-                standard: &mut assets.standard,
-                statics: &mut assets.statics,
-                instances: &mut assets.instances,
-                terrains: &mut assets.terrains,
-                skies: &mut assets.skies,
-                clouds: &mut assets.clouds,
-                vistas: &mut assets.vistas,
-                distortions: &mut assets.distortions,
-                waters: &mut assets.waters,
-                flows: &mut assets.flows,
-                lavas: &mut assets.lavas,
-                characters: &mut assets.characters,
-                images: &mut assets.images,
-                defaults: &defaults,
-                lamps,
-                probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
-                look: *look,
-                cache: Cache::default(),
-                pending: Vec::new(),
-            };
+            let (mut loader, fills_from) =
+                assets.loader(&install, &definitions.0, &defaults, *look, level_lights.as_deref());
             // Each creature's files made ready on the pool while those before it are drawn.
             loader.prepare_creatures(
                 made.iter()
@@ -864,34 +833,7 @@ pub fn draw_models(
     if added.is_empty() {
         return;
     }
-    let (lamps, _) = level_lights
-        .as_ref()
-        .map_or((Vec::new(), 0), |lights| lights.lamps_and_fills());
-    let mut loader = Loader {
-        install: &install.0,
-        shared: install.0.clone(),
-        definitions: &definitions.0,
-        meshes: &mut assets.meshes,
-        standard: &mut assets.standard,
-        statics: &mut assets.statics,
-        instances: &mut assets.instances,
-        terrains: &mut assets.terrains,
-        skies: &mut assets.skies,
-        clouds: &mut assets.clouds,
-        vistas: &mut assets.vistas,
-        distortions: &mut assets.distortions,
-        waters: &mut assets.waters,
-        flows: &mut assets.flows,
-        lavas: &mut assets.lavas,
-        characters: &mut assets.characters,
-        images: &mut assets.images,
-        defaults: &defaults,
-        lamps,
-        probes: level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
-        look: *look,
-        cache: Cache::default(),
-        pending: Vec::new(),
-    };
+    let (mut loader, _) = assets.loader(&install.0, &definitions.0, &defaults, *look, level_lights.as_deref());
     for (entity, drawn) in &added {
         let lighting = match level_lights.as_deref() {
             Some(lights) => lights.for_object(drawn.at + Vec3::Z, 1.5, light.ambient),
@@ -934,4 +876,45 @@ pub struct DrawAssets<'w> {
     pub(super) lavas: ResMut<'w, Assets<crate::render::material::water::DaoLava>>,
     pub(super) characters: ResMut<'w, Assets<crate::render::material::character::DaoCharacter>>,
     pub(super) images: ResMut<'w, Assets<Image>>,
+}
+
+impl DrawAssets<'_> {
+    /// A loader adding to these stores over `install`'s files, with the level's `look` and, from `lights`, every room's
+    /// lamps and fills and its baked probes; and where in the lamps the fills begin (none without lights).
+    pub(super) fn loader<'a>(
+        &'a mut self,
+        install: &'a std::sync::Arc<daolib_sys::Index>,
+        definitions: &'a daolib_sys::Materials,
+        defaults: &'a DefaultTextures,
+        look: AreaLook,
+        lights: Option<&LevelLights>,
+    ) -> (Loader<'a>, usize) {
+        let (lamps, fills_from) = lights.map_or((Vec::new(), 0), LevelLights::lamps_and_fills);
+        let loader = Loader {
+            install,
+            shared: install.clone(),
+            definitions,
+            meshes: &mut self.meshes,
+            standard: &mut self.standard,
+            statics: &mut self.statics,
+            instances: &mut self.instances,
+            terrains: &mut self.terrains,
+            skies: &mut self.skies,
+            clouds: &mut self.clouds,
+            vistas: &mut self.vistas,
+            distortions: &mut self.distortions,
+            waters: &mut self.waters,
+            flows: &mut self.flows,
+            lavas: &mut self.lavas,
+            characters: &mut self.characters,
+            images: &mut self.images,
+            defaults,
+            lamps,
+            probes: lights.map(|l| l.probes.clone()).unwrap_or_default(),
+            look,
+            cache: Cache::default(),
+            pending: Vec::new(),
+        };
+        (loader, fills_from)
+    }
 }
