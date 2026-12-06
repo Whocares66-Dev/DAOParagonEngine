@@ -9,6 +9,7 @@ use crate::game::party::membership::{
     is_non_party_follower, load_from_struct_active, set_leader,
 };
 use crate::game::party::tests_support::{hero_a_b, hero_and_follower, non_party_followers};
+use crate::gui::interface_queues::level_up_notices_told;
 use crate::rendering::model_lod_level::{LOD_CLASS_CONSTRUCTED, LOD_CLASS_LEFT, LOD_CLASS_PARTY};
 use crate::scripting::commands::names::{ADD_NON_PARTY_FOLLOWER, ADD_TO_PARTY, GET_NUM_TACTICS, REMOVE_FROM_PARTY};
 
@@ -32,6 +33,11 @@ fn tags(w: &World, ids: &[u32]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+/// The active party and the pool.
+fn lists(w: &World) -> (Vec<u32>, Vec<u32>) {
+    (members(w), pool(w))
 }
 
 /// The active party read as names.
@@ -293,11 +299,7 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
         assert_eq!(ask(&mut w, IS_FOLLOWER, a), 0, "{case}");
         assert_eq!(tactics_of(&w, a), kept, "{case}");
         assert_eq!(ask(&mut w, GET_GROUP_ID, a), 0, "{case}: the group stays");
-        assert_eq!(
-            crate::gui::interface_queues::level_up_notices_told(&w),
-            [(a, false)],
-            "{case}"
-        );
+        assert_eq!(level_up_notices_told(&w), [(a, false)], "{case}");
         assert_eq!(ai_level(&w, a), 1, "{case}: the area's base level");
         assert_eq!(
             (lod(&w, a), w.model_state(a).unwrap().unavailable_levels),
@@ -309,7 +311,7 @@ fn benching_a_member_takes_it_out_of_the_active_party_and_keeps_it_in_the_pool()
     // The hero too: out of the active party, in the pool; back at the head.
     let (mut w, hero, a, b) = hero_a_b();
     set_state(&mut w, hero, UNAVAILABLE);
-    assert_eq!((members(&w), pool(&w)), (vec![a, b], vec![hero, a, b]));
+    assert_eq!(lists(&w), (vec![a, b], vec![hero, a, b]));
     set_state(&mut w, hero, ACTIVE);
     assert_eq!(members(&w), [hero, a, b]);
 }
@@ -331,10 +333,7 @@ fn benching_a_creature_outside_the_active_party_puts_it_in_the_pool_alone() {
         assert_eq!(pool(&w), [hero, f, g], "{case}");
         assert_eq!(members(&w), [hero, f], "{case}");
         assert_eq!(selection(&w), [hero], "{case}");
-        assert!(
-            crate::gui::interface_queues::level_up_notices_told(&w).is_empty(),
-            "{case}"
-        );
+        assert!(level_up_notices_told(&w).is_empty(), "{case}");
     }
 }
 
@@ -371,7 +370,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
         } else {
             set_state(&mut w, f, 0);
         }
-        assert_eq!((members(&w), pool(&w)), (vec![hero], vec![hero, a, c]), "{case}");
+        assert_eq!(lists(&w), (vec![hero], vec![hero, a, c]), "{case}");
         assert_eq!(record(&w, f), None, "{case}");
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, f), 0, "{case}");
         assert_eq!(tactics_of(&w, f), None, "{case}");
@@ -395,7 +394,7 @@ fn leaving_takes_a_creature_out_of_the_pool_with_its_record_tactics_and_party_da
     // The hero is left be by RemoveFromParty.
     let (mut w, hero) = hero_alone();
     call(&mut w, hero, REMOVE_FROM_PARTY, &[O(hero)]);
-    assert_eq!((members(&w), pool(&w)), (vec![hero], vec![hero]));
+    assert_eq!(lists(&w), (vec![hero], vec![hero]));
 }
 
 /// If a creature of rank 1 or the pool's last member is given state 0, then the party shall immediately keep it in the
@@ -444,11 +443,7 @@ fn leaving_is_refused_for_rank_1_and_the_pools_last_member() {
     let (mut w, hero, f) = hero_and_follower();
     let g = w.add(ObjectType::Creature, "g", "", w.module(), Vec3::ZERO);
     set_follower_state(&mut w, g, 0);
-    assert_eq!(
-        (members(&w), pool(&w)),
-        (vec![hero, f], vec![hero, f]),
-        "outside the pool"
-    );
+    assert_eq!(lists(&w), (vec![hero, f], vec![hero, f]), "outside the pool");
     assert_eq!((record(&w, g), tactics_of(&w, g)), (None, None));
 }
 
@@ -468,15 +463,12 @@ fn the_sole_active_member_is_never_taken_out() {
         assert_ne!(kept, Some(PartyTactics::new(f).record()), "fixture: tactics of its own");
         w.forget_told::<crate::gui::LevelUpNotice>();
         set_follower_state(&mut w, f, number);
-        assert_eq!((members(&w), pool(&w)), (vec![f], vec![hero, f]), "{case}");
+        assert_eq!(lists(&w), (vec![f], vec![hero, f]), "{case}");
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, f), ACTIVE, "{case}");
         assert_eq!(selection(&w), [f], "{case}");
         assert_eq!(lod(&w, f), LOD_CLASS_PARTY, "{case}");
         assert_eq!(tactics_of(&w, f), kept, "{case}");
-        assert!(
-            crate::gui::interface_queues::level_up_notices_told(&w).is_empty(),
-            "{case}"
-        );
+        assert!(level_up_notices_told(&w).is_empty(), "{case}");
 
         let (mut w, hero) = hero_alone();
         set_state(&mut w, hero, number);
@@ -495,7 +487,7 @@ fn other_numbers_and_other_objects_change_nothing() {
         let s = stranger(&mut w, "s");
         set_state(&mut w, c, number);
         set_state(&mut w, s, number);
-        assert_eq!((members(&w), pool(&w)), (vec![hero], vec![hero, c]), "{number}");
+        assert_eq!(lists(&w), (vec![hero], vec![hero, c]), "{number}");
         assert_eq!(
             (record(&w, c).copied(), record(&w, s).copied()),
             (Some(FollowerInfo::new(FollowerState::Available)), None),
@@ -507,7 +499,7 @@ fn other_numbers_and_other_objects_change_nothing() {
     for number in [ACTIVE, AVAILABLE] {
         set_state(&mut w, chest, number);
     }
-    assert_eq!((members(&w), pool(&w)), (vec![hero], vec![hero]), "a placeable");
+    assert_eq!(lists(&w), (vec![hero], vec![hero]), "a placeable");
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, chest), 0);
 }
 
@@ -825,9 +817,9 @@ fn get_follower_state_answers_the_records_state_or_0() {
         if let Some(s) = set {
             set_follower_state(&mut w, o, s);
         }
-        let lists = (members(&w), pool(&w));
+        let before = lists(&w);
         assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, o), answer, "{case}");
-        assert_eq!((members(&w), pool(&w)), lists, "{case}: asking changes nothing");
+        assert_eq!(lists(&w), before, "{case}: asking changes nothing");
     }
     assert_eq!(ask(&mut w, GET_FOLLOWER_STATE, OBJECT_INVALID), 0);
 }
@@ -896,7 +888,7 @@ fn without_a_party_nothing_is_a_member() {
     w.forget_told::<crate::gui::LevelUpNotice>();
     w.destroy(b);
     assert_eq!(controlled(w.party_state()), b, "nothing taken out");
-    assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty());
+    assert!(level_up_notices_told(&w).is_empty());
 
     let (mut w, _) = hero_alone();
     w.create_party();
@@ -1118,7 +1110,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
         "the controlled one"
     );
     assert!(!pool(&w).contains(&a));
-    assert_eq!(crate::gui::interface_queues::level_up_notices_told(&w), [(a, false)]);
+    assert_eq!(level_up_notices_told(&w), [(a, false)]);
     assert_eq!(w.ecs().resource::<LevelAtEnd>().0, Some(-1));
     assert!((0..=4).all(|level| !w.slice().list(level).contains(&a)));
 
@@ -1140,7 +1132,7 @@ fn a_destroyed_creature_leaves_the_party_by_force() {
     w.destroy(f);
     assert!(!pool(&w).contains(&f) && members(&w) == [hero], "a benched one");
     assert!(!w.party_state().item_abilities.contains_key(&f) && !w.interface().auto_level_up.contains_key(&f));
-    assert!(crate::gui::interface_queues::level_up_notices_told(&w).is_empty());
+    assert!(level_up_notices_told(&w).is_empty());
 }
 
 // The save and the load.

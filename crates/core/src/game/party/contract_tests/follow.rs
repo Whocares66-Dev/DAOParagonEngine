@@ -19,6 +19,7 @@ use crate::game::party::follow::group_move;
 use crate::game::party::follow::should_move;
 use crate::game::party::follow::slot_of;
 use crate::game::party::follow::*;
+use crate::game::party::follower_info::for_script_set_follow_party_leader;
 use crate::game::party::membership::set_follower_state;
 use crate::game::party::selection::select_all;
 use crate::game::party::selection::selection;
@@ -1768,7 +1769,7 @@ fn each_plan_serves_the_party_then_the_non_party_followers() {
     let (mut w, f) = party(2, BEHIND);
     let hero = w.hero();
     let mouse = non_party(&mut w, "mouse", BEHIND);
-    crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, mouse, false);
+    for_script_set_follow_party_leader(&mut w, mouse, false);
     w.activity_mut(f[1]).unwrap().active = false;
     follow_update(&mut commands(&mut w).game, None);
     let spot = |s: usize| Some(Vec3::new(WALKING[s].0, WALKING[s].1, 0.0));
@@ -1857,7 +1858,7 @@ fn a_follower_is_sent_on_a_slot_with_its_byte_on_away_from_its_spot() {
         put(&mut w, hero, BEHIND);
         w.creature_data_mut(f[0]).perception.insert(hero);
         set_selection(&mut w, f[0], false);
-        crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, hero, follows);
+        for_script_set_follow_party_leader(&mut w, hero, follows);
         (w, hero, None)
     }
     // (case, the world, the follower asked about and another, whether the follower is sent)
@@ -1867,7 +1868,7 @@ fn a_follower_is_sent_on_a_slot_with_its_byte_on_away_from_its_spot() {
             "its follow byte off",
             || {
                 let (mut w, f) = party(2, BEHIND);
-                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
+                for_script_set_follow_party_leader(&mut w, f[0], false);
                 (w, f[0], Some(f[1]))
             },
             false,
@@ -1876,8 +1877,8 @@ fn a_follower_is_sent_on_a_slot_with_its_byte_on_away_from_its_spot() {
             "its follow byte set back on",
             || {
                 let (mut w, f) = party(1, BEHIND);
-                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], false);
-                crate::game::party::follower_info::for_script_set_follow_party_leader(&mut w, f[0], true);
+                for_script_set_follow_party_leader(&mut w, f[0], false);
+                for_script_set_follow_party_leader(&mut w, f[0], true);
                 (w, f[0], None)
             },
             true,
