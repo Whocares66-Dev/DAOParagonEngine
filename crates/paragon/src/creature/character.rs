@@ -10,8 +10,8 @@
 use crate::scripting::install_data::InstallData;
 use daolib_sys::{Index, Look, LookItem, Morph, Resolved};
 use paragon_core::animation::character::{
-    apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, get_model_kind,
-    hero_preset, load_slot_tints,
+    apply_heraldry, build_appearance_model_takes_head, build_appearance_model_takes_player_morph, cut_keeps,
+    get_model_kind, hero_preset, load_slot_tints,
 };
 use paragon_core::rendering::model_node::{LodUndrawn, model_file_for_level};
 use paragon_data::tables::Tables;
@@ -217,6 +217,9 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
     }
 }
 
+/// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`); none for an object
+/// that is no creature (`creature` its creature part).
+///
 /// The state of a creature a cut's actor has bound: that actor's CutsceneActorInventory (DAOLib dev/CUTSCENES.md, "The
 /// actors: binding and the end"), the slots it keeps on. A conversation's line cut takes off what its actor does not
 /// keep, most often the helmet alone (55, 0x37), for the rest of the conversation: Actor::Bind (ClearUnmaskedSlots'
@@ -224,10 +227,6 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 /// 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends; the
 /// release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has
 /// equipped (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
-use paragon_core::animation::character::cut_keeps;
-
-/// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`); none for an object
-/// that is no creature (`creature` its creature part).
 pub fn worn_in_cut(creature: Option<&paragon_core::game::combat::CreatureData>, equipment: &mut Vec<LookItem>) {
     if let Some(inventory) = creature.and_then(|c| c.cut_worn) {
         equipment.retain(|item| cut_keeps(inventory, item.slot));
@@ -665,47 +664,42 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::game::items::{ItemData, ItemTemplate};
+    use paragon_core::math::Vec3 as CoreVec3;
+    use paragon_core::scripting::value::OBJECT_INVALID;
+    use paragon_core::world::World;
+    use paragon_core::world::state::object::ObjectType;
+
+    /// A creature in an area with each `(slot, resref, data)` an item object it has equipped.
+    fn wearing(items: impl IntoIterator<Item = (i32, &'static str, ItemData)>) -> (World, u32) {
+        let mut world = World::default();
+        let area = world.add(ObjectType::Area, "a", "a", world.module(), CoreVec3::ZERO);
+        let creature = world.add(ObjectType::Creature, "c", "c", area, CoreVec3::ZERO);
+        for (slot, resref, data) in items {
+            let item = world.add(ObjectType::Item, resref, resref, OBJECT_INVALID, CoreVec3::ZERO);
+            world.insert_part(item, data);
+            world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
+        }
+        (world, creature)
+    }
 
     /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at
     /// all.
     #[test]
     fn worn_items_are_the_item_objects() {
-        use paragon_core::game::items::ItemData;
-        use paragon_core::game::items::ItemTemplate;
-        use paragon_core::scripting::value::OBJECT_INVALID;
-        use paragon_core::world::World;
-        use paragon_core::world::state::object::ObjectType;
-        let mut world = World::default();
-        let area = world.add(
-            ObjectType::Area,
-            "a",
-            "a",
-            world.module(),
-            paragon_core::math::Vec3::ZERO,
-        );
-        let creature = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
-        for (slot, resref, base_item, variation, material, heraldry) in
-            [(1, "shield", 6, 2, 50, 47), (2, "", 27, 1, 0, 0)]
-        {
-            let item = world.add(
-                ObjectType::Item,
-                resref,
-                resref,
-                OBJECT_INVALID,
-                paragon_core::math::Vec3::ZERO,
-            );
-            world.insert_part(
-                item,
-                ItemData::of(&ItemTemplate {
+        let worn = [(1, "shield", 6, 2, 50, 47), (2, "", 27, 1, 0, 0)].map(
+            |(slot, resref, base_item, variation, material, heraldry)| {
+                let template = ItemTemplate {
                     base_item,
                     variation,
                     material,
                     heraldry,
                     ..ItemTemplate::default()
-                }),
-            );
-            world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
-        }
+                };
+                (slot, resref, ItemData::of(&template))
+            },
+        );
+        let (world, creature) = wearing(worn);
         let worn = worn_items(&world, creature);
         assert_eq!(
             worn[0],
@@ -729,36 +723,15 @@ mod tests {
     /// body.
     #[test]
     fn an_item_without_a_template_is_not_worn() {
-        use paragon_core::game::items::ItemData;
-        use paragon_core::game::items::ItemTemplate;
-        use paragon_core::scripting::value::OBJECT_INVALID;
-        use paragon_core::world::World;
-        use paragon_core::world::state::object::ObjectType;
-        let mut world = World::default();
-        let area = world.add(
-            ObjectType::Area,
-            "a",
-            "a",
-            world.module(),
-            paragon_core::math::Vec3::ZERO,
-        );
-        let creature = world.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO);
-        for (slot, resref, no_template) in [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)] {
-            let item = world.add(
-                ObjectType::Item,
-                resref,
-                resref,
-                OBJECT_INVALID,
-                paragon_core::math::Vec3::ZERO,
-            );
+        let worn = [(1, "prm000im_helmdeep", true), (2, "gen_im_sword", false)].map(|(slot, resref, no_template)| {
             let mut data = ItemData::of(&ItemTemplate {
                 base_item: 27,
                 ..ItemTemplate::default()
             });
             data.no_template = no_template;
-            world.insert_part(item, data);
-            world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
-        }
+            (slot, resref, data)
+        });
+        let (world, creature) = wearing(worn);
         let worn = worn_items(&world, creature);
         assert_eq!(
             worn.iter().map(|i| i.template.as_str()).collect::<Vec<_>>(),
@@ -903,8 +876,8 @@ mod tests {
     }
 
     /// A world whose hero has a race's appearance, so it has looks.
-    fn world_with_hero() -> paragon_core::world::World {
-        let mut world = paragon_core::world::World::default();
+    fn world_with_hero() -> World {
+        let mut world = World::default();
         let hero = paragon_core::game::party::player::create_hero(&mut world, |_, _| true).expect("a hero");
         world.model_state_mut(hero).unwrap().appearance = 1;
         world
@@ -981,8 +954,7 @@ mod tests {
     /// so the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
     #[test]
     fn clear_player_char_morph_leaves_no_saved_head() {
-        use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;
-        use paragon_core::game_modes::chargen::gui_char_gen::rebuild_paper_creature;
+        use paragon_core::game_modes::chargen::gui_char_gen::{has_saved_player_morph, rebuild_paper_creature};
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         embed_morph(b"saved".to_vec());
         assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));

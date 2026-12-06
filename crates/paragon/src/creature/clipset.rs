@@ -81,6 +81,7 @@ impl Next {
 }
 
 use paragon_core::animation::clip_set::WeightTween;
+use paragon_core::world::game::Data;
 
 /// A creature's clip set; on the entity of its [`AnimationPlayer`]. Put on a drawing, it brings its body's rows to the
 /// drawing's object ([`ClipSet::bodied`]); taken off, it takes them away ([`ClipSet::unbodied`]).
@@ -114,7 +115,7 @@ pub struct ClipSet {
 /// The animation table a clip set's plays read (`ClipSet::with_table`): the install's
 /// (`paragon_data::install_data::InstallTable`).
 #[derive(Clone)]
-pub struct AnimTable(pub std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>);
+pub struct AnimTable(pub std::sync::Arc<dyn Data + Send + Sync>);
 
 impl std::fmt::Debug for AnimTable {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -129,7 +130,7 @@ impl ClipSet {
 
     /// A clip set whose plays read `table` (the install's, `paragon_data::install_data::InstallTable`) for the next
     /// animation (+0x140).
-    pub fn with_table(table: std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>) -> Self {
+    pub fn with_table(table: std::sync::Arc<dyn Data + Send + Sync>) -> Self {
         Self {
             table: Some(AnimTable(table)),
             ..Self::default()
@@ -236,10 +237,7 @@ impl ClipSet {
         node: AnimationNodeIndex,
         blend: Duration,
     ) -> &'p mut ActiveAnimation {
-        let table = self
-            .table
-            .as_ref()
-            .map(|t| t.0.as_ref() as &dyn paragon_core::world::game::Data);
+        let table = self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data);
         rows.load_saved(row, table);
         self.play_node(player, node, blend)
     }
@@ -417,10 +415,7 @@ impl ClipSet {
     /// through, whether or not the clip is started again), the next row read from the set's table and the body's trees
     /// (the rows' own, [`PlayingRows::trees`]).
     fn set_current_animation(&self, rows: &mut PlayingRows, row: i32) {
-        let table = self
-            .table
-            .as_ref()
-            .map(|t| t.0.as_ref() as &dyn paragon_core::world::game::Data);
+        let table = self.table.as_ref().map(|t| t.0.as_ref() as &dyn Data);
         rows.play(row, table);
     }
 
@@ -903,6 +898,7 @@ impl Plugin for ClipSetPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::math::Vec3 as CoreVec3;
 
     /// Fixture: the row of the tests' first clip.
     const ROW_A: i32 = 103;
@@ -925,12 +921,13 @@ mod tests {
         rows: PlayingRows,
     }
 
-    impl Body {
-        fn new() -> Self {
-            Self::default()
-        }
+    /// A body that has played nothing, and its player.
+    fn body() -> (Body, AnimationPlayer) {
+        (Body::default(), AnimationPlayer::default())
+    }
 
-        fn with_table(table: std::sync::Arc<dyn paragon_core::world::game::Data + Send + Sync>) -> Self {
+    impl Body {
+        fn with_table(table: std::sync::Arc<dyn Data + Send + Sync>) -> Self {
             Self {
                 set: ClipSet::with_table(table),
                 rows: PlayingRows::default(),
@@ -985,6 +982,11 @@ mod tests {
             self.set.play_transition(&mut self.rows, player, node, blend, next)
         }
 
+        /// The clip set's weights stepped `dt` on, no clip flagged.
+        fn advance(&mut self, player: &mut AnimationPlayer, dt: f32) {
+            advance_weights(&mut self.set, player, &ClipKinds::default(), dt);
+        }
+
         fn row(&self) -> i32 {
             self.rows.current()
         }
@@ -1021,7 +1023,7 @@ mod tests {
     #[test]
     fn get_playing_animation_0x006956b0_is_the_last_play() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO);
         assert_eq!(set.row(), ROW_A);
         set.play(&mut player, ROW_B, b, Duration::ZERO);
@@ -1034,7 +1036,7 @@ mod tests {
     #[test]
     fn load_from_struct_0x00698ed0_shows_the_row_saved_looping_in_place_of_the_pause() {
         let (pause, sitting) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, PAUSE_ROW, pause, Duration::ZERO).repeat();
         set.load_saved(&mut player, ROW_B, sitting, BLEND_TWO_AND_A_HALF)
             .repeat();
@@ -1047,7 +1049,7 @@ mod tests {
     /// nothing answers 0, the movement tree, not "none".
     #[test]
     fn get_playing_animation_0x006956b0_is_0_before_any_play() {
-        let set = Body::new();
+        let set = Body::default();
         assert_eq!(set.row(), MOVEMENT_ANIMATION);
         assert_eq!(set.previous_row(), MOVEMENT_ANIMATION);
     }
@@ -1057,7 +1059,7 @@ mod tests {
     #[test]
     fn get_playing_animation_0x006956b0_is_0_over_the_movement_clips() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO);
         set.play_movement(&mut player, b, Duration::ZERO);
         assert_eq!(set.row(), MOVEMENT_ANIMATION);
@@ -1070,7 +1072,7 @@ mod tests {
     #[test]
     fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
         let (pause, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         assert!(set.enter_idle(&mut player, pause, Duration::ZERO).is_some());
         assert_eq!((set.row(), set.previous_row()), (PAUSE_ROW, MOVEMENT_ANIMATION));
         set.play(&mut player, ROW_B, b, Duration::ZERO);
@@ -1090,15 +1092,15 @@ mod tests {
     #[test]
     fn play_transition_0x00a6a300_plays_its_clip_to_weight_one_over_the_trees_blend() {
         let (pause, clip) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.enter_idle(&mut player, pause, Duration::ZERO);
         set.play_transition(&mut player, clip, TREE_BLEND, None);
         assert_eq!(set.main(), Some(clip));
         assert!(player.is_playing_animation(clip));
         assert_eq!(set.tweens[&clip].weight(), WeightTween::START);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert!((set.tweens[&clip].weight() - 0.5).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert_eq!(set.tweens[&clip].weight(), 1.0);
     }
 
@@ -1108,7 +1110,7 @@ mod tests {
     #[test]
     fn play_transition_0x00a6a300_records_row_0_twice_over_a_pause_wholly_in() {
         let (pause, clip) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.enter_idle(&mut player, pause, Duration::ZERO);
         let plays = set.plays();
         set.play_transition(&mut player, clip, TREE_BLEND, None);
@@ -1118,7 +1120,7 @@ mod tests {
         );
         assert_eq!(set.plays(), plays + 2);
         assert!(set.is_releasing(pause));
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert!((set.tweens[&pause].weight() - 0.5).abs() < 1e-5);
     }
 
@@ -1129,14 +1131,14 @@ mod tests {
     #[test]
     fn play_transition_0x00a6a300_fades_a_pause_not_wholly_in_at_the_left_animations_rate() {
         let (pause, clip) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.enter_idle(&mut player, pause, TREE_BLEND);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         let plays = set.plays();
         set.play_transition(&mut player, clip, TREE_BLEND, None);
         assert_eq!((set.row(), set.previous_row()), (MOVEMENT_ANIMATION, PAUSE_ROW));
         assert_eq!(set.plays(), plays + 1);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.1);
+        set.advance(&mut player, 0.1);
         assert!(
             (set.tweens[&pause].weight() - 0.25).abs() < 1e-4,
             "{:?}",
@@ -1152,14 +1154,14 @@ mod tests {
     fn play_transition_0x00a6a300_sets_the_next_animation_to_0_over_the_trees_blend() {
         let (pause, one_shot) = nodes();
         let clip = AnimationNodeIndex::new(3);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.enter_idle(&mut player, pause, Duration::ZERO);
         set.play(&mut player, ROW_B, one_shot, TREE_BLEND);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         assert_eq!(set.next_animation(), PAUSE_ROW);
         set.play_transition(&mut player, clip, Duration::from_millis(500), Some(pause));
         assert_eq!((set.row(), set.previous_row()), (MOVEMENT_ANIMATION, ROW_B));
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.05);
+        set.advance(&mut player, 0.05);
         assert!(
             (set.tweens[&pause].weight() - 0.65).abs() < 1e-4,
             "{:?}",
@@ -1179,7 +1181,7 @@ mod tests {
     #[test]
     fn play_transition_0x00a6a300_over_a_movement_clip_fades_it_over_the_trees_blend() {
         let (cycle, clip) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play_movement(&mut player, cycle, Duration::ZERO).repeat();
         let plays = set.plays();
         set.play_transition(&mut player, clip, TREE_BLEND, None);
@@ -1188,7 +1190,7 @@ mod tests {
             (MOVEMENT_ANIMATION, MOVEMENT_ANIMATION)
         );
         assert_eq!(set.plays(), plays + 1);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert!((set.tweens[&cycle].weight() - 0.5).abs() < 1e-5);
     }
 
@@ -1196,7 +1198,7 @@ mod tests {
     /// would make that the next animation.
     struct PauseHandsOn;
 
-    impl paragon_core::world::game::Data for PauseHandsOn {
+    impl Data for PauseHandsOn {
         fn m2da_int(&self, table: i32, column: &str, row: i32, _file: &str) -> Option<i32> {
             match (table, column, row) {
                 (crate::scripting::performer::clips::TABLE_ANIMATIONS, "TransitionTo", PAUSE_ROW) => Some(ROW_C),
@@ -1220,7 +1222,7 @@ mod tests {
         let mut set = Body::with_table(std::sync::Arc::new(PauseHandsOn));
         set.enter_idle(&mut player, pause, Duration::ZERO);
         assert_eq!(set.next_animation(), PAUSE_ROW);
-        let mut bare = Body::new();
+        let mut bare = Body::default();
         bare.enter_idle(&mut player, pause, Duration::ZERO);
         assert_eq!(bare.next_animation(), PAUSE_ROW);
     }
@@ -1230,7 +1232,7 @@ mod tests {
     #[test]
     fn enter_idle_0x00a6abf0_leaves_another_animation_playing() {
         let (pause, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, b, Duration::ZERO);
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         let before = (
@@ -1258,7 +1260,7 @@ mod tests {
     #[test]
     fn enter_idle_0x00a6abf0_fades_the_movement_tree_out() {
         let (pause, cycle) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play_movement(&mut player, cycle, crate::scripting::performer::MOVE_BLEND);
         set.enter_idle(&mut player, pause, crate::scripting::performer::MOVE_BLEND);
         assert!(set.is_releasing(cycle));
@@ -1271,7 +1273,7 @@ mod tests {
     #[test]
     fn set_current_animation_0x00a5fcc0_makes_the_row_asked_the_current_one() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_B, a, Duration::ZERO);
         assert_eq!(set.row(), ROW_B);
         set.play_movement(&mut player, b, Duration::ZERO);
@@ -1286,7 +1288,7 @@ mod tests {
     #[test]
     fn set_current_animation_0x00a5fcc0_keeps_the_row_before_as_previous_even_when_asked_again() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         assert_eq!((set.row(), set.previous_row()), (ROW_A, ROW_B));
@@ -1305,7 +1307,7 @@ mod tests {
     #[test]
     fn set_current_animation_0x00a5fcc0_plays_the_row_after_recording_it() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, b, Duration::from_secs(1));
         assert_eq!((set.main(), set.row()), (Some(b), ROW_B));
@@ -1318,17 +1320,17 @@ mod tests {
     #[test]
     fn a_play_fades_the_clip_before_it() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
+        set.advance(&mut player, 0.0);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         let (wa, wb) = (
             player.animation(a).unwrap().weight(),
             player.animation(b).unwrap().weight(),
         );
         assert!((wa - 0.75).abs() < 1e-5 && (wb - 0.25).abs() < 1e-5, "{wa} {wb}");
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 1.0);
+        set.advance(&mut player, 1.0);
         assert!(player.animation(a).unwrap().weight() <= paragon_core::animation::clip_set::MIN_WEIGHT);
         assert_eq!(set.releasing, [a]);
     }
@@ -1339,7 +1341,7 @@ mod tests {
     #[test]
     fn a_clip_a_play_fades_is_releasing_until_out() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         assert!(!set.is_releasing(a));
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
@@ -1412,7 +1414,7 @@ mod tests {
     fn stop_clip_group_0x00a60740_adds_to_the_clips_a_play_let_go() {
         let (a, b) = nodes();
         let c = AnimationNodeIndex::new(3);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         player.start(c).repeat();
@@ -1425,7 +1427,7 @@ mod tests {
     #[test]
     fn set_weight_releases_the_sounds_only_of_a_clip_with_weight() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
         assert_eq!(set.take_released(), [a]);
@@ -1441,7 +1443,7 @@ mod tests {
     #[test]
     fn set_weight_0x00a605e0_releases_only_a_blended_fade() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, b, Duration::ZERO).repeat();
         assert!(
@@ -1457,14 +1459,14 @@ mod tests {
     #[test]
     fn a_side_clip_let_go_fades_before_it_stops() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(b).repeat();
         set.let_go(&player, a, Duration::from_secs(1));
         assert!(!set.is_releasing(a), "the main clip is a play's to replace");
         set.let_go(&player, b, Duration::from_secs(1));
         assert!(set.is_releasing(b));
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         let w = player.animation(b).unwrap().weight();
         assert!((w - 0.75).abs() < 1e-5, "{w}");
     }
@@ -1472,7 +1474,7 @@ mod tests {
     #[test]
     fn the_rows_follow_the_plays() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, 1, a, Duration::ZERO);
         set.play(&mut player, ROW_A, b, Duration::ZERO);
         set.play(&mut player, ROW_A, b, Duration::ZERO);
@@ -1483,11 +1485,11 @@ mod tests {
     #[test]
     fn shares_are_relative_to_the_main_clip() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(b).repeat();
         set.set_shares(&[(a, 0.5), (b, 0.25)]);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
+        set.advance(&mut player, 0.0);
         assert!((player.animation(b).unwrap().weight() - 0.5).abs() < 1e-5);
     }
 
@@ -1497,7 +1499,7 @@ mod tests {
     fn done_hands_a_finished_one_shot_on() {
         let (a, b) = nodes();
         let c = AnimationNodeIndex::new(3);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO);
         set.then(Next::once(b, ROW_B));
         set.and_then(Next::looping(c, 1));
@@ -1519,7 +1521,7 @@ mod tests {
     #[test]
     fn a_loop_asked_again_is_a_no_op() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.animation_mut(a).unwrap().set_seek_time(0.5);
         let at = player.animation(a).unwrap().seek_time();
@@ -1538,10 +1540,10 @@ mod tests {
     #[test]
     fn play_current_animation_0x00a5f9c0_a_loop_asked_again_returns_at_once() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         set.play(&mut player, ROW_A, a, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         player.animation_mut(a).unwrap().set_seek_time(0.5);
         set.take_released();
         let tween = set.tweens[&a];
@@ -1559,7 +1561,7 @@ mod tests {
     #[test]
     fn play_current_animation_0x00a5f9c0_a_one_shot_asked_again_restarts_unfaded() {
         let (_, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_B, b, Duration::ZERO);
         player.animation_mut(b).unwrap().set_seek_time(0.5);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1));
@@ -1574,12 +1576,12 @@ mod tests {
     #[test]
     fn play_current_animation_0x00a5f9c0_plays_its_clip_to_weight_one_over_the_blend() {
         let (a, _) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::from_secs(1));
         assert_eq!(set.tweens[&a].weight(), WeightTween::START);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         assert_eq!(set.tweens[&a].weight(), 1.0);
     }
 
@@ -1590,16 +1592,16 @@ mod tests {
     fn play_current_animation_0x00a5f9c0_fades_the_previous_clip_from_its_weight() {
         let (a, b) = nodes();
         let c = AnimationNodeIndex::new(3);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         set.play(&mut player, ROW_C, c, Duration::from_secs(1)).repeat();
         assert!(set.is_releasing(b));
         assert!((set.tweens[&b].weight() - 0.5).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         assert!((set.tweens[&b].weight() - 0.25).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.25);
+        set.advance(&mut player, 0.25);
         assert!(set.tweens[&b].is_out());
     }
 
@@ -1608,7 +1610,7 @@ mod tests {
     #[test]
     fn play_current_animation_0x00a5f9c0_fades_no_previous_clip_that_is_gone() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.stop(a);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1));
@@ -1650,13 +1652,13 @@ mod tests {
     #[test]
     fn a_blend_is_linear_both_ways_over_its_time() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
+        set.advance(&mut player, 0.0);
         set.play(&mut player, ROW_B, b, BLEND_TWO_AND_A_HALF).repeat();
         let mut seen = Vec::new();
         for _ in 0..4 {
-            advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.1);
+            set.advance(&mut player, 0.1);
             seen.push((
                 player.animation(a).unwrap().weight(),
                 player.animation(b).unwrap().weight(),
@@ -1677,15 +1679,15 @@ mod tests {
     #[test]
     fn a_node_played_again_starts_at_the_weight_it_was_left_at() {
         let (a, b) = nodes();
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.0);
+        set.advance(&mut player, 0.0);
         set.play(&mut player, ROW_B, b, Duration::from_secs(1)).repeat();
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 0.5);
+        set.advance(&mut player, 0.5);
         // a is at 0.5 and b at 0.5; a is asked for again over a third of a second.
         set.play(&mut player, ROW_A, a, DONE_BLEND).repeat();
         assert!((set.tweens[&a].weight() - 0.5).abs() < 1e-5);
-        advance_weights(&mut set, &mut player, &ClipKinds::default(), 1.0 / 6.0);
+        set.advance(&mut player, 1.0 / 6.0);
         assert!((set.tweens[&a].weight() - 1.0).abs() < 1e-5, "{:?}", set.tweens[&a]);
         // b, let go, went the same way down from its half.
         assert!(set.tweens[&b].is_out());
@@ -1724,7 +1726,7 @@ mod tests {
         let normal = AnimationNodeIndex::new(3);
         let mut kinds = ClipKinds::default();
         kinds.insert(o, Sampling::Override);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         player.start(o).repeat();
         player.start(normal).repeat();
@@ -1752,7 +1754,7 @@ mod tests {
         let (a, o) = nodes();
         let mut kinds = ClipKinds::default();
         kinds.insert(o, Sampling::Override);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, a, Duration::ZERO).repeat();
         set.play(&mut player, ROW_B, o, Duration::from_secs(1));
         advance_weights(&mut set, &mut player, &kinds, 0.0);
@@ -1771,7 +1773,7 @@ mod tests {
     /// The Animations table's name of [`HELD_ROW`] alone.
     struct HeldName;
 
-    impl paragon_core::world::game::Data for HeldName {
+    impl Data for HeldName {
         fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
             None
         }
@@ -1790,8 +1792,8 @@ mod tests {
         let gad = crate::creature::root_motion::gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("a stop's gad");
         let motion = paragon_core::ai::movement::root_motion::Record::start(
             crate::creature::root_motion::record_clip(gad),
-            paragon_core::math::Vec3::ZERO,
-            paragon_core::math::Vec3::Y,
+            CoreVec3::ZERO,
+            CoreVec3::Y,
             1.0,
             1.0,
             1.0,
@@ -1804,7 +1806,7 @@ mod tests {
             "c",
             "c",
             module,
-            paragon_core::math::Vec3::ZERO,
+            CoreVec3::ZERO,
         );
         script.creature_mut(object).unwrap().root_motion = motion;
         rules::rules_into(world, script);
@@ -1915,7 +1917,7 @@ mod tests {
             "c",
             "c",
             module,
-            paragon_core::math::Vec3::ZERO,
+            CoreVec3::ZERO,
         );
         script.activity_mut(object).unwrap().deactivating = true;
         rules::rules_into(app.world_mut(), script);
@@ -1924,7 +1926,7 @@ mod tests {
         let clip = app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip);
         let (graph, node) = AnimationGraph::from_clip(clip);
         let graph = app.world_mut().resource_mut::<Assets<AnimationGraph>>().add(graph);
-        let (mut set, mut player) = (Body::new(), AnimationPlayer::default());
+        let (mut set, mut player) = body();
         set.play(&mut player, ROW_A, node, Duration::ZERO);
         let creature = crate::scripting::objects::spawn_drawing(
             app.world_mut(),

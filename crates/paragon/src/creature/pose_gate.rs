@@ -113,7 +113,7 @@ fn gate_poses(
 mod tests {
     use super::*;
 
-    use bevy::animation::{AnimationClip, AnimationPlugin, AnimationTargetId};
+    use bevy::animation::{ActiveAnimation, AnimationClip, AnimationPlugin, AnimationTargetId};
     use bevy::time::TimeUpdateStrategy;
     use std::time::Duration;
 
@@ -194,13 +194,26 @@ mod tests {
         (creature, nodes, bone)
     }
 
+    /// The creature's play of `node`.
+    fn active(app: &App, creature: Entity, node: AnimationNodeIndex) -> &ActiveAnimation {
+        let player = app.world().get::<AnimationPlayer>(creature).unwrap();
+        player.animation(node).unwrap()
+    }
+
     fn seek(app: &App, creature: Entity, node: AnimationNodeIndex) -> f32 {
-        app.world()
-            .get::<AnimationPlayer>(creature)
-            .unwrap()
-            .animation(node)
-            .unwrap()
-            .seek_time()
+        active(app, creature, node).seek_time()
+    }
+
+    /// Whether the figure's `bone` is held unposed: no player poses it.
+    fn is_held(app: &App, bone: Entity) -> bool {
+        app.world().get::<AnimatedBy>(bone).is_none()
+    }
+
+    /// Runs `n` frames.
+    fn frames(app: &mut App, n: usize) {
+        for _ in 0..n {
+            app.update();
+        }
     }
 
     /// `UpdateControllers` (0x00547580) advances each of the Object's trees by dt every frame
@@ -211,27 +224,13 @@ mod tests {
         let mut app = app();
         let c = clip(&mut app, 9.0);
         let (creature, nodes, bone) = creature(&mut app, &[c], true);
-        for _ in 0..5 {
-            app.update();
-        }
-        assert!(
-            app.world().get::<AnimatedBy>(bone).is_none(),
-            "the unseen figure is held"
-        );
+        frames(&mut app, 5);
+        assert!(is_held(&app, bone), "the unseen figure is held");
         let before = seek(&app, creature, nodes[0]);
-        for _ in 0..3 {
-            app.update();
-        }
+        frames(&mut app, 3);
         let after = seek(&app, creature, nodes[0]);
         assert!((after - before - 3.0 * DT).abs() < 1e-4, "{before} -> {after}");
-        assert!(
-            !app.world()
-                .get::<AnimationPlayer>(creature)
-                .unwrap()
-                .animation(nodes[0])
-                .unwrap()
-                .is_paused()
-        );
+        assert!(!active(&app, creature, nodes[0]).is_paused());
     }
 
     /// The trees fire their clip events as they advance when the Object's byte +0x2A0 is set (0x005475C4), as it is
@@ -241,22 +240,12 @@ mod tests {
         let mut app = app();
         let c = clip(&mut app, 0.75);
         let (creature, _, bone) = creature(&mut app, &[c], true);
-        for _ in 0..4 {
-            app.update();
-        }
-        assert!(
-            app.world().get::<AnimatedBy>(bone).is_none(),
-            "the unseen figure is held"
-        );
+        frames(&mut app, 4);
+        assert!(is_held(&app, bone), "the unseen figure is held");
         assert!(app.world().get::<Fired>(creature).is_none(), "not reached yet");
-        for _ in 0..8 {
-            app.update();
-        }
+        frames(&mut app, 8);
         assert_eq!(app.world().get::<Fired>(creature).map(|f| f.0), Some(1));
-        assert!(
-            app.world().get::<AnimatedBy>(bone).is_none(),
-            "still held when it fired"
-        );
+        assert!(is_held(&app, bone), "still held when it fired");
     }
 
     /// Every tree of the list is advanced by the same dt in the same frame (the loop over +0x180, 0x00547586 to
@@ -267,9 +256,7 @@ mod tests {
         let a = clip(&mut app, 9.0);
         let b = clip(&mut app, 9.0);
         let (creature, nodes, _) = creature(&mut app, &[a, b], true);
-        for _ in 0..4 {
-            app.update();
-        }
+        frames(&mut app, 4);
         let before: Vec<f32> = nodes.iter().map(|&n| seek(&app, creature, n)).collect();
         app.update();
         for (&n, b) in nodes.iter().zip(before) {
@@ -291,10 +278,8 @@ mod tests {
             .world_mut()
             .spawn((AnimatedBy(other), Transform::default(), ChildOf(figure)))
             .id();
-        for _ in 0..4 {
-            app.update();
-        }
-        assert!(app.world().get::<AnimatedBy>(bone).is_none());
+        frames(&mut app, 4);
+        assert!(is_held(&app, bone));
         assert_eq!(app.world().get::<AnimatedBy>(moved).map(|b| b.0), Some(other));
     }
 
@@ -305,9 +290,7 @@ mod tests {
         let mut app = app();
         let c = clip(&mut app, 9.0);
         let (creature, _, bone) = creature(&mut app, &[c], false);
-        for _ in 0..5 {
-            app.update();
-        }
+        frames(&mut app, 5);
         assert_eq!(app.world().get::<AnimatedBy>(bone).map(|b| b.0), Some(creature));
         assert!(app.world().get::<Fired>(creature).is_none());
     }
@@ -324,12 +307,7 @@ mod tests {
     }
 
     fn weight(app: &App, creature: Entity, node: AnimationNodeIndex) -> f32 {
-        app.world()
-            .get::<AnimationPlayer>(creature)
-            .unwrap()
-            .animation(node)
-            .unwrap()
-            .weight()
+        active(app, creature, node).weight()
     }
 
     /// `UpdateTreeWeights` (0x00547640) moves each tree's weight tweens on a frame every frame
@@ -342,27 +320,20 @@ mod tests {
         let b = clip(&mut app, 9.0);
         let (creature, nodes, bone) = creature(&mut app, &[a, b], true);
         play(&mut app, creature, nodes[0], Duration::ZERO);
-        for _ in 0..4 {
-            app.update();
-        }
-        assert!(
-            app.world().get::<AnimatedBy>(bone).is_none(),
-            "the unseen figure is held"
-        );
+        frames(&mut app, 4);
+        assert!(is_held(&app, bone), "the unseen figure is held");
         assert!((weight(&app, creature, nodes[0]) - 1.0).abs() < 1e-4);
         play(&mut app, creature, nodes[1], Duration::from_secs(1));
         app.update();
         assert!((weight(&app, creature, nodes[0]) - (1.0 - DT)).abs() < 1e-4);
         app.update();
         assert!((weight(&app, creature, nodes[0]) - (1.0 - 2.0 * DT)).abs() < 1e-4);
-        for _ in 0..10 {
-            app.update();
-        }
+        frames(&mut app, 10);
         assert!(
             (weight(&app, creature, nodes[1]) - 1.0).abs() < 1e-4,
             "the fade in ended"
         );
-        assert!(app.world().get::<AnimatedBy>(bone).is_none(), "held all along");
+        assert!(is_held(&app, bone), "held all along");
     }
 
     /// Every tree is updated once a frame, the first and the last alike (the loop over +0x180, 0x00547646 to
@@ -374,9 +345,7 @@ mod tests {
         let b = clip(&mut app, 9.0);
         let (creature, nodes, _) = creature(&mut app, &[a, b], true);
         play(&mut app, creature, nodes[0], Duration::ZERO);
-        for _ in 0..4 {
-            app.update();
-        }
+        frames(&mut app, 4);
         play(&mut app, creature, nodes[1], Duration::from_secs(1));
         for frame in 1..=3 {
             app.update();
@@ -402,9 +371,7 @@ mod tests {
             .animation_mut(nodes[0])
             .unwrap()
             .set_weight(0.5);
-        for _ in 0..5 {
-            app.update();
-        }
+        frames(&mut app, 5);
         assert!((weight(&app, creature, nodes[0]) - 0.5).abs() < 1e-6);
     }
 }

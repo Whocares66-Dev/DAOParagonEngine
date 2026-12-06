@@ -335,6 +335,7 @@ pub fn bevy_clip_scaled(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::animation::AnimatedBy;
     use daolib_sys::ClipChannel;
 
     fn edges(graph: &AnimationGraph) -> Vec<(AnimationNodeIndex, AnimationNodeIndex)> {
@@ -345,16 +346,36 @@ mod tests {
             .collect()
     }
 
+    /// A clip of `channels` a second long, played as it is: neither additive nor an override, its file's scale taken.
+    fn clip(channels: Vec<ClipChannel>) -> Clip {
+        Clip {
+            length: 1.0,
+            additive: false,
+            is_override: false,
+            ignore_scale: false,
+            channels,
+        }
+    }
+
+    /// A clip that is never loaded, sampled as `sampling`.
+    fn unloaded(sampling: Sampling) -> (Handle<AnimationClip>, Sampling) {
+        (Handle::default(), sampling)
+    }
+
+    /// An app that plays Bevy's animation.
+    fn animation_app() -> App {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), bevy::animation::AnimationPlugin));
+        app
+    }
+
     /// A clip flagged additive hangs on the additive layer, the others on the base's, and none from the root (#414).
     #[test]
     fn a_flagged_clip_is_on_the_additive_layer() {
-        let clips = [
-            (Handle::<AnimationClip>::default(), Sampling::Normal),
-            (Handle::<AnimationClip>::default(), Sampling::Additive),
-        ];
+        let clips = [unloaded(Sampling::Normal), unloaded(Sampling::Additive)];
         let CreatureGraph {
             graph, layers, nodes, ..
-        } = creature_graph(Some((Handle::<AnimationClip>::default(), Sampling::Normal)), clips);
+        } = creature_graph(Some(unloaded(Sampling::Normal)), clips);
         let edges = edges(&graph);
         assert!(edges.contains(&(layers.base, nodes[0])) && edges.contains(&(layers.add, nodes[1])));
         assert!(!edges.contains(&(graph.root, nodes[0])) && !edges.contains(&(graph.root, nodes[1])));
@@ -370,9 +391,9 @@ mod tests {
     #[test]
     fn a_clip_flagged_override_is_on_the_override_layer_after_the_normal_one() {
         let clips = [
-            (Handle::<AnimationClip>::default(), Sampling::Override),
-            (Handle::<AnimationClip>::default(), Sampling::Normal),
-            (Handle::<AnimationClip>::default(), Sampling::Additive),
+            unloaded(Sampling::Override),
+            unloaded(Sampling::Normal),
+            unloaded(Sampling::Additive),
         ];
         let CreatureGraph {
             graph,
@@ -380,7 +401,7 @@ mod tests {
             nodes,
             kinds,
             ..
-        } = creature_graph(Some((Handle::<AnimationClip>::default(), Sampling::Normal)), clips);
+        } = creature_graph(Some(unloaded(Sampling::Normal)), clips);
         let edges = edges(&graph);
         assert!(
             edges.contains(&(layers.over, nodes[0])),
@@ -407,10 +428,7 @@ mod tests {
     /// AnimBase); #504.
     #[test]
     fn a_creature_without_a_pause_clip_keeps_its_other_rows() {
-        let clips = [
-            (Handle::<AnimationClip>::default(), Sampling::Normal),
-            (Handle::<AnimationClip>::default(), Sampling::Additive),
-        ];
+        let clips = [unloaded(Sampling::Normal), unloaded(Sampling::Additive)];
         let made = creature_graph(None, clips);
         assert_eq!(made.nodes.len(), 2, "a node for each of its other clips");
         let edges = edges(&made.graph);
@@ -437,10 +455,7 @@ mod tests {
     /// A creature whose trees have a pause clip plays that clip as its pause, on its flag's layer.
     #[test]
     fn a_creatures_pause_clip_is_its_pause() {
-        let made = creature_graph(
-            Some((Handle::<AnimationClip>::default(), Sampling::Normal)),
-            std::iter::empty(),
-        );
+        let made = creature_graph(Some(unloaded(Sampling::Normal)), std::iter::empty());
         assert!(made.nodes.is_empty());
         assert!(matches!(
             made.graph.get(made.pause).map(|n| &n.node_type),
@@ -541,11 +556,8 @@ mod tests {
         let mut empty = channel("bone_a", "rotation", true);
         empty.keys.clear();
         let clip = Clip {
-            length: 1.0,
             additive: true,
-            is_override: false,
-            ignore_scale: false,
-            channels: vec![empty, channel("bone_b", "rotation", true)],
+            ..clip(vec![empty, channel("bone_b", "rotation", true)])
         };
         let made = bevy_clip(&clip, &HashMap::default());
         assert!(made.curves_for_target(target_of("bone_a")).is_none());
@@ -554,23 +566,8 @@ mod tests {
 
     /// A clip of rotation tracks holding `turns` (by bone) the whole of a second.
     fn held_clip(turns: &[(&str, Quat)]) -> AnimationClip {
-        let channels = turns
-            .iter()
-            .map(|(node, q)| ClipChannel {
-                node: (*node).into(),
-                what: "rotation".into(),
-                is_rotation: true,
-                keys: vec![(0.0, q.to_array()), (1.0, q.to_array())],
-            })
-            .collect();
-        let clip = Clip {
-            length: 1.0,
-            additive: false,
-            is_override: false,
-            ignore_scale: false,
-            channels,
-        };
-        bevy_clip(&clip, &HashMap::default())
+        let channels = turns.iter().map(|(node, q)| held(node, true, q.to_array())).collect();
+        bevy_clip(&clip(channels), &HashMap::default())
     }
 
     /// A creature's graph played through Bevy's player: a normal clip poses two bones, and two additive clips that key
@@ -578,9 +575,7 @@ mod tests {
     /// the normal layer's result); the bone they do not key keeps the normal pose.
     #[test]
     fn the_additive_layer_puts_its_clips_on_the_pose_in_order() {
-        use bevy::animation::{AnimatedBy, AnimationPlugin};
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
+        let mut app = animation_app();
         let pose = Quat::from_rotation_y(0.6);
         let first = Quat::from_rotation_x(0.8);
         let second = Quat::from_rotation_z(0.5);
@@ -642,15 +637,10 @@ mod tests {
         scale: Vec3,
         ignore_scale: bool,
     ) -> Vec<Transform> {
-        use bevy::animation::{AnimatedBy, AnimationPlugin};
-        let mut app = App::new();
-        app.add_plugins((MinimalPlugins, AssetPlugin::default(), AnimationPlugin));
+        let mut app = animation_app();
         let clip = Clip {
-            length: 1.0,
-            additive: false,
-            is_override: false,
             ignore_scale,
-            channels,
+            ..clip(channels)
         };
         let handle = app
             .world_mut()
@@ -804,17 +794,11 @@ mod tests {
     /// only there: creatures share the clip as made, by the key.
     #[test]
     fn a_clips_key_follows_the_rest_where_it_translates() {
-        let clip = Clip {
-            length: 1.0,
-            additive: false,
-            is_override: false,
-            ignore_scale: false,
-            channels: vec![
-                channel("root", "translation", false),
-                channel("bone_a", "rotation", true),
-                channel("bone_b", "translation", false),
-            ],
-        };
+        let clip = clip(vec![
+            channel("root", "translation", false),
+            channel("bone_a", "rotation", true),
+            channel("bone_b", "translation", false),
+        ]);
         let rest = |a: Vec3, root: Vec3, b: Vec3| {
             HashMap::from_iter([
                 ("bone_a".to_owned(), a),
@@ -844,11 +828,8 @@ mod tests {
     #[test]
     fn figures_share_a_clip_only_where_its_keys_are_scaled_alike() {
         let clip = |ignore_scale: bool| Clip {
-            length: 1.0,
-            additive: false,
-            is_override: false,
             ignore_scale,
-            channels: vec![channel("pelvis", "translation", false)],
+            ..clip(vec![channel("pelvis", "translation", false)])
         };
         let rest = HashMap::from_iter([("pelvis".to_owned(), Vec3::Y)]);
         let (small, large) = (Vec3::splat(0.9), Vec3::new(1.1, 1.1, 1.0));
@@ -863,13 +844,7 @@ mod tests {
     /// the clip made then; a figure of another scale, or a player that takes no marks from it, shall have its own.
     #[test]
     fn the_areas_cache_gives_a_figure_the_clip_made_for_one_like_it() {
-        let clip = Clip {
-            length: 1.0,
-            additive: false,
-            is_override: false,
-            ignore_scale: false,
-            channels: vec![channel("pelvis", "translation", false)],
-        };
+        let clip = clip(vec![channel("pelvis", "translation", false)]);
         let rest = HashMap::from_iter([("pelvis".to_owned(), Vec3::Y)]);
         let assets = Assets::<AnimationClip>::default();
         let mut cache = ClipCache::default();
