@@ -1804,19 +1804,15 @@ fn an_autosave_is_taken_in_a_saved_games_load_steps() {
 }
 
 /// `CanSaveOrLoad` (0x006CB740): a request for 9 on the controller's stack (`HasLoadingRequest` 0x00640360, the JNZ at
-/// 0x006CB75C) shuts the gate, from explore as from any mode.
+/// 0x006CB75C) shuts the gate, from explore as from any mode. `HasLoadingRequest` walks the whole stack (the loop at
+/// 0x00640370 sets BL at 0x006403AC and goes on): a request for 9 behind another mode's still shuts the gate. An area
+/// transition asked for and not yet begun is the engine's queued request for 9: the gate is shut.
 #[test]
 fn can_save_or_load_0x006cb740_is_shut_by_a_loading_request_on_the_stack() {
     let mut world = World::default();
     assert!(crate::gui::may_autosave(&world));
     world.set_game_mode(GameMode::Loading, false);
     assert!(!crate::gui::may_autosave(&world));
-}
-
-/// `HasLoadingRequest` (0x00640360) walks the whole stack (the loop at 0x00640370 sets BL at 0x006403AC and goes on): a
-/// request for 9 behind another mode's still shuts the gate.
-#[test]
-fn can_save_or_load_0x006cb740_finds_a_loading_request_behind_others() {
     let mut world = World::default();
     world.set_game_mode(GameMode::PartyPicker, false);
     world.set_game_mode(GameMode::Movie, false);
@@ -1826,18 +1822,12 @@ fn can_save_or_load_0x006cb740_finds_a_loading_request_behind_others() {
         Some(GameMode::PartyPicker)
     );
     assert!(!crate::gui::may_autosave(&world));
-}
-
-/// An area transition asked for and not yet begun is the engine's queued request for 9: the gate is shut.
-#[test]
-fn can_save_or_load_0x006cb740_is_shut_by_an_area_transition_asked_for() {
     let mut world = World::default();
     world.ask_area_transition("a", "w", crate::scripting::value::OBJECT_INVALID);
     assert!(!crate::gui::may_autosave(&world));
     world.game_mode_controller_mut().clear_requests();
     assert!(crate::gui::may_autosave(&world));
 }
-
 /// With no request for 9 and the current mode not loading (`IsLoading` 0x00640070 false), the gate is open (MOV AL,1 at
 /// 0x006CB76A), whatever the mode.
 #[test]
@@ -1857,27 +1847,19 @@ fn can_save_or_load_0x006cb740_is_open_in_every_mode_away_from_loading() {
     }
 }
 
-/// In loading, the kind 2, a saved game's load, shuts the gate (`CMP AX,0x2` / JZ at 0x006CB782).
+/// `CanSaveOrLoad` (0x006CB740) in loading: the kind 2, a saved game's load, shuts the gate (`CMP AX,0x2` / JZ at
+/// 0x006CB782); the kind 3, saving, shuts it (`CMP AX,0x3` / JNZ at 0x006CB788); every other kind leaves it open
+/// (MOV AL,1 at 0x006CB78C): the area list swap, the light loading, the area load steps, an area transition and a new
+/// game. `HasLoadingRequest` is asked before `IsLoading` (0x006CB755, then 0x006CB760): in a loading kind that lets a
+/// save, a second request for 9 waiting on the stack still shuts the gate.
 #[test]
-fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load() {
-    let mut world = World::default();
-    world.begin_loading(crate::gui::mode_effects::LoadKind::GameLoad as i32);
-    assert!(!crate::gui::may_autosave(&world));
-}
-
-/// In loading, the kind 3, saving, shuts the gate (`CMP AX,0x3` / JNZ at 0x006CB788).
-#[test]
-fn can_save_or_load_0x006cb740_is_shut_while_saving() {
-    let mut world = World::default();
-    world.begin_loading(crate::gui::mode_effects::LoadKind::Save as i32);
-    assert!(!crate::gui::may_autosave(&world));
-}
-
-/// In loading, every other kind leaves the gate open (MOV AL,1 at 0x006CB78C): the area list swap, the light loading, the
-/// area load steps, an area transition and a new game.
-#[test]
-fn can_save_or_load_0x006cb740_is_open_in_loading_of_any_other_kind() {
+fn can_save_or_load_0x006cb740_is_shut_in_a_saved_games_load_and_while_saving_and_open_in_other_kinds() {
     use crate::gui::mode_effects::LoadKind;
+    for kind in [LoadKind::GameLoad, LoadKind::Save] {
+        let mut world = World::default();
+        world.begin_loading(kind as i32);
+        assert!(!crate::gui::may_autosave(&world), "kind {kind:?}");
+    }
     for kind in [
         LoadKind::AreaListSwap,
         LoadKind::LightLoading,
@@ -1890,19 +1872,12 @@ fn can_save_or_load_0x006cb740_is_open_in_loading_of_any_other_kind() {
         assert_eq!(world.game_mode_controller().mode(), GameMode::Loading);
         assert!(crate::gui::may_autosave(&world), "kind {kind:?}");
     }
-}
-
-/// `HasLoadingRequest` is asked before `IsLoading` (0x006CB755, then 0x006CB760): in a loading kind that lets a save, a second
-/// request for 9 waiting on the stack still shuts the gate.
-#[test]
-fn can_save_or_load_0x006cb740_a_loading_request_shuts_it_in_an_open_loading_kind() {
     let mut world = World::default();
-    world.begin_loading(crate::gui::mode_effects::LoadKind::AreaTransition as i32);
+    world.begin_loading(LoadKind::AreaTransition as i32);
     assert!(crate::gui::may_autosave(&world));
     world.set_game_mode(GameMode::Loading, false);
     assert!(!crate::gui::may_autosave(&world));
 }
-
 /// `GameModeLoading::GetLoadKind` (0x006C58D0, `MOV AX,[ECX+0x84]; RET`) answers the kind last set, as stored, and changes
 /// nothing: the gate that reads it (0x006CB740) leaves it as it was, and asking twice answers the same.
 #[test]
@@ -3804,17 +3779,19 @@ fn reveal_current_map(world: &mut World) -> Vec<Value> {
 }
 
 /// `ScriptCommand::REVEALCURRENTMAP` 0x00665030: the controlled creature's area is filled (SetAllExplored(1) at
-/// 0x0066504B), for the host to fill its grid.
+/// 0x0066504B), for the host to fill its grid. A second reveal of the same area leaves it fully explored: one record, as
+/// filling every cell again changes nothing.
 #[test]
-fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area() {
+fn revealcurrentmap_0x00665030_reveals_the_controlled_creatures_area_once() {
     let mut world = World::default();
     let hero = world.hero();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     world.put_in_area(hero, area);
     reveal_current_map(&mut world);
     assert_eq!(world.interface().revealed_maps, [area]);
+    reveal_current_map(&mut world);
+    assert_eq!(world.interface().revealed_maps, [area]);
 }
-
 /// The area is the controlled creature's (GetControlledCreatureArea 0x005D6B30), not the hero's, and no other.
 #[test]
 fn revealcurrentmap_0x00665030_reveals_the_controlled_not_the_heros_area() {
@@ -3872,18 +3849,6 @@ fn revealcurrentmap_0x00665030_pops_and_pushes_nothing() {
     );
     assert_eq!(stack, [Value::Int(7)]);
     assert!(reveal_current_map(&mut world).is_empty());
-}
-
-/// A second reveal of the same area leaves it fully explored: one record, as filling every cell again changes nothing.
-#[test]
-fn revealcurrentmap_0x00665030_is_idempotent() {
-    let mut world = World::default();
-    let hero = world.hero();
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    world.put_in_area(hero, area);
-    reveal_current_map(&mut world);
-    reveal_current_map(&mut world);
-    assert_eq!(world.interface().revealed_maps, [area]);
 }
 
 /// Whether a script asked the GUI system for the screen (its `SetFullScreenGUIMessage` filed for the host).
