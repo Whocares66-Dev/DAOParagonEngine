@@ -1,28 +1,29 @@
-//! A clip's root motion (#353): while a start, stop or turn clip plays with root motion, its `.gad`'s gob channels place
-//! and turn the creature, not the movement controller (DAOLib #287 reads the file; dev/ANIMATION.md, the reading of
-//! #351; paragon-agent-2's reading of the controller, movement/walk.rs).
+//! A clip's root motion (#353): while a start, stop or turn clip plays with root motion, its `.gad`'s gob channels
+//! place and turn the creature, not the movement controller (DAOLib #287 reads the file; dev/ANIMATION.md, the reading
+//! of #351; paragon-agent-2's reading of the controller, movement/walk.rs).
 //!
 //! `ApplyRootMotion` (0x006A3150) puts the creature at its start place plus the clip's gob translation at the clip's
 //! time, turned by the facing it started with and scaled (absolute, not a step), and its facing at the start's plus the
-//! gob's turn, scaled. The clip's time runs at its play rate (dt x RootMotion +0x30 x +0x6C; a turn's rate is
-//! min(1.3, length x 120 / angle)). It ends at the `.gad`'s own length (4009), or when the clip is stopped or its tree
-//! removed (StopAnimation 0x00A606B0, 0x00A606E3). While it holds, the controller's facing change this frame turns the
-//! clip's base (RootMotion +0x10/+0x20 through 0x00A65E60), but only for a clip with no turn of its own (0x006BBA83): in
-//! a turn, or a start of 90 or 180 degrees, the clip's rotation is the turn (DAOLib dev/ANIMATION.md, d517ac9).
+//! gob's turn, scaled. The clip's time runs at its play rate (dt x RootMotion +0x30 x +0x6C; a turn's rate is min(1.3,
+//! length x 120 / angle)). It ends at the `.gad`'s own length (4009), or when the clip is stopped or its tree removed
+//! (StopAnimation 0x00A606B0, 0x00A606E3). While it holds, the controller's facing change this frame turns the clip's
+//! base (RootMotion +0x10/+0x20 through 0x00A65E60), but only for a clip with no turn of its own (0x006BBA83): in a
+//! turn, or a start of 90 or 180 degrees, the clip's rotation is the turn (DAOLib dev/ANIMATION.md, d517ac9).
 //!
 //! A sync or effect victim's clip with a gob track moves it too (the knockdown's fall and get-up, a death): the clip's
-//! placement (`ApplyAnimationPlacement` 0x007A3370, from `PlayClipTimed` 0x007A4D50) gives the root motion a target place
-//! and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_core::game::sync::end_ms`], and the result goes
-//! through the movement controller's step (`ApplyRootMotion`'s vtable 0x11c, `movement::walk::controller_move`), so walls
-//! stop it.
+//! placement (`ApplyAnimationPlacement` 0x007A3370, from `PlayClipTimed` 0x007A4D50) gives the root motion a target
+//! place and yaw that `RootMotion::Update` (0x00A65ED0) lerps to over [`paragon_core::game::sync::end_ms`], and the
+//! result goes through the movement controller's step (`ApplyRootMotion`'s vtable 0x11c,
+//! `movement::walk::controller_move`), so walls stop it.
 //!
 //! The record is the creature's in core (`CreatureData::root_motion`, one a creature, never replaced): the movement
-//! controller (movement/walk.rs) plays its clips into it with the scales it chooses from the clip's [`totals`] and writes no
-//! position while it runs, and takes the creature back once it holds nothing (at the clip's end, or a reset).
+//! controller (movement/walk.rs) plays its clips into it with the scales it chooses from the clip's [`totals`] and
+//! writes no position while it runs, and takes the creature back once it holds nothing (at the clip's end, or a reset).
 //!
-//! The rule is core's (`paragon_core::ai::movement::root_motion`, the exe's `RootMotion` with its quaternions); this is the clip read
-//! from the install, the writes of the systems that hold the entity rather than the world ([`with_record`]), and the system that
-//! steps the record's pose through the creature's capsule into the rules' place, which the drawing follows.
+//! The rule is core's (`paragon_core::ai::movement::root_motion`, the exe's `RootMotion` with its quaternions); this is
+//! the clip read from the install, the writes of the systems that hold the entity rather than the world
+//! ([`with_record`]), and the system that steps the record's pose through the creature's capsule into the rules' place,
+//! which the drawing follows.
 
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -72,12 +73,12 @@ pub fn totals(install: &Index, clip_file: &str) -> Option<GadTotals> {
     })
 }
 
-/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0 where
-/// the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
-/// `paragon_core::ai::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its time in
-/// seconds: 0 for the clip the anim controller names by id (the stop chosen, `GetTransitionClipId` 0x00A69BA0), the held
-/// clip's own time when the controller is stopping (state 3, `AnimBase` +0xBC ms of the clip at +0xC0), none (`clip` None)
-/// otherwise. A `.gad` with no gob track gives 0.
+/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature: the travel its transition clip has left, 0
+/// where the controller has no anim controller, its `speed` (+0xE0) is not above 0 or there is no clip (the rule is
+/// `paragon_core::ai::movement::stop_clip_travel_left`). `clip` is the clip's `.gad` (see [`gad`]) and `playhead` its
+/// time in seconds: 0 for the clip the anim controller names by id (the stop chosen, `GetTransitionClipId` 0x00A69BA0),
+/// the held clip's own time when the controller is stopping (state 3, `AnimBase` +0xBC ms of the clip at +0xC0), none
+/// (`clip` None) otherwise. A `.gad` with no gob track gives 0.
 pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32)>) -> f32 {
     paragon_core::ai::movement::stop_clip_travel_left(
         has_anim,
@@ -91,7 +92,8 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(&Gad, f32
     )
 }
 
-/// A clip's `.gad` as core's root motion reads it ([`GobClip`]): its length and its root's gob translation and rotation.
+/// A clip's `.gad` as core's root motion reads it ([`GobClip`]): its length and its root's gob translation and
+/// rotation.
 #[derive(Clone)]
 pub struct GadClip(pub Arc<Gad>);
 
@@ -114,9 +116,9 @@ pub fn record_clip(gad: Arc<Gad>) -> Clip {
     Clip(Arc::new(GadClip(gad)))
 }
 
-/// A write to the root motion record of the creature drawn as `entity`, made once the frame's commands are applied: for the
-/// systems that hold the creature's entity and not the script world (a clip's play, a stop). A creature with no script object
-/// has no record.
+/// A write to the root motion record of the creature drawn as `entity`, made once the frame's commands are applied: for
+/// the systems that hold the creature's entity and not the script world (a clip's play, a stop). A creature with no
+/// script object has no record.
 pub fn with_record(commands: &mut Commands, entity: Entity, write: impl FnOnce(&mut Record) + Send + 'static) {
     commands.queue(move |world: &mut World| write_record(world, entity, write));
 }
@@ -134,8 +136,8 @@ pub fn write_record(world: &mut World, entity: Entity, write: impl FnOnce(&mut R
     }
 }
 
-/// A creature's record as a system that queues its writes ([`with_record`]) reads it within the frame: what the world held
-/// when the system took it, kept up to date with the writes the system queued since.
+/// A creature's record as a system that queues its writes ([`with_record`]) reads it within the frame: what the world
+/// held when the system took it, kept up to date with the writes the system queued since.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RecordView {
     runs: bool,
@@ -143,8 +145,8 @@ pub struct RecordView {
     row: Option<i32>,
 }
 
-/// A transition clip played into a creature's record (`PlayTransition` 0x00A6A300: `RootMotion::Start` 0x00A65BD0 from the
-/// play, then the controller's scales).
+/// A transition clip played into a creature's record (`PlayTransition` 0x00A6A300: `RootMotion::Start` 0x00A65BD0 from
+/// the play, then the controller's scales).
 pub struct TransitionPlay {
     pub gad: Arc<Gad>,
     /// Its row, the clip's +0xC that a later `ClearTransition` and a stop by name compare with.
@@ -212,8 +214,8 @@ impl RecordView {
     }
 }
 
-/// `RootMotion::Reset` (0x00A65CF0) on the record of the creature drawn as `entity`: a clip held is let go with its clock, its
-/// end time and its flags; a record holding none (a lunge's) is left as it is.
+/// `RootMotion::Reset` (0x00A65CF0) on the record of the creature drawn as `entity`: a clip held is let go with its
+/// clock, its end time and its flags; a record holding none (a lunge's) is left as it is.
 pub fn reset_later(commands: &mut Commands, entity: Entity) {
     with_record(commands, entity, Record::reset);
 }
@@ -224,11 +226,11 @@ pub fn reset_later(commands: &mut Commands, entity: Entity) {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct RootMotionSet;
 
-/// What `RootMotion::Update` (0x00A65ED0, the call at 0x006A3298) gave this frame to a creature whose sync-align has a rate,
-/// handed from [`apply`] to [`apply_sync`] by the creature's id: the place (its first out-parameter, `[ESP+0x10]`) and the
-/// orientation vector (its second, `[ESP+0x90]`), each none where the update wrote none. The reverse steps toward them
-/// (0x006A33C7-0x006A33F7, 0x006A3532-0x006A3574); a creature not here had no update that frame, so its own place and
-/// orientation (the copies of +0x120 and +0x130 the update would have written over) stand.
+/// What `RootMotion::Update` (0x00A65ED0, the call at 0x006A3298) gave this frame to a creature whose sync-align has a
+/// rate, handed from [`apply`] to [`apply_sync`] by the creature's id: the place (its first out-parameter,
+/// `[ESP+0x10]`) and the orientation vector (its second, `[ESP+0x90]`), each none where the update wrote none. The
+/// reverse steps toward them (0x006A33C7-0x006A33F7, 0x006A3532-0x006A3574); a creature not here had no update that
+/// frame, so its own place and orientation (the copies of +0x120 and +0x130 the update would have written over) stand.
 #[derive(Resource, Default)]
 struct SyncRootMotionOut(std::collections::HashMap<u32, (Option<Vec3>, Option<paragon_core::math::Vec3>)>);
 
@@ -252,13 +254,14 @@ impl Plugin for RootMotionPlugin {
     }
 }
 
-/// Each creature whose record runs (a clip held, or the run-without-clip byte) placed and turned by it. A dead creature without
-/// a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at 0x006BBC93), which moves a
-/// creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no controller by `SetPosition`.
+/// Each creature whose record runs (a clip held, or the run-without-clip byte) placed and turned by it. A dead creature
+/// without a capsule is placed plainly (`plain_placed`): `MoveTo` calls `UpdateController` (CALL 0x006B6880 at
+/// 0x006BBC93), which moves a creature `CreatePhysicsController` (CALL 0x006B1ED0 at 0x006B5ECD, `SetActive`) gave no
+/// controller by `SetPosition`.
 ///
-/// Exclusive, in the client pass: the record is the creature's in the rules' world and the controller's step runs over the
-/// whole world, so each creature's place, facing and walker are read before its step and written after, its walker held
-/// across the controller's step ([`rules::body_scope`]).
+/// Exclusive, in the client pass: the record is the creature's in the rules' world and the controller's step runs over
+/// the whole world, so each creature's place, facing and walker are read before its step and written after, its walker
+/// held across the controller's step ([`rules::body_scope`]).
 fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     // Held with the world, as the movement controller that began it is (movement/walk.rs; inferred: the engine's anim
     // update under a held world is not read).
@@ -277,8 +280,9 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     // Where each creature stands, for the controller's step to meet them.
     let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> =
         creatures.iter().map(|c| (c.object, c.at.translation.core())).collect();
-    // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, the clip
-    // re-based to the creature's place, or the record reset (`ResetRootMotion` 0x006A2150 -> `RootMotion::Reset` 0x00A65CF0).
+    // What the sync-aligns' rates asked of the root motion (`SyncAlign::SetRate` 0x007C1690): the ease flags off, the
+    // clip re-based to the creature's place, or the record reset (`ResetRootMotion` 0x006A2150 -> `RootMotion::Reset`
+    // 0x00A65CF0).
     let requests = std::mem::take(&mut rules::rules_mut(world).sync_requests);
     for creature in creatures {
         let Creature {
@@ -288,15 +292,16 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             walker,
             dt,
         } = creature;
-        // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot 0x110 of
-        // `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A throttled frame
-        // returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root motion does not step.
+        // `ApplyRootMotion` (0x006A3150) steps by the dt its caller `CCCreature::UpdateMovement` (0x006BB890, slot
+        // 0x110 of `RefreshIsInParty` 0x006BD4D0) was given: the creature's own, after `ThrottleUpdate` (0x006A5200). A
+        // throttled frame returns before the movement (0x006BD4D0 dispatches the clip events and ends), so the root
+        // motion does not step.
         //
-        // `ApplyRootMotion` (0x006A3150) gives `RootMotion::Update` (0x00A65ED0) `ftol(dt x 1000)` whole milliseconds, which it
-        // takes `ftol(ms x rate x the pause factor)` of: a step under 1 does nothing at all, and the time (+0x3C) is an integer.
-        // Its last frame is applied before it ends (the time held at `GetLengthMs` 0x00A38ED0), so the clip's whole travel is
-        // made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time never held): it ends with its flags,
-        // at its command's end.
+        // `ApplyRootMotion` (0x006A3150) gives `RootMotion::Update` (0x00A65ED0) `ftol(dt x 1000)` whole milliseconds,
+        // which it takes `ftol(ms x rate x the pause factor)` of: a step under 1 does nothing at all, and the time
+        // (+0x3C) is an integer. Its last frame is applied before it ends (the time held at `GetLengthMs` 0x00A38ED0),
+        // so the clip's whole travel is made. A lunge holds no clip (0x00A65ED0 runs on +0x6A with +0x40 null, its time
+        // never held): it ends with its flags, at its command's end.
         let stepped = rules::rules_mut(world).creature_mut(object).and_then(|c| {
             let record = &mut c.root_motion;
             for request in requests.iter() {
@@ -318,9 +323,9 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         let Some((dt, pose, origin)) = stepped else {
             continue;
         };
-        // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes the sync pose for
-        // the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the clip's time and lerp above run on,
-        // and a reverse steps toward the pose they give.
+        // A creature whose sync-align has a rate is moved by it, not by the clip (`ApplyRootMotion` 0x006A3150 takes
+        // the sync pose for the goal when the record's rate is not 0, 0x006A32AE-0x006A32DA; [`apply_sync`]): the
+        // clip's time and lerp above run on, and a reverse steps toward the pose they give.
         if rules::rules(world).sync_rate_runs(object) {
             world
                 .resource_mut::<SyncRootMotionOut>()
@@ -328,8 +333,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                 .insert(object, (pose.place.map(|p| p.glam()), pose.orientation));
             continue;
         }
-        // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one it gives
-        // none keeps its own, and a pose with no place leaves the creature where it is.
+        // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one
+        // it gives none keeps its own, and a pose with no place leaves the creature where it is.
         let orientation = paragon_core::ai::movement::root_motion::applied_orientation(
             pose.orientation
                 .or(walker)
@@ -343,23 +348,23 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
         let has_ground = crate::movement::ground::Ground::walk_of(world).is_some();
         let place = if plain {
-            // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`): `CreatePhysicsController`
-            // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
-            // moves it by `CCObject::SetPosition`; the death's animation event turns the controller of the others off
-            // (`CCCreature::DisableControllerCollision` 0x006A0DF0, +0x420 set; `controller_off`, scripting/death.rs), after
-            // which `ApplyRootMotion` (0x006A3150) places it plainly at the ground z too (DAOLib dev/ANIMATION.md, "+0x420, the
-            // controller turned off"). So the corpse is not pushed up a table or out of a wall: Niall's body
-            // (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table, where the
-            // game keeps it at its placement.
+            // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`):
+            // `CreatePhysicsController` (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and
+            // `UpdateController` (0x006B6880) then moves it by `CCObject::SetPosition`; the death's animation event
+            // turns the controller of the others off (`CCCreature::DisableControllerCollision` 0x006A0DF0, +0x420 set;
+            // `controller_off`, scripting/death.rs), after which `ApplyRootMotion` (0x006A3150) places it plainly at
+            // the ground z too (DAOLib dev/ANIMATION.md, "+0x420, the controller turned off"). So the corpse is not
+            // pushed up a table or out of a wall: Niall's body (cir230ar_tower_level_4, placed dead at (-1.6, -3.4))
+            // lay at z 0.8 to 1.3 and a metre off on the table, where the game keeps it at its placement.
             turn_walker(world, entity, object, walker, orientation);
             let here = transform.translation;
             let w = rules::rules(world);
-            // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F), and
-            // the game keeps such a body where the area places it (Niall's, z 0 and all): its die clip's translation is
-            // dropped here. In the exe its step goes through `MoveTo` (0x006BBB70) to `UpdateController` (0x006B6880),
-            // whose last branch tests the appearance (+0x7B0 at 0x006B6B1D, which every creature has) and then moves the
-            // creature only where `CCArea::WalkLine` to the clip's place answers 1; the skip is inferred (#169) to be that line's
-            // refusal for a placed body: it is not yet compared in play.
+            // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F),
+            // and the game keeps such a body where the area places it (Niall's, z 0 and all): its die clip's
+            // translation is dropped here. In the exe its step goes through `MoveTo` (0x006BBB70) to `UpdateController`
+            // (0x006B6880), whose last branch tests the appearance (+0x7B0 at 0x006B6B1D, which every creature has) and
+            // then moves the creature only where `CCArea::WalkLine` to the clip's place answers 1; the skip is inferred
+            // (#169) to be that line's refusal for a placed body: it is not yet compared in play.
             if w.script_state(object).is_some_and(|o| {
                 o.locals
                     .ints
@@ -370,11 +375,11 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             }) {
                 continue;
             }
-            // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA), at
-            // the ground under it. Any other goes through `MoveTo` (0x006BBB70), which moves nothing where the clip's place
-            // is the creature's own, and then `UpdateController`'s last branch: the walk line and the ground there
-            // (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the line is refused
-            // for stays where it is.
+            // With its manual placement set (+0x420) `ApplyRootMotion` places it by `SetPosition` itself (0x006A34CA),
+            // at the ground under it. Any other goes through `MoveTo` (0x006BBB70), which moves nothing where the
+            // clip's place is the creature's own, and then `UpdateController`'s last branch: the walk line and the
+            // ground there (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the
+            // line is refused for stays where it is.
             let manual = w.place(object).is_some_and(|o| o.placement.manual);
             let g = crate::movement::ground::Ground::walk_of(world).cloned();
             let stepped = if manual {
@@ -402,8 +407,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             positions.insert(object, placed.core());
             placed
         } else if has_ground && walker.is_some() {
-            // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through the
-            // controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
+            // Whatever the clip (0x006A34BD: with +0x420 clear the target, z the ground cache's +0x1C0, goes through
+            // the controller's MoveTo, vtable +0x11C): a start's, a stop's or a turn's too, not only a victim's.
             //
             // `CCCreature::MoveTo` (0x006BBB70): a creature walking a path is advanced along it by the growth of the
             // step's chord from the clip's origin, not carried to the clip's place; one whose place the clip's already
@@ -446,12 +451,13 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
     }
 }
 
-/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::world::World::sync_root_pose`]): each creature whose record has a rate
-/// is moved to the pose the pair's alignment gives (a rate above 0: the model's "root" node onto the bound creature's hook, `AdjustRootMotion`
-/// 0x007C1B70; below 0: back toward the creature's own place, `StepToGoal` 0x007C1880) by the controller (`MoveTo`, vtable +0x11C, 0x006A34BD),
-/// or plainly where its manual placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9);
-/// a reverse is then stepped again and ends at the place (0x006A35AB, 0x006A35EF). The model's own place stands for the creature's (one
-/// drawn place; the exe sets the model apart with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1).
+/// The sync-align's part of `ApplyRootMotion` (0x006A3150, [`paragon_core::world::World::sync_root_pose`]): each
+/// creature whose record has a rate is moved to the pose the pair's alignment gives (a rate above 0: the model's "root"
+/// node onto the bound creature's hook, `AdjustRootMotion` 0x007C1B70; below 0: back toward the creature's own place,
+/// `StepToGoal` 0x007C1880) by the controller (`MoveTo`, vtable +0x11C, 0x006A34BD), or plainly where its manual
+/// placement is set (`SetPosition`, 0x006A34CA: a deathblow's attacker), and turned (`SetOrientation`, 0x006A34F9); a
+/// reverse is then stepped again and ends at the place (0x006A35AB, 0x006A35EF). The model's own place stands for the
+/// creature's (one drawn place; the exe sets the model apart with the slots 0x10 and 0x1C at 0x006A35CC-0x006A35E1).
 ///
 /// Exclusive, in the client pass, as [`apply`] is.
 fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
@@ -499,11 +505,11 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
             continue;
         };
         let start = transform.translation;
-        // The creature's orientation vector (the object's +0x130): the walker's, which its controller turns; a creature with
-        // none, its transform's.
+        // The creature's orientation vector (the object's +0x130): the walker's, which its controller turns; a creature
+        // with none, its transform's.
         let own_orientation = walker.unwrap_or_else(|| crate::vector::orientation_of(transform.rotation));
-        // What the root motion's update left in the copies of +0x120 and +0x130 (0x006A3206-0x006A3273, written by the call at
-        // 0x006A3298): its pose where it gave one, else the creature's own.
+        // What the root motion's update left in the copies of +0x120 and +0x130 (0x006A3206-0x006A3273, written by the
+        // call at 0x006A3298): its pose where it gave one, else the creature's own.
         let (left_place, left_orientation) = updated.get(&object).copied().unwrap_or((None, None));
         let left = left_place.unwrap_or(start);
         let orientation = left_orientation.unwrap_or(own_orientation);
@@ -538,7 +544,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         } else {
             goal
         };
-        // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its bearing.
+        // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its
+        // bearing.
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(step.orientation);
         turn_walker(world, entity, object, walker, turned);
         positions.insert(object, placed.core());
@@ -549,8 +556,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     }
 }
 
-/// What the root motion reads of the creatures before it steps them: those no cut acts, each where the rules have it, and
-/// the install's tables.
+/// What the root motion reads of the creatures before it steps them: those no cut acts, each where the rules have it,
+/// and the install's tables.
 #[derive(SystemParam)]
 struct Placed<'w, 's> {
     time: Res<'w, Time>,
@@ -633,8 +640,9 @@ fn turn_walker(
 }
 
 /// The creature put at `place` (where it is, for none) and turned to `orientation` in the rules (`ApplyRootMotion`
-/// 0x006A3150: `SetPosition`, or the controller's `MoveTo`, then `SetOrientation`; [`paragon_core::world::World::move_place`]),
-/// which its drawing follows (scripting/performer/places.rs `draw_places`).
+/// 0x006A3150: `SetPosition`, or the controller's `MoveTo`, then `SetOrientation`;
+/// [`paragon_core::world::World::move_place`]), which its drawing follows (scripting/performer/places.rs
+/// `draw_places`).
 fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: paragon_core::math::Vec3) {
     rules::rules_mut(world).move_place(object, place.map(|p| p.core()), Some(orientation));
 }

@@ -1,38 +1,38 @@
-//! A creature's models by its level of detail (issue #111): the game draws a creature further off with its parts'
-//! lower models, `<part>_2` and `<part>_3` (hm_arm_meda_2.mmh for hm_arm_meda_0.mmh), whose materials are the `_l2` and
-//! `_l3` .mao (pm_arm_meda_l2.mao) naming Character.mat's L2 and L3 semantics, drawn by Char2.vsh and the Ch2 family
-//! (no normal map, two bones a vertex). Read in the GOG exe, 2026-10-23:
+//! A creature's models by its level of detail (issue #111): the game draws a creature further off with its parts' lower
+//! models, `<part>_2` and `<part>_3` (hm_arm_meda_2.mmh for hm_arm_meda_0.mmh), whose materials are the `_l2` and `_l3`
+//! .mao (pm_arm_meda_l2.mao) naming Character.mat's L2 and L3 semantics, drawn by Char2.vsh and the Ch2 family (no
+//! normal map, two bones a vertex). Read in the GOG exe, 2026-10-23:
 //!
 //! - **The level is the creature's band**, the LodManager's (0x00C33B20; DAOLib dev/PARTY.md:529 on), which the band
 //!   pass hands each object (0x006184E0, through object slot 0x144) and its model holder stores at +0x150 (`AnimBase`
 //!   slot 0x44, 0x00A5D5D0). Paragon's band is `scripting/performer.rs`'s `lod_bands`, kept on the script world
 //!   (`paragon_core::rendering::lod_band::band`), the one the AI level is made from too.
-//! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row,
-//!   no band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set):
-//!   the first of the row not unavailable. So band 0 draws level 0, band 2 level 2, band 3 level 3; level 1 is never
-//!   drawn. A changed level reloads the model (0x00A68DB0) and, for AnimBaseWield, AnimBaseHead and AnimBaseParts
+//! - **The band gives the level** by the fallback order g_modelLodOrder (0x00B03B98, via 0x00617020: a band's row, no
+//!   band taken as 0's) and the holder's unavailable levels (0x00A5CB10: holder +0x15C, with bit 1 always set): the
+//!   first of the row not unavailable. So band 0 draws level 0, band 2 level 2, band 3 level 3; level 1 is never drawn.
+//!   A changed level reloads the model (0x00A68DB0) and, for AnimBaseWield, AnimBaseHead and AnimBaseParts
 //!   (0x00A669C0), its two held items'.
 //! - **Each level's file** is `character::lod_file` (0x00A67BE0).
 //!
-//! Here every level's files are spawned with the creature (level.rs `spawn_creature`) and the meshes of the level
-//! drawn shown, the others hidden, rather than the model loaded again.
+//! Here every level's files are spawned with the creature (level.rs `spawn_creature`) and the meshes of the level drawn
+//! shown, the others hidden, rather than the model loaded again.
 //!
 //! - **A head's parts** change level with the body (AnimBaseHead, the same slot): a face's and a hair's `_2` and `_3`
 //!   files, whose Face.mat and HairAlpha.mat LOD2 and LOD3 semantics are Char2.vsh with Face2.psh and Hair2.vsh with
 //!   Hair2.psh (shaders/dao_character.wesl). A morph is put on a lower head by node name: its material parameters at
 //!   every level, its vertices only where their count is the mesh's (0x005696E0, 0x0057D430; level.rs
-//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes are not drawn at
-//!   levels 2 and 3: `BuildAppearanceModel` (0x006C0DE0) puts their names on the holder's lists for those levels
+//!   `spawn_creature`), so a head further off has its base model's shape. The eyes and lashes are not drawn at levels 2
+//!   and 3: `BuildAppearanceModel` (0x006C0DE0) puts their names on the holder's lists for those levels
 //!   (`AnimBase::AddLodModelName` 0x00A60B30), and `lod_file` answers no file for a name on its level's list.
 //!
-//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14 ([`paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS`]:
-//! levels 1 to 3 unavailable), the paperdoll's (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the
-//! party picker's stage (0x0076635C) and character creation's (0x007C0736); a creature leaving the party or the followers is set
-//! 0, none unavailable (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState`
-//! (0x006952CA) puts back +0x420. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel`
-//! (0x007CD160, from `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable
-//! (`ModelState::force_model_level`). A world creature's levels are its object's (`ModelState::unavailable_levels`),
-//! which [`show_lod`] reads.
+//! Who sets holder +0x15C (`CCObject::SetUnavailableLevels` 0x00695220's callers): the clones set 14
+//! ([`paragon_core::rendering::model_node::CLONE_UNAVAILABLE_LEVELS`]: levels 1 to 3 unavailable), the paperdoll's
+//! (0x007B86BE, 0x007C1110), the portrait renderer's (0x007F4009, 0x007F454B), the party picker's stage (0x0076635C)
+//! and character creation's (0x007C0736); a creature leaving the party or the followers is set 0, none unavailable
+//! (`CCParty::Remove` 0x00637913, `ForScript_RemoveNonPartyFollower` 0x00631E79); `RestoreLodState` (0x006952CA) puts
+//! back +0x420. A cutscene's actor is pinned to one level by `EC::Cutscene::Actor::ForceModelLevel` (0x007CD160, from
+//! `Actor::Bind` 0x007E39C6): every level but its CutsceneActorLod unavailable (`ModelState::force_model_level`). A
+//! world creature's levels are its object's (`ModelState::unavailable_levels`), which [`show_lod`] reads.
 
 use crate::scripting::{Draws, rules};
 use bevy::ecs::system::{SystemParam, SystemState};
@@ -50,14 +50,15 @@ impl Plugin for ModelLodPlugin {
     }
 }
 
-/// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now: a component of its figure
-/// (figure.rs).
+/// A creature's meshes, each with the levels of detail it is drawn at, and the level drawn now: a component of its
+/// figure (figure.rs).
 #[derive(Component)]
 pub struct ModelLods {
     meshes: Vec<(Entity, u8)>,
     lod: usize,
-    /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode 0) is
-    /// the creature's load, each later change of level a swap ([`paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED`]).
+    /// Whether [`show_lod`] has drawn a level yet: the model's first activation (`OnModelActivated` 0x00A5D660 in mode
+    /// 0) is the creature's load, each later change of level a swap
+    /// ([`paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED`]).
     activated: bool,
 }
 
@@ -107,23 +108,24 @@ impl ModelLods {
     }
 }
 
-/// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after the
-/// first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
+/// Shows each creature's meshes of the level its band draws and hides the rest, where the level changed. A change after
+/// the first is the exe's model of another level taking over (`AnimModelLods::ActivatePendingModel` 0x00A68910 ->
 /// `AnimBase::OnModelActivated` 0x00A5D660 in mode 1), which calls back `CCCreature::OnModelLoaded` (0x006C04C0,
-/// [`paragon_core::world::creature::model_loaded::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback on every creature's model (0x006C1565).
+/// [`paragon_core::world::creature::model_loaded::on_model_loaded`]): `SetAppearance` (0x006C1400) hangs the callback
+/// on every creature's model (0x006C1565).
 ///
-/// `AnimBaseWield::LodLevelFromBand` (slot 0x44, 0x00A669C0) is this over a body with held items: the base slot's choice
-/// (CALL 0x00A5D5D0 at 0x00A669CF) and, only where it answers a changed level (0x00A669D8), the reload of the main and the
-/// off hand's models (+0x230 and +0x234, CALL 0x00A68DB0 at 0x00A669E9), each at its owner's level (`GetOwnerLodLevel`
-/// 0x00A67AB0); the answer is the base slot's (0x00A669F9). A weapon's meshes are in its wielder's `ModelLods` (level.rs
-/// `spawn_creature`), so the one level shown is the body's and both hands'.
+/// `AnimBaseWield::LodLevelFromBand` (slot 0x44, 0x00A669C0) is this over a body with held items: the base slot's
+/// choice (CALL 0x00A5D5D0 at 0x00A669CF) and, only where it answers a changed level (0x00A669D8), the reload of the
+/// main and the off hand's models (+0x230 and +0x234, CALL 0x00A68DB0 at 0x00A669E9), each at its owner's level
+/// (`GetOwnerLodLevel` 0x00A67AB0); the answer is the base slot's (0x00A669F9). A weapon's meshes are in its wielder's
+/// `ModelLods` (level.rs `spawn_creature`), so the one level shown is the body's and both hands'.
 ///
 /// Left: the walk over the two slots as two reloads (0x00A669E1), there being no reload per item here; and the second
 /// argument, whether the game is not loading (0x00A669E8), which only chooses how `ReloadModel` asks for a file not yet
 /// loaded (`RequestLodLikeCurrent` 0x00A68640 where it is 1): every level's files are spawned with the creature.
 ///
-/// Exclusive: a swap calls core's `OnModelLoaded` back over the whole world. The levels are chosen first (the bands read),
-/// then kept in the world, then drawn, then the swaps called back, in the figures' order.
+/// Exclusive: a swap calls core's `OnModelLoaded` back over the whole world. The levels are chosen first (the bands
+/// read), then kept in the world, then drawn, then the swaps called back, in the figures' order.
 fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut SystemState<LodWrites>) {
     if !rules::has_rules(world) {
         return;
@@ -135,7 +137,8 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
             .iter()
             .map(|(figure, of)| {
                 let object = f.objects.get(of.0).ok().and_then(|d| d.id(world));
-                // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading `UnavailableLevels` 0x00A5CB10).
+                // The band's choice with the model's unavailable levels (slot 0x44, 0x00A5D5D0 reading
+                // `UnavailableLevels` 0x00A5CB10).
                 let unavailable = object
                     .and_then(|o| w.model_state(o))
                     .map_or(0, |o| o.unavailable_levels);
@@ -152,8 +155,8 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
             })
             .collect()
     };
-    // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_level`, `ShouldStartEffectVisual` 0x007C4A60):
-    // the world is written, and marked changed, only where a level moved.
+    // `GetModelLodLevel` (0x00695DE0) as the world's effects ask it (`World::model_level`, `ShouldStartEffectVisual`
+    // 0x007C4A60): the world is written, and marked changed, only where a level moved.
     for &(_, object, lod) in &levels {
         if let Some(o) = object
             && rules::rules(world).model_level(o).map(|l| l.0) != Some(lod as i32)
@@ -219,8 +222,9 @@ mod tests {
     use super::*;
     use crate::creature::figure::FigureOf;
 
-    /// A creature's figure: its body's level 0 and level 2 meshes, and the same of its two held items (main and off hand,
-    /// AnimBaseWield +0x230 and +0x234), all in the figure's one `ModelLods`, as `spawn_creature` puts a weapon's files.
+    /// A creature's figure: its body's level 0 and level 2 meshes, and the same of its two held items (main and off
+    /// hand, AnimBaseWield +0x230 and +0x234), all in the figure's one `ModelLods`, as `spawn_creature` puts a weapon's
+    /// files.
     struct Fixture {
         app: App,
         object: u32,
@@ -292,8 +296,8 @@ mod tests {
         }
     }
 
-    /// 0x00A669D8 / 0x00A669E9: a band whose level is another than the one held changes the main and off hand's models with
-    /// the body's: each of the three draws its level 2 meshes and hides its level 0 ones.
+    /// 0x00A669D8 / 0x00A669E9: a band whose level is another than the one held changes the main and off hand's models
+    /// with the body's: each of the three draws its level 2 meshes and hides its level 0 ones.
     #[test]
     fn lod_level_from_band_0x00a669c0_a_changed_level_changes_both_held_items() {
         let mut f = fixture();
@@ -308,8 +312,8 @@ mod tests {
         }
     }
 
-    /// 0x00A669D8: a band whose level is the one held reloads nothing, the held items included: a level 2 unavailable leaves
-    /// band 2 on level 0, and no mesh is touched (a visibility set from outside stays).
+    /// 0x00A669D8: a band whose level is the one held reloads nothing, the held items included: a level 2 unavailable
+    /// leaves band 2 on level 0, and no mesh is touched (a visibility set from outside stays).
     #[test]
     fn lod_level_from_band_0x00a669c0_the_same_level_reloads_nothing() {
         let mut f = fixture();
@@ -325,8 +329,8 @@ mod tests {
         }
     }
 
-    /// `ReloadModel` (0x00A68DB0) takes a held item's level from its owner (`GetOwnerLodLevel`): with level 3 unavailable,
-    /// band 3 draws the body at level 2, and the weapons at level 2 with it, not at the band's 3.
+    /// `ReloadModel` (0x00A68DB0) takes a held item's level from its owner (`GetOwnerLodLevel`): with level 3
+    /// unavailable, band 3 draws the body at level 2, and the weapons at level 2 with it, not at the band's 3.
     #[test]
     fn lod_level_from_band_0x00a669c0_held_items_take_the_bodys_level() {
         let mut f = fixture();
@@ -339,8 +343,8 @@ mod tests {
         }
     }
 
-    /// 0x00A669F9: the answer is the base slot's, whether the level changed: the level held moves with a changed level and
-    /// stays where the band's level is the one held.
+    /// 0x00A669F9: the answer is the base slot's, whether the level changed: the level held moves with a changed level
+    /// and stays where the band's level is the one held.
     #[test]
     fn lod_level_from_band_0x00a669c0_answers_whether_the_level_changed() {
         let mut f = fixture();

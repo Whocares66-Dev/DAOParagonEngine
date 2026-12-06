@@ -1,6 +1,6 @@
 //! A creature's body shapes: its parts' physics shapes under the Creatures mask, bound to the nodes of its figure. The
-//! camera's near fade tests the sphere about the camera against them (camera/near_fade.rs), and the cursor's ray meets their
-//! capsules (input/controls.rs).
+//! camera's near fade tests the sphere about the camera against them (camera/near_fade.rs), and the cursor's ray meets
+//! their capsules (input/controls.rs).
 
 use bevy::math::Affine3A;
 use bevy::platform::collections::HashMap;
@@ -15,8 +15,8 @@ pub(crate) const BODY_MASK: u32 = 0x2;
 #[derive(Component)]
 pub struct BodyShapes(pub(crate) Vec<(Entity, Affine3A, daolib_sys::PhysicsShape)>);
 
-/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (render/vfx/start.rs `bind_shapes`: a later
-/// part's shapes under a bone take the place of an earlier part's).
+/// The shapes of a creature's parts under mask 2, bound to its nodes as the vfx's are (render/vfx/start.rs
+/// `bind_shapes`: a later part's shapes under a bone take the place of an earlier part's).
 pub(crate) fn body_shapes(
     install: &daolib_sys::Index,
     read: &mut HashMap<String, Arc<Vec<daolib_sys::PhysicsShape>>>,
@@ -79,7 +79,8 @@ pub(crate) fn body_shapes(
 impl BodyShapes {
     /// The creature's body capsules as the cursor's ray meets them (mask 2, following their bones: kinematic actors of
     /// `MMHNodeCollisionObjType` 1, DAOLib dev/GUI.md "Creatures in the cursor's mask"): each a segment between its
-    /// hemispheres' centres in the world's space, with its radius. A sphere is a segment of no length; a box is not met.
+    /// hemispheres' centres in the world's space, with its radius. A sphere is a segment of no length; a box is not
+    /// met.
     pub fn capsules(&self, globals: &Query<&GlobalTransform>) -> Vec<(Vec3, Vec3, f32)> {
         self.0
             .iter()

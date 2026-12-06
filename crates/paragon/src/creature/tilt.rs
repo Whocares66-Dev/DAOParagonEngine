@@ -1,27 +1,26 @@
-//! The body tilt of four-legged creatures, corpses and sleepers (issue #72): wolves, dogs, bears
-//! and deer lean with the slope they stand on, and a creature that lies dying lies along it.
-//! lib-agent-2's reading of the engine (GOG exe): the per-frame routine 0x006A7AE0 over the target
-//! 0x006A7520, DAOLib dev/PATHFINDING.md (the tilt section).
+//! The body tilt of four-legged creatures, corpses and sleepers (issue #72): wolves, dogs, bears and deer lean with the
+//! slope they stand on, and a creature that lies dying lies along it. lib-agent-2's reading of the engine (GOG exe):
+//! the per-frame routine 0x006A7AE0 over the target 0x006A7520, DAOLib dev/PATHFINDING.md (the tilt section).
 //!
-//! - **Who:** a creature whose apr_base row has `TerrainFollowPitch` or `TerrainFollowRoll` over 0
-//!   (16/4/1 for wolves, dogs, deer; 20/5/1 for bears; 90/90/0 for spiders and rats), with its
-//!   `TerrainFollowPrecision`. While it lies (its current animation row's `State` == 1, `GetAnimState` 0x005CA710 through
-//!   `paragon_core::animation::rows`) the limits become max(limit, 60 degrees) and the precision 1.
-//! - **The target:** each ground normal n gives q = ShortestArc(Z, n) * Rz(heading); the pitch is the
-//!   elevation of q's forward axis, the roll the twist left once the yaw and pitch are peeled off
-//!   (positive pitch nose up, positive roll right side down). Precision 0: the one normal at the
-//!   creature. Precision 1: GroundHeight's normals at pos +- facing * PerSpace, from the creature's
-//!   height up, the two (pitch, roll) pairs averaged; a missed ray gives 0 and 0. Clamped to the limits.
-//! - **What turns:** the model only, about its origin (the feet), pitch then roll after the yaw; the
-//!   creature's facing, place and walk are untouched. Here the model's trees hang from a [`Body`] node
-//!   under the creature (`spawn_creature`), and that node is turned.
-//! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a
-//!   second, t = min(|d| / 180, 1); k by the mover's state (+0xB20): 0.2 running, 0.8 walking, 0.1 standing with a
-//!   root-motion clip held, 1 otherwise (stopping and a standing turn too).
+//! - **Who:** a creature whose apr_base row has `TerrainFollowPitch` or `TerrainFollowRoll` over 0 (16/4/1 for wolves,
+//!   dogs, deer; 20/5/1 for bears; 90/90/0 for spiders and rats), with its `TerrainFollowPrecision`. While it lies (its
+//!   current animation row's `State` == 1, `GetAnimState` 0x005CA710 through `paragon_core::animation::rows`) the
+//!   limits become max(limit, 60 degrees) and the precision 1.
+//! - **The target:** each ground normal n gives q = ShortestArc(Z, n) * Rz(heading); the pitch is the elevation of q's
+//!   forward axis, the roll the twist left once the yaw and pitch are peeled off (positive pitch nose up, positive roll
+//!   right side down). Precision 0: the one normal at the creature. Precision 1: GroundHeight's normals at pos +-
+//!   facing * PerSpace, from the creature's height up, the two (pitch, roll) pairs averaged; a missed ray gives 0 and
+//!   0. Clamped to the limits.
+//! - **What turns:** the model only, about its origin (the feet), pitch then roll after the yaw; the creature's facing,
+//!   place and walk are untouched. Here the model's trees hang from a [`Body`] node under the creature
+//!   (`spawn_creature`), and that node is turned.
+//! - **The slew,** per axis: cur += sign(d) * min(w * k * dt, |d|), w = 180 (1 - t) + 720 t degrees a second, t =
+//!   min(|d| / 180, 1); k by the mover's state (+0xB20): 0.2 running, 0.8 walking, 0.1 standing with a root-motion clip
+//!   held, 1 otherwise (stopping and a standing turn too).
 //!
-//! - **When the target is taken:** only while the creature's placement mark is set (`paragon_core::animation::tilt::Tilt`):
-//!   `MarkPlacementDirty` 0x0069EE60 from `Play` on a change of State, a new place, a new facing and `BuildModel`, which also
-//!   makes the tilt snap.
+//! - **When the target is taken:** only while the creature's placement mark is set
+//!   (`paragon_core::animation::tilt::Tilt`): `MarkPlacementDirty` 0x0069EE60 from `Play` on a change of State, a new
+//!   place, a new facing and `BuildModel`, which also makes the tilt snap.
 //!
 //! The current row is the body's recorded one (core's `PlayingRows`, on the creature's object), as the engine's is
 //! AnimBase +0x13C (`UpdateTerrainTilt` 0x006A7520 reads `GetAnimState(GetPlayingAnimation())`, 0x006956B0): a movement
@@ -51,8 +50,8 @@ impl Plugin for TiltPlugin {
         // The gate the tilt (and `walk`) read, `ThrottleUpdate` 0x006A5200 (add_plugins takes 16 in a tuple).
         app.add_plugins(crate::creature::update_gate::UpdateGatePlugin);
         // `UpdateBodyTilt` (0x006A7AE0) follows the movement (`UpdateMovement` 0x006BB890, with the root motion) in
-        // `RefreshIsInParty` (0x006BD4D0): after the controller and the root motion have placed and turned the creature, in
-        // the client pass.
+        // `RefreshIsInParty` (0x006BD4D0): after the controller and the root motion have placed and turned the
+        // creature, in the client pass.
         app.add_systems(
             crate::scripting::world_pass::ClientPass,
             tilt.after(crate::creature::update_gate::UpdateGateSet)
@@ -61,9 +60,9 @@ impl Plugin for TiltPlugin {
     }
 }
 
-/// The node under a creature that the model's trees hang from, and its tilt ([`Tilt`], with the creature's placement mark).
-/// `seen_*` are what the creature had when the mark was last taken from it: `OnPositionChanged` and `OnOrientationChanged` mark
-/// as the place or the facing is set, which here is a change seen between two frames.
+/// The node under a creature that the model's trees hang from, and its tilt ([`Tilt`], with the creature's placement
+/// mark). `seen_*` are what the creature had when the mark was last taken from it: `OnPositionChanged` and
+/// `OnOrientationChanged` mark as the place or the facing is set, which here is a change seen between two frames.
 #[derive(Component)]
 pub struct Body {
     tilt: Tilt,
@@ -84,9 +83,10 @@ impl Default for Body {
     }
 }
 
-/// The appearance row's tilt limits and precision (the appearance cache's +0xA8, +0xAC, +0xB0, 0x006A7570), with its personal
-/// space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E: [`paragon_core::game::combat::attack::reach::per_space_of`]). The
-/// height is the creature's own, by its gender's column, and is set where the target is found ([`height`]).
+/// The appearance row's tilt limits and precision (the appearance cache's +0xA8, +0xAC, +0xB0, 0x006A7570), with its
+/// personal space (`CCCreature::PersonalSpace` 0x006A21A0, the calls at 0x006A76D4 and 0x006A771E:
+/// [`paragon_core::game::combat::attack::reach::per_space_of`]). The height is the creature's own, by its gender's
+/// column, and is set where the target is found ([`height`]).
 fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
     let cell = |column: &str| {
         install
@@ -104,10 +104,10 @@ fn params(install: &daolib_sys::Index, data: &InstallData, row: i32) -> Params {
     }
 }
 
-/// How far above the creature the precision-1 rays start: its `GetHeight(0)` (slot 0x1B0, `CCCreature::GetHeight` 0x006A1A30,
-/// the call at 0x006A7615 with the 0 pushed at 0x006A7603), [`paragon_core::world::objects::get_height`]: its appearance's `Height`, or
-/// `Height_F` for a female, 1.8 where the row has none. A drawn creature that is no object of the script world has no gender
-/// to read: the row's `Height` over the same default.
+/// How far above the creature the precision-1 rays start: its `GetHeight(0)` (slot 0x1B0, `CCCreature::GetHeight`
+/// 0x006A1A30, the call at 0x006A7615 with the 0 pushed at 0x006A7603), [`paragon_core::world::objects::get_height`]:
+/// its appearance's `Height`, or `Height_F` for a female, 1.8 where the row has none. A drawn creature that is no
+/// object of the script world has no gender to read: the row's `Height` over the same default.
 fn height(world: &paragon_core::world::World, data: &InstallData, object: Option<u32>, row: i32) -> f32 {
     use paragon_core::world::game::Data;
     match object {
@@ -193,8 +193,9 @@ fn tilt(
             object,
         } = carrier;
         let moved = rules::body_scope::<Body, _>(world, entity, |world, body| {
-            // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a play of an
-            // animation, a new place, a new facing. They are set as they happen, whether or not the update is a full one.
+            // The marks the creature's setters make (0x006AA884, 0x006B60F1, 0x006A019C), taken as they are seen: a
+            // play of an animation, a new place, a new facing. They are set as they happen, whether or not the update
+            // is a full one.
             let yaw = place.rotation.to_euler(EulerRot::ZXY).0;
             if body.seen_at.is_some_and(|was| was != place.translation)
                 || (body.seen_at.is_some() && body.seen_yaw != yaw)
@@ -206,8 +207,9 @@ fn tilt(
                 && plays != body.seen_plays
             {
                 body.seen_plays = plays;
-                // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL 0x006AA7E6)
-                // answers 0, the movement tree's id, whose State the exe reads like any row's (CALL 0x006AA7EC).
+                // The animation left is the previous row; before a first play `GetPlayingAnimation` (0x006956B0, CALL
+                // 0x006AA7E6) answers 0, the movement tree's id, whose State the exe reads like any row's (CALL
+                // 0x006AA7EC).
                 let old = state_of(previous_row);
                 body.tilt.mark_placement_on_state_change(old, state_of(row));
             }
@@ -228,8 +230,8 @@ fn tilt(
             // The area is the ground's: a creature is only here with a level up.
             body.tilt.update(mode, true, rate, dt, || {
                 let (limits, precision) = limits_of(&p, lying);
-                // Limits of 0 hold any angle to 0 (0x006A78F4), so the ground is not probed for them; any other limit, a
-                // negative one too, is the exe's clamp's to answer.
+                // Limits of 0 hold any angle to 0 (0x006A78F4), so the ground is not probed for them; any other limit,
+                // a negative one too, is the exe's clamp's to answer.
                 if limits == (0.0, 0.0) {
                     (0.0, 0.0)
                 } else {
@@ -277,9 +279,9 @@ struct Tilting<'w, 's> {
     rows: crate::creature::clipset::Rows<'w, 's>,
 }
 
-/// A body's creature as the tilt reads it: its place, its appearance row, its walker's state and orientation vector, its
-/// clips' play count and rows (previous, current), the time its update runs with this frame (none where it is throttled),
-/// its object.
+/// A body's creature as the tilt reads it: its place, its appearance row, its walker's state and orientation vector,
+/// its clips' play count and rows (previous, current), the time its update runs with this frame (none where it is
+/// throttled), its object.
 struct Carrier {
     place: Transform,
     drawn: i32,

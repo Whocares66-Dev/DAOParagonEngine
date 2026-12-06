@@ -3,10 +3,10 @@
 //!
 //! Core's `MovementController::update` (crates/core/src/ai/movement/frame_update.rs) decides the frame: the step, which
 //! start, stop or turn clip begins or ends, the ends of a stop and a standing turn, the anim input. This system gathers
-//! what it needs from the scene (the creature's place and facing, the ground under it, its pace, whether it is drawn, the
-//! way to its move target), answers its movement animation ([`WalkerAnimation`]: the clips found in the creature's trees,
-//! played on its animation player and clip set, carried by its root motion), then applies the answer: the facing to the
-//! creature or its root motion, the capsule's step to its place, the camera's trail, the world's list of movers.
+//! what it needs from the scene (the creature's place and facing, the ground under it, its pace, whether it is drawn,
+//! the way to its move target), answers its movement animation ([`WalkerAnimation`]: the clips found in the creature's
+//! trees, played on its animation player and clip set, carried by its root motion), then applies the answer: the facing
+//! to the creature or its root motion, the capsule's step to its place, the camera's trail, the world's list of movers.
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::root_motion::{RecordView, TransitionPlay};
@@ -37,7 +37,8 @@ type Controller = MovementController<AnimationNodeIndex>;
 
 /// A drawn creature's movement animation as core's update asks it (`MovementAnimController` with the creature's root
 /// motion): its transition clips found in its trees (`transition_clip`), played on its animation player and clip set,
-/// each carried by a root motion begun where the creature stood as the update began; its loops weighed by the anim input.
+/// each carried by a root motion begun where the creature stood as the update began; its loops weighed by the anim
+/// input.
 struct WalkerAnimation<'a, 'r, 'w, 's> {
     commands: &'a mut Commands<'w, 's>,
     entity: Entity,
@@ -61,7 +62,8 @@ struct WalkerAnimation<'a, 'r, 'w, 's> {
     in_combat: bool,
     /// Its move runs and it has a run (#34).
     run: bool,
-    /// The combat tree's run is not the exploring tree's (the anim controller's combat byte +0x6C as the weights read it).
+    /// The combat tree's run is not the exploring tree's (the anim controller's combat byte +0x6C as the weights read
+    /// it).
     combat: bool,
 }
 
@@ -240,8 +242,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn enter_idle(&mut self, over: &AnimationNodeIndex) {
-        // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81), unless something else has taken
-        // the creature's clip meanwhile.
+        // `EnterIdle` (0x00A6ABF0): the pause over the movement tree (+0x13C 0, 0x00A6AC81), unless something else has
+        // taken the creature's clip meanwhile.
         if let (Some(p), Some(player), Some(transitions), Some(rows)) = (
             self.performer,
             self.player.as_deref_mut(),
@@ -255,9 +257,9 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
     }
 
     fn idle_after_stop(&mut self, _: &Controller, ended: Option<&AnimationNodeIndex>) {
-        // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the idle,
-        // the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature: a
-        // follower's follow has no command whose arrival would play the pause.
+        // The controller's mode 1 (`EndTransition` 0x00A6BF70, `0xA6BCC0`: a stop with no clip is a crossfade to the
+        // idle, the Motion tree to 0 and the base idle back to 1) is the controller's own, whoever moved the creature:
+        // a follower's follow has no command whose arrival would play the pause.
         if let (Some(pause), Some(player), Some(clips), Some(rows)) = (
             self.performer.map(|p| p.pause).or(self.clips.pause),
             self.player.as_deref_mut(),
@@ -280,15 +282,15 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         let clips = self.clips;
         let (strafe, run, combat) = (self.strafe, self.run, self.combat);
         let cycle = if run { clips.run } else { clips.walk };
-        // The walk and run cycles (animmove, the engine's movement tree): both play at one rate from the speed, and weigh
-        // in by it: the run as speed over Game_RunSpeed once the speed is past the walk speed, the walk as the rest, so a
-        // creature accelerating passes through the two. The pause stops while they play.
-        // The speed the anim controller's readers take is the input's (+0x134, as `PushAnimInput` 0x00A63520 gave it
-        // after the controller's step: the speed and the slope factor as the step left them).
+        // The walk and run cycles (animmove, the engine's movement tree): both play at one rate from the speed, and
+        // weigh in by it: the run as speed over Game_RunSpeed once the speed is past the walk speed, the walk as the
+        // rest, so a creature accelerating passes through the two. The pause stops while they play. The speed the anim
+        // controller's readers take is the input's (+0x134, as `PushAnimInput` 0x00A63520 gave it after the
+        // controller's step: the speed and the slope factor as the step left them).
         let anim_speed = input.speed;
         // The combat movement tree's strafe leaves weigh by the angle between the move direction and the facing while a
-        // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate` 0x00A6B5D0:
-        // the rate is the speed over Anim_CbtStrFSpeed); the run and walk cycles are let go.
+        // move target holds (`ComputeMoveFlags` 0x00A6A0B0, `UpdateStrafeWeights` 0x00A6B9B0, `UpdatePlayRate`
+        // 0x00A6B5D0: the rate is the speed over Anim_CbtStrFSpeed); the run and walk cycles are let go.
         let strafing = strafe.is_some() && controller.speed > 0.01;
         let walking = controller.speed > 0.01 && cycle.is_some() && strafe.is_none();
         let rate = move_rate(
@@ -296,21 +298,22 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             (controller.walk_speed, controller.clip_speed),
             (controller.run_speed, controller.run_clip_speed),
         );
-        // A cycle the set is fading out (the main clip a transition clip took over from, `ClipSet::play`) is left to fade over
-        // the blend, not stopped with the speed: the controller fades `Motion` out at its blend while the `Transition` clip
-        // fades in (0x00A6B6C0, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first frames are drawn over
-        // the stride, not over a bare pose.
+        // A cycle the set is fading out (the main clip a transition clip took over from, `ClipSet::play`) is left to
+        // fade over the blend, not stopped with the speed: the controller fades `Motion` out at its blend while the
+        // `Transition` clip fades in (0x00A6B6C0, DAOLib dev/ANIMATION.md "Movement animation"), so a stop clip's first
+        // frames are drawn over the stride, not over a bare pose.
         let fading = |node: AnimationNodeIndex, clips: Option<&ClipSet>| clips.is_some_and(|c| c.is_releasing(node));
-        // The weights follow the speed, not the run flag (`UpdateMotionWeights` 0x00A6B7A0: Run = `ComputeRunBlend` of the
-        // speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades out over
-        // the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1) whatever the
-        // flag, which the old rule kept.
-        // `UpdateMotionWeights` (0x00A6B7A0, `paragon_core::ai::movement::motion::update_motion_weights`): `paramRun` the run blend of
-        // the speed and the flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the
-        // lean's sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
-        // `ComputeRunLean` (0x00A6A9A0, core's `compute_run_lean`) answers with the lean controller only out of combat, with
-        // both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's speed, the slope's cut included) and
-        // with no strafe bit, else 0; the lean is also reset on entering idle and stop (EnterIdle 0x00A6ABF0, 0x00A6AD50).
+        // The weights follow the speed, not the run flag (`UpdateMotionWeights` 0x00A6B7A0: Run = `ComputeRunBlend` of
+        // the speed, Walk the rest): a run that drops to a walk (state 2 to 1) slows at 8 m/s^2 and its run cycle fades
+        // out over the slowdown, the walk's fading in, not a pop. In combat the tree's one run leaf takes all (blend 1)
+        // whatever the flag, which the old rule kept. `UpdateMotionWeights` (0x00A6B7A0,
+        // `paragon_core::ai::movement::motion::update_motion_weights`): `paramRun` the run blend of the speed and the
+        // flags (0 while backward); for a forward move out of combat `walkf` and `runf` 1 - |lean| and the lean's
+        // sides, each set by name beside `paramRun` (Paragon's shares weigh the lean's by the run's weight).
+        // `ComputeRunLean` (0x00A6A9A0, core's `compute_run_lean`) answers with the lean controller only out of combat,
+        // with both lean clips, at the run speed (`IsRunSpeed` 0x00A69C70 of the animation's speed, the slope's cut
+        // included) and with no strafe bit, else 0; the lean is also reset on entering idle and stop (EnterIdle
+        // 0x00A6ABF0, 0x00A6AD50).
         let lean_clips = clips.run_lean.is_some();
         let (walk_speed, run_speed) = (controller.walk_speed, controller.run_speed);
         let heading = controller.orientation.xy();
@@ -339,11 +342,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // In combat the tree's one run leaf takes all (blend 1) whatever the flag; a creature with a walk alone walks.
         let blended = clips.walk.is_some() && clips.run.is_some() && clips.walk != clips.run && (run || !combat);
         let run_target = if flags.backward || blended || run { set.run } else { 1.0 };
-        // The controller's `SetNodeWeight`s at 4 a second (blend 4.0, 0x00ADEF1C; core's `MoveTweens`), each a tween the
-        // tree steps every frame (`step_move_weights`): a lean collapsing or a run dropping to a walk fades over the quarter
-        // second, its clip playing on while it has weight. A weight not set this frame (a move not forward sets no `runf`;
-        // one in combat no lean) goes on to the target it last had. A creature not walking sets none (a stop, mode 8); idle
-        // with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk begins at its targets.
+        // The controller's `SetNodeWeight`s at 4 a second (blend 4.0, 0x00ADEF1C; core's `MoveTweens`), each a tween
+        // the tree steps every frame (`step_move_weights`): a lean collapsing or a run dropping to a walk fades over
+        // the quarter second, its clip playing on while it has weight. A weight not set this frame (a move not forward
+        // sets no `runf`; one in combat no lean) goes on to the target it last had. A creature not walking sets none (a
+        // stop, mode 8); idle with the tree faded zeroes them (`DeactivateWhenFaded` 0x00A69DF0), and the next walk
+        // begins at its targets.
         controller
             .anim
             .set_move_weights(walking, run_target, set.run_forward, set.run_lean);
@@ -357,8 +361,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
         // absolute; review of #368, finding 2). The strafe's leaves are not the tree's tweens and go in as they are.
         let mut shares: Vec<(AnimationNodeIndex, f32)> = Vec::new();
         let mut phase: Option<f32> = None;
-        // The loops still playing when the creature no longer walks: the group `StopLeafClips` (0x00A69AA0) stops. A loop
-        // out of weight while the creature walks on is only stopped: the exe plays it on at no weight and calls no
+        // The loops still playing when the creature no longer walks: the group `StopLeafClips` (0x00A69AA0) stops. A
+        // loop out of weight while the creature walks on is only stopped: the exe plays it on at no weight and calls no
         // `StopClipGroup`, so its sounds are kept.
         let mut leaves: Vec<AnimationNodeIndex> = Vec::new();
         if let Some((left_node, right_node)) = clips.run_lean {
@@ -406,8 +410,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
                 }
             }
         }
-        // The movement over, its loops stop together as `StopLeafClips` (0x00A69AA0) stops the tree's leaves, the sounds
-        // their events kept let go (`StopClipGroup` 0x00A60740).
+        // The movement over, its loops stop together as `StopLeafClips` (0x00A69AA0) stops the tree's leaves, the
+        // sounds their events kept let go (`StopClipGroup` 0x00A60740).
         if !leaves.is_empty() {
             match transitions.as_deref_mut() {
                 Some(set) => set.stop_clip_group(player, &leaves),
@@ -419,11 +423,12 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
             }
         }
         if let Some(set) = strafe {
-            // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags` 0x00A6A0B0: the
-            // angle between the move direction, +0xF0, and the facing).
+            // `UpdateStrafeWeights` (0x00A6B9B0) reads the flags' strafe bits and weight (`ComputeMoveFlags`
+            // 0x00A6A0B0: the angle between the move direction, +0xF0, and the facing).
             let weights = paragon_core::ai::strafe::weights(flags.strafe());
-            // `UpdatePlayRate` (0x00A6B5D0) with the strafe byte set: `ComputePlayRate` (0x00A6AA70) of the input's speed
-            // over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no span.
+            // `UpdatePlayRate` (0x00A6B5D0) with the strafe byte set: `ComputePlayRate` (0x00A6AA70) of the input's
+            // speed over Anim_CbtStrFSpeed (+0x28, 0x00A6AA7F), its two speeds the one combat speed (+0x38) and so no
+            // span.
             let strafe_pair = (set.speed, set.clip_speed);
             let strafe_rate = move_rate(anim_speed, strafe_pair, strafe_pair);
             if strafing
@@ -485,8 +490,8 @@ impl MovementAnimation<AnimationNodeIndex> for WalkerAnimation<'_, '_, '_, '_> {
 }
 
 /// Whether a clip event of the creature drawn as `entity` reaches its walker's anim controller
-/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::ai::movement::on_anim_event`]): a creature not drawn drops
-/// it, and so does a drawing with no walker or no creature.
+/// (`MovementController::OnAnimEvent` 0x00A631F0, [`paragon_core::ai::movement::on_anim_event`]): a creature not drawn
+/// drops it, and so does a drawing with no walker or no creature.
 pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
     world.get::<Walker>(entity).is_some()
         && crate::scripting::objects::drawn_id(world, entity)
@@ -503,16 +508,17 @@ pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
 /// - its facing: the frame's turn is the creature's orientation (`SetOrientation` 0x00694CE0, at 0x006BBA45) where no
 ///   root-motion clip holds it; while one holds it, the turn is handed to the root motion where the clip has no turn of
 ///   its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A); a model looks along its +y at a facing of 0;
-/// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, core's movement/controller.rs):
-///   the step taken toward its way, stopped or turned by walls, placeables and other creatures, its z the floor the
-///   capsule stands on; the grid's height only where the level has no collision; a creature standing with no move or
-///   turn is not moved, its z kept (#177); a clip's root motion places it while it holds;
+/// - its place is its capsule controller's (0x006B6880, 0x006B2220: `Ground::controller_step`, core's
+///   movement/controller.rs): the step taken toward its way, stopped or turned by walls, placeables and other
+///   creatures, its z the floor the capsule stands on; the grid's height only where the level has no collision; a
+///   creature standing with no move or turn is not moved, its z kept (#177); a clip's root motion places it while it
+///   holds;
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's (0x006BB9CA), which the
 ///   held world does not run (`World::update_held`); a cut's actors move by its tracks.
 ///
 /// The place and facing are the rules' (the creature's +0x120 and +0x130, read into the controller's frame and written
-/// back by the update, [`leave`]); the drawing follows them (scripting/performer/places.rs `draw_places`), and nothing is
-/// read back from it. A walker with no creature (a level shown alone) has its drawing's.
+/// back by the update, [`leave`]); the drawing follows them (scripting/performer/places.rs `draw_places`), and nothing
+/// is read back from it. A walker with no creature (a level shown alone) has its drawing's.
 ///
 /// Exclusive: the controller reads the rules' world through the update (the way to the move target) and the steps write
 /// it, so the walkers, their players and their clip sets are held out of the world for the frame
@@ -540,8 +546,8 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     let Ok(drawn_walkers) = walkers.get(world) else {
         return;
     };
-    // Where each drawn creature stands this frame, as the rules have it, kept as each walker moves: the obstacles of the
-    // walkers after it.
+    // Where each drawn creature stands this frame, as the rules have it, kept as each walker moves: the obstacles of
+    // the walkers after it.
     let standing = rules::rules(world);
     let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = drawn_walkers
         .iter()
@@ -613,7 +619,8 @@ struct WalkFrame<'a> {
     data: Option<&'a crate::scripting::install_data::InstallData<'a>>,
 }
 
-/// One walker as the walk holds it out of the world: its drawing, the creature it is, and its walker, player and clip set.
+/// One walker as the walk holds it out of the world: its drawing, the creature it is, and its walker, player and clip
+/// set.
 struct WalkerBody<'b> {
     entity: Entity,
     object: Option<u32>,
@@ -645,8 +652,8 @@ fn walk_one(
         return;
     };
     // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and +0x130 into the
-    // controller's frame, so its controller turns from its orientation vector as the rules last left it (a script's facing,
-    // a jump's). A walker with no creature (a level shown alone) stands where it is drawn.
+    // controller's frame, so its controller turns from its orientation vector as the rules last left it (a script's
+    // facing, a jump's). A walker with no creature (a level shown alone) stands where it is drawn.
     let mut began_facing = None;
     if let Some(place) = object.and_then(|o| rules::rules(world).place(o)) {
         at.translation = place.position.glam();
@@ -672,8 +679,8 @@ fn walk_one(
         let performer = world.get::<crate::scripting::performer::Performer>(entity);
         let tree = world.get::<ClipTree>(entity);
         let w = rules::rules(world);
-        // The controller's time is whole milliseconds, the fraction lost (`CCCreature::UpdateMovement` 0x006BB890, 0x006BB8B0:
-        // `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
+        // The controller's time is whole milliseconds, the fraction lost (`CCCreature::UpdateMovement` 0x006BB890,
+        // 0x006BB8B0: `ftol(dt x 1000)`): its speed, its turn and its lean take this and no other.
         let ms = controller_ms(gated_dt);
         // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
         let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
@@ -681,7 +688,8 @@ fn walk_one(
         let in_combat = performer.is_some_and(|p| p.in_combat());
         let strafe = walker.strafe.filter(|_| in_combat && walker.move_target.is_some());
         // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the follow's
-        // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table speed.
+        // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table
+        // speed.
         let column = walker.speed_column(in_combat);
         let tables: &dyn paragon_core::world::game::Data = frame.data.map_or(&paragon_core::game::NoTables, |d| d);
         let pace = match object {
@@ -699,8 +707,8 @@ fn walk_one(
         } else {
             Vec3::Z
         };
-        // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890 reads it
-        // through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
+        // The creature's root motion record as its movement update begins (`CCCreature::UpdateMovement` 0x006BB890
+        // reads it through `IsRootMotionClipHeld` 0x00695670); a creature with no script object has none.
         let mut root = object
             .and_then(|o| w.creature(o))
             .map_or_else(RecordView::default, |c| RecordView::of(&c.root_motion));
@@ -792,16 +800,17 @@ fn walk_one(
         }
     }
 
-    // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip holds
-    // it, the turn is handed to its root motion (used where the clip has no turn of its own).
+    // The creature takes the frame's facing after the update (`CCCreature::UpdateMovement` 0x006BB890). While a clip
+    // holds it, the turn is handed to its root motion (used where the clip has no turn of its own).
     let held_now = root.runs() || updated.clip_began;
     if let Some(turned) = updated.turned {
         if updated.clip_began {
             // A clip begun this frame holds the creature from the next, its root motion begun at the facing the update
             // began with.
         } else if root.is_root_motion_clip_held() {
-            // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip has
-            // no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the shorter way.
+            // With a root-motion clip held (0x006BBA22) the controller's turn goes to the root motion where the clip
+            // has no turn of its own (`HasGobYaw` 0x006BBA83, `AddRotation` 0x006BBB2A), the turn as an angle, the
+            // shorter way.
             let degrees = paragon_core::math::angle::wrap_degrees(
                 turned.to_angle() - walker.facing(),
                 -paragon_core::math::angle::HALF_TURN,
@@ -822,8 +831,8 @@ fn walk_one(
         && !held_now
         && object.is_some_and(|o| !rules::rules(world).is_frozen(o))
     {
-        // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to its
-        // target, attack.rs), is drawn too.
+        // A facing set at once while it stands, or while its walk is done and the state not yet (an attacker's turn to
+        // its target, attack.rs), is drawn too.
         let facing = crate::vector::yaw_rotation(walker.orientation);
         if at.rotation.angle_between(facing) > 1e-3 {
             at.rotation = facing;
@@ -831,8 +840,8 @@ fn walk_one(
         }
     }
     // A turn the update made of the controller's orientation vector at once (a facing asked) is the creature's too
-    // (`SetOrientation` 0x00694CE0 writes the frame's copy back), as the end of the world pass copied it before the place
-    // was the rules' alone; a vector the update left as it was stays the rules' as they have it.
+    // (`SetOrientation` 0x00694CE0 writes the frame's copy back), as the end of the world pass copied it before the
+    // place was the rules' alone; a vector the update left as it was stays the rules' as they have it.
     if began_facing.is_some_and(|began| began != walker.orientation) {
         leave(world, entity, object, None, Some(walker.orientation));
     }
@@ -862,8 +871,8 @@ fn walk_one(
             next.extend(frame.grid.height(row, column))
         }
     };
-    // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just
-    // taken, kept when the creature did not move.
+    // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step
+    // just taken, kept when the creature did not move.
     let stepped = (feet - at.translation).truncate();
     leave(world, entity, object, Some(feet), None);
     if let Some(o) = object {
@@ -874,9 +883,9 @@ fn walk_one(
     }
 }
 
-/// What the walk leaves of a walker: its creature's place in the rules, put at `translation` and turned to `orientation`
-/// where each is given (`UpdateController` 0x006B6880 sets +0x120, `CCObject::SetOrientation` 0x00694CE0 +0x130:
-/// [`paragon_core::world::World::move_place`], marked changed only where it moves), which its drawing follows
+/// What the walk leaves of a walker: its creature's place in the rules, put at `translation` and turned to
+/// `orientation` where each is given (`UpdateController` 0x006B6880 sets +0x120, `CCObject::SetOrientation` 0x00694CE0
+/// +0x130: [`paragon_core::world::World::move_place`], marked changed only where it moves), which its drawing follows
 /// (scripting/performer/places.rs `draw_places`); a walker with no creature (a level shown alone), its drawing, which
 /// is all it has.
 pub(crate) fn leave(
@@ -911,8 +920,8 @@ pub(super) type DrawnWalkers<'w, 's> = Query<
 
 /// A creature's step to `next` by its controller (0x006B6880, from the creature update 0x006BBA30; the move of
 /// PATHFINDING.md, "How a walking creature gets its z"): walls, placeables and the other creatures stop it or turn it
-/// along them, and its place is the capsule's, its z the floor the capsule stands on. The walk's step is this, and so is a
-/// root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
+/// along them, and its place is the capsule's, its z the floor the capsule stands on. The walk's step is this, and so
+/// is a root motion's for a victim (creature/root_motion.rs, `ApplyRootMotion` 0x006A3150's vtable 0x11c).
 pub(crate) fn controller_move(
     ground: &crate::movement::ground::Ground,
     world: &mut paragon_core::world::World,
@@ -945,9 +954,9 @@ pub(crate) fn controller_move(
     let mut slide = walker.slide;
     let stepped = ground.controller_step(start.to_array(), [next.x, next.y], capsule, &others, &mut slide, dt);
     walker.slide = slide;
-    // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is set
-    // (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests only
-    // +0x770), so the creature stays where it is and its capsule where it went.
+    // `CCCreature::SyncPositionFromController` (0x006B2220) reads nothing back while the creature's manual placement is
+    // set (+0x420, the JNZ at 0x006B2240): `UpdateController` (0x006B6880) has moved the capsule all the same (it tests
+    // only +0x770), so the creature stays where it is and its capsule where it went.
     let manual = f.game.world.place(object).is_some_and(|o| o.placement.manual);
     if manual {
         walker.capsule = Some((at.core(), stepped.feet));
@@ -983,18 +992,18 @@ pub(super) fn route_to_walker(route: Res<Route>, mut walkers: Query<&mut Walker,
     }
 }
 
-/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the movement tree: every frame, whether or not the controller ran (a
-/// throttled frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens step by the
-/// creature's frame delta, and the cycles the controller last chose are weighed by what the weights come to. It runs with the
-/// animation's update, after the frame's time scale is taken (`EclipseGame::FrameStep` 0x004025C0 runs
-/// `AnimationManager::Update` 0x0080E280 after `FrameUpdate`), before the clip set weighs its clips.
+/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the movement tree: every frame, whether or not the controller
+/// ran (a throttled frame, `CCCreature::ThrottleUpdate` 0x006A5200; a stop; a held world), the tree's weight tweens
+/// step by the creature's frame delta, and the cycles the controller last chose are weighed by what the weights come
+/// to. It runs with the animation's update, after the frame's time scale is taken (`EclipseGame::FrameStep` 0x004025C0
+/// runs `AnimationManager::Update` 0x0080E280 after `FrameUpdate`), before the clip set weighs its clips.
 ///
-/// The delta is `Object::GetFrameDelta` (0x005502D0, core's `scene_object::frame_delta`): a world creature's object never
-/// has the real clock's flag 0x2000, which only the paperdoll's and character creation's figures are given
+/// The delta is `Object::GetFrameDelta` (0x005502D0, core's `scene_object::frame_delta`): a world creature's object
+/// never has the real clock's flag 0x2000, which only the paperdoll's and character creation's figures are given
 /// (`GUIPaperdoll::RefreshPaperCreature` 0x007B8600, `GUIPaperdoll::CommandCreateCreature::Execute` 0x007C0BF0,
-/// `ScriptBackend::ForScript_PreloadCharGen` 0x007C0480), and no function changes its speed from its constructor's 1.0, so
-/// its delta is the animation clock's game step (`Time<`[`crate::frame::Animation`]`>`): none while the game is paused, and slowed
-/// with the time scale in the frame the scale is set.
+/// `ScriptBackend::ForScript_PreloadCharGen` 0x007C0480), and no function changes its speed from its constructor's 1.0,
+/// so its delta is the animation clock's game step (`Time<`[`crate::frame::Animation`]`>`): none while the game is
+/// paused, and slowed with the time scale in the frame the scale is set.
 pub fn step_move_weights(
     step: Res<Time<crate::frame::Animation>>,
     mut walkers: Query<(&mut Walker, Option<&mut ClipSet>), Without<crate::conversation::cutscene::Acting>>,
@@ -1089,9 +1098,9 @@ mod physics_tests {
         }
     }
 
-    /// `CCCreature::SyncPositionFromController` (0x006B2220): with its manual placement set (+0x420, 0x006B2240) the creature
-    /// is not placed from its controller and stays exactly where it was, while `UpdateController` (0x006B6880, which tests only
-    /// +0x770) has moved the capsule; the next step goes on from the capsule.
+    /// `CCCreature::SyncPositionFromController` (0x006B2220): with its manual placement set (+0x420, 0x006B2240) the
+    /// creature is not placed from its controller and stays exactly where it was, while `UpdateController` (0x006B6880,
+    /// which tests only +0x770) has moved the capsule; the next step goes on from the capsule.
     #[test]
     fn sync_position_from_controller_leaves_a_manually_placed_creature() {
         let ground = floor(true);
@@ -1129,8 +1138,8 @@ mod physics_tests {
     }
 
     /// 0x006B2220 where the capsule touched ground below (slot 0x38, IsCollidingDown: byte +0xC, flag bit 4 of `Move`
-    /// 0x00838240): the creature takes the capsule's place, its feet the centre less +0x784, standing on the floor; nothing
-    /// is kept apart.
+    /// 0x00838240): the creature takes the capsule's place, its feet the centre less +0x784, standing on the floor;
+    /// nothing is kept apart.
     #[test]
     fn sync_position_from_controller_places_a_grounded_creature_at_its_capsule() {
         let ground = floor(true);
@@ -1156,9 +1165,10 @@ mod physics_tests {
         assert!(walker.capsule.is_none());
     }
 
-    /// 0x006B2220 where the capsule touched nothing below (0x006B22B3..0x006B22DF): the creature takes the capsule's x and y
-    /// with its own z (+0x128), not the capsule's, which fell; then `SnapToGround(0)` (0x006B1790) puts the capsule on the
-    /// ground's z (its slot 0x1C) and the creature too only where its capsule overlaps something there, which nothing does.
+    /// 0x006B2220 where the capsule touched nothing below (0x006B22B3..0x006B22DF): the creature takes the capsule's x
+    /// and y with its own z (+0x128), not the capsule's, which fell; then `SnapToGround(0)` (0x006B1790) puts the
+    /// capsule on the ground's z (its slot 0x1C) and the creature too only where its capsule overlaps something there,
+    /// which nothing does.
     #[test]
     fn sync_position_from_controller_keeps_a_falling_creatures_z_and_snaps_its_capsule() {
         let ground = floor(false);
@@ -1218,8 +1228,8 @@ mod tree_weight_tests {
         walker
     }
 
-    /// One frame of the tree's step at the animation clock's `step`: the run's weight after it, and the shares the clip set
-    /// was given.
+    /// One frame of the tree's step at the animation clock's `step`: the run's weight after it, and the shares the clip
+    /// set was given.
     fn one_frame(step: f32) -> (f32, Vec<(AnimationNodeIndex, f32)>) {
         let mut world = World::new();
         let mut clock = Time::<crate::frame::Animation>::default();
@@ -1232,9 +1242,9 @@ mod tree_weight_tests {
         (run, shares)
     }
 
-    /// `UpdateWeights` (0x00814340) steps the tree's tweens every frame by the creature's frame delta, the animation clock's
-    /// game step, whether or not the controller ran: the run fades in at 4 a second on a frame with no controller, and the
-    /// cycles are weighed by the stepped weights.
+    /// `UpdateWeights` (0x00814340) steps the tree's tweens every frame by the creature's frame delta, the animation
+    /// clock's game step, whether or not the controller ran: the run fades in at 4 a second on a frame with no
+    /// controller, and the cycles are weighed by the stepped weights.
     #[test]
     fn the_tree_steps_its_weights_by_the_animation_clock_without_the_controller() {
         let (run, shares) = one_frame(FRAME);
@@ -1248,8 +1258,8 @@ mod tree_weight_tests {
         );
     }
 
-    /// The game clock's step is 0 while the game is paused (`AnimationManager::Update` 0x0080E280 leaves +0x88 at 0): the
-    /// fade stands, and the cycles keep the weights they had.
+    /// The game clock's step is 0 while the game is paused (`AnimationManager::Update` 0x0080E280 leaves +0x88 at 0):
+    /// the fade stands, and the cycles keep the weights they had.
     #[test]
     fn a_paused_game_holds_the_tree_weights() {
         let (run, shares) = one_frame(0.0);
@@ -1263,8 +1273,8 @@ mod tree_weight_tests {
         );
     }
 
-    /// The time scale slows the animation clock's step in the frame it is set (0x0080E280: `min(now - last, 0.1) x scale`),
-    /// and the fade with it: at a quarter's scale the run fades in a quarter as far.
+    /// The time scale slows the animation clock's step in the frame it is set (0x0080E280: `min(now - last, 0.1) x
+    /// scale`), and the fade with it: at a quarter's scale the run fades in a quarter as far.
     #[test]
     fn the_time_scale_slows_the_tree_weights() {
         /// Fixture: a deathblow's slow motion, a quarter of the speed.

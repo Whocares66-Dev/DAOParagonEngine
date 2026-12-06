@@ -48,12 +48,13 @@ impl Plugin for WalkPlugin {
                 (
                     toggle_overlay,
                     overlay_cells.pipe(refresh_overlay),
-                    // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 -> `GameModeExplore::MoveTo`
-                    // 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in `DispatchInput` (0x00412EB0:
-                    // `Messages::Send` 0x004D20C0 calls the handler at once, the input mapper's own call), before `FrameUpdate`, so
-                    // the command it queues is stepped in this same frame's world pass and the movement controller moves the creature
-                    // in the next. The steering (`UpdatePlayerSteering`, `drive_leader`) gives its orders in the mode's update,
-                    // after the world pass.
+                    // The click's move order (`HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 ->
+                    // `GameModeExplore::MoveTo` 0x0070BE80 -> `PlayerSteering::MoveToPoint` 0x00764020) is sent in
+                    // `DispatchInput` (0x00412EB0: `Messages::Send` 0x004D20C0 calls the handler at once, the input
+                    // mapper's own call), before `FrameUpdate`, so the command it queues is stepped in this same
+                    // frame's world pass and the movement controller moves the creature in the next. The steering
+                    // (`UpdatePlayerSteering`, `drive_leader`) gives its orders in the mode's update, after the world
+                    // pass.
                     click_route.in_set(crate::frame::InputDispatchSet),
                     draw_route,
                     crate::movement::ground::placeable_shapes,
@@ -61,17 +62,17 @@ impl Plugin for WalkPlugin {
                 ),
             )
             // The movement controller is the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
-            // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the events,
-            // then each creature's update and its commands' step): so before the drain and the commands, which give it the
-            // moves and turns it carries out from the next frame on, as the exe's controller first steps a command's move in
-            // the frame after the step that set it. The root motion of its clips places the creatures after it
-            // (creature/root_motion.rs, `UpdateMovement`'s own). The movement controller's clip events (`OnAnimEvent`
-            // 0x00A6BFA0 cases 0x19 and 0x1A) are delivered at V3b (`DispatchAnimationEvents` 0x0069A600) before the
-            // controller (V3c). `UpdateMovement` 0x006BB890 counts the creature's in-the-way wait at its head
-            // (0x006BB8C6-0x006BB909, `carry_out_frame`), before it asks `IsMoving` 0x00A630E0 (0x006BB911) and
-            // updates the controller (0x006BB9CA): a wait set in the last world update drops the walk before the
-            // controller is asked, and the creature stands this frame (#574). The controller's ends the commands asked
-            // for come first, as in core's contract stage (`move_drawn`).
+            // `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before `World_Update` (the
+            // events, then each creature's update and its commands' step): so before the drain and the commands, which
+            // give it the moves and turns it carries out from the next frame on, as the exe's controller first steps a
+            // command's move in the frame after the step that set it. The root motion of its clips places the creatures
+            // after it (creature/root_motion.rs, `UpdateMovement`'s own). The movement controller's clip events
+            // (`OnAnimEvent` 0x00A6BFA0 cases 0x19 and 0x1A) are delivered at V3b (`DispatchAnimationEvents`
+            // 0x0069A600) before the controller (V3c). `UpdateMovement` 0x006BB890 counts the creature's in-the-way
+            // wait at its head (0x006BB8C6-0x006BB909, `carry_out_frame`), before it asks `IsMoving` 0x00A630E0
+            // (0x006BB911) and updates the controller (0x006BB9CA): a wait set in the last world update drops the walk
+            // before the controller is asked, and the creature stands this frame (#574). The controller's ends the
+            // commands asked for come first, as in core's contract stage (`move_drawn`).
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
                 (
@@ -148,8 +149,8 @@ pub fn shown_grid_in(world: &World) -> Option<&WalkGrid> {
     )
 }
 
-/// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made in
-/// many places): the world's as it was when a placeable's, a trap's or an area effect's stamp last changed it.
+/// The walk grid of the area shown, for the script host and the readers of the layout's static cells (a `Data` is made
+/// in many places): the world's as it was when a placeable's, a trap's or an area effect's stamp last changed it.
 static CURRENT: RwLock<Option<(u64, Arc<WalkGrid>)>> = RwLock::new(None);
 
 /// The walk grid of the area shown, where it has one.
@@ -157,9 +158,10 @@ pub fn current() -> Option<Arc<WalkGrid>> {
     CURRENT.read().ok().and_then(|g| g.as_ref().map(|(_, g)| g.clone()))
 }
 
-/// [`current`] kept as the world's grid of the area shown is: copied when its revision moves (a grid read, a placeable's or
-/// a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no revision: the copy is of the
-/// level's and the placeables' ground, which the safe-place searches read. Read over the rules (the grids are the world's).
+/// [`current`] kept as the world's grid of the area shown is: copied when its revision moves (a grid read, a
+/// placeable's or a trap's or an area effect's stamp), cleared when there is none. A creature's stamp moves no
+/// revision: the copy is of the level's and the placeables' ground, which the safe-place searches read. Read over the
+/// rules (the grids are the world's).
 fn keep_current(world: &World, shown: Option<Res<crate::world::level::ShownArea>>) {
     if !rules::has_rules(world) {
         return;
@@ -182,9 +184,9 @@ mod order_tests {
     use bevy::ecs::schedule::Schedules;
 
     /// The click's move order is sent in `DispatchInput` (0x00412EB0, `Messages::Send` 0x004D20C0 calling
-    /// `HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 at once), before the world pass: the command it queues is stepped
-    /// in the same frame's world pass and the controller moves the creature in the next, one frame, as the exe's. The order is
-    /// in the input dispatch set, before the world pass's.
+    /// `HandleMessage_MoveCharacterToLocationMessage` 0x0070C9A0 at once), before the world pass: the command it queues
+    /// is stepped in the same frame's world pass and the controller moves the creature in the next, one frame, as the
+    /// exe's. The order is in the input dispatch set, before the world pass's.
     #[test]
     fn the_click_route_is_sent_in_the_input_dispatch_before_the_world_pass() {
         let mut app = App::new();
@@ -197,7 +199,8 @@ mod order_tests {
             .graph()
             .systems_in_set(crate::frame::InputDispatchSet.intern())
             .unwrap();
-        // The walk plugin's one system of the set is the click's; the schedule hides names without Bevy's debug feature.
+        // The walk plugin's one system of the set is the click's; the schedule hides names without Bevy's debug
+        // feature.
         assert_eq!(
             keys.len(),
             1,

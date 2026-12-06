@@ -24,24 +24,25 @@ use daolib_sys::Clip;
 use paragon_core::animation::clip_set::{NORMAL_LAYER_WEIGHT, Sampling};
 
 /// The three layers of a creature's animation graph, the sampler's three lists (`GraphicsStructures::Object` slot 51
-/// 0x00549E30, its rotation 0x00545020, vec3 0x00544E20 and float 0x00544F30; DAOLib dev/ANIMATION.md "Additive and override
-/// clips"), each clip on its own flags' layer ([`Sampling`]):
+/// 0x00549E30, its rotation 0x00545020, vec3 0x00544E20 and float 0x00544F30; DAOLib dev/ANIMATION.md "Additive and
+/// override clips"), each clip on its own flags' layer ([`Sampling`]):
 ///
 /// - `base`, a blend: the normal clips as the exe's normal tree blends them, the ratio of their weights (0x00544700).
-/// - `over`, a blend of `base` (at [`NORMAL_LAYER_WEIGHT`]) and then the override clips: the exe's override pass (0x00544510)
-///   is a running weighted mean of its entries, `W' = W + w`, `acc = slerp(acc, q, w / W')` (0x00811130), as Bevy's blend is,
-///   and its result `Qo` of total weight `Wo` replaces the normal blend `Qn` by `Wo` (`slerp(Qn, Qo, Wo)`, `Qo` alone at 1 or
-///   more). Bevy blends a node's children in the order of their indices, and `base` is made before any clip, so it comes
-///   first; each override clip is played at [`Sampling::layer_weight`] of its weight. An override clip replaces only the bones
-///   it keys (the equip overlays the arm chain, `mh_o.arms` the shoulders): a bone it does not key is the normal blend's.
-/// - `add`, an additive blend of `over` and then the additive clips: the sampler puts each key on as
-///   slerp(identity, key, weight) x pose (0x00544620). A clip with the flag holds deltas near the identity, not a pose:
-///   played as a base clip its few keys would replace the bones they name with the identity and turn the body over (the
-///   mabari's hit, `c_dog.dmg_v1`; #414).
+/// - `over`, a blend of `base` (at [`NORMAL_LAYER_WEIGHT`]) and then the override clips: the exe's override pass
+///   (0x00544510) is a running weighted mean of its entries, `W' = W + w`, `acc = slerp(acc, q, w / W')` (0x00811130),
+///   as Bevy's blend is, and its result `Qo` of total weight `Wo` replaces the normal blend `Qn` by `Wo` (`slerp(Qn,
+///   Qo, Wo)`, `Qo` alone at 1 or more). Bevy blends a node's children in the order of their indices, and `base` is
+///   made before any clip, so it comes first; each override clip is played at [`Sampling::layer_weight`] of its weight.
+///   An override clip replaces only the bones it keys (the equip overlays the arm chain, `mh_o.arms` the shoulders): a
+///   bone it does not key is the normal blend's.
+/// - `add`, an additive blend of `over` and then the additive clips: the sampler puts each key on as slerp(identity,
+///   key, weight) x pose (0x00544620). A clip with the flag holds deltas near the identity, not a pose: played as a
+///   base clip its few keys would replace the bones they name with the identity and turn the body over (the mabari's
+///   hit, `c_dog.dmg_v1`; #414).
 ///
-/// Where several override clips play at once over different bones, `Wo` is per bone in the exe (the sum of the weights of
-/// those that key it), while Bevy's blend passes `over` the one weight each clip is played at: each override clip's weight
-/// is reckoned against the whole of the normal layer as if it alone keyed the bone.
+/// Where several override clips play at once over different bones, `Wo` is per bone in the exe (the sum of the weights
+/// of those that key it), while Bevy's blend passes `over` the one weight each clip is played at: each override clip's
+/// weight is reckoned against the whole of the normal layer as if it alone keyed the bone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layers {
     pub add: AnimationNodeIndex,
@@ -67,18 +68,18 @@ impl Layers {
         }
     }
 
-    /// The node for a row the creature's trees don't have: a blend with nothing under it, so playing it poses nothing. The
-    /// exe's creature takes such a row as any other (`AnimBase::SetCurrentAnimation` 0x00A5FCC0 records it as the current
-    /// animation), finds no clip of its name in the trees, and the row before is weighted out over the blend
-    /// (`AnimBase::PlayCurrentAnimation` 0x00A5F9C0's `SetWeightById` of the previous row to 0); its step length is still
-    /// counted (`CCCreature::AnimationStepLength` 0x006957A0).
+    /// The node for a row the creature's trees don't have: a blend with nothing under it, so playing it poses nothing.
+    /// The exe's creature takes such a row as any other (`AnimBase::SetCurrentAnimation` 0x00A5FCC0 records it as the
+    /// current animation), finds no clip of its name in the trees, and the row before is weighted out over the blend
+    /// (`AnimBase::PlayCurrentAnimation` 0x00A5F9C0's `SetWeightById` of the previous row to 0); its step length is
+    /// still counted (`CCCreature::AnimationStepLength` 0x006957A0).
     pub fn missing_row(&self, graph: &mut AnimationGraph) -> AnimationNodeIndex {
         graph.add_blend(1.0, self.base)
     }
 }
 
-/// Which of a graph's clip nodes are not the normal tree's ([`Sampling`]): the additive clips and the override clips, by
-/// their clips' own flags. A node not in either is a normal one.
+/// Which of a graph's clip nodes are not the normal tree's ([`Sampling`]): the additive clips and the override clips,
+/// by their clips' own flags. A node not in either is a normal one.
 #[derive(Clone, Debug, Default)]
 pub struct ClipKinds {
     additive: std::collections::HashSet<AnimationNodeIndex>,
@@ -112,8 +113,8 @@ impl ClipKinds {
     }
 }
 
-/// A creature's animation graph: the node its pause (anim_base row 1) plays, and its other clips' nodes in the order given,
-/// each under the layer its flags name, and which of them are not the normal tree's.
+/// A creature's animation graph: the node its pause (anim_base row 1) plays, and its other clips' nodes in the order
+/// given, each under the layer its flags name, and which of them are not the normal tree's.
 pub struct CreatureGraph {
     pub graph: AnimationGraph,
     pub layers: Layers,
@@ -122,10 +123,10 @@ pub struct CreatureGraph {
     pub kinds: ClipKinds,
 }
 
-/// Builds a creature's graph from its pause clip, where its trees have one, and its other clips, each with its list.
-/// A creature with a model plays its rows whatever its trees hold: `CCCreature::AnimationStepLength` 0x006957A0 tests only
-/// for the model's AnimBase (+0x154, at 0x006957A6), never for a pause. So a creature whose trees have no pause still gets
-/// its graph and every other row; its pause is a row it lacks ([`Layers::missing_row`]).
+/// Builds a creature's graph from its pause clip, where its trees have one, and its other clips, each with its list. A
+/// creature with a model plays its rows whatever its trees hold: `CCCreature::AnimationStepLength` 0x006957A0 tests
+/// only for the model's AnimBase (+0x154, at 0x006957A6), never for a pause. So a creature whose trees have no pause
+/// still gets its graph and every other row; its pause is a row it lacks ([`Layers::missing_row`]).
 pub fn creature_graph(
     pause: Option<(Handle<AnimationClip>, Sampling)>,
     clips: impl IntoIterator<Item = (Handle<AnimationClip>, Sampling)>,
@@ -180,18 +181,18 @@ pub fn rest_key(clip: &Clip, rest: &HashMap<String, Vec3>) -> String {
     format!("{:016x}/{count}", hasher.finish())
 }
 
-/// [`rest_key`] for a figure whose animation scale is `scale`: the key of the clip as [`bevy_clip_scaled`] makes it, equal
-/// for two figures that rest alike where the clip moves them and scale its keys alike (a clip that ignores the scale is
-/// made the same whatever the figure's).
+/// [`rest_key`] for a figure whose animation scale is `scale`: the key of the clip as [`bevy_clip_scaled`] makes it,
+/// equal for two figures that rest alike where the clip moves them and scale its keys alike (a clip that ignores the
+/// scale is made the same whatever the figure's).
 pub fn fit_key(clip: &Clip, rest: &HashMap<String, Vec3>, scale: Vec3) -> String {
     let scale = paragon_core::animation::character::clip_translation_scale(scale.to_array(), clip.ignore_scale);
     let [x, y, z] = scale.map(f32::to_bits);
     format!("{}/{x:08x}{y:08x}{z:08x}", rest_key(clip, rest))
 }
 
-/// Whether a clip made for a figure carries its file's marks: a creature's rows raise theirs as Bevy's player crosses them
-/// (`audio::creature_sound::add_events`, which puts in the game's marks and the sounds'); a cut's clips and the party
-/// picker's poses are sought by their own players, which take their marks' times from the file themselves.
+/// Whether a clip made for a figure carries its file's marks: a creature's rows raise theirs as Bevy's player crosses
+/// them (`audio::creature_sound::add_events`, which puts in the game's marks and the sounds'); a cut's clips and the
+/// party picker's poses are sought by their own players, which take their marks' times from the file themselves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Marks {
     Raised,
@@ -210,9 +211,10 @@ impl ClipKey {
     }
 }
 
-/// The area's creature clips as Bevy's, each made once for every figure it is made the same for ([`ClipKey`]) and shared
-/// by them, whether made as the area is drawn or as a creature fetches a row later: its handle and its length in seconds.
-/// Emptied as an area list is loaded (world/level/area_contents.rs), so a clip is kept no longer than a graph holds it.
+/// The area's creature clips as Bevy's, each made once for every figure it is made the same for ([`ClipKey`]) and
+/// shared by them, whether made as the area is drawn or as a creature fetches a row later: its handle and its length in
+/// seconds. Emptied as an area list is loaded (world/level/area_contents.rs), so a clip is kept no longer than a graph
+/// holds it.
 #[derive(Resource, Default)]
 pub struct ClipCache(HashMap<ClipKey, (Handle<AnimationClip>, f32)>);
 
@@ -233,9 +235,9 @@ impl ClipCache {
     }
 }
 
-/// The clip of `file` (read as `clip`) for a figure resting at `rest` with the animation scale `scale`: the one the area
-/// made already for such a figure, else made here ([`bevy_clip_scaled`], its marks put in where `marks` says) and put into
-/// the assets under its name.
+/// The clip of `file` (read as `clip`) for a figure resting at `rest` with the animation scale `scale`: the one the
+/// area made already for such a figure, else made here ([`bevy_clip_scaled`], its marks put in where `marks` says) and
+/// put into the assets under its name.
 pub fn figure_clip(
     clips: &mut crate::audio::creature_sound::NamedClips,
     install: &daolib_sys::Index,
@@ -362,8 +364,9 @@ mod tests {
 
     /// A clip flagged override (AnimationIsOverride, ModelAnimation +0x2C) is the override list's (0x008149D0), not the
     /// normal tree's: it hangs on the override layer, over the normal layer and blended after it (Bevy blends a node's
-    /// children by index, and the normal layer is made first), so its weight replaces the normal pose rather than being a
-    /// ratio of it (#473). Its node is recorded as an override's, whose weight the clip set plays as the override share.
+    /// children by index, and the normal layer is made first), so its weight replaces the normal pose rather than being
+    /// a ratio of it (#473). Its node is recorded as an override's, whose weight the clip set plays as the override
+    /// share.
     #[test]
     fn a_clip_flagged_override_is_on_the_override_layer_after_the_normal_one() {
         let clips = [
@@ -398,9 +401,10 @@ mod tests {
         );
     }
 
-    /// A creature whose trees have no pause clip still has its graph: every other clip has its node under its layer, and
-    /// its pause is a node with no clip under the base layer, so playing it poses nothing. The exe's creature plays its rows
-    /// whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's AnimBase); #504.
+    /// A creature whose trees have no pause clip still has its graph: every other clip has its node under its layer,
+    /// and its pause is a node with no clip under the base layer, so playing it poses nothing. The exe's creature plays
+    /// its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's
+    /// AnimBase); #504.
     #[test]
     fn a_creature_without_a_pause_clip_keeps_its_other_rows() {
         let clips = [
@@ -446,8 +450,9 @@ mod tests {
         assert!(edges.contains(&(made.layers.base, made.pause)));
     }
 
-    /// The additive layer on plain values, as Bevy's additive blend node combines its children (the `add` of [`Layers`]):
-    /// the pose (`over`, at its node's weight of 1) first, then each entry's key at its weight, one after another.
+    /// The additive layer on plain values, as Bevy's additive blend node combines its children (the `add` of
+    /// [`Layers`]): the pose (`over`, at its node's weight of 1) first, then each entry's key at its weight, one after
+    /// another.
     fn add_layer(pose: Quat, entries: &[(Quat, f32)]) -> Quat {
         use bevy::animation::prelude::{Animatable, BlendInput};
         let start = BlendInput {
@@ -499,8 +504,8 @@ mod tests {
         assert!(near(out, Quat::from_rotation_x(0.4) * pose), "{out:?}");
     }
 
-    /// An entry of no weight adds nothing (0x00544677-0x00544682 apply only a weight above 0); the clip set's floor for an
-    /// additive clip (`MIN_WEIGHT`) adds no turn to be seen either.
+    /// An entry of no weight adds nothing (0x00544677-0x00544682 apply only a weight above 0); the clip set's floor for
+    /// an additive clip (`MIN_WEIGHT`) adds no turn to be seen either.
     #[test]
     fn an_additive_entry_at_no_weight_leaves_the_pose() {
         let pose = Quat::from_rotation_y(0.6);
@@ -568,9 +573,9 @@ mod tests {
         bevy_clip(&clip, &HashMap::default())
     }
 
-    /// A creature's graph played through Bevy's player: a normal clip poses two bones, and two additive clips that key only
-    /// the first go on its pose in their order, each at its weight on the left (0x00544620 called by 0x00545020 on the
-    /// normal layer's result); the bone they do not key keeps the normal pose.
+    /// A creature's graph played through Bevy's player: a normal clip poses two bones, and two additive clips that key
+    /// only the first go on its pose in their order, each at its weight on the left (0x00544620 called by 0x00545020 on
+    /// the normal layer's result); the bone they do not key keeps the normal pose.
     #[test]
     fn the_additive_layer_puts_its_clips_on_the_pose_in_order() {
         use bevy::animation::{AnimatedBy, AnimationPlugin};
@@ -628,7 +633,8 @@ mod tests {
         play_on_figure(channels, rest, bones, Vec3::ONE, false)
     }
 
-    /// [`bind_and_play`] on a figure whose animation scale is `scale`, the clip's file saying to ignore the scale or not.
+    /// [`bind_and_play`] on a figure whose animation scale is `scale`, the clip's file saying to ignore the scale or
+    /// not.
     fn play_on_figure(
         channels: Vec<ClipChannel>,
         rest: &HashMap<String, Vec3>,
@@ -672,8 +678,8 @@ mod tests {
             .collect()
     }
 
-    /// Each bone plays the track of its name (0x008165D2: an equal compare binds the track to the bone's slot), whatever
-    /// the order of the clip's tracks.
+    /// Each bone plays the track of its name (0x008165D2: an equal compare binds the track to the bone's slot),
+    /// whatever the order of the clip's tracks.
     #[test]
     fn a_bone_plays_the_track_of_its_name() {
         let a = Quat::from_rotation_x(0.7);
@@ -700,7 +706,8 @@ mod tests {
         assert_eq!(out[2], own);
     }
 
-    /// A track that names no bone is passed over (0x008165F7) and drives no bone, while the tracks around it still bind.
+    /// A track that names no bone is passed over (0x008165F7) and drives no bone, while the tracks around it still
+    /// bind.
     #[test]
     fn a_track_naming_no_bone_drives_nothing() {
         let a = Quat::from_rotation_x(0.7);
@@ -723,10 +730,10 @@ mod tests {
         assert_eq!(out[2], Transform::default());
     }
 
-    /// While a figure has an animation scale, a bone a clip translates shall go to its rest plus the clip's key multiplied
-    /// by the scale axis by axis, its rest and its rotation unscaled; where the clip's file says to ignore the scale, to
-    /// its rest plus the key as it is. [ApplyModelScale 0x006A13C0; CollectActiveClips 0x008149D0: 0x00814AC6;
-    /// SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
+    /// While a figure has an animation scale, a bone a clip translates shall go to its rest plus the clip's key
+    /// multiplied by the scale axis by axis, its rest and its rotation unscaled; where the clip's file says to ignore
+    /// the scale, to its rest plus the key as it is. [ApplyModelScale 0x006A13C0; CollectActiveClips 0x008149D0:
+    /// 0x00814AC6; SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
     #[test]
     fn a_figures_scale_is_on_its_clips_translation_keys_alone() {
         let at = Vec3::new(0.0, 1.0, 0.0);
@@ -762,8 +769,8 @@ mod tests {
         );
     }
 
-    /// The root's track is bound as it is (0x008165D8-0x008165E5 store the track and nothing else): the root goes to its
-    /// rest plus the track's key and turns to its rotation, none of its travel taken out.
+    /// The root's track is bound as it is (0x008165D8-0x008165E5 store the track and nothing else): the root goes to
+    /// its rest plus the track's key and turns to its rotation, none of its travel taken out.
     #[test]
     fn the_root_plays_its_track_with_its_travel() {
         let rest = HashMap::from_iter([("root".to_owned(), Vec3::new(0.0, 1.0, 0.0))]);
@@ -831,9 +838,9 @@ mod tests {
         assert_ne!(rest_key(&clip, &base), rest_key(&clip, &missing));
     }
 
-    /// While two figures rest alike where a clip translates them, they shall share the clip made for one exactly when their
-    /// animation scales are equal, or when the clip's file says to ignore the scale. [CollectActiveClips 0x008149D0:
-    /// 0x00814AC6; SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
+    /// While two figures rest alike where a clip translates them, they shall share the clip made for one exactly when
+    /// their animation scales are equal, or when the clip's file says to ignore the scale. [CollectActiveClips
+    /// 0x008149D0: 0x00814AC6; SampleVector3Track 0x00811A60: 0x00811AFE-0x00811B10]
     #[test]
     fn figures_share_a_clip_only_where_its_keys_are_scaled_alike() {
         let clip = |ignore_scale: bool| Clip {
@@ -852,8 +859,8 @@ mod tests {
         assert_eq!(fit_key(&ignoring, &rest, small), fit_key(&ignoring, &rest, large));
     }
 
-    /// A clip a figure asks for after another of the same rest and animation scale made it, whenever it asks, shall be the
-    /// clip made then; a figure of another scale, or a player that takes no marks from it, shall have its own.
+    /// A clip a figure asks for after another of the same rest and animation scale made it, whenever it asks, shall be
+    /// the clip made then; a figure of another scale, or a player that takes no marks from it, shall have its own.
     #[test]
     fn the_areas_cache_gives_a_figure_the_clip_made_for_one_like_it() {
         let clip = Clip {

@@ -1,19 +1,20 @@
 //! A creature's figure as one entity (issue #283).
 //!
 //! A creature that changes shape (a shapeshift, the Fade's forms, an item changing its looks: `level::redraw_hero`,
-//! `level::redraw_changed`) has its figure drawn again: the meshes, the skeleton, what hangs on its bones. Whatever names
-//! a part of the figure (a bone, a weapon's holder, a mesh) would dangle once that is gone, and three crashes came of it
-//! (97950c7, b51639c, 6855be8), each patched on the one component that crashed.
+//! `level::redraw_changed`) has its figure drawn again: the meshes, the skeleton, what hangs on its bones. Whatever
+//! names a part of the figure (a bone, a weapon's holder, a mesh) would dangle once that is gone, and three crashes
+//! came of it (97950c7, b51639c, 6855be8), each patched on the one component that crashed.
 //!
 //! The rule: **state that holds entities of the figure is a component of the figure's entity**, the node
-//! `spawn_creature` hangs the models from (the [`Body`](crate::creature::tilt::Body) node), related to its creature by [`FigureOf`].
-//! Despawning that entity is the whole of taking the figure away; there is no list of components to remember. What a
-//! creature does (its commands, its walk, its pose) stays on the creature and names animations by row, never entities.
+//! `spawn_creature` hangs the models from (the [`Body`](crate::creature::tilt::Body) node), related to its creature by
+//! [`FigureOf`]. Despawning that entity is the whole of taking the figure away; there is no list of components to
+//! remember. What a creature does (its commands, its walk, its pose) stays on the creature and names animations by row,
+//! never entities.
 //!
-//! The components of a figure: `level::Weapons` (the holders), `model_lod::ModelLods` (the meshes), `lookat::LookAt` and
-//! `face::FaceRig` (the bones they move), `body_shapes::BodyShapes` (the nodes of its physics shapes), `pose_gate::PoseGate` (the bones it holds). A new one that holds
-//! an entity goes on the figure the same way; `tests::nothing_holds_an_entity_of_a_figure_taken_away` scans for the ones
-//! that do not.
+//! The components of a figure: `level::Weapons` (the holders), `model_lod::ModelLods` (the meshes), `lookat::LookAt`
+//! and `face::FaceRig` (the bones they move), `body_shapes::BodyShapes` (the nodes of its physics shapes),
+//! `pose_gate::PoseGate` (the bones it holds). A new one that holds an entity goes on the figure the same way;
+//! `tests::nothing_holds_an_entity_of_a_figure_taken_away` scans for the ones that do not.
 
 use bevy::ecs::error::{BevyError, ErrorContext};
 use bevy::ecs::query::QueryData;
@@ -77,8 +78,8 @@ pub fn entity_gone_is_not_fatal(err: BevyError, ctx: ErrorContext) {
     }
 }
 
-/// On an actor of a cutscene whose clips were added to its animation graph (cutscene.rs's `prepare`): they are nodes of that
-/// graph, so the mark goes with it ([`Animation`]) and the actor is prepared again on the next.
+/// On an actor of a cutscene whose clips were added to its animation graph (cutscene.rs's `prepare`): they are nodes of
+/// that graph, so the mark goes with it ([`Animation`]) and the actor is prepared again on the next.
 #[derive(Component)]
 pub struct CutPrepared;
 
@@ -111,8 +112,8 @@ pub mod fixture {
         pub holders: Vec<Entity>,
     }
 
-    /// A creature's figure made: its root, two bones (a head and a hand) and a mesh, and its components, a weapon's holder
-    /// under the hand node where `armed`.
+    /// A creature's figure made: its root, two bones (a head and a hand) and a mesh, and its components, a weapon's
+    /// holder under the hand node where `armed`.
     pub fn draw(world: &mut World, creature: Entity, armed: bool) -> Drawn {
         let figure = world
             .spawn((
@@ -224,9 +225,9 @@ mod tests {
         assert_eq!(world.get::<HasFigure>(creature).map(HasFigure::entity), Some(second));
     }
 
-    /// The scan the other tests end on: a figure's components hold entities of that figure only, so none holds one that is
-    /// gone after the shape changes, whether the new shape wields something (a sword) or not (the Fade's mouse), and the
-    /// scan finds the old layout's fault (the list on the creature, not on the figure) when it is put back.
+    /// The scan the other tests end on: a figure's components hold entities of that figure only, so none holds one that
+    /// is gone after the shape changes, whether the new shape wields something (a sword) or not (the Fade's mouse), and
+    /// the scan finds the old layout's fault (the list on the creature, not on the figure) when it is put back.
     #[test]
     fn nothing_holds_an_entity_of_a_figure_taken_away() {
         let mut world = World::new();
@@ -251,8 +252,8 @@ mod tests {
         );
     }
 
-    /// What a figure takes with it: the nodes of an effect on its bones, the effect's root a child of the creature, and the
-    /// cutscene's mark on its animation.
+    /// What a figure takes with it: the nodes of an effect on its bones, the effect's root a child of the creature, and
+    /// the cutscene's mark on its animation.
     #[test]
     fn what_hangs_on_a_figure_goes_with_it() {
         let mut world = World::new();
@@ -268,7 +269,8 @@ mod tests {
         assert!(world.get_entity(drawn.holders[0]).is_err());
     }
 
-    /// A command queued on an entity before its despawn is applied is dropped under the app's handler (b51639c, 6855be8).
+    /// A command queued on an entity before its despawn is applied is dropped under the app's handler (b51639c,
+    /// 6855be8).
     #[test]
     fn a_command_for_a_figure_that_is_gone_is_dropped() {
         use bevy::ecs::error::FallbackErrorHandler;
@@ -298,12 +300,13 @@ mod tests {
         Part,
         /// A relationship: the end that holds the other is removed by Bevy when the other goes.
         Relationship,
-        /// An entity of its own that ends when the thing it follows is gone (its owner checks, with the end that drops it).
+        /// An entity of its own that ends when the thing it follows is gone (its owner checks, with the end that drops
+        /// it).
         Own,
     }
 
-    /// Every component of the program that holds an entity, directly or in a struct it holds, and where it lives. A new one
-    /// that is not here fails the test below: it is to be put on the figure if it names a part of one.
+    /// Every component of the program that holds an entity, directly or in a struct it holds, and where it lives. A new
+    /// one that is not here fails the test below: it is to be put on the figure if it names a part of one.
     const HOLDERS: &[(&str, Home)] = &[
         ("Weapons", Home::Figure),
         ("ModelLods", Home::Figure),
@@ -314,7 +317,8 @@ mod tests {
         ("FaceHead", Home::Part),
         ("WeaponTrail", Home::Part),
         ("PhysicsPart", Home::Part),
-        // An Object of a figure (render/lights.rs): on its body node or a held weapon's holder, its root a bone under it.
+        // An Object of a figure (render/lights.rs): on its body node or a held weapon's holder, its root a bone under
+        // it.
         ("FigureObject", Home::Part),
         ("Ring", Home::Relationship),
         ("RingOf", Home::Relationship),

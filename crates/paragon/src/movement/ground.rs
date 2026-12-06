@@ -1,49 +1,47 @@
-//! The level's collision (issue #72): its static shapes and its placeables', as a scene a ray is cast
-//! through (daolib-sys's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
+//! The level's collision (issue #72): its static shapes and its placeables', as a scene a ray is cast through
+//! (daolib-sys's `Collision`: DAOLib's decoded assets queried by CPU PhysX), and what the engine asks of it.
 //!
-//! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing
-//!   read for this; its block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its
-//!   hit is the ground unless it is Nonwalkable (0x01000000). Else ray 2 from z + 100 m down, every
-//!   hit, the one not Nonwalkable whose z is nearest the input z, which brings a creature put below
-//!   the ground back onto it; the input z kept where neither meets anything. The mask: where the
-//!   area's chunk manager answers 0x0067B4D0 true it is 0x24 (placeables and static geometry), where
-//!   it answers false 0x02000000 (Walkable). 0x0067B4D0 tests the level
-//!   layout's ChunkManager +0x7C, the `.arl`'s EnvAreaChunkIsChunk (3122), stored by the layout's
-//!   load 0x005D1290 (lib-agent-2): a chunked (terrain) area such as the Wilds, whose ground is
-//!   static geometry not marked Walkable (0x80002020), takes 0x24; an interior, whose floors are
-//!   Walkable, 0x02000000.
+//! - **GroundHeight** (0x00685430, lib-agent-2's reading, DAOLib dev/PATHFINDING.md and the listing read for this; its
+//!   block in PATHFINDING.md): ray 1 from z + 3.0 m straight down, unbounded; its hit is the ground unless it is
+//!   Nonwalkable (0x01000000). Else ray 2 from z + 100 m down, every hit, the one not Nonwalkable whose z is nearest
+//!   the input z, which brings a creature put below the ground back onto it; the input z kept where neither meets
+//!   anything. The mask: where the area's chunk manager answers 0x0067B4D0 true it is 0x24 (placeables and static
+//!   geometry), where it answers false 0x02000000 (Walkable). 0x0067B4D0 tests the level layout's ChunkManager +0x7C,
+//!   the `.arl`'s EnvAreaChunkIsChunk (3122), stored by the layout's load 0x005D1290 (lib-agent-2): a chunked (terrain)
+//!   area such as the Wilds, whose ground is static geometry not marked Walkable (0x80002020), takes 0x24; an interior,
+//!   whose floors are Walkable, 0x02000000.
 //! - **A walking creature** (0x006B6880 and 0x006B2220, lib-agent-2's reading; DAOLib dev/PATHFINDING.md, "The
 //!   controller's descriptor and its move"; the controller ported from PhysX's, [`controller`]): a PhysX capsule
 //!   controller moved by (the step's xy, -9.81) with mask 0x2011134, stepOffset 0.5, skin 0.1, slope limit 0.5000017,
 //!   constrained climbing, the other creatures' controllers its obstacles: walls, placeables and creatures stop it or
-//!   turn it along them, and its x, y and z are the capsule's, read back each frame; the grid's height is never z. [`Ground::controller_step`] runs it over the
-//!   level's shapes and the placeables' that are on. [`Ground::walk_height`] is the ray a walker outside the script
-//!   world takes (a level shown alone): from the creature's z + 0.5 (the step) over the 9.81 m fall, mask 0x2011134,
-//!   the step cut into pieces of 0.25 m, each ray starting high enough for the climb a capsule makes over a piece.
+//!   turn it along them, and its x, y and z are the capsule's, read back each frame; the grid's height is never z.
+//!   [`Ground::controller_step`] runs it over the level's shapes and the placeables' that are on.
+//!   [`Ground::walk_height`] is the ray a walker outside the script world takes (a level shown alone): from the
+//!   creature's z + 0.5 (the step) over the 9.81 m fall, mask 0x2011134, the step cut into pieces of 0.25 m, each ray
+//!   starting high enough for the climb a capsule makes over a piece.
 //! - **The eye-to-eye ray** (0x0067C530, DAOLib dev/COLLISION.md): mask 0x24, z + 1.8 at both ends.
-//! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md
-//!   section 3): a ray from (x, y, z + h + 2.0) straight down, unbounded, mask 0x20 (static geometry), the
-//!   first hit whose actor has a room id; the id is the actor record's EnvRoomID, the same numbering
-//!   as the layout's room list and each `.rml`'s EnvRoomVisibilityList; h is the object's `GetHeight(0)`
-//!   (slot 0x1B0, added at 0x00695DA5: [`paragon_core::world::objects::get_height`]). [`Ground::room_of`] casts it
-//!   once for a creature and keeps it while the creature stands still. `IAreaLayout::RoomAt` (0x005D1E00) takes
-//!   the hits in the order the scene's RaycastAllRay (slot 0x20, 0x005D1EB7) lists them, where the shim takes the
-//!   nearest first (the SDK's report order, inferred); it passes over a hit whose flags (+0x20) have bit 2, a
-//!   placeable's shape (0x005D1F16), as the shim's room hits do; the first the area's room list holds is the room,
-//!   and with none it answers the layout chunk (the layout's slot 0x14, 0x005D1F7D; core's `room_from_hits`).
-//! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a
-//!   newcomer in the perceiver's room or in one its room sees; a perceiver in no room sees no one.
-//! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's stay
-//!   and take one groups mask by its state (0x0074D350, [`paragon_core::world::objects::placeables::set_collision_blocking`]: its own while it
-//!   blocks, else Items alone), the others keep each shape's own.
+//! - **A creature's room** (0x00695D70 over ChunkManager slot 2, 0x005D1E00, DAOLib dev/COLLISION.md section 3): a ray
+//!   from (x, y, z + h + 2.0) straight down, unbounded, mask 0x20 (static geometry), the first hit whose actor has a
+//!   room id; the id is the actor record's EnvRoomID, the same numbering as the layout's room list and each `.rml`'s
+//!   EnvRoomVisibilityList; h is the object's `GetHeight(0)` (slot 0x1B0, added at 0x00695DA5:
+//!   [`paragon_core::world::objects::get_height`]). [`Ground::room_of`] casts it once for a creature and keeps it while
+//!   the creature stands still. `IAreaLayout::RoomAt` (0x005D1E00) takes the hits in the order the scene's
+//!   RaycastAllRay (slot 0x20, 0x005D1EB7) lists them, where the shim takes the nearest first (the SDK's report order,
+//!   inferred); it passes over a hit whose flags (+0x20) have bit 2, a placeable's shape (0x005D1F16), as the shim's
+//!   room hits do; the first the area's room list holds is the room, and with none it answers the layout chunk (the
+//!   layout's slot 0x14, 0x005D1F7D; core's `room_from_hits`).
+//! - **The area query's room test** (0x00685B50, lib-agent-2's reading): [`Ground::views`], a newcomer in the
+//!   perceiver's room or in one its room sees; a perceiver in no room sees no one.
+//! - **A placeable's shapes** from its model's `.phy` placed by its place and facing; a door's stay and take one groups
+//!   mask by its state (0x0074D350, [`paragon_core::world::objects::placeables::set_collision_blocking`]: its own while
+//!   it blocks, else Items alone), the others keep each shape's own.
 //!
-//! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins'
-//! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
-//! into the same shapes (DAOLib #197, checked equal on the 132 levels with both). Eight levels have
-//! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels). Their scene in the exe holds the
-//! placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), and so does the
-//! area's one scene here ([`current`]): the rays are cast through it, a placeable alone blocking them, and the walk keeps
-//! the walk grid's heights there ([`Ground::walk`]).
+//! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins' levels) the `.arl`'s
+//! EnvStatPhysData, the same collection in NXU's binary form, which core reads into the same shapes (DAOLib #197,
+//! checked equal on the 132 levels with both). Eight levels have neither (brc201d, combat2, den510c, lak519d, orz703d
+//! and three test levels). Their scene in the exe holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
+//! returns early at 0x00822B4E and 0x00822B79), and so does the area's one scene here ([`current`]): the rays are cast
+//! through it, a placeable alone blocking them, and the walk keeps the walk grid's heights there ([`Ground::walk`]).
 
 use crate::vector::ToCore;
 use paragon_core::ai::movement::controller;
@@ -65,14 +63,15 @@ pub const SIGHT_MASK: u32 = 0x24;
 /// AND filter of DAOLib dev/COLLISION.md section 1: a shape is met when its bits0 shares a bit with the mask).
 pub const CURSOR_MASK: u32 = 0x2607 | SELECTION;
 use paragon_core::input::pick::{NONWALKABLE, SELECTION};
-/// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets few).
+/// The most shapes `RaycastObjectIds`' ray keeps (the engine's vector is unbounded; a bolt's step through a level meets
+/// few).
 const OBJECT_IDS_HITS: usize = SOUND_RAY_HITS;
 /// The most hits the cursor's ray keeps (CastCursorRay's 0x20).
 pub(crate) const CURSOR_HITS: usize = 32;
 /// The most shapes a sound's ray keeps (the engine's vector is unbounded; a ray through a level meets few).
 const SOUND_RAY_HITS: usize = 64;
-/// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636; 0x0067D038
-/// leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
+/// The mask 0x0067CFA0 casts under for any flag but 0 (0x0067CFF0..0x0067D03A, DAOLib dev/PATHFINDING.md :636;
+/// 0x0067D038 leaves ECX at it for a nonzero flag: 0x2011134 less the creature controllers' 0x10).
 const SAFE_FLAG_MASK: u32 = 0x0201_1124;
 const WALKABLE: u32 = 0x0200_0000;
 /// GroundHeight's first ray starts this far above the input z, its second this far; both go down
@@ -85,12 +84,11 @@ const REACH: f32 = 100_000.0;
 /// The mask of the creature's capsule controller's moves.
 const WALK_MASK: u32 = controller::MOVE_MASK;
 
-/// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0, both queries, `push 0x20`
-/// at 0x00540ada). For the
-/// particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred, render-42's reading of 0x00551908),
-/// as `PhysicsSpriteParticle::CreatePhysicsActor` (0x00554080) makes it: +0xD0 = 0x40 at 0x00554121, +0xD4 = 6 when the emitter's
-/// +0x20C is 1, else 1 (0x00554131..0x00554153),
-/// and what group 0x40 means, whether drops hit creatures, is not read.
+/// What a physics particle lands on: the mask a splat's own probes take (0x20: SpawnSplat 0x005405E0, both queries,
+/// `push 0x20` at 0x00540ada). For the particle's actor: its shape has +0xD0 = 0x40 and +0xD4 = 6 or 1 (both inferred,
+/// render-42's reading of 0x00551908), as `PhysicsSpriteParticle::CreatePhysicsActor` (0x00554080) makes it: +0xD0 =
+/// 0x40 at 0x00554121, +0xD4 = 6 when the emitter's +0x20C is 1, else 1 (0x00554131..0x00554153), and what group 0x40
+/// means, whether drops hit creatures, is not read.
 const PARTICLE_MASK: u32 = 0x20;
 
 /// How far a splat's ray goes down: unbounded as read; this is the level's depth at most.
@@ -107,20 +105,20 @@ const SUBSTEP: f32 = 0.25;
 
 pub struct GroundScene {
     collision: RwLock<Collision>,
-    /// Whether the level's static physics was put in (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0, the scene's +0x18B,
-    /// which `PhysicsScene::LoadStaticPhysics` 0x0082B990 sets at 0x0082BB6D once the collection is instantiated and nothing
-    /// clears): so for the level's scene, not for the scene of the placeables alone.
+    /// Whether the level's static physics was put in (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0, the scene's
+    /// +0x18B, which `PhysicsScene::LoadStaticPhysics` 0x0082B990 sets at 0x0082BB6D once the collection is
+    /// instantiated and nothing clears): so for the level's scene, not for the scene of the placeables alone.
     static_physics: bool,
     /// A chunked (terrain) area: GroundHeight's ray is mask 0x24, else 0x02000000 (above).
     chunked: bool,
-    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList), for the rooms whose
-    /// `.rml` was read.
+    /// Each room's number and the numbers of the rooms it sees (its `.rml`'s EnvRoomVisibilityList), for the rooms
+    /// whose `.rml` was read.
     sees: HashMap<i32, Vec<i32>>,
     /// The rooms (or a chunked area's chunks) the area's load made from the layout's room list, each with its masks as
     /// built once they are all made ([`paragon_core::world::rooms::build_room_masks`]): the list `RoomAt` finds a room
     /// in (`GetRoomById` 0x005CFAF0). `IAreaLayout::Load` (0x005D1290) maps each element's place in the `.arl`'s list
-    /// (field 0xBC8) to its room number (0xBD7) in the map at +0x448 (0x005D1899), and the load makes room `key` with the
-    /// number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
+    /// (field 0xBC8) to its room number (0xBD7) in the map at +0x448 (0x005D1899), and the load makes room `key` with
+    /// the number that map holds for `key` (`GetRoomIdOfCell` 0x005D0E20, then `NewRoom` 0x005C8D10).
     room_masks: std::collections::HashMap<i32, paragon_core::world::rooms::RoomMasks>,
     /// Each room's EnvRoomConnectivityList, for the rooms that have one (rooms.rs).
     connects: HashMap<i32, Vec<i32>>,
@@ -133,9 +131,10 @@ pub struct GroundScene {
 }
 
 /// A placeable in the scene: the script object it belongs to, whether it blocks sight (`CCPlaceable::BlocksSight`:
-/// placeable base type 1 or 8), and what its physics object holds that the trigger report asks ([`Ground::box_overlaps`]):
-/// its boxes, the groups mask last written over its shapes and whether its shapes are in the scene. The scene's own
-/// queries hold the same state in the collision scene, written together ([`Ground::apply_shapes`]).
+/// placeable base type 1 or 8), and what its physics object holds that the trigger report asks
+/// ([`Ground::box_overlaps`]): its boxes, the groups mask last written over its shapes and whether its shapes are in
+/// the scene. The scene's own queries hold the same state in the collision scene, written together
+/// ([`Ground::apply_shapes`]).
 struct Prop {
     owner: u32,
     blocks_sight: bool,
@@ -169,8 +168,8 @@ struct PropBox {
 pub struct Ground(pub Arc<GroundScene>);
 
 /// The physics scene's clock this frame (core's [`paragon_core::physics::physics_scene::SceneClock`]): the substeps of
-/// [`paragon_core::physics::physics_scene::MAX_TIMESTEP`] the scene takes, which its cloth, its physics particles and its
-/// trigger reports advance by.
+/// [`paragon_core::physics::physics_scene::MAX_TIMESTEP`] the scene takes, which its cloth, its physics particles and
+/// its trigger reports advance by.
 #[derive(Resource, Default)]
 pub struct PhysicsStep {
     clock: paragon_core::physics::physics_scene::SceneClock,
@@ -195,9 +194,9 @@ impl Plugin for PhysicsClockPlugin {
     }
 }
 
-/// `PhysicsScene::Simulate` (0x0082CCC0) once a frame, before what it steps: the frame's time handed to the scene's clock,
-/// none while the world's clocks stand (`SetWorldClocksStopped` 0x005D5540 pauses the scene, 0x00821030). The time is
-/// the frame's (`Time`), where the exe's physics timer (`PhysicsManager::GetTimer`, updated by
+/// `PhysicsScene::Simulate` (0x0082CCC0) once a frame, before what it steps: the frame's time handed to the scene's
+/// clock, none while the world's clocks stand (`SetWorldClocksStopped` 0x005D5540 pauses the scene, 0x00821030). The
+/// time is the frame's (`Time`), where the exe's physics timer (`PhysicsManager::GetTimer`, updated by
 /// `PhysicsWorld::BeginUpdate` 0x008370C0) reads real time: the two part only where the frame's is capped (at 0.1 s
 /// here, 1 s in `Simulate`), which changes the fraction carried and not the one substep taken. Exclusive: the clocks'
 /// state is the rules' world's.
@@ -227,15 +226,16 @@ pub fn walk_scene() -> Option<Ground> {
     current().filter(Ground::is_static_physics_loaded)
 }
 
-/// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once (the
-/// exe is called per tree as it is placed, 0x005CC005, every tree of an area with the one scene): whether the trees'
-/// actors were made in `scene`. Nothing is made and false is answered with no scene (0x00531E96) and where the scene's
-/// static physics is loaded (0x00531EAD, the scene's slot 0x94, `PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the
-/// area's load puts the static physics in (`CCArea::LoadLayout` 0x0067F290 -> `CCArea::LoadLevelPhysics` 0x0067D850, the
-/// `.arl`'s or else the `.opf`'s) before its trees are placed (`CCArea::LoadStaticPhysicsFile` 0x0067B210 ->
-/// `EC::ChunkManager::LoadStatic` 0x005CA590 -> `BuildTreeForests` 0x005CBDE0), so a level with static physics gets no
-/// actor of a tree (what its trees stop is what that collection holds), and only a level with none does. Otherwise each tree's actor
-/// is made (0x00531F03, `CreatePhysicsActor` 0x005313E0, [`Ground::add_trees`]) and true is answered.
+/// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once
+/// (the exe is called per tree as it is placed, 0x005CC005, every tree of an area with the one scene): whether the
+/// trees' actors were made in `scene`. Nothing is made and false is answered with no scene (0x00531E96) and where the
+/// scene's static physics is loaded (0x00531EAD, the scene's slot 0x94, `PhysicsScene::IsStaticPhysicsLoaded`
+/// 0x0082D7E0): the area's load puts the static physics in (`CCArea::LoadLayout` 0x0067F290 ->
+/// `CCArea::LoadLevelPhysics` 0x0067D850, the `.arl`'s or else the `.opf`'s) before its trees are placed
+/// (`CCArea::LoadStaticPhysicsFile` 0x0067B210 -> `EC::ChunkManager::LoadStatic` 0x005CA590 -> `BuildTreeForests`
+/// 0x005CBDE0), so a level with static physics gets no actor of a tree (what its trees stop is what that collection
+/// holds), and only a level with none does. Otherwise each tree's actor is made (0x00531F03, `CreatePhysicsActor`
+/// 0x005313E0, [`Ground::add_trees`]) and true is answered.
 ///
 /// Not ported: the exe's handle on the scene (the scene's slot 4, `CreatePhysicsObject` 0x0082C400, at 0x00531EBF, kept
 /// at the instance's +0xE0) and the release of the one it held before with its actor (0x00531EC1 to 0x00531EFB), which
@@ -276,10 +276,10 @@ impl Ground {
         ground
     }
 
-    /// The scene itself where the level's static physics is in it, none otherwise (`PhysicsScene::IsStaticPhysicsLoaded`
-    /// 0x0082D7E0): the walk, the ground's height, the creatures' controllers and their snap ask it there alone, and keep
-    /// the walk grid's heights on a level with none (Paragon's: the exe's would meet the placeables' shapes alone there,
-    /// and nothing under them).
+    /// The scene itself where the level's static physics is in it, none otherwise
+    /// (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the walk, the ground's height, the creatures' controllers
+    /// and their snap ask it there alone, and keep the walk grid's heights on a level with none (Paragon's: the exe's
+    /// would meet the placeables' shapes alone there, and nothing under them).
     pub fn walk(&self) -> Option<&Self> {
         self.is_static_physics_loaded().then_some(self)
     }
@@ -385,8 +385,9 @@ impl Ground {
     }
 
     /// `Actor::TraceGroundHeight` (0x007D8EB0), a cutscene actor's ray: from `range` above the point straight down to
-    /// -[`REACH`] (the constant 0xC7C35000, -100000.0, 0x007D8EB0), every hit under mask 0x24 (the scene's slot 0x20 call at 0x007D8F3A, PUSH 0x24), and the highest hit
-    /// without the ignore flag (bit 24, [`NONWALKABLE`]; core's `trace_ground_height`), none where nothing qualifies.
+    /// -[`REACH`] (the constant 0xC7C35000, -100000.0, 0x007D8EB0), every hit under mask 0x24 (the scene's slot 0x20
+    /// call at 0x007D8F3A, PUSH 0x24), and the highest hit without the ignore flag (bit 24, [`NONWALKABLE`]; core's
+    /// `trace_ground_height`), none where nothing qualifies.
     pub fn trace_ground_height(&self, at: [f32; 3], range: f32) -> Option<f32> {
         let c = self.0.collision.read().ok()?;
         let [x, y, z] = at;
@@ -407,8 +408,8 @@ impl Ground {
         let c = self.0.collision.read().ok()?;
         let down = |top: f32| ([at[0], at[1], top], [at[0], at[1], top - REACH]);
         let (from, to) = down(at[2] + LIFT);
-        // Ray 1: mask 0x24 and a hit that is not Nonwalkable in a chunked area (0x00685561, 0x0068558B); mask 0x02000000 and
-        // any hit, Nonwalkable bit or not, in the others (0x006855AF).
+        // Ray 1: mask 0x24 and a hit that is not Nonwalkable in a chunked area (0x00685561, 0x0068558B); mask
+        // 0x02000000 and any hit, Nonwalkable bit or not, in the others (0x006855AF).
         let ray1 = if self.0.chunked {
             c.cast(from, to, SIGHT_MASK).filter(|h| h.bits0 & NONWALKABLE == 0)
         } else {
@@ -417,7 +418,8 @@ impl Ground {
         if ray1.is_some() {
             return ray1;
         }
-        // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be absent.
+        // Ray 2 casts under 0x24 in every area (0x006855D9: PUSH 0x24), where the others' walkable shapes may be
+        // absent.
         let (from, to) = down(at[2] + RAY2_LIFT);
         // One hit a shape, where the ray enters it, as the SDK's all-shapes ray reports: a solid's far face, which the
         // shim's stepping ray also meets, is no hit of the game's (a box above the point answered its underside).
@@ -429,10 +431,10 @@ impl Ground {
 
     /// The floor under a walker outside the script world at `from` (see the module): the first hit of a ray from 0.5 m
     /// above its z down 9.81 m + 0.5 m, mask 0x2011134; the z kept on a miss. The step from `from` (x, y, z) to `to`
-    /// (x, y) is taken in pieces of at most [`SUBSTEP`], each ray starting the step offset plus the piece's length times
-    /// tan 60 above the z so far: what a capsule sliding up a slope it may stand on, or stepping up 0.5 m, rises by. A
-    /// ray from 0.5 m alone lost a floor that rose faster than that within one step, and the creature walked on under the
-    /// ground for good (#72, Ostagar's tower ramp). A scripted creature walks by its controller instead
+    /// (x, y) is taken in pieces of at most [`SUBSTEP`], each ray starting the step offset plus the piece's length
+    /// times tan 60 above the z so far: what a capsule sliding up a slope it may stand on, or stepping up 0.5 m, rises
+    /// by. A ray from 0.5 m alone lost a floor that rose faster than that within one step, and the creature walked on
+    /// under the ground for good (#72, Ostagar's tower ramp). A scripted creature walks by its controller instead
     /// ([`Ground::controller_step`]).
     pub fn walk_height(&self, from: [f32; 3], to: [f32; 2]) -> f32 {
         let Ok(c) = self.0.collision.read() else { return from[2] };
@@ -453,13 +455,15 @@ impl Ground {
     }
 
     /// One frame of a walking creature's controller (0x006B6880 then 0x006B2220): its capsule (0x006B1ED0's, `capsule`)
-    /// from the feet at `feet` toward `to`, by [`controller::displacement`] and PhysX 5's `PxController::move` (the exe's
-    /// PhysX 2.8 controller's counterpart, native/physx_queries.cpp), through the level's shapes and the placeables' that
-    /// are on under the move's groups 0x2011134, the other creatures' controllers (`others`: each one's feet and capsule)
-    /// its obstacles (PhysX's `Controller::move` takes every other controller its filter keeps as a capsule of its own
-    /// radius and height; the game's filter is the interaction flag, DAOLib dev/PATHFINDING.md). The ground's normal
-    /// under the creature, which the slide reads, is GroundHeight's there (the cached ground 0x006954C0); level where nothing is met (RefreshGroundCache sets the cache's normal to (0, 0, 1) at 0x006954D6..0x006954F1 before the
-    /// call, and GroundHeight copies the normal out only after a hit, 0x00685480 and 0x00685493 leaving without it).
+    /// from the feet at `feet` toward `to`, by [`controller::displacement`] and PhysX 5's `PxController::move` (the
+    /// exe's PhysX 2.8 controller's counterpart, native/physx_queries.cpp), through the level's shapes and the
+    /// placeables' that are on under the move's groups 0x2011134, the other creatures' controllers (`others`: each
+    /// one's feet and capsule) its obstacles (PhysX's `Controller::move` takes every other controller its filter keeps
+    /// as a capsule of its own radius and height; the game's filter is the interaction flag, DAOLib
+    /// dev/PATHFINDING.md). The ground's normal under the creature, which the slide reads, is GroundHeight's there (the
+    /// cached ground 0x006954C0); level where nothing is met (RefreshGroundCache sets the cache's normal to (0, 0, 1)
+    /// at 0x006954D6..0x006954F1 before the call, and GroundHeight copies the normal out only after a hit, 0x00685480
+    /// and 0x00685493 leaving without it).
     pub fn controller_step(
         &self,
         feet: [f32; 3],
@@ -524,10 +528,10 @@ impl Ground {
         )
     }
 
-    /// The overlap query of SetPosition's snap (0x006B1600, `OverlapCapsule` 0x0082EC20, mask 0x02011134, DAOLib #233): a
-    /// creature's vertical capsule against the level's shapes and the placeables' that are on. Boxes, spheres and capsules
-    /// are solid in core's test, so a creature wholly inside a crate overlaps it. The creatures' controllers (the mask's
-    /// 0x10) are not in the scene: paragon-core's `placement.rs` tests those.
+    /// The overlap query of SetPosition's snap (0x006B1600, `OverlapCapsule` 0x0082EC20, mask 0x02011134, DAOLib #233):
+    /// a creature's vertical capsule against the level's shapes and the placeables' that are on. Boxes, spheres and
+    /// capsules are solid in core's test, so a creature wholly inside a crate overlaps it. The creatures' controllers
+    /// (the mask's 0x10) are not in the scene: paragon-core's `placement.rs` tests those.
     pub fn overlaps_capsule(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
         self.0
             .collision
@@ -537,8 +541,8 @@ impl Ground {
 
     /// The overlap query of the controller's growth (`CCCreature::UpdateControllerExtents` 0x006B11D0, `OverlapCapsule`
     /// 0x0082EC20 under paragon-core's `EXTENTS_MASK`, 0x11024): the capsule against the level's shapes and the
-    /// placeables' that are on. The creatures' controllers are not in the mask, and the creature's own shapes, which the
-    /// exe leaves out by its id, are not in this scene.
+    /// placeables' that are on. The creatures' controllers are not in the mask, and the creature's own shapes, which
+    /// the exe leaves out by its id, are not in this scene.
     pub fn controller_extents_overlap(&self, feet: [f32; 3], radius: f32, height: f32, above: f32) -> bool {
         self.0.collision.read().is_ok_and(|c| {
             c.overlaps_capsule(
@@ -551,16 +555,17 @@ impl Ground {
         })
     }
 
-    /// The boxes of the placeables `wanted` names that a creature's capsule at `feet` overlaps, each grown by `margin` on
-    /// every half extent, as (script object, box number) pairs: the two shapes the trigger report pairs with a controller
-    /// (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, paragon_core's `traps`), a placeable's own boxes with no margin and
-    /// their trigger twins with `TRIGGER_MARGIN` (`PhysicsActor::CreateTriggerShapes` 0x00820120,
+    /// The boxes of the placeables `wanted` names that a creature's capsule at `feet` overlaps, each grown by `margin`
+    /// on every half extent, as (script object, box number) pairs: the two shapes the trigger report pairs with a
+    /// controller (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0, paragon_core's `traps`), a placeable's own boxes with
+    /// no margin and their trigger twins with `TRIGGER_MARGIN` (`PhysicsActor::CreateTriggerShapes` 0x00820120,
     /// `MakeTriggerBoxShapeDesc` 0x0081C9B0: the box at its pose, its half extents grown). A box counts where the mask
-    /// its shapes hold now has `PLACEABLE_MASK`: the one `SetCollisionBlocking` (0x0074D350) last wrote over every shape of
-    /// the placeable, twins included, else the box's own (`PhysicsActor::SetGroupsMask` 0x0081E5F0), so an open door or a
-    /// removed dead placeable (Items alone) is met by no report; and only while the placeable's shapes are in the scene.
-    /// The capsule is the creature's vertical one about its controller's centre. Boxes only: a placeable's spheres,
-    /// capsules and meshes, which the report's first half also meets, are not asked (the twins are boxes alone).
+    /// its shapes hold now has `PLACEABLE_MASK`: the one `SetCollisionBlocking` (0x0074D350) last wrote over every
+    /// shape of the placeable, twins included, else the box's own (`PhysicsActor::SetGroupsMask` 0x0081E5F0), so an
+    /// open door or a removed dead placeable (Items alone) is met by no report; and only while the placeable's shapes
+    /// are in the scene. The capsule is the creature's vertical one about its controller's centre. Boxes only: a
+    /// placeable's spheres, capsules and meshes, which the report's first half also meets, are not asked (the twins are
+    /// boxes alone).
     pub fn box_overlaps(
         &self,
         capsule: paragon_core::world::placement::Controller,
@@ -597,12 +602,12 @@ impl Ground {
         found
     }
 
-    /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the touch's own
-    /// normal, as the actor's contact gives it (the sweep's hit, `SweepHit::normal`; #363 item 11, where a second ray
-    /// after the touch could miss and leave the normal up). A sphere already touching where it starts is held there: the
-    /// sweep drops a touch at its start (PhysX's `CollideGeoms`, #246), so the start is asked apart, and its normal is
-    /// up (inferred: what PhysX 2.8 reports for a body starting in contact is unread). This scene answers queries and
-    /// simulates nothing, so the particle's actor (CreatePhysicsActor 0x00554080) is this sweep each step.
+    /// A physics particle's sphere swept from `from` to `to` through the scene: its centre at the touch and the touch's
+    /// own normal, as the actor's contact gives it (the sweep's hit, `SweepHit::normal`; #363 item 11, where a second
+    /// ray after the touch could miss and leave the normal up). A sphere already touching where it starts is held
+    /// there: the sweep drops a touch at its start (PhysX's `CollideGeoms`, #246), so the start is asked apart, and its
+    /// normal is up (inferred: what PhysX 2.8 reports for a body starting in contact is unread). This scene answers
+    /// queries and simulates nothing, so the particle's actor (CreatePhysicsActor 0x00554080) is this sweep each step.
     pub fn particle_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32) -> Option<([f32; 3], [f32; 3])> {
         let collision = self.0.collision.read().ok()?;
         let motion = Vec3::from_array(to) - Vec3::from_array(from);
@@ -619,8 +624,8 @@ impl Ground {
             .is_ok_and(|c| c.sweep_static(at, radius, [0.0; 3]).is_some())
     }
 
-    /// A splat's probe of the ground under a point (SpawnSplat 0x005405E0): the segment from z + 2.0 to z - 1.75 under mask
-    /// 0x20, else a ray from z + 3.0 straight down. The height met.
+    /// A splat's probe of the ground under a point (SpawnSplat 0x005405E0): the segment from z + 2.0 to z - 1.75 under
+    /// mask 0x20, else a ray from z + 3.0 straight down. The height met.
     pub fn splat_ground(&self, at: [f32; 3]) -> Option<f32> {
         let [x, y, z] = at;
         self.first_cast([x, y, z + 2.0], [x, y, z - 1.75], PARTICLE_MASK)
@@ -629,17 +634,18 @@ impl Ground {
     }
 
     /// How far along the segment the closest hit of the level's and the placeables' shapes under the walkers' mask
-    /// ([`WALK_MASK`], 0x2011134 for IsSegmentClearExceptMover's flag 0, 0x0067D03A) is met; none where it meets nothing (the
-    /// scene's closest-hit ray, slot 0x10 at 0x0067D0A9). The creatures' controllers are the caller's.
+    /// ([`WALK_MASK`], 0x2011134 for IsSegmentClearExceptMover's flag 0, 0x0067D03A) is met; none where it meets
+    /// nothing (the scene's closest-hit ray, slot 0x10 at 0x0067D0A9). The creatures' controllers are the caller's.
     pub fn segment_hit_distance(&self, from: [f32; 3], to: [f32; 3]) -> Option<f32> {
         self.first_cast(from, to, WALK_MASK).map(|h| h.distance)
     }
 
-    /// Part of `CCArea::IsSegmentClearExceptMover` (0x0067CFA0): its creatures-excluded flag set, the ray of GetSafeLocation's
-    /// reachable flag (0x0073E59D) and the segment `FanSearch` (0x0073DF70) casts from the start to a candidate (called at
-    /// 0x0073E1DC and 0x0073E2C9, DAOLib dev/PATHFINDING.md :654): both ends lifted by [`paragon_core::world::placement::RAY_LIFT`]
-    /// (0x0067D030), the closest hit of the level's and the placeables' shapes under [`SAFE_FLAG_MASK`] (0x0067D038) blocks it.
-    /// The mover's own controller, the one hit that passes (0x0067D0C9), is in no mask that leaves creatures out.
+    /// Part of `CCArea::IsSegmentClearExceptMover` (0x0067CFA0): its creatures-excluded flag set, the ray of
+    /// GetSafeLocation's reachable flag (0x0073E59D) and the segment `FanSearch` (0x0073DF70) casts from the start to a
+    /// candidate (called at 0x0073E1DC and 0x0073E2C9, DAOLib dev/PATHFINDING.md :654): both ends lifted by
+    /// [`paragon_core::world::placement::RAY_LIFT`] (0x0067D030), the closest hit of the level's and the placeables'
+    /// shapes under [`SAFE_FLAG_MASK`] (0x0067D038) blocks it. The mover's own controller, the one hit that passes
+    /// (0x0067D0C9), is in no mask that leaves creatures out.
     pub fn segment_clear_except_creatures(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let lift = |[x, y, z]: [f32; 3]| [x, y, z + paragon_core::world::placement::RAY_LIFT];
         self.first_cast(lift(from), lift(to), SAFE_FLAG_MASK).is_none()
@@ -647,8 +653,8 @@ impl Ground {
 
     /// `CCArea::LineOfSight` (0x0067C3F0) as the script commands CheckLineOfSightObject/Vector use it (DAOLib
     /// dev/script_commands/math.md): the closest hit of the ray under mask 0x24 decides, as
-    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes`] says, with no object ignored (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None:
-    /// seen (0x0067C4AB). Creatures are outside the mask.
+    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_passes`] says, with no object ignored
+    /// (CHECKLINEOFSIGHTOBJECT 0x00668DB0 passes -1). None: seen (0x0067C4AB). Creatures are outside the mask.
     pub fn line_of_sight(&self, from: [f32; 3], to: [f32; 3]) -> bool {
         let Some(hit) = self.first_cast(from, to, SIGHT_MASK) else {
             return true;
@@ -660,8 +666,8 @@ impl Ground {
         )
     }
 
-    /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose owner
-    /// is not known.
+    /// The placeable a hit's shape belongs to, with whether it blocks sight; none for the level's shapes or one whose
+    /// owner is not known.
     fn owner_of(&self, hit: &daolib_sys::Hit) -> Option<(u32, bool)> {
         let prop = hit.prop?;
         self.0
@@ -671,10 +677,10 @@ impl Ground {
             .and_then(|o| o.get(&prop).map(|p| (p.owner, p.blocks_sight)))
     }
 
-    /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a capsule of
-    /// `radius` 0.1 m tall in z moved from `from` to `to` under `mask`; where it first touches the level's shapes or the
-    /// placeables' that are on, the point the engine makes of the hit (contact plus normal times the radius: the centre of
-    /// the part of the capsule that touched), `from` where it overlaps there.
+    /// The explore camera's sweep (0x006490B0 over SweepCapsule 0x0082F600, DAOLib dev/COLLISION.md section 6): a
+    /// capsule of `radius` 0.1 m tall in z moved from `from` to `to` under `mask`; where it first touches the level's
+    /// shapes or the placeables' that are on, the point the engine makes of the hit (contact plus normal times the
+    /// radius: the centre of the part of the capsule that touched), `from` where it overlaps there.
     pub fn camera_sweep(&self, from: [f32; 3], to: [f32; 3], radius: f32, mask: u32) -> Option<[f32; 3]> {
         const HEIGHT: f32 = 0.1;
         self.0
@@ -704,9 +710,10 @@ impl Ground {
     }
 
     /// An arrow's static ray (0x007E8C10): the closest shape under `mask` between two points, what it struck as
-    /// [`paragon_core::game::combat::projectile::struck_by_static_ray`] classifies it (0x00648B70); none where it meets nothing or a hit of neither
-    /// kind. A wall's surface is the level actor record's sound (0x0081C4F0).
-    /// A placeable's shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now carries (`Hit::sound`); that the first top node is the model's is `inferred`.
+    /// [`paragon_core::game::combat::projectile::struck_by_static_ray`] classifies it (0x00648B70); none where it meets
+    /// nothing or a hit of neither kind. A wall's surface is the level actor record's sound (0x0081C4F0). A placeable's
+    /// shape takes its owner object's +0x2F0 (0x005429C0), the model's sound material, which the scene's hit now
+    /// carries (`Hit::sound`); that the first top node is the model's is `inferred`.
     pub fn arrow_ray(
         &self,
         from: [f32; 3],
@@ -738,8 +745,9 @@ impl Ground {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
         };
-        // The ray's reach is unbounded: `RaycastAllRay` (0x0082E830) passes maxDist as the float at 0x00AF0D18 (0x0082E913), which
-        // is FLT_MAX (bytes ff ff 7f 7f in the exe's .rdata); the segment's end is [`REACH`] out, past any level.
+        // The ray's reach is unbounded: `RaycastAllRay` (0x0082E830) passes maxDist as the float at 0x00AF0D18
+        // (0x0082E913), which is FLT_MAX (bytes ff ff 7f 7f in the exe's .rdata); the segment's end is [`REACH`] out,
+        // past any level.
         let to: [f32; 3] = std::array::from_fn(|i| eye[i] + direction[i] * REACH);
         let props = self.0.props.lock().ok();
         let met = c
@@ -755,11 +763,11 @@ impl Ground {
         paragon_core::input::pick::raycast(met, CURSOR_HITS, true, |(hit, owner)| (*owner, hit.bits0))
     }
 
-    /// The scene's half of `World::RaycastObjectIds` (0x00648FC0 over `RaycastAllSegment`, slot 0x18): each object whose shape
-    /// the segment meets under `mask`, with how far along it (`Hit::distance`) and the object's id, one for each object (the
-    /// id appended only where `VectorIndexOf` does not find it, 0x00648FC0); level shapes carry no id and give none. The
-    /// scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the host's other half
-    /// (input/controls.rs `CreatureShapes`).
+    /// The scene's half of `World::RaycastObjectIds` (0x00648FC0 over `RaycastAllSegment`, slot 0x18): each object
+    /// whose shape the segment meets under `mask`, with how far along it (`Hit::distance`) and the object's id, one for
+    /// each object (the id appended only where `VectorIndexOf` does not find it, 0x00648FC0); level shapes carry no id
+    /// and give none. The scene's own order is PhysX's; the nearest comes first here. The creatures' shapes are the
+    /// host's other half (input/controls.rs `CreatureShapes`).
     pub fn object_ids(&self, from: [f32; 3], to: [f32; 3], mask: u32) -> Vec<(f32, u32)> {
         let Ok(c) = self.0.collision.read() else {
             return Vec::new();
@@ -779,7 +787,8 @@ impl Ground {
 
     /// What a sound's ray meets (`SoundOcclusionCache::Query` 0x00A2C700: `World::CollectRayHits` 0x00648BD0 under mask
     /// 0x1024): every shape between the two points, nearest first, each with the script object its placeable belongs to
-    /// (none for the level's). INFERRED (#169): single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene query).
+    /// (none for the level's). INFERRED (#169): single-sided faces, as [`Ground::cursor_hits`]'s ray (the same scene
+    /// query).
     ///
     /// `CollectRayHits` forwards to the current scene's slot 0x18, `PhysicsScene::RaycastAllSegment` (0x0082E420), as
     /// `RaycastObjectIds` does, and with no scene casts nothing (0x00648BD7). A segment too short for that function to
@@ -805,21 +814,22 @@ impl Ground {
             .collect()
     }
 
-    /// `CCArea::WalkLine` (0x00685920; DAOLib dev/PATHFINDING.md section 1): the segment from `from` to `to` and its two
-    /// parallels half of `radius` to either side, each tested by 0x00685790; clear only where all three are, the first
-    /// that fails ending it. RequestPath's last fallback (0x0073EEFF) gives the stamp radius max(0.6 x PersonalSpace, 0.1)
-    /// (the controller's +4: the sides about 0.3 x PersonalSpace out) and the lift
-    /// [`WALK_SEGMENT_LIFT`](paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT);
-    /// `UpdateController`'s move of a creature with no controller (0x006B6880) its appearance's radius and its height. The side offset is the flattened direction made unit
-    /// (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by 2.0 (0x004D47E0 with
-    /// 0x00AE1998).
+    /// `CCArea::WalkLine` (0x00685920; DAOLib dev/PATHFINDING.md section 1): the segment from `from` to `to` and its
+    /// two parallels half of `radius` to either side, each tested by 0x00685790; clear only where all three are, the
+    /// first that fails ending it. RequestPath's last fallback (0x0073EEFF) gives the stamp radius max(0.6 x
+    /// PersonalSpace, 0.1) (the controller's +4: the sides about 0.3 x PersonalSpace out) and the lift
+    /// [`WALK_SEGMENT_LIFT`](paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT); `UpdateController`'s move of
+    /// a creature with no controller (0x006B6880) its appearance's radius and its height. The side offset is the
+    /// flattened direction made unit (`Vector4::Normalized` 0x00451A30) turned to (-dy, dx), times `radius`, divided by
+    /// 2.0 (0x004D47E0 with 0x00AE1998).
     ///
-    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) raised by `lift`, WalkLine's fourth argument,
-    /// and climbing `clearance` at most, the area grid's (`GetGridClearance` 0x0067C950). This scene gives it its two answers:
-    /// GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0, `RaycastAllSegment`
-    /// (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's static geometry and
-    /// the placeables (a shut door's shapes; an open one's are Items only, DAOLib dev/COLLISION.md), as the eye-to-eye
-    /// ray's: any hit answers 0 and fails it, and a segment too short to cast ([`raycast_all_segment`]) meets nothing.
+    /// A segment is `CCArea::WalkSegment`'s ([`walk_segment`], 0x00685790) raised by `lift`, WalkLine's fourth
+    /// argument, and climbing `clearance` at most, the area grid's (`GetGridClearance` 0x0067C950). This scene gives it
+    /// its two answers: GroundHeight (0x00685430, [`Ground::ground_height`]) and the cast of 0x006851D0,
+    /// `RaycastAllSegment` (PhysicsScene slot 6, 0x0082E420) under the groups filter AND 0x24 (0x00828400), the level's
+    /// static geometry and the placeables (a shut door's shapes; an open one's are Items only, DAOLib
+    /// dev/COLLISION.md), as the eye-to-eye ray's: any hit answers 0 and fails it, and a segment too short to cast
+    /// ([`raycast_all_segment`]) meets nothing.
     pub fn walk_line(&self, from: Vec3, to: Vec3, radius: f32, lift: f32, clearance: f32) -> bool {
         let side = {
             let paragon_core::math::Vec3 { x, y, .. } =
@@ -844,11 +854,12 @@ impl Ground {
         })
     }
 
-    /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no area.
-    /// The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
-    /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level draws
-    /// it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an object in an area (its slot 0xA0, `CCObject::GetArea`
-    /// 0x00695CD0: the object its +0x254 names, as an area); one in none gets no room (0x00695D8E, `SetRoom(0)`).
+    /// The room a creature stands in (see the module), cast once while it stays where it is; none for an object in no
+    /// area. The ray starts the object's `GetHeight(0)` above it (`UpdateRoom` 0x00695DA5,
+    /// [`paragon_core::world::objects::get_height`]: a placeable has a model where its type names one, as the level
+    /// draws it). `CCObject::UpdateRoom` (0x00695D70) casts it only for an object in an area (its slot 0xA0,
+    /// `CCObject::GetArea` 0x00695CD0: the object its +0x254 names, as an area); one in none gets no room (0x00695D8E,
+    /// `SetRoom(0)`).
     pub fn room_of(&self, world: &paragon_core::world::World, id: u32) -> Option<i32> {
         let o = world.get(id)?;
         let place = world.place(id)?;
@@ -876,10 +887,10 @@ impl Ground {
     }
 
     /// The room of a point (as [`Ground::room_of`] casts it for a creature), uncached: for a figure with no script
-    /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id the
-    /// area's room list holds (`GetRoomById` 0x005CFAF0: the rooms, or a chunked area's chunks, its load made from the
-    /// layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk` 0x005CA100), whose
-    /// id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
+    /// object. `IAreaLayout::RoomAt` (0x005D1E00): the first hit of the ray (a placeable's shape skipped) whose room id
+    /// the area's room list holds (`GetRoomById` 0x005CFAF0: the rooms, or a chunked area's chunks, its load made from
+    /// the layout's list, whether or not a room's `.rml` was read), else the layout chunk (`GetLayoutChunk`
+    /// 0x005CA100), whose id is [`paragon_core::world::rooms::LAYOUT_CHUNK`]. Always a room.
     pub fn room_at(&self, at: [f32; 3]) -> i32 {
         let hits = self.0.collision.read().map(|c| c.room_hits(at)).unwrap_or_default();
         paragon_core::world::rooms::room_from_hits(&hits, &|room| self.0.room_masks.contains_key(&room))
@@ -895,14 +906,14 @@ impl Ground {
         self.0.chunked
     }
 
-    /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it
-    /// sees; the first in no room sees no one.
+    /// The room test of the area query (0x00685B50): the second creature stands in the first's room or one it sees; the
+    /// first in no room sees no one.
     ///
-    /// The query tests the candidate's own bits (room +0x278) against the perceiver room's visible mask (+0x288) through
-    /// 0x0067A3C0, and a candidate in no room (+0x41C null) never passes (0x00685B50). In a chunked (terrain) area every
-    /// room is a terrain chunk whose masks are all ones, so any two creatures that each stand in a chunk pass (#240); a
-    /// level whose list has no rooms has everyone in the layout chunk, whose masks are all ones too. The masks are the
-    /// ones the load built ([`paragon_core::world::rooms::build_room_masks`]).
+    /// The query tests the candidate's own bits (room +0x278) against the perceiver room's visible mask (+0x288)
+    /// through 0x0067A3C0, and a candidate in no room (+0x41C null) never passes (0x00685B50). In a chunked (terrain)
+    /// area every room is a terrain chunk whose masks are all ones, so any two creatures that each stand in a chunk
+    /// pass (#240); a level whose list has no rooms has everyone in the layout chunk, whose masks are all ones too. The
+    /// masks are the ones the load built ([`paragon_core::world::rooms::build_room_masks`]).
     pub fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         let Some(from) = self.room_of(world, a) else {
             return false;
@@ -911,8 +922,8 @@ impl Ground {
         self.seen_from(from).intersects(self.own_of(to))
     }
 
-    /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built it
-    /// ([`paragon_core::world::rooms::RoomMasks::of`]): none for a room the layout does not hold.
+    /// A room's own mask (room +0x278, the half `CRoom::SeesRoom` 0x00A285D0 tests of the room seen), as the load built
+    /// it ([`paragon_core::world::rooms::RoomMasks::of`]): none for a room the layout does not hold.
     pub fn own_of(&self, room: i32) -> paragon_core::world::rooms::RoomMask {
         paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).own
     }
@@ -924,8 +935,9 @@ impl Ground {
         paragon_core::world::rooms::RoomMasks::of(&self.0.room_masks, room).seen
     }
 
-    /// [`Ground::seen_from`] a creature's room as it stands now ([`paragon_core::world::area::creature_tree::RoomsSeen`]); no room for a creature in
-    /// none (`GetNodeMasks` 0x0067E499).
+    /// [`Ground::seen_from`] a creature's room as it stands now
+    /// ([`paragon_core::world::area::creature_tree::RoomsSeen`]); no room for a creature in none (`GetNodeMasks`
+    /// 0x0067E499).
     pub fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> paragon_core::world::rooms::RoomMask {
         self.room_of(world, id)
             .map_or_else(Default::default, |room| self.seen_from(room))
@@ -933,10 +945,10 @@ impl Ground {
 
     /// The room walk the newcomer scan asks of a hostile candidate (0x006B8540, at 0x006B88B5-0x006B88C8): where the
     /// perceiver's room number (room +0x14) differs from the candidate's (+0x150), 0x00687EC0(perceiver's room, the
-    /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between two
-    /// rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True in a chunked area (a
-    /// chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room (a level whose list has no rooms has everyone in the
-    /// layout chunk). A creature in no room is [`Ground::views`]' to refuse.
+    /// candidate's number) must pass ([`crate::world::rooms::room_test`], `blocked` saying the registered doors between
+    /// two rooms all block sight), or the candidate is skipped (unless the party's tracking has it). True in a chunked
+    /// area (a chunk's slot 0x54 is `mov al, 1`, 0x00722AE0) and in one room (a level whose list has no rooms has
+    /// everyone in the layout chunk). A creature in no room is [`Ground::views`]' to refuse.
     pub fn walks(
         &self,
         world: &paragon_core::world::World,
@@ -957,9 +969,9 @@ impl Ground {
         from == to || crate::world::rooms::room_test(&graph, blocked, from, to)
     }
 
-    /// A placeable's shapes in the scene, turned `turn` about its place, on or off, each keeping its own mask; its owner (the
-    /// script object `owner`), whether it blocks sight and its boxes ([`prop_boxes`]) are kept for the rays' owners and the
-    /// trigger report. The prop's number, none for no shapes.
+    /// A placeable's shapes in the scene, turned `turn` about its place, on or off, each keeping its own mask; its
+    /// owner (the script object `owner`), whether it blocks sight and its boxes ([`prop_boxes`]) are kept for the rays'
+    /// owners and the trigger report. The prop's number, none for no shapes.
     pub fn add_placeable(
         &self,
         owner: u32,
@@ -992,8 +1004,8 @@ impl Ground {
 
     /// Puts a placeable's shapes in the scene as `shapes` says (`CCPlaceable::SetCollisionBlocking` 0x0074D350 and a
     /// placeable's activity, [`Shapes::in_scene`] and [`Shapes::written_mask`]), in the collision scene and in what the
-    /// trigger report asks alike; `model` is its `.phy` and `.mmh`, whose physics object's groups mask a blocking door's
-    /// shapes get ([`daolib_sys::physics_object_get_groups_mask`]).
+    /// trigger report asks alike; `model` is its `.phy` and `.mmh`, whose physics object's groups mask a blocking
+    /// door's shapes get ([`daolib_sys::physics_object_get_groups_mask`]).
     pub fn apply_shapes(&self, prop: u32, shapes: Shapes, model: Option<&(Vec<u8>, Vec<u8>)>) {
         let written =
             shapes.written_mask(|| model.map_or(0, |(phy, mmh)| daolib_sys::physics_object_get_groups_mask(phy, mmh)));
@@ -1010,15 +1022,16 @@ impl Ground {
         }
     }
 
-    /// `PhysicsScene::IsStaticPhysicsLoaded` (0x0082D7E0, the scene's slot 0x94): whether the level's static physics is in
-    /// the scene.
+    /// `PhysicsScene::IsStaticPhysicsLoaded` (0x0082D7E0, the scene's slot 0x94): whether the level's static physics is
+    /// in the scene.
     pub fn is_static_physics_loaded(&self) -> bool {
         self.0.static_physics
     }
 
-    /// The trees' static actors (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0; see [`crate::render::trees::TreeActors`]),
-    /// each collision object a shape at mask 0x01001020 that the controller, the camera's pull-in (mask 0x1024) and the
-    /// walk-height rays (0x2011134) meet. The shapes added. Which scene takes them is [`attach_to_physics_scene`]'s.
+    /// The trees' static actors (`SpeedTreeInstance::CreatePhysicsActor`, 0x005313E0; see
+    /// [`crate::render::trees::TreeActors`]), each collision object a shape at mask 0x01001020 that the controller, the
+    /// camera's pull-in (mask 0x1024) and the walk-height rays (0x2011134) meet. The shapes added. Which scene takes
+    /// them is [`attach_to_physics_scene`]'s.
     pub fn add_trees(&self, trees: &[daolib_sys::TreeActor]) -> usize {
         self.0.collision.write().map_or(0, |mut c| c.add_trees(trees))
     }
@@ -1045,10 +1058,12 @@ impl Ground {
     }
 
     /// `Combat::LineOfSight`'s ray (0x0067C750 over `CCArea::LineOfSightRaised` 0x0067C610 and `CCArea::LineOfSight`
-    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask `paragon_core::game::combat::attack::line_of_sight::SightRay`'s): the closest hit under `mask` (0x24 at
-    /// a creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a placeable
-    /// that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1 m of `end` (the
-    /// target's unraised point, [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised`]). Clear with no hit.
+    /// 0x0067C3F0, DAOLib dev/COMBAT.md; its ends and mask
+    /// `paragon_core::game::combat::attack::line_of_sight::SightRay`'s): the closest hit under `mask` (0x24 at a
+    /// creature or an area transition, 4 at another placeable) between the ends as given blocks, unless it is a
+    /// placeable that is `ignore` (the target) or does not block sight (not a door or base type 8), or lies within 0.1
+    /// m of `end` (the target's unraised point,
+    /// [`paragon_core::game::combat::attack::line_of_sight::line_of_sight_raised`]). Clear with no hit.
     pub fn attack_sight(&self, from: [f32; 3], to: [f32; 3], ignore: u32, end: [f32; 3], mask: u32) -> bool {
         let Some(hit) = self.first_cast(from, to, mask) else {
             return true;
@@ -1073,11 +1088,11 @@ impl Ground {
     }
 }
 
-/// `IAreaLayout::RoomAt`'s choice (0x005D1E00) among the ray's candidate hits' room ids, in order: the first the area's room
-/// list holds (`known`'s keys; an empty list holds every hit's, see [`Ground::room_at`]), else the layout chunk.
-/// `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420): every shape under `mask` the segment from `from` to `to` meets,
-/// cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest first and
-/// at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
+/// `IAreaLayout::RoomAt`'s choice (0x005D1E00) among the ray's candidate hits' room ids, in order: the first the area's
+/// room list holds (`known`'s keys; an empty list holds every hit's, see [`Ground::room_at`]), else the layout chunk.
+/// `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420): every shape under `mask` the segment from `from` to `to`
+/// meets, cast from `from` along the segment's unit direction as far as its length (0x0082E4FD-0x0082E5CE), nearest
+/// first and at most `capacity`. A segment [`raycast_all_segment_casts`] refuses casts nothing and meets nothing
 /// (0x0082E4BD-0x0082E4C4).
 fn raycast_all_segment(
     c: &Collision,
@@ -1135,9 +1150,8 @@ fn room_visibility(install: &Index, layout: &daolib_sys::LevelLayout) -> RoomLis
     (sees, connects)
 }
 
-/// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene
-/// is new (an area entered). Read over the rules (the hero's area, the placeables); the scene is written through its own
-/// lock.
+/// Each placeable's shapes in the scene, a door's switched by its state. All again where the scene is new (an area
+/// entered). Read over the rules (the hero's area, the placeables); the scene is written through its own lock.
 pub(crate) fn placeable_shapes(
     world: &World,
     install: Res<crate::world::level::Install>,
@@ -1342,18 +1356,18 @@ pub(crate) fn model_shapes(install: &Index, model: &str) -> Option<(Vec<u8>, Vec
     Some((phy, install.read(&format!("{model}.mmh")).unwrap_or_default()))
 }
 
-/// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte +0x638)
-/// a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
+/// `CCPlaceable::BlocksSight` (0x0067A670) of a placeable of `appearance`: its `placeable_types.BaseType` (the byte
+/// +0x638) a door's or 8 ([`paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight`]).
 pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
     paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(paragon_data::placeable_types::base_type(
         install, appearance,
     ))
 }
 
-/// A placeable's boxes as its actors hold them ([`PropBox`]): each box shape of its `.phy` (`daolib_sys::physics_shapes`), in
-/// the frame of the `.mmh` node of its name ([`node_frame`]; none without the model), following that node where its actor
-/// is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of `MMHNodeCollisionObjType` 1), as the collision
-/// scene's `add_prop` takes the same shapes.
+/// A placeable's boxes as its actors hold them ([`PropBox`]): each box shape of its `.phy`
+/// (`daolib_sys::physics_shapes`), in the frame of the `.mmh` node of its name ([`node_frame`]; none without the
+/// model), following that node where its actor is kinematic (`kinematic`, the collision scene's `prop_nodes`: a cobj of
+/// `MMHNodeCollisionObjType` 1), as the collision scene's `add_prop` takes the same shapes.
 fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
     let model = if mmh.is_empty() {
         None
@@ -1377,8 +1391,8 @@ fn prop_boxes(phy: &[u8], mmh: &[u8], kinematic: &[String]) -> Vec<PropBox> {
 }
 
 /// A model node's rest pose in its model: the first node of the name in the file's order, its parents' rotations and
-/// translations composed from the top down, unscaled, as the engine poses its actor (DAOLib's `ShapesOf` with the model,
-/// dev/COLLISION.md section 2); none for a name the model lacks.
+/// translations composed from the top down, unscaled, as the engine poses its actor (DAOLib's `ShapesOf` with the
+/// model, dev/COLLISION.md section 2); none for a name the model lacks.
 fn node_frame(model: &paragon_formats::model::Hierarchy, name: &str) -> Affine3A {
     let Some(mut at) = model.nodes.iter().position(|n| n.name == name) else {
         return Affine3A::IDENTITY;
@@ -1409,10 +1423,10 @@ mod tests {
     use paragon_core::world::rooms::{LAYOUT_CHUNK, RoomMask};
     use paragon_core::world::state::object::ObjectType;
 
-    /// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's static
-    /// physics in it or not (`IsStaticPhysicsLoaded` 0x0082D7E0, `LoadEnvStatPhys` 0x00822B10 returning at 0x00822B4E):
-    /// the walk asks it only where the static physics is, the rays whatever it holds, and an empty one meets nothing, no
-    /// pull-in sweep, pick or occlusion ray.
+    /// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's
+    /// static physics in it or not (`IsStaticPhysicsLoaded` 0x0082D7E0, `LoadEnvStatPhys` 0x00822B10 returning at
+    /// 0x00822B4E): the walk asks it only where the static physics is, the rays whatever it holds, and an empty one
+    /// meets nothing, no pull-in sweep, pick or occlusion ray.
     #[test]
     fn every_area_has_one_scene_the_walk_asks_only_with_static_physics() {
         let with = tree_scene(true);
@@ -1498,8 +1512,8 @@ mod tests {
         assert!(!attach_to_physics_scene(None, &one_tree()));
     }
 
-    /// 0x00531EAD to 0x00531EB1: a scene whose static physics is loaded (slot 0x94) takes no tree actor; false is answered
-    /// and the scene is as it was.
+    /// 0x00531EAD to 0x00531EB1: a scene whose static physics is loaded (slot 0x94) takes no tree actor; false is
+    /// answered and the scene is as it was.
     #[test]
     fn attach_to_physics_scene_makes_no_actor_where_static_physics_is_loaded() {
         let scene = tree_scene(true);
@@ -1511,8 +1525,8 @@ mod tests {
         );
     }
 
-    /// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0) and
-    /// true is answered; the tree's shape is then met by the scene's rays.
+    /// 0x00531EB3 to 0x00531F09: a scene without static physics gets the tree's actor (`CreatePhysicsActor` 0x005313E0)
+    /// and true is answered; the tree's shape is then met by the scene's rays.
     #[test]
     fn attach_to_physics_scene_makes_the_actor_where_no_static_physics_is_loaded() {
         let scene = tree_scene(false);
@@ -1525,8 +1539,8 @@ mod tests {
         );
     }
 
-    /// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static physics
-    /// and taken by one without, in either order.
+    /// The test at 0x00531EAF is of the scene, not of the tree: the same trees are refused by a scene with static
+    /// physics and taken by one without, in either order.
     #[test]
     fn attach_to_physics_scene_goes_by_the_scene_not_the_trees() {
         let trees = one_tree();
@@ -1573,8 +1587,9 @@ mod tests {
     /// Fixture: the prop's object id.
     const PROP: u32 = 7;
 
-    /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with the creatures-excluded flag: a placeable's shape (group 0x4 is in
-    /// mask 0x2011124) blocks the ray, with both ends lifted by 0.500001 (0x0067D030), and nothing blocks an empty scene.
+    /// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 with the creatures-excluded flag: a placeable's shape (group 0x4
+    /// is in mask 0x2011124) blocks the ray, with both ends lifted by 0.500001 (0x0067D030), and nothing blocks an
+    /// empty scene.
     #[test]
     fn is_segment_clear_except_mover_with_creatures_excluded_stops_at_a_shape() {
         let Some(install) = crate::test_support::install() else {
@@ -1593,8 +1608,8 @@ mod tests {
     /// Fixture: how far to either side of the box a lift test's segment runs along x.
     const ACROSS: f32 = 5.0;
 
-    /// 0x0067D022..0x0067D034: both ends are raised by 0.500001 (0xB0DAA0) before the cast. A segment that passes under the
-    /// box only as given meets it once raised; one that crosses the box's top only as given clears it once raised.
+    /// 0x0067D022..0x0067D034: both ends are raised by 0.500001 (0xB0DAA0) before the cast. A segment that passes under
+    /// the box only as given meets it once raised; one that crosses the box's top only as given clears it once raised.
     #[test]
     fn is_segment_clear_except_mover_lifts_both_ends() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
@@ -1615,9 +1630,9 @@ mod tests {
     /// Fixture: the creature controllers' group, the hit flag 0x10 that 0x0067D0C4 tests.
     const CREATURE_GROUP: u32 = 0x10;
 
-    /// 0x0067CFF0 and 0x0067D03A: the creatures-excluded flag casts under 0x2011124, the flag clear under 0x2011134. The two
-    /// differ by the creature controllers' group alone, so with the flag set no controller can be the hit, and a
-    /// placeable's shape (group 0x4) is met under either mask.
+    /// 0x0067CFF0 and 0x0067D03A: the creatures-excluded flag casts under 0x2011124, the flag clear under 0x2011134.
+    /// The two differ by the creature controllers' group alone, so with the flag set no controller can be the hit, and
+    /// a placeable's shape (group 0x4) is met under either mask.
     #[test]
     fn is_segment_clear_except_mover_masks_differ_by_the_creature_group() {
         assert_eq!(SAFE_FLAG_MASK, 0x0201_1124);
@@ -1725,9 +1740,10 @@ mod tests {
         assert_eq!(first(&g), None);
     }
 
-    /// `CCArea::IsSegmentClear` (0x0067C530) and `LineOfSight` (0x0067C3F0) in a level with no static physics: the area's
-    /// scene (`CreateScene` 0x0040AE60 at 0x006892AE) holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
-    /// returns at 0x00822B4E, 0x00822B79), so the 0x24 ray is blocked by a placeable there and by nothing else.
+    /// `CCArea::IsSegmentClear` (0x0067C530) and `LineOfSight` (0x0067C3F0) in a level with no static physics: the
+    /// area's scene (`CreateScene` 0x0040AE60 at 0x006892AE) holds the placeables' shapes alone (`LoadEnvStatPhys`
+    /// 0x00822B10 returns at 0x00822B4E, 0x00822B79), so the 0x24 ray is blocked by a placeable there and by nothing
+    /// else.
     #[test]
     fn a_level_with_no_static_physics_is_seen_through_but_for_its_placeables() {
         let Some(install) = crate::test_support::install() else {
@@ -1813,8 +1829,9 @@ mod tests {
         }
     }
 
-    /// #240: in a chunked area every chunk's masks are all ones (0x005C8EFE), so a creature in one chunk views a creature
-    /// in any other, though a chunk's `.rml` lists no room it sees; one in no room (out of every area) is not viewed.
+    /// #240: in a chunked area every chunk's masks are all ones (0x005C8EFE), so a creature in one chunk views a
+    /// creature in any other, though a chunk's `.rml` lists no room it sees; one in no room (out of every area) is not
+    /// viewed.
     #[test]
     fn a_chunk_views_every_chunk() {
         let (mut w, a, b) = two();
@@ -1882,8 +1899,8 @@ mod tests {
         assert!(!g.seen_from(1101).intersects(g.own_of(1103)), "1103 is not listed");
     }
 
-    /// A slot with no room is skipped (0x005C881B): a room the layout does not hold has no masks, so it sees no room and
-    /// no room sees it.
+    /// A slot with no room is skipped (0x005C881B): a room the layout does not hold has no masks, so it sees no room
+    /// and no room sees it.
     #[test]
     fn build_room_masks_skips_a_room_the_layout_lacks() {
         let g = scene_of(false, &[(1101, &[1200]), (1103, &[])]);
@@ -1978,16 +1995,18 @@ mod tests {
 
     #[test]
     fn creatures_over_no_room_share_the_layout_chunk() {
-        // An empty scene puts no creature over a room's geometry: `IAreaLayout::RoomAt` (0x005D1E00) answers the layout chunk
-        // for both (`GetLayoutChunk` 0x005CA100), so each is in the other's room (the same chunk) and has one at all.
+        // An empty scene puts no creature over a room's geometry: `IAreaLayout::RoomAt` (0x005D1E00) answers the layout
+        // chunk for both (`GetLayoutChunk` 0x005CA100), so each is in the other's room (the same chunk) and has one at
+        // all.
         let (w, a, b) = two();
         let ground = scene(&[(1101, &[1102])]);
         assert_eq!(ground.room_of(&w, a), Some(LAYOUT_CHUNK));
         assert!(ground.views(&w, a, b));
     }
 
-    /// `CRoom::SeesRoom` 0x00A285D0 tests the seen room's own bit (+0x278) against the viewer room's seen half (+0x288):
-    /// a room on the viewer's list that the layout gives no index has no bit, so it is not viewed though listed.
+    /// `CRoom::SeesRoom` 0x00A285D0 tests the seen room's own bit (+0x278) against the viewer room's seen half
+    /// (+0x288): a room on the viewer's list that the layout gives no index has no bit, so it is not viewed though
+    /// listed.
     #[test]
     fn a_listed_room_is_viewed_by_its_own_bit() {
         let (w, a, b) = two();
@@ -2012,8 +2031,8 @@ mod tests {
         assert_eq!(g.own_of(chunk), RoomMask::ALL);
     }
 
-    /// A room the layout gives no index has no own bit (`RoomMask::SetOwn` 0x0067B890 of -1): no room views a creature in
-    /// it, not even a creature in the same room.
+    /// A room the layout gives no index has no own bit (`RoomMask::SetOwn` 0x0067B890 of -1): no room views a creature
+    /// in it, not even a creature in the same room.
     #[test]
     fn a_room_with_no_index_is_viewed_by_no_one() {
         let (w, a, b) = two();
@@ -2026,7 +2045,8 @@ mod tests {
     }
 
     /// `IRoomLayout::BuildVisibilityMasks` 0x00A28FC0 with no layout (0x00A28FC3 to 0x00A29097) writes -1 over both
-    /// halves: a terrain chunk, the layout chunk and a level with no room list see every room and are seen by every one.
+    /// halves: a terrain chunk, the layout chunk and a level with no room list see every room and are seen by every
+    /// one.
     #[test]
     fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
         let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
@@ -2099,8 +2119,9 @@ mod tests {
         assert!(g.seen_from(1103).intersects(g.own_of(1101)));
     }
 
-    /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m
-    /// a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five more.
+    /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped
+    /// 0.1 m a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five
+    /// more.
     fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<Controller>) -> [f32; 3] {
         let Some(capsule) = capsule else {
             return [to[0], to[1], ground.walk_height(at, to)];
@@ -2173,8 +2194,8 @@ mod tests {
 
     /// The Circle tower's first floor stair (lak303d, bhm100ar_tower_level_1), walked up by an elf hero in the game
     /// (Eluvian, 2026-10-23: an `order` move from (4, 3) to the landing, the position polled; every 12th sample here):
-    /// a hero's controller walked to the same points keeps to the game's xy and z within centimetres (#72). The ray alone
-    /// was 2.6 cm off on average along this walk.
+    /// a hero's controller walked to the same points keeps to the game's xy and z within centimetres (#72). The ray
+    /// alone was 2.6 cm off on average along this walk.
     #[test]
     fn a_hero_climbs_the_tower_stair_as_the_game_has_it() {
         let Some(ground) = crate::test_support::shared_ground("lak303d") else {
@@ -2216,8 +2237,8 @@ mod tests {
         assert!(mean < 0.03, "mean |dz| {mean}");
     }
 
-    /// The Circle tower's first floor (lak303d) is closed by walls: a hero's controller ordered 30 m away along each axis
-    /// from the foot of the stair stops inside it, its capsule clear of every shape there (#72).
+    /// The Circle tower's first floor (lak303d) is closed by walls: a hero's controller ordered 30 m away along each
+    /// axis from the foot of the stair stops inside it, its capsule clear of every shape there (#72).
     #[test]
     fn the_tower_walls_stop_a_walker() {
         let Some(ground) = crate::test_support::shared_ground("lak303d") else {
@@ -2256,8 +2277,8 @@ mod tests {
         );
     }
 
-    /// WalkLine (0x00685920, #266): the lines from the foot of the Circle tower's first stair 30 m out along each axis meet
-    /// the tower's walls; a short line across the floor there meets nothing.
+    /// WalkLine (0x00685920, #266): the lines from the foot of the Circle tower's first stair 30 m out along each axis
+    /// meet the tower's walls; a short line across the floor there meets nothing.
     #[test]
     fn the_physics_walk_line_is_stopped_by_walls() {
         let Some(install) = crate::test_support::install() else {
@@ -2284,9 +2305,9 @@ mod tests {
         g
     }
 
-    /// `Vector3::DivideScalar` (0x004D47E0) by WalkLine's 2.0 (0x00AE1998) multiplies by the float reciprocal 0.5, exactly
-    /// a half: the side lines run exactly `radius` / 2 to either side, so a post there blocks the walk and one just beyond
-    /// it, or at the whole radius, does not.
+    /// `Vector3::DivideScalar` (0x004D47E0) by WalkLine's 2.0 (0x00AE1998) multiplies by the float reciprocal 0.5,
+    /// exactly a half: the side lines run exactly `radius` / 2 to either side, so a post there blocks the walk and one
+    /// just beyond it, or at the whole radius, does not.
     #[test]
     fn divide_scalar_puts_walk_lines_sides_half_the_radius_out() {
         let (from, to) = (Vec3::ZERO, Vec3::new(0.0, 20.0, 0.0));
@@ -2299,8 +2320,9 @@ mod tests {
         assert!(walks(1.0), "at the whole radius");
     }
 
-    /// 0x004D47E0 scales x, y and z each by the same reciprocal: the side offset keeps the unit perpendicular's direction,
-    /// its length the radius halved, on a diagonal as on an axis; only the three lines are tested, nothing between them.
+    /// 0x004D47E0 scales x, y and z each by the same reciprocal: the side offset keeps the unit perpendicular's
+    /// direction, its length the radius halved, on a diagonal as on an axis; only the three lines are tested, nothing
+    /// between them.
     #[test]
     fn divide_scalar_keeps_the_side_offsets_direction() {
         let (from, to) = (Vec3::ZERO, Vec3::new(10.0, 10.0, 0.0));
@@ -2362,10 +2384,10 @@ mod tests {
     }
 
     /// A walk recorded in the game (Eluvian's `creature` position polled while an `order` move runs; a JSON list of
-    /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and the
-    /// z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level, and
-    /// `PARAGON_TRACK_CAPSULE` "height,personal space" the creature's (an active party member's floors applied by the
-    /// caller). Prints the worst and the mean differences.
+    /// [seconds, x, y, z]) walked again here over the same xy from the same first z, by the ray and by a capsule, and
+    /// the z of each compared with the game's (#72). `PARAGON_TRACK` names the file, `PARAGON_TRACK_LEVEL` the level,
+    /// and `PARAGON_TRACK_CAPSULE` "height,personal space" the creature's (an active party member's floors applied by
+    /// the caller). Prints the worst and the mean differences.
     #[test]
     #[ignore = "a comparison with a recording of the game"]
     fn a_recorded_walk_again() {
@@ -2419,9 +2441,10 @@ mod tests {
         }
     }
 
-    /// #288's cost, measured (ignored: a timing, run by hand with --ignored --nocapture): a controller move in Denerim's
-    /// market with its placeables in, steady, right after the controller scene is dropped (a rebuild of every level
-    /// mesh actor and solid), and right after a kinematic node's pose changes (a pressure plate's idle bobbing it).
+    /// #288's cost, measured (ignored: a timing, run by hand with --ignored --nocapture): a controller move in
+    /// Denerim's market with its placeables in, steady, right after the controller scene is dropped (a rebuild of every
+    /// level mesh actor and solid), and right after a kinematic node's pose changes (a pressure plate's idle bobbing
+    /// it).
     #[test]
     #[ignore]
     fn controller_move_after_a_reset_and_after_a_node_pose() {
@@ -2508,8 +2531,8 @@ mod tests {
     /// The foot of the Circle tower's first stair (lak303d), on its floor.
     const TOWER_FLOOR: [f32; 2] = [4.017, 3.053];
 
-    /// The Circle tower's first floor, its own scene (a room once cast is kept by the scene, so a test that casts reads its
-    /// own); none where the game is not installed.
+    /// The Circle tower's first floor, its own scene (a room once cast is kept by the scene, so a test that casts reads
+    /// its own); none where the game is not installed.
     fn tower() -> Option<(Arc<Index>, Ground)> {
         let install = crate::test_support::install()?;
         let ground = Ground::read(&install, "lak303d");
@@ -2544,8 +2567,8 @@ mod tests {
         paragon_core::world::objects::get_height(w, &data, id, true)
     }
 
-    /// A z at the tower's floor spot where the room a point there finds differs from the one a point `h` above it finds:
-    /// under the floor, where only the raised point is over it.
+    /// A z at the tower's floor spot where the room a point there finds differs from the one a point `h` above it
+    /// finds: under the floor, where only the raised point is over it.
     fn where_a_raise_of(g: &Ground, h: f32) -> f32 {
         let [x, y] = TOWER_FLOOR;
         let floor = g.height([x, y, 1.0]);
@@ -2555,9 +2578,9 @@ mod tests {
             .expect("a z under the floor where the raise changes the room")
     }
 
-    /// `CCObject::UpdateRoom` 0x00695D8C: an object `GetArea` (0x00695CD0) finds no area for (its area id naming nothing, the
-    /// module or an object that is not an area) is given no room (`SetRoom(0)` at 0x00695DD0); one in an area is given the
-    /// one `RoomAt` finds, here the layout chunk an empty scene answers.
+    /// `CCObject::UpdateRoom` 0x00695D8C: an object `GetArea` (0x00695CD0) finds no area for (its area id naming
+    /// nothing, the module or an object that is not an area) is given no room (`SetRoom(0)` at 0x00695DD0); one in an
+    /// area is given the one `RoomAt` finds, here the layout chunk an empty scene answers.
     #[test]
     fn update_room_gives_no_room_to_an_object_in_no_area() {
         let (mut w, a, _) = two();
@@ -2576,8 +2599,8 @@ mod tests {
         }
     }
 
-    /// 0x00695DCD: the area is asked each time, before any room kept for the place: an object that stays where it is but
-    /// leaves its area has no room any more, and has one again once back in it.
+    /// 0x00695DCD: the area is asked each time, before any room kept for the place: an object that stays where it is
+    /// but leaves its area has no room any more, and has one again once back in it.
     #[test]
     fn update_room_drops_the_room_of_an_object_that_leaves_its_area_where_it_stands() {
         let (mut w, a, _) = two();
@@ -2590,9 +2613,9 @@ mod tests {
         assert_eq!(g.room_of(&w, a), Some(LAYOUT_CHUNK));
     }
 
-    /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An object
-    /// with no height (a waypoint, `CCObject::GetHeight` 0x0069A030) on the tower's floor is in the room a point there finds,
-    /// and moved 30 m along x, in the room of that point.
+    /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An
+    /// object with no height (a waypoint, `CCObject::GetHeight` 0x0069A030) on the tower's floor is in the room a point
+    /// there finds, and moved 30 m along x, in the room of that point.
     #[test]
     fn update_room_finds_the_room_at_the_objects_own_x_and_y() {
         let Some((_, g)) = tower() else { return };
@@ -2612,11 +2635,11 @@ mod tests {
         assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(away)));
     }
 
-    /// 0x00695DA5-0x00695DBB: the point is raised by the object's `GetHeight(0)`, by class: a creature's appearance height
-    /// (`CCCreature::GetHeight` 0x006A1A30); nothing for a waypoint (`CCObject::GetHeight` 0x0069A030) or a placeable with no
-    /// model (`CCPlaceable::GetHeight` 0x00750F80, its +0x6C8 never set). Under the tower's floor, where a raise of the
-    /// creature's height lifts the point over it, the creature is in the raised point's room and the others in the
-    /// unraised one's.
+    /// 0x00695DA5-0x00695DBB: the point is raised by the object's `GetHeight(0)`, by class: a creature's appearance
+    /// height (`CCCreature::GetHeight` 0x006A1A30); nothing for a waypoint (`CCObject::GetHeight` 0x0069A030) or a
+    /// placeable with no model (`CCPlaceable::GetHeight` 0x00750F80, its +0x6C8 never set). Under the tower's floor,
+    /// where a raise of the creature's height lifts the point over it, the creature is in the raised point's room and
+    /// the others in the unraised one's.
     #[test]
     fn update_room_raises_the_point_by_the_objects_height() {
         let Some((install, g)) = tower() else { return };
@@ -2648,9 +2671,9 @@ mod tests {
         );
     }
 
-    /// `SetRoom` (0x00695D10, at 0x00695DD0) is given the room of where the object stands at the call: a creature on the
-    /// tower's floor, moved under it (where its raise no longer reaches the floor's room), then back, is given each place's
-    /// room in turn, not the one it had.
+    /// `SetRoom` (0x00695D10, at 0x00695DD0) is given the room of where the object stands at the call: a creature on
+    /// the tower's floor, moved under it (where its raise no longer reaches the floor's room), then back, is given each
+    /// place's room in turn, not the one it had.
     #[test]
     fn update_room_follows_the_object_where_it_moves() {
         let Some((install, g)) = tower() else { return };
@@ -2684,9 +2707,9 @@ mod tests {
         assert_eq!(g.room_of(&w, a), room, "moved within the same room");
     }
 
-    /// `CCPlaceable::Update` (0x0074DA40) calls `UpdateRoom` (0x00695D70, at 0x0074DA64) only while the placeable has no room
-    /// (+0x150 == -1, the JNZ at 0x0074DA60 skips it): a placeable with none is given the room of where it stands, here the
-    /// layout chunk an empty scene answers, and asked again where it stands it keeps that room.
+    /// `CCPlaceable::Update` (0x0074DA40) calls `UpdateRoom` (0x00695D70, at 0x0074DA64) only while the placeable has
+    /// no room (+0x150 == -1, the JNZ at 0x0074DA60 skips it): a placeable with none is given the room of where it
+    /// stands, here the layout chunk an empty scene answers, and asked again where it stands it keeps that room.
     #[test]
     fn update_0x0074da40_a_placeable_with_no_room_is_given_one_and_keeps_it() {
         let (mut w, a, _) = two();
@@ -2706,8 +2729,8 @@ mod tests {
     const GFF_U8: u32 = 0;
     const GFF_U32: u32 = 4;
     const GFF_VECTOR3: u32 = 10;
-    /// The `.phy` fields DAOLib's `ShapesOf` reads (dao/core/Collision.cpp): a node's children, a shape's type, position,
-    /// Placeables flag and type struct, a box's half-extents.
+    /// The `.phy` fields DAOLib's `ShapesOf` reads (dao/core/Collision.cpp): a node's children, a shape's type,
+    /// position, Placeables flag and type struct, a box's half-extents.
     const PHY_CHILDREN: u32 = 6999;
     const PHY_SHAPE_TYPE: u32 = 6058;
     const PHY_SHAPE_POSITION: u32 = 6061;
@@ -2915,8 +2938,8 @@ mod tests {
         assert!(near(ground_z(&roofed, 0.5), -2.0));
     }
 
-    /// 0x006855B5-0x006856B3: ray 2, from 100 m up under 0x24 in every area, takes of its hits the one whose z is nearest
-    /// the input z: from 0 the floor at -2 over the one at 5, from 3 the one at 5 over the one at -2.
+    /// 0x006855B5-0x006856B3: ray 2, from 100 m up under 0x24 in every area, takes of its hits the one whose z is
+    /// nearest the input z: from 0 the floor at -2 over the one at 5, from 3 the one at 5 over the one at -2.
     #[test]
     fn ground_height_0x00685430_ray_2_takes_the_hit_nearest_the_input_z() {
         assert_eq!(RAY2_LIFT, 100.0);
@@ -2945,7 +2968,8 @@ mod tests {
         assert_eq!(ground_z(&floors(true, &[(0.0, nonwalkable)]), 0.0), None);
     }
 
-    /// 0x0068571D-0x0068576D: a ground hit answers its point's z and its normal (a box's top face: up), not the input z.
+    /// 0x0068571D-0x0068576D: a ground hit answers its point's z and its normal (a box's top face: up), not the input
+    /// z.
     #[test]
     fn ground_height_0x00685430_a_hit_gives_its_z_and_normal() {
         let g = floors(false, &[(1.0, WALKABLE)]);
@@ -2968,8 +2992,8 @@ mod tests {
         assert_eq!(g.height([5.0, 0.0, 4.0]), 4.0);
     }
 
-    /// Ray 1 starts `LIFT` (3 m, 0x00AF0C38) above the point: a walkable floor whose top is more than 3 m above is not met
-    /// by it, and ray 2 (100 m up) brings a creature below that ground back onto it; one within 3 m is ray 1's.
+    /// Ray 1 starts `LIFT` (3 m, 0x00AF0C38) above the point: a walkable floor whose top is more than 3 m above is not
+    /// met by it, and ray 2 (100 m up) brings a creature below that ground back onto it; one within 3 m is ray 1's.
     #[test]
     fn ground_height_0x00685430_ray_1_starts_3_m_up() {
         assert_eq!(LIFT, 3.0);
@@ -2990,17 +3014,17 @@ mod tests {
     /// Fixture: a lower box's centre height.
     const BOX_LOW: f32 = 1.0;
 
-    /// `Actor::TraceGroundHeight` (0x007D8EB0, `GetPhysicsScene` null, JNZ at 0x007D8EF1): a scene with nothing in it gives no
-    /// height.
+    /// `Actor::TraceGroundHeight` (0x007D8EB0, `GetPhysicsScene` null, JNZ at 0x007D8EF1): a scene with nothing in it
+    /// gives no height.
     #[test]
     fn trace_ground_height_0x007d8eb0_an_empty_scene_gives_none() {
         assert_eq!(scene(&[]).trace_ground_height([0.0, 0.0, 0.0], 2.0), None);
         assert_eq!(Ground::empty().trace_ground_height([0.0, 0.0, 0.0], 100.0), None);
     }
 
-    /// 0x007D8F2D..0x007D8F54: the ray starts `range` above the point, at its x and y, and goes straight down under mask
-    /// 0x24: a box above the start is not met, one below it is, at its top; the highest of two is the height; a box off to
-    /// the side is not met.
+    /// 0x007D8F2D..0x007D8F54: the ray starts `range` above the point, at its x and y, and goes straight down under
+    /// mask 0x24: a box above the start is not met, one below it is, at its top; the highest of two is the height; a
+    /// box off to the side is not met.
     #[test]
     fn trace_ground_height_0x007d8eb0_casts_down_from_range_above_the_point() {
         let g = boxes_at(&[(OWNER, [0.0, 0.0, BOX_HIGH])]);
@@ -3020,8 +3044,8 @@ mod tests {
         assert!((highest - top).abs() < 1e-3, "{highest}");
     }
 
-    /// `CastCursorRay` 0x0070B590 calls `World::Raycast` with mask 0x2607 (0x0070B664) and the selection flag 1 (0x0070B662),
-    /// which ORs in the selection group: a placeable's shape (group 0x4) is met.
+    /// `CastCursorRay` 0x0070B590 calls `World::Raycast` with mask 0x2607 (0x0070B664) and the selection flag 1
+    /// (0x0070B662), which ORs in the selection group: a placeable's shape (group 0x4) is met.
     #[test]
     fn cast_cursor_ray_0x0070b590_casts_under_mask_0x2607_and_the_selection_group() {
         assert_eq!(CURSOR_MASK, 0x2607 | SELECTION);
@@ -3038,8 +3062,8 @@ mod tests {
     /// Fixture: the spacing of the boxes along the ray.
     const SPACING: f32 = 2.0;
 
-    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` room for 0x20 hits (PUSH 0x20 at 0x0070B673): more shapes on the
-    /// ray than that give 32 hits.
+    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` room for 0x20 hits (PUSH 0x20 at 0x0070B673): more shapes on
+    /// the ray than that give 32 hits.
     #[test]
     fn cast_cursor_ray_0x0070b590_keeps_at_most_32_hits() {
         let placed: Vec<(u32, [f32; 3])> = (0..MANY_BOXES)
@@ -3062,8 +3086,8 @@ mod tests {
         assert!(hits.windows(2).all(|w| w[0].0.distance <= w[1].0.distance));
     }
 
-    /// `World::Raycast` (0x006497A0) keeps one hit for each object (0x006498A0..0x006498D8): a placeable of two boxes on the
-    /// ray gives one hit, its nearer.
+    /// `World::Raycast` (0x006497A0) keeps one hit for each object (0x006498A0..0x006498D8): a placeable of two boxes
+    /// on the ray gives one hit, its nearer.
     #[test]
     fn cast_cursor_ray_0x0070b590_keeps_one_hit_for_each_object() {
         let g = scene(&[]);
@@ -3089,8 +3113,8 @@ mod tests {
     /// Fixture: a distance past any camera's far plane.
     const BEYOND_FAR: f32 = 5000.0;
 
-    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` an origin and a direction only (0x0070B669..0x0070B66E): what lies
-    /// past the far point is met, and what lies behind the origin is not.
+    /// `CastCursorRay` 0x0070B590 hands `World::Raycast` an origin and a direction only (0x0070B669..0x0070B66E): what
+    /// lies past the far point is met, and what lies behind the origin is not.
     #[test]
     fn cast_cursor_ray_0x0070b590_runs_on_past_the_far_plane_and_not_behind_its_origin() {
         let far = boxes_at(&[(OWNER, [BEYOND_FAR, 0.0, 0.0])]);
@@ -3183,9 +3207,9 @@ mod tests {
         assert_eq!(met.iter().map(|(_, id)| *id).collect::<Vec<_>>(), [OWNER]);
     }
 
-    /// 0x0082E420 casts from the start along the unit direction (0x004D47E0 by the length) as far as the length (pushed at
-    /// 0x0082E5BA): a box between the ends is met at its distance from the start, one beyond the end is not, and a segment
-    /// stopping short of a box meets nothing.
+    /// 0x0082E420 casts from the start along the unit direction (0x004D47E0 by the length) as far as the length (pushed
+    /// at 0x0082E5BA): a box between the ends is met at its distance from the start, one beyond the end is not, and a
+    /// segment stopping short of a box meets nothing.
     #[test]
     fn raycast_all_segment_meets_what_lies_between_its_ends_and_nothing_beyond() {
         let g = boxes_at(&[(1, [0.0; 3]), (2, [5.0, 0.0, 0.0])]);
@@ -3203,8 +3227,8 @@ mod tests {
         assert_eq!(ids, [1, 2], "a longer segment reaches the second");
     }
 
-    /// 0x0082E594: the mask is the groups filter of the scene's raycast (0x0082E5CE): a placeable's box on the segment is met
-    /// under a mask holding its group, and not under one without it.
+    /// 0x0082E594: the mask is the groups filter of the scene's raycast (0x0082E5CE): a placeable's box on the segment
+    /// is met under a mask holding its group, and not under one without it.
     #[test]
     fn raycast_all_segment_meets_only_shapes_in_the_mask() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
@@ -3216,8 +3240,8 @@ mod tests {
     /// Fixture: how far along x a walk test's line runs to either side of the origin.
     const WALK_REACH: f32 = 5.0;
 
-    /// The walk line along x from -`WALK_REACH` to `WALK_REACH` at z 0, with no side lines and no clearance, in a scene of
-    /// one box centred at `at`.
+    /// The walk line along x from -`WALK_REACH` to `WALK_REACH` at z 0, with no side lines and no clearance, in a scene
+    /// of one box centred at `at`.
     fn walks_past(at: [f32; 3]) -> bool {
         let g = boxes_at(&[(OWNER, at)]);
         g.walk_line(
@@ -3229,8 +3253,8 @@ mod tests {
         )
     }
 
-    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: a shape the segment meets answers 0 (0x006853E2), and the walk line fails.
-    /// The box straddles the line's height, which is the walk's lift of 0.5 over z 0.
+    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: a shape the segment meets answers 0 (0x006853E2), and the walk line
+    /// fails. The box straddles the line's height, which is the walk's lift of 0.5 over z 0.
     #[test]
     fn raycast_all_segment_walk_answers_0_on_any_hit() {
         assert!(!walks_past([0.0, 0.0, HALF_EXTENT]));
@@ -3250,7 +3274,8 @@ mod tests {
         assert!(walks_past([0.0, 4.0 * HALF_EXTENT, HALF_EXTENT]), "beside the box");
     }
 
-    /// 0x00685247: the cast's mask is 0x24, so a placeable's box (group 0x4) blocks the walk line, as the level's statics do.
+    /// 0x00685247: the cast's mask is 0x24, so a placeable's box (group 0x4) blocks the walk line, as the level's
+    /// statics do.
     #[test]
     fn raycast_all_segment_walk_casts_under_mask_0x24() {
         assert_eq!(SIGHT_MASK, 0x24);
@@ -3272,9 +3297,9 @@ mod tests {
         );
     }
 
-    /// The centre walk line (no side lines) along x from (-`WALK_REACH`, 0, 0) to (`WALK_REACH`, 0, 0) with `clearance`, in a
-    /// scene of the placeable boxes centred at `floors` (ground: walkable) and thin posts at x = 0, y = 0 whose feet stand
-    /// at each z of `posts` (trees: Nonwalkable, never ground, but met by the walk's mask 0x24).
+    /// The centre walk line (no side lines) along x from (-`WALK_REACH`, 0, 0) to (`WALK_REACH`, 0, 0) with
+    /// `clearance`, in a scene of the placeable boxes centred at `floors` (ground: walkable) and thin posts at x = 0, y
+    /// = 0 whose feet stand at each z of `posts` (trees: Nonwalkable, never ground, but met by the walk's mask 0x24).
     fn walks_over(floors: &[[f32; 3]], posts: &[f32], clearance: f32) -> bool {
         let g = boxes_at(&floors.iter().map(|&at| (OWNER, at)).collect::<Vec<_>>());
         for &z in posts {
@@ -3289,9 +3314,9 @@ mod tests {
         )
     }
 
-    /// 0x006857F4..0x0068580E: the segment starts at the start raised by the lift. With no ground under the end the line is
-    /// flat at z 0 + lift: a post reaching just over that height, or standing just under it, blocks it; one ending just
-    /// below it, or starting just above, does not.
+    /// 0x006857F4..0x0068580E: the segment starts at the start raised by the lift. With no ground under the end the
+    /// line is flat at z 0 + lift: a post reaching just over that height, or standing just under it, blocks it; one
+    /// ending just below it, or starting just above, does not.
     #[test]
     fn walk_segment_raises_the_start_by_the_lift() {
         let h = WALK_SEGMENT_LIFT;
@@ -3307,9 +3332,9 @@ mod tests {
         assert!(walks_over(&[], &[h + 0.05], 0.0), "foot just above the lift");
     }
 
-    /// 0x00685821..0x0068583A: where GroundHeight meets nothing under the end, the end is the end's own z plus the lift, not
-    /// the probe's raised z (end z + 1.0) plus the lift: the line's middle is at 0.5, not 1.0, so a post whose foot is at
-    /// 0.6 is passed.
+    /// 0x00685821..0x0068583A: where GroundHeight meets nothing under the end, the end is the end's own z plus the
+    /// lift, not the probe's raised z (end z + 1.0) plus the lift: the line's middle is at 0.5, not 1.0, so a post
+    /// whose foot is at 0.6 is passed.
     #[test]
     fn walk_segment_ends_at_its_own_z_where_no_ground_is_met() {
         let mid_if_probe_z = (WALK_SEGMENT_LIFT + 2.0 * WALK_SEGMENT_LIFT + WALK_SEGMENT_LIFT) / 2.0;
@@ -3339,9 +3364,9 @@ mod tests {
     }
 
     /// GroundHeight is asked from the end's z raised by twice the lift (0x00685812: lift + lift added to to.z), and its
-    /// first ray starts 3 m over that: a floor whose top is 3.7 m over the end is under the ray's start (4 m) and is met,
-    /// so the end climbs onto it. The climb is clear of the cap with clearance 10, and the line rises through a post
-    /// standing at its middle's height.
+    /// first ray starts 3 m over that: a floor whose top is 3.7 m over the end is under the ray's start (4 m) and is
+    /// met, so the end climbs onto it. The climb is clear of the cap with clearance 10, and the line rises through a
+    /// post standing at its middle's height.
     #[test]
     fn walk_segment_asks_the_ground_twice_the_lift_over_its_end() {
         let floor = [WALK_REACH, 0.0, 3.7 - HALF_EXTENT];
@@ -3353,10 +3378,10 @@ mod tests {
         assert!(walks_over(&[], &[2.2], 10.0), "with no floor the line stays at 0.5");
     }
 
-    /// 0x0068584D..0x00685871: an end over the start by more than the clearance is brought down to the start's z plus the
-    /// clearance. A floor topped at 2 under the end puts the end at 2.5, 2 over the start's 0.5: with clearance 10 the
-    /// line's middle is at 1.5 and meets a post from 1.45; with clearance 1.75 the end is 2.25, the middle 1.375, and
-    /// the line passes under that post but meets one ending at 1.45.
+    /// 0x0068584D..0x00685871: an end over the start by more than the clearance is brought down to the start's z plus
+    /// the clearance. A floor topped at 2 under the end puts the end at 2.5, 2 over the start's 0.5: with clearance 10
+    /// the line's middle is at 1.5 and meets a post from 1.45; with clearance 1.75 the end is 2.25, the middle 1.375,
+    /// and the line passes under that post but meets one ending at 1.45.
     #[test]
     fn walk_segment_caps_a_climb_at_the_clearance() {
         let floor = [WALK_REACH, 0.0, 2.0 - HALF_EXTENT];
@@ -3416,8 +3441,8 @@ mod tests {
         assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into());
     }
 
-    /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the placeable
-    /// has no shapes and a creature where a box would be meets nothing.
+    /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the
+    /// placeable has no shapes and a creature where a box would be meets nothing.
     #[test]
     fn physics_object_create_trigger_shapes_of_no_actors_makes_no_trigger() {
         let g = scene(&[]);
@@ -3437,11 +3462,11 @@ mod tests {
     }
 
     /// `CCPlaceable::SetCollisionBlocking` (0x0074D350) -> `PhysicsObject::SetGroupsMask` (0x008398A0) ->
-    /// `PhysicsActor::SetGroupsMask` (0x0081E5F0) writes its mask over every shape of the placeable's NxActors, the 0.2 m
-    /// trigger twins of `CreateTriggerShapes` (0x00820120) among them, and the report's halves both need the Placeables
-    /// bit (0x007E96B0: `c & 4`, `flags & 4`): a door that blocks is met by its twins and its boxes, an open one (Items
-    /// alone) and a removed dead placeable by neither, a placeable out of the scene by neither, and one over which nothing
-    /// is written by each box's own mask.
+    /// `PhysicsActor::SetGroupsMask` (0x0081E5F0) writes its mask over every shape of the placeable's NxActors, the 0.2
+    /// m trigger twins of `CreateTriggerShapes` (0x00820120) among them, and the report's halves both need the
+    /// Placeables bit (0x007E96B0: `c & 4`, `flags & 4`): a door that blocks is met by its twins and its boxes, an open
+    /// one (Items alone) and a removed dead placeable by neither, a placeable out of the scene by neither, and one over
+    /// which nothing is written by each box's own mask.
     #[test]
     fn set_collision_blocking_0x0074d350_writes_the_twins_mask_too() {
         let g = scene(&[]);
@@ -3482,10 +3507,10 @@ mod tests {
         );
     }
 
-    /// A box's actor is posed by its `.mmh` node's place in the model, its parents' turns and translations composed from
-    /// the top down (DAOLib's `ShapesOf` with the model): a child a metre along its parent's x, under a parent turned a
-    /// right angle about z and standing at (0, 0, 2), is at (0, 1, 2); a name the model lacks leaves the box where the
-    /// `.phy` puts it.
+    /// A box's actor is posed by its `.mmh` node's place in the model, its parents' turns and translations composed
+    /// from the top down (DAOLib's `ShapesOf` with the model): a child a metre along its parent's x, under a parent
+    /// turned a right angle about z and standing at (0, 0, 2), is at (0, 1, 2); a name the model lacks leaves the box
+    /// where the `.phy` puts it.
     #[test]
     fn a_boxs_node_frame_composes_its_parents_from_the_top() {
         use paragon_formats::model::{Hierarchy, Node};
@@ -3553,10 +3578,10 @@ mod tests {
         );
     }
 
-    /// `MakeTriggerBoxShapeDesc` copies the box's local pose (0x0081CB11-0x0081CB30) and `CreateTriggerShapes` makes the
-    /// twin in the box's own actor (0x00820263-0x0082026D): the placeable's place and turn carry it, its box 5 m along
-    /// the model's x standing 5 m along y under a quarter turn about z, and nowhere the model alone would put it; a
-    /// second placeable's twin is its own (`SetShapeOwner` 0x0081C880 from the box's, 0x00820289).
+    /// `MakeTriggerBoxShapeDesc` copies the box's local pose (0x0081CB11-0x0081CB30) and `CreateTriggerShapes` makes
+    /// the twin in the box's own actor (0x00820263-0x0082026D): the placeable's place and turn carry it, its box 5 m
+    /// along the model's x standing 5 m along y under a quarter turn about z, and nowhere the model alone would put it;
+    /// a second placeable's twin is its own (`SetShapeOwner` 0x0081C880 from the box's, 0x00820289).
     #[test]
     fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() {
         let g = scene(&[]);

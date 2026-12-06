@@ -1,25 +1,25 @@
 //! The body's side of the clip events' hand-out.
 //!
-//! What the game does with a playing clip's events, and in what order, is core's (`paragon_core::animation::clip_events`).
-//! What needs Bevy is here, in the order it happens:
-//! 1. As a creature's clips are built, every mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]), so
-//!    Bevy's player writes a [`ClipEventCrossed`] when a playhead crosses it: in `PostUpdate`, after the frame's update,
-//!    as the exe's animation task runs after its own.
-//! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its commands,
-//!    [`hand_out`] raises each crossed mark of a creature of the script world on core's list and runs core's hand-out,
-//!    answering what it asks of the body (`EventBody`): a node of the model hidden or shown, a head part's node, a target's
-//!    evade asked of the attacker's performer, and the movement animation's events passed on to the walk's readers
-//!    (movement/walk/start_stop.rs).
+//! What the game does with a playing clip's events, and in what order, is core's
+//! (`paragon_core::animation::clip_events`). What needs Bevy is here, in the order it happens:
+//! 1. As a creature's clips are built, every mark of a clip's `.evt` file is put into the Bevy clip ([`add_events`]),
+//!    so Bevy's player writes a [`ClipEventCrossed`] when a playhead crosses it: in `PostUpdate`, after the frame's
+//!    update, as the exe's animation task runs after its own.
+//! 2. In the next frame's [`ClipEventSet`](crate::frame::ClipEventSet), before any creature moves or steps its
+//!    commands, [`hand_out`] raises each crossed mark of a creature of the script world on core's list and runs core's
+//!    hand-out, answering what it asks of the body (`EventBody`): a node of the model hidden or shown, a head part's
+//!    node, a target's evade asked of the attacker's performer, and the movement animation's events passed on to the
+//!    walk's readers (movement/walk/start_stop.rs).
 //! 3. A creature drawn already decapitated has its head parts hidden as its figure is built
 //!    ([`hide_heads_of_the_decapitated`]).
 //!
-//! A cutscene's actor raises nothing to the game: while a cut maps a creature, the exe hands that creature's events out for
-//! their sounds alone (`EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds` 0x007CE560 calls
-//! `CCObject::DispatchAnimationEvents` 0x0069A600 with its sound-only argument set). A mark's sound is not handed out here
-//! at all: audio/creature_sound.rs plays it from the mark itself.
+//! A cutscene's actor raises nothing to the game: while a cut maps a creature, the exe hands that creature's events out
+//! for their sounds alone (`EC::Cutscene::Actor::DispatchMappedCreatureAnimationSounds` 0x007CE560 calls
+//! `CCObject::DispatchAnimationEvents` 0x0069A600 with its sound-only argument set). A mark's sound is not handed out
+//! here at all: audio/creature_sound.rs plays it from the mark itself.
 //!
-//! Inferred, not read: the node tree's lookup (vtable slot 0x70) is taken to be case-insensitive, as the clips' own node
-//! names are (anim.rs `target_of`).
+//! Inferred, not read: the node tree's lookup (vtable slot 0x70) is taken to be case-insensitive, as the clips' own
+//! node names are (anim.rs `target_of`).
 
 use crate::conversation::cutscene::Acting;
 use crate::creature::clipset::ClipSet;
@@ -57,8 +57,8 @@ impl Plugin for ClipEventsPlugin {
             .add_message::<SetOffset>()
             // `CCObject::DispatchAnimationEvents` (0x0069A600) is the client pass's (the head of each creature's client
             // update, before its `UpdateMovement`), which `GameModeController::Update` (0x00641F90) runs before
-            // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here) are
-            // handed out before the movement controller and the world's pass.
+            // `World_Update`: the events the animation raised since the last hand-out (last frame's PostUpdate here)
+            // are handed out before the movement controller and the world's pass.
             .add_systems(
                 crate::scripting::world_pass::ClientPass,
                 (hand_out, hide_heads_of_the_decapitated).in_set(crate::frame::ClipEventSet),
@@ -93,14 +93,14 @@ pub fn add_events(file: &str, events: &[daolib_sys::ClipEvent], clip: &mut Anima
     }
 }
 
-/// The frame's hand-out: the marks crossed since the last are raised on core's list, each for the creature its
-/// entity is in the script world, and core hands them out (`ClientAIMaster::Update` 0x0064A2D0,
-/// [`hand_out_clip_events`]). An entity that is no object of the script world has no game to tell, and a cutscene's
-/// actor tells the game nothing (0x007CE560).
+/// The frame's hand-out: the marks crossed since the last are raised on core's list, each for the creature its entity
+/// is in the script world, and core hands them out (`ClientAIMaster::Update` 0x0064A2D0, [`hand_out_clip_events`]). An
+/// entity that is no object of the script world has no game to tell, and a cutscene's actor tells the game nothing
+/// (0x007CE560).
 ///
-/// Exclusive, in the client pass: core's hand-out runs over the whole world, so the body answers it from what was read of
-/// the creatures before the call and makes its writes after it, in the order they were asked ([`EventBody`]). The one
-/// answer core waits on, whether a figure has a head part's node, is read before the call for every creature with a
+/// Exclusive, in the client pass: core's hand-out runs over the whole world, so the body answers it from what was read
+/// of the creatures before the call and makes its writes after it, in the order they were asked ([`EventBody`]). The
+/// one answer core waits on, whether a figure has a head part's node, is read before the call for every creature with a
 /// decapitation waiting.
 pub(crate) fn hand_out(
     world: &mut World,
@@ -141,8 +141,8 @@ pub(crate) fn hand_out(
                 .filter(|e| e.kind == ClipEventKind::Decapitate)
                 .map(|e| e.owner),
         );
-        // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility` 0x006A6B90's
-        // lookup), by its object.
+        // The names of the nodes of each figure a decapitation waiting may walk (`UpdateHeadPartVisibility`
+        // 0x006A6B90's lookup), by its object.
         let heads: HashMap<u32, Vec<String>> = decapitating
             .iter()
             .filter_map(|&owner| {
@@ -228,7 +228,8 @@ pub(crate) struct Bodies<'w, 's> {
 }
 
 /// One thing core's hand-out asked of a creature's body, made after the hand-out in the order asked: core reads none of
-/// it back but whether a head part's node is there, which [`EventBody`] answers from the figures as read before the call.
+/// it back but whether a head part's node is there, which [`EventBody`] answers from the figures as read before the
+/// call.
 enum Asked {
     ShowNode { object: u32, node: String, shown: bool },
     HeadNode { object: u32, node: String, hidden: bool },
@@ -254,8 +255,8 @@ impl ClipEventBody for EventBody<'_> {
         });
     }
 
-    /// Whether the figure has a node of that name, in any letter case, as it was read before the hand-out, which makes and
-    /// renames no node.
+    /// Whether the figure has a node of that name, in any letter case, as it was read before the hand-out, which makes
+    /// and renames no node.
     fn set_head_node(&mut self, object: u32, node: &str, hidden: bool) -> bool {
         let found = self
             .heads
@@ -445,11 +446,11 @@ impl BodyWrites<'_, '_, '_> {
     }
 }
 
-/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) of a figure, called by `OnDecapitateEvent` (0x006AAC20, the call at
-/// 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which nodes are hidden is core's
-/// [`paragon_core::animation::character::update_head_part_visibility`]; here each is found among the figure's nodes by its name
-/// in any letter case and its `Visibility` set. The flag is the node's own bit, apart from the level of detail's
-/// ([`ModelLods::shows`]).
+/// `CAppearance::UpdateHeadPartVisibility` (0x006A6B90) of a figure, called by `OnDecapitateEvent` (0x006AAC20, the
+/// call at 0x006AAC3E) and by `SetupHeadParts` (0x006BFCD0, at 0x006C0424): which nodes are hidden is core's
+/// [`paragon_core::animation::character::update_head_part_visibility`]; here each is found among the figure's nodes by
+/// its name in any letter case and its `Visibility` set. The flag is the node's own bit, apart from the level of
+/// detail's ([`ModelLods::shows`]).
 pub fn update_head_part_visibility(
     figure: Entity,
     headless: bool,
@@ -463,9 +464,9 @@ pub fn update_head_part_visibility(
     });
 }
 
-/// The model's node lookup `UpdateHeadPartVisibility` (0x006A6B90) is handed: the figure's node of that name, in any letter
-/// case, is given the hidden flag (its `Visibility`, apart from the level of detail's, [`ModelLods::shows`]); whether the
-/// figure has the node.
+/// The model's node lookup `UpdateHeadPartVisibility` (0x006A6B90) is handed: the figure's node of that name, in any
+/// letter case, is given the hidden flag (its `Visibility`, apart from the level of detail's, [`ModelLods::shows`]);
+/// whether the figure has the node.
 fn set_head_node(
     figure: Entity,
     lods: Option<&ModelLods>,
@@ -495,9 +496,9 @@ fn set_head_node(
     true
 }
 
-/// A creature drawn with its decapitated byte already set (a saved one) has its head parts hidden as its figure is built:
-/// `SetupHeadParts` calls `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s, w, h and
-/// p (the CALL at 0x006C0424).
+/// A creature drawn with its decapitated byte already set (a saved one) has its head parts hidden as its figure is
+/// built: `SetupHeadParts` calls `UpdateHeadPartVisibility` (0x006A6B90) after `ApplyModelScale` for the model kinds s,
+/// w, h and p (the CALL at 0x006C0424).
 fn hide_heads_of_the_decapitated(
     rules: Option<rules::Rules>,
     fresh: Query<(&Draws, &HasFigure), Added<HasFigure>>,
@@ -582,8 +583,8 @@ mod tests {
         app.world_mut().run_schedule(crate::scripting::world_pass::ClientPass);
     }
 
-    /// Fixture: a mark's time in its clip, crossed in the second of the 0.1 s steps (the first step is Bevy's first, of no
-    /// time).
+    /// Fixture: a mark's time in its clip, crossed in the second of the 0.1 s steps (the first step is Bevy's first, of
+    /// no time).
     const MARK_AT: f64 = 0.15;
 
     /// While a clip plays through Bevy's player at the weight the body gives an entry of no weight, a mark its playhead
@@ -642,7 +643,8 @@ mod tests {
         );
     }
 
-    /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does nothing.
+    /// A node an event hides is not drawn until another event shows it (0x006A05C0); a name the model lacks does
+    /// nothing.
     #[test]
     fn an_event_hides_a_named_node_and_another_shows_it() {
         let (mut app, creature, node) = creature_with_a_hood();
@@ -666,9 +668,9 @@ mod tests {
         assert_eq!(rules::rules(app.world()).clip_events.waiting(), 0);
     }
 
-    /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90: headless (0x006A6CA5), every head part's nodes but the neck's are hidden
-    /// and the neck's shown (0x006A6CAC), the helmet hidden (0x006A6D4D); not headless, the neck alone is hidden (0x006A6CBA); a
-    /// part's walk ends at the first node number the model lacks (0x006A6C9A).
+    /// `CAppearance::UpdateHeadPartVisibility` 0x006A6B90: headless (0x006A6CA5), every head part's nodes but the
+    /// neck's are hidden and the neck's shown (0x006A6CAC), the helmet hidden (0x006A6D4D); not headless, the neck
+    /// alone is hidden (0x006A6CBA); a part's walk ends at the first node number the model lacks (0x006A6C9A).
     #[test]
     fn update_head_part_visibility_0x006a6b90_shows_the_stump_and_hides_the_rest_when_headless() {
         use bevy::ecs::system::RunSystemOnce;

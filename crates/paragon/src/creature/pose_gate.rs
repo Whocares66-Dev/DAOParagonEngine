@@ -1,23 +1,24 @@
 //! A figure that is not seen is not posed.
 //!
 //! The animation task runs an object's phases in turn (`Animation::AnimationTask::Execute` 0x008154D0, read by
-//! addr-lib-agent, fc51cc5): the tree weights (phase 0x100, `UpdateTreeWeights` 0x00547640) and the controllers (phase 1,
-//! `UpdateControllers` 0x00547580) every frame, but the clip lists (0x10000, `BuildClipLists`), the skeleton's pose (0x10,
-//! `UpdateAnimationControllers` 0x00549E30) and the bounds (0x1000) only when `Object::IsVisible` (slot 0x94, 0x0054F6B0:
-//! the flag 0x20 that Umbra's visibility sets, as the emitters read it, render/vfx/emitter.rs `effect_seen`) or
-//! `TakeNewOrSwappedFlag` (slot 0x98, 0x00542A70: flag 0x80000, consumed) says so; the pose and the lists need the array at
-//! +0x1D4 not empty (0x00546850). So an unseen creature's clocks, weights and what the controllers move go on, and its
-//! bones are left where they were until it is seen again.
+//! addr-lib-agent, fc51cc5): the tree weights (phase 0x100, `UpdateTreeWeights` 0x00547640) and the controllers (phase
+//! 1, `UpdateControllers` 0x00547580) every frame, but the clip lists (0x10000, `BuildClipLists`), the skeleton's pose
+//! (0x10, `UpdateAnimationControllers` 0x00549E30) and the bounds (0x1000) only when `Object::IsVisible` (slot 0x94,
+//! 0x0054F6B0: the flag 0x20 that Umbra's visibility sets, as the emitters read it, render/vfx/emitter.rs
+//! `effect_seen`) or `TakeNewOrSwappedFlag` (slot 0x98, 0x00542A70: flag 0x80000, consumed) says so; the pose and the
+//! lists need the array at +0x1D4 not empty (0x00546850). So an unseen creature's clocks, weights and what the
+//! controllers move go on, and its bones are left where they were until it is seen again.
 //!
-//! Here the clip player's clocks and weights are Bevy's `advance_animations` and the clip set's own, which go on; the pose
-//! is `animate_targets`, which poses every entity that is `AnimatedBy` a player. A figure none of whose meshes was seen
-//! (Bevy's `ViewVisibility`, the frustum, last frame's, as the exe's flag is the last draw's) for two frames has its bones'
-//! `AnimatedBy` taken off, and put back when one is seen again, so that the pose is made the frame after: as in the exe,
-//! the first frame in view can show the old pose (inferred: the flag is set by the draw, after the update). Umbra's
-//! occlusion is not read here (the frustum alone, inferred, #169), and the new-or-swapped flag is the two frames' grace.
+//! Here the clip player's clocks and weights are Bevy's `advance_animations` and the clip set's own, which go on; the
+//! pose is `animate_targets`, which poses every entity that is `AnimatedBy` a player. A figure none of whose meshes was
+//! seen (Bevy's `ViewVisibility`, the frustum, last frame's, as the exe's flag is the last draw's) for two frames has
+//! its bones' `AnimatedBy` taken off, and put back when one is seen again, so that the pose is made the frame after: as
+//! in the exe, the first frame in view can show the old pose (inferred: the flag is set by the draw, after the update).
+//! Umbra's occlusion is not read here (the frustum alone, inferred, #169), and the new-or-swapped flag is the two
+//! frames' grace.
 //!
-//! Left alone, not posed with the bones: the face and the look-at, which write over the animated pose and take their own
-//! writes back (face.rs `restore`, lookat.rs `written`), so a pose that does not change does not compound.
+//! Left alone, not posed with the bones: the face and the look-at, which write over the animated pose and take their
+//! own writes back (face.rs `restore`, lookat.rs `written`), so a pose that does not change does not compound.
 
 use crate::creature::clipset::ClipSet;
 use crate::creature::figure::FigureOf;
@@ -33,8 +34,9 @@ pub(crate) struct PoseGate {
     unseen: u8,
     /// The bones whose `AnimatedBy` is off.
     held: Vec<Entity>,
-    /// The figure's meshes, found by walking its bones and kept: a walk of a hundred entities each frame for each figure
-    /// cost 0.75 ms of Eamon's hall. Made again when one is gone, or after [`REFRESH`] frames, for what is put on.
+    /// The figure's meshes, found by walking its bones and kept: a walk of a hundred entities each frame for each
+    /// figure cost 0.75 ms of Eamon's hall. Made again when one is gone, or after [`REFRESH`] frames, for what is put
+    /// on.
     meshes: Vec<Entity>,
     age: u8,
 }
@@ -149,8 +151,8 @@ mod tests {
         app.world_mut().resource_mut::<Assets<AnimationClip>>().add(clip)
     }
 
-    /// A creature playing `clips` (one tree each, in order), with a figure of one bone posed by it and one mesh never seen.
-    /// Gives the creature, the clips' nodes and the bone.
+    /// A creature playing `clips` (one tree each, in order), with a figure of one bone posed by it and one mesh never
+    /// seen. Gives the creature, the clips' nodes and the bone.
     fn creature(
         app: &mut App,
         clips: &[Handle<AnimationClip>],
@@ -201,8 +203,9 @@ mod tests {
             .seek_time()
     }
 
-    /// `UpdateControllers` (0x00547580) advances each of the Object's trees by dt every frame (`ModelAnimationTree::Advance`
-    /// 0x00814260, slot 0x24): a figure unseen long enough to be held unposed still has its clip's clock go on, a dt a frame.
+    /// `UpdateControllers` (0x00547580) advances each of the Object's trees by dt every frame
+    /// (`ModelAnimationTree::Advance` 0x00814260, slot 0x24): a figure unseen long enough to be held unposed still has
+    /// its clip's clock go on, a dt a frame.
     #[test]
     fn an_unseen_figure_s_trees_still_advance_by_dt_each_frame() {
         let mut app = app();
@@ -231,8 +234,8 @@ mod tests {
         );
     }
 
-    /// The trees fire their clip events as they advance when the Object's byte +0x2A0 is set (0x005475C4), as it is from
-    /// construction (0x0054FD04): an event reached while the figure is held unposed still fires, once.
+    /// The trees fire their clip events as they advance when the Object's byte +0x2A0 is set (0x005475C4), as it is
+    /// from construction (0x0054FD04): an event reached while the figure is held unposed still fires, once.
     #[test]
     fn a_clip_event_reached_while_unseen_fires_once() {
         let mut app = app();
@@ -256,8 +259,8 @@ mod tests {
         );
     }
 
-    /// Every tree of the list is advanced by the same dt in the same frame (the loop over +0x180, 0x00547586 to 0x005475DC),
-    /// the first and the last alike, unseen or not.
+    /// Every tree of the list is advanced by the same dt in the same frame (the loop over +0x180, 0x00547586 to
+    /// 0x005475DC), the first and the last alike, unseen or not.
     #[test]
     fn every_tree_of_the_list_advances_by_the_same_dt() {
         let mut app = app();
@@ -295,8 +298,8 @@ mod tests {
         assert_eq!(app.world().get::<AnimatedBy>(moved).map(|b| b.0), Some(other));
     }
 
-    /// An Object with no trees (a null +0x180, the JZ at 0x0054758E) advances nothing: a creature with no clip player has
-    /// its figure left as it is.
+    /// An Object with no trees (a null +0x180, the JZ at 0x0054758E) advances nothing: a creature with no clip player
+    /// has its figure left as it is.
     #[test]
     fn a_creature_with_no_player_has_nothing_done() {
         let mut app = app();
@@ -329,9 +332,9 @@ mod tests {
             .weight()
     }
 
-    /// `UpdateTreeWeights` (0x00547640) moves each tree's weight tweens on a frame every frame (`ModelAnimationTree::UpdateWeights`
-    /// 0x00814340, slot 0x28): a fade from one clip to another goes on while the figure is held unposed, a frame's worth each
-    /// frame, and ends.
+    /// `UpdateTreeWeights` (0x00547640) moves each tree's weight tweens on a frame every frame
+    /// (`ModelAnimationTree::UpdateWeights` 0x00814340, slot 0x28): a fade from one clip to another goes on while the
+    /// figure is held unposed, a frame's worth each frame, and ends.
     #[test]
     fn an_unseen_figure_s_fade_goes_on_a_frame_at_a_time() {
         let mut app = app();
@@ -362,8 +365,8 @@ mod tests {
         assert!(app.world().get::<AnimatedBy>(bone).is_none(), "held all along");
     }
 
-    /// Every tree is updated once a frame, the first and the last alike (the loop over +0x180, 0x00547646 to 0x00547684):
-    /// the clip faded out and the clip faded in each move by one frame's worth in the same frame, not two.
+    /// Every tree is updated once a frame, the first and the last alike (the loop over +0x180, 0x00547646 to
+    /// 0x00547684): the clip faded out and the clip faded in each move by one frame's worth in the same frame, not two.
     #[test]
     fn each_tree_s_weight_moves_once_a_frame() {
         let mut app = app();
@@ -386,8 +389,8 @@ mod tests {
         }
     }
 
-    /// An Object with no trees has nothing updated (the JZ at 0x0054764E): a clip set nothing was played through leaves the
-    /// weights of its player's clips as they are, held or not.
+    /// An Object with no trees has nothing updated (the JZ at 0x0054764E): a clip set nothing was played through leaves
+    /// the weights of its player's clips as they are, held or not.
     #[test]
     fn a_clip_set_with_nothing_played_changes_no_weight() {
         let mut app = app();

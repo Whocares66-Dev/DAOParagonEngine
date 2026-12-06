@@ -1,4 +1,5 @@
-//! Creatures as drawn: a character's models from its template, its figure, animation clips, the face and the look-at, the body's tilt, levels of detail, the marks on a model's nodes, standing about.
+//! Creatures as drawn: a character's models from its template, its figure, animation clips, the face and the look-at,
+//! the body's tilt, levels of detail, the marks on a model's nodes, standing about.
 
 pub(crate) mod ambient;
 pub(crate) mod anim;

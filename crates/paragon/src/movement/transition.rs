@@ -1,15 +1,16 @@
 //! The movement controller's transitions (#353, #351): a run's start and stop clips and the standing turn, played with
-//! their root motion (creature/root_motion.rs), as `MovementController` and `MovementAnimController` choose them (DAOLib
-//! dev/ANIMATION.md, "Transition clips", checked by lib-agent-2 in 745f8de and d517ac9). What the rules are; walk.rs runs
-//! them each frame on the creature's [`Walker`](crate::world::level::Walker).
+//! their root motion (creature/root_motion.rs), as `MovementController` and `MovementAnimController` choose them
+//! (DAOLib dev/ANIMATION.md, "Transition clips", checked by lib-agent-2 in 745f8de and d517ac9). What the rules are;
+//! walk.rs runs them each frame on the creature's [`Walker`](crate::world::level::Walker).
 //!
-//! - **The controller's state** ([`Motion`], `MovementController` +0xF0): idle (0), moving (1 walk, 2 run), stopping (3: a
-//!   stop clip carries the creature to its goal, speed 0, only the fast turn runs) and turning (4: a standing turn).
-//! - **The clip held** (core's `Held`, `MovementAnimController` +0x5C while the root motion holds it): a start (mode 4), a stop
-//!   (mode 8) or a turn (mode 0x10), each from the creature's movement tree's `Transition` node by its anim_base row
-//!   (`PlayTransition` 0x00A6A300); a row with no node there plays none and the mode falls back (`EndTransition`
-//!   0x00A6BF70). A human's tree has nodes for the run's starts and stops, `shuffle` and the two 90-degree turns; no walk's,
-//!   so a walk sets off and stops dead. The combat tree has none.
+//! - **The controller's state** ([`Motion`], `MovementController` +0xF0): idle (0), moving (1 walk, 2 run), stopping
+//!   (3: a stop clip carries the creature to its goal, speed 0, only the fast turn runs) and turning (4: a standing
+//!   turn).
+//! - **The clip held** (core's `Held`, `MovementAnimController` +0x5C while the root motion holds it): a start (mode
+//!   4), a stop (mode 8) or a turn (mode 0x10), each from the creature's movement tree's `Transition` node by its
+//!   anim_base row (`PlayTransition` 0x00A6A300); a row with no node there plays none and the mode falls back
+//!   (`EndTransition` 0x00A6BF70). A human's tree has nodes for the run's starts and stops, `shuffle` and the two
+//!   90-degree turns; no walk's, so a walk sets off and stops dead. The combat tree has none.
 //! - **The stop's clip** is the one the clips' event 25 (`MvmtSetTransition`, `OnAnimEvent` 0x00A6BFA0) last named
 //!   ([`SetTransition`]): the run cycle names the foot that is down (`runpausefr` at 0.07 s, `runpausefl` at 0.40,
 //!   `runpausefr` at 0.80), a start clip names `shuffle` and then `runpausefr`, a stop clip `pause` (none).
@@ -26,9 +27,9 @@ use std::sync::{Arc, OnceLock};
 use paragon_core::ai::movement::Motion;
 use paragon_core::ai::movement::transition::Kind;
 
-/// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument 0,
-/// called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last one event
-/// 25 named (+0x60).
+/// The id the chooser gives `StopClipTravelLeft` and `StopTriggerGuard` (`GetTransitionClipId` 0x00A69BA0 with argument
+/// 0, called at 0x00A636B0 and 0x00A6ACF0): while a stop clip is held (mode 8) that clip's row (+0x5C), else the last
+/// one event 25 named (+0x60).
 fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i32> {
     let (mode, playing) = match walker.anim.held() {
         Some(held) if held.kind == Kind::Stop => (paragon_core::ai::movement::ANIM_MODE_STOP, held.row),
@@ -39,11 +40,11 @@ fn travel_query_row(walker: &MovementController<AnimationNodeIndex>) -> Option<i
     (id != 0).then_some(id)
 }
 
-/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature, from its walker and its animation player: the clip is
-/// the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop clip
-/// playing, else the one named), at its start, else, while the controller
-/// stops (state 3), the clip it holds at its own time (the player's); a creature in combat plays no transition clip (the
-/// combat trees' `Transition` node is empty), and one with no animation player (`player` none) has no anim controller.
+/// `MovementController::StopClipTravelLeft` (0x00A636B0) for a creature, from its walker and its animation player: the
+/// clip is the one the chooser names ([`travel_query_row`], `GetTransitionClipId` 0x00A69BA0 with argument 0: the stop
+/// clip playing, else the one named), at its start, else, while the controller stops (state 3), the clip it holds at
+/// its own time (the player's); a creature in combat plays no transition clip (the combat trees' `Transition` node is
+/// empty), and one with no animation player (`player` none) has no anim controller.
 pub fn stop_clip_travel_left(
     install: &Index,
     tree: Option<&ClipTree>,
@@ -73,12 +74,12 @@ pub fn stop_clip_travel_left(
     )
 }
 
-/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) for a creature with an anim controller: a quarter (the double
-/// 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
-/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is empty).
-/// `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
-/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the stop's
-/// band is 0.024 to 0.096 m.
+/// `MovementAnimController::StopTriggerGuard` (0x00A6ACF0) for a creature with an anim controller: a quarter (the
+/// double 0x00AE7FE8) of the length of the end translation (the clip node's +0x20) of the clip the chooser names
+/// ([`travel_query_row`]), 0 with no such clip; a creature in combat has none (the combat trees' `Transition` node is
+/// empty). `FollowPath` (0x00A64350, `paragon_core::ai::movement::follow_path`) counts the stop clip's travel left
+/// ([`stop_clip_travel_left`]) only while this is under the distance left, so for a human's run stops (0.0958 m) the
+/// stop's band is 0.024 to 0.096 m.
 pub fn stop_trigger_guard(
     install: &Index,
     tree: Option<&ClipTree>,
@@ -94,8 +95,8 @@ pub fn stop_trigger_guard(
     )
 }
 
-/// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row, the event's +0x1C),
-/// and the clip file raising it, whose row is the event's clip name (+0x18) as [`raising_row`] finds it.
+/// A clip's event 25 (`MvmtSetTransition`), reached: the row its text names (0 for a name with no row, the event's
+/// +0x1C), and the clip file raising it, whose row is the event's clip name (+0x18) as [`raising_row`] finds it.
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct SetTransition {
     pub entity: Entity,
@@ -103,32 +104,32 @@ pub struct SetTransition {
     pub clip: Arc<str>,
 }
 
-/// A clip's event 26 (`MvmtSetOffset`), reached: its text, the frame (at 30 a second) the walk and run loops next restart at
-/// (`OnAnimEvent` 0x00A6BFA0 case 0x1A, whatever clip raises it).
+/// A clip's event 26 (`MvmtSetOffset`), reached: its text, the frame (at 30 a second) the walk and run loops next
+/// restart at (`OnAnimEvent` 0x00A6BFA0 case 0x1A, whatever clip raises it).
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct SetOffset {
     pub entity: Entity,
     pub text: Arc<str>,
 }
 
-/// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and 0x18, which
-/// set the anim controller's byte +0x6E when the clip raising the event is the one the controller holds): while the start
-/// is locked, a controller that no longer moves (state 3, which gives no move flags) does not drop it to a stop
-/// (`UpdateNoMotion` 0x00A6BCC0, mode 4).
+/// A start clip's event 23 (`MvmtLock`, locked) or 24 (`MvmtUnlock`), reached (`OnAnimEvent` 0x00A6BFA0, cases 0x17 and
+/// 0x18, which set the anim controller's byte +0x6E when the clip raising the event is the one the controller holds):
+/// while the start is locked, a controller that no longer moves (state 3, which gives no move flags) does not drop it
+/// to a stop (`UpdateNoMotion` 0x00A6BCC0, mode 4).
 #[derive(Message, Clone, Debug, PartialEq, Eq)]
 pub struct MvmtLock {
     pub entity: Entity,
     pub locked: bool,
-    /// The clip file raising it: the event's clip name (+0x18), which `OnAnimEvent` compares with the `AnimName` of the row
-    /// held (+0x5C).
+    /// The clip file raising it: the event's clip name (+0x18), which `OnAnimEvent` compares with the `AnimName` of the
+    /// row held (+0x5C).
     pub clip: Arc<str>,
 }
 
-/// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name, +0x18),
-/// as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
-/// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`], [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS))
-/// whose own clip in the creature's trees, exploring or combat, is `file`; 0 for a clip of none of them, which the test takes
-/// as any other clip's.
+/// The row of the clip raising an event 25 for a creature of its tree (`GetAnimId` 0x005CB780 of the event's clip name,
+/// +0x18), as far as `OnAnimEvent` (0x00A6BFA0) asks it: the first of the run loops' rows, then the walk loops'
+/// ([`paragon_core::ai::movement::transition::RUN_LOOP_ROWS`],
+/// [`WALK_LOOP_ROWS`](paragon_core::ai::movement::transition::WALK_LOOP_ROWS)) whose own clip in the creature's trees,
+/// exploring or combat, is `file`; 0 for a clip of none of them, which the test takes as any other clip's.
 pub fn raising_row(install: &Index, tree: &ClipTree, file: &str) -> i32 {
     use paragon_core::ai::movement::transition::{RUN_LOOP_ROWS, WALK_LOOP_ROWS};
     let is_file = |clip: Option<String>| clip.is_some_and(|c| c.eq_ignore_ascii_case(file));
@@ -143,9 +144,9 @@ pub fn raising_row(install: &Index, tree: &ClipTree, file: &str) -> i32 {
 }
 
 /// The Animations row of an animation's name, read from the install (`GdaTables::GetAnimId` 0x005CB780, core's
-/// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none. The names are the merged Animations table's
-/// (`GdaStore::FindTable(0)` at 0x005CB539 of `LoadAnimNames` 0x005CB4F0: anim_base and every other part of the worksheet),
-/// its rows in the table's own order, by ID.
+/// [`get_anim_id`](paragon_core::animation::rows::get_anim_id)), 0 for none. The names are the merged Animations
+/// table's (`GdaStore::FindTable(0)` at 0x005CB539 of `LoadAnimNames` 0x005CB4F0: anim_base and every other part of the
+/// worksheet), its rows in the table's own order, by ID.
 pub(crate) fn row_named(install: &Index, name: &str) -> i32 {
     use crate::scripting::performer::clips::TABLE_ANIMATIONS;
     static ROWS: OnceLock<HashMap<String, i32>> = OnceLock::new();
@@ -192,8 +193,8 @@ mod tests {
     /// A clip outside the loop rows: its event 25 names the stop in any mode (`OnAnimEvent` 0x00A6C1CB).
     const STOP_NAMER: i32 = 0;
 
-    /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and the
-    /// event 25 names found as rows.
+    /// The human's clips from the install: the run stops' travel (the band's), the turns' end yaws by their side, and
+    /// the event 25 names found as rows.
     #[test]
     fn the_human_clips_from_the_install() {
         let Some(install) = crate::test_support::install() else {
@@ -221,9 +222,9 @@ mod tests {
         assert_eq!(row_named(&install, "shuffle"), 97);
     }
 
-    /// `StopClipTravelLeft` (0x00A636B0) for a creature, the clip it reads: the one `GetTransitionClipId(0)` names, from its
-    /// start (0x00A636E5); with none named, the held clip at its own time only while stopping (state 3, 0x00A636FD-0x00A6370C),
-    /// else 0 (0x00A63704); a named id with no clip is 0 (0x00A63714).
+    /// `StopClipTravelLeft` (0x00A636B0) for a creature, the clip it reads: the one `GetTransitionClipId(0)` names,
+    /// from its start (0x00A636E5); with none named, the held clip at its own time only while stopping (state 3,
+    /// 0x00A636FD-0x00A6370C), else 0 (0x00A63704); a named id with no clip is 0 (0x00A63714).
     #[test]
     fn stop_clip_travel_left_reads_the_named_clip_from_its_start_or_the_held_one_while_stopping() {
         let Some(install) = crate::test_support::install() else {

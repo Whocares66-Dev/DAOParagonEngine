@@ -1,7 +1,7 @@
 //! The physics answers of a safe-place search over the level's collision: IsLocationSafe's ray across a footprint
-//! ([`ray_clear`]), and the safe spot the commands and the snap ask for, whose rule is core's (`WalkGrid::get_safe_location`
-//! and `WalkGrid::nearest_free`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree` 0x0073E7F0) over the area's
-//! scene ([`crate::movement::walkgrid::SceneOf`]).
+//! ([`ray_clear`]), and the safe spot the commands and the snap ask for, whose rule is core's
+//! (`WalkGrid::get_safe_location` and `WalkGrid::nearest_free`, `CCArea::GetSafeLocation` 0x0073E370 and `NearestFree`
+//! 0x0073E7F0) over the area's scene ([`crate::movement::walkgrid::SceneOf`]).
 
 use crate::vector::ToCore;
 use bevy::prelude::*;
@@ -9,9 +9,9 @@ use paragon_core::ai::pathfinding::grid::WalkGrid;
 use paragon_core::ai::pathfinding::placement::SafeLocationAsk;
 use paragon_core::world::placement::SafeSearch;
 
-/// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving creature,
-/// 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least radius of 0, as
-/// every caller here asks it; the probe's radius is the mover's (`PlainApproachGoal` 0x007A31C0 passes
+/// The safe spot about `at` within `max_radius` over the area's scene: toward a direction (the snap of a moving
+/// creature, 0x006B18A9, which has no reachable flag) NearestFree's, else GetSafeLocation's with snap 1 and a least
+/// radius of 0, as every caller here asks it; the probe's radius is the mover's (`PlainApproachGoal` 0x007A31C0 passes
 /// `CCCreature::Movement`). None where nothing is safe.
 pub fn safe_spot(
     grid: &WalkGrid,
@@ -54,11 +54,12 @@ pub fn get_safe_location(
     grid.get_safe_location(Some(&scene), paragon_core::math::Vec3::from_array(at), ask, probe)
 }
 
-/// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and 0x0067CFA0, mask 0x02011134): from
-/// (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001 (0xB0DAA0), s the probe's half. The closest hit
-/// alone decides: it passes when nothing is hit, or the closest is the mover's own controller (flag 0x10 and the mover's id,
-/// 0x0067D0C9); the creatures' controllers, the mover's own among them, are tested here as capsules in the scene's order
-/// (INFERRED: a creature shape's flags byte is 0x10 and its id is the creature's).
+/// IsLocationSafe's ray at a candidate (DAOLib dev/PATHFINDING.md :61, :409, :415, 266466d, 0x0073DEA1..0x0073DF06 and
+/// 0x0067CFA0, mask 0x02011134): from (x - s, y - s, z) to (x + s, y + s, z + 2 s), both ends lifted 0.500001
+/// (0xB0DAA0), s the probe's half. The closest hit alone decides: it passes when nothing is hit, or the closest is the
+/// mover's own controller (flag 0x10 and the mover's id, 0x0067D0C9); the creatures' controllers, the mover's own among
+/// them, are tested here as capsules in the scene's order (INFERRED: a creature shape's flags byte is 0x10 and its id
+/// is the creature's).
 pub(crate) fn ray_clear(
     ground: Option<&crate::movement::ground::Ground>,
     probe: &paragon_core::world::placement::SafeProbe,
@@ -73,8 +74,8 @@ pub(crate) fn ray_clear(
     let along = |c: paragon_core::world::placement::Placed| {
         crate::movement::ground::controller_geometry(c).raycast(from, direction.to_array(), reach)
     };
-    // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit, or
-    // the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
+    // The closest hit alone decides (0x0067D0A9: the scene's closest-hit ray): the segment passes where nothing is hit,
+    // or the hit has the controller flag 0x10 and the mover's id (0x0067D0C9, 0x0067D0D7), the mover's own controller.
     let level = ground.and_then(|g| g.segment_hit_distance(from, to));
     let others = probe.others.iter().filter_map(|&c| along(c)).min_by(f32::total_cmp);
     let mover = probe.mover.and_then(along);
@@ -87,11 +88,12 @@ pub(crate) fn ray_clear(
     passes && probe.creatures_clear(Vec2::new(at[0], at[1]).core())
 }
 
-/// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe` 0x0073DE70, creatureCheck 0): the grid's IsFree at the
-/// spot with the path's radius 0.5 halved ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the
-/// level and the probe's controllers.
+/// Part of `ScriptCommand::ISLOCATIONSAFE`: `ISLOCATIONSAFE`'s test (0x0065AF40 over `CCArea::IsLocationSafe`
+/// 0x0073DE70, creatureCheck 0): the grid's IsFree at the spot with the path's radius 0.5 halved
+/// ([`WalkGrid::is_free_with`], no stamps), and the one ray ([`ray_clear`]) over the level and the probe's controllers.
 pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::world::placement::SafeProbe) -> bool {
-    // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06, [`ray_clear`]).
+    // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06,
+    // [`ray_clear`]).
     let ground = crate::movement::ground::walk_scene();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     grid.is_location_safe_in(Some(&scene), paragon_core::math::Vec3::from_array(at), probe)
@@ -134,8 +136,8 @@ mod physics_tests {
     /// Fixture: the probe's half size.
     const PROBE_HALF: f32 = 0.35;
 
-    /// `IsSegmentClearExceptMover` 0x0067CFA0: the closest hit alone decides, and the mover's own controller is the one hit
-    /// that passes (the flag test 0x0067D0C9 and the id test 0x0067D0D7), wherever the others stand behind it.
+    /// `IsSegmentClearExceptMover` 0x0067CFA0: the closest hit alone decides, and the mover's own controller is the one
+    /// hit that passes (the flag test 0x0067D0C9 and the id test 0x0067D0D7), wherever the others stand behind it.
     #[test]
     fn is_segment_clear_except_mover_lets_only_the_closest_hit_decide() {
         let body = |feet| paragon_core::world::placement::Placed {
@@ -178,9 +180,9 @@ mod physics_tests {
     /// Fixture: a ball on the diagonal behind both controllers (the ray at x = y = 0.25 is at z 1.1).
     const BALL_BEHIND: [f32; 3] = [0.25, 0.25, 1.1];
 
-    /// `IsSegmentClearExceptMover` 0x0067CFA0 with the flag clear, as IsLocationSafe casts it: the level's shapes and the
-    /// controllers are one closest-hit ray (0x0067D0A9). A level shape behind the mover's own controller lets it pass
-    /// (0x0067D0C4..0x0067D0D7); one ahead of it, or with no mover hit, blocks it.
+    /// `IsSegmentClearExceptMover` 0x0067CFA0 with the flag clear, as IsLocationSafe casts it: the level's shapes and
+    /// the controllers are one closest-hit ray (0x0067D0A9). A level shape behind the mover's own controller lets it
+    /// pass (0x0067D0C4..0x0067D0D7); one ahead of it, or with no mover hit, blocks it.
     #[test]
     fn is_segment_clear_except_mover_weighs_the_level_against_the_mover() {
         let ball = |at: [f32; 3]| {
@@ -226,9 +228,9 @@ mod physics_tests {
         assert!(ray_clear(Some(&empty), &probe(None), at), "nothing is hit");
     }
 
-    /// `CCArea::IsLocationSafe` 0x0073DE70 with a scene: the footprint ray passing (0x0073DF0D), creatureCheck's discs still
-    /// decide (0x0073DF0F..0x0073DF49, `IsSegmentClearOfCreatures` 0x0073D780): a disc on the footprint's xy segment answers
-    /// 0 though nothing is hit, and one off it does not.
+    /// `CCArea::IsLocationSafe` 0x0073DE70 with a scene: the footprint ray passing (0x0073DF0D), creatureCheck's discs
+    /// still decide (0x0073DF0F..0x0073DF49, `IsSegmentClearOfCreatures` 0x0073D780): a disc on the footprint's xy
+    /// segment answers 0 though nothing is hit, and one off it does not.
     #[test]
     fn is_location_safe_tests_creature_checks_discs_after_a_clear_ray() {
         let empty = crate::movement::ground::Ground::empty();

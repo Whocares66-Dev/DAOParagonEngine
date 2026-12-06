@@ -1,37 +1,44 @@
-//! The gate on a creature's per-frame update, `CCCreature::ThrottleUpdate` (0x006A5200), for the systems that are slot 0x160's
-//! work (`CCCreature::RefreshIsInParty` 0x006BD4D0): the movement controller (`walk`, `UpdateMovement`), the body tilt. The rule is core's ([`paragon_core::game::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other reader, 0x006A5200"):
-//! a creature that is flagged (+0xCFC) or in the party updates every frame, any other once its model's level of detail's gap
-//! (0.1, 0.2 or 0.5 s) has gathered, given all of the time.
+//! The gate on a creature's per-frame update, `CCCreature::ThrottleUpdate` (0x006A5200), for the systems that are slot
+//! 0x160's work (`CCCreature::RefreshIsInParty` 0x006BD4D0): the movement controller (`walk`, `UpdateMovement`), the
+//! body tilt. The rule is core's ([`paragon_core::game::creature_throttle`], DAOLib dev/TURN_BASED.md, "Its other
+//! reader, 0x006A5200"): a creature that is flagged (+0xCFC) or in the party updates every frame, any other once its
+//! model's level of detail's gap (0.1, 0.2 or 0.5 s) has gathered, given all of the time.
 //!
-//! What the byte +0xCFC is: `UpdateByte0xCFC` (0x006A42E0) sets it for a creature with a model object when that object's flag 0x20 is
-//! set, the appearance is the Wisp's, or the selection ring's effect object (+0xA08) has the flag. Flag 0x20 is the culler's "visible
-//! this frame" bit (DAOLib f0b732a, TURN_BASED.md under +0xCFC): `Renderer::ResolveVisibilityAndDraw` 0x00467050 clears it on every
-//! scene object (`EclipseUmbraScene::ClearObjectsVisibleFlag` 0x00467000, at 0x00467079) and Umbra's visible-instance command
-//! (`EclipseUmbraCommander::command` 0x0045C8E0, case 0x30, at 0x0045CE0F and 0x0045CE79) sets it on each object it draws. So a creature
-//! whose model or ring was drawn updates every frame, and one off screen or occluded by its model's level of detail's gap.
-//! Here Umbra's visible set is the renderer's own, the frustum and the room graph: `flag_0x20` is [`ViewVisibility`] of any of the figure's
-//! meshes, `ring_flag` the same of the ring effect's nodes. A RENDERER DIFFERENCE (not an inference): Umbra's occlusion is finer than the
-//! room graph, so a creature behind a wall in a visible room is drawn-culled there and updates here. The flag read is the last
-//! frame's: `EclipseGame::Update` (its call at 0x00412FAD) runs `CClientExoApp::FrameUpdate` (0x005D7560)
-//! (`GameModeController::Update`, so `ClientAIMaster::Update` and `UpdateByte0xCFC`) before `FrameStep` and the graphics
-//! driver's present (`g_graphics` slots +0x50, +0x54), where the scene is resolved and drawn; `ViewVisibility` is last frame's here too.
+//! What the byte +0xCFC is: `UpdateByte0xCFC` (0x006A42E0) sets it for a creature with a model object when that
+//! object's flag 0x20 is set, the appearance is the Wisp's, or the selection ring's effect object (+0xA08) has the
+//! flag. Flag 0x20 is the culler's "visible this frame" bit (DAOLib f0b732a, TURN_BASED.md under +0xCFC):
+//! `Renderer::ResolveVisibilityAndDraw` 0x00467050 clears it on every scene object
+//! (`EclipseUmbraScene::ClearObjectsVisibleFlag` 0x00467000, at 0x00467079) and Umbra's visible-instance command
+//! (`EclipseUmbraCommander::command` 0x0045C8E0, case 0x30, at 0x0045CE0F and 0x0045CE79) sets it on each object it
+//! draws. So a creature whose model or ring was drawn updates every frame, and one off screen or occluded by its
+//! model's level of detail's gap. Here Umbra's visible set is the renderer's own, the frustum and the room graph:
+//! `flag_0x20` is [`ViewVisibility`] of any of the figure's meshes, `ring_flag` the same of the ring effect's nodes. A
+//! RENDERER DIFFERENCE (not an inference): Umbra's occlusion is finer than the room graph, so a creature behind a wall
+//! in a visible room is drawn-culled there and updates here. The flag read is the last frame's: `EclipseGame::Update`
+//! (its call at 0x00412FAD) runs `CClientExoApp::FrameUpdate` (0x005D7560) (`GameModeController::Update`, so
+//! `ClientAIMaster::Update` and `UpdateByte0xCFC`) before `FrameStep` and the graphics driver's present (`g_graphics`
+//! slots +0x50, +0x54), where the scene is resolved and drawn; `ViewVisibility` is last frame's here too.
 //!
-//! The other setters of the flag, none per frame: `EclipseUmbraScene::AddObject` 0x00467FF0 (an object added outside Umbra's culling:
-//! Paragon has none), `Object::UpdateAnimationNow` 0x00549600, `AnimBase::SetModelFlag20` 0x00A5D4A0 (from `AnimBaseWield` 0x00A66980),
-//! `GUI::CopyEquipmentToPaperCreature` 0x007B8BC7 (the paperdoll's own model, not a world creature) and
-//! `EC::Cutscene::Actor::ResetModel` 0x007CE456 (a cut's actor, cutscene.rs, not taken here): no counterpart wired.
+//! The other setters of the flag, none per frame: `EclipseUmbraScene::AddObject` 0x00467FF0 (an object added outside
+//! Umbra's culling: Paragon has none), `Object::UpdateAnimationNow` 0x00549600, `AnimBase::SetModelFlag20` 0x00A5D4A0
+//! (from `AnimBaseWield` 0x00A66980), `GUI::CopyEquipmentToPaperCreature` 0x007B8BC7 (the paperdoll's own model, not a
+//! world creature) and `EC::Cutscene::Actor::ResetModel` 0x007CE456 (a cut's actor, cutscene.rs, not taken here): no
+//! counterpart wired.
 //!
-//! The systems that are not gated here: the look-at (it writes the bones after the clips pose them each frame, so a skipped frame
-//! would show the unlooked pose; its own `UpdateLookAt` is behind the throttle in the exe, PLAY CHECK on far creatures), the animation clips and the root motion (the animation manager runs after slot 0x160 and is
-//! not behind the throttle), and the movement sounds, corpse decay, melee-ring centres and quickbar (not Bevy systems of the creature).
-//! A creature with no [`UpdateGate`] (the free-camera character, an actor of no script world) always updates.
+//! The systems that are not gated here: the look-at (it writes the bones after the clips pose them each frame, so a
+//! skipped frame would show the unlooked pose; its own `UpdateLookAt` is behind the throttle in the exe, PLAY CHECK on
+//! far creatures), the animation clips and the root motion (the animation manager runs after slot 0x160 and is not
+//! behind the throttle), and the movement sounds, corpse decay, melee-ring centres and quickbar (not Bevy systems of
+//! the creature). A creature with no [`UpdateGate`] (the free-camera character, an actor of no script world) always
+//! updates.
 //!
-//! Before the throttle, the list: `ClientAIMaster::Update` (0x0064A2D0) calls slot 0x160 only for the objects on its id list,
-//! which `SetVisible(true)` puts an object on (`AddObject` 0x00649BE0) and the end of a fade-out takes it off
-//! (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30): a creature out of the scene (past the band pass's show
-//! distance, or deactivated) gets no movement controller, tilt, cooldowns or look-at at all, and its throttle does not gather,
-//! until it is shown again, which wakes the throttle. The gate's answers are handed to the script world each frame
-//! (`SliceState::set_client_pass`) for the slot-0x160 parts it keeps: the cooldowns and the shown corpse's decay.
+//! Before the throttle, the list: `ClientAIMaster::Update` (0x0064A2D0) calls slot 0x160 only for the objects on its id
+//! list, which `SetVisible(true)` puts an object on (`AddObject` 0x00649BE0) and the end of a fade-out takes it off
+//! (`CCObject::UpdateFade` 0x00695A90 -> `UnregisterObject` 0x00649C30): a creature out of the scene (past the band
+//! pass's show distance, or deactivated) gets no movement controller, tilt, cooldowns or look-at at all, and its
+//! throttle does not gather, until it is shown again, which wakes the throttle. The gate's answers are handed to the
+//! script world each frame (`SliceState::set_client_pass`) for the slot-0x160 parts it keeps: the cooldowns and the
+//! shown corpse's decay.
 
 use crate::creature::figure::HasFigure;
 use crate::creature::model_lod::ModelLods;
@@ -50,9 +57,9 @@ pub struct UpdateGatePlugin;
 
 impl Plugin for UpdateGatePlugin {
     fn build(&self, app: &mut App) {
-        // The client pass's (`ClientAIMaster::Update` 0x0064A2D0, after the frame's switch at 0x00641F9A), which reads the
-        // rooms' darkness before the area's update of them (the mode's update, `CCModule::Update` into `CCArea::Update`
-        // 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
+        // The client pass's (`ClientAIMaster::Update` 0x0064A2D0, after the frame's switch at 0x00641F9A), which reads
+        // the rooms' darkness before the area's update of them (the mode's update, `CCModule::Update` into
+        // `CCArea::Update` 0x0068AF30, whose `RoomsSeen` world/rooms.rs runs after the frame).
         app.init_resource::<ClientAiMaster>()
             .add_systems(Startup, start_world_timer)
             .add_systems(crate::scripting::world_pass::ClientPass, gate.in_set(UpdateGateSet));
@@ -63,24 +70,24 @@ impl Plugin for UpdateGatePlugin {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UpdateGateSet;
 
-/// `ClientAIMaster`'s own update timer (`ClientAIMaster` +0x58, an `ObjectTimer`): the client app's, so it outlives a load,
-/// which makes a new world. Each `ClientAIMaster::Update` (0x0064A2D0) runs `ObjectTimer::Update` first (CALL 0x0064A2D9) and
-/// gives every listed object's slot 0x160 its milliseconds as seconds (0x0064A2E4-0x0064A303). Across a load from the main menu
-/// the timer was last stamped at the menu's clock, so its next update gives the gap to the save's time: on vanilla's Ladder
-/// Slot_8, 4,480,647 ms, which decays every pending corpse at once (#428). In a load from a session that ran past the save's
-/// time it gives 0.
+/// `ClientAIMaster`'s own update timer (`ClientAIMaster` +0x58, an `ObjectTimer`): the client app's, so it outlives a
+/// load, which makes a new world. Each `ClientAIMaster::Update` (0x0064A2D0) runs `ObjectTimer::Update` first (CALL
+/// 0x0064A2D9) and gives every listed object's slot 0x160 its milliseconds as seconds (0x0064A2E4-0x0064A303). Across a
+/// load from the main menu the timer was last stamped at the menu's clock, so its next update gives the gap to the
+/// save's time: on vanilla's Ladder Slot_8, 4,480,647 ms, which decays every pending corpse at once (#428). In a load
+/// from a session that ran past the save's time it gives 0.
 #[derive(Resource, Default)]
 pub struct ClientAiMaster {
     timer: paragon_core::world::state::timer::ObjectTimer,
-    /// The creatures whose update runs past the throttle this frame, in the pass's order: each one's drawing, its object
-    /// and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the movement
-    /// sounds, audio/creature_sound.rs) walk it in that order.
+    /// The creatures whose update runs past the throttle this frame, in the pass's order: each one's drawing, its
+    /// object and the seconds it runs with. The parts of slot 0x160 that are systems of their own after the gate (the
+    /// movement sounds, audio/creature_sound.rs) walk it in that order.
     pub(crate) turns: Vec<(Entity, u32, f32)>,
 }
 
 /// The client app's world timer made at its start (`EC::WorldTimer::WorldTimer` 0x00A35F30): the new-game date less the
-/// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are vanilla's.
-/// Exclusive: the date is set over the rules' world (core's `world_timer`).
+/// machine's `Clock::Microseconds` then, so the main menu's world time, and the gap a load from it gives, are
+/// vanilla's. Exclusive: the date is set over the rules' world (core's `world_timer`).
 fn start_world_timer(world: &mut World) {
     if !rules::has_rules(world) {
         return;
@@ -130,25 +137,25 @@ impl UpdateGate {
         self.throttle.wake();
     }
 
-    /// The rules' last store into the accumulator taken in: `CCCreature::SetVisible`'s (0x006AA890, the wake-up value for a
-    /// show, 0.0 for a hide) or `CCCreature::SetShownInRoom`'s (0x006A0EA0, the wake-up value).
+    /// The rules' last store into the accumulator taken in: `CCCreature::SetVisible`'s (0x006AA890, the wake-up value
+    /// for a show, 0.0 for a hide) or `CCCreature::SetShownInRoom`'s (0x006A0EA0, the wake-up value).
     pub fn take_store(&mut self, store: ThrottleStore) {
         self.throttle.take_store(store);
     }
 }
 
 /// Exclusive, in the client pass: each creature's update past its throttle (core's `client_update`) runs over the whole
-/// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for every
-/// creature, with the stores the rules made into the creatures' accumulators since its last pass ([`ThrottleStore`] changed
-/// since then: the later of two stores is the one the accumulator holds); each creature's gate is then written and its
-/// update run, in the creatures' order; the frame's lists last.
+/// world, between the gate's reads and writes of the creature. What the gate reads of the drawing is read first, for
+/// every creature, with the stores the rules made into the creatures' accumulators since its last pass
+/// ([`ThrottleStore`] changed since then: the later of two stores is the one the accumulator holds); each creature's
+/// gate is then written and its update run, in the creatures' order; the frame's lists last.
 pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores: &mut SystemState<Stores>) {
     // Nothing is taken from the world where the frame's resources are missing, as when the system did not run.
     if !rules::has_rules(world) || frame.get_mut(world).is_err() {
         return;
     }
-    // `CCCreature::SetVisible` (0x006AA890) and `SetShownInRoom` (0x006A0EA0) store the throttle's accumulator inside the
-    // rule's call: each store made since the last pass, the last of each creature's.
+    // `CCCreature::SetVisible` (0x006AA890) and `SetShownInRoom` (0x006A0EA0) store the throttle's accumulator inside
+    // the rule's call: each store made since the last pass, the last of each creature's.
     let stored: HashMap<u32, ThrottleStore> = stores
         .get(world)
         .map(|stores| {
@@ -264,8 +271,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
     w.slice_mut().set_client_pass(pass);
 }
 
-/// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose entity
-/// holds it: the gate's own reading, whose changes are those since its last pass.
+/// The stores the rules made into the creatures' accumulators ([`ThrottleStore`]), each with the id of the object whose
+/// entity holds it: the gate's own reading, whose changes are those since its last pass.
 pub(crate) type Stores = Query<'static, 'static, (&'static ObjectId, Ref<'static, ThrottleStore>)>;
 
 /// What the gate reads of the app: its own timer, and each creature's gate, drawing and the id of the object it draws.
@@ -306,8 +313,8 @@ mod tests {
     use paragon_core::world::creature::room_visibility::set_shown_in_room;
 
     /// When a rule stores a creature's throttle's wake-up value in a frame (a cut turning its room flag on:
-    /// `CCCreature::SetShownInRoom` 0x006A0EA0 at 0x006A0EC0), the gate shall run that creature's update in that frame's
-    /// pass, and throttle it again in the next: the store is taken in once, in the frame it was made.
+    /// `CCCreature::SetShownInRoom` 0x006A0EA0 at 0x006A0EC0), the gate shall run that creature's update in that
+    /// frame's pass, and throttle it again in the next: the store is taken in once, in the frame it was made.
     #[test]
     fn a_store_made_in_a_frame_wakes_the_throttle_in_that_frames_pass() {
         /// The frame whose rules turn the creature's room flag on, after the list's own wake (the second) has run out.
@@ -336,7 +343,8 @@ mod tests {
             app.update();
             ran.push(app.world().get::<UpdateGate>(drawing).is_some_and(|g| g.dt.is_some()));
         }
-        // The first frame gives the drawing its gate; the second runs it as it comes on the list; the third is throttled.
+        // The first frame gives the drawing its gate; the second runs it as it comes on the list; the third is
+        // throttled.
         assert_eq!(ran, [false, true, false, true, false]);
     }
 }

@@ -1,6 +1,7 @@
-//! The creatures' stamps on the walk grid (issue #130), once a frame after the world's pass: the rule, which creature has a
-//! stamp, where and how, is core's ([`paragon_core::ai::movement::creature_stamps`]); this hands it the creatures drawn in
-//! the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the remote.
+//! The creatures' stamps on the walk grid (issue #130), once a frame after the world's pass: the rule, which creature
+//! has a stamp, where and how, is core's ([`paragon_core::ai::movement::creature_stamps`]); this hands it the creatures
+//! drawn in the area shown, each with its movement controller (the [`Walker`]), and keeps what the sync costs for the
+//! remote.
 
 use crate::scripting::install_data::InstallData;
 use crate::scripting::{Draws, rules};
@@ -9,8 +10,8 @@ use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::ai::movement::creature_stamps::StampSync;
 
-/// What `sync` has cost (nanoseconds over frames, the slowest frame, and the stamps it placed), for the remote's debugging
-/// (`paragon/stamps`): the frame cost of the model.
+/// What `sync` has cost (nanoseconds over frames, the slowest frame, and the stamps it placed), for the remote's
+/// debugging (`paragon/stamps`): the frame cost of the model.
 static COST: std::sync::Mutex<[u64; 4]> = std::sync::Mutex::new([0; 4]);
 
 /// `{ frames, mean_us, max_us, placed }` of `sync`'s frames so far.
@@ -21,9 +22,9 @@ pub fn cost() -> serde_json::Value {
 }
 
 /// Sets each drawn creature's stamp on the walk grid of the area shown to what its life leaves it: core's
-/// [`StampSync::sync`] over the creatures drawn, each with its movement controller where it has one. The controllers are
-/// handed over without marking them changed: the stop it takes is the host's own bookkeeping. Exclusive: the stamps are a
-/// rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
+/// [`StampSync::sync`] over the creatures drawn, each with its movement controller where it has one. The controllers
+/// are handed over without marking them changed: the stop it takes is the host's own bookkeeping. Exclusive: the stamps
+/// are a rule over the whole world, the walkers held out of it for the call ([`rules::bodies_scope`]).
 pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws)>>, mut stamps: Local<StampSync>) {
     if !rules::has_rules(world) {
         return;
@@ -50,8 +51,8 @@ pub fn sync(world: &mut World, creatures: &mut SystemState<Query<(Entity, &Draws
         .iter()
         .filter_map(|(entity, object)| Some((object.id(world)?, entity)))
         .unzip();
-    // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground, which
-    // IsFree reads; it ignores the creatures').
+    // A creature's stamp moves no revision (`walk::keep_current`'s copy is of the level's and the placeables' ground,
+    // which IsFree reads; it ignores the creatures').
     let placed_now = rules::bodies_scope::<Walker, _>(world, &drawn, |world, walkers| {
         stamps.sync(
             rules::rules_mut(world),

@@ -37,9 +37,9 @@ pub fn read_grid(
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
     let _phase = daolib_sys::profile::phase("read_grid (self)");
-    // The level's collision, for the ground under a creature (issue #72).
-    // The trees' actors, which vanilla makes as each tree is placed (render/trees.rs), go in the area's scene unless its
-    // static physics is loaded (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
+    // The level's collision, for the ground under a creature (issue #72). The trees' actors, which vanilla makes as
+    // each tree is placed (render/trees.rs), go in the area's scene unless its static physics is loaded
+    // (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
     use crate::movement::ground::{Ground, attach_to_physics_scene};
     // The area's one scene, its static physics in it or not.
     let ground = Ground::read(&install.0, &level.0);
@@ -116,8 +116,8 @@ pub fn read_grid(
 }
 
 /// The overlay's cells made again from the world's grid of the area shown whenever a stamp the grid's copies follow has
-/// changed it (a door opened or shut, a placeable put down or taken away, a trap detected): the overlay shows the grid as the
-/// searches read it. Read over the rules (the grids are the world's); the cells are given to the overlay by
+/// changed it (a door opened or shut, a placeable put down or taken away, a trap detected): the overlay shows the grid
+/// as the searches read it. Read over the rules (the grids are the world's); the cells are given to the overlay by
 /// [`refresh_overlay`].
 pub(super) fn overlay_cells(
     world: &World,
@@ -205,7 +205,8 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
     if !rules::has_rules(world) {
         return;
     }
-    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]): its placeables' patches are on it.
+    // The copy of the world's grid of the area shown ([`crate::movement::walk::current`]): its placeables' patches are
+    // on it.
     let Some(grid) = crate::movement::walk::current() else {
         return;
     };
@@ -236,14 +237,14 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             if rules::rules(world).creature_dead(object) {
                 return;
             }
-            // PlayerSteering::MoveToPoint's two filters (0x00764020: the repeat within 1000 ms and 0.1 m, and the walk's own
-            // goal, B+0x30, within 0.1 m) are the core's `group_move`; the click's order received (90) and its training
-            // event (1073) the core's `move_click` (0x0070C9A0, 0x0070BE80).
+            // PlayerSteering::MoveToPoint's two filters (0x00764020: the repeat within 1000 ms and 0.1 m, and the
+            // walk's own goal, B+0x30, within 0.1 m) are the core's `group_move`; the click's order received (90) and
+            // its training event (1073) the core's `move_click` (0x0070C9A0, 0x0070BE80).
             let ground = |spot: paragon_core::math::Vec3, toward: paragon_core::math::Vec3| {
                 crate::movement::follow::free_toward(&grid, spot, toward)
             };
-            // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move update's,
-            // on a long path only (`runs`, 0x007A9130).
+            // The group move is asked with run 1 (`move_click`, 0x00764122); whether the walk then runs is the move
+            // update's, on a long path only (`runs`, 0x007A9130).
             let point = Vec3::new(hit.x, hit.y, height.unwrap_or(place.z)).core();
             if world.contains_resource::<Install>() {
                 rules::with_game(world, |f| {

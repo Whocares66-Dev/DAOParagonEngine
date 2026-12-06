@@ -24,11 +24,11 @@ use crate::world::level::{hero::Player, hero::Walker};
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::prelude::*;
 
-/// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot if it is free (IsFree
-/// 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the leader (NearestFree
-/// 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a way, as
-/// `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2 m. On
-/// the grid's height.
+/// A formation spot on free ground (`paragon_core::game::party::follow::Ground`): the engine's cleanup takes the spot
+/// if it is free (IsFree 0x00A46FC0, `WalkGrid::is_free`), else the nearest free ground within 2 m back toward the
+/// leader (NearestFree 0x0073E7F0, `WalkGrid::nearest_free`), and makes no reachability test: its mover then finds a
+/// way, as `WalkGrid::find_route_with` does for this host's (RequestPath's ends). None where nothing is free within 2 m.
+/// On the grid's height.
 pub fn free_toward(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     spot: paragon_core::math::Vec3,
@@ -64,11 +64,12 @@ pub struct FollowPlugin;
 
 impl Plugin for FollowPlugin {
     fn build(&self, app: &mut App) {
-        // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at its turn in the world pass
-        // (`CreatureStatue`, the host's part of its statue block), before the commands it gives are carried out. What a
-        // conversation's end asks of the party is the dialogue mode's leave's (`GameModeDialog::Leave` 0x006910D0, at
-        // 0x006911B2), inside the frame's switch (0x00641F9A): right after it, before the client pass (0x00641FC0).
-        // The keys' messages are handled as the input is dispatched, before the world's frame (0x00412EB0).
+        // The follow is the controlled creature's update's (paragon_core::game::party::follow::party_follow): run at
+        // its turn in the world pass (`CreatureStatue`, the host's part of its statue block), before the commands it
+        // gives are carried out. What a conversation's end asks of the party is the dialogue mode's leave's
+        // (`GameModeDialog::Leave` 0x006910D0, at 0x006911B2), inside the frame's switch (0x00641F9A): right after it,
+        // before the client pass (0x00641FC0). The keys' messages are handled as the input is dispatched, before the
+        // world's frame (0x00412EB0).
         app.add_systems(
             Update,
             (party_keys.in_set(crate::frame::InputDispatchSet), mark_controlled).chain(),
@@ -84,19 +85,19 @@ impl Plugin for FollowPlugin {
 /// The party's keys, as keymap.gda binds them by default (DAOLib dev/GUI.md, the table of bindings; #34):
 ///
 /// - F1 to F4, `SelectPartyMember1..4`: `SelectPartyMemberIndexMessage` (0x00639FB0) selects the party bar's slot
-///   (CCParty+0xC8, the bar 0x00635B60 builds; `party_bar`) as a click does
-///   (`Party::Select` 0x00639E50: control passes to it, ON_SELECT), Shift (the "Inclusive" bindings, the message's add
-///   byte, inferred) adding it to the selection instead;
+///   (CCParty+0xC8, the bar 0x00635B60 builds; `party_bar`) as a click does (`Party::Select` 0x00639E50: control passes
+///   to it, ON_SELECT), Shift (the "Inclusive" bindings, the message's add byte, inferred) adding it to the selection
+///   instead;
 /// - `=` (Button_Equals) or Control+A, `ToggleFullPartySelect` (0x00636E40): select all, or back to the first selected;
-/// - `SelectNextCharacterMessage` and `SelectPreviousCharacterMessage` (`CCParty`'s handlers 0x00636E20 and 0x00636E30, which
-///   write 1 or -1 over the message and jump to `CCParty::CycleSelection` 0x00636CD0): the next or previous character along the
-///   bar made the selection;
+/// - `SelectNextCharacterMessage` and `SelectPreviousCharacterMessage` (`CCParty`'s handlers 0x00636E20 and 0x00636E30,
+///   which write 1 or -1 over the message and jump to `CCParty::CycleSelection` 0x00636CD0): the next or previous
+///   character along the bar made the selection;
 /// - H, `ToggleHoldParty` (0x0062F1F0): the party's HoldPositions;
 /// - the keypad's `/` (Divide), `ToggleRunWalk` (0x0062EC60): the party's run/walk toggle.
 ///
 /// The keys' messages (input.rs: `SelectPartyMember1Inclusive`, Shift+F1, sends `SelectPartyMemberIndexMessage 0 1`),
-/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900). Exclusive: the selection and the
-/// party's options are rules over the whole world.
+/// let through by the modes that take them (`Input::RegisterInputMessages` 0x006DC900). Exclusive: the selection and
+/// the party's options are rules over the whole world.
 fn party_keys(world: &mut World, messages: &mut SystemState<MessageReader<KeyMessage>>) {
     if !rules::has_rules(world) {
         return;
@@ -178,8 +179,8 @@ pub(crate) fn mark_controlled(
     }
     if marked.get(entity).is_err() {
         commands.entity(entity).insert(Controlled);
-        // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game made,
-        // the view is reset behind it.
+        // A switch of control, the camera moves to it from where it was; none before it, an area entered or a game
+        // made, the view is reset behind it.
         targets.write(match was {
             Some(from) => crate::camera::CameraTarget::Switched { from },
             None => crate::camera::CameraTarget::Entered,
@@ -187,13 +188,14 @@ pub(crate) fn mark_controlled(
     }
 }
 
-/// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation` 0x00760810):
-/// it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves, and the start distance
-/// is measured from the end of its path (`MovementPath` +0x30) only when the path has more than one waypoint and the creature
-/// is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33). The formation is turned by its direction
-/// (+0xAB0, the controller's desired direction) where that is a unit vector, else by its facing: a driven creature's
-/// direction is the drive's, a walker's the way to its next waypoint; the direction a stopping creature keeps (+0xAB0 is never
-/// cleared) is not kept here, so its formation turns by its facing (INFERRED, #169).
+/// What the follow reads of a creature's own movement (`PartyFollow::ShouldMove` 0x00760980, `WouldBeLocation`
+/// 0x00760810): it stands while its controller's state (+0xB20) is idle or turning in place (0 or 4); else it moves,
+/// and the start distance is measured from the end of its path (`MovementPath` +0x30) only when the path has more than
+/// one waypoint and the creature is not driven (+0xB24), else from its own place (0x00760A06..0x00760A33). The
+/// formation is turned by its direction (+0xAB0, the controller's desired direction) where that is a unit vector, else
+/// by its facing: a driven creature's direction is the drive's, a walker's the way to its next waypoint; the direction
+/// a stopping creature keeps (+0xAB0 is never cleared) is not kept here, so its formation turns by its facing
+/// (INFERRED, #169).
 pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::game::party::follow::Motion> {
     use paragon_core::ai::movement::Motion as State;
     if !matches!(walker.motion, State::Moving | State::Stopping) {
@@ -205,8 +207,8 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
             direction,
         });
     }
-    // The path's end while the path has its waypoints (`waypoints.size() > 1` at 0x00760A06, whatever the follower's index):
-    // a leader stopping at its last waypoint is still measured from there until the stop clears the path.
+    // The path's end while the path has its waypoints (`waypoints.size() > 1` at 0x00760A06, whatever the follower's
+    // index): a leader stopping at its last waypoint is still measured from there until the stop clears the path.
     let (destination, direction) = if walker.path.len() > 1 {
         let way = walker
             .path
@@ -222,9 +224,9 @@ pub(crate) fn leader_motion(walker: &Walker, at: Vec3) -> Option<paragon_core::g
     })
 }
 
-/// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the frame it ends.
-/// Exclusive: the party is placed by a rule over the whole world, the level's sight held apart for the call (a copy of
-/// its scene's handle).
+/// What a conversation's end asks of the party (`paragon_core::game::party::follow::party_after_conversation`), the
+/// frame it ends. Exclusive: the party is placed by a rule over the whole world, the level's sight held apart for the
+/// call (a copy of its scene's handle).
 fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
     if !rules::has_rules(world) {
         return;
@@ -252,8 +254,8 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
     *talking = playing;
 }
 
-/// What the party's update reads of the app: the clock, the creature whose turn it is, the walkers as they stand and the
-/// camera that shows them.
+/// What the party's update reads of the app: the clock, the creature whose turn it is, the walkers as they stand and
+/// the camera that shows them.
 #[derive(SystemParam)]
 struct FollowScene<'w, 's> {
     time: Res<'w, Time>,
@@ -266,9 +268,9 @@ struct FollowScene<'w, 's> {
     camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<crate::render::render_path::PathCamera>>,
 }
 
-/// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass, with
-/// the walkers as they stand then. Exclusive: the follow is a rule over the whole world; what it reads of the walkers and the
-/// camera is taken first.
+/// The party's update (`CCParty::Update` 0x00630F60), run by the controlled creature's at its turn in the world pass,
+/// with the walkers as they stand then. Exclusive: the follow is a rule over the whole world; what it reads of the
+/// walkers and the camera is taken first.
 fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
     if !rules::has_rules(world) {
         return;
@@ -289,8 +291,9 @@ fn follow_party(world: &mut World, scene: &mut SystemState<FollowScene>) {
         if !pass.turn.party_update() {
             return;
         }
-        // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no offset or
-        // margins (0x007604DF-0x007604E6): the object's place (+0x120) as it stands, against the camera last drawn.
+        // `IsObjectOnScreen` (0x007C4D20), for the catch-up: `SetCatchUp` asks it of the creature's place itself, no
+        // offset or margins (0x007604DF-0x007604E6): the object's place (+0x120) as it stands, against the camera last
+        // drawn.
         let view = camera
             .iter()
             .find(|(c, _)| c.is_active)
@@ -366,8 +369,8 @@ mod tests {
         assert!(app.world().get::<Controlled>(stale).is_none());
     }
 
-    /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the path's
-    /// end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
+    /// The follow measures a driven leader from its own place and counts it as moving (0x00760A06: +0xB24 set skips the
+    /// path's end), a walking one from its path's end; a standing one (idle or turning) is not in the map.
     #[test]
     fn the_follow_reads_the_leaders_own_movement() {
         use paragon_core::ai::movement::Motion as State;
@@ -410,8 +413,8 @@ mod tests {
         }
     }
 
-    /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61, 0x00763830): the
-    /// keys' drive stops, a walk a click gave it goes on.
+    /// The selection's first leaving it resets that creature's steering (`CCParty::SetSelection` 0x00636A61,
+    /// 0x00763830): the keys' drive stops, a walk a click gave it goes on.
     #[test]
     fn control_leaving_a_creature_stops_its_drive() {
         use paragon_core::ai::movement::Motion;

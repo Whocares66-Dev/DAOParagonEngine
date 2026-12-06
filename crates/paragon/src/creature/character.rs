@@ -35,14 +35,15 @@ pub struct CharacterParts {
     /// The head's morph: its parts' models (those the helmet leaves) and vertices.
     pub head: Option<Morph>,
     /// The tint files `CAppearance::SetupHeadParts` (0x006BFCD0) reads, from the template's rows of the tint tables
-    /// (core's Character::tints, DAOLib #172): the skin's, the hair's, the eyes', the tattoo's, the tattoo mask, the body's
-    /// and the body tint mask; empty for none.
+    /// (core's Character::tints, DAOLib #172): the skin's, the hair's, the eyes', the tattoo's, the tattoo mask, the
+    /// body's and the body tint mask; empty for none.
     pub head_tints: [String; 7],
-    /// The body's and helmet's items' own tints by model: their material's row of materialtypes (lib-agent-2,
-    /// from the exe: the item's MaterialType), its TintFile, or the item's tint override's where it has one. A weapon
-    /// carries its own ([`WeaponPart::tint`]). The third is the appearance slot whose tint block it is (0 chest, 1 gloves, 2 boots,
-    /// 5 helmet), which names the one mesh of the model it tints (`paragon_core::animation::character::tinted_node`). A
-    /// whole body has none: its body tint is its `mesh1` node's (`head_tints`).
+    /// The body's and helmet's items' own tints by model: their material's row of materialtypes (lib-agent-2, from the
+    /// exe: the item's MaterialType), its TintFile, or the item's tint override's where it has one. A weapon carries
+    /// its own ([`WeaponPart::tint`]). The third is the appearance slot whose tint block it is (0 chest, 1 gloves, 2
+    /// boots, 5 helmet), which names the one mesh of the model it tints
+    /// (`paragon_core::animation::character::tinted_node`). A whole body has none: its body tint is its `mesh1` node's
+    /// (`head_tints`).
     pub tints: Vec<(String, String, Option<usize>)>,
     /// The model names its holder draws nothing for at a level of detail (`AnimBase` +0x168, four lists by level,
     /// each 0x10 apart): [`LodUndrawn::add_lod_model_name`] fills them, [`lod_file`] asks them.
@@ -68,9 +69,9 @@ pub struct WeaponPart {
 }
 
 /// What a creature wears as its looks take it, from the item objects (CCCreature::OnItemEquipped 0x006C16E0 ->
-/// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation, material
-/// and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the engine made has no
-/// template.
+/// CAppearance::SetSlotFromItem 0x00748DA0): the active set's and the armour, each with its base item, variation,
+/// material and heraldry, where the template alone would lose what a save or a scaling gave it and ammunition the
+/// engine made has no template.
 pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<LookItem> {
     let Some(o) = world.holdings(creature) else {
         return Vec::new();
@@ -97,9 +98,10 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
         .collect()
 }
 
-/// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active set's
-/// weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0); none where
-/// it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save alone).
+/// The looks of a creature a save keeps, as its save has it wearing it: its template's in the armour and the active
+/// set's weapons of its equipment, each with its saved material (the appearance's slots are its items', 0x00748DA0);
+/// none where it wears nothing or has no template. Anora in her disguise at den510 (`den400im_disguise`, in the save
+/// alone).
 pub fn saved_look(install: &Index, utc: &str, saved: &daolib_sys::save::SavedCreature) -> Option<Look> {
     let equipment: Vec<LookItem> = saved
         .equipment
@@ -167,7 +169,8 @@ pub fn has_template(install: &Index, utc: &str) -> bool {
 }
 
 /// The message of a failed assembly, logged as an error when it is a file that could not be read (`ReadError`): the
-/// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his armour).
+/// creature then has no look at all, never a quietly partial one (an item's .uti unread left a hero without his
+/// armour).
 fn loud(error: &daolib_sys::Error, message: String) -> String {
     if error.is_read_error() {
         bevy::log::error!("{message}");
@@ -175,20 +178,20 @@ fn loud(error: &daolib_sys::Error, message: String) -> String {
     message
 }
 
-/// The models a creature is drawn with from its template's fields as the scripts left them (the
-/// hero after character creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped`
-/// calls it, 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
+/// The models a creature is drawn with from its template's fields as the scripts left them (the hero after character
+/// creation). The appearance's slots are set from the worn items (`SetSlotFromItem`, as `OnItemEquipped` calls it,
+/// 0x006C1801) and cleared as an item leaves (`ClearInventorySlot`, as `ClearUnmaskedSlots` calls it, 0x007CD1D7).
 pub fn assemble_look(install: &Index, look: &Look) -> Result<CharacterParts, String> {
     let look = &set_slot_from_item(install, look);
     let resolved = Resolved::resolve_look(install, look).map_err(|e| loud(&e, format!("{look:?}: {e}")))?;
     Ok(parts_of(install, &resolved))
 }
 
-/// The look with its body tint as the worn items leave it: a worn item whose template has a `BodyTintMask` gives the creature its
-/// `BodyTint` and mask (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C, fields +0x4B4 and +0x4B8 read from the item's
-/// GFF at 0x00B1BB00 and 0x00B1BAF4), and the creature's own return when it is taken off (`ClearInventorySlot` 0x007489C0 at
-/// 0x00748A1B): here the look's own are kept for it and the items' put over them (core's `body_tint_with_items`). An item
-/// that cannot be read has none.
+/// The look with its body tint as the worn items leave it: a worn item whose template has a `BodyTintMask` gives the
+/// creature its `BodyTint` and mask (`CAppearance::SetSlotFromItem` 0x00748DA0 at 0x00748E2C, fields +0x4B4 and +0x4B8
+/// read from the item's GFF at 0x00B1BB00 and 0x00B1BAF4), and the creature's own return when it is taken off
+/// (`ClearInventorySlot` 0x007489C0 at 0x00748A1B): here the look's own are kept for it and the items' put over them
+/// (core's `body_tint_with_items`). An item that cannot be read has none.
 fn set_slot_from_item(install: &Index, look: &Look) -> Look {
     let mut slots: Vec<&LookItem> = look.equipment.iter().collect();
     slots.sort_by_key(|item| item.slot);
@@ -198,8 +201,8 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
         .filter_map(|item| {
             let bytes = install.read(&format!("{}.uti", item.template)).ok()?;
             let item = Template::parse(&bytes).ok()?.item();
-            // Each field read alone, a missing one keeping the item's own (`CCItem::ReadFields` 0x007572D0 reads each with
-            // the item's value for its default), which `CCItem::InitDefaults` (0x00752E90) makes 0.
+            // Each field read alone, a missing one keeping the item's own (`CCItem::ReadFields` 0x007572D0 reads each
+            // with the item's value for its default), which `CCItem::InitDefaults` (0x00752E90) makes 0.
             Some((
                 item.body_tint().unwrap_or_default(),
                 item.body_tint_mask().unwrap_or_default(),
@@ -215,12 +218,12 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 }
 
 /// The state of a creature a cut's actor has bound: that actor's CutsceneActorInventory (DAOLib dev/CUTSCENES.md, "The
-/// actors: binding and the end"), the slots it keeps on. A
-/// conversation's line cut takes off what its actor does not keep, most often the helmet alone (55, 0x37), for the rest of
-/// the conversation: Actor::Bind (ClearUnmaskedSlots' call at 0x007E3C29) gives the creature the appearance it was bound in (+0x7B8, which
-/// the bind's SnapshotAppearance 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends;
-/// the release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has equipped
-/// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
+/// actors: binding and the end"), the slots it keeps on. A conversation's line cut takes off what its actor does not
+/// keep, most often the helmet alone (55, 0x37), for the rest of the conversation: Actor::Bind (ClearUnmaskedSlots'
+/// call at 0x007E3C29) gives the creature the appearance it was bound in (+0x7B8, which the bind's SnapshotAppearance
+/// 0x0069F3A0 copied) less those slots, each cut's actor from that same appearance, and it stays when a cut ends; the
+/// release (ReleaseLookAt 0x007F2800, in the conversation's end or a script's cut's) builds it from what it has
+/// equipped (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
 use paragon_core::animation::character::cut_keeps;
 
 /// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`); none for an object
@@ -302,10 +305,11 @@ pub fn template_look(install: &Index, utc: &str, equipment: Vec<LookItem>) -> Op
                 .filter_map(|e| Some((e.id() as i32, LookItem::of_template(e.id() as i32, e.resource()?))))
                 .collect();
             // What it wears now, and nothing else: the appearance is rebuilt from the equipment alone
-            // (RebuildAppearanceFromEquipment 0x006C1BF0, each slot SetSlotFromItem 0x00748DA0), so a slot the creature has
-            // no item in is bare whatever its template starts it in (Daveth's offhand dagger, which took the appearance's
-            // slot 4 from the quiver of his made ammunition, #423). Where the install cannot read an item (an add-in's
-            // are enciphered) its slot's template item stands in. With no equipment given it is the template's own.
+            // (RebuildAppearanceFromEquipment 0x006C1BF0, each slot SetSlotFromItem 0x00748DA0), so a slot the creature
+            // has no item in is bare whatever its template starts it in (Daveth's offhand dagger, which took the
+            // appearance's slot 4 from the quiver of his made ammunition, #423). Where the install cannot read an item
+            // (an add-in's are enciphered) its slot's template item stands in. With no equipment given it is the
+            // template's own.
             if equipment.is_empty() {
                 started.into_values().collect()
             } else {
@@ -347,11 +351,11 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
         found
     };
     if !resolved.parts {
-        // One model, its head morph's parts over it where it has one and is a hybrid (h; the classroom's children);
-        // not a head preset, the hero's, which is a humanoid's (the hero in a bear's shape).
-        // Its body tint (BodyTint's row of body_tints) is its `mesh1` node's, given by the head's setup (core's
-        // `setup_head_parts`, 0x006BFCD0; the giant spiders of the storage caves are tinted yellow-green by T3_GSP_B01
-        // where their texture alone is brown): no item's block is its (the list handed to ApplyMaterialOverrides is empty).
+        // One model, its head morph's parts over it where it has one and is a hybrid (h; the classroom's children); not
+        // a head preset, the hero's, which is a humanoid's (the hero in a bear's shape). Its body tint (BodyTint's row
+        // of body_tints) is its `mesh1` node's, given by the head's setup (core's `setup_head_parts`, 0x006BFCD0; the
+        // giant spiders of the storage caves are tinted yellow-green by T3_GSP_B01 where their texture alone is brown):
+        // no item's block is its (the list handed to ApplyMaterialOverrides is empty).
         parts.skeleton = model(&resolved.model);
     }
     // The tint file an item's material or tint override names, from the merged tables an add-in's rows are in.
@@ -363,7 +367,8 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     // The helmet takes its item's tint as a body part does (DAOLib #214; issue #102: a templar sentinel's helmet
     // drew white without it).
     let helmet = (!resolved.helmet.is_empty()).then_some((&resolved.helmet, &resolved.helmet_item));
-    // Each item's slot: the body's are 0 to 2 in order (a chest clothing draws the chest alone), the helmet's 5 (BodyModels 0x0074B8D0).
+    // Each item's slot: the body's are 0 to 2 in order (a chest clothing draws the chest alone), the helmet's 5
+    // (BodyModels 0x0074B8D0).
     for (slot, (name, item)) in resolved
         .body
         .iter()
@@ -441,9 +446,10 @@ fn parts_of(install: &Index, resolved: &Resolved) -> CharacterParts {
     parts
 }
 
-/// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0): the save's morph field for the hero (SavegamePlayerMorph, 16950) made
-/// empty, which the appearance page does as it begins going forward (0x00739D20), so the head saved before is forgotten and
-/// the sliders make it again. Only the save's field goes: the paper creature's own head is [`reset_head`]'s.
+/// `GUIPaperdoll::ClearPlayerCharMorph` (0x007FEED0): the save's morph field for the hero (SavegamePlayerMorph, 16950)
+/// made empty, which the appearance page does as it begins going forward (0x00739D20), so the head saved before is
+/// forgotten and the sliders make it again. Only the save's field goes: the paper creature's own head is
+/// [`reset_head`]'s.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn clear_player_char_morph() {
     if let Ok(mut m) = EMBEDDED_MORPH.lock() {
@@ -454,17 +460,18 @@ pub fn clear_player_char_morph() {
 /// `CAppearance::ResetHead` (0x0074BA60), on the paper creature's appearance (the appearance page's start, 0x00739E44):
 /// its morph resource let go (the handle set to none, 0x0074BAA5), its morph name made empty (`SetMorphName(L"")`,
 /// 0x0074BAC5) and its head parts' three variations (+0x1A8..+0x1AA) set to 1. The paper creature is the hero's figure,
-/// whose morph name is the head the sliders made last ([`hero_look`]), so that head is let go; the figure's head rows are
-/// always 1 for those three ([`hero_look`]'s `head_rows`), so the variations stand as the reset leaves them.
+/// whose morph name is the head the sliders made last ([`hero_look`]), so that head is let go; the figure's head rows
+/// are always 1 for those three ([`hero_look`]'s `head_rows`), so the variations stand as the reset leaves them.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn reset_head() {
     make_head(None);
 }
 
-/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's [`paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph`] over the head
-/// the sliders made: `run_queued` makes the head the sliders stand on where it is not made yet (the paperdoll's queued
-/// commands), the made head's morph file is the paper model's head, and the save's morph field for the hero
-/// ([`EMBEDDED_MORPH`], always there) takes it. The made head stays the figure's. True where a head was committed.
+/// `GUIPaperdoll::CommitHeadMorph` (0x00803000), core's
+/// [`paragon_core::game_modes::chargen::gui_paperdoll::commit_head_morph`] over the head the sliders made: `run_queued`
+/// makes the head the sliders stand on where it is not made yet (the paperdoll's queued commands), the made head's
+/// morph file is the paper model's head, and the save's morph field for the hero ([`EMBEDDED_MORPH`], always there)
+/// takes it. The made head stays the figure's. True where a head was committed.
 #[cfg_attr(not(feature = "gui"), allow(dead_code))] // the creation screen's (ui/gui.rs)
 pub fn commit_head_morph(
     f: &mut paragon_core::scripting::commands::Functions<'_>,
@@ -508,10 +515,10 @@ pub fn embed_morph(bytes: Vec<u8>) {
     }
 }
 
-/// The head character creation's sliders made last (gui_appearance.rs), under its name, with its morph file: the engine's
-/// editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count (0x00802E60,
-/// DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written as a morph file into
-/// the hero's save field as the page is left ([`commit_head_morph`], 0x00803000), which a save keeps.
+/// The head character creation's sliders made last (gui_appearance.rs), under its name, with its morph file: the
+/// engine's editor registers each head it makes as an in-memory morph resource `Head_Morph<n>`, n a running count
+/// (0x00802E60, DAOLib dev/CHARGEN.md), the paperdoll's figure is given it by that name, and the head is written as a
+/// morph file into the hero's save field as the page is left ([`commit_head_morph`], 0x00803000), which a save keeps.
 static MADE_HEAD: std::sync::Mutex<Option<(String, Morph, Vec<u8>)>> = std::sync::Mutex::new(None);
 
 /// The stem of the name each head the sliders make is registered under (the wide string at 0x00B1BB38, pushed at
@@ -659,7 +666,8 @@ fn head_morph(install: &Index, resolved: &Resolved, parts: &mut CharacterParts) 
 mod tests {
     use super::*;
 
-    /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at all.
+    /// What is worn is the item objects': a save's material over the template's, and ammunition with no template at
+    /// all.
     #[test]
     fn worn_items_are_the_item_objects() {
         use paragon_core::game::items::ItemData;
@@ -717,7 +725,8 @@ mod tests {
     }
 
     /// An add-in's item whose template was not read (issue #421: the hero's helmet, chest and boots of the promotional
-    /// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare body.
+    /// add-ins) is not drawn: it was drawn as base item 0 in its slot, the helmet hiding the head and the chest a bare
+    /// body.
     #[test]
     fn an_item_without_a_template_is_not_worn() {
         use paragon_core::game::items::ItemData;
@@ -757,8 +766,9 @@ mod tests {
         );
     }
 
-    /// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him with an
-    /// offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his bow (#423).
+    /// A loaded archer is drawn in what it wears and nothing of its template's beside: Daveth's template starts him
+    /// with an offhand dagger, which would take the appearance's slot 4 from the quiver of the ammunition made for his
+    /// bow (#423).
     #[test]
     fn a_look_is_the_equipment_not_the_templates_beside_it() {
         let Some(install) = crate::test_support::install() else {
@@ -912,8 +922,9 @@ mod tests {
         assert!(made_head_morph(&name).is_none());
     }
 
-    /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before: with
-    /// the save's field empty too and no race's preset to stand in (the hero here has no race), its morph name is empty.
+    /// 0x0074BAC5: `SetMorphName(L"")`. The hero's figure no longer takes its head morph from the head made before:
+    /// with the save's field empty too and no race's preset to stand in (the hero here has no race), its morph name is
+    /// empty.
     #[test]
     fn reset_head_empties_the_figures_morph_name() {
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -938,8 +949,9 @@ mod tests {
         assert_eq!(rows[..3], [1, 1, 1]);
     }
 
-    /// ResetHead (0x0074BA60) is the paper creature's appearance alone; the save's morph field is ClearPlayerCharMorph's
-    /// (0x007FEED0, called after it at 0x00739E4F), which in turn leaves the paper creature's head.
+    /// ResetHead (0x0074BA60) is the paper creature's appearance alone; the save's morph field is
+    /// ClearPlayerCharMorph's (0x007FEED0, called after it at 0x00739E4F), which in turn leaves the paper creature's
+    /// head.
     #[test]
     fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -954,8 +966,8 @@ mod tests {
         assert_eq!(made_head(), Some(name));
     }
 
-    /// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte, so
-    /// the head the save held is no longer the hero's to save.
+    /// `ClearPlayerCharMorph` 0x007FEF0E: `ResizeList(0)` on the save's morph field (0x4236) leaves it without a byte,
+    /// so the head the save held is no longer the hero's to save.
     #[test]
     fn clear_player_char_morph_empties_the_saves_morph_field() {
         let _held = MADE_HEAD_TESTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -965,8 +977,8 @@ mod tests {
         assert!(hero_morph_bytes().is_empty());
     }
 
-    /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false, so
-    /// the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
+    /// The emptied field answers `HasSavedPlayerMorph` (0x007FEF20, `GetListCount` then `SETNZ` at 0x007FEF69) false,
+    /// so the creation screen makes the paper creature again (`RebuildPaperCreature` 0x007356F0).
     #[test]
     fn clear_player_char_morph_leaves_no_saved_head() {
         use paragon_core::game_modes::chargen::gui_char_gen::has_saved_player_morph;

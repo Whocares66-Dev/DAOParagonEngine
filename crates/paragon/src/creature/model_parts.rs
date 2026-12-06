@@ -1,5 +1,5 @@
-//! What level.rs marks on a creature's model nodes for the effects that play on it: a node's crust hook, and a part's physics
-//! file; read by render/vfx, the scripting that holds a projectile at a hook and the camera fade.
+//! What level.rs marks on a creature's model nodes for the effects that play on it: a node's crust hook, and a part's
+//! physics file; read by render/vfx, the scripting that holds a projectile at a hook and the camera fade.
 
 use bevy::prelude::*;
 

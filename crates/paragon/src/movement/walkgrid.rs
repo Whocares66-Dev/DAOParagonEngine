@@ -1,7 +1,7 @@
 //! The level's walk grid for the host. The grid's rules are core's (`paragon_core::ai::pathfinding`: the cells, the
-//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` as daolib-sys reads it, made the
-//! plain data the rules take ([`read`]: once, where the file is read; a placeable's `.pwk` is paragon-data's), the
-//! physics scene's answers ([`SceneOf`]) and the clock the searches' stopwatches read.
+//! searches, the smoothing, the stamps); here is what they need of the host: the level's `.arl` as daolib-sys reads it,
+//! made the plain data the rules take ([`read`]: once, where the file is read; a placeable's `.pwk` is paragon-data's),
+//! the physics scene's answers ([`SceneOf`]) and the clock the searches' stopwatches read.
 
 use crate::movement::ground::Ground;
 use crate::vector::ToGlam;
@@ -126,8 +126,8 @@ pub(crate) mod tests {
         })
     }
 
-    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: with no scene instance or physics scene (0x0068521C, 0x0068522D) nothing
-    /// is cast and it answers 1, so a walk line through no collision is clear, wherever it runs.
+    /// `CCArea::RaycastAllSegmentWalk` 0x006851D0: with no scene instance or physics scene (0x0068521C, 0x0068522D)
+    /// nothing is cast and it answers 1, so a walk line through no collision is clear, wherever it runs.
     #[test]
     fn raycast_all_segment_walk_answers_1_with_no_physics_scene() {
         let none = SceneOf(None);
