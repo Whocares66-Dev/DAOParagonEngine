@@ -1,5 +1,5 @@
-//! A particle's birth (0x00552AF0, 0x0057C520, a ribbon's joint 0x00584A90, through 0x0053F980): where it is born, on the
-//! emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
+//! A particle's birth (0x00552AF0, 0x0057C520, a ribbon's joint 0x00584A90, through 0x0053F980): where it is born, on
+//! the emitter's move, in a spawn volume or on the owner's shapes, and the direction and speed it leaves with.
 
 use super::blueprint::{Emitter, ShapeKind, SpawnVolume};
 use super::particle::Particle;
@@ -7,10 +7,11 @@ use super::sim::{Lcg, Live, NodeFrame, WorldShape};
 use crate::math::{Quat, Vec3};
 use crate::rendering::emitter::orientation::{Axes, Eye};
 
-/// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note): on
-/// the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
+/// A point on or in an owner's shape and its normal, as the attachment's sampler draws it (lib-agent-2's emat2 note):
+/// on the surface `Physics::GetRandomPointAndNormalInShape`'s (0x0081D190), inside `Physics::GetRandomPointInShape`'s
 /// (0x0081CE60), with no normal. Both draw on the emitters' stream; the direction is a draw of the engine's 162-vertex
-/// table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own generator shared by all samplers), not the emitter's stream.
+/// table (GeodesicSphere::GetRandomVertex 0x00A3C9E0, its own generator shared by all samplers), not the emitter's
+/// stream.
 pub fn sample_shape(shape: &WorldShape, surface: bool, random: &mut Lcg) -> (Vec3, Vec3) {
     use crate::physics::physics_actor::{
         WorldShape as Inside, get_random_point_and_normal_in_shape, get_random_point_in_shape,
@@ -46,9 +47,9 @@ const SPHERE_PITCH_SPAN: f32 = 180.0;
 
 /// `GraphicsStructures::SpawnVolumeSphere::Sample` (0x0053E380): the radius (+0x4), times a draw u within (crowding the
 /// centre); then a yaw of u * 360 and a pitch of u * 180 degrees (crowding the poles), each product rounded to a float,
-/// turn unit z (`Quaternion::FromYawPitchRoll` 0x004EE200 with no roll, `RotateVector` 0x004CB6D0, `Vector3::Normalized`
-/// 0x00451A30). The point is that unit vector times the radius; the normal is it, its negation when inverted, or unit z
-/// without NormalsAsDirection.
+/// turn unit z (`Quaternion::FromYawPitchRoll` 0x004EE200 with no roll, `RotateVector` 0x004CB6D0,
+/// `Vector3::Normalized` 0x00451A30). The point is that unit vector times the radius; the normal is it, its negation
+/// when inverted, or unit z without NormalsAsDirection.
 fn spawn_volume_sphere_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
     let mut r = v.radius;
     if v.within {
@@ -64,12 +65,12 @@ fn spawn_volume_sphere_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: i
 /// The share of the length the height spans each way (the double 0.5 at 0x00AE70F8).
 const CYLINDER_HALF: f32 = 0.5;
 
-/// `GraphicsStructures::SpawnVolumeCylinder::Sample` (0x0053E540): a height h = (u * 2 - 1) * length (+0x8) * 0.5 along the
-/// axis (+0x10, unnormalised, so its length scales the height too); the radius (+0x4), times a second draw within; then unit z
-/// x axis, normalised ((1, 0, 0) for an axis along z: `Vector3::Normalized` 0x00451A30), turned about the axis as it is (not
-/// normalised: `Quaternion::FromAxisAngle` 0x004CBC40, `RotateVector` 0x004CB6D0) by 2u * pi, and normalised again, is the
-/// side's normal n. The point is axis * h + n * r; the normal is n, its negation when inverted, or unit z without
-/// NormalsAsDirection.
+/// `GraphicsStructures::SpawnVolumeCylinder::Sample` (0x0053E540): a height h = (u * 2 - 1) * length (+0x8) * 0.5 along
+/// the axis (+0x10, unnormalised, so its length scales the height too); the radius (+0x4), times a second draw within;
+/// then unit z x axis, normalised ((1, 0, 0) for an axis along z: `Vector3::Normalized` 0x00451A30), turned about the
+/// axis as it is (not normalised: `Quaternion::FromAxisAngle` 0x004CBC40, `RotateVector` 0x004CB6D0) by 2u * pi, and
+/// normalised again, is the side's normal n. The point is axis * h + n * r; the normal is n, its negation when
+/// inverted, or unit z without NormalsAsDirection.
 fn spawn_volume_cylinder_sample(
     v: &SpawnVolume,
     random: &mut Lcg,
@@ -88,12 +89,12 @@ fn spawn_volume_cylinder_sample(
     (Vec3::from_array(axis) * h + n * r, as_direction(n))
 }
 
-/// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10 min,
-/// +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand % 6 (each
-/// alike, whatever its area: -x, +x, -y, +y, -z, +z), and on the surface the point is moved onto it and the normal is its
-/// outward unit (`Vector3::UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ` 0x0057C4F0); the invert is ignored there. Within,
-/// the fifth picks an axis rand % 3, and the normal is that axis's unit toward its nearer face (+ when max - p <= p - min,
-/// or unordered), negated when inverted. Without NormalsAsDirection the normal is unit z.
+/// `GraphicsStructures::SpawnVolumeBox::Sample` (0x0053E790): three draws place the point between the corners (+0x10
+/// min, +0x20 max; min + (max - min) * u, u = rand / 32767 as a float). Five draws always: the fourth picks a face rand
+/// % 6 (each alike, whatever its area: -x, +x, -y, +y, -z, +z), and on the surface the point is moved onto it and the
+/// normal is its outward unit (`Vector3::UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ` 0x0057C4F0); the invert is
+/// ignored there. Within, the fifth picks an axis rand % 3, and the normal is that axis's unit toward its nearer face
+/// (+ when max - p <= p - min, or unordered), negated when inverted. Without NormalsAsDirection the normal is unit z.
 fn spawn_volume_box_sample(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
     let mut drawn = [0.0f32; 3];
     for ((p, min), max) in drawn.iter_mut().zip(v.box_min).zip(v.box_max) {
@@ -163,9 +164,9 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
         (true, false) => n,
         (true, true) => -n,
     };
-    // The volume's class is the one `ReadSpawnVolume` (0x00590740) made from its type byte, taking 1 off it in turn (`SUB EAX,
-    // 0x1` at 0x00590999, 0x005909AA and 0x005909B3, each `JZ` to a class): a sphere, then a cylinder, then a box; any other
-    // type is a mesh.
+    // The volume's class is the one `ReadSpawnVolume` (0x00590740) made from its type byte, taking 1 off it in turn
+    // (`SUB EAX, 0x1` at 0x00590999, 0x005909AA and 0x005909B3, each `JZ` to a class): a sphere, then a cylinder, then
+    // a box; any other type is a mesh.
     let mut rest = v.kind.wrapping_sub(1);
     if rest == 0 {
         return spawn_volume_sphere_sample(v, random, as_direction);
@@ -184,11 +185,12 @@ fn sample_volume(v: &SpawnVolume, random: &mut Lcg) -> (Vec3, Vec3) {
 /// `GraphicsStructures::SpawnVolumeMesh::Sample` (0x0053F440), the volume's own points (+0x4, count +0x8) and triangles
 /// (+0x20..+0x24, three u16 each):
 /// - within, with points: two draws pick points i and j, each rand % (count - 1) (the last never picked; one point is a
-///   divide fault in the exe, here the surface's path), and a third u = rand / 32767 gives u * p\[i\] + (1 - u) * p\[j\]; the
-///   normal is p\[j\] - p\[i\] normalised (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for coincident points);
+///   divide fault in the exe, here the surface's path), and a third u = rand / 32767 gives u * p\[i\] + (1 - u) *
+///   p\[j\]; the normal is p\[j\] - p\[i\] normalised (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for coincident
+///   points);
 /// - else, with no triangle, the origin and unit z, with no draw;
-/// - else a triangle rand % T, then three draws w1, w2, w3, each scaled by 1 / (w1 + w2 + w3) (that reciprocal a float);
-///   the point is the weighed corners, and the normal the weighed vertex normals (+0x10), not normalised.
+/// - else a triangle rand % T, then three draws w1, w2, w3, each scaled by 1 / (w1 + w2 + w3) (that reciprocal a
+///   float); the point is the weighed corners, and the normal the weighed vertex normals (+0x10), not normalised.
 ///
 /// Without NormalsAsDirection the normal is unit z; inverted, it is negated.
 fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: impl Fn(Vec3) -> Vec3) -> (Vec3, Vec3) {
@@ -213,8 +215,8 @@ fn spawn_volume_mesh_sample(v: &SpawnVolume, random: &mut Lcg, as_direction: imp
     let inverse = 1.0 / (r2 + r1 + r3);
     let (r1, r2, r3) = (r1 * inverse, r2 * inverse, r3 * inverse);
     let [a, b, c] = tri.map(|i| point(v, i));
-    // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum of the unit
-    // normals of the triangles at each vertex, (1, 0, 0) for a degenerate one). Vanilla's mesh volumes all leave
+    // The vertex normals it weighs are the post-load's (0x00561E30, 0x00561F3B-0x0056220A: the normalised sum of the
+    // unit normals of the triangles at each vertex, (1, 0, 0) for a degenerate one). Vanilla's mesh volumes all leave
     // NormalsAsDirection off, so only a mod's take this.
     let [na, nb, nc] = tri.map(|i| vertex_normal(v, usize::from(i)));
     (a * r1 + b * r2 + c * r3, as_direction(na * r1 + nb * r2 + nc * r3))
@@ -246,16 +248,17 @@ fn vertex_normal(v: &SpawnVolume, vertex: usize) -> Vec3 {
 }
 
 /// `GraphicsStructures::ObjectNodeEmitter::Birth` (0x0053F980): a particle's place and velocity.
-/// - With a spawn volume (the blueprint's +0x130 bit 0x40), its sample (`SampleSpawnVolume` 0x00560010) through the node's
-///   matrix (+0x60, `MultiplyVector4` 0x004D3730 of (p, 1) over its w, 0x004D4650), its normal turned by the node's
-///   orientation (+0x490, `Quaternion::RotateVector` 0x004CB6D0). Else the place given, and the direction given (here an
-///   owner's shape's) or the matrix times (0, 0, 1, 0), not normalised (0x0053FA72-0x0053FA95): a scaled model's particles
-///   fly the faster. The matrix at +0x60 is the node's world, scale and all (0x0055E9D0 makes the node's world with it).
+/// - With a spawn volume (the blueprint's +0x130 bit 0x40), its sample (`SampleSpawnVolume` 0x00560010) through the
+///   node's matrix (+0x60, `MultiplyVector4` 0x004D3730 of (p, 1) over its w, 0x004D4650), its normal turned by the
+///   node's orientation (+0x490, `Quaternion::RotateVector` 0x004CB6D0). Else the place given, and the direction given
+///   (here an owner's shape's) or the matrix times (0, 0, 1, 0), not normalised (0x0053FA72-0x0053FA95): a scaled
+///   model's particles fly the faster. The matrix at +0x60 is the node's world, scale and all (0x0055E9D0 makes the
+///   node's world with it).
 /// - SpawnDirectionTracksTarget (+0x131 bit 0x80): the direction is replaced by (target (+0x380) - place) normalised
 ///   (`Vector3::Normalized` 0x00451A30, (1, 0, 0) for one at the place).
-/// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a draw s,
-///   the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis` 0x0053DFA0,
-///   [`Vec3::rotate_about_axis`]).
+/// - The spreads, X then Y, each unless exactly 0 (a NaN spreads, `TEST AH, 0x44`/`JNP` at 0x0053FAE7, 0x0053FB9F): a
+///   draw s, the angle the float s * spread, about the node's turned unit x, then y (`Vector3::RotateAboutAxis`
+///   0x0053DFA0, [`Vec3::rotate_about_axis`]).
 /// - The speed, a draw always: the float s * SpeedRange (+0x350) + Speed (+0x34C), the direction times it.
 /// - InheritVelocityInsteadOfPos (+0x131 bit 0x08): plus the frame's move times the step's float reciprocal
 ///   (`DivideScalar` 0x004D47E0, [`Vec3::divide_scalar`]), the caller's `inherited`.
@@ -379,9 +382,9 @@ fn object_node_emitter_sprite_linked_spawn_particle(
 }
 
 /// A sprite particle's birth (`ObjectNodeEmitterSprite::SpawnParticle` 0x00552AF0), its draws in the exe's order: its
-/// life `s * LifeRange + Life`, Life itself where that is not above 0 (a Life of 0 gives an infinite inverse); its spin;
-/// its size `s * ScaleRange + 1`; its start frame, a unit draw with FlipbookRandomStartFrame, else 0; its place and
-/// velocity ([`object_node_emitter_birth`]); then its angle and axes (`InitOrientation` 0x0057C520).
+/// life `s * LifeRange + Life`, Life itself where that is not above 0 (a Life of 0 gives an infinite inverse); its
+/// spin; its size `s * ScaleRange + 1`; its start frame, a unit draw with FlipbookRandomStartFrame, else 0; its place
+/// and velocity ([`object_node_emitter_birth`]); then its angle and axes (`InitOrientation` 0x0057C520).
 fn object_node_emitter_sprite_spawn_particle(
     emitter: &Emitter,
     live: &Live,
@@ -498,8 +501,8 @@ mod tests {
         Vec3::new(sy * sp, -cy * sp, cp)
     }
 
-    /// 0x0053E3D1-0x0053E43C: on the surface, two draws, a yaw of u * 360 and a pitch of u * 180 degrees turning unit z;
-    /// the point is that direction times the radius.
+    /// 0x0053E3D1-0x0053E43C: on the surface, two draws, a yaw of u * 360 and a pitch of u * 180 degrees turning unit
+    /// z; the point is that direction times the radius.
     #[test]
     fn the_spheres_surface_point_is_unit_z_turned_by_two_draws_times_the_radius() {
         let v = sphere(false, true, false);
@@ -565,8 +568,8 @@ mod tests {
         assert!((p * (1.0 / 2.5) + n).length() < 1e-5);
     }
 
-    /// FromYawPitchRoll (0x004EE200) turns by yaw about z after pitch about x: a pitch draw of 0 leaves unit z whatever the
-    /// yaw, one of 32767 (180 degrees) turns it to -z.
+    /// FromYawPitchRoll (0x004EE200) turns by yaw about z after pitch about x: a pitch draw of 0 leaves unit z whatever
+    /// the yaw, one of 32767 (180 degrees) turns it to -z.
     #[test]
     fn the_spheres_pitch_draw_tilts_unit_z_and_the_yaw_only_turns_about_it() {
         let v = sphere(false, true, false);
@@ -608,7 +611,8 @@ mod tests {
         (s >> 16) & 0x7FFF
     }
 
-    /// The cylinder's angle for a draw: (u + u) * pi, u = the draw scaled and rounded to a float (0x0053E5D9-0x0053E610).
+    /// The cylinder's angle for a draw: (u + u) * pi, u = the draw scaled and rounded to a float
+    /// (0x0053E5D9-0x0053E610).
     fn cylinder_angle(raw: u32) -> f32 {
         let u = (f64::from(raw) * crate::random::UNIT_SCALE) as f32;
         (f64::from(u + u) * CYLINDER_PI) as f32
@@ -683,8 +687,8 @@ mod tests {
         }
     }
 
-    /// 0x0053E5A1-0x0053E5D5: on the side the point is at the radius; within, the radius times a second draw's u, the draw
-    /// times the double at 0x00AF7EB0, which holds 1/32767 as a float.
+    /// 0x0053E5A1-0x0053E5D5: on the side the point is at the radius; within, the radius times a second draw's u, the
+    /// draw times the double at 0x00AF7EB0, which holds 1/32767 as a float.
     #[test]
     fn within_the_cylinder_a_second_draw_scales_the_radius() {
         assert_eq!(
@@ -710,8 +714,8 @@ mod tests {
         assert_eq!(p.xy(), Vec2::ZERO);
     }
 
-    /// 0x0053E637-0x0053E68A: unturned (an angle draw of 0), the normal is unit z x axis normalised, and (1, 0, 0) for an
-    /// axis along z, whose cross has no direction (`Vector3::Normalized` 0x00451A30).
+    /// 0x0053E637-0x0053E68A: unturned (an angle draw of 0), the normal is unit z x axis normalised, and (1, 0, 0) for
+    /// an axis along z, whose cross has no direction (`Vector3::Normalized` 0x00451A30).
     #[test]
     fn the_cylinders_unturned_normal_is_unit_z_across_the_axis() {
         let unturned = || rewound(0x0000_5555, 2);
@@ -727,8 +731,9 @@ mod tests {
         }
     }
 
-    /// 0x0053E69E-0x0053E6BD with 0x004CBC40 and 0x004CB6D0: the turn is about the axis as stored, not normalised, so a long axis
-    /// turns the normal farther than its angle before the normalise; a unit axis turns it by the angle, square to the axis.
+    /// 0x0053E69E-0x0053E6BD with 0x004CBC40 and 0x004CB6D0: the turn is about the axis as stored, not normalised, so a
+    /// long axis turns the normal farther than its angle before the normalise; a unit axis turns it by the angle,
+    /// square to the axis.
     #[test]
     fn the_cylinder_turns_about_its_unnormalised_axis() {
         // An angle draw of 8192: about a quarter turn.
@@ -793,8 +798,8 @@ mod tests {
         }
     }
 
-    /// 0x0053E71F, 0x0053E752-0x0053E77F: without NormalsAsDirection the cylinder's normal is unit z, inverted or not, within
-    /// or not; the flags are read after every draw, so the point and the draws are as with it.
+    /// 0x0053E71F, 0x0053E752-0x0053E77F: without NormalsAsDirection the cylinder's normal is unit z, inverted or not,
+    /// within or not; the flags are read after every draw, so the point and the draws are as with it.
     #[test]
     fn without_normals_as_direction_the_cylinders_normal_is_unit_z() {
         for invert in [false, true] {
@@ -811,8 +816,8 @@ mod tests {
         }
     }
 
-    /// 0x0053E6C2-0x0053E6C5, 0x0053E71F-0x0053E725: with NormalsAsDirection and no invert the normal is the unit n, out
-    /// from the axis.
+    /// 0x0053E6C2-0x0053E6C5, 0x0053E71F-0x0053E725: with NormalsAsDirection and no invert the normal is the unit n,
+    /// out from the axis.
     #[test]
     fn with_normals_as_direction_the_cylinders_normal_points_out_from_the_axis() {
         for seed in [21u32, 909, 0x1111_2222] {
@@ -853,7 +858,8 @@ mod tests {
         Lcg((0..steps).fold(s, |s, _| state_before(s)))
     }
 
-    /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float (0x0053E7CF-0x0053E866).
+    /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float
+    /// (0x0053E7CF-0x0053E866).
     fn box_point(v: &SpawnVolume, random: &mut Lcg) -> Vec3 {
         Vec3::from_array(std::array::from_fn(|axis| {
             let u = (f64::from(random.raw()) * crate::random::UNIT_SCALE) as f32;
@@ -910,9 +916,9 @@ mod tests {
         assert_eq!(p.z, -3.0);
     }
 
-    /// 0x0053E871-0x0053E96B: on the surface the fourth draw % 6 is the face, -x, +x, -y, +y, -z, +z, the point set on it
-    /// (the other coordinates the draws') and the normal its outward unit (`UnitX` 0x00451960, `UnitY` 0x004EDE20, `UnitZ`
-    /// 0x0057C4F0).
+    /// 0x0053E871-0x0053E96B: on the surface the fourth draw % 6 is the face, -x, +x, -y, +y, -z, +z, the point set on
+    /// it (the other coordinates the draws') and the normal its outward unit (`UnitX` 0x00451960, `UnitY` 0x004EDE20,
+    /// `UnitZ` 0x0057C4F0).
     #[test]
     fn on_the_boxs_surface_the_fourth_draw_picks_the_face_in_order() {
         let v = boxed(false, true, false);
@@ -963,8 +969,8 @@ mod tests {
         }
     }
 
-    /// 0x0053E9E5-0x0053EAED: within, the fifth draw % 3 is the axis, and the normal its unit toward the nearer face: + when
-    /// max - p <= p - min (a tie, or an unordered NaN, is +).
+    /// 0x0053E9E5-0x0053EAED: within, the fifth draw % 3 is the axis, and the normal its unit toward the nearer face: +
+    /// when max - p <= p - min (a tie, or an unordered NaN, is +).
     #[test]
     fn within_the_box_the_fifth_draw_picks_the_axis_toward_the_nearer_face() {
         let v = boxed(true, true, false);
@@ -1009,8 +1015,8 @@ mod tests {
         }
     }
 
-    /// 0x0053EB24-0x0053EB54: without NormalsAsDirection the normal is unit z, within or not, inverted or not, and the point
-    /// is as with it.
+    /// 0x0053EB24-0x0053EB54: without NormalsAsDirection the normal is unit z, within or not, inverted or not, and the
+    /// point is as with it.
     #[test]
     fn without_normals_as_direction_the_boxs_normal_is_unit_z() {
         for seed in [10u32, 1010, 0x0000_0000, 0x5555_AAAA] {
@@ -1059,7 +1065,8 @@ mod tests {
         (a * inverse, b * inverse, c * inverse)
     }
 
-    /// 0x0053F466-0x0053F54F: within, i and j are rand % (count - 1) and t a third draw; the point is t * p[i] + (1 - t) * p[j].
+    /// 0x0053F466-0x0053F54F: within, i and j are rand % (count - 1) and t a third draw; the point is t * p[i] + (1 -
+    /// t) * p[j].
     #[test]
     fn within_the_mesh_three_draws_blend_two_points_short_of_the_last() {
         let v = mesh(&SPREAD, &[], true, true, false);
@@ -1077,8 +1084,8 @@ mod tests {
         }
     }
 
-    /// 0x0053F558-0x0053F5AB with 0x00451A30: within, the normal is p[j] - p[i] normalised, (1, 0, 0) for coincident points;
-    /// inverted, negated.
+    /// 0x0053F558-0x0053F5AB with 0x00451A30: within, the normal is p[j] - p[i] normalised, (1, 0, 0) for coincident
+    /// points; inverted, negated.
     #[test]
     fn within_the_mesh_the_normal_runs_from_the_first_point_to_the_second() {
         let v = mesh(&SPREAD, &[], true, true, false);
@@ -1107,8 +1114,8 @@ mod tests {
         }
     }
 
-    /// 0x0053F5B7-0x0053F5D5, 0x0053F91D-0x0053F969: with no triangle (no index, or fewer than three), the origin and unit
-    /// z whatever the flags, and no draw; within with no point takes this path too.
+    /// 0x0053F5B7-0x0053F5D5, 0x0053F91D-0x0053F969: with no triangle (no index, or fewer than three), the origin and
+    /// unit z whatever the flags, and no draw; within with no point takes this path too.
     #[test]
     fn a_mesh_without_a_triangle_gives_the_origin_and_unit_z_with_no_draw() {
         for indices in [&[][..], &[0, 1][..]] {
@@ -1122,8 +1129,8 @@ mod tests {
         }
     }
 
-    /// 0x0053F5DB-0x0053F740: on the surface the first draw is the triangle, rand % T with T the whole triples only, then three
-    /// weight draws.
+    /// 0x0053F5DB-0x0053F740: on the surface the first draw is the triangle, rand % T with T the whole triples only,
+    /// then three weight draws.
     #[test]
     fn on_the_mesh_the_first_draw_picks_a_whole_triangle() {
         let v = mesh(&TENT, &TENT_INDICES, false, true, false);
@@ -1146,8 +1153,8 @@ mod tests {
         }
     }
 
-    /// 0x0053F6E6-0x0053F820: the weights are the draws times the float reciprocal of their sum; the point is the weighed
-    /// corners, so within the triangle.
+    /// 0x0053F6E6-0x0053F820: the weights are the draws times the float reciprocal of their sum; the point is the
+    /// weighed corners, so within the triangle.
     #[test]
     fn the_meshs_weights_are_the_draws_over_their_sum() {
         let points = [[0.0, 0.0, 0.0], [4.0, 0.0, 0.0], [0.0, 8.0, 0.0]];
@@ -1165,11 +1172,12 @@ mod tests {
         }
     }
 
-    /// 0x0053F829-0x0053F8F9: on the surface the normal is the weighed vertex normals (the post-load's, 0x00561E30), not
-    /// normalised; inverted, negated.
+    /// 0x0053F829-0x0053F8F9: on the surface the normal is the weighed vertex normals (the post-load's, 0x00561E30),
+    /// not normalised; inverted, negated.
     #[test]
     fn on_the_mesh_the_normal_is_the_weighed_vertex_normals_unnormalised() {
-        // The first triangle's corners: 0 and 1 are shared with the +y face, so their normals are (0, 1, 1) / sqrt 2; 2's is +z.
+        // The first triangle's corners: 0 and 1 are shared with the +y face, so their normals are (0, 1, 1) / sqrt 2;
+        // 2's is +z.
         let shared = Vec3::new(0.0, std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_SQRT_2);
         let mut shorter = false;
         // The first start's triangle draw is 0; the others' as they come.
@@ -1196,8 +1204,8 @@ mod tests {
         );
     }
 
-    /// 0x0053F552, 0x0053F823 to 0x0053F905: without NormalsAsDirection the normal is unit z, inverted or not, within or on
-    /// the surface; the point is the same as with it.
+    /// 0x0053F552, 0x0053F823 to 0x0053F905: without NormalsAsDirection the normal is unit z, inverted or not, within
+    /// or on the surface; the point is the same as with it.
     #[test]
     fn without_normals_as_direction_the_meshs_normal_is_unit_z() {
         for seed in [7u32, 70, 0x7070_0707] {
@@ -1382,8 +1390,8 @@ mod tests {
         assert!((v - (-Vec3::Y)).length() < 1e-6, "{v:?}");
     }
 
-    /// 0x0053FADA-0x0053FB92: an X spread other than 0 draws s and turns the direction by s * spread about the node's x; a
-    /// spread of 0 draws nothing, a NaN spreads.
+    /// 0x0053FADA-0x0053FB92: an X spread other than 0 draws s and turns the direction by s * spread about the node's
+    /// x; a spread of 0 draws nothing, a NaN spreads.
     #[test]
     fn the_x_spread_turns_about_the_nodes_x_by_a_draw() {
         let mut e = emitting(1.0, 0.0, None);
@@ -1402,7 +1410,8 @@ mod tests {
         }
     }
 
-    /// 0x0053FADA-0x0053FAEA, 0x0053FB97-0x0053FBA2: a spread of exactly 0 draws nothing and turns nothing; a NaN spreads.
+    /// 0x0053FADA-0x0053FAEA, 0x0053FB97-0x0053FBA2: a spread of exactly 0 draws nothing and turns nothing; a NaN
+    /// spreads.
     #[test]
     fn a_zero_spread_draws_nothing_and_a_nan_one_spreads() {
         let mut e = emitting(1.0, 0.0, None);
@@ -1456,8 +1465,8 @@ mod tests {
         assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
     }
 
-    /// 0x0053FC73-0x0053FC83: a signed draw is rand times the double at 0x00AF7EB8 less 1, as a float: -1 for a draw of 0, 1
-    /// for 32767. Seen through a speed of 0 +- 1 along z.
+    /// 0x0053FC73-0x0053FC83: a signed draw is rand times the double at 0x00AF7EB8 less 1, as a float: -1 for a draw of
+    /// 0, 1 for 32767. Seen through a speed of 0 +- 1 along z.
     #[test]
     fn the_births_signed_draw_spans_minus_one_to_one() {
         let e = emitting(0.0, 1.0, None);
@@ -1570,8 +1579,8 @@ mod tests {
             .unwrap()
     }
 
-    /// `MeshParticle::InitRoll` 0x005AC9A0: the angle is InitialRotation + (r * 2/32767 - 1) * InitialRotationRange for one
-    /// draw r, both ends reached.
+    /// `MeshParticle::InitRoll` 0x005AC9A0: the angle is InitialRotation + (r * 2/32767 - 1) * InitialRotationRange for
+    /// one draw r, both ends reached.
     #[test]
     fn init_roll_draws_the_angle_about_initial_rotation() {
         let p = born_with_roll(0.5, 0.25, &mut Lcg(seed_drawing(0)));
@@ -1588,8 +1597,8 @@ mod tests {
         }
     }
 
-    /// `MeshParticle::InitRoll` 0x005AC9A0: a range of 0 gives InitialRotation exactly, and the draw is made all the same:
-    /// one draw whatever the range.
+    /// `MeshParticle::InitRoll` 0x005AC9A0: a range of 0 gives InitialRotation exactly, and the draw is made all the
+    /// same: one draw whatever the range.
     #[test]
     fn init_roll_draws_once_whatever_the_range() {
         let mut none = Lcg::default();
@@ -1641,8 +1650,8 @@ mod tests {
         assert_eq!(p.size, size);
     }
 
-    /// `SpawnParticle` 0x005525B0 (0x005526EC-0x00552724): a random start frame is rand / 32767, drawn after the size; none
-    /// is 0 and draws nothing.
+    /// `SpawnParticle` 0x005525B0 (0x005526EC-0x00552724): a random start frame is rand / 32767, drawn after the size;
+    /// none is 0 and draws nothing.
     #[test]
     fn spawn_particle_draws_the_start_frame_after_the_size() {
         let mut emitter = Emitter {
@@ -1661,8 +1670,8 @@ mod tests {
         assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, 0.0);
     }
 
-    /// `SpawnParticle` 0x005525B0: `Birth` 0x0053F980 draws the speed after the particle's own values (life, spin, size),
-    /// and `InitOrientation` 0x0057C520 the initial rotation last.
+    /// `SpawnParticle` 0x005525B0: `Birth` 0x0053F980 draws the speed after the particle's own values (life, spin,
+    /// size), and `InitOrientation` 0x0057C520 the initial rotation last.
     #[test]
     fn spawn_particle_draws_the_speed_then_the_rotation_last() {
         let emitter = Emitter {
@@ -1725,8 +1734,8 @@ mod tests {
         }
     }
 
-    /// SpawnWithinVolume reaches the sampler's `within` (0x00560037-0x00560045): within a cylinder a second draw scales the
-    /// radius, so it draws three times, not two, and the point is inside.
+    /// SpawnWithinVolume reaches the sampler's `within` (0x00560037-0x00560045): within a cylinder a second draw scales
+    /// the radius, so it draws three times, not two, and the point is inside.
     #[test]
     fn spawn_within_volume_reaches_the_samplers_within() {
         let seed = 0x0BAD_F00D;
@@ -1743,8 +1752,8 @@ mod tests {
         assert!(p.xy().length() <= 2.0 + 1e-4, "within: {p:?}");
     }
 
-    /// InvertVolumeNormals reaches the sampler's `invertNormals` (0x0056002A, pushed at 0x00560036): with NormalsAsDirection
-    /// the normal is negated and the point and draws kept.
+    /// InvertVolumeNormals reaches the sampler's `invertNormals` (0x0056002A, pushed at 0x00560036): with
+    /// NormalsAsDirection the normal is negated and the point and draws kept.
     #[test]
     fn invert_volume_normals_reaches_the_samplers_invert() {
         for kind in [1u8, 2, 0] {
@@ -1758,8 +1767,8 @@ mod tests {
         }
     }
 
-    /// NormalsAsDirection reaches the sampler's `normalsAsDirection` (0x0056002F, pushed at 0x00560035): without it every
-    /// class's normal is unit z, whatever the invert; with it a sphere's surface normal is its point's direction.
+    /// NormalsAsDirection reaches the sampler's `normalsAsDirection` (0x0056002F, pushed at 0x00560035): without it
+    /// every class's normal is unit z, whatever the invert; with it a sphere's surface normal is its point's direction.
     #[test]
     fn normals_as_direction_reaches_the_samplers_normal_rule() {
         for kind in [0u8, 1, 2, 3] {
@@ -1774,8 +1783,8 @@ mod tests {
         assert!((n - p * 0.5).length() < 1e-5, "{n:?} against {p:?}");
     }
 
-    /// The sample comes back as the sampler wrote it, in the volume's space: on an identity node Birth (0x0053F980) is born
-    /// at it, along its normal.
+    /// The sample comes back as the sampler wrote it, in the volume's space: on an identity node Birth (0x0053F980) is
+    /// born at it, along its normal.
     #[test]
     fn the_sample_reaches_birth_untransformed() {
         let volume = any_volume(1, false, true, false);
@@ -1859,7 +1868,8 @@ mod tests {
         );
     }
 
-    /// The inverse is unguarded (`FDIVR` at 0x00552BAB): a Life of 0 is an infinite inverse, a negative one a negative inverse.
+    /// The inverse is unguarded (`FDIVR` at 0x00552BAB): a Life of 0 is an infinite inverse, a negative one a negative
+    /// inverse.
     #[test]
     fn the_inverse_life_is_unguarded() {
         let emitter = Emitter::default();
@@ -1948,8 +1958,8 @@ mod tests {
         assert_eq!(random.0, stepped.0, "six with the flag");
     }
 
-    /// The spawn's draws come before Birth's (0x00552C75), and InitOrientation's after it (0x00552CDC): the speed is the
-    /// draw after the spawn's, the angle the last.
+    /// The spawn's draws come before Birth's (0x00552C75), and InitOrientation's after it (0x00552CDC): the speed is
+    /// the draw after the spawn's, the angle the last.
     #[test]
     fn the_spawn_draws_before_birth_and_orientation_after() {
         for random_frame in [false, true] {
@@ -1972,9 +1982,9 @@ mod tests {
         }
     }
 
-    /// InitOrientation (0x0057C520): the angle is s * InitialRotationRange + InitialRotation, s the float rand * the double
-    /// at 0x00AF7EB8 less the double at 0x00ADE218, the product and sum rounded once (0x0057C550-0x0057C578); the blueprint's
-    /// values, whatever the live ones.
+    /// InitOrientation (0x0057C520): the angle is s * InitialRotationRange + InitialRotation, s the float rand * the
+    /// double at 0x00AF7EB8 less the double at 0x00ADE218, the product and sum rounded once (0x0057C550-0x0057C578);
+    /// the blueprint's values, whatever the live ones.
     #[test]
     fn the_angle_is_one_draw_about_the_initial_rotation() {
         let emitter = Emitter {
@@ -1995,7 +2005,8 @@ mod tests {
         assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, 0.5);
     }
 
-    /// The angle's draw comes before the facing is read (0x0057C52C-0x0057C581): every facing, one above 4 too, draws it.
+    /// The angle's draw comes before the facing is read (0x0057C52C-0x0057C581): every facing, one above 4 too, draws
+    /// it.
     #[test]
     fn every_facing_draws_the_angle() {
         let seed = 0x2468_1357;
@@ -2092,8 +2103,8 @@ mod tests {
         );
     }
 
-    /// Birth is told no direction is given (`PUSH 0x0` at 0x00584B12): a shape's point is taken, its direction never; the
-    /// node's z is.
+    /// Birth is told no direction is given (`PUSH 0x0` at 0x00584B12): a shape's point is taken, its direction never;
+    /// the node's z is.
     #[test]
     fn a_joint_on_a_shape_takes_its_point_not_its_direction() {
         let mut emitter = joint_emitter();
@@ -2105,8 +2116,8 @@ mod tests {
         assert_eq!(p.velocity, Vec3::new(0.0, 0.0, 2.0));
     }
 
-    /// No InitOrientation and no frame draw: no angle, frame or axes, and two draws before Birth's (one, its speed, with no
-    /// spread), whatever the initial rotation and FlipbookRandomStartFrame.
+    /// No InitOrientation and no frame draw: no angle, frame or axes, and two draws before Birth's (one, its speed,
+    /// with no spread), whatever the initial rotation and FlipbookRandomStartFrame.
     #[test]
     fn a_joint_has_no_angle_frame_or_axes() {
         let mut emitter = joint_emitter();

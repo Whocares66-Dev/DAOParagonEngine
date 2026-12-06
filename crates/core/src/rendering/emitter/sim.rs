@@ -3,12 +3,12 @@
 //! it is bound to, its splats and its distance fade, all private to the area. The host gives it each frame a [`Frame`]
 //! and asks two things of it, in order:
 //!
-//! 1. [`EmitterSim::update`]: the gate (no opacity, or updated only when seen and not seen: nothing ages or is born, and
-//!    the carry restarts from 0); the presimulation, at its first update that passes the gate; its motion frames (where
-//!    it and its carrying frame were at its last update, or now after a teleport); then one step of the frame's time,
-//!    a step of no time included: the particles are turned again and a burst or a move still bears.
-//! 2. [`EmitterSim::fill`]: its quads asked of the frame's particle pools, which every sprite and ribbon emitter with an
-//!    opacity and its Object's emit bit does, seen or not, faded or not; and given back to be drawn only where it is
+//! 1. [`EmitterSim::update`]: the gate (no opacity, or updated only when seen and not seen: nothing ages or is born,
+//!    and the carry restarts from 0); the presimulation, at its first update that passes the gate; its motion frames
+//!    (where it and its carrying frame were at its last update, or now after a teleport); then one step of the frame's
+//!    time, a step of no time included: the particles are turned again and a burst or a move still bears.
+//! 2. [`EmitterSim::fill`]: its quads asked of the frame's particle pools, which every sprite and ribbon emitter with
+//!    an opacity and its Object's emit bit does, seen or not, faded or not; and given back to be drawn only where it is
 //!    shown.
 //!
 //! A mesh emitter has no gate and no emit bit, and draws its particles as models, not quads.
@@ -372,9 +372,9 @@ pub fn update_runs(update_only_when_visible: bool, seen: bool, opacity: f32) -> 
 }
 
 impl EmitterSim {
-    /// The emitter of model node `item` (copy `copy` of a crust hook's subtree) as its node is made: its live values the
-    /// blueprint's, nothing born, not armed, never updated. `tangents` says its material's vertex; `target` is what its
-    /// maker resolved.
+    /// The emitter of model node `item` (copy `copy` of a crust hook's subtree) as its node is made: its live values
+    /// the blueprint's, nothing born, not armed, never updated. `tangents` says its material's vertex; `target` is what
+    /// its maker resolved.
     pub fn new(item: usize, copy: usize, emitter: &Emitter, tangents: bool, target: Target) -> Self {
         Self {
             item,
@@ -503,7 +503,8 @@ impl EmitterSim {
     ///
     /// Departure: Paragon runs it at the emitter's first update that passes the gate, where the exe runs it at the
     /// scene's add; an emitter updated only when seen is not presimulated (inferred, #169: the exe tests the graphics
-    /// switch at slot 0xF8 and the Object's flag at the add, 0x0053A260, which DAOLib's reading has and Paragon has not).
+    /// switch at slot 0xF8 and the Object's flag at the add, 0x0053A260, which DAOLib's reading has and Paragon has
+    /// not).
     pub(super) fn presimulate(
         &mut self,
         emitter: &Emitter,
@@ -539,9 +540,9 @@ impl EmitterSim {
     }
 
     /// Its quads for this frame (`Render`'s fill 0x00550260, from the end of `Update`): asked of the frame's pools by
-    /// every sprite and ribbon emitter with an opacity above 0 and its Object's emit bit (or gated, which skips the emit
-    /// bit's test), seen or not, faded or not, so that the share each emitter is granted is the exe's; then given back
-    /// only where it is shown: not faded out by distance, and seen where it is updated only when seen. None draws
+    /// every sprite and ribbon emitter with an opacity above 0 and its Object's emit bit (or gated, which skips the
+    /// emit bit's test), seen or not, faded or not, so that the share each emitter is granted is the exe's; then given
+    /// back only where it is shown: not faded out by distance, and seen where it is updated only when seen. None draws
     /// nothing. A mesh emitter has none (`mesh`).
     pub fn fill(&mut self, emitter: &Emitter, frame: &Frame, budget: &mut QuadBudget) -> Option<Vec<Quad>> {
         if self.kind == NodeKind::Mesh {
@@ -678,8 +679,8 @@ mod tests {
         assert!(!is_ribbon(&emitter));
     }
 
-    /// CreatePhysicsEmitter 0x00560E10: a standard emitter keeps the numbers the physics maker drops, so the drop is the
-    /// physics flag's alone (the standard maker copies +0x194, +0x1AC and +0x1C8/+0x1CC at 0x00560ACD-0x00560B41).
+    /// CreatePhysicsEmitter 0x00560E10: a standard emitter keeps the numbers the physics maker drops, so the drop is
+    /// the physics flag's alone (the standard maker copies +0x194, +0x1AC and +0x1C8/+0x1CC at 0x00560ACD-0x00560B41).
     #[test]
     fn create_physics_emitter_0x00560e10_a_standard_emitter_keeps_acceleration() {
         let emitter = Emitter {
@@ -711,7 +712,8 @@ mod tests {
         }
     }
 
-    /// 0x00548BD6: an emitter whose attachment is not type 4 is not bound to the followed actor: it keeps the owner's own.
+    /// 0x00548BD6: an emitter whose attachment is not type 4 is not bound to the followed actor: it keeps the owner's
+    /// own.
     #[test]
     fn bind_emitters_to_followed_actor_shapes_leaves_other_types_their_owners_shapes() {
         let owner = [world_sphere(1.0)];
@@ -750,9 +752,9 @@ mod tests {
         assert_eq!(random.0, u32::MAX.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
     }
 
-    /// GetExportValue 0x0053DAD0 hands the animation the live float itself: a keyed spread is written as it is keyed, into
-    /// the float the loader's radians are in (0x0053EF84 to 0x0053EFAE), where the blueprint's own degrees were made
-    /// radians once at the load (0x00593178).
+    /// GetExportValue 0x0053DAD0 hands the animation the live float itself: a keyed spread is written as it is keyed,
+    /// into the float the loader's radians are in (0x0053EF84 to 0x0053EFAE), where the blueprint's own degrees were
+    /// made radians once at the load (0x00593178).
     #[test]
     fn a_keyed_spread_is_written_as_it_is_keyed() {
         let blueprint = Emitter {
@@ -885,8 +887,8 @@ mod tests {
         }
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with (1, T), 0x00584008-0x00584024: trunc(T / 0.0666) steps
-    /// of 0.0666 s, with no minimum of one: a time below one step runs none.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with (1, T), 0x00584008-0x00584024: trunc(T / 0.0666)
+    /// steps of 0.0666 s, with no minimum of one: a time below one step runs none.
     #[test]
     fn object_node_emitter_mesh_update_presimulates_whole_steps_with_no_minimum() {
         let emitter = meshed(Emitter {
@@ -938,8 +940,8 @@ mod tests {
         assert_eq!(sim.particles.len(), 15);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with presimulate 0 (0x00584045-0x0058407C): one step of the
-    /// frame's delta, which ages a particle by it once.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80 with presimulate 0 (0x00584045-0x0058407C): one step of
+    /// the frame's delta, which ages a particle by it once.
     #[test]
     fn object_node_emitter_mesh_update_is_one_step_of_the_frames_delta() {
         let emitter = meshed(Emitter {
@@ -955,9 +957,9 @@ mod tests {
     }
 
     /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the count of particles to update is read once before the
-    /// steps (+0x504 at 0x005841D8, the loop coming back to 0x005841EA), so what a mesh emitter's presimulation bears is
-    /// never aged by its later steps; the sprite's update ages every particle each step, so its first-born is 14 steps old
-    /// after 15.
+    /// steps (+0x504 at 0x005841D8, the loop coming back to 0x005841EA), so what a mesh emitter's presimulation bears
+    /// is never aged by its later steps; the sprite's update ages every particle each step, so its first-born is 14
+    /// steps old after 15.
     #[test]
     fn object_node_emitter_mesh_update_does_not_age_what_its_presimulation_bears() {
         let run = |chunky: bool| {
@@ -1003,8 +1005,9 @@ mod tests {
         }
     }
 
-    /// Update 0x00552CF0: `UpdateMotionFrames(0)` (0x00552D7F) comes after the gate (0x00552D57), so a gated update leaves
-    /// the previous place, and the next update that runs is born along the whole move since, a draw over 32767 of it.
+    /// Update 0x00552CF0: `UpdateMotionFrames(0)` (0x00552D7F) comes after the gate (0x00552D57), so a gated update
+    /// leaves the previous place, and the next update that runs is born along the whole move since, a draw over 32767
+    /// of it.
     #[test]
     fn a_gated_update_keeps_the_place_before() {
         let emitter = emitting();
@@ -1021,8 +1024,8 @@ mod tests {
         assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(10.0));
     }
 
-    /// `SetPlaceTeleport` 0x00547940 resets the motion frames outside the update (`UpdateMotionFrames(1)`, 0x00547A96), so
-    /// a teleport while the update is gated still makes the new place the previous one.
+    /// `SetPlaceTeleport` 0x00547940 resets the motion frames outside the update (`UpdateMotionFrames(1)`, 0x00547A96),
+    /// so a teleport while the update is gated still makes the new place the previous one.
     #[test]
     fn a_gated_update_takes_a_teleport() {
         let emitter = emitting();
@@ -1036,8 +1039,8 @@ mod tests {
         assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(5.0));
     }
 
-    /// Update 0x00552CF0 with (1, -1): the gate (0x00552D57) comes before the presimulation's branch (0x00552D84), so an
-    /// emitter gated at its presimulation runs none of it, and none later when its opacity rises.
+    /// Update 0x00552CF0 with (1, -1): the gate (0x00552D57) comes before the presimulation's branch (0x00552D84), so
+    /// an emitter gated at its presimulation runs none of it, and none later when its opacity rises.
     #[test]
     fn a_gated_presimulation_is_not_run_later() {
         let emitter = emitting();
@@ -1108,9 +1111,9 @@ mod tests {
         update(sim, emitter, input, None, 1.0, &mut Lcg::default(), &Eye::default());
     }
 
-    /// UpdateMotionFrames 0x00542440 with no reset (from Update 0x00552D7F): the place before (+0x460) is the one the last
-    /// update left (0x0054245B), so a step's births are laid along the whole move since it, a draw over 32767 of the way,
-    /// and the place now is kept for the next.
+    /// UpdateMotionFrames 0x00542440 with no reset (from Update 0x00552D7F): the place before (+0x460) is the one the
+    /// last update left (0x0054245B), so a step's births are laid along the whole move since it, a draw over 32767 of
+    /// the way, and the place now is kept for the next.
     #[test]
     fn update_motion_frames_without_a_reset_spans_the_move_since_the_last_update() {
         let emitter = emitting();
@@ -1130,8 +1133,8 @@ mod tests {
         );
     }
 
-    /// UpdateMotionFrames 0x00542440 with a reset (`SetPlaceTeleport` 0x00547940): the frames before are made the new ones
-    /// (0x005425A0-0x005425E5), so the step spans no move: every birth is on the new place and nothing is carried.
+    /// UpdateMotionFrames 0x00542440 with a reset (`SetPlaceTeleport` 0x00547940): the frames before are made the new
+    /// ones (0x005425A0-0x005425E5), so the step spans no move: every birth is on the new place and nothing is carried.
     #[test]
     fn update_motion_frames_with_a_reset_spans_no_move_and_carries_nothing() {
         let emitter = Emitter {
@@ -1183,8 +1186,8 @@ mod tests {
     }
 
     /// UpdateMotionFrames 0x00542440 keeps the conjugate of the frame's orientation before (`Quaternion::Conjugate`
-    /// 0x004CBCB0 into +0x4B0), and a particle goes to R_now conj(R_before) (p - place before) + place now: turned back out
-    /// of the old frame, then into the new.
+    /// 0x004CBCB0 into +0x4B0), and a particle goes to R_now conj(R_before) (p - place before) + place now: turned back
+    /// out of the old frame, then into the new.
     #[test]
     fn update_motion_frames_carries_by_the_conjugate_of_the_orientation_before() {
         let emitter = inheriting();

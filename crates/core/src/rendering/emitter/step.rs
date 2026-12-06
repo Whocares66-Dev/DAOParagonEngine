@@ -7,8 +7,8 @@
 //!    (`move_particle`) and their flipbooks advanced. A physics particle that lands leaves a splat and goes.
 //! 3. Without its Object's emit bit, a sprite emitter stops here and its carry restarts.
 //! 4. The births: the count ([`compute_spawn_count`]), read unsigned as the exe's loops read it; each placed on the
-//!    node's path since the last update (evenly for a per-metre ribbon), or on the bound shapes by their share of volume,
-//!    and made by [`birth`]; a full emitter (256 particles, a ribbon 255) bears no more.
+//!    node's path since the last update (evenly for a per-metre ribbon), or on the bound shapes by their share of
+//!    volume, and made by [`birth`]; a full emitter (256 particles, a ribbon 255) bears no more.
 
 use super::birth::{birth, sample_shape};
 use super::blueprint::{Emitter, NodeKind};
@@ -212,7 +212,8 @@ impl EmitterSim {
         landed
     }
 
-    /// The step's births (0x00553100-0x00553490; the mesh emitter's 0x00584451-0x005846B0, its `SpawnParticle` 0x00583DC0).
+    /// The step's births (0x00553100-0x00553490; the mesh emitter's 0x00584451-0x005846B0, its `SpawnParticle`
+    /// 0x00583DC0).
     fn bear(&mut self, emitter: &Emitter, live: &Live, step: &Step, random: &mut Lcg) {
         let now = step.frame.node;
         let (from, to) = (step.before.matrix.translation(), now.matrix.translation());
@@ -252,8 +253,9 @@ impl EmitterSim {
         let total: u64 = sources.iter().map(|&(_, n)| u64::from(n)).sum();
         let ribbon = self.kind == NodeKind::Ribbon;
         let most = if ribbon { MOST_LINKED } else { MOST_PARTICLES };
-        // The carrying frame's velocity over the step (0x0053FCB8-0x0053FD11). The exe divides by the frame's real time,
-        // which a paused step of no animation time still has: a step of 0 gives no velocity, the frame having not moved.
+        // The carrying frame's velocity over the step (0x0053FCB8-0x0053FD11). The exe divides by the frame's real
+        // time, which a paused step of no animation time still has: a step of 0 gives no velocity, the frame having not
+        // moved.
         let inherited = if emitter.inherit_velocity_instead_of_pos && emitter.particle_inheritance != 0 && step.dt > 0.0
         {
             (step.frame.carrier.position - step.carrier_before.position).divide_scalar(step.dt)
@@ -447,8 +449,8 @@ mod tests {
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
     }
 
-    /// FillQuadsTangentVertex 0x00551990, SetActorRadius at 0x00551EFE: the sphere's radius is the larger of the age map's
-    /// two scales with the live multipliers, the object's scale not taken (0x00551E98-0x00551EB0).
+    /// FillQuadsTangentVertex 0x00551990, SetActorRadius at 0x00551EFE: the sphere's radius is the larger of the age
+    /// map's two scales with the live multipliers, the object's scale not taken (0x00551E98-0x00551EB0).
     #[test]
     fn fill_quads_tangent_vertex_gives_the_sphere_the_larger_scale_without_the_objects() {
         let emitter = Emitter {
@@ -634,8 +636,8 @@ mod tests {
         assert!((0.0..=1.0).contains(&drawn));
     }
 
-    /// ObjectNodeEmitterSpriteLinked 0x00586090: the start frame is drawn once, when the ribbon is made; later steps draw
-    /// none for it and keep it (with no flipbook type the frame does not move).
+    /// ObjectNodeEmitterSpriteLinked 0x00586090: the start frame is drawn once, when the ribbon is made; later steps
+    /// draw none for it and keep it (with no flipbook type the frame does not move).
     #[test]
     fn object_node_emitter_sprite_linked_draws_its_start_frame_once() {
         let emitter = linked(true);
@@ -703,8 +705,8 @@ mod tests {
         assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
     }
 
-    /// Update 0x00552CF0, 0x00552E02-0x00552E3B: an update is one step of the delta it is given, which ages each particle
-    /// by that delta once.
+    /// Update 0x00552CF0, 0x00552E02-0x00552E3B: an update is one step of the delta it is given, which ages each
+    /// particle by that delta once.
     #[test]
     fn an_update_is_one_step_of_its_delta() {
         let emitter = Emitter {
@@ -716,8 +718,8 @@ mod tests {
         assert_eq!(sim.particles[0].age, 0.75);
     }
 
-    /// Update 0x00552CF0: the particles' update (slot 0xA0, 0x005530DA) comes before the step's births, so one born in a
-    /// step has not aged in it.
+    /// Update 0x00552CF0: the particles' update (slot 0xA0, 0x005530DA) comes before the step's births, so one born in
+    /// a step has not aged in it.
     #[test]
     fn the_particles_age_before_the_steps_births() {
         let emitter = Emitter {
@@ -732,8 +734,8 @@ mod tests {
         assert_eq!(sim.particles[1].age, 0.0);
     }
 
-    /// Update 0x00552CF0, 0x005530EF-0x005530F1: with the emit bit clear the particles still update, but there is no spawn
-    /// count and no birth, and the carry restarts.
+    /// Update 0x00552CF0, 0x005530EF-0x005530F1: with the emit bit clear the particles still update, but there is no
+    /// spawn count and no birth, and the carry restarts.
     #[test]
     fn a_cleared_emit_bit_ages_the_particles_and_births_none() {
         let emitter = Emitter {
@@ -814,8 +816,9 @@ mod tests {
         (emitter, sim)
     }
 
-    /// Update 0x00552CF0, 0x00553212-0x00553284: four births a step over shapes of volume 1 and 3 give the first a carry of
-    /// exactly 1, which waits (0x00553253), and the second 3 births; the next step the first's carry of 2 gives 2.
+    /// Update 0x00552CF0, 0x00553212-0x00553284: four births a step over shapes of volume 1 and 3 give the first a
+    /// carry of exactly 1, which waits (0x00553253), and the second 3 births; the next step the first's carry of 2
+    /// gives 2.
     #[test]
     fn a_shapes_carry_of_exactly_one_waits_a_step() {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
@@ -828,9 +831,9 @@ mod tests {
         assert_eq!(sim.shares, [0.0, 0.0]);
     }
 
-    /// Update 0x00552CF0, 0x00553290-0x005532EF: a birth on a bound shape is placed by the shape's sampler (here a point
-    /// sphere, so its centre) and takes no draw for a point of the move: the step draws only the sampler's one and the
-    /// birth's five (speed, life, size, spin and angle).
+    /// Update 0x00552CF0, 0x00553290-0x005532EF: a birth on a bound shape is placed by the shape's sampler (here a
+    /// point sphere, so its centre) and takes no draw for a point of the move: the step draws only the sampler's one
+    /// and the birth's five (speed, life, size, spin and angle).
     #[test]
     fn a_birth_on_a_shape_is_placed_by_it_and_draws_no_point_of_the_move() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
@@ -844,8 +847,8 @@ mod tests {
     }
 
     /// Update 0x00552CF0, 0x00553074-0x005530BE: an object-space world axis acceleration is turned by the object's
-    /// orientation (`Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector` 0x004CB6D0), not by the node's matrix
-    /// and its scale.
+    /// orientation (`Object::GetOrientation` 0x0054F720, `Quaternion::RotateVector` 0x004CB6D0), not by the node's
+    /// matrix and its scale.
     #[test]
     fn an_object_space_acceleration_is_turned_by_the_objects_orientation() {
         let emitter = Emitter {
@@ -868,9 +871,9 @@ mod tests {
         assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v:?}");
     }
 
-    /// Update 0x00552CF0: the place along the move is drawn (0x005533DA) before the spawn's own full test (`SpawnParticle`
-    /// 0x00552AF0, 0x100 at 0x00552AFE), and the loop runs the whole count (0x00553474), so a full emitter's five dropped
-    /// births still take one draw each.
+    /// Update 0x00552CF0: the place along the move is drawn (0x005533DA) before the spawn's own full test
+    /// (`SpawnParticle` 0x00552AF0, 0x100 at 0x00552AFE), and the loop runs the whole count (0x00553474), so a full
+    /// emitter's five dropped births still take one draw each.
     #[test]
     fn a_birth_dropped_full_has_drawn_its_place() {
         let emitter = Emitter {
@@ -894,8 +897,8 @@ mod tests {
         }
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584344-0x00584355: an age of 0 or more takes the step;
-    /// a negative age does not, and dies (0x0058435B).
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584344-0x00584355: an age of 0 or more takes the
+    /// step; a negative age does not, and dies (0x0058435B).
     #[test]
     fn object_node_emitter_mesh_update_ages_only_an_age_of_zero_or_more() {
         let emitter = mesh(Emitter::default());
@@ -905,8 +908,9 @@ mod tests {
         assert_eq!(sim.particles[0].age, 0.25);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x005843D1: a particle dies at age times inverse
-    /// life of 1 or more; the last takes its slot and, the index stepped back (0x005843C9), is updated in the same pass.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x005843D1: a particle dies at age times
+    /// inverse life of 1 or more; the last takes its slot and, the index stepped back (0x005843C9), is updated in the
+    /// same pass.
     #[test]
     fn object_node_emitter_mesh_update_kills_by_swapping_in_the_last() {
         let emitter = mesh(Emitter::default());
@@ -922,9 +926,10 @@ mod tests {
         assert!((sim.particles[1].age - 0.2).abs() < 1e-6);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the update never writes +0x3D0, which `MeshParticle::Update`
-    /// reads as its world axis acceleration (params +0xA0, 0x005843DB), so it stays the constructor's 0 (0x0053E2C0):
-    /// a mesh particle gains no velocity from the blueprint's, object space or not; a sprite's does.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the update never writes +0x3D0, which
+    /// `MeshParticle::Update` reads as its world axis acceleration (params +0xA0, 0x005843DB), so it stays the
+    /// constructor's 0 (0x0053E2C0): a mesh particle gains no velocity from the blueprint's, object space or not; a
+    /// sprite's does.
     #[test]
     fn object_node_emitter_mesh_update_takes_no_world_axis_acceleration() {
         for object_space in [false, true] {
@@ -964,8 +969,8 @@ mod tests {
         assert_eq!(framed(1), 1.0);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the particle loop (0x00584330-0x00584420) runs before the
-    /// spawn count (0x00584451), so one born in the step has not aged in it.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80: the particle loop (0x00584330-0x00584420) runs before
+    /// the spawn count (0x00584451), so one born in the step has not aged in it.
     #[test]
     fn object_node_emitter_mesh_update_ages_before_it_births() {
         let emitter = mesh(Emitter {
@@ -979,8 +984,8 @@ mod tests {
         assert_eq!(sim.particles[1].age, 0.0);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: unbound, each birth is at previous +
-    /// draw / 32767 * (current - previous), the draw the step's first (the double at 0x00AF7EB0).
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: unbound, each birth is at
+    /// previous + draw / 32767 * (current - previous), the draw the step's first (the double at 0x00AF7EB0).
     #[test]
     fn object_node_emitter_mesh_update_births_at_a_draw_of_the_move() {
         let emitter = mesh(Emitter {
@@ -1016,8 +1021,9 @@ mod tests {
         assert_eq!(sim.shares, [0.0, 0.0]);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x00584373: after the step's ageing a particle
-    /// dies once its age times its inverse life is 1 or more; below 1 (an inverse life of -1 always is) it lives.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x00584373: after the step's ageing a
+    /// particle dies once its age times its inverse life is 1 or more; below 1 (an inverse life of -1 always is) it
+    /// lives.
     #[test]
     fn object_node_emitter_mesh_update_kills_at_the_whole_life() {
         let emitter = mesh(Emitter::default());
@@ -1052,8 +1058,8 @@ mod tests {
         assert_eq!(sim.particles[1].age, 0.0);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584426-0x00584451: the spawn count takes the emitter's
-    /// move this step (+0x450 less +0x460): one a metre over 4 m is 4 births.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584426-0x00584451: the spawn count takes the
+    /// emitter's move this step (+0x450 less +0x460): one a metre over 4 m is 4 births.
     #[test]
     fn object_node_emitter_mesh_update_counts_its_births_from_its_move() {
         let emitter = mesh(Emitter {
@@ -1067,9 +1073,9 @@ mod tests {
         assert_eq!(sim.particles.len(), 4);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: with no attachment a mesh emitter is
-    /// born at a draw over 32767 of its move even linked and by the metre (the sprite's even spacing, 0x00553358, is not
-    /// in it).
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584610-0x005846A8: with no attachment a mesh emitter
+    /// is born at a draw over 32767 of its move even linked and by the metre (the sprite's even spacing, 0x00553358, is
+    /// not in it).
     #[test]
     fn object_node_emitter_mesh_update_births_at_a_draw_though_linked_by_the_metre() {
         let emitter = mesh(Emitter {
@@ -1089,8 +1095,8 @@ mod tests {
         assert_eq!(sim.particles[0].position.x, u);
     }
 
-    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584583-0x005845DE: a birth on a bound shape is placed
-    /// by the shape's sampler (here a point sphere, so its centre), not along the emitter's move.
+    /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584583-0x005845DE: a birth on a bound shape is
+    /// placed by the shape's sampler (here a point sphere, so its centre), not along the emitter's move.
     #[test]
     fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
@@ -1116,8 +1122,8 @@ mod tests {
     }
 
     /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x0058447C: births go to the shape records only while
-    /// +0x4C0 is set, which the binding sets only as it adds a record (`BindToPhysicsShapes` 0x005420F0, 0x005422A0), so
-    /// an emitter bound to no shape is born on its move, the first at the draw of 41 over 32767.
+    /// +0x4C0 is set, which the binding sets only as it adds a record (`BindToPhysicsShapes` 0x005420F0, 0x005422A0),
+    /// so an emitter bound to no shape is born on its move, the first at the draw of 41 over 32767.
     #[test]
     fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
         let (emitter, mut sim) = on_shapes(&[]);
@@ -1140,7 +1146,8 @@ mod tests {
     const LIFE: f32 = 10.0;
 
     /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the call after 0x005541A9 makes the actor): a physics
-    /// particle's blueprint gravity above 0 leaves the scene's gravity to act whatever the value, and 0 or less disables it.
+    /// particle's blueprint gravity above 0 leaves the scene's gravity to act whatever the value, and 0 or less
+    /// disables it.
     #[test]
     fn create_physics_actor_takes_the_gravity_value_as_a_switch() {
         let fallen = |gravity_multiplier: f32| {
@@ -1163,8 +1170,8 @@ mod tests {
         assert_eq!(fallen(GRAVITY_LOW), fallen(GRAVITY_HIGH));
         assert_eq!(fallen(0.0), 0.0);
         assert_eq!(fallen(-GRAVITY_LOW), 0.0);
-        // `FLDZ; FCOMP; TEST AH, 0x1` at 0x0081B211 (`PhysicsParticleActor::Create` 0x0081AD50): gravity is disabled only
-        // when 0 is not below the value, so a NaN keeps the scene's gravity, as a value above 0 does.
+        // `FLDZ; FCOMP; TEST AH, 0x1` at 0x0081B211 (`PhysicsParticleActor::Create` 0x0081AD50): gravity is disabled
+        // only when 0 is not below the value, so a NaN keeps the scene's gravity, as a value above 0 does.
         assert_eq!(fallen(f32::NAN), fallen(GRAVITY_LOW));
     }
 
@@ -1217,8 +1224,8 @@ mod tests {
         }
     }
 
-    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (Create's `FromTranslation` of the particle, 0x0081B08A): the
-    /// actor starts at the particle's birth place. Unmoving and with no gravity, the next step leaves it there.
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (Create's `FromTranslation` of the particle, 0x0081B08A):
+    /// the actor starts at the particle's birth place. Unmoving and with no gravity, the next step leaves it there.
     #[test]
     fn create_physics_actor_starts_the_actor_at_the_particles_place() {
         let emitter = physics_burst(0.0, 0.0);
@@ -1236,9 +1243,9 @@ mod tests {
         assert_eq!(sim.particles[0].position, Vec3::new(3.0, 0.0, 0.0));
     }
 
-    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the particle's +0x10 passed to Create, set by slot 0xE0 at
-    /// 0x0081B20F): the actor's velocity is the particle's birth velocity, here 2 along the node's z, so with no gravity
-    /// the next step of 0.1 moves it 0.2 up.
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (the particle's +0x10 passed to Create, set by slot 0xE0
+    /// at 0x0081B20F): the actor's velocity is the particle's birth velocity, here 2 along the node's z, so with no
+    /// gravity the next step of 0.1 moves it 0.2 up.
     #[test]
     fn create_physics_actor_gives_the_actor_the_birth_velocity() {
         let emitter = physics_burst(2.0, 0.0);
@@ -1311,9 +1318,9 @@ mod tests {
         assert_ne!(radii[1], 0.1);
     }
 
-    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (0x00554131-0x00554153): with CanParticlesSplat (blueprint
-    /// +0x20C) the actor is in group 6, the one that reports a contact, so a touch lands the particle (aged -1, to go);
-    /// without it the actor is in group 1 and the particle bounces on, alive, at the touch.
+    /// `PhysicsSpriteParticle::CreatePhysicsActor` 0x00554080 (0x00554131-0x00554153): with CanParticlesSplat
+    /// (blueprint +0x20C) the actor is in group 6, the one that reports a contact, so a touch lands the particle (aged
+    /// -1, to go); without it the actor is in group 1 and the particle bounces on, alive, at the touch.
     #[test]
     fn create_physics_actor_lands_only_a_splatting_emitters_particles() {
         let centre = Vec3::new(0.0, 0.0, 0.5);
@@ -1357,8 +1364,8 @@ mod tests {
         (sim.particles[0], random.0)
     }
 
-    /// `MeshParticle::InitRoll` 0x005AC9A0: a mesh particle's roll axis is the RollAxis turned by the emitter's rotation
-    /// (`Quaternion::RotateVector` 0x004CB6D0), not normalised; an unturned emitter leaves it as authored.
+    /// `MeshParticle::InitRoll` 0x005AC9A0: a mesh particle's roll axis is the RollAxis turned by the emitter's
+    /// rotation (`Quaternion::RotateVector` 0x004CB6D0), not normalised; an unturned emitter leaves it as authored.
     #[test]
     fn init_roll_turns_the_roll_axis_by_the_emitters_rotation() {
         let (p, _) = born_once([1.0, 0.0, 0.0], "spark", Default::default());
@@ -1370,8 +1377,8 @@ mod tests {
         assert!((p.axes.a - Vec3::new(0.0, 2.0, 0.0)).length() < 1e-5, "{:?}", p.axes.a);
     }
 
-    /// `MeshParticle::InitRoll` 0x005AC9A0: turning the axis draws nothing; a mesh particle's birth takes the same draws
-    /// as any other's.
+    /// `MeshParticle::InitRoll` 0x005AC9A0: turning the axis draws nothing; a mesh particle's birth takes the same
+    /// draws as any other's.
     #[test]
     fn init_roll_turning_the_axis_draws_nothing() {
         let quarter = from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -1427,8 +1434,8 @@ mod tests {
         }
     }
 
-    /// `SpawnParticle` 0x005525B0 (the JNC at 0x005525C3): an emitter holding 256 particles spawns none; below that each
-    /// spawn adds one, up to 256.
+    /// `SpawnParticle` 0x005525B0 (the JNC at 0x005525C3): an emitter holding 256 particles spawns none; below that
+    /// each spawn adds one, up to 256.
     #[test]
     fn spawn_particle_holds_at_most_256() {
         let emitter = Emitter {
@@ -1489,8 +1496,8 @@ mod tests {
         assert!(sim.particles[0].age.is_nan());
     }
 
-    /// `UpdateParticles` 0x005523E0 (0x005524A9-0x005524C4): age times inverse life reaching 1 removes the particle, and the
-    /// last, swapped into its slot, is aged in the same pass.
+    /// `UpdateParticles` 0x005523E0 (0x005524A9-0x005524C4): age times inverse life reaching 1 removes the particle,
+    /// and the last, swapped into its slot, is aged in the same pass.
     #[test]
     fn update_particles_removes_at_the_end_of_life_and_updates_the_swapped_one() {
         let mut ending = tagged(2.0, false);
@@ -1503,8 +1510,8 @@ mod tests {
         assert_eq!(sim.particles[0].age, 0.75);
     }
 
-    /// `UpdateParticles` 0x005523E0 (0x00552400-0x00552438, 0x005524F6): the frame moves on by fps * dt / (rows * columns)
-    /// with a flipbook type, and not at all with type 0.
+    /// `UpdateParticles` 0x005523E0 (0x00552400-0x00552438, 0x005524F6): the frame moves on by fps * dt / (rows *
+    /// columns) with a flipbook type, and not at all with type 0.
     #[test]
     fn update_particles_moves_the_frame_only_with_a_flipbook_type() {
         let flipbook = |flipbook_type: u32| Emitter {
@@ -1520,8 +1527,8 @@ mod tests {
         assert_eq!(sim.particles[0].frame, 0.0);
     }
 
-    /// `UpdateParticles` 0x005523E0: a survivor is moved by the physics (UpdateFromPhysics 0x00554220, the scene's gravity)
-    /// and then turned (UpdateOrientation 0x0057C7B0, its spin into its angle).
+    /// `UpdateParticles` 0x005523E0: a survivor is moved by the physics (UpdateFromPhysics 0x00554220, the scene's
+    /// gravity) and then turned (UpdateOrientation 0x0057C7B0, its spin into its angle).
     #[test]
     fn update_particles_runs_the_physics_then_the_orientation() {
         let emitter = Emitter {
@@ -1564,8 +1571,8 @@ mod tests {
         sim.particles[0]
     }
 
-    /// `UpdateFromPhysics` 0x00554220 (`PUSH 0x5` at 0x00554243, NX_ACCELERATION): the world acceleration is added to the
-    /// actor as an acceleration, so its body gains it times the step, whatever the particle's size.
+    /// `UpdateFromPhysics` 0x00554220 (`PUSH 0x5` at 0x00554243, NX_ACCELERATION): the world acceleration is added to
+    /// the actor as an acceleration, so its body gains it times the step, whatever the particle's size.
     #[test]
     fn update_from_physics_adds_the_world_acceleration_as_an_acceleration() {
         let small = accelerated(false, Quat::IDENTITY, 1.0);
@@ -1574,8 +1581,8 @@ mod tests {
         assert_eq!(large.body, small.body);
     }
 
-    /// `UpdateFromPhysics` 0x00554220 adds the node's +0x3D0, which the physics emitter's update fills from +0x3C0 turned
-    /// by the object's orientation for an object-space acceleration (0x00553844-0x0055388E), as it is otherwise.
+    /// `UpdateFromPhysics` 0x00554220 adds the node's +0x3D0, which the physics emitter's update fills from +0x3C0
+    /// turned by the object's orientation for an object-space acceleration (0x00553844-0x0055388E), as it is otherwise.
     #[test]
     fn update_from_physics_turns_an_object_space_acceleration() {
         let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
@@ -1589,8 +1596,8 @@ mod tests {
         assert_eq!(world.body, Vec3::new(0.5, 0.0, 0.0));
     }
 
-    /// `UpdateFromPhysics` 0x00554220 (slot 0x8 at 0x0055425E, `GetTranslationDivW` 0x0053CA70): the particle's place is
-    /// the actor's, which its body carries: from rest, the step's new body times the step.
+    /// `UpdateFromPhysics` 0x00554220 (slot 0x8 at 0x0055425E, `GetTranslationDivW` 0x0053CA70): the particle's place
+    /// is the actor's, which its body carries: from rest, the step's new body times the step.
     #[test]
     fn update_from_physics_takes_the_place_from_the_actor() {
         let p = accelerated(false, Quat::IDENTITY, 1.0);
@@ -1632,7 +1639,8 @@ mod tests {
         assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
     }
 
-    /// A ribbon's burst of three on `alive` joints, its UV distribution `uv`: the joints after, its UV counter, the stream.
+    /// A ribbon's burst of three on `alive` joints, its UV distribution `uv`: the joints after, its UV counter, the
+    /// stream.
     fn ribbon_burst(alive: usize, uv: u32) -> (usize, i64, Lcg) {
         let emitter = Emitter {
             kind: 1,
@@ -1653,9 +1661,9 @@ mod tests {
         )
     }
 
-    /// The ring of 256 (`NextRingIndex` 0x00584920): the next tail at the head drops the spawn (0x00584AC9), so 255 joints at
-    /// most, and a dropped spawn draws only its place, which Update draws before the spawn (0x005533DA, slot 0x98 at
-    /// 0x0055346D).
+    /// The ring of 256 (`NextRingIndex` 0x00584920): the next tail at the head drops the spawn (0x00584AC9), so 255
+    /// joints at most, and a dropped spawn draws only its place, which Update draws before the spawn (0x005533DA, slot
+    /// 0x98 at 0x0055346D).
     #[test]
     fn a_full_ribbon_ring_drops_the_spawn_and_draws_only_its_place() {
         let spawns = ribbon_burst(0, 0).0;
@@ -1669,8 +1677,8 @@ mod tests {
         );
     }
 
-    /// The UV counter steps modulo UVDistributionSize before the full test (0x00584AA6-0x00584AC3): a dropped spawn counts;
-    /// with a size of 0 it is left.
+    /// The UV counter steps modulo UVDistributionSize before the full test (0x00584AA6-0x00584AC3): a dropped spawn
+    /// counts; with a size of 0 it is left.
     #[test]
     fn the_ribbon_uv_counter_steps_for_a_dropped_spawn() {
         // Three dropped spawns from -1 (the first spawn is 0): 0, 1, 2.
@@ -1781,8 +1789,8 @@ mod tests {
         assert_eq!(sim.particles[1].age, 0.75);
     }
 
-    /// `UpdateParticles` 0x005528E0: the particle swapped into a removed one's slot is moved once in the step, not twice,
-    /// and the removed one is not moved (the removal path skips 0x00552A33-0x00552A6E).
+    /// `UpdateParticles` 0x005528E0: the particle swapped into a removed one's slot is moved once in the step, not
+    /// twice, and the removed one is not moved (the removal path skips 0x00552A33-0x00552A6E).
     #[test]
     fn sprite_update_particles_moves_the_swapped_one_once() {
         let sim = stepped(
@@ -1799,8 +1807,8 @@ mod tests {
         );
     }
 
-    /// `UpdateParticles` 0x005528E0: a live particle is moved by `SpriteParticle::Update` 0x0057BF30 (its velocity times
-    /// the step) and turned by `UpdateOrientation` 0x0057C7B0 (its spin into its angle).
+    /// `UpdateParticles` 0x005528E0: a live particle is moved by `SpriteParticle::Update` 0x0057BF30 (its velocity
+    /// times the step) and turned by `UpdateOrientation` 0x0057C7B0 (its spin into its angle).
     #[test]
     fn sprite_update_particles_runs_update_then_orientation() {
         let mut p = sprite(0.01, 0.0, 2.0);
@@ -1822,8 +1830,8 @@ mod tests {
         }
     }
 
-    /// `UpdateParticles` 0x005528E0 (0x0055290D-0x0055293C, 0x00552A63-0x00552A6E): with a flipbook type a live particle's
-    /// frame moves on by fps * dt / (rows * columns) each step.
+    /// `UpdateParticles` 0x005528E0 (0x0055290D-0x0055293C, 0x00552A63-0x00552A6E): with a flipbook type a live
+    /// particle's frame moves on by fps * dt / (rows * columns) each step.
     #[test]
     fn sprite_update_particles_moves_the_frame_with_a_flipbook_type() {
         let sim = stepped(&sprite_flipbook(1, 2, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
@@ -1855,8 +1863,8 @@ mod tests {
         assert!(sim.particles[0].frame.is_nan());
     }
 
-    /// `UpdateParticles` 0x005528E0: the death test (0x005529E7) comes before `SpriteParticle::Update` (0x00552A49), so a
-    /// particle Update ages to -1 on a target hit stays to the end of that step and goes at the next.
+    /// `UpdateParticles` 0x005528E0: the death test (0x005529E7) comes before `SpriteParticle::Update` (0x00552A49), so
+    /// a particle Update ages to -1 on a target hit stays to the end of that step and goes at the next.
     #[test]
     fn sprite_update_particles_removes_a_target_hit_at_the_next_step() {
         let emitter = Emitter {
@@ -1955,8 +1963,8 @@ mod tests {
         assert_eq!(sim.particles[0].age, 0.75);
     }
 
-    /// `Update` 0x005534C0 (0x00553BAA-0x00553C35): a birth on no shape is at previous + move * u, `u` the spawn stream's
-    /// next bits over 32767 (`RandomUnitFloat`'s scale), the draw after the burst's.
+    /// `Update` 0x005534C0 (0x00553BAA-0x00553C35): a birth on no shape is at previous + move * u, `u` the spawn
+    /// stream's next bits over 32767 (`RandomUnitFloat`'s scale), the draw after the burst's.
     #[test]
     fn update_places_a_birth_at_the_draw_over_32767_along_the_move() {
         let emitter = burst(1.0);
@@ -2052,8 +2060,8 @@ mod tests {
         assert!(sim.particles.iter().all(|p| p.position.x == 10.0));
     }
 
-    /// `BindToPhysicsShapes` 0x005420F0 (0x0054220A-0x0054220C): a record is bound with a carry of 0, so its first step's
-    /// share is that step's alone: 3 births on a lone shape give 3, nothing left over.
+    /// `BindToPhysicsShapes` 0x005420F0 (0x0054220A-0x0054220C): a record is bound with a carry of 0, so its first
+    /// step's share is that step's alone: 3 births on a lone shape give 3, nothing left over.
     #[test]
     fn bind_to_physics_shapes_starts_a_records_carry_at_zero() {
         let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.0]);
@@ -2062,9 +2070,10 @@ mod tests {
         assert_eq!(sim.shares, vec![0.0]);
     }
 
-    /// `BindToPhysicsShapes` 0x005420F0 (0x00542199-0x0054219F, the `FADD` into +0x4D4): a later binding appends its record
-    /// beside those already bound, which keep their carries, and its volume joins the total. A record of carry 0.5 and a
-    /// new one, each of volume 1 of 2, under 3 births: 3 * 1/2 + 0.5 = 2 births on the first, 1.5 on the new one, 1 born.
+    /// `BindToPhysicsShapes` 0x005420F0 (0x00542199-0x0054219F, the `FADD` into +0x4D4): a later binding appends its
+    /// record beside those already bound, which keep their carries, and its volume joins the total. A record of carry
+    /// 0.5 and a new one, each of volume 1 of 2, under 3 births: 3 * 1/2 + 0.5 = 2 births on the first, 1.5 on the new
+    /// one, 1 born.
     #[test]
     fn bind_to_physics_shapes_appends_beside_the_bound_records() {
         let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
@@ -2077,8 +2086,8 @@ mod tests {
         assert_eq!(sim.shares, vec![0.0, 0.5]);
     }
 
-    /// Fixture: one emitting step of a burst of 2 at speed 1, bound to a unit sphere at x 10 with the record's surface and
-    /// use-normal bytes `surface` and `use_normal`; its births.
+    /// Fixture: one emitting step of a burst of 2 at speed 1, bound to a unit sphere at x 10 with the record's surface
+    /// and use-normal bytes `surface` and `use_normal`; its births.
     fn born_on_a_unit_sphere(surface: bool, use_normal: bool) -> Vec<Particle> {
         let emitter = Emitter {
             attachment: Some(Attachment {
@@ -2100,8 +2109,8 @@ mod tests {
     }
 
     /// `BindToPhysicsShapes` 0x005420F0 (0x00542243, 0x0054227B): the record keeps the caller's surface byte (+8) and
-    /// use-normal byte (+9). With the surface byte a birth lies on the sphere's surface; with the use-normal byte it flies
-    /// along the shape's normal there, without it along the node's z.
+    /// use-normal byte (+9). With the surface byte a birth lies on the sphere's surface; with the use-normal byte it
+    /// flies along the shape's normal there, without it along the node's z.
     #[test]
     fn bind_to_physics_shapes_keeps_the_surface_and_normal_bytes() {
         let centre = Vec3::new(10.0, 0.0, 0.0);
@@ -2181,8 +2190,8 @@ mod tests {
         }
     }
 
-    /// Fixture: one step of `emitter` over `p`, and the velocity the spread gives about `first` then `second` on a fresh
-    /// stream (the step's first draws are the spread's).
+    /// Fixture: one step of `emitter` over `p`, and the velocity the spread gives about `first` then `second` on a
+    /// fresh stream (the step's first draws are the spread's).
     fn spread_against(emitter: &Emitter, p: Particle, first: Vec3, second: Vec3) -> (Vec3, Vec3) {
         let sim = stepped(emitter, vec![p], STEP);
         let live = &sim.live;
@@ -2199,9 +2208,9 @@ mod tests {
     }
 
     /// `ApplyMovementSpread` 0x0057C340 (0x0057C3A6-0x0057C3E0): the velocity turns about the particle's stored axes
-    /// (+0x40, +0x50, +0x60, as its last orientation left them): for facings 0, 1 and 2 about A then B; for 3 and 4 about
-    /// its normal then B; for any other about zero axes. The axes here are ones no facing gives, so only the stored ones
-    /// can match.
+    /// (+0x40, +0x50, +0x60, as its last orientation left them): for facings 0, 1 and 2 about A then B; for 3 and 4
+    /// about its normal then B; for any other about zero axes. The axes here are ones no facing gives, so only the
+    /// stored ones can match.
     #[test]
     fn apply_movement_spread_turns_about_the_particles_axes_by_its_facing() {
         let mut p = sprite(0.01, 0.0, 0.0);
@@ -2346,8 +2355,8 @@ mod tests {
         assert_eq!(tags_of(&sim), vec![0.05]);
     }
 
-    /// `UpdateParticles` 0x00584C20 (0x00584CCA-0x00584CDA): after a death the loop goes on, the younger aged and moved in
-    /// the same step, once.
+    /// `UpdateParticles` 0x00584C20 (0x00584CCA-0x00584CDA): after a death the loop goes on, the younger aged and moved
+    /// in the same step, once.
     #[test]
     fn ribbon_update_particles_ages_and_moves_the_younger_after_a_death() {
         let sim = stepped(
@@ -2364,8 +2373,8 @@ mod tests {
         );
     }
 
-    /// `UpdateParticles` 0x00584C20: a survivor is moved by `SpriteParticle::Update` 0x0057BF30 (0x00584CC5, its velocity
-    /// times the step) and turned by `UpdateOrientation` 0x0057C7B0 (0x00584D18, its spin into its angle).
+    /// `UpdateParticles` 0x00584C20: a survivor is moved by `SpriteParticle::Update` 0x0057BF30 (0x00584CC5, its
+    /// velocity times the step) and turned by `UpdateOrientation` 0x0057C7B0 (0x00584D18, its spin into its angle).
     #[test]
     fn ribbon_update_particles_runs_update_then_orientation() {
         let mut p = sprite(0.01, 0.0, 2.0);
@@ -2410,8 +2419,8 @@ mod tests {
         assert_eq!(got, expected);
     }
 
-    /// `UpdateParticles` 0x00584C20: the kill test (0x00584C60) comes before `SpriteParticle::Update` (0x00584CC5), so a
-    /// joint Update ages to -1 on a target hit stays to the end of that step and goes at the next.
+    /// `UpdateParticles` 0x00584C20: the kill test (0x00584C60) comes before `SpriteParticle::Update` (0x00584CC5), so
+    /// a joint Update ages to -1 on a target hit stays to the end of that step and goes at the next.
     #[test]
     fn ribbon_update_particles_removes_a_target_hit_at_the_next_step() {
         let emitter = Emitter {
@@ -2494,8 +2503,8 @@ mod tests {
         assert_ne!(p.velocity, Vec3::Z);
     }
 
-    /// The spread runs first (0x0057C7F2, before the facing at 0x0057C82D): facing 3's A is minus the velocity the spread
-    /// has turned.
+    /// The spread runs first (0x0057C7F2, before the facing at 0x0057C82D): facing 3's A is minus the velocity the
+    /// spread has turned.
     #[test]
     fn the_spread_turns_the_velocity_before_facing_3_reads_it() {
         let emitter = Emitter {
@@ -2615,8 +2624,8 @@ mod tests {
         assert!(p.position.distance(Vec3::X) < 1e-5, "{:?}", p.position);
     }
 
-    /// SpriteParticle::Update 0x0057BF30's first test (0x0057BF42 to 0x0057BF55): a sprite is carried with its frame only
-    /// with inheritance and on a step over 1e-6 s; at that step or without inheritance it keeps its own velocity.
+    /// SpriteParticle::Update 0x0057BF30's first test (0x0057BF42 to 0x0057BF55): a sprite is carried with its frame
+    /// only with inheritance and on a step over 1e-6 s; at that step or without inheritance it keeps its own velocity.
     #[test]
     fn a_sprite_is_carried_with_its_frame_only_on_a_step_over_the_least() {
         let turned = carried(false, 1, false, 0.5);
@@ -2734,8 +2743,8 @@ mod tests {
         assert!(p.distance(Vec3::new(2.125, 1.25, 0.0)) < 1e-6, "{p:?}");
     }
 
-    /// 0x0057C105-0x0057C150: z alone falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t the age as given; the velocity
-    /// takes none of it.
+    /// 0x0057C105-0x0057C150: z alone falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t the age as given; the
+    /// velocity takes none of it.
     #[test]
     fn sprite_particle_update_0x0057bf30_falls_in_z_by_the_age_and_not_the_velocity() {
         let (p, v, age) = Advance {
@@ -2849,8 +2858,8 @@ mod tests {
         assert!(p.x > 0.9, "{p:?}");
     }
 
-    /// 0x0057C2D9-0x0057C31E: with the kill bit, a squared distance (before the pull) under |v'|^2 dt^2 ages the particle
-    /// -1; v' is the velocity after the step's acceleration.
+    /// 0x0057C2D9-0x0057C31E: with the kill bit, a squared distance (before the pull) under |v'|^2 dt^2 ages the
+    /// particle -1; v' is the velocity after the step's acceleration.
     #[test]
     fn sprite_particle_update_0x0057bf30_a_hit_ages_the_particle_minus_one() {
         let hit = |target_x: f32, attraction: f32, kill: bool, velocity: Vec3, world: Vec3| {
@@ -2883,8 +2892,8 @@ mod tests {
         );
     }
 
-    /// 0x0057C24E jumps to the hit test at 0x0057C2D9: a target whose radius does not reach the particle pulls none, and
-    /// still kills on a hit.
+    /// 0x0057C24E jumps to the hit test at 0x0057C2D9: a target whose radius does not reach the particle pulls none,
+    /// and still kills on a hit.
     #[test]
     fn sprite_particle_update_0x0057bf30_a_hit_kills_outside_the_radius_too() {
         // Moved to (-0.5, 0, 0); the target 0.2 on, its radius 0.1: 0.04 < 1 x 0.25.
@@ -2900,8 +2909,9 @@ mod tests {
         assert_eq!(age, MESH_PARTICLE_EVERYWHERE);
     }
 
-    /// BuildUpdateContext 0x0053EBC0: the context's inheritance byte (+0x40) is cleared with InheritVelocityInsteadOfPos
-    /// (+0x331 bit 0x08, 0x0053EBF9-0x0053EC00) even with an inheritance: neither a sprite nor a mesh particle is carried.
+    /// BuildUpdateContext 0x0053EBC0: the context's inheritance byte (+0x40) is cleared with
+    /// InheritVelocityInsteadOfPos (+0x331 bit 0x08, 0x0053EBF9-0x0053EC00) even with an inheritance: neither a sprite
+    /// nor a mesh particle is carried.
     #[test]
     fn inherit_velocity_instead_of_pos_carries_no_particle() {
         for mesh in [false, true] {
@@ -2945,8 +2955,9 @@ mod tests {
         );
     }
 
-    /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y (0x005ACCF4-0x005ACD06):
-    /// with both 0 a mesh particle draws nothing, however often the delay asks; with one, its draws are made.
+    /// UpdateSpinAndMovementSpread 0x005ACCE0 calls ApplyMovementSpread only with a spread in x or y
+    /// (0x005ACCF4-0x005ACD06): with both 0 a mesh particle draws nothing, however often the delay asks; with one, its
+    /// draws are made.
     #[test]
     fn a_mesh_particle_spreads_only_with_a_spread_in_x_or_y() {
         let mut emitter = Emitter {
