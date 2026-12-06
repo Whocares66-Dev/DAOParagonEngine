@@ -392,6 +392,7 @@ mod tests {
     /// Makes `c` controlled, the reason `CCCreature::CanGlow` asks first.
     fn control(w: &mut World, c: u32) {
         crate::game::party::selection::set_selection(w, c, false);
+        assert_eq!(crate::game::party::selection::controlled(w.party_state()), c);
     }
 
     /// Sets `c`'s cached IsHostile byte (+0x4E8).
@@ -582,6 +583,7 @@ mod tests {
         assert_eq!(hovers(&w, c), Some(c));
         w.standing_mut(c).unwrap().interaction.interactive = false;
         assert_eq!(hovers(&w, c), Some(c), "its interactive byte is not asked");
+        w.standing_mut(c).unwrap().interaction.interactive = true;
         w.model_state_mut(c).unwrap().shown_in_room = false;
         assert_eq!(hovers(&w, c), None, "not shown");
         w.model_state_mut(c).unwrap().shown_in_room = true;
@@ -1149,6 +1151,20 @@ mod tests {
         assert!(set_drag_select_highlight(&w, &[b], b));
     }
 
+    /// 0x0070C951: the creature marked is lit at level 1 by +0x430 alone (0x0069664D), where slots 0x19C and 0x1A4 let
+    /// it glow; where they do not, the mark lights nothing.
+    #[test]
+    fn set_drag_select_highlight_0x0070c900_a_marked_creature_glows_at_level_1() {
+        let (w, c) = glow_world();
+        let marks = GlowMarks {
+            drag_select: set_drag_select_highlight(&w, &[c], c),
+            ..GlowMarks::default()
+        };
+        let o = w.placeable(c);
+        assert_eq!(update_glow(o, true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(o, false, true, marks), GlowLevel::None);
+    }
+
     /// 0x0070C947: an id that is no creature (`GetCreatureById` null: nothing there, or another kind) is skipped, and
     /// the walk goes on to the rest of the list.
     #[test]
@@ -1223,7 +1239,8 @@ mod tests {
 
     /// `CCCreature::SetGlow` (0x006A1B80) by level and hostility: level 0 (0x006A1BD3) gives `Vector3::Zero`
     /// (0x004D4F10), black, hostile or not; level 1 with the +0x4E8 byte set (`JZ` at 0x006A1BB9 not taken) pushes
-    /// 0x00C0220C, with it clear (0x006A1BC7) 0x00C02218; any other level returns at 0x006A1BA1 and sets no colour.
+    /// 0x00C0220C: (130, 40, 40)/255, red; with it clear (0x006A1BC7) 0x00C02218: (120, 100, 50)/255, gold; any other
+    /// level returns at 0x006A1BA1 and sets no colour.
     #[test]
     fn cccreature_set_glow_0x006a1b80_gives_the_colour_of_the_level() {
         for (level, hostile, colour) in [
@@ -1236,15 +1253,20 @@ mod tests {
         ] {
             assert_eq!(set_glow(level, hostile), colour, "{level:?} {hostile}");
         }
+        assert_eq!(CREATURE_GLOW_HOSTILE, [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0]);
+        assert_eq!(CREATURE_GLOW_FRIENDLY, [120.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]);
     }
 
     /// `CCPlaceable::SetGlow` (0x0074BD00): level 0 (0x0074BD4D) gives `Vector3::Zero` (0x004D4F10), black; level 1
-    /// (0x0074BD39) pushes 0x00C0CBCC; level 2 (0x0074BD25) 0x00C0CBD8. `UpdateGlow` (0x006965E0) hands a placeable
-    /// only 0, 1 or 2; each gets a colour, none is left unset, and the three differ.
+    /// (0x0074BD39) pushes 0x00C0CBCC: (70, 70, 170)/255, blue; level 2 (0x0074BD25) 0x00C0CBD8: (130, 40, 40)/255,
+    /// red. `UpdateGlow` (0x006965E0) hands a placeable only 0, 1 or 2; each gets a colour, none is left unset, and the
+    /// three differ.
     #[test]
     fn ccplaceable_set_glow_0x0074bd00_gives_the_colour_of_the_level() {
         let each = [GlowLevel::None, GlowLevel::Lit, GlowLevel::Trapped].map(placeable_set_glow);
         assert_eq!(each, [[0.0; 3], PLACEABLE_GLOW_LIT, PLACEABLE_GLOW_TRAPPED]);
+        assert_eq!(PLACEABLE_GLOW_LIT, [70.0 / 255.0, 70.0 / 255.0, 170.0 / 255.0]);
+        assert_eq!(PLACEABLE_GLOW_TRAPPED, [130.0 / 255.0, 40.0 / 255.0, 40.0 / 255.0]);
         assert_ne!(each[0], each[1]);
         assert_ne!(each[1], each[2]);
         assert_ne!(each[0], each[2]);

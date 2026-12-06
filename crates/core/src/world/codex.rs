@@ -463,6 +463,19 @@ mod tests {
         assert!(c.get_unread_codex_entry_names().is_empty());
     }
 
+    /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): a group with no entries (`JBE` at 0x006F1F40) or none Updated
+    /// adds nothing and the later groups are still walked: an empty group first, then one only read, then the Updated
+    /// entry's.
+    #[test]
+    fn get_unread_codex_entry_names_skips_empty_and_read_groups() {
+        let mut c = codex();
+        c.add_codex_entry(2, "cod_read", 1);
+        c.add_codex_entry(3, "cod_last", 2);
+        c.update_entry("cod_read", 0, 9, false, false, false);
+        c.update_entry("cod_last", 0, 9, true, false, false);
+        assert_eq!(c.get_unread_codex_entry_names(), ["cod_last"]);
+    }
+
     /// `Journal::GetUnreadCodexEntryNames` (0x006F1EE0): the name pushed is the entry's own (+0x58, 0x006F1F92), case
     /// kept, and an entry of a repeated resref is appended each time it is Updated.
     #[test]

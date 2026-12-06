@@ -475,6 +475,8 @@ mod object_rule_tests {
         // A gore within 0 and 1 is kept as given (0x00747C93), and -0.0 stays -0.0: it compares equal to 0.0 at
         // 0x00747C61, so it is never replaced.
         assert_eq!([0.0, 0.25, 0.5, 0.999].map(gore_after), [0.0, 0.25, 0.5, 0.999]);
-        assert!(gore_after(-0.0).is_sign_negative());
+        let neg_zero = gore_after(-0.0);
+        assert_eq!(neg_zero, 0.0);
+        assert!(neg_zero.is_sign_negative());
     }
 }

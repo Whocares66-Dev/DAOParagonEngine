@@ -780,13 +780,35 @@ mod tests {
         }
     }
 
+    /// The helper's jump table (0x0066CFEF) over a depletable with a modifier: 1 the total (0x006435C0) is the base and
+    /// the modifier, 2 the base (0x006436B0), 3 the current (0x006437A0), 4 the modifier (0x00643890).
+    #[test]
+    fn get_creature_property_0x0066d0e0_answers_total_base_current_modifier_by_type() {
+        use crate::game::combat::HEALTH;
+        let (mut w, c, _) = set_creature_property_world();
+        let props = w.properties_mut(c).unwrap();
+        props.store(HEALTH, MODIFIER, 6.0);
+        props.store(HEALTH, CURRENT, 20.0);
+        let rows = [(TOTAL, 56.0), (BASE, 50.0), (CURRENT, 20.0), (MODIFIER, 6.0)];
+        for (kind, value) in rows {
+            assert_eq!(
+                get_property(&mut w, c, HEALTH, kind),
+                [Value::Int(7), Value::Float(value)],
+                "{kind:?}"
+            );
+        }
+    }
+
     /// 0x0066CF60: the getters' party split (an id of 2000 and up, GetTotal's `CMP EDI,0x7d0` at 0x00643606) reads the
     /// one party-wide set, whichever creature is asked.
     #[test]
     fn get_creature_property_0x0066cf60_reads_a_party_id_from_the_party_set() {
         let (mut w, _, c) = creature_with_properties();
         w.store_property(c, PARTY_FIRST, BASE, 5.0);
-        assert_eq!(get_property(&mut w, c, PARTY_FIRST, TOTAL)[1], Value::Float(5.0));
+        assert_eq!(
+            get_property(&mut w, c, PARTY_FIRST, TOTAL),
+            [Value::Int(7), Value::Float(5.0)]
+        );
     }
 
     /// The value is pushed as the property's float (FLD/FSTP at 0x0066D0F8-0x0066D102, no `_ftol2_sse`): 12.75 stays
@@ -812,7 +834,11 @@ mod tests {
         let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
         for o in [placeable, item, OBJECT_INVALID] {
             for kind in [TOTAL, BASE, CURRENT] {
-                assert_eq!(get_property(&mut w, o, 1, kind)[1], Value::Float(-1.0), "{o} {kind:?}");
+                assert_eq!(
+                    get_property(&mut w, o, 1, kind),
+                    [Value::Int(7), Value::Float(-1.0)],
+                    "{o} {kind:?}"
+                );
             }
         }
     }
@@ -823,8 +849,62 @@ mod tests {
     fn get_creature_property_0x0066cf60_answers_minus_one_for_a_kind_outside_1_to_4() {
         let (mut w, _, c) = creature_with_properties();
         for kind in [0, 5, -1, 100] {
-            assert_eq!(get_property(&mut w, c, 1, kind)[1], Value::Float(-1.0), "kind {kind}");
+            assert_eq!(
+                get_property(&mut w, c, 1, kind),
+                [Value::Int(7), Value::Float(-1.0)],
+                "kind {kind}"
+            );
         }
+    }
+
+    /// A host whose placeable type 7's model lists two use-point nodes, `UserPoint01` then `UserPoint02`; no other type
+    /// has any.
+    struct TwoUsePoints;
+
+    impl Data for TwoUsePoints {
+        fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
+            None
+        }
+        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
+            None
+        }
+        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
+            None
+        }
+        fn use_points(&self, appearance: i32) -> Vec<Vec3> {
+            if appearance == 7 {
+                vec![Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    /// `GraphicsStructures::Object::GetUsePointNode` (0x00547FA0): an index below the count gives the node at that
+    /// index, in the order the model lists them (begin + index * 4).
+    #[test]
+    fn get_use_point_node_gives_the_node_at_an_index_in_the_list() {
+        let points = TwoUsePoints.use_points(7);
+        assert_eq!(points.first(), Some(&Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(points.get(1), Some(&Vec3::new(4.0, 5.0, 6.0)));
+    }
+
+    /// 0x00547FA0: an index at or past the count gives no node; the compare is unsigned, so no index wraps onto one.
+    #[test]
+    fn get_use_point_node_gives_none_at_or_past_the_count() {
+        let points = TwoUsePoints.use_points(7);
+        assert_eq!(points.get(2), None);
+        assert_eq!(points.get(3), None);
+        assert_eq!(points.get(usize::MAX), None);
+    }
+
+    /// 0x00547FA0: a model with no use-point list gives no node for any index, 0 included.
+    #[test]
+    fn get_use_point_node_gives_none_where_the_model_has_no_list() {
+        let points = TwoUsePoints.use_points(8);
+        assert_eq!(points.first(), None);
+        assert_eq!(points.get(1), None);
+        assert!(HUMAN_SPACES.use_points(7).is_empty());
     }
 
     /// ToString(v) as the hero's script calls it: the stack it leaves.
@@ -931,6 +1011,7 @@ mod tests {
             (true, vec![Value::Int(7), text("Lothering")])
         );
         assert_eq!(get_tlk_table_string(42, 1).1[1], text("Ostagar"));
+        assert_eq!(get_tlk_table_string(43, 1).1[1], text("Lothering"));
         // The id is the cell on top: swapped, 0 is the id (no string) and 43 the gender.
         let swapped = tlk_table_string([Value::Int(43), Value::Int(0)]);
         assert_eq!(swapped, (true, vec![Value::Int(7), text("")]));
@@ -1642,13 +1723,26 @@ mod tests {
         for g in getters() {
             let host = OneCell::default();
             let ask = |column: &str| get_m2da(g.command, Some(&host), &[Value::Int(5), text(column), Value::Int(2)]);
-            assert_eq!(ask(" \tLabel\t "), [Value::Int(9), g.at_5.clone()]);
-            assert_eq!(ask("La bel"), [Value::Int(9), g.none.clone()]);
-            assert_eq!(ask("\nLabel"), [Value::Int(9), g.none.clone()]);
-            ask("LaBeL\t");
+            for trimmed in [" \tLabel\t ", "\t Label \t"] {
+                assert_eq!(
+                    ask(trimmed),
+                    [Value::Int(9), g.at_5.clone()],
+                    "{}: {trimmed:?}",
+                    g.command
+                );
+            }
+            // An inner space or tab is kept, the ends' cut alone; a newline is no space.
+            for kept in ["La bel", "La\tbel", " La bel ", "\nLabel"] {
+                assert_eq!(ask(kept), [Value::Int(9), g.none.clone()], "{}: {kept:?}", g.command);
+            }
+            for cased in ["LaBeL\t", " LABEL", "LABEL\t", "LABEL "] {
+                ask(cased);
+            }
             assert_eq!(
                 host.columns_asked(),
-                ["Label", "La bel", "\nLabel", "LaBeL"],
+                [
+                    "Label", "Label", "La bel", "La\tbel", "La bel", "\nLabel", "LaBeL", "LABEL", "LABEL", "LABEL"
+                ],
                 "{}",
                 g.command
             );

@@ -81,6 +81,23 @@ fn an_add_ins_map_merges_into_its_parent_in_one_pass() {
     }
 }
 
+/// A merged child's trails join the parent's graph after its own (`CopyPinsFrom` 0x007C9440): a route runs along them.
+#[test]
+fn a_merged_childs_trails_carry_routes_on_the_parent() {
+    let mut extra = child("gwb", "wide_open_world");
+    extra.trails = vec![trail("gwb_pin", "wml_wow_redcliffe", &[(7, 7)])];
+    let mut w = World::default();
+    w.add_world_maps(vec![campaign_map(), extra]);
+    let wow = w.by_tag("wm_wow", 0).expect("map");
+    w.set_world_map_primary(wow);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    let pin = w.by_tag("gwb_pin", 0).expect("pin");
+    w.world_map_mut().set_player_location(wow, pin);
+    assert!(w.world_map_travel("gwb", REDCLIFFE));
+    w.world_map_start_travelling("", "", None);
+    assert_eq!(w.world_map().primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
+}
+
 /// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in
 /// order, each the file's status; a map with no tag is kept with an empty one.
 #[test]
