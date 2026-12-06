@@ -119,9 +119,9 @@ pub fn load_add_ins(
 /// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: the player's settings' AddIns.xml
 /// (the profile's `Settings\`, [`daolib_sys::profile_folder`]) in the game's language, each item's folder looked for under
 /// the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized where the
-/// install reads the add-in whole (the content manager's stand-in for the offer manager's entitlements), its release date
-/// made by `release_date`. None where there is no settings file or it does not read, as the exe's load leaves the list
-/// empty.
+/// install reads the add-in whole (where the exe asks the offer manager's entitlements, Paragon asks the content manager),
+/// its release date made by `release_date`. None where there is no settings file or it does not parse, as the exe's load
+/// leaves the list empty.
 pub fn records(
     install: &daolib_sys::Index,
     game: &Path,
