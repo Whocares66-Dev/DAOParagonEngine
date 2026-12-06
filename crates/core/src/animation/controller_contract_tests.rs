@@ -19,7 +19,7 @@ use crate::ai::movement::transition::{
 };
 use crate::ai::movement::{Motion, MoveFlags, MoveInput, is_run_speed, move_rate};
 use crate::animation::look_at::{
-    Aim, Glance, Globals, LookStep, Mode as LookMode, PartConfig, Parts, Switches, pick, turn_of, update_look_at,
+    Aim, Glance, Globals, LookStep, Mode as LookMode, PartConfig, Parts, Switches, pick, update_look_at,
 };
 use crate::animation::sync_align::{self, HOOK_ID, REVERSE_RATE, SyncRequest, VICTIM_ATTACH_EVENT};
 use crate::math::{Quat, Vec2, Vec3};
@@ -327,7 +327,7 @@ fn it_looks_at_the_first_slot_near_and_in_front_and_only_others_glance() {
 #[test]
 fn the_parts_share_the_turn_body_head_eyes_and_a_returning_look_at_ends_off() {
     let mut parts = Parts::new(PartConfig::shipped(), [Some(1.0); 3]);
-    let target = turn_of((0.3, 0.0));
+    let target = Quat::from_yaw_pitch(0.3, 0.0);
     for _ in 0..60 {
         parts.apply(target, 1.0 / 30.0);
     }
