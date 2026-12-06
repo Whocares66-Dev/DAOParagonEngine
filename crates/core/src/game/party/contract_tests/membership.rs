@@ -517,10 +517,7 @@ fn other_numbers_and_other_objects_change_nothing() {
 fn a_non_party_follower_given_active_is_in_the_pool_alone() {
     let (mut w, hero) = hero_alone();
     let c = stranger(&mut w, "c");
-    assert!(add_non_party_follower(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        c
-    ));
+    assert!(add_non_party_follower(&mut functions(&mut w).game, c));
     w.standing_mut(c).unwrap().allegiance.group = OTHER_GROUP;
     set_state(&mut w, c, ACTIVE);
     assert!(pool(&w).contains(&c) && !members(&w).contains(&c));
@@ -1001,10 +998,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     w.forget_band_pass();
     assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(b)]), [I(1)]);
     assert!(w.band_pass_asked());
-    assert!(add_non_party_follower(
-        &mut crate::scripting::delivery::functions(&mut w).game,
-        a
-    ));
+    assert!(add_non_party_follower(&mut functions(&mut w).game, a));
     assert_eq!(w.party_state().membership.non_party(), [b, a]);
     for o in [a, b] {
         let (c, a) = (w.model_state(o).unwrap(), w.activity(o).unwrap());
@@ -1033,10 +1027,7 @@ fn add_non_party_follower_lists_a_creature_outside_the_pool() {
     ];
     for (case, o) in refused {
         assert_eq!(call(&mut w, hero, ADD_NON_PARTY_FOLLOWER, &[O(o)]), [I(0)], "{case}");
-        assert!(
-            !add_non_party_follower(&mut crate::scripting::delivery::functions(&mut w).game, o),
-            "{case}"
-        );
+        assert!(!add_non_party_follower(&mut functions(&mut w).game, o), "{case}");
     }
     assert_eq!(w.party_state().membership.non_party(), [b, a]);
     for (_, o) in refused.into_iter().skip(1) {
@@ -1221,7 +1212,7 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
     let (mut w, _) = hero_alone();
     let party = w.party();
     let [plot, first, old, second, old_plot] = {
-        let mut f = crate::scripting::delivery::functions(&mut w);
+        let mut f = functions(&mut w);
         ["plot", "first", "old", "second", "old_plot"].map(|resref| {
             let item = crate::game::items::saved::SavedItem {
                 resref: resref.into(),

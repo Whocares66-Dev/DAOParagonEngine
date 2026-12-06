@@ -38,6 +38,7 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
     };
     let me = entry(hero, "player", LOCKED_ACTIVE);
     // (case, the table's tags, the list)
+    #[rustfmt::skip]
     let cases = [
         ("no table: the hero alone", tags(&[]), vec![me.clone()]),
         (
@@ -50,21 +51,9 @@ fn the_picker_lists_the_hero_then_a_seat_a_tag() {
             tags(&["nobody", "a"]),
             vec![me.clone(), entry(none, "nobody", 0), entry(a, "a", ACTIVE)],
         ),
-        (
-            "tags compared with case",
-            tags(&["A"]),
-            vec![me.clone(), entry(none, "A", 0)],
-        ),
-        (
-            "only pool members",
-            tags(&["c", "a"]),
-            vec![me.clone(), entry(none, "c", 0), entry(a, "a", ACTIVE)],
-        ),
-        (
-            "the hero under its own row",
-            tags(&["player"]),
-            vec![me.clone(), entry(hero, "player", ACTIVE)],
-        ),
+        ("tags compared with case", tags(&["A"]), vec![me.clone(), entry(none, "A", 0)]),
+        ("only pool members", tags(&["c", "a"]), vec![me.clone(), entry(none, "c", 0), entry(a, "a", ACTIVE)]),
+        ("the hero under its own row", tags(&["player"]), vec![me.clone(), entry(hero, "player", ACTIVE)]),
     ];
     for (case, table, list) in cases {
         assert_eq!(party_picker_entries(&w, &table), list, "{case}");

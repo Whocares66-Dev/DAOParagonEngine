@@ -67,6 +67,7 @@ use crate::scripting::commands::names::{
     SET_FOLLOWER_APPROVAL_ENABLED, SET_FOLLOWER_LOCKED, SET_FOLLOWER_STATE, SET_FOLLOWER_SUB_STATE, SET_PARTY_LEADER,
     SET_PRIMARY_CONTROLLED,
 };
+use crate::scripting::delivery::functions;
 use crate::scripting::machine::{Host, Machine};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value;
@@ -131,7 +132,7 @@ pub(super) fn run_on(w: &mut World, command: u16, stack: &[Value], args: u8) -> 
     for v in stack {
         m.push(v.clone());
     }
-    let r = Host::call(&mut crate::scripting::delivery::functions(w), &mut m, command, args);
+    let r = Host::call(&mut functions(w), &mut m, command, args);
     (r, m.stack().to_vec())
 }
 

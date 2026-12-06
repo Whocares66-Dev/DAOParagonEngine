@@ -83,7 +83,7 @@ fn quiet(w: &mut World) {
 
 /// A click's select, as `SelectCharacterMessage`, the cursor's and the centring messages make it (`Select` 0x00639E50).
 fn click(w: &mut World, o: u32, add: bool) -> bool {
-    select(&mut crate::scripting::delivery::functions(w).game, o, add)
+    select(&mut functions(w).game, o, add)
 }
 
 /// What IsControlled answers for each.
@@ -187,17 +187,14 @@ fn a_switch_of_control_keeps_both_commands_and_gives_both_ai_levels() {
 fn an_emptied_selection_keeps_the_last_controlled_creature() {
     type Change = fn(&mut World, [u32; 3]);
     // (case, the change that empties the selection)
+    #[rustfmt::skip]
     let cases: [(&str, Change); 3] = [
-        ("made no object", |w, _| {
-            assert!(!set_selection(w, OBJECT_INVALID, false))
-        }),
+        ("made no object", |w, _| { assert!(!set_selection(w, OBJECT_INVALID, false)) }),
         ("made a placeable", |w, _| {
             let p = w.add(ObjectType::Placeable, "p", "", w.module(), Vec3::ZERO);
             assert!(!set_selection(w, p, false));
         }),
-        ("a load's saved id of no creature", |w, [h, _, _]| {
-            restore_selected(w, GONE, h)
-        }),
+        ("a load's saved id of no creature", |w, [h, _, _]| { restore_selected(w, GONE, h) }),
     ];
     for (case, change) in cases {
         let (mut w, hero, a, b) = three();
@@ -320,11 +317,7 @@ fn a_click_selects_the_creature_alone_and_runs_on_select_at_once() {
     let entries: [(&str, Entry); 2] = [
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
-            handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(w).game,
-                o,
-                false,
-            )
+            handle_message_select_party_member_under_cursor_message(&mut functions(w).game, o, false)
         }),
     ];
     for (case, entry) in entries {
@@ -346,11 +339,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     let entries: [(&str, Entry); 2] = [
         ("a click", |w, o| click(w, o, false)),
         ("the cursor's message", |w, o| {
-            handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(w).game,
-                o,
-                false,
-            )
+            handle_message_select_party_member_under_cursor_message(&mut functions(w).game, o, false)
         }),
     ];
     for (case, entry) in entries {
@@ -401,7 +390,7 @@ fn a_click_that_changes_the_selection_runs_on_select_at_once() {
     )));
     w.script_state_mut(a).unwrap().script = "sel".into();
     crate::test_support::declare_ints(&mut w, a, &["picked"]);
-    let mut f = crate::scripting::delivery::functions(&mut w);
+    let mut f = functions(&mut w);
     f.game.scripts = Some(&mut table);
     assert!(select(&mut f.game, a, false));
     assert_eq!(w.script_state(a).unwrap().locals.ints.get("picked").copied(), Some(1));
@@ -448,7 +437,7 @@ fn a_click_on_what_cannot_be_selected_changes_nothing() {
         for add in [false, true] {
             assert!(!click(&mut w, o, add), "{case} add {add}");
             assert!(handle_message_select_party_member_under_cursor_message(
-                &mut crate::scripting::delivery::functions(&mut w).game,
+                &mut functions(&mut w).game,
                 o,
                 add
             ));
@@ -512,7 +501,7 @@ fn a_click_with_the_modifier_adds_or_takes_out() {
         assert_eq!((selection(&w), controlled(w.party_state())), (after, now), "{case}");
     }
     assert!(handle_message_select_party_member_under_cursor_message(
-        &mut crate::scripting::delivery::functions(&mut w).game,
+        &mut functions(&mut w).game,
         b,
         true
     ));
@@ -547,7 +536,7 @@ fn an_append_tells_the_interface_even_of_a_creature_already_selected() {
 fn a_slot_key_selects_the_bars_member() {
     let slot = |w: &mut World, k: u16, add: bool| {
         assert!(handle_message_select_party_member_index_message(
-            &mut crate::scripting::delivery::functions(w).game,
+            &mut functions(w).game,
             k,
             add
         ));
@@ -1375,7 +1364,7 @@ fn a_purse_written_is_told_at_the_next_update() {
     assert_eq!(m.len(), 2);
     let module = w.module();
     let party = w.party();
-    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut crate::scripting::delivery::functions(w));
+    let update = |w: &mut World| crate::gui::quickbar::update_quickbars(&mut functions(w));
     // The joins wrote the purse: the first update tells of that.
     update(&mut w);
     seen(&mut w);
@@ -1409,15 +1398,7 @@ fn the_purses_event_names_no_target_and_is_queued_by_the_module() {
         .iter()
         .filter_map(|e| e.data.map(|q| (e.caller, e.target, q.event.kind, q.event.target)))
         .collect();
-    assert_eq!(
-        entries,
-        [(
-            module,
-            module,
-            PARTY_MONEY_CHANGED,
-            crate::scripting::value::OBJECT_INVALID
-        )]
-    );
+    assert_eq!(entries, [(module, module, PARTY_MONEY_CHANGED, OBJECT_INVALID)]);
 }
 
 /// When an object is asked to be in an active member's room, the party shall immediately answer whether any of its
@@ -1447,6 +1428,7 @@ fn an_object_is_in_a_members_room_by_its_rooms() {
     let (w, hero, a, b) = party_of_three();
     let (creature, placeable) = (900, 901);
     // (case, the rooms the host gives, the object, in)
+    #[rustfmt::skip]
     let cases = [
         (
             "a creature by another room",
@@ -1466,18 +1448,8 @@ fn an_object_is_in_a_members_room_by_its_rooms() {
             placeable,
             true,
         ),
-        (
-            "a creature by its own room",
-            vec![(hero, vec![1]), (a, vec![2]), (creature, vec![2])],
-            creature,
-            true,
-        ),
-        (
-            "room -1 is none",
-            vec![(hero, vec![1]), (b, vec![-1]), (creature, vec![-1])],
-            creature,
-            false,
-        ),
+        ("a creature by its own room", vec![(hero, vec![1]), (a, vec![2]), (creature, vec![2])], creature, true),
+        ("room -1 is none", vec![(hero, vec![1]), (b, vec![-1]), (creature, vec![-1])], creature, false),
     ];
     for (case, rooms, o, inside) in cases {
         assert_eq!(is_object_in_member_room(&w, &Rooms(rooms), o), inside, "{case}");
