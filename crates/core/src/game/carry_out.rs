@@ -23,7 +23,7 @@ pub use step::play_animation::{PlayAddedBy, PlayAnimationStep};
 pub use step::turn::{Toward, Turning};
 pub use step::use_object::ApproachMelee;
 pub use step::{CommandHost, StepCx, step_commands, step_object_commands};
-pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList};
+pub use sub_actions::{Answer, DrawOn, Entry, SubAction, SubActionList, queue_temporary_trees_removal};
 pub use walk::{Growing, Search, Searching, Walk};
 
 use crate::game::combat::melee_ring;

@@ -92,6 +92,8 @@ pub(in crate::scripting) fn play_stance(
     let step = paragon_core::game::performing::draw_or_sheathe_step(drawn, combat_state, |row| {
         performer.clips.contains_key(&row)
     });
+    // The row's own clip puts the temporary trees' removal at the back of the list (0x007A28CB).
+    paragon_core::game::carry_out::queue_temporary_trees_removal(world, object, step);
     // CCCreature::Play (0x006AA7E0) calls 0x006A7F30 for rows 100 and 110 (1) and 101 and 111 (0).
     let play = |performer: &mut Performer,
                 player: &mut AnimationPlayer,

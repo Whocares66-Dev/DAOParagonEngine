@@ -283,8 +283,10 @@ pub fn stance_skipped(flag0: bool, combat_state: crate::game::combat::combat_dat
 /// What sub-action 48 does for a change of stance once it is not done at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StanceStep {
-    /// The row's clip as sub-action 37 with its flag 3 set (0x007A28B8), then sub-action 5 (0x007A28CB), which drops
-    /// the creature's extra animation trees, a list only a command's string 0 fills (ANIMATION.md, "Sub-action 48").
+    /// The row's clip as sub-action 37 with its flag 3 set (0x007A28B8), then sub-action 5 with its flag 0 at the back
+    /// (0x007A28CB), which takes the creature's temporary trees off (`RemoveTemporaryAnimationTrees` 0x006B5D00: the
+    /// trees applied with their flag, a deathblow's sync tree, `DeathblowStart` 0x00745E10;
+    /// [`crate::game::carry_out::queue_temporary_trees_removal`]).
     Clip(i32),
     /// No clip for the row: both hands' drawn bytes are set to the new state at once (`SetWeaponsDrawn`, 0x007A28E8),
     /// then the unarmed row's clip is sub-action 37 (0x007A295E) where the creature has one, else the combat trees

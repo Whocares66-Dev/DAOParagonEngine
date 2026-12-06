@@ -410,6 +410,7 @@ fn run_sub_action<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, ent
         SubAction::InteractWithObject(st) => interact::run(cx, host, st),
         SubAction::PlayAnimation(step) => play_animation::run(cx, host, step, spent_ms, &mut entry.length_ms),
         SubAction::ApplyTree(order) => play_animation::apply_tree(cx, order),
+        SubAction::RemoveTemporaryTrees => play_animation::remove_temporary_trees(cx),
         SubAction::Fly => fly::run(cx, host),
         SubAction::JumpToObject | SubAction::JumpToLocation => jump::run(cx, host),
         SubAction::SwitchWeaponSet { set } => switch_weapon_sets::switch_weapon_set(cx, *set),

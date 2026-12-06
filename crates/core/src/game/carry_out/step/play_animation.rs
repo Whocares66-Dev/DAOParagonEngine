@@ -240,6 +240,18 @@ pub(super) fn apply_tree(cx: &mut StepCx<'_, '_>, order: &TreeOrder) -> Answer {
     Answer::Done
 }
 
+/// One run of the other branch of the tree change (sub-action 5 with its flag 0 set, 0x007A2110): the creature's
+/// temporary trees taken off in their order and the list of them emptied (`CCCreature::RemoveTemporaryAnimationTrees`
+/// 0x006B5D00, [`crate::world::World::remove_temporary_animation_trees`]), done at once; for an owner that is no
+/// creature the command fails with -1, as the apply's branch does.
+pub(super) fn remove_temporary_trees(cx: &mut StepCx<'_, '_>) -> Answer {
+    if cx.game.world.creature(cx.object).is_none() {
+        return Answer::Failed(crate::game::combat::attack::FAILED);
+    }
+    cx.game.world.remove_temporary_animation_trees(cx.object);
+    Answer::Done
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

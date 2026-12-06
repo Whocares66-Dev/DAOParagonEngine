@@ -1188,3 +1188,106 @@ fn an_attacks_end_pauses_a_ranged_attacker_that_did_not_succeed() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The removal of the temporary trees (sub-action 5 with its flag 0).
+
+/// When a draw or sheathe plays its row's own clip, the host shall put the removal of the owner's temporary trees at
+/// the back of its command's list, uninterruptible, behind every step already waiting; the unarmed clip, no clip, or an
+/// owner with no command under way shall add none. [CSSubActionHandler::DrawOrSheathe 0x007A26E0 (`SetFlag(0, 1)`,
+/// `AddSubAction(5, data, 0, 1, 0)` at 0x007A28CB)]
+#[test]
+fn a_draw_with_its_own_clip_puts_the_temporary_trees_removal_at_the_back() {
+    use crate::game::carry_out::queue_temporary_trees_removal;
+    use crate::game::performing::StanceStep;
+    /// Fixture: the draw's row (anim_combat 100) and its unarmed row (110).
+    const DRAW_ROW: i32 = 100;
+    const UNARMED_ROW: i32 = 110;
+    // (case, the step the draw took, whether the removal is added)
+    let cases = [
+        ("the row's own clip", StanceStep::Clip(DRAW_ROW), true),
+        (
+            "the unarmed clip",
+            StanceStep::Hands {
+                unarmed: Some(UNARMED_ROW),
+            },
+            false,
+        ),
+        ("no clip", StanceStep::Hands { unarmed: None }, false),
+    ];
+    for (case, step, added) in cases {
+        let (mut s, c) = waiting();
+        let before = s.w.orders(c).unwrap().sub_actions.entries().len();
+        queue_temporary_trees_removal(&mut s.w, c, step);
+        let entries = s.w.orders(c).unwrap().sub_actions.entries();
+        assert_eq!(entries.len(), before + usize::from(added), "{case}");
+        if added {
+            let last = entries.last().unwrap();
+            assert!(matches!(last.action, SubAction::RemoveTemporaryTrees), "{case}");
+            assert!(last.uninterruptible, "{case}");
+        }
+    }
+    let (mut s, c) = alone();
+    queue_temporary_trees_removal(&mut s.w, c, StanceStep::Clip(DRAW_ROW));
+    assert!(
+        s.w.orders(c).unwrap().sub_actions.is_empty(),
+        "no command under way, no list"
+    );
+}
+
+/// When the removal of the temporary trees comes to the front of a creature's list, the owner's step shall take each of
+/// its temporary trees off in their order (`ApplyAnimationTree(2, name, 0)`), leave it none, and answer done in the
+/// same run. [CSSubActionHandler::ApplyOrRemoveAnimationTree 0x007A2110 (`GetFlag(0) == 1`:
+/// RemoveTemporaryAnimationTrees 0x006B5D00), `return 1`]
+#[test]
+fn the_removal_takes_off_the_temporary_trees_in_order() {
+    use crate::world::properties::TreeOrder;
+    let (mut s, c) = waiting();
+    s.w.creature_data_mut(c).temporary_trees = vec!["first".into(), "second".into()];
+    s.w.creature_data_mut(c).tree_orders.clear();
+    s.w.orders_mut(c).unwrap().sub_actions = SubActionList::of(vec![Entry::new(SubAction::RemoveTemporaryTrees, true)]);
+    s.frame(FRAME_MS);
+    let remove = |name: &str| TreeOrder::Apply {
+        kind: crate::animation::trees::REMOVE,
+        name: name.into(),
+    };
+    assert_eq!(s.w.creature_data(c).tree_orders, [remove("first"), remove("second")]);
+    assert!(s.w.creature_data(c).temporary_trees.is_empty());
+    assert!(
+        s.w.orders(c).unwrap().sub_actions.is_empty(),
+        "done in the run: the list is empty"
+    );
+}
+
+/// When a save writes the removal of the temporary trees, the record shall be sub-action 5 with its flag 0 set and its
+/// byte, and a load shall read it back as the removal, an attack's list as any other. [SubAction::Write 0x00743C70,
+/// CurrentActionQueue::Read 0x00747100, ApplyOrRemoveAnimationTree 0x007A2110 (`GetFlag(0)`)]
+#[test]
+fn the_removal_is_saved_as_sub_action_5_with_its_flag_and_loaded_back() {
+    use crate::game::carry_out::sub_actions::{SUBACTION_APPLY_TREE, loaded};
+    for kind in [SHEATHING, ATTACK] {
+        let command = CommandData {
+            kind,
+            ..CommandData::default()
+        };
+        let list = SubActionList::of(vec![Entry::new(SubAction::RemoveTemporaryTrees, true)]);
+        let saved = list.saved(&command);
+        let [record] = &saved[..] else {
+            panic!("{kind}: one record: {saved:?}");
+        };
+        assert_eq!((record.kind, record.flag), (SUBACTION_APPLY_TREE, true), "{kind}");
+        assert!(record.data.is_flag_set(0), "{kind}");
+        let back = loaded(&command, saved);
+        assert!(
+            matches!(
+                back[..],
+                [Entry {
+                    action: SubAction::RemoveTemporaryTrees,
+                    uninterruptible: true,
+                    ..
+                }]
+            ),
+            "{kind}: {back:?}"
+        );
+    }
+}

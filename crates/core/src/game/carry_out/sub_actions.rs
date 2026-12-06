@@ -76,6 +76,10 @@ pub enum SubAction {
     PlayAnimation(Box<PlayAnimationStep>),
     /// Sub-action 5, `CSSubActionHandler::ApplyOrRemoveAnimationTree` 0x007A2110: a PlayAnimation's tree change.
     ApplyTree(TreeOrder),
+    /// Sub-action 5 with its flag 0 set, the handler's other branch (0x007A2110): the owner's temporary trees taken off
+    /// (`CCCreature::RemoveTemporaryAnimationTrees` 0x006B5D00), as a draw or sheathe that plays its row's clip puts it
+    /// at the back of the list ([`queue_temporary_trees_removal`]).
+    RemoveTemporaryTrees,
     /// Sub-action 47, `CSSubActionHandler::Fly` 0x007A2B60: a flight's choice of clip, which adds the clip's play.
     Fly,
     /// Sub-action 32, `CSSubActionHandler::JumpToObject` 0x007A3C80: the jump to the command's object.
@@ -158,7 +162,7 @@ impl SubAction {
             Self::Talk { .. } => SUBACTION_TALK,
             Self::InteractWithObject(_) => SUBACTION_INTERACT,
             Self::PlayAnimation(_) => SUBACTION_ANIMATION,
-            Self::ApplyTree(_) => SUBACTION_APPLY_TREE,
+            Self::ApplyTree(_) | Self::RemoveTemporaryTrees => SUBACTION_APPLY_TREE,
             Self::Fly => SUBACTION_FLY,
             Self::JumpToObject => SUBACTION_JUMP_TO_OBJECT,
             Self::JumpToLocation => SUBACTION_JUMP_TO_LOCATION,
@@ -204,6 +208,9 @@ impl SubAction {
                 record.data.set_ints(vec![0, *kind]);
                 record.data.set_strings(vec![name.clone()]);
             }
+            // Flag 0, the branch the handler takes (`GetFlag(0) == 1`, 0x007A2110), set by `DrawOrSheathe`
+            // (0x007A26E0, `SetFlag(0, 1)`).
+            Self::RemoveTemporaryTrees => record.data.set_flags(vec![1]),
             Self::SwitchWeaponSet { set } => record.data.set_ints(vec![*set]),
             Self::ExecuteEffect { kept: Some(kept) } => *record = (**kept).clone(),
             Self::CountedDown { .. } => record.data.set_flags(vec![1]),
@@ -305,6 +312,8 @@ impl SubAction {
                 begun: flag,
                 on: DrawOn::Draw,
             },
+            // The removal the swing's draw put at the back (0x007A26E0); no other sub-action 5 is on an attack's list.
+            SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             kind => {
                 let kind = StrikeKind::of(kind)?;
                 if flag {
@@ -357,6 +366,7 @@ impl SubAction {
             },
             SUBACTION_INTERACT => Self::InteractWithObject(Interacting::read(record)),
             SUBACTION_ANIMATION => Self::PlayAnimation(Box::new(PlayAnimationStep::read(record, added_by(command)))),
+            SUBACTION_APPLY_TREE if flag => Self::RemoveTemporaryTrees,
             SUBACTION_APPLY_TREE => Self::ApplyTree(TreeOrder::Apply {
                 kind: int(1),
                 name: record.data.strings().first().cloned().unwrap_or_default(),
@@ -889,6 +899,25 @@ fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
             true,
         ),
     ]
+}
+
+/// What a draw or sheathe (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0) adds behind it once it has chosen its `step`
+/// ([`performing::draw_or_sheathe_step`]): with the row's own clip (sub-action 37 at the front, 0x007A28B8, which the
+/// host plays as the draw's own time) sub-action 5 with its flag 0 at the back of the owner's list, uninterruptible
+/// (`AddSubAction(5, data, 0, 1, 0)` at 0x007A28CB), which takes the owner's temporary trees off once every step before
+/// it is done ([`SubAction::RemoveTemporaryTrees`]); nothing for the unarmed clip or for none. The host calls it where
+/// it plays the step, the standing draw's (sub-action 48 on the list) and the use's (`SetWeaponState` 0x007A4F90 with
+/// its overlay clear, which puts a 48 in front) alike. Nothing for an owner with no command under way, which has no
+/// list.
+pub fn queue_temporary_trees_removal(world: &mut World, object: u32, step: performing::StanceStep) {
+    if !matches!(step, performing::StanceStep::Clip(_)) {
+        return;
+    }
+    if let Some(o) = world.orders_mut(object)
+        && o.current.is_some()
+    {
+        o.sub_actions.push(Entry::new(SubAction::RemoveTemporaryTrees, true));
+    }
 }
 
 /// Whether a command's start adds no step for this owner, so that the command is under way with an empty list and ends
