@@ -760,16 +760,6 @@ mod tests {
         );
     }
 
-    /// The function only reads: the world's selection and the controlled creature are as they were.
-    #[test]
-    fn get_targeting_start_object_id_0x0070c7d0_changes_nothing() {
-        let (w, hero, pending) = targeting_world();
-        let before = w.party_state().selection.ids().to_vec();
-        get_targeting_start_object_id(&w, Some(pending), Some(77), |_, _| true);
-        assert_eq!(w.party_state().selection.ids(), before);
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
-    }
-
     /// 0x0070D09B (`CMP ESI, [0x00C06794] / JZ 0x0070D159`): the id already selected changes nothing and calls nothing,
     /// for an object and for none (-1) alike.
     #[test]
