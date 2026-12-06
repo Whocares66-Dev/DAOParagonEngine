@@ -739,33 +739,24 @@ pub fn mark_aimed_area(
 mod tests {
     use super::*;
 
-    /// 0x0070AB3E: a circle whose target is in reach is marked "AOE Selection".
+    /// 0x0070AB3E: a circle whose target is in reach is marked "AOE Selection"; 0x0070AB44: out of reach "AOE No
+    /// Selection", two rows past it; 0x0070AB36: a cone is marked "Cone Selection", in reach or not; 0x0070AB2E: a shape
+    /// that is neither circle nor cone is marked "AOE Selection", in reach or not.
     #[test]
-    fn a_circle_in_reach_is_marked_aoe_selection() {
-        assert_eq!(aim_ring_effect(AimShape::Circle, false), RING_CIRCLE);
+    fn the_aim_ring_effect_is_by_the_shape_and_the_reach() {
+        for (shape, out_of_reach, row) in [
+            (AimShape::Circle, false, 30017),
+            (AimShape::Circle, true, 30019),
+            (AimShape::Cone, false, 30018),
+            (AimShape::Cone, true, 30018),
+            (AimShape::Creature, false, 30017),
+            (AimShape::Creature, true, 30017),
+        ] {
+            assert_eq!(aim_ring_effect(shape, out_of_reach), row, "{shape:?} {out_of_reach}");
+        }
         assert_eq!(RING_CIRCLE, 30017);
-    }
-
-    /// 0x0070AB44: a circle out of reach is marked "AOE No Selection", two rows past it.
-    #[test]
-    fn a_circle_out_of_reach_is_marked_aoe_no_selection() {
-        assert_eq!(aim_ring_effect(AimShape::Circle, true), RING_OUT_OF_REACH);
         assert_eq!(RING_OUT_OF_REACH, 30019);
-    }
-
-    /// 0x0070AB36: a cone is marked "Cone Selection", in reach or not.
-    #[test]
-    fn a_cone_is_marked_cone_selection_whatever_its_reach() {
-        assert_eq!(aim_ring_effect(AimShape::Cone, false), RING_CONE);
-        assert_eq!(aim_ring_effect(AimShape::Cone, true), RING_CONE);
         assert_eq!(RING_CONE, 30018);
-    }
-
-    /// 0x0070AB2E: a shape that is neither circle nor cone is marked "AOE Selection", in reach or not.
-    #[test]
-    fn a_shape_not_circle_or_cone_is_marked_aoe_selection_whatever_its_reach() {
-        assert_eq!(aim_ring_effect(AimShape::Creature, false), 30017);
-        assert_eq!(aim_ring_effect(AimShape::Creature, true), 30017);
     }
 
     /// 0x0070F600: the names are the exe's strings (`target_circle`, `target_cone_invalid`, ...). Over walkable ground an
@@ -1186,11 +1177,12 @@ mod tests {
         w.creature_data_mut(id).hostility.is_hostile = hostile;
     }
 
-    /// 0x0070D557: no object is refused, whatever the bits.
+    /// 0x0070D557: no object is refused, whatever the bits. `AimObjectValid` 0x0070F090: an id that finds no object
+    /// (`GetObjectById` null, 0x0070F0A3) is refused, whatever the target type, every bit set included.
     #[test]
     fn valid_target_0x0070d550_refuses_no_object() {
         let (w, _, other) = with_controlled();
-        for t in [0, EVERY_BIT, TARGET_SELF, TARGET_HOSTILE] {
+        for t in [-1, 0, EVERY_BIT, TARGET_SELF, TARGET_HOSTILE, TARGET_PLACEABLE] {
             assert!(!valid_target(&w, OBJECT_INVALID, t), "{t:#x}");
             assert!(!valid_target(&w, other + 1000, t), "{t:#x}");
         }
@@ -1259,12 +1251,18 @@ mod tests {
         assert!(!valid_target(&w, other, EVERY_BIT & !TARGET_HOSTILE));
     }
 
-    /// 0x0070D625-0x0070D62F: a placeable needs the placeable bit alone.
+    /// 0x0070D625-0x0070D62F: a placeable needs the placeable bit alone, taken alone or among others. `AimObjectValid`
+    /// 0x0070F090 judges the object it finds by `ValidTarget` with the target type passed through unchanged
+    /// (0x0070F09B-0x0070F0AB).
     #[test]
     fn valid_target_0x0070d550_a_placeable_needs_the_placeable_bit() {
         let (w, p) = with_placeable();
         assert!(valid_target(&w, p, TARGET_PLACEABLE));
+        assert!(valid_target(&w, p, TARGET_PLACEABLE | TARGET_HOSTILE));
         assert!(!valid_target(&w, p, EVERY_BIT & !TARGET_PLACEABLE));
+        assert!(!valid_target(&w, p, TARGET_HOSTILE));
+        assert!(!valid_target(&w, p, 0));
+        assert!(!valid_target(&w, p, !TARGET_PLACEABLE));
     }
 
     /// 0x0070D63A: an object neither creature, placeable nor area of effect is taken whatever the bits, none too.
@@ -1399,24 +1397,14 @@ mod tests {
     }
 
     /// 0x0070F05A: an object record goes to `ValidTarget` alone; the ground bit does not make a refused object good.
+    /// 0x0070F069: an object record whose id finds no object (`GetObjectById` none) is refused by `ValidTarget`.
+    /// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target type.
     #[test]
-    fn aim_record_valid_an_object_ignores_the_ground_bit() {
+    fn aim_record_valid_a_refused_object_or_no_record_is_bad() {
         let (w, p) = with_placeable();
         let ground = crate::game::combat::ability::TARGET_GROUND;
         assert!(!aim_record_valid(&w, ground, Pointed::Object(p), None));
-    }
-
-    /// 0x0070F069: an object record whose id finds no object (`GetObjectById` none) is refused by `ValidTarget`.
-    #[test]
-    fn aim_record_valid_an_object_not_in_the_world_is_bad() {
-        let w = World::default();
         assert!(!aim_record_valid(&w, -1, Pointed::Object(OBJECT_INVALID), None));
-    }
-
-    /// 0x0070F039, 0x0070F040: no record, or a record of type 0 (the pick met nothing), is bad whatever the target type.
-    #[test]
-    fn aim_record_valid_nothing_is_bad() {
-        let w = World::default();
         assert!(!aim_record_valid(&w, -1, Pointed::Nothing, None));
         assert!(!aim_record_valid(&w, 0, Pointed::Nothing, None));
     }
@@ -1428,29 +1416,6 @@ mod tests {
         let (w, p) = with_placeable();
         assert!(!aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p)));
         assert!(aim_record_valid(&w, TARGET_PLACEABLE, Pointed::Object(p), Some(p + 1)));
-    }
-
-    /// `GameModeExplore::AimObjectValid` 0x0070F090: an id that finds no object (`GetObjectById` null, 0x0070F0A3) is
-    /// refused (`ValidTarget` returns 0 for null, 0x0070D550), whatever the target type, every bit set included.
-    #[test]
-    fn aim_object_valid_an_id_with_no_object_is_refused() {
-        let (w, p) = with_placeable();
-        for t in [-1, 0, TARGET_PLACEABLE, TARGET_SELF | TARGET_FRIENDLY | TARGET_HOSTILE] {
-            assert!(!valid_target(&w, OBJECT_INVALID, t), "{t:#x}");
-            assert!(!valid_target(&w, p + 1, t), "{t:#x}");
-        }
-    }
-
-    /// 0x0070F09B-0x0070F0AB: the object found is judged by `ValidTarget` with the target type passed through unchanged:
-    /// a placeable is taken by the placeable bit, alone or among others, and refused without it.
-    #[test]
-    fn aim_object_valid_an_object_is_judged_by_valid_target_with_the_target_type() {
-        let (w, p) = with_placeable();
-        assert!(valid_target(&w, p, TARGET_PLACEABLE));
-        assert!(valid_target(&w, p, TARGET_PLACEABLE | TARGET_HOSTILE));
-        assert!(!valid_target(&w, p, TARGET_HOSTILE));
-        assert!(!valid_target(&w, p, 0));
-        assert!(!valid_target(&w, p, !TARGET_PLACEABLE));
     }
 
     /// A world with an area and the controlled creature in it, far from the aims below.
@@ -2027,73 +1992,64 @@ mod tests {
     }
 
     /// 0x00711970 to 0x007119AF: a member ValidTarget takes for the ability's target type is picked, its own id, for the
-    /// host's UseAbility.
+    /// host's UseAbility. 0x007119BF to 0x007119E4: a script's request is judged by its own mask (GetAimTargetType's +0x54
+    /// with no ability) and picks the member alike, for the host's DeliverTargetEvent with its position. JZ 0x007119E9 at
+    /// 0x00711977: a member ValidTarget refuses is not picked. 0x0071195B then 0x00711970: an id GetObjectById does not
+    /// find is refused by ValidTarget, whatever bits are set. 0x00711981 and 0x007119C6: with no aim up (no ability, no
+    /// request) nothing is picked, though the object is there. The selected target's handler
+    /// (`PerformAbilityOnSelectedTargetMessage` 0x00711A00: 0x00711A06 to 0x00711A2F, 0x00711A38 to 0x00711A6E, JZ
+    /// 0x00711AA8 at 0x00711A36 and 0x00711A85, 0x00711A1A) judges the selected object the same way: an ability's aim
+    /// picks the object itself, a refused one or none is not picked.
     #[test]
-    fn perform_ability_on_player_message_0x00711940_picks_a_taken_member() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(
-            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), a),
-            Some(a)
-        );
-    }
-
-    /// 0x007119BF to 0x007119E4: a script's request is judged by its own mask (GetAimTargetType's +0x54 with no ability) and
-    /// picks the member alike, for the host's DeliverTargetEvent with its position.
-    #[test]
-    fn perform_ability_on_player_message_0x00711940_a_scripts_request_picks_by_its_mask() {
-        let (w, _, a, _) = click_world();
-        let request = TARGET_PLACEABLE | TARGET_HOSTILE;
-        assert_eq!(perform_ability_on_player_message(&w, Some(request), a), Some(a));
-        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_FRIENDLY), a), None);
-    }
-
-    /// JZ 0x007119E9 at 0x00711977: a member ValidTarget refuses is not picked.
-    #[test]
-    fn perform_ability_on_player_message_0x00711940_a_refused_member_is_not_picked() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_HOSTILE), a), None);
-    }
-
-    /// 0x0071195B then 0x00711970: an id GetObjectById does not find is refused by ValidTarget, whatever bits are set.
-    #[test]
-    fn perform_ability_on_player_message_0x00711940_an_id_with_no_object_is_not_picked() {
-        let (w, _, _, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, Some(-1), 9999), None);
-    }
-
-    /// 0x00711981 and 0x007119C6: with no aim up (no ability, no request) nothing is picked, though the object is there.
-    #[test]
-    fn perform_ability_on_player_message_0x00711940_picks_nothing_with_no_aim_up() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, None, a), None);
-    }
-
-    /// 0x00711AEF to 0x00711B16: the cancel plays sound_gui row 3 (PUSH 0x3), column "Click" (0x00B05DAC).
-    #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_the_click() {
-        let mut aim = Some(1);
-        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
-        assert_eq!(
-            cancelled.sound,
+    fn perform_ability_on_player_message_0x00711940_picks_a_member_by_the_aims_mask() {
+        let (w, _, a, b) = click_world();
+        for (case, mask, id, picked) in [
+            ("a taken member", Some(TARGET_PLACEABLE), a, Some(a)),
+            ("another taken member", Some(TARGET_PLACEABLE), b, Some(b)),
             (
-                crate::game::party::follow::CLICK_SOUND_INDEX,
-                crate::game::party::follow::CLICK_SOUND
-            )
-        );
-        assert_eq!(cancelled.sound, (3, "Click"));
+                "the bit among others",
+                Some(TARGET_PLACEABLE | TARGET_HOSTILE),
+                a,
+                Some(a),
+            ),
+            ("a refused member, hostile", Some(TARGET_HOSTILE), a, None),
+            ("a refused member, friendly", Some(TARGET_FRIENDLY), a, None),
+            ("an id with no object", Some(-1), 9999, None),
+            ("no id at all", Some(-1), OBJECT_INVALID, None),
+            ("no aim up", None, a, None),
+        ] {
+            assert_eq!(perform_ability_on_player_message(&w, mask, id), picked, "{case}");
+        }
     }
 
-    /// 0x00711B2B: EndTargeting leaves an ability's aim ended.
+    /// 0x00711AEF to 0x00711B16: the cancel plays sound_gui row 3 (PUSH 0x3), column "Click" (0x00B05DAC). 0x00711455
+    /// inside EndTargeting: it gives the GUI system the "standard" cursor. No branch in 0x00711AC0 to 0x00711B42: with no
+    /// aim up the click is still played and the cursor still set. 0x00711B16 before 0x00711B2B: the sound is played
+    /// before the end, so it is the same whatever aim was up.
     #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_an_abilitys_aim() {
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_the_click_and_sets_the_standard_cursor() {
+        let expected = CancelledAim {
+            sound: (
+                crate::game::party::follow::CLICK_SOUND_INDEX,
+                crate::game::party::follow::CLICK_SOUND,
+            ),
+            cursor: crate::input::cursor::STANDARD,
+        };
+        assert_eq!(expected.sound, (3, "Click"));
+        assert_eq!(handle_message_cancel_ability_targeting_message(&mut Some(1)), expected);
+        assert_eq!(handle_message_cancel_ability_targeting_message(&mut Some(5)), expected);
+        assert_eq!(
+            handle_message_cancel_ability_targeting_message::<i32>(&mut None),
+            expected
+        );
+    }
+
+    /// 0x00711B2B: EndTargeting leaves an ability's aim ended, and its reset clears a script's request alike.
+    #[test]
+    fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_an_aim() {
         let mut aim = Some(42);
         handle_message_cancel_ability_targeting_message(&mut aim);
         assert_eq!(aim, None);
-    }
-
-    /// 0x00711B2B: EndTargeting's reset clears a script's request alike.
-    #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_ends_a_scripts_request() {
         let mut aim = Some(ScriptTarget {
             target_type: TARGET_PLACEABLE,
             event: 7,
@@ -2104,66 +2060,6 @@ mod tests {
         });
         handle_message_cancel_ability_targeting_message(&mut aim);
         assert_eq!(aim, None);
-    }
-
-    /// 0x00711455 inside EndTargeting: the cancel gives the GUI system the "standard" cursor.
-    #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_sets_the_standard_cursor() {
-        let mut aim = Some(1);
-        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
-        assert_eq!(cancelled.cursor, crate::input::cursor::STANDARD);
-    }
-
-    /// No branch in 0x00711AC0 to 0x00711B42: with no aim up the click is still played and the cursor still set.
-    #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_acts_with_no_aim_up() {
-        let mut aim: Option<i32> = None;
-        let cancelled = handle_message_cancel_ability_targeting_message(&mut aim);
-        assert_eq!(
-            cancelled,
-            CancelledAim {
-                sound: (
-                    crate::game::party::follow::CLICK_SOUND_INDEX,
-                    crate::game::party::follow::CLICK_SOUND
-                ),
-                cursor: crate::input::cursor::STANDARD,
-            }
-        );
-        assert_eq!(aim, None);
-    }
-
-    /// 0x00711B16 before 0x00711B2B: the sound is played before the end, so it is the same whatever aim was up.
-    #[test]
-    fn handle_message_cancel_ability_targeting_message_0x00711ac0_plays_before_the_end_whatever_the_aim() {
-        let with_aim = handle_message_cancel_ability_targeting_message(&mut Some(5));
-        let without = handle_message_cancel_ability_targeting_message::<i32>(&mut None);
-        assert_eq!(with_aim, without);
-    }
-
-    /// 0x00711A06 to 0x00711A2F: the selected target (g_selectedTarget) is found and judged by ValidTarget with the aim's
-    /// target type; one it takes is picked, its own id.
-    #[test]
-    fn perform_ability_on_selected_target_message_0x00711a00_picks_a_taken_selected_target() {
-        let (w, _, a, b) = click_world();
-        assert_eq!(
-            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), a),
-            Some(a)
-        );
-        assert_eq!(
-            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE), b),
-            Some(b)
-        );
-    }
-
-    /// 0x00711A38 to 0x00711A6E: an ability's aim picks the selected object for UseAbility, the object itself the target
-    /// (no point of its own: the zero vector at 0x00711A42 is the point passed).
-    #[test]
-    fn perform_ability_on_selected_target_message_0x00711a00_an_abilitys_aim_picks_the_object_itself() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(
-            perform_ability_on_player_message(&w, Some(TARGET_PLACEABLE | TARGET_HOSTILE), a),
-            Some(a)
-        );
     }
 
     /// 0x00711A7E to 0x00711AA3: a script's aim, judged by its own mask, picks the selected object; the event delivered
@@ -2187,29 +2083,6 @@ mod tests {
         let mut aim = Some(request);
         assert_eq!(end_targeting(&mut aim), crate::input::cursor::STANDARD);
         assert_eq!(aim, None);
-    }
-
-    /// JZ 0x00711AA8 at 0x00711A36: a selected object ValidTarget refuses for the aim's type is not picked.
-    #[test]
-    fn perform_ability_on_selected_target_message_0x00711a00_a_refused_selected_target_is_not_picked() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_HOSTILE), a), None);
-        assert_eq!(perform_ability_on_player_message(&w, Some(TARGET_FRIENDLY), a), None);
-    }
-
-    /// JZ 0x00711AA8 at 0x00711A85: with no aim up (no ability, no script's request) nothing is picked.
-    #[test]
-    fn perform_ability_on_selected_target_message_0x00711a00_picks_nothing_with_no_aim_up() {
-        let (w, _, a, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, None, a), None);
-    }
-
-    /// 0x00711A1A: no selected target (-1) or a gone object finds nothing, which ValidTarget refuses whatever bits are set.
-    #[test]
-    fn perform_ability_on_selected_target_message_0x00711a00_no_selected_object_picks_nothing() {
-        let (w, _, _, _) = click_world();
-        assert_eq!(perform_ability_on_player_message(&w, Some(-1), OBJECT_INVALID), None);
-        assert_eq!(perform_ability_on_player_message(&w, Some(-1), 9999), None);
     }
 
     /// 0x00711802: nothing under the cursor (no portrait, no cursor object taken, no pick record) picks nothing.
@@ -2550,37 +2423,22 @@ mod tests {
     }
 
     /// 0x00711EC3-0x00711EC7: an aim whose caster is not the controlled creature ends, the standard cursor set, though the
-    /// caster could use the ability.
+    /// caster could use the ability. 0x00711EA7, 0x00711EB3: with no controlled creature (-1) the aim of a real caster
+    /// ends. 0x00711EDF: a caster `GetCreatureById` does not find ends the aim.
     #[test]
-    fn check_targeting_0x00711e80_a_caster_not_controlled_ends_the_aim() {
-        let (mut w, area, _) = aimed_world();
+    fn check_targeting_0x00711e80_a_caster_not_controlled_or_gone_ends_the_aim() {
+        let (mut w, area, me) = aimed_world();
+        let ended = (Some(crate::input::cursor::STANDARD), None);
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         assert_eq!(
             check(&mut w, Some((other, ABILITY))),
-            (Some(crate::input::cursor::STANDARD), None)
+            ended,
+            "not the controlled creature"
         );
-    }
-
-    /// 0x00711EA7, 0x00711EB3: with no controlled creature (-1) the aim of a real caster ends.
-    #[test]
-    fn check_targeting_0x00711e80_no_controlled_creature_ends_the_aim() {
-        let (mut w, _, me) = aimed_world();
-        w.party_state_mut().selection.put(&[]);
-        assert_eq!(
-            check(&mut w, Some((me, ABILITY))),
-            (Some(crate::input::cursor::STANDARD), None)
-        );
-    }
-
-    /// 0x00711EDF: a caster `GetCreatureById` does not find ends the aim.
-    #[test]
-    fn check_targeting_0x00711e80_a_caster_that_is_gone_ends_the_aim() {
-        let (mut w, _, _) = aimed_world();
         let gone = w.ids().into_iter().max().unwrap() + 1;
-        assert_eq!(
-            check(&mut w, Some((gone, ABILITY))),
-            (Some(crate::input::cursor::STANDARD), None)
-        );
+        assert_eq!(check(&mut w, Some((gone, ABILITY))), ended, "gone");
+        w.party_state_mut().selection.put(&[]);
+        assert_eq!(check(&mut w, Some((me, ABILITY))), ended, "no controlled creature");
     }
 
     /// 0x00711F00-0x00711F05: the controlled caster's aim ends once `CanUseAbility` refuses it (here its cooldown), and is
