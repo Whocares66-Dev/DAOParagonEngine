@@ -241,7 +241,8 @@ impl<C: GobClip> RootMotion<C> {
 
     /// The pose at the clip's time: `AnimClip::GetRootTranslation` (0x00A39260), the place plus the gob translation turned by
     /// the frame (a placement's yaw where +0x69 is set, 0x00A660A1) and scaled, and `GetRootRotation` (0x00A39300), the y axis
-    /// of the base turned by the gob rotation, its yaw, pitch and roll scaled by the yaw scale where that is not 1.
+    /// of the gob rotation times the base (`Quaternion::Multiply` 0x004CB640 with the gob as a and the base as b, pushed at
+    /// 0x00A393F0 to 0x00A393FC), the gob's yaw, pitch and roll scaled by the yaw scale where that is not 1.
     fn root_pose(&self, clip: &C) -> (Vec3, Vec3) {
         let frame = match self.target_yaw {
             Some(yaw) => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
@@ -254,7 +255,7 @@ impl<C: GobClip> RootMotion<C> {
         } else {
             gob
         };
-        (place, (self.base * gob).y_axis())
+        (place, (gob * self.base).y_axis())
     }
 }
 
@@ -1379,6 +1380,25 @@ mod tests {
 
     fn yawed(degrees: f32) -> Quat {
         Quat::from_yaw_pitch_roll(degrees, 0.0, 0.0)
+    }
+
+    /// `AnimClip::GetRootRotation` (0x00A39300): the orientation is the y axis of `Multiply(gob, base)` (0x00A393F0 to
+    /// 0x00A393FC push the base as b and the scaled gob as a; `Quaternion::Multiply` 0x004CB640 is a*b): a gob track that
+    /// pitches, on a base yawed 90, gives gob × base, not base × gob.
+    #[test]
+    fn get_root_rotation_0x00a39300_multiplies_the_gob_by_the_base() {
+        let pitched = Quat::from_yaw_pitch_roll(0.0, 30.0, 0.0);
+        let motion = RootMotion::start(
+            keys(pitched, Some(pitched)),
+            Vec3::ZERO,
+            Vec3::from_angle(90.0),
+            1.0,
+            1.0,
+            1.0,
+        );
+        let (_, orientation) = motion.root_pose(motion.clip.as_ref().unwrap());
+        assert_eq!(orientation, (pitched * motion.base).y_axis());
+        assert_ne!(orientation, (motion.base * pitched).y_axis());
     }
 
     /// `AnimClip::HasGobYaw` (0x00A394F0, the `JZ` at 0x00A39521): with no rotation track, `GetGobRotation` (0x00A38F70)
