@@ -440,17 +440,8 @@ mod tests {
         };
         let live = Live::of(&emitter);
         let p = Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: 0.5,
-            inv_life: 1.0,
             size: 0.5,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::WORLD_AXES,
+            ..particle(0.5, 1.0)
         };
         // max(2, 3) x 0.5 x 2: the scale once, not 3 x 0.5 x 4.
         assert_eq!(set_actor_radius(&emitter.age_map, &live, &p, 2.0), 3.0);
@@ -473,19 +464,7 @@ mod tests {
             ..Emitter::default()
         };
         let live = Live::of(&emitter);
-        let p = Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: 0.5,
-            inv_life: 1.0,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::WORLD_AXES,
-        };
+        let p = particle(0.5, 1.0);
         // max(2 x 3, 4 x 1), the object's scale of 5 not taken.
         assert_eq!(actor_radius_scale(true, 5.0), 1.0);
         assert_eq!(
@@ -504,75 +483,97 @@ mod tests {
         right: Vec3::new(1.0, 0.0, 0.0),
     };
 
-    #[test]
-    fn a_ribbons_death_takes_every_older_joint() {
-        let emitter = Emitter {
-            link_particles_together: true,
-            life: 1.0,
-            ..Emitter::default()
-        };
-        let joint = |age: f32, inv_life: f32| Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age,
-            inv_life,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: Axes::default(),
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        // The middle one dies (0.6 of a 0.5 s life); the oldest, alive, goes with it.
-        sim.particles = vec![joint(0.5, 1.0), joint(0.5, 2.0), joint(0.2, 1.0)];
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
-        assert_eq!(sim.particles.len(), 1);
-        assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
-    }
-
-    /// One step of a ribbon at rest, its emit bit clear unless `emit`.
-    fn ribbon_step(
-        sim: &mut EmitterSim,
-        emitter: &Emitter,
-        emit: bool,
+    /// Fixture: one step's inputs ([`step_emitter_over`]'s), the Object unscaled.
+    #[derive(Clone, Copy)]
+    struct Inputs<'a> {
+        h: f32,
         from: NodeFrame,
         to: NodeFrame,
-        random: &mut Lcg,
-    ) {
-        step_emitter(
-            sim,
-            emitter,
-            0.1,
-            from,
-            to,
-            from.pose(),
-            to.pose(),
-            Quat::IDENTITY,
-            None,
-            emit,
-            None,
-            1.0,
-            random,
-            &EYE,
-        );
+        carrier_from: Pose,
+        carrier_to: Pose,
+        orientation: Quat,
+        target: Option<Vec3>,
+        emit: bool,
+        ground: Option<&'a dyn ParticleScene>,
+        eye: Eye,
+    }
+
+    /// Fixture: a step of `h` at rest: every frame the identity, no target and no ground, the emit bit set, seen by
+    /// [`EYE`].
+    fn at_rest<'a>(h: f32) -> Inputs<'a> {
+        Inputs {
+            h,
+            from: NodeFrame::default(),
+            to: NodeFrame::default(),
+            carrier_from: Pose::default(),
+            carrier_to: Pose::default(),
+            orientation: Quat::IDENTITY,
+            target: None,
+            emit: true,
+            ground: None,
+            eye: EYE,
+        }
+    }
+
+    /// Fixture: [`at_rest`] with the emit bit clear.
+    fn idle<'a>(h: f32) -> Inputs<'a> {
+        Inputs {
+            emit: false,
+            ..at_rest(h)
+        }
+    }
+
+    impl Inputs<'_> {
+        fn run(&self, sim: &mut EmitterSim, emitter: &Emitter, random: &mut Lcg) {
+            self.run_over(sim, emitter, random, None);
+        }
+
+        /// The step over only the first `updated` particles, where given.
+        fn run_over(&self, sim: &mut EmitterSim, emitter: &Emitter, random: &mut Lcg, updated: Option<&mut usize>) {
+            let Self {
+                h,
+                from,
+                to,
+                carrier_from,
+                carrier_to,
+                orientation,
+                target,
+                emit,
+                ground,
+                eye,
+            } = *self;
+            step_emitter_over(
+                sim,
+                emitter,
+                h,
+                from,
+                to,
+                carrier_from,
+                carrier_to,
+                orientation,
+                target,
+                emit,
+                ground,
+                1.0,
+                random,
+                updated,
+                &eye,
+            );
+        }
+    }
+
+    /// Fixture: a sim of `emitter` holding `particles`, its burst armed.
+    fn armed(emitter: &Emitter, particles: Vec<Particle>) -> EmitterSim {
+        let mut sim = holding(emitter, particles);
+        sim.armed = true;
+        sim
+    }
+
+    /// Fixture: a sim of `emitter` holding `particles`.
+    fn holding(emitter: &Emitter, particles: Vec<Particle>) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        sim.particles = particles;
+        sim
     }
 
     fn linked(random_start: bool) -> Emitter {
@@ -589,9 +590,8 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_its_uv_counter_at_minus_one() {
         let emitter = linked(false);
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
+        idle(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.ribbon.unwrap().uv_count, -1);
 
         let emitter = Emitter {
@@ -602,7 +602,7 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
-        ribbon_step(&mut sim, &emitter, true, a, to, &mut Lcg::default());
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.ribbon.unwrap().uv_count, 0);
     }
@@ -612,10 +612,9 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_at_frame_zero_without_a_random_start() {
         let emitter = linked(false);
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.ribbon.unwrap().frame, 0.0);
         assert_eq!(random.0, Lcg::default().0);
     }
@@ -625,10 +624,9 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_draws_its_start_frame_over_32767() {
         let emitter = linked(true);
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg(7);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         let s = 7u32.wrapping_mul(0x343FD).wrapping_add(0x269EC3);
         assert_eq!(random.0, s);
         let drawn = ((s >> 16) & 0x7FFF) as f32 / 32767.0;
@@ -641,14 +639,13 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_draws_its_start_frame_once() {
         let emitter = linked(true);
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg(7);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         let frame = sim.ribbon.unwrap().frame;
         let after_one = random.0;
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.ribbon.unwrap().frame, frame);
         assert_eq!(random.0, after_one);
     }
@@ -664,11 +661,10 @@ mod tests {
             flipbook_columns: 2,
             ..linked(false)
         };
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.ribbon.unwrap().frame, 0.0);
     }
 
@@ -677,9 +673,8 @@ mod tests {
     #[test]
     fn object_node_emitter_sprite_linked_starts_with_no_joints() {
         let emitter = linked(true);
-        let a = Default::default();
         let mut sim = EmitterSim::bare(&emitter);
-        ribbon_step(&mut sim, &emitter, false, a, a, &mut Lcg::default());
+        idle(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert!(sim.ribbon.is_some());
         assert!(sim.particles.is_empty());
     }
@@ -693,60 +688,19 @@ mod tests {
             kill_particle_when_target_hit: true,
             ..Emitter::default()
         };
-        let particle = |x: f32, vx: f32| Particle {
-            position: Vec3::new(x, 0.0, 0.0),
-            velocity: Vec3::new(vx, 0.0, 0.0),
-            body: Vec3::new(vx, 0.0, 0.0),
-            falls: None,
-            age: 0.0,
-            inv_life: 0.1,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: Axes::default(),
-        };
-        let mut sim = EmitterSim::bare(&emitter);
+        let at = |x: f32, vx: f32| mesh_particle(Vec3::new(x, 0.0, 0.0), Vec3::new(vx, 0.0, 0.0), 0.0);
         // 2 m from the target: pulled at 2 x (1 - 2/4) = 1 m/s; 5 m off: out of reach; 0.05 m off and moving
         // at 1 m/s toward it: a hit within the step.
-        sim.particles = vec![particle(2.0, 0.0), particle(5.0, 0.0), particle(0.05, -1.0)];
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            Some(Vec3::ZERO),
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        let mut sim = holding(&emitter, vec![at(2.0, 0.0), at(5.0, 0.0), at(0.05, -1.0)]);
+        Inputs {
+            target: Some(Vec3::ZERO),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         assert!((xs[0] - 1.9).abs() < 1e-4, "{xs:?}");
         assert!((xs[1] - 5.0).abs() < 1e-4, "{xs:?}");
         assert!(sim.particles[2].age < 0.0, "the hit one is aged -1");
-    }
-
-    fn resting(age: f32) -> Particle {
-        Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age,
-            inv_life: 0.01,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::WORLD_AXES,
-        }
     }
 
     /// Update 0x00552CF0, 0x00552E02-0x00552E3B: an update is one step of the delta it is given, which ages each particle
@@ -757,25 +711,8 @@ mod tests {
             life: 100.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(resting(0.5));
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.25,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        let mut sim = holding(&emitter, vec![particle(0.5, 0.01)]);
+        at_rest(0.25).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles[0].age, 0.75);
     }
 
@@ -788,25 +725,8 @@ mod tests {
             life: 100.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(resting(0.0));
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01)]);
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
         assert_eq!(sim.particles[1].age, 0.0);
@@ -821,28 +741,11 @@ mod tests {
             life: 100.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(resting(0.0));
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01)]);
         // A spawn count taken would add the step to this carry and drop it at the birth.
         sim.carry = 0.05;
         let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        idle(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 1);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
         assert_eq!(sim.carry, 0.0, "the carry restarts (0x0055348D)");
@@ -861,24 +764,8 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(4.0, 0.0, 0.0));
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            from,
-            to,
-            from.pose(),
-            to.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         assert_eq!(xs, [1.0, 2.0, 3.0, 4.0]);
     }
@@ -893,25 +780,8 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            from,
-            to,
-            a,
-            a,
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         // The first draw of a state of 1: (1 * 0x343FD + 0x269EC3) >> 16 & 0x7FFF = 41.
         let mut first = Lcg::default();
         assert_eq!(first.raw(), 41);
@@ -931,16 +801,13 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
+        let centre = Vec3::new(5.0, 5.0, 5.0);
         sim.shapes = volumes
             .iter()
             .map(|&volume| WorldShape {
-                kind: ShapeKind::Sphere,
-                a: Vec3::new(5.0, 5.0, 5.0),
-                b: Vec3::new(5.0, 5.0, 5.0),
-                radius: 0.0,
-                half: Vec3::ZERO,
-                axes: [Vec3::X, Vec3::Y, Vec3::Z],
-                volume,
+                a: centre,
+                b: centre,
+                ..point_shape(0.0, volume)
             })
             .collect();
         sim.shares = vec![0.0; volumes.len()];
@@ -953,41 +820,10 @@ mod tests {
     fn a_shapes_carry_of_exactly_one_waits_a_step() {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
         let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, [1.0, 0.0]);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 8);
         assert_eq!(sim.shares, [0.0, 0.0]);
     }
@@ -999,33 +835,12 @@ mod tests {
     fn a_birth_on_a_shape_is_placed_by_it_and_draws_no_point_of_the_move() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
         let mut random = Lcg::default();
-        let from = Default::default();
         let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
-        let a = Default::default();
         // 4 births of volume 1 over 1: a carry of 4, all born.
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            from,
-            to,
-            a,
-            a,
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 4);
         assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
-        let mut expected = Lcg::default();
-        for _ in 0..4 * 6 {
-            expected.raw();
-        }
-        assert_eq!(random.0, expected.0);
+        assert_eq!(random.0, after_draws(Lcg::default().0, 4 * 6).0);
     }
 
     /// Update 0x00552CF0, 0x00553074-0x005530BE: an object-space world axis acceleration is turned by the object's
@@ -1039,26 +854,16 @@ mod tests {
             life: 100.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(resting(0.0));
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01)]);
         let scaled = from_scale(Vec3::new(2.0, 2.0, 2.0));
         let turned = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            scaled,
-            scaled,
-            scaled.pose(),
-            scaled.pose(),
-            turned,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        Inputs {
+            from: scaled,
+            to: scaled,
+            orientation: turned,
+            ..at_rest(0.5)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let v = sim.particles[0].velocity;
         assert!((v - Vec3::new(0.0, 0.5, 0.0)).length() < 1e-5, "{v:?}");
     }
@@ -1073,32 +878,11 @@ mod tests {
             life: 100.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![resting(0.0); MOST_PARTICLES];
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01); MOST_PARTICLES]);
         let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        at_rest(0.5).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), MOST_PARTICLES);
-        let mut expected = Lcg::default();
-        for _ in 0..5 {
-            expected.raw();
-        }
-        assert_eq!(random.0, expected.0);
+        assert_eq!(random.0, after_draws(Lcg::default().0, 5).0);
     }
 
     /// A mesh emitter (a mesh particle model, not physics) living long.
@@ -1110,35 +894,13 @@ mod tests {
         }
     }
 
-    fn mesh_step(sim: &mut EmitterSim, emitter: &Emitter, h: f32, from: NodeFrame, to: NodeFrame, random: &mut Lcg) {
-        let a = Default::default();
-        step_emitter(
-            sim,
-            emitter,
-            h,
-            from,
-            to,
-            a,
-            a,
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            random,
-            &EYE,
-        );
-    }
-
     /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584344-0x00584355: an age of 0 or more takes the step;
     /// a negative age does not, and dies (0x0058435B).
     #[test]
     fn object_node_emitter_mesh_update_ages_only_an_age_of_zero_or_more() {
         let emitter = mesh(Emitter::default());
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![resting(0.0), resting(-1.0)];
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.25, a, a, &mut Lcg::default());
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01), particle(-1.0, 0.01)]);
+        at_rest(0.25).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.25);
     }
@@ -1148,14 +910,12 @@ mod tests {
     #[test]
     fn object_node_emitter_mesh_update_kills_by_swapping_in_the_last() {
         let emitter = mesh(Emitter::default());
-        let mut sim = EmitterSim::bare(&emitter);
-        let mut dying = resting(0.95);
-        dying.inv_life = 1.0;
-        let mut kept = resting(0.2);
-        kept.size = 2.0;
-        sim.particles = vec![dying, resting(0.1), kept];
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        let kept = Particle {
+            size: 2.0,
+            ..particle(0.2, 0.01)
+        };
+        let mut sim = holding(&emitter, vec![particle(0.95, 1.0), particle(0.1, 0.01), kept]);
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert_eq!(sim.particles[0].size, 2.0);
         assert!((sim.particles[0].age - 0.3).abs() < 1e-6);
@@ -1175,14 +935,11 @@ mod tests {
                 ..Emitter::default()
             };
             let meshed = mesh(sprite.clone());
-            let a = Default::default();
-            let mut sim = EmitterSim::bare(&meshed);
-            sim.particles.push(resting(0.0));
-            mesh_step(&mut sim, &meshed, 0.5, a, a, &mut Lcg::default());
+            let mut sim = holding(&meshed, vec![particle(0.0, 0.01)]);
+            at_rest(0.5).run(&mut sim, &meshed, &mut Lcg::default());
             assert_eq!(sim.particles[0].velocity, Vec3::ZERO);
-            let mut sim = EmitterSim::bare(&sprite);
-            sim.particles.push(resting(0.0));
-            mesh_step(&mut sim, &sprite, 0.5, a, a, &mut Lcg::default());
+            let mut sim = holding(&sprite, vec![particle(0.0, 0.01)]);
+            at_rest(0.5).run(&mut sim, &sprite, &mut Lcg::default());
             assert!((sim.particles[0].velocity.x - 0.5).abs() < 1e-6);
         }
     }
@@ -1199,10 +956,8 @@ mod tests {
                 flipbook_columns: 2,
                 ..Emitter::default()
             });
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.particles.push(resting(0.0));
-            let a = Default::default();
-            mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
+            let mut sim = holding(&emitter, vec![particle(0.0, 0.01)]);
+            at_rest(0.5).run(&mut sim, &emitter, &mut Lcg::default());
             sim.particles[0].frame
         };
         assert_eq!(framed(0), 0.0);
@@ -1217,10 +972,8 @@ mod tests {
             birth_rate: 10.0,
             ..Emitter::default()
         });
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles.push(resting(0.0));
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        let mut sim = holding(&emitter, vec![particle(0.0, 0.01)]);
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert!((sim.particles[0].age - 0.1).abs() < 1e-6);
         assert_eq!(sim.particles[1].age, 0.0);
@@ -1237,7 +990,12 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         let from = from_translation(Vec3::new(10.0, 0.0, 0.0));
         let to = from_translation(Vec3::new(1010.0, 0.0, 0.0));
-        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        Inputs {
+            from,
+            to,
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         // The first draw of a state of 1: 41.
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].position.x, 10.0 + 1000.0 * (41.0 / 32767.0));
@@ -1250,21 +1008,12 @@ mod tests {
         let (emitter, mut sim) = on_shapes(&[1.0, 3.0]);
         let emitter = mesh(emitter);
         let mut random = Lcg::default();
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, [1.0, 0.0]);
-        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut random);
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 8);
         assert_eq!(sim.shares, [0.0, 0.0]);
-    }
-
-    /// A particle at `age` with the inverse life `inv_life`, at rest at the origin.
-    fn living(age: f32, inv_life: f32) -> Particle {
-        Particle {
-            inv_life,
-            ..resting(age)
-        }
     }
 
     /// ObjectNodeEmitterMesh<MeshParticle>::Update 0x00583F80, 0x00584358-0x00584373: after the step's ageing a particle
@@ -1272,10 +1021,11 @@ mod tests {
     #[test]
     fn object_node_emitter_mesh_update_kills_at_the_whole_life() {
         let emitter = mesh(Emitter::default());
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![living(0.5, 1.0), living(0.5, -1.0), living(0.25, 1.0)];
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.5, a, a, &mut Lcg::default());
+        let mut sim = holding(
+            &emitter,
+            vec![particle(0.5, 1.0), particle(0.5, -1.0), particle(0.25, 1.0)],
+        );
+        at_rest(0.5).run(&mut sim, &emitter, &mut Lcg::default());
         let mut lives: Vec<(f32, f32)> = sim.particles.iter().map(|p| (p.inv_life, p.age)).collect();
         lives.sort_by(|a, b| a.0.total_cmp(&b.0));
         assert_eq!(lives, [(-1.0, 1.0), (1.0, 0.75)]);
@@ -1287,28 +1037,13 @@ mod tests {
     #[test]
     fn object_node_emitter_mesh_update_drops_its_count_at_a_death() {
         let emitter = mesh(Emitter::default());
-        let mut sim = EmitterSim::bare(&emitter);
         // Two to update of three: the first dies, the third (beyond the count) takes its slot.
-        sim.particles = vec![living(0.95, 1.0), living(0.0, 0.01), living(0.0, 0.02)];
-        let mut updated = 2;
-        let a = Default::default();
-        step_emitter_over(
-            &mut sim,
+        let mut sim = holding(
             &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            Some(&mut updated),
-            &EYE,
+            vec![particle(0.95, 1.0), particle(0.0, 0.01), particle(0.0, 0.02)],
         );
+        let mut updated = 2;
+        at_rest(0.1).run_over(&mut sim, &emitter, &mut Lcg::default(), Some(&mut updated));
         assert_eq!(updated, 1);
         assert_eq!(sim.particles.len(), 2);
         assert_eq!(sim.particles[0].inv_life, 0.02);
@@ -1327,9 +1062,8 @@ mod tests {
             ..Emitter::default()
         });
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(4.0, 0.0, 0.0));
-        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
     }
 
@@ -1345,9 +1079,8 @@ mod tests {
             ..Emitter::default()
         });
         let mut sim = EmitterSim::bare(&emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(1.0, 0.0, 0.0));
-        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         // The spawn count's signed draw, then the place's.
         let mut expected = Lcg::default();
         expected.signed_unit();
@@ -1362,10 +1095,9 @@ mod tests {
     fn object_node_emitter_mesh_update_places_a_bound_birth_by_its_shape() {
         let (emitter, mut sim) = on_shapes(&[1.0]);
         let emitter = mesh(emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
         // 4 births of volume 1 over 1: a share of 4, all born.
-        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
         assert!(sim.particles.iter().all(|p| p.position == Vec3::new(5.0, 5.0, 5.0)));
     }
@@ -1378,8 +1110,7 @@ mod tests {
         let emitter = mesh(emitter);
         sim.live.birth_rate = 0.0;
         sim.shares = vec![0.5, 0.25];
-        let a = Default::default();
-        mesh_step(&mut sim, &emitter, 0.1, a, a, &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert!(sim.particles.is_empty());
         assert_eq!(sim.shares, [0.5, 0.25]);
     }
@@ -1391,146 +1122,10 @@ mod tests {
     fn object_node_emitter_mesh_update_births_on_its_move_bound_to_no_shape() {
         let (emitter, mut sim) = on_shapes(&[]);
         let emitter = mesh(emitter);
-        let from = Default::default();
         let to = from_translation(Vec3::new(1000.0, 0.0, 0.0));
-        mesh_step(&mut sim, &emitter, 0.1, from, to, &mut Lcg::default());
+        Inputs { to, ..at_rest(0.1) }.run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 4);
         assert_eq!(sim.particles[0].position.x, 1000.0 * (41.0 / 32767.0));
-    }
-
-    #[test]
-    fn a_steady_emitter_drops_its_remainder() {
-        // 7 a second at a 0.1 s step: one every two steps (0.2 s carries 1.4, the 0.4 dropped).
-        let emitter = Emitter {
-            birth_rate: 7.0,
-            life: 1.0,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        let mut random = Lcg::default();
-        let a = Default::default();
-        let mut born = Vec::new();
-        for _ in 0..10 {
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.1,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                true,
-                None,
-                1.0,
-                &mut random,
-                &EYE,
-            );
-            born.push(sim.particles.len());
-        }
-        assert_eq!(born, [0, 1, 1, 2, 2, 3, 3, 4, 4, 5]);
-    }
-
-    #[test]
-    fn a_burst_fires_once_when_armed() {
-        let emitter = Emitter {
-            kind: 1,
-            birth_rate: 3.0,
-            life: 1.5,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.05,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.05,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        assert_eq!(sim.particles.len(), 3);
-        assert!(!sim.armed);
-    }
-
-    #[test]
-    fn gravity_moves_the_place_not_the_velocity() {
-        let emitter = Emitter {
-            kind: 1,
-            birth_rate: 1.0,
-            life: 10.0,
-            gravity_multiplier: 1.0,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        for _ in 0..10 {
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.1,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                true,
-                None,
-                1.0,
-                &mut random,
-                &EYE,
-            );
-        }
-        let p = sim.particles[0];
-        // One second fallen: 0.5 * 9.8 * 1^2.
-        assert!((p.position.z + 4.9).abs() < 1e-3, "{}", p.position.z);
-        assert_eq!(p.velocity, Vec3::ZERO);
     }
 
     /// Fixture: a blueprint's gravity value, the exe's own test being only whether the value is above 0.
@@ -1557,27 +1152,10 @@ mod tests {
                 gravity_multiplier,
                 ..Emitter::default()
             };
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.armed = true;
+            let mut sim = armed(&emitter, Vec::new());
             let mut random = Lcg::default();
-            let a = Default::default();
             for _ in 0..=STEPS {
-                step_emitter(
-                    &mut sim,
-                    &emitter,
-                    STEP,
-                    a,
-                    a,
-                    a.pose(),
-                    a.pose(),
-                    Quat::IDENTITY,
-                    None,
-                    true,
-                    None,
-                    1.0,
-                    &mut random,
-                    &EYE,
-                );
+                at_rest(STEP).run(&mut sim, &emitter, &mut random);
             }
             sim.particles[0].position.z
         };
@@ -1606,10 +1184,8 @@ mod tests {
                 gravity_multiplier: born,
                 ..Emitter::default()
             };
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.armed = true;
+            let mut sim = armed(&emitter, Vec::new());
             let mut random = Lcg::default();
-            let a = Default::default();
             // The gravity changes once the first particle's body is made, and the run goes on STEPS steps from there.
             let (mut changed, mut after) = (false, 0);
             for _ in 0..20 * STEPS {
@@ -1621,22 +1197,7 @@ mod tests {
                     changed = true;
                 }
                 after += usize::from(changed);
-                step_emitter(
-                    &mut sim,
-                    &emitter,
-                    STEP,
-                    a,
-                    a,
-                    a.pose(),
-                    a.pose(),
-                    Quat::IDENTITY,
-                    None,
-                    true,
-                    None,
-                    1.0,
-                    &mut random,
-                    &EYE,
-                );
+                at_rest(STEP).run(&mut sim, &emitter, &mut random);
             }
             assert!(changed, "a particle's body was made");
             sim.particles[0].position.z
@@ -1661,13 +1222,17 @@ mod tests {
     #[test]
     fn create_physics_actor_starts_the_actor_at_the_particles_place() {
         let emitter = physics_burst(0.0, 0.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         let mut random = Lcg::default();
-        emitting_step(&mut sim, &emitter, STEP, at_x(3.0), at_x(3.0), &mut random);
+        let still = Inputs {
+            from: at_x(3.0),
+            to: at_x(3.0),
+            ..at_rest(STEP)
+        };
+        still.run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].position, Vec3::new(3.0, 0.0, 0.0));
-        emitting_step(&mut sim, &emitter, STEP, at_x(3.0), at_x(3.0), &mut random);
+        still.run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles[0].position, Vec3::new(3.0, 0.0, 0.0));
     }
 
@@ -1677,12 +1242,11 @@ mod tests {
     #[test]
     fn create_physics_actor_gives_the_actor_the_birth_velocity() {
         let emitter = physics_burst(2.0, 0.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         let mut random = Lcg::default();
-        emitting_step(&mut sim, &emitter, STEP, at_x(0.0), at_x(0.0), &mut random);
+        at_rest(STEP).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles[0].body, Vec3::new(0.0, 0.0, 2.0));
-        emitting_step(&mut sim, &emitter, STEP, at_x(0.0), at_x(0.0), &mut random);
+        at_rest(STEP).run(&mut sim, &emitter, &mut random);
         let p = sim.particles[0];
         assert!(
             (p.position - Vec3::new(0.0, 0.0, 0.2)).length() < 1e-6,
@@ -1718,25 +1282,13 @@ mod tests {
         h: f32,
         ground: &dyn ParticleScene,
     ) -> EmitterSim {
-        let mut sim = EmitterSim::bare(emitter);
-        sim.particles = particles;
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            emitter,
-            h,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            Some(ground),
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        let mut sim = holding(emitter, particles);
+        Inputs {
+            emit: false,
+            ground: Some(ground),
+            ..at_rest(h)
+        }
+        .run(&mut sim, emitter, &mut Lcg::default());
         sim
     }
 
@@ -1794,25 +1346,14 @@ mod tests {
             mesh_roll_axis: roll_axis,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            STEP,
-            now,
-            now,
-            now.pose(),
-            now.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        Inputs {
+            from: now,
+            to: now,
+            ..at_rest(STEP)
+        }
+        .run(&mut sim, &emitter, &mut random);
         (sim.particles[0], random.0)
     }
 
@@ -1841,106 +1382,39 @@ mod tests {
 
     /// Fixture: a physics particle tagged by its inverse life (which a step leaves alone), dead when `dead`.
     fn tagged(tag: f32, dead: bool) -> Particle {
-        Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: if dead { -1.0 } else { 0.0 },
-            inv_life: tag,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::Axes::default(),
+        particle(if dead { DEAD } else { 0.0 }, tag)
+    }
+
+    /// `RemoveParticleSwapLast` 0x005521E0, over a physics emitter's step: each row the tags held, the slot that dies,
+    /// and the tags after.
+    #[test]
+    fn remove_particle_swap_last() {
+        for (held, dead, after) in [
+            // A removed particle that is not the last has the last one copied whole into its slot (0x0055221E), and the
+            // count drops by one (SetSize 0x00552180).
+            (&[0.01, 0.02, 0.03, 0.04][..], 1, &[0.01, 0.04, 0.03][..]),
+            // The particles other than the removed and the last keep their slots and their values.
+            (&[0.01, 0.02, 0.03, 0.04, 0.05][..], 0, &[0.05, 0.02, 0.03, 0.04][..]),
+            // The last particle removed (the JZ at 0x00552202) is just dropped, the others staying in order.
+            (&[0.01, 0.02, 0.03][..], 2, &[0.01, 0.02][..]),
+        ] {
+            let particles = held
+                .iter()
+                .enumerate()
+                .map(|(i, &tag)| tagged(tag, i == dead))
+                .collect();
+            assert_eq!(
+                tags_of(&stepped(&physics_emitter(), particles, STEP)),
+                after,
+                "{held:?}"
+            );
         }
     }
 
-    /// Fixture: one step of a physics emitter emitting nothing over `particles`; their tags after it, in slot order.
-    fn tags_after_a_step(particles: Vec<Particle>) -> Vec<f32> {
-        let emitter = Emitter {
-            life: LIFE,
-            is_physics_emitter: true,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = particles;
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            STEP,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
-        sim.particles.iter().map(|p| p.inv_life).collect()
-    }
-
-    /// `RemoveParticleSwapLast` 0x005521E0: a removed particle that is not the last has the last one copied whole into
-    /// its slot (0x0055221E), and the count drops by one (SetSize 0x00552180).
-    #[test]
-    fn remove_particle_swap_last_moves_the_last_into_the_slot() {
-        let tags = tags_after_a_step(vec![
-            tagged(0.01, false),
-            tagged(0.02, true),
-            tagged(0.03, false),
-            tagged(0.04, false),
-        ]);
-        assert_eq!(tags, vec![0.01, 0.04, 0.03]);
-    }
-
-    /// `RemoveParticleSwapLast` 0x005521E0: the particles other than the removed and the last keep their slots and
-    /// their values.
-    #[test]
-    fn remove_particle_swap_last_leaves_the_others_in_place() {
-        let tags = tags_after_a_step(vec![
-            tagged(0.01, true),
-            tagged(0.02, false),
-            tagged(0.03, false),
-            tagged(0.04, false),
-            tagged(0.05, false),
-        ]);
-        assert_eq!(tags, vec![0.05, 0.02, 0.03, 0.04]);
-    }
-
-    /// `RemoveParticleSwapLast` 0x005521E0: the last particle removed (the JZ at 0x00552202) is just dropped, the
-    /// others staying in order.
-    #[test]
-    fn remove_particle_swap_last_drops_the_last_alone() {
-        let tags = tags_after_a_step(vec![tagged(0.01, false), tagged(0.02, false), tagged(0.03, true)]);
-        assert_eq!(tags, vec![0.01, 0.02]);
-    }
-
-    /// Fixture: one step of `h` of the physics emitter `emitter`, emitting nothing, over `particles`.
-    fn physics_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
-        let mut sim = EmitterSim::bare(emitter);
-        sim.particles = particles;
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            emitter,
-            h,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+    /// Fixture: one step of `h` of `emitter`, emitting nothing, over `particles`.
+    fn stepped(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
+        let mut sim = holding(emitter, particles);
+        idle(h).run(&mut sim, emitter, &mut Lcg::default());
         sim
     }
 
@@ -1964,26 +1438,8 @@ mod tests {
             ..Emitter::default()
         };
         let born = |held: usize| {
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.armed = true;
-            sim.particles = vec![tagged(0.01, false); held];
-            let a = Default::default();
-            step_emitter(
-                &mut sim,
-                &emitter,
-                STEP,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                true,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &EYE,
-            );
+            let mut sim = armed(&emitter, vec![tagged(0.01, false); held]);
+            at_rest(STEP).run(&mut sim, &emitter, &mut Lcg::default());
             sim.particles.len()
         };
         assert_eq!(born(256), 256);
@@ -1991,78 +1447,44 @@ mod tests {
         assert_eq!(born(10), 15);
     }
 
-    /// `UpdateParticles` 0x005523E0 calls `UpdateSplats` 0x005411B0 first: the splats already there age by the step and go
-    /// past their life.
+    /// `UpdateParticles` calls `UpdateSplats` 0x005411B0 first: the splats already there age by the step and go past
+    /// their life. Rows: a physics emitter's (0x005523E0) and a sprite emitter's (0x005528E0, the call at 0x005528F3).
     #[test]
-    fn update_particles_ages_the_splats() {
-        let emitter = Emitter {
-            splat: Some(Splat {
-                width: 1.0,
-                height: 1.0,
-                samples_width: 2,
-                samples_height: 2,
-                life: 0.15,
-                ..Splat::default()
-            }),
-            ..physics_emitter()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        spawn_splat(
-            &mut sim.splats,
-            emitter.splat.as_ref().unwrap(),
-            Vec3::ZERO,
-            None,
-            &mut Lcg::default(),
-        );
-        assert_eq!(sim.splats.len(), 1);
-        let a = Default::default();
-        let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        assert_eq!(sim.splats.len(), 1);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        assert!(sim.splats.is_empty());
+    fn update_particles_ages_the_splats_first() {
+        for kind in [physics_emitter(), sprite_emitter()] {
+            let emitter = Emitter {
+                splat: Some(Splat {
+                    width: 1.0,
+                    height: 1.0,
+                    samples_width: 2,
+                    samples_height: 2,
+                    life: 0.15,
+                    ..Splat::default()
+                }),
+                ..kind
+            };
+            let mut sim = EmitterSim::bare(&emitter);
+            let splat = emitter.splat.as_ref().expect("the emitter's splat");
+            spawn_splat(&mut sim.splats, splat, Vec3::ZERO, None, &mut Lcg::default());
+            assert_eq!(sim.splats.len(), 1);
+            let mut random = Lcg::default();
+            idle(0.1).run(&mut sim, &emitter, &mut random);
+            assert_eq!(sim.splats.len(), 1);
+            idle(0.1).run(&mut sim, &emitter, &mut random);
+            assert!(sim.splats.is_empty());
+        }
     }
 
     /// `UpdateParticles` 0x005523E0 (0x00552472-0x00552483): an age of 0 or more grows by the step; a NaN age neither
     /// grows nor kills (both tests unordered).
     #[test]
     fn update_particles_ages_a_particle_from_zero() {
-        let sim = physics_step(&physics_emitter(), vec![tagged(0.01, false)], 0.25);
+        let sim = stepped(&physics_emitter(), vec![tagged(0.01, false)], 0.25);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.25);
         let mut nan = tagged(0.01, false);
         nan.age = f32::NAN;
-        let sim = physics_step(&physics_emitter(), vec![nan], 0.25);
+        let sim = stepped(&physics_emitter(), vec![nan], 0.25);
         assert_eq!(sim.particles.len(), 1);
         assert!(sim.particles[0].age.is_nan());
     }
@@ -2075,7 +1497,7 @@ mod tests {
         ending.age = 0.25;
         let mut last = tagged(0.01, false);
         last.age = 0.5;
-        let sim = physics_step(&physics_emitter(), vec![ending, last], 0.25);
+        let sim = stepped(&physics_emitter(), vec![ending, last], 0.25);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].inv_life, 0.01);
         assert_eq!(sim.particles[0].age, 0.75);
@@ -2092,9 +1514,9 @@ mod tests {
             flipbook_columns: 2,
             ..physics_emitter()
         };
-        let sim = physics_step(&flipbook(1), vec![tagged(0.01, false)], 0.25);
+        let sim = stepped(&flipbook(1), vec![tagged(0.01, false)], 0.25);
         assert_eq!(sim.particles[0].frame, 0.25);
-        let sim = physics_step(&flipbook(0), vec![tagged(0.01, false)], 0.25);
+        let sim = stepped(&flipbook(0), vec![tagged(0.01, false)], 0.25);
         assert_eq!(sim.particles[0].frame, 0.0);
     }
 
@@ -2109,7 +1531,7 @@ mod tests {
         let mut p = tagged(0.01, false);
         p.age = 1.0;
         p.spin = 1.0;
-        let sim = physics_step(&emitter, vec![p], 0.25);
+        let sim = stepped(&emitter, vec![p], 0.25);
         let p = sim.particles[0];
         assert!(
             (p.position.z + PARTICLE_GRAVITY * 0.25 * 0.25).abs() < 1e-5,
@@ -2133,25 +1555,12 @@ mod tests {
         p.age = 1.0;
         p.size = size;
         p.velocity = Vec3::new(0.0, 0.0, 3.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![p];
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
+        let mut sim = holding(&emitter, vec![p]);
+        Inputs {
             orientation,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+            ..idle(0.5)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         sim.particles[0]
     }
 
@@ -2208,52 +1617,18 @@ mod tests {
             life: 10.0,
             ..Emitter::default()
         };
-        let alive = Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: 0.0,
-            inv_life: 0.1,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::Axes::default(),
-        };
-        let a = Default::default();
+        let alive = particle(0.0, 0.1);
         let run = |alive_count: usize| {
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.armed = true;
-            sim.particles = vec![alive; alive_count];
+            let mut sim = armed(&emitter, vec![alive; alive_count]);
             let mut random = Lcg::default();
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.1,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                true,
-                None,
-                1.0,
-                &mut random,
-                &EYE,
-            );
+            at_rest(0.1).run(&mut sim, &emitter, &mut random);
             (sim.particles.len(), random)
         };
         let spawns = run(0).0;
         let (count, random) = run(MOST_PARTICLES);
         assert_eq!(count, MOST_PARTICLES);
         // The burst's count, then each dropped spawn's place.
-        let mut stepped = Lcg::default();
-        for _ in 0..=spawns {
-            stepped.raw();
-        }
-        assert_eq!(random.0, stepped.0);
+        assert_eq!(random.0, after_draws(Lcg::default().0, spawns + 1).0);
         assert_eq!(run(MOST_PARTICLES - 1).0, MOST_PARTICLES);
     }
 
@@ -2267,40 +1642,10 @@ mod tests {
             uv_distribution_size: uv,
             ..Emitter::default()
         };
-        let joint = Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: 0.0,
-            inv_life: 0.1,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::Axes::default(),
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        sim.particles = vec![joint; alive];
-        let a = Default::default();
+        let joint = particle(0.0, 0.1);
+        let mut sim = armed(&emitter, vec![joint; alive]);
         let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         (
             sim.particles.len(),
             sim.ribbon.as_ref().map_or(-2, |r| r.uv_count),
@@ -2316,12 +1661,7 @@ mod tests {
         let spawns = ribbon_burst(0, 0).0;
         let (count, _, random) = ribbon_burst(MOST_LINKED, 0);
         assert_eq!(count, MOST_LINKED);
-        let mut stepped = Lcg::default();
-        // The burst's count, then each dropped spawn's place.
-        for _ in 0..=spawns {
-            stepped.raw();
-        }
-        assert_eq!(random.0, stepped.0);
+        assert_eq!(random.0, after_draws(Lcg::default().0, spawns + 1).0);
         assert_eq!(
             ribbon_burst(MOST_LINKED - 1, 0).0,
             MOST_LINKED,
@@ -2353,101 +1693,15 @@ mod tests {
         Particle {
             velocity: Vec3::new(vx, 0.0, 0.0),
             body: Vec3::new(vx, 0.0, 0.0),
-            falls: None,
             age,
             ..tagged(tag, false)
         }
     }
 
-    /// Fixture: one step of `h` of the sprite emitter `emitter`, emitting nothing, over `particles`.
-    fn sprite_step(emitter: &Emitter, particles: Vec<Particle>, h: f32) -> EmitterSim {
-        let mut sim = EmitterSim::bare(emitter);
-        sim.particles = particles;
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            emitter,
-            h,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
-        sim
-    }
-
-    /// `UpdateParticles` 0x005528E0 calls `UpdateSplats` 0x005411B0 first (0x005528F3): a sprite emitter's splats age by
-    /// the step and go past their life.
-    #[test]
-    fn sprite_update_particles_ages_the_splats_first() {
-        let emitter = Emitter {
-            splat: Some(Splat {
-                width: 1.0,
-                height: 1.0,
-                samples_width: 2,
-                samples_height: 2,
-                life: 0.15,
-                ..Splat::default()
-            }),
-            ..sprite_emitter()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        spawn_splat(
-            &mut sim.splats,
-            emitter.splat.as_ref().unwrap(),
-            Vec3::ZERO,
-            None,
-            &mut Lcg::default(),
-        );
-        let a = Default::default();
-        let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        assert_eq!(sim.splats.len(), 1);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
-        assert!(sim.splats.is_empty());
-    }
-
     /// `UpdateParticles` 0x005528E0 (0x0055296A-0x0055297F): an age of 0 or more, 0 and -0 included, grows by the step.
     #[test]
     fn sprite_update_particles_ages_from_zero() {
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![sprite(0.01, 0.0, 0.0), sprite(0.01, 0.5, 0.0), sprite(0.01, -0.0, 0.0)],
             0.25,
@@ -2460,20 +1714,19 @@ mod tests {
     /// the others staying in their slots.
     #[test]
     fn sprite_update_particles_drops_a_dead_last_alone() {
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![sprite(0.01, 0.0, 0.0), sprite(0.02, 0.0, 0.0), sprite(0.03, -1.0, 0.0)],
             0.25,
         );
-        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
-        assert_eq!(tags, vec![0.01, 0.02]);
+        assert_eq!(tags_of(&sim), vec![0.01, 0.02]);
     }
 
     /// `UpdateParticles` 0x005528E0 (0x00552976, 0x005529EF, 0x00552A02): a NaN age neither grows nor kills, every test
     /// on it unordered.
     #[test]
     fn sprite_update_particles_leaves_a_nan_age_alive() {
-        let sim = sprite_step(&sprite_emitter(), vec![sprite(0.01, f32::NAN, 0.0)], 0.25);
+        let sim = stepped(&sprite_emitter(), vec![sprite(0.01, f32::NAN, 0.0)], 0.25);
         assert_eq!(sim.particles.len(), 1);
         assert!(sim.particles[0].age.is_nan());
     }
@@ -2481,13 +1734,12 @@ mod tests {
     /// `UpdateParticles` 0x005528E0 (0x005529E7-0x005529EF): a negative age removes the particle.
     #[test]
     fn sprite_update_particles_removes_a_negative_age() {
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![sprite(0.01, -1.0, 0.0), sprite(0.02, 0.0, 0.0)],
             0.25,
         );
-        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
-        assert_eq!(tags, vec![0.02]);
+        assert_eq!(tags_of(&sim), vec![0.02]);
     }
 
     /// `UpdateParticles` 0x005528E0 (0x005529F1-0x00552A02): age times inverse life at 1 or more removes the particle;
@@ -2496,7 +1748,7 @@ mod tests {
     fn sprite_update_particles_removes_at_the_end_of_life() {
         // 0.25 + 0.25 = 0.5 aged: x 2 is 1 (dies), x 4 is 2 (dies), x 1 is 0.5 (lives), x NaN lives. Each death takes
         // the last into its slot (0x00552A04-0x00552A2B): the NaN one into the first, then the 1 one into the second.
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![
                 sprite(2.0, 0.25, 0.0),
@@ -2515,7 +1767,7 @@ mod tests {
     /// removed one's slot, the count drops by one, and the moved one is aged in the same step.
     #[test]
     fn sprite_update_particles_swaps_the_last_in_and_updates_it() {
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![
                 sprite(0.01, 0.0, 0.0),
@@ -2525,8 +1777,7 @@ mod tests {
             ],
             0.25,
         );
-        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
-        assert_eq!(tags, vec![0.01, 0.04, 0.03]);
+        assert_eq!(tags_of(&sim), vec![0.01, 0.04, 0.03]);
         assert_eq!(sim.particles[1].age, 0.75);
     }
 
@@ -2534,7 +1785,7 @@ mod tests {
     /// and the removed one is not moved (the removal path skips 0x00552A33-0x00552A6E).
     #[test]
     fn sprite_update_particles_moves_the_swapped_one_once() {
-        let sim = sprite_step(
+        let sim = stepped(
             &sprite_emitter(),
             vec![sprite(0.01, -1.0, 1.0), sprite(0.02, 0.0, 1.0)],
             0.25,
@@ -2554,7 +1805,7 @@ mod tests {
     fn sprite_update_particles_runs_update_then_orientation() {
         let mut p = sprite(0.01, 0.0, 2.0);
         p.spin = 1.0;
-        let sim = sprite_step(&sprite_emitter(), vec![p], 0.25);
+        let sim = stepped(&sprite_emitter(), vec![p], 0.25);
         let p = sim.particles[0];
         assert!((p.position.x - 0.5).abs() < 1e-6, "{}", p.position.x);
         assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
@@ -2575,7 +1826,7 @@ mod tests {
     /// frame moves on by fps * dt / (rows * columns) each step.
     #[test]
     fn sprite_update_particles_moves_the_frame_with_a_flipbook_type() {
-        let sim = sprite_step(&sprite_flipbook(1, 2, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        let sim = stepped(&sprite_flipbook(1, 2, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert_eq!(sim.particles[0].frame, 0.25);
     }
 
@@ -2584,7 +1835,7 @@ mod tests {
     fn sprite_update_particles_leaves_the_frame_with_flipbook_type_zero() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.frame = 3.0;
-        let sim = sprite_step(&sprite_flipbook(0, 2, 4), vec![p], 0.5);
+        let sim = stepped(&sprite_flipbook(0, 2, 4), vec![p], 0.5);
         assert_eq!(sim.particles[0].frame, 3.0);
     }
 
@@ -2592,15 +1843,15 @@ mod tests {
     /// sheet with no rows or no columns divides by 0: infinite with frames a second above 0, NaN with none.
     #[test]
     fn sprite_update_particles_divides_by_the_raw_cell_count() {
-        let sim = sprite_step(&sprite_flipbook(1, 0, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        let sim = stepped(&sprite_flipbook(1, 0, 4), vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert_eq!(sim.particles[0].frame, f32::INFINITY);
-        let sim = sprite_step(&sprite_flipbook(1, 3, 0), vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        let sim = stepped(&sprite_flipbook(1, 3, 0), vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert_eq!(sim.particles[0].frame, f32::INFINITY);
         let still = Emitter {
             flipbook_frames_per_second: 0.0,
             ..sprite_flipbook(1, 0, 0)
         };
-        let sim = sprite_step(&still, vec![sprite(0.01, 0.0, 0.0)], 0.5);
+        let sim = stepped(&still, vec![sprite(0.01, 0.0, 0.0)], 0.5);
         assert!(sim.particles[0].frame.is_nan());
     }
 
@@ -2614,46 +1865,24 @@ mod tests {
             kill_particle_when_target_hit: true,
             ..sprite_emitter()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        let mut p = sprite(0.01, 0.0, -1.0);
-        p.position = Vec3::new(0.05, 0.0, 0.0);
-        sim.particles = vec![p];
-        let a = Default::default();
+        let p = Particle {
+            position: Vec3::new(0.05, 0.0, 0.0),
+            ..sprite(0.01, 0.0, -1.0)
+        };
+        let mut sim = holding(&emitter, vec![p]);
         let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            Some(Vec3::ZERO),
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        Inputs {
+            target: Some(Vec3::ZERO),
+            ..idle(0.1)
+        }
+        .run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, -1.0);
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            Some(Vec3::ZERO),
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        Inputs {
+            target: Some(Vec3::ZERO),
+            ..idle(0.1)
+        }
+        .run(&mut sim, &emitter, &mut random);
         assert!(sim.particles.is_empty());
     }
 
@@ -2671,36 +1900,6 @@ mod tests {
             ..Emitter::default()
         }
     }
-
-    /// Fixture: one emitting step of `h` from `from` to `to`, with the stream `random`.
-    fn emitting_step(
-        sim: &mut EmitterSim,
-        emitter: &Emitter,
-        h: f32,
-        from: NodeFrame,
-        to: NodeFrame,
-        random: &mut Lcg,
-    ) {
-        let a = Default::default();
-        step_emitter(
-            sim,
-            emitter,
-            h,
-            from,
-            to,
-            a,
-            a,
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            random,
-            &EYE,
-        );
-    }
-
-    use WorldShape;
 
     /// Fixture: a sphere of no radius at `x` along the level's x, of `volume`: a birth on it lands on that point.
     fn point_shape(x: f32, volume: f32) -> WorldShape {
@@ -2726,8 +1925,7 @@ mod tests {
             }),
             ..burst(count)
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         sim.shapes = shapes;
         sim.shares = shares;
         (sim, emitter)
@@ -2738,10 +1936,8 @@ mod tests {
     #[test]
     fn update_moves_the_particles_before_the_births() {
         let emitter = burst(1.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        sim.particles = vec![sprite(0.01, 0.5, 0.0)];
-        emitting_step(&mut sim, &emitter, 0.25, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        let mut sim = armed(&emitter, vec![sprite(0.01, 0.5, 0.0)]);
+        at_rest(0.25).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert_eq!(sim.particles[0].age, 0.75);
         assert_eq!(sim.particles[1].age, 0.0);
@@ -2752,26 +1948,8 @@ mod tests {
     #[test]
     fn update_with_the_emit_bit_clear_spawns_nothing_and_keeps_the_burst_armed() {
         let emitter = burst(3.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
-        sim.particles = vec![sprite(0.01, 0.5, 0.0)];
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.25,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &EYE,
-        );
+        let mut sim = armed(&emitter, vec![sprite(0.01, 0.5, 0.0)]);
+        idle(0.25).run(&mut sim, &emitter, &mut Lcg::default());
         assert!(sim.armed);
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.75);
@@ -2782,12 +1960,16 @@ mod tests {
     #[test]
     fn update_places_a_birth_at_the_draw_over_32767_along_the_move() {
         let emitter = burst(1.0);
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         let mut expected = Lcg::default();
         expected.raw();
         let bits = expected.raw();
-        emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(4.0), &mut Lcg::default());
+        Inputs {
+            from: at_x(1.0),
+            to: at_x(4.0),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let u = crate::rendering::emitter::spawn_count::random_unit_float(bits);
         assert_eq!(sim.particles[0].position.x, 1.0 + 3.0 * u);
     }
@@ -2806,7 +1988,12 @@ mod tests {
             ..Emitter::default()
         };
         let mut sim = EmitterSim::bare(&emitter);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(1.0), at_x(3.0), &mut Lcg::default());
+        Inputs {
+            from: at_x(1.0),
+            to: at_x(3.0),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let xs: Vec<f32> = sim.particles.iter().map(|p| p.position.x).collect();
         let reciprocal = 1.0 / 3.0_f32;
         assert_eq!(
@@ -2821,7 +2008,7 @@ mod tests {
     fn update_splits_the_count_over_the_shapes_by_volume() {
         let (mut sim, emitter) =
             on_bound_shapes(8.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 3.0)], vec![0.0, 0.0]);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
         let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
         assert_eq!((near, far), (2, 6));
@@ -2834,11 +2021,11 @@ mod tests {
         let (mut sim, emitter) =
             on_bound_shapes(2.0, vec![point_shape(0.0, 1.0), point_shape(10.0, 1.0)], vec![0.0, 0.0]);
         let mut random = Lcg::default();
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut random);
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert!(sim.particles.is_empty());
         assert_eq!(sim.shares, vec![1.0, 1.0]);
         sim.armed = true;
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut random);
+        at_rest(0.1).run(&mut sim, &emitter, &mut random);
         assert_eq!(sim.particles.len(), 4);
         assert_eq!(sim.shares, vec![0.0, 0.0]);
     }
@@ -2847,7 +2034,7 @@ mod tests {
     #[test]
     fn update_spawns_a_shares_whole_and_keeps_the_rest() {
         let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, vec![0.5]);
     }
@@ -2856,7 +2043,11 @@ mod tests {
     #[test]
     fn update_places_a_shape_birth_on_the_shape() {
         let (mut sim, emitter) = on_bound_shapes(2.0, vec![point_shape(10.0, 1.0)], vec![0.0]);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(5.0), &mut Lcg::default());
+        Inputs {
+            to: at_x(5.0),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 2);
         assert!(sim.particles.iter().all(|p| p.position.x == 10.0));
     }
@@ -2866,7 +2057,7 @@ mod tests {
     #[test]
     fn bind_to_physics_shapes_starts_a_records_carry_at_zero() {
         let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.0]);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         assert_eq!(sim.particles.len(), 3);
         assert_eq!(sim.shares, vec![0.0]);
     }
@@ -2879,7 +2070,7 @@ mod tests {
         let (mut sim, emitter) = on_bound_shapes(3.0, vec![point_shape(0.0, 1.0)], vec![0.5]);
         sim.shapes.push(point_shape(10.0, 1.0));
         sim.shares.push(0.0);
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         let near = sim.particles.iter().filter(|p| p.position.x == 0.0).count();
         let far = sim.particles.iter().filter(|p| p.position.x == 10.0).count();
         assert_eq!((near, far), (2, 1));
@@ -2898,14 +2089,13 @@ mod tests {
             initial_speed: 1.0,
             ..burst(2.0)
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.armed = true;
+        let mut sim = armed(&emitter, Vec::new());
         sim.shapes = vec![WorldShape {
             radius: 1.0,
             ..point_shape(10.0, 1.0)
         }];
         sim.shares = vec![0.0];
-        emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+        at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
         sim.particles
     }
 
@@ -2940,10 +2130,8 @@ mod tests {
             ..burst(10.0)
         };
         let uv_after = |held: usize| {
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.armed = true;
-            sim.particles = vec![sprite(0.01, 0.0, 0.0); held];
-            emitting_step(&mut sim, &emitter, 0.1, at_x(0.0), at_x(0.0), &mut Lcg::default());
+            let mut sim = armed(&emitter, vec![sprite(0.01, 0.0, 0.0); held]);
+            at_rest(0.1).run(&mut sim, &emitter, &mut Lcg::default());
             (sim.particles.len(), sim.ribbon.as_ref().map(|r| r.uv_count))
         };
         // From -1, ten spawns: 9 mod 7.
@@ -2958,9 +2146,8 @@ mod tests {
     fn on_contact_a_landed_particle_goes_at_the_next_update() {
         let mut landed = tagged(0.01, true);
         landed.position = Vec3::new(1.0, 2.0, 3.0);
-        let sim = physics_step(&physics_emitter(), vec![landed, tagged(0.02, false)], STEP);
-        let tags: Vec<f32> = sim.particles.iter().map(|p| p.inv_life).collect();
-        assert_eq!(tags, vec![0.02]);
+        let sim = stepped(&physics_emitter(), vec![landed, tagged(0.02, false)], STEP);
+        assert_eq!(tags_of(&sim), vec![0.02]);
     }
 
     /// `OnContact` 0x00554280: a particle touching where it starts lands 0.01 above the touch below its centre, the
@@ -2997,7 +2184,7 @@ mod tests {
     /// Fixture: one step of `emitter` over `p`, and the velocity the spread gives about `first` then `second` on a fresh
     /// stream (the step's first draws are the spread's).
     fn spread_against(emitter: &Emitter, p: Particle, first: Vec3, second: Vec3) -> (Vec3, Vec3) {
-        let sim = sprite_step(emitter, vec![p], STEP);
+        let sim = stepped(emitter, vec![p], STEP);
         let live = &sim.live;
         let expected = apply_movement_spread(
             p.velocity,
@@ -3024,7 +2211,7 @@ mod tests {
             Vec3::new(0.0, 0.6, 0.8),
             Vec3::new(0.8, 0.0, 0.6),
         );
-        p.axes = crate::rendering::emitter::orientation::Axes { a, b, normal };
+        p.axes = Axes { a, b, normal };
         for facing in [0, 1, 2] {
             let (got, expected) = spread_against(&spreading(facing), p, a, b);
             assert_eq!(got, expected, "facing {facing}");
@@ -3045,32 +2232,14 @@ mod tests {
     fn update_orientation_spreads_only_with_a_spread_and_before_the_spin() {
         let mut p = sprite(0.01, 0.0, 0.0);
         p.velocity = Vec3::new(0.0, 0.0, 1.0);
-        p.axes = crate::rendering::emitter::orientation::WORLD_AXES;
         let still = Emitter {
             movement_spread_x: 0.0,
             movement_spread_y: 0.0,
             ..spreading(1)
         };
-        let mut sim = EmitterSim::bare(&still);
-        sim.particles = vec![p];
+        let mut sim = holding(&still, vec![p]);
         let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &still,
-            STEP,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        idle(STEP).run(&mut sim, &still, &mut random);
         assert_eq!(sim.particles[0].velocity, p.velocity);
         assert_eq!(random.0, Lcg::default().0, "no draw");
         // Spinning: the turn is about the axes at the angle before this step's spin.
@@ -3095,7 +2264,7 @@ mod tests {
     /// `UpdateParticles` 0x00584C20 (0x00584C48-0x00584C5D): an age of 0 or more, 0 included, grows by the step.
     #[test]
     fn ribbon_update_particles_ages_from_zero() {
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![sprite(0.01, 0.0, 0.0), sprite(0.01, -0.0, 0.0), sprite(0.01, 0.5, 0.0)],
             0.25,
@@ -3108,7 +2277,7 @@ mod tests {
     /// every older one with it; the younger stay.
     #[test]
     fn ribbon_update_particles_removes_a_negative_age_and_the_older() {
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![
                 sprite(0.01, 0.0, 0.0),
@@ -3126,14 +2295,14 @@ mod tests {
     #[test]
     fn ribbon_update_particles_kills_at_the_end_of_life() {
         // 0.25 + 0.25 = 0.5 aged: x 2 is exactly 1 (dies).
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![sprite(1.0, 0.25, 0.0), sprite(2.0, 0.25, 0.0), sprite(1.5, 0.25, 0.0)],
             0.25,
         );
         assert_eq!(tags_of(&sim), vec![1.5]);
         // x 1 is 0.5, x 1.9 is 0.95, x NaN, x -1: all live.
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![
                 sprite(1.0, 0.25, 0.0),
@@ -3150,7 +2319,7 @@ mod tests {
     /// on it unordered.
     #[test]
     fn ribbon_update_particles_leaves_a_nan_age_alive() {
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![sprite(0.01, f32::NAN, 0.0), sprite(0.02, 0.0, 0.0)],
             0.25,
@@ -3163,7 +2332,7 @@ mod tests {
     /// deaths take everything up to the younger, the living between them too.
     #[test]
     fn ribbon_update_particles_removes_through_the_youngest_death() {
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![
                 sprite(0.01, 0.0, 0.0),
@@ -3181,7 +2350,7 @@ mod tests {
     /// the same step, once.
     #[test]
     fn ribbon_update_particles_ages_and_moves_the_younger_after_a_death() {
-        let sim = sprite_step(
+        let sim = stepped(
             &ribbon_emitter(),
             vec![sprite(0.01, -1.0, 1.0), sprite(0.02, 0.0, 1.0)],
             0.25,
@@ -3201,7 +2370,7 @@ mod tests {
     fn ribbon_update_particles_runs_update_then_orientation() {
         let mut p = sprite(0.01, 0.0, 2.0);
         p.spin = 1.0;
-        let sim = sprite_step(&ribbon_emitter(), vec![p], 0.25);
+        let sim = stepped(&ribbon_emitter(), vec![p], 0.25);
         let p = sim.particles[0];
         assert!((p.position.x - 0.5).abs() < 1e-6, "{}", p.position.x);
         assert!((p.angle - 0.25 * std::f32::consts::TAU).abs() < 1e-5, "{}", p.angle);
@@ -3217,11 +2386,10 @@ mod tests {
         };
         let mut older = sprite(0.01, 0.0, 0.0);
         older.velocity = Vec3::new(0.0, 0.0, 1.0);
-        older.axes = crate::rendering::emitter::orientation::WORLD_AXES;
         let mut younger = older;
         younger.inv_life = 0.02;
         younger.velocity = Vec3::new(1.0, 0.0, 0.0);
-        let sim = sprite_step(&emitter, vec![older, younger], STEP);
+        let sim = stepped(&emitter, vec![older, younger], STEP);
         let live = &sim.live;
         let mut random = Lcg::default();
         let expected: Vec<Vec3> = [older, younger]
@@ -3252,30 +2420,19 @@ mod tests {
             kill_particle_when_target_hit: true,
             ..ribbon_emitter()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        let mut p = sprite(0.01, 0.0, -1.0);
-        p.position = Vec3::new(0.05, 0.0, 0.0);
-        sim.particles = vec![p];
-        let a = Default::default();
+        let p = Particle {
+            position: Vec3::new(0.05, 0.0, 0.0),
+            ..sprite(0.01, 0.0, -1.0)
+        };
+        let mut sim = holding(&emitter, vec![p]);
         let mut random = Lcg::default();
         for _ in 0..2 {
             assert_eq!(sim.particles.len(), 1);
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.1,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                Some(Vec3::ZERO),
-                false,
-                None,
-                1.0,
-                &mut random,
-                &EYE,
-            );
+            Inputs {
+                target: Some(Vec3::ZERO),
+                ..idle(0.1)
+            }
+            .run(&mut sim, &emitter, &mut random);
             if !sim.particles.is_empty() {
                 assert_eq!(sim.particles[0].age, -1.0);
             }
@@ -3292,23 +2449,7 @@ mod tests {
         };
         let mut sim = EmitterSim::bare(&emitter);
         let mut random = Lcg::default();
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            STEP,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut random,
-            &EYE,
-        );
+        idle(STEP).run(&mut sim, &emitter, &mut random);
         assert!(sim.particles.is_empty());
         assert_eq!(random.0, Lcg::default().0, "no draw");
     }
@@ -3316,29 +2457,14 @@ mod tests {
     /// One live sprite moving up along z, spinning `spin`, its axes the world's x, y and z.
     fn spinner(spin: f32) -> Particle {
         Particle {
-            position: Vec3::new(4.0, 2.0, 2.0),
-            velocity: Vec3::Z,
-            body: Vec3::Z,
-            falls: None,
-            age: 0.0,
-            inv_life: 0.1,
-            size: 1.0,
             spin,
-            angle: 0.0,
-            frame: 0.0,
-            axes: Axes {
-                a: Vec3::new(1.0, 0.0, 0.0),
-                b: Vec3::new(0.0, 1.0, 0.0),
-                normal: Vec3::new(0.0, 0.0, 1.0),
-            },
+            ..mesh_particle(Vec3::new(4.0, 2.0, 2.0), Vec3::Z, 0.0)
         }
     }
 
     /// One 0.1 s step of `emitter` (no births) over `p`: the particle after, and the stream.
     fn one_step(emitter: &Emitter, p: Particle) -> (Particle, Lcg) {
-        let mut sim = EmitterSim::bare(emitter);
-        sim.particles = vec![p];
-        let a = Default::default();
+        let mut sim = holding(emitter, vec![p]);
         let eye = Eye {
             at: Vec3::new(1.0, -5.0, 2.0),
             forward: Vec3::new(0.0, 1.0, 0.0),
@@ -3346,22 +2472,7 @@ mod tests {
             right: Vec3::new(1.0, 0.0, 0.0),
         };
         let mut random = Lcg::default();
-        step_emitter(
-            &mut sim,
-            emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut random,
-            &eye,
-        );
+        Inputs { eye, ..at_rest(0.1) }.run(&mut sim, emitter, &mut random);
         (sim.particles[0], random)
     }
 
@@ -3457,51 +2568,37 @@ mod tests {
             position,
             velocity,
             body: velocity,
-            falls: None,
-            age,
-            inv_life: 0.1,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: Axes::default(),
+            ..particle(age, 0.1)
         }
+    }
+
+    /// Fixture: one step of `h`, emitting nothing, of an emitter living 10 s (a mesh emitter where `mesh`) of
+    /// inheritance `inheritance`, InheritVelocityInsteadOfPos where `instead`, over a particle at x 1 moving along x,
+    /// its carrying frame moved from the identity to a quarter turn about z at x 5; the particle after.
+    fn carried(mesh: bool, inheritance: u32, instead: bool, h: f32) -> Particle {
+        let emitter = Emitter {
+            life: 10.0,
+            mesh_particle_model: if mesh { "mesh" } else { "" }.to_string(),
+            particle_inheritance: inheritance,
+            inherit_velocity_instead_of_pos: instead,
+            ..Emitter::default()
+        };
+        let mut sim = holding(&emitter, vec![mesh_particle(Vec3::X, Vec3::X, 0.0)]);
+        let carrier_to = from_rotation_translation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::X * 5.0);
+        Inputs {
+            carrier_to,
+            eye: Eye::default(),
+            ..idle(h)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
+        sim.particles[0]
     }
 
     /// MeshParticle::Update 0x005AC618-0x005AC697: with inheritance the particle is first carried by the frame's move,
     /// p = R_now R_prev^-1 (p - prev) + now and v turned the same, then moved by the carried velocity.
     #[test]
     fn a_mesh_particle_is_carried_with_its_frame_before_it_moves() {
-        let emitter = Emitter {
-            life: 10.0,
-            mesh_particle_model: "mesh".to_string(),
-            particle_inheritance: 1,
-            ..Emitter::default()
-        };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-        let a = Default::default();
-        let frame = from_rotation_translation(
-            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-            Vec3::new(5.0, 0.0, 0.0),
-        );
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            a,
-            a,
-            a.pose(),
-            frame,
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
-        let p = sim.particles[0];
+        let p = carried(true, 1, false, 0.5);
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{:?}", p.velocity);
         assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{:?}", p.position);
     }
@@ -3510,42 +2607,10 @@ mod tests {
     /// particle still moves by its own velocity.
     #[test]
     fn a_mesh_particle_is_not_carried_without_inheritance_or_on_a_tiny_step() {
-        let carried = |inheritance: u32, h: f32| {
-            let emitter = Emitter {
-                life: 10.0,
-                mesh_particle_model: "mesh".to_string(),
-                particle_inheritance: inheritance,
-                ..Emitter::default()
-            };
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-            let a = Default::default();
-            let frame = from_rotation_translation(
-                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-                Vec3::new(5.0, 0.0, 0.0),
-            );
-            step_emitter(
-                &mut sim,
-                &emitter,
-                h,
-                a,
-                a,
-                a.pose(),
-                frame,
-                Quat::IDENTITY,
-                None,
-                false,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
-            sim.particles[0]
-        };
-        let p = carried(0, 0.5);
+        let p = carried(true, 0, false, 0.5);
         assert_eq!(p.velocity, Vec3::X);
         assert!(p.position.distance(Vec3::new(1.5, 0.0, 0.0)) < 1e-5, "{:?}", p.position);
-        let p = carried(1, MESH_PARTICLE_CARRY_STEP);
+        let p = carried(true, 1, false, MESH_PARTICLE_CARRY_STEP);
         assert_eq!(p.velocity, Vec3::X);
         assert!(p.position.distance(Vec3::X) < 1e-5, "{:?}", p.position);
     }
@@ -3554,46 +2619,15 @@ mod tests {
     /// with inheritance and on a step over 1e-6 s; at that step or without inheritance it keeps its own velocity.
     #[test]
     fn a_sprite_is_carried_with_its_frame_only_on_a_step_over_the_least() {
-        let carried = |inheritance: u32, h: f32| {
-            let emitter = Emitter {
-                life: 10.0,
-                particle_inheritance: inheritance,
-                ..Emitter::default()
-            };
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-            let a = Default::default();
-            let frame = from_rotation_translation(
-                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-                Vec3::new(5.0, 0.0, 0.0),
-            );
-            step_emitter(
-                &mut sim,
-                &emitter,
-                h,
-                a,
-                a,
-                a.pose(),
-                frame,
-                Quat::IDENTITY,
-                None,
-                false,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
-            sim.particles[0]
-        };
-        let turned = carried(1, 0.5);
+        let turned = carried(false, 1, false, 0.5);
         assert!(
             turned.velocity.distance(Vec3::Y) < 1e-5,
             "carried: {:?}",
             turned.velocity
         );
-        assert_eq!(carried(0, 0.5).velocity, Vec3::X, "no inheritance");
+        assert_eq!(carried(false, 0, false, 0.5).velocity, Vec3::X, "no inheritance");
         assert_eq!(
-            carried(1, SPRITE_CARRY_STEP).velocity,
+            carried(false, 1, false, SPRITE_CARRY_STEP).velocity,
             Vec3::X,
             "a step at the least is not over it"
         );
@@ -3609,37 +2643,29 @@ mod tests {
             particle_inheritance: 1,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![mesh_particle(Vec3::new(3.0, 0.0, 0.0), Vec3::X, 0.0)];
-        let a = Default::default();
+        let mut sim = holding(&emitter, vec![mesh_particle(Vec3::new(3.0, 0.0, 0.0), Vec3::X, 0.0)]);
         let previous = from_rotation_translation(Quat::IDENTITY, Vec3::new(2.0, 0.0, 0.0));
         let frame = from_rotation_translation(
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
             Vec3::new(5.0, 0.0, 0.0),
         );
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            a,
-            a,
-            previous,
-            frame,
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        Inputs {
+            carrier_from: previous,
+            carrier_to: frame,
+            emit: false,
+            eye: Eye::default(),
+            ..at_rest(0.5)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         // (3 - 2) turned a quarter about z is (0, 1, 0), plus (5, 0, 0); then the turned velocity Y for 0.5 s.
         let p = sim.particles[0];
         assert!(p.position.distance(Vec3::new(5.0, 1.5, 0.0)) < 1e-5, "{:?}", p.position);
     }
 
-    /// `sprite_particle_update` with no fall and no target unless given: (position, velocity, age).
-    fn sprite_update(
+    /// Fixture: `sprite_particle_update`'s inputs, by default at rest at the origin, aged 0, with no acceleration, fall
+    /// or target, and no step.
+    #[derive(Default)]
+    struct Advance {
         position: Vec3,
         velocity: Vec3,
         age: f32,
@@ -3648,10 +2674,24 @@ mod tests {
         gravity: f32,
         target: Option<MeshParticleTarget>,
         dt: f32,
-    ) -> (Vec3, Vec3, f32) {
-        let (mut p, mut v, mut t) = (position, velocity, age);
-        sprite_particle_update(&mut p, &mut v, &mut t, acceleration, world, gravity, target, dt);
-        (p, v, t)
+    }
+
+    impl Advance {
+        /// The update's (position, velocity, age).
+        fn run(self) -> (Vec3, Vec3, f32) {
+            let (mut p, mut v, mut t) = (self.position, self.velocity, self.age);
+            sprite_particle_update(
+                &mut p,
+                &mut v,
+                &mut t,
+                self.acceleration,
+                self.world,
+                self.gravity,
+                self.target,
+                self.dt,
+            );
+            (p, v, t)
+        }
     }
 
     fn pull_target(position: Vec3, attraction: f32, radius: f32, kill_when_hit: bool) -> Option<MeshParticleTarget> {
@@ -3667,16 +2707,14 @@ mod tests {
     /// 0x0057BFCE-0x0057C096: the velocity becomes v + v (acceleration dt) + world acceleration dt.
     #[test]
     fn sprite_particle_update_0x0057bf30_accelerates_the_velocity() {
-        let (_, v, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::new(1.0, 2.0, 0.0),
-            0.0,
-            0.5,
-            Vec3::new(0.0, 0.0, 1.0),
-            0.0,
-            None,
-            0.1,
-        );
+        let (_, v, _) = Advance {
+            velocity: Vec3::new(1.0, 2.0, 0.0),
+            acceleration: 0.5,
+            world: Vec3::new(0.0, 0.0, 1.0),
+            dt: 0.1,
+            ..Default::default()
+        }
+        .run();
         assert!(v.distance(Vec3::new(1.05, 2.1, 0.1)) < 1e-6, "{v:?}");
     }
 
@@ -3684,16 +2722,15 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_moves_by_the_new_velocity_and_half_the_change() {
         // a dt = 1: v' = (2, 2, 0); the half change (0.5, 1, 0); (v' + half x 0.5) x 0.5 = (1.125, 1.25, 0).
-        let (p, _, _) = sprite_update(
-            Vec3::new(1.0, 0.0, 0.0),
-            Vec3::X,
-            0.0,
-            2.0,
-            Vec3::new(0.0, 4.0, 0.0),
-            0.0,
-            None,
-            0.5,
-        );
+        let (p, _, _) = Advance {
+            position: Vec3::new(1.0, 0.0, 0.0),
+            velocity: Vec3::X,
+            acceleration: 2.0,
+            world: Vec3::new(0.0, 4.0, 0.0),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert!(p.distance(Vec3::new(2.125, 1.25, 0.0)) < 1e-6, "{p:?}");
     }
 
@@ -3701,7 +2738,13 @@ mod tests {
     /// takes none of it.
     #[test]
     fn sprite_particle_update_0x0057bf30_falls_in_z_by_the_age_and_not_the_velocity() {
-        let (p, v, age) = sprite_update(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
+        let (p, v, age) = Advance {
+            age: 1.0,
+            gravity: 2.0,
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         let fall = (1.0 - 0.25) * MESH_PARTICLE_HALF * MESH_PARTICLE_FALL * 2.0;
         assert_eq!(p, Vec3::new(0.0, 0.0, fall));
         assert!((fall + 7.35).abs() < 1e-5);
@@ -3712,16 +2755,13 @@ mod tests {
     /// 0x0057C153: with no target the update ends after the fall: no pull, and no hit however near.
     #[test]
     fn sprite_particle_update_0x0057bf30_without_a_target_neither_pulls_nor_kills() {
-        let (p, _, age) = sprite_update(
-            Vec3::ZERO,
-            Vec3::new(-1.0, 0.0, 0.0),
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            None,
-            0.5,
-        );
+        let (p, _, age) = Advance {
+            velocity: Vec3::new(-1.0, 0.0, 0.0),
+            age: 0.5,
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert_eq!(p, Vec3::new(-0.5, 0.0, 0.0));
         assert_eq!(age, 0.5);
     }
@@ -3731,44 +2771,34 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_pulls_along_the_line_or_on_the_target_the_velocity() {
         // Moved to (1, 0, 0); the target 3 off along y: pulled 0.5 along y, not along the velocity.
-        let (p, _, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::new(2.0, 0.0, 0.0),
-            0.0,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(1.0, 3.0, 0.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
-            0.5,
-        );
+        let (p, _, _) = Advance {
+            velocity: Vec3::new(2.0, 0.0, 0.0),
+            target: pull_target(Vec3::new(1.0, 3.0, 0.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert!(p.distance(Vec3::new(1.0, 0.5, 0.0)) < 1e-6, "{p:?}");
         // Moved onto the target at (0, 0, 1): pulled 0.5 along the velocity.
-        let (p, _, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::new(0.0, 0.0, 2.0),
-            0.0,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(0.0, 0.0, 1.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
-            0.5,
-        );
+        let (p, _, _) = Advance {
+            velocity: Vec3::new(0.0, 0.0, 2.0),
+            target: pull_target(Vec3::new(0.0, 0.0, 1.0), 1.0, MESH_PARTICLE_EVERYWHERE, false),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert!(p.distance(Vec3::new(0.0, 0.0, 1.5)) < 1e-6, "{p:?}");
     }
 
     /// 0x0057C1C1-0x0057C1FA: radius -1 pulls by attraction x dt at any distance.
     #[test]
     fn sprite_particle_update_0x0057bf30_radius_minus_one_pulls_everywhere() {
-        let (p, _, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::ZERO,
-            0.0,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(1000.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
-            0.5,
-        );
+        let (p, _, _) = Advance {
+            target: pull_target(Vec3::new(1000.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert!(p.distance(Vec3::X) < 1e-6, "{p:?}");
     }
 
@@ -3777,16 +2807,12 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_pulls_inside_the_radius_with_a_falloff() {
         let at = |x: f32, radius: f32| {
-            sprite_update(
-                Vec3::ZERO,
-                Vec3::ZERO,
-                0.0,
-                0.0,
-                Vec3::ZERO,
-                0.0,
-                pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false),
-                0.5,
-            )
+            Advance {
+                target: pull_target(Vec3::new(x, 0.0, 0.0), 2.0, radius, false),
+                dt: 0.5,
+                ..Default::default()
+            }
+            .run()
             .0
         };
         // 0.5 x (1 - 2/4) x 2 = 0.5.
@@ -3800,32 +2826,25 @@ mod tests {
     /// 0x0057C1D1: a negative attraction pushes the particle away from the target.
     #[test]
     fn sprite_particle_update_0x0057bf30_a_negative_attraction_repels() {
-        let (p, _, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::ZERO,
-            0.0,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(3.0, 0.0, 0.0), -2.0, MESH_PARTICLE_EVERYWHERE, false),
-            0.5,
-        );
+        let (p, _, _) = Advance {
+            target: pull_target(Vec3::new(3.0, 0.0, 0.0), -2.0, MESH_PARTICLE_EVERYWHERE, false),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert!(p.distance(Vec3::new(-1.0, 0.0, 0.0)) < 1e-6, "{p:?}");
     }
 
     /// 0x0057C2CB-0x0057C2D6: the pull moves the position alone; the velocity is the motion's.
     #[test]
     fn sprite_particle_update_0x0057bf30_the_pull_leaves_the_velocity() {
-        let (p, v, _) = sprite_update(
-            Vec3::ZERO,
-            Vec3::Y,
-            0.0,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(10.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
-            0.5,
-        );
+        let (p, v, _) = Advance {
+            velocity: Vec3::Y,
+            target: pull_target(Vec3::new(10.0, 0.0, 0.0), 2.0, MESH_PARTICLE_EVERYWHERE, false),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert_eq!(v, Vec3::Y);
         assert!(p.x > 0.9, "{p:?}");
     }
@@ -3835,21 +2854,20 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_a_hit_ages_the_particle_minus_one() {
         let hit = |target_x: f32, attraction: f32, kill: bool, velocity: Vec3, world: Vec3| {
-            sprite_update(
-                Vec3::ZERO,
+            Advance {
                 velocity,
-                0.5,
-                0.0,
+                age: 0.5,
                 world,
-                0.0,
-                pull_target(
+                target: pull_target(
                     Vec3::new(target_x, 0.0, 0.0),
                     attraction,
                     MESH_PARTICLE_EVERYWHERE,
                     kill,
                 ),
-                0.5,
-            )
+                dt: 0.5,
+                ..Default::default()
+            }
+            .run()
             .2
         };
         let back = Vec3::new(-1.0, 0.0, 0.0);
@@ -3870,16 +2888,14 @@ mod tests {
     #[test]
     fn sprite_particle_update_0x0057bf30_a_hit_kills_outside_the_radius_too() {
         // Moved to (-0.5, 0, 0); the target 0.2 on, its radius 0.1: 0.04 < 1 x 0.25.
-        let (p, _, age) = sprite_update(
-            Vec3::ZERO,
-            Vec3::new(-1.0, 0.0, 0.0),
-            0.5,
-            0.0,
-            Vec3::ZERO,
-            0.0,
-            pull_target(Vec3::new(-0.7, 0.0, 0.0), 2.0, 0.1, true),
-            0.5,
-        );
+        let (p, _, age) = Advance {
+            velocity: Vec3::new(-1.0, 0.0, 0.0),
+            age: 0.5,
+            target: pull_target(Vec3::new(-0.7, 0.0, 0.0), 2.0, 0.1, true),
+            dt: 0.5,
+            ..Default::default()
+        }
+        .run();
         assert_eq!(p, Vec3::new(-0.5, 0.0, 0.0));
         assert_eq!(age, MESH_PARTICLE_EVERYWHERE);
     }
@@ -3888,42 +2904,10 @@ mod tests {
     /// (+0x331 bit 0x08, 0x0053EBF9-0x0053EC00) even with an inheritance: neither a sprite nor a mesh particle is carried.
     #[test]
     fn inherit_velocity_instead_of_pos_carries_no_particle() {
-        let carried = |mesh: &str, instead: bool| {
-            let emitter = Emitter {
-                life: 10.0,
-                mesh_particle_model: mesh.to_string(),
-                particle_inheritance: 1,
-                inherit_velocity_instead_of_pos: instead,
-                ..Emitter::default()
-            };
-            let mut sim = EmitterSim::bare(&emitter);
-            sim.particles = vec![mesh_particle(Vec3::X, Vec3::X, 0.0)];
-            let a = Default::default();
-            let frame = from_rotation_translation(
-                Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
-                Vec3::new(5.0, 0.0, 0.0),
-            );
-            step_emitter(
-                &mut sim,
-                &emitter,
-                0.5,
-                a,
-                a,
-                a.pose(),
-                frame,
-                Quat::IDENTITY,
-                None,
-                false,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
-            sim.particles[0].velocity
-        };
-        for mesh in ["", "mesh"] {
-            assert!(carried(mesh, false).distance(Vec3::Y) < 1e-5, "{mesh:?} carried");
-            assert_eq!(carried(mesh, true), Vec3::X, "{mesh:?} with the flag");
+        for mesh in [false, true] {
+            let velocity = |instead| carried(mesh, 1, instead, 0.5).velocity;
+            assert!(velocity(false).distance(Vec3::Y) < 1e-5, "mesh {mesh}: carried");
+            assert_eq!(velocity(true), Vec3::X, "mesh {mesh}: with the flag");
         }
     }
 
@@ -3937,30 +2921,20 @@ mod tests {
             particle_inheritance: 1,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![mesh_particle(Vec3::new(1.0, 1.0, 0.0), Vec3::X, 0.0)];
-        let a = Default::default();
+        let mut sim = holding(&emitter, vec![mesh_particle(Vec3::new(1.0, 1.0, 0.0), Vec3::X, 0.0)]);
         let previous = from_rotation_translation(
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
             Vec3::new(1.0, 0.0, 0.0),
         );
         let frame = from_rotation_translation(Quat::from_rotation_z(std::f32::consts::PI), Vec3::new(0.0, 2.0, 0.0));
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.5,
-            a,
-            a,
-            previous,
-            frame,
-            Quat::IDENTITY,
-            None,
-            false,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        Inputs {
+            carrier_from: previous,
+            carrier_to: frame,
+            emit: false,
+            eye: Eye::default(),
+            ..at_rest(0.5)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let p = sim.particles[0];
         // Carried to (-1, 2, 0) with velocity +Y, then half a second along it.
         assert!(p.velocity.distance(Vec3::Y) < 1e-5, "{:?}", p.velocity);
@@ -3981,31 +2955,14 @@ mod tests {
             inv_movement_spread_update_delay: 1000.0,
             ..Emitter::default()
         };
-        let a = Default::default();
         let eye = Eye {
             forward: Vec3::new(0.0, 1.0, 0.0),
             ..Eye::default()
         };
         let run = |emitter: &Emitter| {
-            let mut sim = EmitterSim::bare(emitter);
-            sim.particles = vec![mesh_particle(Vec3::ZERO, Vec3::Z, 0.0)];
+            let mut sim = holding(emitter, vec![mesh_particle(Vec3::ZERO, Vec3::Z, 0.0)]);
             let mut random = Lcg::default();
-            step_emitter(
-                &mut sim,
-                emitter,
-                0.1,
-                a,
-                a,
-                a.pose(),
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                true,
-                None,
-                1.0,
-                &mut random,
-                &eye,
-            );
+            Inputs { eye, ..at_rest(0.1) }.run(&mut sim, emitter, &mut random);
             (sim.particles[0].velocity, random.0)
         };
         let (v, seed) = run(&emitter);
@@ -4027,25 +2984,12 @@ mod tests {
             gravity_multiplier: 1.0,
             ..Emitter::default()
         };
-        let mut sim = EmitterSim::bare(&emitter);
-        sim.particles = vec![mesh_particle(Vec3::ZERO, Vec3::ZERO, 0.0)];
-        let a = Default::default();
-        step_emitter(
-            &mut sim,
-            &emitter,
-            0.1,
-            a,
-            a,
-            a.pose(),
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            true,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        let mut sim = holding(&emitter, vec![mesh_particle(Vec3::ZERO, Vec3::ZERO, 0.0)]);
+        Inputs {
+            eye: Eye::default(),
+            ..at_rest(0.1)
+        }
+        .run(&mut sim, &emitter, &mut Lcg::default());
         let p = sim.particles[0];
         assert!((p.position.z + 0.049).abs() < 1e-6, "{}", p.position.z);
         assert_eq!(p.velocity, Vec3::ZERO);

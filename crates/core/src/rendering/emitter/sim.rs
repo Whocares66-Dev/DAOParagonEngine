@@ -737,15 +737,6 @@ mod tests {
         );
     }
 
-    /// The generator state whose next state is `next` (0x343FD is odd, so it has an inverse mod 2^32).
-    fn state_before(next: u32) -> Lcg {
-        let mut inverse: u32 = 0x343FD;
-        for _ in 0..5 {
-            inverse = inverse.wrapping_mul(2u32.wrapping_sub(0x343FD_u32.wrapping_mul(inverse)));
-        }
-        Lcg(next.wrapping_sub(0x269EC3).wrapping_mul(inverse))
-    }
-
     #[test]
     fn a_signed_draw_advances_the_shared_state_once() {
         let mut random = Lcg(0);
@@ -789,10 +780,10 @@ mod tests {
 
     #[test]
     fn a_signed_draw_spans_minus_1_to_1() {
-        assert_eq!(state_before(0).signed_unit(), -1.0);
-        assert_eq!(state_before(0x8000_0000).signed_unit(), -1.0);
-        assert_eq!(state_before(0x7FFF_0000).signed_unit(), 1.0);
-        assert_eq!(state_before(u32::MAX).signed_unit(), 1.0);
+        assert_eq!(Lcg(state_before(0)).signed_unit(), -1.0);
+        assert_eq!(Lcg(state_before(0x8000_0000)).signed_unit(), -1.0);
+        assert_eq!(Lcg(state_before(0x7FFF_0000)).signed_unit(), 1.0);
+        assert_eq!(Lcg(state_before(u32::MAX)).signed_unit(), 1.0);
     }
 
     /// A physics emitter has no blueprint acceleration or movement spread (0x00560E10).
@@ -813,11 +804,11 @@ mod tests {
         assert_eq!(live.gravity, 2.0);
     }
 
-    fn presimulated(time: f32, emitter: &Emitter) -> EmitterSim {
-        let mut sim = EmitterSim::bare(emitter);
+    /// `sim`'s presimulation of `time` seconds, at the origin and unturned.
+    fn presimulate(sim: &mut EmitterSim, emitter: &Emitter, time: f32) {
         let a = NodeFrame::default();
         presimulate_emitter(
-            &mut sim,
+            sim,
             emitter,
             time,
             false,
@@ -830,6 +821,11 @@ mod tests {
             &mut Lcg::default(),
             &Eye::default(),
         );
+    }
+
+    fn presimulated(time: f32, emitter: &Emitter) -> EmitterSim {
+        let mut sim = EmitterSim::bare(emitter);
+        presimulate(&mut sim, emitter, time);
         sim
     }
 
@@ -847,26 +843,11 @@ mod tests {
     }
 
     #[test]
-    fn an_effect_with_no_presimulate_time_starts_its_emitters_bare() {
-        for time in [0.0, -1.0] {
+    fn an_effect_with_no_presimulate_time_or_a_nan_one_starts_its_emitters_bare() {
+        for time in [0.0, -1.0, f32::NAN] {
             let sim = presimulated(time, &steady());
             assert!(sim.particles.is_empty(), "time {time}");
             assert_eq!(sim.carry, 0.0, "time {time}");
-        }
-    }
-
-    #[test]
-    fn a_nan_presimulate_time_presimulates_nothing() {
-        let sim = presimulated(f32::NAN, &steady());
-        assert!(sim.particles.is_empty());
-        assert_eq!(sim.carry, 0.0);
-    }
-
-    #[test]
-    fn every_emitter_of_the_effect_is_presimulated() {
-        let emitters = [steady(), steady(), steady()];
-        for e in &emitters {
-            assert!(!presimulated(1.0, e).particles.is_empty());
         }
     }
 
@@ -876,20 +857,7 @@ mod tests {
         let mut sim = EmitterSim::bare(&emitter);
         let a = NodeFrame::default();
         sim.previous = Some((a, a.pose()));
-        presimulate_emitter(
-            &mut sim,
-            &emitter,
-            1.0,
-            false,
-            a,
-            a.pose(),
-            Quat::IDENTITY,
-            None,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        presimulate(&mut sim, &emitter, 1.0);
         assert!(sim.particles.is_empty());
     }
 
@@ -902,34 +870,8 @@ mod tests {
         };
         for (time, steps) in [(0.01, 1.0), (0.2, 3.0), (1.0, 15.0)] {
             let mut sim = EmitterSim::bare(&emitter);
-            sim.particles.push(Particle {
-                position: Vec3::ZERO,
-                velocity: Vec3::ZERO,
-                body: Vec3::ZERO,
-                falls: None,
-                age: 0.0,
-                inv_life: 0.01,
-                size: 1.0,
-                spin: 0.0,
-                angle: 0.0,
-                frame: 0.0,
-                axes: crate::rendering::emitter::orientation::WORLD_AXES,
-            });
-            let a = NodeFrame::default();
-            presimulate_emitter(
-                &mut sim,
-                &emitter,
-                time,
-                false,
-                a,
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
+            sim.particles.push(particle(0.0, 0.01));
+            presimulate(&mut sim, &emitter, time);
             let age = sim.particles[0].age;
             assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
         }
@@ -953,34 +895,8 @@ mod tests {
         });
         for (time, steps) in [(0.01, 0.0), (0.2, 3.0), (1.0, 15.0)] {
             let mut sim = EmitterSim::bare(&emitter);
-            sim.particles.push(Particle {
-                position: Vec3::ZERO,
-                velocity: Vec3::ZERO,
-                body: Vec3::ZERO,
-                falls: None,
-                age: 0.0,
-                inv_life: 0.01,
-                size: 1.0,
-                spin: 0.0,
-                angle: 0.0,
-                frame: 0.0,
-                axes: crate::rendering::emitter::orientation::WORLD_AXES,
-            });
-            let a = NodeFrame::default();
-            presimulate_emitter(
-                &mut sim,
-                &emitter,
-                time,
-                true,
-                a,
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
+            sim.particles.push(particle(0.0, 0.01));
+            presimulate(&mut sim, &emitter, time);
             let age = sim.particles[0].age;
             assert!((age - steps * PRESIMULATE_STEP).abs() < 1e-5, "time {time}: age {age}");
         }
@@ -1001,25 +917,9 @@ mod tests {
             seen: false,
             ..input(0.0, 0.5, at(0.0))
         };
-        update(
-            &mut sim,
-            &emitter,
-            unseen,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, unseen);
         assert_eq!(sim.particles.len(), 5);
-        update(
-            &mut sim,
-            &emitter,
-            unseen,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, unseen);
         assert!((sim.particles[0].age - 0.5).abs() < 1e-6);
     }
 
@@ -1034,15 +934,7 @@ mod tests {
             presimulate: 1.0,
             ..input(1.0, 0.0, at(0.0))
         };
-        update(
-            &mut sim,
-            &emitter,
-            frame,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, frame);
         assert_eq!(sim.particles.len(), 15);
     }
 
@@ -1056,31 +948,8 @@ mod tests {
         });
         let mut sim = EmitterSim::bare(&emitter);
         sim.previous = Some((at(0.0), at(0.0).pose()));
-        sim.particles.push(Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age: 0.5,
-            inv_life: 0.01,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::WORLD_AXES,
-        });
-        let frame = UpdateInput {
-            ..input(1.0, 0.25, at(0.0))
-        };
-        update(
-            &mut sim,
-            &emitter,
-            frame,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        sim.particles.push(particle(0.5, 0.01));
+        run(&mut sim, &emitter, input(1.0, 0.25, at(0.0)));
         assert_eq!(sim.particles.len(), 1);
         assert_eq!(sim.particles[0].age, 0.75);
     }
@@ -1094,21 +963,7 @@ mod tests {
         let run = |chunky: bool| {
             let emitter = if chunky { meshed(steady()) } else { steady() };
             let mut sim = EmitterSim::bare(&emitter);
-            let a = NodeFrame::default();
-            presimulate_emitter(
-                &mut sim,
-                &emitter,
-                1.0,
-                chunky,
-                a,
-                a.pose(),
-                Quat::IDENTITY,
-                None,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
+            presimulate(&mut sim, &emitter, 1.0);
             sim.particles.iter().map(|p| p.age).collect::<Vec<f32>>()
         };
         let mesh = run(true);
@@ -1155,26 +1010,10 @@ mod tests {
         let emitter = emitting();
         let mut sim = EmitterSim::bare(&emitter);
         sim.previous = Some((at(0.0), at(0.0).pose()));
-        update(
-            &mut sim,
-            &emitter,
-            input(0.0, 0.5, at(5.0)),
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, input(0.0, 0.5, at(5.0)));
         assert!(sim.particles.is_empty());
         assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(0.0));
-        update(
-            &mut sim,
-            &emitter,
-            input(1.0, 0.5, at(10.0)),
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, input(1.0, 0.5, at(10.0)));
         // The first draw of a state of 1 is 41: born 41 / 32767 of the way from 0 to 10.
         assert_eq!(sim.particles.len(), 5);
         let first = sim.particles[0].position.x;
@@ -1193,15 +1032,7 @@ mod tests {
             teleported: true,
             ..input(0.0, 0.5, at(5.0))
         };
-        update(
-            &mut sim,
-            &emitter,
-            teleport,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, teleport);
         assert_eq!(sim.previous.map(|(p, _)| p.matrix.translation().x), Some(5.0));
     }
 
@@ -1215,41 +1046,17 @@ mod tests {
             presimulate: 1.0,
             ..input(0.0, 0.0, at(0.0))
         };
-        update(
-            &mut sim,
-            &emitter,
-            gated,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, gated);
         assert!(sim.particles.is_empty());
         let open = UpdateInput {
             presimulate: 1.0,
             ..input(1.0, 0.0, at(0.0))
         };
-        update(
-            &mut sim,
-            &emitter,
-            open,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, open);
         assert!(sim.particles.is_empty());
         // Not gated, the same emitter is presimulated at its first update.
         let mut sim = EmitterSim::bare(&emitter);
-        update(
-            &mut sim,
-            &emitter,
-            open,
-            None,
-            1.0,
-            &mut Lcg::default(),
-            &Eye::default(),
-        );
+        run(&mut sim, &emitter, open);
         assert!(!sim.particles.is_empty());
     }
 
@@ -1263,32 +1070,12 @@ mod tests {
                 ..emitting()
             };
             let mut sim = EmitterSim::bare(&emitter);
-            sim.particles.push(Particle {
-                position: Vec3::ZERO,
-                velocity: Vec3::ZERO,
-                body: Vec3::ZERO,
-                falls: None,
-                age: 0.0,
-                inv_life: 0.01,
-                size: 1.0,
-                spin: 0.0,
-                angle: 0.0,
-                frame: 0.0,
-                axes: crate::rendering::emitter::orientation::WORLD_AXES,
-            });
+            sim.particles.push(particle(0.0, 0.01));
             let frame = UpdateInput {
                 seen,
                 ..input(opacity, 0.5, at(0.0))
             };
-            update(
-                &mut sim,
-                &emitter,
-                frame,
-                None,
-                1.0,
-                &mut Lcg::default(),
-                &Eye::default(),
-            );
+            run(&mut sim, &emitter, frame);
             (sim.particles[0].age, sim.particles.len())
         };
         assert_eq!(aged(true, false, 1.0), (0.0, 1));
@@ -1310,21 +1097,13 @@ mod tests {
 
     /// A still particle at `x` on the x axis, young and long lived.
     fn still_at(x: f32) -> Particle {
-        aged_particle(0.0, 0.1).at(Vec3::new(x, 0.0, 0.0))
-    }
-
-    trait At {
-        fn at(self, position: Vec3) -> Self;
-    }
-
-    impl At for Particle {
-        fn at(mut self, position: Vec3) -> Self {
-            self.position = position;
-            self
+        Particle {
+            position: Vec3::new(x, 0.0, 0.0),
+            ..particle(0.0, 0.1)
         }
     }
 
-    /// One running update of `emitter` at `now`, of a half second, with a fresh draw state.
+    /// One update of `emitter` by `input`, with no scene, unscaled, on a fresh draw state.
     fn run(sim: &mut EmitterSim, emitter: &Emitter, input: UpdateInput) {
         update(sim, emitter, input, None, 1.0, &mut Lcg::default(), &Eye::default());
     }
@@ -1478,29 +1257,12 @@ mod tests {
         assert!(!is_mesh_emitter(&Emitter::default()));
     }
 
-    /// A particle at rest at the origin, at `age` with the inverse life `inv_life`.
-    fn aged_particle(age: f32, inv_life: f32) -> Particle {
-        Particle {
-            position: Vec3::ZERO,
-            velocity: Vec3::ZERO,
-            body: Vec3::ZERO,
-            falls: None,
-            age,
-            inv_life,
-            size: 1.0,
-            spin: 0.0,
-            angle: 0.0,
-            frame: 0.0,
-            axes: crate::rendering::emitter::orientation::WORLD_AXES,
-        }
-    }
-
     /// GetPercentLifeElapsed 0x0053F380: an inverse life of exactly -1 gives 0 before the age is looked at
     /// (0x0053F387, JNP at 0x0053F391), so a negative age or one long past gives 0 too.
     #[test]
     fn get_percent_life_elapsed_an_inverse_life_of_minus_1_gives_0() {
         for age in [0.0, 0.5, 5.0, 1000.0, -0.5, f32::NAN] {
-            assert_eq!(life_share(&aged_particle(age, -1.0)), 0.0, "age {age}");
+            assert_eq!(life_share(&particle(age, -1.0)), 0.0, "age {age}");
         }
     }
 
@@ -1508,71 +1270,70 @@ mod tests {
     #[test]
     fn get_percent_life_elapsed_a_negative_age_gives_1() {
         for inv_life in [0.5, 0.0, -0.5, f32::INFINITY, f32::NAN] {
-            assert_eq!(
-                life_share(&aged_particle(-0.25, inv_life)),
-                1.0,
-                "inverse life {inv_life}"
-            );
+            assert_eq!(life_share(&particle(-0.25, inv_life)), 1.0, "inverse life {inv_life}");
         }
-        assert_eq!(life_share(&aged_particle(-0.0, 0.5)), 0.0, "-0 is not below 0");
+        assert_eq!(life_share(&particle(-0.0, 0.5)), 0.0, "-0 is not below 0");
     }
 
     /// GetPercentLifeElapsed 0x0053F380: an age of 0 or more gives age x inverse life while that is below 1
     /// (FMUL at 0x0053F3A0, JP at 0x0053F3AC), a negative share from a negative inverse life included.
     #[test]
     fn get_percent_life_elapsed_a_share_below_1_is_age_times_inverse_life() {
-        assert_eq!(life_share(&aged_particle(0.25, 2.0)), 0.5);
-        assert_eq!(life_share(&aged_particle(0.0, 2.0)), 0.0);
-        assert_eq!(life_share(&aged_particle(3.0, 0.0)), 0.0);
-        assert_eq!(life_share(&aged_particle(2.0, -0.5)), -1.0);
-        assert_eq!(life_share(&aged_particle(4.0, -2.0)), -8.0);
+        assert_eq!(life_share(&particle(0.25, 2.0)), 0.5);
+        assert_eq!(life_share(&particle(0.0, 2.0)), 0.0);
+        assert_eq!(life_share(&particle(3.0, 0.0)), 0.0);
+        assert_eq!(life_share(&particle(2.0, -0.5)), -1.0);
+        assert_eq!(life_share(&particle(4.0, -2.0)), -8.0);
     }
 
     /// GetPercentLifeElapsed 0x0053F380: a share of 1 or more gives exactly 1 (0x0053F3AE).
     #[test]
     fn get_percent_life_elapsed_a_share_of_1_or_more_gives_1() {
-        assert_eq!(life_share(&aged_particle(2.0, 0.5)), 1.0);
-        assert_eq!(life_share(&aged_particle(3.0, 0.5)), 1.0);
-        assert_eq!(life_share(&aged_particle(1.0, f32::INFINITY)), 1.0);
+        assert_eq!(life_share(&particle(2.0, 0.5)), 1.0);
+        assert_eq!(life_share(&particle(3.0, 0.5)), 1.0);
+        assert_eq!(life_share(&particle(1.0, f32::INFINITY)), 1.0);
     }
 
     /// GetPercentLifeElapsed 0x0053F380: a share that is not a number compares unordered at 0x0053F3A9 and is
     /// returned as it is (JP at 0x0053F3AC), not held at 1.
     #[test]
     fn get_percent_life_elapsed_a_nan_share_is_returned_as_nan() {
-        assert!(life_share(&aged_particle(0.0, f32::INFINITY)).is_nan(), "0 x infinity");
-        assert!(life_share(&aged_particle(f32::NAN, 0.5)).is_nan(), "a NaN age");
+        assert!(life_share(&particle(0.0, f32::INFINITY)).is_nan(), "0 x infinity");
+        assert!(life_share(&particle(f32::NAN, 0.5)).is_nan(), "a NaN age");
     }
 
     /// GetPercentLifeElapsed 0x0053F380: a NaN inverse life is not the -1 sentinel (unordered, the JNP at 0x0053F391
     /// is not taken): a negative age gives 1, any other age a NaN share.
     #[test]
     fn get_percent_life_elapsed_a_nan_inverse_life_is_not_the_sentinel() {
-        assert_eq!(life_share(&aged_particle(-0.25, f32::NAN)), 1.0);
-        assert!(life_share(&aged_particle(0.0, f32::NAN)).is_nan());
-        assert!(life_share(&aged_particle(0.5, f32::NAN)).is_nan());
+        assert_eq!(life_share(&particle(-0.25, f32::NAN)), 1.0);
+        assert!(life_share(&particle(0.0, f32::NAN)).is_nan());
+        assert!(life_share(&particle(0.5, f32::NAN)).is_nan());
     }
 
-    /// 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
+    /// `update_runs` through the gate (0x00552D40-0x00552D57): (only when seen, seen, opacity, runs).
     #[test]
-    fn an_emitter_updated_only_when_seen_does_not_run_unseen() {
-        assert!(!update_runs(true, false, 1.0));
-        assert!(update_runs(true, true, 1.0));
-    }
-
-    /// 0x00552D4C-0x00552D57: an opacity of 0 or less, or a NaN, runs nothing, even when seen.
-    #[test]
-    fn an_emitter_with_no_opacity_does_not_run() {
-        for opacity in [0.0, -0.5, f32::NAN] {
-            assert!(!update_runs(false, true, opacity), "opacity {opacity}");
-            assert!(!update_runs(true, true, opacity), "opacity {opacity}");
+    fn update_runs_through_the_gate() {
+        for (only_seen, seen, opacity, runs) in [
+            // 0x00552D44-0x00552D46: limited to updates when seen and not seen, the update runs nothing.
+            (true, false, 1.0, false),
+            (true, true, 1.0, true),
+            // 0x00552D4C-0x00552D57: an opacity of 0 or less, or a NaN, runs nothing, even when seen.
+            (false, true, 0.0, false),
+            (false, true, -0.5, false),
+            (false, true, f32::NAN, false),
+            (true, true, 0.0, false),
+            (true, true, -0.5, false),
+            (true, true, f32::NAN, false),
+            (false, true, 0.01, true),
+            // 0x00552D40-0x00552D57: not limited to updates when seen, it runs whether or not it is seen.
+            (false, false, 1.0, true),
+        ] {
+            assert_eq!(
+                update_runs(only_seen, seen, opacity),
+                runs,
+                "{only_seen} {seen} {opacity}"
+            );
         }
-        assert!(update_runs(false, true, 0.01));
-    }
-
-    /// 0x00552D40-0x00552D57: not limited to updates when seen, it runs whether or not it is seen.
-    #[test]
-    fn an_emitter_not_limited_to_being_seen_runs_unseen() {
-        assert!(update_runs(false, false, 1.0));
     }
 }

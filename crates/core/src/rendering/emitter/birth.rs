@@ -480,16 +480,6 @@ mod tests {
         }
     }
 
-    /// The generator's state whose next step is `s`: `(s - 0x269EC3) * 0x343FD^-1` modulo 2^32.
-    fn before(s: u32) -> u32 {
-        let a: u32 = 0x343FD;
-        let mut inverse: u32 = a; // Newton's iteration for the inverse of an odd number modulo 2^32.
-        for _ in 0..5 {
-            inverse = inverse.wrapping_mul(2u32.wrapping_sub(a.wrapping_mul(inverse)));
-        }
-        s.wrapping_sub(0x269EC3).wrapping_mul(inverse)
-    }
-
     fn sphere(within: bool, as_direction: bool, invert: bool) -> SpawnVolume {
         SpawnVolume {
             kind: 1,
@@ -581,18 +571,18 @@ mod tests {
     fn the_spheres_pitch_draw_tilts_unit_z_and_the_yaw_only_turns_about_it() {
         let v = sphere(false, true, false);
         // The pitch's draw is 0: the state after its step has zero high bits.
-        let mut random = Lcg(before(before(0x0000_1234)));
+        let mut random = rewound(0x0000_1234, 2);
         let (p, n) = sample_volume(&v, &mut random);
         assert_eq!(n, Vec3::Z);
         assert_eq!(p, Vec3::new(0.0, 0.0, 2.5));
         // The pitch's draw is 32767.
-        let mut random = Lcg(before(before(0x7FFF_0000)));
+        let mut random = rewound(0x7FFF_0000, 2);
         let (_, n) = sample_volume(&v, &mut random);
         assert!((n - (-Vec3::Z)).length() < 1e-5, "{n:?}");
         // A pitch draw of 16383 (about 90 degrees): the yaw turns the tipped direction about z, leaving its height.
         let pitch_state = 0x3FFF_0000u32;
-        let yaw_state = before(pitch_state);
-        let mut random = Lcg(before(yaw_state));
+        let yaw_state = state_before(pitch_state);
+        let mut random = rewound(yaw_state, 1);
         let yaw = (f64::from(((yaw_state >> 16) & 0x7FFF) as f32 / 32767.0) * f64::from(SPHERE_YAW_SPAN)) as f32;
         let (_, n) = sample_volume(&v, &mut random);
         let pitch = (f64::from(16383.0f32 / 32767.0) * f64::from(SPHERE_PITCH_SPAN)) as f32;
@@ -642,7 +632,7 @@ mod tests {
         }
         // The greatest draw is a whole turn of pi's float, back at the start.
         assert_eq!(cylinder_angle(32767), std::f32::consts::TAU);
-        let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut Lcg(before(before(0x7FFF_0000))));
+        let (_, n) = sample_volume(&cylinder(z, false, true, false), &mut rewound(0x7FFF_0000, 2));
         assert!((n - Vec3::X).length() < 1e-5, "{n:?}");
     }
 
@@ -679,13 +669,13 @@ mod tests {
             )
         };
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
-        let (p, _) = sample_volume(&v, &mut Lcg(before(0x0000_1234)));
+        let (p, _) = sample_volume(&v, &mut rewound(0x0000_1234, 1));
         assert_eq!(p.z, -2.0, "a draw of 0 is the bottom");
-        let (p, _) = sample_volume(&v, &mut Lcg(before(0x7FFF_0000)));
+        let (p, _) = sample_volume(&v, &mut rewound(0x7FFF_0000, 1));
         assert_eq!(p.z, 2.0, "a draw of 32767 is the top");
         for seed in [3u32, 4096, 0x0BAD_CAFE] {
             let raw = draw_of(Lcg(seed).0.wrapping_mul(0x343FD).wrapping_add(0x269EC3));
-            let s = (f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
+            let s = s_of(raw) as f32;
             let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
             let (p, _) = sample_volume(&v, &mut Lcg(seed));
             assert_close!(p.z, h);
@@ -715,7 +705,7 @@ mod tests {
         // A radius draw of 0 puts the point on the axis.
         let (p, _) = sample_volume(
             &cylinder([0.0, 0.0, 1.0], true, true, false),
-            &mut Lcg(before(before(0x0000_0042))),
+            &mut rewound(0x0000_0042, 2),
         );
         assert_eq!(p.xy(), Vec2::ZERO);
     }
@@ -724,7 +714,7 @@ mod tests {
     /// axis along z, whose cross has no direction (`Vector3::Normalized` 0x00451A30).
     #[test]
     fn the_cylinders_unturned_normal_is_unit_z_across_the_axis() {
-        let unturned = || Lcg(before(before(0x0000_5555)));
+        let unturned = || rewound(0x0000_5555, 2);
         for (axis, n) in [
             ([0.0, 0.0, 1.0], Vec3::X),
             ([0.0, 0.0, -3.0], Vec3::X),
@@ -749,7 +739,7 @@ mod tests {
         let long = Vec3::new(1.0 - 8.0 * s * s, 4.0 * s * c, 0.0).normalized();
         let (_, n) = sample_volume(
             &cylinder([0.0, 0.0, 2.0], false, true, false),
-            &mut Lcg(before(before(raw << 16))),
+            &mut rewound(raw << 16, 2),
         );
         assert!((n - long).length() < 1e-5, "{n:?} against {long:?}");
         assert!(
@@ -759,7 +749,7 @@ mod tests {
         // About the unit axis it is the plain turn.
         let (_, n) = sample_volume(
             &cylinder([0.0, 0.0, 1.0], false, true, false),
-            &mut Lcg(before(before(raw << 16))),
+            &mut rewound(raw << 16, 2),
         );
         assert!((n - Vec3::new(theta.cos(), theta.sin(), 0.0)).length() < 1e-5, "{n:?}");
         // A slanted unit axis: the turned across, unit and square to the axis.
@@ -782,14 +772,14 @@ mod tests {
         // The top (a height draw of 32767) on an axis (0, 0, 3): 3 * 2 high.
         let (p, _) = sample_volume(
             &cylinder([0.0, 0.0, 3.0], false, true, false),
-            &mut Lcg(before(0x7FFF_0000)),
+            &mut rewound(0x7FFF_0000, 1),
         );
         assert!((p.z - 6.0).abs() < 1e-6, "{p:?}");
         let axis = [0.5, -1.0, 2.0];
         for seed in [11u32, 222, 0x0F0F_F0F0] {
             for within in [false, true] {
                 let mut expected = Lcg(seed);
-                let s = (f64::from(expected.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32;
+                let s = s_of(expected.raw()) as f32;
                 let h = (f64::from(s) * 4.0 * f64::from(CYLINDER_HALF)) as f32;
                 let r = if within {
                     2.0 * (f64::from(expected.raw()) * crate::random::UNIT_SCALE) as f32
@@ -860,7 +850,7 @@ mod tests {
 
     /// A generator `steps` steps before the state `s`, so its `steps`-th draw is `s`'s.
     fn rewound(s: u32, steps: usize) -> Lcg {
-        Lcg((0..steps).fold(s, |s, _| before(s)))
+        Lcg((0..steps).fold(s, |s, _| state_before(s)))
     }
 
     /// The point the box's first three draws give: min + (max - min) * u, u = rand / 32767 as a float (0x0053E7CF-0x0053E866).
@@ -1105,7 +1095,7 @@ mod tests {
         }
         // Points 0 and 1 drawn (j is the second draw, 1): the normal is +x.
         let (_, n) = sample_volume(&v, &mut rewound(1 << 16, 2));
-        let first = draw_of(before(1 << 16)) as usize % 3;
+        let first = draw_of(state_before(1 << 16)) as usize % 3;
         let want = (Vec3::from_array(SPREAD[1]) - Vec3::from_array(SPREAD[first])).normalized();
         assert!((n - want).length() < 1e-6, "{n:?}");
         // Coincident points have no direction: (1, 0, 0).
@@ -1267,9 +1257,21 @@ mod tests {
         )
     }
 
+    /// A birth with no volume, given the origin and the direction z, on the identity.
+    fn born_along_z(e: &(Emitter, Live), random: &mut Lcg) -> (Vec3, Vec3) {
+        born(
+            e,
+            Some((Vec3::ZERO, Vec3::Z)),
+            Default::default(),
+            None,
+            Vec3::ZERO,
+            random,
+        )
+    }
+
     /// The birth's draw: rand * 2/32767 - 1 as a float.
     fn signed_of(random: &mut Lcg) -> f32 {
-        (f64::from(random.raw()) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
+        s_of(random.raw()) as f32
     }
 
     /// 0x0053F9C4-0x0053FA58: with a volume, its sample through the node's matrix, the normal turned by its rotation
@@ -1391,14 +1393,7 @@ mod tests {
             let a = signed_of(&mut expected) * 0.5;
             expected.raw();
             let mut random = Lcg(seed);
-            let (_, v) = born(
-                &e,
-                Some((Vec3::ZERO, Vec3::Z)),
-                Default::default(),
-                None,
-                Vec3::ZERO,
-                &mut random,
-            );
+            let (_, v) = born_along_z(&e, &mut random);
             assert_eq!(random.0, expected.0, "the spread's draw and the speed's");
             let want = Vec3::new(0.0, -a.sin(), a.cos());
             assert!((v - want).length() < 1e-5, "{v:?} against {want:?}");
@@ -1412,39 +1407,18 @@ mod tests {
     fn a_zero_spread_draws_nothing_and_a_nan_one_spreads() {
         let mut e = emitting(1.0, 0.0, None);
         let mut random = Lcg(2);
-        let (_, v) = born(
-            &e,
-            Some((Vec3::ZERO, Vec3::Z)),
-            Default::default(),
-            None,
-            Vec3::ZERO,
-            &mut random,
-        );
+        let (_, v) = born_along_z(&e, &mut random);
         assert_eq!(v, Vec3::Z, "not turned");
         let mut once = Lcg(2);
         once.raw();
         assert_eq!(random.0, once.0, "the speed's draw alone");
         e.1.spawn_spread = (Vec2::new(0.0, -0.0)).to_array();
         let mut random = Lcg(2);
-        born(
-            &e,
-            Some((Vec3::ZERO, Vec3::Z)),
-            Default::default(),
-            None,
-            Vec3::ZERO,
-            &mut random,
-        );
+        born_along_z(&e, &mut random);
         assert_eq!(random.0, once.0, "a spread of -0 is 0 too");
         e.1.spawn_spread = (Vec2::new(f32::NAN, 0.0)).to_array();
         let mut random = Lcg(2);
-        born(
-            &e,
-            Some((Vec3::ZERO, Vec3::Z)),
-            Default::default(),
-            None,
-            Vec3::ZERO,
-            &mut random,
-        );
+        born_along_z(&e, &mut random);
         once.raw();
         assert_eq!(random.0, once.0, "a NaN spread draws");
     }
@@ -1460,14 +1434,7 @@ mod tests {
             let b = signed_of(&mut expected) * 0.7;
             expected.raw();
             let mut random = Lcg(seed);
-            let (_, v) = born(
-                &e,
-                Some((Vec3::ZERO, Vec3::Z)),
-                Default::default(),
-                None,
-                Vec3::ZERO,
-                &mut random,
-            );
+            let (_, v) = born_along_z(&e, &mut random);
             assert_eq!(random.0, expected.0, "three draws");
             // About y by b of (0, -sin a, cos a).
             let want = Vec3::new(a.cos() * b.sin(), -a.sin(), a.cos() * b.cos());
@@ -1496,16 +1463,13 @@ mod tests {
         let e = emitting(0.0, 1.0, None);
         let speed_at = |state: u32| {
             let given = Some((Vec3::ZERO, Vec3::Z));
-            born(&e, given, Default::default(), None, Vec3::ZERO, &mut Lcg(before(state)))
+            born(&e, given, Default::default(), None, Vec3::ZERO, &mut rewound(state, 1))
                 .1
                 .z
         };
         assert_eq!(speed_at(0), -1.0);
         assert_eq!(speed_at(0x7FFF_0000), 1.0);
-        assert_eq!(
-            speed_at(0x1234_0000),
-            (f64::from(0x1234u32) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32
-        );
+        assert_eq!(speed_at(0x1234_0000), s_of(0x1234) as f32);
     }
 
     /// 0x0053FD0B, 0x0053FD23: the place written out is the first branch's; the target, the spreads, the speed and the
@@ -1549,14 +1513,7 @@ mod tests {
         }
         let e = emitting(3.0, 0.0, None);
         let mut random = Lcg(6);
-        let (_, v) = born(
-            &e,
-            Some((Vec3::ZERO, Vec3::Z)),
-            Default::default(),
-            None,
-            Vec3::ZERO,
-            &mut random,
-        );
+        let (_, v) = born_along_z(&e, &mut random);
         let mut once = Lcg(6);
         once.raw();
         assert_eq!(random.0, once.0, "a range of 0 still draws");
@@ -1586,123 +1543,6 @@ mod tests {
         assert_eq!((q, w), (p, Vec3::Z * 2.0));
     }
 
-    #[test]
-    fn the_spawn_volumes_shapes() {
-        let mut random = Lcg::default();
-        let cylinder = SpawnVolume {
-            kind: 2,
-            radius: 2.0,
-            cylinder_length: 4.0,
-            cylinder_axis: [0.0, 0.0, 1.0],
-            ..Default::default()
-        };
-        let boxed = SpawnVolume {
-            kind: 3,
-            normals_as_direction: true,
-            box_min: [-1.0, -2.0, -3.0],
-            box_max: [1.0, 2.0, 3.0],
-            ..Default::default()
-        };
-        for _ in 0..100 {
-            // On the side: at the radius, within half the length.
-            let (p, n) = sample_volume(&cylinder, &mut random);
-            assert!((p.xy().length() - 2.0).abs() < 1e-4 && p.z.abs() <= 2.0 + 1e-4, "{p:?}");
-            assert_eq!(n, Vec3::Z);
-            // On a face, its normal that face's.
-            let (p, n) = sample_volume(&boxed, &mut random);
-            let face = n.abs().max_element();
-            assert_eq!(face, 1.0);
-            let axis = if n.x != 0.0 {
-                0
-            } else if n.y != 0.0 {
-                1
-            } else {
-                2
-            };
-            let bound = if n.to_array()[axis] > 0.0 {
-                boxed.box_max[axis]
-            } else {
-                boxed.box_min[axis]
-            };
-            assert_eq!(p.to_array()[axis], bound);
-        }
-    }
-
-    /// A zero spread draws nothing; the box draws its face within.
-    #[test]
-    fn a_zero_spread_keeps_the_stream() {
-        let emitter = Emitter {
-            life: 1.0,
-            ..Default::default()
-        };
-        let mut live = Live::of(&emitter);
-        let a = Default::default();
-        let mut random = Lcg::default();
-        birth(
-            &emitter,
-            &live,
-            Vec3::ZERO,
-            None,
-            a,
-            Vec3::X,
-            Vec3::Y,
-            false,
-            None,
-            Vec3::ZERO,
-            &Eye::default(),
-            &mut random,
-        );
-        let plain = random.0;
-        live.spawn_spread = (Vec2::new(0.1, 0.1)).to_array();
-        let mut random = Lcg::default();
-        birth(
-            &emitter,
-            &live,
-            Vec3::ZERO,
-            None,
-            a,
-            Vec3::X,
-            Vec3::Y,
-            false,
-            None,
-            Vec3::ZERO,
-            &Eye::default(),
-            &mut random,
-        );
-        let mut stepped = Lcg(plain);
-        stepped.raw();
-        stepped.raw();
-        assert_eq!(random.0, stepped.0);
-    }
-
-    /// With no volume the direction is the node's matrix times z, not normalised: a scaled model's flies the faster.
-    #[test]
-    fn a_scaled_node_scales_the_speed() {
-        let emitter = Emitter {
-            life: 1.0,
-            initial_speed: 2.0,
-            ..Default::default()
-        };
-        let live = Live::of(&emitter);
-        let a = from_scale(Vec3::new(3.0, 3.0, 3.0));
-        let mut random = Lcg::default();
-        let p = birth(
-            &emitter,
-            &live,
-            Vec3::ZERO,
-            None,
-            a,
-            Vec3::X,
-            Vec3::Y,
-            false,
-            None,
-            Vec3::ZERO,
-            &Eye::default(),
-            &mut random,
-        );
-        assert!((p.velocity.z - 6.0).abs() < 1e-5);
-    }
-
     /// A sprite particle's birth from `random`, with the given InitialRotation and its range.
     fn born_with_roll(base: f32, range: f32, random: &mut Lcg) -> Particle {
         let emitter = Emitter {
@@ -1711,21 +1551,7 @@ mod tests {
             initial_rotation_range: range,
             ..Default::default()
         };
-        let live = Live::of(&emitter);
-        birth(
-            &emitter,
-            &live,
-            Vec3::ZERO,
-            None,
-            Default::default(),
-            Vec3::X,
-            Vec3::Y,
-            false,
-            None,
-            Vec3::ZERO,
-            &Eye::default(),
-            random,
-        )
+        spawn(&emitter, &Live::of(&emitter), random)
     }
 
     /// The draws a birth makes before its angle: speed, life, size and spin.
@@ -1774,24 +1600,6 @@ mod tests {
         assert_eq!(none.0, some.0);
     }
 
-    /// Fixture: a sprite particle born at the origin with no volume, spread or aim, from the stream `seed`.
-    fn sprite(emitter: &Emitter, live: &Live, seed: u32) -> Particle {
-        birth(
-            emitter,
-            live,
-            Vec3::ZERO,
-            None,
-            Default::default(),
-            Vec3::X,
-            Vec3::Y,
-            false,
-            None,
-            Vec3::ZERO,
-            &Eye::default(),
-            &mut Lcg(seed),
-        )
-    }
-
     /// `SpawnParticle` 0x005525B0 (0x005525FE-0x0055268B): life + s * range, the bare life where that is 0 or less; the
     /// inverse 1 / life whatever its sign; age 0.
     #[test]
@@ -1801,17 +1609,17 @@ mod tests {
         live.life = 2.0;
         live.life_range = 1.0;
         let mut reference = Lcg(7);
-        let p = sprite(&emitter, &live, 7);
+        let p = spawn(&emitter, &live, &mut Lcg(7));
         assert_eq!(p.inv_life, 1.0 / (2.0 + reference.signed_unit()));
         assert_eq!(p.age, 0.0);
         // A range taking it to 0 or less: the bare life.
         live.life_range = 100.0;
         let seed = (1..1000).find(|&s| 2.0 + Lcg(s).signed_unit() * 100.0 <= 0.0).unwrap();
-        assert_eq!(sprite(&emitter, &live, seed).inv_life, 0.5);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).inv_life, 0.5);
         // A negative bare life keeps its sign.
         live.life = -2.0;
         live.life_range = 0.0;
-        assert_eq!(sprite(&emitter, &live, 7).inv_life, -0.5);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(7)).inv_life, -0.5);
     }
 
     /// `SpawnParticle` 0x005525B0 (0x00552685-0x005526E3): the spin (spin + s * range), then the size (1 + s * scale
@@ -1828,7 +1636,7 @@ mod tests {
         reference.signed_unit();
         let spin = 1.0 + reference.signed_unit() * 0.5;
         let size = 1.0 + reference.signed_unit() * 0.25;
-        let p = sprite(&emitter, &live, 11);
+        let p = spawn(&emitter, &live, &mut Lcg(11));
         assert_eq!(p.spin, spin);
         assert_eq!(p.size, size);
     }
@@ -1848,9 +1656,9 @@ mod tests {
             reference.signed_unit();
         }
         let frame = reference.unit();
-        assert_eq!(sprite(&emitter, &live, 13).frame, frame);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, frame);
         emitter.flipbook_random_start_frame = false;
-        assert_eq!(sprite(&emitter, &live, 13).frame, 0.0);
+        assert_eq!(spawn(&emitter, &live, &mut Lcg(13)).frame, 0.0);
     }
 
     /// `SpawnParticle` 0x005525B0: `Birth` 0x0053F980 draws the speed after the particle's own values (life, spin, size),
@@ -1872,7 +1680,7 @@ mod tests {
         }
         let speed = 2.0 + reference.signed_unit() * 1.0;
         let angle = 1.0 + reference.signed_unit() * 0.5;
-        let p = sprite(&emitter, &live, 17);
+        let p = spawn(&emitter, &live, &mut Lcg(17));
         assert_eq!(p.velocity, Vec3::Z * speed);
         assert_eq!(p.angle, angle);
     }
@@ -1926,10 +1734,7 @@ mod tests {
         let (p, _) = sample_volume(&any_volume(2, true, false, false), &mut on);
         let mut off = Lcg(seed);
         let (q, _) = sample_volume(&any_volume(2, false, false, false), &mut off);
-        let mut three = Lcg(seed);
-        for _ in 0..3 {
-            three.raw();
-        }
+        let mut three = after_draws(seed, 3);
         let mut two = Lcg(seed);
         two.raw();
         two.raw();
@@ -2007,7 +1812,7 @@ mod tests {
 
     /// The generator whose next draw is 0 (the state 0): s is exactly -1.
     fn drawing_zero() -> Lcg {
-        Lcg(before(0))
+        rewound(0, 1)
     }
 
     /// The life is s * LifeRange + Life (0x00552B60-0x00552B86), its inverse stored (0x00552BAB).
@@ -2124,10 +1929,7 @@ mod tests {
     fn the_start_frame_is_a_fourth_draw_only_with_the_flag() {
         let seed = 0x0F0F_0F0F;
         let on = drawn_emitter(true);
-        let mut expect = Lcg(seed);
-        for _ in 0..3 {
-            expect.raw();
-        }
+        let mut expect = after_draws(seed, 3);
         let frame = (f64::from(expect.raw()) * crate::random::UNIT_SCALE) as f32;
         assert_eq!(spawn(&on, &Live::of(&on), &mut Lcg(seed)).frame, frame);
         // 32767 is at most 1.
@@ -2138,10 +1940,7 @@ mod tests {
         let mut random = Lcg(seed);
         assert_eq!(spawn(&off, &Live::of(&off), &mut random).frame, 0.0);
         // Three spawn draws, Birth's speed, InitOrientation's angle: five, the frame's not among them.
-        let mut stepped = Lcg(seed);
-        for _ in 0..5 {
-            stepped.raw();
-        }
+        let mut stepped = after_draws(seed, 5);
         assert_eq!(random.0, stepped.0);
         let mut random = Lcg(seed);
         spawn(&on, &Live::of(&on), &mut random);
@@ -2186,25 +1985,13 @@ mod tests {
         };
         let live = Live::of(&emitter);
         for seed in [7u32, 0x0BAD_F00D, 0x7FFF_FFFF] {
-            let mut expect = Lcg(seed);
-            for _ in 0..4 {
-                expect.raw();
-            }
-            let raw = expect.raw();
-            let s = f64::from((f64::from(raw) * crate::random::SIGNED_UNIT_SCALE - SIGNED_SHIFT) as f32);
+            let s = s_of(after_draws(seed, 4).raw());
             let angle = (s * f64::from(0.75f32) + f64::from(1.25f32)) as f32;
             assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, angle, "the fifth draw");
         }
         // A fifth draw of 0 is s = -1: InitialRotation less the range.
-        let mut seed = before(0);
-        for _ in 0..4 {
-            seed = before(seed);
-        }
-        let mut check = Lcg(seed);
-        for _ in 0..4 {
-            check.raw();
-        }
-        assert_eq!(check.raw(), 0);
+        let seed = rewound(0, 5).0;
+        assert_eq!(after_draws(seed, 4).raw(), 0);
         assert_eq!(spawn(&emitter, &live, &mut Lcg(seed)).angle, 0.5);
     }
 
@@ -2212,10 +1999,7 @@ mod tests {
     #[test]
     fn every_facing_draws_the_angle() {
         let seed = 0x2468_1357;
-        let mut stepped = Lcg(seed);
-        for _ in 0..5 {
-            stepped.raw();
-        }
+        let mut stepped = after_draws(seed, 5);
         for facing in [0u32, 1, 2, 3, 4, 5, 9] {
             let emitter = Emitter {
                 life: 1.0,
@@ -2333,10 +2117,7 @@ mod tests {
         let mut random = Lcg(seed);
         let p = joint(&emitter, None, &mut random);
         assert_eq!((p.angle, p.frame, p.axes), (0.0, 0.0, Axes::default()));
-        let mut stepped = Lcg(seed);
-        for _ in 0..3 {
-            stepped.raw();
-        }
+        let mut stepped = after_draws(seed, 3);
         assert_eq!(random.0, stepped.0);
     }
 }

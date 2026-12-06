@@ -350,3 +350,39 @@ macro_rules! assert_close {
     }};
 }
 pub(crate) use assert_close;
+
+/// A particle at rest at the origin, aged `age`, of inverse life `inv_life`, size 1, its axes the world's.
+pub fn particle(age: f32, inv_life: f32) -> super::particle::Particle {
+    super::particle::Particle {
+        position: Vec3::ZERO,
+        velocity: Vec3::ZERO,
+        body: Vec3::ZERO,
+        falls: None,
+        age,
+        inv_life,
+        size: 1.0,
+        spin: 0.0,
+        angle: 0.0,
+        frame: 0.0,
+        axes: super::orientation::WORLD_AXES,
+    }
+}
+
+/// The generator's state whose next state is `next`: `(next - 0x269EC3)` times the inverse of 0x343FD modulo 2^32 (odd,
+/// so it has one; Newton's iteration finds it).
+pub fn state_before(next: u32) -> u32 {
+    let mut inverse: u32 = 0x343FD;
+    for _ in 0..5 {
+        inverse = inverse.wrapping_mul(2u32.wrapping_sub(0x343FD_u32.wrapping_mul(inverse)));
+    }
+    next.wrapping_sub(0x269EC3).wrapping_mul(inverse)
+}
+
+/// The generator from the state `seed` after `draws` draws.
+pub fn after_draws(seed: u32, draws: usize) -> Lcg {
+    let mut random = Lcg(seed);
+    for _ in 0..draws {
+        random.raw();
+    }
+    random
+}
