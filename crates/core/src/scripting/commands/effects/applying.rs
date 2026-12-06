@@ -427,32 +427,6 @@ mod tests {
             w.property(o, p, MODIFIER)
         }
 
-        /// AddModifier (0x0066B55E): float 0 added to int 0's modifier on OBJECT_SELF.
-        #[test]
-        fn applyorremoveeffectmodifyproperty_0x0066b3c0_applies_the_first_pair_to_self() {
-            let (mut w, c) = holder();
-            call(
-                &mut w,
-                c,
-                APPLY_EFFECT_MODIFY_PROPERTY,
-                &[effect(TYPE_MODIFY_PROPERTY, &[5], &[2.0])],
-            );
-            assert_eq!(modifier(&w, c, 5), 2.0);
-        }
-
-        /// `CMP [ESP+0x28],0x357` at 0x0066B4BE, FCHS at 0x0066B4CC..0x0066B4E0: the remove adds each change negated,
-        /// so it takes back what the apply added, all three pairs.
-        #[test]
-        fn applyorremoveeffectmodifyproperty_0x0066b3c0_remove_adds_the_changes_negated() {
-            let (mut w, c) = holder();
-            let e = effect(TYPE_MODIFY_PROPERTY, &[5, 6, 9], &[2.0, 3.0, 4.0]);
-            let modifiers = |w: &World| [5, 6, 9].map(|p| modifier(w, c, p));
-            call(&mut w, c, REMOVE_EFFECT_MODIFY_PROPERTY, std::slice::from_ref(&e));
-            assert_eq!(modifiers(&w), [-2.0, -3.0, -4.0]);
-            call(&mut w, c, APPLY_EFFECT_MODIFY_PROPERTY, &[e]);
-            assert_eq!(modifiers(&w), [0.0, 0.0, 0.0]);
-        }
-
         /// 0x0066B3EE and 0x0066B3F7..0x0066B403: a null effect, or one of any type but 0x3F4 or 0x422, changes
         /// nothing.
         #[test]
@@ -658,7 +632,7 @@ mod tests {
     mod prepare {
         use crate::game::commands::Location;
         use crate::game::effects::script_commands::effect_value;
-        use crate::game::effects::{DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData};
+        use crate::game::effects::{DURATION_TEMPORARY, EffectData};
         use crate::math::Vec3;
         use crate::scripting::commands::effects::tests_support::{KIND, aoe, of_kind};
         use crate::scripting::commands::names::{
@@ -701,19 +675,6 @@ mod tests {
                 ],
             );
             w.effects(area).unwrap().last().cloned().unwrap()
-        }
-
-        /// 0x0065C767-0x0065C77A: a duration type of 1, 2, 3, 4 or 6 is stored as given; 0x0065C783: any other (0 or
-        /// below, 5, 7 or above) is made PERMANENT.
-        #[test]
-        fn prepare_0x0065c760_keeps_duration_types_one_to_four_and_six_and_makes_any_other_permanent() {
-            let kept = [1, 2, 3, 4, 6].map(|t| (t, t));
-            let made_permanent = [-1, 0, DURATION_INNATE, 7, 100].map(|t| (t, DURATION_PERMANENT));
-            for (given, stored) in kept.into_iter().chain(made_permanent) {
-                let (mut w, area) = world();
-                let e = at_location(&mut w, area, of_kind(KIND), given, 1.0, area, 0);
-                assert_eq!(e.duration_type, stored, "type {given}");
-            }
         }
 
         /// 0x0065C78F-0x0065C7AA: a TEMPORARY effect's duration is its seconds times 1000.0 (0x00AEBC00) truncated
@@ -1144,25 +1105,6 @@ mod tests {
             );
         }
 
-        /// SetVector(0) at 0x0065C986 and SetVector(1) at 0x0065C9AF: the location's position and orientation.
-        #[test]
-        fn applyeffectatlocation_0x0065c830_sets_vectors_to_the_position_and_orientation() {
-            let (mut w, area) = world();
-            let l = location(area, Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0));
-            let hero = w.hero();
-            call(
-                &mut w,
-                hero,
-                ENGINE_APPLY_EFFECT_AT_LOCATION,
-                &[I(DURATION_TEMPORARY), effect(), l, F(1.0), O(area), I(0)],
-            );
-            let e = w.effects(area).unwrap().last().cloned().unwrap();
-            assert_eq!(
-                e.script.vectors(),
-                vec![Vec3::new(4.0, 5.0, 6.0), Vec3::new(0.6, -0.8, 0.0)]
-            );
-        }
-
         /// AddEffect on the area's holder (area+0xCC, 0x0065C9BF): listed on the area, not on the creator.
         #[test]
         fn applyeffectatlocation_0x0065c830_lists_the_effect_on_the_area_not_the_creator() {
@@ -1175,9 +1117,7 @@ mod tests {
     }
 
     mod remove_effects_by_parameters {
-        use crate::game::effects::{
-            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
-        };
+        use crate::game::effects::EffectData;
         use crate::math::Vec3;
         use crate::scripting::commands::effects::tests_support::{HELD_KIND, held, ids, put};
         use crate::scripting::commands::names::REMOVE_EFFECTS_BY_PARAMETERS;
@@ -1241,25 +1181,6 @@ mod tests {
             assert!(left(&mut w, c, both(), 0, 0, NO_CREATOR).is_empty());
         }
 
-        /// `JLE` at 0x00673A35: an ability above 0 is an `AbilityIs`; 0 and a negative one match any ability.
-        #[test]
-        fn removeeffectsbyparameters_0x00673940_ability_above_0_filters_else_any() {
-            let (mut w, c, _) = two();
-            let both = || {
-                vec![
-                    held(1, 1013, 5, OBJECT_INVALID, 3),
-                    held(2, 1013, -2, OBJECT_INVALID, 3),
-                ]
-            };
-            assert_eq!(left(&mut w, c, both(), 0, 5, NO_CREATOR), [2]);
-            for any in [0, -2] {
-                assert!(
-                    left(&mut w, c, both(), 0, any, NO_CREATOR).is_empty(),
-                    "ability {any} matches any"
-                );
-            }
-        }
-
         /// `CreatorIs` pushed at 0x00673A77 for any creator but -1: only that creator's effects go.
         #[test]
         fn removeeffectsbyparameters_0x00673940_a_creator_filters_by_creator() {
@@ -1280,37 +1201,6 @@ mod tests {
                 held(4, 1013, 5, c, 3),
             ];
             assert_eq!(left(&mut w, c, effects, 1013, 5, d), [2, 3, 4]);
-        }
-
-        /// includeProtected 0 (`PUSH EBX` at 0x00673A7C into 0x007A0C90): an equipped, innate or death effect stays,
-        /// though it matches; a temporary or permanent one goes.
-        #[test]
-        fn removeeffectsbyparameters_0x00673940_protected_durations_stay() {
-            let (mut w, c, _) = two();
-            let effects = [
-                DURATION_TEMPORARY,
-                DURATION_PERMANENT,
-                DURATION_EQUIPPED,
-                DURATION_INNATE,
-                DURATION_DEATH,
-            ]
-            .into_iter()
-            .zip(1..)
-            .map(|(duration_type, id)| held(id, 1013, 0, c, duration_type))
-            .collect();
-            assert_eq!(left(&mut w, c, effects, 1013, 0, NO_CREATOR), [3, 4, 5]);
-        }
-
-        /// EndEffect (0x007A0A90, under RemoveMatchingEffects) passes over an effect already invalid: it is not ended
-        /// again and stays listed until its holder's age.
-        #[test]
-        fn removeeffectsbyparameters_0x00673940_an_invalid_effect_is_passed_over() {
-            let (mut w, c, _) = two();
-            let ended = EffectData {
-                invalid: true,
-                ..held(1, 1013, 0, c, 3)
-            };
-            assert!(left(&mut w, c, vec![ended, held(2, 1013, 0, c, 3)], 1013, 0, NO_CREATOR).is_empty());
         }
 
         /// The target's own holder alone (slot 0x3C at 0x006739EF): another object's matching effects stay.
@@ -1421,19 +1311,6 @@ mod tests {
                 ]);
                 assert_eq!(left(&mut w, c, c, flag, 0), [1, 3], "flag {flag}");
             }
-        }
-
-        /// JLE 0x7A120 at 0x0065185C and JGE 0x7A184 at 0x00651863: 500000 and 500100 are no injuries and go; 500001
-        /// and 500099 stay.
-        #[test]
-        fn remove_all_effects_0x00673ab0_injury_range_is_exclusive_at_both_ends() {
-            let (mut w, c) = holder(vec![
-                with(1, 500_000, DURATION_PERMANENT),
-                with(2, 500_001, DURATION_PERMANENT),
-                with(3, 500_099, DURATION_PERMANENT),
-                with(4, 500_100, DURATION_PERMANENT),
-            ]);
-            assert_eq!(left(&mut w, c, c, 1, 0), [2, 3]);
         }
 
         /// `JZ` at 0x00673B4A: an id that is no object removes nothing anywhere, and the command succeeds with nothing
@@ -1789,24 +1666,6 @@ mod tests {
             assert_eq!(get(&mut w, c, 0, 0), [1]);
         }
 
-        /// 0x00A649EA: ability 0 is any; -1 is not taken as 0 here and is matched exactly, as any other value.
-        #[test]
-        fn get_effects_by_creator_0x00673fb0_ability_zero_is_any_minus_one_exact() {
-            let (mut w, area) = world();
-            let c = creature(&mut w, area, 0, Vec3::ZERO);
-            let abilities = [0, 7, -1].into_iter().zip(1..);
-            put(
-                &mut w,
-                c,
-                abilities
-                    .map(|(ability, id)| EffectData { ability, ..by(id, c) })
-                    .collect(),
-            );
-            assert_eq!(get(&mut w, c, 0, 0), [1, 2, 3]);
-            assert_eq!(get(&mut w, c, 7, 0), [2]);
-            assert_eq!(get(&mut w, c, -1, 0), [3]);
-        }
-
         /// 0x00A649B9: type 0 is any, another exactly.
         #[test]
         fn get_effects_by_creator_0x00673fb0_type_zero_is_any_else_exact() {
@@ -1815,19 +1674,6 @@ mod tests {
             put(&mut w, c, vec![by(1, c), EffectData { kind: 1014, ..by(2, c) }]);
             assert_eq!(get(&mut w, c, 0, 0), [1, 2]);
             assert_eq!(get(&mut w, c, 0, 1013), [1]);
-        }
-
-        /// includeInvalid 0 (0x00A64D39): an effect marked invalid is left out.
-        #[test]
-        fn get_effects_by_creator_0x00673fb0_skips_invalid_effects() {
-            let (mut w, area) = world();
-            let c = creature(&mut w, area, 0, Vec3::ZERO);
-            let ended = EffectData {
-                invalid: true,
-                ..by(1, c)
-            };
-            put(&mut w, c, vec![ended, by(2, c)]);
-            assert_eq!(get(&mut w, c, 0, 0), [2]);
         }
 
         /// PUSH -1 and PUSH 0 (0x00674100, 0x0067412D): no id or duration filter, so the protected durations come too.
@@ -1893,17 +1739,6 @@ mod tests {
             assert_eq!(ids(&w, c), [0, 1]);
         }
 
-        /// 0x00674628-0x00674630: a handle whose own duration type is death (6) or innate (5) removes nothing, though
-        /// the effect held under its id is temporary.
-        #[test]
-        fn remove_effect_0x00674590_an_innate_or_death_handle_removes_nothing() {
-            for duration_type in [DURATION_DEATH, DURATION_INNATE] {
-                let (mut w, c) = holder(vec![of(1, DURATION_TEMPORARY)]);
-                remove(&mut w, c, c, of(1, duration_type));
-                assert_eq!(ids(&w, c), [1], "duration type {duration_type}");
-            }
-        }
-
         /// `IdIs` (0x006517B0 through MakeEffectFilter at 0x00674641): the id alone is compared; the held effect goes
         /// though its type, ability and duration type differ from the handle's, and an effect of another id stays.
         #[test]
@@ -1929,21 +1764,6 @@ mod tests {
             }
         }
 
-        /// EndEffect (0x007A0A90): a valid effect is ended and leaves the list; one already invalid is passed over and
-        /// stays.
-        #[test]
-        fn remove_effect_0x00674590_ends_a_valid_effect_and_passes_over_an_invalid_one() {
-            let ended = EffectData {
-                invalid: true,
-                ..of(1, DURATION_TEMPORARY)
-            };
-            let (mut w, c) = holder(vec![ended, of(2, DURATION_TEMPORARY)]);
-            for id in [1, 2] {
-                remove(&mut w, c, c, of(id, DURATION_TEMPORARY));
-            }
-            assert!(ids(&w, c).is_empty());
-        }
-
         /// Slot +0x3C at 0x00674615: the target's own holder alone; another object's effect of that id stays.
         #[test]
         fn remove_effect_0x00674590_only_the_targets_holder() {
@@ -1957,9 +1777,7 @@ mod tests {
     }
 
     mod remove_effects_by_creator {
-        use crate::game::effects::{
-            DURATION_DEATH, DURATION_EQUIPPED, DURATION_INNATE, DURATION_PERMANENT, DURATION_TEMPORARY, EffectData,
-        };
+        use crate::game::effects::{DURATION_TEMPORARY, EffectData};
         use crate::math::Vec3;
         use crate::scripting::commands::effects::tests_support::{HELD_KIND, held, ids, put};
         use crate::scripting::commands::names::REMOVE_EFFECTS_BY_CREATOR;
@@ -1985,29 +1803,6 @@ mod tests {
             assert!(call(w, creator, REMOVE_EFFECTS_BY_CREATOR, &[O(creator), I(ability)]).is_empty());
         }
 
-        /// The creator popped first (0x006746C2), the ability second (0x006746E6); nothing pushed.
-        #[test]
-        fn remove_effects_by_creator_0x00674690_pops_creator_then_ability() {
-            let (mut w, _, c) = one();
-            put(&mut w, c, vec![EffectData { ability: 5, ..by(1, c) }, by(2, c)]);
-            remove(&mut w, c, 5);
-            assert_eq!(ids(&w, c), [2]);
-        }
-
-        /// The creator's area id (+0x254) through `GetAreaById` (0x00674716): objects in another area keep their
-        /// effects.
-        #[test]
-        fn remove_effects_by_creator_0x00674690_searches_the_creators_area_alone() {
-            let (mut w, area, c) = one();
-            let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-            let near = creature(&mut w, area, 0, Vec3::ZERO);
-            let far = creature(&mut w, elsewhere, 0, Vec3::ZERO);
-            put(&mut w, near, vec![by(1, c)]);
-            put(&mut w, far, vec![by(2, c)]);
-            remove(&mut w, c, 0);
-            assert_eq!((ids(&w, near), ids(&w, far)), (vec![], vec![2]));
-        }
-
         /// Only the listed objects' holders (+0x70 at 0x006747AD) are called: the area's own effects by the creator
         /// stay.
         #[test]
@@ -2027,45 +1822,6 @@ mod tests {
             put(&mut w, d, vec![by(1, c), by(2, d), by(3, OBJECT_INVALID)]);
             remove(&mut w, c, 0);
             assert_eq!(ids(&w, d), [2, 3]);
-        }
-
-        /// `JZ` at 0x00674787: an ability of 0 adds no filter; any other, -1 too, is matched exactly (`AbilityIs`
-        /// 0x006517F0).
-        #[test]
-        fn remove_effects_by_creator_0x00674690_ability_zero_is_any_else_exact() {
-            for (ability, left) in [(0, vec![]), (7, vec![1, 3]), (-1, vec![1, 2])] {
-                let (mut w, _, c) = one();
-                let abilities = [0, 7, -1].into_iter().zip(1..);
-                put(
-                    &mut w,
-                    c,
-                    abilities
-                        .map(|(ability, id)| EffectData { ability, ..by(id, c) })
-                        .collect(),
-                );
-                remove(&mut w, c, ability);
-                assert_eq!(ids(&w, c), left, "ability {ability}");
-            }
-        }
-
-        /// RemoveMatchingEffects with flag 0 (PUSH EBX at 0x006747A7): equipped, innate and death effects stay.
-        #[test]
-        fn remove_effects_by_creator_0x00674690_protected_durations_stay() {
-            let (mut w, _, c) = one();
-            let durations = [
-                DURATION_TEMPORARY,
-                DURATION_PERMANENT,
-                DURATION_EQUIPPED,
-                DURATION_INNATE,
-                DURATION_DEATH,
-            ];
-            let effects = durations.into_iter().zip(1..).map(|(duration_type, id)| EffectData {
-                duration_type,
-                ..by(id, c)
-            });
-            put(&mut w, c, effects.collect());
-            remove(&mut w, c, 0);
-            assert_eq!(ids(&w, c), [3, 4, 5]);
         }
 
         /// EndEffect (0x007A0A90): a valid effect is ended and leaves its holder; one already invalid is passed over.

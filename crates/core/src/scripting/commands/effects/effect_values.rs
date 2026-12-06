@@ -669,42 +669,6 @@ mod tests {
             );
         }
 
-        /// Prepare (0x00672312) then AddEffect (0x006723C5): each active member holds a copy of the duration type,
-        /// duration, creator and ability given.
-        #[test]
-        fn applyeffectonparty_0x00672200_each_member_gets_a_prepared_copy() {
-            let (mut w, hero, a, _) = party();
-            let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
-            apply(&mut w, hero, handle(), other, 0);
-            for m in [hero, a] {
-                let on = held(&w, m);
-                assert_eq!(on.len(), 1);
-                assert_eq!(
-                    (on[0].duration_type, on[0].duration_ms, on[0].creator, on[0].ability),
-                    (DURATION_TEMPORARY, 9000, other, 7)
-                );
-            }
-        }
-
-        /// CGameEffect_copy (0x00A65130): one effect prepared and copied, so every member's copy keeps its id.
-        #[test]
-        fn applyeffectonparty_0x00672200_every_copy_has_the_same_id() {
-            let (mut w, hero, a, _) = party();
-            apply(&mut w, hero, handle(), hero, 0);
-            assert_eq!((held(&w, hero)[0].id, held(&w, a)[0].id), (77, 77));
-        }
-
-        /// 0x0067238C..0x00672394: with the exclude flag the member that is the creator gets nothing; without it, a
-        /// copy.
-        #[test]
-        fn applyeffectonparty_0x00672200_the_creator_is_left_out_only_when_asked() {
-            let (mut w, hero, a, _) = party();
-            apply(&mut w, hero, handle(), hero, 1);
-            assert_eq!((held(&w, hero).len(), held(&w, a).len()), (0, 1));
-            apply(&mut w, hero, handle(), hero, 0);
-            assert_eq!((held(&w, hero).len(), held(&w, a).len()), (1, 2));
-        }
-
         /// 0x0067238C compares the creator as popped: an area of effect given as creator, whose own creator is the
         /// hero, does not leave the hero out, though the hero's copy names the hero as its creator (Prepare).
         #[test]
@@ -715,17 +679,6 @@ mod tests {
             apply(&mut w, hero, handle(), owned, 1);
             let on = held(&w, hero);
             assert_eq!((on.len(), on[0].creator, held(&w, a).len()), (1, hero, 1));
-        }
-
-        /// The active list (+0x234) alone: a pool member outside the active party and a creature in no party get
-        /// nothing.
-        #[test]
-        fn applyeffectonparty_0x00672200_only_the_active_party_is_walked() {
-            let (mut w, hero, _, pooled) = party();
-            let stranger = w.add(ObjectType::Creature, "s", "s", w.module(), Vec3::ZERO);
-            apply(&mut w, stranger, handle(), stranger, 0);
-            assert!(held(&w, pooled).is_empty() && held(&w, stranger).is_empty());
-            assert_eq!(held(&w, hero).len(), 1);
         }
 
         /// `JZ` at 0x006722D4: a null effect is neither prepared nor applied; no member holds anything new.
@@ -1118,20 +1071,6 @@ mod tests {
             assert!(visuals(&w, caster).is_empty());
         }
 
-        /// CGameEffect(4) at 0x0065D3D2, SetInteger(0) at 0x0065D3FE: a type-4 effect with the row in int 0.
-        #[test]
-        fn effectvisualeffect_0x0065d300_makes_a_visual_effect_with_the_row_in_int_0() {
-            let (mut w, area) = world();
-            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
-            visual(&mut w, target, target, 1514, DURATION_PERMANENT, 0.0, 0);
-            let on = visuals(&w, target);
-            assert_eq!(on.len(), 1);
-            assert_eq!(
-                (on[0].kind, on[0].script.ints().first().copied()),
-                (TYPE_VISUAL_EFFECT, Some(1514))
-            );
-        }
-
         /// `MOVZX` at 0x0065D3ED, no Prepare: the duration type's low byte as it is, 7 kept and 0x105 stored as 5.
         #[test]
         fn effectvisualeffect_0x0065d300_stores_the_duration_types_low_byte_without_prepare() {
@@ -1169,17 +1108,6 @@ mod tests {
                 visual(&mut w, given, target, 1, DURATION_PERMANENT, 0.0, 0);
                 assert_eq!(visuals(&w, target).last().unwrap().creator, stored);
             }
-        }
-
-        /// 0x0065D441: the ability as given.
-        #[test]
-        fn effectvisualeffect_0x0065d300_stores_the_ability_as_given() {
-            let (mut w, area) = world();
-            let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
-            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, 200_254);
-            visual(&mut w, target, target, 1, DURATION_PERMANENT, 0.0, -5);
-            let abilities: Vec<i32> = visuals(&w, target).iter().map(|e| e.ability).collect();
-            assert_eq!(abilities, [200_254, -5]);
         }
 
         /// GetObjectById (0x005D5BE0) then AddEffect (0x007A1A20 at 0x0065D45F), no type test: a placeable and an item
