@@ -120,15 +120,15 @@ pub enum DrawOn {
 /// 0x007A61FE: 1 the turn and the shot, any other the melee blow).
 const ATTACK_SHOT_CHOICE: i32 = 1;
 /// Sub-action 48's type, the draw or sheathe (`PUSH 0x30` at 0x00742A9E).
-pub const SUBACTION_DRAW_OR_SHEATHE: u32 = 48;
+pub(crate) const SUBACTION_DRAW_OR_SHEATHE: u32 = 48;
 /// Sub-action 21's type, the use itself (`PUSH 0x15` at 0x00745A6C).
-pub const SUBACTION_USE_OBJECT: u32 = 21;
+pub(crate) const SUBACTION_USE_OBJECT: u32 = 21;
 /// Sub-action 12's type, the talk (`PUSH 0xC` at 0x007455F9).
-pub const SUBACTION_TALK: u32 = 12;
+pub(crate) const SUBACTION_TALK: u32 = 12;
 /// Sub-action 53's type, the interaction's sync animation (`PUSH 0x35` at 0x007438F9).
-pub const SUBACTION_INTERACT: u32 = 53;
+pub(crate) const SUBACTION_INTERACT: u32 = 53;
 /// Sub-action 5's type, a PlayAnimation's tree change (`AddSubAction(5, ..)` in `Commands::PlayAnimationStart` 0x00744870).
-pub const SUBACTION_APPLY_TREE: u32 = 5;
+pub(crate) const SUBACTION_APPLY_TREE: u32 = 5;
 /// The keys' drive (16, `CSSubActionHandler::Drive` 0x007A8C20).
 const SUBACTION_DRIVE: u32 = 16;
 /// The weapon set switched (22, added by `SwitchWeaponSetsStart` 0x00743570).
@@ -405,7 +405,7 @@ impl Entry {
     }
 
     /// A step as a start adds most: byte 0, so a soft clear ends its command while it is the front.
-    pub fn giving_way(action: SubAction) -> Self {
+    pub(crate) fn giving_way(action: SubAction) -> Self {
         Self::new(action, false)
     }
 
@@ -571,7 +571,7 @@ impl SubActionList {
     /// for the conjure, 7. The step whose handler runs is the front while it runs (`RunCurrentCommand` 0x0073CB60 takes
     /// it off the list only after `Execute` returns), so a script that step runs is answered with that step's type, not
     /// the type of the one behind it.
-    pub fn front_type(&self) -> Option<u32> {
+    pub(crate) fn front_type(&self) -> Option<u32> {
         match self.running {
             Some(running) => Some(running.number),
             None => self.entries.first().map(|e| e.action.number()),
@@ -580,7 +580,7 @@ impl SubActionList {
 
     /// Whether a soft clear ends the command (`ClearCurrentCommand` 0x0073C730 at 0x0073C76D..0x0073C77F): an empty list
     /// does, and a front step (the running one first) whose byte is clear.
-    pub fn front_gives_way(&self) -> bool {
+    pub(crate) fn front_gives_way(&self) -> bool {
         match self.running {
             Some(running) => !running.uninterruptible,
             None => self.entries.first().is_none_or(|e| !e.uninterruptible),
@@ -615,7 +615,7 @@ impl SubActionList {
     }
 
     /// The front step taken out to run (+8 set to it); none on an empty list.
-    pub fn take_front(&mut self) -> Option<Entry> {
+    pub(crate) fn take_front(&mut self) -> Option<Entry> {
         if self.entries.is_empty() {
             return None;
         }
@@ -629,7 +629,7 @@ impl SubActionList {
     }
 
     /// The run of the step taken out is over (+8 cleared): whether the list was released under it.
-    pub fn end_run(&mut self) -> bool {
+    pub(crate) fn end_run(&mut self) -> bool {
         self.running = None;
         std::mem::take(&mut self.released_under_run)
     }
@@ -682,7 +682,7 @@ impl SubActionList {
     }
 
     /// A use's state handed on to its steps waiting behind the one that ran, which go on from where it left it.
-    pub fn hand_on_use(&mut self, casting: Casting) {
+    pub(crate) fn hand_on_use(&mut self, casting: Casting) {
         for entry in &mut self.entries {
             if let SubAction::Use(step) = &mut entry.action {
                 step.casting = casting;
@@ -891,7 +891,7 @@ fn sheathing_steps(command: &CommandData) -> Vec<Entry> {
 /// `JZ 0x00745606` at 0x00745309), a fly (0x00742C30), a sheathing (0x007429F0), a weapon switch (0x00743570), an
 /// ExecuteEffect (0x00742B70), a drive (0x00745870), an attack (0x00742FD0, at 0x00743006) and a use of an ability
 /// (0x00743F50, its creature cast tested with its caster's death before anything is added).
-pub fn adds_nothing(world: &World, object: u32, command: &CommandData) -> bool {
+pub(crate) fn adds_nothing(world: &World, object: u32, command: &CommandData) -> bool {
     use crate::game::commands::{
         ATTACK, DRIVE, EQUIP_ITEM, EXECUTE_EFFECT, FLY, MOVE_TO_LOCATION, MOVE_TO_OBJECT, MOVE_TO_POINTS,
         START_CONVERSATION, SWITCH_WEAPON_SETS, UNEQUIP_ITEM, USE_ABILITY,

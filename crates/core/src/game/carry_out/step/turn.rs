@@ -37,7 +37,7 @@ use crate::math::Vec3;
 use crate::world::objects::scene;
 
 /// Sub-action 42's type, the turn to a facing (`TurnStart` 0x00742200; a move to a location's last step too).
-pub const SUBACTION_TURN_FACING: u32 = 42;
+pub(crate) const SUBACTION_TURN_FACING: u32 = 42;
 
 /// What a turn turns toward, by its sub-action.
 #[derive(Clone, Copy, Debug, PartialEq)]

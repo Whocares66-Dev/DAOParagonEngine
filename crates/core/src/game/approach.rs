@@ -54,7 +54,7 @@ pub fn fighting(world: &World, object: u32) -> bool {
 /// The approach's standing limit's `quick` (`MoveUpdate` 0x007A9812-0x007A9830): the combat state non-zero ([`fighting`]) and
 /// the creature's byte +0xCFC set (`CMP byte ptr [EDI+0xCFC],0` at 0x007A9822), which the host's gate makes
 /// ([`crate::ai::ai_slice::SliceState::is_flagged`]).
-pub fn quick_stall(world: &World, object: u32) -> bool {
+pub(crate) fn quick_stall(world: &World, object: u32) -> bool {
     fighting(world, object) && world.slice().is_flagged(object)
 }
 
@@ -76,7 +76,7 @@ pub fn is_in_combat(world: &World, object: u32) -> bool {
 /// The exe's arithmetic: the differences are floats (`SUBPS`), their squares summed on the x87 and stored as a float, the root
 /// stored as a float, and `stop_left` taken off it as a float; the sum is kept in `f64` here, which rounds to the same float. A
 /// NaN distance moves nothing (`FCOM` unordered, `TEST AH, 0x41` at 0x007A5184).
-pub fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> bool {
+pub(crate) fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> bool {
     let Some(sent) = sent else {
         return true;
     };
@@ -94,7 +94,7 @@ pub fn goal_moved(sent: Option<Vec2>, here: Vec2, now: Vec2, stop_left: f32) -> 
 /// dev/TURN_BASED.md, "What ends an approach otherwise": `WR_AddCommand` gives the AI's commands 10 s, 5 s or 1 s and
 /// followers' none; counted from the approach's first run, the creature's +0xCEC). With none, nothing but the standing
 /// counter (-4) and the ring (-5) end it. Seen in play: the AI's attacks and abilities ending -10 after 1.00 s.
-pub fn approach_timeout(command: &CommandData) -> Option<f32> {
+pub(crate) fn approach_timeout(command: &CommandData) -> Option<f32> {
     command.floats.get(5).copied().filter(|t| *t > 0.0)
 }
 
@@ -143,7 +143,7 @@ pub fn target_gone(dead: bool, allow_dead: bool, other_area: bool, itself: bool,
 /// and `UseAbilityStart` 0x00743F50 set no float 4 on sub-action 15's data): whether the target, being there, is in
 /// another area than the walker (the area ids compared at 0x007A59F2) or is the walker itself. Either ends the approach
 /// with COMMAND_FAILED_TARGET_DESTROYED (-7), on whichever run finds it.
-pub fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
+pub(crate) fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
     world.place(target).is_some_and(|t| {
         target_gone(
             false,
@@ -160,7 +160,7 @@ pub fn elsewhere_or_itself(world: &World, walker: u32, target: u32) -> bool {
 /// [`crate::ai::move_update::plain_goal`]) about vector 1. Any float 4 but 0 asks the away goal, a NaN too (`FUCOM` unordered,
 /// `TEST AH, 0x44; JP` at 0x007A6D12). A goal found, either way, is vector 1 and sets flag 3 (0x007A6D77, 0x007A6D82); an
 /// away goal not found writes neither and answers 0 (0x007A6D6C).
-pub fn asks_away_goal(away: f32) -> bool {
+pub(crate) fn asks_away_goal(away: f32) -> bool {
     away != 0.0
 }
 
@@ -186,7 +186,7 @@ pub fn in_melee_reach(centre: Vec3, walker: Vec3, spot: Vec3) -> bool {
 /// +0x638 is not 1); a door's walk, and one to an object that is no placeable, ends by the band alone. The door is the
 /// object's `base_type` state, the byte +0x638 the
 /// host sets at the placeable's template load (`GetPlaceableBaseType` 0x0065EFC0, `placeable_types.BaseType`).
-pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
+pub(crate) fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
     let (Some(o), Some(place)) = (world.get(target), world.place(target)) else {
         return false;
     };
@@ -198,7 +198,7 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
 
 /// The milliseconds between `ApproachMelee`'s re-asks of a use spot (its int 3, `PUSH 0x5dc` at 0x007AA71D, 0x007AA846,
 /// 0x007AA8F6 and 0x007AA92D).
-pub const USE_SPOT_RENEW_MS: i32 = 1500;
+pub(crate) const USE_SPOT_RENEW_MS: i32 = 1500;
 
 /// How far a use spot asked again must lie from the walk's (vector 1) to be its new goal, squared and flat: the float 0.01 at
 /// 0x00AF7498, compared at 0x007AA994.
@@ -209,7 +209,7 @@ const USE_SPOT_MOVED_SQUARED: f32 = 0.01;
 /// 0x007AA8EC) below 0 (`JNS` at 0x007AA8EF), or, else, the object moved from where the spot was last asked (`moved`:
 /// [`goal_moved`] of vector 3 to vector 0, 0x007AA919). A re-ask sets int 3 back to 1500 (0x007AA92D); otherwise it keeps
 /// what is left.
-pub fn use_spot_due(renew_ms: &mut i32, ms: i32, moved: impl FnOnce() -> bool) -> bool {
+pub(crate) fn use_spot_due(renew_ms: &mut i32, ms: i32, moved: impl FnOnce() -> bool) -> bool {
     let left = renew_ms.wrapping_sub(ms);
     let due = left < 0 || moved();
     *renew_ms = if due { USE_SPOT_RENEW_MS } else { left };
@@ -219,7 +219,7 @@ pub fn use_spot_due(renew_ms: &mut i32, ms: i32, moved: impl FnOnce() -> bool) -
 /// Whether a use spot asked again (`asked`) is the walk's new goal (0x007AA976..0x007AA9A2): the flat squared distance from
 /// the walk's own (vector 1, `spot`; the differences floats, `SUBPS` at 0x007AA986) above 0.01 (`Vector3::LengthSquared2D`
 /// 0x004EADB0; a NaN is no move, `TEST AH, 0x41`).
-pub fn use_spot_moved(spot: Vec2, asked: Vec2) -> bool {
+pub(crate) fn use_spot_moved(spot: Vec2, asked: Vec2) -> bool {
     (spot - asked).length_squared() > USE_SPOT_MOVED_SQUARED
 }
 
@@ -296,7 +296,7 @@ impl Approach {
 
     /// `TickApproachTimer` (0x006A2D10), `ms` the creature's update's milliseconds: the countdown runs while its flag is set,
     /// a plain 32-bit `SUB` (0x006A2D22) that wraps rather than stops.
-    pub fn tick_approach_timer(&mut self, ms: i32) {
+    pub(crate) fn tick_approach_timer(&mut self, ms: i32) {
         if self.ticking {
             self.countdown_ms = self.countdown_ms.wrapping_sub(ms);
         }
@@ -306,7 +306,7 @@ impl Approach {
     /// call after `UpdateThreatTable`), called where the creature's turn runs that block (`Turn::statue_block`), by the
     /// milliseconds its update is given (`ObjectTimer` +8, [`World::update_ms`], truncated to the integer the timer holds):
     /// `update_ms` is that.
-    pub fn tick_in_update(&mut self, update_ms: f32) {
+    pub(crate) fn tick_in_update(&mut self, update_ms: f32) {
         self.tick_approach_timer(update_ms as i32);
     }
 
@@ -324,7 +324,7 @@ impl Approach {
     /// and a moved target's), taken (cleared) as the update's search block takes it; else whether the goal has moved
     /// ([`goal_moved`]) from where the walk was last sent (vector 3: the goal of a search under way, else of the path walked;
     /// none yet on the first run). `stop_left` is [`goal_moved`]'s.
-    pub fn goal_chosen(&mut self, here: Vec2, goal: Vec2, stop_left: f32) -> bool {
+    pub(crate) fn goal_chosen(&mut self, here: Vec2, goal: Vec2, stop_left: f32) -> bool {
         let sent = self.search.map(|(g, _)| g).or(self.goal);
         std::mem::take(&mut self.regoaled) || goal_moved(sent, here, goal, stop_left)
     }
@@ -336,7 +336,7 @@ impl Approach {
     /// else it chooses the goal (`regoal`, once) and float 2 = most - least. A later run chooses the goal again where the
     /// target has moved from where it was chosen (ApproachGoalMoved 0x007A50F0), keeping float 2. The band test is about the
     /// goal, not the target.
-    pub fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
+    pub(crate) fn ranged_over(&mut self, run: Ranged, regoal: impl FnOnce() -> Vec2) -> bool {
         let Ranged {
             here,
             target,
@@ -373,14 +373,14 @@ impl Approach {
     }
 
     /// Where the walk goes: vector 1, once [`Approach::ranged_over`] has chosen it.
-    pub fn band_goal(&self) -> Option<Vec2> {
+    pub(crate) fn band_goal(&self) -> Option<Vec2> {
         self.band.map(|b| b.goal)
     }
 }
 
 /// The time a melee approach's look-ahead may spend: 0.003 s (the float at 0x00B211B0, `LookAheadApproach`'s fourth argument, the
 /// same budget a path search has).
-pub const LOOK_AHEAD_BUDGET: f32 = 0.003;
+pub(crate) const LOOK_AHEAD_BUDGET: f32 = 0.003;
 
 /// `MovementPath::LookAheadApproach` (0x00A62C90, called only by `ApproachMelee` 0x007AA560 at 0x007AA9FB): a melee approach's path
 /// cut short once a waypoint has a clear line to the target. From the last waypoint down to the next one to walk to (`next`), each
@@ -393,7 +393,7 @@ pub const LOOK_AHEAD_BUDGET: f32 = 0.003;
 /// path was rewritten. A path whose last waypoint is blocked, or with none left to walk to, is left as it is. The exe also leaves a
 /// path whose search is under way (B+0x18 = 2) alone; nothing sets that state in the exe's movement code (see
 /// [`crate::ai::multi_move`]), so it is not asked here.
-pub fn look_ahead_approach(
+pub(crate) fn look_ahead_approach(
     path: &mut Vec<Vec3>,
     next: usize,
     start: Vec3,
@@ -441,24 +441,24 @@ pub fn look_ahead_approach(
 /// settled). The word is the creature's model level of detail when its model was built or it was placed
 /// (`CCCreature::SetupMovementPath` 0x006A2A40 writes the model holder's slot 0x64 there at 0x006A2AB5, called from
 /// `CCCreature::BuildModel` 0x006BDC70 and `CCCreature::SetLocation` 0x006B6BC0), so `level` is that level, 3 the farthest.
-pub fn goal_far_from_camera_focus(level: i32, goal: Vec3, focus: Option<Vec3>) -> bool {
+pub(crate) fn goal_far_from_camera_focus(level: i32, goal: Vec3, focus: Option<Vec3>) -> bool {
     level > 2 && crate::gui::mode_effects::distance_to_focus_2d(goal, focus) > FAR_FROM_FOCUS
 }
 
 /// The distance a goal must be past from the camera's focus, in metres (the double at 0x00B22B10, 29.0, compared at 0x007C4BB2).
-pub const FAR_FROM_FOCUS: f32 = 29.0;
+pub(crate) const FAR_FROM_FOCUS: f32 = 29.0;
 
 /// Whether the move update decides run or walk again (`SetMoving`, 0x007A935F): where the path's next waypoint index is 0, as on
 /// a path given afresh (`fresh_path`), or the controller is not `moving` (`MovementController::IsMoving` 0x00A630E0,
 /// [`crate::ai::movement::movement_controller::MovementController::is_moving`]).
-pub fn decides_run_or_walk(fresh_path: bool, moving: bool) -> bool {
+pub(crate) fn decides_run_or_walk(fresh_path: bool, moving: bool) -> bool {
     fresh_path || !moving
 }
 
 /// RequestPath's time limit for each A* call of its slice, in seconds (0x0073EDEA-0x0073EE44): a factor of 1, or over AI
 /// level 3 `level - 3 + 1.0` (the double at 0x00ADE218) at most 2.0 (the double at 0x00AE7108), times the scale at
 /// 0x00C0C6A0 (1.0; RequestPath alone reads it) and 0.003 (the double at 0x00B1B7E0).
-pub fn search_limit(level: i32) -> f32 {
+pub(crate) fn search_limit(level: i32) -> f32 {
     const SCALE: f32 = 1.0;
     // The double at 0x00B1B7E0.
     const SLICE_S: f32 = 0.003;

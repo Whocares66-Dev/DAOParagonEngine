@@ -305,7 +305,7 @@ impl UseAbility {
     /// The steps the pending step adds once allowed (`UseAbilityPending` 0x007A83F0, the queueing at 0x007A86BD): the
     /// conjure (7) and the use (8), copies of its data, each with byte 1 (`AddSubAction(7, .., 0, 1, 0)` and
     /// `AddSubAction(8, .., 0, 1, 0)`), so a soft clear leaves the use from there on.
-    pub fn queued_by_pending(casting: Casting) -> [Entry; 2] {
+    pub(crate) fn queued_by_pending(casting: Casting) -> [Entry; 2] {
         let entry = |step| Entry::new(SubAction::Use(Box::new(UseAbility { step, casting })), true);
         [entry(UseStep::Conjure), entry(UseStep::Cast)]
     }
@@ -813,7 +813,7 @@ impl Casting {
     /// the aim steps asked where the row's rules column 0xD97C90C5 has bit 0 and the target is seen (`QueueAimFireIfSeen`
     /// 0x007A4DD0, called at 0x007A876F). Done: the start's caller puts the conjure and the use behind it
     /// ([`UseAbility::queued_by_pending`]).
-    pub fn pending_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
+    pub(crate) fn pending_run(&mut self, game: &mut Game<'_>, host: &mut dyn UseHost, object: u32) -> Answer {
         let now = host.now();
         let (ability, target) = (self.ability, self.target);
         if self.aim(game.world).is_none() {
@@ -848,7 +848,7 @@ impl Casting {
     /// conjure of no time is done at once (int 5 of 0, 0x007A6709). Its later ones ask the disabling flags again
     /// (0x007A66DA), hand the conjure's start clip to its loop clip at its time, store the step's progress and are done once
     /// its time is out. The step's length, milliseconds, is written for a save (`SubAction` +0x14).
-    pub fn conjure_run(
+    pub(crate) fn conjure_run(
         &mut self,
         world: &mut World,
         tables: &dyn Data,

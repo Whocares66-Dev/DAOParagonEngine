@@ -10,41 +10,41 @@ use crate::world::World;
 pub mod carry_out;
 
 /// anim_base's `Aim` and `Fire`, the steps 37 of a ranged shot (`0x007A4DD0`, DAOLib src/dao/Animation.cpp).
-pub const AIM: i32 = 249;
+pub(crate) const AIM: i32 = 249;
 pub const FIRE: i32 = 243;
 /// anim_base's `Withdraw`, Fire's `TransitionTo` (Fire 243 -> 248 -> 1, the pause, which loops): the Fire step runs on into it
 /// (`AnimationStepLength`, 0x006957A0: the clip plus what it runs on into, up to the first loop; DAOLib dev/ANIMATION.md and
 /// src/dao/Animation.cpp). Bow: Fire 0.433 s + Withdraw 0.333 s = the 766 ms seen in play.
-pub const WITHDRAW: i32 = 248;
+pub(crate) const WITHDRAW: i32 = 248;
 /// anim_base's `Aim Loop`, Aim's TransitionTo (a loop): what a shot holds through SetAimLoopDuration's wait. Seen in play
 /// (Eluvian's animation.played, a bandit archer at 8 m): Aim 249 at 1.044 for 1.50 s, Aim Loop 242 for 0.30 s, Fire 243 for
 /// 0.43 s, Withdraw 248 for 0.33 s, Pause; the arrow's attack_impact about 0.1 s after Fire begins.
-pub const AIM_LOOP: i32 = 242;
+pub(crate) const AIM_LOOP: i32 = 242;
 
 /// A swing's length when neither the scripts (SetAttackDuration) nor a clip gives one.
-pub const SWING_SECONDS: f32 = 1.5;
+pub(crate) const SWING_SECONDS: f32 = 1.5;
 /// Stand-in, for a clip with no readable event 1: the impact at this fraction of the swing.
-pub const IMPACT_AT: f32 = 0.5;
+pub(crate) const IMPACT_AT: f32 = 0.5;
 /// `COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`.
-pub const NO_SPACE: i32 = -5;
+pub(crate) const NO_SPACE: i32 = -5;
 
 /// The launch height where the shooter has no Prop01 node posed (`Posed::prop01` is the arrow's launch, 0x007E80E0): its
 /// height measured from vanilla's sweep watch (DAOLib #229, hurlock archers: the first rays at z 0.92 to 0.95).
-pub const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
+pub(crate) const ARROW_LAUNCH_HEIGHT: f32 = 0.95;
 
 /// The aim's widest angle between the shooter's facing and its target, in degrees (0x00B2117C).
 const AIM_CONE: f32 = 67.5;
 
 /// anim_combat's Attack v1 and Miss v1: the swings an attack plays, for a hit and a miss.
-pub const ATTACK_SWING: i32 = 107;
+pub(crate) const ATTACK_SWING: i32 = 107;
 
 /// What `CombatAnimTable::PickNonRepeating` (0x00A3AFE0) answers for a key with no rows, no list or an empty one: the exe's
 /// own 0 (`XOR EAX, EAX` at 0x00A3B0C6), not a value read from the table. The swing takes it as a row of the table, as it
 /// does every answer (0x007A8A47).
-pub const NO_LIST_ANSWER: i32 = 0;
+pub(crate) const NO_LIST_ANSWER: i32 = 0;
 
 /// The table `CombatAnimTable::Load` is given for the swings (`CSSubActionHandler::Initialize`: `push 0x68`).
-pub const SWING_TABLE: i32 = 104;
+pub(crate) const SWING_TABLE: i32 = 104;
 
 /// What every step of an attack reads of its command, as `Commands::AttackStart` (0x00742FD0) set it on each sub-action's
 /// data: the target (object 0 of each), the approach chosen once (0x00743057: the ranged one's range, sub-action 15's float
@@ -136,7 +136,7 @@ pub struct Shot {
 
 /// Where a creature holds its arrow when its `Prop01` is not posed (the arrow's place until its hold node is drawn, and its
 /// launch's): [`ARROW_LAUNCH_HEIGHT`] above where it stands.
-pub fn launch_place(o: &crate::world::state::object::place::Place) -> Vec3 {
+pub(crate) fn launch_place(o: &crate::world::state::object::place::Place) -> Vec3 {
     o.position + Vec3::Z * ARROW_LAUNCH_HEIGHT
 }
 
@@ -144,7 +144,7 @@ pub fn launch_place(o: &crate::world::state::object::place::Place) -> Vec3 {
 /// it made unit by `Vector3::Normalized` (0x00451A30, so no way is (1, 0, 0)), its angle with the creature's orientation
 /// vector (+0x130, as it stands: three components, not a facing angle) by `Vector3::AngleBetweenUnitDegrees`
 /// (0x004D4BF0), past it over [`AIM_CONE`] (`67.5 < angle`).
-pub fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
+pub(crate) fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
     orientation.angle_between_unit_degrees(to.normalized()) > AIM_CONE
 }
 
@@ -156,7 +156,7 @@ pub fn past_aim_cone(orientation: Vec3, to: Vec3) -> bool {
 /// The line of sight is `sees`, asked only of a target that exists; of a point (`Combat::LineOfSightToPoint` 0x0067C700, called
 /// at 0x007A252D with ignore id -1) it is `sees_point` over [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray), and a shooter in no area fails it (0x0067C713),
 /// before the cone (0x007A2537), which is measured from `orientation`, the shooter's orientation vector (+0x130).
-pub fn aim_wait_failure(
+pub(crate) fn aim_wait_failure(
     world: &World,
     shooter: u32,
     target: u32,
@@ -226,7 +226,7 @@ pub struct ShotPlan {
 /// float 3 only above 0 (`FCOMP` with 0 at 0x007A4485, `JNZ` at 0x007A4490): the step's length over it (`FIDIV` at
 /// 0x007A44A3), the attack time. Else the step is the clip's own length at speed 1, so a creature with no Aim clip spends
 /// no time on it, whatever time the scripts set.
-pub fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
+pub(crate) fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
     let d = crate::ai::movement::ms_seconds(attack_duration_ms);
     match (attack_duration_ms > 0).then(|| aim_length / d) {
         Some(s) if s > 0.0 => (d, s),
@@ -244,7 +244,7 @@ pub fn aim_step(aim_length: f32, attack_duration_ms: i32) -> (f32, f32) {
 /// (0x007E6F70, 0x007E90B0; DAOLib dev/COMBAT.md, "An arrow's flight"). What follows the aim: its loop through the wait, Fire, and Fire's Withdraw, the loop and the Withdraw each
 /// a clip's TransitionTo (the animation set's, at 3.0: [`Blend::Transition`]), Fire the step's own play
 /// ([`Blend::Usual`]).
-pub fn plan_shot(
+pub(crate) fn plan_shot(
     now: f32,
     attack_duration_ms: i32,
     aim_loop_ms: i32,

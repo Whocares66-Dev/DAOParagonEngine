@@ -91,7 +91,7 @@ impl Search {
     /// 0x006A9430, which clears the path and asks `MovementController::RequestStop` 0x00A63AC0 only when its argument is set):
     /// whether the controller's stop is asked. Only for a walk not yet begun; one under way keeps its movement state and its
     /// held waypoint.
-    pub fn asks_stop(self) -> bool {
+    pub(crate) fn asks_stop(self) -> bool {
         self == Search::First
     }
 }

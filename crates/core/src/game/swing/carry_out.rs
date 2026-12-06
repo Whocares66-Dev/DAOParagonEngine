@@ -137,7 +137,7 @@ impl StrikeKind {
 
     /// The step's byte, which keeps it from a soft clear (`AttackPrepare` 0x007A6150: `AddSubAction(1, .., 0, 1, 0)` and
     /// `AddSubAction(0xD, .., 0, 1, 0)`, `AddSubAction(2, .., 0, 0, 0)`).
-    pub fn uninterruptible(self) -> bool {
+    pub(crate) fn uninterruptible(self) -> bool {
         self != Self::Shot
     }
 }
@@ -155,7 +155,7 @@ impl AttackApproach {
 
 /// The steps `Commands::AttackStart` (0x00742FD0) adds for its order: the approach (4 or 15) with its timeout the
 /// command's float 5, and the preparation (50), each with byte 0 (`PUSH 0` at 0x00743134, 0x007431D4, 0x0074322B).
-pub fn attack_steps(order: AttackOrder, timeout: Option<f32>, now: f32) -> Vec<Entry> {
+pub(crate) fn attack_steps(order: AttackOrder, timeout: Option<f32>, now: f32) -> Vec<Entry> {
     vec![
         Entry::giving_way(SubAction::AttackApproach(Box::new(AttackApproach {
             order,
@@ -301,7 +301,7 @@ pub fn approach_run(
 /// weapon's attack (its int 1, the start's choice), the turn and the shot (39 and 2); for a melee attacker with
 /// `HasTurnAttacks` and its target 45 to 135 degrees off its facing now, the side turn attack alone (13, 0x007A62C4); else
 /// the turn and the swing (39 and 1). Done.
-pub fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
+pub(crate) fn prepare_run(f: &mut Functions<'_>, host: &mut dyn AttackHost, object: u32, order: AttackOrder) -> Answer {
     let target = order.target;
     if f.game.world.get(target).is_none() || f.game.world.is_dead(target) {
         return fail(host, object, crate::game::combat::attack::TARGET_DESTROYED);
@@ -377,7 +377,7 @@ pub fn turn_run(
 /// One run of the blow's step: its first sets it up (COMMAND_PENDING asked of the scripts, or the command's forced
 /// result taken, then the swing's clip, the shot's plan or the side clip), its later ones carry it on until its time is
 /// out. Its length, milliseconds, is written for a save (`SubAction` +0x14).
-pub fn strike_run(
+pub(crate) fn strike_run(
     f: &mut Functions<'_>,
     host: &mut dyn AttackHost,
     object: u32,

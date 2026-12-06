@@ -20,9 +20,9 @@ pub const CAST_SECONDS: f32 = 1.707;
 /// 0x00547261, starting at -1.0 and stopping at the first answer other than -1.0). The arcane horror's Cast Area (247,
 /// `c_rah.a_end` 2.267 s) runs on into Cast Area end (291), which its trees lack: 2267 - 1000 = 1267, so its casts last
 /// 1014 ms, as vanilla's 1.05 to 1.15 s with the step's lag (#213).
-pub const MISSING_NODE_MS: i32 = -1000;
+pub(crate) const MISSING_NODE_MS: i32 = -1000;
 /// The height above the feet a projectile flies at (not read).
-pub const PROJECTILE_HEIGHT: f32 = 1.4;
+pub(crate) const PROJECTILE_HEIGHT: f32 = 1.4;
 
 /// How long a cast's sub-action 37 lasts (flag 3 set by sub-action 8, 0x007A767F), in seconds: `L - L * 20 / 100` integer
 /// milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), `L` the cast row's [`crate::animation::animation_step_length`].
@@ -65,7 +65,7 @@ impl Impacts {
     }
 
     /// Every impact `lost` seconds later (a creature out of the scene did not run its animation).
-    pub fn postpone(&mut self, lost: f32) {
+    pub(crate) fn postpone(&mut self, lost: f32) {
         for at in &mut self.at[..usize::from(self.len)] {
             *at += lost;
         }
@@ -78,7 +78,7 @@ impl Impacts {
 }
 
 /// The cast clip that follows a cast (the clip's TransitionTo: cast-end 290 and 291 after the direct and the area cast), or 0.
-pub fn cast_end_row(cast_anim: i32) -> i32 {
+pub(crate) fn cast_end_row(cast_anim: i32) -> i32 {
     match cast_anim {
         246 => 290,
         247 => 291,
@@ -99,7 +99,7 @@ pub fn impact_event(flight: bool, events: [Option<f32>; 3]) -> Option<f32> {
 /// The impacts of a cast begun at `now` whose command lasts `seconds`: a clip of the creature's own trees with no projectile
 /// raises each of its event 7s (`own`, seconds into the clip; #304: Assault's four), else one at the clip's event (`at`) or at
 /// a fraction of the cast.
-pub fn cast_impacts(own: Option<&[f32]>, flight: bool, events: [Option<f32>; 3], now: f32, seconds: f32) -> Impacts {
+pub(crate) fn cast_impacts(own: Option<&[f32]>, flight: bool, events: [Option<f32>; 3], now: f32, seconds: f32) -> Impacts {
     match own {
         Some(own) if !flight && events[1].is_none() && !own.is_empty() => Impacts::at(own.iter().map(|t| now + t)),
         _ => Impacts::at([now + impact_event(flight, events).unwrap_or(seconds * IMPACT_AT)]),
@@ -123,7 +123,7 @@ pub struct AimedPlan {
 
 /// The plan of an aimed ability begun at `now`: the Aim step's seconds (`aim_length`, [`crate::game::swing::aim_step`]), the wait, and Fire's and Withdraw's lengths (none: no
 /// clip; a Withdraw counts only with a Fire), whether the creature has the aim's loop clip.
-pub fn plan_aimed(
+pub(crate) fn plan_aimed(
     now: f32,
     aim_length: f32,
     wait: f32,
@@ -149,14 +149,14 @@ pub fn plan_aimed(
 
 /// The crust hook a projectile's aim falls back to when the target's model lacks the projectile's own (`GetTargetHookNode`
 /// 0x007E6F00 stores it at 0x007E6F4A and looks again, 0x007E6F59): CrustHook1.
-pub const FALLBACK_TARGET_HOOK: u32 = 1;
+pub(crate) const FALLBACK_TARGET_HOOK: u32 = 1;
 
 /// The node of its target a projectile aims at (`CProjectile::GetTargetHookNode` 0x007E6F00): the target's crust node of the
 /// projectile's own hook (`hook`, +0x4A8, 0x007E6F38), where the host last posed it. A model without that hook makes the
 /// projectile's hook [`FALLBACK_TARGET_HOOK`] for good (0x007E6F4A), found or not, and that node is the answer (0x007E6F5D),
 /// so later reads ask hook 1 first. None, the hook left as it was, where the target is gone (0x007E6F1A) or has no model
 /// (0x007E6F29, 0x007E6F34): Paragon's is a target the host has posed no node of.
-pub fn get_target_hook_node(world: &World, target: u32, hook: &mut u32) -> Option<Vec3> {
+pub(crate) fn get_target_hook_node(world: &World, target: u32, hook: &mut u32) -> Option<Vec3> {
     let nodes = &world.model_state(target)?.posed.crust_nodes;
     if nodes.is_empty() {
         return None;
@@ -182,7 +182,7 @@ pub fn get_target_hook_node(world: &World, target: u32, hook: &mut u32) -> Optio
 /// The node's place is its transform of the origin made a point by `NormalizedW` (0x007E715C to 0x007E7185): the host
 /// already writes the nodes as world places. The fourth float the exe copies with the target's position (the MOVAPS at
 /// 0x007E71AA) has no part in a `Vec3`: every caller reads x, y and z.
-pub fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) -> Vec3 {
+pub(crate) fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) -> Vec3 {
     if target == crate::scripting::value::OBJECT_INVALID {
         return point;
     }
@@ -194,7 +194,7 @@ pub fn get_destination(world: &World, target: u32, hook: &mut u32, point: Vec3) 
 
 /// The conjure's loop clip takes over from its start at this time: only where both clips exist and the start is shorter than
 /// the conjure (`start`, the start clip's length; `looped` whether the loop clip is there).
-pub fn conjure_loop_from(now: f32, seconds: f32, start: Option<f32>, looped: bool) -> Option<f32> {
+pub(crate) fn conjure_loop_from(now: f32, seconds: f32, start: Option<f32>, looped: bool) -> Option<f32> {
     match (start, looped) {
         (Some(length), true) if length < seconds => Some(now + length),
         _ => None,
@@ -282,7 +282,7 @@ impl World {
     }
 
     /// [`World::progress`], to change it.
-    pub fn progress_mut(&mut self, id: u32) -> Option<&mut SubActionProgress> {
+    pub(crate) fn progress_mut(&mut self, id: u32) -> Option<&mut SubActionProgress> {
         let entity = self.entity_of(id)?;
         self.ecs_mut()
             .get_mut::<SubActionProgress>(entity)
@@ -293,7 +293,7 @@ impl World {
 /// `CSSubActionHandler::Execute` (0x007A7300) before a sub-action's step on a creature: its progress record taken or held
 /// ([`SubActionProgress::begin`]). `time_spent` is the sub-action's own (record +0xC); the host calls it as each sub-action of a
 /// cast starts, with 0. A creature that is gone has no record (the handler's `GetOrCreateSubActionProgress` answers a creature's).
-pub fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent: i32) {
+pub(crate) fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent: i32) {
     if let Some(o) = world.progress_mut(creature) {
         o.begin(kind, time_spent);
     }
@@ -301,14 +301,14 @@ pub fn sub_action_begin(world: &mut World, creature: u32, kind: u32, time_spent:
 
 /// `Execute` after a step ([`SubActionProgress::end`]): the handler's answer `result` (0 going on, 1 done, anything else a
 /// failure) stored for the kinds that keep a bar.
-pub fn sub_action_end(world: &mut World, creature: u32, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
+pub(crate) fn sub_action_end(world: &mut World, creature: u32, kind: u32, spent_ms: i32, length_ms: i32, result: i32) {
     if let Some(o) = world.progress_mut(creature) {
         o.end(kind, spent_ms, length_ms, result);
     }
 }
 
 /// `UseAbilityPending` (0x007A83F0) done on a creature: its progress record cleared ([`SubActionProgress::clear`]).
-pub fn sub_action_pending_done(world: &mut World, creature: u32) {
+pub(crate) fn sub_action_pending_done(world: &mut World, creature: u32) {
     if let Some(o) = world.progress_mut(creature) {
         o.clear();
     }
@@ -345,7 +345,7 @@ impl ActionBarSent {
 
 /// Whether a creature gets an action-bar floaty (`CCCreature::UpdateInteractionMarker` 0x006A52C0, past its stats part): its
 /// progress value is not 0 or its held byte is set. Once made the floaty stays until the creature goes (`~CCCreature` 0x006BB4B5).
-pub fn wants_action_bar(progress: &SubActionProgress) -> bool {
+pub(crate) fn wants_action_bar(progress: &SubActionProgress) -> bool {
     progress.value != 0.0 || progress.held
 }
 

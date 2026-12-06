@@ -42,7 +42,7 @@ use crate::{
 };
 
 /// The least reach of a conversation's walk to an object with no interaction radius ([`talk_approach`]: max(3, PerSpace + 1)).
-pub const TALK_REACH: f32 = 3.0;
+pub(crate) const TALK_REACH: f32 = 3.0;
 
 /// What a conversation's start walks before it speaks (`Commands::StartConversationStart` 0x007452A0).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,7 +62,7 @@ pub enum TalkApproach {
 /// [`TalkApproach`] from the target's interaction radius (`GetInteractionRadius` 0x006953D0), the speaker's PerSpace, the
 /// target's place and facing (its orientation vector as it stands, +0x130..+0x138, normalised here as the exe does it at
 /// 0x00745414), and the speaker's place. The distances compared are squared and in 3D.
-pub fn talk_approach(radius: f32, personal_space: f32, target: Vec3, facing: Vec3, speaker: Vec3) -> TalkApproach {
+pub(crate) fn talk_approach(radius: f32, personal_space: f32, target: Vec3, facing: Vec3, speaker: Vec3) -> TalkApproach {
     // 0x00745357 `call GetInteractionRadius`; 0x00745368 `test ah, 0x44; jp radius_branch`: a radius of 0 follows.
     // 0x0074537A `fld [0x00b0f268]` (1.0) `fadd` PerSpace (+0x7B0 -> +0x60); 0x00745386 `fld double [0x00af0c38]` (3.0),
     // `fcom`, 0x00745392 `test ah, 0x41`: the larger is float 0.
@@ -93,7 +93,7 @@ pub fn talk_approach(radius: f32, personal_space: f32, target: Vec3, facing: Vec
 /// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), first step: the target must exist and be alive (else -1, the command
 /// fails); the step sets flag 0 and answers 0, so the command waits one step before it speaks. True where it must wait now
 /// (`started` is the sub-action's flag 0, set here).
-pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool, i32> {
+pub(crate) fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool, i32> {
     if world.get(target).is_none() || world.is_dead(target) {
         return Err(crate::game::combat::attack::FAILED);
     }
@@ -102,7 +102,7 @@ pub fn talk_waits(world: &World, target: u32, started: &mut bool) -> Result<bool
 
 /// script.ldf's `EVENT_TYPE_DIALOGUE`, the type `CSSubActionHandler::Talk` (0x007A3700) gives its event (`MOV dword ptr
 /// [EAX+0x20],0x12` at 0x007A37C0).
-pub const EVENT_TYPE_DIALOGUE: i32 = 18;
+pub(crate) const EVENT_TYPE_DIALOGUE: i32 = 18;
 
 /// `CSSubActionHandler::Talk` (sub-action 12, 0x007A3700), second step: EVENT_TYPE_DIALOGUE run on the target's script. The
 /// event is built on a copy of the sub-action's data (`CScriptEvent::CScriptEvent` 0x0069BB30 over `CDataArrays_copy`
@@ -115,7 +115,7 @@ pub const EVENT_TYPE_DIALOGUE: i32 = 18;
 /// `JZ`/`JNZ 0x007a37f8` at 0x007A3741 and 0x007A3750) and nothing is said. Answers the status. The data's flag 0, set by the first step
 /// ([`talk_waits`]), is not kept: an event's flags are read by no script command. Nor are the data's two vector lists (+0x18,
 /// +0x1C), which the copy takes too: a start-conversation command has none (its constructor sets object 0 and string 0 alone).
-pub fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: &CommandData) -> i32 {
+pub(crate) fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: &CommandData) -> i32 {
     if game.world.get(target).is_none() || game.world.is_dead(target) {
         return crate::game::combat::attack::FAILED;
     }
@@ -131,17 +131,17 @@ pub fn speak_to(game: &mut Game<'_>, target: u32, speaker: u32, command: &Comman
 }
 
 /// `s_flyMaxDistance` (0x00C0F6AC, a float in the exe's data: 30.0): the furthest `Fly` (sub-action 47) goes.
-pub const FLY_MAX_DISTANCE: f32 = 30.0;
+pub(crate) const FLY_MAX_DISTANCE: f32 = 30.0;
 /// `s_flyTurnMaxDistance` (0x00C0F6A8: 15.0): within it the clip is the turn's (251), else the flight's (252).
-pub const FLY_TURN_MAX_DISTANCE: f32 = 15.0;
+pub(crate) const FLY_TURN_MAX_DISTANCE: f32 = 15.0;
 /// `s_flySmallTurnMaxDegrees` (0x00C0F6B4: 45.0) and `s_flyMediumTurnMaxDegrees` (0x00C0F6B8: 120.0): where the turn clips change.
-pub const FLY_SMALL_TURN_DEGREES: f32 = 45.0;
-pub const FLY_MEDIUM_TURN_DEGREES: f32 = 120.0;
+pub(crate) const FLY_SMALL_TURN_DEGREES: f32 = 45.0;
+pub(crate) const FLY_MEDIUM_TURN_DEGREES: f32 = 120.0;
 /// `s_flyDefaultEventFraction` (0x00C0F6B0: 0.7): where in the clip the flight's impact falls when it has no event 36.
-pub const FLY_DEFAULT_EVENT_FRACTION: f32 = 0.7;
+pub(crate) const FLY_DEFAULT_EVENT_FRACTION: f32 = 0.7;
 /// The clips `Fly` plays: 252 (flight), 251 (turn in place), and the turns by angle.
-pub const FLY_CLIP: i32 = 0xFC;
-pub const FLY_TURN_CLIP: i32 = 0xFB;
+pub(crate) const FLY_CLIP: i32 = 0xFC;
+pub(crate) const FLY_TURN_CLIP: i32 = 0xFB;
 
 /// What a flight clip's events say (`AnimBase::ClipEventsEntry::GetEventTimeMs`, events 35 and 36), in milliseconds, -1 for none, and
 /// the clip's length.
@@ -239,7 +239,7 @@ pub fn fly(
 
 /// The answer `CSSubActionHandler::Fly` gives an owner that is not a creature (slot 0x10's cast null, 0x007A2BA3): `OR EAX, -1`
 /// at 0x007A3075.
-pub const FLY_NOT_A_CREATURE: i32 = -1;
+pub(crate) const FLY_NOT_A_CREATURE: i32 = -1;
 
 /// `CSSubActionHandler::Fly` (sub-action 47, 0x007A2B60) of `creature` toward `place`, the command's location as `FlyStart`
 /// (0x00742C30) copies it into the sub-action: vector 0 the point, vector 1 the orientation ([`Location::vector`](crate::game::commands::Location::vector)). A creature
@@ -256,7 +256,7 @@ pub const FLY_NOT_A_CREATURE: i32 = -1;
 ///   position to the point;
 /// - `personal_space`, the creature's slot 0x9C (`CCCreature::PersonalSpace` 0x006A21A0), and the clips (`has_clip`,
 ///   `clip_events`), the host's.
-pub fn fly_at(
+pub(crate) fn fly_at(
     world: &World,
     creature: u32,
     place: &crate::game::commands::Location,
@@ -296,7 +296,7 @@ pub fn fly_at(
 }
 
 /// `COMMAND_FAILED_INVALID_DATA`: the use's target gone or dead (0x007A78F0: `007a7be4 MOV EAX,0xfffffffd`).
-pub const USE_INVALID_DATA: i32 = -3;
+pub(crate) const USE_INVALID_DATA: i32 = -3;
 
 /// The head of `CSSubActionHandler::UseObject` (sub-action 21, 0x007A78F0), before the body bag's fill: the target gone, or the
 /// user (-3, COMMAND_FAILED_INVALID_DATA: `007a7948 TEST EDI,EDI / JZ 0x007a7be4`, `007a7961 TEST ESI,ESI / JZ 0x007a7be4`); a
@@ -305,7 +305,7 @@ pub const USE_INVALID_DATA: i32 = -3;
 /// JNZ 0x007a7be4`: a corpse's bag); `sees` false (`Combat::LineOfSight(user, target)`, `007a79bc CALL 0x0067c750 / TEST AL,AL /
 /// JNZ 0x007a79e0`, else `OR EAX,0xffffffff`; the host's ray) -1. Then a target that is not a placeable (`007a79e0 CMP byte ptr
 /// [EBX+0x14],0xa / JNZ 0x007a7bca`, the answer 1) is done with no event: `Ok(false)`. `Ok(true)` goes on to [`use_object`].
-pub fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bool, i32> {
+pub(crate) fn use_check(world: &World, target: u32, user: u32, sees: bool) -> Result<bool, i32> {
     let (Some(t), Some(_)) = (world.get(target), world.get(user)) else {
         return Err(USE_INVALID_DATA);
     };
@@ -374,7 +374,7 @@ const USE: i32 = 14;
 
 /// The status of a move or a jump with no target to go to: CommandMoveToObject's start (0x00746F00) with an id that names no object
 /// adds no sub-action, and a command with none ends in success (DAOLib dev/script_commands/commands.md); the others fail.
-pub fn no_target_status(kind: i32) -> i32 {
+pub(crate) fn no_target_status(kind: i32) -> i32 {
     if kind == MOVE_TO_OBJECT {
         SUCCESSFUL
     } else {
@@ -385,13 +385,13 @@ pub fn no_target_status(kind: i32) -> i32 {
 /// Whether a move to an object that is no placeable searches for its way at its start: unless the creature is in range already or
 /// flees (0x007A5450's straight walk: the goal's RequestPath answers 1 at once). Its approach (sub-action 15, `MoveToObjectStart`
 /// 0x00746F00; a placeable's is sub-action 4, the use spot's walk) runs the move update 0x007A9130 from its first run (0x007AA200).
-pub fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
+pub(crate) fn approach_searches(flees: bool, here: Vec2, there: Vec2, range: f32, least: f32) -> bool {
     !flees && !melee_ring::within_band(here, there, range, least)
 }
 
 /// A jump's reach, GetSafeLocation's largest radius: `CSSubActionHandler::JumpToLocation` 0x007A4100's 20 m (the float at
 /// 0xAE72FC), JumpToObject's 5 m (0xAE7308, pushed at 0x007A3F29; DAOLib dev/PATHFINDING.md, "B. CommandJumpToObject").
-pub fn jump_reach(kind: i32) -> f32 {
+pub(crate) fn jump_reach(kind: i32) -> f32 {
     if kind == JUMP_TO_LOCATION {
         JUMP_TO_LOCATION_REACH
     } else {
@@ -408,13 +408,13 @@ const JUMP_TO_OBJECT_REACH: f32 = 5.0;
 /// Whether a jump's safe spot must be reachable: a jump to a location asks its command's flag 0 (0x007A4166, kept 0x007A4178,
 /// pushed 0x007A4272..0x007A427D), which CommandJumpToLocation sets (0x00670010); a jump to an object asks 0 (`push 0` at
 /// 0x007A3F20). DAOLib PATHFINDING.md a91beef.
-pub fn jump_reachable(command: &CommandData) -> bool {
+pub(crate) fn jump_reachable(command: &CommandData) -> bool {
     command.kind == JUMP_TO_LOCATION && command.flag(0)
 }
 
 /// A turn to a facing: the way it turns to, CommandTurn's vector 0 (0x0066E9D0 builds (-sin a, -cos a) of the script facing,
 /// [`crate::game::commands::command_turn`]), as `TurnToward` (0x007A51F0) takes it; the zero vector where the command has none.
-pub fn turn_to(command: &CommandData) -> Vec3 {
+pub(crate) fn turn_to(command: &CommandData) -> Vec3 {
     command.vectors.first().copied().unwrap_or_default()
 }
 
@@ -432,7 +432,7 @@ pub fn parse_move(spec: &str) -> Option<(&str, f32, f32)> {
 }
 
 /// The CommandMoveToLocation PARAGON_MOVE gives the creature, for trying moves where no script asks for one.
-pub fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
+pub(crate) fn test_move_command(area: u32, x: f32, y: f32) -> CommandData {
     CommandData {
         kind: MOVE_TO_LOCATION,
         ints: vec![0, 0],

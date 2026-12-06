@@ -33,7 +33,7 @@ const SAME_SPOT: f32 = 1e-6;
 /// The angle step of the fan for a mover of personal space `space` fleeing to `away` metres (0x007A5575..0x007A561F): the
 /// quotient cut toward zero by `_ftol2_sse` (0x008E34F0), whose answer for one past the 32-bit range (a script's `away` near
 /// 0) is 0x80000000, so that the step is then the least (0x007A55CB), not the most.
-pub fn fan_step(space: f32, away: f32) -> i32 {
+pub(crate) fn fan_step(space: f32, away: f32) -> i32 {
     // `away` times 1.26 kept as a double (`FSTP double` at 0x007A558C), the space times 360.0 divided by it.
     let v = crate::gui::panels::messages::int(f64::from(space) * 360.0 / (f64::from(away) * ARC));
     v.clamp(STEP_MIN, STEP_MAX)
@@ -46,7 +46,7 @@ pub fn fan_step(space: f32, away: f32) -> i32 {
 ///
 /// Left: the compare at 0x007A54B7 takes an unordered squared offset to the spin too (`TEST AH, 0x41`); a place that is
 /// not a number is none the game gives a creature, so only the ordered compare is here.
-pub fn flee_goal(
+pub(crate) fn flee_goal(
     mover: Vec2,
     target: Vec2,
     away: f32,
@@ -102,7 +102,7 @@ pub fn flee_goal(
 
 /// `CSSubActionHandler::ChooseAwayGoal` (0x007A5450) whole: [`flee_goal`]'s point with its z the area's ground height
 /// there (`CCArea::GroundHeight` 0x00685430 at 0x007A595D, `ground` here), or None (the answer 0) with no goal written.
-pub fn choose_away_goal(
+pub(crate) fn choose_away_goal(
     mover: Vec2,
     target: Vec2,
     away: f32,
