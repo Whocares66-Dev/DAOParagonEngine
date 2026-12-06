@@ -38,10 +38,10 @@ pub const LONGEST_ELAPSED: f32 = 1.0;
 /// trigger reports advance on these substeps alone: at more than 30 frames a second a substep comes on some frames and
 /// not others, at fewer they run slow.
 ///
-/// INFERRED (#169): how PhysX 2.8.1 (a DLL the exe only loads) cuts the time under `NX_TIMESTEP_FIXED` is its
-/// documentation's, not read: the time handed in is added to what was left, as many whole substeps as there are, up to
-/// `maxIter`, are taken, and a substep's fraction is carried to the next call; the whole substeps past `maxIter` are
-/// taken to be dropped.
+/// INFERRED (#169): how PhysX 2.8.1 (a DLL the exe only loads, outside the decompile) cuts the time under
+/// `NX_TIMESTEP_FIXED` is taken from its documentation: the time handed in is added to what was left, as many whole
+/// substeps as there are, up to `maxIter`, are taken, and a substep's fraction is carried to the next call; the whole
+/// substeps past `maxIter` are taken to be dropped.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SceneClock {
     /// The time handed in and not yet stepped, less than a substep between calls.

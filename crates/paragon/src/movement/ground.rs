@@ -2775,7 +2775,7 @@ mod tests {
     }
 
     /// [`phy_of_actors`] with each shape's type and Placeables flag (MMHShapeCollisionMaskPlaceables) given: a shape
-    /// without the flag has no mask at all, and one of another type keeps the box's struct, which it does not read.
+    /// without the flag has no mask at all, and one of another type keeps the box's struct, which its type passes over.
     fn phy_of_shapes(shapes: &[(u32, [f32; 3], bool)]) -> Vec<u8> {
         type Field = (u32, u32, u32);
         let templates: [(&[u8; 4], u32, &[Field]); 4] = [
