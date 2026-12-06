@@ -145,18 +145,17 @@ impl Interface {
 }
 
 #[cfg(test)]
-// `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box of a save that cannot be read.
-mod load_game_from_slot_tests {
-    use crate::gui::load_slot::LOAD_FAILED_TEXT;
+mod tests {
+    use super::*;
     use crate::world::World;
 
     /// A talk table that has every string.
-    pub(super) fn any_string(_: u32) -> Option<String> {
+    fn any_string(_: u32) -> Option<String> {
         Some(String::new())
     }
 
-    /// 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697, its one button 0x4F76B sending
-    /// `GUI.DialogBoxClosed` (0x005DA6A1 to 0x005DA6F5).
+    /// `LoadGameFromSlot` 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697, its one button 0x4F76B
+    /// sending `GUI.DialogBoxClosed` (0x005DA6A1 to 0x005DA6F5).
     #[test]
     fn load_game_from_slot_unreadable_shows_the_box() {
         let mut w = World::default();
@@ -189,14 +188,6 @@ mod load_game_from_slot_tests {
             "the second box is refused"
         );
     }
-}
-
-#[cfg(test)]
-// `SaveGame::LoadAddInNames` (0x00647280) and `CClientExoApp::LoadModule`'s missing module box (0x005D95C0).
-mod missing_module_tests {
-    use super::load_game_from_slot_tests::any_string;
-    use super::*;
-    use crate::world::World;
 
     /// Ten names as a save's add-in record holds them, English's first: each the language's code, so the one read says
     /// which field it came from.
@@ -207,25 +198,33 @@ mod missing_module_tests {
             .collect()
     }
 
-    /// 0x00647305 to 0x00647433: each of the nine languages reads its own field, the language compared in lower case
-    /// (`ToLowerAscii` first), and any other language English's 0x4025.
+    /// `LoadAddInNames` 0x00647305 to 0x00647433: each of the nine languages reads its own field, the options' language
+    /// lower-cased before the comparisons (`ToLowerAscii` at 0x00647305), so any case reads the same field; a language
+    /// none of the nine matches reads English's field 0x4025, the first name (0x0064742C). The uid is field 0x4024 as the
+    /// save holds it, in every language (0x006474EE, 0x0064752C).
     #[test]
     fn each_language_reads_its_own_name_field_and_any_other_english() {
         let names = names();
         for language in ADD_IN_NAME_LANGUAGES {
-            let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], &language.to_ascii_uppercase());
-            assert_eq!(read, [("DAO_PRC_LEL".to_owned(), language.to_owned())]);
+            for asked in [language.to_owned(), language.to_ascii_uppercase()] {
+                let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], &asked);
+                assert_eq!(read, [("DAO_PRC_Lel".to_owned(), language.to_owned())], "{asked}");
+            }
         }
-        for language in ["en-us", "ja-jp", ""] {
-            let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], language);
-            assert_eq!(read[0].1, "English", "{language}");
+        assert_eq!(load_add_in_names([("a", names.as_slice())], "Ru-Ru")[0].1, "ru-ru");
+        for language in ["en-us", "ja-jp", "fr", "fr-ca", "zh-cn", ""] {
+            assert_eq!(add_in_name_index(language), 0, "{language}");
+            let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], language);
+            assert_eq!(read, [("DAO_PRC_Lel".to_owned(), "English".to_owned())], "{language}");
         }
         // The fields from English's 0x4025: French 0x4026 the second name, Hungarian 0x402E the last of ten.
         assert_eq!(add_in_name_index("fr-fr"), 0x4026 - 0x4025);
         assert_eq!(add_in_name_index("hu-hu"), 0x402E - 0x4025);
     }
 
-    /// 0x006475CA: a record whose name in the language is empty, or missing, is named by its uid; the save's order is kept.
+    /// 0x006475CA to 0x006475E5: a record whose name in the language is empty, or missing, is named by its uid, not by
+    /// English's name; a name that is there is kept, though English's differs (0x006475CD taken). The plain-strings list
+    /// (0x00647615 to 0x006476C6), a uid with no names, gives each string as both uid and name, whatever the language.
     #[test]
     fn a_record_with_no_name_in_the_language_is_named_by_its_uid() {
         let full = names();
@@ -248,57 +247,24 @@ mod missing_module_tests {
         );
         let read = load_add_in_names([("DAO_PRC_LEL", english_only.as_slice())], "en-us");
         assert_eq!(read[0].1, "Leliana's Song");
-    }
-
-    /// 0x00647305: the options' language is lower-cased before the comparisons, so any case reads the same field.
-    #[test]
-    fn the_language_is_compared_in_lower_case() {
-        let names = names();
-        for language in ["RU-RU", "Ru-Ru", "ru-ru"] {
-            let read = load_add_in_names([("a", names.as_slice())], language);
-            assert_eq!(read[0].1, "ru-ru", "{language}");
-        }
-        assert_eq!(add_in_name_index("PSEUDO"), add_in_name_index("pseudo"));
-    }
-
-    /// 0x0064742C: a language none of the nine matches reads English's field 0x4025, the first name.
-    #[test]
-    fn an_unknown_language_reads_the_english_name() {
-        let names = names();
-        for language in ["en-us", "fr", "fr-ca", "zh-cn", ""] {
-            assert_eq!(add_in_name_index(language), 0, "{language}");
-            assert_eq!(load_add_in_names([("a", names.as_slice())], language)[0].1, "English");
+        let mut emptied = names();
+        emptied[add_in_name_index("it-it")] = String::new();
+        assert_eq!(
+            load_add_in_names([("DAO_PRC_LEL", emptied.as_slice())], "it-it")[0].1,
+            "DAO_PRC_LEL"
+        );
+        for language in ["en-us", "pl-pl", "hu-hu"] {
+            let read = load_add_in_names([("DAO_PRC_GIB", &[][..])], language);
+            assert_eq!(
+                read,
+                [("DAO_PRC_GIB".to_owned(), "DAO_PRC_GIB".to_owned())],
+                "{language}"
+            );
         }
     }
 
-    /// 0x006474EE / 0x0064752C: the uid is field 0x4024 as the save holds it, in every language.
-    #[test]
-    fn the_uid_is_the_records_own_in_every_language() {
-        let names = names();
-        for language in ["fr-fr", "hu-hu", "en-us"] {
-            let read = load_add_in_names([("DAO_PRC_Lel", names.as_slice())], language);
-            assert_eq!(read[0].0, "DAO_PRC_Lel");
-        }
-    }
-
-    /// 0x006475CA to 0x006475E5: an empty name in the language takes the uid, not English's name.
-    #[test]
-    fn an_empty_name_takes_the_uid_not_english() {
-        let mut names = names();
-        names[add_in_name_index("it-it")] = String::new();
-        let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], "it-it");
-        assert_eq!(read[0].1, "DAO_PRC_LEL");
-    }
-
-    /// 0x006475CD taken: a name that is there is kept, though English's differs.
-    #[test]
-    fn a_name_in_the_language_is_kept_over_english() {
-        let names = vec!["Leliana's Song".to_owned(), "La chanson de Leliana".to_owned()];
-        let read = load_add_in_names([("DAO_PRC_LEL", names.as_slice())], "fr-fr");
-        assert_eq!(read[0].1, "La chanson de Leliana");
-    }
-
-    /// 0x006474D3 and the loop from 0: one entry per element of the list, in its order, duplicates kept.
+    /// 0x006474D3 and the loop from 0: one entry per element of the list, in its order, duplicates kept; a save made with
+    /// no add-ins gives none.
     #[test]
     fn every_record_is_kept_in_the_saves_order() {
         let a = vec!["A".to_owned()];
@@ -312,22 +278,8 @@ mod missing_module_tests {
                 ("b".to_owned(), "A".to_owned()),
             ]
         );
-    }
-
-    /// A save made with no add-ins gives none.
-    #[test]
-    fn a_save_with_no_add_ins_gives_none() {
         let none: [(&str, &[String]); 0] = [];
         assert!(load_add_in_names(none, "de-de").is_empty());
-    }
-
-    /// 0x00647615 to 0x006476C6: the plain-strings list gives each string as both uid and name, whatever the language.
-    #[test]
-    fn a_plain_string_is_both_uid_and_name() {
-        for language in ["en-us", "pl-pl", "hu-hu"] {
-            let read = load_add_in_names([("DAO_PRC_GIB", &[][..])], language);
-            assert_eq!(read, [("DAO_PRC_GIB".to_owned(), "DAO_PRC_GIB".to_owned())]);
-        }
     }
 
     /// 0x005DA28D to 0x005DA359: a saved game's missing module is named by the first add-in of the save whose uid is the
