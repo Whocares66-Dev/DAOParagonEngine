@@ -67,6 +67,9 @@ const NORMAL: u32 = 3091;
 const CELLS: u32 = 3092;
 const HEIGHTS: u32 = 3093;
 const SECTOR_SIZE: u32 = 3094;
+/// The sector size where the struct has no field 3094 (AbstractSectorSize): `MapAbstraction::Load` (0x00A4A9F0) reads it
+/// by `ReadDword` with the default 0x10 it stores before the call (`mov dword ptr [esp+0x1c], 0x10` at 0x00A4AAA6).
+const DEFAULT_SECTOR_SIZE: i32 = 16;
 const SECTORS: u32 = 3095;
 const MEMORY: u32 = 3096;
 const GRID_AREA: u32 = 3110;
@@ -202,7 +205,7 @@ impl Grid {
                 .collect(),
             light_subsets: area.list_bytes(LIGHT_SUBSETS, Type::U8).unwrap_or_default().to_vec(),
             light_subsets16: Vec::new(),
-            sector_size: area.i32(SECTOR_SIZE).unwrap_or(0),
+            sector_size: area.i32(SECTOR_SIZE).unwrap_or(DEFAULT_SECTOR_SIZE),
             levels: Vec::new(),
             collision: area
                 .child(COLLISION)
@@ -627,6 +630,20 @@ mod tests {
         assert_eq!(grid.padding, 0.002);
         assert_eq!(grid.normal, UNIT_X);
         assert!(grid.levels.is_empty());
+    }
+
+    /// A grid struct without the sector size shall read it as 16, the default the exe's load reads it with.
+    /// [MapAbstraction::Load 0x00A4A9F0: 0x00A4AAA6]
+    #[test]
+    fn a_grid_without_its_sector_size_has_16() {
+        let mut b = Gff4::new(b"NAVI");
+        let navi = b.template(b"NAVI", &[(COLUMNS, S32, 0), (ROWS, S32, 0)]);
+        let g = b.add(navi);
+        b.i32(g, COLUMNS, 4);
+        b.i32(g, ROWS, 2);
+        let bytes = b.bytes();
+        let file = gff4::File::parse(&bytes).expect("a GFF4");
+        assert_eq!(Grid::of(&file.root().expect("a root")).sector_size, DEFAULT_SECTOR_SIZE);
     }
 
     /// A sector's offset less than the one before shall be taken 0x10000 further, and a sector whose records then run
