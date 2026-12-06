@@ -479,8 +479,8 @@ impl Parts {
         }
     }
 
-    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the head's, eyes' and body's
-    /// in the order the struct holds them.
+    /// `LookAt::StartPartClips` (0x006C9EF0): `StartClips` of the three controllers (at +0x10, +0x54 and +0x98), the eyes', head's and
+    /// body's, in the order the struct holds them.
     pub fn start_part_clips(&mut self) {
         for c in [&mut self.eyes, &mut self.head, &mut self.body] {
             c.start_clips();
