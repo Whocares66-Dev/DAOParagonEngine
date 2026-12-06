@@ -1,14 +1,14 @@
-//! An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age map, its corners by its
-//! axes, and the particle pools' budget (`ParticleVertexPool`) the quads are asked of. The app writes the quads into its
-//! mesh.
+//! An emitter's quads (the fill, 0x00550860): each particle's colour and two scales from the age map, its corners by
+//! its axes, and the particle pools' budget (`ParticleVertexPool`) the quads are asked of. The app writes the quads
+//! into its mesh.
 
 use super::blueprint::{AgeKey, Emitter, NodeKind};
 use super::particle::{Particle, life_share};
 use super::sim::EmitterSim;
 use crate::math::Vec3;
 
-/// A particle pool's numbers (`ParticleVertexPool`, constructed at 0x0054FF1B and 0x0054FF59): the 32-byte vertices' quads
-/// and the 68-byte's.
+/// A particle pool's numbers (`ParticleVertexPool`, constructed at 0x0054FF1B and 0x0054FF59): the 32-byte vertices'
+/// quads and the 68-byte's.
 pub const POOL_QUADS: [u32; 2] = [0x3FFF, 5000];
 
 /// The most quads one emitter asks of a pool (+0x40; a shared index buffer's 256).
@@ -74,22 +74,24 @@ pub(super) fn saturated(c: Colour) -> Colour {
     c.map(|x| x.clamp(0.0, 1.0))
 }
 
-/// What a colour channel is scaled by into its vertex byte (the float 255.0 at 0x00AF7EE0, `Vector4f::Scaled` 0x0053DEC0).
+/// What a colour channel is scaled by into its vertex byte (the float 255.0 at 0x00AF7EE0, `Vector4f::Scaled`
+/// 0x0053DEC0).
 const BYTE_SCALE: f32 = 255.0;
 
 /// A colour as a ribbon's vertex holds it (0x0058534D-0x005853A1, 0x005856B0-0x00585700), back in 0..1: each channel
-/// times [`BYTE_SCALE`], cut toward 0 (`CVTTSS2SI`) and its low byte kept (`MOVZX` of red, green and blue; alpha shifted
-/// past bit 31), so a channel past 0..1 wraps.
+/// times [`BYTE_SCALE`], cut toward 0 (`CVTTSS2SI`) and its low byte kept (`MOVZX` of red, green and blue; alpha
+/// shifted past bit 31), so a channel past 0..1 wraps.
 fn vertex_bytes(c: Colour) -> Colour {
     c.map(|x| f32::from((x * BYTE_SCALE) as i32 as u8) / BYTE_SCALE)
 }
 
-/// `EvaluateAgeMap` (0x005607C0): the age map at a share of life, linear between keys, flat beyond the ends. The first key
-/// whose time is past `t` (0x0056081A: `t < key.time`) is the upper one; none past `t` gives the last key (0x00560837),
-/// and the first key past `t` gives key 0 (0x0056082D). Between two keys the factor is `(t - lower.time) * upper.inverse_gap`
-/// (0x0056088E), unclamped, the inverse gap being the one `PrepareAgeMap` (0x00560620) stores in each key's +4 as
-/// `1 / (key.time - previous.time)`, so it is computed here from the two keys, as the loader's own fill is; the file has no such field.
-/// The callers apply the multipliers (the 0x005607C0 tail, 0x0056098A) where the keys are drawn.
+/// `EvaluateAgeMap` (0x005607C0): the age map at a share of life, linear between keys, flat beyond the ends. The first
+/// key whose time is past `t` (0x0056081A: `t < key.time`) is the upper one; none past `t` gives the last key
+/// (0x00560837), and the first key past `t` gives key 0 (0x0056082D). Between two keys the factor is `(t -
+/// lower.time) * upper.inverse_gap` (0x0056088E), unclamped, the inverse gap being the one `PrepareAgeMap` (0x00560620)
+/// stores in each key's +4 as `1 / (key.time - previous.time)`, so it is computed here from the two keys, as the
+/// loader's own fill is; the file has no such field. The callers apply the multipliers (the 0x005607C0 tail,
+/// 0x0056098A) where the keys are drawn.
 pub fn evaluate_age_map(keys: &[AgeKey], t: f32) -> (Colour, f32, f32) {
     let value = |k: &AgeKey| (k.colour, k.scale_x, k.scale_y);
     let Some(first) = keys.first() else {
@@ -117,14 +119,14 @@ pub fn evaluate_age_map(keys: &[AgeKey], t: f32) -> (Colour, f32, f32) {
 /// `GraphicsStructures::PrepareAgeMap` (0x00560620), called by the emitter blueprint's post-load
 /// (`ObjectNodeEmitterBlueprint::FinishLoading` 0x00561E30) on its age map: every key's ScaleX and ScaleY halved (the
 /// double 0.5 at 0x00AE70F8; 0x00560676, 0x005606A8 for key 0 and 0x0056075F, 0x00560790 for the rest), so a key is a
-/// half extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full edge
-/// key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x size. Captures
-/// of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75 x 2.75 m, the tower candle's glow
-/// 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). It also stores each key's inverse gap in its +4 (0 for key 0, 0x0056064C;
-/// `1 / (key.time - previous.time)` for the rest, 0x00560730-0x00560739), which [`evaluate_age_map`] computes from the
-/// two keys where it reads them, so no key holds it. The post-load's second call (0x00561E9F) halves the splat's own age
-/// map (+0x250) when its width (+0x210) is above 0; a splat's size is its width and height, its map's scales unread, so
-/// that one is not made.
+/// half extent by the time the fills read it: the corners P -/+ A -/+ B (0x00550BBB) on unit axes make a sprite's full
+/// edge key x multiplier x size x S squared as the file gives the key, a ribbon's full width key y x multiplier x size.
+/// Captures of the unmodified game agree (the Fade fire's FireTall 3.46 x 1.73 m and Glow 3.75 x 2.75 m, the tower
+/// candle's glow 0.19 x 0.15 m and ribbons 0.035 to 0.025 m). It also stores each key's inverse gap in its +4 (0 for
+/// key 0, 0x0056064C; `1 / (key.time - previous.time)` for the rest, 0x00560730-0x00560739), which [`evaluate_age_map`]
+/// computes from the two keys where it reads them, so no key holds it. The post-load's second call (0x00561E9F) halves
+/// the splat's own age map (+0x250) when its width (+0x210) is above 0; a splat's size is its width and height, its
+/// map's scales unread, so that one is not made.
 pub fn prepare_age_map(keys: &mut [AgeKey]) {
     for key in keys {
         key.scale_x *= 0.5;
@@ -161,9 +163,10 @@ pub struct Quad {
 /// A ribbon's fill (`ObjectNodeEmitterSpriteLinked::Fill` 0x005850E0) is gated first: nothing is filled, so nothing
 /// drawn (its filled byte +0x50C stays 0), while the emitter's own opacity (+0x4E0) is 0 or less (`FCOMP` of 0 against
 /// it, `TEST AH, 0x1` at 0x00585125: C0 alone, which a NaN sets too, so a NaN is let through) or its object was not
-/// seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is updated only when seen. Granted, the ribbon's frame (+0x52C) moves on before its quads take it (0x005853F8): by the
-/// object's frame delta times the flipbook's frames a second over its rows times its columns, the bytes' product as it
-/// is (0x005851E6, unclamped), only with a flipbook type (0x005851AC); a refused fill leaves it.
+/// seen (flag 0x20 of slot 0xA4, 0x00585141), whether or not it is updated only when seen. Granted, the ribbon's frame
+/// (+0x52C) moves on before its quads take it (0x005853F8): by the object's frame delta times the flipbook's frames a
+/// second over its rows times its columns, the bytes' product as it is (0x005851E6, unclamped), only with a flipbook
+/// type (0x005851AC); a refused fill leaves it.
 pub fn quads(
     sim: &mut EmitterSim,
     emitter: &Emitter,
@@ -212,17 +215,17 @@ pub struct LinkedFill {
     pub frame_delta: f32,
 }
 
-/// The least a sprite fill pads its box by: each of the four starts the largest half-size at 0.05 (0x00550860, 0x00550D80,
-/// 0x00551450, 0x00551990).
+/// The least a sprite fill pads its box by: each of the four starts the largest half-size at 0.05 (0x00550860,
+/// 0x00550D80, 0x00551450, 0x00551990).
 pub const LEAST_BOX_PAD: f32 = 0.05;
 
 /// The box a sprite fill leaves its emitter (+0x2C0, +0x2D0) and the flag that it has one (+0x4EC), written after its
 /// quads whether or not the pool granted any (0x00550D34-0x00550D65 in the 32-byte fill 0x00550860; the same in the
 /// 68-byte 0x00550D80 and the physics emitters' 0x00551450 and 0x00551990): the splats' box (+0x2F0, +0x300) grown by
 /// the place of each particle the pool granted (`granted`, 0 when it refused), then padded on every side by the largest
-/// of those particles' age-map half-sizes (the larger of its two, times the object's scale once in the 32-byte fills and
-/// not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count, vtable
-/// +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
+/// of those particles' age-map half-sizes (the larger of its two, times the object's scale once in the 32-byte fills
+/// and not at all in the 68-byte ones), at least [`LEAST_BOX_PAD`]. With no particles a fill does nothing (its count,
+/// vtable +0x9C, is 0), and a ribbon's fill (`ObjectNodeEmitterSpriteLinked::FillQuads` 0x005850E0) leaves no box.
 pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents: bool, granted: usize) {
     if sim.particles.is_empty() || sim.kind == NodeKind::Ribbon {
         return;
@@ -235,7 +238,8 @@ pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents
         let (_, sa, sb) = evaluate_age_map(&emitter.age_map, life_share(p));
         let (sa, sb) = (sa * live.scale_x * p.size * object, sb * live.scale_y * p.size * object);
         // The larger half-size, A kept only when B is under it, and the pad raised to it when it is not under the pad,
-        // as each fill compares them (`TEST AH, 0x5` / `JNP` at 0x00550CBC: an unordered NaN is not under it and is taken).
+        // as each fill compares them (`TEST AH, 0x5` / `JNP` at 0x00550CBC: an unordered NaN is not under it and is
+        // taken).
         let larger = if sb < sa { sa } else { sb };
         if larger.partial_cmp(&pad) != Some(std::cmp::Ordering::Less) {
             pad = larger;
@@ -248,8 +252,8 @@ pub fn fill_bounds(sim: &mut EmitterSim, emitter: &Emitter, scale: f32, tangents
 
 /// A sprite emitter's quads (0x00550860).
 ///
-/// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and each
-/// vertex the particle's raw axes (`SetParticleVertexTangent` 0x005506B0): TANGENT axis A (+0x40), BINORMAL axis B
+/// A material with tangents takes the 68-byte fill (0x00550D80): no object's scale, TEXCOORD0.w 1.0 (0x00550EEE), and
+/// each vertex the particle's raw axes (`SetParticleVertexTangent` 0x005506B0): TANGENT axis A (+0x40), BINORMAL axis B
 /// (+0x50), NORMAL the particle's normal (+0x60), as stored, neither made unit nor made from the others.
 pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f32, tangents: bool) -> Vec<Quad> {
     let live = &sim.live;
@@ -288,16 +292,16 @@ pub fn sprite_quads(sim: &EmitterSim, emitter: &Emitter, scale: f32, opacity: f3
         .collect()
 }
 
-/// What `ObjectNodeEmitterSpriteLinked::FillQuads` (0x005850E0) divides two joints' summed axes by (`Vector3::DivideScalar`
-/// 0x004D47E0) before it makes the mean unit.
+/// What `ObjectNodeEmitterSpriteLinked::FillQuads` (0x005850E0) divides two joints' summed axes by
+/// (`Vector3::DivideScalar` 0x004D47E0) before it makes the mean unit.
 const JOINT_AXES: f32 = 2.0;
 
-/// A ribbon's quads (0x005850E0): one between each pair of joints, oldest first, and one from the
-/// newest to the emitter; the half-width each joint's axis B (two joints' halved by `Vector3::DivideScalar` 0x004D47E0 and made
-/// unit by `Vector3::Normalized` 0x00451A30, the call at 0x005855E4) times the older's age-map ScaleY; u across (1 on +W), v along, 0 to 1 over the ribbon
-/// or repeating every UvDistributionSize joints with the particles. As read, only the oldest's
-/// colour is faded by the emitter and held to 0..1 (`Vector4f::Saturate` 0x0053DD70); the later ones are not, so a
-/// channel past 0..1 wraps in its byte ([`vertex_bytes`]). The object's scale isn't applied.
+/// A ribbon's quads (0x005850E0): one between each pair of joints, oldest first, and one from the newest to the
+/// emitter; the half-width each joint's axis B (two joints' halved by `Vector3::DivideScalar` 0x004D47E0 and made unit
+/// by `Vector3::Normalized` 0x00451A30, the call at 0x005855E4) times the older's age-map ScaleY; u across (1 on +W), v
+/// along, 0 to 1 over the ribbon or repeating every UvDistributionSize joints with the particles. As read, only the
+/// oldest's colour is faded by the emitter and held to 0..1 (`Vector4f::Saturate` 0x0053DD70); the later ones are not,
+/// so a channel past 0..1 wraps in its byte ([`vertex_bytes`]). The object's scale isn't applied.
 pub fn ribbon_quads(sim: &EmitterSim, emitter: &Emitter, emitter_at: Vec3, opacity: f32) -> Vec<Quad> {
     let live = &sim.live;
     let count = sim.particles.len();
@@ -382,9 +386,9 @@ mod tests {
         quads(sim, emitter, Vec3::ZERO, 1.0, 1.0, tangents, linked, budget)
     }
 
-    /// `EvaluateAgeMap` 0x005607C0: the first key past `t` is the upper one (0x0056081A, `t < key.time`) and the factor is
-    /// `(t - lower.time)` over the gap (0x0056088E), so keys at one time are passed over and the value at a key's own time
-    /// is that key's.
+    /// `EvaluateAgeMap` 0x005607C0: the first key past `t` is the upper one (0x0056081A, `t < key.time`) and the factor
+    /// is `(t - lower.time)` over the gap (0x0056088E), so keys at one time are passed over and the value at a key's
+    /// own time is that key's.
     #[test]
     fn evaluate_age_map_takes_the_first_key_past_t() {
         let key = |t: f32, s: f32| AgeKey {
@@ -403,8 +407,9 @@ mod tests {
         assert_eq!(evaluate_age_map(&keys, 1.0).1, 6.0);
     }
 
-    /// `PrepareAgeMap` 0x00560620 halves every key's ScaleX and ScaleY (0.5 at 0x00AE70F8): key 0's (0x00560673-0x005606B3)
-    /// and each later key's to the map's end (the loop at 0x0056075C-0x0056079B), each scale by itself.
+    /// `PrepareAgeMap` 0x00560620 halves every key's ScaleX and ScaleY (0.5 at 0x00AE70F8): key 0's
+    /// (0x00560673-0x005606B3) and each later key's to the map's end (the loop at 0x0056075C-0x0056079B), each scale by
+    /// itself.
     #[test]
     fn prepare_age_map_halves_every_keys_scales() {
         let key = |x: f32, y: f32| AgeKey {
@@ -444,8 +449,8 @@ mod tests {
         );
     }
 
-    /// An empty map makes no key (the size test at 0x005606BD): its writes land on the all-zero default key (0x00560645,
-    /// s_default 0x00C31BC4), a 0 gap and halved zeros, so it still reads as the zero key.
+    /// An empty map makes no key (the size test at 0x005606BD): its writes land on the all-zero default key
+    /// (0x00560645, s_default 0x00C31BC4), a 0 gap and halved zeros, so it still reads as the zero key.
     #[test]
     fn prepare_age_map_leaves_an_empty_map_the_zero_key() {
         let mut keys: Vec<AgeKey> = Vec::new();
@@ -471,8 +476,8 @@ mod tests {
         assert_eq!(evaluate_age_map(&keys, 0.625).0, [5.0; 4], "the colour is not halved");
     }
 
-    /// The blueprint's post-load (0x00561E30) prepares its age map once, so a fill reads half the file's scales: a key of
-    /// ScaleX 2 and ScaleY 4 makes corners 1 and 2 from the particle.
+    /// The blueprint's post-load (0x00561E30) prepares its age map once, so a fill reads half the file's scales: a key
+    /// of ScaleX 2 and ScaleY 4 makes corners 1 and 2 from the particle.
     #[test]
     fn a_prepared_age_maps_fill_reads_half_the_files_scales() {
         let mut emitter = sized(2.0, 4.0);
@@ -500,8 +505,8 @@ mod tests {
         }
     }
 
-    /// `EvaluateAgeMap` 0x005607C0: with no key past `t` (0x00560837) the last key is read flat (0x00560937), at its own
-    /// time and past it; a NaN `t` is unordered with every key's time, passes them all and reads the last too.
+    /// `EvaluateAgeMap` 0x005607C0: with no key past `t` (0x00560837) the last key is read flat (0x00560937), at its
+    /// own time and past it; a NaN `t` is unordered with every key's time, passes them all and reads the last too.
     #[test]
     fn evaluate_age_map_reads_the_last_key_at_or_past_it_and_for_a_nan() {
         let key = |t: f32, s: f32| AgeKey {
@@ -621,8 +626,8 @@ mod tests {
         assert_eq!(budget.requested[0], MOST_QUADS_A_DRAW);
     }
 
-    /// `Allocate` adds every ask within the most a draw to the frame's asks (+0x34, 0x005625B3), the ones it then refuses
-    /// past the pool's end as well, the asked count and not the grant.
+    /// `Allocate` adds every ask within the most a draw to the frame's asks (+0x34, 0x005625B3), the ones it then
+    /// refuses past the pool's end as well, the asked count and not the grant.
     #[test]
     fn allocate_counts_every_ask_granted_or_refused() {
         let mut budget = QuadBudget::default();
@@ -634,7 +639,8 @@ mod tests {
         assert_eq!(budget.requested[0], 17);
     }
 
-    /// `Allocate`'s grant is ask * share / 100 rounded down (0x005625B6-0x005625C3), at least 1 (0x005625C6-0x005625D2).
+    /// `Allocate`'s grant is ask * share / 100 rounded down (0x005625B6-0x005625C3), at least 1
+    /// (0x005625C6-0x005625D2).
     #[test]
     fn allocate_grants_the_share_rounded_down_and_at_least_one() {
         let mut budget = QuadBudget::default();
@@ -700,9 +706,9 @@ mod tests {
         assert_eq!(budget.percentage[1], POOL_QUADS[1] * 100 / (21 * 256));
     }
 
-    /// `Reset` 0x00562560 zeroes the used quads (+0x44, 0x00562562): a pool spent to its end grants from its start again.
-    /// The pool is spent by its used count, not by a refused ask: `Allocate` (0x00562570) counts every ask before it tests
-    /// the pool's end, so a refused one would lower the next frame's share.
+    /// `Reset` 0x00562560 zeroes the used quads (+0x44, 0x00562562): a pool spent to its end grants from its start
+    /// again. The pool is spent by its used count, not by a refused ask: `Allocate` (0x00562570) counts every ask
+    /// before it tests the pool's end, so a refused one would lower the next frame's share.
     #[test]
     fn reset_lets_a_spent_pool_grant_its_whole_size_again() {
         let mut budget = QuadBudget::default();
@@ -721,7 +727,8 @@ mod tests {
         assert_eq!(budget.allocate(1, 1), None);
     }
 
-    /// `Reset` zeroes the asked quads (+0x34, 0x00562565): the share after the next frame is from that frame's asks alone.
+    /// `Reset` zeroes the asked quads (+0x34, 0x00562565): the share after the next frame is from that frame's asks
+    /// alone.
     #[test]
     fn reset_makes_the_next_share_from_the_next_frames_asks_alone() {
         let mut budget = QuadBudget::default();
@@ -845,8 +852,9 @@ mod tests {
         assert_eq!(sim.bounds.bounds, box_of([-2.5, -2.5, -0.5], [2.5, 2.5, 0.5]));
     }
 
-    /// A NaN half-size: the larger of the two is A only when B is under it (0x00550C9B), so a NaN A gives B, and a NaN B
-    /// is taken; the pad takes the larger unless it is under the pad (0x00550CB6-0x00550CC1), so a NaN becomes the pad.
+    /// A NaN half-size: the larger of the two is A only when B is under it (0x00550C9B), so a NaN A gives B, and a NaN
+    /// B is taken; the pad takes the larger unless it is under the pad (0x00550CB6-0x00550CC1), so a NaN becomes the
+    /// pad.
     #[test]
     fn a_nan_half_size_b_becomes_the_pad_and_a_nan_a_is_passed_over() {
         let emitter = sized(f32::NAN, 0.5);
@@ -890,8 +898,8 @@ mod tests {
         }
     }
 
-    /// The fill asks the 32-byte pool (`Allocate` 0x00562570) for its particles' quads and fills only the first so many it
-    /// grants; a refusal (null, 0x00550914) fills none. 0x00550D80 asks the 68-byte tangent pool (0x00C31A70,
+    /// The fill asks the 32-byte pool (`Allocate` 0x00562570) for its particles' quads and fills only the first so many
+    /// it grants; a refusal (null, 0x00550914) fills none. 0x00550D80 asks the 68-byte tangent pool (0x00C31A70,
     /// `Allocate` 0x00562570), not the 32-byte one: the first quads it grants are filled, and when it is spent the fill
     /// is refused (0x00550E5C) whatever the 32-byte pool holds.
     #[test]
@@ -918,8 +926,8 @@ mod tests {
         }
     }
 
-    /// The age map at each particle's share of life (0x00550A10-0x00550A54: 0 for an inverse life of exactly -1, 1 for an
-    /// age below 0, the age's share held at 1), times the live colour (+0x39C), the live scale multipliers (+0x3AC,
+    /// The age map at each particle's share of life (0x00550A10-0x00550A54: 0 for an inverse life of exactly -1, 1 for
+    /// an age below 0, the age's share held at 1), times the live colour (+0x39C), the live scale multipliers (+0x3AC,
     /// +0x3B0) and the particle's size (+0x28), as EvaluateAgeMap (0x005607C0) is handed them. 0x00550D80 reads the age
     /// map at the share of life (0x00550F48-0x00550F8C: 0 for an inverse life of -1, 1 for an age below 0, held at 1),
     /// times the live colour (+0x39C), scale multipliers (+0x3AC, +0x3B0) and size (+0x28).
@@ -1050,9 +1058,9 @@ mod tests {
     }
 
     /// SetParticleVertexTangent 0x005506B0 (0x00550759-0x00550777): the TANGENT is the particle's axis A (+0x40) as
-    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size the corners take. SetParticleVertexTangent
-    /// 0x005506B0 (0x00550734-0x00550756): the BINORMAL is the particle's axis B (+0x50) as 0x00550D80 hands it, as
-    /// stored: not made unit, not scaled by the half-size, not squared to the tangent.
+    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size the corners take.
+    /// SetParticleVertexTangent 0x005506B0 (0x00550734-0x00550756): the BINORMAL is the particle's axis B (+0x50) as
+    /// 0x00550D80 hands it, as stored: not made unit, not scaled by the half-size, not squared to the tangent.
     #[test]
     fn a_tangent_quad_carries_axes_a_and_b_as_its_tangent_and_binormal() {
         // One particle at the origin, its half-sizes 3 and 4, its axes neither unit nor square to each other.
@@ -1066,8 +1074,8 @@ mod tests {
     }
 
     /// SetParticleVertexTangent 0x005506B0 (0x005506B5-0x0055070C): each vertex's place and TEXCOORD0 are the corner's
-    /// own as the fill made them, whatever the axes the vertex also carries: the places are A and B times the half-sizes
-    /// about the particle, the stored normal moving none.
+    /// own as the fill made them, whatever the axes the vertex also carries: the places are A and B times the
+    /// half-sizes about the particle, the stored normal moving none.
     #[test]
     fn a_tangent_quads_places_and_texcoords_are_its_corners_own() {
         let emitter = sized(3.0, 4.0);
@@ -1113,9 +1121,9 @@ mod tests {
         assert_eq!(q.normal, Some(Vec3::ZERO));
     }
 
-    /// 0x00550D80's box: the splats' box grown by each granted place (`MAXPS`, `MINPS` at 0x005512B6, 0x005512D6), padded
-    /// by the larger half-size from 0.05 (0x0055126C-0x0055129A): A only when B is under it, taken unless under the pad, so
-    /// a NaN B becomes the pad.
+    /// 0x00550D80's box: the splats' box grown by each granted place (`MAXPS`, `MINPS` at 0x005512B6, 0x005512D6),
+    /// padded by the larger half-size from 0.05 (0x0055126C-0x0055129A): A only when B is under it, taken unless under
+    /// the pad, so a NaN B becomes the pad.
     #[test]
     fn a_tangent_fill_grows_the_splats_box_and_pads_it_by_the_larger_half_size() {
         let emitter = sized(0.5, 2.0);
@@ -1196,9 +1204,9 @@ mod tests {
         (a - b).length() < 1e-5
     }
 
-    /// 0x00585116-0x00585128: an emitter opacity (+0x4E0) of 0 or below fills nothing: no pool asked, the frame unmoved.
-    /// The gate is the emitter's own opacity, not the faded one the alpha takes: a fade of 0 still fills. A NaN, which
-    /// sets the C0 that `TEST AH, 0x1` reads, is let through.
+    /// 0x00585116-0x00585128: an emitter opacity (+0x4E0) of 0 or below fills nothing: no pool asked, the frame
+    /// unmoved. The gate is the emitter's own opacity, not the faded one the alpha takes: a fade of 0 still fills. A
+    /// NaN, which sets the C0 that `TEST AH, 0x1` reads, is let through.
     #[test]
     fn a_ribbon_at_no_opacity_fills_nothing_and_keeps_its_frame() {
         let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [1.0; 4], -1);
@@ -1256,8 +1264,8 @@ mod tests {
         assert_eq!(sim.ribbon.unwrap().frame, 0.0);
     }
 
-    /// 0x00585234: the 32-byte pool is asked for a quad a joint, even for a material with tangents; the granted quads are
-    /// the oldest; a refusal (0x0058523F) draws nothing and leaves the frame.
+    /// 0x00585234: the 32-byte pool is asked for a quad a joint, even for a material with tangents; the granted quads
+    /// are the oldest; a refusal (0x0058523F) draws nothing and leaves the frame.
     #[test]
     fn a_ribbon_asks_the_32_byte_pool_and_draws_its_oldest_granted_quads() {
         let places: Vec<Vec3> = (0..4).map(|i| Vec3::new(i as f32, 0.0, 0.0)).collect();
@@ -1335,8 +1343,8 @@ mod tests {
     }
 
     /// v runs k/d to (k+1)/d by quad. With UvDistributionSize n it repeats every n, starting from the UV counter at
-    /// (counter - count mod n + n + 1) mod n; with none, d is the joints' count and each quad starts at the last one's end.
-    /// TEXCOORD0.w is 1.
+    /// (counter - count mod n + n + 1) mod n; with none, d is the joints' count and each quad starts at the last one's
+    /// end. TEXCOORD0.w is 1.
     #[test]
     fn a_ribbons_v_runs_over_it_or_repeats_with_the_uv_distribution_size() {
         let places = [Vec3::ZERO, Vec3::X, Vec3::Y];
@@ -1384,8 +1392,8 @@ mod tests {
         assert_eq!(q[0].corners[1].colour, q[0].corners[0].colour);
     }
 
-    /// A later joint's colour (0x0058567A-0x00585700) is not faded or held: each channel times 255, cut toward 0 and its
-    /// low byte kept, so 2.0 is 254 and -0.5 is 129. It colours the quads' far ends and the next quad's near ones.
+    /// A later joint's colour (0x0058567A-0x00585700) is not faded or held: each channel times 255, cut toward 0 and
+    /// its low byte kept, so 2.0 is 254 and -0.5 is 129. It colours the quads' far ends and the next quad's near ones.
     #[test]
     fn a_ribbons_later_colours_wrap_in_their_bytes() {
         let (emitter, mut sim) = ribbon_of(&[Vec3::ZERO, Vec3::X], 1.0, [0.5, 0.5, 0.5, 1.0], -1);

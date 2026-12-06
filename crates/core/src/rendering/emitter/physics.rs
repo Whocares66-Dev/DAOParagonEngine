@@ -89,10 +89,10 @@ pub fn body_falls(gravity: f32) -> bool {
 
 /// One step of a body (`UpdateFromPhysics` 0x00554220 and the physics scene behind it): pushed by `acceleration` (the
 /// emitter's world-axis acceleration, `AddForce` 0x00819E30 in acceleration mode, 0x00554243) and, where the body was
-/// made to fall, the scene's gravity ([`body_falls`]: decided once, with the emitter's gravity as it is when the body is
-/// made, and kept whatever the gravity becomes; Paragon makes the body at the particle's first step); the particle takes
-/// the body's place. Gives the landing place where the body touched the world and its emitter can splat: the particle is
-/// then dead. Its velocity stays its birth velocity, which its facing reads; the body keeps its own.
+/// made to fall, the scene's gravity ([`body_falls`]: decided once, with the emitter's gravity as it is when the body
+/// is made, and kept whatever the gravity becomes; Paragon makes the body at the particle's first step); the particle
+/// takes the body's place. Gives the landing place where the body touched the world and its emitter can splat: the
+/// particle is then dead. Its velocity stays its birth velocity, which its facing reads; the body keeps its own.
 ///
 /// The body is the scene's and moves only as the scene steps (`PhysicsScene::Simulate` 0x0082CCC0, fixed 1/30 s
 /// substeps, [`crate::physics::physics_scene::SceneClock`]): `physics` is the time the scene stepped by this frame, and
@@ -175,8 +175,8 @@ mod tests {
         assert!(!body_falls(-2.0));
     }
 
-    /// `RegisterPhysics` 0x00550370: a physics emitter's material is its Friction, [`PARTICLE_STATIC_FRICTION`] whatever
-    /// its numbers, and its Bounciness, unclamped; any other emitter registers none.
+    /// `RegisterPhysics` 0x00550370: a physics emitter's material is its Friction, [`PARTICLE_STATIC_FRICTION`]
+    /// whatever its numbers, and its Bounciness, unclamped; any other emitter registers none.
     #[test]
     fn register_physics_gives_only_a_physics_emitter_its_material() {
         assert_eq!(register_physics(false, 0.5, 0.25), None);

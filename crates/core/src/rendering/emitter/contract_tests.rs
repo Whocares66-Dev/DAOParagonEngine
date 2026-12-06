@@ -583,8 +583,8 @@ fn a_weapon_trail_starts_at_the_blade_follows_it_and_fades_in_a_second() {
 }
 
 /// Property 12 (0x00562570, 0x00562500, 0x00562560): over the plain pool's 16,383 quads the emitters are served in turn
-/// until one does not fit; the share is then `capacity * 100 / asked`, every asking emitter counted, unseen ones too, and
-/// from the next frame each draws its first `share * count / 100` particles.
+/// until one does not fit; the share is then `capacity * 100 / asked`, every asking emitter counted, unseen ones too,
+/// and from the next frame each draws its first `share * count / 100` particles.
 #[test]
 fn over_budget_every_asking_emitter_is_counted_and_each_draws_its_share() {
     let emitter = Emitter {

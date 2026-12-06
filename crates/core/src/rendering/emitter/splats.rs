@@ -1,12 +1,13 @@
-//! The splats physics particles leave where they land (`SpawnSplat` 0x005405E0, `UpdateSplats` 0x005411B0): each a grid of
-//! samples on the ground, aged with its emitter. The app draws them.
+//! The splats physics particles leave where they land (`SpawnSplat` 0x005405E0, `UpdateSplats` 0x005411B0): each a grid
+//! of samples on the ground, aged with its emitter. The app draws them.
 
 use super::blueprint::Splat;
 use super::fill::{Colour, evaluate_age_map, saturated, times};
 use super::sim::{Lcg, ParticleScene};
 use crate::math::Vec3;
 
-/// Live splats an emitter keeps: the batch's capacity (0x00AF7EA0, read at 0x00561129); a further one is dropped (0x00562B40).
+/// Live splats an emitter keeps: the batch's capacity (0x00AF7EA0, read at 0x00561129); a further one is dropped
+/// (0x00562B40).
 pub const MOST_SPLATS: usize = 5;
 
 /// A decal a landed particle left (`SpawnSplat` 0x005405E0): a grid of the splat's samples on the ground.
@@ -19,8 +20,8 @@ pub struct SplatRecord {
     pub vertices: Vec<(Vec3, f32)>,
 }
 
-/// How far over the ground a splat's sample is laid: the double at 0x00AF70B0, added to the hit's height at 0x00540B8D and
-/// 0x00540C83.
+/// How far over the ground a splat's sample is laid: the double at 0x00AF70B0, added to the hit's height at 0x00540B8D
+/// and 0x00540C83.
 const SPLAT_LIFT: f32 = 0.05;
 
 /// The share of the larger of the grid's steps a sample's largest step to a neighbour may reach and the sample still be
@@ -33,17 +34,17 @@ const MOST_STEP_SHARE: f32 = 0.75;
 /// One draw of the shared stream (`RandomSignedUnitFloat`'s scale, 0x0054064D-0x0054066F) times the orientation range
 /// turns it about z: its axes are (cos, -sin, 0) and (-sin, -cos, 0) (`FSINCOS` at 0x00540677), each times its step,
 /// the width or height over the samples less one (0x005406E1-0x0054071A, `MULPS` at 0x00540869 and 0x00540892). Sample
-/// (row r, column c) is (-x axis * half the width + c * the scaled x axis) + (r * the scaled y axis + (-y axis * half the
-/// height + `at`)), summed in that order (`ADDPS` at 0x005408E0, 0x00540920, 0x005409AF, 0x005409B2). The ground under
-/// each sample (the two probes at 0x00540B4A and 0x00540C37, the app's [`ParticleScene::splat_ground`]) lifted by
+/// (row r, column c) is (-x axis * half the width + c * the scaled x axis) + (r * the scaled y axis + (-y axis * half
+/// the height + `at`)), summed in that order (`ADDPS` at 0x005408E0, 0x00540920, 0x005409AF, 0x005409B2). The ground
+/// under each sample (the two probes at 0x00540B4A and 0x00540C37, the app's [`ParticleScene::splat_ground`]) lifted by
 /// [`SPLAT_LIFT`] is its height; with no ground it is laid at `at`'s height (0x0054101F) and not shown. A sample with
 /// ground is shown unless its largest height step to any of its eight neighbours, one with no ground being an infinite
 /// step, is past [`MOST_STEP_SHARE`] of the larger step (0x00540CEE-0x0054104F).
 ///
-/// With all of the emitter's [`MOST_SPLATS`] live, no slot is given (AllocateSlot 0x00562B40, 0x00540CD0) and nothing is
-/// kept; the turn's draw is taken all the same. A splat kept starts at age 0 (0x00541137), with the inverse of its life
-/// (0x00541132) and its first frame a second draw times [`UNIT_SCALE`](crate::random::UNIT_SCALE) when its flipbook
-/// starts at random (0x0054113A-0x00541174), else 0.
+/// With all of the emitter's [`MOST_SPLATS`] live, no slot is given (AllocateSlot 0x00562B40, 0x00540CD0) and nothing
+/// is kept; the turn's draw is taken all the same. A splat kept starts at age 0 (0x00541137), with the inverse of its
+/// life (0x00541132) and its first frame a second draw times [`UNIT_SCALE`](crate::random::UNIT_SCALE) when its
+/// flipbook starts at random (0x0054113A-0x00541174), else 0.
 ///
 /// Left: a blueprint with fewer than 2 samples on a side keeps no splat here. The exe divides the side by 0, or by
 /// 2^32 - 1 for no samples (0x005406EB-0x0054071A), and lays samples that are not numbers or none, which draw nothing;
@@ -124,8 +125,8 @@ fn valid_splat_vertices(
 /// `UpdateSplats` (0x005411B0): each ages; gone when below 0 or past its life, the rest keeping their order (`RemoveAt`
 /// 0x005404E0 moves the later ones down); its flipbook moves on, a held one stopping on its last frame.
 ///
-/// The flipbook's divisor is the rows times the columns as they are (`IMUL` at 0x00541201), unclamped: a sheet with none
-/// divides by 0, as the particles' step does.
+/// The flipbook's divisor is the rows times the columns as they are (`IMUL` at 0x00541201), unclamped: a sheet with
+/// none divides by 0, as the particles' step does.
 pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
     records.retain_mut(|r| {
         if r.age >= 0.0 {
@@ -145,8 +146,8 @@ pub fn update_splats(records: &mut Vec<SplatRecord>, splat: &Splat, h: f32) {
     });
 }
 
-/// The inverse life a splat record holds when it has none to age by: the float at 0x00AE2E00, compared with the record's
-/// +0x24 at 0x005401C9. Such a splat is coloured as at its birth.
+/// The inverse life a splat record holds when it has none to age by: the float at 0x00AE2E00, compared with the
+/// record's +0x24 at 0x005401C9. Such a splat is coloured as at its birth.
 const NO_INVERSE_LIFE: f32 = -1.0;
 
 /// The share of its life a splat is coloured at (`FillSplats` 0x005401C1-0x00540204): 0 for a record with no life
@@ -172,15 +173,15 @@ fn colour_byte(x: f32) -> u8 {
 /// `GraphicsStructures::ObjectNodeEmitter::FillSplats` (0x00540090): each live splat's vertices' colours, as bytes of
 /// red, green, blue and alpha, the records' vertices in order. A splat's colour is its age map at its share of life
 /// ([`splat_life_share`]) times the batch's `colour_multiplier` (`EvaluateAgeMap` 0x005607C0 called at 0x0054023C),
-/// held to 0..1 (`Vector4f::Saturate` 0x0053DD70) and taken to bytes ([`colour_byte`]). Each of the slot's vertices takes
-/// those bytes, its alpha the splat's times the vertex's validity, cut toward 0 (`SetSlotColor` 0x00562C90,
+/// held to 0..1 (`Vector4f::Saturate` 0x0053DD70) and taken to bytes ([`colour_byte`]). Each of the slot's vertices
+/// takes those bytes, its alpha the splat's times the vertex's validity, cut toward 0 (`SetSlotColor` 0x00562C90,
 /// 0x00562D40-0x00562D49).
 ///
 /// An age map with no keys colours none (the tests at 0x00540173 and 0x00540181): `None`.
 ///
 /// Left: with no keys the exe still draws the slots, as the vertex buffer last held them (the ranges set at
-/// 0x005400C3-0x0054015E, no slot written); the app draws nothing then. The renderable's ranges and the slot's copy of its
-/// template vertices (`SetSlotColor` 0x00562CC8) are the D3D buffer's: the app lays the mesh out from the records.
+/// 0x005400C3-0x0054015E, no slot written); the app draws nothing then. The renderable's ranges and the slot's copy of
+/// its template vertices (`SetSlotColor` 0x00562CC8) are the D3D buffer's: the app lays the mesh out from the records.
 pub fn fill_splats(records: &[SplatRecord], splat: &Splat, colour_multiplier: Colour) -> Option<Vec<[u8; 4]>> {
     if splat.age_map.is_empty() {
         return None;
@@ -274,9 +275,9 @@ mod tests {
         assert_eq!(records.len(), MOST_SPLATS);
     }
 
-    /// SpawnSplat 0x005405E0, 0x00540677-0x005409CA: with no turn, column c lies c steps of width / (columns - 1) along x
-    /// from the particle less half the width, and row r lies r steps of height / (rows - 1) along -y from the particle
-    /// plus half the height.
+    /// SpawnSplat 0x005405E0, 0x00540677-0x005409CA: with no turn, column c lies c steps of width / (columns - 1) along
+    /// x from the particle less half the width, and row r lies r steps of height / (rows - 1) along -y from the
+    /// particle plus half the height.
     #[test]
     fn an_unturned_grid_runs_along_x_and_down_y_from_its_corner() {
         let record = laid(&grid(2.0, 4.0, 3, 3), Vec3::new(10.0, 20.0, 5.0), None);
@@ -329,8 +330,8 @@ mod tests {
         }
     }
 
-    /// SpawnSplat 0x005405E0, 0x00540C8B-0x00540C9A and 0x00541013-0x0054104F: a sample with no ground under it is laid at
-    /// the particle's height and is not shown.
+    /// SpawnSplat 0x005405E0, 0x00540C8B-0x00540C9A and 0x00541013-0x0054104F: a sample with no ground under it is laid
+    /// at the particle's height and is not shown.
     #[test]
     fn a_sample_with_no_ground_is_at_the_particles_height_unshown() {
         let floor = Floor(|p| (p.x > 0.0).then_some(0.0));
@@ -342,9 +343,9 @@ mod tests {
         }
     }
 
-    /// SpawnSplat 0x005405E0, `FCOMPP` at 0x0054103E: a sample is shown while its largest step to its neighbours is at most
-    /// [`MOST_STEP_SHARE`] of the grid's step, the limit itself included, and hidden past it, with every neighbour of the
-    /// step.
+    /// SpawnSplat 0x005405E0, `FCOMPP` at 0x0054103E: a sample is shown while its largest step to its neighbours is at
+    /// most [`MOST_STEP_SHARE`] of the grid's step, the limit itself included, and hidden past it, with every neighbour
+    /// of the step.
     #[test]
     fn a_step_up_to_the_limit_is_shown_and_past_it_hidden() {
         let splat = grid(2.0, 2.0, 3, 3);
@@ -386,8 +387,8 @@ mod tests {
         );
     }
 
-    /// SpawnSplat 0x005405E0, 0x00540CEE-0x00540D15: the limit is a share of the larger of the two steps, whichever axis
-    /// it is on: with steps of 1 and 2 a step of 1.2 is within 0.75 of 2.
+    /// SpawnSplat 0x005405E0, 0x00540CEE-0x00540D15: the limit is a share of the larger of the two steps, whichever
+    /// axis it is on: with steps of 1 and 2 a step of 1.2 is within 0.75 of 2.
     #[test]
     fn the_limit_takes_the_larger_step_on_either_axis() {
         let bump = Floor(|p| Some(if p.x.abs() < 0.5 && p.y.abs() < 0.5 { 1.2 } else { 0.0 }));
@@ -396,8 +397,8 @@ mod tests {
         assert_eq!(shown(&laid(&grid(2.0, 2.0, 3, 3), Vec3::ZERO, Some(&bump))), [false; 9]);
     }
 
-    /// SpawnSplat 0x005405E0, 0x005410F8-0x00541137: a splat kept is added after the live ones, at age 0 with the inverse
-    /// of its life.
+    /// SpawnSplat 0x005405E0, 0x005410F8-0x00541137: a splat kept is added after the live ones, at age 0 with the
+    /// inverse of its life.
     #[test]
     fn a_kept_splat_starts_at_age_0_with_its_lifes_inverse() {
         let splat = Splat {
@@ -473,8 +474,8 @@ mod tests {
         assert_eq!(ages, [0.5, 0.75]);
     }
 
-    /// UpdateSplats 0x005411B0, 0x00541287-0x005412CE: one below 0, or whose age times its inverse life reaches 1 (1 itself
-    /// included), goes; the rest keep their order (`RemoveAt` 0x005404E0 moves the later ones down).
+    /// UpdateSplats 0x005411B0, 0x00541287-0x005412CE: one below 0, or whose age times its inverse life reaches 1 (1
+    /// itself included), goes; the rest keep their order (`RemoveAt` 0x005404E0 moves the later ones down).
     #[test]
     fn a_splat_below_0_or_at_its_lifes_end_goes_and_the_rest_keep_their_order() {
         let mut records = vec![
@@ -489,8 +490,8 @@ mod tests {
         assert_eq!(kept, [1.0, 4.0]);
     }
 
-    /// UpdateSplats 0x005411B0, 0x005411E5-0x0054124B: with a flipbook type a kept splat's frame moves by the frames per
-    /// second times the step over rows times columns; without one it stays.
+    /// UpdateSplats 0x005411B0, 0x005411E5-0x0054124B: with a flipbook type a kept splat's frame moves by the frames
+    /// per second times the step over rows times columns; without one it stays.
     #[test]
     fn a_splats_frame_moves_by_its_flipbooks_rate_over_its_cells() {
         let mut records = vec![record(0.0, 0.1, 0.25)];
@@ -520,8 +521,8 @@ mod tests {
         assert_eq!(step(0.9, false), 0.9 + 0.5);
     }
 
-    /// UpdateSplats 0x005411B0, `IMUL` at 0x00541201: the divisor is rows times columns unclamped, so a sheet with no rows
-    /// divides by 0 and its frame goes infinite; held, it is put on 0 / 1.
+    /// UpdateSplats 0x005411B0, `IMUL` at 0x00541201: the divisor is rows times columns unclamped, so a sheet with no
+    /// rows divides by 0 and its frame goes infinite; held, it is put on 0 / 1.
     #[test]
     fn a_flipbook_with_no_cells_divides_by_0() {
         let mut records = vec![record(0.0, 0.1, 0.0)];
@@ -532,8 +533,8 @@ mod tests {
         assert_eq!(records[0].frame, 0.0);
     }
 
-    /// UpdateSplats 0x005411B0, 0x005412C8-0x005412CE: after a removal the index and count both drop, so the splat moved
-    /// into the removed one's place is aged and stepped once, as is every later one.
+    /// UpdateSplats 0x005411B0, 0x005412C8-0x005412CE: after a removal the index and count both drop, so the splat
+    /// moved into the removed one's place is aged and stepped once, as is every later one.
     #[test]
     fn the_splats_after_a_removed_one_are_each_stepped_once() {
         let mut records = vec![
@@ -653,8 +654,8 @@ mod tests {
         assert_eq!(ramp_bytes(0.0, 0.5), [63; 4]);
     }
 
-    /// FillSplats 0x0054023C: the age map's colour is times the batch's multiplier (EvaluateAgeMap 0x005607C0), channel by
-    /// channel.
+    /// FillSplats 0x0054023C: the age map's colour is times the batch's multiplier (EvaluateAgeMap 0x005607C0), channel
+    /// by channel.
     #[test]
     fn a_splats_colour_is_its_age_map_by_the_batchs_multiplier() {
         let bytes = fill_splats(&[aged(1.0, 1.0, &[1.0])], &ramp(), [1.0, 0.5, 0.25, 2.0]).unwrap();
@@ -686,8 +687,8 @@ mod tests {
         assert_eq!(bytes, [[127, 254, 0, 255]]);
     }
 
-    /// SetSlotColor 0x00562C90, 0x00562D40-0x00562D49: every vertex of a slot takes the splat's red, green and blue; its
-    /// alpha is the splat's alpha byte times its validity, so a vertex not shown is clear.
+    /// SetSlotColor 0x00562C90, 0x00562D40-0x00562D49: every vertex of a slot takes the splat's red, green and blue;
+    /// its alpha is the splat's alpha byte times its validity, so a vertex not shown is clear.
     #[test]
     fn a_vertexs_alpha_is_the_splats_by_its_validity() {
         let splat = Splat {
@@ -710,7 +711,8 @@ mod tests {
         );
     }
 
-    /// FillSplats 0x005401B2-0x005402F0: each splat colours its own slot by its own age, the slots in the records' order.
+    /// FillSplats 0x005401B2-0x005402F0: each splat colours its own slot by its own age, the slots in the records'
+    /// order.
     #[test]
     fn each_splat_colours_its_own_vertices_by_its_own_age() {
         let records = [aged(1.0, 1.0, &[1.0, 1.0]), aged(0.0, 1.0, &[1.0, 1.0])];

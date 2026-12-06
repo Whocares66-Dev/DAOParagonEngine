@@ -1,7 +1,8 @@
 //! What an emitter is given once, when its model is made (`ObjectNodeEmitterBlueprint`'s makers 0x005609E0 and
 //! 0x00560E10): the node its particles are pulled toward, resolved by name in its own model
 //! (`ObjectNodeEmitterBlueprint::ResolveTargetNode` 0x00560370). The kind of node and its material's contact sheet are
-//! the blueprint's own answers ([`super::blueprint::Emitter::node_kind`], [`super::blueprint::Emitter::contact_sheet`]).
+//! the blueprint's own answers ([`super::blueprint::Emitter::node_kind`],
+//! [`super::blueprint::Emitter::contact_sheet`]).
 
 /// The kind (slot 0x34) of a node an emitter may take as its target, an `ObjectNodeEmitterTarget` ("emtg").
 pub const EMITTER_TARGET_KIND: u32 = 0x12;

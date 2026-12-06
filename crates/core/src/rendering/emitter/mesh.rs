@@ -24,9 +24,9 @@ pub fn object_node_emitter_mesh_shown(opacity: f32, count: usize) -> usize {
 }
 
 /// One particle's look (0x00583640): its colour the age map's at its share of life times the emitter's colour
-/// multiplier, its alpha times the opacity (not saturated), then every channel times the owner's tint where the
-/// emitter takes it (UseVariationTint); its scale the age map's ScaleX times its multiplier and the particle's size; its
-/// place the particle's; its turn [`get_orientation`] with the emitter's up axis.
+/// multiplier, its alpha times the opacity (not saturated), then every channel times the owner's tint where the emitter
+/// takes it (UseVariationTint); its scale the age map's ScaleX times its multiplier and the particle's size; its place
+/// the particle's; its turn [`get_orientation`] with the emitter's up axis.
 pub fn object_node_emitter_mesh_render(
     age_map: &[AgeKey],
     up_axis: Vec3,
@@ -145,8 +145,8 @@ mod tests {
         );
     }
 
-    /// 0x005ACAD2-0x005ACAD9: `Multiply` (0x004CB640) of the turn by the roll, turn on the left; with the velocity along
-    /// the up axis there is no turn and the result is the roll.
+    /// 0x005ACAD2-0x005ACAD9: `Multiply` (0x004CB640) of the turn by the roll, turn on the left; with the velocity
+    /// along the up axis there is no turn and the result is the roll.
     #[test]
     fn the_roll_is_multiplied_on_the_right_of_the_turn() {
         let (velocity, up, axis, angle) = (
@@ -342,8 +342,9 @@ mod tests {
         assert_eq!(scale_at(-0.5, 0.5), 3.0);
     }
 
-    /// 0x005837A4-0x005837B5, 0x00583946 (RenderPasses 0x00583AC4-0x00583AD5, 0x00583C66): the share is age x inverse life, held at 1 from 1 up; a negative inverse life
-    /// (not -1) gives a negative share, read as key 0; a NaN share is passed on, and the age map reads its last key.
+    /// 0x005837A4-0x005837B5, 0x00583946 (RenderPasses 0x00583AC4-0x00583AD5, 0x00583C66): the share is age x inverse
+    /// life, held at 1 from 1 up; a negative inverse life (not -1) gives a negative share, read as key 0; a NaN share
+    /// is passed on, and the age map reads its last key.
     #[test]
     fn the_share_is_age_times_inverse_life_held_at_1() {
         assert_eq!(scale_at(0.25, 2.0), 2.0);
@@ -353,8 +354,8 @@ mod tests {
     }
 
     /// The EvaluateAgeMap tail 0x0056098A (called at 0x00583802, RenderPasses 0x00583B22), written to the submission's
-    /// +0xD0 (0x00583869, RenderPasses 0x00583B89): the age map's colour times the colour multiplier, channel by channel, not
-    /// clamped.
+    /// +0xD0 (0x00583869, RenderPasses 0x00583B89): the age map's colour times the colour multiplier, channel by
+    /// channel, not clamped.
     #[test]
     fn the_colour_is_the_age_maps_times_the_multiplier_unclamped() {
         let map = [key(0.0, 1.0, [2.0, 0.5, 1.0, 1.0])];
@@ -414,8 +415,8 @@ mod tests {
         assert_eq!(look.scale, 3.0);
     }
 
-    /// 0x005838AC-0x005838BC (RenderPasses 0x00583BCC-0x00583BDC): the turn is GetOrientation of the particle's velocity, the emitter's up axis (+0x280), and
-    /// the particle's roll axis and angle.
+    /// 0x005838AC-0x005838BC (RenderPasses 0x00583BCC-0x00583BDC): the turn is GetOrientation of the particle's
+    /// velocity, the emitter's up axis (+0x280), and the particle's roll axis and angle.
     #[test]
     fn the_turn_is_get_orientation_with_the_emitters_up_axis() {
         let up = Vec3::X;

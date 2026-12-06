@@ -1,6 +1,6 @@
 //! A sprite particle's facing (`SpriteParticle::InitOrientation` 0x0057C520, `SpriteParticle::UpdateOrientation`
-//! 0x0057C7B0): its axes A (+0x40) and B (+0x50), the ways its quad's corners lie from its place, and the normal (+0x60)
-//! they turn about, by the emitter's facing (blueprint +0x334, OrientationBehavior).
+//! 0x0057C7B0): its axes A (+0x40) and B (+0x50), the ways its quad's corners lie from its place, and the normal
+//! (+0x60) they turn about, by the emitter's facing (blueprint +0x334, OrientationBehavior).
 
 use crate::math::Quat;
 use crate::math::Vec3;
@@ -46,7 +46,8 @@ pub fn normalized_pair(a: Vec3, b: Vec3) -> (Vec3, Vec3) {
 /// `GraphicsStructures::SpriteParticle::InitOrientation` (0x0057C520), its axes after the angle's draw (which is the
 /// birth's): by the facing,
 /// - 0: A = -up, B = right, N = -forward (0x0057C58E-0x0057C5DA);
-/// - 1: the node's turned x, y and z (`Quaternion::GetXAxis`, `GetYAxis`, `GetZAxis` of the frame, 0x0057C5DF-0x0057C61A);
+/// - 1: the node's turned x, y and z (`Quaternion::GetXAxis`, `GetYAxis`, `GetZAxis` of the frame,
+///   0x0057C5DF-0x0057C61A);
 /// - 2: the world's x, y and z (0x0057C61F-0x0057C63C);
 /// - 3: (A, B) = NormalizedPair(-v, (-v) x forward), N = A x B (0x0057C641-0x0057C6AD);
 /// - 4: (A, B) = NormalizedPair(-z, (-z) x (P - eye)), N = A x B (0x0057C6B2-0x0057C737);
@@ -103,8 +104,9 @@ pub fn sprite_particle_init_orientation(
 /// exactly 0, 0x0057C7D6-0x0057C7E8):
 /// - the spin (+0x2C, revolutions a second) gains the spin's acceleration (params +0x34) times `dt` when that
 ///   acceleration is not exactly 0 (0x0057C7FC-0x0057C80E), stored once;
-/// - the step's turn is spin * `dt` * [`TWO_PI`](super::particle::TWO_PI), added on the x87 stack to the angle (+0x70), stored once
-///   (0x0057C811-0x0057C82A); the facings take the turn as a float (0x0057C8FF, and worked again at 0x0057C984-0x0057C990);
+/// - the step's turn is spin * `dt` * [`TWO_PI`](super::particle::TWO_PI), added on the x87 stack to the angle (+0x70),
+///   stored once (0x0057C811-0x0057C82A); the facings take the turn as a float (0x0057C8FF, and worked again at
+///   0x0057C984-0x0057C990);
 /// - then the axes by the facing (params +0x4):
 ///   - 0: A = -up and B = right (0x0057C840-0x0057C873); at an angle of exactly 0 that is all (0x0057C87E), else
 ///     N = -forward and A and B are turned about it by the whole angle (0x0057C884-0x0057C8DA) and made unit
@@ -112,11 +114,11 @@ pub fn sprite_particle_init_orientation(
 ///   - 1 and 2: at a turn of exactly 0 nothing (0x0057C910), else A and B turned about N by the turn and made unit
 ///     (0x0057C916-0x0057C94A);
 ///   - 3 and 4: D the velocity made unit (`Vector3::Normalized` 0x0057BEC0, unguarded) or the world's z
-///     (0x0057C94C-0x0057C980). At a turn of exactly 0 (0x0057C9A3) A and B are NormalizedPair(-D, (-D) x (P - eye)) and N
-///     is left (0x0057CA69-0x0057CAE5). Else A and B are turned about N by the turn (0x0057C9A9-0x0057C9E2), N becomes
-///     D x (D x forward), not made unit (`Vector3::Cross` 0x00451AF0 twice, 0x0057CA02, 0x0057CA12, stored at 0x0057CA3D),
-///     A and B are turned by the quaternion from the old N to the new (`Quaternion::FromTo` 0x004EDF80, `RotateVector`
-///     0x004CB6D0, 0x0057CA22-0x0057CA5C), and made unit (0x0057C8EC);
+///     (0x0057C94C-0x0057C980). At a turn of exactly 0 (0x0057C9A3) A and B are NormalizedPair(-D, (-D) x (P - eye))
+///     and N is left (0x0057CA69-0x0057CAE5). Else A and B are turned about N by the turn (0x0057C9A9-0x0057C9E2), N
+///     becomes D x (D x forward), not made unit (`Vector3::Cross` 0x00451AF0 twice, 0x0057CA02, 0x0057CA12, stored at
+///     0x0057CA3D), A and B are turned by the quaternion from the old N to the new (`Quaternion::FromTo` 0x004EDF80,
+///     `RotateVector` 0x004CB6D0, 0x0057CA22-0x0057CA5C), and made unit (0x0057C8EC);
 ///   - any other: nothing (0x0057C833).
 ///
 /// A NaN angle or turn is not 0 (`TEST AH, 0x44` / `JNP`). The particle's byte +0x74, which skips the spread
@@ -139,8 +141,8 @@ pub fn sprite_particle_update_orientation(
 }
 
 /// The axes a sprite's movement spread turns about, by its facing (`ApplyMovementSpread` 0x0057C340, its table at
-/// 0x0057C4D0): for the screen, the emitter's Z and the world's Z, its A then B; along its velocity or the world's Z, its
-/// normal then B; past the table, none (zero axes, which turn nothing).
+/// 0x0057C4D0): for the screen, the emitter's Z and the world's Z, its A then B; along its velocity or the world's Z,
+/// its normal then B; past the table, none (zero axes, which turn nothing).
 pub fn spread_axes(facing: u32, axes: &Axes) -> (Vec3, Vec3) {
     match facing {
         0..FACING_VELOCITY => (axes.a, axes.b),
@@ -270,8 +272,8 @@ mod tests {
         }
     }
 
-    /// 0x0057C7FC-0x0057C80E: the spin gains acceleration * dt; an acceleration of exactly 0 leaves it, a -0 spin's sign
-    /// with it.
+    /// 0x0057C7FC-0x0057C80E: the spin gains acceleration * dt; an acceleration of exactly 0 leaves it, a -0 spin's
+    /// sign with it.
     #[test]
     fn the_spin_gains_the_acceleration_times_dt_unless_it_is_0() {
         let at = Vec3::new(4.0, 2.0, 2.0);
@@ -313,8 +315,8 @@ mod tests {
         v.to_array().iter().any(|c| c.is_nan())
     }
 
-    /// 0x0057C840-0x0057C87E: facing 0 at an angle of exactly 0 writes A = -up and B = right as they are, not made unit,
-    /// and leaves N.
+    /// 0x0057C840-0x0057C87E: facing 0 at an angle of exactly 0 writes A = -up and B = right as they are, not made
+    /// unit, and leaves N.
     #[test]
     fn facing_0_at_angle_0_is_minus_up_and_right_unscaled_and_keeps_n() {
         let r = update(0, Vec3::new(4.0, 2.0, 2.0), Vec3::new(1.0, 0.0, 0.0), 0.0, 0.0, junk());
@@ -426,7 +428,8 @@ mod tests {
         assert!(near(turned.a, at.a) && near(turned.b, at.b), "{turned:?} {at:?}");
     }
 
-    /// 0x0057C94C-0x0057C980: D is the velocity made unit for facing 3, the world's z for facing 4 (the velocity unread).
+    /// 0x0057C94C-0x0057C980: D is the velocity made unit for facing 3, the world's z for facing 4 (the velocity
+    /// unread).
     #[test]
     fn facings_3_and_4_take_d_from_the_velocity_or_world_z() {
         let at = Vec3::new(4.0, 2.0, 2.0);
@@ -505,8 +508,8 @@ mod tests {
         assert!(!near(axes.a, q.rotate(Vec3::new(1.0, 0.0, 0.0))));
     }
 
-    /// D along the forward: D x (D x forward) is zero and stored so as N; FromTo takes a vector that short as the x axis
-    /// (NormalizedOrXAxis 0x004EDE50).
+    /// D along the forward: D x (D x forward) is zero and stored so as N; FromTo takes a vector that short as the x
+    /// axis (NormalizedOrXAxis 0x004EDE50).
     #[test]
     fn a_velocity_along_the_forward_stores_a_zero_normal() {
         let start = Axes {
@@ -593,8 +596,8 @@ mod tests {
         near(got_a, a) && near(got_b, b)
     }
 
-    /// InitOrientation (0x0057C58E-0x0057C5DA), facing 0: A = -up (+0x20), B = right (+0x30), N = -forward (+0x10), A and
-    /// B turned about N by the angle.
+    /// InitOrientation (0x0057C58E-0x0057C5DA), facing 0: A = -up (+0x20), B = right (+0x30), N = -forward (+0x10), A
+    /// and B turned about N by the angle.
     #[test]
     fn a_screen_facing_newborn_is_minus_up_and_right_turned_about_minus_forward() {
         let e = BIRTH_EYE;
@@ -651,7 +654,8 @@ mod tests {
         );
     }
 
-    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about N.
+    /// Facing 4 (0x0057C6B2-0x0057C737): (A, B) = NormalizedPair(-Z, (-Z) x (P - eye)), N = A x B, A and B turned about
+    /// N.
     #[test]
     fn a_world_z_axis_newborn_crosses_minus_z_with_the_way_from_the_eye() {
         let at = Vec3::new(4.0, 2.0, 2.0);

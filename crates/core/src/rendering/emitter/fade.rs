@@ -56,9 +56,9 @@ impl DistanceFade {
         }
     }
 
-    /// `UpdateDistanceFade` (0x0053F070): `dt` seconds of the fade the way it is turned. Fading in, the emitter is shown
-    /// and the fade gains `dt` up to full, where it stops. Fading out, it loses `dt` down to 0, where it stops and the
-    /// emitter is hidden.
+    /// `UpdateDistanceFade` (0x0053F070): `dt` seconds of the fade the way it is turned. Fading in, the emitter is
+    /// shown and the fade gains `dt` up to full, where it stops. Fading out, it loses `dt` down to 0, where it stops
+    /// and the emitter is hidden.
     pub fn update_distance_fade(&mut self, dt: f32) {
         match self.turn {
             Turn::In => {
@@ -120,7 +120,8 @@ impl EmitterBox {
         }
     }
 
-    /// The squared distance from `p` to the box's nearest point, 0 inside it (`Math::AABB::DistanceSquared` 0x004D2D30).
+    /// The squared distance from `p` to the box's nearest point, 0 inside it (`Math::AABB::DistanceSquared`
+    /// 0x004D2D30).
     pub fn distance_squared(&self, p: Vec3) -> f32 {
         let centre = (self.min + self.max).divide_scalar(2.0);
         let half = (self.max - self.min).divide_scalar(2.0);
@@ -237,8 +238,8 @@ mod tests {
         }
     }
 
-    /// `Math::AABB::DistanceSquared` 0x004D2D30: 0 inside the box or on it, else the squares of each axis's part past the
-    /// box summed: past one face, one square; past a corner, three.
+    /// `Math::AABB::DistanceSquared` 0x004D2D30: 0 inside the box or on it, else the squares of each axis's part past
+    /// the box summed: past one face, one square; past a corner, three.
     #[test]
     fn the_distance_to_a_box_is_from_its_nearest_point() {
         let b = box_of([0.0, 0.0, 0.0], [2.0, 2.0, 2.0]);

@@ -2,8 +2,9 @@
 //! emitter shares those births among the physics shapes it is bound to (the update's loop, 0x00553212-0x00553284).
 //!
 //! In order, each step: a burst armed by an animation event bears its drawn count once and is disarmed; a continuous
-//! emitter bears by the second (a carry of time, or a drawn chance) or by the metre (a carry of distance); anything else
-//! bears nothing. The count is an integer, so the arithmetic is the exe's `f32`, step by step, truncated toward zero.
+//! emitter bears by the second (a carry of time, or a drawn chance) or by the metre (a carry of distance); anything
+//! else bears nothing. The count is an integer, so the arithmetic is the exe's `f32`, step by step, truncated toward
+//! zero.
 
 use super::blueprint::EmitType;
 use crate::math::Vec3;

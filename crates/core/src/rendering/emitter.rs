@@ -241,7 +241,8 @@ mod tests {
             (THREE, 3.0, Some(("b", 1.5))),
             (THREE, 3.5, Some(("c", 0.875))),
             (THREE, 2.0, Some(("b", 1.0))),
-            // 0x007EA7AF-0x007EA7E9: an owner larger than every Size takes the last model, scaled by size over its Size.
+            // 0x007EA7AF-0x007EA7E9: an owner larger than every Size takes the last model, scaled by size over its
+            // Size.
             (THREE, 8.0, Some(("c", 2.0))),
             // 0x007EA73B: the names are counted up to the first empty one; a model after it is never chosen, and one
             // name alone is taken whatever the size (0x007EA75B).

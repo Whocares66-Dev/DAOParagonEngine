@@ -2,12 +2,12 @@
 //! `MeshParticle::Update` 0x005AC5E0, `ApplyMovementSpread` 0x0057C340 and 0x005ACB00, the spin of
 //! `UpdateOrientation` 0x0057C7B0 and `UpdateSpinAndMovementSpread` 0x005ACCE0).
 //!
-//! A step of a living particle, in order: carried with its emitter's frame where the emitter inherits one; moved
-//! (its acceleration along its velocity and the world-axis acceleration into it, the position by the new velocity and
-//! half the change, then the fall of gravity, which never enters the velocity); pulled toward the emitter's target,
-//! where it has one (the position moved, the velocity not), and dead at the next step once it hits a target that kills;
-//! its velocity now and then turned by the movement spread; its spin and angle stepped. The exe writes the sprite's and
-//! the mesh particle's steps as two functions that differ in their square roots and in two cases of the pull ([`Pull`]):
+//! A step of a living particle, in order: carried with its emitter's frame where the emitter inherits one; moved (its
+//! acceleration along its velocity and the world-axis acceleration into it, the position by the new velocity and half
+//! the change, then the fall of gravity, which never enters the velocity); pulled toward the emitter's target, where it
+//! has one (the position moved, the velocity not), and dead at the next step once it hits a target that kills; its
+//! velocity now and then turned by the movement spread; its spin and angle stepped. The exe writes the sprite's and the
+//! mesh particle's steps as two functions that differ in their square roots and in two cases of the pull ([`Pull`]):
 //! this is the one rule for both.
 
 use super::sim::Pose;
@@ -45,8 +45,8 @@ pub struct Particle {
 pub const DEAD: f32 = -1.0;
 
 impl Particle {
-    /// Whether it dies at this step, its age just moved on (`UpdateParticles` 0x005528E0): an age below 0, or a share of
-    /// life of 1 or more for one that ages out.
+    /// Whether it dies at this step, its age just moved on (`UpdateParticles` 0x005528E0): an age below 0, or a share
+    /// of life of 1 or more for one that ages out.
     pub fn dies(&self) -> bool {
         self.age < 0.0 || (self.inv_life >= 0.0 && self.age * self.inv_life >= 1.0)
     }
@@ -67,9 +67,9 @@ impl Particle {
         self.velocity = turned(self.velocity);
     }
 
-    /// One step of its motion (0x0057BF30 from 0x0057BFCE; 0x005AC5E0 from 0x005AC69A): `acceleration` along its velocity
-    /// and `world_acceleration` into it, the position moved by `(v' + (0.5 a dt v + 0.5 W dt) dt) dt`, then the fall,
-    /// `-4.9 gravity (age² - (age - dt)²)` on z, then the pull, where there is a target.
+    /// One step of its motion (0x0057BF30 from 0x0057BFCE; 0x005AC5E0 from 0x005AC69A): `acceleration` along its
+    /// velocity and `world_acceleration` into it, the position moved by `(v' + (0.5 a dt v + 0.5 W dt) dt) dt`, then
+    /// the fall, `-4.9 gravity (age² - (age - dt)²)` on z, then the pull, where there is a target.
     pub fn advance(&mut self, acceleration: f32, world_acceleration: Vec3, gravity: f32, pull: Option<Pull>, dt: f32) {
         let v = self.velocity;
         let along = acceleration * dt;
@@ -179,9 +179,9 @@ pub struct Pull {
 }
 
 /// The direction of the pull from a particle toward its target, `delta` being the target less the particle
-/// (0x0057C16E-0x0057C22D): on the target (a squared distance under [`ON_TARGET_SQUARED`]), the particle's velocity made
-/// unit with no guard, so a still particle on its target gets a NaN direction; else the line to the target made unit
-/// (a NaN distance takes this branch).
+/// (0x0057C16E-0x0057C22D): on the target (a squared distance under [`ON_TARGET_SQUARED`]), the particle's velocity
+/// made unit with no guard, so a still particle on its target gets a NaN direction; else the line to the target made
+/// unit (a NaN distance takes this branch).
 pub fn target_pull_direction(delta: Vec3, velocity: Vec3) -> Vec3 {
     let squared = delta.length_squared();
     if squared < ON_TARGET_SQUARED {
@@ -445,13 +445,14 @@ mod tests {
             (p, v, a)
         }
 
-        /// One step of a particle aged 0.5 from the origin at `velocity`, with no acceleration and no gravity, toward `target`.
+        /// One step of a particle aged 0.5 from the origin at `velocity`, with no acceleration and no gravity, toward
+        /// `target`.
         fn moved(velocity: Vec3, target: Option<MeshParticleTarget>, dt: f32) -> (Vec3, Vec3, f32) {
             step(Vec3::ZERO, velocity, 0.5, 0.0, Vec3::ZERO, 0.0, target, dt)
         }
 
-        /// One spread of `velocity` under the camera's `forward`, the draws given in turn: the velocity after and how many were
-        /// drawn.
+        /// One spread of `velocity` under the camera's `forward`, the draws given in turn: the velocity after and how
+        /// many were drawn.
         fn spread_with(
             velocity: Vec3,
             forward: Vec3,
@@ -469,13 +470,14 @@ mod tests {
             (v, used)
         }
 
-        /// The turn's share for a draw: rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as a float.
+        /// The turn's share for a draw: rand x [`crate::random::SIGNED_UNIT_SCALE`] - [`MESH_PARTICLE_SIGNED_SHIFT`] as
+        /// a float.
         fn share(draw: u32) -> f32 {
             (f64::from(draw) * crate::random::SIGNED_UNIT_SCALE - f64::from(MESH_PARTICLE_SIGNED_SHIFT)) as f32
         }
 
-        /// 0x005ACB09-0x005ACB5B: the first draw x [`crate::random::UNIT_SCALE`] at or under delay x dt runs the spread; over it
-        /// the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
+        /// 0x005ACB09-0x005ACB5B: the first draw x [`crate::random::UNIT_SCALE`] at or under delay x dt runs the
+        /// spread; over it the velocity is left, that one draw made. A delay of 0 still passes a draw of 0.
         #[test]
         fn the_spread_runs_when_its_draw_is_at_or_under_the_delay_times_dt() {
             let v = Vec3::new(2.0, 0.0, 0.0);
@@ -491,8 +493,8 @@ mod tests {
             assert_eq!(spread_with(v, forward, [1.0, 0.0], 0.0, 0.5, &[1, 0]), (v, 1));
         }
 
-        /// 0x005ACB61-0x005ACBE9: c1 = forward x v and c2 = v x c1, from the unturned v, neither made unit: v = (2, 0, 0) under
-        /// forward +z gives c1 = (0, 2, 0) and c2 = (0, 0, 4).
+        /// 0x005ACB61-0x005ACBE9: c1 = forward x v and c2 = v x c1, from the unturned v, neither made unit: v = (2,
+        /// 0, 0) under forward +z gives c1 = (0, 2, 0) and c2 = (0, 0, 4).
         #[test]
         fn the_axes_are_forward_cross_v_and_v_cross_that_not_made_unit() {
             let v = Vec3::new(2.0, 0.0, 0.0);
@@ -541,8 +543,8 @@ mod tests {
             assert!(nan.to_array().iter().any(|c| c.is_nan()));
         }
 
-        /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the camera's
-        /// forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
+        /// One `UpdateSpinAndMovementSpread` of a particle moving at `velocity` with `spin` and `angle`, under the
+        /// camera's forward +z, the draws given in turn: the velocity, spin and angle after, and how many were drawn.
         fn spin_step(
             velocity: Vec3,
             spin: f32,
@@ -572,8 +574,8 @@ mod tests {
             (v, s, a, used)
         }
 
-        /// 0x005ACCF4-0x005ACD06: with the spread exactly 0 in both x and y ApplyMovementSpread is not called: nothing is drawn,
-        /// not even its chance draw, and the velocity is left, however sure the delay makes the spread.
+        /// 0x005ACCF4-0x005ACD06: with the spread exactly 0 in both x and y ApplyMovementSpread is not called: nothing
+        /// is drawn, not even its chance draw, and the velocity is left, however sure the delay makes the spread.
         #[test]
         fn a_zero_spread_in_x_and_y_calls_no_spread_and_draws_nothing() {
             let (v, _, _, used) = spin_step(Vec3::new(1.0, 2.0, 3.0), 0.0, 0.0, [0.0, 0.0], 1000.0, 0.0, 0.5, &[]);
@@ -581,8 +583,8 @@ mod tests {
             assert_eq!(v, Vec3::new(1.0, 2.0, 3.0));
         }
 
-        /// 0x005ACD08-0x005ACD14: a spread in x or in y, a NaN one too, calls ApplyMovementSpread with the velocity, forward,
-        /// spreads, delay and dt; its velocity is the particle's, its chance draw over the delay included.
+        /// 0x005ACD08-0x005ACD14: a spread in x or in y, a NaN one too, calls ApplyMovementSpread with the velocity,
+        /// forward, spreads, delay and dt; its velocity is the particle's, its chance draw over the delay included.
         #[test]
         fn a_spread_in_x_or_y_calls_the_spread_with_the_particles_values() {
             let v = Vec3::new(1.0, 0.0, 0.0);
@@ -621,8 +623,8 @@ mod tests {
             assert_eq!(unspread, v);
         }
 
-        /// 0x005ACD1F-0x005ACD31: an acceleration not exactly 0 (a NaN too) makes the spin acceleration x dt + spin; one of 0
-        /// leaves it as it was, bit for bit (-0 stays -0).
+        /// 0x005ACD1F-0x005ACD31: an acceleration not exactly 0 (a NaN too) makes the spin acceleration x dt + spin;
+        /// one of 0 leaves it as it was, bit for bit (-0 stays -0).
         #[test]
         fn the_spin_gains_its_acceleration_times_dt_unless_that_is_0() {
             let (_, spin, ..) = spin_step(Vec3::new(1.0, 0.0, 0.0), 0.5, 0.0, [0.0, 0.0], 0.0, 2.0, 0.25, &[]);
@@ -668,10 +670,12 @@ mod tests {
             })
         }
 
-        /// 0x005AC974 compares the speed's step with the distance taken before the pull (0x005AC868), not what the pull left.
+        /// 0x005AC974 compares the speed's step with the distance taken before the pull (0x005AC868), not what the pull
+        /// left.
         #[test]
         fn the_hit_reads_the_distance_from_before_the_pull() {
-            // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1 m.
+            // Moved to 0.5, the target 1 m on; pulled 0.75 m, 0.25 m left; the step of 0.5 m passes that but not the 1
+            // m.
             let target = aim(Vec3::new(1.5, 0.0, 0.0), 6.0, MESH_PARTICLE_EVERYWHERE, true);
             let (p, v, age) = moved(Vec3::new(4.0, 0.0, 0.0), target, 0.125);
             assert_eq!(p, Vec3::new(1.25, 0.0, 0.0));
@@ -724,8 +728,8 @@ mod tests {
             assert_eq!(p, Vec3::new(0.355_468_75, 0.570_312_5, 1.0));
         }
 
-        /// 0x005AC7D1-0x005AC81E: z falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t being the age given (already aged);
-        /// the velocity is left.
+        /// 0x005AC7D1-0x005AC81E: z falls by (t^2 - (t - dt)^2) / 2 x -9.8 x gravity, t being the age given (already
+        /// aged); the velocity is left.
         #[test]
         fn gravity_drops_the_place_between_the_age_less_dt_and_the_age() {
             let (p, v, _) = step(Vec3::ZERO, Vec3::ZERO, 1.0, 0.0, Vec3::ZERO, 2.0, None, 0.5);
@@ -743,8 +747,8 @@ mod tests {
             assert_eq!(age, 0.5);
         }
 
-        /// 0x005AC86C-0x005AC8B9: from 1e-6 off the pull runs along d times the float reciprocal of the distance; nearer,
-        /// along the velocity normalised (`Vector3::Normalized`), (1, 0, 0) for none.
+        /// 0x005AC86C-0x005AC8B9: from 1e-6 off the pull runs along d times the float reciprocal of the distance;
+        /// nearer, along the velocity normalised (`Vector3::Normalized`), (1, 0, 0) for none.
         #[test]
         fn the_pull_runs_along_the_target_or_nearer_along_the_velocity() {
             let (p, _, _) = moved(Vec3::ZERO, aim(Vec3::new(3.0, 4.0, 0.0), 10.0, -1.0, false), 0.5);
@@ -761,8 +765,9 @@ mod tests {
             assert_eq!(p, Vec3::new(1.0, 0.0, 0.0));
         }
 
-        /// 0x005AC8BE-0x005AC937: radius -1 pulls by attraction x dt anywhere; else only strictly within the radius (never for
-        /// one of 0 or less), (1 - distance / radius) x attraction x dt; a negative attraction pushes; the velocity is left.
+        /// 0x005AC8BE-0x005AC937: radius -1 pulls by attraction x dt anywhere; else only strictly within the radius
+        /// (never for one of 0 or less), (1 - distance / radius) x attraction x dt; a negative attraction pushes; the
+        /// velocity is left.
         #[test]
         fn the_pull_falls_off_to_the_radius_and_reaches_everywhere_at_minus_1() {
             let pulled = |radius: f32, attraction: f32| {
@@ -781,8 +786,8 @@ mod tests {
             assert_eq!(pulled(MESH_PARTICLE_EVERYWHERE, -2.0).0, Vec3::new(-1.0, 0.0, 0.0));
         }
 
-        /// 0x005AC93A-0x005AC985: with the kill flag, a speed x dt past the distance (taken before the pull) ages the particle
-        /// -1, even with no pull; equal does not.
+        /// 0x005AC93A-0x005AC985: with the kill flag, a speed x dt past the distance (taken before the pull) ages the
+        /// particle -1, even with no pull; equal does not.
         #[test]
         fn a_hit_is_the_speeds_step_past_the_distance() {
             // Moved to -1, the target 0.5 on: 1 m in the step passes it.
