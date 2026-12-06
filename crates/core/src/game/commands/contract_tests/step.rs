@@ -2208,7 +2208,7 @@ fn the_deathblow_table_files_a_row_only_with_its_five_columns() {
             })
     };
     let read = |d: &crate::test_support::TableRows| {
-        crate::game::swing::CombatAnimTable::read_table_row_columns(d, TABLE_SYNC_DEATH, 1, COLUMNS)
+        crate::game::combat::attack::combat_anim_table::read_row_columns(d, TABLE_SYNC_DEATH, 1, &COLUMNS)
     };
     assert_eq!(TABLE_SYNC_DEATH, 102);
     // (case, the columns the row has, what is filed)
@@ -2217,6 +2217,6 @@ fn the_deathblow_table_files_a_row_only_with_its_five_columns() {
         ("no Partsbased", &COLUMNS[..4], None),
     ];
     for (case, columns, filed) in cases {
-        assert_eq!(read(&deaths(columns)), filed, "{case}");
+        assert_eq!(read(&deaths(columns)), filed.map(|f| f.to_vec()), "{case}");
     }
 }

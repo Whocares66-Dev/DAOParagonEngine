@@ -211,6 +211,7 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::area_list::ModuleLists>(),
         world.component_id::<paragon_core::ai::ai_slice::SliceState>(),
         world.component_id::<paragon_core::game::combat::attack::swing_row::CombatAnimPicker>(),
+        world.component_id::<paragon_core::game::combat::attack::combat_anim_table::DeathblowAnimTable>(),
         world.component_id::<paragon_core::game::chanters::ChanterBoardKept>(),
         world.component_id::<paragon_core::random::Randoms>(),
         world.component_id::<paragon_core::game::performing::LayoutOrigin>(),

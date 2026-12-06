@@ -388,6 +388,7 @@ impl World {
         ecs.insert_resource(crate::world::area_list::ModuleLists::default());
         ecs.insert_resource(crate::ai::ai_slice::SliceState::default());
         ecs.insert_resource(crate::game::combat::attack::swing_row::CombatAnimPicker::default());
+        ecs.insert_resource(crate::game::combat::attack::combat_anim_table::DeathblowAnimTable::default());
         ecs.insert_resource(crate::game::chanters::ChanterBoardKept::default());
         ecs.insert_resource(crate::world::plots::Plots::default());
         ecs.insert_resource(crate::game::party::PartyData::default());
@@ -448,6 +449,7 @@ impl World {
         world.take_resource::<crate::world::area_list::ModuleLists>(&mut self);
         world.take_resource::<crate::ai::ai_slice::SliceState>(&mut self);
         world.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut self);
+        world.take_resource::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(&mut self);
         world.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut self);
         world.take_resource::<Randoms>(&mut self);
         world.take_resource::<crate::game::performing::LayoutOrigin>(&mut self);

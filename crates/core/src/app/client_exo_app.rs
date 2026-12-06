@@ -62,6 +62,7 @@ impl World {
         self.take_resource::<crate::world::area_list::ModuleLists>(&mut made);
         self.take_resource::<crate::ai::ai_slice::SliceState>(&mut made);
         self.take_resource::<crate::game::combat::attack::swing_row::CombatAnimPicker>(&mut made);
+        self.take_resource::<crate::game::combat::attack::combat_anim_table::DeathblowAnimTable>(&mut made);
         self.take_resource::<crate::game::chanters::ChanterBoardKept>(&mut made);
         self.take_resource::<crate::game::performing::LayoutOrigin>(&mut made);
         self.take_resource::<crate::game_modes::game_mode_controller::CutscenesAsked>(&mut made);

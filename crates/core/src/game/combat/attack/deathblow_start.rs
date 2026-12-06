@@ -2,8 +2,6 @@
 
 use crate::TABLE_APPEARANCE;
 use crate::game::Game;
-use crate::game::combat::attack::combat_anim_table::SyncDeathKey;
-use crate::game::combat::attack::combat_anim_table::pick_random_animation;
 use crate::game::combat::attack::deathblow_sync_position;
 use crate::game::effects::death;
 use crate::world::World;
@@ -48,7 +46,7 @@ pub struct DeathblowChoice {
 }
 
 /// The row of table 102 a deathblow plays and whom it kills (the start handler `0x00745E10`, its disassembly read 2026-11-06;
-/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the rows a key finds and `rand() % n`, [`pick_random_animation`]):
+/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the rows a key finds and `rand() % n`, `sync_death_match`):
 /// - **The target** is `GetCreatureById` of the command's object 0 (0x00745EE6), none where that is the attacker (0x00745EDB).
 /// - **A script's type** (`kind` not 0) is the row itself, with no test of the target (the jump at 0x00745F00 to 0x00746180).
 /// - **The automatic choice** first tests the attacker's main hand (0x00745F06-0x00745F3D): a PiercingType (table 6) other than
@@ -60,7 +58,7 @@ pub struct DeathblowChoice {
 ///     (0x00745F79, 0x00746178);
 ///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the plain
 ///     death (0x00745F92); `target_playing` is the host's row of it;
-///   - else the row [`pick_random_animation`] finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty
+///   - else the row the table's random pick finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty
 ///     `Neck_Model` in the target's apr_base row; the option's byte 0x00838210 is not identified, the game's default is on),
 ///     `PiercingType`, `Position`,
 ///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
@@ -111,7 +109,7 @@ pub fn deathblow_choice(
         (style, _) => style,
     };
     let Some((t, o)) = victim.and_then(|t| Some((t, game.world.model_state(t)?))) else {
-        let (row, key) = sync_death_match(data, 0, piercing, 0, 0, style, rand);
+        let (row, key) = sync_death_match(game.world, data, 0, piercing, 0, 0, style, rand);
         return choice(row, 0, None, format!("no target: {key}"));
     };
     if game
@@ -165,17 +163,16 @@ pub fn deathblow_choice(
         }
     }
     let wield = if position == 0 { style } else { 0 };
-    let (row, key) = sync_death_match(data, partsbased, piercing, position, look, wield, rand);
+    let (row, key) = sync_death_match(game.world, data, partsbased, piercing, position, look, wield, rand);
     choice(row, position, victim, key)
 }
 
-/// Table 102's row for a deathblow's five columns ([`pick_random_animation`]; 0 for none), and the key.
-///
-/// The rows are read as `Load` (0x00A3B240) reads them, here at each lookup where the exe reads them once: the row IDs from
-/// 1 up to, not including, the table's row count (the counter from 1, `JL` at 0x00A3B4D4 against the table's slot 5), a row
-/// filed only where `ReadRowColumns` (0x00A3AEF0) answers true for all three of its lists, the table's getter answering for
-/// every cell (the `AND`s at 0x00A3B3A6 and 0x00A3B3B5; the `JZ` at 0x00A3B3B7 skips the row otherwise).
+/// Table 102's row for a deathblow's five columns (`PickRandomAnimation` 0x00A3A510, the lists as `DeathblowStart` fills
+/// them, 0x007460DB..0x0074613F: PiercingType; Position, Appearance and WeaponWield; Partsbased; 0 for none), and the key
+/// for the log. The table is the command handler's, filed once
+/// ([`crate::game::combat::attack::combat_anim_table::DeathblowAnimTable`]).
 fn sync_death_match(
+    world: &mut World,
     data: &dyn Data,
     partsbased: i32,
     piercing: i32,
@@ -184,35 +181,13 @@ fn sync_death_match(
     wield: i32,
     rand: &mut dyn FnMut() -> u32,
 ) -> (i32, String) {
-    let count = data.m2da_rows(TABLE_SYNC_DEATH, "").unwrap_or(0);
-    let rows: Vec<(i32, SyncDeathKey)> = (1..count)
-        .filter_map(|r| {
-            let [piercing, position, look, wield, partsbased] =
-                crate::game::swing::CombatAnimTable::read_table_row_columns(
-                    data,
-                    TABLE_SYNC_DEATH,
-                    r,
-                    ["PiercingType", "Position", "Appearance", "WeaponWield", "Partsbased"],
-                )?;
-            let key = SyncDeathKey {
-                piercing,
-                position,
-                look,
-                wield,
-                partsbased,
-            };
-            Some((r, key))
-        })
-        .collect();
-    let wanted = SyncDeathKey {
-        piercing: piercing as u32,
-        position: position as u32,
-        look: look as u32,
-        wield: wield as u32,
-        partsbased: partsbased as u32,
-    };
-    let widths = super::combat_anim_table::SyncDeathWidths::of_table(data, TABLE_SYNC_DEATH);
-    let (row, n) = pick_random_animation(&rows, &widths, wanted, rand);
+    let table = world.deathblow_anims_mut().table(data, TABLE_SYNC_DEATH);
+    let first = [piercing as u32];
+    let second = [position as u32, look as u32, wield as u32];
+    let third = [partsbased as u32];
+    let key = table.pack_key_from_lists([&first, &second, &third]) as i32;
+    let n = table.rows(key).len();
+    let row = table.pick_random_row(key, rand);
     let key = format!(
         "Partsbased {partsbased} PiercingType {piercing} Position {position} Appearance {look} WeaponWield {wield}: {n} rows"
     );

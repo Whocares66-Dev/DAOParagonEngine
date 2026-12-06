@@ -8,7 +8,7 @@
 
 use super::*;
 use crate::TABLE_APPEARANCE;
-use crate::game::combat::attack::combat_anim_table::{SyncDeathKey, pick_random_animation};
+use crate::game::combat::attack::combat_anim_table::CombatAnimTable;
 use crate::game::combat::attack::deathblow_start::{
     DEATHBLOW_REFUSED, DeathblowChoice, TABLE_SYNC_DEATH, combat_humanoid, deathblow_choice, script_placement,
 };
@@ -1095,21 +1095,22 @@ fn a_deathblows_row_is_rand_mod_n_of_its_keys_rows() {
 /// 0x00A3B5FB, 0x00A3B6AA..0x00A3B726; PickRandomAnimation 0x00A3A510, 0x00A3A52C]
 #[test]
 fn a_deathblows_key_matches_its_rows_column_by_column() {
-    let key = |piercing, position, look, wield, partsbased| SyncDeathKey {
-        piercing,
-        position,
-        look,
-        wield,
-        partsbased,
+    // The five columns in `DEATHBLOW_COLUMNS`' fields: PiercingType; Position, Appearance, WeaponWield; Partsbased.
+    let key = |piercing: u32, position: u32, look: u32, wield: u32, partsbased: u32| {
+        [piercing, position, look, wield, partsbased]
     };
-    let pick = |rows: &[(i32, SyncDeathKey)], k: SyncDeathKey, roll: u32| {
+    let fields = |k: [u32; 5]| [vec![k[0]], vec![k[1], k[2], k[3]], vec![k[4]]];
+    let pick = |rows: &[(i32, [u32; 5])], k: [u32; 5], roll: u32| {
+        let filed: Vec<(i32, [Vec<u32>; 3])> = rows.iter().map(|&(id, row)| (id, fields(row))).collect();
+        let table = CombatAnimTable::of_rows(&filed);
+        let [first, second, third] = fields(k);
+        let packed = table.pack_key_from_lists([&first, &second, &third]) as i32;
         let mut drawn = 0;
-        let widths = crate::game::combat::attack::combat_anim_table::SyncDeathWidths::of(rows);
-        let (row, n) = pick_random_animation(rows, &widths, k, &mut || {
+        let row = table.pick_random_row(packed, &mut || {
             drawn += 1;
             roll
         });
-        (row, n, drawn)
+        (row, table.rows(packed).len(), drawn)
     };
     let blade = key(1, 0, 0, 1, 0);
     let mixed = [(5, blade), (6, blade), (7, blade), (8, key(1, 1, 1, 0, 0))];
@@ -1127,7 +1128,7 @@ fn a_deathblows_key_matches_its_rows_column_by_column() {
     let spill = [(5, key(0, 0, 1, 0, 0)), (6, key(1, 0, 0, 1, 1))];
     // (case, the rows, the key, the roll, (the row, the key's row count, the draws))
     #[rustfmt::skip]
-    let cases: [(&str, &[(i32, SyncDeathKey)], SyncDeathKey, u32, (i32, usize, u32)); 15] = [
+    let cases: [(&str, &[(i32, [u32; 5])], [u32; 5], u32, (i32, usize, u32)); 15] = [
         ("one row of its key", &mixed, key(1, 1, 1, 0, 0), 4, (8, 1, 0)),
         ("three rows of its key", &mixed, blade, 4, (6, 3, 1)),
         ("no row of its key", &mixed, key(1, 1, 0, 0, 0), 4, (0, 0, 0)),

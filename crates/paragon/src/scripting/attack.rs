@@ -17,23 +17,15 @@ use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
 use std::time::Duration;
 
-// The rules and the state are paragon-core's (`approach`, `swing`); these names stay for the app's other files.
-use paragon_core::game::swing::CombatAnimTable;
-
-/// The combat animation table (table 104) as the install has it, read once (`CombatAnimTable::Load` 0x00A3B240 runs once, in
-/// the sub-action handler's constructor).
-pub fn combat_anims(install: &daolib_sys::Index) -> &'static CombatAnimTable {
-    static TABLE: std::sync::OnceLock<CombatAnimTable> = std::sync::OnceLock::new();
-    TABLE.get_or_init(|| CombatAnimTable::load(&super::install_data::InstallData::new(install, None)))
-}
-
 /// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the side
 /// turn attacks'.
 pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
     static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
         // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own events.
-        let mut rows = combat_anims(install).swing_animations();
+        let mut rows = paragon_core::game::combat::attack::swing_row::swing_animations(
+            &super::install_data::InstallData::new(install, None),
+        );
         rows.extend([
             paragon_core::game::combat::attack::turn_toward::PENDING_TURN_RIGHT,
             paragon_core::game::combat::attack::turn_toward::PENDING_TURN_LEFT,

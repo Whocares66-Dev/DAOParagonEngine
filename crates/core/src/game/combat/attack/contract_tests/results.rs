@@ -238,30 +238,36 @@ fn a_swing_plays_a_row_for_its_result_never_the_same_twice_running() {
 }
 
 /// After the first swing reads table 104, the attack command shall pick every later swing's row from the rows first
-/// read, until the game ends. [CombatAnimTable::Load 0x00A3B240, from Initialize 0x007AB8D0]
+/// filed, until the game ends, and play that row's AttackerAnimation. [CombatAnimTable::Load 0x00A3B240, from Initialize
+/// 0x007AB8D0; the row's AttackerAnimation read at the swing, 0x007A8A47]
 #[test]
 fn the_swing_table_is_read_at_the_first_swing_and_kept() {
     /// A main hand's hit and the mask of a creature that holds one weapon.
     const MAIN_HAND: u8 = 1;
+    /// Fixture: hands no swing of the attacker's has.
+    const OFF_HAND: i32 = 2;
     /// The animations of the fixture's three rows for a main hand's hit.
     const HIT_ROWS: [i32; 3] = [10, 11, 12];
     /// Fixture: the attacker's id.
     const ATTACKER: u32 = 7;
-    let mut table = TableRows::default();
-    let mut ids = vec![NO_LIST_ANSWER];
-    for (index, animation) in HIT_ROWS.into_iter().enumerate() {
-        let row = index as i32 + 1;
-        ids.push(row);
-        table = table
-            .int(SWING_TABLE, "WeaponWield", row, i32::from(MAIN_HAND))
-            .int(SWING_TABLE, "AttackerResult", row, HIT)
-            .int(SWING_TABLE, "AttackerAnimation", row, animation);
-    }
-    let table = table.ids(SWING_TABLE, &ids);
+    let table = |hands: i32| {
+        let mut table = TableRows::default();
+        let mut ids = vec![NO_LIST_ANSWER];
+        for (index, animation) in HIT_ROWS.into_iter().enumerate() {
+            let row = index as i32 + 1;
+            ids.push(row);
+            table = table
+                .int(SWING_TABLE, "WeaponWield", row, hands)
+                .int(SWING_TABLE, "AttackerResult", row, HIT)
+                .int(SWING_TABLE, "AttackerAnimation", row, animation);
+        }
+        table.ids(SWING_TABLE, &ids)
+    };
     let mut picker = CombatAnimPicker::default();
     let mut random = Randoms::default();
-    picker.pick(&table, ATTACKER, HIT, MAIN_HAND, &mut random);
-    let later = picker.pick(&TableRows::default(), ATTACKER, HIT, MAIN_HAND, &mut random);
+    picker.pick(&table(i32::from(MAIN_HAND)), ATTACKER, HIT, MAIN_HAND, &mut random);
+    // Filed again from these cells, no row would be the main hand's.
+    let later = picker.pick(&table(OFF_HAND), ATTACKER, HIT, MAIN_HAND, &mut random);
     assert!(HIT_ROWS.contains(&later), "{later}");
 }
 
