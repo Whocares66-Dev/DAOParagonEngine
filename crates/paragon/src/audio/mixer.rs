@@ -511,7 +511,7 @@ impl Mixer {
     /// a creature, a sound object, a script, a cut, a line): its ducks (`SoundDuck::OnStart` for each `#duck:` order
     /// the instance holds, the walk 0x005B917A..0x005B91BF), which ducking.rs runs while the event's first voice sounds
     /// and lets hold and release once it ends (`OnStop` 0x005B9250 → `SoundDuck::OnStop`); then its pauses
-    /// ([`Mixer::start_pauses`]). Each voice takes the instance's name, which [`Mixer::stop_sound`] compares
+    /// (`begin_pauses`). Each voice takes the instance's name, which [`Mixer::stop_sound`] compares
     /// ([`EventRef::event_path`]). A voice line played through a template first stops every other instance of the asked
     /// path (`StopByPath` 0x005BA100 in `Resolve`'s fallback, 0x005BA530), here where the instance starts, as each
     /// caller resolves and starts in one call.
@@ -559,7 +559,7 @@ impl Mixer {
         {
             self.ducking.push((first, event.clone()));
         }
-        self.start_pauses(voices, event);
+        self.begin_pauses(voices, pause_orders(event));
         // `SoundEventInstance::Start` (0x005BAC80): after `OnStart`, a non-empty track goes to `PlayTrack`
         // (0x005BACD7..0x005BAD02), whether or not the event then sounds.
         if let Some(order) =
@@ -601,11 +601,8 @@ impl Mixer {
 
     /// `SoundEventInstance::OnStart` (0x005B9170), the `#pause:` half: each of the event's categories is paused as it
     /// starts (0x005B9235: `SetCategoryPaused(category, true)`), and given back as its instance ends (`OnStop`
-    /// 0x005B9250, from 0x005BD880's sweep). The event's first voice stands for its instance.
-    pub fn start_pauses(&mut self, voices: &[VoiceId], event: &EventRef) {
-        self.begin_pauses(voices, pause_orders(event));
-    }
-
+    /// 0x005B9250, from 0x005BD880's sweep), the categories its `#pause:` orders name ([`pause_orders`]). The event's
+    /// first voice stands for its instance.
     fn begin_pauses(&mut self, voices: &[VoiceId], categories: Vec<String>) {
         let Some(entry) = voices.first().and_then(|v| self.voices.get_mut(v)) else {
             return;

@@ -529,12 +529,6 @@ pub(crate) fn speak(
     }
 }
 
-/// Where a speaker's voice is heard from: its position plus (0, 0, 1.8) (`PlayVO` 0x00A5DC05,
-/// [`paragon_core::audio::voice_play::emitter_at`]).
-fn emitter_at(position: Vec3) -> Vec3 {
-    paragon_core::audio::voice_play::emitter_at(position.core()).glam()
-}
-
 /// The emitter follows its speaker: `AnimBase`'s position setters (0x00A5CD50, 0x00A5CDF0) store the object's position
 /// plus 1.8 in z into the emitter whenever it changes.
 fn follow_speakers(
@@ -553,7 +547,8 @@ fn follow_speakers(
         let Some(g) = objects.entity(object).and_then(|e| speakers.get(e).ok()) else {
             continue;
         };
-        let at = emitter_at(crate::coords::to_game(g.translation()));
+        // Its position plus (0, 0, 1.8), as `PlayVO` places it (0x00A5DC05).
+        let at = paragon_core::audio::voice_play::emitter_at(crate::coords::to_game(g.translation()).core()).glam();
         for &v in &voice.voices {
             mixer.set_at(v, at);
         }
