@@ -9,8 +9,8 @@ use crate::save::savecommand::Live;
 use crate::save::{savecommand, savegame};
 use bevy::prelude::*;
 use daolib_sys::save::{
-    DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedEvent, SavedParty, SavedPlot, SavedScriptEvent,
-    SavedSubaction,
+    DataArrays, Save, SavedArea, SavedCampaign, SavedCommand, SavedCreature, SavedEvent, SavedParty, SavedPlot,
+    SavedScriptEvent, SavedSubaction,
 };
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
@@ -260,22 +260,27 @@ pub fn capture_of_kind(
 /// [`POSE_EPSILON`] the stored bits are written back, so a save with no play gives back what it read (#373).
 const POSE_EPSILON: f32 = 1e-4;
 
-fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32; 3], [f32; 4])) {
-    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
-    if near(position, &before.0) {
-        *position = before.0;
+/// `value` given back the file's `before` where it is within [`POSE_EPSILON`] of it.
+fn keep_near<const N: usize>(value: &mut [f32; N], before: [f32; N]) {
+    if near(value, &before) {
+        *value = before;
     }
+}
+
+fn near(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON)
+}
+
+fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32; 3], [f32; 4])) {
+    keep_near(position, before.0);
     // The quaternion is the exe's own rule (`Place::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and a
     // placeable's roll included: only its rounding is put back.
-    if near(orientation, &before.1) {
-        *orientation = before.1;
-    }
+    keep_near(orientation, before.1);
 }
 
 /// The vectors of a command's data (a move's target, a turn's direction) are made again from the script world's place and
 /// facing, a unit in the last place off the file's: within [`POSE_EPSILON`] the stored ones stay.
 fn keep_vectors(data: &mut DataArrays, before: &DataArrays) {
-    let near = |a: &[f32; 3], b: &[f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
     if data.vectors.len() == before.vectors.len() && data.vectors.iter().zip(&before.vectors).all(|(a, b)| near(a, b)) {
         data.vectors.clone_from(&before.vectors);
     }
@@ -293,24 +298,19 @@ fn command_values(
     // A command the world still holds as the file's restores to is written as the file has it: the data arrays of a command
     // are re-made in one shape per kind (`saved_from_command`), which a file's of another shape (a play-animation of 6 ints,
     // a floats array of 4) does not have. It is the file's when both translate to the same command.
-    let same = |c: &SavedCommand, b: &SavedCommand| {
-        *c == savecommand::saved_from_command(&savecommand::command_from_saved(b, 0, 0.0))
-    };
-    if let (Some(c), Some(b)) = (current, b_current)
-        && c.kind == b.kind
-    {
-        keep_vectors(&mut c.data, &b.data);
-        if same(c, b) {
-            *c = b.clone();
-        }
-    }
-    for (c, b) in queue.iter_mut().zip(b_queue) {
+    let keep = |c: &mut SavedCommand, b: &SavedCommand| {
         if c.kind == b.kind {
             keep_vectors(&mut c.data, &b.data);
-            if same(c, b) {
+            if *c == savecommand::saved_from_command(&savecommand::command_from_saved(b, 0, 0.0)) {
                 *c = b.clone();
             }
         }
+    };
+    if let (Some(c), Some(b)) = (current, b_current) {
+        keep(c, b);
+    }
+    for (c, b) in queue.iter_mut().zip(b_queue) {
+        keep(c, b);
     }
     if let (Some(c), Some(b)) = (subs, b_subs) {
         for (c, b) in c.iter_mut().zip(b) {
@@ -322,6 +322,15 @@ fn command_values(
             }
         }
     }
+}
+
+/// A creature's pose and commands, those that are the file's still as the file has them.
+fn keep_creature(c: &mut SavedCreature, b: &SavedCreature) {
+    keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
+    command_values(
+        (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
+        (&b.current_command, &b.commands, &b.current_subactions),
+    );
 }
 
 fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
@@ -353,42 +362,17 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
             *e = b.clone();
         }
     }
-    keep_pose(
-        &mut save.hero.position,
-        &mut save.hero.orientation,
-        (base.hero.position, base.hero.orientation),
-    );
-    command_values(
-        (
-            &mut save.hero.current_command,
-            &mut save.hero.commands,
-            &mut save.hero.current_subactions,
-        ),
-        (
-            &base.hero.current_command,
-            &base.hero.commands,
-            &base.hero.current_subactions,
-        ),
-    );
+    keep_creature(&mut save.hero, &base.hero);
     for c in &mut save.party.pool {
         if let Some(b) = base.party.pool.iter().find(|b| b.id == c.id) {
-            keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
-            command_values(
-                (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
-                (&b.current_command, &b.commands, &b.current_subactions),
-            );
+            keep_creature(c, b);
         }
     }
     let entry = &mut save.campaign;
     let before = &base.campaign;
     if entry.entry_area.eq_ignore_ascii_case(&before.entry_area) {
-        let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < POSE_EPSILON);
-        if near(&entry.entry_position, &before.entry_position) {
-            entry.entry_position = before.entry_position;
-        }
-        if near(&entry.entry_orientation, &before.entry_orientation) {
-            entry.entry_orientation = before.entry_orientation;
-        }
+        keep_near(&mut entry.entry_position, before.entry_position);
+        keep_near(&mut entry.entry_orientation, before.entry_orientation);
     }
     for a in &mut save.areas {
         let Some(b) = tree.area(&a.tag) else {
@@ -396,11 +380,7 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
         };
         for c in &mut a.creatures {
             if let Some(b) = b.creatures.iter().find(|b| b.id == c.id) {
-                keep_pose(&mut c.position, &mut c.orientation, (b.position, b.orientation));
-                command_values(
-                    (&mut c.current_command, &mut c.commands, &mut c.current_subactions),
-                    (&b.current_command, &b.commands, &b.current_subactions),
-                );
+                keep_creature(c, b);
             }
         }
         for p in &mut a.placeables {
@@ -413,13 +393,8 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
             }
         }
         for s in &mut a.stores {
-            if let Some(b) = b.stores.iter().find(|b| b.id == s.id)
-                && s.position
-                    .iter()
-                    .zip(&b.position)
-                    .all(|(x, y)| (x - y).abs() < POSE_EPSILON)
-            {
-                s.position = b.position;
+            if let Some(b) = b.stores.iter().find(|b| b.id == s.id) {
+                keep_near(&mut s.position, b.position);
             }
         }
         for w in &mut a.waypoints {
