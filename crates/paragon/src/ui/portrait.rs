@@ -58,7 +58,6 @@ use paragon_core::gui::portrait::{
     PORTRAIT_NEAR, PORTRAIT_SCENE_KEEPS_ALPHA, PORTRAIT_SIZE, Pose, TAG_PAPERDOLL, refresh_clone, rendering_moves,
     static_portrait,
 };
-use paragon_core::gui::tree::Tree;
 use paragon_core::gui::views::Invoke;
 use paragon_data::tables::Tables;
 use paragon_gui::gfx::Image as Picture;
@@ -68,6 +67,8 @@ use std::sync::{Arc, Mutex};
 
 /// The render layer the portrait camera sees (the creature is on it as well as layer 0).
 const LAYER: usize = 1;
+/// Where the portrait's scene stands: far under the level.
+const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
 /// The engine makes a portrait at once (CCCreature::UpdatePortrait 0x006AE2D0 calls PortraitRenderer::Render 0x007F46E0 and
 /// returns), so a member is never seen without one. Here the copy is drawn by Bevy, which compiles the pipelines a new view
 /// or a new material needs in the background and draws nothing with them meanwhile: the picture is read once the copy has
@@ -118,6 +119,71 @@ impl Compiling {
 /// ([`SETTLE`], [`QUIET`], [`FRAMES`]).
 pub(crate) fn drawn(frames: u32, quiet: u32) -> bool {
     frames >= FRAMES || (frames >= SETTLE && quiet >= QUIET)
+}
+
+/// A figure's meshes, and whether it is drawn: it has meshes and every one has its material (the render path gives them
+/// after).
+pub(crate) fn figure_meshes(
+    root: Entity,
+    children: &Query<&Children>,
+    meshes: &Query<(), With<Mesh3d>>,
+    materials: &Query<&MeshMaterial3d<DaoCharacter>>,
+    standards: &Query<(), With<MeshMaterial3d<StandardMaterial>>>,
+) -> (Vec<Entity>, bool) {
+    let all: Vec<Entity> = children
+        .iter_descendants(root)
+        .filter(|d| meshes.contains(*d))
+        .collect();
+    let settled = !all.is_empty() && all.iter().all(|d| materials.contains(*d) || standards.contains(*d));
+    (all, settled)
+}
+
+/// A target a figure's camera draws into, read back or copied from: the game's shaders write gamma values, stored as they
+/// are, so an 8-bit target that is not sRGB.
+pub(crate) fn gamma_target(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<Image> {
+    let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8Unorm, None);
+    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
+    images.add(image)
+}
+
+/// A figure's camera into its [`gamma_target`] `image`, `fov` degrees of view: no tone map and no dither, the gamma values
+/// stored as the shaders write them.
+pub(crate) fn figure_camera(image: &Handle<Image>, fov: f32, near: f32, far: f32) -> impl Bundle {
+    (
+        Camera3d::default(),
+        RenderTarget::Image(image.clone().into()),
+        Tonemapping::None,
+        bevy::render::view::DebandDither::Disabled,
+        Projection::Perspective(PerspectiveProjection {
+            fov: fov.to_radians(),
+            near,
+            far,
+            ..default()
+        }),
+    )
+}
+
+/// The light from a figure's camera for the materials Bevy lights (the stand-ins), on the camera's layer alone.
+pub(crate) fn stand_in_light(layer: usize) -> impl Bundle {
+    (
+        DirectionalLight {
+            illuminance: 22000.0,
+            shadow_maps_enabled: false,
+            ..default()
+        },
+        RenderLayers::layer(layer),
+    )
+}
+
+/// A picture read back from the GPU, its rows padded to the GPU's alignment (256 bytes), cut to `width` pixels a row of
+/// `height` rows.
+pub(crate) fn unpadded(padded: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let stride = (padded.len() / height as usize).max(1);
+    let row = width as usize * 4;
+    padded
+        .chunks(stride)
+        .flat_map(|padded_row| padded_row[..row.min(padded_row.len())].iter().copied())
+        .collect()
 }
 
 fn count_compiling(cache: Res<PipelineCache>, compiling: Res<Compiling>) {
@@ -239,6 +305,18 @@ fn char_gen_save_info(
     }
 }
 
+/// The hero's name as the scripts have it, empty where it has none: what a new hero folder is named from.
+fn name_of(hero: Option<&paragon_core::world::state::object::Object>) -> String {
+    hero.and_then(|h| h.name.text.clone()).unwrap_or_default()
+}
+
+/// The hero's folder made where it is new, its failure logged under `what`: whether it is there.
+fn make_folder(path: &std::path::Path, what: &str) -> bool {
+    std::fs::create_dir_all(path)
+        .map_err(|e| warn!("{what}: {}: {e}", path.display()))
+        .is_ok()
+}
+
 /// The steps of creation's save, in order (core's `handle_message_char_gen_save_info_message`).
 type SaveInfoSteps = Vec<paragon_core::game_modes::chargen::gui_char_gen::SaveInfoStep>;
 
@@ -254,7 +332,7 @@ fn save_info_steps(
     }
     let players = daolib_sys::save::own_characters_dir();
     let w = rules::rules(world);
-    let hero_name = w.get(w.hero()).and_then(|h| h.name.text.clone()).unwrap_or_default();
+    let hero_name = name_of(w.get(w.hero()));
     let mut named = folder.0.clone();
     let steps = paragon_core::game_modes::chargen::gui_char_gen::handle_message_char_gen_save_info_message(
         w,
@@ -262,11 +340,7 @@ fn save_info_steps(
         &mut named,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
-        |path| {
-            std::fs::create_dir_all(path)
-                .map_err(|e| warn!("character file: {}: {e}", path.display()))
-                .is_ok()
-        },
+        |path| make_folder(path, "character file"),
     );
     Some((steps, named))
 }
@@ -303,19 +377,12 @@ fn update_character_portrait(
             .get(&name.to_ascii_lowercase())
             .map(Picture::png)
     });
-    let hero_name = rules
-        .get(rules.hero())
-        .and_then(|h| h.name.text.clone())
-        .unwrap_or_default();
+    let hero_name = name_of(rules.get(rules.hero()));
     let written = paragon_core::gui::paperdoll::update_character_portrait(
         &mut folder.0,
         &players,
         || crate::save::savewrite::make_new_hero_folder_name(&players, &hero_name),
-        |path| {
-            std::fs::create_dir_all(path)
-                .map_err(|e| warn!("character portrait: {}: {e}", path.display()))
-                .is_ok()
-        },
+        |path| make_folder(path, "character portrait"),
         true,
         picture.is_some(),
         stage.screenshot.is_some(),
@@ -492,7 +559,7 @@ fn ask(
         }
     }
     let mut members: Vec<(u32, String)> = {
-        let tree: std::sync::MutexGuard<Tree> = tree.lock();
+        let tree = tree.lock();
         // The bar's members and their summons, each joining the active party rendered (`CCParty::Add` 0x00637560 calls
         // `UpdatePortrait`), and in camp the rest of the pool (`UpdatePortraitsForArea` 0x00631EB0 ->
         // `UpdateInactivePortraits` 0x00631710), whose portraits the camp's screens show.
@@ -677,17 +744,6 @@ fn make(
     let Some(rig) = rig.as_deref() else {
         return;
     };
-    // A figure is drawn when it has meshes and every one has its material (the render path gives them after).
-    let settled = |root: Entity| {
-        let all: Vec<Entity> = children
-            .iter_descendants(root)
-            .filter(|d| meshes.get(*d).is_ok())
-            .collect();
-        !all.is_empty()
-            && all
-                .iter()
-                .all(|d| materials.get(*d).is_ok() || standards.get(*d).is_ok())
-    };
     // A finished picture: registered under the name its target was set up with, which is the token. `Setup` (0x007F3E20)
     // hands the token over before the render (0x007F3FD5), the target being live; here it is given once the copy is there
     // to be asked for. The registry finds a picture by its name in lower case (the texture cache's names have no case).
@@ -697,12 +753,7 @@ fn make(
         let Some(c) = studio.current.take() else {
             continue;
         };
-        // The rows are padded to the GPU's alignment (256 bytes): cut to the picture's.
-        let stride = padded.len() / PORTRAIT_SIZE as usize;
-        let rgba: Vec<u8> = padded
-            .chunks(stride.max(1))
-            .flat_map(|row| row[..(PORTRAIT_SIZE as usize * 4).min(row.len())].iter().copied())
-            .collect();
+        let rgba = unpadded(&padded, PORTRAIT_SIZE, PORTRAIT_SIZE);
         let name = c.name;
         let key = name.to_ascii_lowercase();
         registered.0.lock().unwrap().insert(
@@ -730,7 +781,7 @@ fn make(
     // compiling), then the readback.
     let studio = &mut *studio;
     if let Some(current) = studio.current.as_mut() {
-        if !current.dressed && settled(current.sitter) {
+        if !current.dressed && figure_meshes(current.sitter, &children, &meshes, &materials, &standards).1 {
             current.dressed = true;
             current.bones = children
                 .iter_descendants(current.sitter)
@@ -859,8 +910,7 @@ fn make(
     let scene = commands
         .spawn((
             Name::new(format!("portrait scene {tag}")),
-            Transform::from_translation(Vec3::new(0.0, -2000.0, 0.0))
-                .with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
+            Transform::from_translation(SCENE_AT).with_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2)),
             Visibility::default(),
         ))
         .id();
@@ -900,27 +950,12 @@ fn make(
     if posed.is_some() && clip.is_none() {
         warn!("portrait: no expression clip for {tag}: the figure keeps its bind pose");
     }
-    // For the materials Bevy lights (the stand-ins): a light from the camera, on the camera's layer alone.
-    let light = commands
-        .spawn((
-            DirectionalLight {
-                illuminance: 22000.0,
-                shadow_maps_enabled: false,
-                ..default()
-            },
-            Transform::default(),
-            RenderLayers::layer(LAYER),
-            Rig,
-        ))
-        .id();
-    // The game's shaders write gamma values, stored as they are: an 8-bit target that is not sRGB, and no tone map.
-    let mut image = Image::new_target_texture(PORTRAIT_SIZE, PORTRAIT_SIZE, TextureFormat::Rgba8Unorm, None);
-    image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-    let handle = images.add(image);
+    let light = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
+    let handle = gamma_target(&mut images, PORTRAIT_SIZE, PORTRAIT_SIZE);
     let [red, green, blue, alpha] = PORTRAIT_CLEAR_COLOR;
     let camera = commands
         .spawn((
-            Camera3d::default(),
+            figure_camera(&handle, PORTRAIT_FOV, PORTRAIT_NEAR, PORTRAIT_FAR),
             // A render target made by `CreateRenderTarget` (0x00847330) is a plain texture (`CreateTexture2D` 0x00868FB0, one level,
             // the render-target usage 8, format index 3 = A8R8G8B8): not multisampled.
             Msaa::Off,
@@ -929,15 +964,6 @@ fn make(
                 clear_color: Color::linear_rgba(red, green, blue, alpha).into(),
                 ..default()
             },
-            RenderTarget::Image(handle.clone().into()),
-            Tonemapping::None,
-            bevy::render::view::DebandDither::Disabled,
-            Projection::Perspective(PerspectiveProjection {
-                fov: PORTRAIT_FOV.to_radians(),
-                near: PORTRAIT_NEAR,
-                far: PORTRAIT_FAR,
-                ..default()
-            }),
             Transform::default(),
             RenderLayers::layer(LAYER),
             Rig,
@@ -1191,24 +1217,22 @@ pub(crate) fn aim(
     named: &Query<(&Name, &GlobalTransform)>,
     transforms: &Query<&GlobalTransform>,
 ) -> Option<Aim> {
-    let head = children.iter_descendants(root).find_map(|d| {
-        named
-            .get(d)
-            .ok()
-            .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("head"))
-            .map(|(_, t)| *t)
-    })?;
+    // A node of the figure by its name, in any case.
+    let node = |name: &str| {
+        children.iter_descendants(root).find_map(|d| {
+            named
+                .get(d)
+                .ok()
+                .filter(|(n, _)| n.as_str().eq_ignore_ascii_case(name))
+                .map(|(_, t)| *t)
+        })
+    };
+    let head = node("head")?;
     // The figure's axes (the game's: +z up), in the world; its front is where its eyes look (the "eyeLookAt" node is
     // before the face), else its body's +y.
     let rotation = transforms.get(root).ok()?.rotation();
     let up = rotation * Vec3::Z;
-    let eyes = children.iter_descendants(root).find_map(|d| {
-        named
-            .get(d)
-            .ok()
-            .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("eyeLookAt"))
-            .map(|(_, t)| t.translation())
-    });
+    let eyes = node("eyeLookAt").map(|t| t.translation());
     let flat = |v: Vec3| (v - up * v.dot(up)).try_normalize();
     let forward = eyes
         .and_then(|e| flat(e - head.translation()))
@@ -1216,13 +1240,7 @@ pub(crate) fn aim(
     // The figure faces as its body does: its pelvis node's own +Z (the nodes' axes are the loader's; the pelvis turns with
     // the body in an animation, which the walker's own turn does not show), else the creature's +y. (PlaceCamera reads
     // only the head node's place; the clone it turns is in the pose of its own.)
-    let pelvis = children.iter_descendants(root).find_map(|d| {
-        named
-            .get(d)
-            .ok()
-            .filter(|(n, _)| n.as_str().eq_ignore_ascii_case("pelvis"))
-            .map(|(_, t)| t.rotation())
-    });
+    let pelvis = node("pelvis").map(|t| t.rotation());
     let face = pelvis.and_then(|r| flat(r * Vec3::Z)).unwrap_or(forward);
     let right = face.cross(up).normalize_or_zero();
     // The engine's camera (PlaceCamera, as DAOTurnBased read it in the exe): 10 degrees of view, so three times the
@@ -1330,9 +1348,7 @@ mod tests {
         assert_eq!(record_camera(&r), (1.0, 2.0, 5.0, 7.0, -6.0));
     }
 
-    /// Fixture: where the portrait's scene stands, far under the level, and the head node's height over the sitter's
-    /// feet, metres, as two nodes give it.
-    const SCENE_AT: Vec3 = Vec3::new(0.0, -2000.0, 0.0);
+    /// Fixture: the head node's height over the sitter's feet, metres, as two nodes give it.
     const NECK: f32 = 1.5;
     const HEAD_OVER_NECK: f32 = 0.2;
 

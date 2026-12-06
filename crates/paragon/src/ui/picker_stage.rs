@@ -146,63 +146,60 @@ struct Row {
     vfx: i32,
 }
 
+/// The module's picker table found by its name (`name`, none where there is no such table): its worksheet, its rows'
+/// ids by index and each row's Tag, as `ReadEntryRows` and `BuildEntries` both read it.
+fn picker_table(install: &daolib_sys::Index, name: &str) -> Option<(i32, Vec<i32>, Vec<Option<String>>)> {
+    let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
+    let ids = install.worksheet_rows(worksheet).unwrap_or_default();
+    let tags = ids
+        .iter()
+        .map(|&id| {
+            install
+                .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
+                .ok()
+                .and_then(|c| c.text().map(str::to_owned))
+        })
+        .collect();
+    Some((worksheet, ids, tags))
+}
+
+/// The cell of the picker table's row at `index` as the int the table's getter (slot +0x48) writes: none for a cell that
+/// is no number, a read that writes nothing.
+fn int_cell(install: &daolib_sys::Index, worksheet: i32, ids: &[i32], index: usize, column: u32) -> Option<i32> {
+    let cell = install
+        .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
+        .ok()?;
+    cell.number().map(|n| n as i32)
+}
+
 /// An entry's AddAnimation, RemoveAnimation, AddSound and RemoveSound as `ReadEntryRows` (0x00767830, core's
-/// `read_entry_rows`) reads them: from the module's picker table (`table`, found by name), its rows by index; none where
-/// there is no such table (0x007678DE: the entry is left as it is). A cell's number is the int the table's getter (slot
-/// +0x48) writes, and a cell that is no number a read that writes nothing.
+/// `read_entry_rows`) reads them: from the module's picker table ([`picker_table`]); none where there is no such table
+/// (0x007678DE: the entry is left as it is).
 fn entry_row(
     install: &daolib_sys::Index,
     table: &str,
     tag: Option<&str>,
 ) -> Option<paragon_core::gui::panels::party::EntryRow> {
     paragon_core::gui::panels::party::read_entry_rows(table, tag, |name| {
-        let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
-        let ids = install.worksheet_rows(worksheet).unwrap_or_default();
-        let tags: Vec<Option<String>> = ids
-            .iter()
-            .map(|&id| {
-                install
-                    .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
-                    .ok()
-                    .and_then(|c| c.text().map(str::to_owned))
-            })
-            .collect();
+        let (worksheet, ids, tags) = picker_table(install, name)?;
         Some((tags, move |index: usize, column: u32| {
-            let cell = install
-                .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
-                .ok()?;
-            cell.number().map(|n| n as i32)
+            int_cell(install, worksheet, &ids, index, column)
         }))
     })
 }
 
 /// The stage's entries as `BuildEntries` (0x0076C170, core's `build_entries`) makes them, from the module's picker table
-/// (`table`, found by name; none where there is no such table): its rows by index, each row's Tag, and a cell's int (the
-/// number the table's getter, slot +0x48, writes) or string (slot +0x40), a cell of neither kind a read that writes nothing.
+/// ([`picker_table`]; none where there is no such table): a cell's int ([`int_cell`]) or string (slot +0x40), a cell of
+/// neither kind a read that writes nothing.
 pub(crate) fn build_entries(
     install: &daolib_sys::Index,
     world: &paragon_core::world::World,
     table: &str,
 ) -> Option<paragon_core::gui::panels::party::BuiltEntries> {
     paragon_core::gui::panels::party::build_entries(world, table, |name| {
-        let worksheet = paragon_data::install_data::worksheet_named(install, name)?;
-        let ids = install.worksheet_rows(worksheet).unwrap_or_default();
-        let tags = ids
-            .iter()
-            .map(|&id| {
-                install
-                    .worksheet_cell_hashed(worksheet, id, paragon_core::gui::panels::party::ENTRY_TAG_COLUMN)
-                    .ok()
-                    .and_then(|c| c.text().map(str::to_owned))
-            })
-            .collect();
+        let (worksheet, ids, tags) = picker_table(install, name)?;
         let int_ids = ids.clone();
-        let int = move |index: usize, column: u32| {
-            let cell = install
-                .worksheet_cell_hashed(worksheet, *int_ids.get(index)?, column)
-                .ok()?;
-            cell.number().map(|n| n as i32)
-        };
+        let int = move |index: usize, column: u32| int_cell(install, worksheet, &int_ids, index, column);
         let text = move |index: usize, column: u32| {
             let cell = install
                 .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)
@@ -251,10 +248,7 @@ fn clone_looks(
     let world = rules::rules(world);
     // The entries the opening built (`BuildEntries` 0x0076C170, core's `build_entries`): one for each creature of the pool but
     // a summoned one, the leader's marked the hero's (+0x10); the camera (0x007672C0) is placed from that entry's clone.
-    let built = {
-        let t = tree.lock();
-        t.picker.as_ref().unwrap().entries.clone()
-    };
+    let built = tree.lock().picker.as_ref().expect("the picker is up").entries.clone();
     let heroes: Vec<u32> = built.iter().filter(|e| e.hero).map(|e| e.creature).collect();
     // Each entry's key, tag and stature, and the stage's marks (its waypoints: tag, place, the loaded quaternion's y axis), for
     // core's `sort_and_place_entries` (0x0076AE90) over the lists `StageMarks::gather` (0x0076CC90) files.

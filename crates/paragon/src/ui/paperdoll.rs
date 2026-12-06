@@ -37,19 +37,20 @@
 
 use crate::render::material::character::DaoCharacter;
 use crate::ui::gui::SharedTree;
-use crate::ui::portrait::{Rig, aim, copy_of, light};
+use crate::ui::portrait::{
+    Rig, aim, copy_of, figure_camera, figure_meshes, gamma_target, light, stand_in_light, unpadded,
+};
 use crate::vector::ToGlam;
 use bevy::asset::RenderAssetUsages;
-use bevy::camera::RenderTarget;
 use bevy::camera::visibility::RenderLayers;
 use bevy::mesh::skinning::SkinnedMesh;
 use bevy::prelude::*;
 use bevy::render::gpu_readback::{ReadbackComplete, ReadbackOnce};
 use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::texture::GpuImage;
-use bevy::render::view::{Msaa, Tonemapping};
+use bevy::render::view::Msaa;
 use bevy::render::{Render, RenderApp, RenderSystems};
 use paragon_core::app::screenshot::Request;
 use paragon_core::gui::full_screen::Screen;
@@ -284,46 +285,24 @@ fn paperdoll(
     } = figures;
     // The camera and its light, made once; the camera's image is copied into the movies' texture (`copy_figure`).
     if view.made.is_none() {
-        // The game's shaders write gamma values, stored as they are (as the portraits' are, gui_portrait.rs): an 8-bit
-        // target that is not sRGB, and no tone map. An sRGB target encoded them a second time, the figure washed out (#211).
-        let mut image = Image::new_target_texture(SIZE.0, SIZE.1, TextureFormat::Rgba8Unorm, None);
-        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        let handle = images.add(image);
+        // As the portraits' target (portrait.rs `gamma_target`): an sRGB target encoded the gamma values a second time,
+        // the figure washed out (#211).
+        let handle = gamma_target(&mut images, SIZE.0, SIZE.1);
         target.set_figure(Some(handle.id()));
         let camera = commands
             .spawn((
-                Camera3d::default(),
+                figure_camera(&handle, FOV, NEAR, FAR),
                 Camera {
                     order: -3,
                     clear_color: Color::BLACK.into(),
                     ..default()
                 },
-                RenderTarget::Image(handle.clone().into()),
-                Tonemapping::None,
-                bevy::render::view::DebandDither::Disabled,
-                Projection::Perspective(PerspectiveProjection {
-                    fov: FOV.to_radians(),
-                    near: NEAR,
-                    far: FAR,
-                    ..default()
-                }),
                 Transform::default(),
                 RenderLayers::layer(LAYER),
                 Rig,
             ))
             .id();
-        let light_entity = commands
-            .spawn((
-                DirectionalLight {
-                    illuminance: 22000.0,
-                    shadow_maps_enabled: false,
-                    ..default()
-                },
-                Transform::default(),
-                RenderLayers::layer(LAYER),
-                Rig,
-            ))
-            .id();
+        let light_entity = commands.spawn((stand_in_light(LAYER), Transform::default(), Rig)).id();
         view.made = Some(Made {
             camera,
             light: light_entity,
@@ -340,14 +319,7 @@ fn paperdoll(
         }
         return;
     };
-    let all: Vec<Entity> = children
-        .iter_descendants(root)
-        .filter(|d| meshes.get(*d).is_ok())
-        .collect();
-    let settled = !all.is_empty()
-        && all
-            .iter()
-            .all(|d| materials.get(*d).is_ok() || standards.get(*d).is_ok());
+    let (all, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
     let stale = view
         .clone
         .as_ref()
@@ -591,14 +563,8 @@ impl CharGenScreenshot {
 /// transparent clear is black). The bytes are the game's gamma values as stored.
 fn write_surface(padded: &[u8], path: &std::path::Path) {
     let (width, height) = CHAR_GEN_SCREENSHOT_SIZE;
-    // The rows are padded to the GPU's alignment: cut to the picture's.
-    let stride = (padded.len() / height as usize).max(1);
-    let row = width as usize * 4;
-    let rgba: Vec<u8> = padded
-        .chunks(stride)
-        .flat_map(|padded_row| padded_row[..row.min(padded_row.len())].iter().copied())
-        .collect();
-    if rgba.len() != row * height as usize {
+    let rgba = unpadded(padded, width, height);
+    if rgba.len() != width as usize * 4 * height as usize {
         warn!(
             "chargen screenshot: {} bytes read for {width} by {height}",
             padded.len()
@@ -686,14 +652,7 @@ pub(crate) fn char_gen_screenshot(
     }
     // The paper creature's figure, once it is drawn (every mesh has its material): one not yet photographed is.
     let drawn = papers.iter().next().and_then(|root| {
-        let all: Vec<Entity> = children
-            .iter_descendants(root)
-            .filter(|d| meshes.get(*d).is_ok())
-            .collect();
-        let settled = !all.is_empty()
-            && all
-                .iter()
-                .all(|d| materials.get(*d).is_ok() || standards.get(*d).is_ok());
+        let (all, settled) = figure_meshes(root, &children, &meshes, &materials, &standards);
         let model = models
             .of(root)
             .and_then(crate::creature::model_lod::ModelLods::first_mesh);
@@ -737,11 +696,8 @@ pub(crate) fn char_gen_screenshot(
     };
     if screenshot.made.is_none() {
         let (width, height) = CHAR_GEN_SCREENSHOT_SIZE;
-        // The game's shaders write gamma values, stored as they are (as the portraits' are): an 8-bit target that is not
-        // sRGB, and no tone map; read back when the picture is written.
-        let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8Unorm, None);
-        image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
-        let handle = images.add(image);
+        // Read back when the picture is written.
+        let handle = gamma_target(&mut images, width, height);
         let [red, green, blue, alpha] = CHAR_GEN_SCREENSHOT_CLEAR_COLOR;
         // The camera looks along its orientation's y axis, the game's z up (`UpdateCamera` hands the scene's camera
         // that orientation turned a quarter about x, 0x007B38A0's mode 0 end).
@@ -751,7 +707,7 @@ pub(crate) fn char_gen_screenshot(
         let camera = commands
             .spawn((
                 Name::new(held.target.clone()),
-                Camera3d::default(),
+                figure_camera(&handle, paragon_core::gui::paperdoll::FOV, NEAR, FAR),
                 // A target `CreateRenderTarget` (0x00847330) makes is a plain texture: not multisampled.
                 Msaa::Off,
                 Camera {
@@ -761,31 +717,11 @@ pub(crate) fn char_gen_screenshot(
                     clear_color: Color::linear_rgba(red, green, blue, alpha).into(),
                     ..default()
                 },
-                RenderTarget::Image(handle.clone().into()),
-                Tonemapping::None,
-                bevy::render::view::DebandDither::Disabled,
-                Projection::Perspective(PerspectiveProjection {
-                    fov: paragon_core::gui::paperdoll::FOV.to_radians(),
-                    near: NEAR,
-                    far: FAR,
-                    ..default()
-                }),
                 view,
                 RenderLayers::layer(SCREENSHOT_LAYER),
             ))
             .id();
-        // For the materials Bevy lights (the stand-ins): a light from the camera, on the camera's layer alone.
-        let light_entity = commands
-            .spawn((
-                DirectionalLight {
-                    illuminance: 22000.0,
-                    shadow_maps_enabled: false,
-                    ..default()
-                },
-                view,
-                RenderLayers::layer(SCREENSHOT_LAYER),
-            ))
-            .id();
+        let light_entity = commands.spawn((stand_in_light(SCREENSHOT_LAYER), view)).id();
         screenshot.made = Some(ScreenshotMade {
             camera,
             light: light_entity,
