@@ -131,8 +131,9 @@ impl CombatAnimTable {
             by_requirement.entry(key).or_default().push(row);
         }
         let keys = |field: usize| {
+            // A signed bound: a mask past i32's range is negative, and the loop runs no key.
             let max = low_mask(table.bits[field]) as i32;
-            if max < 0 { 1..=0 } else { 0..=max as u32 }
+            (0..=max).map(|key| key as u32)
         };
         let mut filed: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
         for third in keys(2) {

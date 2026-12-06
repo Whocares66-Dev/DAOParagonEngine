@@ -4173,7 +4173,7 @@ mod tests {
         const FOE_GROUP: i32 = 1;
         let shown = |group: i32, cached: bool| {
             let (mut h, c) = near_focus_host();
-            h.w.set_hostile(PARTY_GROUP, FOE_GROUP, true);
+            h.w.set_group_hostility(PARTY_GROUP, FOE_GROUP, 1);
             h.w.standing_mut(c).unwrap().allegiance.group = group;
             h.w.creature_data_mut(c).hostility.is_hostile = cached;
             let requests = vec![FloatyRequest::Message {

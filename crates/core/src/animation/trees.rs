@@ -164,7 +164,7 @@ impl TreeSet {
     fn restamp(&mut self) {
         // FNV-1a over each name's lower-cased bytes and a separator.
         let mut hash = 0xcbf2_9ce4_8422_2325u64;
-        for name in &self.names {
+        for name in self.names.iter() {
             for byte in name.bytes().map(|b| b.to_ascii_lowercase()).chain([0]) {
                 hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
             }

@@ -786,8 +786,8 @@ fn nothing_is_a_participant_while_the_mode_is_left_or_its_conversation_deleted()
 fn a_conversation_ending_beside_the_modes_leaves_its_participants_in_conversation() {
     for modes in [false, true] {
         let (mut w, owner) = world_with(ObjectType::Creature, "owner", Vec3::ZERO);
-        w.switch_mode_at_once(GameMode::Explore, true);
-        w.switch_mode_at_once(GameMode::Dialog, true);
+        w.ask_and_take(GameMode::Explore, true);
+        w.ask_and_take(GameMode::Dialog, true);
         w.insert_frozen(owner);
         let file = ConversationFile {
             end: script("end"),

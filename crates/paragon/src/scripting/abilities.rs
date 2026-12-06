@@ -1008,6 +1008,7 @@ mod cast_end_tests {
             approach: Approach::default(),
             load: None,
             loaded: None,
+            shot: None,
             away: 0.0,
             // CastAnim 0: no clip, so the impact and the end of the sub-actions come at once (0x007A7440).
             phase: CastPhase::Cast {
