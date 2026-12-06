@@ -699,8 +699,8 @@ pub fn unequip_item(game: &mut Game<'_>, creature: u32, item: u32) -> bool {
 }
 
 /// The inventory's close (`GUIInventory::Close` 0x007315E0, 0x007317B9-0x0073189E): for each active party member whose
-/// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3), that item
-/// is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
+/// active set's main hand is empty and whose off hand holds anything but a shield (bitm_base `Type` 3, `TYPE_SHIELD`),
+/// that item is unequipped (`CCCreature::Unequip` 0x006B7690) and equipped in the main hand of the active set
 /// (`CCCreature::Equip(item, 0, -1)` 0x006BC7F0), so its UNEQUIP and EQUIP reach the scripts. The unequip's result is not
 /// looked at (0x00731872), and the equip is the plain one (its flags 0x52, 0x006BC83B, not the wrappers' bypass 0x100): a
 /// main hand that does not take the item leaves it in the backpack.
@@ -711,9 +711,11 @@ pub fn move_lone_off_hands(game: &mut Game<'_>) {
             in_slot(game.world, member, SLOT_MAIN, set),
             in_slot(game.world, member, SLOT_OFFHAND, set),
         );
-        let (_, off_type, _) = hand_types(game.world, game.tables(), member);
+        // The off hand's item's own `GetBaseItemType`, the item already in hand.
         if let (None, Some(item)) = (main, off)
-            && off_type != 3
+            && game.world.item(item).is_none_or(|i| {
+                bitm_base::type_(game.tables(), i.base_item) != crate::game::items::equipment::TYPE_SHIELD
+            })
         {
             crate::game::items::equipment::unequip(game, member, item);
             crate::game::items::equipment::equip(game, member, item, SLOT_MAIN, -1);

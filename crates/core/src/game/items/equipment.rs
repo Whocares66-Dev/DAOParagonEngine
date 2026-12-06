@@ -52,7 +52,7 @@ use crate::world::state::object::ObjectType;
 
 /// bitm_base's Type: a melee weapon, a shield, a staff, ammunition.
 const TYPE_MELEE: i32 = 2;
-const TYPE_SHIELD: i32 = 3;
+pub(crate) const TYPE_SHIELD: i32 = 3;
 const TYPE_STAFF: i32 = 5;
 pub(crate) const TYPE_AMMO: i32 = 7;
 
