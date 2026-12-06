@@ -25,14 +25,14 @@ use paragon_core::input::bindings::NO_CURSOR_POINT;
 use paragon_core::input::tables::NumberedInput;
 
 /// The input's side of a camera frame: the keys and buttons, the mouse's movement, the wheel's messages, the look latch
-/// and the options.
+/// (stepped again by the tactical step's read) and the options.
 #[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct CameraInput<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
     mouse: Res<'w, ButtonInput<MouseButton>>,
     inputs: Res<'w, crate::input::Inputs>,
     zooms: MessageReader<'w, 's, KeyMessage>,
-    orbit: Res<'w, crate::input::controls::Orbit>,
+    orbit: ResMut<'w, crate::input::controls::Orbit>,
     buttons: Res<'w, crate::input::controls::MouseButtons>,
     options: Res<'w, crate::input::controls::MouseOptions>,
     motion: Res<'w, AccumulatedMouseMotion>,
@@ -331,6 +331,13 @@ pub(super) fn update_camera(
     if explore {
         let told = paragon_core::camera::update(&mut game.controller, &mut game.rig, &frame, dt);
         reset |= told.reset;
+        if told.read_again {
+            // `TacticalStep`'s own `ReadInput` (0x00771060, 0x007EDC60): the latch stepped a second time with the frame's
+            // mouse, in the tactical view, after the input's side stepped it once (controls.rs `read_look`).
+            let both = input.mouse.pressed(MouseButton::Left) && input.mouse.pressed(MouseButton::Right);
+            let delta = input.motion.delta.into();
+            input.orbit.look.read_input(look, frame.input.pan, both, true, delta);
+        }
         if told.zoom_in {
             zoomed.write(CameraZoomedIn);
         }

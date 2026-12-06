@@ -7,7 +7,8 @@
 //!
 //! Held elsewhere:
 //! - the look latch (+0x10, +0x14, +0x18: [`super::look_latch::LookLatch`]) is stepped by the input's side, which decides
-//!   a click from it in the same pass, and comes in as [`Input::latched`];
+//!   a click from it in the same pass, and comes in as [`Input::latched`]; the tactical step's second read of it
+//!   (`TacticalStep` 0x00771060) is the host's, told by [`Told::read_again`];
 //! - the followed creature's id (+8, resolved by `FindCreature` 0x007EE810) is the host's, which calls [`CameraController::target_changed`] when it changes and
 //!   hands the creature's facts each frame ([`Target`]); the list of objects asked for a different height (+0x30) is
 //!   the world's, read by the host for [`Target::height`];
@@ -117,6 +118,10 @@ struct Read {
 pub struct Told {
     pub zoom_in: bool,
     pub reset: bool,
+    /// `TacticalStep` (0x00771060) read the input a second time (`ReadInput` 0x007EDC60, the call through its member
+    /// pointer): the look latch, which the host steps once before the update, is stepped again with the frame's mouse, so
+    /// an unlatched act button's travel counts the frame's mickeys twice in the tactical view.
+    pub read_again: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -308,8 +313,8 @@ impl CameraController {
     /// far radius the exe writes first are [`ZOOM_STEP`] times the option, [`CLOSE_RADIUS`] and [`FAR_RADIUS`] where used.
     pub fn update(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> Told {
         self.update_view_switch(rig, dt);
-        let told = self.base_update(rig, frame, dt);
-        self.update_focus(rig, frame, dt);
+        let mut told = self.base_update(rig, frame, dt);
+        told.read_again = self.update_focus(rig, frame, dt);
         self.apply_orbit(rig);
         self.update_collision_mode(rig);
         if self.tactical_blocked && self.is_tactical_view_clear(rig, frame, true) {
@@ -601,11 +606,11 @@ impl CameraController {
     /// then the focus: the ease's value while it runs, else the creature's place plus the two offsets
     /// (`GetFocusOffset` 0x0076EBB0), its z under 0.5 of the zoom blended toward the party's height by the view's blend.
     /// The creature's place is kept as its last.
-    fn update_focus(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) {
+    fn update_focus(&mut self, rig: &mut CameraRig, frame: &Frame, dt: f32) -> bool {
         let Some(target) = &frame.target else {
-            return;
+            return false;
         };
-        self.tactical_step(rig, frame, target, dt);
+        let read_again = self.tactical_step(rig, frame, target, dt);
         self.focus_ease.to = target.place;
         self.focus_ease.update(dt);
         self.height_ramp.to = self.height;
@@ -622,6 +627,7 @@ impl CameraController {
             focus
         };
         self.target_was = target.place;
+        read_again
     }
 
     /// `GetPivotOffset` (0x0076F640, slot 13, over the base's 0x007EDC40): the pivot's height over the focus: the ramp's
@@ -657,11 +663,12 @@ impl CameraController {
     /// `TacticalStep` (0x00771060): the party's height; nothing more while the focus's ease runs. With the setting at -1:
     /// whether the party is in view, the pull to the party, and when in view the pan's input, then the player's pan
     /// (the look button up, and the pan button down or a pan key or edge active) or the keeping in view. With the
-    /// setting off -1, any focus offset left starts the ease back to the creature.
-    fn tactical_step(&mut self, rig: &mut CameraRig, frame: &Frame, target: &Target, dt: f32) {
+    /// setting off -1, any focus offset left starts the ease back to the creature. Whether it read the input (the
+    /// setting at -1, no ease and the party in view: [`Told::read_again`]).
+    fn tactical_step(&mut self, rig: &mut CameraRig, frame: &Frame, target: &Target, dt: f32) -> bool {
         self.ease_tactical_height(dt, frame);
         if self.focus_ease.active {
-            return;
+            return false;
         }
         if self.setting <= -1.0 {
             let in_view = self.party_in_view(rig, frame, target, None);
@@ -673,6 +680,7 @@ impl CameraController {
                 } else {
                     self.keep_in_view(rig, frame, target);
                 }
+                return true;
             }
         } else if (self.pan + self.drag).length_squared() > 0.0 {
             // `EaseFocusBackToTarget` (0x0076F470): within 60 m the focus eases to the creature over
@@ -684,6 +692,7 @@ impl CameraController {
             }
             self.clear_pan();
         }
+        false
     }
 
     /// `PartyInView` (0x00770230): whether the creature, or failing it any listed member, is on the screen with no
@@ -2507,6 +2516,35 @@ mod tests {
             let expected = (goal / PARTY_EASE * FRAME).min(goal);
             assert_eq!(c.party_height, expected);
             assert!(expected > 0.0);
+        }
+
+        /// `TacticalStep` (0x00771060) calls `ReadInput` (0x007EDC60, through its member pointer) after `PullToParty` only at
+        /// -1, with no focus ease running and the party in view: the step says whether it read, for the host's second step
+        /// of the look latch ([`Told::read_again`]).
+        #[test]
+        fn tactical_step_0x00771060_reads_the_input_again_only_at_minus_one_with_the_party_in_view() {
+            let stage = Stage::default();
+            let step = |mut c: CameraController, target: Target| {
+                c.tactical_step(&mut rig_seeing(), &stage.frame(), &target, FRAME)
+            };
+            let tactical = CameraController {
+                setting: -1.0,
+                tactical: true,
+                ..CameraController::default()
+            };
+            assert!(step(tactical.clone(), creature()), "at -1 with the creature in view");
+            assert!(!step(tactical.clone(), creature_behind()), "the party out of view");
+            let off = CameraController {
+                setting: CLOSE_VIEW_ZOOM,
+                ..tactical
+            };
+            assert!(!step(off, creature()), "off -1");
+            let easing = CameraController {
+                setting: -1.0,
+                tactical: true,
+                ..easing_at(Vec3::ZERO)
+            };
+            assert!(!step(easing, creature()), "the focus easing");
         }
 
         /// `TacticalStep` (0x00771060): off -1 with no offset held, no ease starts and the pull's speed is left.

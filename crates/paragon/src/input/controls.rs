@@ -297,7 +297,8 @@ fn can_move_to(
 }
 
 /// The camera's read of the mouse buttons (`CameraControllerBase::ReadInput` 0x007EDC60): the latch moved by the act
-/// button, the middle button and both together, with the frame's motion. The camera's buttons (`CameraControlMode` 14,
+/// button, the middle button and both together, with the frame's motion. This is the base update's read; the tactical
+/// view's second, `TacticalStep`'s (0x00771060), is the camera's frame's (camera/explore.rs). The camera's buttons (`CameraControlMode` 14,
 /// `CameraPanMode` 16, `LookAndRunForward` 6) are allowed by the explore and combat modes' groups alone (input/tables.rs):
 /// in a conversation or over a screen they latch nothing.
 pub(crate) fn read_look(

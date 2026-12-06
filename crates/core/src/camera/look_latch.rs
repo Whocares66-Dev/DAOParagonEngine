@@ -3,7 +3,8 @@
 //! or both buttons together (input 6, `LookAndRunForward`), latch at once (0x007EDE74); the act button alone once its
 //! travel passes `DelayCameraLookOffset` (0x007EDF31); with neither held the latch goes (0x007EE00E; the travel of a
 //! press that never latched stays, 0x007EE008). Latched, the act button turns the camera and the middle one alone pans
-//! the tactical view.
+//! the tactical view. The latch is read once a frame by the base update and, in the tactical view at -1 with the party
+//! in view, again by `TacticalStep` (0x00771060; [`crate::camera::Told::read_again`]).
 
 /// The mouse travel, in mickeys summed over x and y with their signs, that makes a held act button an orbit
 /// (`DelayCameraLookOffset`, ClientOptions +0x634: its default the float at 0x00ADEBCC, `FLD` at 0x006F904D in DebugOptions'
@@ -129,6 +130,21 @@ mod tests {
         latch.read_input(false, false, false, false, [0.0; 2]);
         assert!(!latch.latched);
         assert_eq!(latch.travel, 0.0);
+    }
+
+    /// `ReadInput` (0x007EDC60) is called twice a frame in the tactical view, by the base update and by `TacticalStep`
+    /// (0x00771060), each adding the frame's x mickeys to the unlatched travel: 16 mickeys moved in one frame latch there,
+    /// where a single read needs more than [`LATCH_TRAVEL`].
+    #[test]
+    fn read_input_twice_a_frame_counts_the_frames_mickeys_twice() {
+        let mut once = LookLatch::default();
+        once.read_input(true, false, false, true, [16.0, 0.0]);
+        assert!(!once.latched);
+        let mut twice = LookLatch::default();
+        twice.read_input(true, false, false, true, [16.0, 0.0]);
+        assert!(!twice.latched);
+        twice.read_input(true, false, false, true, [16.0, 0.0]);
+        assert!(twice.latched);
     }
 
     /// `ReadInput` (0x007EE005-0x007EE008): unlatched with neither button held nothing is written, so the travel of a
