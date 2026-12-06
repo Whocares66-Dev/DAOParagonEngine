@@ -2121,7 +2121,7 @@ Conversation,0x007d9450,20923,EC::Cutscene::Actor::ActionPlayAnimation::AddExten
 Conversation,0x007d95c0,20924,EC::Cutscene::Actor::ActionPlayAnimation::~ActionPlayAnimation,not-needed,crates/paragon/src/conversation/cutscene/binding.rs,yes,destructor or compiler thunk: Rust Drop and ownership replace it
 Conversation,0x007d9660,20925,EC::Cutscene::Actor::ActionLinkToActor::~ActionLinkToActor,not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
 Conversation,0x007d96d0,20926,EC::Cutscene::Actor::ActionFrameBufferEffect::~ActionFrameBufferEffect,not-needed,crates/core/src/rendering/frame_effects/cut_actions.rs,yes,destructor or compiler thunk: Rust Drop and ownership replace it
-Conversation,0x007d9760,20927,EC::Cutscene::Actor::ActionSpeakLine::~ActionSpeakLine,not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it
+Conversation,0x007d9760,20927,EC::Cutscene::Actor::ActionSpeakLine::~ActionSpeakLine,cited,crates/core/src/conversation/cutscene/actions.rs,yes,
 Conversation,0x007d98d0,20928,EC::Cutscene::Actor::ActionAnimateFace::~ActionAnimateFace,ported,crates/core/src/conversation/cutscene/actions.rs,yes,
 Conversation,0x007d99b0,20929,EC::Cutscene::Actor::ActionFrameBufferEffect::ParameterSet::ParameterSet,not-needed,crates/core/src/rendering/frame_effects/cut_actions.rs,yes,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 Conversation,0x007d9a80,20930,EC::Cutscene::Actor::ActionFrameBufferEffect::ParameterSet::~ParameterSet,not-needed,,yes,destructor or compiler thunk: Rust Drop and ownership replace it

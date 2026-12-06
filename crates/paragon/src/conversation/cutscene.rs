@@ -121,6 +121,8 @@ const ORIENTATION: u8 = ActionKind::Rotate as u8;
 /// 1e10 (0x007DD35F). Its head move (field 5564, CutsceneActionSpeakLineFaHeadMove) is the face player's level, 0 or 1
 /// (0x007CEA24..0x007CEA38; DAOLib 69d990e): the face never loops and seeks with the cut.
 const ANIMATE_FACE: u8 = ActionKind::AnimateFace as u8;
+/// ActionSpeakLine (constructor 0x007DC0D0, update 0x007CF840, destructor 0x007D9760): a voiced line on the actor.
+const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;

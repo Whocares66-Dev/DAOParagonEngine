@@ -366,6 +366,33 @@ pub fn action_animate_face_destructor(skipped: bool, stop_on_release: bool) -> F
     }
 }
 
+/// How `~ActionSpeakLine` lets go of its line ([`action_speak_line_destructor`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SpeakLineStop {
+    /// The actor's face player, stopped as a face action's destructor stops it.
+    pub face: FaceStop,
+    /// The line's own voice stopped (`SoundEventInstance::FreeEvent` and the instance deleted); else pinned
+    /// (`PinProject(true)`) to play out with no owner.
+    pub stop_voice: bool,
+}
+
+/// `EC::Cutscene::Actor::ActionSpeakLine::~ActionSpeakLine` (0x007D9760, daodecomp Cutscene.cpp:5134-5172), for every
+/// spoken line of a cut let go: its actor's face player stopped as [`action_animate_face_destructor`] stops it
+/// (`StopAnimation(false, !playedThrough)`, then `CancelFadeOut` where the player's +0x1B4 byte is set); then the line's
+/// voice event, where it holds one, freed where +0x1B4 is set (a cut skipped to its end:
+/// `HandleMessage_SkipCutsceneMessage` 0x00691D60 sets it at 0x00691E32), else pinned to play out. So a cut skipped
+/// partway silences the line it was speaking, and a cut that reached its end lets its line finish.
+///
+/// Left: the face set handed back to the manager (`UnloadAnimSet`), the app's face sets being cached for the run; and
+/// the cutscene mode's subtitle cleared where the player is still in state 3 (`ClearCutsceneSubtitle`), which a release
+/// never meets: the teardown sets state 7 first (0x007E10E3).
+pub fn action_speak_line_destructor(played_through: bool, stop_on_release: bool) -> SpeakLineStop {
+    SpeakLineStop {
+        face: action_animate_face_destructor(played_through, stop_on_release),
+        stop_voice: stop_on_release,
+    }
+}
+
 /// `EC::Cutscene::Actor::ActionSound::~ActionSound` (0x007D91A0), for every sound action of a cut let go: `kept` (the
 /// cut's sounds) is emptied and the instances to stop are answered. Each action holding an instance (+0x28, the JZ at
 /// 0x007D91DE) takes it off its actor's list (`VectorRemoveValue` at 0x007D91F4) and lets go of it (0x007D922E) on both
@@ -717,6 +744,22 @@ mod tests {
         assert!(!action_animate_face_destructor(true, false).stop_voice);
         assert!(action_animate_face_destructor(false, true).stop_voice);
         assert!(!action_animate_face_destructor(true, true).stop_voice);
+    }
+
+    /// `~ActionSpeakLine` 0x007D9760: a cut skipped to its end (+0x1B4 set) frees its line's voice, one let go otherwise pins
+    /// it to play out; its face is stopped as a face action's destructor stops it, whatever the bytes.
+    #[test]
+    fn action_speak_line_destructor_0x007d9760_frees_the_voice_only_of_a_cut_skipped_to_its_end() {
+        for played_through in [false, true] {
+            for stop_on_release in [false, true] {
+                let stop = action_speak_line_destructor(played_through, stop_on_release);
+                assert_eq!(stop.stop_voice, stop_on_release);
+                assert_eq!(
+                    stop.face,
+                    action_animate_face_destructor(played_through, stop_on_release)
+                );
+            }
+        }
     }
 
     /// `CMP [player+0x1B4], 0` / `JZ` at 0x007D9944: `CancelFadeOut` only where +0x1B4 is set, whatever +0x119; the

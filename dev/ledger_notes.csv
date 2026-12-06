@@ -12065,7 +12065,6 @@ gog,decision,note
 0x007d95c0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d9660,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d96d0,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
-0x007d9760,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007d99b0,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
 0x007d9a80,not-needed,destructor or compiler thunk: Rust Drop and ownership replace it
 0x007da530,not-needed,constructor or copy: struct construction in Rust; the fields come from DAOLib's reader
