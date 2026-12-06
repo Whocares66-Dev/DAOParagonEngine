@@ -379,33 +379,21 @@ mod tests {
     }
 
     /// `StartCameraShake` (0x0079D4FA-0x0079D516) hands `CameraRig::StartShake` (0x006C2390) the floats in order: the first
-    /// two the frequencies x and y, the last two the amplitudes x and y.
+    /// two the frequencies x and y, the last two the amplitudes x and y. The floats are copied, not clamped, negated or
+    /// swapped: negative and large ones reach the rig as given.
     #[test]
     fn the_four_floats_are_the_frequencies_then_the_amplitudes_in_order() {
-        let mut app = app();
-        shake_effect(&mut app, [2.0, 3.0, 0.5, 0.25], 1.0);
-        frame(&mut app);
-        assert!(shake(&mut app).running());
-        assert_eq!(
-            shake(&mut app).offset(),
-            Vec3::new(0.0, 0.25, 0.0).core(),
-            "at time 0: sin 0 by amplitude x, cos 0 by amplitude y"
-        );
-        let at = offset_after(&mut app, 0.1);
-        assert!(close(at[0], (2.0f32 * 0.1).sin() * 0.5 * 0.9), "{at:?}");
-        assert!(close(at[1], (3.0f32 * 0.1).cos() * 0.25 * 0.9), "{at:?}");
-    }
-
-    /// The floats are copied, not clamped, negated or swapped: negative and large ones reach the rig as given.
-    #[test]
-    fn the_floats_reach_the_rig_unclamped() {
-        let mut app = app();
-        shake_effect(&mut app, [-4.0, 7.0, -2.0, 30.0], 1.0);
-        frame(&mut app);
-        assert_eq!(shake(&mut app).offset(), Vec3::new(0.0, 30.0, 0.0).core());
-        let at = offset_after(&mut app, 0.1);
-        assert!(close(at[0], (-4.0f32 * 0.1).sin() * -2.0 * 0.9), "{at:?}");
-        assert!(close(at[1], (7.0f32 * 0.1).cos() * 30.0 * 0.9), "{at:?}");
+        for [fx, fy, ax, ay] in [[2.0, 3.0, 0.5, 0.25], [-4.0, 7.0, -2.0, 30.0]] {
+            let mut app = app();
+            shake_effect(&mut app, [fx, fy, ax, ay], 1.0);
+            frame(&mut app);
+            assert!(shake(&mut app).running());
+            // At time 0: sin 0 by amplitude x, cos 0 by amplitude y.
+            assert_eq!(shake(&mut app).offset(), Vec3::new(0.0, ay, 0.0).core());
+            let at = offset_after(&mut app, 0.1);
+            assert!(close(at[0], (fx * 0.1).sin() * ax * 0.9), "{at:?}");
+            assert!(close(at[1], (fy * 0.1).cos() * ay * 0.9), "{at:?}");
+        }
     }
 
     /// The length is the effect's ms over 1000.0 (0x0079D4E8): an effect of 1500 ms, held as its 1.5 s, shakes for 1.5 s,
