@@ -1164,6 +1164,15 @@ mod tests {
         assert_eq!(t.picker_phase.update(0.25, t.fade_complete), PickerStep::Open);
     }
 
+    /// `GameModePartyPicker::Enter` 0x0076CF40: the entry under the cursor (+0x9C) is cleared (0x0076D028) and every
+    /// chosen slot (+0x124) set to -1 (0x0076D0B1): a picker made anew holds no choice and nothing under the pointer.
+    #[test]
+    fn game_mode_party_picker_enter_0x0076cf40_starts_with_no_choice_and_nothing_under_the_pointer() {
+        let view = PickerView::default();
+        assert!(view.chosen.is_empty());
+        assert!(view.over.is_none());
+    }
+
     /// `FadeCompleteMessage`'s handler (0x007281B0) sets the cover's byte; another of the cover's messages is not
     /// taken. It only sets the byte (0x007281B2), never toggles or clears it, and touches nothing else of the scene: a
     /// second FadeComplete leaves it set, no screen is shown and the picker's phase stays as it was.

@@ -614,6 +614,78 @@ mod tests {
         assert_eq!(along_from(at, at, 0.5), Vec3::new(1.5, 2.0, 3.0));
     }
 
+    /// `ApplyAnimationPlacement` (0x007A3370): the lerp ends at `ftol(percentage x the clip's length)`, the product
+    /// truncated, never before 101 ms (0x65).
+    #[test]
+    fn the_lerp_ends_at_a_share_of_the_clip_and_never_before_101_ms() {
+        assert_eq!(end_ms(0.25, 1367), 341);
+        assert_eq!(end_ms(0.001, 1367), 101);
+        assert_eq!(end_ms(0.1, 2000), 200);
+    }
+
+    /// A knockdown (effect 1014) through [`placement`]: with no distance its victim turns to face the knocker and is not
+    /// moved, over the record's 0.25 s; EFFECT_FLOAT_KNOCKBACK_DISTANCE (float 2) moves it that far back from the knocker,
+    /// and a negative one pulls it to that distance on the line between them; the knocker's own effect, with no
+    /// partner, places nothing.
+    #[test]
+    fn a_knockdown_turns_its_victim_to_the_knocker_and_its_distance_moves_it() {
+        let mut w = World::default();
+        let ogre = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.0);
+        // No distance: turned to face the ogre (along -y, 180), not moved, over the record's 0.25 s.
+        let mut knock = effect(1014, ogre, 90066, OBJECT_INVALID);
+        let p = placement(&w, &ROWS, hero, &knock).unwrap();
+        assert_eq!(p.position, None);
+        assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+        // EFFECT_FLOAT_KNOCKBACK_DISTANCE 2.0: 2 m back from the ogre, along +y.
+        knock.engine.set_floats(vec![0.0, 0.0, 2.0]);
+        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
+        assert!(at.x.abs() < 1e-4 && (at.y - 5.0).abs() < 1e-4);
+        // The revenant's pull, -0.5: half a metre from it, on the line between them.
+        knock.engine.set_floats(vec![0.0, 0.0, -0.5]);
+        let at = placement(&w, &ROWS, hero, &knock).unwrap().position.unwrap();
+        assert!(at.x.abs() < 1e-4 && (at.y - 0.5).abs() < 1e-4);
+        // Its own effect with no partner places nothing.
+        assert_eq!(placement(&w, &ROWS, ogre, &effect(1014, ogre, 0, OBJECT_INVALID)), None);
+    }
+
+    /// The placement `ComputeClipPlacement` (0x007A5A30) gives an interaction's clip (sub-action 53, `InteractWithObject`
+    /// 0x007A6EA0 through `PlayClipWithPlacement` 0x007A6C10; its record is the one `DeathblowParams` zeroes, so no float
+    /// 2, no point and no ground height): the sync row `row` of `table` (123 or 124), the initiator being the record's
+    /// byte +4. None where the actor is its own partner or the partner is gone, as the exe's two flags stay clear
+    /// (0x007A5AC3).
+    #[test]
+    fn an_interaction_clip_is_placed_by_the_partners_row_and_the_role() {
+        const TABLE123: crate::test_support::Tables = crate::test_support::Tables {
+            floats: &[
+                (123, "Percentage", 7, 0.5),
+                (123, "Distance", 7, 1.0),
+                (123, "AngleATK", 7, 0.0),
+                (123, "AngleTarg", 7, 0.0),
+            ],
+            ..crate::test_support::Tables::NONE
+        };
+        let clip = |w: &World, actor: u32, partner: u32, row: i32| {
+            compute_clip_placement(w, &TABLE123, actor, &ClipRequest::new(partner, true, 123, row))
+        };
+        let mut w = World::default();
+        let placeable = creature(&mut w, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        let hero = creature(&mut w, Vec3::new(3.0, 3.0, 0.0), 0.0);
+        // A row: one metre along the partner's facing (+y), facing back at it, over half the clip.
+        let p = clip(&w, hero, placeable, 7).unwrap();
+        let at = p.position.unwrap();
+        assert!(at.x.abs() < 1e-4 && (at.y - 1.0).abs() < 1e-4);
+        assert!((p.facing.unwrap().abs() - 180.0).abs() < 1e-3);
+        assert_eq!(p.percentage, 0.5);
+        // No row: only turned to face the partner, over the record's 0.25.
+        let p = clip(&w, hero, placeable, 8).unwrap();
+        assert_eq!((p.position, p.percentage), (None, DEFAULT_PERCENTAGE));
+        // Its own partner, or one that is gone: nothing.
+        assert_eq!(clip(&w, hero, hero, 7), None);
+        assert_eq!(clip(&w, hero, 0x7ffe_0001, 7), None);
+    }
+
     /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the
     /// attacker only turns to its target, and the float 2 (the negated personal spaces and 1.2) pulls it to that
     /// distance from the target on the line between them, over 0.15 of the clip.
@@ -1162,6 +1234,9 @@ mod tests {
                 let with = if case.partner { partner } else { OBJECT_INVALID };
                 let once = play_clip_once(&w, &Slope, actor, with, initiator, case.ground);
                 assert!(once.fades, "{} {initiator}", case.case);
+                if !case.grounded && !case.turned {
+                    assert_eq!(once.placement, None, "{} {initiator}: no placement at all", case.case);
+                }
                 let Some(p) = once.placement else {
                     assert!(!case.grounded && !case.turned, "{} {initiator}", case.case);
                     continue;
@@ -1176,6 +1251,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no ground): table
+    /// and row 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner, is not moved, at the
+    /// default share.
+    #[test]
+    fn play_clip_once_with_a_partner_only_turns_to_it() {
+        let mut w = World::default();
+        let actor = creature(&mut w, Vec3::ZERO, 0.0);
+        let partner = creature(&mut w, Vec3::new(POINT_X, 0.0, 0.0), 0.0);
+        let once = play_clip_once(&w, &ROWS, actor, partner, false, false);
+        let p = once.placement.unwrap();
+        assert_eq!(p.position, None);
+        assert!(
+            near(p.facing.unwrap(), Vec3::new(POINT_X, 0.0, 0.0).to_angle()),
+            "{p:?}"
+        );
+        assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
+        assert!(once.fades);
     }
 
     /// `PlayClipOnce`'s record holds no float 2, float 0 nor point (0x007A5EB6..0x007A5F28): an effect the actor stands

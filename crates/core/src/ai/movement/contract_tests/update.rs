@@ -482,3 +482,31 @@ fn a_facing_asked_once_is_turned_to_over_the_following_updates() {
     assert_eq!(state_of(&c), 0, "faced, it stands idle");
     assert!(c.orientation.angle_between(Vec3::X) < 1.0, "{:?}", c.orientation);
 }
+
+/// When the movement controller is updated in state 3 or 4, it shall immediately write its speed 0, with no 8 m/s² ramp
+/// toward it, and step the creature neither along its path nor along its drive; in states 1 and 2 it steps, its speed
+/// not zeroed. [Update 0x00A644E0: 0x00A64565..0x00A64567, neither StepPosition 0x00A63D50 nor FollowPath 0x00A64350 in
+/// 3 and 4]
+#[test]
+fn states_three_and_four_zero_the_speed_with_no_ramp_and_no_path_step() {
+    /// Fixture: a speed well above the frame's ramp, so a ramp would leave it above 0.
+    const FAST: f32 = 4.0;
+    for state in [3, 4] {
+        let mut c = walker_in(state);
+        c.speed = FAST;
+        let (f, stepped) = step_frame(&mut c, frame(Vec3::ZERO, Vec3::X, FRAME_MS));
+        assert!(stepped.is_some(), "state {state}: updated");
+        assert_eq!((f.position, look(&c).speed), (Vec3::ZERO, 0.0), "state {state}");
+    }
+    for state in [1, 2] {
+        let mut c = walker_in(state);
+        c.speed = FAST;
+        let (f, _) = step_frame(&mut c, frame(Vec3::ZERO, Vec3::X, FRAME_MS));
+        assert_ne!(f.position, Vec3::ZERO, "state {state}: stepped");
+        assert!(
+            look(&c).speed > 0.0,
+            "state {state}: the speed kept, {}",
+            look(&c).speed
+        );
+    }
+}

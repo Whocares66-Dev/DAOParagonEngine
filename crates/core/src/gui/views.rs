@@ -3400,12 +3400,17 @@ mod tests {
     /// gives the same text, never the old text with more appended.
     #[test]
     fn get_text_returns_only_the_floats_text() {
-        for value in [100.0, -2.5, 1.0, 4.5, -12.0, 0.25] {
-            let first = number(value);
-            assert_eq!(number(value), first, "{value}");
+        for (value, text) in [
+            (100.0, "100"),
+            (-2.5, "-2.5"),
+            (1.0, "1"),
+            (4.5, "4.5"),
+            (-12.0, "-12"),
+            (0.25, "0.25"),
+        ] {
+            assert_eq!(number(value), text, "{value}");
+            assert_eq!(number(value), text, "{value}, asked again");
         }
-        assert_eq!(number(-2.5), "-2.5");
-        assert_eq!(number(4.5), "4.5");
     }
 
     /// `CCCreature::RefreshEffectList` 0x006B9470 lists only what `EffectsHolder::GetAbilityEffects` 0x00A64FA0 collects

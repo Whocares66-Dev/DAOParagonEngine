@@ -291,10 +291,12 @@ mod tests {
         let mut older = item(1, 7);
         older.newly_acquired = true;
         let list = vec![older, item(3, 7), item(2, 0)];
-        let out = refresh(list, ItemFilter::All, &[], 2, false);
+        let out = refresh(list.clone(), ItemFilter::All, &[], 2, false);
         assert_eq!(ids(&out), [2, 3]);
         assert_eq!(sizes(&out), [1, 2]);
         assert!(out[1].newly_acquired);
+        let out = refresh(list, ItemFilter::All, &[], 2, true);
+        assert_eq!(ids(&out), [2, 3, 1]);
     }
 
     /// Base item 108 (+0x4EC, 0x007FB6A2) with a RecipeID (+0x670) the party knows is left out; a recipe it does not

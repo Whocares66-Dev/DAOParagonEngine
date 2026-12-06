@@ -3114,8 +3114,8 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
     }
 }
 
-/// OPENINVENTORY 0x0065FA40: a creature opened as the container has an inventory (vtable +0x34) but is no placeable
-/// (vtable +0x24 null, the JZ at 0x0065FB1C): it is opened and gets no cannot-add mark.
+/// OPENINVENTORY 0x0065FA40: a creature or a store opened as the container has an inventory (vtable +0x34) but is no
+/// placeable (vtable +0x24 null, the JZ at 0x0065FB1C): it is opened and gets no cannot-add mark.
 #[test]
 fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     let mut world = World::default();
@@ -3125,6 +3125,11 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     assert_eq!(world.interface().open_container, Some(other));
     assert!(!world.interface().open_container_can_add);
     assert_eq!(cannot_add(&world, other), None);
+    // A store has an inventory too; the flag is a placeable's alone.
+    let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
+    open_inventory(&mut world, store, hero, 0);
+    assert_eq!(world.interface().open_container, Some(store));
+    assert_eq!(cannot_add(&world, store), None);
 }
 
 /// OPENINVENTORY 0x0065FA40: an item and a waypoint have no inventory (vtable +0x34 null, the JZ at 0x0065FB0F): nothing is

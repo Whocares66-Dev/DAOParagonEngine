@@ -1758,6 +1758,9 @@ mod tests {
                 layer.add_message_floaty(of, "a", style, WHITE, 0.5, None).unwrap();
             }
             assert_eq!(has_description_floaty(&mut layer, owner), want, "{name}");
+            if messages.is_empty() {
+                assert!(layer.floaties.is_empty(), "{name}: asking leaves it empty");
+            }
         }
         // A floaty that is no message, whatever its style.
         let mut layer = FloatyLayer::default();
@@ -2678,9 +2681,6 @@ mod tests {
         }
     }
 
-    /// 0x0076476D-0x0076477C: a hostile damager's arrow is given SIGNAL_SECONDS of life, so it lasts that long from the
-    /// signal and is then removed.
-    ///
     /// 0x00764776-0x0076477C: the lifetime is set, not added to: whatever was left (a little, more than 2 s, or none at
     /// -1, a party member's arrow) becomes exactly SIGNAL_SECONDS, and the untimed arrow then runs out.
     #[test]
@@ -2703,6 +2703,36 @@ mod tests {
         layer.pass(0.0, &scene);
         let gone = layer.pass(SIGNAL_SECONDS + 0.5, &scene);
         assert!(gone.destroy_ids.contains(&member));
+    }
+
+    /// 0x00764774: a damager not hostile still gets its arrow found or made, its lifetime left as it was (-1 for a new
+    /// one, never running out).
+    #[test]
+    fn signal_damage_0x0063fb80_a_non_hostiles_arrow_keeps_its_lifetime() {
+        let mut layer = FloatyLayer::default();
+        layer.signal_damage(9, false);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, -1.0);
+        layer.floaties.get_mut(&id).unwrap().lifetime = 0.5;
+        layer.signal_damage(9, false);
+        assert_eq!(layer.floaties[&id].lifetime, 0.5);
+    }
+
+    /// 0x0076476D-0x0076477C: a hostile damager's arrow is given SIGNAL_SECONDS of life, so it lasts that long from the
+    /// signal and is then removed.
+    #[test]
+    fn offscreen_indicator_floaty_on_signal_damage_0x00764760_a_hostiles_arrow_lasts_two_seconds() {
+        let mut layer = FloatyLayer::default();
+        let scene = Still { shows: true };
+        layer.signal_damage(9, true);
+        let id = layer.find(9, Kind::Offscreen).unwrap();
+        assert_eq!(layer.floaties[&id].lifetime, SIGNAL_SECONDS);
+        layer.pass(0.0, &scene);
+        layer.pass(SIGNAL_SECONDS - 0.25, &scene);
+        assert!(layer.floaties.contains_key(&id), "still within its 2 s");
+        let gone = layer.pass(0.5, &scene);
+        assert_eq!(gone.destroy_ids, [id]);
+        assert!(!layer.floaties.contains_key(&id));
     }
 
     /// 0x00764774: a damager whose IsHostile byte is clear leaves its arrow's lifetime alone: an untimed one stays
@@ -4602,6 +4632,20 @@ mod tests {
         let b = layer.pass(0.1, &scene);
         assert_eq!(b.show_ids.len(), 1, "fixture: the icon shows");
         b.show_ids[0]
+    }
+
+    /// 0x0063DD48-0x0063DD60: a held floaty is hidden, released (its destroy) and erased: no later frame updates it.
+    #[test]
+    fn remove_floaty_0x0063dd00_hides_destroys_and_erases_it() {
+        let mut layer = FloatyLayer::default();
+        let id = shown_icon(&mut layer);
+        layer.show_floaty_icon(5, "");
+        let b = layer.pass(0.1, &Still { shows: true });
+        assert_eq!(b.hide_ids, [id]);
+        assert_eq!(b.destroy_ids, [id]);
+        let b = layer.pass(0.1, &Still { shows: false });
+        assert!(b.hide_ids.is_empty(), "erased: not updated to a hide");
+        assert!(b.is_empty());
     }
 
     /// 0x0063CDEF: the release queues the floaty's destroy (`QueueDestroy` 0x007647D0), once, after RemoveFloaty's hide

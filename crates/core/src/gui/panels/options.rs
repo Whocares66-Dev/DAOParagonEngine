@@ -1273,6 +1273,7 @@ mod tests {
         );
         assert_eq!(profile_value("\"a b\""), "a b");
         assert_eq!(profile_value("'x"), "'x");
+        assert_eq!(profile_value(&"y".repeat(600)).len(), 511);
     }
 
     /// Section and key are matched without case, under the option's own name, and the first copy of a key is the one
@@ -1310,6 +1311,14 @@ mod tests {
         assert_eq!(o.startup_movies(), ["d.bik", "e.bik"]);
         let o = game(&format!("[Movies]\n0=\n1={UNASSIGNED}\n2=\n"));
         assert!(o.startup_movies().is_empty());
+        // A name, then an unassigned one, then a name, then an empty last entry; and the same with the intro disabled.
+        let ini = "[Movies]\n0=a.bik\n1=(UNASSIGNED)\n2=b.bik\n3=\n";
+        assert_eq!(
+            Options::from_texts(Some(ini), None).startup_movies(),
+            ["a.bik", "b.bik"]
+        );
+        let off = format!("{ini}DisableIntroMovies=1\n");
+        assert!(Options::from_texts(Some(&off), None).startup_movies().is_empty());
     }
 
     /// `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60): `[DebugOptions] DisableMovies` is read whatever its key's
@@ -1466,6 +1475,18 @@ mod tests {
         let first = (o.difficulty(), o.get(&[SCREEN_RES_INDEX]), o.resolution());
         assert_eq!(o.revert(), 0);
         assert_eq!((o.difficulty(), o.get(&[SCREEN_RES_INDEX]), o.resolution()), first);
+    }
+
+    #[test]
+    fn cancel_puts_back_what_ok_kept() {
+        let mut o = options();
+        o.set("GameOptions.DifficultyLevel", "3");
+        assert_eq!(o.difficulty(), 3);
+        o.revert();
+        assert_eq!(o.difficulty(), 2);
+        o.set("GameOptions.DifficultyLevel", "0");
+        o.restore(0);
+        assert_eq!(o.difficulty(), 1);
     }
 
     /// Restore Defaults of a tab gives its options their start values.

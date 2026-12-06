@@ -678,6 +678,28 @@ mod tests {
         assert!(!is_hostile(&w, foe));
     }
 
+    /// An attack order reaches every selected member, clears what each was doing, and marks the target at once.
+    #[test]
+    fn an_attack_is_ordered_of_every_selected_member() {
+        let (mut w, hero) = party_of_one();
+        let second = creature(&mut w, "second", 0);
+        crate::game::party::membership::set_follower_state(&mut w, second, 1);
+        crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
+        let foe = creature(&mut w, "foe", 5);
+        act(&mut w, foe, KIND_ATTACK);
+        for m in [hero, second] {
+            assert_eq!(
+                w.orders(m)
+                    .unwrap()
+                    .commands
+                    .back()
+                    .map(|c| (c.kind, c.objects.clone())),
+                Some((ATTACK, vec![foe]))
+            );
+            assert_eq!(w.creature_data(m).combat.attack_target(), Some(foe));
+        }
+    }
+
     /// `Orders::Attack` (0x007F6410) puts the attack in front of what the member had queued, after a soft clear: a static
     /// command (an effect's, a knockdown's) survives the click, and the order is the player's (PLAYER_COMMAND_ADDED).
     #[test]
@@ -1376,7 +1398,6 @@ mod explore_mode_tests {
         p
     }
 
-    /// 0x0070CB39..0x0070CB50: a member of the party the controlled creature is not gives 3 while the controlled creature's
     /// Both kind functions, named for a failing row.
     const KIND_FNS: [(
         &str,
@@ -1474,6 +1495,7 @@ mod explore_mode_tests {
         }
     }
 
+    /// 0x0070CB39..0x0070CB50: a member of the party the controlled creature is not gives 3 while the controlled creature's
     /// combat word is 0.
     #[test]
     fn get_primary_action_kind_0x0070cad0_a_member_is_a_talk_while_out_of_combat() {

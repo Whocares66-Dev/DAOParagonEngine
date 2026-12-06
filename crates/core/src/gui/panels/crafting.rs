@@ -659,6 +659,19 @@ mod tests {
             .map(|i| (i.tag.as_str(), i.need, i.name.as_str()))
             .collect();
         assert_eq!(got, [("elfroot", 1, "N:elfroot"), ("Flask", 2, "N:flask")]);
+        // `GUI::Recipe::AddIngredient` 0x007273C0 hands the tag and count unchanged to the ctor 0x00725E70 and appends
+        // (push_back 0x006F1340): each added ingredient is that ctor's, icon included, in the order added.
+        let made = |tag: &str, need: i32| {
+            IngredientView::ingredient(tag, need, |key| {
+                let d = named(key);
+                Some((d.name, d.icon))
+            })
+        };
+        assert_eq!(r.ingredients, [made("elfroot", 1), made("Flask", 2)]);
+        assert_eq!(
+            (r.ingredients[0].name.as_str(), r.ingredients[0].icon.as_str()),
+            ("N:elfroot", "I:elfroot")
+        );
         assert!(shown(vec![3]).unwrap()[0].ingredients.is_empty());
 
         let mut world = World::default();

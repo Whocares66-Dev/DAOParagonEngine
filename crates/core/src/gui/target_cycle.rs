@@ -964,6 +964,22 @@ mod tests {
                 h.run(&w, &with_creature, &mut selected, tag);
                 assert_eq!(selected, expected, "{h:?} from {before:?}: {}", h.at());
             }
+            // The next usable object's handler (0x0070F566): one to the right every time, the leftmost from none, a
+            // creature or a gone id, the rightmost from itself.
+            if rule == TargetRule::Usable && h.step() > 0 {
+                for (before, after) in [
+                    (None, 2),
+                    (Some(1), 1),
+                    (Some(2), 3),
+                    (Some(3), 1),
+                    (Some(4), 2),
+                    (Some(99), 2),
+                ] {
+                    let mut selected = before;
+                    h.run(&w, &with_creature, &mut selected, tag);
+                    assert_eq!(selected, Some(after), "{h:?} from {before:?}: {}", h.at());
+                }
+            }
         }
     }
 

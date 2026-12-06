@@ -643,6 +643,10 @@ mod tests {
         let with = find("GUI.GoToQuestMessage").unwrap();
         assert!(std::ptr::eq(with, find("GUI.GoToQuest").unwrap()));
         assert_eq!(with.name, "GoToQuestMessage");
+        assert_eq!(
+            from_values(&[s("GUI.GoToQuestMessage"), s("q"), b(true)]).as_deref(),
+            Some("GUI.GoToQuestMessage q 1")
+        );
         for name in [
             "GUI.GoToQuestMessageMessage",
             "GUI.gotoitemmessage",
@@ -841,6 +845,52 @@ mod tests {
         );
     }
 
+    /// 0x005254A0 only reads its source (0x005254C9, 0x005254D3): the original keeps its name after being copied.
+    #[test]
+    fn copying_a_set_cursor_message_leaves_the_original() {
+        let sent = from_values(&[s("GUI.SetCursorMessage"), s("hand2")]).unwrap();
+        let before = sent.clone();
+        let _copy = sent.clone();
+        assert_eq!(sent, before);
+        assert_eq!(set_cursor_name(&sent).as_deref(), Some("hand2"));
+    }
+
+    /// 0x00525E60 only hands itself to the copy constructor as the source (0x00525E9E): the cloned message keeps its
+    /// name.
+    #[test]
+    fn cloning_a_set_cursor_message_leaves_it_as_it_was() {
+        let named = from_values(&[s("GUI.SetCursorMessage"), s("hand2")]).unwrap();
+        let _clone = named.clone();
+        assert_eq!(named, from_values(&[s("GUI.SetCursorMessage"), s("hand2")]).unwrap());
+        assert_eq!(set_cursor_name(&named).as_deref(), Some("hand2"));
+    }
+
+    /// 0x00525E60 allocates a new object each call (0x00525E86): two clones are equal, and changing one leaves the
+    /// other and the original.
+    #[test]
+    fn each_set_cursor_message_clone_is_its_own() {
+        let named = from_values(&[s("GUI.SetCursorMessage"), s("hand2")]).unwrap();
+        let first = named.clone();
+        let mut second = named.clone();
+        assert_eq!(first, second);
+        second.push('x');
+        assert_eq!(set_cursor_name(&second).as_deref(), Some("hand2x"));
+        assert_eq!(set_cursor_name(&first).as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name(&named).as_deref(), Some("hand2"));
+    }
+
+    /// 0x005257C0 allocates a fresh message each call (0x005257E3): two made by name are equal, and changing one leaves
+    /// the other.
+    #[test]
+    fn each_default_made_set_cursor_message_is_its_own() {
+        let first = from_values(&[s("GUI.SetCursorMessage")]).unwrap();
+        let mut second = from_values(&[s("GUI.SetCursorMessage")]).unwrap();
+        assert_eq!(first, second);
+        second.push_str(" hand2");
+        assert_eq!(set_cursor_name(&second).as_deref(), Some("hand2"));
+        assert_eq!(set_cursor_name(&first).as_deref(), Some(""));
+    }
+
     /// `SetCursorMessage::GetType` 0x00525E30 returns SetCursorMessage's own class record (0x00525E4D, 0xBF6FA0) for
     /// every SetCursorMessage, never another class's; `InitType` 0x00525ED0 files it under `Messages::Message`
     /// (0x00525EE3, and 0x00525E43 stores 0xBF0C2C at +4): it is one of `GUISystem`'s own messages, with one text
@@ -897,10 +947,14 @@ mod tests {
             ("GUI.StopDragging", vec![Value::Other], "GUI.StopDragging 0"),
         ]);
         for flag in [true, false] {
-            assert_eq!(
-                sent("GUI.StopDragging", &[b(flag)]).unwrap(),
-                format!("GUI.StopDragging {}", u8::from(flag))
-            );
+            let original = sent("GUI.StopDragging", &[b(flag)]).unwrap();
+            assert_eq!(original, format!("GUI.StopDragging {}", u8::from(flag)));
+            // `Clone` 0x0060A200: the copy is a StopDraggingMessage (vtable 0xB02218) with the original's bool.
+            let copy = original.clone();
+            assert_eq!(copy, original);
+            let class = find(name_of(&copy)).unwrap();
+            assert_eq!(class.name, "StopDraggingMessage");
+            assert_eq!(class.fields, Some(&[Field::Bool][..]));
         }
 
         let mut drag = crate::gui::views::ExternalDrag::default();
@@ -920,6 +974,18 @@ mod tests {
             let message = sent("GUI.StartDragging", &[n(x), n(y)]).unwrap();
             assert_eq!(floats(&message.clone()), (x as f32, y as f32));
         }
+    }
+
+    /// `StartDraggingMessage::Clone` 0x0060A0D0: the copy is a StartDraggingMessage (vtable 0xB021F8 set over
+    /// `Message`'s at 0x0060A117), a kind of `Message`.
+    #[test]
+    fn start_dragging_message_clone_is_the_same_class() {
+        let message = sent("GUI.StartDragging", &[n(1.5), n(2.0)]).unwrap();
+        let clone = message.clone();
+        let class = find(name_of(&clone)).unwrap();
+        assert_eq!(class.name, "StartDraggingMessage");
+        assert!(std::ptr::eq(class, find(name_of(&message)).unwrap()));
+        assert!(!std::ptr::eq(class, find("GUI.StopDragging").unwrap()));
     }
 
     /// `InvokeCallbackMessage` is filed by `RegisterText<GUI.InvokeCallbackMessage>` 0x00611960 in the text registry,

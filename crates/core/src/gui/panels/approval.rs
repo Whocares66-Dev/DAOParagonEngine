@@ -1039,6 +1039,19 @@ mod tests {
         assert_eq!(alerts.uber_notified, 0);
     }
 
+    /// A money alert shows the last amount, not a running total (`AddMoney` 0x00629690): from no alert, two adds make
+    /// one money alert, new, with the second amount.
+    #[test]
+    fn money_alert_replaces_amount_and_loading_raises_none() {
+        let mut alerts = Alerts::default();
+        alerts.add_money(GameMode::Loading, 5);
+        assert!(alerts.list.is_empty());
+        alerts.add_money(GameMode::Explore, 5);
+        alerts.add_money(GameMode::Explore, 7);
+        let money: Vec<_> = alerts.list.iter().filter(|a| a.kind == ALERT_MONEY).collect();
+        assert_eq!((money.len(), money[0].amount, money[0].new), (1, 7, true));
+    }
+
     /// The banners queue in order (AddUberQuestAlert 0x00628FE0, no dedup, no mode test); HideUberAlert (0x00629E50)
     /// pops the head and leaves the small alert, silent (WasUber 1), completed as the journal has it.
     #[test]
@@ -1501,6 +1514,16 @@ mod tests {
         assert_eq!(
             (read(&alerts, "CustomText").as_deref(), alerts.notified),
             (Some("a"), 3)
+        );
+        assert_eq!(
+            read(&alerts, "CustomIcon").as_deref(),
+            Some("b"),
+            "the loading call changes no icon"
+        );
+        assert_eq!(
+            read(&alerts, "WasUber").as_deref(),
+            Some("1"),
+            "the loading call changes no WasUber"
         );
 
         assert!(set(&mut alerts, "Party.Alerts.2.New", "0"));

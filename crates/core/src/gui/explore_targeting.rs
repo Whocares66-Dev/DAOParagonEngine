@@ -1956,7 +1956,8 @@ mod tests {
     /// request) nothing is picked, though the object is there. The selected target's handler
     /// (`PerformAbilityOnSelectedTargetMessage` 0x00711A00: 0x00711A06 to 0x00711A2F, 0x00711A38 to 0x00711A6E, JZ
     /// 0x00711AA8 at 0x00711A36 and 0x00711A85, 0x00711A1A) judges the selected object the same way: an ability's aim
-    /// picks the object itself, a refused one or none is not picked.
+    /// picks the object itself (no point of its own: the zero vector at 0x00711A42 is the point passed), a refused one or
+    /// none is not picked.
     #[test]
     fn perform_ability_on_player_message_0x00711940_picks_a_member_by_the_aims_mask() {
         let (w, _, a, b) = click_world();
@@ -1995,10 +1996,9 @@ mod tests {
         assert_eq!(expected.sound, (3, "Click"));
         assert_eq!(handle_message_cancel_ability_targeting_message(&mut Some(1)), expected);
         assert_eq!(handle_message_cancel_ability_targeting_message(&mut Some(5)), expected);
-        assert_eq!(
-            handle_message_cancel_ability_targeting_message::<i32>(&mut None),
-            expected
-        );
+        let mut aim: Option<i32> = None;
+        assert_eq!(handle_message_cancel_ability_targeting_message(&mut aim), expected);
+        assert_eq!(aim, None);
     }
 
     /// 0x00711B2B: EndTargeting leaves an ability's aim ended, and its reset clears a script's request alike.

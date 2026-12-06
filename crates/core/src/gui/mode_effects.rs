@@ -1275,6 +1275,39 @@ mod tests {
         assert!(!picker.runs());
     }
 
+    /// The event the opening sends the module is 0x68 (`MOV dword ptr [EAX + 0x20], 0x68` at 0x0076C807).
+    #[test]
+    fn update_0x0076c720_opening_sends_the_module_event_0x68() {
+        assert_eq!(crate::game_modes::screens::PARTYPICKER_INIT, 0x68);
+    }
+
+    /// `GameModeLoading::IsInterruptible` 0x006C58C0 (`MOV AL, [ECX+0x148]; RET`) answers the interruptible byte as it is,
+    /// whatever the active byte holds.
+    #[test]
+    fn is_interruptible_0x006c58c0_answers_the_interruptible_byte() {
+        for active in [false, true] {
+            for interruptible in [false, true] {
+                let flags = LoadingFlags { active, interruptible };
+                assert_eq!(flags.is_interruptible(), interruptible);
+            }
+        }
+    }
+
+    /// `IsInterruptible` 0x006C58C0 stores nothing: asking leaves the flags as they were and answers the same again.
+    #[test]
+    fn is_interruptible_0x006c58c0_changes_nothing() {
+        for interruptible in [false, true] {
+            let flags = LoadingFlags {
+                active: true,
+                interruptible,
+            };
+            let before = flags;
+            let first = flags.is_interruptible();
+            assert_eq!(flags, before);
+            assert_eq!(flags.is_interruptible(), first);
+        }
+    }
+
     /// The mouse-over description (0x0076C9E1 to 0x0076CADB): the label, a space, the level, a space, the class's name.
     #[test]
     fn update_0x0076c720_description_is_label_level_class() {

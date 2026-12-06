@@ -1083,7 +1083,12 @@ mod tests {
         let built = functions(&mut fresh).build_chanter_board(3);
         assert_eq!(kept, built);
         assert_eq!(refs(&kept), ["lot100pt_bears", "wrd100pt_far_afield"]);
-        assert_eq!(kept.header, "text 337587");
+        assert_eq!(
+            (kept.header.as_str(), kept.label.as_str()),
+            ("text 337587", "Lothering")
+        );
+        // A board with no row is empty.
+        assert!(functions(&mut fresh).build_chanter_board(9).entries.is_empty());
     }
 
     /// BuildChanterBoard (0x006F46A0) clears the old board first: a second ShowChantersGUI leaves only its own board.

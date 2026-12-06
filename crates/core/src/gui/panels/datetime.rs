@@ -526,6 +526,7 @@ mod tests {
             (1000 * 3600 + 1, "1000:00:01"),
             (9 * 60 + 9, "0:09:09"),
             (10 * 60 + 10, "0:10:10"),
+            (3 * 3600 + 7 * 60 + 9, "3:07:09"),
         ];
         for (seconds, expected) in cases {
             assert_eq!(d.format_elapsed_time(seconds), expected, "{seconds}");

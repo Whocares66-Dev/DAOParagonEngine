@@ -807,6 +807,15 @@ mod tests {
         }
     }
 
+    /// The record keeps the folder it is given and its time (HeroInfo's constructor at 0x006CEA6B).
+    #[test]
+    fn add_hero_0x006cea00_keeps_the_folder_and_time() {
+        let mut heroes = Vec::new();
+        add_hero(&mut heroes, 7, hero("Surana"));
+        assert_eq!(heroes[0].0, 7);
+        assert_eq!(heroes[0].1.folder, "Surana");
+    }
+
     /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's
     /// length: an empty one is replaced by `Hero` (0x00B04D58) or `savegame` (0x00B06ADC); anything left is used as it
     /// is.
@@ -1258,6 +1267,16 @@ mod tests {
         for (name, saves, expected) in cases {
             assert_eq!(newest_over_kinds(&saves).map(|e| (e.kind, e.at)), expected, "{name}");
         }
+    }
+
+    /// 0x006CF10F to 0x006CF11F: each folder starts from no save and time 0, so a folder's newest is its own whatever
+    /// another folder's was.
+    #[test]
+    fn gather_character_folders_0x006ceff0_starts_each_folder_afresh() {
+        let first = [slot_save(0, "Slot_1", 9)];
+        let second = [slot_save(0, "Slot_1", 3)];
+        assert_eq!(newest_over_kinds(&first).map(|e| e.at), Some(9));
+        assert_eq!(newest_over_kinds(&second).map(|e| e.at), Some(3));
     }
 
     /// 0x006CF08C (`FindFiles` sorting): the folders are taken by name without regard to case, and each record keyed by

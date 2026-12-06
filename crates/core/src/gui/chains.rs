@@ -594,13 +594,22 @@ mod tests {
 
     /// 0x0062DD74 and the flag 0x00C34198 (cleared at 0x0062DE36, set at 0x0062E00D, counted at 0x0062DFCC): Row is the
     /// counter, which goes up before each walked child after the first of its parent; a first child keeps its parent's:
-    /// a branch that follows another one starts a new row. The attribute is the one the AbilityGUIInfo constructor
-    /// names "Row" (+0x68), and the depth goes in "Column" (+0x78, 0x0062DD84).
+    /// a branch that follows another one starts a new row.
     #[test]
     fn walk_0x0062dcd0_files_the_running_counter_as_row() {
         let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 11), (14, 10), (15, 0)]);
         let at: Vec<(i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1)).collect();
         assert_eq!(at, [(10, 0), (11, 0), (12, 0), (13, 1), (14, 2), (15, 3)]);
+    }
+
+    /// `AbilityChains::Walk` 0x0062DD74 files the running counter in the attribute the AbilityGUIInfo constructor names
+    /// "Row" (+0x68) and 0x0062DD84 the depth in "Column" (+0x78): a branch that follows another one starts a new row, and
+    /// the depth is how far down its own chain the ability is.
+    #[test]
+    fn walk_0x0062dcd0_files_the_counter_as_row_and_the_depth_as_column() {
+        let d = Chains::plain(&[(10, 0), (11, 10), (12, 11), (13, 10)]);
+        let at: Vec<(i32, i32, i32)> = walked(&d, &[]).into_iter().map(|e| (e.0, e.1, e.2)).collect();
+        assert_eq!(at, [(10, 0, 0), (11, 0, 1), (12, 0, 2), (13, 1, 1)]);
     }
 
     /// 0x0062DD84 and 0x0062DFB1..0x0062DFBC: Column is the depth, from 0 at the root's children (Find 0x0062E9C0 passes

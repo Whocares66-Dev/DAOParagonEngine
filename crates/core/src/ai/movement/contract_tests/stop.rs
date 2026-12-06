@@ -341,8 +341,8 @@ fn a_turns_end_leaves_the_controller_idle_before_the_shared_end() {
 }
 
 /// When a command other than a turn ends, the movement controller shall immediately stop a walk not driven by the keys
-/// with its stop clip asked, keeping its desired facing, and leave a driven walk going. [EndShared 0x00746900;
-/// RequestStop 0x00A63AC0]
+/// with its stop clip asked, keeping its desired facing, and leave a driven walk going. [EndShared 0x00746900: the stop
+/// unless driven, 0x00746A0C..0x00746A4C; RequestStop 0x00A63AC0]
 #[test]
 fn another_commands_end_stops_only_a_walk_the_keys_do_not_drive() {
     let mut walk = walker_in(1);
