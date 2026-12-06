@@ -986,27 +986,18 @@ pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
         info!("script: {line}");
     }
     let now = rules::rules(world).clock().now;
-    let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() else {
-        return;
-    };
-    for (name, target, kind, result) in done.ran {
-        match result {
-            Ok(()) => trace.push(format!("{now:.2} s: event {kind} to {target}: {name}")),
-            Err(e) => {
-                trace.push(format!("{now:.2} s: event {kind} to {target}: {name} failed: {e}"));
-                warn!("script {name} on event {kind} of {target}: {e}");
-            }
-        }
+    if let Some(mut trace) = world.get_resource_mut::<ScriptTrace>() {
+        trace_ran(&mut trace, now, done.ran);
     }
 }
 
-/// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
 /// `PARAGON_SCRIPT_TRACE`, read once: the creatures' steps ask it every turn.
 pub(crate) fn script_trace() -> bool {
     static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *TRACE.get_or_init(|| std::env::var_os("PARAGON_SCRIPT_TRACE").is_some())
 }
 
+/// The scripts a dispatch ran, traced (PARAGON_SCRIPT_TRACE's lines) and their failures logged.
 pub(crate) fn trace_ran(
     trace: &mut ScriptTrace,
     now: f64,
