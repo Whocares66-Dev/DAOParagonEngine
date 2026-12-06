@@ -203,7 +203,7 @@ pub fn release_count(size: usize) -> usize {
     i
 }
 
-/// What EndShared asks of the host for a creature whose command ended (drained from [`crate::world::WorldState::command_ends`]).
+/// What EndShared asks of the host for a creature whose command ended (one of its [`CommandEnds`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
@@ -221,6 +221,53 @@ pub struct CommandEnd {
     /// (`crate::game::carry_out::step`).
     pub kind: i32,
     pub status: i32,
+}
+
+/// The ends of a creature's commands that its walker has yet to be given, in the order they ended (each `Commands::EndShared`
+/// 0x00746900's movement half, [`CommandEnd`]): the creature's step reads them (an attack's and a use's end on the body,
+/// `crate::game::carry_out::step`) and its host gives them to the walker right after (`CommandHost::end_commands`); those
+/// no step took, the host gives in the client pass, before the walk, and lets go the rest. A component of the creature's
+/// entity while any waits ([`World::command_ends`]); the exe makes each call on the controller inside the end, which the
+/// rules cannot reach here (the walker is the host's).
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
+pub struct CommandEnds(pub Vec<CommandEnd>);
+
+impl World {
+    /// The ends of the commands of the object of id `id` waiting for its walker, in the order they ended ([`CommandEnds`]);
+    /// none where none waits, and for an id naming no object.
+    pub fn command_ends(&self, id: u32) -> &[CommandEnd] {
+        self.part::<CommandEnds>(id).map(|e| e.0.as_slice()).unwrap_or_default()
+    }
+
+    /// [`World::command_ends`] taken: the walker given them.
+    pub fn take_command_ends(&mut self, id: u32) -> Vec<CommandEnd> {
+        self.remove_part::<CommandEnds>(id).map(|e| e.0).unwrap_or_default()
+    }
+
+    /// A command's end kept for the walker of its object ([`CommandEnds`]); nothing for an id naming no object.
+    pub(crate) fn push_command_end(&mut self, end: CommandEnd) {
+        if let Some(ends) = self.made_part(end.object, CommandEnds::default) {
+            ends.0.push(end);
+        }
+    }
+
+    /// Every object's ends waiting for its walker, object by object in the order of their ids, each object's in the order
+    /// they ended.
+    #[cfg(test)]
+    pub(crate) fn all_command_ends(&self) -> Vec<CommandEnd> {
+        self.ids_holding::<CommandEnds>()
+            .into_iter()
+            .flat_map(|id| self.command_ends(id).to_vec())
+            .collect()
+    }
+
+    /// [`World::all_command_ends`] taken.
+    #[cfg(test)]
+    pub(crate) fn take_all_command_ends(&mut self) -> Vec<CommandEnd> {
+        let ends = self.all_command_ends();
+        self.remove_from_all::<CommandEnds>();
+        ends
+    }
 }
 
 #[cfg(test)]
@@ -323,10 +370,10 @@ mod tests {
             crate::game::combat::attack::FAILED,
             crate::game::commands::CLEARED,
         ] {
-            world.command_ends.clear();
+            world.take_all_command_ends();
             world.command_ended(hero, &attack, status, false);
             assert_eq!(
-                world.command_ends,
+                world.all_command_ends(),
                 [CommandEnd {
                     object: hero,
                     turn_end: false,
@@ -341,10 +388,10 @@ mod tests {
             kind: crate::game::commands::USE_ABILITY,
             ..Default::default()
         };
-        world.command_ends.clear();
+        world.take_all_command_ends();
         world.command_ended(hero, &other, crate::game::commands::SUCCESSFUL, false);
         assert_eq!(
-            world.command_ends,
+            world.all_command_ends(),
             [CommandEnd {
                 object: hero,
                 turn_end: false,
@@ -371,10 +418,10 @@ mod tests {
             crate::game::combat::attack::FAILED,
             crate::game::commands::CLEARED,
         ] {
-            world.command_ends.clear();
+            world.take_all_command_ends();
             world.command_ended(hero, &turn, status, false);
             assert_eq!(
-                world.command_ends,
+                world.all_command_ends(),
                 [CommandEnd {
                     object: hero,
                     turn_end: true,
@@ -414,7 +461,7 @@ mod tests {
             ..Default::default()
         };
         world.command_ended(door, &turn, crate::game::commands::SUCCESSFUL, false);
-        assert!(world.command_ends.is_empty());
+        assert!(world.all_command_ends().is_empty());
         let previous = world.orders(door).unwrap().previous.as_ref().map(|p| p.kind);
         assert_eq!(previous, Some(crate::game::commands::TURN));
     }
@@ -463,7 +510,7 @@ mod tests {
             ..Default::default()
         };
         world.command_ended(door, &attack, crate::game::combat::attack::FAILED, false);
-        assert!(world.command_ends.is_empty());
+        assert!(world.all_command_ends().is_empty());
     }
 
     /// A projectile made by its maker's load, as the world holds one.
@@ -493,7 +540,7 @@ mod tests {
             crate::game::commands::SUCCESSFUL,
         );
         assert_eq!(
-            world.command_ends,
+            world.all_command_ends(),
             [CommandEnd {
                 object: hero,
                 turn_end: false,

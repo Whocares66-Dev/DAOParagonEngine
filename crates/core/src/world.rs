@@ -151,9 +151,6 @@ pub struct WorldState {
     /// (`_g_lodManager_bandPassTimer`, 0x00C33B44) to -1 in `CCObject::SetActive(1)` (0x00698DD5), `CCParty::Add`
     /// (0x00637786), `AddNonPartyFollower` (0x00634378) and `GameMode::Enter` (0x00694B99). The host's pass clears it.
     pub band_pass_due: bool,
-    /// What each command's end asks of the host for a creature (`Commands::EndShared` 0x00746900: the movement stop, the
-    /// the loaded projectiles to destroy); the host drains it.
-    pub command_ends: Vec<crate::game::end_shared::CommandEnd>,
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
     /// (`Functions::deathblow_safe_places`).
     pub deathblow_ends: Vec<u32>,
@@ -302,7 +299,6 @@ impl Default for WorldState {
             released_walkers: Vec::new(),
             modes: Default::default(),
             band_pass_due: false,
-            command_ends: Vec::new(),
             deathblow_ends: Vec::new(),
             placement_snaps: Vec::new(),
             sync_requests: Vec::new(),
@@ -399,6 +395,7 @@ impl std::fmt::Debug for World {
                     self.path_target(id),
                     self.path_blocker(id),
                     self.is_placed(id),
+                    self.command_ends(id),
                 )
             })
             .collect();

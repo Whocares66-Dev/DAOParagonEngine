@@ -489,7 +489,7 @@ impl MovementAnimation<()> for StageClips {
 /// where no clip's root motion holds it (with no capsule: the stage has no level), and last the root motion of the stop
 /// clip held carrying it.
 fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mut HashMap<u32, StageClips>, ms: f32) {
-    let ends = std::mem::take(&mut f.game.world.command_ends);
+    let ends = f.game.world.take_all_command_ends();
     for o in f.game.world.visible_order().to_vec() {
         let (Some(body), Some(anim)) = (bodies.get_mut(&o), clips.get_mut(&o)) else {
             continue;

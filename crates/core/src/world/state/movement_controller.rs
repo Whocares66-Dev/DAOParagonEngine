@@ -1,8 +1,9 @@
 //! What the rules keep of a creature's movement, beside the creature: its movement controller's off byte
 //! ([`MovementOff`]), whether the controller is moving as its walker last answered ([`Moving`]) and its move direction
 //! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and, for any
-//! object, whether a script placed it since the host last moved what shows it ([`Placed`]). Each is a component of the
-//! object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
+//! object, whether a script placed it since the host last moved what shows it ([`Placed`]), and a creature's command ends
+//! its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a component of the object's
+//! entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
 //! The walker itself is a Bevy component of the host that the rules cannot reach; these are what the rules read of it
 //! (#532, plan-objects step B5). To go to `ai/movement/`.
 
@@ -95,6 +96,7 @@ pub(crate) struct MovementParts {
     target: Option<PathTarget>,
     blocker: Option<PathBlocker>,
     placed: Option<Placed>,
+    ends: Option<crate::game::end_shared::CommandEnds>,
 }
 
 impl MovementParts {
@@ -107,6 +109,7 @@ impl MovementParts {
             target: entity.take(),
             blocker: entity.take(),
             placed: entity.take(),
+            ends: entity.take(),
         }
     }
 
@@ -123,6 +126,7 @@ impl MovementParts {
         put(entity, self.target);
         put(entity, self.blocker);
         put(entity, self.placed);
+        put(entity, self.ends);
     }
 }
 

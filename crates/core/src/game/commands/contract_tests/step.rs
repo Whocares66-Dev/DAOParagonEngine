@@ -1621,9 +1621,9 @@ fn every_end_resets_the_idle_twitch() {
 fn an_object_that_is_no_creature_has_no_creatures_end() {
     let (mut w, area, c) = owner();
     let p = placeable(&mut w, area);
-    w.command_ends.clear();
+    w.take_all_command_ends();
     failed(&mut w, p, of(WAIT), FAILURE);
-    assert!(w.command_ends.iter().all(|e| e.object != p), "none for the placeable");
+    assert!(w.all_command_ends().iter().all(|e| e.object != p), "none for the placeable");
     failed(
         &mut w,
         c,
@@ -1633,7 +1633,7 @@ fn an_object_that_is_no_creature_has_no_creatures_end() {
         },
         FAILURE,
     );
-    assert!(w.command_ends.iter().any(|e| e.object == c), "the creature's asked");
+    assert!(w.all_command_ends().iter().any(|e| e.object == c), "the creature's asked");
 }
 
 // The ends by type.
@@ -1686,7 +1686,7 @@ fn a_move_that_did_not_succeed_and_any_turn_drop_the_walk() {
     for (case, kind, status, is_creature, drops) in CASES {
         let (mut w, area, c) = owner();
         let o = if is_creature { c } else { placeable(&mut w, area) };
-        w.command_ends.clear();
+        w.take_all_command_ends();
         w.command_ended(o, &of(kind), status, status != CLEARED);
         assert_eq!(w.walk_dropped(o), drops, "{case}");
     }

@@ -351,9 +351,9 @@ fn end_on_body<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>) {
     let ended: Vec<(i32, i32)> = cx
         .game
         .world
-        .command_ends
+        .command_ends(object)
         .iter()
-        .filter(|e| e.object == object && matches!(e.kind, ATTACK | USE_ABILITY))
+        .filter(|e| matches!(e.kind, ATTACK | USE_ABILITY))
         .map(|e| (e.kind, e.status))
         .collect();
     if ended.is_empty() {

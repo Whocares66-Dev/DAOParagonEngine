@@ -415,9 +415,7 @@ impl World {
     /// succeed (`CommandEnd::drop_walk`) or a turn's, whose own state 0 asks no stop clip either (`CommandEnd::turn_end`).
     #[cfg(test)]
     pub(crate) fn walk_dropped(&self, object: u32) -> bool {
-        self.command_ends
-            .iter()
-            .any(|e| e.object == object && (e.drop_walk || e.turn_end))
+        self.command_ends(object).iter().any(|e| e.drop_walk || e.turn_end)
     }
 
     /// Ends the command under way for want of a path: [`World::no_path_status`].
@@ -573,7 +571,7 @@ impl World {
         for projectile in released {
             self.destroy(projectile);
         }
-        self.command_ends.push(crate::game::end_shared::CommandEnd {
+        self.push_command_end(crate::game::end_shared::CommandEnd {
             object,
             // `Commands::TurnEnd` (0x00746E10) for an object whose creature cast (slot +0x10, 0x00746E28) is not null: the
             // desired facing zeroed and state 0 before `EndShared` (0x00746E5E).
