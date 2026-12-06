@@ -493,24 +493,13 @@ impl Drawing<'_, '_, '_, '_> {
             run_speed,
             run_clip_speed,
         });
-        let combat_speed = moves.combat_speed;
-        let combat_clip_speed = moves.anim_combat_speed;
-        let fighting_walk = combat_run_at
-            .map(|i| (nodes[i], combat_speed / combat_clip_speed.max(0.01)))
-            .or(performer.walk);
-        let (fighting_speed, fighting_clip_speed) = if combat_run_at.is_some() {
-            (combat_speed, combat_clip_speed)
-        } else {
-            (walk_speed, clip_speed)
-        };
-        performer.fighting = Some(crate::scripting::performer::Stance {
-            pause: combat_pause_at.map_or(pause_node, |i| nodes[i]),
-            walk: fighting_walk,
-            speed: fighting_speed,
-            clip_speed: fighting_clip_speed,
-            run: fighting_walk,
-            run_speed: fighting_speed,
-            run_clip_speed: fighting_clip_speed,
+        performer.fighting = performer.exploring.as_ref().map(|exploring| {
+            crate::scripting::performer::Stance::fighting(
+                exploring,
+                combat_pause_at.map(|i| nodes[i]),
+                combat_run_at.map(|i| nodes[i]),
+                (moves.combat_speed, moves.anim_combat_speed),
+            )
         });
         self.commands.entity(entity).insert((
             player,

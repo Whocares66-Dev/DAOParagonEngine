@@ -114,6 +114,38 @@ pub struct Stance {
     pub run_clip_speed: f32,
 }
 
+impl Stance {
+    /// A creature's fighting stance beside its `exploring` one, the hero's and a placed creature's alike: its combat
+    /// trees' pause (anim_base row 1) and their run (row 70), the one cycle it walks and runs with, at the appearance's
+    /// combat speeds `combat` (apr_base Game_CbtSpeed and Anim_CbtSpeed, read by
+    /// `MovementAnimController::LoadAppearance` 0x00A6B2B0). The cycle starts at the rate the controller's play rate
+    /// gives it at that speed (`UpdatePlayRate` 0x00A6B5D0: `ComputePlayRate` of the speed, every frame after). Without
+    /// a combat run, the exploring walk with its rate and speeds; without a combat pause, the exploring pause.
+    pub fn fighting(
+        exploring: &Stance,
+        pause: Option<AnimationNodeIndex>,
+        run: Option<AnimationNodeIndex>,
+        combat: (f32, f32),
+    ) -> Stance {
+        let (speed, clip_speed) = match run {
+            Some(_) => combat,
+            None => (exploring.speed, exploring.clip_speed),
+        };
+        let walk = run
+            .map(|node| (node, paragon_core::ai::movement::move_rate(speed, combat, combat)))
+            .or(exploring.walk);
+        Stance {
+            pause: pause.unwrap_or(exploring.pause),
+            walk,
+            speed,
+            clip_speed,
+            run: walk,
+            run_speed: speed,
+            run_clip_speed: clip_speed,
+        }
+    }
+}
+
 impl Performer {
     /// Its swing reached its reaction event with a miss at `target` (the clip events' hand-out,
     /// creature/clip_events.rs): the `evade` system asks the target's evade this frame.
@@ -339,5 +371,59 @@ mod run_tests {
         assert_eq!(performer.pause, AnimationNodeIndex::new(5));
         assert_eq!(performer.walk, Some((AnimationNodeIndex::new(6), 2.0)));
         assert_eq!(performer.run, Some((AnimationNodeIndex::new(7), 3.0)));
+    }
+}
+
+#[cfg(test)]
+mod stance_tests {
+    use super::*;
+
+    /// Fixture: an exploring stance whose walk is node 3 at its own rate and whose run is node 4.
+    fn exploring() -> Stance {
+        Stance {
+            pause: AnimationNodeIndex::new(1),
+            walk: Some((AnimationNodeIndex::new(3), 1.25)),
+            speed: 1.54,
+            clip_speed: 1.232,
+            run: Some((AnimationNodeIndex::new(4), 1.6)),
+            run_speed: 6.0,
+            run_clip_speed: 3.75,
+        }
+    }
+
+    /// When a creature's fighting stance is made from its combat trees, the spawner shall give its one cycle the rate
+    /// the controller's play rate gives it at the combat speed (`UpdatePlayRate` 0x00A6B5D0 over Game_CbtSpeed and
+    /// Anim_CbtSpeed, `LoadAppearance` 0x00A6B2B0), for the hero as for a placed creature, and walk and run with it.
+    #[test]
+    fn the_fighting_cycle_starts_at_combat_speed_over_its_clip_speed() {
+        const COMBAT: (f32, f32) = (4.66, 2.33);
+        let (pause, run) = (AnimationNodeIndex::new(8), AnimationNodeIndex::new(9));
+        let fighting = Stance::fighting(&exploring(), Some(pause), Some(run), COMBAT);
+        let rate = COMBAT.0 / COMBAT.1;
+        assert_eq!(fighting.pause, pause);
+        assert_eq!(fighting.walk.map(|(n, _)| n), Some(run));
+        assert!((fighting.walk.unwrap().1 - rate).abs() < 1e-6, "{:?}", fighting.walk);
+        assert_eq!(fighting.run, fighting.walk, "the combat trees have one cycle");
+        assert_eq!((fighting.speed, fighting.clip_speed), COMBAT);
+        assert_eq!((fighting.run_speed, fighting.run_clip_speed), COMBAT);
+    }
+
+    /// When the combat trees give no run (or no pause), the fighting stance shall keep the exploring walk at its own
+    /// rate and speeds (or the exploring pause).
+    #[test]
+    fn without_combat_clips_the_exploring_ones_stand() {
+        let exploring = exploring();
+        let fighting = Stance::fighting(&exploring, None, None, (4.66, 2.33));
+        assert_eq!(fighting.pause, exploring.pause);
+        assert_eq!(fighting.walk, exploring.walk);
+        assert_eq!(fighting.run, exploring.walk);
+        assert_eq!(
+            (fighting.speed, fighting.clip_speed),
+            (exploring.speed, exploring.clip_speed)
+        );
+        assert_eq!(
+            (fighting.run_speed, fighting.run_clip_speed),
+            (exploring.speed, exploring.clip_speed)
+        );
     }
 }

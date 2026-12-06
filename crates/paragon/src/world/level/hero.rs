@@ -530,22 +530,13 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                 run_speed: state.run_speed,
                 run_clip_speed: state.run_clip_speed,
             });
-            let combat_speed = moves.combat_speed;
-            let combat_clip_speed = moves.anim_combat_speed;
-            let (fighting_speed, fighting_clip_speed) = if combat_run.is_some() {
-                (combat_speed, combat_clip_speed)
-            } else {
-                (state.walk_speed, state.clip_speed)
-            };
-            let fighting_walk = combat_run.or(state.walk).map(|w| (w, 1.0));
-            performer.fighting = Some(crate::scripting::performer::Stance {
-                pause: combat_pause.unwrap_or(pause),
-                walk: fighting_walk,
-                speed: fighting_speed,
-                clip_speed: fighting_clip_speed,
-                run: fighting_walk,
-                run_speed: fighting_speed,
-                run_clip_speed: fighting_clip_speed,
+            performer.fighting = performer.exploring.as_ref().map(|exploring| {
+                crate::scripting::performer::Stance::fighting(
+                    exploring,
+                    combat_pause,
+                    combat_run,
+                    (moves.combat_speed, moves.anim_combat_speed),
+                )
             });
             // A figure drawn again keeps what the creature is doing; only its figure's clips are new.
             match redraw.and_then(|e| drawn.get_mut(e).ok()).and_then(|(_, p, _)| p) {
