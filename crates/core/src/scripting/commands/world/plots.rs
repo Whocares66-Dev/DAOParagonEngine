@@ -1,4 +1,5 @@
-//! The plot script commands' handlers on an object (SetPlotGiver, the plot actions, GetPlotSummary, GetPlotGUID), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The plot script commands' handlers on an object (SetPlotGiver, the plot actions, GetPlotSummary, GetPlotGUID), each
+//! a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
@@ -30,7 +31,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetPlotActionState 0x006659E0 (ForScript_GetPlotActionState 0x006FD020: the action found by `FindArmyInfoById` 0x006FCA50, 0 for none)
+    // GetPlotActionState 0x006659E0 (ForScript_GetPlotActionState 0x006FD020: the action found by `FindArmyInfoById`
+    // 0x006FCA50, 0 for none)
     pub(crate) fn get_plot_action_state(&mut self, m: &mut Machine) -> Result<(), String> {
         let id = m.pop_int()?;
         self.plot_action_table();
@@ -63,15 +65,16 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute notified)
+    // SetPlotActionsEnabled 0x00665930 (ForScript_SetPlotActionsEnabled 0x006FC450: the byte stored, the attribute
+    // notified)
     pub(crate) fn set_plot_actions_enabled(&mut self, m: &mut Machine) -> Result<(), String> {
         self.game.world.plots_mut().actions.enabled = m.pop_int()? != 0;
         Ok(())
     }
 
-    // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it goes to
-    // and the script, popped only when the call has more than four arguments (`4 < param_3`, 0x00665BBD; the machine
-    // puts the empty default under a shorter call: `Functions::call`).
+    // SetPlotActionCooldown (0x00665B20, ForScript 0x006FCF40): the action, the seconds, the event type, the object it
+    // goes to and the script, popped only when the call has more than four arguments (`4 < param_3`, 0x00665BBD; the
+    // machine puts the empty default under a shorter call: `Functions::call`).
     pub(crate) fn set_plot_action_cooldown(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let id = m.pop_int()?;
         let seconds = m.pop_float()?;
@@ -105,11 +108,13 @@ impl Functions<'_> {
             .filter(|&j| j != u32::MAX)
             .and_then(|j| self.game.tables().string(j as i32))
             .unwrap_or_default();
-        m.push(Value::String(Arc::from(get_plot_summary(&text)))); // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
+        // 0x006640B0: the handler, which inlines the cut (the substr at 0x00664256)
+        m.push(Value::String(Arc::from(get_plot_summary(&text))));
         Ok(())
     }
 
-    // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's key, its GUID)
+    // GetPlotGUID 0x0065FE60 (ForScript_GetPlotGUID 0x0075CB30: the plot found by its resref, answering the manager's
+    // key, its GUID)
     pub(crate) fn get_plot_guid(&mut self, m: &mut Machine) -> Result<(), String> {
         // GetPlotGUID: the plot's GUID by its resref; "" for none.
         let plot = m.pop_string()?;

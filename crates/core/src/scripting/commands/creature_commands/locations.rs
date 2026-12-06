@@ -1,4 +1,5 @@
-//! The script commands' handlers of positions, facings and locations (GetPosition, SetFacing, Location, SetLocation), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of positions, facings and locations (GetPosition, SetFacing, Location, SetLocation),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands;
 use crate::game::commands::Location;
@@ -56,13 +57,13 @@ impl Functions<'_> {
         }
         // The apply (ScriptBackend::SetFacing 0x00655170, `apply_facing`) of the direction (-sin a, cos a, 0): an
         // object not active stores it, an active placeable is given the angle to turn to (its slot 0x78,
-        // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). The turn rate (+0x63C) is
-        // the placeable_types row's TurnRate (`ReadFields` 0x00750370 at 0x007508BF; the constructor's 0, `InitFields`
-        // 0x0074EC7C; `turn_rate`): with it 0 or less the update ends on the angle (0x0074CEF2), which this call with no time is; with
-        // more (Ballista 2's 20) it turns on each frame's update (`object_update`).
-        // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above.
-        // The object is `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an
-        // area's, the module's or the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
+        // `CCPlaceable::SetFacingAngle` 0x0074BB10), turned by its update (`UpdateTurn` 0x0074CE50). The turn rate
+        // (+0x63C) is the placeable_types row's TurnRate (`ReadFields` 0x00750370 at 0x007508BF; the constructor's 0,
+        // `InitFields` 0x0074EC7C; `turn_rate`): with it 0 or less the update ends on the angle (0x0074CEF2), which
+        // this call with no time is; with more (Ballista 2's 20) it turns on each frame's update (`object_update`).
+        // Slot 0x6C of the holder at +0x70 is `IsActive` (0x00699FA0), the not-active branch above. The object is
+        // `GetObjectById`'s (0x005D5BE0 at 0x00655263, `World::object`): an id not found, or an area's, the module's or
+        // the party's, changes nothing (`JZ` at 0x0065526A) and the command succeeds.
         if self.game.world.object(object).is_some() {
             // SETFACING's call, 0x00655272.
             if shapes::apply_facing(self.game.world, self.game.tables(), object, direction) {
@@ -146,9 +147,9 @@ impl Functions<'_> {
     // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        // The default location (0x007ABD00: zero vectors, area -1) for an id `GetObjectById` (0x005D5BE0) does not find,
-        // the module, an area and the party among them (`World::object`, the `JZ` at 0x0065B337); else the object's
-        // position, orientation vector (+0x130, raw) and area.
+        // The default location (0x007ABD00: zero vectors, area -1) for an id `GetObjectById` (0x005D5BE0) does not
+        // find, the module, an area and the party among them (`World::object`, the `JZ` at 0x0065B337); else the
+        // object's position, orientation vector (+0x130, raw) and area.
         let world = &self.game.world;
         let l = world
             .object(object)

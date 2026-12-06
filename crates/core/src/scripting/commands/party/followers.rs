@@ -1,4 +1,5 @@
-//! The follower script commands' handlers (a follower's state, sub-state, lock, approval, the non-party followers, the would-be location), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The follower script commands' handlers (a follower's state, sub-state, lock, approval, the non-party followers, the
+//! would-be location), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::Location;
 use crate::game::commands::script_commands;
@@ -30,7 +31,8 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E732
         let state = m.pop_int()?; // CALL 0x00A2F3C0 at 0x0065E750
         if get_party(self.game.world).is_some() {
-            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, state); // CALL 0x0063B9A0 at 0x0065E9B4
+            // CALL 0x0063B9A0 at 0x0065E9B4
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, state);
         }
         Ok(())
     }
@@ -43,7 +45,8 @@ impl Functions<'_> {
         // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x0065EBF8 and 0x0065EBFF: `get_party`); with
         // none, 0 is pushed (`XOR ESI,ESI` at 0x0065EBD5), not the backend's TRUE.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065EBD7
-        let v = get_party(self.game.world).is_some() && for_script_get_follow_party_leader(self.game.world, o); // CALL 0x00632A80 at 0x0065EC06
+        // CALL 0x00632A80 at 0x0065EC06
+        let v = get_party(self.game.world).is_some() && for_script_get_follow_party_leader(self.game.world, o);
         m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x0065EC15
         Ok(())
     }
@@ -62,7 +65,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id in the party's list, its approval attribute; 0 for none)
+    // GetFollowerApproval 0x00661190 (ForScript_GetFollowerApproval 0x006341C0: the approval record of that follower id
+    // in the party's list, its approval attribute; 0 for none)
     pub(crate) fn get_follower_approval(&mut self, m: &mut Machine) -> Result<(), String> {
         // Asked only where the client has a party (`GetParty` 0x005D57C0 at 0x006611B3, the JZ at 0x006611BE:
         // `get_party`); with none, the 0 set at 0x006611BA is pushed.
@@ -113,43 +117,47 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of that follower id gets the description; none, nothing)
+    // SetFollowerApprovalDescription 0x00661250 (ForScript_SetFollowerApprovalDescription 0x00631290: the record of
+    // that follower id gets the description; none, nothing)
     pub(crate) fn set_follower_approval_description(&mut self, m: &mut Machine) -> Result<(), String> {
         // Only where the client has a party (`GetParty` 0x005D57C0 at 0x006612BA, the JZ at 0x006612C3: `get_party`);
         // with none, nothing. The int is the LocString's string reference (0x004D1C70 at 0x006612CE).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066127F
         let strref = m.pop_int()?; // CALL 0x00A2F3C0 at 0x006612AB
         if get_party(self.game.world).is_some() {
-            for_script_set_follower_approval_description(self.game.world, o, strref as u32); // CALL 0x00631290 at 0x006612E7
+            // CALL 0x00631290 at 0x006612E7
+            for_script_set_follower_approval_description(self.game.world, o, strref as u32);
         }
         Ok(())
     }
 
     // AddNonPartyFollower 0x00661370: handler (DAOLib dev/script_commands)
     pub(crate) fn add_non_party_follower(&mut self, m: &mut Machine) -> Result<(), String> {
-        // AddNonPartyFollower (0x006342E0, called at 0x006613B0 only where the client has a party: `GetParty` 0x005D57C0
-        // at 0x006613A0, the JZ at 0x006613A7, `get_party`; with none, the 0 set at 0x00661385 is pushed and nothing
-        // changes), Party.md): a creature in neither the list nor
-        // the party pool is added, UpdateAILevel run on it (0x00634347), its LOD class +0x240 made 0 (the party's,
-        // read where the band pass lists its candidates: a member of the list is class 0) and it is made active
-        // if IsActive says it is not (0x0063436E); TRUE. Else FALSE. The party's slot +0x64 is a no-op.
+        // AddNonPartyFollower (0x006342E0, called at 0x006613B0 only where the client has a party: `GetParty`
+        // 0x005D57C0 at 0x006613A0, the JZ at 0x006613A7, `get_party`; with none, the 0 set at 0x00661385 is pushed and
+        // nothing changes), Party.md): a creature in neither the list nor the party pool is added, UpdateAILevel run on
+        // it (0x00634347), its LOD class +0x240 made 0 (the party's, read where the band pass lists its candidates: a
+        // member of the list is class 0) and it is made active if IsActive says it is not (0x0063436E); TRUE. Else
+        // FALSE. The party's slot +0x64 is a no-op.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00661387
         // The LOD class +0x240 = 0 (`MOV [ESI+0x240],0` at 0x00634352) is the list's membership: the band pass reads a
         // member of it as class 0 (performer.rs), so there is no field to write.
-        let added = get_party(self.game.world).is_some() && add_non_party_follower(&mut self.game, o); // CALL 0x006342E0 at 0x006613B0
+        // CALL 0x006342E0 at 0x006613B0
+        let added = get_party(self.game.world).is_some() && add_non_party_follower(&mut self.game, o);
         m.push(Value::Int(added.into())); // CALL 0x00A2D650 at 0x006613BE
         Ok(())
     }
 
     // RemoveNonPartyFollower 0x006613E0: handler (DAOLib dev/script_commands)
     pub(crate) fn remove_non_party_follower(&mut self, m: &mut Machine) -> Result<(), String> {
-        // RemoveNonPartyFollower (0x00631E00, membership.rs), only where the client has a party (`GetParty` 0x005D57C0 at
-        // 0x0066140B, the JZ at 0x00661412: `get_party`); with none, nothing.
+        // RemoveNonPartyFollower (0x00631E00, membership.rs), only where the client has a party (`GetParty` 0x005D57C0
+        // at 0x0066140B, the JZ at 0x00661412: `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x006613F3
         if get_party(self.game.world).is_none() {
             return Ok(());
         }
-        crate::game::party::membership::for_script_remove_non_party_follower(self.game.world, o); // CALL 0x00631E00 at 0x0066141A
+        // CALL 0x00631E00 at 0x0066141A
+        crate::game::party::membership::for_script_remove_non_party_follower(self.game.world, o);
         Ok(())
     }
 
@@ -162,7 +170,8 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E56D
         m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E58C
         if get_party(self.game.world).is_some() {
-            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, ACTIVE); // CALL 0x0063B9A0 at 0x0065E5B2
+            // CALL 0x0063B9A0 at 0x0065E5B2
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, ACTIVE);
         }
         Ok(())
     }
@@ -174,7 +183,8 @@ impl Functions<'_> {
         // `get_party`); with none, nothing.
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0065E5D3
         if get_party(self.game.world).is_some() {
-            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, 0); // CALL 0x0063B9A0 at 0x0065E602
+            // CALL 0x0063B9A0 at 0x0065E602
+            crate::game::party::membership::script_backend_set_follower_state(&mut self.game, o, 0);
         }
         Ok(())
     }
@@ -188,13 +198,15 @@ impl Functions<'_> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x0066668E
         let leader = controlled(self.game.world.party_state());
         let data = self.game.tables();
-        // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in `WouldBeLocation`).
+        // The free-cell cleanup is `SlotLocation`'s `NearestFree` (CALL 0x0073E7F0 at 0x00760703, in
+        // `WouldBeLocation`).
         let ground = |spot: Vec3, toward: Vec3| data.free_formation_spot(spot, toward);
-        // CALL 0x00632BB0 at 0x006666D5, which calls 0x00632640 at 0x00632BCD, which calls `PartyFollow::WouldBeLocation`
-        // (CALL 0x00760810 at 0x00632691; 0x0073E370 at 0x0076092B).
+        // CALL 0x00632BB0 at 0x006666D5, which calls 0x00632640 at 0x00632BCD, which calls
+        // `PartyFollow::WouldBeLocation` (CALL 0x00760810 at 0x00632691; 0x0073E370 at 0x0076092B).
         let spot = crate::game::party::follow::get_follower_would_be_location(&mut self.game, o, leader, Some(&ground));
-        // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at 0x00666725,
-        // 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00, 0x006666F6).
+        // The location is the controlled creature's area and orientation vector (+0x254, +0x130: `MOVAPS` at
+        // 0x00666725, 0x0066672C) at the spot; where the exe answered false, the default `CScriptLocation` (0x007ABD00,
+        // 0x006666F6).
         let l = match (self.game.world.place(leader), spot) {
             (Some(l), Some(spot)) => Location {
                 area: l.area,
@@ -264,7 +276,8 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = m.pop_int()?;
         if get_party(self.game.world).is_some() {
-            for_script_set_follower_locked(self.game.world, o, v != 0); // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
+            // SETNZ 0x0065EBA4, CALL 0x00632950 at 0x0065EBA9
+            for_script_set_follower_locked(self.game.world, o, v != 0);
         }
         Ok(())
     }
@@ -329,13 +342,14 @@ mod tests {
     }
 
     /// With no client party the follower map is neither read nor written, though the pool member's entry stays as it
-    /// was set: GetFollowerSubState (0x0065E9E0: the JZs at 0x0065EA18 and 0x0065EA1F skip 0x006328E0), IsFollowerLocked
-    /// (0x0065EAD0: 0x0065EB08 and 0x0065EB0F skip 0x006329B0) and GetFollowPartyLeader (0x0065EBC0: 0x0065EBF8 and
-    /// 0x0065EBFF skip 0x00632A80) push the 0 set up front (`XOR ESI,ESI` at 0x0065E9F5, 0x0065EAE5 and 0x0065EBD5, not
-    /// the backend's TRUE, for a following pool member and a creature with no entry alike); SetFollowerSubState
-    /// (0x0065EA50: 0x0065EAA3 and 0x0065EAAA skip 0x00632880), SetFollowerLocked (0x0065EB40: 0x0065EB93 and
-    /// 0x0065EB9A skip 0x00632950) and SetFollowPartyLeader (0x0065EC30: 0x0065EC83 and 0x0065EC8A skip 0x00632A20)
-    /// write nothing. The backend itself still answers as before (the follow's update reads it with no such check).
+    /// was set: GetFollowerSubState (0x0065E9E0: the JZs at 0x0065EA18 and 0x0065EA1F skip 0x006328E0),
+    /// IsFollowerLocked (0x0065EAD0: 0x0065EB08 and 0x0065EB0F skip 0x006329B0) and GetFollowPartyLeader (0x0065EBC0:
+    /// 0x0065EBF8 and 0x0065EBFF skip 0x00632A80) push the 0 set up front (`XOR ESI,ESI` at 0x0065E9F5, 0x0065EAE5 and
+    /// 0x0065EBD5, not the backend's TRUE, for a following pool member and a creature with no entry alike);
+    /// SetFollowerSubState (0x0065EA50: 0x0065EAA3 and 0x0065EAAA skip 0x00632880), SetFollowerLocked (0x0065EB40:
+    /// 0x0065EB93 and 0x0065EB9A skip 0x00632950) and SetFollowPartyLeader (0x0065EC30: 0x0065EC83 and 0x0065EC8A skip
+    /// 0x00632A20) write nothing. The backend itself still answers as before (the follow's update reads it with no such
+    /// check).
     #[test]
     fn follower_map_commands_with_no_party_read_0_and_write_nothing() {
         let (mut w, hero, f) = hero_and_follower();
@@ -367,8 +381,8 @@ mod tests {
 
     /// 0x0065EA50 with a client party hands the object popped first (0x0065EA6E) and the int popped second (0x0065EA8C)
     /// to 0x00632880 (the CALL at 0x0065EAB5): the pool member's sub-state is the int as given, negative or large, the
-    /// last one set; only the creature named is written. 0x0065E9E0 only reads: asked twice it answers the same, and the
-    /// follower state and the pool stay.
+    /// last one set; only the creature named is written. 0x0065E9E0 only reads: asked twice it answers the same, and
+    /// the follower state and the pool stay.
     #[test]
     fn set_follower_sub_state_0x0065ea50_sets_the_int_as_given_with_a_party() {
         let (mut w, hero, f) = hero_and_follower();
@@ -400,8 +414,8 @@ mod tests {
     /// A failed pop fails the script (-0x27F) and nothing is written: IsFollowerLocked (0x0065EAD0, StackPopObject at
     /// 0x0065EAE7, `MOV EAX,0xFFFFFD81` at 0x0065EAF0) and GetFollowPartyLeader (0x0065EBC0, 0x0065EBD7, 0x0065EBE0)
     /// with no object on top or a cell that is no object; SetFollowerLocked (0x0065EB40, the object at 0x0065EB5E, the
-    /// int at 0x0065EB7C, -0x27F at 0x0065EB67) and SetFollowPartyLeader (0x0065EC30, 0x0065EC4E, 0x0065EC6C, 0x0065EC57)
-    /// with no object on top, an int where the object goes, or no int beneath it.
+    /// int at 0x0065EB7C, -0x27F at 0x0065EB67) and SetFollowPartyLeader (0x0065EC30, 0x0065EC4E, 0x0065EC6C,
+    /// 0x0065EC57) with no object on top, an int where the object goes, or no int beneath it.
     #[test]
     fn follower_map_commands_fail_the_script_without_their_arguments() {
         let (mut w, hero, f) = hero_and_follower();
@@ -489,8 +503,8 @@ mod tests {
         assert!(w.party_state().membership.non_party().is_empty());
     }
 
-    /// 0x0066140B-0x00661412: with no party ForScript_RemoveNonPartyFollower is not called: the follower stays listed, its
-    /// LOD class and unavailable levels kept; the command answers 0.
+    /// 0x0066140B-0x00661412: with no party ForScript_RemoveNonPartyFollower is not called: the follower stays listed,
+    /// its LOD class and unavailable levels kept; the command answers 0.
     #[test]
     fn remove_non_party_follower_0x006613e0_removes_nothing_with_no_party() {
         use crate::rendering::model_lod_level::{LOD_CLASS_PARTY, forced_unavailable_levels};
@@ -507,7 +521,8 @@ mod tests {
         assert_eq!(c.unavailable_levels, forced_unavailable_levels(2));
     }
 
-    /// 0x00631E19: a pool member, a placeable, OBJECT_INVALID and an id of nothing are not in the list: nothing changes.
+    /// 0x00631E19: a pool member, a placeable, OBJECT_INVALID and an id of nothing are not in the list: nothing
+    /// changes.
     #[test]
     fn remove_non_party_follower_0x006613e0_leaves_ids_not_listed() {
         let (mut w, hero, dogs) = non_party_followers(1);
@@ -520,8 +535,8 @@ mod tests {
         assert_eq!(w.model_state(hero).unwrap().lod_class, class);
     }
 
-    /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, past the
-    /// clamp (0x0066115F-0x00661182); a creature outside the pool gets none (Party.md), nor does bNotify 0
+    /// AdjustFollowerApproval(bNotify) queues the notice for a pool member, record or not, with the raw amount, past
+    /// the clamp (0x0066115F-0x00661182); a creature outside the pool gets none (Party.md), nor does bNotify 0
     /// (0x00661147-0x0066114C), though the approval changes, nor an amount of 0. Each call is its own notice, in order:
     /// the merging is AddApprovalChange's (0x006298F0), which takes them one at a time.
     #[test]
@@ -549,7 +564,8 @@ mod tests {
         assert!(take_approval_notices(&mut w).is_empty());
     }
 
-    /// 0x006610E5-0x0066110B: the object then the amount; either pop failing is 0xFFFFFD81, an error, and nothing changes.
+    /// 0x006610E5-0x0066110B: the object then the amount; either pop failing is 0xFFFFFD81, an error, and nothing
+    /// changes.
     #[test]
     fn adjustfollowerapproval_0x006610d0_a_failed_pop_is_an_error_and_changes_nothing() {
         let (mut w, hero, f) = approving_follower();
@@ -566,8 +582,8 @@ mod tests {
         assert!(take_approval_notices(&mut w).is_empty());
     }
 
-    /// 0x0066110D `CMP argc,2 / JLE`: with 2 arguments bNotify is not popped and stays 0 (0x006610DD): the approval changes,
-    /// no notice; with 3 its pop failing is the error.
+    /// 0x0066110D `CMP argc,2 / JLE`: with 2 arguments bNotify is not popped and stays 0 (0x006610DD): the approval
+    /// changes, no notice; with 3 its pop failing is the error.
     #[test]
     fn adjustfollowerapproval_0x006610d0_bnotify_is_popped_only_past_two_arguments() {
         let (mut w, hero, f) = approving_follower();
@@ -621,8 +637,8 @@ mod tests {
         assert_eq!(approval_of(&mut w, hero, h), [I(7)], "the new record takes adjustments");
     }
 
-    /// 0x00661243 with 0: the record is deleted; GetFollowerApproval answers 0 and AdjustFollowerApproval no longer changes
-    /// it.
+    /// 0x00661243 with 0: the record is deleted; GetFollowerApproval answers 0 and AdjustFollowerApproval no longer
+    /// changes it.
     #[test]
     fn setfollowerapprovalenabled_0x006611f0_disabling_deletes_the_record() {
         let (mut w, hero, f) = approving(30);
@@ -636,10 +652,10 @@ mod tests {
         assert_eq!(approval_of(&mut w, hero, f), [I(0)]);
     }
 
-    /// The follower's record gets the strref as its description (the LocString copied into +0x78, 0x0063134B..0x00631382);
-    /// a second call replaces it: the last strref given is kept. Only the description changes: the record's approval and
-    /// its place in the list stay, and only the named follower's record changes (the walk stops at the id equal to the
-    /// one given, 0x0063130C).
+    /// The follower's record gets the strref as its description (the LocString copied into +0x78,
+    /// 0x0063134B..0x00631382); a second call replaces it: the last strref given is kept. Only the description changes:
+    /// the record's approval and its place in the list stay, and only the named follower's record changes (the walk
+    /// stops at the id equal to the one given, 0x0063130C).
     #[test]
     fn set_follower_approval_description_0x00631290_writes_the_named_records_description() {
         let (mut w, hero, f) = approving(-40);
@@ -655,8 +671,8 @@ mod tests {
         assert_eq!(approval_rows(&w), [(f as i32, -40, Some(6)), (g as i32, 25, Some(5))]);
     }
 
-    /// A record kept for an id no creature has is in the exe's list (+0x300) too: the match at 0x0063130C finds it and its
-    /// description is written, its approval and place kept.
+    /// A record kept for an id no creature has is in the exe's list (+0x300) too: the match at 0x0063130C finds it and
+    /// its description is written, its approval and place kept.
     #[test]
     fn set_follower_approval_description_0x00631290_reaches_an_unplaced_record() {
         let (mut w, hero, f) = approving(10);
@@ -672,9 +688,9 @@ mod tests {
         assert_eq!(approval_rows(&w), [(f as i32, 10, None), (none, 0, Some(88))]);
     }
 
-    /// ISPARTYAIENABLED (0x0066AC60): `PartyTactics::Of` (0x007AD0D0) finds tactics for a pool member, active or at camp,
-    /// and its Enabled byte (+0x5C, read at 0x0066AC96) is pushed as 1 while the AI is on. A creature removed from the
-    /// pool has no tactics, so 0 though its AI was never switched off; joining again gives 1.
+    /// ISPARTYAIENABLED (0x0066AC60): `PartyTactics::Of` (0x007AD0D0) finds tactics for a pool member, active or at
+    /// camp, and its Enabled byte (+0x5C, read at 0x0066AC96) is pushed as 1 while the AI is on. A creature removed
+    /// from the pool has no tactics, so 0 though its AI was never switched off; joining again gives 1.
     #[test]
     fn ispartyaienabled_0x0066ac60_is_1_for_a_pool_member_with_ai_on() {
         let mut w = World::default();
@@ -825,8 +841,8 @@ mod tests {
     }
 
     /// AddToParty (0x0065E560) with the client's party: SetFollowerState(o, ACTIVE) (`PUSH 0x1` at 0x0065E5AF, CALL
-    /// 0x0063B9A0 at 0x0065E5B2): a creature outside the pool joins the pool and the active party, ACTIVE; a pool member
-    /// out of the active party (AVAILABLE) is brought back into it.
+    /// 0x0063B9A0 at 0x0065E5B2): a creature outside the pool joins the pool and the active party, ACTIVE; a pool
+    /// member out of the active party (AVAILABLE) is brought back into it.
     #[test]
     fn add_to_party_0x0065e560_makes_an_active_member() {
         let (mut w, hero, f) = hero_and_follower();
@@ -842,8 +858,8 @@ mod tests {
         assert_eq!(members(&w), [hero, f, g]);
     }
 
-    /// 0x0065E560 acts on the first object popped (0x0065E56D into [ESP], passed at 0x0065E5AC); the second (0x0065E58C,
-    /// [ESP+4]) is never read: whatever it is, only the first joins, and the second is left as it was.
+    /// 0x0065E560 acts on the first object popped (0x0065E56D into [ESP], passed at 0x0065E5AC); the second
+    /// (0x0065E58C, [ESP+4]) is never read: whatever it is, only the first joins, and the second is left as it was.
     #[test]
     fn add_to_party_0x0065e560_uses_the_first_object_only() {
         let mut w = World::default();
@@ -902,8 +918,8 @@ mod tests {
         }
     }
 
-    /// 0x0065E5C0 through SetFollowerState's refusals: the hero never leaves the pool (`RemoveFromPartyPool` 0x0063B8B0),
-    /// and the active party's sole member stays in it (`CCParty::Remove` 0x006377E0).
+    /// 0x0065E5C0 through SetFollowerState's refusals: the hero never leaves the pool (`RemoveFromPartyPool`
+    /// 0x0063B8B0), and the active party's sole member stays in it (`CCParty::Remove` 0x006377E0).
     #[test]
     fn remove_from_party_0x0065e5c0_keeps_the_hero_and_the_sole_member() {
         let (mut w, hero, f) = hero_and_follower();
@@ -943,8 +959,9 @@ mod tests {
         assert_eq!(members(&w), [hero]);
     }
 
-    /// 0x0065E6E0's telemetry branch (the pool join 'FJON' and leave 'FLEV' kinds) always ends at the call (0x0065E9A8): a
-    /// join and a leave by the script leave the party just as `ScriptBackend::SetFollowerState` alone does.
+    /// 0x0065E6E0's telemetry branch (the pool join 'FJON' and leave 'FLEV' kinds) always ends at the call
+    /// (0x0065E9A8): a join and a leave by the script leave the party just as `ScriptBackend::SetFollowerState` alone
+    /// does.
     #[test]
     fn set_follower_state_0x0065e6e0_ends_as_set_follower_state_alone() {
         let ends = |states: &[i32], by_script: bool| {
@@ -1117,10 +1134,10 @@ mod tests {
         assert_eq!((l.area, l.orientation), (area, Some(LEADER_ORIENTATION)));
     }
 
-    /// 0x00666650 for the controlled creature itself: 0x00632640 answers false (its `param_1 != param_2`, 0x00632652) and
-    /// the default CScriptLocation (0x007ABD00) is pushed. For a creature in neither list its slot is past the table
-    /// (0x00760819) and, with no host to search, the answer is the controlled creature's own place, in its area and with
-    /// its orientation.
+    /// 0x00666650 for the controlled creature itself: 0x00632640 answers false (its `param_1 != param_2`, 0x00632652)
+    /// and the default CScriptLocation (0x007ABD00) is pushed. For a creature in neither list its slot is past the
+    /// table (0x00760819) and, with no host to search, the answer is the controlled creature's own place, in its area
+    /// and with its orientation.
     #[test]
     fn get_follower_would_be_location_0x00666650_of_the_controlled_creature_and_past_the_table() {
         let (mut w, hero, area, _) = hero_and_follower_in_area();
@@ -1145,9 +1162,9 @@ mod tests {
         assert!(matches!(ran.stack[..], [I(5), Value::Engine(_)]), "{:?}", ran.stack);
     }
 
-    /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): the follower's slot is taken about the controlled
-    /// creature, `CClientExoApp::GetControlledCreatureId` (0x00632BD6, pushed at 0x00632BE4), not the leader: controlling
-    /// another member moves the answer to its formation.
+    /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): the follower's slot is taken about the
+    /// controlled creature, `CClientExoApp::GetControlledCreatureId` (0x00632BD6, pushed at 0x00632BE4), not the
+    /// leader: controlling another member moves the answer to its formation.
     #[test]
     fn get_follower_formation_position_for_controlled_0x00632bb0_is_about_the_controlled_creature() {
         let (mut w, hero, area, a) = hero_and_follower_in_area();
@@ -1167,7 +1184,8 @@ mod tests {
     }
 
     /// `CCParty::GetFollowerFormationPositionForControlled` (0x00632BB0): with nobody controlled the id passed is -1
-    /// (`GetControlledCreatureId` 0x005D5CAE, `OR EAX,-1`), so there is no leader and the answer is the default location.
+    /// (`GetControlledCreatureId` 0x005D5CAE, `OR EAX,-1`), so there is no leader and the answer is the default
+    /// location.
     #[test]
     fn get_follower_formation_position_for_controlled_0x00632bb0_with_nobody_controlled_has_no_leader() {
         let (mut w, _, _, a) = hero_and_follower_in_area();
@@ -1187,8 +1205,8 @@ mod tests {
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(stranger)]), [I(0)]);
         call(&mut w, hero, SET_NUM_TACTICS, &[O(f), I(3), I(0)]);
-        // A row is in use only with a target, a condition and a command (written as the screen writes them: the scripts'
-        // write needs the tables).
+        // A row is in use only with a target, a condition and a command (written as the screen writes them: the
+        // scripts' write needs the tables).
         for (row, values) in [("0", ["1", "2", "3"]), ("1", ["1", "0", "3"])] {
             for (field, value) in ["Target", "Condition", "Command"].into_iter().zip(values) {
                 crate::ai::tactics::screen::set_attribute(&mut w, f, &["TacticsList", row, field], value);

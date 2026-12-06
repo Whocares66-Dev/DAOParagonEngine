@@ -1,4 +1,5 @@
-//! The script commands' handlers of groups and reactions (SetGroupId, the group hostility, ResetReaction, IsControlled), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of groups and reactions (SetGroupId, the group hostility, ResetReaction,
+//! IsControlled), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::combat::perception;
 use crate::game::party::selection;
@@ -13,8 +14,8 @@ impl Functions<'_> {
         // who now differs in hostility (perception.rs); any other object's is a plain write.
         let o = m.pop_object()?;
         let group = m.pop_int()?;
-        // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x0065BB3F): an area, the module or the party is none,
-        // and nothing is written (`JZ` at 0x0065BB46).
+        // The object found by `GetObjectById` (CALL 0x005D5BE0 at 0x0065BB3F): an area, the module or the party is
+        // none, and nothing is written (`JZ` at 0x0065BB46).
         let Some(x) = self.game.world.object(o) else {
             return Ok(());
         };
@@ -53,9 +54,9 @@ impl Functions<'_> {
     // SetGroupHostility 0x0065B9A0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_group_hostility(&mut self, m: &mut Machine) -> Result<(), String> {
         // SetGroupHostility (0x0064C060, reaction.md, `World::set_group_hostility`): nothing for a group with itself or
-        // where the value is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any other
-        // value (2 included, which no hostility equals) not, and perception is refreshed, in the controlled creature's area
-        // alone (perception.rs).
+        // where the value is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any
+        // other value (2 included, which no hostility equals) not, and perception is refreshed, in the controlled
+        // creature's area alone (perception.rs).
         let a = m.pop_int()?;
         let b = m.pop_int()?;
         let value = m.pop_int()?;
@@ -92,8 +93,8 @@ mod tests {
     /// Fixture: script.ldf's GROUP_FRIENDLY.
     const GROUP_FRIENDLY: i32 = 2;
 
-    /// An area the hero stands in (inactive: it perceives no one), and two creatures in it, `me` of the player's group and
-    /// `other` of `group`, each perceiving the other.
+    /// An area the hero stands in (inactive: it perceives no one), and two creatures in it, `me` of the player's group
+    /// and `other` of `group`, each perceiving the other.
     fn hostility_fixture(group: i32) -> (World, u32, u32) {
         let (mut w, area) = world();
         let me = creature(&mut w, area, GROUP_PC, Vec3::ZERO);
@@ -112,8 +113,8 @@ mod tests {
         w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO)
     }
 
-    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) reads what SetGroupHostility last set: hostile answers 1, set back to not
-    /// hostile answers 0, a default pair turned off answers 0.
+    /// `ScriptCommand::GETGROUPHOSTILITY` (0x0065B920) reads what SetGroupHostility last set: hostile answers 1, set
+    /// back to not hostile answers 0, a default pair turned off answers 0.
     #[test]
     fn getgrouphostility_0x0065b920_follows_set_group_hostility() {
         let mut w = World::default();
@@ -175,8 +176,8 @@ mod tests {
         }
     }
 
-    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0) pops the first group (0x0065B9AE), the second (0x0065B9CD), then the
-    /// value (0x0065B9E0), and hands them on in that order (0x0065B9FF..0x0065BA05); nothing is pushed.
+    /// `ScriptCommand::SETGROUPHOSTILITY` (0x0065B9A0) pops the first group (0x0065B9AE), the second (0x0065B9CD), then
+    /// the value (0x0065B9E0), and hands them on in that order (0x0065B9FF..0x0065BA05); nothing is pushed.
     #[test]
     fn setgrouphostility_0x0065b9a0_pops_the_groups_then_the_value() {
         let mut w = World::default();
@@ -188,11 +189,11 @@ mod tests {
         assert!(!w.hostile(4, 1));
     }
 
-    /// `ScriptCommand::SETGROUPID` (0x0065BB00) pops the object (0x0065BB0D), then the group (0x0065BB2C): the group goes to
-    /// the object named, not to the caller, and nothing is pushed; `CCCreature::ForScript_SetGroupId` (0x006B8450) stores a
-    /// different group (+0x3C0, 0x006B8460). `ScriptCommand::GETGROUPID` (0x0065BAA0) pops one object (0x0065BAAB) and
-    /// pushes one int (0x0065BAE1): the group SetGroupId last gave the creature named, not the caller's; it only reads,
-    /// so asking twice answers the same.
+    /// `ScriptCommand::SETGROUPID` (0x0065BB00) pops the object (0x0065BB0D), then the group (0x0065BB2C): the group
+    /// goes to the object named, not to the caller, and nothing is pushed; `CCCreature::ForScript_SetGroupId`
+    /// (0x006B8450) stores a different group (+0x3C0, 0x006B8460). `ScriptCommand::GETGROUPID` (0x0065BAA0) pops one
+    /// object (0x0065BAAB) and pushes one int (0x0065BAE1): the group SetGroupId last gave the creature named, not the
+    /// caller's; it only reads, so asking twice answers the same.
     #[test]
     fn setgroupid_0x0065bb00_and_getgroupid_0x0065baa0_the_named_creatures_group() {
         let mut w = World::default();
@@ -212,8 +213,8 @@ mod tests {
         }
     }
 
-    /// A creature's change runs `OnGroupChanged` (CALL 0x006B8250 at 0x006B8466): its cached IsHostile is the party group's
-    /// hostility to the new group, and the creature it perceives whose hostility to it changes is queued.
+    /// A creature's change runs `OnGroupChanged` (CALL 0x006B8250 at 0x006B8466): its cached IsHostile is the party
+    /// group's hostility to the new group, and the creature it perceives whose hostility to it changes is queued.
     #[test]
     fn setgroupid_0x0065bb00_a_change_runs_on_group_changed() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
@@ -239,7 +240,8 @@ mod tests {
         assert_eq!(call(&mut w, fresh, GET_GROUP_ID, &[O(fresh)]), [I(-1)]);
     }
 
-    /// Any other object takes the group as a plain write (`CCObject::ForScript_SetGroupId` 0x00699FF0): no cache, no queue.
+    /// Any other object takes the group as a plain write (`CCObject::ForScript_SetGroupId` 0x00699FF0): no cache, no
+    /// queue.
     #[test]
     fn setgroupid_0x0065bb00_another_object_is_a_plain_write() {
         let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
@@ -254,9 +256,9 @@ mod tests {
         assert!(pending_of(&w, me).is_empty());
     }
 
-    /// An id naming nothing, an area, the module or the party (none an object to `GetObjectById` 0x005D5BE0) is left be,
-    /// and the command succeeds: SetGroupId (`JZ` at 0x0065BB46) writes no group, ResetReaction (`JZ` at 0x0065BC10)
-    /// clears no override, and an object's override elsewhere stays.
+    /// An id naming nothing, an area, the module or the party (none an object to `GetObjectById` 0x005D5BE0) is left
+    /// be, and the command succeeds: SetGroupId (`JZ` at 0x0065BB46) writes no group, ResetReaction (`JZ` at
+    /// 0x0065BC10) clears no override, and an object's override elsewhere stays.
     #[test]
     fn setgroupid_0x0065bb00_and_resetreaction_0x0065bbe0_no_object_found_changes_nothing() {
         let mut w = World::default();
@@ -272,10 +274,10 @@ mod tests {
         assert_eq!(w.standing(c).unwrap().allegiance.reaction_override(), Some(1));
     }
 
-    /// `ScriptCommand::RESETREACTION` (0x0065BBE0) pops one object (0x0065BBEB) and pushes nothing: the override cleared is
-    /// the named object's, not the caller's. Both the flag and the value go (0x0065BC12, 0x0065BC18): a creature of a
-    /// group not hostile, overridden hostile, is not hostile; a later override is set afresh, and a reset of an object
-    /// with none changes nothing.
+    /// `ScriptCommand::RESETREACTION` (0x0065BBE0) pops one object (0x0065BBEB) and pushes nothing: the override
+    /// cleared is the named object's, not the caller's. Both the flag and the value go (0x0065BC12, 0x0065BC18): a
+    /// creature of a group not hostile, overridden hostile, is not hostile; a later override is set afresh, and a reset
+    /// of an object with none changes nothing.
     #[test]
     fn resetreaction_0x0065bbe0_clears_the_named_objects_flag_and_value() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
@@ -293,8 +295,8 @@ mod tests {
         assert!(crate::game::combat::hostile_to(&w, me, other));
     }
 
-    /// A creature of a hostile group, overridden not hostile, is hostile again: to the creature and to the group. Nothing
-    /// is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
+    /// A creature of a hostile group, overridden not hostile, is hostile again: to the creature and to the group.
+    /// Nothing is called after the stores (0x0065BC1E): no one is queued and no cached IsHostile is written.
     #[test]
     fn resetreaction_0x0065bbe0_an_override_of_zero_is_undone_telling_no_one() {
         let (mut w, me, other) = hostility_fixture(GROUP_HOSTILE);

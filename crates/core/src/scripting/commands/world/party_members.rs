@@ -1,4 +1,5 @@
-//! The script commands' handlers that name the party's members (GetHero, GetPartyLeader, IsFollower, GetPartyList, GetPartyPoolList), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that name the party's members (GetHero, GetPartyLeader, IsFollower, GetPartyList,
+//! GetPartyPoolList), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::membership;
 use crate::scripting::commands::Functions;
@@ -39,7 +40,8 @@ impl Functions<'_> {
         // party.rs. Asked only where the client has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at
         // 0x00660D20 and 0x00660D27); with none, 0 is pushed (`XOR ESI,ESI` at 0x00660CFD).
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00660CFF
-        let v = membership::get_party(self.game.world).is_some() && membership::in_party(self.game.world, o); // CALL 0x00631830 at 0x00660D2E
+        // CALL 0x00631830 at 0x00660D2E
+        let v = membership::get_party(self.game.world).is_some() && membership::in_party(self.game.world, o);
         m.push(Value::Int(v.into())); // CALL 0x00A2D650 at 0x00660D3C
         Ok(())
     }
@@ -89,18 +91,18 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and ignored, the
-    // length of the party's member list (the one GetPartyList copies); 0 with no party.
+    // GETPARTYSIZE (398, not in script.ldf; 0x0065E610 over ForScript_GETPARTYSIZE 0x0062F9D0): the object popped and
+    // ignored, the length of the party's member list (the one GetPartyList copies); 0 with no party.
     pub(crate) fn get_party_size(&mut self, m: &mut Machine) -> Result<(), String> {
         m.pop_object()?;
         m.push(Value::Int(membership::members(self.game.world).len() as i32));
         Ok(())
     }
 
-    // GetPartyPoolList: the party and every follower in its pool (party.rs).
-    // GetPartyPoolList 0x00672AC0: nothing popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client
-    // has a party (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the
-    // empty vector made at 0x00672AE9; pushed as an object array (0x00672B3F).
+    // GetPartyPoolList: the party and every follower in its pool (party.rs). GetPartyPoolList 0x00672AC0: nothing
+    // popped; the party's pool vector (+0x244, copied at 0x00672B1C) where the client has a party
+    // (`g_clientExoApp`+0xD0 then its +0x58, the JZs at 0x00672B03 and 0x00672B0A: `get_party`), else the empty vector
+    // made at 0x00672AE9; pushed as an object array (0x00672B3F).
     pub(crate) fn get_party_pool_list(&mut self, m: &mut Machine) -> Result<(), String> {
         let pool = match membership::get_party(self.game.world) {
             Some(_) => membership::pool(self.game.world)

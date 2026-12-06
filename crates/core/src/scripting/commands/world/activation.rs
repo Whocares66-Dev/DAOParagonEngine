@@ -59,9 +59,11 @@ impl Functions<'_> {
             // The pending animated deactivation (+0x421) is ended by clearing every command first (0x006619A2).
             if pending {
                 let tables = self.game.tables();
-                self.game.world.clear_all_commands_with(tables, o, true, true); // ClearAllCommands(1, 1) called at 0x006619AA
+                // ClearAllCommands(1, 1) called at 0x006619AA
+                self.game.world.clear_all_commands_with(tables, o, true, true);
             }
-            script_commands::set_active(&mut self.game, o, true); // slot 0x140(1), with the tables: a creature's activation snaps it
+            // slot 0x140(1), with the tables: a creature's activation snaps it
+            script_commands::set_active(&mut self.game, o, true);
             // The clip is for the host to play at once (an `AppearClip` told, slot 0xB0), and a STATIC Wait of the
             // clip's milliseconds less their blend (`Animation::BlendLength` 0x00694FE0 with the code -2.0 at
             // 0x00AFF63C, called at 0x00661A23: a fifth, in whole ms) is queued at the front (DAOLib dev/PARTY.md
@@ -77,14 +79,16 @@ impl Functions<'_> {
                     row: animation,
                 });
                 if let Some(ms) = length_ms {
-                    let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH); // SUB EDI, EAX at 0x00661A28
+                    // SUB EDI, EAX at 0x00661A28
+                    let wait_ms = ms - performing::blend_length(ms, crate::game::performing::BLEND_CODE_FIFTH);
                     let wait = crate::game::commands::CommandData {
                         kind: crate::game::commands::WAIT,
                         floats: vec![wait_ms as f32 / crate::ai::ai_slice::MS_PER_SECOND],
                         is_static: true,
                         ..crate::game::commands::CommandData::default()
                     };
-                    queue::queue_new_command(&mut self.game, o, wait, -1, true); // QueueCommand(wait, 1, -1) called at 0x00661A79
+                    // QueueCommand(wait, 1, -1) called at 0x00661A79
+                    queue::queue_new_command(&mut self.game, o, wait, -1, true);
                 }
             }
         } else {
@@ -103,7 +107,8 @@ impl Functions<'_> {
                     is_static: true,
                     ..crate::game::commands::CommandData::default()
                 };
-                queue::queue_new_command(&mut self.game, o, play, -1, true); // QueueCommand(play, 1, -1) called at 0x00661B16
+                // QueueCommand(play, 1, -1) called at 0x00661B16
+                queue::queue_new_command(&mut self.game, o, play, -1, true);
                 if let Some(x) = self.game.world.activity_mut(o) {
                     x.deactivating = true;
                 }
@@ -139,9 +144,9 @@ mod tests {
     use crate::test_support::{creature, world};
 
     /// SetObjectActive(o, FALSE, animation) that plays its animation makes the object non-interactive through
-    /// `CCObject::SetObjectInteractive(0)` (0x0069BA70, from 0x00661AA8), the whole function: with the byte clear no slot 0x94
-    /// answers yes, so the object's interactive marker (its innate type 2 effects) is ended (`RemoveInnateType2Effects`
-    /// 0x0069B830) and no script or player sees it on an object that is going away.
+    /// `CCObject::SetObjectInteractive(0)` (0x0069BA70, from 0x00661AA8), the whole function: with the byte clear no
+    /// slot 0x94 answers yes, so the object's interactive marker (its innate type 2 effects) is ended
+    /// (`RemoveInnateType2Effects` 0x0069B830) and no script or player sees it on an object that is going away.
     #[test]
     fn set_object_active_0x006618b0_an_animated_deactivation_ends_the_interactive_marker() {
         use crate::scripting::commands::names::SET_OBJECT_ACTIVE;

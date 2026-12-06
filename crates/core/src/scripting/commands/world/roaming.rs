@@ -1,4 +1,5 @@
-//! The script commands' handlers of a creature's roaming (its radius and location) and RandomFloat, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of a creature's roaming (its radius and location) and RandomFloat, each a slot of the
+//! exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
@@ -73,9 +74,9 @@ mod tests {
     use crate::world::state::engine_structures::EngineData;
     use crate::world::state::object::ObjectType;
 
-    /// GetRoamLocation (0x006668D0) pops one object (0x00666934) and pushes one location (`StackPushEngineStructure` type 1,
-    /// 0x006669B8), leaving the stack under it; after SetRoamLocation (0x00666A10) the position a script set comes back,
-    /// in the creature's own area and with no orientation.
+    /// GetRoamLocation (0x006668D0) pops one object (0x00666934) and pushes one location (`StackPushEngineStructure`
+    /// type 1, 0x006669B8), leaving the stack under it; after SetRoamLocation (0x00666A10) the position a script set
+    /// comes back, in the creature's own area and with no orientation.
     #[test]
     fn getroamlocation_0x006668d0_reads_what_setroamlocation_wrote() {
         let mut w = World::default();
@@ -104,8 +105,9 @@ mod tests {
         );
     }
 
-    /// SetRoamLocation (0x00666A10) pops the object (0x00666A25) and then the location (`StackPopEngineStructure` type 1,
-    /// 0x00666A47), pushes nothing and leaves what is under them; the roam goes on the creature named, not the caller.
+    /// SetRoamLocation (0x00666A10) pops the object (0x00666A25) and then the location (`StackPopEngineStructure` type
+    /// 1, 0x00666A47), pushes nothing and leaves what is under them; the roam goes on the creature named, not the
+    /// caller.
     #[test]
     fn setroamlocation_0x00666a10_pops_object_then_location_and_pushes_nothing() {
         let mut w = World::default();
@@ -122,8 +124,8 @@ mod tests {
         assert!(w.creature(hero).unwrap().roam.is_none());
     }
 
-    /// SetRoamRadius (0x00666AB0) pops the object (0x00666ABD) and then the float (`StackPopFloat` at 0x00666ADC), pushes
-    /// nothing and leaves what is under them; the radius goes on the creature named, not the caller.
+    /// SetRoamRadius (0x00666AB0) pops the object (0x00666ABD) and then the float (`StackPopFloat` at 0x00666ADC),
+    /// pushes nothing and leaves what is under them; the radius goes on the creature named, not the caller.
     #[test]
     fn setroamradius_0x00666ab0_pops_object_then_float_and_pushes_nothing() {
         let mut w = World::default();

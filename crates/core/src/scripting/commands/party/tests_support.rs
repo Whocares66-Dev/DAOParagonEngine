@@ -14,8 +14,8 @@ pub(crate) mod tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
-    /// Runs AdjustFollowerApproval with `args` arguments on a machine holding `stack` (its last cell on top), as the exe's
-    /// handler is entered.
+    /// Runs AdjustFollowerApproval with `args` arguments on a machine holding `stack` (its last cell on top), as the
+    /// exe's handler is entered.
     pub(crate) fn adjust_approval_on(w: &mut World, stack: &[Value], args: u8) -> (Result<(), String>, Vec<Value>) {
         let mut m = Machine::default();
         for v in stack {

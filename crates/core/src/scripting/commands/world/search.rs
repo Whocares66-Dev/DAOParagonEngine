@@ -1,4 +1,5 @@
-//! The script commands' handlers that find objects (by tag, in an area, in a shape, in sight, in a trigger), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that find objects (by tag, in an area, in a shape, in sight, in a trigger), each a
+//! slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::math::Vec3;
@@ -68,7 +69,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional (scripting/commands.rs).
+    // GetObjectsInArea (command 0x2C3 of 0x00672CC0; its branch at 0x00672D1E): the area's objects, the tag optional
+    // (scripting/commands.rs).
     pub(crate) fn get_objects_in_area(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let area = m.pop_object()?;
         // The tag is popped for more than 1 argument alone (`JLE` at 0x00672D3A), else empty.
@@ -87,9 +89,9 @@ impl Functions<'_> {
             // test at 0x0060195B): a longer tag is equal to none and the walk ends at the first entry.
             Vec::new()
         } else {
-            // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370 at
-            // 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0 answer
-            // against the area at 0x006019E0).
+            // A tag: the module's tag index from the tag's first entry, in the index's order (`FindTagIndex` 0x005FF370
+            // at 0x006018CE, the walk 0x006018E0..0x00601A38), the objects whose area is the one asked (the slot 0xA0
+            // answer against the area at 0x006019E0).
             self.game
                 .world
                 .tagged(&tag) // `FindTagIndex`, CALL 0x006018CE
@@ -188,9 +190,9 @@ impl Functions<'_> {
     }
 
     pub(crate) fn is_in_trigger(&mut self, m: &mut Machine) -> Result<(), String> {
-        // IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90): the object, then the trigger; for a creature, whether the
-        // trigger's id is in its +0xBA8 vector, the one list `UpdateTriggerSet` 0x006AE100 keeps (the triggers and areas of
-        // effect its position is in, set by `RefreshTriggerMembership` 0x006B2F70): `creature.regions`, which
+        // IsInTrigger (`ScriptCommand::INTRIGGER` 0x0066DA90): the object, then the trigger; for a creature, whether
+        // the trigger's id is in its +0xBA8 vector, the one list `UpdateTriggerSet` 0x006AE100 keeps (the triggers and
+        // areas of effect its position is in, set by `RefreshTriggerMembership` 0x006B2F70): `creature.regions`, which
         // `IsInAOE` reads too. Any other object is in none.
         let o = m.pop_object()?;
         let trigger = m.pop_object()?;
@@ -329,8 +331,8 @@ mod tests {
             assert_eq!(in_aoe(&mut w, aoe), [inside]);
         }
 
-        /// `GetAreaOfEffectObjectById` (0x005D5B90) null (`JZ` at 0x00672DF9): an empty array for an id that is no area of
-        /// effect, even one a creature's list holds.
+        /// `GetAreaOfEffectObjectById` (0x005D5B90) null (`JZ` at 0x00672DF9): an empty array for an id that is no area
+        /// of effect, even one a creature's list holds.
         #[test]
         fn get_objects_in_area_or_aoe_0x00672cc0_aoe_lists_nothing_for_an_id_that_is_no_aoe() {
             let mut w = World::default();
@@ -389,7 +391,8 @@ mod tests {
 
     /// FALSE, no ray cast, as source or target: an id naming no object (0x00668E3A and 0x00668E53); an area, the module
     /// or the party, found but whose slot 0x18 (AsCCObject) is null (0x00668E4B and 0x00668E64), though an area in the
-    /// module's area would otherwise share it; and a target whose area id is not the source's area (0x00668EA8..0x00668EB0).
+    /// module's area would otherwise share it; and a target whose area id is not the source's area
+    /// (0x00668EA8..0x00668EB0).
     #[test]
     fn check_line_of_sight_object_0x00668db0_is_false_for_no_object_or_another_area() {
         let (mut w, area) = world();
@@ -406,8 +409,8 @@ mod tests {
         assert!(host.rays.borrow().is_empty());
     }
 
-    /// 0x00668E75 and 0x00668ECB: a source whose area id names nothing, an object that is no area or no id at all has no
-    /// area (`CCObject::Area` null): FALSE, no ray cast, even with the target's area id the same.
+    /// 0x00668E75 and 0x00668ECB: a source whose area id names nothing, an object that is no area or no id at all has
+    /// no area (`CCObject::Area` null): FALSE, no ray cast, even with the target's area id the same.
     #[test]
     fn check_line_of_sight_object_0x00668db0_is_false_for_a_source_whose_area_is_no_area() {
         let (mut w, area) = world();

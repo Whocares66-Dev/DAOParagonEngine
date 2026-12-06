@@ -32,9 +32,9 @@ pub(crate) mod tests {
     /// Fixture: the attribute mana or stamina regenerates by out of combat.
     const MANA_REGEN: i32 = 15;
 
-    /// A world whose properties table has Health and mana or stamina as depletables (0 to 1000, no engine link) regenerating
-    /// out of combat by HEALTH_REGEN and MANA_REGEN, and a creature in the hero's area with Health 10 of 50, mana 5 of 30,
-    /// HEALTH_REGEN 4 and MANA_REGEN 2.
+    /// A world whose properties table has Health and mana or stamina as depletables (0 to 1000, no engine link)
+    /// regenerating out of combat by HEALTH_REGEN and MANA_REGEN, and a creature in the hero's area with Health 10 of
+    /// 50, mana 5 of 30, HEALTH_REGEN 4 and MANA_REGEN 2.
     pub(crate) fn regenerating_creature() -> (World, u32) {
         use crate::world::properties::definitions::Row;
         use crate::world::properties::definitions::Rows;

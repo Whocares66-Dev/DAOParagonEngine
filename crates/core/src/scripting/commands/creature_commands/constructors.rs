@@ -1,4 +1,5 @@
-//! The script commands' handlers that make a command (CommandMoveToLocation to CommandStartConversation, InteractWithObject), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that make a command (CommandMoveToLocation to CommandStartConversation,
+//! InteractWithObject), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::ai::ai_slice;
 use crate::game::commands;

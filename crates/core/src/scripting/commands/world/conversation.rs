@@ -1,4 +1,5 @@
-//! The conversation script commands' handlers (BeginConversation, GetPCSpeaker, the ambient dialogs), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The conversation script commands' handlers (BeginConversation, GetPCSpeaker, the ambient dialogs), each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::conversation::asking;
 use crate::game::party::selection;
@@ -37,8 +38,8 @@ impl Functions<'_> {
     }
 
     // HasConversation (0x0065DB60, DAOLib dev/script_commands/dialog.md): `GetObjectById` (0x005D5BE0, the call at
-    // 0x0065DB95: an object not there, an area, the module or the party answers 0), then `CResRef::IsNotEmpty` (0x00A29F60)
-    // of its dialog (+0x3D8, 0x0065DB9E).
+    // 0x0065DB95: an object not there, an area, the module or the party answers 0), then `CResRef::IsNotEmpty`
+    // (0x00A29F60) of its dialog (+0x3D8, 0x0065DB9E).
     pub(crate) fn has_conversation(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
         let set = self.game.world.object(o).is_some_and(|o| o.dialog.is_set());
@@ -50,8 +51,8 @@ impl Functions<'_> {
     pub(crate) fn begin_conversation(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // BeginConversation(oInitiator, oTarget, rDialogFile): the name cut at its first '.', the initiator the
         // controlled creature where it is the target; a target missing, inactive or dead asks nothing and answers 0
-        // (`crate::conversation::asking::begin_conversation_initiator`). Else asked of the host, which plays the target's
-        // conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
+        // (`crate::conversation::asking::begin_conversation_initiator`). Else asked of the host, which plays the
+        // target's conversation (or the one named) as the mode's request (dialogue.rs), and 1; 0 where it does not open
         // (`Conversation::Open` 0x007EF310: no name, no resource, or no conversation header).
         let (initiator, target, file) = if args >= 1 {
             (m.pop_object()?, m.pop_object()?, m.stack_pop_resource()?.to_string()) // StackPopResource, 0x0065DA3E
@@ -70,8 +71,8 @@ impl Functions<'_> {
         });
         let answer = asked.is_some();
         if let Some((initiator, name)) = asked {
-            // `SetGameMode(4, 1, data)` (0x00697765): the request filed in the call, `Create(target, initiator, name, 0)`
-            // (0x0068CEE0) making the initiator the conversation's other party (+0x2C).
+            // `SetGameMode(4, 1, data)` (0x00697765): the request filed in the call, `Create(target, initiator, name,
+            // 0)` (0x0068CEE0) making the initiator the conversation's other party (+0x2C).
             let tag = self.game.world.get(target).map(|o| o.tag.clone()).unwrap_or_default();
             self.game.world.ask_conversation(crate::gui::ConversationRequest {
                 owner: target,
@@ -87,8 +88,8 @@ impl Functions<'_> {
 
     // ClearAmbientDialogs 0x006510F0: handler (DAOLib dev/script_commands)
     pub(crate) fn clear_ambient_dialogs(&mut self, m: &mut Machine) -> Result<(), String> {
-        // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's success test at 0x00651115, call at 0x00651129), its barks the
-        // host's (`World::bark_clears`), then 1.
+        // `ScriptCommand::CLEARAMBIENTDIALOGS` (0x006510F0): the manager's `Clear(id, id == -1, 1)` (after the pop's
+        // success test at 0x00651115, call at 0x00651129), its barks the host's (`World::bark_clears`), then 1.
         let id = m.pop_object()?;
         self.game
             .world

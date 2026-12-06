@@ -1,4 +1,5 @@
-//! The placeable script commands' handlers (a placeable's and a trap's fields and texts, its action result and base type), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The placeable script commands' handlers (a placeable's and a trap's fields and texts, its action result and base
+//! type), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
@@ -32,14 +33,15 @@ impl Functions<'_> {
         if word.is_none() && field.is_none() {
             return Err(format!("script function {command} is not one of FIELDS' getters"));
         }
-        // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its commands.
+        // The trap getters are `ScriptCommand::GetObjectProperty`'s (0x00668A20), which pops by the count for all its
+        // commands.
         let o = if crate::scripting::commands::OBJECT_PROPERTY_GETTERS.contains(&command) {
             Self::pop_object_property(m, args)?.0
         } else {
             m.pop_object()?
         };
-        // GetNameStrref (0x00669370, objects.md) finds the object with `GetObjectById`: an object not there, an area, the
-        // module or the party answers 0 (the name's strref too, not -1).
+        // GetNameStrref (0x00669370, objects.md) finds the object with `GetObjectById`: an object not there, an area,
+        // the module or the party answers 0 (the name's strref too, not -1).
         let unread = OBJECT_ONLY.contains(&command) && self.game.world.object(o).is_none();
         let v = if unread {
             0
@@ -58,8 +60,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    /// The handler of the setters `FIELDS` lists, and of SetPlaceableState (0x0065EE60) and SetTrapDetected (0x0065A740),
-    /// which go to the placeable's state machine.
+    /// The handler of the setters `FIELDS` lists, and of SetPlaceableState (0x0065EE60) and SetTrapDetected
+    /// (0x0065A740), which go to the placeable's state machine.
     pub(crate) fn set_placeable_state_command(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let key = FIELDS.iter().find(|f| f.1 == command).map(|f| f.2);
         if key.is_none() && !matches!(command, SET_PLACEABLE_STATE | SET_TRAP_DETECTED) {
@@ -92,8 +94,8 @@ impl Functions<'_> {
             return Err(format!("script function {command} is not one of TEXTS' getters"));
         };
         let o = m.pop_object()?;
-        // `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D): anything not a placeable gives the empty string, both
-        // reads below behind it.
+        // `GetPlaceableById` (0x005D5B40, the `JZ` at 0x0065F35D): anything not a placeable gives the empty string,
+        // both reads below behind it.
         let s = self
             .game
             .world
@@ -101,9 +103,9 @@ impl Functions<'_> {
             .filter(|_| !refused(self.game.world, command, o))
             .and_then(|_| match self.game.world.object_field(o, key)? {
                 crate::world::state::record::Value::Text(text) => Some(text),
-                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its talk-table
-                // string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
-                // the table lacks, or no table, is empty.
+                // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its
+                // talk-table string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through
+                // 0x004D1D50); a string the table lacks, or no table, is empty.
                 crate::world::state::record::Value::Tlk(t) => t.text.or_else(|| self.game.tables().string(t.strref?)),
                 _ => None,
             });

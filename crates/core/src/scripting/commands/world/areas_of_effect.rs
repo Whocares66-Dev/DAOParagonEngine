@@ -1,4 +1,5 @@
-//! The area-of-effect script commands' handlers (GetAOEFlags, SetAOEFlags, GetCreaturesInAOE, IsInAOE), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The area-of-effect script commands' handlers (GetAOEFlags, SetAOEFlags, GetCreaturesInAOE, IsInAOE), each a slot of
+//! the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -57,8 +58,8 @@ mod tests {
     use crate::test_support::{creature, world};
     use crate::world::state::object::ObjectType;
 
-    /// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x14F: an area of effect (slot 0x0C) takes the int whole at
-    /// +0x4DC (0x0066C109); a creature, which has no such slot, is given nothing and the script goes on.
+    /// `ScriptCommand::SetObjectProperty` (0x0066BE50), case 0x14F: an area of effect (slot 0x0C) takes the int whole
+    /// at +0x4DC (0x0066C109); a creature, which has no such slot, is given nothing and the script goes on.
     #[test]
     fn set_object_property_0x0066be50_aoe_flags_keeps_the_int_whole() {
         use crate::scripting::commands::names::SET_AOE_FLAGS;

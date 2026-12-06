@@ -1,4 +1,5 @@
-//! The script commands' handlers of who the player controls and leads, the followers' auto level, the party AI and a creature's heartbeat, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of who the player controls and leads, the followers' auto level, the party AI and a
+//! creature's heartbeat, each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::party::membership::{for_script_set_party_leader, get_party, is_creature};
 use crate::game::party::selection::{controlled, for_script_set_controllable, set_selection};
@@ -85,7 +86,8 @@ impl Functions<'_> {
     pub(crate) fn init_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666395
         let interval = m.pop_float()?; // CALL 0x00A2F410 at 0x006663CC
-        // `GetCreatureById` (0x005D58C0 at 0x006663B4): a creature alone; anything else, nothing (the JZ at 0x006663E3).
+        // `GetCreatureById` (0x005D58C0 at 0x006663B4): a creature alone; anything else, nothing (the JZ at
+        // 0x006663E3).
         if !is_creature(self.game.world, o) {
             return Ok(());
         }
@@ -100,7 +102,8 @@ impl Functions<'_> {
     // EndHeartbeat 0x00666400: handler (DAOLib dev/script_commands)
     pub(crate) fn end_heartbeat(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?; // CALL 0x00A2F6D0 at 0x00666413
-        // `GetCreatureById` (0x005D58C0 at 0x0066642F): a creature alone; anything else, nothing (the JZ at 0x00666436).
+        // `GetCreatureById` (0x005D58C0 at 0x0066642F): a creature alone; anything else, nothing (the JZ at
+        // 0x00666436).
         if !is_creature(self.game.world, o) {
             return Ok(());
         }
@@ -151,7 +154,8 @@ mod tests {
         assert_eq!(members(&w), [a, hero]);
     }
 
-    /// 0x0066133C: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the leader stays.
+    /// 0x0066133C: the pop failing (an empty stack, an int where the object is) is 0xFFFFFD81, an error; the leader
+    /// stays.
     #[test]
     fn set_party_leader_0x00661320_a_failed_pop_is_an_error_and_changes_nothing() {
         let mut w = World::default();
@@ -210,8 +214,8 @@ mod tests {
         assert_eq!(w.party_state().talk_female, Some(false));
     }
 
-    /// JZ at 0x00636199 through the command: a placeable, OBJECT_INVALID or an id of nothing changes no leader, order or
-    /// talk gender, and the command answers 0.
+    /// JZ at 0x00636199 through the command: a placeable, OBJECT_INVALID or an id of nothing changes no leader, order
+    /// or talk gender, and the command answers 0.
     #[test]
     fn set_party_leader_0x00661320_ignores_what_is_not_a_creature() {
         let mut w = World::default();
@@ -244,9 +248,9 @@ mod tests {
     }
 
     /// GetControlled (0x00660AE0) with a client party: the controlled creature (GetControlledCreatureId 0x005D5CA0 at
-    /// 0x00660AF9), the selection's first, the one selected last. It pops nothing and pushes one object (StackPushObject
-    /// at 0x00660B05) over the cells beneath; it only reads: asked twice it answers the same, and the selection, the
-    /// leader and the active party stay.
+    /// 0x00660AF9), the selection's first, the one selected last. It pops nothing and pushes one object
+    /// (StackPushObject at 0x00660B05) over the cells beneath; it only reads: asked twice it answers the same, and the
+    /// selection, the leader and the active party stay.
     #[test]
     fn get_controlled_0x00660ae0_answers_the_controlled_creature() {
         let (mut w, hero, f) = hero_and_follower();
@@ -287,8 +291,8 @@ mod tests {
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(OBJECT_INVALID)]);
     }
 
-    /// ISPARTYAIENABLED (0x0066AC60): the pushed int is the tactics' Enabled as it stands: 0 once the AI is switched off,
-    /// 1 again once it is back on.
+    /// ISPARTYAIENABLED (0x0066AC60): the pushed int is the tactics' Enabled as it stands: 0 once the AI is switched
+    /// off, 1 again once it is back on.
     #[test]
     fn ispartyaienabled_0x0066ac60_follows_the_ai_switch() {
         let mut w = World::default();
@@ -307,8 +311,8 @@ mod tests {
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(1)]);
     }
 
-    /// ISPARTYAIENABLED (0x0066AC60): with no tactics (`PartyTactics::Of` null: a creature outside the pool, a placeable,
-    /// OBJECT_INVALID) the JZ at 0x0066AC91 keeps the 0 set at 0x0066AC6D.
+    /// ISPARTYAIENABLED (0x0066AC60): with no tactics (`PartyTactics::Of` null: a creature outside the pool, a
+    /// placeable, OBJECT_INVALID) the JZ at 0x0066AC91 keeps the 0 set at 0x0066AC6D.
     #[test]
     fn ispartyaienabled_0x0066ac60_is_0_without_tactics() {
         let mut w = World::default();
@@ -329,9 +333,10 @@ mod tests {
         (w, hero, c, chest)
     }
 
-    /// ForScript_InitHeartbeat (0x0069F440): FLD/FSTP of the float to +0xC98, with no clamp or rounding, and FLDZ/FSTP to
-    /// +0xC9C: the sum toward an earlier heartbeat is discarded, so the update's heartbeat (0x006BE889) counts from 0:
-    /// half an interval later the sum is that half, not past the interval, where 0.9 + 0.5 would have fired and reset it.
+    /// ForScript_InitHeartbeat (0x0069F440): FLD/FSTP of the float to +0xC98, with no clamp or rounding, and FLDZ/FSTP
+    /// to +0xC9C: the sum toward an earlier heartbeat is discarded, so the update's heartbeat (0x006BE889) counts from
+    /// 0: half an interval later the sum is that half, not past the interval, where 0.9 + 0.5 would have fired and
+    /// reset it.
     #[test]
     fn init_heartbeat_0x00666380_keeps_the_interval_and_resets_the_running_sum() {
         let (mut w, hero, c, _) = heartbeat_world();
@@ -349,8 +354,8 @@ mod tests {
 
     /// EndHeartbeat (0x00666400) on a creature: ForScript_EndHeartbeat (0x0069F460) makes the interval 0, which the
     /// update's heartbeat (0x006BE889, `> 0` only) never counts toward: however long the update, no sum gathers. Its
-    /// FSTP to +0xC9C makes the sum gathered toward the next heartbeat 0, so a heartbeat begun again counts from 0 (half
-    /// an interval later the sum is that half).
+    /// FSTP to +0xC9C makes the sum gathered toward the next heartbeat 0, so a heartbeat begun again counts from 0
+    /// (half an interval later the sum is that half).
     #[test]
     fn end_heartbeat_0x00666400_stops_the_heartbeat_and_resets_the_running_sum() {
         let (mut w, hero, c, _) = heartbeat_world();
@@ -367,8 +372,8 @@ mod tests {
     }
 
     /// InitHeartbeat (0x00666380) and EndHeartbeat (0x00666400) look the id up with `GetCreatureById` (0x005D58C0 at
-    /// 0x006663B4 and 0x0066642F): a placeable, the module, OBJECT_INVALID and an id with no object find no creature, and
-    /// the JZ at 0x006663E3 skips 0x0069F440, the one at 0x00666436 skips 0x0069F460.
+    /// 0x006663B4 and 0x0066642F): a placeable, the module, OBJECT_INVALID and an id with no object find no creature,
+    /// and the JZ at 0x006663E3 skips 0x0069F440, the one at 0x00666436 skips 0x0069F460.
     #[test]
     fn heartbeat_commands_do_nothing_on_what_is_not_a_creature() {
         let (mut w, hero, _, chest) = heartbeat_world();

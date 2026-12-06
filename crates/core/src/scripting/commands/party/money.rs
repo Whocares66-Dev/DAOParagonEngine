@@ -1,4 +1,5 @@
-//! The money script commands' handlers (GetCreatureMoney, SetCreatureMoney, AddCreatureMoney), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The money script commands' handlers (GetCreatureMoney, SetCreatureMoney, AddCreatureMoney), each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::game::party::membership::{in_party, is_creature};
 use crate::scripting::commands::Functions;
@@ -124,9 +125,9 @@ mod tests {
         assert_eq!(money_of(&mut w, stranger), 43);
     }
 
-    /// GETGOLD (0x0066A980) on a creature outside the pool: its own purse (+0xBF0 -> +0x28 -> +0x90) as stored, pushed at
-    /// 0x0066A9E1, a negative total too. On a member of the party pool its inventory (+0x28) is the party's, so the hero
-    /// and every pool member, active or parked, answer the one shared total.
+    /// GETGOLD (0x0066A980) on a creature outside the pool: its own purse (+0xBF0 -> +0x28 -> +0x90) as stored, pushed
+    /// at 0x0066A9E1, a negative total too. On a member of the party pool its inventory (+0x28) is the party's, so the
+    /// hero and every pool member, active or parked, answer the one shared total.
     #[test]
     fn getgold_0x0066a980_pushes_the_creatures_purse() {
         let (mut w, active, camp, stranger) = pool_of_three(0);
@@ -144,8 +145,8 @@ mod tests {
         assert_eq!(money_of(&mut w, stranger), 3);
     }
 
-    /// 0x0066A980 on what is no creature: `GetCreatureById` (0x005D58C0) finds none, the JZ at 0x0066A9B4 skips the reads,
-    /// and the 0 in ESI (0x0066A98D) is pushed, though a placeable holds money of its own.
+    /// 0x0066A980 on what is no creature: `GetCreatureById` (0x005D58C0) finds none, the JZ at 0x0066A9B4 skips the
+    /// reads, and the 0 in ESI (0x0066A98D) is pushed, though a placeable holds money of its own.
     #[test]
     fn getgold_0x0066a980_pushes_0_for_what_is_not_a_creature() {
         let mut w = World::default();
@@ -158,8 +159,8 @@ mod tests {
         }
     }
 
-    /// 0x0066A980 pops one object (0x0066A98F) and pushes one int (0x0066A9E1): a value beneath its argument stays, under
-    /// the answer, for a creature and for anything else.
+    /// 0x0066A980 pops one object (0x0066A98F) and pushes one int (0x0066A9E1): a value beneath its argument stays,
+    /// under the answer, for a creature and for anything else.
     #[test]
     fn getgold_0x0066a980_pops_one_object_and_pushes_one_int() {
         let mut w = World::default();
@@ -191,9 +192,9 @@ mod tests {
     }
 
     /// SETGOLD (0x0066AA00): `Money::Subtract(old)` then `Money::Add(new)` (0x0066AAB0, 0x0066AACD) leave the total
-    /// exactly the amount given, with no clamp, whatever it held before. ADDGOLD (0x0066AB30): `Money::Add` (0x007C9FE0 at
-    /// 0x0066ABBC) adds the amount to the total with no clamp: a debit takes the purse below 0; its sum is a 32-bit ADD
-    /// (0x007C9FF8): i32::MAX plus 1 is i32::MIN.
+    /// exactly the amount given, with no clamp, whatever it held before. ADDGOLD (0x0066AB30): `Money::Add` (0x007C9FE0
+    /// at 0x0066ABBC) adds the amount to the total with no clamp: a debit takes the purse below 0; its sum is a 32-bit
+    /// ADD (0x007C9FF8): i32::MAX plus 1 is i32::MIN.
     #[test]
     fn setgold_0x0066aa00_and_addgold_0x0066ab30_set_and_add_with_no_clamp() {
         let mut w = World::default();
@@ -256,8 +257,8 @@ mod tests {
     }
 
     /// SETGOLD (0x0066AA00) pops the amount (0x0066AA1D), the object (0x0066AA3C), then bNotify (0x0066AA50): for an
-    /// active party member with bNotify set and a changed total, one `Notifications::AddMoney(new - old)` (0x0066AB09 to
-    /// 0x0066AB16): a fall is a negative change. The change is a 32-bit `SUB EDX,EBX` (0x0066AB0D): from i32::MIN to
+    /// active party member with bNotify set and a changed total, one `Notifications::AddMoney(new - old)` (0x0066AB09
+    /// to 0x0066AB16): a fall is a negative change. The change is a 32-bit `SUB EDX,EBX` (0x0066AB0D): from i32::MIN to
     /// i32::MAX it wraps to -1.
     #[test]
     fn setgold_0x0066aa00_notifies_the_change_for_an_active_member() {
@@ -292,8 +293,8 @@ mod tests {
     }
 
     /// No notice, the money still set or added, with bNotify 0 (SETGOLD 0x0066AAF6, ADDGOLD 0x0066ABE5), with the total
-    /// unchanged (SETGOLD 0x0066AAFC) or an amount of 0 (ADDGOLD 0x0066ABEC), or for a creature `IsInParty` (0x00631830 at
-    /// 0x0066AAE8, the JZ at 0x0066ABDE) does not answer for: a stranger, or a pool member at camp.
+    /// unchanged (SETGOLD 0x0066AAFC) or an amount of 0 (ADDGOLD 0x0066ABEC), or for a creature `IsInParty` (0x00631830
+    /// at 0x0066AAE8, the JZ at 0x0066ABDE) does not answer for: a stranger, or a pool member at camp.
     #[test]
     fn setgold_0x0066aa00_and_addgold_0x0066ab30_give_no_notice_without_notify_change_or_active_member() {
         let (mut w, _, camp, stranger) = pool_of_three(50);

@@ -1,4 +1,5 @@
-//! The script commands' handlers that measure and search by distance (GetDistanceBetween, the GetNearestObject family), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers that measure and search by distance (GetDistanceBetween, the GetNearestObject family),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::scripting::commands::Functions;
@@ -37,10 +38,11 @@ impl Functions<'_> {
     /// perceived flags, and the include-self flag for 6 or more arguments of GetNearestObject and 7 or more of the
     /// others (else 0).
     ///
-    /// By object ([`get_nearest_objects`](crate::world::creature::get_nearest_objects), `ScriptBackend::GetNearestObjects` 0x006849C0 at 0x00671800): the
-    /// source found by `GetObjectById` (CALL 0x005D5BE0 at 0x006717B7: an area, the module or the party is none) and
-    /// its area by `CCObject::Area` (CALL 0x00695180 at 0x006717C4: none where its area id names no area); either
-    /// missing pushes the empty array (`JZ` at 0x006717C0 and 0x006717CB to 0x00671828).
+    /// By object ([`get_nearest_objects`](crate::world::creature::get_nearest_objects),
+    /// `ScriptBackend::GetNearestObjects` 0x006849C0 at 0x00671800): the source found by `GetObjectById` (CALL
+    /// 0x005D5BE0 at 0x006717B7: an area, the module or the party is none) and its area by `CCObject::Area` (CALL
+    /// 0x00695180 at 0x006717C4: none where its area id names no area); either missing pushes the empty array (`JZ` at
+    /// 0x006717C0 and 0x006717CB to 0x00671828).
     ///
     /// By location (`CCArea::GetNearestObjectsToLocation` 0x00684DD0, DAOLib dev/script_commands/get_nearest.md): the
     /// area's X-sorted list walked outward from the location, only the id and type-bit tests (inactive objects
@@ -166,8 +168,8 @@ mod tests {
     }
 
     /// 0x00655B18..0x00655B38: two objects found give the magnitude of the difference of their positions (+0x120), in
-    /// three dimensions, z counted; only its squares count (`Magnitude` 0x00451990), so either order gives the same. The
-    /// handler has no area test: an object in another area gives the plain distance between the coordinates.
+    /// three dimensions, z counted; only its squares count (`Magnitude` 0x00451990), so either order gives the same.
+    /// The handler has no area test: an object in another area gives the plain distance between the coordinates.
     #[test]
     fn get_distance_between_0x00655a50_is_the_3d_distance_of_two_objects() {
         let (mut w, _, a, b) = pair(Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 6.0, 15.0));
@@ -221,8 +223,8 @@ mod tests {
         }
     }
 
-    /// The handler (0x00671510) pops the source, then the command's own argument (436's group), then the type mask and the
-    /// count, then living, perceived and include-self.
+    /// The handler (0x00671510) pops the source, then the command's own argument (436's group), then the type mask and
+    /// the count, then living, perceived and include-self.
     #[test]
     fn get_nearest_objects_pops_source_argument_type_then_count() {
         let (mut w, _, me, [near, mid, far]) = nearest_scene();
@@ -246,8 +248,8 @@ mod tests {
         );
     }
 
-    /// The ids are cut to the count (0x00671843 to 0x00671856), the nearest kept; a count of 0 or less is 1 (0x006716A7 to
-    /// 0x006716AD).
+    /// The ids are cut to the count (0x00671843 to 0x00671856), the nearest kept; a count of 0 or less is 1 (0x006716A7
+    /// to 0x006716AD).
     #[test]
     fn get_nearest_objects_cuts_to_the_count_of_at_least_one() {
         let (mut w, _, me, [near, mid, _]) = nearest_scene();
@@ -277,8 +279,8 @@ mod tests {
         assert_eq!(got, [objects_cell()]);
     }
 
-    /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds nothing,
-    /// though another object shares its area id.
+    /// A source whose area id names no area (`CCObject::Area` 0x00695180 at 0x006717C4, `JZ` at 0x006717CB) finds
+    /// nothing, though another object shares its area id.
     #[test]
     fn get_nearest_objects_from_an_object_in_no_area_is_empty() {
         let mut w = World::default();
@@ -289,8 +291,9 @@ mod tests {
     }
 
     /// 434 pops a location (0x006715DC), then the type mask and the count, and searches the location's area from the
-    /// location's position (`CCArea::GetNearestObjectsToLocation` 0x00684DD0 at 0x00671731): the creatures of that area by
-    /// their distance from x 1.6, not the placeable there nor a creature of another area; the count floors at 1 and cuts.
+    /// location's position (`CCArea::GetNearestObjectsToLocation` 0x00684DD0 at 0x00671731): the creatures of that area
+    /// by their distance from x 1.6, not the placeable there nor a creature of another area; the count floors at 1 and
+    /// cuts.
     #[test]
     fn get_nearest_objects_to_location_searches_the_locations_area_from_its_position() {
         let (mut w, area, me, [near, mid, far]) = nearest_scene();
@@ -313,8 +316,8 @@ mod tests {
         assert_eq!(to_location(0), [O(mid)]);
     }
 
-    /// 434 finds the location's area by `GetGameObjectById` (0x0067170E): an id that names no game object searches nothing
-    /// (`JZ` at 0x00671715), and the empty array is pushed, though objects carry that id as their area.
+    /// 434 finds the location's area by `GetGameObjectById` (0x0067170E): an id that names no game object searches
+    /// nothing (`JZ` at 0x00671715), and the empty array is pushed, though objects carry that id as their area.
     #[test]
     fn get_nearest_objects_to_location_in_no_area_is_empty() {
         let mut w = World::default();
@@ -327,8 +330,8 @@ mod tests {
         assert_eq!(got, [objects_cell()]);
     }
 
-    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FEEC to 0x0067FEFE): the candidate's type bit must be in the mask; -1 holds
-    /// every type.
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FEEC to 0x0067FEFE): the candidate's type bit must be in the mask;
+    /// -1 holds every type.
     #[test]
     fn object_passes_search_filter_0x0067fec0_tests_the_type_bit() {
         let (mut w, area, me, [near, ..]) = nearest_scene();
@@ -348,8 +351,8 @@ mod tests {
         assert_eq!(nearest(&mut w, -1), [O(p)]);
     }
 
-    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF31): a group other than -1 must be the candidate's (+0x3C0), an object
-    /// that is no creature included.
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF31): a group other than -1 must be the candidate's (+0x3C0), an
+    /// object that is no creature included.
     #[test]
     fn object_passes_search_filter_0x0067fec0_tests_the_group() {
         let (mut w, area, me, [near, mid, far]) = nearest_scene();
@@ -363,8 +366,8 @@ mod tests {
         assert_eq!(by_group(&mut w, 0), [O(near)]);
     }
 
-    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF4E to 0x0067FF8C): hostility asks both candidate and source to be creatures
-    /// (slot +0x10) and the candidate hostile to the source; a placeable of a hostile group is not found.
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FF4E to 0x0067FF8C): hostility asks both candidate and source to
+    /// be creatures (slot +0x10) and the candidate hostile to the source; a placeable of a hostile group is not found.
     #[test]
     fn object_passes_search_filter_0x0067fec0_hostility_needs_two_creatures() {
         let (mut w, area, me, [_, mid, far]) = nearest_scene();
@@ -378,8 +381,8 @@ mod tests {
         );
     }
 
-    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFA0): living is `ForScript_IsDead` (0x00695300) false, health above 0; a
-    /// creature at 0 health is passed over.
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFA0): living is `ForScript_IsDead` (0x00695300) false, health
+    /// above 0; a creature at 0 health is passed over.
     #[test]
     fn object_passes_search_filter_0x0067fec0_living_skips_the_dead() {
         let (mut w, _, me, [near, mid, _]) = nearest_scene();
@@ -389,8 +392,8 @@ mod tests {
         assert_eq!(nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)), [O(mid)]);
     }
 
-    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFD9): perceived is membership of the source creature's set (+0xC18) alone:
-    /// the far creature perceived is found, the nearer ones not.
+    /// `ObjectPassesSearchFilter` (0x0067FEC0, 0x0067FFD9): perceived is membership of the source creature's set
+    /// (+0xC18) alone: the far creature perceived is found, the nearer ones not.
     #[test]
     fn object_passes_search_filter_0x0067fec0_perceived_is_the_set_alone() {
         let (mut w, _, me, [_, _, far]) = nearest_scene();
@@ -399,8 +402,8 @@ mod tests {
         assert_eq!(nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)), [O(far)]);
     }
 
-    /// The group starts at -1 and the hostility at 0 (0x0067156E, 0x00671572): GetNearestObject finds every group, hostile or
-    /// not; ByHostility's int is on for any value but 0 (the filter's test, 0x0067FEC0).
+    /// The group starts at -1 and the hostility at 0 (0x0067156E, 0x00671572): GetNearestObject finds every group,
+    /// hostile or not; ByHostility's int is on for any value but 0 (the filter's test, 0x0067FEC0).
     #[test]
     fn get_nearest_objects_defaults_any_group_and_hostility_off() {
         let (mut w, _, me, [near, mid, far]) = nearest_scene();

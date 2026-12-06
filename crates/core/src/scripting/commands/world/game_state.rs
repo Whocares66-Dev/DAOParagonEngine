@@ -1,4 +1,5 @@
-//! The script commands' handlers of the game's own state (the game mode, the difficulty, the timer, the trace log, ToString, GetArraySize), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of the game's own state (the game mode, the difficulty, the timer, the trace log,
+//! ToString, GetArraySize), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -11,11 +12,12 @@ const MICROSECONDS_PER_MS: i64 = 1000;
 
 impl Functions<'_> {
     pub(crate) fn command_to_string(&mut self, m: &mut Machine) -> Result<(), String> {
-        // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters; `ForScript_FloatToString` 0x004C2B80), an object as
-        // its tag (the `CCObject`'s +0xB8 string, read at 0x00669037); any other type, a string too, is the text below.
-        // An id `GetGameObjectById` (0x005D5840) finds no object for leaves the empty string (the JZ at 0x0066901F skips
-        // the assign); one it finds that is no `CCObject` (the slot +0x18 cast null at 0x0066902C: the module, an area,
-        // the party) is "OBJECT_INVALID" (0x00B082C0).
+        // ToString 0x00668F30: an int as "%ld", a float as "%f" (six decimals, cut at 30 characters;
+        // `ForScript_FloatToString` 0x004C2B80), an object as its tag (the `CCObject`'s +0xB8 string, read at
+        // 0x00669037); any other type, a string too, is the text below. An id `GetGameObjectById` (0x005D5840) finds no
+        // object for leaves the empty string (the JZ at 0x0066901F skips the assign); one it finds that is no
+        // `CCObject` (the slot +0x18 cast null at 0x0066902C: the module, an area, the party) is "OBJECT_INVALID"
+        // (0x00B082C0).
         let v = m.pop()?;
         let s = match v {
             Value::Int(i) => i.to_string(),

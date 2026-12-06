@@ -1,4 +1,5 @@
-//! The script commands' handlers of an event's script, location and listeners (HandleEvent_String, SetEventScript, RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of an event's script, location and listeners (HandleEvent_String, SetEventScript,
+//! RegisterEventListener), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::script_commands;
 use crate::game::commands::script_commands::{LISTENABLE_TYPES_END, resource_name};
@@ -13,10 +14,11 @@ impl Functions<'_> {
     // EnablevEvent 0x00658CC0: handler (DAOLib dev/script_commands)
     pub(crate) fn enablev_event(&mut self, m: &mut Machine) -> Result<(), String> {
         // EnablevEvent: the object's set (0x00698C00), the module's (`CCModule::SetEventEnabled` 0x00601610, tested by
-        // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise; the area's (0x00681750, its set at +0x3A8) is the same code.
-        // The object is `GetGameObjectById`'s (0x005D5840 at 0x00658D15) and only three classes keep a set: a
-        // `CCObject` by its cast (slot +0x18, 0x00658D27), an area (type byte 4, 0x00658D53) and the module (3,
-        // 0x00658D7A); the party, a world map or a pin changes nothing (`ObjectType::has_script_state`).
+        // `IsEventEnabled` 0x005FFE90) insert the type when bEnable is 0 and erase it otherwise; the area's
+        // (0x00681750, its set at +0x3A8) is the same code. The object is `GetGameObjectById`'s (0x005D5840 at
+        // 0x00658D15) and only three classes keep a set: a `CCObject` by its cast (slot +0x18, 0x00658D27), an area
+        // (type byte 4, 0x00658D53) and the module (3, 0x00658D7A); the party, a world map or a pin changes nothing
+        // (`ObjectType::has_script_state`).
         let object = m.pop_object()?;
         let enable = m.pop_int()? != 0;
         let kind = m.pop_int()?;
@@ -28,16 +30,15 @@ impl Functions<'_> {
 
     /// The handler of `REGISTER_EVENT_LISTENER | UNREGISTER_EVENT_LISTENER`.
     pub(crate) fn register_event_listener(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
-        // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the module's
-        // 0x00601D00 find or make the record of the type in a list kept sorted by type, FindEventListener 0x005FE8A0, and append
-        // the listener; the area's UnregisterEventListener 0x0067FAF0 removes it) ignores
-        // EVENT_TYPE_LISTENER (21) and any type from 105 up (a signed compare: negative
-        // types are taken), so the scripts' own events (1000 up) cannot be listened to;
-        // the listener is not looked up. UnregisterEventListener (0x00658F20) has no such
-        // filter. Who hears what, and when: events::dispatch.
-        // The target is `GetGameObjectById`'s (0x005D5840 at 0x00658E1A) and only three classes keep listeners: a
-        // `CCObject` by its cast (slot +0x18, 0x00658E2C, 0x0069B270), an area (type byte 4, 0x00658E58) and the
-        // module (3, 0x00658E7F); the party, a world map or a pin registers nothing (`ObjectType::has_script_state`).
+        // RegisterEventListener (0x00658DB0, DAOLib dev/script_commands/events.md; the area's 0x00682930 and the
+        // module's 0x00601D00 find or make the record of the type in a list kept sorted by type, FindEventListener
+        // 0x005FE8A0, and append the listener; the area's UnregisterEventListener 0x0067FAF0 removes it) ignores
+        // EVENT_TYPE_LISTENER (21) and any type from 105 up (a signed compare: negative types are taken), so the
+        // scripts' own events (1000 up) cannot be listened to; the listener is not looked up. UnregisterEventListener
+        // (0x00658F20) has no such filter. Who hears what, and when: events::dispatch. The target is
+        // `GetGameObjectById`'s (0x005D5840 at 0x00658E1A) and only three classes keep listeners: a `CCObject` by its
+        // cast (slot +0x18, 0x00658E2C, 0x0069B270), an area (type byte 4, 0x00658E58) and the module (3, 0x00658E7F);
+        // the party, a world map or a pin registers nothing (`ObjectType::has_script_state`).
         let target = m.pop_object()?;
         let listener = m.pop_object()?;
         let kind = m.pop_int()?;
@@ -102,8 +103,8 @@ impl Functions<'_> {
     /// The handler of `GET_EVENT_LOCATION | GET_EVENT_RESOURCE`.
     pub(crate) fn get_event_location(&mut self, m: &mut Machine, command: u16) -> Result<(), String> {
         let e = self.pop_event(m)?;
-        // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the vector;
-        // that read is undefined, so it answers the past-the-end (0, 0, 0) here.
+        // A negative index passes the exe's signed `count > index` test (JLE at 0x00658500) and reads outside the
+        // vector; that read is undefined, so it answers the past-the-end (0, 0, 0) here.
         let i = usize::try_from(m.pop_int()?).unwrap_or(usize::MAX);
         if command == GET_EVENT_LOCATION {
             // GetEventLocation (0x00658470, events.md): the event keeps a position alone

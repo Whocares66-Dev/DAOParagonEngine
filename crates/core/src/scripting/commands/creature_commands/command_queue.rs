@@ -1,4 +1,5 @@
-//! The command queue's script commands' handlers (AddCommand, RemoveCommand, GetCurrentCommand, a command's fields), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The command queue's script commands' handlers (AddCommand, RemoveCommand, GetCurrentCommand, a command's fields),
+//! each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::game::commands::queue;
 use crate::game::commands::queue::queue_index;
@@ -24,7 +25,8 @@ impl Functions<'_> {
     pub(crate) fn add_command(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         let object = m.pop_object()?;
         let mut c = script_commands::pop_command(m)?;
-        // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the back.
+        // QueueCommand, called at 0x0066E1AF with the raw int, tests it against 1 (`0073ce93`), so 2 queues at the
+        // back.
         let front = m.pop_int()? == ADD_COMMAND_FRONT; // CALL StackPopInteger at 0x0066E143
         // The handler overwrites the command's static word with bStatic (0x0066E19B,
         // commands.md): a constructor's static (Deathblow's, Fly's) holds only when the
@@ -63,10 +65,10 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1
-    // (0x0065BE3E `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50
-    // `MOV ESI, 0x1`), whatever the clear did, else 0. The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BE35,
-    // `World::object`): an id not found, or the module's, an area's or the party's, is cleared of nothing and answers 0.
+    // ClearAllCommands 0x0065BDE0: handler (DAOLib dev/script_commands). Hard is the int being exactly 1 (0x0065BE3E
+    // `CMP [ESP+0x8], 0x1; SETZ`); the result is 1 whenever the object exists (0x0065BE3C, 0x0065BE50 `MOV ESI, 0x1`),
+    // whatever the clear did, else 0. The object is `GetObjectById`'s (0x005D5BE0 at 0x0065BE35, `World::object`): an
+    // id not found, or the module's, an area's or the party's, is cleared of nothing and answers 0.
     pub(crate) fn clear_all_commands(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
         let hard = m.pop_int()? == 1;
@@ -295,8 +297,8 @@ impl Functions<'_> {
         // GetLocalCommand (`ScriptBackend::ForScript_GetLocalCommand` 0x00703170).
         let object = m.pop_object()?;
         let name = m.pop_string()?;
-        // A missing object, table (the party, a map and a pin have none, 0x00657500) or variable pushes the null command
-        // (0x00657620: EDI stays 0 on every failure path): type 0, which `command_value` makes no id for.
+        // A missing object, table (the party, a map and a pin have none, 0x00657500) or variable pushes the null
+        // command (0x00657620: EDI stays 0 on every failure path): type 0, which `command_value` makes no id for.
         let c = self
             .game
             .world

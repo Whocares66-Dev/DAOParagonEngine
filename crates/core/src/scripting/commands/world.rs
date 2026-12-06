@@ -1,4 +1,5 @@
-//! The script commands on the world's objects and the game's state: the handlers' files, a family a file (the commands' table is scripting/commands/table.rs).
+//! The script commands on the world's objects and the game's state: the handlers' files, a family a file (the commands'
+//! table is scripting/commands/table.rs).
 
 mod activation;
 mod area_transition;

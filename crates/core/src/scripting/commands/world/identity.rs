@@ -1,4 +1,5 @@
-//! The script commands' handlers of an object's name, tag, team and hostility, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of an object's name, tag, team and hostility, each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::game::combat;
 use crate::game::party::selection;
@@ -18,15 +19,16 @@ impl Functions<'_> {
         // combined mask asks for its highest type alone, a type of 0 or less for none. Team -1 is no team and
         // answers an empty array; nMembersType is optional (creatures).
         let team = m.pop_int()?;
-        // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`), else it
-        // stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
+        // GetTeam 808 (0x0066E570): the type is popped for more than 1 argument alone (`0066E5D6 CMP argc,1 / JLE`),
+        // else it stays 6, the creature's number, OBJECT_TYPE_CREATURE (32) as a script's mask.
         let kind = if args > 1 {
             m.pop_int()?
         } else {
             1 << (crate::scripting::commands::GET_TEAM_DEFAULT_TYPE - 1)
         };
         let type_byte = object::type_byte_of_bit(kind.max(0));
-        // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without one.
+        // Only the module's current area's team (0x0066E638 CurrentArea, then CCArea::GetTeam 0x0066E3D0); none without
+        // one.
         let area = selection::current_area(self.game.world); // CurrentArea called at 0x0066E631
         let members: Vec<Value> = area
             .and_then(|a| self.game.world.area_lists(a))
@@ -38,7 +40,8 @@ impl Functions<'_> {
         Ok(())
     }
 
-    // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then IsCreatureHostile)
+    // IsObjectHostile 0x0065BA20 (ForScript_IsObjectHostile 0x0064BB40: both ids resolved as creatures, then
+    // IsCreatureHostile)
     pub(crate) fn is_object_hostile(&mut self, m: &mut Machine) -> Result<(), String> {
         // By their groups, as GetGroupHostility, unless the target's reaction is
         // overridden (SetReactionOverride): the same answer perception takes.
@@ -117,8 +120,8 @@ impl Functions<'_> {
     }
 }
 
-/// `ScriptCommand::ISHOSTILE` (0x0065BA20): two objects popped, `ForScript_IsObjectHostile(first, second)` (0x0064BB40: both
-/// as creatures, then `IsCreatureHostile` 0x0064B900) pushed as an int.
+/// `ScriptCommand::ISHOSTILE` (0x0065BA20): two objects popped, `ForScript_IsObjectHostile(first, second)` (0x0064BB40:
+/// both as creatures, then `IsCreatureHostile` 0x0064B900) pushed as an int.
 #[cfg(test)]
 mod is_object_hostile_tests {
     use crate::math::Vec3;

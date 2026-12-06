@@ -1,4 +1,5 @@
-//! The position and orientation script commands' handlers (SetPosition, GetOrientation, SetFacingObject, GetAngleBetweenObjects), each a slot of the exe's `CVirtualMachineCommands` table.
+//! The position and orientation script commands' handlers (SetPosition, GetOrientation, SetFacingObject,
+//! GetAngleBetweenObjects), each a slot of the exe's `CVirtualMachineCommands` table.
 
 use crate::animation::sync_align;
 use crate::game::combat::melee_ring;
@@ -58,8 +59,8 @@ impl Functions<'_> {
                     p = spot;
                     // RemoveSyncEffects (0x00655643, 0x007A0DC0) first.
                     sync_pair::remove_sync_effects(&mut self.game, o);
-                    // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and `StopPartnerRate`
-                    // at 0x0065565D, before `RootMotion::Reset`.
+                    // Then the creature lets go of its pair: `SyncAlign::SetRate(0)` at 0x00655656 and
+                    // `StopPartnerRate` at 0x0065565D, before `RootMotion::Reset`.
                     sync_align::set_rate(self.game.world, o, 0.0); // CALL 0x007C1690 at 0x00655656
                     sync_align::stop_partner_rate(self.game.world, o); // CALL 0x007C1EA0 at 0x0065565D
                     // The safe branch resets the root motion (0x00655671): a clip held is let go; the unsafe branch and
@@ -127,8 +128,8 @@ impl Functions<'_> {
             (Some(a), Some(b)) => {
                 let d = (a.position - b.position).normalized();
                 // SignedAngleBetween 0x004D4D10 (core's `angle`, 0x004D4CC0 and AngleBetweenUnit 0x004D4B80), A's
-                // +0x130 as it is: a tilted or short vector, or (0, 0, 0), gives another angle than its yaw. Then + 180.0,
-                // the double at 0x00AF7ED8 (0x00655910).
+                // +0x130 as it is: a tilted or short vector, or (0, 0, 0), gives another angle than its yaw. Then +
+                // 180.0, the double at 0x00AF7ED8 (0x00655910).
                 a.orientation.signed_angle_between(d) + 180.0
             }
             _ => 0.0,

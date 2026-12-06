@@ -1,4 +1,5 @@
-//! The script commands' handlers of a creature's name, appearance, gore, death and properties, each a slot of the exe's `CVirtualMachineCommands` table.
+//! The script commands' handlers of a creature's name, appearance, gore, death and properties, each a slot of the exe's
+//! `CVirtualMachineCommands` table.
 
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
@@ -110,11 +111,11 @@ impl Functions<'_> {
     }
 
     pub(crate) fn get_creature_property_type(&mut self, m: &mut Machine) -> Result<(), String> {
-        // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class answering): the
-        // class of the property object the creature's store built from properties.gda's
-        // Type (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4);
-        // 0 for anything not a creature or a property the store has not (properties.rs's
-        // rows; none with no tables at hand).
+        // GetCreaturePropertyType (0x0066D120, over ForScript_GetCreaturePropertyType 0x0066C770: ids below 1000 the
+        // creature's own store, 1000 to 1999 a second one, 2000 and up the party's, the property object's class
+        // answering): the class of the property object the creature's store built from properties.gda's Type
+        // (PROPERTY_TYPE_*: attribute 1, simple 2, depletable 3, derived 4); 0 for anything not a creature or a
+        // property the store has not (properties.rs's rows; none with no tables at hand).
         let o = m.pop_object()?;
         let property = m.pop_int()?;
         let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
