@@ -8,34 +8,18 @@ use crate::game::combat::attack::FAILED;
 use crate::game::commands::queue::{
     CommandsGda, filter_move_result, move_blocked_by_hold_position, queue_command_back,
 };
-use crate::game::commands::{COMMAND, EXECUTE_EFFECT, FLY, current_command_type};
+use crate::game::commands::{EXECUTE_EFFECT, FLY, current_command_type};
 use crate::game::party::membership::{ACTIVE, AVAILABLE, is_active_party_member, set_follower_state};
 use crate::scripting::commands::names::{
     COMMAND_FLY, GET_COMMAND_INT, GET_LOCATION, GET_OBJECT_ACTIVE, REMOVE_COMMAND_BY_INDEX, SET_COMMAND_RESULT,
     SET_OBJECT_ACTIVE,
 };
-use crate::scripting::value::Engine;
 use crate::test_support::TableRows;
-use crate::world::state::engine_structures::EngineData;
 
 /// Fixture: an id no object has.
 const NOT_THERE: u32 = 0x0012_3456;
 /// Fixture: a value left on the stack below a script command's arguments, which the command must not take.
 const BELOW: i32 = 7;
-
-/// The command a script holds, as the world keeps it.
-fn data_of(v: &Value) -> CommandData {
-    match v {
-        Value::Engine(Engine {
-            kind: COMMAND,
-            data: id,
-        }) => match id.as_deref() {
-            Some(EngineData::Command(c)) => c.clone(),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
-}
 
 /// `GetCommandInt(command, 0)`: a wait's whole milliseconds.
 fn int_0(s: &mut Stage, o: u32, command: Value) -> i32 {
@@ -48,15 +32,7 @@ fn int_0(s: &mut Stage, o: u32, command: Value) -> i32 {
 /// The milliseconds of the waits in `o`'s queue, the next first, as a script reads them (`GetCommandQueueSize`,
 /// `GetCommandByIndex`, `GetCommandInt`).
 fn queue_ms(s: &mut Stage, o: u32) -> Vec<i32> {
-    let [I(size)] = s.cmd(o, GET_COMMAND_QUEUE_SIZE, &[O(o)])[..] else {
-        panic!("no size")
-    };
-    (0..size)
-        .map(|i| {
-            let c = s.cmd(o, GET_COMMAND_BY_INDEX, &[O(o), I(i)]).remove(0);
-            int_0(s, o, c)
-        })
-        .collect()
+    s.queue(o).into_iter().map(|c| int_0(s, o, c)).collect()
 }
 
 /// The milliseconds of the wait under way on `o`; None with no command under way.
@@ -67,15 +43,7 @@ fn under_way_ms(s: &mut Stage, o: u32) -> Option<i32> {
 
 /// The sequence numbers of the commands waiting in `o`'s queue, the next first, as a script holds them.
 fn queue_ids(s: &mut Stage, o: u32) -> Vec<u64> {
-    let [I(size)] = s.cmd(o, GET_COMMAND_QUEUE_SIZE, &[O(o)])[..] else {
-        panic!("no size")
-    };
-    (0..size)
-        .map(|i| {
-            let c = s.cmd(o, GET_COMMAND_BY_INDEX, &[O(o), I(i)]).remove(0);
-            data_of(&c).id
-        })
-        .collect()
+    s.queue(o).iter().map(|c| command_of(c).id).collect()
 }
 
 /// A wait of `ms` milliseconds made by CommandWait.
@@ -101,22 +69,6 @@ fn waits(ms: &[i32], step: bool) -> (Stage, u32) {
 fn fly(s: &mut Stage, o: u32) -> Value {
     let here = s.cmd(o, GET_LOCATION, &[O(o)]).remove(0);
     s.cmd(o, COMMAND_FLY, &[here]).remove(0)
-}
-
-/// What a script command leaves on a stack that held [`BELOW`] under its arguments.
-fn stack_after(s: &mut Stage, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-    let mut ops = vec![Op::Const(I(BELOW))];
-    ops.extend(args.iter().rev().cloned().map(Op::Const));
-    ops.push(Op::Action {
-        command,
-        args: args.len() as u8,
-    });
-    ops.push(Op::Retn);
-    let script = Arc::new(Script::assemble("queueing", ops));
-    let mut machine = Machine::default();
-    machine.caller = caller;
-    machine.run(&script, &mut s.functions()).unwrap();
-    machine.stack().to_vec()
 }
 
 /// The ids `GetObjectById` (0x005D5BE0) does not find: the module, the stage's area, the party, OBJECT_INVALID and
@@ -233,61 +185,14 @@ fn the_add_behaviour_minus_one_reads_the_types_row_of_commands_gda() {
     // (case, the first of two waits under way, the table given, a Turn added (else a Wait), the behaviour given (None:
     // AddCommand's four arguments), the command under way after, the queue after)
     struct Case(&'static str, bool, bool, bool, Option<i32>, i32, &'static [i32]);
+    #[rustfmt::skip]
     const CASES: [Case; 6] = [
-        Case(
-            "the type under way reads AddBehaviorSelf",
-            true,
-            true,
-            false,
-            Some(FROM_TABLE),
-            0,
-            &[WAIT],
-        ),
-        Case(
-            "another type reads AddBehavior",
-            true,
-            true,
-            true,
-            Some(FROM_TABLE),
-            WAIT,
-            &[WAIT, TURN],
-        ),
-        Case(
-            "a type only queued does not count",
-            false,
-            true,
-            false,
-            Some(FROM_TABLE),
-            0,
-            &[WAIT, WAIT, WAIT],
-        ),
-        Case(
-            "four arguments read the row as -1 does",
-            true,
-            true,
-            false,
-            None,
-            0,
-            &[WAIT],
-        ),
-        Case(
-            "no commands.gda clears nothing",
-            true,
-            false,
-            false,
-            Some(FROM_TABLE),
-            WAIT,
-            &[WAIT, WAIT],
-        ),
-        Case(
-            "an override of -2 is itself and clears nothing",
-            true,
-            true,
-            false,
-            Some(NEGATIVE),
-            WAIT,
-            &[WAIT, WAIT],
-        ),
+        Case("the type under way reads AddBehaviorSelf", true, true, false, Some(FROM_TABLE), 0, &[WAIT]),
+        Case("another type reads AddBehavior", true, true, true, Some(FROM_TABLE), WAIT, &[WAIT, TURN]),
+        Case("a type only queued does not count", false, true, false, Some(FROM_TABLE), 0, &[WAIT, WAIT, WAIT]),
+        Case("four arguments read the row as -1 does", true, true, false, None, 0, &[WAIT]),
+        Case("no commands.gda clears nothing", true, false, false, Some(FROM_TABLE), WAIT, &[WAIT, WAIT]),
+        Case("an override of -2 is itself and clears nothing", true, true, false, Some(NEGATIVE), WAIT, &[WAIT, WAIT]),
     ];
     for Case(case, step, table, turn, behaviour, current, queue) in CASES {
         let (mut s, c) = waits(&[5000, 5000], step);
@@ -386,21 +291,12 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
         Script,
     }
     // (case, how, the events run, the type the event names)
+    #[rustfmt::skip]
     const CASES: [(&str, By, i32, i32); 5] = [
         ("the player's attack", By::PlayersAttack, 1, ATTACK),
-        (
-            "the player's ability with the game's table",
-            By::PlayersAbility,
-            1,
-            USE_ABILITY,
-        ),
+        ("the player's ability with the game's table", By::PlayersAbility, 1, USE_ABILITY),
         ("a script re-adding a player's command", By::ScriptOfPlayers, 1, WAIT),
-        (
-            "the engine adding a player's command",
-            By::EngineOfPlayers,
-            1,
-            MOVE_TO_LOCATION,
-        ),
+        ("the engine adding a player's command", By::EngineOfPlayers, 1, MOVE_TO_LOCATION),
         ("a script's own command", By::Script, 0, 0),
     ];
     for (case, by, runs, kind) in CASES {
@@ -501,9 +397,9 @@ fn a_players_command_runs_player_command_added_before_its_clear() {
 /// PLAYER_COMMAND_ADDED, clear as commands.gda's row 1 says (softly in the game's table), and put the attack, object 0
 /// the target, at the front of the queue; then the creature's script shall immediately run ORDER_RECEIVED (90), creator
 /// the creature and target the object, with the attack in the queue. An order to an object that is no creature shall
-/// queue nothing and run nothing. [Orders::Attack 0x007F6410: GetCreatureById at 0x007F6445, then QueuePlayerCommand(1,
-/// data, front 1); CCObject::QueuePlayerCommand 0x0073D060; Orders::OrderReceived 0x007F6370: type 0x5A, the creator the
-/// creature's id, the target the object]
+/// queue nothing and run nothing. [Orders::Attack 0x007F6410: GetCreatureById at 0x007F6445, then
+/// QueuePlayerCommand(1, data, front 1); CCObject::QueuePlayerCommand 0x0073D060; Orders::OrderReceived 0x007F6370:
+/// type 0x5A, the creator the creature's id, the target the object]
 #[test]
 fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_creature() {
     use crate::gui::explore_actions::{ORDER_RECEIVED, attack_order};
@@ -513,16 +409,10 @@ fn the_players_attack_order_goes_in_front_after_its_soft_clear_then_tells_the_cr
         ORDER_RECEIVED,
         vec![
             event(),
-            Op::Action {
-                command: GET_EVENT_TARGET,
-                args: 1,
-            },
+            action(GET_EVENT_TARGET, 1),
             Op::Const(Value::String("order target".into())),
             Op::SelfObject,
-            Op::Action {
-                command: SET_LOCAL_OBJECT,
-                args: 3,
-            },
+            action(SET_LOCAL_OBJECT, 3),
         ],
     );
     // (case, the ordered is a creature)
@@ -644,16 +534,11 @@ fn a_clear_ends_the_command_under_way_as_its_front_sub_action_allows() {
     const ROW: i32 = 640;
     const CLIP_SECONDS: f32 = 5.0;
     // (case, the command under way, its type, its front sub-action interruptible, its end sends COMMAND_COMPLETE)
+    #[rustfmt::skip]
     const UNDER_WAY: [(&str, UnderWay, i32, bool, bool); 8] = [
         ("a wait", UnderWay::Wait, WAIT, true, true),
         ("a draw of weapons", UnderWay::Draw, SHEATHING, false, true),
-        (
-            "a script's animation",
-            UnderWay::ScriptsAnimation,
-            PLAY_ANIMATION,
-            false,
-            true,
-        ),
+        ("a script's animation", UnderWay::ScriptsAnimation, PLAY_ANIMATION, false, true),
         ("an idle twitch", UnderWay::IdleTwitch, PLAY_ANIMATION, true, false),
         ("an ExecuteEffect", UnderWay::ExecuteEffect, EXECUTE_EFFECT, true, true),
         ("a finished command", UnderWay::Finished, WAIT, true, true),
@@ -761,21 +646,10 @@ const TWITCH_ROW: i32 = crate::animation::idle_twitch::TWITCH_FIRST + 1;
 fn clear_current_command_ends_the_command_under_way_alone() {
     // (case, a wait under way, the command under way after, the queue after (a static wait of 2000, a plain one of
     // 3000), the COMMAND_COMPLETE queued)
+    #[rustfmt::skip]
     const CASES: [(&str, bool, Option<i32>, [i32; 2], &[(i32, i32)]); 2] = [
-        (
-            "a wait under way ends, the queue stays",
-            true,
-            None,
-            [2000, 3000],
-            &[(WAIT, CLEARED)],
-        ),
-        (
-            "nothing under way: nothing ends or begins",
-            false,
-            None,
-            [2000, 3000],
-            &[],
-        ),
+        ("a wait under way ends, the queue stays", true, None, [2000, 3000], &[(WAIT, CLEARED)]),
+        ("nothing under way: nothing ends or begins", false, None, [2000, 3000], &[]),
     ];
     for (case, step, after, queue, ended) in CASES {
         let (mut s, c) = alone();
@@ -889,7 +763,7 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     }
     let (mut s, c) = alone();
     let wait = s.wait(c, 1.0);
-    let held = data_of(&wait);
+    let held = command_of(&wait);
     // A record of each id that has one, holding a wait queued, under way and ended.
     for (_, id) in not_found(&s) {
         if let Some(o) = s.w.orders_mut(id) {
@@ -900,28 +774,14 @@ fn the_queues_script_commands_change_nothing_for_an_id_get_object_by_id_does_not
     }
     let null = Value::Engine(Engine::null(COMMAND));
     // (case, the command, its arguments after the object, its answer)
+    #[rustfmt::skip]
     let commands: [(&str, u16, Vec<Value>, Answer); 10] = [
         ("ClearAllCommands", CLEAR_ALL_COMMANDS, vec![I(1)], Answer::Zero),
         ("ClearCurrentCommand", CLEAR_CURRENT_COMMAND, vec![], Answer::Nothing),
         ("RemoveCommand", REMOVE_COMMAND, vec![wait.clone()], Answer::Nothing),
-        (
-            "RemoveCommand of a null command",
-            REMOVE_COMMAND,
-            vec![null],
-            Answer::Nothing,
-        ),
-        (
-            "RemoveCommandByIndex",
-            REMOVE_COMMAND_BY_INDEX,
-            vec![I(0)],
-            Answer::Nothing,
-        ),
-        (
-            "GetCommandByIndex",
-            GET_COMMAND_BY_INDEX,
-            vec![I(0)],
-            Answer::NullCommand,
-        ),
+        ("RemoveCommand of a null command", REMOVE_COMMAND, vec![null], Answer::Nothing),
+        ("RemoveCommandByIndex", REMOVE_COMMAND_BY_INDEX, vec![I(0)], Answer::Nothing),
+        ("GetCommandByIndex", GET_COMMAND_BY_INDEX, vec![I(0)], Answer::NullCommand),
         ("GetCommandQueueSize", GET_COMMAND_QUEUE_SIZE, vec![], Answer::Zero),
         ("GetCurrentCommand", GET_CURRENT_COMMAND, vec![], Answer::NullCommand),
         ("GetPreviousCommand", GET_PREVIOUS_COMMAND, vec![], Answer::NullCommand),
@@ -979,51 +839,22 @@ fn the_queues_script_commands_pop_their_arguments_and_push_their_answer() {
     let held = s.cmd(c, GET_COMMAND_BY_INDEX, &[O(c), I(1)]).remove(0);
     let new = s.wait(c, 4.0);
     // (case, the command, its arguments, what it pushes)
+    #[rustfmt::skip]
     let cases: [(&str, u16, Vec<Value>, Pushed); 11] = [
-        (
-            "AddCommand",
-            ADD_COMMAND,
-            vec![O(c), new, I(0), I(0), I(0)],
-            Pushed::Int,
-        ),
+        ("AddCommand", ADD_COMMAND, vec![O(c), new, I(0), I(0), I(0)], Pushed::Int),
         ("GetCommandQueueSize", GET_COMMAND_QUEUE_SIZE, vec![O(c)], Pushed::Int),
-        (
-            "GetCommandByIndex",
-            GET_COMMAND_BY_INDEX,
-            vec![O(c), I(0)],
-            Pushed::Command,
-        ),
+        ("GetCommandByIndex", GET_COMMAND_BY_INDEX, vec![O(c), I(0)], Pushed::Command),
         ("GetCurrentCommand", GET_CURRENT_COMMAND, vec![O(c)], Pushed::Command),
         ("GetPreviousCommand", GET_PREVIOUS_COMMAND, vec![O(c)], Pushed::Command),
-        (
-            "SetCommandResult",
-            SET_COMMAND_RESULT,
-            vec![O(c), I(4)],
-            Pushed::Nothing,
-        ),
+        ("SetCommandResult", SET_COMMAND_RESULT, vec![O(c), I(4)], Pushed::Nothing),
         ("RemoveCommand", REMOVE_COMMAND, vec![O(c), held], Pushed::Nothing),
-        (
-            "RemoveCommandByIndex",
-            REMOVE_COMMAND_BY_INDEX,
-            vec![O(c), I(1)],
-            Pushed::Nothing,
-        ),
-        (
-            "ClearCurrentCommand",
-            CLEAR_CURRENT_COMMAND,
-            vec![O(c)],
-            Pushed::Nothing,
-        ),
+        ("RemoveCommandByIndex", REMOVE_COMMAND_BY_INDEX, vec![O(c), I(1)], Pushed::Nothing),
+        ("ClearCurrentCommand", CLEAR_CURRENT_COMMAND, vec![O(c)], Pushed::Nothing),
         ("ClearAllCommands", CLEAR_ALL_COMMANDS, vec![O(c), I(1)], Pushed::Int),
-        (
-            "ClearCurrentCommand, nothing under way",
-            CLEAR_CURRENT_COMMAND,
-            vec![O(c)],
-            Pushed::Nothing,
-        ),
+        ("ClearCurrentCommand, nothing under way", CLEAR_CURRENT_COMMAND, vec![O(c)], Pushed::Nothing),
     ];
     for (case, command, args, pushed) in cases {
-        let stack = stack_after(&mut s, c, command, &args);
+        let stack = s.cmd_over(c, &[I(BELOW)], command, &args);
         assert_eq!(stack.first(), Some(&I(BELOW)), "{case}: the value below is left");
         let got = match &stack[1..] {
             [] => Pushed::Nothing,
@@ -1070,7 +901,7 @@ fn remove_command_ends_the_command_under_way_as_a_hard_clear_and_looks_no_furthe
                 let is_static = i32::from(matches!(named, Named::StaticWait));
                 s.add(c, &wait, 0, is_static, 0);
                 s.add(c, &wait, 0, is_static, 0);
-                vec![data_of(&wait).id]
+                vec![command_of(&wait).id]
             }
             Named::Draw => {
                 s.drawing(c);
@@ -1116,32 +947,13 @@ fn remove_command_takes_the_first_queued_match_out_silently() {
     }
     // (case, the waits queued by their index among those made, each with its bStatic, the one named, the queue after)
     struct Case(&'static str, &'static [(usize, i32)], Named, &'static [i32]);
+    #[rustfmt::skip]
     const CASES: [Case; 6] = [
-        Case(
-            "the first of two copies goes",
-            &[(0, 0), (1, 0), (0, 0), (2, 0)],
-            Named::Made(0),
-            &[2000, 1000, 3000],
-        ),
-        Case(
-            "the last goes",
-            &[(0, 0), (1, 0), (2, 0)],
-            Named::Made(2),
-            &[1000, 2000],
-        ),
+        Case("the first of two copies goes", &[(0, 0), (1, 0), (0, 0), (2, 0)], Named::Made(0), &[2000, 1000, 3000]),
+        Case("the last goes", &[(0, 0), (1, 0), (2, 0)], Named::Made(2), &[1000, 2000]),
         Case("a static one goes", &[(0, 1), (1, 0)], Named::Made(0), &[2000]),
-        Case(
-            "a number matching nothing changes nothing",
-            &[(0, 0), (1, 0)],
-            Named::Made(3),
-            &[1000, 2000],
-        ),
-        Case(
-            "a null command changes nothing",
-            &[(0, 0), (1, 0)],
-            Named::Null,
-            &[1000, 2000],
-        ),
+        Case("a number matching nothing changes nothing", &[(0, 0), (1, 0)], Named::Made(3), &[1000, 2000]),
+        Case("a null command changes nothing", &[(0, 0), (1, 0)], Named::Null, &[1000, 2000]),
         Case("an empty queue: nothing", &[], Named::Made(0), &[]),
     ];
     for Case(case, queued, named, after) in CASES {
@@ -1177,38 +989,15 @@ fn remove_command_takes_the_first_queued_match_out_silently() {
 fn remove_command_by_index_takes_out_the_nth_waiting_command_silently() {
     // (case, the waits given, the first under way after a step, the index, the queue after)
     struct Case(&'static str, &'static [i32], bool, i32, &'static [i32]);
+    #[rustfmt::skip]
     const CASES: [Case; 9] = [
-        Case(
-            "0 is the queue's front, not the command under way",
-            &[1000, 2000, 3000],
-            true,
-            0,
-            &[3000],
-        ),
-        Case(
-            "the third alone goes",
-            &[1000, 2000, 3000, 4000],
-            false,
-            2,
-            &[1000, 2000, 4000],
-        ),
-        Case(
-            "the second alone goes",
-            &[1000, 2000, 3000, 4000],
-            false,
-            1,
-            &[1000, 3000, 4000],
-        ),
+        Case("0 is the queue's front, not the command under way", &[1000, 2000, 3000], true, 0, &[3000]),
+        Case("the third alone goes", &[1000, 2000, 3000, 4000], false, 2, &[1000, 2000, 4000]),
+        Case("the second alone goes", &[1000, 2000, 3000, 4000], false, 1, &[1000, 3000, 4000]),
         Case("the length is past the end", &[1000, 2000], false, 2, &[1000, 2000]),
         Case("further past the end", &[1000, 2000], false, 3, &[1000, 2000]),
         Case("an empty queue", &[], false, 0, &[]),
-        Case(
-            "-1 is 65535, past the end",
-            &[1000, 2000, 3000],
-            false,
-            -1,
-            &[1000, 2000, 3000],
-        ),
+        Case("-1 is 65535, past the end", &[1000, 2000, 3000], false, -1, &[1000, 2000, 3000]),
         Case("65537 is 1", &[1000, 2000, 3000], false, 65537, &[1000, 3000]),
         Case("65536 is 0", &[1000, 2000, 3000], false, 65536, &[2000, 3000]),
     ];
@@ -1231,18 +1020,13 @@ fn remove_command_by_index_takes_out_the_nth_waiting_command_silently() {
 fn get_command_by_index_answers_the_nth_waiting_command() {
     // (case, the waits given, the first under way after a step, the index, the wait answered (None: the null command))
     struct Case(&'static str, &'static [i32], bool, i32, Option<i32>);
+    #[rustfmt::skip]
     const CASES: [Case; 9] = [
         Case("0 is the front", &[1000, 2000, 3000], false, 0, Some(1000)),
         Case("1 the second", &[1000, 2000, 3000], false, 1, Some(2000)),
         Case("2 the third", &[1000, 2000, 3000], false, 2, Some(3000)),
         Case("the length is past the end", &[1000, 2000, 3000], false, 3, None),
-        Case(
-            "0 is the queue's front, not the command under way",
-            &[1000, 2000],
-            true,
-            0,
-            Some(2000),
-        ),
+        Case("0 is the queue's front, not the command under way", &[1000, 2000], true, 0, Some(2000)),
         Case("an empty queue", &[], false, 0, None),
         Case("-1 is 65535, past the end", &[1000, 2000], false, -1, None),
         Case("65536 is 0", &[1000, 2000], false, 65536, Some(1000)),
@@ -1255,7 +1039,7 @@ fn get_command_by_index_answers_the_nth_waiting_command() {
         match answer {
             None => assert_eq!(s.type_of(c, v), 0, "{case}"),
             Some(ms) => {
-                let id = data_of(&v).id;
+                let id = command_of(&v).id;
                 assert!(ids.contains(&id), "{case}: the queued command's own number");
                 assert_eq!(int_0(&mut s, c, v), ms, "{case}");
             }
@@ -1288,16 +1072,12 @@ fn get_command_queue_size_counts_the_waiting_commands() {
 #[test]
 fn get_current_command_answers_the_command_under_way() {
     // (case, the waits given, steps run, the wait answered (None: the null command))
+    #[rustfmt::skip]
     const CASES: [(&str, &[i32], usize, Option<i32>); 4] = [
         ("nothing given", &[], 0, None),
         ("two queued, none begun", &[1000, 2000], 0, None),
         ("the first of two begun", &[1000, 2000], 1, Some(1000)),
-        (
-            "a wait of 0 ms ended at the next step, nothing behind it",
-            &[0],
-            2,
-            None,
-        ),
+        ("a wait of 0 ms ended at the next step, nothing behind it", &[0], 2, None),
     ];
     for (case, given, steps, answer) in CASES {
         let (mut s, c) = waits(given, false);
@@ -1312,7 +1092,7 @@ fn get_current_command_answers_the_command_under_way() {
         );
         if let Some(ms) = answer {
             let under_way = s.w.orders(c).unwrap().current.as_ref().map(|q| q.id);
-            assert_eq!(Some(data_of(&v).id), under_way, "{case}: its own number");
+            assert_eq!(Some(command_of(&v).id), under_way, "{case}: its own number");
             assert_eq!(int_0(&mut s, c, v), ms, "{case}");
         }
     }
@@ -1410,6 +1190,7 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
     const NO_ROW: i32 = 200;
     // (case, what is changed from a held party member's own move, the table given, held)
     type Change = fn(&mut World, u32);
+    #[rustfmt::skip]
     let cases: [(&str, Change, bool, bool); 12] = [
         ("a party member's own move under HoldPositions", |_, _| {}, true, true),
         (
@@ -1435,46 +1216,13 @@ fn hold_position_holds_movement_disabled_or_a_party_members_own_command() {
             true,
             false,
         ),
-        (
-            "no command under way",
-            |w, c| w.orders_mut(c).unwrap().current = None,
-            true,
-            false,
-        ),
+        ("no command under way", |w, c| w.orders_mut(c).unwrap().current = None, true, false),
         ("the player's order", |w, c| players_order(w, c), true, false),
-        (
-            "out of the party",
-            |w, c| set_follower_state(w, c, AVAILABLE),
-            true,
-            false,
-        ),
-        (
-            "no party, the hold flag still set",
-            |w, _| {
-                let party = w.party();
-                w.destroy(party);
-            },
-            true,
-            false,
-        ),
-        (
-            "HoldPositions off",
-            |w, _| w.party_state_mut().hold = false,
-            true,
-            false,
-        ),
-        (
-            "a type whose row is 0",
-            |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT,
-            true,
-            false,
-        ),
-        (
-            "a type with no row",
-            |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = NO_ROW,
-            true,
-            false,
-        ),
+        ("out of the party", |w, c| set_follower_state(w, c, AVAILABLE), true, false),
+        ("no party, the hold flag still set", |w, _| { let party = w.party(); w.destroy(party); }, true, false),
+        ("HoldPositions off", |w, _| w.party_state_mut().hold = false, true, false),
+        ("a type whose row is 0", |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = WAIT, true, false),
+        ("a type with no row", |w, c| w.orders_mut(c).unwrap().current.as_mut().unwrap().kind = NO_ROW, true, false),
         ("no commands.gda", |_, _| {}, false, false),
         ("held twice over: effects too", disable_movement, true, true),
     ];
@@ -1534,41 +1282,16 @@ fn removing_an_ability_drops_its_queued_uses() {
         &'static [(i32, i32)],
         &'static [(i32, i32)],
     );
+    #[rustfmt::skip]
     const CASES: [Case; 5] = [
-        Case(
-            "every use of it goes",
-            None,
-            &[(USE_ABILITY, 7), (USE_ABILITY, 7), (USE_ABILITY, 7)],
-            &[],
-        ),
-        Case(
-            "another ability's use stays",
-            None,
-            &[(USE_ABILITY, 9), (USE_ABILITY, 7)],
-            &[(USE_ABILITY, 9)],
-        ),
-        Case(
-            "another type with the same int stays",
-            None,
-            &[(WAIT, 7), (ATTACK, 7)],
-            &[(WAIT, 7), (ATTACK, 7)],
-        ),
-        Case(
-            "the use under way stays",
-            Some((USE_ABILITY, 7)),
-            &[(USE_ABILITY, 7)],
-            &[],
-        ),
+        Case("every use of it goes", None, &[(USE_ABILITY, 7), (USE_ABILITY, 7), (USE_ABILITY, 7)], &[]),
+        Case("another ability's use stays", None, &[(USE_ABILITY, 9), (USE_ABILITY, 7)], &[(USE_ABILITY, 9)]),
+        Case("another type with the same int stays", None, &[(WAIT, 7), (ATTACK, 7)], &[(WAIT, 7), (ATTACK, 7)]),
+        Case("the use under way stays", Some((USE_ABILITY, 7)), &[(USE_ABILITY, 7)], &[]),
         Case(
             "the rest keep their order",
             None,
-            &[
-                (USE_ABILITY, 7),
-                (USE_ABILITY, 9),
-                (WAIT, 7),
-                (USE_ABILITY, 7),
-                (USE_ABILITY, 3),
-            ],
+            &[(USE_ABILITY, 7), (USE_ABILITY, 9), (WAIT, 7), (USE_ABILITY, 7), (USE_ABILITY, 3)],
             &[(USE_ABILITY, 9), (WAIT, 7), (USE_ABILITY, 3)],
         ),
     ];

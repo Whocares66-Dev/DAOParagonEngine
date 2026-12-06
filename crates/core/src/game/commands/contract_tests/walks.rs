@@ -10,12 +10,14 @@
 //! under way, its COMMAND_COMPLETE), where the owner stands and faces, and what the step asked of the body (a turn, a
 //! weapon state, a safe spot, a use spot).
 
+use super::step::completes;
 use super::*;
 use crate::ai::in_way::Blocked;
 use crate::ai::movement::Motion;
 use crate::ai::movement::movement_controller::MovementController;
 use crate::ai::multi_move::{EVENT_REACHED, PASS_RADIUS};
 use crate::ai::pathfinding::grid::WalkGrid;
+use crate::game::NoTables;
 use crate::game::carry_out::sub_actions::started;
 use crate::game::carry_out::tests::step_with_tables;
 use crate::game::carry_out::{
@@ -100,24 +102,15 @@ fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid
     step_with(w, host, c, now, Some(grid), None)
 }
 
-/// The COMMAND_COMPLETEs queued to `c`, taken: (type, result).
-fn ends(w: &mut World, c: u32) -> Vec<(i32, i32)> {
-    events(w)
-        .into_iter()
-        .filter(|e| e.0 == c && e.1 == COMMAND_COMPLETE)
-        .map(|e| (e.3[0], e.3[1]))
-        .collect()
-}
-
 /// The COMMAND_COMPLETEs of `c` once the owner's next step's head has ended a finished command.
 fn ended(w: &mut World, c: u32) -> Vec<(i32, i32)> {
-    w.advance_step(&crate::game::NoTables);
-    ends(w, c)
+    w.advance_step(&NoTables);
+    completes(w, c)
 }
 
 /// The COMMAND_COMPLETEs of this step and the next: a failure ends in its own step, a success at the next.
 fn ends_by_next(w: &mut World, c: u32) -> Vec<(i32, i32)> {
-    let mut all = ends(w, c);
+    let mut all = completes(w, c);
     all.extend(ended(w, c));
     all
 }
@@ -136,23 +129,34 @@ fn open_ground() -> WalkGrid {
     })
 }
 
-/// A live creature at the origin (the bare body's place) with `command` queued.
-fn mover(command: CommandData) -> (World, u32) {
+/// A world and a live creature at the origin of its area (the bare body's place): (world, area, creature).
+fn live() -> (World, u32, u32) {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set_health(&mut w, c, 10.0);
-    w.add_command(c, command);
-    events(&mut w);
-    (w, c)
+    (w, area, c)
 }
 
-/// An object of `kind` (no creature) at the origin with `command` queued.
-fn thing_with(kind: ObjectType, command: CommandData) -> (World, u32) {
-    let (mut w, area) = world();
-    let p = w.add(kind, "p", "p", area, Vec3::ZERO);
-    w.add_command(p, command);
-    events(&mut w);
-    (w, p)
+/// `command` queued on `o`, the set-up's events taken.
+fn queue(w: &mut World, o: u32, command: CommandData) {
+    w.add_command(o, command);
+    events(w);
+}
+
+/// A live creature at the origin with a move queued to within 1 m of a live creature at `at`: (world, mover, target).
+fn following(at: Vec3) -> (World, u32, u32) {
+    let (mut w, area, c) = live();
+    let target = creature(&mut w, area, 0, at);
+    set_health(&mut w, target, 10.0);
+    queue(&mut w, c, move_to_object(target, 1.0, 0.0));
+    (w, c, target)
+}
+
+/// A live creature at the origin with `command` queued.
+fn mover(command: CommandData) -> (World, u32) {
+    let (mut w, _, c) = live();
+    queue(&mut w, c, command);
+    (w, c)
 }
 
 /// The sub-actions on `c`'s list, the front first: the list a save writes.
@@ -368,6 +372,14 @@ fn move_to_object(target: u32, range: f32, timeout: f32) -> CommandData {
     }
 }
 
+/// A body that answers a use spot at (2, 0).
+fn spot_body() -> Bare {
+    Bare {
+        spot: Some(Vec2::new(2.0, 0.0)),
+        ..Bare::default()
+    }
+}
+
 /// A placeable that can be used (alive, its state's actions the default 0) at `at`, and a user of `kind` at the origin
 /// with `command` toward it queued: (world, user, placeable).
 fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData) -> (World, u32, u32) {
@@ -378,19 +390,15 @@ fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData)
     if let Some(h) = w.placeable_mut(target) {
         h.durability.health = 1;
     }
-    w.add_command(user, command(target));
-    events(&mut w);
+    queue(&mut w, user, command(target));
     (w, user, target)
 }
 
 /// A live creature at the origin with a use of a new object of `kind` at `at` queued: (world, user, target).
 fn using(kind: ObjectType, at: Vec3) -> (World, u32, u32) {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
+    let (mut w, area, c) = live();
     let target = w.add(kind, "t", "t", area, at);
-    w.add_command(c, use_of(target, 0.0));
-    events(&mut w);
+    queue(&mut w, c, use_of(target, 0.0));
     (w, c, target)
 }
 
@@ -412,10 +420,7 @@ fn use_walk_begun(w: &mut World, c: u32, host: &mut Bare, grid: &mut WalkGrid) -
 /// until its path is walked: the world, the walker, the placeable, the body, the grid and the time reached.
 fn walking_to_placeable(command: impl Fn(u32) -> CommandData) -> (World, u32, u32, Bare, WalkGrid, f32) {
     let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), command);
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     let mut grid = open_ground();
     let mut now = 0.0;
     while use_walk(&w, c).is_none() {
@@ -429,8 +434,8 @@ fn walking_to_placeable(command: impl Fn(u32) -> CommandData) -> (World, u32, u3
 /// When a creature's melee attack is at an object that is no creature (an attackable placeable), it shall walk to the
 /// object's spot as a use does, drawing its weapons, and then prepare its blow; it does not fail for want of a ring.
 /// [`CSSubActionHandler::ApproachMelee` 0x007AA560: a ring place only of a creature (`GetCreature`), else the target's
-/// slot 0x98 (`CCPlaceable::MeleeRingSpot` 0x0074F240); `Commands::AttackStart` 0x00742FD0: sub-action 4 with int 2 1, then
-/// sub-action 50]
+/// slot 0x98 (`CCPlaceable::MeleeRingSpot` 0x0074F240); `Commands::AttackStart` 0x00742FD0: sub-action 4 with int 2 1,
+/// then sub-action 50]
 #[test]
 fn a_melee_attack_at_a_placeable_walks_to_its_spot() {
     let attack = |t: u32| CommandData {
@@ -545,70 +550,44 @@ fn flier(command: CommandData) -> (World, u32) {
 
 // The jumps.
 
+/// A jump to `position` in `area` facing `orientation`.
+fn jump_to(area: u32, position: Vec3, orientation: Vec3) -> CommandData {
+    CommandData {
+        kind: JUMP_TO_LOCATION,
+        location: Some(Location {
+            area,
+            position,
+            facing: 0.0,
+            orientation: Some(orientation),
+        }),
+        ..CommandData::default()
+    }
+}
+
 /// A live creature at the origin with a jump queued to `position` facing `orientation` in its own area (or in `area`
 /// where given).
 fn jumping_to_location(position: Vec3, orientation: Vec3, area: Option<u32>) -> (World, u32) {
-    let (mut w, own) = world();
-    let c = creature(&mut w, own, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
-    w.add_command(
-        c,
-        CommandData {
-            kind: JUMP_TO_LOCATION,
-            location: Some(Location {
-                area: area.unwrap_or(own),
-                position,
-                facing: 0.0,
-                orientation: Some(orientation),
-            }),
-            ..CommandData::default()
-        },
-    );
-    events(&mut w);
+    let (mut w, own, c) = live();
+    queue(&mut w, c, jump_to(area.unwrap_or(own), position, orientation));
     (w, c)
 }
 
-/// [`jumping_to_location`] to a location in a second area: (world, creature, that area).
-fn jumping_elsewhere(at: Vec3, orientation: Vec3) -> (World, u32, u32) {
-    let (mut w, _) = world();
-    let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
-    let own = w.place(w.hero()).unwrap().area;
-    let c = creature(&mut w, own, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
-    w.add_command(
-        c,
-        CommandData {
-            kind: JUMP_TO_LOCATION,
-            location: Some(Location {
-                area: elsewhere,
-                position: at,
-                facing: 0.0,
-                orientation: Some(orientation),
-            }),
-            ..CommandData::default()
-        },
-    );
-    events(&mut w);
-    (w, c, elsewhere)
+/// A live creature at the origin with a jump queued to a new object of `kind` at `at` in its area: (world, creature,
+/// target).
+fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32) {
+    let (mut w, area, c) = live();
+    let target = w.add(kind, "t", "t", area, at);
+    queue(&mut w, c, jump_to_object(vec![target]));
+    (w, c, target)
 }
 
-/// A live creature at the origin with a jump queued to a new object of `kind` at `at` in its area: (world, creature,
-/// target, area).
-fn jumping(kind: ObjectType, at: Vec3) -> (World, u32, u32, u32) {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
-    let target = w.add(kind, "t", "t", area, at);
-    w.add_command(
-        c,
-        CommandData {
-            kind: JUMP_TO_OBJECT,
-            objects: vec![target],
-            ..CommandData::default()
-        },
-    );
-    events(&mut w);
-    (w, c, target, area)
+/// A jump to `objects`' first.
+fn jump_to_object(objects: Vec<u32>) -> CommandData {
+    CommandData {
+        kind: JUMP_TO_OBJECT,
+        objects,
+        ..CommandData::default()
+    }
 }
 
 /// `c` bound to a new creature, each one's sync record at a running rate: the partner.
@@ -850,7 +829,7 @@ fn oriented(v: Vec3) -> Location {
 /// What the move's last turn (`Turn` 0x007A6BA0) answers for `c` facing `facing` toward `l`'s orientation.
 fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
     match l.turn() {
-        Some(way) => turn_toward_run(w, &crate::game::NoTables, c, way, facing),
+        Some(way) => turn_toward_run(w, &NoTables, c, way, facing),
         None => TurnRun::Done,
     }
 }
@@ -860,9 +839,7 @@ fn turn_answer(w: &mut World, c: u32, l: &Location, facing: f32) -> TurnRun {
 /// A live creature at the origin with a conversation queued with a new placeable at `at` of interaction radius `radius`
 /// and orientation `orientation`: (world, speaker, target).
 fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
+    let (mut w, area, c) = live();
     let t = w.add(ObjectType::Placeable, "t", "t", area, at);
     if let Some(h) = w.placeable_mut(t) {
         h.durability.health = 10;
@@ -870,7 +847,8 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
     let o = w.place_mut(t).unwrap();
     o.interaction_radius = radius;
     o.orientation = orientation;
-    w.add_command(
+    queue(
+        &mut w,
         c,
         CommandData {
             kind: START_CONVERSATION,
@@ -879,7 +857,6 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
             ..CommandData::default()
         },
     );
-    events(&mut w);
     (w, c, t)
 }
 
@@ -891,18 +868,17 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
 #[test]
 fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() {
     // (case, the command, the command's type)
+    #[rustfmt::skip]
     let cases: [(&str, CommandData, i32); 4] = [
-        (
-            "a move to a location, flag 10 set",
-            move_here(Vec3::X, 0, &[FLAG_DEACTIVATE]),
-            MOVE_TO_LOCATION,
-        ),
+        ("a move to a location, flag 10 set", move_here(Vec3::X, 0, &[FLAG_DEACTIVATE]), MOVE_TO_LOCATION),
         ("a walk through places", through_points(), MOVE_TO_POINTS),
         ("a move to an object", move_to_object(GONE, 1.0, 0.0), MOVE_TO_OBJECT),
         ("a flight", fly_to(Vec3::new(0.0, 5.0, 0.0), Vec3::Y, true), FLY),
     ];
     for (case, command, kind) in cases {
-        let (mut w, p) = thing_with(ObjectType::Placeable, command);
+        let (mut w, area) = world();
+        let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        queue(&mut w, p, command);
         step_on(&mut w, &mut Bare::default(), p, 0.0, &mut open_ground());
         assert!(steps(&w, p).is_empty(), "{case}: no sub-action");
         assert!(w.finished(p), "{case}");
@@ -910,7 +886,7 @@ fn a_move_by_an_object_that_is_no_creature_ends_with_success_at_the_next_step() 
         assert_eq!(place.position, Vec3::ZERO, "{case}");
         assert!(!w.activity(p).unwrap().deactivating, "{case}: flag 10 marks nothing");
         assert!(!place.placement.manual, "{case}");
-        assert!(ends(&mut w, p).is_empty(), "{case}: not ended in its own step");
+        assert!(completes(&mut w, p).is_empty(), "{case}: not ended in its own step");
         assert_eq!(ended(&mut w, p), [(kind, SUCCESSFUL)], "{case}");
     }
 }
@@ -939,7 +915,7 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
     let lists = [("a group move's member", 300), ("no delay", 0)];
     let (w, c) = mover(move_here(Vec3::X, 0, &[]));
     for (case, delay) in lists {
-        let list = started(&w, &crate::game::NoTables, c, &move_here(Vec3::X, delay, &[]));
+        let list = started(&w, &NoTables, c, &move_here(Vec3::X, delay, &[]));
         let kinds: Vec<u32> = list.iter().map(|e| e.action.number()).collect();
         assert_eq!(kinds, [crate::game::commands::SUBACTION_WAIT, 14, 42], "{case}");
         assert!(
@@ -961,7 +937,7 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
             if !waiting_to_set_off(w, c) {
                 return quiet;
             }
-            quiet &= host.weapon_modes.is_empty() && cancelled(w, c).is_empty() && ends(w, c).is_empty();
+            quiet &= host.weapon_modes.is_empty() && cancelled(w, c).is_empty() && completes(w, c).is_empty();
             assert_eq!(
                 w.under_way(c).map(|q| q.kind),
                 Some(MOVE_TO_LOCATION),
@@ -1008,19 +984,12 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
 #[test]
 fn a_moves_walk_whose_owner_is_in_its_band_arrives_without_a_walk() {
     // (case, the place, floats 0 and 1)
+    #[rustfmt::skip]
     let cases: [(&str, Vec3, &[f32]); 4] = [
         ("no floats: within 0.05", Vec3::new(0.04, 0.0, 0.0), &[]),
         ("at float 0", Vec3::new(3.0, 0.0, 0.0), &[3.0]),
-        (
-            "within float 0 + 0.05, past float 1",
-            Vec3::new(0.0, 2.04, 0.0),
-            &[2.0, 1.0],
-        ),
-        (
-            "a negative float 0 clamped to 0 and raised to float 1",
-            Vec3::new(0.5, 0.0, 0.0),
-            &[-1.0, 0.5],
-        ),
+        ("within float 0 + 0.05, past float 1", Vec3::new(0.0, 2.04, 0.0), &[2.0, 1.0]),
+        ("a negative float 0 clamped to 0 and raised to float 1", Vec3::new(0.5, 0.0, 0.0), &[-1.0, 0.5]),
     ];
     for (case, at, floats) in cases {
         let (mut w, c) = moder(at, floats);
@@ -1141,7 +1110,7 @@ fn a_move_that_arrives_turns_its_owner_to_the_locations_orientation() {
     ];
     for (case, orientation, turning, finished) in cases {
         let (mut w, c) = mover(move_here(orientation, 0, &[]));
-        assert!(w.start_next(c, &crate::game::NoTables).is_some());
+        assert!(w.start_next(c, &NoTables).is_some());
         let mut host = Bare::default();
         host.controller.orientation = Vec3::Y;
         // The walk set off and in its band about the creature's place: its next run arrives.
@@ -1181,7 +1150,7 @@ fn a_move_with_its_deactivate_flag_marks_its_owners_deactivation_as_it_starts() 
         let flags: &[usize] = if flag { &[FLAG_DEACTIVATE] } else { &[] };
         let (mut w, c) = mover(move_here(Vec3::X, 0, flags));
         w.activity_mut(c).unwrap().deactivating = before;
-        assert!(w.start_next(c, &crate::game::NoTables).is_some(), "{case}");
+        assert!(w.start_next(c, &NoTables).is_some(), "{case}");
         let o = w.activity(c).unwrap();
         assert_eq!(o.deactivating, after, "{case}");
         if after {
@@ -1659,13 +1628,11 @@ fn a_walker_through_places_tells_its_own_script_at_each_place_but_the_last() {
 fn a_waypoints_event_that_clears_its_walk_ends_it_once_with_minus_two() {
     let (mut s, c) = walker(true);
     // ClearAllCommands(OBJECT_SELF, TRUE).
+    #[rustfmt::skip]
     let clear = vec![
         Op::Const(I(1)),
         Op::SelfObject,
-        Op::Action {
-            command: CLEAR_ALL_COMMANDS,
-            args: 2,
-        },
+        Op::Action { command: CLEAR_ALL_COMMANDS, args: 2, },
     ];
     s.listen(c, on(EVENT_REACHED, clear));
     walk_through(&mut s, c);
@@ -1698,7 +1665,7 @@ fn a_walk_through_places_starts_under_way_through_its_commands_places() {
         "a save writes the walk as sub-action 52"
     );
     assert!(!w.finished(c));
-    assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+    assert!(completes(&mut w, c).is_empty(), "the start ends nothing");
 }
 
 /// When a creature's walk through places starts, its walk shall immediately keep as its int 2 the movement mode: 1 in
@@ -1744,21 +1711,12 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
     };
     let to_placeable = || {
         let (mut w, c, _) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, 0.0));
-        let mut host = Bare {
-            spot: Some(Vec2::new(2.0, 0.0)),
-            ..Bare::default()
-        };
+        let mut host = spot_body();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         (w, c)
     };
     let to_creature = || {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        set_health(&mut w, c, 10.0);
-        let target = creature(&mut w, area, 0, at);
-        set_health(&mut w, target, 10.0);
-        w.add_command(c, move_to_object(target, 1.0, 0.0));
-        events(&mut w);
+        let (mut w, c, _) = following(at);
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
         (w, c)
     };
@@ -1780,7 +1738,7 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
             "{case}"
         );
         assert!(
-            w.clear_current_command(&crate::game::NoTables, c, false, false),
+            w.clear_current_command(&NoTables, c, false, false),
             "{case}: a soft clear ends it"
         );
         assert!(w.orders(c).unwrap().current.is_none(), "{case}");
@@ -1789,7 +1747,7 @@ fn a_soft_clear_ends_a_walk_under_way_with_minus_two() {
             Some(kind),
             "{case}"
         );
-        assert_eq!(ends(&mut w, c), [(kind, CLEARED)], "{case}");
+        assert_eq!(completes(&mut w, c), [(kind, CLEARED)], "{case}");
     }
 }
 
@@ -1812,7 +1770,7 @@ fn a_turn_hands_the_body_its_commands_vector_0_and_stays_under_way() {
         assert_eq!(host.controller.turning, Some(way), "{case}");
         assert_eq!(w.under_way(c).map(|q| q.kind), Some(TURN), "{case}");
         assert!(!w.finished(c), "{case}");
-        assert!(ends(&mut w, c).is_empty(), "{case}");
+        assert!(completes(&mut w, c).is_empty(), "{case}");
     }
     // On the stage, a drawn creature: the way handed, the facing left to its own update.
     let mut s = Stage::new();
@@ -1900,7 +1858,7 @@ fn a_turn_to_the_way_already_faced_is_over_at_the_next_step() {
     let mut host = Bare::default();
     step(&mut w, &mut host, c, 0.0);
     assert_eq!(host.controller.turning, None);
-    assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+    assert!(completes(&mut w, c).is_empty(), "the start ends nothing");
     step(&mut w, &mut host, c, 0.05);
     assert_eq!(ended(&mut w, c), [(TURN, SUCCESSFUL)]);
 }
@@ -1922,7 +1880,7 @@ fn a_creature_forbidden_to_turn_fails_its_turn_with_minus_eight() {
     forbid_turning(&mut w, c);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert_eq!(
-        ends(&mut w, c),
+        completes(&mut w, c),
         [(TURN, TURN_DISABLED)],
         "on the step bench, in the step that started it"
     );
@@ -1957,65 +1915,24 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
         ..oriented(Vec3::ZERO)
     };
     // (case, the location, the creature's facing, whether forbidden to turn, the answer)
+    #[rustfmt::skip]
     let cases: Vec<(&str, Location, f32, bool, TurnRun)> = vec![
-        (
-            "tilted: its ground direction +x is -90",
-            oriented(Vec3::new(0.6, 0.0, 1.6)),
-            -90.0,
-            false,
-            TurnRun::Done,
-        ),
-        (
-            "tilted, facing 0",
-            oriented(Vec3::new(0.6, 0.0, 1.6)),
-            0.0,
-            false,
-            TurnRun::Turning,
-        ),
+        ("tilted: its ground direction +x is -90", oriented(Vec3::new(0.6, 0.0, 1.6)), -90.0, false, TurnRun::Done),
+        ("tilted, facing 0", oriented(Vec3::new(0.6, 0.0, 1.6)), 0.0, false, TurnRun::Turning),
         ("made from a facing of 30", faced, 30.0, false, TurnRun::Done),
         ("made from a facing, facing 90", faced, 90.0, false, TurnRun::Turning),
-        (
-            "straight up: (1, 0, 0), -90",
-            oriented(Vec3::Z),
-            -90.0,
-            false,
-            TurnRun::Done,
-        ),
+        ("straight up: (1, 0, 0), -90", oriented(Vec3::Z), -90.0, false, TurnRun::Done),
         ("straight up, facing 0", oriented(Vec3::Z), 0.0, false, TurnRun::Turning),
-        (
-            "straight up, facing 90",
-            oriented(Vec3::Z),
-            90.0,
-            false,
-            TurnRun::Turning,
-        ),
-        (
-            "straight up, facing 180",
-            oriented(Vec3::Z),
-            180.0,
-            false,
-            TurnRun::Turning,
-        ),
-        (
-            "straight up, facing -88",
-            oriented(Vec3::Z),
-            -88.0,
-            false,
-            TurnRun::Turning,
-        ),
+        ("straight up, facing 90", oriented(Vec3::Z), 90.0, false, TurnRun::Turning),
+        ("straight up, facing 180", oriented(Vec3::Z), 180.0, false, TurnRun::Turning),
+        ("straight up, facing -88", oriented(Vec3::Z), -88.0, false, TurnRun::Turning),
         ("within the degree below", east, -90.0 - half, false, TurnRun::Done),
         ("within the degree above", east, -90.0 + half, false, TurnRun::Done),
         ("over the degree below", east, -90.0 - twice, false, TurnRun::Turning),
         ("over the degree above", east, -90.0 + twice, false, TurnRun::Turning),
         ("facing the other way", east, 90.0, false, TurnRun::Turning),
         ("forbidden, within the degree", east, -90.0 + half, true, TurnRun::Done),
-        (
-            "forbidden, over the degree",
-            east,
-            -90.0 + twice,
-            true,
-            TurnRun::Disabled,
-        ),
+        ("forbidden, over the degree", east, -90.0 + twice, true, TurnRun::Disabled),
     ];
     for (case, l, facing, forbidden, answer) in cases {
         let mut w = World::default();
@@ -2033,11 +1950,7 @@ fn a_moves_last_turn_is_done_within_a_degree_of_its_locations_orientation() {
     for v in [Vec3::ZERO, Vec3::new(1e-4, 0.0, 0.0), Vec3::new(0.0, 1e-4, 1e-4)] {
         assert!(v.length_squared() < TURN_NO_WAY_SQUARED);
         assert_eq!(oriented(v).turn(), None, "{v:?}");
-        assert_eq!(
-            turn_toward_run(&mut w, &crate::game::NoTables, c, v, 123.0),
-            TurnRun::Done,
-            "{v:?}"
-        );
+        assert_eq!(turn_toward_run(&mut w, &NoTables, c, v, 123.0), TurnRun::Done, "{v:?}");
     }
     assert_eq!(Location::empty().turn(), None);
     assert_eq!(Location::empty().unoriented().turn(), None);
@@ -2059,15 +1972,11 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
     let there = Vec3::new(3.0, 0.0, 0.0);
     let spot = Vec3::new(3.5, 0.5, 0.0);
     // (case, the location's orientation, the safe spot found over open ground (None: no grid), where it lands)
+    #[rustfmt::skip]
     let cases = [
         ("no grid: on the location", Vec3::X, None, there),
         ("on the safe spot found", Vec3::X, Some(spot), spot),
-        (
-            "an orientation not unit kept raw",
-            Vec3::new(0.0, 2.0, 0.0),
-            None,
-            there,
-        ),
+        ("an orientation not unit kept raw", Vec3::new(0.0, 2.0, 0.0), None, there),
     ];
     for (case, orientation, landing, lands) in cases {
         let (mut w, c) = jumping_to_location(there, orientation, None);
@@ -2084,7 +1993,7 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
             JUMP_TO_LOCATION,
             "{case}: current in that step"
         );
-        assert!(ends(&mut w, c).is_empty(), "{case}: the start ends nothing");
+        assert!(completes(&mut w, c).is_empty(), "{case}: the start ends nothing");
         assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)], "{case}");
     }
     // On the stage, from the script commands.
@@ -2113,7 +2022,9 @@ fn a_jump_to_a_location_places_its_owner_in_the_step_that_starts_it() {
 fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
     let at = Vec3::new(3.0, -2.0, 0.0);
     for (case, way) in [("unit", Vec3::X), ("not unit, kept raw", Vec3::new(0.0, 2.0, 0.0))] {
-        let (mut w, c, elsewhere) = jumping_elsewhere(at, way);
+        let (mut w, _, c) = live();
+        let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
+        queue(&mut w, c, jump_to(elsewhere, at, way));
         step(&mut w, &mut Bare::default(), c, 0.0);
         let o = w.place(c).unwrap();
         assert_eq!((o.area, o.position, o.orientation), (elsewhere, at, way), "{case}");
@@ -2131,24 +2042,11 @@ fn a_jump_to_a_location_in_another_area_moves_its_owner_there() {
 #[test]
 fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
     // (case, dead, the location's area (None: its own), over open ground, the result, the pause played)
+    #[rustfmt::skip]
     let cases: [(&str, bool, Option<u32>, bool, Option<i32>, bool); 3] = [
         ("dead", true, None, false, None, false),
-        (
-            "a location in no area: fails unplayed",
-            false,
-            Some(OBJECT_INVALID),
-            false,
-            Some(FAILED),
-            false,
-        ),
-        (
-            "no safe spot: fails, the path cleared",
-            false,
-            None,
-            true,
-            Some(FAILED),
-            true,
-        ),
+        ("a location in no area: fails unplayed", false, Some(OBJECT_INVALID), false, Some(FAILED), false),
+        ("no safe spot: fails, the path cleared", false, None, true, Some(FAILED), true),
     ];
     for (case, dead, area, ground, result, paused) in cases {
         let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, area);
@@ -2239,7 +2137,7 @@ fn a_jump_lets_go_of_its_owners_sync_pair() {
         assert!(!w.sync_rate_runs(c), "{case}: its own rate");
         assert!(!w.sync_rate_runs(partner), "{case}: its partner's rate");
     }
-    let (mut w, c, _, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, -2.0, 0.0));
+    let (mut w, c, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, -2.0, 0.0));
     let partner = paired(&mut w, c);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert_eq!(ended(&mut w, c), [(JUMP_TO_OBJECT, SUCCESSFUL)]);
@@ -2286,20 +2184,7 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
     w.creature_data_mut(hero).perception.insert(f);
     w.creature_data_mut(f).timers.party_byte = true;
     assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
-    w.add_command(
-        f,
-        CommandData {
-            kind: JUMP_TO_LOCATION,
-            location: Some(Location {
-                area,
-                position: on_it,
-                facing: 0.0,
-                orientation: Some(Vec3::Y),
-            }),
-            ..CommandData::default()
-        },
-    );
-    events(&mut w);
+    queue(&mut w, f, jump_to(area, on_it, Vec3::Y));
     let slot = crate::game::party::follow::place_in_party_formation(
         &mut crate::scripting::delivery::functions(&mut w).game,
         f,
@@ -2377,23 +2262,13 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
 fn a_jump_to_an_object_places_its_owner_at_object_0_facing_as_it_faces() {
     let (first, second) = (Vec3::new(3.0, -2.0, 0.0), Vec3::new(-5.0, 2.0, 0.0));
     let turned = Vec3::new(0.0, -1.0, 0.0);
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
+    let (mut w, area, c) = live();
     let objects: Vec<u32> = [first, second]
         .iter()
         .map(|&p| w.add(ObjectType::Waypoint, "wp", "wp", area, p))
         .collect();
     w.place_mut(objects[0]).unwrap().orientation = turned;
-    w.add_command(
-        c,
-        CommandData {
-            kind: JUMP_TO_OBJECT,
-            objects,
-            ..CommandData::default()
-        },
-    );
-    events(&mut w);
+    queue(&mut w, c, jump_to_object(objects));
     step(&mut w, &mut Bare::default(), c, 0.0);
     let o = w.place(c).unwrap();
     assert_eq!(
@@ -2402,7 +2277,7 @@ fn a_jump_to_an_object_places_its_owner_at_object_0_facing_as_it_faces() {
         "object 0, its orientation"
     );
     assert!(searching(&w, c).is_none(), "a jump does not walk");
-    assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+    assert!(completes(&mut w, c).is_empty(), "the start ends nothing");
     assert_eq!(ended(&mut w, c), [(JUMP_TO_OBJECT, SUCCESSFUL)]);
 }
 
@@ -2418,7 +2293,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
         ("no safe spot, the path cleared", "no spot", FAILED),
     ];
     for (case, refusal, result) in cases {
-        let (mut w, c, t, _) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
+        let (mut w, c, t) = jumping(ObjectType::Waypoint, Vec3::new(3.0, 0.0, 0.0));
         let mut host = on_a_path(None);
         let stream = *w.random();
         match refusal {
@@ -2449,7 +2324,7 @@ fn a_refused_jump_to_an_object_fails_and_leaves_its_owner_where_it_stood() {
 #[test]
 fn a_jump_to_an_object_in_another_area_moves_its_owner_there_and_ends_cleared() {
     let at = Vec3::new(3.0, -2.0, 0.0);
-    let (mut w, c, t, _) = jumping(ObjectType::Waypoint, at);
+    let (mut w, c, t) = jumping(ObjectType::Waypoint, at);
     let elsewhere = w.add(ObjectType::Area, "elsewhere", "elsewhere", w.module(), Vec3::ZERO);
     w.put_in_area(t, elsewhere);
     w.place_mut(t).unwrap().orientation = Vec3::new(0.0, -1.0, 0.0);
@@ -2504,11 +2379,11 @@ fn a_flights_clip_gives_way_to_a_hard_clear_only() {
     assert!(w.orders(c).unwrap().sub_actions.plays_animation(), "the clip plays");
     assert_eq!(host.controller.desired_facing, Vec3::ZERO);
     assert!(
-        !w.clear_current_command(&crate::game::NoTables, c, false, false),
+        !w.clear_current_command(&NoTables, c, false, false),
         "a soft clear leaves it"
     );
     assert!(
-        w.clear_current_command(&crate::game::NoTables, c, true, false),
+        w.clear_current_command(&NoTables, c, true, false),
         "a hard clear ends it"
     );
 }
@@ -2519,25 +2394,11 @@ fn a_flights_clip_gives_way_to_a_hard_clear_only() {
 fn a_creatures_flight_past_its_range_or_with_no_straight_way_fails_in_its_first_step() {
     let to = Vec3::new(0.0, 3.0, 0.0);
     // (case, the command, over open ground, the failure)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "past 30 m",
-            fly_to(Vec3::new(0.0, FLY_MAX_DISTANCE + 1.0, 0.0), Vec3::Y, true),
-            false,
-            Some(FLY_REFUSED),
-        ),
-        (
-            "flag 0 clear, no grid",
-            fly_to(to, Vec3::Y, false),
-            false,
-            Some(FLY_REFUSED),
-        ),
-        (
-            "flag 0 set, no grid: no walk test",
-            fly_to(to, Vec3::Y, true),
-            false,
-            None,
-        ),
+        ("past 30 m", fly_to(Vec3::new(0.0, FLY_MAX_DISTANCE + 1.0, 0.0), Vec3::Y, true), false, Some(FLY_REFUSED)),
+        ("flag 0 clear, no grid", fly_to(to, Vec3::Y, false), false, Some(FLY_REFUSED)),
+        ("flag 0 set, no grid: no walk test", fly_to(to, Vec3::Y, true), false, None),
         ("flag 0 clear over open ground", fly_to(to, Vec3::Y, false), true, None),
     ];
     for (case, command, ground, failure) in cases {
@@ -2550,7 +2411,7 @@ fn a_creatures_flight_past_its_range_or_with_no_straight_way_fails_in_its_first_
         match failure {
             Some(result) => {
                 assert!(w.orders(c).unwrap().current.is_none(), "{case}: ended in its own step");
-                assert_eq!(ends(&mut w, c), [(FLY, result)], "{case}");
+                assert_eq!(completes(&mut w, c), [(FLY, result)], "{case}");
             }
             None => assert!(!w.finished(c), "{case}: the flight plays"),
         }
@@ -2647,14 +2508,10 @@ fn the_flight_refuses_a_point_past_30_m_or_with_no_straight_way() {
 #[test]
 fn the_flight_is_done_at_its_point_facing_its_bearing() {
     // (case, the creature, its orientation, the place)
+    #[rustfmt::skip]
     let cases = [
         ("5 m above the point", Vec3::new(0.0, 0.0, 5.0), Vec3::Y, Vec3::ZERO),
-        (
-            "on it, the walk refused",
-            Vec3::new(2.0, 3.0, 0.0),
-            Vec3::Y,
-            Vec3::new(2.0, 3.0, 0.0),
-        ),
+        ("on it, the walk refused", Vec3::new(2.0, 3.0, 0.0), Vec3::Y, Vec3::new(2.0, 3.0, 0.0)),
     ];
     for (case, at, facing, to) in cases {
         let (w, c) = flyer(at, facing);
@@ -2673,76 +2530,23 @@ struct ClipCase(&'static str, f32, f32, f32, f32, bool, i32, f32);
 #[test]
 fn the_flights_clip_and_facing_follow_its_distance_and_angle() {
     let (small, medium) = (FLY_SMALL_TURN_DEGREES, FLY_MEDIUM_TURN_DEGREES);
+    #[rustfmt::skip]
     let cases = [
-        ClipCase(
-            "at 15 m: the flight",
-            FLY_TURN_MAX_DISTANCE,
-            100.0,
-            10.0,
-            50.0,
-            true,
-            FLY_CLIP,
-            10.0,
-        ),
+        ClipCase("at 15 m: the flight", FLY_TURN_MAX_DISTANCE, 100.0, 10.0, 50.0, true, FLY_CLIP, 10.0),
         ClipCase("past 15 m: the flight", 20.0, 100.0, 10.0, 50.0, true, FLY_CLIP, 10.0),
-        ClipCase(
-            "at the personal space: the plain turn",
-            2.0,
-            100.0,
-            10.0,
-            2.0,
-            true,
-            FLY_TURN_CLIP,
-            10.0,
-        ),
-        ClipCase(
-            "past it: the plain turn",
-            10.0,
-            100.0,
-            10.0,
-            2.0,
-            true,
-            FLY_TURN_CLIP,
-            10.0,
-        ),
+        ClipCase("at the personal space: the plain turn", 2.0, 100.0, 10.0, 2.0, true, FLY_TURN_CLIP, 10.0),
+        ClipCase("past it: the plain turn", 10.0, 100.0, 10.0, 2.0, true, FLY_TURN_CLIP, 10.0),
         ClipCase("10 degrees", 0.5, 10.0, 10.0, 1.0, true, 0x171, 40.0),
         ClipCase("45 degrees", 0.5, small, 10.0, 1.0, true, 0x120, 100.0),
         ClipCase("120 degrees", 0.5, medium, 10.0, 1.0, true, 0x120, 100.0),
         ClipCase("over 120 degrees", 0.5, medium + 1.0, 10.0, 1.0, true, 0x16F, 190.0),
-        ClipCase(
-            "0 degrees: the negative small turn",
-            0.5,
-            0.0,
-            10.0,
-            1.0,
-            true,
-            0x172,
-            -20.0,
-        ),
+        ClipCase("0 degrees: the negative small turn", 0.5, 0.0, 10.0, 1.0, true, 0x172, -20.0),
         ClipCase("-10 degrees", 0.5, -10.0, 10.0, 1.0, true, 0x172, -20.0),
         ClipCase("-45 degrees", 0.5, -small, 10.0, 1.0, true, 0x121, -80.0),
         ClipCase("-120 degrees", 0.5, -medium, 10.0, 1.0, true, 0x121, -80.0),
         ClipCase("under -120 degrees", 0.5, -medium - 1.0, 10.0, 1.0, true, 0x170, -170.0),
-        ClipCase(
-            "100 degrees, the facing turned",
-            0.5,
-            100.0,
-            10.0,
-            1.0,
-            true,
-            0x120,
-            100.0,
-        ),
-        ClipCase(
-            "without the band's clip",
-            0.5,
-            130.0,
-            10.0,
-            1.0,
-            false,
-            FLY_TURN_CLIP,
-            10.0,
-        ),
+        ClipCase("100 degrees, the facing turned", 0.5, 100.0, 10.0, 1.0, true, 0x120, 100.0),
+        ClipCase("without the band's clip", 0.5, 130.0, 10.0, 1.0, false, FLY_TURN_CLIP, 10.0),
     ];
     for ClipCase(case, distance, angle, bearing, space, has_clip, clip, facing) in cases {
         let asked = std::cell::Cell::new(0);
@@ -2763,39 +2567,12 @@ fn the_flights_clip_and_facing_follow_its_distance_and_angle() {
     assert_eq!(asked.get(), 0x16F);
     // The angle and the distance as the creature's place and orientation give them: counter-clockwise from the bearing.
     // (case, the creature, its orientation, the personal space, the clip, the facing where the case names it)
+    #[rustfmt::skip]
     let placed = [
-        (
-            "90 degrees left of the bearing",
-            Vec3::ZERO,
-            Vec3::new(-1.0, 0.0, 0.0),
-            1.0,
-            0x120,
-            Some(90.0),
-        ),
-        (
-            "90 degrees right of it",
-            Vec3::ZERO,
-            Vec3::new(1.0, 0.0, 0.0),
-            1.0,
-            0x121,
-            Some(-90.0),
-        ),
-        (
-            "5 m off on the ground, beyond a space of 4",
-            Vec3::new(3.0, 4.0, 100.0),
-            Vec3::Y,
-            4.0,
-            FLY_TURN_CLIP,
-            None,
-        ),
-        (
-            "5 m off on the ground, within a space of 6",
-            Vec3::new(3.0, 4.0, 100.0),
-            Vec3::Y,
-            6.0,
-            0x172,
-            None,
-        ),
+        ("90 degrees left of the bearing", Vec3::ZERO, Vec3::new(-1.0, 0.0, 0.0), 1.0, 0x120, Some(90.0)),
+        ("90 degrees right of it", Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0), 1.0, 0x121, Some(-90.0)),
+        ("5 m off on the ground, beyond a space of 4", Vec3::new(3.0, 4.0, 100.0), Vec3::Y, 4.0, FLY_TURN_CLIP, None),
+        ("5 m off on the ground, within a space of 6", Vec3::new(3.0, 4.0, 100.0), Vec3::Y, 6.0, 0x172, None),
     ];
     for (case, at, facing, space, clip, turned) in placed {
         let (w, c) = flyer(at, facing);
@@ -2902,7 +2679,7 @@ fn a_creatures_use_walks_to_the_use_spot_then_uses_the_target() {
         let band = front_walk(&w, c).and_then(|k| k.band).expect("the walk's band");
         assert_eq!((band.goal, band.float2), (at.xy(), 0.0), "{case}");
         assert!(!w.finished(c), "{case}: the use waits for the walk");
-        assert!(ends(&mut w, c).is_empty(), "{case}: the start ends nothing");
+        assert!(completes(&mut w, c).is_empty(), "{case}: the start ends nothing");
     }
     // Within reach of a placeable: used at once with the command's action.
     let (mut w, c, target) = use_fixture(ObjectType::Creature, Vec3::new(0.0, 0.5, 0.0), |t| use_of(t, 0.0));
@@ -2932,14 +2709,11 @@ fn a_use_by_an_object_that_is_no_creature_uses_the_target_without_a_walk() {
 #[test]
 fn a_creatures_use_asks_the_use_spot_with_its_personal_space() {
     let (mut w, c, _) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
-    let space = crate::game::combat::attack::reach::per_space(&w, &crate::game::NoTables, c);
+    let space = crate::game::combat::attack::reach::per_space(&w, &NoTables, c);
     assert_eq!(host.asked_radius.get(), Some(space));
-    assert!(ends(&mut w, c).is_empty(), "the start ends nothing");
+    assert!(completes(&mut w, c).is_empty(), "the start ends nothing");
 }
 
 /// When a use's walk runs, it shall clear the body's move target, the combat approach range never asked.
@@ -2964,7 +2738,7 @@ fn a_uses_walk_keeps_no_move_target() {
         now += 0.05;
     }
     assert_eq!(
-        crate::ai::strafe::within_approach_range(&w, &crate::game::NoTables, c, at, false, false),
+        crate::ai::strafe::within_approach_range(&w, &NoTables, c, at, false, false),
         Some(foe),
         "fixture: the range would answer the target"
     );
@@ -2988,10 +2762,7 @@ fn a_walk_to_a_placeable_is_timed_only_by_a_moves_float_5() {
     ];
     for (case, command, timed) in cases {
         let (mut w, c, _) = use_fixture(ObjectType::Creature, at, command);
-        let mut host = Bare {
-            spot: Some(Vec2::new(2.0, 0.0)),
-            ..Bare::default()
-        };
+        let mut host = spot_body();
         step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
         assert!(!w.finished(c), "{case}: the walk is under way");
         assert_eq!(host.carrying.approach_timer.is_some(), timed, "{case}");
@@ -3004,10 +2775,7 @@ fn a_walk_to_a_placeable_is_timed_only_by_a_moves_float_5() {
 fn a_creatures_move_to_an_object_walks_to_a_placeables_spot_or_follows_a_creature() {
     let at = Vec3::new(3.0, 0.0, 0.0);
     let (mut w, c, target) = use_fixture(ObjectType::Creature, at, |t| move_to_object(t, 1.0, 0.0));
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     let walk = use_walk_begun(&mut w, c, &mut host, &mut open_ground()).expect("a walk to the use spot");
     assert_eq!(walk.target, target);
     assert!(
@@ -3016,13 +2784,7 @@ fn a_creatures_move_to_an_object_walks_to_a_placeables_spot_or_follows_a_creatur
     );
     assert!(follow_walk(&w, c).is_none(), "not the ranged approach");
     // A creature: followed within the range.
-    let (mut w, area) = world();
-    let c = creature(&mut w, area, 0, Vec3::ZERO);
-    set_health(&mut w, c, 10.0);
-    let target = creature(&mut w, area, 0, at);
-    set_health(&mut w, target, 10.0);
-    w.add_command(c, move_to_object(target, 1.0, 0.0));
-    events(&mut w);
+    let (mut w, c, target) = following(at);
     step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
     assert!(!w.finished(c), "the approach is under way");
     let follow = follow_walk(&w, c).expect("the ranged approach");
@@ -3037,8 +2799,8 @@ fn a_creatures_move_to_an_object_walks_to_a_placeables_spot_or_follows_a_creatur
 /// When a creature's walk to an object that is no placeable sets off (a move to an object's, its first run out of
 /// range), the body shall immediately be told the weapon state of the mode the start stored, once: 2 (sheathe) out of
 /// combat, 1 (draw) in combat; when its owner is in range already, the body shall be told none. [ApproachRanged
-/// 0x007AA200: the in-range return before 0x007AA489, SetWeaponState at 0x007AA493; GetMovementMode 0x00745250 stored as
-/// int 2 by MoveToObjectStart 0x0074705C]
+/// 0x007AA200: the in-range return before 0x007AA489, SetWeaponState at 0x007AA493; GetMovementMode 0x00745250 stored
+/// as int 2 by MoveToObjectStart 0x0074705C]
 #[test]
 fn a_walk_to_a_creature_that_sets_off_tells_the_body_the_starts_weapon_state_once() {
     // (case, in combat, the target's place, the modes told)
@@ -3048,16 +2810,13 @@ fn a_walk_to_a_creature_that_sets_off_tells_the_body_the_starts_weapon_state_onc
         ("in range: none", false, Vec3::new(0.5, 0.0, 0.0), &[]),
     ];
     for (case, combat, at, told) in cases {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        set_health(&mut w, c, 10.0);
+        let (mut w, area, c) = live();
         let target = creature(&mut w, area, 0, at);
         set_health(&mut w, target, 10.0);
         if combat {
             into_combat(&mut w, c);
         }
-        w.add_command(c, move_to_object(target, 1.0, 0.0));
-        events(&mut w);
+        queue(&mut w, c, move_to_object(target, 1.0, 0.0));
         let mut grid = open_ground();
         let mut host = Bare::default();
         for i in 0..5 {
@@ -3068,8 +2827,8 @@ fn a_walk_to_a_creature_that_sets_off_tells_the_body_the_starts_weapon_state_onc
 }
 
 /// When a conversation's walk to a listener with no interaction radius sets off, the body shall immediately be told the
-/// weapon state of the mode the start stored: 2 (sheathe) out of combat. [StartConversationStart 0x007452A0: GetMovementMode
-/// 0x00745250 stored as the follow's int 2 at 0x007453D5; ApproachRanged 0x007AA493]
+/// weapon state of the mode the start stored: 2 (sheathe) out of combat. [StartConversationStart 0x007452A0:
+/// GetMovementMode 0x00745250 stored as the follow's int 2 at 0x007453D5; ApproachRanged 0x007AA493]
 #[test]
 fn a_conversations_walk_to_a_listener_tells_the_body_the_starts_weapon_state() {
     let (mut w, c, _) = talker(Vec3::new(8.0, 0.0, 0.0), 0.0, Vec3::ZERO);
@@ -3096,7 +2855,7 @@ fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
         searching(&w, c).is_none() && use_walk(&w, c).is_none(),
         "no search, no walk"
     );
-    w.advance_step(&crate::game::NoTables);
+    w.advance_step(&NoTables);
     let all = events(&mut w);
     assert!(all.iter().all(|e| e.1 != EVENT_TYPE_USE), "no EVENT_TYPE_USE");
     let ended: Vec<_> = all
@@ -3123,10 +2882,7 @@ fn dead_since() -> Vec<(i32, i32)> {
 fn in_another_area() -> Vec<(i32, i32)> {
     let (mut w, c, p) = use_fixture(ObjectType::Creature, Vec3::new(3.0, 0.0, 0.0), |t| use_of(t, 0.0));
     w.place_mut(p).unwrap().area += 1;
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
     ended(&mut w, c)
 }
@@ -3198,11 +2954,6 @@ fn stands() -> Vec<(i32, i32)> {
     ended(&mut w, c)
 }
 
-/// A later run of a move to a door in reach, its spot asked again and none found.
-fn door_in_reach() -> Vec<(i32, i32)> {
-    in_reach_later(true)
-}
-
 /// A later run of a move to a placeable within 1.0 of the walker, its spot due again and none to find; a door's or not.
 fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
@@ -3229,10 +2980,7 @@ fn placeable_without_a_spot() -> Vec<(i32, i32)> {
 /// A use of a dead object of `kind`.
 fn dead_target(kind: ObjectType) -> Vec<(i32, i32)> {
     let (mut w, c, _) = using(kind, Vec3::new(3.0, 0.0, 0.0));
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
     assert!(
         searching(&w, c).is_none() && use_walk(&w, c).is_none(),
@@ -3246,78 +2994,24 @@ fn dead_target(kind: ObjectType) -> Vec<(i32, i32)> {
 /// 0x007AA5D3..0x007AA5DC, 0x007AA875, 0x007AA713, 0x007AA96E, 0x007AAA25..0x007AAA44; ApproachTargetValid 0x007A59C0]
 #[test]
 fn a_refused_melee_approach_to_an_object_ends_its_command_with_its_result() {
+    use crate::game::swing::NO_SPACE;
     // (case, the walk refused, the command's type and result)
+    #[rustfmt::skip]
     let cases: [(&str, &dyn Fn() -> Vec<(i32, i32)>, (i32, i32)); 15] = [
-        (
-            "an item, health -1",
-            &|| dead_target(ObjectType::Item),
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "a trigger, health -1",
-            &|| dead_target(ObjectType::Trigger),
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "a store, health -1",
-            &|| dead_target(ObjectType::Store),
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "a placeable at health 0",
-            &|| dead_target(ObjectType::Placeable),
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "a target in another area",
-            &in_another_area,
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "a target dead since the walk began",
-            &dead_since,
-            (USE_OBJECT, TARGET_DESTROYED),
-        ),
-        (
-            "movement disabled at a later run",
-            &movement_disabled_later,
-            (USE_OBJECT, TURN_DISABLED),
-        ),
-        (
-            "no spot at the first run",
-            &no_spot_first,
-            (USE_OBJECT, crate::game::swing::NO_SPACE),
-        ),
-        (
-            "a placeable whose own spot is none",
-            &placeable_without_a_spot,
-            (USE_OBJECT, crate::game::swing::NO_SPACE),
-        ),
-        (
-            "no spot when it is asked again",
-            &no_spot_again,
-            (USE_OBJECT, crate::game::swing::NO_SPACE),
-        ),
-        (
-            "no spot for a target moved",
-            &moved_no_spot,
-            (USE_OBJECT, crate::game::swing::NO_SPACE),
-        ),
-        (
-            "a door in reach, asked again, none",
-            &door_in_reach,
-            (MOVE_TO_OBJECT, crate::game::swing::NO_SPACE),
-        ),
-        (
-            "a move's countdown run out",
-            &|| out_of_time(false),
-            (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT),
-        ),
-        (
-            "run out as it takes a new spot",
-            &|| out_of_time(true),
-            (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT),
-        ),
+        ("an item, health -1", &|| dead_target(ObjectType::Item), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a trigger, health -1", &|| dead_target(ObjectType::Trigger), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a store, health -1", &|| dead_target(ObjectType::Store), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a placeable at health 0", &|| dead_target(ObjectType::Placeable), (USE_OBJECT, TARGET_DESTROYED)),
+        ("a target in another area", &in_another_area, (USE_OBJECT, TARGET_DESTROYED)),
+        ("a target dead since the walk began", &dead_since, (USE_OBJECT, TARGET_DESTROYED)),
+        ("movement disabled at a later run", &movement_disabled_later, (USE_OBJECT, TURN_DISABLED)),
+        ("no spot at the first run", &no_spot_first, (USE_OBJECT, NO_SPACE)),
+        ("a placeable whose own spot is none", &placeable_without_a_spot, (USE_OBJECT, NO_SPACE)),
+        ("no spot when it is asked again", &no_spot_again, (USE_OBJECT, NO_SPACE)),
+        ("no spot for a target moved", &moved_no_spot, (USE_OBJECT, NO_SPACE)),
+        ("a door in reach, asked again, none", &|| in_reach_later(true), (MOVE_TO_OBJECT, NO_SPACE)),
+        ("a move's countdown run out", &|| out_of_time(false), (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT)),
+        ("run out as it takes a new spot", &|| out_of_time(true), (MOVE_TO_OBJECT, crate::game::approach::TIMEOUT)),
         ("a walker that stands", &stands, (USE_OBJECT, INVALID_PATH)),
     ];
     for (case, refused, result) in cases {
@@ -3342,10 +3036,7 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
         if combat {
             into_combat(&mut w, c);
         }
-        let mut host = Bare {
-            spot: Some(Vec2::new(2.0, 0.0)),
-            ..Bare::default()
-        };
+        let mut host = spot_body();
         let mut grid = open_ground();
         step_on(&mut w, &mut host, c, 0.0, &mut grid);
         assert_eq!(host.weapon_modes, [mode], "{case}");
@@ -3369,10 +3060,7 @@ fn a_melee_approach_that_sets_off_tells_the_body_its_weapon_state_once() {
         flags: crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED,
         ..EffectData::default()
     });
-    let mut host = Bare {
-        spot: Some(Vec2::new(2.0, 0.0)),
-        ..Bare::default()
-    };
+    let mut host = spot_body();
     step_on(&mut w, &mut host, c, 0.0, &mut open_ground());
     assert!(w.orders(c).unwrap().current.is_some(), "the command goes on");
     assert!(searching(&w, c).is_some() || use_walk(&w, c).is_some(), "its walk");

@@ -260,14 +260,10 @@ fn a_one_shot_plays_once_for_its_step_length_and_ends_with_success() {
 #[test]
 fn a_play_with_play_next_times_its_first_clip_by_its_own_length() {
     // (case, the ints, the next row, when it is played)
+    #[rustfmt::skip]
     let cases: [(&str, Vec<i32>, i32, f32); 2] = [
         ("play next", vec![KNEEL, 1, 1, 1], PRAY, 0.6),
-        (
-            "an explicit next that is its TransitionTo",
-            vec![KNEEL, 1, 0, 1, PRAY, 0],
-            PRAY,
-            0.6,
-        ),
+        ("an explicit next that is its TransitionTo", vec![KNEEL, 1, 0, 1, PRAY, 0], PRAY, 0.6),
     ];
     for (case, ints, next, at) in cases {
         let (mut s, c) = player();
@@ -339,6 +335,7 @@ fn a_loop_asked_below_zero_times_ends_as_looping_and_goes_on_playing() {
 fn a_play_with_play_next_plays_its_transitions_in_order() {
     // (case, row, loops, the plays as (row, blend, looping, at), the seconds it ends at)
     type Case = (&'static str, i32, i32, Vec<(i32, Blend, bool, f32)>, f32);
+    #[rustfmt::skip]
     let cases: [Case; 2] = [
         (
             "an enter, its loop twice and the loop's exit",
@@ -351,13 +348,8 @@ fn a_play_with_play_next_plays_its_transitions_in_order() {
             ],
             2.0,
         ),
-        (
-            "a loop once and its exit",
-            PRAY,
-            1,
-            vec![(PRAY, Blend::DEFAULT, true, 0.0), (RISE, Blend::ExitClip, false, 0.5)],
-            0.9,
-        ),
+        ("a loop once and its exit", PRAY, 1,
+            vec![(PRAY, Blend::DEFAULT, true, 0.0), (RISE, Blend::ExitClip, false, 0.5)], 0.9),
     ];
     for (case, row, loops, plays, ended) in cases {
         let (mut s, c) = player();
@@ -402,39 +394,16 @@ fn a_plays_first_clip_fades_in_by_its_blend() {
 fn a_next_clip_with_a_lead_begins_the_lead_before_the_clips_end() {
     // (case, the ints, the plays as (row, blend, at), the seconds it ends at)
     type Case = (&'static str, Vec<i32>, Vec<(i32, Blend, f32)>, f32);
+    #[rustfmt::skip]
     let cases: [Case; 4] = [
-        (
-            "an explicit next is given a lead of 100 ms",
-            vec![WAVE, 1, 0, 1, RISE, 0],
-            vec![(WAVE, Blend::DEFAULT, 0.0), (RISE, Blend::Rate(10.0), 0.9)],
-            1.2,
-        ),
-        (
-            "an explicit next's own lead of 400 ms",
-            vec![WAVE, 1, 0, 1, RISE, 400],
-            vec![(WAVE, Blend::DEFAULT, 0.0), (RISE, Blend::Rate(2.5), 0.6)],
-            0.9,
-        ),
-        (
-            "play next with a lead: the next clip runs whole",
-            vec![KNEEL, 1, 1, 1, 0, 400],
-            vec![
-                (KNEEL, Blend::DEFAULT, 0.0),
-                (PRAY, Blend::Rate(2.5), 0.2),
-                (RISE, Blend::ExitClip, 0.7),
-            ],
-            1.1,
-        ),
-        (
-            "an explicit next that is its TransitionTo keeps no lead",
-            vec![KNEEL, 1, 0, 1, PRAY, 0],
-            vec![
-                (KNEEL, Blend::DEFAULT, 0.0),
-                (PRAY, Blend::TRANSITION, 0.6),
-                (RISE, Blend::ExitClip, 1.1),
-            ],
-            1.5,
-        ),
+        ("an explicit next is given a lead of 100 ms", vec![WAVE, 1, 0, 1, RISE, 0],
+            vec![(WAVE, Blend::DEFAULT, 0.0), (RISE, Blend::Rate(10.0), 0.9)], 1.2),
+        ("an explicit next's own lead of 400 ms", vec![WAVE, 1, 0, 1, RISE, 400],
+            vec![(WAVE, Blend::DEFAULT, 0.0), (RISE, Blend::Rate(2.5), 0.6)], 0.9),
+        ("play next with a lead: the next clip runs whole", vec![KNEEL, 1, 1, 1, 0, 400],
+            vec![(KNEEL, Blend::DEFAULT, 0.0), (PRAY, Blend::Rate(2.5), 0.2), (RISE, Blend::ExitClip, 0.7)], 1.1),
+        ("an explicit next that is its TransitionTo keeps no lead", vec![KNEEL, 1, 0, 1, PRAY, 0],
+            vec![(KNEEL, Blend::DEFAULT, 0.0), (PRAY, Blend::TRANSITION, 0.6), (RISE, Blend::ExitClip, 1.1)], 1.5),
     ];
     for (case, ints, plays, ended) in cases {
         let (mut s, c) = player();
@@ -483,15 +452,10 @@ fn a_one_shot_with_play_next_and_no_next_row_fails_with_invalid_data_after_it() 
 #[test]
 fn a_play_of_a_clip_the_creature_lacks_ends_at_the_next_step() {
     // (case, row, loops, the result, the row played looping, if any)
+    #[rustfmt::skip]
     const CASES: [(&str, i32, i32, i32, Option<i32>); 2] = [
         ("a one-shot", NO_CLIP, 1, SUCCESSFUL, None),
-        (
-            "a loop asked below 0 times",
-            NO_CLIP_LOOP,
-            -1,
-            LOOPING,
-            Some(NO_CLIP_LOOP),
-        ),
+        ("a loop asked below 0 times", NO_CLIP_LOOP, -1, LOOPING, Some(NO_CLIP_LOOP)),
     ];
     for (case, row, loops, result, looping) in CASES {
         let (mut s, c) = player();
@@ -697,24 +661,15 @@ fn bench_stage_over(data: &'static (dyn Data + Sync)) -> (Stage, u32, u32) {
 
 /// The two sync tables and the animation table's rows of the bench's interactions.
 fn bench_tables() -> TableRows {
+    let creatures = crate::tables::synccreatureanimations::ID;
     let mut table = TableRows::default()
         .int(crate::tables::syncplaceableanimations::ID, "Enter", SIT, SIT_DOWN)
         .int(crate::tables::syncplaceableanimations::ID, "Pose1", SIT, SITTING)
         .int(crate::tables::syncplaceableanimations::ID, "Pose2", SIT, SLUMP)
         .int(crate::tables::syncplaceableanimations::ID, "Exit", SIT, GET_UP)
         .int(crate::tables::syncplaceableanimations::ID, "Enter", LEAN, LEAN_IN)
-        .int(
-            crate::tables::synccreatureanimations::ID,
-            "Enter",
-            EMBRACE,
-            EMBRACE_GIVEN,
-        )
-        .int(
-            crate::tables::synccreatureanimations::ID,
-            "EnterSync",
-            EMBRACE,
-            EMBRACE_TAKEN,
-        )
+        .int(creatures, "Enter", EMBRACE, EMBRACE_GIVEN)
+        .int(creatures, "EnterSync", EMBRACE, EMBRACE_TAKEN)
         .int(crate::tables::anim_base::ID, "Type", SITTING, TYPE_LOOPS)
         .int(crate::tables::anim_base::ID, "Type", SLUMP, TYPE_LOOPS);
     for (row, name) in [
@@ -985,55 +940,18 @@ fn near(a: Vec3, b: Vec3) -> bool {
 fn an_interaction_with_a_placing_row_walks_to_its_spot() {
     // (case, Distance, AngleTarg, the partner's place, its orientation, the spot)
     type Case = (&'static str, f32, f32, Vec3, Vec3, Vec3);
+    #[rustfmt::skip]
     let cases: [Case; 6] = [
-        (
-            "Distance along the orientation",
-            1.37,
-            0.0,
-            Vec3::new(10.0, 20.0, 1.0),
-            Vec3::Y,
-            Vec3::new(10.0, 21.37, 1.0),
-        ),
-        (
-            "AngleTarg 90 turns it clockwise",
-            2.0,
-            90.0,
-            Vec3::ZERO,
-            Vec3::Y,
-            Vec3::new(2.0, 0.0, 0.0),
-        ),
-        (
-            "AngleTarg -90 turns it counter-clockwise",
-            2.0,
-            -90.0,
-            Vec3::new(1.0, 1.0, 0.0),
-            Vec3::Y,
-            Vec3::new(-1.0, 1.0, 0.0),
-        ),
-        (
-            "a tilted orientation lifts the spot",
-            2.0,
-            90.0,
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::new(0.0, 0.6, 0.8),
-            Vec3::new(1.2, 0.0, 6.6),
-        ),
-        (
-            "one tilted down lowers it",
-            2.0,
-            0.0,
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::new(0.0, 0.6, -0.8),
-            Vec3::new(0.0, 1.2, 3.4),
-        ),
-        (
-            "an orientation of length 2 doubles it",
-            1.5,
-            0.0,
-            Vec3::new(3.0, 4.0, 0.0),
-            Vec3::new(0.0, 2.0, 0.0),
-            Vec3::new(3.0, 7.0, 0.0),
-        ),
+        ("Distance along the orientation", 1.37, 0.0, Vec3::new(10.0, 20.0, 1.0), Vec3::Y, Vec3::new(10.0, 21.37, 1.0)),
+        ("AngleTarg 90 turns it clockwise", 2.0, 90.0, Vec3::ZERO, Vec3::Y, Vec3::new(2.0, 0.0, 0.0)),
+        ("AngleTarg -90 turns it counter-clockwise", 2.0, -90.0, Vec3::new(1.0, 1.0, 0.0), Vec3::Y,
+            Vec3::new(-1.0, 1.0, 0.0)),
+        ("a tilted orientation lifts the spot", 2.0, 90.0, Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.6, 0.8),
+            Vec3::new(1.2, 0.0, 6.6)),
+        ("one tilted down lowers it", 2.0, 0.0, Vec3::new(0.0, 0.0, 5.0), Vec3::new(0.0, 0.6, -0.8),
+            Vec3::new(0.0, 1.2, 3.4)),
+        ("an orientation of length 2 doubles it", 1.5, 0.0, Vec3::new(3.0, 4.0, 0.0), Vec3::new(0.0, 2.0, 0.0),
+            Vec3::new(3.0, 7.0, 0.0)),
     ];
     let far = Vec3::new(30.0, -40.0, 0.0);
     for (case, distance, targ, at, facing, spot) in cases {
@@ -1059,42 +977,13 @@ fn an_interaction_with_a_placing_row_walks_to_its_spot() {
 fn an_interaction_with_a_placing_row_turns_to_its_facing_after_the_walk() {
     // (case, AngleATK, AngleTarg, the orientation, the way turned to)
     type Case = (&'static str, f32, f32, Vec3, Vec3);
+    #[rustfmt::skip]
     let cases: [Case; 5] = [
-        (
-            "AngleATK 0 faces against the orientation",
-            0.0,
-            0.0,
-            Vec3::Y,
-            Vec3::new(0.0, -1.0, 0.0),
-        ),
-        (
-            "AngleATK 90 a quarter turn from it",
-            90.0,
-            90.0,
-            Vec3::Y,
-            Vec3::new(-1.0, 0.0, 0.0),
-        ),
-        (
-            "AngleTarg turns only the spot",
-            90.0,
-            0.0,
-            Vec3::Y,
-            Vec3::new(-1.0, 0.0, 0.0),
-        ),
-        (
-            "its length kept, its z dropped",
-            90.0,
-            0.0,
-            Vec3::new(0.0, 2.0, 0.5),
-            Vec3::new(-2.0, 0.0, 0.0),
-        ),
-        (
-            "a tilted orientation on the ground",
-            0.0,
-            0.0,
-            Vec3::new(0.0, 0.6, 0.8),
-            Vec3::new(0.0, -0.6, 0.0),
-        ),
+        ("AngleATK 0 faces against the orientation", 0.0, 0.0, Vec3::Y, Vec3::new(0.0, -1.0, 0.0)),
+        ("AngleATK 90 a quarter turn from it", 90.0, 90.0, Vec3::Y, Vec3::new(-1.0, 0.0, 0.0)),
+        ("AngleTarg turns only the spot", 90.0, 0.0, Vec3::Y, Vec3::new(-1.0, 0.0, 0.0)),
+        ("its length kept, its z dropped", 90.0, 0.0, Vec3::new(0.0, 2.0, 0.5), Vec3::new(-2.0, 0.0, 0.0)),
+        ("a tilted orientation on the ground", 0.0, 0.0, Vec3::new(0.0, 0.6, 0.8), Vec3::new(0.0, -0.6, 0.0)),
     ];
     for (case, atk, targ, facing, way) in cases {
         let data = placing(PLACED, 1.0, atk, targ);
@@ -1130,63 +1019,18 @@ fn an_interactions_start_walks_turns_or_stays_by_its_partner_and_spot() {
     // The spot is (0, 1, 0).
     // (case, the partner's kind, the row asked, the creature's place, the skip flag, where it goes)
     type Case = (&'static str, ObjectType, i32, Vec3, bool, Goes);
+    #[rustfmt::skip]
     let cases: [Case; 7] = [
-        (
-            "bSkipReposition, however far",
-            ObjectType::Placeable,
-            PLACED,
-            Vec3::new(30.0, -40.0, 0.0),
-            true,
-            Goes::Stays,
-        ),
-        (
-            "at its PersonalSpace of the spot, high above",
-            ObjectType::Placeable,
-            PLACED,
-            Vec3::new(0.0, 1.5, 30.0),
-            false,
-            Goes::Stays,
-        ),
-        (
-            "within it",
-            ObjectType::Placeable,
-            PLACED,
-            Vec3::new(0.0, 1.3, 0.0),
-            false,
-            Goes::Stays,
-        ),
-        (
-            "beyond it",
-            ObjectType::Placeable,
-            PLACED,
-            Vec3::new(0.0, 1.6, 0.0),
-            false,
-            Goes::ToTheSpot,
-        ),
-        (
-            "a creature partner, its row placing",
-            ObjectType::Creature,
-            PLACED,
-            Vec3::new(5.0, 5.0, 0.0),
-            false,
-            Goes::UpToThePartner,
-        ),
-        (
-            "a placeable whose row has Percentage 0",
-            ObjectType::Placeable,
-            0,
-            Vec3::new(5.0, 5.0, 0.0),
-            false,
-            Goes::UpToThePartner,
-        ),
-        (
-            "a placeable with no row",
-            ObjectType::Placeable,
-            7,
-            Vec3::new(5.0, 5.0, 0.0),
-            false,
-            Goes::UpToThePartner,
-        ),
+        ("bSkipReposition, however far", ObjectType::Placeable, PLACED, Vec3::new(30.0, -40.0, 0.0), true, Goes::Stays),
+        ("at its PersonalSpace of the spot, high above", ObjectType::Placeable, PLACED, Vec3::new(0.0, 1.5, 30.0),
+            false, Goes::Stays),
+        ("within it", ObjectType::Placeable, PLACED, Vec3::new(0.0, 1.3, 0.0), false, Goes::Stays),
+        ("beyond it", ObjectType::Placeable, PLACED, Vec3::new(0.0, 1.6, 0.0), false, Goes::ToTheSpot),
+        ("a creature partner, its row placing", ObjectType::Creature, PLACED, Vec3::new(5.0, 5.0, 0.0), false,
+            Goes::UpToThePartner),
+        ("a placeable whose row has Percentage 0", ObjectType::Placeable, 0, Vec3::new(5.0, 5.0, 0.0), false,
+            Goes::UpToThePartner),
+        ("a placeable with no row", ObjectType::Placeable, 7, Vec3::new(5.0, 5.0, 0.0), false, Goes::UpToThePartner),
     ];
     let data = placing(PLACED, 1.0, 0.0, 0.0).float(crate::tables::syncplaceableanimations::ID, "Percentage", 0, 0.0);
     for (case, kind, id, me, skip, goes) in cases {
@@ -1213,12 +1057,9 @@ fn an_interactions_start_walks_turns_or_stays_by_its_partner_and_spot() {
 fn the_turn_to_the_partner_is_the_unit_way_to_it() {
     let here = Vec3::new(1.0, 1.0, 2.0);
     // (case, the partner's place, the way)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a partner off on the ground",
-            Vec3::new(4.0, 5.0, 2.0),
-            Vec3::new(0.6, 0.8, 0.0),
-        ),
+        ("a partner off on the ground", Vec3::new(4.0, 5.0, 2.0), Vec3::new(0.6, 0.8, 0.0)),
         ("a partner where it stands", here, Vec3::X),
     ];
     for (case, goal, way) in cases {
@@ -1233,52 +1074,18 @@ fn the_turn_to_the_partner_is_the_unit_way_to_it() {
 fn an_interaction_plays_its_phases_in_order_for_their_times() {
     // (case, pose, loops, bPlayExit, the rows played, the result)
     type Case = (&'static str, i32, i32, bool, &'static [i32], i32);
+    #[rustfmt::skip]
     const CASES: [Case; 10] = [
-        (
-            "enter, pose, exit",
-            1,
-            4,
-            true,
-            &[SIT_DOWN, SITTING, GET_UP],
-            SUCCESSFUL,
-        ),
-        (
-            "no exit asked: enter and pose",
-            1,
-            3,
-            false,
-            &[SIT_DOWN, SITTING],
-            SUCCESSFUL,
-        ),
+        ("enter, pose, exit", 1, 4, true, &[SIT_DOWN, SITTING, GET_UP], SUCCESSFUL),
+        ("no exit asked: enter and pose", 1, 3, false, &[SIT_DOWN, SITTING], SUCCESSFUL),
         ("no loops: enter and exit", 1, 0, true, &[SIT_DOWN, GET_UP], SUCCESSFUL),
-        (
-            "no loops and no exit: the enter alone",
-            1,
-            0,
-            false,
-            &[SIT_DOWN],
-            SUCCESSFUL,
-        ),
+        ("no loops and no exit: the enter alone", 1, 0, false, &[SIT_DOWN], SUCCESSFUL),
         ("no pose is no loops", 0, 3, true, &[SIT_DOWN, GET_UP], SUCCESSFUL),
         ("a pose below 1 with no exit", -1, 2, false, &[SIT_DOWN], SUCCESSFUL),
         ("pose 2", 2, 1, false, &[SIT_DOWN, SLUMP], SUCCESSFUL),
-        (
-            "loops below 0 hold the pose, the exit never played",
-            1,
-            -1,
-            true,
-            &[SIT_DOWN, SITTING],
-            LOOPING,
-        ),
+        ("loops below 0 hold the pose, the exit never played", 1, -1, true, &[SIT_DOWN, SITTING], LOOPING),
         ("held with no exit asked", 1, -1, false, &[SIT_DOWN, SITTING], LOOPING),
-        (
-            "no pose and loops below 0 end looping after the enter",
-            0,
-            -1,
-            true,
-            &[SIT_DOWN],
-            LOOPING,
-        ),
+        ("no pose and loops below 0 end looping after the enter", 0, -1, true, &[SIT_DOWN], LOOPING),
     ];
     for (case, pose, loops, exit, played, result) in CASES {
         let (mut s, c, bench) = bench_stage();
@@ -1323,34 +1130,14 @@ fn an_interaction_changed_under_way_takes_the_change_at_its_next_run() {
         asks: (i32, i32, i32, bool),
     }
     // (case, the change, the rows played, the result)
+    #[rustfmt::skip]
     let cases: [(&str, Change, &[i32], i32); 3] = [
-        (
-            "another id starts at its Enter",
-            Change {
-                after: SITTING,
-                asks: (LEAN, 1, 0, false),
-            },
-            &[SIT_DOWN, SITTING, LEAN_IN],
-            SUCCESSFUL,
-        ),
-        (
-            "another pose in the pose phase plays it",
-            Change {
-                after: SITTING,
-                asks: (SIT, 2, 4, false),
-            },
-            &[SIT_DOWN, SITTING, SLUMP],
-            SUCCESSFUL,
-        ),
-        (
-            "loops made below 0 hold the pose",
-            Change {
-                after: SITTING,
-                asks: (SIT, 1, -1, true),
-            },
-            &[SIT_DOWN, SITTING],
-            LOOPING,
-        ),
+        ("another id starts at its Enter", Change { after: SITTING, asks: (LEAN, 1, 0, false) },
+            &[SIT_DOWN, SITTING, LEAN_IN], SUCCESSFUL),
+        ("another pose in the pose phase plays it", Change { after: SITTING, asks: (SIT, 2, 4, false) },
+            &[SIT_DOWN, SITTING, SLUMP], SUCCESSFUL),
+        ("loops made below 0 hold the pose", Change { after: SITTING, asks: (SIT, 1, -1, true) }, &[SIT_DOWN, SITTING],
+            LOOPING),
     ];
     for (case, change, played, result) in cases {
         let (mut s, c, bench) = bench_stage();
@@ -1375,19 +1162,10 @@ fn an_interaction_changed_under_way_takes_the_change_at_its_next_run() {
 #[test]
 fn an_interaction_with_no_clip_or_no_partner_fails() {
     // (case, the interaction, the partner destroyed after so many frames, the result)
+    #[rustfmt::skip]
     const CASES: [(&str, i32, Option<usize>, i32); 2] = [
-        (
-            "an interaction the tables have no clip for",
-            UNKNOWN,
-            None,
-            INVALID_DATA,
-        ),
-        (
-            "the partner destroyed while a phase plays",
-            SIT,
-            Some(3),
-            TARGET_DESTROYED,
-        ),
+        ("an interaction the tables have no clip for", UNKNOWN, None, INVALID_DATA),
+        ("the partner destroyed while a phase plays", SIT, Some(3), TARGET_DESTROYED),
     ];
     for (case, id, destroyed, result) in CASES {
         let (mut s, c, bench) = bench_stage();
@@ -1490,161 +1268,26 @@ const CELLS: Tables = Tables {
 fn a_phases_clip_is_its_sides_cell_of_the_row() {
     // (case, table, first side, phase, row, pose, the clip)
     type Case = (&'static str, i32, bool, u8, i32, i32, i32);
+    #[rustfmt::skip]
     const CASES: [Case; 18] = [
-        (
-            "Enter",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            ENTER,
-            5,
-            1,
-            10,
-        ),
-        (
-            "EnterSync",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            ENTER,
-            5,
-            1,
-            11,
-        ),
-        (
-            "Pose2",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            2,
-            22,
-        ),
-        (
-            "PoseSync2",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            POSE,
-            5,
-            2,
-            32,
-        ),
-        (
-            "the first side never reads PoseSync",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            7,
-            0,
-        ),
-        (
-            "the other side never reads Pose",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            POSE,
-            5,
-            1,
-            0,
-        ),
-        (
-            "Pose0, no range check",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            0,
-            20,
-        ),
-        (
-            "Pose4",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            4,
-            24,
-        ),
-        (
-            "Pose-1",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            -1,
-            29,
-        ),
-        (
-            "PoseSync0",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            POSE,
-            5,
-            0,
-            30,
-        ),
-        (
-            "a pose with no column",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            3,
-            0,
-        ),
-        (
-            "another pose with no column",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            POSE,
-            5,
-            9,
-            0,
-        ),
+        ("Enter", crate::tables::syncplaceableanimations::ID, true, ENTER, 5, 1, 10),
+        ("EnterSync", crate::tables::synccreatureanimations::ID, false, ENTER, 5, 1, 11),
+        ("Pose2", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 2, 22),
+        ("PoseSync2", crate::tables::synccreatureanimations::ID, false, POSE, 5, 2, 32),
+        ("the first side never reads PoseSync", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 7, 0),
+        ("the other side never reads Pose", crate::tables::synccreatureanimations::ID, false, POSE, 5, 1, 0),
+        ("Pose0, no range check", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 0, 20),
+        ("Pose4", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 4, 24),
+        ("Pose-1", crate::tables::syncplaceableanimations::ID, true, POSE, 5, -1, 29),
+        ("PoseSync0", crate::tables::synccreatureanimations::ID, false, POSE, 5, 0, 30),
+        ("a pose with no column", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 3, 0),
+        ("another pose with no column", crate::tables::syncplaceableanimations::ID, true, POSE, 5, 9, 0),
         ("Exit", crate::tables::syncplaceableanimations::ID, true, EXIT, 5, 0, 40),
-        (
-            "ExitSync",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            EXIT,
-            5,
-            1,
-            41,
-        ),
-        (
-            "a row the table lacks",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            EXIT,
-            6,
-            0,
-            0,
-        ),
-        (
-            "row 0",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            ENTER,
-            0,
-            0,
-            0,
-        ),
-        (
-            "a phase past Exit",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            3,
-            5,
-            1,
-            0,
-        ),
-        (
-            "a phase far past Exit",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            255,
-            5,
-            1,
-            0,
-        ),
+        ("ExitSync", crate::tables::synccreatureanimations::ID, false, EXIT, 5, 1, 41),
+        ("a row the table lacks", crate::tables::syncplaceableanimations::ID, true, EXIT, 6, 0, 0),
+        ("row 0", crate::tables::syncplaceableanimations::ID, true, ENTER, 0, 0, 0),
+        ("a phase past Exit", crate::tables::syncplaceableanimations::ID, true, 3, 5, 1, 0),
+        ("a phase far past Exit", crate::tables::synccreatureanimations::ID, false, 255, 5, 1, 0),
     ];
     for (case, table, first, phase, row, pose, clip) in CASES {
         assert_eq!(clip_of(&CELLS, table, first, phase, row, pose), clip, "{case}");
@@ -1656,19 +1299,10 @@ fn a_phases_clip_is_its_sides_cell_of_the_row() {
 #[test]
 fn an_interactions_readied_clips_are_its_sides_cells() {
     // (case, table, first side, the rows)
+    #[rustfmt::skip]
     const CASES: [(&str, i32, bool, &[i32]); 2] = [
-        (
-            "the first side, Pose0 and Pose4 left",
-            crate::tables::syncplaceableanimations::ID,
-            true,
-            &[10, 21, 22, 40],
-        ),
-        (
-            "the other side",
-            crate::tables::synccreatureanimations::ID,
-            false,
-            &[11, 32, 41],
-        ),
+        ("the first side, Pose0 and Pose4 left", crate::tables::syncplaceableanimations::ID, true, &[10, 21, 22, 40]),
+        ("the other side", crate::tables::synccreatureanimations::ID, false, &[11, 32, 41]),
     ];
     for (case, table, first, rows) in CASES {
         assert_eq!(clips_of(&CELLS, table, first, 5), rows, "{case}");
@@ -1728,107 +1362,21 @@ fn a_phase_plays_each_sides_cell_on_its_creature() {
     }
     // (case, a creature partner, the actor the initiator, phase, pose, the row playing, the actor's play, the
     // partner's)
-    type Case = (
-        &'static str,
-        bool,
-        bool,
-        u8,
-        i32,
-        i32,
-        Option<PhaseClip>,
-        Option<PhaseClip>,
-    );
+    #[rustfmt::skip]
+    type Case = (&'static str, bool, bool, u8, i32, i32, Option<PhaseClip>, Option<PhaseClip>);
+    #[rustfmt::skip]
     let cases: [Case; 9] = [
-        (
-            "the initiator's Enter, placed",
-            true,
-            true,
-            ENTER,
-            1,
-            0,
-            play(10, true, true),
-            play(11, false, false),
-        ),
-        (
-            "the other's Enter: the partner placed",
-            true,
-            false,
-            ENTER,
-            1,
-            0,
-            play(11, false, false),
-            play(10, true, true),
-        ),
-        (
-            "a pose is placed for neither",
-            true,
-            true,
-            POSE,
-            2,
-            0,
-            play(22, false, true),
-            play(32, false, false),
-        ),
-        (
-            "the other's Exit",
-            true,
-            false,
-            EXIT,
-            1,
-            0,
-            play(41, false, false),
-            play(40, false, true),
-        ),
-        (
-            "the other side's cell empty: no partner play",
-            true,
-            true,
-            POSE,
-            1,
-            0,
-            play(21, false, true),
-            None,
-        ),
-        (
-            "already playing its cell: neither plays",
-            true,
-            true,
-            ENTER,
-            1,
-            10,
-            None,
-            None,
-        ),
-        (
-            "a placeable partner: the first side whatever the flag",
-            false,
-            false,
-            ENTER,
-            1,
-            0,
-            play(10, true, true),
-            None,
-        ),
-        (
-            "a placeable's Exit",
-            false,
-            false,
-            EXIT,
-            1,
-            0,
-            play(40, false, true),
-            None,
-        ),
-        (
-            "a placeable partner plays what plays already",
-            false,
-            true,
-            ENTER,
-            1,
-            10,
-            play(10, true, true),
-            None,
-        ),
+        ("the initiator's Enter, placed", true, true, ENTER, 1, 0, play(10, true, true), play(11, false, false)),
+        ("the other's Enter: the partner placed", true, false, ENTER, 1, 0, play(11, false, false),
+            play(10, true, true)),
+        ("a pose is placed for neither", true, true, POSE, 2, 0, play(22, false, true), play(32, false, false)),
+        ("the other's Exit", true, false, EXIT, 1, 0, play(41, false, false), play(40, false, true)),
+        ("the other side's cell empty: no partner play", true, true, POSE, 1, 0, play(21, false, true), None),
+        ("already playing its cell: neither plays", true, true, ENTER, 1, 10, None, None),
+        ("a placeable partner: the first side whatever the flag", false, false, ENTER, 1, 0, play(10, true, true),
+            None),
+        ("a placeable's Exit", false, false, EXIT, 1, 0, play(40, false, true), None),
+        ("a placeable partner plays what plays already", false, true, ENTER, 1, 10, play(10, true, true), None),
     ];
     for (case, creature, initiator, phase, pose, playing, own, partner) in cases {
         let clips = interact_with_object_clips(&CELLS, creature, initiator, phase, 5, pose, playing).unwrap();

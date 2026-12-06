@@ -370,11 +370,11 @@ fn a_casts_impacts_wait_for_the_creatures_return_and_its_end_does_not() {
     assert_eq!(until, 3.0, "the end is not put back");
 }
 
-/// When an ability's clip loads its projectile, the use shall make it with the use's target and start it with one of the
-/// ten hooks drawn by `rand() % 10`, its attack record's result being 0; a target the load finds not active is made none,
-/// its point where the target stands, and draws no hook. [CCCreature::OnAnimEventProjectileLoad 0x006B6F60, type 0x19:
-/// the cast record moved, the attack record left; CProjectileManager::StartProjectile 0x00679B10: the cast record's hook
-/// (+0x40) is only ever 0, PickTargetHook 0x006797D0]
+/// When an ability's clip loads its projectile, the use shall make it with the use's target and start it with one of
+/// the ten hooks drawn by `rand() % 10`, its attack record's result being 0; a target the load finds not active is made
+/// none, its point where the target stands, and draws no hook. [CCCreature::OnAnimEventProjectileLoad 0x006B6F60, type
+/// 0x19: the cast record moved, the attack record left; CProjectileManager::StartProjectile 0x00679B10: the cast
+/// record's hook (+0x40) is only ever 0, PickTargetHook 0x006797D0]
 #[test]
 fn an_abilitys_projectile_draws_its_targets_hook_at_the_load() {
     use crate::game::cast::use_ability::LoadedShot;
@@ -442,7 +442,8 @@ fn a_use_whose_steps_are_over_stays_current_until_the_next_update() {
         let left = left.unwrap_or_else(|| panic!("{}: the use waits for the step's head", row.case));
         assert!(matches!(left.phase, CastPhase::Done { keep: None }), "{}", row.case);
         assert!(launched.is_none(), "{}", row.case);
-        assert_eq!(current_kind(&world, caster), Some(USE_ABILITY), "{}", row.case);
+        let current = world.orders(caster).unwrap().current.as_ref().map(|c| c.kind);
+        assert_eq!(current, Some(USE_ABILITY), "{}", row.case);
         if row.handed_back_finished {
             assert_eq!(
                 host.handed_back,

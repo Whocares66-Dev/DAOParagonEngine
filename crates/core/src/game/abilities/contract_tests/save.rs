@@ -64,8 +64,8 @@ fn a_save_writes_the_three_lists_in_order() {
 fn a_save_writes_the_unconditional_passives_alone() {
     let (w, c) = saved_creature();
     let saved = as_saved(&w, &rows(), c);
-    assert_eq!(written(&saved, ATTACK, MODIFIER), 0.0, "the conditional passive out");
-    assert_eq!(written(&saved, ARMOUR, MODIFIER), 11.0, "the unconditional ones in");
+    assert_eq!(saved.value(ATTACK, MODIFIER), 0.0, "the conditional passive out");
+    assert_eq!(saved.value(ARMOUR, MODIFIER), 11.0, "the unconditional ones in");
     assert_eq!(modifier(&w, c, ATTACK), 5.0, "the live creature as it was");
     // A health passive's swap: taken off clamps the current to the lower total, put back on at full raises it again; a
     // conditional mana passive taken off clamps mana's current.
@@ -101,15 +101,15 @@ fn a_save_writes_the_unconditional_passives_alone() {
         add_modifier(&mut w, c, MANA_STAMINA, 10.0);
         mana(&mut w, c, 50.0, 60.0);
         let saved = as_saved(&w, &swap, c);
-        assert_eq!(written(&saved, HEALTH, CURRENT), case.written_health, "{}", case.name);
+        assert_eq!(saved.value(HEALTH, CURRENT), case.written_health, "{}", case.name);
         assert_eq!(
-            written(&saved, MANA_STAMINA, MODIFIER),
+            saved.value(MANA_STAMINA, MODIFIER),
             0.0,
             "{}: the conditional passive out",
             case.name
         );
         assert_eq!(
-            written(&saved, MANA_STAMINA, CURRENT),
+            saved.value(MANA_STAMINA, CURRENT),
             50.0,
             "{}: clamped by its taking off",
             case.name

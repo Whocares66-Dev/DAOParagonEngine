@@ -264,23 +264,17 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
     s.data = Some(&crate::test_support::SWORD_SLOTS);
     s.w.script_state_mut(c).unwrap().script = "creature_core".into();
     let (first, second) = (sword(&mut s.w), sword(&mut s.w));
-    {
-        let mut f = s.functions();
+    let mut f = s.functions();
+    for (item, set) in [(first, -1), (second, 1)] {
         assert!(crate::game::items::equipment::equip(
             &mut f.game,
             c,
-            first,
+            item,
             SLOT_MAIN,
-            -1
-        ));
-        assert!(crate::game::items::equipment::equip(
-            &mut f.game,
-            c,
-            second,
-            SLOT_MAIN,
-            1
+            set
         ));
     }
+    drop(f);
     s.w.creature_data_mut(c)
         .combat
         .set_weapons_drawn(drawn, DrawnHand::Both);
@@ -424,15 +418,9 @@ fn an_owner_that_is_no_creature_switches_and_talks_to_nobody() {
     let t = crate::test_support::creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
     set_health(&mut w, t, 10.0);
     // (case, the command)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a switch",
-            CommandData {
-                kind: SWITCH_WEAPON_SETS,
-                ints: vec![1],
-                ..CommandData::default()
-            },
-        ),
+        ("a switch", CommandData { kind: SWITCH_WEAPON_SETS, ints: vec![1], ..CommandData::default() }),
         (
             "a conversation",
             CommandData {
@@ -517,13 +505,11 @@ fn dialogues(s: &mut Stage) -> Vec<(u32, EventData)> {
 #[test]
 fn a_talk_waits_one_step_then_gives_the_target_the_dialogue_event() {
     // (case, target's place, a placeable's radius and orientation)
+    #[rustfmt::skip]
     let cases: [(&str, Vec3, Option<(f32, Vec3)>); 2] = [
         ("a creature within the talk's reach", Vec3::new(1.0, 0.0, 0.0), None),
-        (
-            "a placeable whose spot is no nearer than the speaker",
-            Vec3::new(0.0, 1.0, 0.0),
-            Some((1.0, Vec3::new(0.0, -1.0, 0.0))),
-        ),
+        ("a placeable whose spot is no nearer than the speaker", Vec3::new(0.0, 1.0, 0.0),
+            Some((1.0, Vec3::new(0.0, -1.0, 0.0)))),
     ];
     for (case, at, placeable) in cases {
         let (mut s, c, t) = talk_stage(at, placeable);
@@ -617,47 +603,13 @@ fn a_talk_to_a_target_with_no_radius_follows_it_to_its_reach() {
     let new = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
     let new_radius = w.place(new).unwrap().interaction_radius;
     // (case, radius, PerSpace, target's facing, speaker's place, reach)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a new object's radius is 0",
-            new_radius,
-            0.5,
-            Vec3::Y,
-            Vec3::new(9.0, 0.0, 0.0),
-            TALK_REACH,
-        ),
-        (
-            "the default PerSpace",
-            0.0,
-            APPEARANCE_RADIUS,
-            Vec3::Y,
-            Vec3::new(9.0, 0.0, 0.0),
-            TALK_REACH,
-        ),
-        (
-            "a PerSpace of 2.5 reaches 3.5",
-            0.0,
-            2.5,
-            Vec3::Y,
-            Vec3::new(9.0, 0.0, 0.0),
-            3.5,
-        ),
-        (
-            "a target with no facing",
-            0.0,
-            0.5,
-            Vec3::ZERO,
-            Vec3::new(0.5, 0.0, 0.0),
-            TALK_REACH,
-        ),
-        (
-            "a tilted target, a speaker above",
-            0.0,
-            0.5,
-            Vec3::new(0.0, 3.0, 4.0),
-            Vec3::new(0.0, 0.0, 7.0),
-            TALK_REACH,
-        ),
+        ("a new object's radius is 0", new_radius, 0.5, Vec3::Y, Vec3::new(9.0, 0.0, 0.0), TALK_REACH),
+        ("the default PerSpace", 0.0, APPEARANCE_RADIUS, Vec3::Y, Vec3::new(9.0, 0.0, 0.0), TALK_REACH),
+        ("a PerSpace of 2.5 reaches 3.5", 0.0, 2.5, Vec3::Y, Vec3::new(9.0, 0.0, 0.0), 3.5),
+        ("a target with no facing", 0.0, 0.5, Vec3::ZERO, Vec3::new(0.5, 0.0, 0.0), TALK_REACH),
+        ("a tilted target, a speaker above", 0.0, 0.5, Vec3::new(0.0, 3.0, 4.0), Vec3::new(0.0, 0.0, 7.0), TALK_REACH),
     ];
     for (case, radius, space, facing, speaker, reach) in cases {
         assert_eq!(
@@ -675,63 +627,17 @@ fn a_talk_to_a_target_with_no_radius_follows_it_to_its_reach() {
 fn a_talk_to_a_target_with_a_radius_walks_to_its_spot_from_farther_only() {
     // (case, radius, the target's place, its facing, the speaker's place, the walk's spot or none)
     let far = Vec3::new(30.0, 30.0, 0.0);
+    #[rustfmt::skip]
     let cases = [
-        (
-            "along its facing",
-            1.0,
-            Vec3::ZERO,
-            Vec3::new(0.0, 2.0, 0.0),
-            far,
-            Some(Vec3::new(0.0, 1.5, 0.0)),
-        ),
-        (
-            "a tilted facing tilts the spot",
-            1.0,
-            Vec3::ZERO,
-            Vec3::new(0.0, 3.0, 4.0),
-            far,
-            Some(Vec3::new(0.0, 0.9, 1.2)),
-        ),
-        (
-            "no facing points along +x",
-            1.0,
-            Vec3::ZERO,
-            Vec3::ZERO,
-            far,
-            Some(Vec3::new(1.5, 0.0, 0.0)),
-        ),
-        (
-            "a radius of 2",
-            2.0,
-            Vec3::ZERO,
-            Vec3::Y,
-            Vec3::new(0.0, 20.0, 0.0),
-            Some(Vec3::new(0.0, 2.5, 0.0)),
-        ),
-        (
-            "farther in 3-D",
-            1.0,
-            Vec3::ZERO,
-            Vec3::Y,
-            Vec3::new(0.0, 0.0, 1.6),
-            Some(Vec3::new(0.0, 1.5, 0.0)),
-        ),
-        (
-            "at the spot's distance: here",
-            1.0,
-            Vec3::new(0.0, 1.5, 0.0),
-            Vec3::new(0.0, -1.0, 0.0),
-            Vec3::ZERO,
-            None,
-        ),
-        (
-            "nearer than the spot: here",
-            1.0,
-            Vec3::new(10.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            Vec3::new(10.0, 1.0, 0.0),
-            None,
-        ),
+        ("along its facing", 1.0, Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0), far, Some(Vec3::new(0.0, 1.5, 0.0))),
+        ("a tilted facing tilts the spot", 1.0, Vec3::ZERO, Vec3::new(0.0, 3.0, 4.0), far,
+            Some(Vec3::new(0.0, 0.9, 1.2))),
+        ("no facing points along +x", 1.0, Vec3::ZERO, Vec3::ZERO, far, Some(Vec3::new(1.5, 0.0, 0.0))),
+        ("a radius of 2", 2.0, Vec3::ZERO, Vec3::Y, Vec3::new(0.0, 20.0, 0.0), Some(Vec3::new(0.0, 2.5, 0.0))),
+        ("farther in 3-D", 1.0, Vec3::ZERO, Vec3::Y, Vec3::new(0.0, 0.0, 1.6), Some(Vec3::new(0.0, 1.5, 0.0))),
+        ("at the spot's distance: here", 1.0, Vec3::new(0.0, 1.5, 0.0), Vec3::new(0.0, -1.0, 0.0), Vec3::ZERO, None),
+        ("nearer than the spot: here", 1.0, Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(10.0, 1.0, 0.0), None),
     ];
     /// The speaker's PerSpace in every row.
     const SPACE: f32 = 0.5;
@@ -867,24 +773,15 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
     fn the_user(_: &mut World, _: u32, user: u32) -> u32 {
         user
     }
+    #[rustfmt::skip]
     let cases = [
         TargetRow("a live door in sight", the_door, true, Ok(true)),
         TargetRow("a live door out of sight", the_door, false, Err(FAILED)),
         TargetRow("a target gone", gone, true, Err(USE_INVALID_DATA)),
-        TargetRow(
-            "a target gone, before the sight is asked",
-            gone,
-            false,
-            Err(USE_INVALID_DATA),
-        ),
+        TargetRow("a target gone, before the sight is asked", gone, false, Err(USE_INVALID_DATA)),
         TargetRow("a dead door", a_dead_door, true, Err(USE_INVALID_DATA)),
         TargetRow("a dead door holding loot", a_dead_door_with_loot, true, Ok(true)),
-        TargetRow(
-            "a dead creature holding items",
-            a_corpse_holding_items,
-            true,
-            Err(USE_INVALID_DATA),
-        ),
+        TargetRow("a dead creature holding items", a_corpse_holding_items, true, Err(USE_INVALID_DATA)),
         TargetRow("a live creature out of sight", a_creature, false, Err(FAILED)),
         TargetRow("a live creature in sight", a_creature, true, Ok(false)),
         TargetRow("the user itself", the_user, true, Ok(false)),
@@ -933,27 +830,13 @@ fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
 #[test]
 fn a_use_queues_use_to_the_placeable_saying_which_side_the_user_is_on() {
     // (case, the door's orientation, the user's place, int 0); the door stands at (0, 1, 0).
+    #[rustfmt::skip]
     let cases = [
-        (
-            "beyond a door facing +y: in front",
-            Vec3::Y,
-            Vec3::new(0.0, 3.0, 0.0),
-            1,
-        ),
+        ("beyond a door facing +y: in front", Vec3::Y, Vec3::new(0.0, 3.0, 0.0), 1),
         ("short of a door facing +y: behind", Vec3::Y, Vec3::ZERO, 0),
-        (
-            "below a door tilted up: in front in 3-D",
-            Vec3::new(0.0, 0.1, 1.0),
-            Vec3::new(0.0, 0.0, 1.0),
-            1,
-        ),
+        ("below a door tilted up: in front in 3-D", Vec3::new(0.0, 0.1, 1.0), Vec3::new(0.0, 0.0, 1.0), 1),
         ("a door with no orientation: the dot is 0", Vec3::ZERO, Vec3::ZERO, 1),
-        (
-            "on the door's place: the way is +x",
-            Vec3::new(-1.0, 0.0, 0.0),
-            Vec3::new(0.0, 1.0, 0.0),
-            0,
-        ),
+        ("on the door's place: the way is +x", Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0), 0),
     ];
     for (case, orientation, at, front) in cases {
         let (mut w, door, user) = door_and_user();
@@ -1288,48 +1171,14 @@ struct EndRow(&'static str, bool, bool, Ended, usize, bool);
 /// CSCommandHandler::End 0x00742190]
 #[test]
 fn an_attacks_end_pauses_a_ranged_attacker_that_did_not_succeed() {
+    #[rustfmt::skip]
     const CASES: [EndRow; 6] = [
-        EndRow(
-            "a cleared ranged attacker plays its pause",
-            true,
-            true,
-            Ended::Cleared,
-            1,
-            false,
-        ),
-        EndRow(
-            "a ranged attacker's failure plays its pause",
-            true,
-            true,
-            Ended::Failed,
-            1,
-            false,
-        ),
-        EndRow(
-            "no ranged weapon without the tables, no pause",
-            true,
-            false,
-            Ended::Failed,
-            0,
-            false,
-        ),
-        EndRow(
-            "a ranged attacker's success plays no pause",
-            true,
-            true,
-            Ended::Succeeded,
-            0,
-            false,
-        ),
+        EndRow("a cleared ranged attacker plays its pause", true, true, Ended::Cleared, 1, false),
+        EndRow("a ranged attacker's failure plays its pause", true, true, Ended::Failed, 1, false),
+        EndRow("no ranged weapon without the tables, no pause", true, false, Ended::Failed, 0, false),
+        EndRow("a ranged attacker's success plays no pause", true, true, Ended::Succeeded, 0, false),
         EndRow("a melee attacker cleared stands", false, true, Ended::Cleared, 0, false),
-        EndRow(
-            "a use that took over has the path let go",
-            true,
-            true,
-            Ended::UseTookOver,
-            0,
-            true,
-        ),
+        EndRow("a use that took over has the path let go", true, true, Ended::UseTookOver, 0, true),
     ];
     for EndRow(case, bow, tables, ended, paused, dropped) in CASES {
         let (asked, path_gone) = attack_ended(bow, tables, ended);

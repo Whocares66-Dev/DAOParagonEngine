@@ -11,6 +11,7 @@ use crate::game::abilities::gate::{
 use crate::game::combat::ability::{DISABLED, disabled_mask};
 use crate::game::effects::{FLAG_DISABLE_COMBAT, FLAG_DISABLE_INPUT};
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
+use crate::game::party::item_abilities::has_ability_source;
 
 // The part's own fixtures, imported by start.rs and conjure.rs.
 
@@ -177,7 +178,7 @@ fn the_gate_answers_the_first_failing_test_in_its_order() {
         }
         in_modes(&mut w, c, &on);
         if row.effect {
-            flags(&mut w, c, FLAG_DISABLE_INPUT);
+            flagged(&mut w, c, FLAG_DISABLE_INPUT, false);
         }
         if row.bow {
             owned_item(&mut w, c, BOW, -1, "bow", Some(SLOT_MAIN));
@@ -315,7 +316,7 @@ fn an_item_abilitys_source_is_the_list_outside_the_pool_and_an_instance_in_it() 
             Instance::Empty => item_instance(&mut w, c, ITEM_ABILITY, "potion_a", OBJECT_INVALID),
         }
         assert_eq!(
-            source(&w, c, ITEM_ABILITY, row.asked, row.given),
+            has_ability_source(&w, c, ITEM_ABILITY, row.asked, row.given),
             row.source,
             "{}",
             row.case
@@ -330,7 +331,7 @@ fn an_item_abilitys_source_is_the_list_outside_the_pool_and_an_instance_in_it() 
         }
         if row.in_pool && row.instance == Instance::Holding {
             assert!(
-                !source(&w, c, ITEM_ABILITY + 1, "potion_a", None),
+                !has_ability_source(&w, c, ITEM_ABILITY + 1, "potion_a", None),
                 "{}: another ability",
                 row.case
             );

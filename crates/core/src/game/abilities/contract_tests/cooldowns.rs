@@ -243,10 +243,10 @@ fn a_timer_runs_only_with_the_creatures_own_client_update() {
         20.0,
         "another creature's update not run"
     );
-    talking(&mut w, cr);
+    w.insert_frozen(cr);
     client_update(&mut w, cr, 1.0);
     assert_eq!(left(&mut w, cr, TOUGH, ""), 16.0, "a conversation does not stop it");
-    not_a_combatant(&mut w, cr);
+    w.creature_data_mut(cr).profile.combatant = 1;
     client_update(&mut w, cr, 1.0);
     assert_eq!(left(&mut w, cr, TOUGH, ""), 16.0, "a combatant type not 0: never");
 }

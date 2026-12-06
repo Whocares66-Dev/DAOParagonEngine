@@ -423,18 +423,12 @@ fn a_record_is_found_for_a_row_with_a_gui_type_row() {
         Case { name: "a UseType whose read fails: no record's", ability: NO_USE_TYPE_CELL, record: true, use_type: None },
     ];
     for c in cases {
-        assert_eq!(
-            gui_ability_record_exists(&record_rows(), c.ability),
-            c.record,
-            "{}",
-            c.name
+        let rows = record_rows();
+        let found = (
+            gui_ability_record_exists(&rows, c.ability),
+            gui_ability_record_use_type(&rows, c.ability),
         );
-        assert_eq!(
-            gui_ability_record_use_type(&record_rows(), c.ability),
-            c.use_type,
-            "{}",
-            c.name
-        );
+        assert_eq!(found, (c.record, c.use_type), "{}", c.name);
     }
     assert_eq!(
         prereq_root(&record_rows(), 11, 20),
@@ -562,6 +556,24 @@ fn learner(w: &mut World, area: u32, level: f32, str_base: f32, with_party_data:
     c
 }
 
+/// The scripts' IsAbilityAvailable of `ability` on `o`, with [`learning_rows`] (no row 0): what it pushed.
+fn is_available(w: &mut World, o: u32, ability: i32) -> Vec<Value> {
+    run_with(
+        w,
+        &learning_rows(false),
+        OBJECT_INVALID,
+        IS_ABILITY_AVAILABLE,
+        &[O(o), I(ability)],
+    )
+}
+
+/// The interface's HasAbilityPreRequisites of `args`, with [`learning_rows`] (with a row 0 or not).
+fn pre_requisites(w: &mut World, row_zero: bool, args: &str) -> Option<bool> {
+    rule_with(w, &learning_rows(row_zero), |f| {
+        crate::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), args)
+    })
+}
+
 /// When a script asks IsAbilityAvailable, the level-up's ability records shall immediately push one int, the creature's
 /// stats' answer as 1 or 0, and 0 for no creature or one without party data. [`IsAbilityAvailable` 0x0065A690:
 /// 0x0065A6A5, 0x0065A6CC, 0x0065A6F1, 0x0065A705, 0x0065A716; `GetStats` 0x0069FE20; 0x0071BEF0]
@@ -635,13 +647,7 @@ fn is_ability_available_answers_the_stats_for_a_creature_with_party_data() {
             };
             listed(&mut w, o, kind, a);
         }
-        let answer = run_with(
-            &mut w,
-            &learning_rows(false),
-            OBJECT_INVALID,
-            IS_ABILITY_AVAILABLE,
-            &[O(o), I(c.ability)],
-        );
+        let answer = is_available(&mut w, o, c.ability);
         assert_eq!(answer, [I(c.answer)], "{}", c.name);
     }
 }
@@ -670,13 +676,7 @@ fn a_prerequisite_attribute_is_its_base() {
         let modifier = [O(l), I(STR), F(c.str_modifier), I(MODIFIER.number())];
         crate::test_support::call(&mut w, l, SET_CREATURE_PROPERTY, &modifier);
         base(&mut w, l, 2, c.other_base);
-        let answer = run_with(
-            &mut w,
-            &learning_rows(false),
-            OBJECT_INVALID,
-            IS_ABILITY_AVAILABLE,
-            &[O(l), I(100)],
-        );
+        let answer = is_available(&mut w, l, 100);
         assert_eq!(answer, [I(c.answer)], "{}", c.name);
     }
 }
@@ -738,26 +738,16 @@ fn has_ability_pre_requisites_reads_the_creature_then_the_ability() {
             creature(&mut w, area)
         };
         let args = (c.args)(l);
-        let answer = rule_with(&mut w, &learning_rows(c.row_zero), |f| {
-            crate::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), &args)
-        });
+        let answer = pre_requisites(&mut w, c.row_zero, &args);
         assert_eq!(answer, c.answer, "{}", c.name);
     }
     let (mut w, area) = world();
     let p = placeable(&mut w, area);
     let asked = format!("{p} 100");
-    let answer = rule_with(&mut w, &learning_rows(false), |f| {
-        crate::game::combat::has_ability_pre_requisites(f.game.world, f.game.tables(), &asked)
-    });
+    let answer = pre_requisites(&mut w, false, &asked);
     assert_eq!(answer, None, "a placeable");
     let l = learner(&mut w, area, 3.0, 12.0, false);
-    let script = run_with(
-        &mut w,
-        &learning_rows(false),
-        OBJECT_INVALID,
-        IS_ABILITY_AVAILABLE,
-        &[O(l), I(100)],
-    );
+    let script = is_available(&mut w, l, 100);
     assert_eq!(
         script,
         [I(0)],

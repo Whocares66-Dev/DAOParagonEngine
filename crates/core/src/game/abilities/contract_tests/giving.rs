@@ -329,8 +329,8 @@ fn a_shared_tree_is_applied_with_the_first_and_removed_with_the_last() {
 
 /// When a creature's model is built anew, the abilities shall immediately ask each tree its held abilities ask for
 /// applied (kind 0), once each and in name order, none for an ability of no tree and none the last holder took off.
-/// [`ReapplyAnimationTrees` 0x0071C990: the walk 0x0071C9B0..0x0071C9F6, `ApplyAnimationTree(0, name, 0)` at 0x0071C9CE;
-/// `BuildModel` 0x006BDC70; an empty name 0x006B5B3E]
+/// [`ReapplyAnimationTrees` 0x0071C990: the walk 0x0071C9B0..0x0071C9F6, `ApplyAnimationTree(0, name, 0)` at
+/// 0x0071C9CE; `BuildModel` 0x006BDC70; an empty name 0x006B5B3E]
 #[test]
 fn a_new_model_asks_each_held_tree_again() {
     use crate::game::abilities::held::reapply_animation_trees;

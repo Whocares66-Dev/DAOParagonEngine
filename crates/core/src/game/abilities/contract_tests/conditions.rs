@@ -89,6 +89,33 @@ fn conditions(w: &mut World, c: u32, conditions: i32, mask: i32) -> (bool, Optio
     conditions_with(w, &cond_rows(conditions), c, mask)
 }
 
+/// Whom a script command is asked of: the creature, a placeable, no object, or an id the world has not.
+#[derive(Clone, Copy)]
+enum Who {
+    Creature,
+    Placeable,
+    Nothing,
+    Unknown,
+}
+
+/// An object id no object of the test's world has.
+const UNKNOWN: u32 = 0x7777;
+
+impl Who {
+    /// The object asked of beside the creature `c`, a placeable made in its area.
+    fn of(self, w: &mut World, c: u32) -> u32 {
+        match self {
+            Who::Creature => c,
+            Who::Placeable => {
+                let area = area_of(w, c);
+                placeable(w, area)
+            }
+            Who::Nothing => OBJECT_INVALID,
+            Who::Unknown => UNKNOWN,
+        }
+    }
+}
+
 /// When an ability's use conditions are asked with a mask, the gate shall immediately test only Conditions & the mask,
 /// none in both passing with no line written. [ForScript_CanUseConditionedAbility 0x0071C310: AND at 0x0071C34A,
 /// 0x0071C35A]
@@ -335,13 +362,6 @@ fn the_first_kind_of_condition_to_fail_answers() {
 /// the JZ at 0x0066C24E, 0x0066C26E..0x0066C275]
 #[test]
 fn can_use_conditioned_ability_answers_the_asked_conditions_of_a_creature() {
-    /// Whom the command is asked of.
-    #[derive(Clone, Copy)]
-    enum Who {
-        Creature,
-        Placeable,
-        Nothing,
-    }
     struct Row {
         case: &'static str,
         who: Who,
@@ -365,12 +385,7 @@ fn can_use_conditioned_ability_answers_the_asked_conditions_of_a_creature() {
     let rows_of = cond_rows(0).int(abi_base::ID, "Conditions", RANGED_ONLY, RANGED_BIT);
     for row in rows {
         let (mut w, c) = armed(Some(if row.bow { BOW } else { SWORD }), None, WARRIOR);
-        let area = area_of(&w, c);
-        let asked = match row.who {
-            Who::Creature => c,
-            Who::Placeable => placeable(&mut w, area),
-            Who::Nothing => OBJECT_INVALID,
-        };
+        let asked = row.who.of(&mut w, c);
         let stack = run_with(
             &mut w,
             &rows_of,
@@ -391,14 +406,6 @@ fn get_conditioned_abilities_lists_the_failing_modes_in_order() {
     /// A mode needing [`COND_MODE`] on, and a mode needing a ranged weapon (Rapid Shot's condition).
     const NEEDS_MODE: i32 = 102;
     const NEEDS_BOW: i32 = 115;
-    /// Whom the command is asked of.
-    #[derive(Clone, Copy)]
-    enum Who {
-        Creature,
-        Placeable,
-        Nothing,
-        Unknown,
-    }
     struct Row {
         case: &'static str,
         who: Who,
@@ -428,17 +435,9 @@ fn get_conditioned_abilities_lists_the_failing_modes_in_order() {
         .int(abi_base::ID, "Condition_Mode", NEEDS_MODE, COND_MODE)
         .int(abi_base::ID, "AbilityType", NEEDS_BOW, 1)
         .int(abi_base::ID, "Conditions", NEEDS_BOW, RANGED_BIT);
-    /// An object id no object of the test's world has.
-    const UNKNOWN: u32 = 0x7777;
     for row in rows {
         let (mut w, c) = scene();
-        let area = area_of(&w, c);
-        let asked = match row.who {
-            Who::Creature => c,
-            Who::Placeable => placeable(&mut w, area),
-            Who::Nothing => OBJECT_INVALID,
-            Who::Unknown => UNKNOWN,
-        };
+        let asked = row.who.of(&mut w, c);
         if asked != OBJECT_INVALID && asked != UNKNOWN {
             in_modes(&mut w, asked, row.listed);
         }
@@ -469,13 +468,6 @@ fn is_conjuring_answers_a_creature_in_its_conjure() {
         Now,
         Ended,
     }
-    /// Whom the command is asked of.
-    #[derive(Clone, Copy)]
-    enum Who {
-        Creature,
-        Placeable,
-        Nothing,
-    }
     struct Row {
         case: &'static str,
         who: Who,
@@ -495,12 +487,7 @@ fn is_conjuring_answers_a_creature_in_its_conjure() {
     ];
     for row in rows {
         let (mut w, c) = scene();
-        let area = area_of(&w, c);
-        let asked = match row.who {
-            Who::Creature => c,
-            Who::Placeable => placeable(&mut w, area),
-            Who::Nothing => OBJECT_INVALID,
-        };
+        let asked = row.who.of(&mut w, c);
         let conjured = if asked == OBJECT_INVALID { c } else { asked };
         match row.conjure {
             Conjure::Never => {}

@@ -26,7 +26,7 @@ fn later_conjure(flags_held: i32, now: f32) -> (Option<Casting>, Recorded) {
     let (caster, _, mut state) = casting(&mut world, phase);
     state.row.ability_type = 2;
     state.row.conjure_anim = CONJURE_ANIM;
-    flags(&mut world, caster, flags_held);
+    flagged(&mut world, caster, flags_held, false);
     let mut host = Recorded {
         now,
         clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
@@ -118,7 +118,7 @@ fn a_conjures_first_run_answers_in_order() {
         let id = rule_with(&mut w, &rows_used, |f| {
             add_conjure_effect(&mut f.game, c, 12, USE_SPELL, 1500)
         });
-        flags(&mut w, c, row.flags);
+        flagged(&mut w, c, row.flags, false);
         let owner = match row.owner {
             Owner::Creature => c,
             Owner::Placeable => placeable(&mut w, area),
@@ -135,7 +135,9 @@ fn a_conjures_first_run_answers_in_order() {
             assert_eq!(conjure_effect(&w, c, id).map(|e| e.3), Some(held), "{}", row.case);
         }
     }
-    let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| flags(w, c, FLAG_DISABLE_SPELLS));
+    let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
+        flagged(w, c, FLAG_DISABLE_SPELLS, false)
+    });
     assert!(
         left.is_none() && ended_with(&host, DISABLED),
         "disabled: the use ends -8"
@@ -299,7 +301,7 @@ fn the_use_step_fails_before_cast_start_in_order() {
         if row.dead {
             crate::test_support::set_health(&mut w, c, 0.0);
         }
-        flags(&mut w, c, row.flags);
+        flagged(&mut w, c, row.flags, false);
         let owner = if row.owner_is_creature {
             c
         } else {
@@ -467,7 +469,10 @@ fn a_failed_use_removes_its_conjure_visual_by_ability_and_row() {
             ability: row.ended,
         });
         rule_with(&mut w, &tables, |f| take_failed_uses(&mut f.game));
-        let listed: Vec<bool> = ids.iter().map(|&id| effect_listed(&w, c, id)).collect();
+        let listed: Vec<bool> = ids
+            .iter()
+            .map(|&id| w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid))
+            .collect();
         assert_eq!(listed, row.listed, "{}", row.case);
         assert!(w.told::<FailedUse>().is_empty(), "{}: taken", row.case);
     }

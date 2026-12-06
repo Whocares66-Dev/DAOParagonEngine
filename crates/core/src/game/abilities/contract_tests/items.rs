@@ -11,6 +11,7 @@ use crate::game::combat::ability::{
 use crate::game::combat::attack::FAILED;
 use crate::game::commands::USE_ABILITY;
 use crate::game::items::saved::{Holding, SavedItem};
+use crate::game::party::item_abilities::has_ability_source;
 use crate::game::party::membership::ACTIVE;
 use crate::scripting::commands::names::UNEQUIP_ITEM;
 
@@ -69,13 +70,7 @@ fn into_pack(w: &mut World, tag: &str) -> u32 {
 
 /// HasAbility of the item ability on `c`, as a script reads it with the item ability's rows.
 fn has_item_ability(w: &mut World, c: u32) -> bool {
-    run_with(
-        w,
-        &use_rows(),
-        c,
-        crate::scripting::commands::names::HAS_ABILITY,
-        &[O(c), I(ITEM_ABILITY)],
-    ) == [I(1)]
+    run_with(w, &use_rows(), c, HAS_ABILITY, &[O(c), I(ITEM_ABILITY)]) == [I(1)]
 }
 
 /// The ABILITY_ACQUIRED events queued, sorted by whom: (to whom, ints).
@@ -277,7 +272,7 @@ fn an_item_abilitys_impact_releases_the_casters_reservation() {
         let area = area_of(&w, hero);
         let other = creature(&mut w, area);
         reserved_for(&mut w, item, &[hero, other]);
-        cast_record(
+        with_cast_record(
             &mut w,
             hero,
             CastRecord {
@@ -286,12 +281,10 @@ fn an_item_abilitys_impact_releases_the_casters_reservation() {
                 ..CastRecord::RESET
             },
         );
-        assert!(rule_with(&mut w, &item_rows(), |f| animation_impact(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            ""
-        )));
+        let impact = rule_with(&mut w, &item_rows(), |f| {
+            animation_impact(f.game.world, f.game.tables(), hero, "")
+        });
+        assert!(impact);
         let expected = if left_by == 2 { vec![hero, other] } else { vec![other] };
         assert_eq!(reservations(&w, item), expected, "ability {ability}");
     }
@@ -367,7 +360,7 @@ fn using_an_item_queues_its_ability_or_says_why_not() {
             Used::Poultice => item,
             Used::NotAnItem => hero,
             Used::NoAbility => {
-                with_ability(&mut w, item, -1);
+                w.item_mut(item).unwrap().ability = -1;
                 item
             }
         };
@@ -377,7 +370,7 @@ fn using_an_item_queues_its_ability_or_says_why_not() {
         match (got, row.outcome) {
             (Ok(ability), Ok(expected)) => {
                 assert_eq!(ability, expected, "{}", row.case);
-                let cmd = next_command(&w, user).expect("a command");
+                let cmd = w.orders(user).unwrap().commands.front().cloned().expect("a command");
                 assert_eq!(
                     (cmd.kind, cmd.ints.clone()),
                     (USE_ABILITY, vec![expected]),
@@ -492,15 +485,15 @@ fn an_item_ability_entering_the_pack_is_every_members_and_told_once() {
         for c in [hero, active, idle] {
             assert!(has_item_ability(&mut w, c), "{entry:?}: {c}");
             assert!(
-                source(&w, c, ITEM_ABILITY, "potion_a", Some(items[0])),
+                has_ability_source(&w, c, ITEM_ABILITY, "potion_a", Some(items[0])),
                 "{entry:?}: a tag's first item its source"
             );
             assert!(
-                !source(&w, c, ITEM_ABILITY, "potion_a", Some(items[1])),
+                !has_ability_source(&w, c, ITEM_ABILITY, "potion_a", Some(items[1])),
                 "{entry:?}: not the tag's second"
             );
             assert!(
-                source(&w, c, ITEM_ABILITY, "potion_b", Some(items[2])),
+                has_ability_source(&w, c, ITEM_ABILITY, "potion_b", Some(items[2])),
                 "{entry:?}: the second tag a source"
             );
         }
@@ -520,7 +513,7 @@ fn a_joiner_is_given_the_partys_item_abilities() {
     assert!(!has_item_ability(&mut w, late));
     follower(&mut w, late, 2);
     assert!(has_item_ability(&mut w, late));
-    assert!(source(&w, late, ITEM_ABILITY, "potion_a", None));
+    assert!(has_ability_source(&w, late, ITEM_ABILITY, "potion_a", None));
     assert_eq!(acquired(&mut w), each_told(&[late], 1));
 }
 
@@ -557,7 +550,7 @@ fn an_item_abilitys_last_item_leaving_takes_it_from_the_active_party() {
             row.case
         );
         assert!(
-            !source(&w, hero, ITEM_ABILITY, "potion_a", None),
+            !has_ability_source(&w, hero, ITEM_ABILITY, "potion_a", None),
             "{}: the tag gone",
             row.case
         );
@@ -608,11 +601,16 @@ fn leaving_the_active_party_or_the_pool_keeps_the_item_abilities() {
             "{}",
             row.case
         );
-        assert_eq!(has_instances(&w, active), row.party_data_after, "{}", row.case);
+        assert_eq!(
+            w.party_state().item_abilities.contains_key(&active),
+            row.party_data_after,
+            "{}",
+            row.case
+        );
         for c in [hero, active] {
             assert!(has_item_ability(&mut w, c), "{}: {c} keeps it", row.case);
             assert!(
-                source(&w, c, ITEM_ABILITY, "potion_a", None),
+                has_ability_source(&w, c, ITEM_ABILITY, "potion_a", None),
                 "{}: {c}'s source",
                 row.case
             );
@@ -620,7 +618,7 @@ fn leaving_the_active_party_or_the_pool_keeps_the_item_abilities() {
         assert!(acquired(&mut w).is_empty(), "{}: nobody told", row.case);
         follower(&mut w, active, 1);
         assert!(
-            source(&w, active, ITEM_ABILITY, "potion_a", Some(potion)),
+            has_ability_source(&w, active, ITEM_ABILITY, "potion_a", Some(potion)),
             "{}: back in, the item its source",
             row.case
         );

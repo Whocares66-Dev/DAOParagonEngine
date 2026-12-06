@@ -157,7 +157,7 @@ fn get_ability_list_pops_object_type_flag_and_pushes_one_array() {
     for flag in [1, 2, -1] {
         assert_eq!(ability_list(&mut w, l, 1, flag), [TOUGH], "flag {flag} filters");
     }
-    no_party_data(&mut w, l);
+    w.interface_mut().quickbars.remove(&l); // its party data gone: GetStats 0x0069FE20 answers none
     for (kind, cooling) in [(0, 0), (1, 0), (0, 1)] {
         assert!(
             ability_list(&mut w, l, kind, cooling).is_empty(),

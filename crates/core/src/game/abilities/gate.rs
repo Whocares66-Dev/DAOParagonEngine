@@ -277,52 +277,6 @@ fn class_refusal(class: i32, mask: i32) -> Option<i32> {
     }
 }
 
-/// A test's creature whose current command is a use of `ability` in its conjure, as the gate's last test reads it.
-#[cfg(test)]
-pub(crate) fn conjuring_for_test(world: &mut World, creature: u32, ability: i32) {
-    use crate::game::cast::use_ability::{CastPhase, Casting, UseAbility};
-    let casting = Casting {
-        command: 1,
-        ability,
-        target: crate::scripting::value::OBJECT_INVALID,
-        point: crate::math::Vec3::ZERO,
-        seen: crate::math::Vec3::ZERO,
-        vector: crate::math::Vec3::ZERO,
-        item: crate::scripting::value::OBJECT_INVALID,
-        row: crate::game::combat::ability::AbilityRow::default(),
-        reach: None,
-        melee: false,
-        loop_anim: None,
-        flight: None,
-        stance: None,
-        moves: crate::game::combat::ability::UseMoves {
-            approach: false,
-            turn: false,
-        },
-        conjure: 1.0,
-        conjure_effect: 0,
-        conjure_speed: 1.0,
-        walked_off: false,
-        turning: false,
-        approach_begun: false,
-        turn_begun: false,
-        aim_fire: false,
-        approach: crate::game::approach::Approach::default(),
-        phase: CastPhase::Conjure {
-            from: 0.0,
-            until: 1.0,
-            loop_from: None,
-        },
-        load: None,
-        loaded: None,
-        shot: None,
-        away: 0.0,
-    };
-    if let Some(o) = world.orders_mut(creature) {
-        o.sub_actions = crate::game::carry_out::SubActionList::of(UseAbility::queued_by_pending(casting).to_vec());
-    }
-}
-
 #[cfg(test)]
 mod cost_tests {
     /// When a caster with fatigue 19 and 47.6 mana or stamina asks for an ability whose table cost is 40, the gate

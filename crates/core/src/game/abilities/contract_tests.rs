@@ -48,8 +48,8 @@
 //! 1. A creature's timers while the game is paused: the page's contract 6 has them stand, on the creature sheet's
 //!    account of `ClientAIMaster::UpdateObjectsPaused` 0x0064A100, which the abilities' sheets carry without a
 //!    disassembly of their own. Paragon's `World::client_secs` answers none while paused, so `tick_cooldowns` takes
-//!    nothing off. No requirement states it until 0x0064A100's skip of `AIUpdate` is checked in the disassembly or in the
-//!    running game (SetCooldown, pause, unpause, GetRemainingCooldown).
+//!    nothing off. No requirement states it until 0x0064A100's skip of `AIUpdate` is checked in the disassembly or in
+//!    the running game (SetCooldown, pause, unpause, GetRemainingCooldown).
 //! 2. A passive's pairs against the top-up: each pair is finished, top-up and all, before the next (`ApplyPassive`
 //!    0x0071B600, 0x0071B8FB). No case tells the orders apart: it needs a passive with health in Prop1 and again in
 //!    Prop2, which no shipped row has as far as the tests go;
@@ -78,7 +78,6 @@ use crate::game::combat::ability::{
 use crate::game::commands::{CommandData, SUCCESSFUL, USE_ABILITY};
 use crate::game::effects::EffectData;
 use crate::game::items::{ItemData, ItemTemplate};
-use crate::game::party::item_abilities::has_ability_source;
 use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::commands::names::{
@@ -97,7 +96,7 @@ use crate::test_support::TableRows;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::properties::set::CreatureProperties;
-use crate::world::properties::{BASE, CURRENT, MODIFIER, PropertyValue, TOTAL};
+use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::ObjectType;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -215,7 +214,7 @@ pub(super) fn item(w: &mut World, tag: &str, base: i32) -> u32 {
     let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
     w.insert_part(
         i,
-        crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+        ItemData::of(&ItemTemplate {
             base_item: base,
             stack: 1,
             ..Default::default()
@@ -259,7 +258,7 @@ pub(super) fn wield(w: &mut World, c: u32, slot: i32, base: i32) {
 /// An item of base `base` in `slot` of `c`, as a template's equipment leaves it, no handler called.
 pub(super) fn in_hand(w: &mut World, c: u32, slot: i32, base: i32) {
     let i = item(w, "i", base);
-    w.holdings_mut(c).unwrap().equipped.insert(slot, i);
+    in_slot(w, c, slot, i);
 }
 
 /// `c`'s modal list as a save's load leaves it, without the list's writer; an object of another class has no list.
@@ -647,16 +646,6 @@ pub(super) fn interface_told(w: &World, c: u32) -> Vec<(i32, i32)> {
         .collect()
 }
 
-/// The status the player's order reads of `ability`'s instance on `c` (`IsModeOn` 0x0071A1A0): -1 with no instance.
-pub(super) fn mode_status(w: &World, rows: &TableRows, c: u32, ability: i32) -> i32 {
-    crate::game::combat::modal::is_mode_on(w, rows, c, ability)
-}
-
-/// Whether the player's order takes `ability` as a mode on for `c` (`IsModeOn` answering 1).
-pub(super) fn order_sees_on(w: &World, rows: &TableRows, c: u32, ability: i32) -> bool {
-    crate::game::combat::modal::order_sees_mode_on(w, rows, c, ability)
-}
-
 /// The interface's status of `ability`'s instance on `c` stored as `value`, as the use's pending step stores its 0
 /// (0x007A858A) or the modal list its switch (`SetAbilityGuiAttribute` 0x00719A40).
 pub(super) fn stored_status(w: &mut World, c: u32, ability: i32, value: i32) {
@@ -732,16 +721,6 @@ pub(super) fn total(w: &World, c: u32, p: i32) -> f32 {
     w.property(c, p, TOTAL)
 }
 
-/// Property `p`'s base on `c`.
-pub(super) fn base_value(w: &World, c: u32, p: i32) -> f32 {
-    w.property(c, p, BASE)
-}
-
-/// Whether `c` is dead, as IsDead reads it.
-pub(super) fn dead(w: &World, c: u32) -> bool {
-    w.is_dead(c)
-}
-
 /// How many death-duration effects `c` holds.
 pub(super) fn death_effects(w: &World, c: u32) -> usize {
     let death = crate::game::effects::DURATION_DEATH;
@@ -813,16 +792,6 @@ pub(super) fn running(w: &mut World, o: u32, ability: i32, tag: &str, left: f32,
         .running(ability, tag, left, duration);
 }
 
-/// `c` of a combatant type other than 0, as its template gives it.
-pub(super) fn not_a_combatant(w: &mut World, c: u32) {
-    w.creature_data_mut(c).profile.combatant = 1;
-}
-
-/// `c` a participant of a conversation (the dialogue's frozen set).
-pub(super) fn talking(w: &mut World, c: u32) {
-    w.insert_frozen(c);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // From the lists requirements.
 
@@ -845,22 +814,12 @@ pub(super) fn ints(stack: &[Value]) -> Vec<i32> {
     }
 }
 
-/// `c`'s party data gone, as leaving the party pool takes it (`GetStats` 0x0069FE20 then answers none).
-pub(super) fn no_party_data(w: &mut World, c: u32) {
-    w.interface_mut().quickbars.remove(&c);
-}
-
 // ---------------------------------------------------------------------------------------------------------------------
 // From the save requirements.
 
 /// `c` as a save writes it: its properties with the passives swapped for no style (`SaveToStruct` 0x0071BA40).
 pub(super) fn as_saved(w: &World, rows: &TableRows, c: u32) -> CreatureProperties {
     saved_properties(rows, w.abilities(c).unwrap(), w.properties(c).unwrap())
-}
-
-/// A value of property `p` of an object's properties as written, `kind` the value kind.
-pub(super) fn written(properties: &CreatureProperties, p: i32, kind: PropertyValue) -> f32 {
-    properties.value(p, kind)
 }
 
 /// The lists a save writes of `c`'s abilities: talents, spells, skills.
@@ -909,9 +868,25 @@ pub(super) fn fatigued(w: &mut World, c: u32, base: f32, modifier: f32) {
     o.store(FATIGUE, MODIFIER, modifier);
 }
 
-/// `c`'s use-ability command in its conjure of `ability`, as its conjure sub-action leaves it.
+/// `c`'s use-ability command in its conjure of `ability`, as its conjure sub-action leaves it (the gate's last test
+/// reads it).
 pub(super) fn conjuring(w: &mut World, c: u32, ability: i32) {
-    crate::game::abilities::gate::conjuring_for_test(w, c, ability);
+    use crate::game::cast::use_ability::UseAbility;
+    let mut state = use_state(
+        1,
+        ability,
+        OBJECT_INVALID,
+        CastPhase::Conjure {
+            from: 0.0,
+            until: 1.0,
+            loop_from: None,
+        },
+    );
+    state.reach = None;
+    state.conjure = 1.0;
+    if let Some(o) = w.orders_mut(c) {
+        o.sub_actions = crate::game::carry_out::SubActionList::of(UseAbility::queued_by_pending(state).to_vec());
+    }
 }
 
 /// `c` given follower state `state` (1 active, 2 available, 0 none), as a script's SetFollowerState leaves it.
@@ -937,289 +912,6 @@ pub(super) fn flagged(w: &mut World, o: u32, flags: i32, invalid: bool) {
 pub(super) fn damaged(w: &mut World, item: u32) {
     w.item_mut(item).unwrap().damaged = true;
 }
-
-/// Whether `c` has a source of `ability` under `tag` (and of `item`, given), as `HasAbilitySource` answers.
-pub(super) fn source(w: &World, c: u32, ability: i32, tag: &str, item: Option<u32>) -> bool {
-    has_ability_source(w, c, ability, tag, item)
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the conditions requirements.
-
-/// The area `o` stands in.
-pub(super) fn area_of(w: &World, o: u32) -> u32 {
-    w.place(o).unwrap().area
-}
-
-/// `o` in its conjure of `ability` (its list's front step the conjure), or out of it with no step left (`None`), as the
-/// use's steps leave a creature; on an object that is no creature, the same list as a load could leave it.
-pub(super) fn conjure_state(w: &mut World, o: u32, ability: Option<i32>) {
-    match ability {
-        Some(ability) => conjuring(w, o, ability),
-        None => w.orders_mut(o).unwrap().sub_actions = crate::game::carry_out::SubActionList::default(),
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the pending requirements.
-
-/// A use of `ability` at `target` begun on `c` by its commands' step.
-pub(super) fn using(w: &mut World, c: u32, ability: i32, target: u32) {
-    w.add_command(
-        c,
-        CommandData {
-            kind: USE_ABILITY,
-            ints: vec![ability],
-            floats: vec![-1.0],
-            objects: vec![target],
-            ..CommandData::default()
-        },
-    );
-    w.start_next(c, &crate::game::NoTables);
-}
-
-/// The command result `c`'s last command left (`CCCreature` +0xC30), as an earlier command's answer leaves it.
-pub(super) fn earlier_result(w: &mut World, c: u32, result: i32) {
-    w.orders_mut(c).unwrap().command_result = result;
-}
-
-/// The event `c`'s script kept as its local `name` (SetLocalEvent), if any.
-pub(super) fn local_event(w: &World, c: u32, name: &str) -> Option<EventData> {
-    w.script_state(c).unwrap().locals.events.get(name).cloned()
-}
-
-/// `c`'s cast record, as its use's start leaves it.
-pub(super) fn cast_record(w: &mut World, c: u32, record: CastRecord) {
-    w.creature_data_mut(c).cast = record;
-}
-
-/// The events due now, in order, taken: (to whom, kind, objects).
-pub(super) fn due(w: &mut World) -> Vec<(u32, i32, Vec<u32>)> {
-    std::iter::from_fn(|| w.next_due_to())
-        .map(|(to, q)| (to, q.event.kind, q.event.data.objects().to_vec()))
-        .collect()
-}
-
-/// `c`'s command ended with `status` by its last sub-action (`Commands::Complete`).
-pub(super) fn complete_use(w: &mut World, c: u32, status: i32) {
-    w.complete(&crate::game::NoTables, c, status);
-}
-
-/// The world's clock at `now` seconds, as the frames before left it.
-pub(super) fn at_time(w: &mut World, now: f64) {
-    w.clock_mut().now = now;
-}
-
-/// One step of the commands (`StepCommands` 0x0073D320's head).
-pub(super) fn step_commands(w: &mut World) {
-    w.advance_step(&crate::game::NoTables);
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the items requirements.
-
-/// The creatures `item` is reserved for, in order (`CItem` reservations).
-pub(super) fn reservations(w: &World, item: u32) -> Vec<u32> {
-    w.item(item).unwrap().reservations.clone()
-}
-
-/// `item` reserved for `by`, in order, as earlier uses left it.
-pub(super) fn reserved_for(w: &mut World, item: u32, by: &[u32]) {
-    w.item_mut(item).unwrap().reservations = by.to_vec();
-}
-
-/// `item` owned by `owner` (a creature, or the party object), as a pick-up or a give leaves it.
-pub(super) fn owned_by(w: &mut World, item: u32, owner: u32) {
-    w.item_mut(item).unwrap().owner = owner;
-}
-
-/// `item` given `ability`, as its template's ability property gives it (-1 none).
-pub(super) fn with_ability(w: &mut World, item: u32, ability: i32) {
-    w.item_mut(item).unwrap().ability = ability;
-}
-
-/// An item tagged `tag` of `ability`, a stack of one, put at the end of `holder`'s backpack.
-pub(super) fn ability_item(w: &mut World, holder: u32, tag: &str, ability: i32) -> u32 {
-    let i = owned_item(w, holder, 1, ability, tag, None);
-    w.holdings_mut(holder).unwrap().inventory.push(i);
-    i
-}
-
-/// `item` taken out of `holder`'s backpack and put in its main hand, as an equip leaves it.
-pub(super) fn worn_instead(w: &mut World, holder: u32, item: u32) {
-    w.holdings_mut(holder).unwrap().inventory.retain(|&i| i != item);
-    in_slot(w, holder, crate::game::items::SLOT_MAIN, item);
-}
-
-/// The command at the head of `c`'s queue.
-pub(super) fn next_command(w: &World, c: u32) -> Option<CommandData> {
-    w.orders(c).unwrap().commands.front().cloned()
-}
-
-/// Whether `c` has party data (a quickbar) and the interface's auto-level-up flag.
-pub(super) fn party_data_held(w: &World, c: u32) -> (bool, bool) {
-    (
-        w.interface().quickbars.contains_key(&c),
-        w.interface().auto_level_up.contains_key(&c),
-    )
-}
-
-/// `c` given the interface's auto-level-up flag, as the level-up screen leaves it.
-pub(super) fn auto_level_up(w: &mut World, c: u32) {
-    w.interface_mut().auto_level_up.insert(c, 1);
-}
-
-/// Whether the party holds item instances for `c`.
-pub(super) fn has_instances(w: &World, c: u32) -> bool {
-    w.party_state().item_abilities.contains_key(&c)
-}
-
-/// The party's Survival rank as its tracking last worked it out.
-pub(super) fn survival_rank(w: &World) -> i32 {
-    w.tracking().survival.rank
-}
-
-/// The party's Survival rank left stale at `rank`, as before a change it has not worked out.
-pub(super) fn stale_survival(w: &mut World, rank: i32) {
-    w.tracking_mut().survival.rank = rank;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the start requirements.
-
-/// `o` of `group`, its reaction override `over` where one is given, as its template and a script's
-/// SetReactionOverride leave it.
-pub(super) fn in_group(w: &mut World, o: u32, group: i32, over: Option<i32>) {
-    let side = &mut w.standing_mut(o).unwrap().allegiance;
-    side.group = group;
-    if let Some(over) = over {
-        side.set_reaction_override(over);
-    }
-}
-
-/// `o`'s current health written as `health`, past every notice, as a save's load leaves it.
-pub(super) fn at_health(w: &mut World, o: u32, health: f32) {
-    crate::test_support::set_health(w, o, health);
-}
-
-/// `c`'s attack target, as GetAttackTarget reads it.
-pub(super) fn attack_target(w: &World, c: u32) -> Option<u32> {
-    w.creature_data(c).combat.attack_target()
-}
-
-/// `c`'s effect `id` as the conjure's add leaves it: (kind, ability, duration in ms, held, the row shown).
-pub(super) fn conjure_effect(w: &World, c: u32, id: i32) -> Option<(i32, i32, i32, bool, Option<i32>)> {
-    w.effects(c)
-        .unwrap()
-        .iter()
-        .find(|e| e.id == id)
-        .map(|e| (e.kind, e.ability, e.duration_ms, e.held(), e.shown_row()))
-}
-
-/// `item` put in `c`'s backpack, as a template's inventory leaves it.
-pub(super) fn in_backpack(w: &mut World, c: u32, item: u32) {
-    w.holdings_mut(c).unwrap().inventory.push(item);
-}
-
-/// `o` placed at `at`, as an area's load or a move leaves it.
-pub(super) fn placed_at(w: &mut World, o: u32, at: Vec3) {
-    w.place_mut(o).unwrap().position = at;
-}
-
-/// The use's start choosing `target` (none for the ground) for `c` (`UseAbilityStart` 0x00743F50 at 0x007441F8).
-pub(super) fn target_chosen(w: &mut World, c: u32, target: Option<u32>) {
-    w.creature_data_mut(c).combat.ability_target_chosen(c, target);
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the cast requirements.
-
-/// `c`'s progress bar record (the conjure's), as the interface reads it.
-pub(super) fn progress(w: &World, c: u32) -> crate::game::cast::SubActionProgress {
-    *w.progress(c).unwrap()
-}
-
-/// `c`'s progress bar record left as `progress`, as an earlier use left it.
-pub(super) fn with_progress(w: &mut World, c: u32, progress: crate::game::cast::SubActionProgress) {
-    *w.progress_mut(c).unwrap() = progress;
-}
-
-/// The kind of `c`'s command under way.
-pub(super) fn current_kind(w: &World, c: u32) -> Option<i32> {
-    w.orders(c).unwrap().current.as_ref().map(|command| command.kind)
-}
-
-/// `c`'s cast record as CAST_START's SetAbilityResult leaves it.
-pub(super) fn with_cast_record(w: &mut World, c: u32, record: crate::game::combat::CastRecord) {
-    w.creature_data_mut(c).cast = record;
-}
-
-/// The ABILITY_CAST_IMPACTs queued, in order, taken: (to whom, the event).
-pub(super) fn impacts_queued(w: &mut World) -> Vec<(u32, EventData)> {
-    std::iter::from_fn(|| w.next_due_to())
-        .filter(|(_, q)| q.event.kind == ABILITY_CAST_IMPACT)
-        .map(|(to, q)| (to, q.event))
-        .collect()
-}
-
-/// The script `name` answering any event with `SetCommandResult(OBJECT_SELF, result)`.
-pub(super) fn answering(name: &str, result: i32) -> Arc<Script> {
-    script(
-        name,
-        vec![
-            Op::Const(I(result)),
-            Op::SelfObject,
-            Op::Action {
-                command: SET_COMMAND_RESULT,
-                args: 2,
-            },
-        ],
-    )
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// From the conjure requirements.
-
-/// `ability_core` as a recorder: object 0 of the event it runs on kept on OBJECT_SELF as the local "o0".
-pub(super) fn ability_core_keeping_object_0() -> Scripts {
-    let ops = vec![
-        Op::Const(I(0)),
-        Op::Action {
-            command: GET_CURRENT_EVENT,
-            args: 0,
-        },
-        Op::Action {
-            command: GET_EVENT_OBJECT,
-            args: 2,
-        },
-        Op::Const(Value::String("o0".into())),
-        Op::SelfObject,
-        Op::Action {
-            command: SET_LOCAL_OBJECT,
-            args: 3,
-        },
-    ];
-    Scripts::default().with(script(crate::game::combat::ability::ABILITY_CORE, ops))
-}
-
-/// Whether `c` lists its effect `id`, valid.
-pub(super) fn effect_listed(w: &World, c: u32, id: i32) -> bool {
-    w.effects(c).unwrap().iter().any(|e| e.id == id && !e.invalid)
-}
-
-/// `c`'s effect `id` with its engine int 2 `engine_row` and script int 0 `script_int0`, as the visual's start writes
-/// the first and a script the second.
-pub(super) fn with_effect_ints(w: &mut World, c: u32, id: i32, engine_row: i32, script_int0: i32) {
-    for e in w.effects_mut(c).unwrap().iter_mut().filter(|e| e.id == id) {
-        e.engine.set_int(2, engine_row);
-        if e.script.ints().is_empty() {
-            e.script.push_int(0);
-        }
-        e.script.set_int(0, script_int0);
-    }
-}
-
-// From the gate requirements' fixtures.
 
 /// A spell (type 2, hostile or ground, Range 1, a conjure of anim row 40 and its visual 12), an item ability (type 4),
 /// a talent asking melee and shield, one asking shield and two-handed, one asking ranged, dual, the appearance group,
@@ -1279,11 +971,22 @@ pub(super) const USE_ROWS: crate::test_support::Tables = crate::test_support::Ta
     ..crate::test_support::Tables::NONE
 };
 
+/// [`USE_ROWS`]' abilities, in its doc's order.
 pub(super) const USE_SPELL: i32 = 10;
-
 pub(super) const ITEM_ABILITY: i32 = 20;
-
 pub(super) const MELEE_SHIELD: i32 = 30;
+pub(super) const SHIELD_TWO_HANDED: i32 = 31;
+pub(super) const RANGED: i32 = 32;
+pub(super) const DUAL: i32 = 33;
+pub(super) const GROUP: i32 = 34;
+pub(super) const WARRIOR_ONLY: i32 = 35;
+pub(super) const NEEDS_MODE: i32 = 36;
+pub(super) const COSTLY: i32 = 37;
+pub(super) const SUSTAINED: i32 = 38;
+/// An ability with no type or conditions in the rows, costing 5.
+pub(super) const COSTS_FIVE: i32 = 39;
+/// A talent with no cost and no conditions.
+pub(super) const PLAIN: i32 = 41;
 
 /// [`USE_ROWS`] as the tables a test hands the game.
 pub(super) fn use_rows() -> TableRows {
@@ -1320,114 +1023,62 @@ impl Data for SightOf {
 
 /// An item of `base` with `ability`, tagged `tag`, owned by `owner`, worn in `slot` where one is given.
 pub(super) fn owned_item(w: &mut World, owner: u32, base: i32, ability: i32, tag: &str, slot: Option<i32>) -> u32 {
-    let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
-    let mut data = ItemData::of(&ItemTemplate {
-        base_item: base,
-        stack: 1,
-        ..Default::default()
-    });
+    let i = item(w, tag, base);
+    let data = w.item_mut(i).unwrap();
     data.ability = ability;
     data.owner = owner;
-    w.insert_part(i, data);
     if let Some(slot) = slot {
         in_slot(w, owner, slot, i);
     }
     i
 }
 
-/// A valid effect on `o` whose flags are `flags`.
-pub(super) fn flags(w: &mut World, o: u32, flags: i32) {
-    flagged(w, o, flags, false);
+// ---------------------------------------------------------------------------------------------------------------------
+// From the conditions requirements.
+
+/// The area `o` stands in.
+pub(super) fn area_of(w: &World, o: u32) -> u32 {
+    w.place(o).unwrap().area
 }
 
-// From the cast requirements' fixtures.
-
-/// [`run_use`] in `w` with no tables and `scripts` loaded.
-pub(super) fn step_use(
-    w: &mut World,
-    scripts: Option<&mut Scripts>,
-    state: Casting,
-    host: &mut Recorded,
-    caster: u32,
-) -> (Option<Casting>, Option<Launched>) {
-    rule_on(w, None, scripts, |f| run_use(state, f, host, caster))
+/// `o` in its conjure of `ability` (its list's front step the conjure), or out of it with no step left (`None`), as the
+/// use's steps leave a creature; on an object that is no creature, the same list as a load could leave it.
+pub(super) fn conjure_state(w: &mut World, o: u32, ability: Option<i32>) {
+    match ability {
+        Some(ability) => conjuring(w, o, ability),
+        None => w.orders_mut(o).unwrap().sub_actions = crate::game::carry_out::SubActionList::default(),
+    }
 }
 
-/// A caster with a use of ability 1 at a target a metre off under way, and the use's state in `phase`.
-pub(super) fn casting(world: &mut World, phase: CastPhase) -> (u32, u32, Casting) {
-    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-    let caster = world.add(ObjectType::Creature, "caster", "", area, Vec3::ZERO);
-    let target = world.add(ObjectType::Creature, "target", "", area, Vec3::X);
-    world.add_command(
-        caster,
+// ---------------------------------------------------------------------------------------------------------------------
+// From the pending requirements.
+
+/// A use of `ability` at `target` begun on `c` by its commands' step.
+pub(super) fn using(w: &mut World, c: u32, ability: i32, target: u32) {
+    w.add_command(
+        c,
         CommandData {
             kind: USE_ABILITY,
-            ints: vec![1],
+            ints: vec![ability],
+            floats: vec![-1.0],
             objects: vec![target],
             ..CommandData::default()
         },
     );
-    world.start_next(caster, &crate::game::NoTables);
-    let command = world.orders(caster).unwrap().current.as_ref().unwrap().id;
-    let state = Casting {
-        command,
-        ability: 1,
-        target,
-        point: Vec3::ZERO,
-        seen: Vec3::ZERO,
-        vector: Vec3::ZERO,
-        item: OBJECT_INVALID,
-        row: AbilityRow::default(),
-        reach: Some(1.0),
-        melee: false,
-        loop_anim: None,
-        flight: None,
-        stance: None,
-        moves: UseMoves {
-            approach: false,
-            turn: false,
-        },
-        conjure: 0.0,
-        conjure_effect: 0,
-        conjure_speed: 1.0,
-        walked_off: false,
-        turning: false,
-        approach_begun: false,
-        turn_begun: false,
-        aim_fire: false,
-        approach: Approach::default(),
-        phase,
-        load: None,
-        loaded: None,
-        shot: None,
-        away: 0.0,
-    };
-    (caster, target, state)
+    w.start_next(c, &crate::game::NoTables);
 }
 
-/// Fixture: a ConjureAnim row, its start clip 1.2 s long.
-pub(super) const CONJURE_ANIM: i32 = 40;
-
-pub(super) const CONJURE_CLIP: f32 = 1.2;
-
-/// [`first_conjure_answered`] with the caster's script allowing the use.
-pub(super) fn first_conjure(
-    conjure_anim: i32,
-    seconds: f32,
-    speed: f32,
-    prepare: impl FnOnce(&mut World, u32, &mut Casting),
-) -> (Option<Casting>, Recorded, World, u32) {
-    first_conjure_answered(RESULT_SUCCESS, conjure_anim, seconds, speed, prepare)
+/// The event `c`'s script kept as its local `name` (SetLocalEvent), if any.
+pub(super) fn local_event(w: &World, c: u32, name: &str) -> Option<EventData> {
+    w.script_state(c).unwrap().locals.events.get(name).cloned()
 }
 
-/// Whether the host was told the use ended with `status` (the use's `end`).
-pub(super) fn ended_with(host: &Recorded, status: i32) -> bool {
-    host.lines
-        .iter()
-        .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
+/// The events due now, in order, taken: (to whom, kind, objects).
+pub(super) fn due(w: &mut World) -> Vec<(u32, i32, Vec<u32>)> {
+    std::iter::from_fn(|| w.next_due_to())
+        .map(|(to, q)| (to, q.event.kind, q.event.data.objects().to_vec()))
+        .collect()
 }
-
-// From the pending requirements' fixtures.
 
 /// SetCommandResult(OBJECT_SELF, result) (716).
 pub(super) fn answer(result: i32) -> Vec<Op> {
@@ -1460,10 +1111,63 @@ pub(super) fn keeper(name: &str, tail: Vec<Op>) -> Arc<Script> {
     script(name, ops)
 }
 
-// From the items requirements' fixtures.
+// ---------------------------------------------------------------------------------------------------------------------
+// From the items requirements.
 
-/// A health poultice's ability: any item ability's row will do.
+/// The creatures `item` is reserved for, in order (`CItem` reservations).
+pub(super) fn reservations(w: &World, item: u32) -> Vec<u32> {
+    w.item(item).unwrap().reservations.clone()
+}
+
+/// `item` reserved for `by`, in order, as earlier uses left it.
+pub(super) fn reserved_for(w: &mut World, item: u32, by: &[u32]) {
+    w.item_mut(item).unwrap().reservations = by.to_vec();
+}
+
+/// `item` owned by `owner` (a creature, or the party object), as a pick-up or a give leaves it.
+pub(super) fn owned_by(w: &mut World, item: u32, owner: u32) {
+    w.item_mut(item).unwrap().owner = owner;
+}
+
+/// An item tagged `tag` of `ability`, a stack of one, put at the end of `holder`'s backpack.
+pub(super) fn ability_item(w: &mut World, holder: u32, tag: &str, ability: i32) -> u32 {
+    let i = owned_item(w, holder, 1, ability, tag, None);
+    w.holdings_mut(holder).unwrap().inventory.push(i);
+    i
+}
+
+/// `item` taken out of `holder`'s backpack and put in its main hand, as an equip leaves it.
+pub(super) fn worn_instead(w: &mut World, holder: u32, item: u32) {
+    w.holdings_mut(holder).unwrap().inventory.retain(|&i| i != item);
+    in_slot(w, holder, crate::game::items::SLOT_MAIN, item);
+}
+
+/// Whether `c` has party data (a quickbar) and the interface's auto-level-up flag.
+pub(super) fn party_data_held(w: &World, c: u32) -> (bool, bool) {
+    (
+        w.interface().quickbars.contains_key(&c),
+        w.interface().auto_level_up.contains_key(&c),
+    )
+}
+
+/// `c` given the interface's auto-level-up flag, as the level-up screen leaves it.
+pub(super) fn auto_level_up(w: &mut World, c: u32) {
+    w.interface_mut().auto_level_up.insert(c, 1);
+}
+
+/// The party's Survival rank as its tracking last worked it out.
+pub(super) fn survival_rank(w: &World) -> i32 {
+    w.tracking().survival.rank
+}
+
+/// The party's Survival rank left stale at `rank`, as before a change it has not worked out.
+pub(super) fn stale_survival(w: &mut World, rank: i32) {
+    w.tracking_mut().survival.rank = rank;
+}
+
+/// A health poultice's ability (any item ability's row will do) and its item's tag.
 pub(super) const POULTICE: i32 = 300_001;
+pub(super) const POULTICE_TAG: &str = "gen_im_cns_pot_hlt_01";
 
 /// An item ability's row: type 4, targets itself or a friend, no range, and a cost that would stop a creature with
 /// no mana were it charged (an item's is the item). Every item ability's `Cost` is 0 in abi_base; CanUseAbility asks
@@ -1499,7 +1203,159 @@ pub(super) fn poultice_scene(stack: i32) -> (World, u32, u32) {
     (w, hero, item)
 }
 
-// From the cast requirements' fixtures.
+// ---------------------------------------------------------------------------------------------------------------------
+// From the start requirements.
+
+/// `o` of `group`, its reaction override `over` where one is given, as its template and a script's
+/// SetReactionOverride leave it.
+pub(super) fn in_group(w: &mut World, o: u32, group: i32, over: Option<i32>) {
+    let side = &mut w.standing_mut(o).unwrap().allegiance;
+    side.group = group;
+    if let Some(over) = over {
+        side.set_reaction_override(over);
+    }
+}
+
+/// `c`'s attack target, as GetAttackTarget reads it.
+pub(super) fn attack_target(w: &World, c: u32) -> Option<u32> {
+    w.creature_data(c).combat.attack_target()
+}
+
+/// `c`'s effect `id` as the conjure's add leaves it: (kind, ability, duration in ms, held, the row shown).
+pub(super) fn conjure_effect(w: &World, c: u32, id: i32) -> Option<(i32, i32, i32, bool, Option<i32>)> {
+    w.effects(c)
+        .unwrap()
+        .iter()
+        .find(|e| e.id == id)
+        .map(|e| (e.kind, e.ability, e.duration_ms, e.held(), e.shown_row()))
+}
+
+/// `item` put in `c`'s backpack, as a template's inventory leaves it.
+pub(super) fn in_backpack(w: &mut World, c: u32, item: u32) {
+    w.holdings_mut(c).unwrap().inventory.push(item);
+}
+
+/// `o` placed at `at`, as an area's load or a move leaves it.
+pub(super) fn placed_at(w: &mut World, o: u32, at: Vec3) {
+    w.place_mut(o).unwrap().position = at;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// From the cast requirements.
+
+/// `c`'s progress bar record (the conjure's), as the interface reads it.
+pub(super) fn progress(w: &World, c: u32) -> crate::game::cast::SubActionProgress {
+    *w.progress(c).unwrap()
+}
+
+/// `c`'s progress bar record left as `progress`, as an earlier use left it.
+pub(super) fn with_progress(w: &mut World, c: u32, progress: crate::game::cast::SubActionProgress) {
+    *w.progress_mut(c).unwrap() = progress;
+}
+
+/// `c`'s cast record as CAST_START's SetAbilityResult leaves it.
+pub(super) fn with_cast_record(w: &mut World, c: u32, record: CastRecord) {
+    w.creature_data_mut(c).cast = record;
+}
+
+/// The ABILITY_CAST_IMPACTs queued, in order, taken: (to whom, the event).
+pub(super) fn impacts_queued(w: &mut World) -> Vec<(u32, EventData)> {
+    std::iter::from_fn(|| w.next_due_to())
+        .filter(|(_, q)| q.event.kind == ABILITY_CAST_IMPACT)
+        .map(|(to, q)| (to, q.event))
+        .collect()
+}
+
+/// [`run_use`] in `w` with no tables and `scripts` loaded.
+pub(super) fn step_use(
+    w: &mut World,
+    scripts: Option<&mut Scripts>,
+    state: Casting,
+    host: &mut Recorded,
+    caster: u32,
+) -> (Option<Casting>, Option<Launched>) {
+    rule_on(w, None, scripts, |f| run_use(state, f, host, caster))
+}
+
+/// A caster with a use of ability 1 at a target a metre off under way, and the use's state in `phase`.
+pub(super) fn casting(world: &mut World, phase: CastPhase) -> (u32, u32, Casting) {
+    let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
+    let caster = world.add(ObjectType::Creature, "caster", "", area, Vec3::ZERO);
+    let target = world.add(ObjectType::Creature, "target", "", area, Vec3::X);
+    world.add_command(
+        caster,
+        CommandData {
+            kind: USE_ABILITY,
+            ints: vec![1],
+            objects: vec![target],
+            ..CommandData::default()
+        },
+    );
+    world.start_next(caster, &crate::game::NoTables);
+    let command = world.orders(caster).unwrap().current.as_ref().unwrap().id;
+    let state = use_state(command, 1, target, phase);
+    (caster, target, state)
+}
+
+/// A use's state of `ability` at `target` for command `command`, in `phase`: nothing moved, turned or loaded yet, a
+/// reach of a metre, no conjure.
+fn use_state(command: u64, ability: i32, target: u32, phase: CastPhase) -> Casting {
+    Casting {
+        command,
+        ability,
+        target,
+        point: Vec3::ZERO,
+        seen: Vec3::ZERO,
+        vector: Vec3::ZERO,
+        item: OBJECT_INVALID,
+        row: AbilityRow::default(),
+        reach: Some(1.0),
+        melee: false,
+        loop_anim: None,
+        flight: None,
+        stance: None,
+        moves: UseMoves {
+            approach: false,
+            turn: false,
+        },
+        conjure: 0.0,
+        conjure_effect: 0,
+        conjure_speed: 1.0,
+        walked_off: false,
+        turning: false,
+        approach_begun: false,
+        turn_begun: false,
+        aim_fire: false,
+        approach: Approach::default(),
+        phase,
+        load: None,
+        loaded: None,
+        shot: None,
+        away: 0.0,
+    }
+}
+
+/// Fixture: a ConjureAnim row, its start clip 1.2 s long, and the name of the caster's script.
+pub(super) const CONJURE_ANIM: i32 = 40;
+pub(super) const CONJURE_CLIP: f32 = 1.2;
+pub(super) const CASTER_SCRIPT: &str = "caster_core";
+
+/// [`first_conjure_answered`] with the caster's script allowing the use.
+pub(super) fn first_conjure(
+    conjure_anim: i32,
+    seconds: f32,
+    speed: f32,
+    prepare: impl FnOnce(&mut World, u32, &mut Casting),
+) -> (Option<Casting>, Recorded, World, u32) {
+    first_conjure_answered(RESULT_SUCCESS, conjure_anim, seconds, speed, prepare)
+}
+
+/// Whether the host was told the use ended with `status` (the use's `end`).
+pub(super) fn ended_with(host: &Recorded, status: i32) -> bool {
+    host.lines
+        .iter()
+        .any(|l| l.ends_with(&format!("ends ability 1: {status}")))
+}
 
 /// A use of a ranged ability approaching its target, out of its reach of half a metre (`dead` sets the target's
 /// health to 0), run one frame: whether it goes on, and what it asked of its host.
@@ -1518,37 +1374,6 @@ pub(super) fn ranged_approach(row: AbilityRow, reach: f32, dead: bool, blind: bo
     let (left, _) = step_use(&mut world, None, state, &mut host, caster);
     (left.is_some(), host.asked)
 }
-
-// From the gate requirements' fixtures.
-
-pub(super) const SHIELD_TWO_HANDED: i32 = 31;
-
-pub(super) const RANGED: i32 = 32;
-
-pub(super) const DUAL: i32 = 33;
-
-pub(super) const GROUP: i32 = 34;
-
-pub(super) const WARRIOR_ONLY: i32 = 35;
-
-pub(super) const NEEDS_MODE: i32 = 36;
-
-pub(super) const COSTLY: i32 = 37;
-
-pub(super) const SUSTAINED: i32 = 38;
-
-/// An ability with no type or conditions in the rows, costing 5.
-pub(super) const COSTS_FIVE: i32 = 39;
-
-/// A talent with no cost and no conditions.
-pub(super) const PLAIN: i32 = 41;
-
-// From the items requirements' fixtures.
-
-/// The poultice's tag.
-pub(super) const POULTICE_TAG: &str = "gen_im_cns_pot_hlt_01";
-
-// From the cast requirements' fixtures.
 
 /// The use's steps run for one of its owner's steps, from where `state`'s phase and flags say it is, in the order the
 /// start and the pending step add them (`UseAbility::started`, `UseAbility::queued_by_pending`): the approach unless
@@ -1616,11 +1441,11 @@ pub(super) fn run_use(
 }
 
 /// A use of a spell (AbilityType 2) whose approach and turn are done, its caster's script answering COMMAND_PENDING
-/// with `answer`, its row's ConjureAnim `conjure_anim`, its conjure `seconds` long at `speed`: the run of its pending
+/// with `result`, its row's ConjureAnim `conjure_anim`, its conjure `seconds` long at `speed`: the run of its pending
 /// step and the first of its conjure (sub-action 7, `CSSubActionHandler::Conjure` 0x007A66A0). What is left of the
 /// use, its host, the world and the caster.
 pub(super) fn first_conjure_answered(
-    answer: i32,
+    result: i32,
     conjure_anim: i32,
     seconds: f32,
     speed: f32,
@@ -1639,12 +1464,44 @@ pub(super) fn first_conjure_answered(
         clips: [(CONJURE_ANIM, CONJURE_CLIP)].into_iter().collect(),
         ..Recorded::default()
     };
-    let mut scripts = Scripts::default().with(answering(CASTER_SCRIPT, answer));
+    let mut scripts = Scripts::default().with(script(CASTER_SCRIPT, answer(result)));
     let (left, _) = step_use(&mut world, Some(&mut scripts), state, &mut host, caster);
     (left, host, world, caster)
 }
 
-// From the cast requirements' fixtures.
+// ---------------------------------------------------------------------------------------------------------------------
+// From the conjure requirements.
 
-/// Fixture: the name of the caster's script.
-pub(super) const CASTER_SCRIPT: &str = "caster_core";
+/// `ability_core` as a recorder: object 0 of the event it runs on kept on OBJECT_SELF as the local "o0".
+pub(super) fn ability_core_keeping_object_0() -> Scripts {
+    let ops = vec![
+        Op::Const(I(0)),
+        Op::Action {
+            command: GET_CURRENT_EVENT,
+            args: 0,
+        },
+        Op::Action {
+            command: GET_EVENT_OBJECT,
+            args: 2,
+        },
+        Op::Const(Value::String("o0".into())),
+        Op::SelfObject,
+        Op::Action {
+            command: SET_LOCAL_OBJECT,
+            args: 3,
+        },
+    ];
+    Scripts::default().with(script(crate::game::combat::ability::ABILITY_CORE, ops))
+}
+
+/// `c`'s effect `id` with its engine int 2 `engine_row` and script int 0 `script_int0`, as the visual's start writes
+/// the first and a script the second.
+pub(super) fn with_effect_ints(w: &mut World, c: u32, id: i32, engine_row: i32, script_int0: i32) {
+    for e in w.effects_mut(c).unwrap().iter_mut().filter(|e| e.id == id) {
+        e.engine.set_int(2, engine_row);
+        if e.script.ints().is_empty() {
+            e.script.push_int(0);
+        }
+        e.script.set_int(0, script_int0);
+    }
+}

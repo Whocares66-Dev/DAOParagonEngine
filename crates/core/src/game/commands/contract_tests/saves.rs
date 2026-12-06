@@ -164,49 +164,16 @@ fn a_load_takes_a_commands_type_words_and_block_as_saved() {
         ..Lists::default()
     });
     // (case, the record, the type, static, the player's)
+    #[rustfmt::skip]
     let cases = [
         ("a Wait", record(WAIT, DataArrays::default()), WAIT, false, false),
-        (
-            "a UseObject",
-            record(USE_OBJECT, DataArrays::default()),
-            USE_OBJECT,
-            false,
-            false,
-        ),
-        (
-            "a StartConversation",
-            record(START_CONVERSATION, DataArrays::default()),
-            START_CONVERSATION,
-            false,
-            false,
-        ),
-        (
-            "a Sheathing",
-            record(SHEATHING, DataArrays::default()),
-            SHEATHING,
-            false,
-            false,
-        ),
-        (
-            "a static one",
-            SavedCommand {
-                is_static: true,
-                ..record(USE_OBJECT, DataArrays::default())
-            },
-            USE_OBJECT,
-            true,
-            false,
-        ),
-        (
-            "the player's",
-            SavedCommand {
-                player_issued: true,
-                ..record(WAIT, DataArrays::default())
-            },
-            WAIT,
-            false,
-            true,
-        ),
+        ("a UseObject", record(USE_OBJECT, DataArrays::default()), USE_OBJECT, false, false),
+        ("a StartConversation", record(START_CONVERSATION, DataArrays::default()), START_CONVERSATION, false, false),
+        ("a Sheathing", record(SHEATHING, DataArrays::default()), SHEATHING, false, false),
+        ("a static one", SavedCommand { is_static: true, ..record(USE_OBJECT, DataArrays::default()) }, USE_OBJECT,
+            true, false),
+        ("the player's", SavedCommand { player_issued: true, ..record(WAIT, DataArrays::default()) }, WAIT, false,
+            true),
     ];
     for (case, saved, kind, is_static, player) in cases {
         let c = CommandData::from_saved(&saved, AREA, FACING);
@@ -434,17 +401,10 @@ fn a_saved_move_with_no_orientation_keeps_the_creatures_facing() {
 /// as written, and its floats within 0.001. [Command::Write 0x007439C0, Command::Read 0x00744DF0]
 #[test]
 fn every_other_command_comes_back_as_it_was_saved() {
+    #[rustfmt::skip]
     let cases = [
         ("a turn", crate::game::commands::command_turn(120.0)),
-        (
-            "an attack",
-            CommandData {
-                kind: ATTACK,
-                ints: vec![2],
-                objects: vec![9],
-                ..CommandData::default()
-            },
-        ),
+        ("an attack", CommandData { kind: ATTACK, ints: vec![2], objects: vec![9], ..CommandData::default() }),
         (
             "a use of an ability",
             CommandData {
@@ -467,15 +427,8 @@ fn every_other_command_comes_back_as_it_was_saved() {
                 ..CommandData::default()
             },
         ),
-        (
-            "a use of an object",
-            CommandData {
-                kind: USE_OBJECT,
-                ints: vec![3],
-                objects: vec![4],
-                ..CommandData::default()
-            },
-        ),
+        ("a use of an object",
+            CommandData { kind: USE_OBJECT, ints: vec![3], objects: vec![4], ..CommandData::default() }),
         (
             "a conversation",
             CommandData {
@@ -485,14 +438,7 @@ fn every_other_command_comes_back_as_it_was_saved() {
                 ..CommandData::default()
             },
         ),
-        (
-            "a Sheathing",
-            CommandData {
-                kind: SHEATHING,
-                ints: vec![1, 1500],
-                ..CommandData::default()
-            },
-        ),
+        ("a Sheathing", CommandData { kind: SHEATHING, ints: vec![1, 1500], ..CommandData::default() }),
         (
             "a flight, static",
             CommandData {
@@ -769,61 +715,18 @@ fn a_swing_or_conjure_saved_set_up_counts_down_what_was_left() {
         ..s
     };
     // (case, the command, the saved list, what is left of the list's last step: none where it is not counting down)
+    #[rustfmt::skip]
     let cases: [(&str, i32, Vec<Subaction>, Option<i32>); 9] = [
-        (
-            "a swing with 300 of 1000 gone",
-            ATTACK,
-            vec![flagged(sub(SUBACTION_SWING, 300, 1000))],
-            Some(700),
-        ),
-        (
-            "a conjure past its length",
-            USE_ABILITY,
-            vec![flagged(sub(SUBACTION_CONJURE, 2500, 2000))],
-            Some(0),
-        ),
-        (
-            "a conjure with none gone",
-            USE_ABILITY,
-            vec![flagged(sub(SUBACTION_CONJURE, 0, 1500))],
-            Some(1500),
-        ),
-        (
-            "an untimed swing",
-            ATTACK,
-            vec![flagged(sub(SUBACTION_SWING, 0, 0))],
-            Some(0),
-        ),
-        (
-            "an untimed conjure with time spent",
-            USE_ABILITY,
-            vec![flagged(sub(SUBACTION_CONJURE, 700, 0))],
-            Some(0),
-        ),
-        (
-            "a negative length",
-            ATTACK,
-            vec![flagged(sub(SUBACTION_SWING, -500, -100))],
-            Some(0),
-        ),
-        (
-            "the swing behind a step of one tick",
-            ATTACK,
-            vec![sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))],
-            Some(300),
-        ),
-        (
-            "a swing saved before its set-up",
-            ATTACK,
-            vec![sub(SUBACTION_SWING, 0, 0)],
-            None,
-        ),
-        (
-            "a step of one tick alone",
-            USE_ABILITY,
-            vec![sub(SUBACTION_PENDING, 0, 0)],
-            None,
-        ),
+        ("a swing with 300 of 1000 gone", ATTACK, vec![flagged(sub(SUBACTION_SWING, 300, 1000))], Some(700)),
+        ("a conjure past its length", USE_ABILITY, vec![flagged(sub(SUBACTION_CONJURE, 2500, 2000))], Some(0)),
+        ("a conjure with none gone", USE_ABILITY, vec![flagged(sub(SUBACTION_CONJURE, 0, 1500))], Some(1500)),
+        ("an untimed swing", ATTACK, vec![flagged(sub(SUBACTION_SWING, 0, 0))], Some(0)),
+        ("an untimed conjure with time spent", USE_ABILITY, vec![flagged(sub(SUBACTION_CONJURE, 700, 0))], Some(0)),
+        ("a negative length", ATTACK, vec![flagged(sub(SUBACTION_SWING, -500, -100))], Some(0)),
+        ("the swing behind a step of one tick", ATTACK,
+            vec![sub(SUBACTION_PENDING, 0, 0), flagged(sub(SUBACTION_SWING, 100, 400))], Some(300)),
+        ("a swing saved before its set-up", ATTACK, vec![sub(SUBACTION_SWING, 0, 0)], None),
+        ("a step of one tick alone", USE_ABILITY, vec![sub(SUBACTION_PENDING, 0, 0)], None),
     ];
     for (case, kind, saved, left) in cases {
         let back = loaded(&of(kind), saved);
@@ -864,25 +767,11 @@ fn a_loaded_walk_searches_again_and_a_loaded_turn_goes_on() {
         })
     };
     // (case, the command, the step's type, whether it comes back begun)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a walk to a place",
-            MOVE_TO_LOCATION,
-            SUBACTION_APPROACH_POINT,
-            Some(false),
-        ),
-        (
-            "a walk to a use spot",
-            MOVE_TO_OBJECT,
-            SUBACTION_APPROACH_MELEE,
-            Some(false),
-        ),
-        (
-            "a walk to an object",
-            MOVE_TO_OBJECT,
-            SUBACTION_APPROACH_OBJECT,
-            Some(false),
-        ),
+        ("a walk to a place", MOVE_TO_LOCATION, SUBACTION_APPROACH_POINT, Some(false)),
+        ("a walk to a use spot", MOVE_TO_OBJECT, SUBACTION_APPROACH_MELEE, Some(false)),
+        ("a walk to an object", MOVE_TO_OBJECT, SUBACTION_APPROACH_OBJECT, Some(false)),
         ("a turn", TURN, 42, Some(true)),
     ];
     for (case, command, kind, expected) in cases {
@@ -1030,22 +919,13 @@ fn an_attack_saved_mid_way_comes_back_as_its_steps() {
             approach: crate::game::approach::Approach::default(),
         })))
     };
+    #[rustfmt::skip]
     let steps = vec![
         approach(ranged),
         approach(melee),
         Entry::giving_way(SubAction::AttackPrepare(ranged)),
-        Entry::giving_way(SubAction::AttackTurn {
-            order: melee,
-            turning: true,
-        }),
-        Entry::new(
-            SubAction::Strike(Box::new(Strike {
-                kind: StrikeKind::Swing,
-                order: melee,
-                swing: None,
-            })),
-            true,
-        ),
+        Entry::giving_way(SubAction::AttackTurn { order: melee, turning: true }),
+        Entry::new(SubAction::Strike(Box::new(Strike { kind: StrikeKind::Swing, order: melee, swing: None })), true),
     ];
     let back = saved_and_read(&of(ATTACK), steps);
     let numbers: Vec<u32> = back.iter().map(|e| e.action.number()).collect();

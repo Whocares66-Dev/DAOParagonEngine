@@ -74,7 +74,7 @@ fn aimed_at(target: Target) -> (World, u32, u32) {
         w.set_dead_for_test(o, false);
         in_group(w, o, group, None);
         if let Some(health) = health {
-            at_health(w, o, health);
+            crate::test_support::set_health(w, o, health);
         }
         o
     };
@@ -225,6 +225,7 @@ fn a_target_that_does_not_resolve_makes_a_ground_use() {
 /// 0x00742F20: 0x00742F2D, 0x00742F34, ItemIn(0) 0x00742F41..0x00742F46, 0x00742F6E..0x00742FC6]
 #[test]
 fn the_stance_is_a_staffs_for_a_spell_else_the_rows_auto_draw() {
+    use crate::game::abilities::held;
     const SPELL_SHEATHES: i32 = 10_003;
     const TALENT_DRAWS: i32 = 3;
     const TALENT_ASKS_NOTHING: i32 = 5;
@@ -236,26 +237,11 @@ fn the_stance_is_a_staffs_for_a_spell_else_the_rows_auto_draw() {
     /// base item 16 a staff (bitm_base Type 5), 2 a sword.
     const STANCE_ROWS: Tables = Tables {
         ints: &[
-            (
-                abi_base::ID,
-                "AbilityType",
-                SPELL_SHEATHES,
-                crate::game::abilities::held::SPELL,
-            ),
+            (abi_base::ID, "AbilityType", SPELL_SHEATHES, held::SPELL),
             (abi_base::ID, "AutoDraw", SPELL_SHEATHES, 2),
-            (
-                abi_base::ID,
-                "AbilityType",
-                TALENT_DRAWS,
-                crate::game::abilities::held::TALENT,
-            ),
+            (abi_base::ID, "AbilityType", TALENT_DRAWS, held::TALENT),
             (abi_base::ID, "AutoDraw", TALENT_DRAWS, 1),
-            (
-                abi_base::ID,
-                "AbilityType",
-                TALENT_ASKS_NOTHING,
-                crate::game::abilities::held::TALENT,
-            ),
+            (abi_base::ID, "AbilityType", TALENT_ASKS_NOTHING, held::TALENT),
             (abi_base::ID, "AutoDraw", TALENT_ASKS_NOTHING, 0),
             (bitm_base::ID, "Type", STAFF, 5),
             (bitm_base::ID, "Type", SWORD, 2),
@@ -339,7 +325,7 @@ fn the_start_refuses_a_bad_caster_row_item_or_gate_in_order() {
         match row.what {
             Case::Nothing => {}
             Case::PlaceableCaster => c = placeable(&mut w, area),
-            Case::DeadCaster => at_health(&mut w, c, 0.0),
+            Case::DeadCaster => crate::test_support::set_health(&mut w, c, 0.0),
             Case::ObjectOneACreature => object_1 = living(&mut w, area),
             Case::ObjectOneGone => {
                 object_1 = owned_item(&mut w, c, 1, ITEM_ABILITY, "gen_im_potion", None);
@@ -662,7 +648,7 @@ fn the_start_writes_the_attack_target_unless_on_itself() {
         Row { case: "the ground: none", target: None, attack_target: None },
     ];
     for row in rows {
-        target_chosen(&mut w, c, row.target);
+        w.creature_data_mut(c).combat.ability_target_chosen(c, row.target);
         assert_eq!(attack_target(&w, c), row.attack_target, "{}", row.case);
     }
 }

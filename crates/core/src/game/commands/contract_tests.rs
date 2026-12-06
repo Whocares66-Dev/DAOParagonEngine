@@ -3,10 +3,9 @@
 //! a command's end and its COMMAND_COMPLETE (`step`), what each command's start and sub-actions do (`starts`, `walks`,
 //! `animations`), the script commands that make and read a command (`command_data`), and a save of the queue and the
 //! command under way (`saves`). The event structures and listeners these files' script commands handle are scripting's
-//! (scripting/contract_tests: event.rs, delivery.rs, listeners.rs).
-//! A test changes the owner as a script does (the script commands), as the world's update does (the owner's step,
-//! [`Stage::frame`]), as the player does (a player's command) or as a load does, and reads what a script reads, an
-//! event a script hears or a save writes.
+//! (scripting/contract_tests: event.rs, delivery.rs, listeners.rs). A test changes the owner as a script does (the
+//! script commands), as the world's update does (the owner's step, [`Stage::frame`]), as the player does (a player's
+//! command) or as a load does, and reads what a script reads, an event a script hears or a save writes.
 //!
 //! Each requirement is one sentence, `[scope] [condition] the <component> shall <timing> <response>.`, with the exe
 //! functions it stands for in brackets at its end. The timing is one of: `immediately` (inside the call, before it
@@ -15,10 +14,11 @@
 //! requirement are one test with a named case table. Timings over updates are asserted with
 //! [`crate::test_support::trace`].
 //!
-//! The owner's body is the bare one of the command step's own tests ([`Bare`]: no level), and an attack's carrier is run
-//! as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds. A creature the test
-//! animates ([`Stage::animate`]) walks as a drawn one: the client pass updates its movement controller with the stage's
-//! movement clips ([`StageClips`]: a stop clip whose root motion carries it) and places it, as the app's walk does.
+//! The owner's body is the bare one of the command step's own tests ([`Bare`]: no level), and an attack's carrier is
+//! run as the app's performer runs it ([`Stage::frame`]): those two calls are the steps the app holds. A creature the
+//! test animates ([`Stage::animate`]) walks as a drawn one: the client pass updates its movement controller with the
+//! stage's movement clips ([`StageClips`]: a stop clip whose root motion carries it) and places it, as the app's walk
+//! does.
 //!
 //! # Open list
 //!
@@ -89,8 +89,8 @@
 //! Where the tests belong:
 //! 21. `places` moved: the locations and facings to the world's requirements, the event structures and listeners to
 //!     scripting's.
-//! 22. Eight tests in `commands/queue.rs` (`SetCooldown`, `ApplyEffect` type 2, `PlayMissEvadeReaction`) are the
-//!     abilities', effects' and combat's: left in place while those areas are reworked, to move to them after.
+//! 22. Three tests in `commands/queue.rs` (`ApplyEffect` type 2, `PlayMissEvadeReaction`) are the effects' and
+//!     combat's: left in place while those areas are reworked, to move to them after.
 
 use crate::ai::movement::frame_step::{Frame, StopClip};
 use crate::ai::movement::frame_update::MovementAnimation;
@@ -104,7 +104,7 @@ use crate::game::carry_out::{StepCx, step_commands};
 use crate::game::combat::attack::tests_support::pending_turn_recorder;
 use crate::game::commands::queue::queue_player_command;
 use crate::game::commands::{
-    ATTACK, CLEARED, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION,
+    ATTACK, CLEARED, COMMAND, COMMAND_COMPLETE, CommandData, EQUIP_ITEM, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION,
     MOVE_TO_OBJECT, PLAY_ANIMATION, PLAYER_COMMAND_ADDED, SHEATHING, START_CONVERSATION, SUCCESSFUL,
     SWITCH_WEAPON_SETS, TURN, USE_ABILITY, WAIT,
 };
@@ -119,10 +119,11 @@ use crate::scripting::commands::names::{
 };
 use crate::scripting::events::{EventData, Scripts};
 use crate::scripting::machine::{Machine, Op, Pair, Script};
-use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 use crate::test_support::{Tables, creature, set_health, world};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::engine_structures::EngineData;
 use crate::world::state::object::ObjectType;
 use Value::{Float as F, Int as I, Object as O};
 use std::collections::HashMap;
@@ -171,12 +172,28 @@ const COUNT_BASE: i32 = 1000;
 /// The milliseconds of a frame where a test does not care.
 pub(crate) const FRAME_MS: f32 = 50.0;
 
+/// The command a value holds.
+fn command_of(v: &Value) -> CommandData {
+    match v {
+        Value::Engine(Engine {
+            kind: COMMAND,
+            data: id,
+        }) => match id.as_deref() {
+            Some(EngineData::Command(c)) => c.clone(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The call of script command `command` with `args` arguments.
+pub(crate) fn action(command: u16, args: u8) -> Op {
+    Op::Action { command, args }
+}
+
 /// `GetCurrentEvent()`.
 fn event() -> Op {
-    Op::Action {
-        command: GET_CURRENT_EVENT,
-        args: 0,
-    }
+    action(GET_CURRENT_EVENT, 0)
 }
 
 /// `SetLocalInt(OBJECT_SELF, name, value)`, the value and the name each left on the stack by their ops.
@@ -184,10 +201,7 @@ fn set_local(value: Vec<Op>, name: Vec<Op>) -> Vec<Op> {
     let mut ops = value;
     ops.extend(name);
     ops.push(Op::SelfObject);
-    ops.push(Op::Action {
-        command: SET_LOCAL_INT,
-        args: 3,
-    });
+    ops.push(action(SET_LOCAL_INT, 3));
     ops
 }
 
@@ -198,17 +212,7 @@ fn named(name: &str) -> Vec<Op> {
 
 /// `GetCommandType(getter(OBJECT_SELF))`.
 fn command_type_of(getter: u16) -> Vec<Op> {
-    vec![
-        Op::SelfObject,
-        Op::Action {
-            command: getter,
-            args: 1,
-        },
-        Op::Action {
-            command: GET_COMMAND_TYPE,
-            args: 1,
-        },
-    ]
+    vec![Op::SelfObject, action(getter, 1), action(GET_COMMAND_TYPE, 1)]
 }
 
 /// `ops` run only for an event of `kind`.
@@ -216,10 +220,7 @@ pub(crate) fn on(kind: i32, ops: Vec<Op>) -> Vec<Op> {
     let skipped: u32 = ops.iter().map(Op::encoded_size).sum();
     let mut out = vec![
         event(),
-        Op::Action {
-            command: GET_EVENT_TYPE,
-            args: 1,
-        },
+        action(GET_EVENT_TYPE, 1),
         Op::Const(I(kind)),
         Op::Equal(Pair::IntInt),
         Op::Jz((Op::Jz(0).encoded_size() + skipped) as i32),
@@ -230,75 +231,41 @@ pub(crate) fn on(kind: i32, ops: Vec<Op>) -> Vec<Op> {
 
 /// A script that records each event it is run for as locals of its object and then runs `tail`: the event's type as
 /// "kind", its ints 0 and 1 as "i0" and "i1", its objects 0 and 1 as "o0" and "o1", its creator as "creator"
-/// ([`pending_turn_recorder`]); how many events of type t it has had as the local named t + 1000; an event's int 1 as the
-/// local named by its type; and, as the event runs, the type of the object's current command as "cur", of its previous
-/// command as "prev" and its queue's size as "queued".
+/// ([`pending_turn_recorder`]); how many events of type t it has had as the local named t + 1000; an event's int 1 as
+/// the local named by its type; and, as the event runs, the type of the object's current command as "cur", of its
+/// previous command as "prev" and its queue's size as "queued".
 pub(crate) fn recorder(tail: Vec<Op>) -> Arc<Script> {
     let count_name = || {
         vec![
             event(),
-            Op::Action {
-                command: GET_EVENT_TYPE,
-                args: 1,
-            },
+            action(GET_EVENT_TYPE, 1),
             Op::Const(I(COUNT_BASE)),
             Op::Add(Pair::IntInt),
-            Op::Action {
-                command: INT_TO_STRING,
-                args: 1,
-            },
+            action(INT_TO_STRING, 1),
         ]
     };
     let mut counted = count_name();
     counted.extend([
         Op::SelfObject,
-        Op::Action {
-            command: GET_LOCAL_INT,
-            args: 2,
-        },
+        action(GET_LOCAL_INT, 2),
         Op::Const(I(1)),
         Op::Add(Pair::IntInt),
     ]);
     let mut ops = set_local(counted, count_name());
     ops.extend(set_local(
-        vec![
-            Op::Const(I(1)),
-            event(),
-            Op::Action {
-                command: GET_EVENT_INTEGER,
-                args: 2,
-            },
-        ],
-        vec![
-            event(),
-            Op::Action {
-                command: GET_EVENT_TYPE,
-                args: 1,
-            },
-            Op::Action {
-                command: INT_TO_STRING,
-                args: 1,
-            },
-        ],
+        vec![Op::Const(I(1)), event(), action(GET_EVENT_INTEGER, 2)],
+        vec![event(), action(GET_EVENT_TYPE, 1), action(INT_TO_STRING, 1)],
     ));
     ops.extend(set_local(command_type_of(GET_CURRENT_COMMAND), named("cur")));
     ops.extend(set_local(command_type_of(GET_PREVIOUS_COMMAND), named("prev")));
     ops.extend(set_local(
-        vec![
-            Op::SelfObject,
-            Op::Action {
-                command: GET_COMMAND_QUEUE_SIZE,
-                args: 1,
-            },
-        ],
+        vec![Op::SelfObject, action(GET_COMMAND_QUEUE_SIZE, 1)],
         named("queued"),
     ));
     ops.extend(tail);
     pending_turn_recorder(ops)
 }
 
-/// A world with its area, the bodies of its creatures, the game's data and scripts as a test gives them, and the
-/// creatures' clock: what the world's update of an object and the app's two calls into core need.
 /// What the clip events' hand-out asked of the creatures' bodies, in the order asked.
 #[derive(Default)]
 pub(crate) struct Heard {
@@ -349,8 +316,8 @@ pub(crate) const STOP_ROW: i32 = 74;
 /// How far the stage's stop clip carries a creature at its whole travel, metres; a quarter of it is the stop's guard
 /// (`StopTriggerGuard` 0x00A6ACF0).
 pub(crate) const STOP_TRAVEL: f32 = 1.0;
-/// How long the stage's stop clip plays, milliseconds, and how much of that its root motion carries the creature: a stop
-/// clip's travel is done before its settle, which plays on with the creature standing.
+/// How long the stage's stop clip plays, milliseconds, and how much of that its root motion carries the creature: a
+/// stop clip's travel is done before its settle, which plays on with the creature standing.
 pub(crate) const STOP_CARRY_MS: i32 = 500;
 pub(crate) const STOP_LENGTH_MS: i32 = 800;
 
@@ -364,10 +331,10 @@ struct StopPlaying {
     fresh: bool,
 }
 
-/// A drawn creature's movement animation as the stage plays it ([`MovementAnimation`]): no start or turn clips (its walk
-/// and run cycles at once, a standing turn by the controller alone), and one stop clip, which its cycles name while they
-/// play and whose root motion carries the creature [`STOP_TRAVEL`] at its whole, scaled to the distance the stop begins
-/// with (`EnterStop` 0x00A6AD50: a quarter of it at least, the whole for no distance), over its first
+/// A drawn creature's movement animation as the stage plays it ([`MovementAnimation`]): no start or turn clips (its
+/// walk and run cycles at once, a standing turn by the controller alone), and one stop clip, which its cycles name
+/// while they play and whose root motion carries the creature [`STOP_TRAVEL`] at its whole, scaled to the distance the
+/// stop begins with (`EnterStop` 0x00A6AD50: a quarter of it at least, the whole for no distance), over its first
 /// [`STOP_CARRY_MS`] of [`STOP_LENGTH_MS`]. What the update asked of it is kept for the tests.
 #[derive(Debug, Default)]
 pub(crate) struct StageClips {
@@ -566,8 +533,8 @@ fn move_drawn(f: &mut Functions<'_>, bodies: &mut HashMap<u32, Bare>, clips: &mu
     }
 }
 
-/// A creature's command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an attack's
-/// and a use's steps ask; a creature with no body takes none.
+/// A creature's command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an
+/// attack's and a use's steps ask; a creature with no body takes none.
 fn step_body(
     f: &mut Functions<'_>,
     bodies: &mut HashMap<u32, Bare>,
@@ -601,6 +568,8 @@ fn step_body(
     fighters.insert(id, std::mem::take(&mut body.carrier));
 }
 
+/// A world with its area, the bodies of its creatures, the game's data and scripts as a test gives them, and the
+/// creatures' clock: what the world's update of an object and the app's two calls into core need.
 pub(crate) struct Stage {
     pub(crate) w: World,
     pub(crate) area: u32,
@@ -608,8 +577,8 @@ pub(crate) struct Stage {
     pub(crate) now: f32,
     /// Each creature's body for its command step.
     pub(crate) bodies: HashMap<u32, Bare>,
-    /// The movement clips of each creature the client pass moves ([`move_drawn`]); a creature with none stands where its
-    /// command steps leave it.
+    /// The movement clips of each creature the client pass moves ([`move_drawn`]); a creature with none stands where
+    /// its command steps leave it.
     pub(crate) clips: HashMap<u32, StageClips>,
     /// Each attacker's body for its attack's carrier.
     pub(crate) fighters: HashMap<u32, Recorded>,
@@ -638,9 +607,9 @@ impl Stage {
         }
     }
 
-    /// A living creature at `at` with a body, its timer set as by an update behind it (`ObjectTimer::Update` 0x006FA1D0's
-    /// first branch), as every creature of a loaded area has: its first step here is told the frame's time, not the 0 ms
-    /// of a creature's very first update.
+    /// A living creature at `at` with a body, its timer set as by an update behind it (`ObjectTimer::Update`
+    /// 0x006FA1D0's first branch), as every creature of a loaded area has: its first step here is told the frame's
+    /// time, not the 0 ms of a creature's very first update.
     pub(crate) fn creature(&mut self, at: Vec3) -> u32 {
         let c = creature(&mut self.w, self.area, 0, at);
         self.w.slice_mut().object_timer_update(c);
@@ -649,8 +618,8 @@ impl Stage {
         c
     }
 
-    /// The area's walk grid made `grid`, for the command steps' path searches and the melee rings' places; a stage given
-    /// none is an area with no grid, where no path is found and no ring place fits.
+    /// The area's walk grid made `grid`, for the command steps' path searches and the melee rings' places; a stage
+    /// given none is an area with no grid, where no path is found and no ring place fits.
     pub(crate) fn give_ground(&mut self, grid: crate::ai::pathfinding::grid::WalkGrid) {
         self.w.set_walk_grid(
             self.area,
@@ -743,7 +712,12 @@ impl Stage {
 
     /// One script command run by `caller`: what it left on the stack.
     pub(crate) fn cmd(&mut self, caller: u32, command: u16, args: &[Value]) -> Vec<Value> {
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+        self.cmd_over(caller, &[], command, args)
+    }
+
+    /// [`Stage::cmd`] on a stack that already holds `below`: the whole stack after.
+    pub(crate) fn cmd_over(&mut self, caller: u32, below: &[Value], command: u16, args: &[Value]) -> Vec<Value> {
+        let mut ops: Vec<Op> = below.iter().chain(args.iter().rev()).cloned().map(Op::Const).collect();
         ops.push(Op::Action {
             command,
             args: args.len() as u8,
@@ -757,11 +731,11 @@ impl Stage {
     }
 
     /// One frame of the world's update, `ms` long. First the client pass's hand-out of the clip events raised in the
-    /// frame before (`ClientAIMaster::Update` 0x0064A2D0), and that pass's movement of the creatures with movement clips
-    /// ([`move_drawn`]). Then each object's update in the pass's order, a creature's
-    /// ending with its command step (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an
-    /// attack's and a use's steps ask. Last the fighters' playheads move by the frame, as the animation task's do after the
-    /// game's update, and raise the marks they cross.
+    /// frame before (`ClientAIMaster::Update` 0x0064A2D0), and that pass's movement of the creatures with movement
+    /// clips ([`move_drawn`]). Then each object's update in the pass's order, a creature's ending with its command step
+    /// (`CCObject::StepCommands` 0x0073D320) on its body, the creature's fighter the body an attack's and a use's steps
+    /// ask. Last the fighters' playheads move by the frame, as the animation task's do after the game's update, and
+    /// raise the marks they cross.
     pub(crate) fn frame(&mut self, ms: f32) {
         self.now += ms / 1000.0;
         let now = self.now;
@@ -780,13 +754,13 @@ impl Stage {
         self.move_playheads(ms / 1000.0);
     }
 
-    /// One frame of the game, `ms` long, walked through core's frame ([`crate::frame::walk_frame`]: the clock advanced to the
-    /// stage's seconds, the switch, the client pass, the drain, each object's update, the mode's update), the stage's bodies
-    /// its host: the client pass's host part the hand-out of the clip events raised in the frame before and the movement of
-    /// the creatures with movement clips ([`move_drawn`]), a creature's step its command step on its body, as
-    /// [`Stage::frame`]'s; no switch's host part, no projectiles, no twitch. Last the fighters' playheads move by the frame,
-    /// as the animation task's do after the game's update. `at` is told the game at each host part, before it runs (false)
-    /// and after (true).
+    /// One frame of the game, `ms` long, walked through core's frame ([`crate::frame::walk_frame`]: the clock advanced
+    /// to the stage's seconds, the switch, the client pass, the drain, each object's update, the mode's update), the
+    /// stage's bodies its host: the client pass's host part the hand-out of the clip events raised in the frame before
+    /// and the movement of the creatures with movement clips ([`move_drawn`]), a creature's step its command step on
+    /// its body, as [`Stage::frame`]'s; no switch's host part, no projectiles, no twitch. Last the fighters' playheads
+    /// move by the frame, as the animation task's do after the game's update. `at` is told the game at each host part,
+    /// before it runs (false) and after (true).
     pub(crate) fn walk(&mut self, ms: f32, at: &mut dyn FnMut(&World, crate::frame::HostPart, bool)) {
         self.now += ms / 1000.0;
         let now = self.now;
@@ -945,21 +919,24 @@ impl Stage {
         }
     }
 
-    /// The types of the commands waiting in `o`'s queue, the next first (`GetCommandQueueSize`, `GetCommandByIndex`).
-    pub(crate) fn waiting(&mut self, o: u32) -> Vec<i32> {
+    /// The commands waiting in `o`'s queue, the next first, as a script holds them (`GetCommandQueueSize`,
+    /// `GetCommandByIndex`).
+    pub(crate) fn queue(&mut self, o: u32) -> Vec<Value> {
         let [I(size)] = self.cmd(o, GET_COMMAND_QUEUE_SIZE, &[O(o)])[..] else {
             panic!("no size")
         };
         (0..size)
-            .map(|i| {
-                let c = self.cmd(o, GET_COMMAND_BY_INDEX, &[O(o), I(i)]).remove(0);
-                self.type_of(o, c)
-            })
+            .map(|i| self.cmd(o, GET_COMMAND_BY_INDEX, &[O(o), I(i)]).remove(0))
             .collect()
     }
 
-    /// A draw of weapons under way on `o`: a Sheathing command whose wait of 0 ms is done and whose draw (sub-action 48,
-    /// added uninterruptible, `PUSH 0x1` at 0x00742A99) is the front sub-action.
+    /// The types of the commands waiting in `o`'s queue, the next first.
+    pub(crate) fn waiting(&mut self, o: u32) -> Vec<i32> {
+        self.queue(o).into_iter().map(|c| self.type_of(o, c)).collect()
+    }
+
+    /// A draw of weapons under way on `o`: a Sheathing command whose wait of 0 ms is done and whose draw (sub-action
+    /// 48, added uninterruptible, `PUSH 0x1` at 0x00742A99) is the front sub-action.
     fn drawing(&mut self, o: u32) {
         let draw = self.cmd(o, COMMAND_UNSHEATHE_WEAPONS, &[]).remove(0);
         self.give(o, &draw);
@@ -996,7 +973,8 @@ fn alone() -> (Stage, u32) {
     (s, c)
 }
 
-/// commands.gda (94) as these tests give it: a Wait appends, and hard-clears over a Wait under way; an Attack hard-clears.
+/// commands.gda (94) as these tests give it: a Wait appends, and hard-clears over a Wait under way; an Attack
+/// hard-clears.
 const BEHAVIOURS: Tables = Tables {
     ints: &[
         (crate::tables::commands::ID, "AddBehavior", WAIT, 0),

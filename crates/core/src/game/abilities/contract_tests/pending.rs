@@ -197,7 +197,7 @@ fn the_pending_step_allows_only_a_command_result_of_1() {
     const GONE: u32 = 0x7777;
     for row in rows {
         let (mut w, caster, target) = bolt_scene();
-        earlier_result(&mut w, caster, row.earlier);
+        w.orders_mut(caster).unwrap().command_result = row.earlier; // CCCreature +0xC30
         let tail = row.set.map(answer).unwrap_or_default();
         let mut scripts = Scripts::default().with(recorder(MAGE_CORE, tail));
         let owner = if row.creature { caster } else { GONE };
@@ -299,8 +299,8 @@ fn the_launch_runs_on_ability_core_with_the_caster_alone() {
 }
 
 /// If the caster has switched ABILITY_CAST_START or PROJECTILE_LAUNCHED off, then the use shall never run that event on
-/// ability_core. [UseAbility 0x007A7440: DeliverEventScript 0x006985F0 at 0x007A7606; RaiseProjectileLaunched 0x006AFA40:
-/// at 0x006AFB4C; DeliverEventScript's IsEventEnabled at 0x00698633]
+/// ability_core. [UseAbility 0x007A7440: DeliverEventScript 0x006985F0 at 0x007A7606; RaiseProjectileLaunched
+/// 0x006AFA40: at 0x006AFB4C; DeliverEventScript's IsEventEnabled at 0x00698633]
 #[test]
 fn a_cast_start_or_launch_switched_off_is_not_run() {
     for off in [ABILITY_CAST_START, PROJECTILE_LAUNCHED] {
@@ -336,8 +336,8 @@ fn a_cast_start_or_launch_switched_off_is_not_run() {
 #[test]
 fn an_item_abilitys_impact_carries_its_item() {
     let (mut w, hero, item) = poultice_scene(2);
-    at_time(&mut w, 1.0);
-    cast_record(
+    w.clock_mut().now = 1.0;
+    with_cast_record(
         &mut w,
         hero,
         CastRecord {
@@ -362,9 +362,9 @@ fn an_item_abilitys_impact_carries_its_item() {
 #[test]
 fn a_completed_use_is_told_at_the_next_step_with_its_ability() {
     let (mut w, caster, _) = bolt_scene();
-    complete_use(&mut w, caster, 1);
+    w.complete(&crate::game::NoTables, caster, 1);
     assert!(due(&mut w).is_empty(), "nothing before the step");
-    step_commands(&mut w);
+    w.advance_step(&crate::game::NoTables); // StepCommands 0x0073D320's head
     assert_eq!(
         told_of(&mut w, COMMAND_COMPLETE),
         [(caster, vec![USE_ABILITY, 1, ARCANE_BOLT])]

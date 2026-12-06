@@ -6,6 +6,7 @@ use super::*;
 use crate::game::abilities::passives::WeaponStyle;
 use crate::game::items::{SLOT_MAIN, SLOT_OFFHAND};
 use crate::scripting::commands::names::{CLEAR_CREATURE_PROPERTIES, DEPRECATED_GET_MAX_HEALTH, SET_CREATURE_PROPERTY};
+use crate::world::properties::PropertyValue;
 
 /// A talent of passive 4 (Conditional 12, bits 4 and 8: the attack 3), one of passive 5 (Prop1 the attack with no
 /// Modifier1, Prop2 the defence +2), one of passive 6 (TRAIT_FRAGILE's: health -20, the defence -10, spellpower -5),
@@ -116,8 +117,7 @@ fn hands(w: &mut World, c: u32, main: i32, off: i32) {
         if base == 0 {
             w.holdings_mut(c).unwrap().equipped.remove(&slot);
         } else {
-            let i = item(w, "i", base);
-            in_slot(w, c, slot, i);
+            in_hand(w, c, slot, base);
         }
     }
     rule_with(w, &passive_rows(), |f| {
@@ -130,6 +130,11 @@ fn style_of_hands(w: &mut World, o: u32) -> WeaponStyle {
     rule_with(w, &passive_rows(), |f| {
         crate::game::abilities::passives::weapon_style_of_hands(f.game.world, f.game.tables(), o)
     })
+}
+
+/// Property `p`'s `kind` value of `c` set to `value` by the scripts' SetCreatureProperty.
+fn set_property(w: &mut World, c: u32, p: i32, value: f32, kind: PropertyValue) {
+    run(w, SET_CREATURE_PROPERTY, &[O(c), I(p), F(value), I(kind.number())]);
 }
 
 /// Health's rows replaced by one with a Min of 0 and no engine link, so a passive can take its total to 0.
@@ -246,10 +251,11 @@ fn a_passives_pairs_end_at_the_first_empty_prop() {
     }
 }
 
-/// When a passive goes on, the passives shall immediately add every pair its walk reaches, one worth 0 too (an amount of
-/// 0, or a conditional row's for a style it lacks), so a health current above its total is put back within it. [`ApplyPassive`
-/// 0x0071B600: the factor 0.0 or 1.0, 0x0071B6B5..0x0071B6E8, `AddModifier(id, modifier * factor, 1)` for each pair;
-/// `CCCreatureStats::AddModifier` 0x0071B2D0; `CreaturePropertyDepletable`'s current held within its total 0x0079C8B0]
+/// When a passive goes on, the passives shall immediately add every pair its walk reaches, one worth 0 too (an amount
+/// of 0, or a conditional row's for a style it lacks), so a health current above its total is put back within it.
+/// [`ApplyPassive` 0x0071B600: the factor 0.0 or 1.0, 0x0071B6B5..0x0071B6E8, `AddModifier(id, modifier * factor, 1)`
+/// for each pair; `CCCreatureStats::AddModifier` 0x0071B2D0; `CreaturePropertyDepletable`'s current held within its
+/// total 0x0079C8B0]
 #[test]
 fn a_passives_pair_worth_0_still_holds_the_current_within_its_total() {
     /// Fixture: a health current above its total, as a save's read may leave it (`ReadFromSave` 0x0079D230 stores the
@@ -360,17 +366,9 @@ fn a_template_creature_at_its_health_min_lives_through_a_lowering_passive() {
         (modifier(&w, cr, HEALTH), total(&w, cr, HEALTH), current(&w, cr, HEALTH)),
         (-20.0, 1.0, 1.0)
     );
-    assert!(!dead(&w, cr));
-    run(
-        &mut w,
-        SET_CREATURE_PROPERTY,
-        &[O(cr), I(HEALTH), F(100.0), I(BASE.number())],
-    );
-    run(
-        &mut w,
-        SET_CREATURE_PROPERTY,
-        &[O(cr), I(HEALTH), F(80.0), I(CURRENT.number())],
-    );
+    assert!(!w.is_dead(cr));
+    set_property(&mut w, cr, HEALTH, 100.0, BASE);
+    set_property(&mut w, cr, HEALTH, 80.0, CURRENT);
     assert_eq!(
         (total(&w, cr, HEALTH), current(&w, cr, HEALTH)),
         (80.0, 80.0),
@@ -424,7 +422,7 @@ fn a_passive_that_takes_health_to_0_kills() {
             give_p(&mut w, cr, c.ability);
         }
         assert_eq!(current(&w, cr, HEALTH), 0.0, "{}", c.name);
-        assert!(dead(&w, cr), "{}", c.name);
+        assert!(w.is_dead(cr), "{}", c.name);
         assert_eq!(death_effects(&w, cr), 1, "{}", c.name);
     }
 }
@@ -436,11 +434,7 @@ fn a_passive_that_takes_health_to_0_kills() {
 fn the_maximum_health_follows_a_passive_within_its_min() {
     for (base, expected) in [(100.0, 80), (10.0, 1)] {
         let (mut w, cr) = scene();
-        run(
-            &mut w,
-            SET_CREATURE_PROPERTY,
-            &[O(cr), I(HEALTH), F(base), I(BASE.number())],
-        );
+        set_property(&mut w, cr, HEALTH, base, BASE);
         give_p(&mut w, cr, FRAGILE);
         assert_eq!(
             run(&mut w, DEPRECATED_GET_MAX_HEALTH, &[O(cr)]),
@@ -457,13 +451,9 @@ fn clearing_the_properties_keeps_the_passives() {
     let (mut w, cr) = scene();
     give_p(&mut w, cr, SPELL);
     give_p(&mut w, cr, TOUGH);
-    run(
-        &mut w,
-        SET_CREATURE_PROPERTY,
-        &[O(cr), I(ARMOUR), F(4.0), I(BASE.number())],
-    );
+    set_property(&mut w, cr, ARMOUR, 4.0, BASE);
     run(&mut w, CLEAR_CREATURE_PROPERTIES, &[O(cr)]);
-    assert_eq!(base_value(&w, cr, ARMOUR), 0.0);
+    assert_eq!(w.property(cr, ARMOUR, BASE), 0.0);
     assert_eq!(modifier(&w, cr, ARMOUR), 11.0);
 }
 
@@ -507,8 +497,7 @@ fn the_hands_give_the_weapon_style() {
         let (mut w, cr) = scene();
         for (slot, base) in [(SLOT_MAIN, c.main), (SLOT_OFFHAND, c.off)] {
             if base != 0 {
-                let i = item(&mut w, "i", base);
-                in_slot(&mut w, cr, slot, i);
+                in_hand(&mut w, cr, slot, base);
             }
         }
         assert_eq!(style_of_hands(&mut w, cr), c.style, "{}", c.name);

@@ -1,8 +1,10 @@
 //! The command chain's requirements: the script commands that make a command (the constructors) and those that read or
 //! change one (GetCommandType, GetCommandInt, SetCommandFloat and their kin), the local commands, and the small script
 //! commands beside them (Vector, GetCurrentScriptName, GetCurrentScriptResource). What a script sees of a command is
-//! what these commands answer and the record a save writes of it (`Command::Write` 0x007439C0, [`CommandData::to_saved`]).
+//! what these commands answer and the record a save writes of it (`Command::Write` 0x007439C0,
+//! [`CommandData::to_saved`]).
 
+use super::{action, command_of};
 use crate::game::combat::tests::call;
 use crate::game::commands::queue::queue_player_command;
 use crate::game::commands::saved::SavedCommand;
@@ -86,23 +88,9 @@ fn location(area: u32, position: Vec3, toward: Vec3) -> Value {
     Value::Engine(Engine::new(LOCATION, EngineData::Location(l)))
 }
 
-/// The command a value holds.
-fn held(v: &Value) -> CommandData {
-    match v {
-        Value::Engine(Engine {
-            kind: COMMAND,
-            data: id,
-        }) => match id.as_deref() {
-            Some(EngineData::Command(c)) => c.clone(),
-            other => panic!("{other:?}"),
-        },
-        other => panic!("{other:?}"),
-    }
-}
-
 /// The record a save writes of the command a value holds (`Command::Write` 0x007439C0).
 fn record(v: &Value) -> SavedCommand {
-    held(v).to_saved()
+    command_of(v).to_saved()
 }
 
 /// The command a script command pushed alone.
@@ -110,11 +98,6 @@ fn made(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Value {
     let mut stack = call(w, caller, command, args);
     assert_eq!(stack.len(), 1, "{stack:?}");
     stack.remove(0)
-}
-
-/// The one value a script command pushed.
-fn answer(w: &mut World, caller: u32, command: u16, args: &[Value]) -> Value {
-    made(w, caller, command, args)
 }
 
 /// The null command: GetCurrentCommand of a creature with none under way.
@@ -221,100 +204,37 @@ fn use_ability_args(ability: i32, target: u32, point: Vec3, conjure: f32, tag: &
 struct Made(&'static str, u16, Vec<Value>, Rec);
 
 /// Every script constructor of a command, a case each of what it keeps.
+#[rustfmt::skip]
 fn constructor_cases(f: &Fixture) -> Vec<Made> {
     let (t, item, place, jump) = (f.t, f.item, f.place.clone(), f.jump_place.clone());
     let res = |s: &str| Value::Resource(s.into());
     vec![
-        Made(
-            "a wait keeps its whole milliseconds",
-            COMMAND_WAIT,
-            vec![F(1.5)],
-            rec(WAIT).ints(&[1500]),
-        ),
-        Made(
-            "a wait's milliseconds are truncated",
-            COMMAND_WAIT,
-            vec![F(1.2345)],
-            rec(WAIT).ints(&[1234]),
-        ),
-        Made(
-            "a wait under two milliseconds keeps one",
-            COMMAND_WAIT,
-            vec![F(0.0019)],
-            rec(WAIT).ints(&[1]),
-        ),
-        Made(
-            "a wait of no time keeps 0",
-            COMMAND_WAIT,
-            vec![F(0.0)],
-            rec(WAIT).ints(&[0]),
-        ),
-        Made(
-            "a negative wait keeps 0",
-            COMMAND_WAIT,
-            vec![F(-2.5)],
-            rec(WAIT).ints(&[0]),
-        ),
-        Made(
-            "a wait of no number keeps the lowest int",
-            COMMAND_WAIT,
-            vec![F(f32::NAN)],
-            rec(WAIT).ints(&[i32::MIN]),
-        ),
-        Made(
-            "a wait past an int's milliseconds keeps the lowest int",
-            COMMAND_WAIT,
-            vec![F(2_147_484.0)],
-            rec(WAIT).ints(&[i32::MIN]),
-        ),
-        Made(
-            "an attack keeps its target and, as int 2, its forced result",
-            COMMAND_ATTACK,
-            vec![O(t), I(7)],
-            rec(ATTACK).ints(&[0, 0, 7]).objects(&[t]),
-        ),
-        Made(
-            "an attack keeps an id of no object",
-            COMMAND_ATTACK,
-            vec![O(NO_OBJECT), I(0)],
-            rec(ATTACK).ints(&[0, 0, 0]).objects(&[NO_OBJECT]),
-        ),
-        Made(
-            "an attack keeps OBJECT_INVALID",
-            COMMAND_ATTACK,
-            vec![O(OBJECT_INVALID), I(0)],
-            rec(ATTACK).ints(&[0, 0, 0]).objects(&[OBJECT_INVALID]),
-        ),
-        Made(
-            "a sheathe keeps 0",
-            COMMAND_SHEATHE_WEAPONS,
-            vec![],
-            rec(SHEATHING).ints(&[0]),
-        ),
-        Made(
-            "an unsheathe keeps 1",
-            COMMAND_UNSHEATHE_WEAPONS,
-            vec![],
-            rec(SHEATHING).ints(&[1]),
-        ),
+        Made("a wait keeps its whole milliseconds", COMMAND_WAIT, vec![F(1.5)], rec(WAIT).ints(&[1500])),
+        Made("a wait's milliseconds are truncated", COMMAND_WAIT, vec![F(1.2345)], rec(WAIT).ints(&[1234])),
+        Made("a wait under two milliseconds keeps one", COMMAND_WAIT, vec![F(0.0019)], rec(WAIT).ints(&[1])),
+        Made("a wait of no time keeps 0", COMMAND_WAIT, vec![F(0.0)], rec(WAIT).ints(&[0])),
+        Made("a negative wait keeps 0", COMMAND_WAIT, vec![F(-2.5)], rec(WAIT).ints(&[0])),
+        Made("a wait of no number keeps the lowest int", COMMAND_WAIT, vec![F(f32::NAN)], rec(WAIT).ints(&[i32::MIN])),
+        Made("a wait past an int's milliseconds keeps the lowest int", COMMAND_WAIT, vec![F(2_147_484.0)],
+            rec(WAIT).ints(&[i32::MIN])),
+        Made("an attack keeps its target and, as int 2, its forced result", COMMAND_ATTACK, vec![O(t), I(7)],
+            rec(ATTACK).ints(&[0, 0, 7]).objects(&[t])),
+        Made("an attack keeps an id of no object", COMMAND_ATTACK, vec![O(NO_OBJECT), I(0)],
+            rec(ATTACK).ints(&[0, 0, 0]).objects(&[NO_OBJECT])),
+        Made("an attack keeps OBJECT_INVALID", COMMAND_ATTACK, vec![O(OBJECT_INVALID), I(0)],
+            rec(ATTACK).ints(&[0, 0, 0]).objects(&[OBJECT_INVALID])),
+        Made("a sheathe keeps 0", COMMAND_SHEATHE_WEAPONS, vec![], rec(SHEATHING).ints(&[0])),
+        Made("an unsheathe keeps 1", COMMAND_UNSHEATHE_WEAPONS, vec![], rec(SHEATHING).ints(&[1])),
         Made(
             "a move to an object keeps its maximum range first",
             COMMAND_MOVE_TO_OBJECT,
             vec![O(t), I(0), F(1.0), I(0), F(3.0)],
             rec(MOVE_TO_OBJECT).floats(&[3.0, 1.0]).flags_on(6, &[]).objects(&[t]),
         ),
-        Made(
-            "equal ranges stay",
-            COMMAND_MOVE_TO_OBJECT,
-            vec![O(t), I(0), F(2.0), I(0), F(2.0)],
-            rec(MOVE_TO_OBJECT).floats(&[2.0, 2.0]).flags_on(6, &[]).objects(&[t]),
-        ),
-        Made(
-            "negative ranges stay",
-            COMMAND_MOVE_TO_OBJECT,
-            vec![O(t), I(0), F(-2.0), I(0), F(-1.0)],
-            rec(MOVE_TO_OBJECT).floats(&[-1.0, -2.0]).flags_on(6, &[]).objects(&[t]),
-        ),
+        Made("equal ranges stay", COMMAND_MOVE_TO_OBJECT, vec![O(t), I(0), F(2.0), I(0), F(2.0)],
+            rec(MOVE_TO_OBJECT).floats(&[2.0, 2.0]).flags_on(6, &[]).objects(&[t])),
+        Made("negative ranges stay", COMMAND_MOVE_TO_OBJECT, vec![O(t), I(0), F(-2.0), I(0), F(-1.0)],
+            rec(MOVE_TO_OBJECT).floats(&[-1.0, -2.0]).flags_on(6, &[]).objects(&[t])),
         Made(
             "a minimum above the maximum is both ranges",
             COMMAND_MOVE_TO_OBJECT,
@@ -327,12 +247,8 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
             vec![O(t), I(0), F(1.0), I(0), F(-4.0)],
             rec(MOVE_TO_OBJECT).floats(&[1.0, 1.0]).flags_on(6, &[]).objects(&[t]),
         ),
-        Made(
-            "a move to an object runs by flag 1",
-            COMMAND_MOVE_TO_OBJECT,
-            vec![O(t), I(1), F(1.0), I(0), F(3.0)],
-            rec(MOVE_TO_OBJECT).floats(&[3.0, 1.0]).flags_on(6, &[1]).objects(&[t]),
-        ),
+        Made("a move to an object runs by flag 1", COMMAND_MOVE_TO_OBJECT, vec![O(t), I(1), F(1.0), I(0), F(3.0)],
+            rec(MOVE_TO_OBJECT).floats(&[3.0, 1.0]).flags_on(6, &[1]).objects(&[t])),
         Made(
             "a move to an object keeps its original position by flag 5",
             COMMAND_MOVE_TO_OBJECT,
@@ -357,81 +273,30 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
                 .flags_on(6, &[5])
                 .objects(&[t]),
         ),
-        Made(
-            "a move away runs for any int but 0",
-            COMMAND_MOVE_AWAY_FROM_OBJECT,
-            vec![O(NO_OBJECT), F(-3.0), I(7)],
-            rec(MOVE_TO_OBJECT)
-                .floats(&[0.5, 0.0, 0.0, 0.0, -3.0])
-                .flags_on(6, &[1, 5])
-                .objects(&[NO_OBJECT]),
-        ),
-        Made(
-            "a flight is static, its place and its orientation vector as they are",
-            COMMAND_FLY,
-            vec![place.clone(), I(0)],
-            rec(FLY).fixed().flags_on(1, &[]).vectors(&[PLACE, TOWARD]),
-        ),
-        Made(
-            "a flight's flag 0 is any int but 0",
-            COMMAND_FLY,
-            vec![place.clone(), I(-1)],
-            rec(FLY).fixed().flags_on(1, &[0]).vectors(&[PLACE, TOWARD]),
-        ),
-        Made(
-            "a use keeps its action as int 0",
-            COMMAND_USE_OBJECT,
-            vec![O(t), I(7)],
-            rec(USE_OBJECT).ints(&[7]).objects(&[t]),
-        ),
-        Made(
-            "a use keeps any action and any id",
-            COMMAND_USE_OBJECT,
-            vec![O(OBJECT_INVALID), I(i32::MAX)],
-            rec(USE_OBJECT).ints(&[i32::MAX]).objects(&[OBJECT_INVALID]),
-        ),
-        Made(
-            "an equip keeps the slot as int 0 and the set as int 1",
-            COMMAND_EQUIP_ITEM,
-            vec![O(item), I(5), I(2)],
-            rec(EQUIP_ITEM).ints(&[5, 2]).objects(&[item]),
-        ),
-        Made(
-            "an equip keeps any slot and set",
-            COMMAND_EQUIP_ITEM,
-            vec![O(NO_OBJECT), I(-4), I(9)],
-            rec(EQUIP_ITEM).ints(&[-4, 9]).objects(&[NO_OBJECT]),
-        ),
-        Made(
-            "an unequip keeps the item alone",
-            COMMAND_UNEQUIP_ITEM,
-            vec![O(item)],
-            rec(UNEQUIP_ITEM).objects(&[item]),
-        ),
-        Made(
-            "a weapon-set switch keeps the set",
-            COMMAND_SWITCH_WEAPON_SET,
-            vec![I(1)],
-            rec(SWITCH_WEAPON_SETS).ints(&[1]),
-        ),
-        Made(
-            "a weapon-set switch keeps any set",
-            COMMAND_SWITCH_WEAPON_SET,
-            vec![I(-1)],
-            rec(SWITCH_WEAPON_SETS).ints(&[-1]),
-        ),
-        Made(
-            "a jump to an object keeps its target",
-            COMMAND_JUMP_TO_OBJECT,
-            vec![O(t)],
-            rec(JUMP_TO_OBJECT).objects(&[t]),
-        ),
-        Made(
-            "a jump to an object keeps OBJECT_INVALID",
-            COMMAND_JUMP_TO_OBJECT,
-            vec![O(OBJECT_INVALID)],
-            rec(JUMP_TO_OBJECT).objects(&[OBJECT_INVALID]),
-        ),
+        Made("a move away runs for any int but 0", COMMAND_MOVE_AWAY_FROM_OBJECT, vec![O(NO_OBJECT), F(-3.0), I(7)],
+            rec(MOVE_TO_OBJECT) .floats(&[0.5, 0.0, 0.0, 0.0, -3.0]) .flags_on(6, &[1, 5]) .objects(&[NO_OBJECT])),
+        Made("a flight is static, its place and its orientation vector as they are", COMMAND_FLY,
+            vec![place.clone(), I(0)], rec(FLY).fixed().flags_on(1, &[]).vectors(&[PLACE, TOWARD])),
+        Made("a flight's flag 0 is any int but 0", COMMAND_FLY, vec![place.clone(), I(-1)],
+            rec(FLY).fixed().flags_on(1, &[0]).vectors(&[PLACE, TOWARD])),
+        Made("a use keeps its action as int 0", COMMAND_USE_OBJECT, vec![O(t), I(7)],
+            rec(USE_OBJECT).ints(&[7]).objects(&[t])),
+        Made("a use keeps any action and any id", COMMAND_USE_OBJECT, vec![O(OBJECT_INVALID), I(i32::MAX)],
+            rec(USE_OBJECT).ints(&[i32::MAX]).objects(&[OBJECT_INVALID])),
+        Made("an equip keeps the slot as int 0 and the set as int 1", COMMAND_EQUIP_ITEM, vec![O(item), I(5), I(2)],
+            rec(EQUIP_ITEM).ints(&[5, 2]).objects(&[item])),
+        Made("an equip keeps any slot and set", COMMAND_EQUIP_ITEM, vec![O(NO_OBJECT), I(-4), I(9)],
+            rec(EQUIP_ITEM).ints(&[-4, 9]).objects(&[NO_OBJECT])),
+        Made("an unequip keeps the item alone", COMMAND_UNEQUIP_ITEM, vec![O(item)],
+            rec(UNEQUIP_ITEM).objects(&[item])),
+        Made("a weapon-set switch keeps the set", COMMAND_SWITCH_WEAPON_SET, vec![I(1)],
+            rec(SWITCH_WEAPON_SETS).ints(&[1])),
+        Made("a weapon-set switch keeps any set", COMMAND_SWITCH_WEAPON_SET, vec![I(-1)],
+            rec(SWITCH_WEAPON_SETS).ints(&[-1])),
+        Made("a jump to an object keeps its target", COMMAND_JUMP_TO_OBJECT, vec![O(t)],
+            rec(JUMP_TO_OBJECT).objects(&[t])),
+        Made("a jump to an object keeps OBJECT_INVALID", COMMAND_JUMP_TO_OBJECT, vec![O(OBJECT_INVALID)],
+            rec(JUMP_TO_OBJECT).objects(&[OBJECT_INVALID])),
         Made(
             "a jump to a location keeps its area as object 0 and asks a reachable place by flag 0",
             COMMAND_JUMP_TO_LOCATION,
@@ -441,42 +306,18 @@ fn constructor_cases(f: &Fixture) -> Vec<Made> {
                 .objects(&[PLACE_AREA])
                 .vectors(&[PLACE, TOWARD]),
         ),
-        Made(
-            "a move to a location runs by flag 1",
-            COMMAND_MOVE_TO_LOCATION,
-            vec![place.clone(), I(1), I(0)],
-            rec(MOVE_TO_LOCATION).flags_on(11, &[1]).vectors(&[PLACE, TOWARD]),
-        ),
-        Made(
-            "a move to a location deactivates its owner at its end by flag 10",
-            COMMAND_MOVE_TO_LOCATION,
-            vec![place, I(0), I(1)],
-            rec(MOVE_TO_LOCATION).flags_on(11, &[10]).vectors(&[PLACE, TOWARD]),
-        ),
-        Made(
-            "a deathblow is static with its death int and its target",
-            COMMAND_DEATH_BLOW,
-            vec![O(t), I(1)],
-            rec(DEATHBLOW).fixed().ints(&[1]).objects(&[t]),
-        ),
-        Made(
-            "a deathblow keeps any death int and any id",
-            COMMAND_DEATH_BLOW,
-            vec![O(NO_OBJECT), I(7)],
-            rec(DEATHBLOW).fixed().ints(&[7]).objects(&[NO_OBJECT]),
-        ),
-        Made(
-            "a conversation keeps its target and its dialog",
-            COMMAND_START_CONVERSATION,
-            vec![O(t), res("den_talk")],
-            rec(START_CONVERSATION).objects(&[t]).strings(&["den_talk"]),
-        ),
-        Made(
-            "a conversation keeps an empty dialog and any id",
-            COMMAND_START_CONVERSATION,
-            vec![O(NO_OBJECT), res("")],
-            rec(START_CONVERSATION).objects(&[NO_OBJECT]).strings(&[""]),
-        ),
+        Made("a move to a location runs by flag 1", COMMAND_MOVE_TO_LOCATION, vec![place.clone(), I(1), I(0)],
+            rec(MOVE_TO_LOCATION).flags_on(11, &[1]).vectors(&[PLACE, TOWARD])),
+        Made("a move to a location deactivates its owner at its end by flag 10", COMMAND_MOVE_TO_LOCATION,
+            vec![place, I(0), I(1)], rec(MOVE_TO_LOCATION).flags_on(11, &[10]).vectors(&[PLACE, TOWARD])),
+        Made("a deathblow is static with its death int and its target", COMMAND_DEATH_BLOW, vec![O(t), I(1)],
+            rec(DEATHBLOW).fixed().ints(&[1]).objects(&[t])),
+        Made("a deathblow keeps any death int and any id", COMMAND_DEATH_BLOW, vec![O(NO_OBJECT), I(7)],
+            rec(DEATHBLOW).fixed().ints(&[7]).objects(&[NO_OBJECT])),
+        Made("a conversation keeps its target and its dialog", COMMAND_START_CONVERSATION, vec![O(t), res("den_talk")],
+            rec(START_CONVERSATION).objects(&[t]).strings(&["den_talk"])),
+        Made("a conversation keeps an empty dialog and any id", COMMAND_START_CONVERSATION, vec![O(NO_OBJECT), res("")],
+            rec(START_CONVERSATION).objects(&[NO_OBJECT]).strings(&[""])),
         Made(
             "a use of an ability keeps the ability, the target, the point, the conjure time and the tag",
             COMMAND_USE_ABILITY,
@@ -526,11 +367,11 @@ fn each_constructor_call_makes_a_new_command_queued_nowhere() {
     for Made(case, command, args, _) in constructor_cases(&f) {
         let first = made(&mut f.w, f.c, command, &args);
         let second = made(&mut f.w, f.c, command, &args);
-        let (a, b) = (held(&first).id, held(&second).id);
+        let (a, b) = (command_of(&first).id, command_of(&second).id);
         assert!(a != 0 && b != 0 && a != b, "{case}: {a} {b}");
-        assert_eq!(answer(&mut f.w, f.c, GET_COMMAND_QUEUE_SIZE, &[O(f.c)]), I(0), "{case}");
+        assert_eq!(made(&mut f.w, f.c, GET_COMMAND_QUEUE_SIZE, &[O(f.c)]), I(0), "{case}");
         let current = null(&mut f.w, f.c);
-        assert_eq!(answer(&mut f.w, f.c, GET_COMMAND_TYPE, &[current]), I(0), "{case}");
+        assert_eq!(made(&mut f.w, f.c, GET_COMMAND_TYPE, &[current]), I(0), "{case}");
     }
 }
 
@@ -540,22 +381,15 @@ fn each_constructor_call_makes_a_new_command_queued_nowhere() {
 #[test]
 fn a_turn_keeps_the_script_facings_direction_as_its_vector_0() {
     // (case, script facing, direction)
+    #[rustfmt::skip]
     let cases = [
         ("0 points along -y", 0.0, Vec3::new(0.0, -1.0, 0.0)),
         ("90 points along -x", 90.0, Vec3::new(-1.0, 0.0, 0.0)),
         ("-90 points along +x", -90.0, Vec3::new(1.0, 0.0, 0.0)),
         ("180 points along +y", 180.0, Vec3::new(0.0, 1.0, 0.0)),
         ("30 is between", 30.0, Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0)),
-        (
-            "past a full circle points the same way",
-            390.0,
-            Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0),
-        ),
-        (
-            "a negative turn past a circle the same",
-            -330.0,
-            Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0),
-        ),
+        ("past a full circle points the same way", 390.0, Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0)),
+        ("a negative turn past a circle the same", -330.0, Vec3::new(-0.5, -(0.75f32).sqrt(), 0.0)),
     ];
     let mut f = fixture();
     for (case, facing, way) in cases {
@@ -645,32 +479,13 @@ fn a_queued_command_keeps_the_commands_record_with_add_commands_static_word() {
     let mut f = fixture();
     let (c, t, place) = (f.c, f.t, f.place.clone());
     // (case, the command, bStatic)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a turn keeps its direction",
-            made(&mut f.w, c, COMMAND_TURN, &[F(30.0)]),
-            0,
-        ),
-        (
-            "a static deathblow added with 0 is not static",
-            made(&mut f.w, c, COMMAND_DEATH_BLOW, &[O(t), I(1)]),
-            0,
-        ),
-        (
-            "a deathblow added with 1 is static",
-            made(&mut f.w, c, COMMAND_DEATH_BLOW, &[O(t), I(1)]),
-            1,
-        ),
-        (
-            "a static flight added with 0 is not static",
-            made(&mut f.w, c, COMMAND_FLY, &[place, I(0)]),
-            0,
-        ),
-        (
-            "a wait added with 1 is static",
-            made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]),
-            1,
-        ),
+        ("a turn keeps its direction", made(&mut f.w, c, COMMAND_TURN, &[F(30.0)]), 0),
+        ("a static deathblow added with 0 is not static", made(&mut f.w, c, COMMAND_DEATH_BLOW, &[O(t), I(1)]), 0),
+        ("a deathblow added with 1 is static", made(&mut f.w, c, COMMAND_DEATH_BLOW, &[O(t), I(1)]), 1),
+        ("a static flight added with 0 is not static", made(&mut f.w, c, COMMAND_FLY, &[place, I(0)]), 0),
+        ("a wait added with 1 is static", made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]), 1),
     ];
     for (i, (case, v, is_static)) in cases.into_iter().enumerate() {
         call(&mut f.w, c, ADD_COMMAND, &[O(c), v.clone(), I(0), I(is_static), I(0)]);
@@ -689,44 +504,26 @@ fn get_command_type_answers_the_constructors_type_or_0() {
     let (c, t, item, place) = (f.c, f.t, f.item, f.place.clone());
     let w = &mut f.w;
     // (case, the command, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("a wait", made(w, c, COMMAND_WAIT, &[F(1.0)]), WAIT),
         ("an attack", made(w, c, COMMAND_ATTACK, &[O(c), I(0)]), ATTACK),
         ("a sheathe", made(w, c, COMMAND_SHEATHE_WEAPONS, &[]), SHEATHING),
         ("a turn", made(w, c, COMMAND_TURN, &[F(30.0)]), TURN),
-        (
-            "a jump to an object",
-            made(w, c, COMMAND_JUMP_TO_OBJECT, &[O(t)]),
-            JUMP_TO_OBJECT,
-        ),
-        (
-            "a move away is a move to the object",
-            made(w, c, COMMAND_MOVE_AWAY_FROM_OBJECT, &[O(t), F(4.0), I(0)]),
-            MOVE_TO_OBJECT,
-        ),
-        (
-            "a use of an ability",
-            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 0.5, "")),
-            USE_ABILITY,
-        ),
+        ("a jump to an object", made(w, c, COMMAND_JUMP_TO_OBJECT, &[O(t)]), JUMP_TO_OBJECT),
+        ("a move away is a move to the object", made(w, c, COMMAND_MOVE_AWAY_FROM_OBJECT, &[O(t), F(4.0), I(0)]),
+            MOVE_TO_OBJECT),
+        ("a use of an ability", made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 0.5, "")), USE_ABILITY),
         ("a flight", made(w, c, COMMAND_FLY, &[place, I(0)]), FLY),
-        (
-            "an equip",
-            made(w, c, COMMAND_EQUIP_ITEM, &[O(item), I(5), I(2)]),
-            EQUIP_ITEM,
-        ),
+        ("an equip", made(w, c, COMMAND_EQUIP_ITEM, &[O(item), I(5), I(2)]), EQUIP_ITEM),
         ("an unequip", made(w, c, COMMAND_UNEQUIP_ITEM, &[O(item)]), UNEQUIP_ITEM),
         ("a use", made(w, c, COMMAND_USE_OBJECT, &[O(t), I(0)]), USE_OBJECT),
-        (
-            "a weapon-set switch",
-            made(w, c, COMMAND_SWITCH_WEAPON_SET, &[I(1)]),
-            SWITCH_WEAPON_SETS,
-        ),
+        ("a weapon-set switch", made(w, c, COMMAND_SWITCH_WEAPON_SET, &[I(1)]), SWITCH_WEAPON_SETS),
         ("the null command", null(w, c), 0),
         ("a handle to no command", NO_COMMAND, 0),
     ];
     for (case, v, kind) in cases {
-        assert_eq!(answer(w, c, GET_COMMAND_TYPE, &[v]), I(kind), "{case}");
+        assert_eq!(made(w, c, GET_COMMAND_TYPE, &[v]), I(kind), "{case}");
     }
 }
 
@@ -752,18 +549,16 @@ fn get_command_priority_answers_0_for_any_command() {
     );
     let w = &mut f.w;
     // (case, the command)
+    #[rustfmt::skip]
     let cases = [
         ("a constructor's wait", made(w, c, COMMAND_WAIT, &[F(1.0)])),
         ("a constructor's attack", made(w, c, COMMAND_ATTACK, &[O(c), I(1)])),
         ("a static command under way", made(w, c, GET_CURRENT_COMMAND, &[O(c)])),
-        (
-            "a player's order in the queue",
-            made(w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]),
-        ),
+        ("a player's order in the queue", made(w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)])),
         ("a handle to no command", NO_COMMAND),
     ];
     for (case, v) in cases {
-        assert_eq!(answer(w, c, GET_COMMAND_PRIORITY, &[v]), I(0), "{case}");
+        assert_eq!(made(w, c, GET_COMMAND_PRIORITY, &[v]), I(0), "{case}");
     }
 }
 
@@ -780,6 +575,7 @@ fn get_command_int_answers_the_int_at_the_index_of_the_exes_layout() {
     let equip = made(w, c, COMMAND_EQUIP_ITEM, &[O(item), I(5), I(2)]);
     let none = null(w, c);
     // (case, the command, the index, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("a wait's int 0 is its milliseconds", wait.clone(), 0, 1500),
         ("a quarter second is 250", made(w, c, COMMAND_WAIT, &[F(0.25)]), 0, 250),
@@ -788,45 +584,17 @@ fn get_command_int_answers_the_int_at_the_index_of_the_exes_layout() {
         ("an attack's int 1 is 0", attack.clone(), 1, 0),
         ("an attack's int 2 is its forced result", attack.clone(), 2, 7),
         ("an attack has no int 3", attack, 3, 0),
-        (
-            "a use of an ability's int 0 is the ability",
-            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(12, c, POINT, 0.5, "")),
-            0,
-            12,
-        ),
-        (
-            "a move to a location keeps no int, run or not",
-            made(w, c, COMMAND_MOVE_TO_LOCATION, &[place, I(1), I(0)]),
-            0,
-            0,
-        ),
-        (
-            "a jump to a location keeps no int",
-            made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]),
-            0,
-            0,
-        ),
-        (
-            "a use's int 0 is its action",
-            made(w, c, COMMAND_USE_OBJECT, &[O(t), I(7)]),
-            0,
-            7,
-        ),
-        (
-            "a switch's int 0 is its set",
-            made(w, c, COMMAND_SWITCH_WEAPON_SET, &[I(-1)]),
-            0,
-            -1,
-        ),
+        ("a use of an ability's int 0 is the ability",
+            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(12, c, POINT, 0.5, "")), 0, 12),
+        ("a move to a location keeps no int, run or not", made(w, c, COMMAND_MOVE_TO_LOCATION, &[place, I(1), I(0)]), 0,
+            0),
+        ("a jump to a location keeps no int", made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]), 0, 0),
+        ("a use's int 0 is its action", made(w, c, COMMAND_USE_OBJECT, &[O(t), I(7)]), 0, 7),
+        ("a switch's int 0 is its set", made(w, c, COMMAND_SWITCH_WEAPON_SET, &[I(-1)]), 0, -1),
         ("an equip's int 0 is its slot", equip.clone(), 0, 5),
         ("an equip's int 1 is its set", equip, 1, 2),
         ("a sheathe's int 0 is 0", made(w, c, COMMAND_SHEATHE_WEAPONS, &[]), 0, 0),
-        (
-            "an unsheathe's int 0 is 1",
-            made(w, c, COMMAND_UNSHEATHE_WEAPONS, &[]),
-            0,
-            1,
-        ),
+        ("an unsheathe's int 0 is 1", made(w, c, COMMAND_UNSHEATHE_WEAPONS, &[]), 0, 1),
         ("far past the end", wait.clone(), 1000, 0),
         ("index -1", wait.clone(), -1, 0),
         ("the lowest index", wait, i32::MIN, 0),
@@ -836,7 +604,7 @@ fn get_command_int_answers_the_int_at_the_index_of_the_exes_layout() {
         ("a handle to no command", NO_COMMAND, 0, 0),
     ];
     for (case, v, index, want) in cases {
-        assert_eq!(answer(w, c, GET_COMMAND_INT, &[v, I(index)]), I(want), "{case}");
+        assert_eq!(made(w, c, GET_COMMAND_INT, &[v, I(index)]), I(want), "{case}");
     }
 }
 
@@ -853,6 +621,7 @@ fn get_command_float_answers_the_float_at_the_index_of_the_exes_layout() {
     let wait = made(w, c, COMMAND_WAIT, &[F(1.5)]);
     let none = null(w, c);
     // (case, the command, the index, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("a move to an object's float 0 is its maximum", to.clone(), 0, 3.0),
         ("a move to an object's float 1 is its minimum", to.clone(), 1, 1.0),
@@ -865,24 +634,15 @@ fn get_command_float_answers_the_float_at_the_index_of_the_exes_layout() {
         ("a wait keeps no float 0", wait.clone(), 0, 0.0),
         ("a wait keeps no float 1", wait, 1, 0.0),
         ("a turn keeps no float", made(w, c, COMMAND_TURN, &[F(30.0)]), 0, 0.0),
-        (
-            "a use of an ability's float 0 is its conjure time",
-            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 2.25, "")),
-            0,
-            2.25,
-        ),
-        (
-            "a negative conjure time",
-            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, -1.0, "")),
-            0,
-            -1.0,
-        ),
+        ("a use of an ability's float 0 is its conjure time",
+            made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 2.25, "")), 0, 2.25),
+        ("a negative conjure time", made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, -1.0, "")), 0, -1.0),
         ("the null command at 0", none.clone(), 0, 0.0),
         ("the null command at 3", none.clone(), 3, 0.0),
         ("the null command at -1", none, -1, 0.0),
     ];
     for (case, v, index, want) in cases {
-        assert_eq!(answer(w, c, GET_COMMAND_FLOAT, &[v, I(index)]), F(want), "{case}");
+        assert_eq!(made(w, c, GET_COMMAND_FLOAT, &[v, I(index)]), F(want), "{case}");
     }
 }
 
@@ -899,6 +659,7 @@ fn get_command_object_answers_the_object_at_the_index() {
     let wait = made(w, c, COMMAND_WAIT, &[F(1.0)]);
     let none = null(w, c);
     // (case, the command, the index, the answer)
+    #[rustfmt::skip]
     let cases = [
         ("an attack's object 0 is its target", attack.clone(), 0, t),
         ("past the end", attack.clone(), 1, OBJECT_INVALID),
@@ -906,37 +667,17 @@ fn get_command_object_answers_the_object_at_the_index() {
         ("index -1", attack, -1, OBJECT_INVALID),
         ("a wait keeps no object 0", wait.clone(), 0, OBJECT_INVALID),
         ("a wait keeps no object at -1", wait, -1, OBJECT_INVALID),
-        (
-            "a jump to a location's object 0 is its area",
-            made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]),
-            0,
-            PLACE_AREA,
-        ),
-        (
-            "a use's object 0 is its target",
-            made(w, c, COMMAND_USE_OBJECT, &[O(NO_OBJECT), I(0)]),
-            0,
-            NO_OBJECT,
-        ),
-        (
-            "a jump to an object's object 0 is its target",
-            made(w, c, COMMAND_JUMP_TO_OBJECT, &[O(t)]),
-            0,
-            t,
-        ),
+        ("a jump to a location's object 0 is its area", made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]), 0, PLACE_AREA),
+        ("a use's object 0 is its target", made(w, c, COMMAND_USE_OBJECT, &[O(NO_OBJECT), I(0)]), 0, NO_OBJECT),
+        ("a jump to an object's object 0 is its target", made(w, c, COMMAND_JUMP_TO_OBJECT, &[O(t)]), 0, t),
         ("a use of an ability's object 0 is its target", ability.clone(), 0, t),
-        (
-            "a use of an ability's object 1 is OBJECT_INVALID",
-            ability,
-            1,
-            OBJECT_INVALID,
-        ),
+        ("a use of an ability's object 1 is OBJECT_INVALID", ability, 1, OBJECT_INVALID),
         ("the null command at 0", none.clone(), 0, OBJECT_INVALID),
         ("the null command at 3", none.clone(), 3, OBJECT_INVALID),
         ("the null command at -1", none, -1, OBJECT_INVALID),
     ];
     for (case, v, index, want) in cases {
-        assert_eq!(answer(w, c, GET_COMMAND_OBJECT, &[v, I(index)]), O(want), "{case}");
+        assert_eq!(made(w, c, GET_COMMAND_OBJECT, &[v, I(index)]), O(want), "{case}");
     }
 }
 
@@ -963,14 +704,14 @@ fn reading_a_command_changes_neither_it_nor_the_queued_copy() {
         let queued = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]);
         let (before, queued_before) = (record(&v), record(&queued));
         let args: Vec<Value> = std::iter::once(v.clone()).chain(rest).collect();
-        let first = answer(&mut f.w, c, reader, &args);
-        assert_eq!(answer(&mut f.w, c, reader, &args), first, "{case}");
+        let first = made(&mut f.w, c, reader, &args);
+        assert_eq!(made(&mut f.w, c, reader, &args), first, "{case}");
         assert_eq!(record(&v), before, "{case}");
         let queued = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(0)]);
         assert_eq!(record(&queued), queued_before, "{case}");
         assert_eq!(
-            held(&queued).id,
-            held(&v).id,
+            command_of(&queued).id,
+            command_of(&v).id,
             "{case}: the queued copy keeps its number"
         );
     }
@@ -990,28 +731,14 @@ fn set_command_int_changes_no_command() {
     f.w.start_next(c, &crate::game::NoTables);
     let w = &mut f.w;
     // (case, the command, the int, the index)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "an attack's forced result",
-            made(w, c, COMMAND_ATTACK, &[O(c), I(3)]),
-            9,
-            2,
-        ),
+        ("an attack's forced result", made(w, c, COMMAND_ATTACK, &[O(c), I(3)]), 9, 2),
         ("an attack's int 0", made(w, c, COMMAND_ATTACK, &[O(c), I(3)]), 9, 0),
         ("past the end", made(w, c, COMMAND_ATTACK, &[O(c), I(3)]), 4, 6),
-        (
-            "an animation's index -1",
-            made(w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]),
-            7,
-            -1,
-        ),
+        ("an animation's index -1", made(w, c, COMMAND_PLAY_ANIMATION, &[I(640), I(1), I(0), I(1)]), 7, -1),
         ("the command under way", made(w, c, GET_CURRENT_COMMAND, &[O(c)]), 77, 0),
-        (
-            "a queued command",
-            made(w, c, GET_COMMAND_BY_INDEX, &[O(c), I(1)]),
-            77,
-            0,
-        ),
+        ("a queued command", made(w, c, GET_COMMAND_BY_INDEX, &[O(c), I(1)]), 77, 0),
         ("the null command", null(w, c), 5, 0),
         ("a handle to no command", NO_COMMAND, 5, 0),
     ];
@@ -1027,13 +754,13 @@ fn set_command_int_changes_no_command() {
     let (current_before, queue_before) = (record(&current), queue(w));
     for (case, v, value, index) in cases {
         let before = (v != NO_COMMAND).then(|| record(&v));
-        let ints_before = answer(w, c, GET_COMMAND_INT, &[v.clone(), I(index)]);
+        let ints_before = made(w, c, GET_COMMAND_INT, &[v.clone(), I(index)]);
         assert!(
             call(w, c, SET_COMMAND_INT, &[v.clone(), I(value), I(index)]).is_empty(),
             "{case}"
         );
         assert_eq!(
-            answer(w, c, GET_COMMAND_INT, &[v.clone(), I(index)]),
+            made(w, c, GET_COMMAND_INT, &[v.clone(), I(index)]),
             ints_before,
             "{case}"
         );
@@ -1053,16 +780,12 @@ fn set_command_int_changes_no_command() {
 #[test]
 fn set_command_float_pushes_a_copy_with_the_float_set() {
     // (case, the value, the index, the copy's floats)
+    #[rustfmt::skip]
     let cases: [(&str, f32, i32, &[f32]); 5] = [
         ("index 0 replaces float 0", 5.0, 0, &[5.0, 1.0]),
         ("an index inside replaces that float alone", 5.0, 1, &[3.0, 5.0]),
         ("an index at the end grows the list by one", 6.0, 2, &[3.0, 1.0, 6.0]),
-        (
-            "an index past the end fills the gap with 0.0",
-            5.0,
-            4,
-            &[3.0, 1.0, 0.0, 0.0, 5.0],
-        ),
+        ("an index past the end fills the gap with 0.0", 5.0, 4, &[3.0, 1.0, 0.0, 0.0, 5.0]),
         ("index -1 clears every float", 5.0, -1, &[]),
     ];
     let mut f = fixture();
@@ -1074,22 +797,22 @@ fn set_command_float_pushes_a_copy_with_the_float_set() {
         let mut want = before.clone();
         want.data.set_floats(floats.to_vec());
         assert_eq!(record(&copy), want, "{case}");
-        assert_eq!(held(&copy).id, held(&v).id, "{case}: the same number");
+        assert_eq!(command_of(&copy).id, command_of(&v).id, "{case}: the same number");
         assert_eq!(record(&v), before, "{case}: the command passed is unchanged");
         for (i, want) in floats.iter().chain([&0.0]).enumerate() {
-            let got = answer(&mut f.w, c, GET_COMMAND_FLOAT, &[copy.clone(), I(i as i32)]);
+            let got = made(&mut f.w, c, GET_COMMAND_FLOAT, &[copy.clone(), I(i as i32)]);
             assert_eq!(got, F(*want), "{case}: float {i}");
         }
     }
     let none = null(&mut f.w, c);
     let copy = made(&mut f.w, c, SET_COMMAND_FLOAT, &[none, F(5.0), I(0)]);
     assert_eq!(
-        answer(&mut f.w, c, GET_COMMAND_TYPE, std::slice::from_ref(&copy)),
+        made(&mut f.w, c, GET_COMMAND_TYPE, std::slice::from_ref(&copy)),
         I(0),
         "a null command"
     );
     assert_eq!(
-        answer(&mut f.w, c, GET_COMMAND_FLOAT, &[copy, I(0)]),
+        made(&mut f.w, c, GET_COMMAND_FLOAT, &[copy, I(0)]),
         F(0.0),
         "a null command"
     );
@@ -1123,21 +846,12 @@ fn set_command_object_pushes_a_copy_with_the_object_set() {
     let ability = made(w, c, COMMAND_USE_ABILITY, &use_ability_args(3, c, POINT, 0.5, ""));
     let jump = made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]);
     // (case, the command, the index, the copy's objects as GetCommandObject reads them)
+    #[rustfmt::skip]
     let cases: [(&str, Value, i32, Vec<u32>); 7] = [
         ("an index inside replaces that object", attack.clone(), 0, vec![SET]),
-        (
-            "an index past the end fills the gap with id 0",
-            attack.clone(),
-            3,
-            vec![t, 0, 0, SET],
-        ),
+        ("an index past the end fills the gap with id 0", attack.clone(), 3, vec![t, 0, 0, SET]),
         ("index -1 empties the list", attack.clone(), -1, vec![]),
-        (
-            "an object 1 already there keeps OBJECT_INVALID",
-            ability,
-            2,
-            vec![c, OBJECT_INVALID, SET],
-        ),
+        ("an object 1 already there keeps OBJECT_INVALID", ability, 2, vec![c, OBJECT_INVALID, SET]),
         ("a jump's object 0 is its area", jump.clone(), 0, vec![SET]),
         ("a jump emptied loses its area", jump, -1, vec![]),
         ("a null command comes back null", null(w, c), 0, vec![]),
@@ -1146,17 +860,17 @@ fn set_command_object_pushes_a_copy_with_the_object_set() {
         let before = record(&v);
         let copy = made(w, c, SET_COMMAND_OBJECT, &[v.clone(), O(SET), I(index)]);
         for (i, want) in objects.iter().chain([&OBJECT_INVALID]).enumerate() {
-            let got = answer(w, c, GET_COMMAND_OBJECT, &[copy.clone(), I(i as i32)]);
+            let got = made(w, c, GET_COMMAND_OBJECT, &[copy.clone(), I(i as i32)]);
             assert_eq!(got, O(*want), "{case}: object {i}");
         }
-        let type_of = |w: &mut World, v: &Value| answer(w, c, GET_COMMAND_TYPE, std::slice::from_ref(v));
+        let type_of = |w: &mut World, v: &Value| made(w, c, GET_COMMAND_TYPE, std::slice::from_ref(v));
         assert_eq!(type_of(w, &copy), type_of(w, &v), "{case}: the type kept");
-        assert_eq!(held(&copy).id, held(&v).id, "{case}: the same number");
+        assert_eq!(command_of(&copy).id, command_of(&v).id, "{case}: the same number");
         assert_eq!(record(&v), before, "{case}: the command passed is unchanged");
     }
     let copy = made(w, c, SET_COMMAND_OBJECT, &[attack, O(SET), I(0)]);
     assert_eq!(
-        answer(w, c, GET_COMMAND_INT, &[copy, I(2)]),
+        made(w, c, GET_COMMAND_INT, &[copy, I(2)]),
         I(7),
         "the forced result kept"
     );
@@ -1181,15 +895,15 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
         order,
         false
     ));
-    let size = match answer(&mut f.w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]) {
+    let size = match made(&mut f.w, c, GET_COMMAND_QUEUE_SIZE, &[O(c)]) {
         I(n) => n,
         other => panic!("{other:?}"),
     };
     let mut seen = Vec::new();
     for i in 0..size {
         let v = made(&mut f.w, c, GET_COMMAND_BY_INDEX, &[O(c), I(i)]);
-        let kind = answer(&mut f.w, c, GET_COMMAND_TYPE, std::slice::from_ref(&v));
-        seen.push((kind, answer(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[v])));
+        let kind = made(&mut f.w, c, GET_COMMAND_TYPE, std::slice::from_ref(&v));
+        seen.push((kind, made(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[v])));
     }
     assert!(seen.contains(&(I(WAIT), I(0))), "a script's queued command: {seen:?}");
     assert!(seen.contains(&(I(ATTACK), I(1))), "the player's order: {seen:?}");
@@ -1201,7 +915,7 @@ fn get_command_is_player_issued_answers_whether_the_player_ordered_it() {
         ("the null command", none),
         ("past the queue", past),
     ] {
-        assert_eq!(answer(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[v]), I(0), "{case}");
+        assert_eq!(made(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[v]), I(0), "{case}");
     }
 }
 
@@ -1216,31 +930,15 @@ fn a_loaded_commands_record_is_the_saved_one() {
     let array = Value::array(0x41, vec![place.clone(), jump.clone()]);
     let w = &mut f.w;
     // (case, the command)
+    #[rustfmt::skip]
     let cases = [
-        (
-            "a wait keeps its whole milliseconds",
-            made(w, c, COMMAND_WAIT, &[F(1.2345)]),
-        ),
-        (
-            "an attack keeps its forced result",
-            made(w, c, COMMAND_ATTACK, &[O(t), I(7)]),
-        ),
-        (
-            "a jump keeps its own area",
-            made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump]),
-        ),
-        (
-            "a move keeps its place and orientation",
-            made(w, c, COMMAND_MOVE_TO_LOCATION, &[place.clone(), I(1), I(1)]),
-        ),
-        (
-            "a flight keeps its place and its static word",
-            made(w, c, COMMAND_FLY, &[place, I(1)]),
-        ),
-        (
-            "a move through places keeps their positions",
-            made(w, c, COMMAND_MOVE_TO_MULTI_LOCATIONS, &[array, I(1), I(0), I(0)]),
-        ),
+        ("a wait keeps its whole milliseconds", made(w, c, COMMAND_WAIT, &[F(1.2345)])),
+        ("an attack keeps its forced result", made(w, c, COMMAND_ATTACK, &[O(t), I(7)])),
+        ("a jump keeps its own area", made(w, c, COMMAND_JUMP_TO_LOCATION, &[jump])),
+        ("a move keeps its place and orientation", made(w, c, COMMAND_MOVE_TO_LOCATION, &[place.clone(), I(1), I(1)])),
+        ("a flight keeps its place and its static word", made(w, c, COMMAND_FLY, &[place, I(1)])),
+        ("a move through places keeps their positions",
+            made(w, c, COMMAND_MOVE_TO_MULTI_LOCATIONS, &[array, I(1), I(0), I(0)])),
         ("a turn keeps its direction", made(w, c, COMMAND_TURN, &[F(30.0)])),
     ];
     for (case, v) in cases {
@@ -1275,299 +973,75 @@ fn a_script_command_pops_its_arguments_and_pushes_its_return_alone() {
     let s = |x: &str| Value::String(x.into());
     let below = [I(9), F(2.0)];
     // (case, the cells beneath, the command, its arguments (the first popped first), the count, what it pushed)
+    #[rustfmt::skip]
     let cases: Vec<(&str, Vec<Value>, u16, Vec<Value>, u8, Vec<Cell>)> = vec![
-        (
-            "GetCommandType pushes one int",
-            below.to_vec(),
-            GET_COMMAND_TYPE,
-            vec![wait.clone()],
-            1,
-            vec![Cell::Is(I(WAIT))],
-        ),
-        (
-            "GetCommandPriority pushes one int",
-            below.to_vec(),
-            GET_COMMAND_PRIORITY,
-            vec![wait.clone()],
-            1,
-            vec![Cell::Is(I(0))],
-        ),
-        (
-            "GetCommandInt pops the command then the index",
-            below.to_vec(),
-            GET_COMMAND_INT,
-            vec![attack.clone(), I(2)],
-            2,
-            vec![Cell::Is(I(5))],
-        ),
-        (
-            "GetCommandFloat pops the command then the index",
-            below.to_vec(),
-            GET_COMMAND_FLOAT,
-            vec![to.clone(), I(1)],
-            2,
-            vec![Cell::Is(F(1.0))],
-        ),
-        (
-            "GetCommandObject pops the command then the index",
-            below.to_vec(),
-            GET_COMMAND_OBJECT,
-            vec![attack.clone(), I(0)],
-            2,
-            vec![Cell::Is(O(t))],
-        ),
-        (
-            "SetCommandInt pushes nothing",
-            below.to_vec(),
-            SET_COMMAND_INT,
-            vec![wait.clone(), I(1), I(0)],
-            3,
-            vec![],
-        ),
-        (
-            "SetCommandInt at index -1 pushes nothing",
-            below.to_vec(),
-            SET_COMMAND_INT,
-            vec![wait.clone(), I(1), I(-1)],
-            3,
-            vec![],
-        ),
-        (
-            "SetCommandFloat pushes one command",
-            below.to_vec(),
-            SET_COMMAND_FLOAT,
-            vec![to.clone(), F(5.0), I(0)],
-            3,
-            vec![Cell::Command],
-        ),
-        (
-            "SetCommandObject pushes one command",
-            below.to_vec(),
-            SET_COMMAND_OBJECT,
-            vec![attack.clone(), O(u), I(1)],
-            3,
-            vec![Cell::Command],
-        ),
-        (
-            "GetCommandIsPlayerIssued pushes one int",
-            below.to_vec(),
-            GET_COMMAND_IS_PLAYER_ISSUED,
-            vec![wait.clone()],
-            1,
-            vec![Cell::Is(I(0))],
-        ),
-        (
-            "CommandWait",
-            below.to_vec(),
-            COMMAND_WAIT,
-            vec![F(1.0)],
-            1,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandAttack",
-            below.to_vec(),
-            COMMAND_ATTACK,
-            vec![O(t), I(2)],
-            2,
-            vec![Cell::Record(rec(ATTACK).ints(&[0, 0, 2]).objects(&[t]))],
-        ),
-        (
-            "CommandTurn",
-            below.to_vec(),
-            COMMAND_TURN,
-            vec![F(30.0)],
-            1,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandMoveToObject pops five",
-            below.to_vec(),
-            COMMAND_MOVE_TO_OBJECT,
-            vec![O(c), I(1), F(1.0), I(0), F(3.0)],
-            5,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandMoveAwayFromObject pops three",
-            below.to_vec(),
-            COMMAND_MOVE_AWAY_FROM_OBJECT,
-            vec![O(c), F(4.0), I(1)],
-            3,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandFly pops the location and the int",
-            below.to_vec(),
-            COMMAND_FLY,
-            vec![place.clone(), I(1)],
-            2,
-            vec![Cell::Record(
-                rec(FLY).fixed().flags_on(1, &[0]).vectors(&[PLACE, TOWARD]),
-            )],
-        ),
-        (
-            "CommandFly with one argument pops the location alone",
-            vec![I(1)],
-            COMMAND_FLY,
-            vec![place.clone()],
-            1,
-            vec![Cell::Record(
-                rec(FLY).fixed().flags_on(1, &[]).vectors(&[PLACE, TOWARD]),
-            )],
-        ),
-        (
-            "CommandUseObject",
-            below.to_vec(),
-            COMMAND_USE_OBJECT,
-            vec![O(c), I(3)],
-            2,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandEquipItem pops the item, the slot, the set",
-            below.to_vec(),
-            COMMAND_EQUIP_ITEM,
-            vec![O(item), I(1), I(0)],
-            3,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandUnequipItem pops the item alone",
-            vec![I(2), I(5)],
-            COMMAND_UNEQUIP_ITEM,
-            vec![O(item)],
-            1,
-            vec![Cell::Record(rec(UNEQUIP_ITEM).objects(&[item]))],
-        ),
-        (
-            "CommandSwitchWeaponSet pops one int",
-            below.to_vec(),
-            COMMAND_SWITCH_WEAPON_SET,
-            vec![I(1)],
-            1,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandSheatheWeapons pops nothing",
-            below.to_vec(),
-            COMMAND_SHEATHE_WEAPONS,
-            vec![],
-            0,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandUnsheatheWeapons pops nothing",
-            below.to_vec(),
-            COMMAND_UNSHEATHE_WEAPONS,
-            vec![],
-            0,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandJumpToObject pops one object",
-            below.to_vec(),
-            COMMAND_JUMP_TO_OBJECT,
-            vec![O(c)],
-            1,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandJumpToLocation pops one location",
-            below.to_vec(),
-            COMMAND_JUMP_TO_LOCATION,
-            vec![jump],
-            1,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandMoveToLocation pops three",
-            below.to_vec(),
-            COMMAND_MOVE_TO_LOCATION,
-            vec![place.clone(), I(1), I(0)],
-            3,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandMoveToMultiLocations pops four",
-            below.to_vec(),
-            COMMAND_MOVE_TO_MULTI_LOCATIONS,
-            vec![array, I(1), I(0), I(0)],
-            4,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandUseAbility pops five",
-            below.to_vec(),
-            COMMAND_USE_ABILITY,
-            use_ability_args(3, c, POINT, 0.5, "tag"),
-            5,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandStartConversation",
-            below.to_vec(),
-            COMMAND_START_CONVERSATION,
-            vec![O(t), Value::Resource("d".into())],
-            2,
-            vec![Cell::Command],
-        ),
-        (
-            "CommandDeathBlow with two arguments leaves the object beneath",
-            vec![I(7), O(u)],
-            COMMAND_DEATH_BLOW,
-            vec![O(t), I(1)],
-            2,
-            vec![Cell::Record(rec(DEATHBLOW).fixed().ints(&[1]).objects(&[t]))],
-        ),
-        (
-            "CommandDeathBlow's third argument is the target",
-            vec![I(7)],
-            COMMAND_DEATH_BLOW,
-            vec![O(t), I(1), O(u)],
-            3,
-            vec![Cell::Record(rec(DEATHBLOW).fixed().ints(&[1]).objects(&[u]))],
-        ),
-        (
-            "Vector pushes x, y and z as given, z on top",
-            vec![I(9)],
-            VECTOR,
-            vec![F(1.5), F(-2.25), F(1e7)],
-            3,
-            vec![Cell::Is(F(1.5)), Cell::Is(F(-2.25)), Cell::Is(F(1e7))],
-        ),
-        (
-            "GetLocalCommand pushes one command",
-            below.to_vec(),
-            GET_LOCAL_COMMAND,
-            vec![O(c), s("x")],
-            2,
-            vec![Cell::Command],
-        ),
-        (
-            "SetLocalCommand pushes nothing",
-            vec![I(7)],
-            SET_LOCAL_COMMAND,
-            vec![O(c), s("CMD"), wait.clone()],
-            3,
-            vec![],
-        ),
-        (
-            "GetCurrentScriptName pops nothing",
-            vec![I(7)],
-            GET_CURRENT_SCRIPT_NAME,
-            vec![],
-            0,
-            vec![Cell::Is(s(SCRIPT))],
-        ),
-        (
-            "GetCurrentScriptResource pops nothing",
-            vec![I(7)],
-            GET_CURRENT_SCRIPT_RESOURCE,
-            vec![],
-            0,
-            vec![Cell::Is(Value::Resource(format!("{SCRIPT}.ncs").into()))],
-        ),
+        ("GetCommandType pushes one int", below.to_vec(), GET_COMMAND_TYPE, vec![wait.clone()], 1,
+            vec![Cell::Is(I(WAIT))]),
+        ("GetCommandPriority pushes one int", below.to_vec(), GET_COMMAND_PRIORITY, vec![wait.clone()], 1,
+            vec![Cell::Is(I(0))]),
+        ("GetCommandInt pops the command then the index", below.to_vec(), GET_COMMAND_INT, vec![attack.clone(), I(2)],
+            2, vec![Cell::Is(I(5))]),
+        ("GetCommandFloat pops the command then the index", below.to_vec(), GET_COMMAND_FLOAT, vec![to.clone(), I(1)],
+            2, vec![Cell::Is(F(1.0))]),
+        ("GetCommandObject pops the command then the index", below.to_vec(), GET_COMMAND_OBJECT,
+            vec![attack.clone(), I(0)], 2, vec![Cell::Is(O(t))]),
+        ("SetCommandInt pushes nothing", below.to_vec(), SET_COMMAND_INT, vec![wait.clone(), I(1), I(0)], 3, vec![]),
+        ("SetCommandInt at index -1 pushes nothing", below.to_vec(), SET_COMMAND_INT, vec![wait.clone(), I(1), I(-1)],
+            3, vec![]),
+        ("SetCommandFloat pushes one command", below.to_vec(), SET_COMMAND_FLOAT, vec![to.clone(), F(5.0), I(0)], 3,
+            vec![Cell::Command]),
+        ("SetCommandObject pushes one command", below.to_vec(), SET_COMMAND_OBJECT, vec![attack.clone(), O(u), I(1)], 3,
+            vec![Cell::Command]),
+        ("GetCommandIsPlayerIssued pushes one int", below.to_vec(), GET_COMMAND_IS_PLAYER_ISSUED, vec![wait.clone()], 1,
+            vec![Cell::Is(I(0))]),
+        ("CommandWait", below.to_vec(), COMMAND_WAIT, vec![F(1.0)], 1, vec![Cell::Command]),
+        ("CommandAttack", below.to_vec(), COMMAND_ATTACK, vec![O(t), I(2)], 2,
+            vec![Cell::Record(rec(ATTACK).ints(&[0, 0, 2]).objects(&[t]))]),
+        ("CommandTurn", below.to_vec(), COMMAND_TURN, vec![F(30.0)], 1, vec![Cell::Command]),
+        ("CommandMoveToObject pops five", below.to_vec(), COMMAND_MOVE_TO_OBJECT,
+            vec![O(c), I(1), F(1.0), I(0), F(3.0)], 5, vec![Cell::Command]),
+        ("CommandMoveAwayFromObject pops three", below.to_vec(), COMMAND_MOVE_AWAY_FROM_OBJECT,
+            vec![O(c), F(4.0), I(1)], 3, vec![Cell::Command]),
+        ("CommandFly pops the location and the int", below.to_vec(), COMMAND_FLY, vec![place.clone(), I(1)], 2,
+            vec![Cell::Record(rec(FLY).fixed().flags_on(1, &[0]).vectors(&[PLACE, TOWARD]))]),
+        ("CommandFly with one argument pops the location alone", vec![I(1)], COMMAND_FLY, vec![place.clone()], 1,
+            vec![Cell::Record(rec(FLY).fixed().flags_on(1, &[]).vectors(&[PLACE, TOWARD]))]),
+        ("CommandUseObject", below.to_vec(), COMMAND_USE_OBJECT, vec![O(c), I(3)], 2, vec![Cell::Command]),
+        ("CommandEquipItem pops the item, the slot, the set", below.to_vec(), COMMAND_EQUIP_ITEM,
+            vec![O(item), I(1), I(0)], 3, vec![Cell::Command]),
+        ("CommandUnequipItem pops the item alone", vec![I(2), I(5)], COMMAND_UNEQUIP_ITEM, vec![O(item)], 1,
+            vec![Cell::Record(rec(UNEQUIP_ITEM).objects(&[item]))]),
+        ("CommandSwitchWeaponSet pops one int", below.to_vec(), COMMAND_SWITCH_WEAPON_SET, vec![I(1)], 1,
+            vec![Cell::Command]),
+        ("CommandSheatheWeapons pops nothing", below.to_vec(), COMMAND_SHEATHE_WEAPONS, vec![], 0, vec![Cell::Command]),
+        ("CommandUnsheatheWeapons pops nothing", below.to_vec(), COMMAND_UNSHEATHE_WEAPONS, vec![], 0,
+            vec![Cell::Command]),
+        ("CommandJumpToObject pops one object", below.to_vec(), COMMAND_JUMP_TO_OBJECT, vec![O(c)], 1,
+            vec![Cell::Command]),
+        ("CommandJumpToLocation pops one location", below.to_vec(), COMMAND_JUMP_TO_LOCATION, vec![jump], 1,
+            vec![Cell::Command]),
+        ("CommandMoveToLocation pops three", below.to_vec(), COMMAND_MOVE_TO_LOCATION, vec![place.clone(), I(1), I(0)],
+            3, vec![Cell::Command]),
+        ("CommandMoveToMultiLocations pops four", below.to_vec(), COMMAND_MOVE_TO_MULTI_LOCATIONS,
+            vec![array, I(1), I(0), I(0)], 4, vec![Cell::Command]),
+        ("CommandUseAbility pops five", below.to_vec(), COMMAND_USE_ABILITY, use_ability_args(3, c, POINT, 0.5, "tag"),
+            5, vec![Cell::Command]),
+        ("CommandStartConversation", below.to_vec(), COMMAND_START_CONVERSATION,
+            vec![O(t), Value::Resource("d".into())], 2, vec![Cell::Command]),
+        ("CommandDeathBlow with two arguments leaves the object beneath", vec![I(7), O(u)], COMMAND_DEATH_BLOW,
+            vec![O(t), I(1)], 2, vec![Cell::Record(rec(DEATHBLOW).fixed().ints(&[1]).objects(&[t]))]),
+        ("CommandDeathBlow's third argument is the target", vec![I(7)], COMMAND_DEATH_BLOW, vec![O(t), I(1), O(u)], 3,
+            vec![Cell::Record(rec(DEATHBLOW).fixed().ints(&[1]).objects(&[u]))]),
+        ("Vector pushes x, y and z as given, z on top", vec![I(9)], VECTOR, vec![F(1.5), F(-2.25), F(1e7)], 3,
+            vec![Cell::Is(F(1.5)), Cell::Is(F(-2.25)), Cell::Is(F(1e7))]),
+        ("GetLocalCommand pushes one command", below.to_vec(), GET_LOCAL_COMMAND, vec![O(c), s("x")], 2,
+            vec![Cell::Command]),
+        ("SetLocalCommand pushes nothing", vec![I(7)], SET_LOCAL_COMMAND, vec![O(c), s("CMD"), wait.clone()], 3,
+            vec![]),
+        ("GetCurrentScriptName pops nothing", vec![I(7)], GET_CURRENT_SCRIPT_NAME, vec![], 0,
+            vec![Cell::Is(s(SCRIPT))]),
+        ("GetCurrentScriptResource pops nothing", vec![I(7)], GET_CURRENT_SCRIPT_RESOURCE, vec![], 0,
+            vec![Cell::Is(Value::Resource(format!("{SCRIPT}.ncs").into()))]),
     ];
     for (case, under, command, args, count, pushed) in cases {
         let (ran, stack) = run(w, c, &under, command, &args, count);
@@ -1595,121 +1069,42 @@ fn a_script_command_with_a_wrong_or_missing_argument_fails_the_script() {
     let (c, item, place) = (f.c, f.item, f.place.clone());
     let s = |x: &str| Value::String(x.into());
     // (case, the command, its cells (the first popped first), the count)
+    #[rustfmt::skip]
     let mut cases: Vec<(String, u16, Vec<Value>, u8)> = [
         ("an attack's target no object", COMMAND_ATTACK, vec![I(5), I(0)], 2),
         ("an attack's int no int", COMMAND_ATTACK, vec![O(c), F(1.0)], 2),
         ("a move away with nothing", COMMAND_MOVE_AWAY_FROM_OBJECT, vec![], 3),
-        (
-            "a move away without its float",
-            COMMAND_MOVE_AWAY_FROM_OBJECT,
-            vec![O(c)],
-            3,
-        ),
-        (
-            "a move away without its int",
-            COMMAND_MOVE_AWAY_FROM_OBJECT,
-            vec![O(c), F(4.0)],
-            3,
-        ),
+        ("a move away without its float", COMMAND_MOVE_AWAY_FROM_OBJECT, vec![O(c)], 3),
+        ("a move away without its int", COMMAND_MOVE_AWAY_FROM_OBJECT, vec![O(c), F(4.0)], 3),
         ("a flight without a location", COMMAND_FLY, vec![], 1),
         ("a flight of two without a location", COMMAND_FLY, vec![], 2),
         ("a flight of two without its int", COMMAND_FLY, vec![place.clone()], 2),
         ("a use with nothing", COMMAND_USE_OBJECT, vec![], 2),
         ("a use without its int", COMMAND_USE_OBJECT, vec![O(c)], 2),
         ("an equip without its item", COMMAND_EQUIP_ITEM, vec![], 3),
-        (
-            "an equip whose slot is no int",
-            COMMAND_EQUIP_ITEM,
-            vec![O(item), F(1.0), I(0)],
-            3,
-        ),
-        (
-            "an equip whose set is no int",
-            COMMAND_EQUIP_ITEM,
-            vec![O(item), I(1), F(0.0)],
-            3,
-        ),
+        ("an equip whose slot is no int", COMMAND_EQUIP_ITEM, vec![O(item), F(1.0), I(0)], 3),
+        ("an equip whose set is no int", COMMAND_EQUIP_ITEM, vec![O(item), I(1), F(0.0)], 3),
         ("an equip without its set", COMMAND_EQUIP_ITEM, vec![O(item), I(1)], 3),
-        (
-            "EquipItem whose slot is no int",
-            SCRIPT_EQUIP_ITEM,
-            vec![O(c), O(item), F(1.0), I(0)],
-            4,
-        ),
-        (
-            "EquipItem whose set is no int",
-            SCRIPT_EQUIP_ITEM,
-            vec![O(c), O(item), I(1), F(0.0)],
-            4,
-        ),
-        (
-            "EquipItem without its set",
-            SCRIPT_EQUIP_ITEM,
-            vec![O(c), O(item), I(1)],
-            4,
-        ),
+        ("EquipItem whose slot is no int", SCRIPT_EQUIP_ITEM, vec![O(c), O(item), F(1.0), I(0)], 4),
+        ("EquipItem whose set is no int", SCRIPT_EQUIP_ITEM, vec![O(c), O(item), I(1), F(0.0)], 4),
+        ("EquipItem without its set", SCRIPT_EQUIP_ITEM, vec![O(c), O(item), I(1)], 4),
         ("an unequip without its item", COMMAND_UNEQUIP_ITEM, vec![], 1),
-        (
-            "an unequip whose item is no object",
-            COMMAND_UNEQUIP_ITEM,
-            vec![I(4)],
-            1,
-        ),
+        ("an unequip whose item is no object", COMMAND_UNEQUIP_ITEM, vec![I(4)], 1),
         ("a switch without its set", COMMAND_SWITCH_WEAPON_SET, vec![], 1),
-        (
-            "a switch whose set is no int",
-            COMMAND_SWITCH_WEAPON_SET,
-            vec![F(1.0)],
-            1,
-        ),
+        ("a switch whose set is no int", COMMAND_SWITCH_WEAPON_SET, vec![F(1.0)], 1),
         ("a jump to no object", COMMAND_JUMP_TO_OBJECT, vec![], 1),
         ("a jump to an int", COMMAND_JUMP_TO_OBJECT, vec![I(1)], 1),
         ("Vector's x no float", VECTOR, vec![I(7), F(2.0), F(3.0)], 3),
         ("Vector's y no float", VECTOR, vec![F(1.0), I(7), F(3.0)], 3),
         ("Vector's z no float", VECTOR, vec![F(1.0), F(2.0), I(7)], 3),
         ("Vector short of z", VECTOR, vec![F(1.0), F(2.0)], 3),
-        (
-            "IsCommandPlayerIssued of a location",
-            GET_COMMAND_IS_PLAYER_ISSUED,
-            vec![place.clone()],
-            1,
-        ),
-        (
-            "IsCommandPlayerIssued of an int",
-            GET_COMMAND_IS_PLAYER_ISSUED,
-            vec![I(1)],
-            1,
-        ),
-        (
-            "IsCommandPlayerIssued of an object",
-            GET_COMMAND_IS_PLAYER_ISSUED,
-            vec![O(c)],
-            1,
-        ),
-        (
-            "IsCommandPlayerIssued of nothing",
-            GET_COMMAND_IS_PLAYER_ISSUED,
-            vec![],
-            1,
-        ),
-        (
-            "GetLocalCommand of a string first",
-            GET_LOCAL_COMMAND,
-            vec![s("x"), O(c)],
-            2,
-        ),
-        (
-            "GetLocalCommand whose name is an int",
-            GET_LOCAL_COMMAND,
-            vec![O(c), I(1)],
-            2,
-        ),
-        (
-            "GetLocalCommand whose name is a resource",
-            GET_LOCAL_COMMAND,
-            vec![O(c), Value::Resource("x".into())],
-            2,
-        ),
+        ("IsCommandPlayerIssued of a location", GET_COMMAND_IS_PLAYER_ISSUED, vec![place.clone()], 1),
+        ("IsCommandPlayerIssued of an int", GET_COMMAND_IS_PLAYER_ISSUED, vec![I(1)], 1),
+        ("IsCommandPlayerIssued of an object", GET_COMMAND_IS_PLAYER_ISSUED, vec![O(c)], 1),
+        ("IsCommandPlayerIssued of nothing", GET_COMMAND_IS_PLAYER_ISSUED, vec![], 1),
+        ("GetLocalCommand of a string first", GET_LOCAL_COMMAND, vec![s("x"), O(c)], 2),
+        ("GetLocalCommand whose name is an int", GET_LOCAL_COMMAND, vec![O(c), I(1)], 2),
+        ("GetLocalCommand whose name is a resource", GET_LOCAL_COMMAND, vec![O(c), Value::Resource("x".into())], 2),
         ("GetLocalCommand of nothing", GET_LOCAL_COMMAND, vec![], 2),
     ]
     .into_iter()
@@ -1751,7 +1146,8 @@ fn set_local(w: &mut World, caller: u32, object: u32, name: &str, v: &Value) {
     assert!(ran && stack.is_empty(), "{stack:?}");
 }
 
-/// `object`'s local command `name` declared, as its template declares one (SetLocalCommand keeps a declared name alone).
+/// `object`'s local command `name` declared, as its template declares one (SetLocalCommand keeps a declared name
+/// alone).
 fn declare(w: &mut World, object: u32, name: &str) {
     w.script_state_mut(object)
         .unwrap()
@@ -1791,14 +1187,14 @@ fn a_local_command_set_is_read_back_as_the_last_set() {
         set_local(&mut f.w, c, object, "CMD", &first);
         let got = get_local(&mut f.w, c, object, "CMD");
         assert_eq!(record(&got), record(&first), "{case}");
-        assert_eq!(held(&got).id, held(&first).id, "{case}: its number");
+        assert_eq!(command_of(&got).id, command_of(&first).id, "{case}: its number");
         set_local(&mut f.w, c, object, "CMD", &second);
         let got = get_local(&mut f.w, c, object, "CMD");
         assert_eq!(record(&got), rec(WAIT).ints(&[4000]).0, "{case}: the last set");
     }
     // A command the player ordered keeps its word through the local (a load's stored command).
     let order = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    let mut stored = held(&order);
+    let mut stored = command_of(&order);
     stored.player_issued = true;
     let id = stored.id;
     f.w.script_state_mut(c)
@@ -1807,8 +1203,8 @@ fn a_local_command_set_is_read_back_as_the_last_set() {
         .commands
         .insert("ORDER".into(), stored);
     let got = get_local(&mut f.w, c, c, "ORDER");
-    assert_eq!(held(&got).id, id);
-    assert_eq!(answer(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[got]), I(1));
+    assert_eq!(command_of(&got).id, id);
+    assert_eq!(made(&mut f.w, c, GET_COMMAND_IS_PLAYER_ISSUED, &[got]), I(1));
 }
 
 /// When a script changes a command after setting it as a local, or changes the copy GetLocalCommand gave, the local
@@ -1826,10 +1222,10 @@ fn a_local_command_is_a_copy_both_ways() {
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the script's command changed");
     let got = get_local(&mut f.w, c, c, "CMD");
     let changed = made(&mut f.w, c, SET_COMMAND_FLOAT, &[got.clone(), F(9.0), I(0)]);
-    assert_eq!(answer(&mut f.w, c, GET_COMMAND_FLOAT, &[changed, I(0)]), F(9.0));
+    assert_eq!(made(&mut f.w, c, GET_COMMAND_FLOAT, &[changed, I(0)]), F(9.0));
     assert_eq!(local_record(&f.w, c, "CMD"), stored, "the copy changed");
     let again = get_local(&mut f.w, c, c, "CMD");
-    assert_eq!(answer(&mut f.w, c, GET_COMMAND_FLOAT, &[again, I(0)]), F(3.0));
+    assert_eq!(made(&mut f.w, c, GET_COMMAND_FLOAT, &[again, I(0)]), F(3.0));
 }
 
 /// If the object is the party, a map or no object, or its name holds no command, then GetLocalCommand shall
@@ -1844,7 +1240,7 @@ fn get_local_command_answers_the_null_command_where_none_is_found() {
     let map = f.w.add(ObjectType::Map, "map", "map", area, Vec3::ZERO);
     let party = f.w.party();
     let wait = made(&mut f.w, c, COMMAND_WAIT, &[F(1.0)]);
-    let stored = held(&wait);
+    let stored = command_of(&wait);
     for o in [map, party, c, area] {
         if let Some(o) = f.w.script_state_mut(o) {
             o.locals.commands.insert("next".into(), stored.clone());
@@ -1867,7 +1263,7 @@ fn get_local_command_answers_the_null_command_where_none_is_found() {
     ];
     for (case, o, name) in cases {
         let v = get_local(&mut f.w, c, o, name);
-        assert_eq!(answer(&mut f.w, c, GET_COMMAND_TYPE, &[v]), I(0), "{case}");
+        assert_eq!(made(&mut f.w, c, GET_COMMAND_TYPE, &[v]), I(0), "{case}");
     }
 }
 
@@ -1948,26 +1344,17 @@ impl Host for Nesting<'_> {
 fn a_script_reads_its_own_name_and_resource_nested_or_not() {
     let names = |n: &str| (Value::String(n.into()), Value::Resource(format!("{n}.ncs").into()));
     // (case, the command, the answer of a name)
+    #[rustfmt::skip]
     let cases: [(&str, u16, fn(Value, Value) -> Value); 2] = [
         ("GetCurrentScriptName", GET_CURRENT_SCRIPT_NAME, |name, _| name),
-        (
-            "GetCurrentScriptResource",
-            GET_CURRENT_SCRIPT_RESOURCE,
-            |_, resource| resource,
-        ),
+        ("GetCurrentScriptResource", GET_CURRENT_SCRIPT_RESOURCE, |_, resource| resource),
     ];
     for (case, command, pick) in cases {
         let ask = || Op::Action { command, args: 0 };
         let inner = Arc::new(Script::assemble("inner", vec![ask(), Op::Retn]));
         let outer = Arc::new(Script::assemble(
             "outer",
-            vec![
-                ask(),
-                Op::Action { command: NEST, args: 0 },
-                ask(),
-                Op::Const(I(1)),
-                Op::Retn,
-            ],
+            vec![ask(), action(NEST, 0), ask(), Op::Const(I(1)), Op::Retn],
         ));
         let mut w = World::default();
         let mut host = Nesting {
