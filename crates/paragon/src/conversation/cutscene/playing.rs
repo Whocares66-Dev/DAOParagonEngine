@@ -637,9 +637,8 @@ impl Playing {
             self.plain = Some(plain_actors(&self.cut, &self.actors));
         }
         let plain = self.plain.as_deref().unwrap_or_default();
-        let line = self.line.is_some();
         self.face_requests.clear();
-        for start in rules::player::starts(plain, &times, before, t, line, play_all, &mut self.started) {
+        for start in rules::player::starts(plain, &times, before, t, play_all, &mut self.started) {
             match start {
                 Started::Face(a, n) => self.face_requests.push((a, n)),
                 Started::Movie(a, n) => {

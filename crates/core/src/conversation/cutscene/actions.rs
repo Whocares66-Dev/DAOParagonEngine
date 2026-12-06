@@ -271,11 +271,10 @@ pub fn action_play_movie(movie: &str) -> String {
 /// What `ActionPlayMovie::Update` (0x007CE740) does in a step (its state 5 branch, which does nothing, is never entered): the
 /// first step at or before `dt` into the action ([`speak_line_starts`]' window) starts the movie and the OnMovie ducking sound; once
 /// started, a step at or past the action's length (`stop - start <= tLocal`) stops it and goes no further; every other step
-/// moves the movie on to `tLocal`.
+/// moves the movie on to `tLocal`. The run that starts the movie falls through to the advance (0x007CE809 -> 0x007CE80D),
+/// so it is moved on in the same run, never only started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MovieStep {
-    Nothing,
-    Start,
     StartAndAdvance,
     Stop,
     Advance,
@@ -634,7 +633,7 @@ mod tests {
         let actors = [line_actor(1.0, 0.5)];
         let mut started = std::collections::HashSet::new();
         assert_eq!(
-            player::starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
+            player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started),
             [player::Started::Line(0, 0)]
         );
         assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
@@ -693,7 +692,7 @@ mod tests {
         let actors = [face_actor(1.0, 0.5)];
         let mut started = std::collections::HashSet::new();
         assert_eq!(
-            player::starts(&actors, &[1.0], 0.9, 1.0, false, true, &mut started),
+            player::starts(&actors, &[1.0], 0.9, 1.0, true, &mut started),
             [player::Started::Face(0, 0)]
         );
         assert!(live(actors[0].actions[0].start, actors[0].actions[0].stop, 100.0));
@@ -1185,14 +1184,6 @@ mod tests {
             "tLocal - dt > 0"
         );
         assert_eq!(movie_step(false, 2.0, 0.1, 5.0), MovieStep::Advance);
-    }
-
-    /// `ActionPlayMovie::Update` 0x007CE740: the run that starts the movie falls through to the advance (0x007CE809 ->
-    /// 0x007CE80D), so it is moved on to `tLocal` in the same run, never only started.
-    #[test]
-    fn play_movie_update_start_also_advances() {
-        assert_ne!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::Start);
-        assert_eq!(movie_step(false, 0.0, 0.1, 5.0), MovieStep::StartAndAdvance);
     }
 
     /// `ActionPlayMovie::Update` 0x007CE740: started, a run with `stop - start <= tLocal` (FCOMPP, `JP` not taken at
