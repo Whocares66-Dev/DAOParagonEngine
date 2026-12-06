@@ -37,7 +37,7 @@ pub struct SyncPlacement {
 }
 
 /// The row of table 123 for an interaction id, or none if it has no row or its Percentage is not above 0.
-pub fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
+pub(crate) fn sync_placement(data: &dyn Data, row: i32) -> Option<SyncPlacement> {
     use crate::tables::syncplaceableanimations as sync;
     // `0.0 < Percentage` or false (`FCOM`, `TEST AH,0x41` at 0x005CA7FC): a NaN is no row either.
     sync::percentage(data, row).filter(|&pct| pct > 0.0)?;
@@ -56,7 +56,7 @@ fn turned(v: Vec3, degrees: f32) -> Vec3 {
 }
 
 /// The half turn the facing is taken from (`180.0 - AngleATK`: the double at 0x00AF7ED8, `FSUBR` at 0x005CA925).
-pub const SYNC_FACING_TURN: f32 = 180.0;
+const SYNC_FACING_TURN: f32 = 180.0;
 
 /// `GdaTables::ComputeSyncPlacement` (0x005CA860): the spot, the partner's position plus Distance times its orientation
 /// turned by -AngleTarg (0x005CA8B8..0x005CA913, all three axes: a tilted vector's z lifts or lowers the spot, a longer one
@@ -72,7 +72,7 @@ pub fn compute_sync_placement(row: &SyncPlacement, position: Vec3, direction: Ve
 
 /// What the start queues before the sync animation.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Reposition {
+enum Reposition {
     /// Nothing: the script asked to skip it, or the creature is within its personal space of the spot.
     Nothing,
     /// Sub-action 14, a move to the spot within 0.1 m, then 42, a turn to the facing vector.
@@ -82,7 +82,7 @@ pub enum Reposition {
 }
 
 /// How near the approach and the move to the spot bring the creature (their float 0).
-pub const REPOSITION_RANGE: f32 = 0.1;
+pub(crate) const REPOSITION_RANGE: f32 = 0.1;
 
 /// The start's choice (0x00743690). `row` is the table-123 row where the partner is a placeable that has a usable one;
 /// `partner` its position and orientation (+0x130); `creature` the creature's position and `per_space` its PersonalSpace (slot 0x9C).
@@ -104,11 +104,11 @@ pub fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature
 
 /// The phase of sub-action 53 (its int 3): 0 Enter, 1 the pose, 2 Exit.
 pub const ENTER: u8 = 0;
-pub const POSE: u8 = 1;
+pub(crate) const POSE: u8 = 1;
 pub const EXIT: u8 = 2;
 
 /// The table sub-action 53 reads: 124 for a creature partner, else 123.
-pub fn table_of(partner_is_creature: bool) -> i32 {
+pub(crate) fn table_of(partner_is_creature: bool) -> i32 {
     if partner_is_creature {
         crate::tables::synccreatureanimations::ID
     } else {
@@ -118,27 +118,16 @@ pub fn table_of(partner_is_creature: bool) -> i32 {
 
 /// Whether this creature takes the plain columns (Enter, Pose<n>, Exit): the initiator, or when the partner is not a
 /// creature; the creature that is the partner takes the Sync ones.
-pub fn first_side(initiator: bool, partner_is_creature: bool) -> bool {
+fn first_side(initiator: bool, partner_is_creature: bool) -> bool {
     initiator || !partner_is_creature
 }
 
-/// The column of a phase's clip (`CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0): `first` the plain family, else
-/// the Sync one. The pose phase formats `pose%s%d` for whatever pose it is given (0x007A4CC2, no range check), so a pose the
-/// table has no column for reads no cell and gives 0, as does a phase past Exit (column hash 0, 0x007A4C2C).
-pub fn column(first: bool, phase: u8, pose: i32) -> Option<String> {
-    Some(match (phase, first) {
-        (ENTER, true) => "Enter".to_owned(),
-        (ENTER, false) => "EnterSync".to_owned(),
-        (POSE, _) => format!("Pose{}{pose}", if first { "" } else { "Sync" }),
-        (EXIT, true) => "Exit".to_owned(),
-        (EXIT, false) => "ExitSync".to_owned(),
-        _ => return None,
-    })
-}
-
-/// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none: 0x007A4BC0's cell of the
-/// row and column (the table's slot +0x28, its out value set to 0 first).
-/// A table that is neither interaction table has none.
+/// The animation id (a row of the animation tables) of a phase's clip, 0 where the table has none
+/// (`CSSubActionHandler::GetInteractionAnimation` 0x007A4BC0: the cell of the row and the phase's column, the table's
+/// slot +0x28, its out value set to 0 first). `first` reads the plain family (Enter, Pose<n>, Exit), else the Sync one.
+/// The pose phase formats `pose%s%d` for whatever pose it is given (0x007A4CC2, no range check), so a pose the table
+/// has no column for reads no cell and gives 0, as does a phase past Exit (column hash 0, 0x007A4C2C). A table that is
+/// neither interaction table has none.
 pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pose: i32) -> i32 {
     use crate::tables::{synccreatureanimations, syncplaceableanimations};
     let columns = match table {
@@ -158,7 +147,7 @@ pub fn clip_of(data: &dyn Data, table: i32, first: bool, phase: u8, id: i32, pos
 }
 
 /// Every clip a row of the table may play for this side, to be made ready before the phases run.
-pub fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
+pub(crate) fn clips_of(data: &dyn Data, table: i32, first: bool, id: i32) -> Vec<i32> {
     let mut rows: Vec<i32> = [(ENTER, 0), (POSE, 1), (POSE, 2), (POSE, 3), (EXIT, 0)]
         .into_iter()
         .map(|(phase, pose)| clip_of(data, table, first, phase, id, pose))

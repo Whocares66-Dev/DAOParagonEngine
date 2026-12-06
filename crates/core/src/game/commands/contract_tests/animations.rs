@@ -13,7 +13,7 @@ use crate::game::commands::animation::{
     BLOCK_BLEND_FOLLOW_ON, Blend, PlayRows, PlayingAnimation, block_ints, command_ints,
 };
 use crate::game::commands::interact::{
-    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, Turn, begin, clip_of, clips_of, column,
+    ENTER, EXIT, FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP, POSE, PhaseClip, Turn, begin, clip_of, clips_of,
     interact_with_object_clips, partner_rows,
 };
 use crate::game::commands::queue::{PLAY_INTERRUPTIBLE_FLAG, queue_command_back};
@@ -1649,7 +1649,6 @@ fn a_phases_clip_is_its_sides_cell_of_the_row() {
     for (case, table, first, phase, row, pose, clip) in CASES {
         assert_eq!(clip_of(&CELLS, table, first, phase, row, pose), clip, "{case}");
     }
-    assert_eq!(column(true, 4, 1), None, "no column past Exit");
 }
 
 /// When an interaction's clips are readied, the interact command shall name its side's Enter, Pose1 to Pose3 and Exit

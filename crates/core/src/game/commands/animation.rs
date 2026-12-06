@@ -21,7 +21,7 @@ impl Blend {
     /// A script PlayAnimation's, 2.5.
     pub const DEFAULT: Blend = Blend::Rate(2.5);
     /// A clip's TransitionTo taken up on its end (the Done handler, 0x00696C50), 3.0.
-    pub const TRANSITION: Blend = Blend::Rate(3.0);
+    pub(crate) const TRANSITION: Blend = Blend::Rate(3.0);
 
     /// The fade's seconds for a clip whose step is `step_length` seconds long.
     pub fn seconds(self, step_length: f32) -> f32 {
@@ -137,16 +137,16 @@ pub const BLOCK_BLEND_INT: usize = COMMAND_INTS + 1;
 
 /// The block's blend (data int 7) that plays the first clip at 3.0 where 2.5 is the default
 /// (`CSSubActionHandler::PlayAnimation` 0x007A4390: `CMP EAX, 0x1` at 0x007A456B, the float at 0x00AE7130).
-pub const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
+pub(crate) const BLOCK_BLEND_FOLLOW_ON: i32 = 1;
 
 /// The data's int 7 that plays the first clip at once, bBlendIn FALSE (the constructor's int 7 = 2, 0x0066FC20; the
 /// rate -1.0 at 0x007A4566).
-pub const BLEND_CODE_INSTANT: i32 = 2;
+pub(crate) const BLEND_CODE_INSTANT: i32 = 2;
 
 /// A PlayAnimation command's ints as `QueuePlayAnimation` (0x0073D150) makes them of a block with a blend of its own (the
 /// block's +4, the data's int 7): [`command_ints`] of the row and the kind (the block's +8), then the blend at
 /// [`BLOCK_BLEND_INT`].
-pub fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
+pub(crate) fn block_ints(row: i32, kind: i32, blend: i32) -> Vec<i32> {
     let mut ints = command_ints(row, kind);
     ints.push(blend);
     ints
@@ -192,12 +192,12 @@ impl PlayingAnimation {
     }
 
     /// Whether the creature's movement controller is still counted out for this play (its flag 5).
-    pub fn counted_out(&self) -> bool {
+    pub(crate) fn counted_out(&self) -> bool {
         self.counted_out
     }
 
     /// The controller counted in again: flag 5 cleared (`SetFlag(5, 0)` at 0x007A4690).
-    pub fn count_in(&mut self) {
+    pub(crate) fn count_in(&mut self) {
         self.counted_out = false;
     }
 

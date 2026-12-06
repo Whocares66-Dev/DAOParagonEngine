@@ -101,7 +101,7 @@ pub(crate) fn queue_index(index: i32) -> usize {
 /// respects hold position (commands.gda's RespectHoldPosition, `Command::RespectsHoldPosition`
 /// 0x007420F0). The drive (0x007A8C20) and the move update's answer ([`filter_move_result`])
 /// ask it.
-pub fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
+pub(crate) fn move_blocked_by_hold_position(world: &World, tables: &dyn Data, object: u32) -> bool {
     if queries::effects_flags(world, Some(tables), object) & crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED
         != 0
     {
@@ -254,7 +254,7 @@ impl World {
 
     /// The object's current command while it still has sub-actions to run: none for a finished one (`finished`), which
     /// the host is not to carry out again.
-    pub fn under_way(&self, object: u32) -> Option<&CommandData> {
+    pub(crate) fn under_way(&self, object: u32) -> Option<&CommandData> {
         if self.finished(object) {
             return None;
         }
@@ -403,7 +403,7 @@ impl World {
 
     /// The status a move that found no path ends with: `PATH_ACTION_REQUIRED` where the search answered 6 and noted
     /// a blocker ([`World::path_blocker`]), else `COMMAND_FAILED_INVALID_PATH` (-4).
-    pub fn no_path_status(&self, object: u32) -> i32 {
+    pub(crate) fn no_path_status(&self, object: u32) -> i32 {
         if self.path_blocker(object).is_some() {
             PATH_ACTION_REQUIRED
         } else {
@@ -416,12 +416,6 @@ impl World {
     #[cfg(test)]
     pub(crate) fn walk_dropped(&self, object: u32) -> bool {
         self.command_ends(object).iter().any(|e| e.drop_walk || e.turn_end)
-    }
-
-    /// Ends the command under way for want of a path: [`World::no_path_status`].
-    pub fn complete_no_path(&mut self, tables: &dyn Data, object: u32) {
-        let status = self.no_path_status(object);
-        self.complete(tables, object, status);
     }
 
     /// Clears an object's queue and the command under way, which completes as cleared, as the
@@ -761,7 +755,7 @@ impl World {
 
 /// QueueCommand's override that reads commands.gda instead of being the behaviour itself (`CMP` -1 before the `JNZ` at
 /// 0x0073CDF4): AddCommand's default nOverrideAddBehavior.
-pub(crate) const OVERRIDE_FROM_TABLE: i32 = -1;
+const OVERRIDE_FROM_TABLE: i32 = -1;
 
 /// `ClearAllCommands(hard, 0)` (0x0073C930; DAOLib dev/TURN_BASED.md, "A soft
 /// ClearAllCommands mid-swing"): the queued commands not static freed, with no
@@ -800,7 +794,7 @@ pub(super) fn add_behaviour(world: &World, tables: &dyn Data, object: u32, kind:
 /// `QueueCommand`'s PLAYER_COMMAND_ADDED (0x0073CD10, `0073cd57 MOV EAX,[EBP+0x10] / TEST EAX,EAX / JZ 0x0073cdd6`, the
 /// player-issued word): [`player_command_event`] run at once on the object's script (`RunEventScript` at 0x0073CDD1,
 /// [`crate::scripting::commands::Functions::run_event_script`]), before the add behaviour's clear.
-pub(crate) fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) {
+fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) {
     delivery::through_functions(game, |f| f.run_event_script(object, player_command_event(object, kind)));
 }
 
@@ -809,7 +803,7 @@ pub(crate) fn player_command_added(game: &mut Game<'_>, object: u32, kind: i32) 
 /// clear for a creature whose new command's object 0 is not its attack target (the combat data's +4; decompiled:
 /// `if (creature != 0 && param_4 == 3) local_10 = GetObject(0) != *(*(creature + 0xc60) + 4)`, 0x0073CE39..0x0073CE56),
 /// else, and for anything not a creature, a soft one; any other value nothing.
-pub(crate) fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, overridden: i32) {
+fn apply_add_behaviour(game: &mut Game<'_>, object: u32, command: &CommandData, overridden: i32) {
     let hard = match add_behaviour(game.world, game.tables(), object, command.kind, overridden) {
         ADD_SOFT_CLEAR => false,
         ADD_HARD_CLEAR => true,

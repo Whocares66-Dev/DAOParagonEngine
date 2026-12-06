@@ -32,20 +32,20 @@ use crate::world::properties::{BASE, CURRENT, MODIFIER};
 /// The talk-table lines a refusal shows (DAOLib dev/ABILITIES.md, "Why an ability is greyed"): an item ability whose
 /// item is gone; an effect disabling the type; the cost, of mana or of stamina; the ability already being cast.
 pub const REASON_NO_ITEM: i32 = 244_342;
-pub const REASON_DISABLED: i32 = 223_888;
-pub const REASON_NO_MANA: i32 = 376_267;
-pub const REASON_NO_STAMINA: i32 = 376_268;
-pub const REASON_CASTING: i32 = 395_779;
+pub(crate) const REASON_DISABLED: i32 = 223_888;
+pub(crate) const REASON_NO_MANA: i32 = 376_267;
+pub(crate) const REASON_NO_STAMINA: i32 = 376_268;
+pub(crate) const REASON_CASTING: i32 = 395_779;
 
 /// The use conditions' lines (`ForScript_CanUseConditionedAbility` 0x0071C310: 0x364D9 ranged, 0x364DA melee, 0x364DB
 /// shield, 0x4D082 dual weapons, 0x5C674 two-handed, 0x5D8BE appearance group, 0x4BE85 mode).
-pub const REASON_RANGED: i32 = 222_425;
-pub const REASON_MELEE: i32 = 222_426;
-pub const REASON_SHIELD: i32 = 222_427;
-pub const REASON_DUAL: i32 = 315_522;
-pub const REASON_TWO_HANDED: i32 = 378_484;
-pub const REASON_APPEARANCE_GROUP: i32 = 383_166;
-pub const REASON_MODE: i32 = 311_941;
+pub(crate) const REASON_RANGED: i32 = 222_425;
+pub(crate) const REASON_MELEE: i32 = 222_426;
+pub(crate) const REASON_SHIELD: i32 = 222_427;
+pub(crate) const REASON_DUAL: i32 = 315_522;
+pub(crate) const REASON_TWO_HANDED: i32 = 378_484;
+pub(crate) const REASON_APPEARANCE_GROUP: i32 = 383_166;
+pub(crate) const REASON_MODE: i32 = 311_941;
 
 /// Blood Magic, the mode whose being on excuses the cost (0x29CC tested at 0x0071D0CF).
 pub(crate) const BLOOD_MAGIC: i32 = 10_700;
@@ -266,7 +266,7 @@ pub(crate) fn use_conditions(
 
 /// The class condition's refusal (0x0071C536..0x0071C5A0): a warrior (1) without 0x800 is refused 383167, a mage (2)
 /// without 0x200 383168, a rogue (3) without 0x400 383169; another class never.
-pub(crate) fn class_refusal(class: i32, mask: i32) -> Option<i32> {
+fn class_refusal(class: i32, mask: i32) -> Option<i32> {
     match class {
         1 if mask & 0x800 == 0 => Some(383_167),
         2 if mask & 0x200 == 0 => Some(383_168),

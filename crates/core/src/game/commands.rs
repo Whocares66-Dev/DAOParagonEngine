@@ -22,21 +22,20 @@ pub(crate) mod contract_tests;
 use crate::scripting::value::OBJECT_INVALID;
 
 /// The type byte of a location's handle and a command's (ENGINE_STRUCTURE_1 and 2, 0x10 up).
-pub const LOCATION: u8 = 0x11;
-pub const COMMAND: u8 = 0x12;
+pub(crate) const LOCATION: u8 = 0x11;
+pub(crate) const COMMAND: u8 = 0x12;
 
 /// script.ldf's `COMMAND_TYPE_*` of the commands made here.
-pub const JUMP_TO_OBJECT: i32 = 9;
+pub(crate) const JUMP_TO_OBJECT: i32 = 9;
 pub const JUMP_TO_LOCATION: i32 = 10;
 pub const WAIT: i32 = 13;
 pub const PLAY_ANIMATION: i32 = 14;
 pub const MOVE_TO_LOCATION: i32 = 20;
-pub const MOVE_TO_OBJECT: i32 = 21;
+pub(crate) const MOVE_TO_OBJECT: i32 = 21;
 /// More of commands.gda's rows, which script.ldf leaves unnamed.
 pub const ATTACK: i32 = 1;
-pub const MOVE_AWAY_FROM_OBJECT: i32 = 16;
 pub const START_CONVERSATION: i32 = 18;
-pub const MOVE_TO_POINTS: i32 = 22;
+pub(crate) const MOVE_TO_POINTS: i32 = 22;
 pub const USE_ABILITY: i32 = 25;
 pub const USE_OBJECT: i32 = 31;
 pub const INTERACT: i32 = 37;
@@ -54,8 +53,8 @@ pub const FLY: i32 = 42;
 /// `Commands::ExecuteEffectEnd` (0x00747250). The host carries the sub-action out (paragon's performer).
 pub const EXECUTE_EFFECT: i32 = 32;
 /// script.ldf's COMMAND_TYPE_EQUIP_ITEM and UNEQUIP_ITEM.
-pub const EQUIP_ITEM: i32 = 29;
-pub const UNEQUIP_ITEM: i32 = 30;
+pub(crate) const EQUIP_ITEM: i32 = 29;
+pub(crate) const UNEQUIP_ITEM: i32 = 30;
 
 /// script.ldf's `EVENT_TYPE_COMMAND_COMPLETE`.
 pub const COMMAND_COMPLETE: i32 = 36;
@@ -81,7 +80,7 @@ const NO_START_HANDLER: [i32; 2] = [0x22, 0x23];
 /// (`CMP dword [EAX + EBP*4], 0; JE` at 0x00742DBD). A command of a type with none is popped off the queue by
 /// `StartNextCommand` (0x0073C7D0) and then neither made current nor ended: it is gone with no COMMAND_COMPLETE. A type
 /// past the table reads beyond it in the exe; it is taken as having none.
-pub fn has_start_handler(kind: i32) -> bool {
+pub(crate) fn has_start_handler(kind: i32) -> bool {
     START_HANDLER_TYPES.contains(&kind) && !NO_START_HANDLER.contains(&kind)
 }
 
@@ -133,7 +132,7 @@ impl Location {
     }
 
     /// The same place with the orientation vector `v`, kept as it is.
-    pub fn with_vector(self, v: Vec3) -> Self {
+    pub(crate) fn with_vector(self, v: Vec3) -> Self {
         Self {
             facing: v.normalized().to_angle(),
             orientation: Some(v),
@@ -181,10 +180,10 @@ pub struct Subaction {
 /// The sub-action types the host resumes (`CSSubActionHandler`'s numbers: DAOLib dev/script_commands/commands.md):
 /// a wait (36) and an animation (37). Sub-action 50 is the ability's or attack's COMMAND_PENDING step.
 pub const SUBACTION_WAIT: u32 = 36;
-pub const SUBACTION_ANIMATION: u32 = 37;
+pub(crate) const SUBACTION_ANIMATION: u32 = 37;
 /// The swing (1), the conjure (7) and the move through points (52).
-pub const SUBACTION_SWING: u32 = 1;
-pub const SUBACTION_CONJURE: u32 = 7;
+pub(crate) const SUBACTION_SWING: u32 = 1;
+pub(crate) const SUBACTION_CONJURE: u32 = 7;
 /// An attack's shot (2, `ShotPending` 0x007A6490) and side turn attack (13, `AttackPendingTurn` 0x007A3440), as
 /// `AttackPrepare` (0x007A6150) adds them.
 pub const SUBACTION_SHOT: u32 = 2;
@@ -198,11 +197,11 @@ pub const SUBACTION_APPROACH_POINT: u32 = 14;
 pub const SUBACTION_TURN_OBJECT: u32 = 39;
 pub const SUBACTION_TURN_POINT: u32 = 40;
 /// The ability's cast (ABILITY_CAST_START and the impact, `UseAbility` 0x007A7440).
-pub const SUBACTION_CAST: u32 = 8;
+pub(crate) const SUBACTION_CAST: u32 = 8;
 pub const SUBACTION_MOVE_POINTS: u32 = 52;
-pub const SUBACTION_PENDING: u32 = 50;
+pub(crate) const SUBACTION_PENDING: u32 = 50;
 /// ExecuteEffect's, which shows a creature's top effect (0x007AAC10).
-pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
+pub(crate) const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 
 /// `CCObject::GetCurrentCommandType` (0x0073C600): the type of the command the object is doing, 0 with none under way
 /// (0x0073C60A) or no object. The exe reads the first word of the object's `CurrentActionQueue` (+0x2DC, two loads at
@@ -210,7 +209,7 @@ pub const SUBACTION_EXECUTE_EFFECT: u32 = 51;
 /// command (`StartNextCommand` 0x0073C7D0 from `StepCommands` 0x0073D320). The commands waiting are another list
 /// (+0x2CC), which this function leaves alone: between `QueueCommand` (0x0073CD10) and the owner's next step a command
 /// is queued, none is under way, and the answer is 0.
-pub fn current_command_type(world: &World, o: u32) -> i32 {
+pub(crate) fn current_command_type(world: &World, o: u32) -> i32 {
     world.orders(o).and_then(|o| o.current.as_ref()).map_or(0, |c| c.kind)
 }
 
@@ -255,7 +254,7 @@ pub struct CommandData {
 
 /// What `ScriptCommand::COMMANDTURN` (0x0066E9D0) multiplies the direction's y by (`FMUL double ptr [0x00AF0E48]` at
 /// 0x0066EAA3): the script facing's mirror of the engine's `Vector3::FromAngle`.
-pub const COMMAND_TURN_Y_SCALE: f32 = -1.0;
+const COMMAND_TURN_Y_SCALE: f32 = -1.0;
 
 /// `ScriptCommand::COMMANDTURN` (0x0066E9D0): CommandTurn(fFacing)'s command, type 41 (`Command::SetType(0x29)` at
 /// 0x0066EAC5), not static (+0xC zeroed at 0x0066EACA), its one datum vector 0, the script facing's direction:
@@ -320,14 +319,14 @@ pub const PLAYER_COMMAND_ADDED: i32 = 94;
 /// CommandMoveToLocation's flag 10, bDeactivateAtEnd (0x0066F080, lib-agent-2's reading): popped only
 /// when the call passes more than 2 arguments, which a compiled call always does here (the
 /// machine checks each call's count against script.ldf's 3).
-pub const FLAG_DEACTIVATE: usize = 10;
+pub(crate) const FLAG_DEACTIVATE: usize = 10;
 
 impl CommandData {
     /// Whether two commands are equal as the script's EQUAL finds them (`Command::operator==`, daodecomp
     /// `src/Game/Command.cpp:80`): the same type, sequence number and static flag, then the same data as
     /// `CDataArrays::Equals` (0x00A5A3A0) finds it, list by list ([`crate::game::data_arrays::script_lists_equal`];
     /// a command's location and places are its data's vectors and objects there, compared here as they are held).
-    pub fn script_equals(&self, other: &Self) -> bool {
+    pub(crate) fn script_equals(&self, other: &Self) -> bool {
         use crate::game::data_arrays::script_lists_equal as same;
         self.kind == other.kind
             && self.id == other.id
@@ -360,7 +359,7 @@ impl CommandData {
     /// Left: a move through points' int 1, which holds its first place for the host here (`multi_move`) and which
     /// `CommandMoveToMultiLocations` (0x00673280) never sets (it sets ints 4, 5 and 6 alone): it reads that place, not
     /// the exe's 0. The layout is [`Self::to_saved`]'s to correct, with the save's.
-    pub fn get_integer(&self, index: usize) -> i32 {
+    pub(crate) fn get_integer(&self, index: usize) -> i32 {
         self.to_saved().data.ints().get(index).copied().unwrap_or(0)
     }
 
@@ -385,7 +384,7 @@ impl CommandData {
     /// both back. The layout is [`Self::to_saved`]'s to correct, with the save's. An index below -1, which asks the
     /// exe's vector for index + 1 as unsigned, up to four thousand million floats (`LEA EAX, [EDI + 0x1]` at
     /// 0x00A5B84B), more than its process can hold: the floats are cleared here as for -1.
-    pub fn set_float(&mut self, index: i32, value: f32) {
+    pub(crate) fn set_float(&mut self, index: i32, value: f32) {
         if self.kind == WAIT {
             return;
         }
@@ -415,7 +414,7 @@ impl CommandData {
     /// (`resize` at 0x00A5B9CF), the gap the id 0 (`EVENT_OBJECT_FILL`, the same `vector<unsigned int>` resize), not
     /// OBJECT_INVALID; a jump to a location's object 0 is its location's area ([`Self::object`]), which the jump then
     /// goes to.
-    pub fn set_object(&mut self, index: usize, value: u32) {
+    pub(crate) fn set_object(&mut self, index: usize, value: u32) {
         match (self.kind, index, self.location.as_mut()) {
             (JUMP_TO_LOCATION, 0, Some(l)) => l.area = value,
             _ => put(
@@ -453,5 +452,5 @@ pub(crate) fn put<T: Clone>(list: &mut Vec<T>, index: usize, zero: T, value: T) 
 }
 
 /// script.ldf's `COMMAND_LOOPING` and `COMMAND_FAILED_INVALID_DATA`.
-pub const LOOPING: i32 = 2;
-pub const INVALID_DATA: i32 = -3;
+pub(crate) const LOOPING: i32 = 2;
+pub(crate) const INVALID_DATA: i32 = -3;

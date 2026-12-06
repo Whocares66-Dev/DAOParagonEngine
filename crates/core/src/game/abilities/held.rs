@@ -21,9 +21,9 @@ use std::collections::BTreeMap;
 
 /// The numbers a script and the interface see for the types (script.ldf's `ABILITY_TYPE_TALENT`, `_SPELL`, `_SKILL`,
 /// `_ITEM`).
-pub const TALENT: i32 = 1;
-pub const SPELL: i32 = 2;
-pub const SKILL: i32 = 3;
+pub(crate) const TALENT: i32 = 1;
+pub(crate) const SPELL: i32 = 2;
+pub(crate) const SKILL: i32 = 3;
 pub const ITEM: i32 = 4;
 
 /// The type of an ability, abi_base's `AbilityType` (script.ldf's `ABILITY_TYPE_*`): the list the stats keep it in.
@@ -46,7 +46,7 @@ impl AbilityType {
 
     /// The list a type number picks (`GetAbilityVector` 0x007199D0): 1 to 4 their own, any other number the talents'.
     /// Type 0 is no type: `AddAbility` gives nothing for it (0x0071EB07), and `None` says so.
-    pub fn of_number(number: i32) -> Option<Self> {
+    pub(crate) fn of_number(number: i32) -> Option<Self> {
         match number {
             0 => None,
             SPELL => Some(Self::Spell),
@@ -68,7 +68,7 @@ impl AbilityType {
 
     /// The type abi_base gives an ability (`ScriptBackend::GetAbilityType(ability, 0)` 0x00719990: the `AbilityType`
     /// column, [`abi_base::ability_type`], 0 where absent at 0x007199BC); none for a type that is none of the four.
-    pub fn of_ability(tables: &dyn Data, ability: i32) -> Option<Self> {
+    pub(crate) fn of_ability(tables: &dyn Data, ability: i32) -> Option<Self> {
         Self::of_number(abi_base::ability_type(tables, ability).unwrap_or(0))
     }
 }
@@ -233,7 +233,7 @@ impl World {
     }
 
     /// [`World::abilities`], to change them.
-    pub fn abilities_mut(&mut self, id: u32) -> Option<&mut Abilities> {
+    pub(crate) fn abilities_mut(&mut self, id: u32) -> Option<&mut Abilities> {
         let entity = self.entity_of(id)?;
         self.ecs_mut()
             .get_mut::<Abilities>(entity)
