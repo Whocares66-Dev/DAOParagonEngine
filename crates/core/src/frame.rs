@@ -927,6 +927,14 @@ mod tests {
         id
     }
 
+    /// An active placeable in the hero's area.
+    fn placeable(w: &mut World) -> u32 {
+        let area = w.place(w.hero()).unwrap().area;
+        let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
+        w.activity_mut(p).unwrap().active = true;
+        p
+    }
+
     /// Fixture: an area cursor off the start of the module's list, so a step of the list is seen (no list here: the step
     /// past its end puts the cursor back to 0, 0x006FA77D).
     const CURSOR_OFF_START: usize = 1;
@@ -945,13 +953,7 @@ mod tests {
         assert!(w.world_held(), "fixture: held");
         w.module_lists_mut().area_cursor = CURSOR_OFF_START;
         let mut stepped = Vec::new();
-        update_creatures(
-            &mut crate::scripting::delivery::functions(&mut w),
-            16.0,
-            false,
-            &OpenHost,
-            &mut |_, id| stepped.push(id),
-        );
+        run(&mut w, 16.0, &mut |_, id| stepped.push(id));
         assert!(stepped.is_empty(), "{stepped:?}");
         assert!(w.update_skipped(c));
         assert_eq!(
@@ -969,13 +971,9 @@ mod tests {
         let c = creature(&mut w, "c", 0);
         w.module_lists_mut().area_cursor = CURSOR_OFF_START;
         let mut during = Vec::new();
-        update_creatures(
-            &mut crate::scripting::delivery::functions(&mut w),
-            16.0,
-            false,
-            &OpenHost,
-            &mut |f, id| during.push((id, f.game.world.module_lists().area_cursor)),
-        );
+        run(&mut w, 16.0, &mut |f, id| {
+            during.push((id, f.game.world.module_lists().area_cursor))
+        });
         assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
         assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
         assert_eq!(w.module_lists().area_cursor, 0, "stepped once, past the end of no list");
@@ -993,8 +991,7 @@ mod tests {
         let c = creature(&mut w, "c", 1);
         w.creature_data_mut(b).combat.set_attack_target(Some(c));
         let mut stepped = Vec::new();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+        run(&mut w, 16.0, &mut |f, id| {
             if f.game.world.creature_dead(id) || id == f.game.world.hero() {
                 return;
             }
@@ -1027,8 +1024,7 @@ mod tests {
         }
         let frame = |w: &mut World| {
             let mut stepped = Vec::new();
-            let mut f = crate::scripting::delivery::functions(w);
-            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+            run(w, 16.0, &mut |f, id| {
                 if id == f.game.world.hero() {
                     return;
                 }
@@ -1055,20 +1051,9 @@ mod tests {
     #[test]
     fn a_placeable_updates_in_level_zero_its_finished_command_ending_at_its_turn() {
         let mut w = World::default();
-        let area = w.place(w.hero()).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "lever", "", area, Vec3::ZERO);
-        w.activity_mut(p).unwrap().active = true;
-        w.orders_mut(p)
-            .unwrap()
-            .commands
-            .push_back(crate::game::commands::CommandData {
-                kind: crate::game::commands::WAIT,
-                ..Default::default()
-            });
-        w.start_next(p, &crate::game::NoTables);
-        w.complete(&crate::game::NoTables, p, crate::game::commands::SUCCESSFUL);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        let p = placeable(&mut w);
+        finish_a_command(&mut w, p);
+        frame(&mut w, 16.0);
         assert_eq!(w.slice().list(0), &[p], "the placeable is level 0's");
         assert!(
             w.orders(p).unwrap().current.is_none(),
@@ -1076,18 +1061,20 @@ mod tests {
         );
     }
 
-    /// An active placeable in the hero's area.
-    fn placeable(w: &mut World) -> u32 {
-        let area = w.place(w.hero()).unwrap().area;
-        let p = w.add(ObjectType::Placeable, "chest", "", area, Vec3::ZERO);
-        w.activity_mut(p).unwrap().active = true;
-        p
+    /// One frame of `ms` milliseconds with no scripts, `step` standing for the host's command step.
+    fn run(w: &mut World, ms: f32, step: &mut dyn FnMut(&mut Functions<'_>, u32)) {
+        update_creatures(
+            &mut crate::scripting::delivery::functions(w),
+            ms,
+            false,
+            &OpenHost,
+            step,
+        );
     }
 
-    /// One frame of `ms` milliseconds with no scripts.
+    /// One frame of `ms` milliseconds with no scripts and no step.
     fn frame(w: &mut World, ms: f32) {
-        let mut f = crate::scripting::delivery::functions(w);
-        update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+        run(w, ms, &mut |_, _| {});
     }
 
     /// `CCCreature::Update` (0x006BE4B0) called on a creature directly (`Conversation::SendAmbientContinue` 0x007F26F0 at
@@ -1115,13 +1102,9 @@ mod tests {
             c,
         );
         let mut stepped = Vec::new();
-        update_creatures(
-            &mut crate::scripting::delivery::functions(&mut w),
-            16.0,
-            false,
-            &OpenHost,
-            &mut |f, id| stepped.push((id, f.game.world.update_ms(id, 0.0))),
-        );
+        run(&mut w, 16.0, &mut |f, id| {
+            stepped.push((id, f.game.world.update_ms(id, 0.0)))
+        });
         assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
         let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();
         assert_eq!(own, [80.0, 16.0], "then its turn of the pass, counted from the call");
@@ -1133,6 +1116,36 @@ mod tests {
 
     /// Fixture: a scripted effect type, one with no native remove handler, so its end raises REMOVE_EFFECT.
     const SCRIPTED_EFFECT: i32 = 1100;
+
+    /// A temporary [`SCRIPTED_EFFECT`] of `duration_ms`.
+    fn scripted_effect(duration_ms: u32) -> crate::game::effects::EffectData {
+        crate::game::effects::EffectData {
+            id: 1,
+            kind: SCRIPTED_EFFECT,
+            duration_type: crate::game::effects::DURATION_TEMPORARY,
+            duration_ms,
+            ..Default::default()
+        }
+    }
+
+    /// An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
+    fn instant_effect() -> crate::game::effects::EffectData {
+        crate::game::effects::EffectData {
+            duration_type: crate::game::effects::DURATION_INSTANT,
+            ..Default::default()
+        }
+    }
+
+    /// `id` given a wait command that a past step finished, still its current one.
+    fn finish_a_command(w: &mut World, id: u32) {
+        let wait = crate::game::commands::CommandData {
+            kind: crate::game::commands::WAIT,
+            ..Default::default()
+        };
+        w.add_command(id, wait);
+        assert!(w.start_next(id, &crate::game::NoTables).is_some());
+        w.complete(&crate::game::NoTables, id, crate::game::commands::SUCCESSFUL);
+    }
 
     /// `CCPlaceable::Update` (0x0074DA40) runs `ObjectTimer::Update` (0x006FA1D0) on its own timer first and always (CALL at
     /// 0x0074DA54): the first update only sets the timer (0 ms), and each later one is given the milliseconds since the
@@ -1159,13 +1172,7 @@ mod tests {
         w.slice_mut().set_clock(|| 0);
         let p = placeable(&mut w);
         let ends = w.clock().now + 10.0;
-        w.effects_mut(p).unwrap().push(crate::game::effects::EffectData {
-            id: 1,
-            kind: SCRIPTED_EFFECT,
-            duration_type: crate::game::effects::DURATION_TEMPORARY,
-            duration_ms: 10000,
-            ..Default::default()
-        });
+        w.effects_mut(p).unwrap().push(scripted_effect(10000));
         frame(&mut w, 16.0);
         assert_eq!(w.effects(p).unwrap().len(), 1, "its time is not up");
         w.clock_mut().now = ends + 1.0;
@@ -1174,25 +1181,26 @@ mod tests {
         assert!(w.effects(p).unwrap().is_empty(), "ended at its turn");
     }
 
-    /// `CCPlaceable::Update` (0x0074DA40) updates the effects holder (0x0074DA72) before it steps the commands (0x0074DA78):
-    /// the REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one,
-    /// and the command ends after it, in the same update.
+    /// `CCPlaceable::Update` (0x0074DA40) updates the effects holder (0x0074DA72) before it steps the commands (0x0074DA78),
+    /// and `CCItem::Update` (0x00752B40) likewise (0x00752B62 before 0x00752B68): the REMOVE_EFFECT of an effect whose time
+    /// is up runs while the command a past step finished is still the current one, and the command ends after it, in the
+    /// same update.
     #[test]
-    fn update_0x0074da40_the_effects_end_before_the_finished_command_does() {
+    fn update_0x0074da40_and_0x00752b40_the_effects_end_before_the_finished_command_does() {
         use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
         use crate::scripting::machine::{Op, Script};
         use crate::scripting::value::Value;
         use std::sync::Arc;
-        /// The placeable's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
+        /// The object's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
         struct Handler(Arc<Script>);
         impl crate::scripting::events::Scripts for Handler {
             fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-                (name == "chest_events").then(|| self.0.clone())
+                (name == "object_events").then(|| self.0.clone())
             }
         }
         let action = |command, args| Op::Action { command, args };
         let mut scripts = Handler(Arc::new(Script::assemble(
-            "chest_events",
+            "object_events",
             vec![
                 Op::Const(Value::Int(0)),
                 Op::SelfObject,
@@ -1203,36 +1211,26 @@ mod tests {
                 Op::Retn,
             ],
         )));
-        let mut w = World::default();
-        w.slice_mut().set_clock(|| 0);
-        let p = placeable(&mut w);
-        w.script_state_mut(p).unwrap().script = "chest_events".into();
-        w.effects_mut(p).unwrap().push(crate::game::effects::EffectData {
-            id: 1,
-            kind: SCRIPTED_EFFECT,
-            duration_type: crate::game::effects::DURATION_TEMPORARY,
-            ..Default::default()
-        });
-        w.add_command(
-            p,
-            crate::game::commands::CommandData {
-                kind: crate::game::commands::WAIT,
-                ..Default::default()
-            },
-        );
-        assert!(w.start_next(p, &crate::game::NoTables).is_some());
-        w.complete(&crate::game::NoTables, p, crate::game::commands::SUCCESSFUL);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.scripts = Some(&mut scripts);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
-        assert_eq!(
-            f.game.printed().first(),
-            Some(&crate::game::commands::WAIT.to_string()),
-            "the REMOVE_EFFECT ran with the command still current: {:?}",
-            f.game.printed()
-        );
-        assert!(w.effects(p).unwrap().is_empty(), "the effect ended");
-        assert!(w.orders(p).unwrap().current.is_none(), "then the command did");
+        let makers: [fn(&mut World) -> u32; 2] = [placeable, |w| item(w, Some(0))];
+        for make in makers {
+            let mut w = World::default();
+            w.slice_mut().set_clock(|| 0);
+            let id = make(&mut w);
+            finish_a_command(&mut w, id);
+            w.script_state_mut(id).unwrap().script = "object_events".into();
+            w.effects_mut(id).unwrap().push(scripted_effect(0));
+            let mut f = crate::scripting::delivery::functions(&mut w);
+            f.game.scripts = Some(&mut scripts);
+            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+            assert_eq!(
+                f.game.printed().first(),
+                Some(&crate::game::commands::WAIT.to_string()),
+                "the REMOVE_EFFECT ran with the command still current: {:?}",
+                f.game.printed()
+            );
+            assert!(w.effects(id).unwrap().is_empty(), "the effect ended");
+            assert!(w.orders(id).unwrap().current.is_none(), "then the command did");
+        }
     }
 
     /// The tail of `CCPlaceable::Update` (0x0074DA7D-0x0074DA9B) runs nothing: the item location at +0x678 is the
@@ -1299,13 +1297,7 @@ mod tests {
         let plain = item(&mut w, None);
         let ends = w.clock().now + 10.0;
         for i in [levelled, plain] {
-            w.effects_mut(i).unwrap().push(crate::game::effects::EffectData {
-                id: 1,
-                kind: SCRIPTED_EFFECT,
-                duration_type: crate::game::effects::DURATION_TEMPORARY,
-                duration_ms: 10000,
-                ..Default::default()
-            });
+            w.effects_mut(i).unwrap().push(scripted_effect(10000));
         }
         frame(&mut w, 16.0);
         assert_eq!(w.effects(levelled).unwrap().len(), 1, "its time is not up");
@@ -1318,15 +1310,7 @@ mod tests {
     /// An item with a command a past step finished, at the given level.
     fn finished_item(w: &mut World, level: Option<i32>) -> u32 {
         let i = item(w, level);
-        w.add_command(
-            i,
-            crate::game::commands::CommandData {
-                kind: crate::game::commands::WAIT,
-                ..Default::default()
-            },
-        );
-        w.start_next(i, &crate::game::NoTables);
-        w.complete(&crate::game::NoTables, i, crate::game::commands::SUCCESSFUL);
+        finish_a_command(w, i);
         i
     }
 
@@ -1353,12 +1337,7 @@ mod tests {
         let mut w = World::default();
         w.slice_mut().set_clock(|| 0);
         let plain = finished_item(&mut w, None);
-        w.effects_mut(plain).unwrap().push(crate::game::effects::EffectData {
-            id: 1,
-            kind: SCRIPTED_EFFECT,
-            duration_type: crate::game::effects::DURATION_TEMPORARY,
-            ..Default::default()
-        });
+        w.effects_mut(plain).unwrap().push(scripted_effect(0));
         for ms in [16.0, 40.0, 16.0] {
             w.clock_mut().now += 1.0;
             frame(&mut w, ms);
@@ -1376,96 +1355,31 @@ mod tests {
         );
     }
 
-    /// `CCItem::Update` (0x00752B40) updates the effects holder (0x00752B62) before it steps the commands (0x00752B68): the
-    /// REMOVE_EFFECT of an effect whose time is up runs while the command a past step finished is still the current one.
-    #[test]
-    fn update_0x00752b40_the_effects_end_before_the_finished_command_does() {
-        use crate::scripting::commands::names::{GET_COMMAND_TYPE, GET_CURRENT_COMMAND, INT_TO_STRING, PRINT_STRING};
-        use crate::scripting::machine::{Op, Script};
-        use crate::scripting::value::Value;
-        use std::sync::Arc;
-        /// The item's script: PrintString(IntToString(GetCommandType(GetCurrentCommand(OBJECT_SELF))), 0).
-        struct Handler(Arc<Script>);
-        impl crate::scripting::events::Scripts for Handler {
-            fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-                (name == "gem_events").then(|| self.0.clone())
-            }
-        }
-        let action = |command, args| Op::Action { command, args };
-        let mut scripts = Handler(Arc::new(Script::assemble(
-            "gem_events",
-            vec![
-                Op::Const(Value::Int(0)),
-                Op::SelfObject,
-                action(GET_CURRENT_COMMAND, 1),
-                action(GET_COMMAND_TYPE, 1),
-                action(INT_TO_STRING, 1),
-                action(PRINT_STRING, 2),
-                Op::Retn,
-            ],
-        )));
-        let mut w = World::default();
-        w.slice_mut().set_clock(|| 0);
-        let i = finished_item(&mut w, Some(0));
-        w.script_state_mut(i).unwrap().script = "gem_events".into();
-        w.effects_mut(i).unwrap().push(crate::game::effects::EffectData {
-            id: 1,
-            kind: SCRIPTED_EFFECT,
-            duration_type: crate::game::effects::DURATION_TEMPORARY,
-            ..Default::default()
-        });
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.scripts = Some(&mut scripts);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
-        assert_eq!(
-            f.game.printed().first(),
-            Some(&crate::game::commands::WAIT.to_string()),
-            "the REMOVE_EFFECT ran with the command still current: {:?}",
-            f.game.printed()
-        );
-        assert!(w.effects(i).unwrap().is_empty(), "the effect ended");
-        assert!(w.orders(i).unwrap().current.is_none(), "then the command did");
-    }
-
     /// A trigger with a command a past step finished, its active byte as given.
     fn finished_trigger(w: &mut World, active: bool) -> u32 {
         let area = w.place(w.hero()).unwrap().area;
         let t = w.add(ObjectType::Trigger, "trap", "", area, Vec3::ZERO);
         w.activity_mut(t).unwrap().active = true;
-        w.add_command(
-            t,
-            crate::game::commands::CommandData {
-                kind: crate::game::commands::WAIT,
-                ..Default::default()
-            },
-        );
-        w.start_next(t, &crate::game::NoTables);
-        w.complete(&crate::game::NoTables, t, crate::game::commands::SUCCESSFUL);
+        finish_a_command(w, t);
         w.activity_mut(t).unwrap().active = active;
         t
     }
 
     /// `CCTrigger::Update` (0x00798DB0) steps its commands (`StepCommands` at 0x00798DCD): at its turn in level 0 an
-    /// active trigger's command finished at an earlier step ends.
+    /// active trigger's command finished at an earlier step ends. An inactive trigger's finished command stays current:
+    /// `World_Update` (0x0064B010) passes it by and `StepCommands` (0x0073D320) tests the active byte +0x2C5 at its head.
     #[test]
-    fn update_0x00798db0_a_trigger_ends_its_finished_command_at_its_turn() {
+    fn update_0x00798db0_an_active_trigger_ends_its_finished_command_at_its_turn() {
         let mut w = World::default();
-        let t = finished_trigger(&mut w, true);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
-        assert!(w.slice().list(0).contains(&t), "the trigger is level 0's");
-        assert!(w.orders(t).unwrap().current.is_none(), "its finished command ended");
-    }
-
-    /// An inactive trigger's finished command stays current: `World_Update` (0x0064B010) passes it by and `StepCommands`
-    /// (0x0073D320) tests the active byte +0x2C5 at its head.
-    #[test]
-    fn update_0x00798db0_an_inactive_trigger_keeps_its_finished_command() {
-        let mut w = World::default();
-        let t = finished_trigger(&mut w, false);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
-        assert!(w.finished(t), "still current, still finished");
+        let active = finished_trigger(&mut w, true);
+        let inactive = finished_trigger(&mut w, false);
+        frame(&mut w, 16.0);
+        assert!(w.slice().list(0).contains(&active), "the trigger is level 0's");
+        assert!(
+            w.orders(active).unwrap().current.is_none(),
+            "its finished command ended"
+        );
+        assert!(w.finished(inactive), "still current, still finished");
     }
 
     /// `CCTrigger::Update` (0x00798DB0) calls only `ObjectTimer::Update` and `StepCommands`: no effects holder (a placeable's
@@ -1477,17 +1391,13 @@ mod tests {
         let with_instant = |w: &mut World, kind: ObjectType| {
             let id = w.add(kind, "o", "", area, Vec3::ZERO);
             w.activity_mut(id).unwrap().active = true;
-            w.effects_mut(id).unwrap().push(crate::game::effects::EffectData {
-                duration_type: crate::game::effects::DURATION_INSTANT,
-                ..Default::default()
-            });
+            w.effects_mut(id).unwrap().push(instant_effect());
             id
         };
         let trigger = with_instant(&mut w, ObjectType::Trigger);
         let placeable = with_instant(&mut w, ObjectType::Placeable);
         for _ in 0..2 {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+            frame(&mut w, 16.0);
         }
         assert!(w.effects(placeable).unwrap().is_empty(), "the placeable's aged");
         assert_eq!(w.effects(trigger).unwrap().len(), 1, "the trigger's did not");
@@ -1504,8 +1414,7 @@ mod tests {
         let c = creature(&mut w, "c", 2);
         let b = creature(&mut w, "b", 1);
         let mut stepped = Vec::new();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |f, id| {
+        run(&mut w, 16.0, &mut |f, id| {
             if id == f.game.world.hero() {
                 return;
             }
@@ -1549,11 +1458,7 @@ mod tests {
                     heartbeat_pending: false,
                 },
             );
-            // An instant effect: its holder's next age drops it (`EffectsManager::Update` 0x007A1500).
-            w.effects_mut(id).unwrap().push(crate::game::effects::EffectData {
-                duration_type: crate::game::effects::DURATION_INSTANT,
-                ..Default::default()
-            });
+            w.effects_mut(id).unwrap().push(instant_effect());
             id
         };
         let mut w = World::default();
@@ -1561,8 +1466,7 @@ mod tests {
         let spent = aoe(&mut w, 0);
         // Two frames: the first update of each only sets its ObjectTimer.
         for _ in 0..2 {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+            frame(&mut w, 16.0);
         }
         assert!(w.effects(lasting).unwrap().is_empty(), "aged at its turn");
         assert!(
@@ -1608,8 +1512,7 @@ mod tests {
         let mut w = World::default();
         let lasting = aoe(&mut w, 60_000);
         let spent = aoe(&mut w, 0);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, _| {});
+        frame(&mut w, 16.0);
         assert!(
             w.orders(lasting).unwrap().current.is_none(),
             "its finished command ended"
@@ -1630,8 +1533,7 @@ mod tests {
                 creature(&mut w, &format!("c{i}"), level);
             }
             let mut order = Vec::new();
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, 16.0, false, &OpenHost, &mut |_, id| order.push(id));
+            run(&mut w, 16.0, &mut |_, id| order.push(id));
             order
         };
         let first = run();
@@ -1690,8 +1592,7 @@ mod tests {
         w.creature_data_mut(c).heartbeat = Some(1000.0);
         let frame = |w: &mut World, ms: f32| {
             let mut stepped = false;
-            let mut f = crate::scripting::delivery::functions(w);
-            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, id| stepped |= id == c);
+            run(w, ms, &mut |_, id| stepped |= id == c);
             stepped
         };
         // The first update only sets the timer.
@@ -1723,8 +1624,7 @@ mod tests {
             w.creature_data_mut(c).heartbeat = Some(0.05);
         }
         for ms in [16.0, 100.0] {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+            frame(&mut w, ms);
         }
         let beats: Vec<_> = w
             .take_due_events_for_test()
@@ -1754,8 +1654,7 @@ mod tests {
         w.creature_data_mut(at).heartbeat = Some(crate::ai::ai_slice::secs_of_ms(250.0));
         w.creature_data_mut(off).heartbeat = Some(0.0);
         for ms in [16.0, 250.0] {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, ms, false, &OpenHost, &mut |_, _| {});
+            frame(&mut w, ms);
         }
         assert!(
             !w.take_due_events_for_test()
@@ -1775,8 +1674,7 @@ mod tests {
         w.creature_data_mut(c).heartbeat = Some(1000.0);
         let mut seen = Vec::new();
         for ms in [16.0, 100.0] {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            update_creatures(&mut f, ms, false, &OpenHost, &mut |f, id| {
+            run(&mut w, ms, &mut |f, id| {
                 if id == c {
                     seen.push(f.game.world.creature_data(c).timers.heartbeat_s);
                 }
@@ -1797,8 +1695,7 @@ mod tests {
         /// Fixture: one frame's milliseconds.
         const FRAME_MS: f32 = 16.0;
         let mut stepped = Vec::new();
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        update_creatures(&mut f, FRAME_MS, false, &OpenHost, &mut |_, id| stepped.push(id));
+        run(&mut w, FRAME_MS, &mut |_, id| stepped.push(id));
         assert!(stepped.contains(&a) && !stepped.contains(&b), "{stepped:?}");
     }
 }
