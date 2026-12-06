@@ -1402,7 +1402,11 @@ fn node_frame(model: &paragon_formats::model::Hierarchy, name: &str) -> Affine3A
 mod tests {
     use super::*;
     use paragon_core::ai::pathfinding::placement::WALK_SEGMENT_LIFT;
+    use paragon_core::game::traps::TRIGGER_MARGIN;
+    use paragon_core::scripting::value::OBJECT_INVALID;
     use paragon_core::world::World;
+    use paragon_core::world::placement::{Controller, RAY_LIFT};
+    use paragon_core::world::rooms::{LAYOUT_CHUNK, RoomMask};
     use paragon_core::world::state::object::ObjectType;
 
     /// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's static
@@ -1449,19 +1453,41 @@ mod tests {
         ground
     }
 
-    /// One tree at x = 10 with a sphere of radius 1 for its collision object, which a sight ray along x meets.
-    fn one_tree() -> Vec<daolib_sys::TreeActor> {
-        vec![daolib_sys::TreeActor {
-            objects: Arc::new(vec![daolib_sys::TreeObject {
-                kind: 0,
-                position: [0.0; 3],
-                dimensions: [1.0, 0.0, 0.0],
-                angles: [0.0; 3],
-            }]),
-            at: [10.0, 0.0, 0.0],
+    /// A tree at `at`, unturned and unscaled, of one collision object of `kind` at `position` with `dimensions`.
+    fn tree(kind: i32, position: [f32; 3], dimensions: [f32; 3], at: [f32; 3]) -> daolib_sys::TreeActor {
+        let object = daolib_sys::TreeObject {
+            kind,
+            position,
+            dimensions,
+            angles: [0.0; 3],
+        };
+        daolib_sys::TreeActor {
+            objects: Arc::new(vec![object]),
+            at,
             yaw: 0.0,
             scale: 1.0,
-        }]
+        }
+    }
+
+    /// One tree at x = 10 with a sphere of radius 1 for its collision object, which a sight ray along x meets.
+    fn one_tree() -> Vec<daolib_sys::TreeActor> {
+        vec![tree(0, [0.0; 3], [1.0, 0.0, 0.0], [10.0, 0.0, 0.0])]
+    }
+
+    /// Adds a placeable of `phy` and `mmh` at `at`, unturned and in the scene, as `owner`; answers its prop.
+    fn add(g: &Ground, owner: u32, phy: &[u8], mmh: &[u8], at: [f32; 3], blocks_sight: bool) -> u32 {
+        g.add_placeable(owner, phy, mmh, at, [0.0, 0.0, 0.0, 1.0], true, blocks_sight)
+            .expect("a prop")
+    }
+
+    /// Fixture: a post's half height; a post is 2 cm square and twice this tall.
+    const POST_HALF: f32 = 1.0;
+
+    /// Adds a thin post whose foot stands at `at`: a tree's box (the tree mask 0x01001020 shares 0x20 with the walk
+    /// line's 0x24; Nonwalkable, never ground).
+    fn add_post(g: &Ground, at: [f32; 3]) {
+        let post = tree(2, [0.0, 0.0, POST_HALF], [0.01, 0.01, POST_HALF], at);
+        assert_eq!(g.add_trees(&[post]), 1);
     }
 
     const TREE_RAY: ([f32; 3], [f32; 3]) = ([0.0, 0.0, 0.0], [20.0, 0.0, 0.0]);
@@ -1523,12 +1549,17 @@ mod tests {
         assert!(scene.ray_clear(TREE_RAY.0, TREE_RAY.1, SIGHT_MASK), "nothing to meet");
     }
 
-    fn two() -> (World, u32, u32) {
+    /// An area and, in it, creature a at the origin and creature b `apart` along x.
+    fn two_apart(apart: f32) -> (World, u32, u32) {
         let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO.core());
         let a = w.add(ObjectType::Creature, "a", "a", area, Vec3::ZERO.core());
-        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(5.0, 0.0, 0.0).core());
+        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(apart, 0.0, 0.0).core());
         (w, a, b)
+    }
+
+    fn two() -> (World, u32, u32) {
+        two_apart(5.0)
     }
 
     /// Fixture: the ray's height before the lift.
@@ -1553,8 +1584,7 @@ mod tests {
         let (eye, beyond) = ([0.0, 0.0, RAY_HEIGHT], [REACHED, 0.0, RAY_HEIGHT]);
         assert!(g.segment_clear_except_creatures(eye, beyond));
         let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
-        g.add_placeable(PROP, &phy, &mmh, [BOX_AT, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
-            .expect("a prop");
+        add(&g, PROP, &phy, &mmh, [BOX_AT, 0.0, 0.0], true);
         assert!(!g.segment_clear_except_creatures(eye, beyond));
         // Beside the box: clear.
         assert!(g.segment_clear_except_creatures([0.0, ASIDE, RAY_HEIGHT], [REACHED, ASIDE, RAY_HEIGHT]));
@@ -1569,13 +1599,13 @@ mod tests {
     fn is_segment_clear_except_mover_lifts_both_ends() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
         let along = |z: f32| ([-ACROSS, 0.0, z], [ACROSS, 0.0, z]);
-        let (from, to) = along(-HALF_EXTENT - paragon_core::world::placement::RAY_LIFT / 2.0);
+        let (from, to) = along(-HALF_EXTENT - RAY_LIFT / 2.0);
         assert!(g.ray_clear(from, to, SAFE_FLAG_MASK), "under the box as given");
         assert!(
             !g.segment_clear_except_creatures(from, to),
             "through the box once raised"
         );
-        let (from, to) = along(HALF_EXTENT - paragon_core::world::placement::RAY_LIFT / 2.0);
+        let (from, to) = along(HALF_EXTENT - RAY_LIFT / 2.0);
         assert!(!g.ray_clear(from, to, SAFE_FLAG_MASK), "through the box as given");
         assert!(g.segment_clear_except_creatures(from, to), "over the box once raised");
         // Only z is raised: a segment beside the box in y stays beside it.
@@ -1601,7 +1631,7 @@ mod tests {
             g.segment_hit_distance([-ACROSS, 0.0, 0.0], [ACROSS, 0.0, 0.0])
                 .is_some()
         );
-        let z = -paragon_core::world::placement::RAY_LIFT;
+        let z = -RAY_LIFT;
         assert!(!g.segment_clear_except_creatures([-ACROSS, 0.0, z], [ACROSS, 0.0, z]));
         // An empty scene: nothing is hit, the answer is true (0x0067D0AD).
         let empty = scene(&[]);
@@ -1639,9 +1669,7 @@ mod tests {
         };
         let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
         let g = scene(&[]);
-        let prop = g
-            .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
-            .expect("a prop");
+        let prop = add(&g, 7, &phy, &mmh, [10.0, 0.0, 0.0], true);
         // From 10 m off, level with the box's middle (1.7 m up), toward it.
         let (eye, along) = ([0.0, 0.0, 1.7], [1.0, 0.0, 0.0]);
         let first = |g: &Ground| g.cursor_hits(eye, along).first().map(|(h, o)| (h.bits0, *o));
@@ -1713,9 +1741,7 @@ mod tests {
             "nothing in the way"
         );
         let (phy, mmh) = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
-        sight
-            .add_placeable(7, &phy, &mmh, [10.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
-            .expect("a prop");
+        add(&sight, 7, &phy, &mmh, [10.0, 0.0, 0.0], true);
         assert!(
             !sight.ray_clear(eye, beyond, SIGHT_MASK),
             "the eye-to-eye ray stops at the placeable"
@@ -1734,8 +1760,7 @@ mod tests {
         let (phy, mmh) = model_shapes(&install, "plc_doorlgdwf_03_0").expect("the door's shapes");
         let meets = |mmh: &[u8], x: f32| {
             let g = scene(&[]);
-            g.add_placeable(7, &phy, mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
-                .expect("a prop");
+            add(&g, 7, &phy, mmh, [0.0, 0.0, 0.0], true);
             g.cursor_hits([x, -3.0, 1.5], [0.0, 1.0, 0.0]).first().map(|(_, o)| *o) == Some(Some(7))
         };
         // With the hierarchy: across the place, both sides of it.
@@ -1763,8 +1788,7 @@ mod tests {
         // The centre: radius + height / 2 above the file's -0.235, the middle of the model's 0 to 1.19.
         assert!((capsule.position[2] - 0.5935).abs() < 1e-3, "{:?}", capsule.position);
         let g = scene(&[]);
-        g.add_placeable(7, &phy, &mmh, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], true, true)
-            .expect("a prop");
+        add(&g, 7, &phy, &mmh, [0.0, 0.0, 0.0], true);
         let meets =
             |eye: [f32; 3], along: [f32; 3]| g.cursor_hits(eye, along).first().map(|(_, o)| *o) == Some(Some(7));
         // Level with the model's top (1.15 m) and its middle, across its axis: met.
@@ -1798,7 +1822,7 @@ mod tests {
         put(&g, &w, &[(a, 65546), (b, 65547)]);
         assert!(g.views(&w, a, b));
         assert!(g.views(&w, b, a));
-        w.put_in_area(b, paragon_core::scripting::value::OBJECT_INVALID);
+        w.put_in_area(b, OBJECT_INVALID);
         assert!(!g.views(&w, a, b), "a candidate in no room");
         assert!(!g.views(&w, b, a), "a perceiver in no room");
     }
@@ -1810,8 +1834,8 @@ mod tests {
         let (mut w, a, b) = two();
         let area = w.place(b).unwrap().area;
         let g = scene_of(false, &[(1101, &[1103]), (1103, &[])]);
-        put(&g, &w, &[(a, paragon_core::world::rooms::LAYOUT_CHUNK), (b, 1103)]);
-        w.put_in_area(b, paragon_core::scripting::value::OBJECT_INVALID);
+        put(&g, &w, &[(a, LAYOUT_CHUNK), (b, 1103)]);
+        w.put_in_area(b, OBJECT_INVALID);
         assert!(!g.views(&w, a, b));
         put(&g, &w, &[(a, 1101)]);
         assert!(!g.views(&w, a, b));
@@ -1837,7 +1861,6 @@ mod tests {
     /// own bit, the bit of its index (`RoomMask::SetOwn`), and no other.
     #[test]
     fn build_room_masks_gives_every_room_its_own_bit() {
-        use paragon_core::world::rooms::RoomMask;
         let g = scene_of(false, &[(1101, &[]), (1103, &[]), (1325, &[])]);
         assert_eq!(g.own_of(1101), RoomMask::from_index(0));
         assert_eq!(g.own_of(1103), RoomMask::from_index(1));
@@ -1853,7 +1876,6 @@ mod tests {
     /// room the layout lacks adds nothing.
     #[test]
     fn build_room_masks_adds_the_listed_rooms_the_layout_holds() {
-        use paragon_core::world::rooms::RoomMask;
         let g = scene_of(false, &[(1101, &[1325, 1200]), (1103, &[]), (1325, &[])]);
         let expected = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(2).0);
         assert_eq!(g.seen_from(1101), expected);
@@ -1864,7 +1886,6 @@ mod tests {
     /// no room sees it.
     #[test]
     fn build_room_masks_skips_a_room_the_layout_lacks() {
-        use paragon_core::world::rooms::RoomMask;
         let g = scene_of(false, &[(1101, &[1200]), (1103, &[])]);
         assert_eq!(g.own_of(1200), RoomMask::default());
         assert_eq!(g.seen_from(1200), RoomMask::default());
@@ -1892,7 +1913,6 @@ mod tests {
     /// every pair through.
     #[test]
     fn load_interior_rooms_makes_nothing_for_a_layout_of_no_rooms() {
-        use paragon_core::world::rooms::RoomMask;
         let (w, a, b) = two();
         let g = interior(&[], &[]);
         assert!(g.views(&w, a, b));
@@ -1903,7 +1923,6 @@ mod tests {
     /// place in the list, whatever its number.
     #[test]
     fn load_interior_rooms_gives_each_room_its_place_in_the_list() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(&[1325, 1101, 1103], &[(1325, &[]), (1101, &[]), (1103, &[])]);
         assert_eq!(g.own_of(1325), RoomMask::from_index(0));
         assert_eq!(g.own_of(1101), RoomMask::from_index(1));
@@ -1915,7 +1934,6 @@ mod tests {
     /// its own bit and sees itself alone, a room listing it sees it, and the rooms after it keep their places.
     #[test]
     fn load_interior_rooms_keeps_a_room_whose_file_is_not_read() {
-        use paragon_core::world::rooms::RoomMask;
         let (w, a, b) = two();
         let g = interior(&[1101, 1200, 1103], &[(1101, &[1200]), (1103, &[])]);
         assert_eq!(g.own_of(1200), RoomMask::from_index(1));
@@ -1936,7 +1954,6 @@ mod tests {
     /// list as it does one that comes earlier.
     #[test]
     fn load_interior_rooms_builds_the_masks_after_every_room() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(&[1101, 1103, 1325], &[(1101, &[1325]), (1103, &[]), (1325, &[1101])]);
         let both = RoomMask(RoomMask::from_index(0).0 | RoomMask::from_index(2).0);
         assert_eq!(g.seen_from(1101), both, "the first lists the last");
@@ -1965,7 +1982,7 @@ mod tests {
         // for both (`GetLayoutChunk` 0x005CA100), so each is in the other's room (the same chunk) and has one at all.
         let (w, a, b) = two();
         let ground = scene(&[(1101, &[1102])]);
-        assert_eq!(ground.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
+        assert_eq!(ground.room_of(&w, a), Some(LAYOUT_CHUNK));
         assert!(ground.views(&w, a, b));
     }
 
@@ -1988,11 +2005,11 @@ mod tests {
     fn the_layout_chunk_views_and_is_viewed_by_every_room() {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[]), (1103, &[])]);
-        let chunk = paragon_core::world::rooms::LAYOUT_CHUNK;
+        let chunk = LAYOUT_CHUNK;
         put(&g, &w, &[(a, chunk), (b, 1103)]);
         assert!(g.views(&w, a, b));
         assert!(g.views(&w, b, a));
-        assert_eq!(g.own_of(chunk), paragon_core::world::rooms::RoomMask::ALL);
+        assert_eq!(g.own_of(chunk), RoomMask::ALL);
     }
 
     /// A room the layout gives no index has no own bit (`RoomMask::SetOwn` 0x0067B890 of -1): no room views a creature in
@@ -2002,7 +2019,7 @@ mod tests {
         let (w, a, b) = two();
         let g = scene_of(false, &[(1101, &[1400])]);
         put(&g, &w, &[(a, 1400), (b, 1400)]);
-        assert_eq!(g.own_of(1400), paragon_core::world::rooms::RoomMask::default());
+        assert_eq!(g.own_of(1400), RoomMask::default());
         assert!(!g.views(&w, a, b));
         put(&g, &w, &[(a, 1101)]);
         assert!(!g.views(&w, a, b), "1101 lists 1400, which has no bit");
@@ -2012,12 +2029,11 @@ mod tests {
     /// halves: a terrain chunk, the layout chunk and a level with no room list see every room and are seen by every one.
     #[test]
     fn build_visibility_masks_with_no_layout_sets_every_bit_on_both_halves() {
-        use paragon_core::world::rooms::RoomMask;
         let chunks = scene_of(true, &[(65546, &[]), (65547, &[])]);
         assert_eq!(chunks.own_of(65546), RoomMask::ALL);
         assert_eq!(chunks.seen_from(65546), RoomMask::ALL);
         let rooms = scene_of(false, &[(1101, &[]), (1103, &[])]);
-        let chunk = paragon_core::world::rooms::LAYOUT_CHUNK;
+        let chunk = LAYOUT_CHUNK;
         assert_eq!(rooms.own_of(chunk), RoomMask::ALL);
         assert_eq!(rooms.seen_from(chunk), RoomMask::ALL);
         let none = scene_of(false, &[]);
@@ -2037,7 +2053,6 @@ mod tests {
     /// layout gives no index (SetOwn of -1) has none.
     #[test]
     fn build_visibility_masks_own_half_is_the_rooms_bit_alone() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(&[1325, 1101], &[(1325, &[1101]), (1101, &[1325])]);
         assert_eq!(
             g.own_of(1325),
@@ -2052,7 +2067,6 @@ mod tests {
     /// or none at all (the loop is skipped for a count of 0, 0x00A29037), sees itself alone.
     #[test]
     fn build_visibility_masks_seen_half_starts_as_the_own_bit() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(&[1101, 1200], &[(1101, &[])]);
         assert_eq!(g.seen_from(1101), RoomMask::from_index(0), "an empty list");
         assert_eq!(g.seen_from(1200), RoomMask::from_index(1), "no list");
@@ -2064,7 +2078,6 @@ mod tests {
     /// goes on to the entries after it.
     #[test]
     fn build_visibility_masks_ors_the_bit_of_each_listed_room_the_layout_holds() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(
             &[1101, 1103, 1325],
             &[(1101, &[1400, 1325, 1500, 1103]), (1103, &[]), (1325, &[])],
@@ -2077,7 +2090,6 @@ mod tests {
     /// though it lists the viewer (the masks are one-way).
     #[test]
     fn build_visibility_masks_sees_no_room_off_the_list() {
-        use paragon_core::world::rooms::RoomMask;
         let g = interior(&[1101, 1103, 1325], &[(1101, &[1325]), (1103, &[1101]), (1325, &[])]);
         assert_eq!(
             g.seen_from(1101),
@@ -2089,12 +2101,7 @@ mod tests {
 
     /// From `at` to `to` as a walker gets there: by the ray at `to` (`None`), or by its controller (`Some`), stepped 0.1 m
     /// a frame from where its feet are, as walk.rs steps it, at most as many frames as the way needs and five more.
-    fn walk_to(
-        ground: &Ground,
-        at: [f32; 3],
-        to: [f32; 2],
-        capsule: Option<paragon_core::world::placement::Controller>,
-    ) -> [f32; 3] {
+    fn walk_to(ground: &Ground, at: [f32; 3], to: [f32; 2], capsule: Option<Controller>) -> [f32; 3] {
         let Some(capsule) = capsule else {
             return [to[0], to[1], ground.walk_height(at, to)];
         };
@@ -2145,7 +2152,7 @@ mod tests {
                 &mut paragon_core::random::Randoms::default(),
             )
             .expect("a path up the ramp");
-        let capsule = Some(paragon_core::world::placement::Controller::new(1.7, 0.5));
+        let capsule = Some(Controller::new(1.7, 0.5));
         let mut at = [start[0], start[1], ground.height([start[0], start[1], 9.1])];
         for point in &path[1..] {
             at = walk_to(&ground, at, [point.x, point.y], capsule);
@@ -2191,7 +2198,7 @@ mod tests {
             [11.236, 11.236, 5.257],
         ];
         // An elf in the active party: apr_base Height 1.6, PerSpace 0.35.
-        let capsule = Some(paragon_core::world::placement::Controller::new(1.6, 0.35));
+        let capsule = Some(Controller::new(1.6, 0.35));
         let mut at = track[0];
         let mut sum = 0.0;
         for game in &track[1..] {
@@ -2216,7 +2223,7 @@ mod tests {
         let Some(ground) = crate::test_support::shared_ground("lak303d") else {
             return;
         };
-        let capsule = paragon_core::world::placement::Controller::new(1.6, 0.35);
+        let capsule = Controller::new(1.6, 0.35);
         let start = [4.017, 3.053, 0.528];
         for (dx, dy) in [(30.0, 0.0), (-30.0, 0.0), (0.0, 30.0), (0.0, -30.0)] {
             let end = walk_to(&ground, start, [start[0] + dx, start[1] + dy], Some(capsule));
@@ -2270,22 +2277,10 @@ mod tests {
         assert!(ground.walk_line(start, near, 0.3, WALK_SEGMENT_LIFT, grid.clearance));
     }
 
-    /// An empty scene but for one thin post, 2 cm square and 2 m tall from z 0, standing at `at`: a tree's box (the tree
-    /// mask 0x01001020 shares 0x20 with the walk line's 0x24).
+    /// An empty scene but for one post ([`add_post`]) standing at `at` on z 0.
     fn post(at: [f32; 2]) -> Ground {
         let g = scene(&[]);
-        let added = g.add_trees(&[daolib_sys::TreeActor {
-            objects: Arc::new(vec![daolib_sys::TreeObject {
-                kind: 2,
-                position: [0.0, 0.0, 1.0],
-                dimensions: [0.01, 0.01, 1.0],
-                angles: [0.0; 3],
-            }]),
-            at: [at[0], at[1], 0.0],
-            yaw: 0.0,
-            scale: 1.0,
-        }]);
-        assert_eq!(added, 1);
+        add_post(&g, [at[0], at[1], 0.0]);
         g
     }
 
@@ -2340,18 +2335,7 @@ mod tests {
         let posts = |xs: &[f32]| {
             let g = scene(&[]);
             for &x in xs {
-                let added = g.add_trees(&[daolib_sys::TreeActor {
-                    objects: Arc::new(vec![daolib_sys::TreeObject {
-                        kind: 2,
-                        position: [0.0, 0.0, 1.0],
-                        dimensions: [0.01, 0.01, 1.0],
-                        angles: [0.0; 3],
-                    }]),
-                    at: [x, 10.0, 0.0],
-                    yaw: 0.0,
-                    scale: 1.0,
-                }]);
-                assert_eq!(added, 1);
+                add_post(&g, [x, 10.0, 0.0]);
             }
             g.walk_line(from, to, 1.0, WALK_SEGMENT_LIFT, 1.0)
         };
@@ -2401,10 +2385,7 @@ mod tests {
             })
             .and_then(|(a, b)| a.zip(b))
             .unwrap_or((1.7f32, 0.35f32));
-        for (name, capsule) in [
-            ("ray", None),
-            ("capsule", Some(paragon_core::world::placement::Controller::new(h, r))),
-        ] {
+        for (name, capsule) in [("ray", None), ("capsule", Some(Controller::new(h, r)))] {
             let mut at = [samples[0][1], samples[0][2], samples[0][3]];
             let (mut worst, mut sum, mut n) = (0.0f32, 0.0f32, 0u32);
             let mut worst_at = at;
@@ -2472,23 +2453,13 @@ mod tests {
         let feet = area.creatures.first().or(area.waypoints.first()).expect("a place").at;
         // A pressure plate beside the place stands in for any looping kinematic idle.
         let (phy, mmh) = model_shapes(&install, "plc_pressure01_0").expect("the plate");
-        let plate = ground
-            .add_placeable(
-                9999,
-                &phy,
-                &mmh,
-                (feet + Vec3::X * 3.0).to_array(),
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                false,
-            )
-            .expect("the plate's prop");
+        let plate = add(&ground, 9999, &phy, &mmh, (feet + Vec3::X * 3.0).to_array(), false);
         let node = ground
             .prop_nodes(plate)
             .first()
             .cloned()
             .expect("the plate is kinematic");
-        let capsule = paragon_core::world::placement::Controller::new(1.8, 0.35);
+        let capsule = Controller::new(1.8, 0.35);
         let step = |ground: &Ground| {
             let mut slide = controller::Slide(0.0);
             let at = std::time::Instant::now();
@@ -2591,18 +2562,11 @@ mod tests {
     fn update_room_gives_no_room_to_an_object_in_no_area() {
         let (mut w, a, _) = two();
         let g = scene(&[]);
-        assert_eq!(
-            g.room_of(&w, a),
-            Some(paragon_core::world::rooms::LAYOUT_CHUNK),
-            "in its area"
-        );
+        assert_eq!(g.room_of(&w, a), Some(LAYOUT_CHUNK), "in its area");
         let module = w.module();
         let other = w.add(ObjectType::Creature, "o", "o", module, Vec3::ZERO.core());
         for (area, why) in [
-            (
-                paragon_core::scripting::value::OBJECT_INVALID,
-                "an area id naming nothing",
-            ),
+            (OBJECT_INVALID, "an area id naming nothing"),
             (module, "the module is not an area"),
             (other, "a creature is not an area"),
         ] {
@@ -2619,11 +2583,11 @@ mod tests {
         let (mut w, a, _) = two();
         let area = w.place(a).unwrap().area;
         let g = scene(&[]);
-        assert_eq!(g.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
-        w.put_in_area(a, paragon_core::scripting::value::OBJECT_INVALID);
+        assert_eq!(g.room_of(&w, a), Some(LAYOUT_CHUNK));
+        w.put_in_area(a, OBJECT_INVALID);
         assert_eq!(g.room_of(&w, a), None);
         w.put_in_area(a, area);
-        assert_eq!(g.room_of(&w, a), Some(paragon_core::world::rooms::LAYOUT_CHUNK));
+        assert_eq!(g.room_of(&w, a), Some(LAYOUT_CHUNK));
     }
 
     /// 0x00695DBB: only z is raised; the room is `RoomAt` (0x0067B3A0, at 0x00695DC6) of the object's own x and y. An object
@@ -2643,11 +2607,7 @@ mod tests {
         );
         let (mut w, _, waypoint) = creature_and_waypoint(here);
         assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(here)));
-        assert_ne!(
-            g.room_of(&w, waypoint),
-            Some(paragon_core::world::rooms::LAYOUT_CHUNK),
-            "a room of the tower"
-        );
+        assert_ne!(g.room_of(&w, waypoint), Some(LAYOUT_CHUNK), "a room of the tower");
         w.place_mut(waypoint).unwrap().position = paragon_core::math::Vec3::from_array(away);
         assert_eq!(g.room_of(&w, waypoint), Some(g.room_at(away)));
     }
@@ -2717,7 +2677,7 @@ mod tests {
     fn set_room_keeps_the_room_an_object_is_given_again() {
         let (mut w, a, _) = two();
         let g = scene(&[]);
-        let room = Some(paragon_core::world::rooms::LAYOUT_CHUNK);
+        let room = Some(LAYOUT_CHUNK);
         assert_eq!(g.room_of(&w, a), room);
         assert_eq!(g.room_of(&w, a), room, "asked again where it stands");
         w.place_mut(a).unwrap().position = Vec3::new(3.0, 4.0, 0.0).core();
@@ -2733,7 +2693,7 @@ mod tests {
         let area = w.place(a).unwrap().area;
         let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO.core());
         let g = scene(&[]);
-        let room = Some(paragon_core::world::rooms::LAYOUT_CHUNK);
+        let room = Some(LAYOUT_CHUNK);
         assert_eq!(g.room_of(&w, placeable), room, "none yet: found");
         assert_eq!(g.room_of(&w, placeable), room, "it has one: kept");
     }
@@ -2760,7 +2720,7 @@ mod tests {
     /// Fixture: each test box's half-extent.
     const HALF_EXTENT: f32 = 0.5;
     /// Fixture: the creature's controller.
-    const CAPSULE: paragon_core::world::placement::Controller = paragon_core::world::placement::Controller {
+    const CAPSULE: Controller = Controller {
         radius: 0.3,
         height: 1.0,
         above: 0.8,
@@ -2839,17 +2799,8 @@ mod tests {
     /// The trigger boxes of a placeable of `boxes` (one actor each, at the origin) a creature at `feet` overlaps.
     fn triggers_met(boxes: &[[f32; 3]], feet: [f32; 3]) -> std::collections::HashSet<(u32, u32)> {
         let g = scene(&[]);
-        g.add_placeable(
-            OWNER,
-            &phy_of_actors(boxes),
-            &[],
-            [0.0; 3],
-            [0.0, 0.0, 0.0, 1.0],
-            true,
-            false,
-        )
-        .expect("a prop");
-        g.box_overlaps(CAPSULE, feet, paragon_core::game::traps::TRIGGER_MARGIN, &|_| true)
+        add(&g, OWNER, &phy_of_actors(boxes), &[], [0.0; 3], false);
+        g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true)
     }
 
     /// The group a `.phy` shape's Placeables flag puts it in: bit 2 (`shr edx, 2; test dl, 1` at 0x005D1F13).
@@ -2859,16 +2810,7 @@ mod tests {
     fn boxes_at(placed: &[(u32, [f32; 3])]) -> Ground {
         let g = scene(&[]);
         for &(owner, at) in placed {
-            g.add_placeable(
-                owner,
-                &phy_of_actors(&[[0.0; 3]]),
-                &[],
-                at,
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                true,
-            )
-            .expect("a prop");
+            add(&g, owner, &phy_of_actors(&[[0.0; 3]]), &[], at, true);
         }
         g
     }
@@ -2904,17 +2846,7 @@ mod tests {
     #[test]
     fn is_segment_clear_0x0067c530_a_shape_outside_the_mask_does_not_block() {
         let g = scene(&[]);
-        let prop = g
-            .add_placeable(
-                OWNER,
-                &phy_of_actors(&[[0.0; 3]]),
-                &[],
-                [10.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                true,
-            )
-            .expect("a prop");
+        let prop = add(&g, OWNER, &phy_of_actors(&[[0.0; 3]]), &[], [10.0, 0.0, 0.0], true);
         let set = |mask: u32| g.0.collision.write().unwrap().set_prop_mask(prop, mask);
         set(0x2 | 0x0200_0000);
         assert!(g.ray_clear(SEGMENT.0, SEGMENT.1, SIGHT_MASK));
@@ -2926,16 +2858,7 @@ mod tests {
     /// place (`Ground::sees`): a box low between them, its top under the eyes, does not block; one at eye height does.
     #[test]
     fn is_segment_clear_0x0067c530_the_perception_ray_runs_between_the_eyes() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), paragon_core::math::Vec3::ZERO);
-        let a = w.add(ObjectType::Creature, "a", "a", area, paragon_core::math::Vec3::ZERO);
-        let b = w.add(
-            ObjectType::Creature,
-            "b",
-            "b",
-            area,
-            paragon_core::math::Vec3::new(20.0, 0.0, 0.0),
-        );
+        let (w, a, b) = two_apart(20.0);
         let low = boxes_at(&[(OWNER, [10.0, 0.0, 0.0])]);
         assert!(low.sees(&w, a, b));
         let at_eye = boxes_at(&[(OWNER, [10.0, 0.0, paragon_core::game::combat::perception::EYE_HEIGHT])]);
@@ -2947,17 +2870,14 @@ mod tests {
     fn floors(chunked: bool, boxes: &[(f32, u32)]) -> Ground {
         let g = scene_of(chunked, &[]);
         for (i, &(top, groups)) in boxes.iter().enumerate() {
-            let prop = g
-                .add_placeable(
-                    OWNER + i as u32,
-                    &phy_of_actors(&[[0.0; 3]]),
-                    &[],
-                    [0.0, 0.0, top - HALF_EXTENT],
-                    [0.0, 0.0, 0.0, 1.0],
-                    true,
-                    true,
-                )
-                .expect("a prop");
+            let prop = add(
+                &g,
+                OWNER + i as u32,
+                &phy_of_actors(&[[0.0; 3]]),
+                &[],
+                [0.0, 0.0, top - HALF_EXTENT],
+                true,
+            );
             g.0.collision.write().unwrap().set_prop_mask(prop, groups);
         }
         g
@@ -3147,16 +3067,14 @@ mod tests {
     #[test]
     fn cast_cursor_ray_0x0070b590_keeps_one_hit_for_each_object() {
         let g = scene(&[]);
-        g.add_placeable(
+        add(
+            &g,
             OWNER,
             &phy_of_actors(&[[0.0; 3], [4.0, 0.0, 0.0]]),
             &[],
             [4.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
             true,
-            true,
-        )
-        .expect("a prop");
+        );
         let hits = g.cursor_hits([0.0; 3], [1.0, 0.0, 0.0]);
         assert_eq!(
             hits.len(),
@@ -3354,27 +3272,13 @@ mod tests {
         );
     }
 
-    /// Fixture: a post's half height; a post is 2 cm square and twice this tall.
-    const POST_HALF: f32 = 1.0;
-
     /// The centre walk line (no side lines) along x from (-`WALK_REACH`, 0, 0) to (`WALK_REACH`, 0, 0) with `clearance`, in a
     /// scene of the placeable boxes centred at `floors` (ground: walkable) and thin posts at x = 0, y = 0 whose feet stand
     /// at each z of `posts` (trees: Nonwalkable, never ground, but met by the walk's mask 0x24).
     fn walks_over(floors: &[[f32; 3]], posts: &[f32], clearance: f32) -> bool {
         let g = boxes_at(&floors.iter().map(|&at| (OWNER, at)).collect::<Vec<_>>());
         for &z in posts {
-            let added = g.add_trees(&[daolib_sys::TreeActor {
-                objects: Arc::new(vec![daolib_sys::TreeObject {
-                    kind: 2,
-                    position: [0.0, 0.0, POST_HALF],
-                    dimensions: [0.01, 0.01, POST_HALF],
-                    angles: [0.0; 3],
-                }]),
-                at: [0.0, 0.0, z],
-                yaw: 0.0,
-                scale: 1.0,
-            }]);
-            assert_eq!(added, 1);
+            add_post(&g, [0.0, 0.0, z]);
         }
         g.walk_line(
             Vec3::new(-WALK_REACH, 0.0, 0.0),
@@ -3474,10 +3378,10 @@ mod tests {
     fn physics_object_create_trigger_shapes_gives_every_actor_its_triggers() {
         let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
         let x = HALF_EXTENT + CAPSULE.radius + 0.1;
-        assert_eq!(triggers_met(&boxes, [x, 0.0, 0.0]), [(OWNER, 0)].into_iter().collect());
-        assert_eq!(triggers_met(&boxes, [x, 5.0, 0.0]), [(OWNER, 1)].into_iter().collect());
+        assert_eq!(triggers_met(&boxes, [x, 0.0, 0.0]), [(OWNER, 0)].into());
+        assert_eq!(triggers_met(&boxes, [x, 5.0, 0.0]), [(OWNER, 1)].into());
         let three = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0], [0.0, 10.0, 0.0]];
-        assert_eq!(triggers_met(&three, [x, 10.0, 0.0]), [(OWNER, 2)].into_iter().collect());
+        assert_eq!(triggers_met(&three, [x, 10.0, 0.0]), [(OWNER, 2)].into());
     }
 
     /// 0x00839140: each actor is given the one margin its caller passed (pushed again for every call, 0x0083917F), the
@@ -3485,13 +3389,12 @@ mod tests {
     /// past the grown box does not, for the second actor as for the first.
     #[test]
     fn physics_object_create_trigger_shapes_grows_every_actors_boxes_by_the_margin() {
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let boxes = [[0.0, 0.0, 0.0], [0.0, 5.0, 0.0]];
         let touch = HALF_EXTENT + CAPSULE.radius;
         for (y, shape) in [(0.0, 0), (5.0, 1)] {
             assert_eq!(
                 triggers_met(&boxes, [touch + TRIGGER_MARGIN - 0.05, y, 0.0]),
-                [(OWNER, shape)].into_iter().collect(),
+                [(OWNER, shape)].into(),
                 "inside the grown box of actor {shape}"
             );
             assert!(
@@ -3508,11 +3411,9 @@ mod tests {
     fn add_to_scene_0x0074f7a0_makes_trigger_twins_only_with_the_collision_event() {
         let g = boxes_at(&[(OWNER, [0.0; 3])]);
         let feet = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
-        let twins = |wanted: &dyn Fn(u32) -> bool| {
-            g.box_overlaps(CAPSULE, feet, paragon_core::game::traps::TRIGGER_MARGIN, wanted)
-        };
+        let twins = |wanted: &dyn Fn(u32) -> bool| g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, wanted);
         assert!(twins(&|_| false).is_empty());
-        assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into_iter().collect());
+        assert_eq!(twins(&|owner| owner == OWNER), [(OWNER, 0)].into());
     }
 
     /// 0x00839140: an object with no actor (the count 0 at 0x0083914C, or an empty array) makes no trigger: the placeable
@@ -3543,12 +3444,9 @@ mod tests {
     /// is written by each box's own mask.
     #[test]
     fn set_collision_blocking_0x0074d350_writes_the_twins_mask_too() {
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let g = scene(&[]);
         let phy = phy_of_actors(&[[0.0; 3]]);
-        let prop = g
-            .add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
-            .expect("a prop");
+        let prop = add(&g, OWNER, &phy, &[], [0.0; 3], false);
         let in_twin = [HALF_EXTENT + CAPSULE.radius + 0.1, 0.0, 0.0];
         let in_box = [HALF_EXTENT + CAPSULE.radius - 0.1, 0.0, 0.0];
         let met = |g: &Ground| {
@@ -3572,18 +3470,15 @@ mod tests {
     /// blocks, and none while each shape keeps its own.
     #[test]
     fn a_blocking_doors_mask_gives_every_box_the_placeables_bit() {
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let g = scene(&[]);
         let phy = phy_of_shapes(&[(PHY_BOX, [0.0; 3], true), (PHY_BOX, [0.0, 5.0, 0.0], false)]);
-        let prop = g
-            .add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
-            .expect("a prop");
+        let prop = add(&g, OWNER, &phy, &[], [0.0; 3], false);
         let at_second = [HALF_EXTENT + CAPSULE.radius + 0.1, 5.0, 0.0];
         assert!(g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true).is_empty());
         g.apply_shapes(prop, Shapes::Door { blocks: true }, Some(&(phy, Vec::new())));
         assert_eq!(
             g.box_overlaps(CAPSULE, at_second, TRIGGER_MARGIN, &|_| true),
-            [(OWNER, 1)].into_iter().collect()
+            [(OWNER, 1)].into()
         );
     }
 
@@ -3625,20 +3520,9 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let model = model_shapes(&install, "plc_invisowide_01_0").expect("the exit's shapes");
         let g = scene(&[]);
-        let prop = g
-            .add_placeable(
-                7,
-                &model.0,
-                &model.1,
-                [10.0, 0.0, 0.0],
-                [0.0, 0.0, 0.0, 1.0],
-                true,
-                true,
-            )
-            .expect("a prop");
+        let prop = add(&g, 7, &model.0, &model.1, [10.0, 0.0, 0.0], true);
         let feet = [10.0, 0.0, 1.7 - CAPSULE.above];
         let met = |g: &Ground| {
             [TRIGGER_MARGIN, 0.0].map(|margin| g.box_overlaps(CAPSULE, feet, margin, &|_| true) == [(7, 0)].into())
@@ -3659,15 +3543,13 @@ mod tests {
     /// among the boxes.
     #[test]
     fn create_trigger_shapes_0x00820120_makes_no_twin_of_a_sphere() {
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let g = scene(&[]);
         let phy = phy_of_shapes(&[(PHY_SPHERE, [0.0; 3], true), (PHY_BOX, [10.0, 0.0, 0.0], true)]);
-        g.add_placeable(OWNER, &phy, &[], [0.0; 3], [0.0, 0.0, 0.0, 1.0], true, false)
-            .expect("a prop");
+        add(&g, OWNER, &phy, &[], [0.0; 3], false);
         assert!(g.box_overlaps(CAPSULE, [0.0; 3], TRIGGER_MARGIN, &|_| true).is_empty());
         assert_eq!(
             g.box_overlaps(CAPSULE, [10.0, 0.0, 0.0], TRIGGER_MARGIN, &|_| true),
-            [(OWNER, 0)].into_iter().collect()
+            [(OWNER, 0)].into()
         );
     }
 
@@ -3677,7 +3559,6 @@ mod tests {
     /// second placeable's twin is its own (`SetShapeOwner` 0x0081C880 from the box's, 0x00820289).
     #[test]
     fn create_trigger_shapes_0x00820120_puts_the_twin_at_its_box_in_the_placeable() {
-        use paragon_core::game::traps::TRIGGER_MARGIN;
         let g = scene(&[]);
         let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array();
         g.add_placeable(
@@ -3690,24 +3571,15 @@ mod tests {
             false,
         )
         .expect("a prop");
-        g.add_placeable(
-            OWNER + 1,
-            &phy_of_actors(&[[0.0; 3]]),
-            &[],
-            [20.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-            true,
-            false,
-        )
-        .expect("a second");
+        add(&g, OWNER + 1, &phy_of_actors(&[[0.0; 3]]), &[], [20.0, 0.0, 0.0], false);
         let met = |feet: [f32; 3]| g.box_overlaps(CAPSULE, feet, TRIGGER_MARGIN, &|_| true);
         let above = |x: f32, y: f32, z: f32| [x, y, z - CAPSULE.above];
-        assert_eq!(met(above(0.0, 5.0, 3.0)), [(OWNER, 0)].into_iter().collect());
+        assert_eq!(met(above(0.0, 5.0, 3.0)), [(OWNER, 0)].into());
         assert!(
             met(above(5.0, 0.0, 3.0)).is_empty(),
             "not where the model alone puts it"
         );
         assert!(met(above(0.0, 5.0, 0.0)).is_empty(), "nor below the placeable's place");
-        assert_eq!(met(above(20.0, 0.0, 0.0)), [(OWNER + 1, 0)].into_iter().collect());
+        assert_eq!(met(above(20.0, 0.0, 0.0)), [(OWNER + 1, 0)].into());
     }
 }
