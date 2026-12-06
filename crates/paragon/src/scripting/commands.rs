@@ -576,20 +576,11 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
             })
         });
     }
-    // The projectiles the uses launched, put at their casters' hold nodes and heard leaving: where each caster holds its
-    // projectile read first, then each put in the world.
-    if !launched.is_empty() {
-        let Ok(f) = frame.get_mut(world) else {
-            return;
-        };
-        let held: Vec<_> = launched
-            .iter()
-            .map(|(caster, _, launched)| f.making.held(*caster, launched))
-            .collect();
-        let rules = rules::rules_mut(world);
-        for ((_, projectile, launched), held) in launched.iter().zip(held) {
-            super::abilities::place_projectile(rules, &mut shots, *projectile, launched, held);
-        }
+    // The projectiles the uses launched, made at their casters' hold nodes by core (`launch_ability_projectile`), heard
+    // leaving.
+    let rules = rules::rules(world);
+    for (projectile, launched) in &launched {
+        super::abilities::projectile_launched_sound(rules, &mut shots, *projectile, launched);
     }
     let Ok(StepFrame {
         install,
@@ -695,7 +686,6 @@ pub(crate) struct StepFrame<'w, 's> {
     >,
     rows: crate::creature::clipset::RowsMut<'w, 's>,
     projectile_sounds: MessageWriter<'w, crate::audio::creature_sound::ProjectileSound>,
-    making: super::abilities::ProjectileMaking<'w, 's>,
     objects: super::ObjectDrawings<'w, 's>,
     ids: Query<'w, 's, &'static ObjectId>,
 }
@@ -787,8 +777,8 @@ struct CommandBody<'a> {
     motions: &'a mut Vec<super::attack::MotionAsk>,
     /// The projectiles' sounds of the frame (an attack's shot), written once the creatures are done.
     shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
-    /// The projectiles the uses launched, placed once the turn's components are let go.
-    launched: &'a mut Vec<(Entity, u32, paragon_core::game::cast::use_ability::Launched)>,
+    /// The projectiles the uses launched, heard once the turn's components are let go.
+    launched: &'a mut Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
 /// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds them,
@@ -1136,7 +1126,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {
-        self.launched.push((self.entity, projectile, launched.clone()));
+        self.launched.push((projectile, launched.clone()));
     }
 
     fn say(&mut self, line: String) {

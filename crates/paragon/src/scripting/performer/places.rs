@@ -206,7 +206,7 @@ pub(in crate::scripting) fn places_to_world(
         c.model_turn = Some(at.rotation.core());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
         c.head = head.map(|h| h.z - at.translation.z);
-        // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
+        // Its node Prop01, where an attack's arrow is held (core's `caster_hold_node`, caster hook 0).
         c.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
     }
 }

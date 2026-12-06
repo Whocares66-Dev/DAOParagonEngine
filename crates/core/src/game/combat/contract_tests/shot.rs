@@ -49,6 +49,7 @@ fn a_loaded_arrow_has_no_target_and_no_hook_where_its_target_is_not_active() {
         (p.target, p.point, p.hook),
         (OBJECT_INVALID, Vec3::new(5.0, 0.0, 0.0), 0)
     );
+    assert_eq!(p.caster_hook, 0, "an attack's arrow is held at Prop01");
     assert_eq!(*w.random(), before, "no hook drawn");
     let (mut w, shooter, _) = stage(5.0, 1);
     let mut expected = *w.random();

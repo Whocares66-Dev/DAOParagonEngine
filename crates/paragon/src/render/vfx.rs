@@ -57,7 +57,7 @@ pub use asset::EffectLibrary;
 pub use emitter::PlaceTeleport;
 pub(crate) use materials::VfxAssets;
 pub(crate) use playing::object_delta;
-pub use projectile::{Landed, hold_point};
+pub use projectile::Landed;
 #[cfg_attr(not(feature = "gui"), allow(unused_imports))]
 pub use start::PaperEffects;
 pub use start::{ModelEffect, PlacedEffect, RoomEffect};

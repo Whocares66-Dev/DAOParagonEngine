@@ -894,6 +894,43 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
     }
 }
 
+/// When a shooting placeable's loaded projectile is launched, the projectile shall leave from the placeable's crust hook 2
+/// with that node's turn, the constructor's hook no placeable load writes; a creature's attack holds its arrow at `Prop01`
+/// (hook 0). [CProjectile::CProjectile 0x007E8410: `mov [esi+0x4b4], 2` at 0x007E8540; CCPlaceable::OnAnimEventProjectileLoad
+/// 0x00751410 writes no +0x4B4; GetCasterHoldNode 0x007E6DA0; Launch 0x007E80E0]
+#[test]
+fn a_placeables_projectile_leaves_from_its_crust_hook_2() {
+    use crate::game::effects::projectiles::{caster_hold_node, launch_projectile};
+    /// Fixture: the ballista's hook 2 node and its turn, and a hook 1 elsewhere.
+    const HOOK_2: Vec3 = Vec3::new(1.0, -2.0, 1.15);
+    const HOOK_1: Vec3 = Vec3::new(0.0, 0.0, 2.0);
+    assert_eq!(Projectile::default().caster_hook, 2);
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let ballista = w.add(ObjectType::Placeable, "ballista", "b", area, Vec3::ZERO);
+    {
+        let posed = &mut w.model_state_mut(ballista).unwrap().posed;
+        posed.crust_nodes = vec![(1, HOOK_1), (2, HOOK_2)];
+        posed.crust_turns = vec![Quat::IDENTITY, quarter()];
+    }
+    let id = rule(&mut w, None, |f| {
+        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, 7, area, Vec3::ZERO, |p| {
+            p.owner = ballista;
+        })
+    })
+    .0;
+    assert_eq!(caster_hold_node(&w, ballista, 2), Some((HOOK_2, quarter())));
+    rule(&mut w, None, |f| launch_projectile(&mut f.game, id));
+    let p = projectile(&w, id).unwrap();
+    assert_eq!(
+        p.flying,
+        Flying::released_from(HOOK_2, quarter(), 0.0),
+        "the hook's place and turn"
+    );
+    assert!(near(position_of(&w, id), HOOK_2));
+    assert_eq!(p.phase, Phase::Flying);
+}
+
 /// When the projectiles are cleared (a cut's start, the light loading's reset, an area's destruction), the projectile
 /// manager shall remove every projectile, held or flying, with no impact then or at any later update, and tell the host to
 /// drop every drawing of one. [`ClearProjectiles` 0x00442940 = `RemoveAllProjectiles` 0x006799A0: `RemoveProjectile`

@@ -35,6 +35,16 @@ use crate::world::state::object::ObjectType;
 /// The source position (+0x4D0..+0x4D8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84A6..0x007E84B9.
 pub(crate) const CONSTRUCTED_SOURCE: Vec3 = Vec3::ZERO;
 
+/// The owner's crust hook a projectile is held at (+0x4B4) as the constructor (0x007E8410) leaves it: 2 (the store at
+/// 0x007E8540). An attack's load writes 0 over it (its `Prop01`) and an ability's its `Crust_ID` (0x006B6F60); a shooting
+/// placeable's load (`CCPlaceable::OnAnimEventProjectileLoad` 0x00751410) writes none, so a placeable holds and launches its
+/// projectile at its model's crust hook 2 (a ballista's `CrustHook2`).
+pub(crate) const CONSTRUCTED_CASTER_HOOK: i32 = 2;
+
+/// The caster hook an attack's load writes (`casterHook` = the ability's `Crust_ID` local, 0 for command type 1,
+/// 0x006B6F60): its owner's `Prop01`.
+const ATTACK_CASTER_HOOK: i32 = 0;
+
 /// The target point (+0x4E0..+0x4E8) the constructor (0x007E8410) leaves: 0.0 each, the stores at 0x007E84C4..0x007E84D0.
 const CONSTRUCTED_POINT: Vec3 = Vec3::ZERO;
 
@@ -204,6 +214,7 @@ pub fn load_attack_projectile(
         crate::game::combat::projectile_manager::start_hook(target, record.result, || world.random_mut().crt_rand());
     let id = add_projectile(world, tables, row, area, source, |p| {
         p.owner = shooter;
+        p.caster_hook = ATTACK_CASTER_HOOK;
         p.target = target;
         p.point = point;
         p.offset = offset;
@@ -225,8 +236,8 @@ pub fn load_attack_projectile(
 /// [`crate::game::combat::ability::projectile_launched`] does and which pops the id given here): it flies from now
 /// (+0x448 = 2, 0x006985C6), and one made from ammunition spends one (the owner's slot 0xF4, a creature's
 /// `ConsumeAmmunition`, [`crate::game::items::shot_fired`]). Then its first flying update's `Launch` (0x007E80E0), done here
-/// at once: it leaves from the place it was held at (the owner's `Prop01` with the hold's offset, and that node's turn,
-/// [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
+/// at once: it leaves from the place it was held at (its hold node, [`caster_hold_node`], with the hold's offset, and that
+/// node's turn, [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
 /// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
 pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     let Some(p) = game.world.projectile(id).cloned() else {
@@ -238,13 +249,13 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     if p.from_ammunition && game.world.get(p.owner).is_some_and(|o| o.kind == ObjectType::Creature) {
         crate::game::items::shot_fired(game, p.owner);
     }
-    let (Some(owner), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
+    let (Some(_), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
         if let Some(p) = game.world.projectile_mut(id) {
             p.phase = Phase::Flying;
         }
         return;
     };
-    let mut flying = match owner.posed.prop01 {
+    let mut flying = match caster_hold_node(game.world, p.owner, p.caster_hook) {
         Some((node, turn)) => Flying::released_from(node, turn, p.offset),
         None => Flying::new(crate::game::swing::launch_place(owner_place)),
     };
@@ -275,16 +286,19 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
 
 /// An ability's projectile, made flying at its use's launch with the cast record the load handed on (+0x488, `fromAbility`
 /// +0x4B8: the caster's record moved in at 0x006B724E's other branch): its caster the owner, the ability's `Crust_ID` the
-/// caster's hook it leaves from (+0x4B4), its target and the point it was aimed at. The host puts it at that hook as it
-/// leaves (`crate::game::carry_out::step::CommandHost::launched`). The exe makes it at the load and holds it until the
-/// launch, as an arrow; the use's steps start it at the launch (`crate::game::cast::use_ability`).
+/// caster's hook it leaves from (+0x4B4), its target and the point it was aimed at. It leaves from its hold node with that
+/// node's turn ([`caster_hold_node`], as `Launch` 0x007E80E0 takes the held model's place and turn), else from the use's
+/// start. The exe makes it at the load and holds it until the launch, as an arrow; the use's steps start it at the launch
+/// (`crate::game::cast::use_ability`).
 pub fn launch_ability_projectile(
     world: &mut World,
     tables: Option<&dyn Data>,
     launched: &crate::game::cast::use_ability::Launched,
 ) -> u32 {
     let area = world.place(launched.caster).map_or(OBJECT_INVALID, |o| o.area);
-    add_projectile(world, tables, launched.row, area, launched.start, |p| {
+    let held = caster_hold_node(world, launched.caster, launched.crust);
+    let start = held.map_or(launched.start, |(node, _)| node);
+    add_projectile(world, tables, launched.row, area, start, |p| {
         p.owner = launched.caster;
         p.caster_hook = launched.crust;
         p.target = launched.target;
@@ -292,8 +306,29 @@ pub fn launch_ability_projectile(
         p.hook = launched.hook;
         p.ability = Some(launched.record);
         p.flight = Some(launched.flight);
+        if let Some((node, turn)) = held {
+            p.flying = Flying::new(node).held_in(turn);
+        }
         p.phase = Phase::Flying;
     })
+}
+
+/// `CProjectile::GetCasterHoldNode` (0x007E6DA0): the node of its owner's model a projectile is held at and leaves from, as
+/// the host last posed it (its world place and turn): the owner's crust hook `caster_hook` where that is not 0
+/// (`FindCrustHookNode`), else the owner's `Prop01`. None where the owner is gone, has no model, or has no such node.
+pub fn caster_hold_node(world: &World, owner: u32, caster_hook: i32) -> Option<(Vec3, crate::math::Quat)> {
+    world.get(owner)?;
+    let posed = &world.model_state(owner)?.posed;
+    if caster_hook == 0 {
+        return posed.prop01;
+    }
+    let index = posed.crust_nodes.iter().position(|(id, _)| *id == caster_hook)?;
+    let turn = posed
+        .crust_turns
+        .get(index)
+        .copied()
+        .unwrap_or(crate::math::Quat::IDENTITY);
+    Some((posed.crust_nodes[index].1, turn))
 }
 
 /// `CProjectile::AttachToHoldNode` (0x007E6F70), where a held projectile's model is put. With its owner (+0x4BC), the
@@ -326,8 +361,9 @@ pub struct Projectile {
     /// load ends with a target (`projectile_manager::start_hook`, 0x00679B10), and made 1 by a read of its destination that
     /// finds the target's model without it (`cast::get_destination`, 0x007E6F4A); the look-at tries it first (0x006CAD18).
     pub hook: u32,
-    /// The owner's crust hook it is held at and leaves from (+0x4B4, read only by the hold-node function 0x007E6DA0): an
-    /// ability's `Crust_ID`, 0 for its owner's `Prop01`.
+    /// The owner's crust hook it is held at and leaves from (+0x4B4, read only by the hold-node function 0x007E6DA0,
+    /// [`caster_hold_node`]): 2 as constructed ([`CONSTRUCTED_CASTER_HOOK`], a placeable's), an ability's `Crust_ID`, 0 for an
+    /// attack's (its owner's `Prop01`).
     pub caster_hook: i32,
     /// How far along its hold node's z it is held (+0x4F0, [`attach_to_hold_node`]): an attack's main hand's `ProjectileOffset`.
     pub offset: f32,
@@ -363,7 +399,7 @@ pub struct Projectile {
 
 impl Default for Projectile {
     /// The constructor's fields (0x007E8410): row 0, point (0, 0, 0), target, event target and owner -1, hook, crust,
-    /// offset and base item 0, not launched, records as made.
+    /// offset and base item 0, caster hook 2, not launched, records as made.
     fn default() -> Self {
         Self {
             kind: 0,
@@ -371,7 +407,7 @@ impl Default for Projectile {
             target: OBJECT_INVALID,
             crust: 0,
             hook: 0,
-            caster_hook: 0,
+            caster_hook: CONSTRUCTED_CASTER_HOOK,
             offset: 0.0,
             wide_angle: false,
             event_target: OBJECT_INVALID,

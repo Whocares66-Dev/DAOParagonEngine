@@ -2,8 +2,8 @@
 //! One CommandUseAbility is one use, its rule core's (`paragon_core::game::cast::use_ability`: the checks, the approach,
 //! the turn, COMMAND_PENDING, the conjure and the cast, each a step of the command run by the creature's command step);
 //! what it asks of the caster's body and of the scene is answered here (`Host`, built by the command step's host,
-//! commands.rs's `CommandHost::using`), the projectile it launches put at the caster's hold node here
-//! (`ProjectileMaking`). Every projectile, an arrow's, an ability's and a script's, is a world object of core's
+//! commands.rs's `CommandHost::using`), the projectile it launches heard leaving here (`projectile_launched_sound`; core
+//! makes it at the caster's hold node). Every projectile, an arrow's, an ability's and a script's, is a world object of core's
 //! (`paragon_core::game::effects::projectiles`), flown each frame before the creatures' updates (`abilities_frame`, the
 //! projectile manager's update over the level's rays; DAOLib dev/ANIMATION.md:1132, dev/COMBAT.md:161 and
 //! dev/ABILITIES.md:91). An aimed ability (abi_base Flags & 1, a bow talent) is shot as a ranged attack is.
@@ -887,63 +887,16 @@ impl paragon_core::game::effects::projectiles::ProjectileHost for ProjectileFram
     }
 }
 
-/// What a projectile a use launched is put in place with: the caster's hold nodes and the level's root, read.
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct ProjectileMaking<'w, 's> {
-    children: Query<'w, 's, &'static Children>,
-    hooks: Query<'w, 's, &'static crate::creature::model_parts::CrustHook>,
-    names: Query<'w, 's, &'static Name>,
-    globals: Query<'w, 's, &'static GlobalTransform>,
-    roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
-}
-
-impl ProjectileMaking<'_, '_> {
-    /// Where `caster` holds the projectile it launched: its hold node's place in the level and the held model's turn
-    /// (0x007E80E0 reads the model's world place and turn, the hold node's), none where it has no such node. Read before
-    /// the projectile is put there ([`place_projectile`]).
-    pub(super) fn held(
-        &self,
-        caster: Entity,
-        launched: &paragon_core::game::cast::use_ability::Launched,
-    ) -> Option<(Vec3, Quat)> {
-        let to_level = self
-            .roots
-            .single()
-            .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-        crate::render::vfx::hold_point(
-            caster,
-            launched.crust,
-            &self.children,
-            &self.hooks,
-            &self.names,
-            &self.globals,
-            to_level,
-        )
-    }
-}
-
-/// The projectile a use launched, the world object `projectile`, released from where its caster held it with the held
-/// model's turn (`held`, [`ProjectileMaking::held`]: `Flying::held_in`), and its launch heard. Its flight and its drawing
-/// are the world object's (`abilities_frame`, render/arrows.rs).
-pub(super) fn place_projectile(
-    world: &mut World,
+/// The launch of a projectile a use launched heard: from where it was made (its caster's hold node, core's
+/// `launch_ability_projectile`) to where it was aimed. Its flight and its drawing are the world object's
+/// (`abilities_frame`, render/arrows.rs).
+pub(super) fn projectile_launched_sound(
+    world: &World,
     sounds: &mut Vec<crate::audio::creature_sound::ProjectileSound>,
     projectile: u32,
     launched: &paragon_core::game::cast::use_ability::Launched,
-    held: Option<(Vec3, Quat)>,
 ) {
-    let mut from = launched.start;
-    if let Some((hold, turn)) = held
-        && world.get(projectile).is_some()
-    {
-        from = hold.core();
-        if let Some(p) = world.projectile_mut(projectile) {
-            p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
-        }
-        if let Some(at) = world.place_mut(projectile) {
-            at.position = from;
-        }
-    }
+    let from = world.place(projectile).map_or(launched.start, |at| at.position);
     sounds.push(crate::audio::creature_sound::ProjectileSound {
         shooter: launched.caster,
         target: launched.target,

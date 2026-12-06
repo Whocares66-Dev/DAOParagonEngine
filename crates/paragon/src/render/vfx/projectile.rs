@@ -1,9 +1,7 @@
 //! The effects of the projectiles: one that has arrived stays for its ImpactTimeout, then plays its model's cessation and
-//! is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0), and the crust hook a projectile is held at.
+//! is deleted (`CProjectile`'s states 3 and 4, 0x007E6C60, 0x007E6B40, 0x007E6CB0).
 
-use crate::creature::model_parts::CrustHook;
 use crate::render::vfx::playing::{VisualEffect, stop};
-use bevy::math::Affine3A;
 use bevy::prelude::*;
 use paragon_core::rendering::visual_effect::phases::Phase;
 use paragon_data::tables::Tables;
@@ -106,31 +104,6 @@ pub(crate) fn land_projectiles(
             None => {}
         }
     }
-}
-
-/// Where a caster holds a projectile before its release (0x007E6DA0): the first of its crust
-/// hooks of abi_base's Crust_ID, or with 0 its node `Prop01` (the right hand's): its place and
-/// world rotation in the level's space, which the launch takes (0x007E80E0,
-/// `paragon_core::game::combat::projectile::Flying::held_in`). None where the caster has neither.
-pub fn hold_point(
-    caster: Entity,
-    crust: i32,
-    children: &Query<&Children>,
-    hooks: &Query<&CrustHook>,
-    names: &Query<&Name>,
-    globals: &Query<&GlobalTransform>,
-    to_level: Affine3A,
-) -> Option<(Vec3, Quat)> {
-    let node = children.iter_descendants(caster).find(|e| {
-        if crust > 0 {
-            hooks.get(*e).is_ok_and(|h| i32::from(h.0) == crust)
-        } else {
-            names.get(*e).is_ok_and(|n| n.as_str().eq_ignore_ascii_case("Prop01"))
-        }
-    })?;
-    let global = globals.get(node).ok()?;
-    let (_, turn, _) = (to_level * global.affine()).to_scale_rotation_translation();
-    Some((to_level.transform_point3(global.translation()), turn))
 }
 
 #[cfg(test)]
