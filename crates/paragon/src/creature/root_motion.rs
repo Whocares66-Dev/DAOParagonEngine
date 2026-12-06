@@ -420,19 +420,20 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                     walker.orientation = orientation;
                     return None;
                 };
-                let stepped = world.resource_scope(|world, ground: Mut<Ground>| {
-                    crate::movement::walk::walk_system::controller_move(
-                        &ground,
-                        rules::rules_mut(world),
-                        as_data(&data),
-                        object,
-                        &positions,
-                        at,
-                        target.glam().truncate(),
-                        walker,
-                        dt,
-                    )
-                });
+                // The scene read, not written: its shapes are behind its own lock (a scope over the resource would
+                // put it back as a resource added again, and every reader of it would take it for a new scene, #580).
+                let ground = world.resource::<Ground>().clone();
+                let stepped = crate::movement::walk::walk_system::controller_move(
+                    &ground,
+                    rules::rules_mut(world),
+                    as_data(&data),
+                    object,
+                    &positions,
+                    at,
+                    target.glam().truncate(),
+                    walker,
+                    dt,
+                );
                 walker.orientation = orientation;
                 Some(stepped)
             })
@@ -521,19 +522,19 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
             plain_placement(goal.core(), z).glam()
         } else if has_ground && walker.is_some() {
             rules::body_scope::<Walker, _>(world, entity, |world, walker| {
-                world.resource_scope(|world, ground: Mut<Ground>| {
-                    crate::movement::walk::walk_system::controller_move(
-                        &ground,
-                        rules::rules_mut(world),
-                        as_data(&data),
-                        object,
-                        &positions,
-                        start,
-                        goal.truncate(),
-                        walker,
-                        dt,
-                    )
-                })
+                // The scene read, not written (see `apply`'s step).
+                let ground = world.resource::<Ground>().clone();
+                crate::movement::walk::walk_system::controller_move(
+                    &ground,
+                    rules::rules_mut(world),
+                    as_data(&data),
+                    object,
+                    &positions,
+                    start,
+                    goal.truncate(),
+                    walker,
+                    dt,
+                )
             })
             .unwrap_or(goal)
         } else {

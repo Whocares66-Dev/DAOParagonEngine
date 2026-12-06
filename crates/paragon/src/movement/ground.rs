@@ -306,6 +306,19 @@ impl Ground {
         ground
     }
 
+    /// Whether this is another scene than the one `seen` held (none at first), `seen` holding this one after: a
+    /// system that keeps what it put in a scene (its placeables' props, the poses it sent) starts over in a new scene,
+    /// a level's read again ([`Ground::read`]), and not in the same one marked changed, whose props stay in it (#580: a
+    /// scope over the resource re-inserted it, every placeable was put in again as a prop of its own, and a door opened
+    /// after kept its shut copy across the doorway).
+    pub(crate) fn replaces(&self, seen: &mut std::sync::Weak<GroundScene>) -> bool {
+        let new = seen.upgrade().is_none_or(|was| !Arc::ptr_eq(&was, &self.0));
+        if new {
+            *seen = Arc::downgrade(&self.0);
+        }
+        new
+    }
+
     /// The scene itself where the level's static physics is in it, none otherwise
     /// (`PhysicsScene::IsStaticPhysicsLoaded` 0x0082D7E0): the walk, the ground's height, the creatures' controllers
     /// and their snap ask it there alone, and keep the walk grid's heights on a level with none (Paragon's: the exe's
@@ -1189,6 +1202,7 @@ pub(crate) fn placeable_shapes(
     ground: Option<Res<Ground>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
+    mut scene: Local<std::sync::Weak<GroundScene>>,
 ) {
     if !crate::scripting::rules::has_rules(world) {
         return;
@@ -1196,9 +1210,8 @@ pub(crate) fn placeable_shapes(
     let w = crate::scripting::rules::rules(world);
     // The area's one scene, whatever static physics it holds.
     let Some(ground) = &ground else { return };
-    let new = ground.is_added() || ground.is_changed();
     let ground: &Ground = ground;
-    if new {
+    if ground.replaces(&mut scene) {
         added.clear();
     }
     let hero_area = w.place(w.hero()).map(|h| h.area);
@@ -1356,12 +1369,12 @@ pub(crate) fn kinematic_shapes(
     nodes: Query<(&Name, &GlobalTransform)>,
     mut props: Local<HashMap<u32, Vec<KinematicNode>>>,
     mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
+    mut scene: Local<std::sync::Weak<GroundScene>>,
 ) {
     // The area's one scene, whatever static physics it holds.
     let Some(ground) = &ground else { return };
-    let new = ground.is_added() || ground.is_changed();
     let ground: &Ground = ground;
-    if new {
+    if ground.replaces(&mut scene) {
         props.clear();
         sent.clear();
     }
@@ -1896,6 +1909,67 @@ mod tests {
         assert_eq!(bound_actor("DoorLow", &g.kinematic_nodes(prop)), Some("doorlow"));
     }
 
+    /// StateCnt_Door's rows: 0 Closed_Unlocked (BlockVis 1), 2 Open (BlockVis 0).
+    const DOOR_SHUT: i32 = 0;
+    const DOOR_OPEN: i32 = 2;
+    /// The kitchen walk: from the hall along the stuck hero's line (#580, y -7.941) to well inside the kitchen, and how
+    /// near its end the walker is to have arrived.
+    const LINE_Y: f32 = -7.941;
+    const FROM_X: f32 = 3.1;
+    const TO_X: f32 = 0.5;
+    const ARRIVED: f32 = 0.1;
+    /// The kitchen door's leaf plane, the door's x.
+    const LEAF_X: f32 = 2.006;
+    /// A run's frame, a thirtieth of a second, the step it takes at 6 m/s, and frames enough for the walk twice.
+    const RUN_FRAME: f32 = 1.0 / 30.0;
+    const RUN_STEP: f32 = 0.2;
+    const RUN_FRAMES: usize = 60;
+    /// The hero's controller: 1.8 m tall, the party's 0.35 m radius.
+    const HERO_HEIGHT: f32 = 1.8;
+    const HERO_RADIUS: f32 = 0.35;
+
+    /// The estate and its kitchen door as the area places it, with the door's appearance.
+    fn kitchen_door(install: &Index) -> (crate::world::area::Area, crate::world::area::Placed, i32) {
+        let area = crate::world::area::Area::read(install, ESTATE).expect("the estate");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.tag == KITCHEN_DOOR)
+            .expect("the kitchen door")
+            .clone();
+        let appearance = crate::world::area::placeable_appearance(install, &door.template).expect("its appearance");
+        (area, door, appearance)
+    }
+
+    /// The kitchen door made in `w`, in `area`, active, at its place and facing, with no BaseType byte given; and its
+    /// facing.
+    fn add_kitchen_door(w: &mut World, door: &crate::world::area::Placed, appearance: i32, area: u32) -> (u32, f32) {
+        let id = w.add(ObjectType::Placeable, &door.tag, &door.template, area, door.at.core());
+        w.model_state_mut(id).unwrap().appearance = appearance;
+        w.activity_mut(id).unwrap().active = true;
+        let facing = door.turn.to_euler(EulerRot::XYZ).2.to_degrees();
+        w.place_mut(id).unwrap().set_facing(facing);
+        assert_eq!(w.placeable(id).unwrap().base_type, None, "no byte given");
+        (id, facing)
+    }
+
+    /// The hero's capsule run along the kitchen line from the hall over `ground`: the x it ends at.
+    fn kitchen_walk(ground: &Ground, floor_above: f32) -> f32 {
+        let floor = ground.height([FROM_X, LINE_Y, floor_above]);
+        let mut feet = [FROM_X, LINE_Y, floor];
+        let mut slide = controller::Slide(0.0);
+        for _ in 0..RUN_FRAMES {
+            let here = Vec2::new(feet[0], feet[1]);
+            let step = here + (Vec2::new(TO_X, LINE_Y) - here).clamp_length_max(RUN_STEP);
+            let capsule = Controller::new(HERO_HEIGHT, HERO_RADIUS);
+            feet = ground
+                .controller_step(feet, step.to_array(), capsule, &[], &mut slide, RUN_FRAME)
+                .feet
+                .to_array();
+        }
+        feet[0]
+    }
+
     /// #580: the estate's kitchen door, a door to the tables (placeable_types' BaseType 1) whose byte the world was not
     /// given, holds a capsule walked at its doorway shut (state 0, Closed_Unlocked: `SetCollisionBlocking` 0x0074D350
     /// writes the object's own mask) and lets it through opened (state 2, Open: mask 1, Items, out of the walkers'
@@ -1907,44 +1981,9 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        /// StateCnt_Door's rows: 0 Closed_Unlocked (BlockVis 1), 2 Open (BlockVis 0).
-        const SHUT: i32 = 0;
-        const OPEN: i32 = 2;
-        /// The walk: from the hall, along the stuck hero's line, to well inside the kitchen.
-        const LINE_Y: f32 = -7.941;
-        const FROM_X: f32 = 3.1;
-        const TO_X: f32 = 0.5;
-        /// How near the walk's end the walker is to have arrived.
-        const ARRIVED: f32 = 0.1;
-        /// The leaf's plane, the door's x.
-        const LEAF_X: f32 = 2.006;
-        /// A run's frame, a thirtieth of a second, the step it takes at 6 m/s, and frames enough for the walk twice.
-        const FRAME: f32 = 1.0 / 30.0;
-        const RUN_STEP: f32 = 0.2;
-        const FRAMES: usize = 60;
-        /// The hero's controller: 1.8 m tall, the party's 0.35 m radius.
-        const HEIGHT: f32 = 1.8;
-        const RADIUS: f32 = 0.35;
-        let area = crate::world::area::Area::read(&install, ESTATE).expect("the estate");
-        let door = area
-            .placeables
-            .iter()
-            .find(|p| p.tag == KITCHEN_DOOR)
-            .expect("the kitchen door");
-        let appearance = crate::world::area::placeable_appearance(&install, &door.template).expect("its appearance");
+        let (area, door, appearance) = kitchen_door(&install);
         let mut w = World::default();
-        let id = w.add(
-            ObjectType::Placeable,
-            &door.tag,
-            &door.template,
-            OBJECT_INVALID,
-            door.at.core(),
-        );
-        w.model_state_mut(id).unwrap().appearance = appearance;
-        w.activity_mut(id).unwrap().active = true;
-        let facing = door.turn.to_euler(EulerRot::XYZ).2.to_degrees();
-        w.place_mut(id).unwrap().set_facing(facing);
-        assert_eq!(w.placeable(id).unwrap().base_type, None, "no byte given");
+        let (id, facing) = add_kitchen_door(&mut w, &door, appearance, OBJECT_INVALID);
         let model = model_shapes(&install, "plc_lrgferdrb_01_0").expect("the door's shapes");
         let mut walk = |state: i32| {
             w.placeable_mut(id).unwrap().load(state);
@@ -1964,25 +2003,62 @@ mod tests {
                 )
                 .expect("the door's prop");
             ground.apply_shapes(prop, shapes, Some(&model));
-            let floor = ground.height([FROM_X, LINE_Y, door.at.z + 1.0]);
-            let mut feet = [FROM_X, LINE_Y, floor];
-            let mut slide = controller::Slide(0.0);
-            for _ in 0..FRAMES {
-                let here = Vec2::new(feet[0], feet[1]);
-                let step = here + (Vec2::new(TO_X, LINE_Y) - here).clamp_length_max(RUN_STEP);
-                let capsule = Controller::new(HEIGHT, RADIUS);
-                feet = ground
-                    .controller_step(feet, step.to_array(), capsule, &[], &mut slide, FRAME)
-                    .feet
-                    .to_array();
-            }
-            (shapes, feet[0])
+            (shapes, kitchen_walk(&ground, door.at.z + 1.0))
         };
-        let (shapes, x) = walk(SHUT);
+        let (shapes, x) = walk(DOOR_SHUT);
         assert_eq!(shapes, Shapes::Door { blocks: true });
         assert!(x > LEAF_X, "the shut leaf holds the walker in the hall: x {x}");
-        let (shapes, x) = walk(OPEN);
+        let (shapes, x) = walk(DOOR_OPEN);
         assert_eq!(shapes, Shapes::Door { blocks: false });
+        assert!(
+            x < TO_X + ARRIVED,
+            "the opened door lets the walker into the kitchen: x {x}"
+        );
+    }
+
+    /// #580, the running game's state: [`placeable_shapes`] puts each placeable in the area's scene once, and a scene
+    /// that is the same one again keeps its props. The root motion's step took the scene through a scope over the
+    /// resource, which put it back as a resource added again, and the system, taking that for a new scene, put every
+    /// placeable in again as a prop of its own, the old ones staying: the kitchen door, shut then, kept a shut copy
+    /// across its doorway after it opened, and the walker was held there. Here the scene is scoped so between the shut
+    /// door's frame and the opened one's: one prop of the door, and the walker goes through.
+    #[test]
+    fn a_scene_scoped_again_keeps_one_prop_a_placeable_and_the_opened_door_lets_the_walker_through() {
+        let Some(install) = crate::test_support::install() else {
+            return;
+        };
+        let (area, door, appearance) = kitchen_door(&install);
+        let mut w = World::default();
+        let hero_area = w.place(w.hero()).map_or(OBJECT_INVALID, |h| h.area);
+        let (id, _) = add_kitchen_door(&mut w, &door, appearance, hero_area);
+        w.placeable_mut(id).unwrap().load(DOOR_SHUT);
+        let mut app = App::new();
+        app.insert_resource(crate::world::level::Install(install.clone()))
+            .insert_resource(Ground::read(&install, &area.layout));
+        crate::scripting::rules::rules_into(app.world_mut(), w);
+        app.world_mut()
+            .run_system_cached(placeable_shapes)
+            .expect("the shut door's frame");
+        // As root_motion's step took the scene: out of the world and back, a resource added again.
+        app.world_mut().resource_scope(|_, _: Mut<Ground>| {});
+        crate::scripting::rules::rules_mut(app.world_mut())
+            .placeable_mut(id)
+            .unwrap()
+            .load(DOOR_OPEN);
+        app.world_mut()
+            .run_system_cached(placeable_shapes)
+            .expect("the opened door's frame");
+        let ground = app.world().resource::<Ground>().clone();
+        let props = ground
+            .0
+            .props
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|p| p.owner == id)
+            .count();
+        assert_eq!(props, 1, "the door is one prop of the scene");
+        let x = kitchen_walk(&ground, door.at.z + 1.0);
         assert!(
             x < TO_X + ARRIVED,
             "the opened door lets the walker into the kitchen: x {x}"
