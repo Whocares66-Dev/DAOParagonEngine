@@ -1,6 +1,6 @@
-//! Sync abilities: two creatures held in one animation, the grabs and the overwhelms (read 2026-10-24 in the GOG exe for
-//! the monsters' talents; DAOLib dev/ANIMATION.md, "Monsters' attack trees", has the clips). The scripts make each one
-//! of two effects: the attacker's (`EFFECT_TYPE_GRABBING` 1029, `OVERWHELMING` 1043, put on itself at the ability's
+//! Sync abilities: two creatures held in one animation, the grabs and the overwhelms (read 2026-10-24 in the GOG exe
+//! for the monsters' talents; DAOLib dev/ANIMATION.md, "Monsters' attack trees", has the clips). The scripts make each
+//! one of two effects: the attacker's (`EFFECT_TYPE_GRABBING` 1029, `OVERWHELMING` 1043, put on itself at the ability's
 //! first impact, its object 1 the victim, with `EFFECT_INTEGER_DONT_INTERPOLATE`) and the victim's (`GRABBED` 1028,
 //! `OVERWHELMED` 1042, put on it at the next impact, its creator the attacker). The engine knows them as sync effects
 //! by their ability's row in `syncabilityanimations` (m2da 101: Percentage, Distance, AngleATK, AngleTarg), shows each
@@ -27,13 +27,13 @@ pub const TYPE_OVERWHELMING: i32 = 1043;
 /// `EFFECT_INTEGER_DONT_INTERPOLATE` (effect_constants_h.nss: 3), the engine int sub-action 51 reads before it places
 /// a creature (the unsync death sets it too, effects.rs).
 const DONT_INTERPOLATE: usize = 3;
-/// Where a creature that begins to show an effect's one-shot clip is put and turned: sub-action 51 starts the clip through
-/// `0x007A7290` when the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`, the +0x54 array) and its flag 0 are 0
-/// (0x007AB1A5..0x007AB1BC; DAOLib dev/ANIMATION.md, "Sync abilities"), and so does the effects holder's slot 29
+/// Where a creature that begins to show an effect's one-shot clip is put and turned: sub-action 51 starts the clip
+/// through `0x007A7290` when the effect's int 3 (`EFFECT_INTEGER_DONT_INTERPOLATE`, the +0x54 array) and its flag 0 are
+/// 0 (0x007AB1A5..0x007AB1BC; DAOLib dev/ANIMATION.md, "Sync abilities"), and so does the effects holder's slot 29
 /// (`CCCreature` 0x006B9170, at 0x006B9251) for an effect it is handed (with int 3 set, slot 29 plays the clip through
-/// slot 0xB0 instead, unplaced); `0x007A7290` makes the record (`0x007A6DA0`), `0x007A5A30` computes the result
-/// from it and `0x007A4D50` (PlayClipTimed) plays the clip with it through `ApplyAnimationPlacement` 0x007A3370: the
-/// place is the root-motion object's target and the facing its target yaw, which its update (0x00A65ED0) lerps to over
+/// slot 0xB0 instead, unplaced); `0x007A7290` makes the record (`0x007A6DA0`), `0x007A5A30` computes the result from it
+/// and `0x007A4D50` (PlayClipTimed) plays the clip with it through `ApplyAnimationPlacement` 0x007A3370: the place is
+/// the root-motion object's target and the facing its target yaw, which its update (0x00A65ED0) lerps to over
 /// `percentage` of the clip's length ([`end_ms`]); only a clip with a gob track then moves its holder. Paragon keeps no
 /// engine flags, so flag 0 is 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,14 +48,16 @@ pub struct Placement {
     pub percentage: f32,
 }
 
-/// The effect's engine ints, floats and vector the record (`SyncEffectPlacement` 0x007A6DA0) reads: `GetInteger(1)` (0x007A6E38 and 0x007A6E58,
-/// how to face), `GetFloat(2)` (0x007A6E2B, the knockback distance) and `GetVector(2)` (0x007A6E6B, the point).
+/// The effect's engine ints, floats and vector the record (`SyncEffectPlacement` 0x007A6DA0) reads: `GetInteger(1)`
+/// (0x007A6E38 and 0x007A6E58, how to face), `GetFloat(2)` (0x007A6E2B, the knockback distance) and `GetVector(2)`
+/// (0x007A6E6B, the point).
 const RECORD_INT_FACING: usize = 1;
 /// `GetFloat(2)` at 0x007A6E2B.
 const RECORD_FLOAT_DISTANCE: usize = 2;
 /// `GetVector(2)` at 0x007A6E6B.
 const RECORD_VECTOR_POINT: usize = 2;
-/// The values of the effect's int 1 that ask to face float 0 (`CMP EAX, 0x1` at 0x007A6E3D) and the point (`CMP EAX, 0x2` at 0x007A6E5D).
+/// The values of the effect's int 1 that ask to face float 0 (`CMP EAX, 0x1` at 0x007A6E3D) and the point (`CMP EAX,
+/// 0x2` at 0x007A6E5D).
 const FACE_FLOAT0: i32 = 1;
 /// `CMP EAX, 0x2` at 0x007A6E5D.
 const FACE_POINT: i32 = 2;
@@ -70,21 +72,21 @@ fn along_from(to: Vec3, from: Vec3, k: f32) -> Vec3 {
     to + (to - from).normalized() * k
 }
 
-/// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x the
-/// clip's length in ms)`, at least 101 (0x65), which it hands to `CCCreature::SetRootMotionEndTime` (0x00695780: the animation's +0xE4,
-/// the root motion's end time +0x64, [`crate::ai::movement::root_motion::RootMotion::end_ms`]).
+/// The end time of the root motion's lerp in milliseconds (`ApplyAnimationPlacement` 0x007A3370): `ftol(percentage x
+/// the clip's length in ms)`, at least 101 (0x65), which it hands to `CCCreature::SetRootMotionEndTime` (0x00695780:
+/// the animation's +0xE4, the root motion's end time +0x64, [`crate::ai::movement::root_motion::RootMotion::end_ms`]).
 pub fn end_ms(percentage: f32, clip_ms: i32) -> i32 {
     ((percentage * clip_ms as f32) as i32).max(101)
 }
 
-/// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, which the record's
-/// float share is compared with as a double (`FCOMP double ptr` at 0x007A4D75), so the float nearest 0.01, just under it, does not
-/// reach it.
+/// The share from which `PlayClipTimed` (0x007A4D50) fades a placed clip in: the double 0.01 at 0x00B1B7D8, which the
+/// record's float share is compared with as a double (`FCOMP double ptr` at 0x007A4D75), so the float nearest 0.01,
+/// just under it, does not reach it.
 pub const PLACED_FADE_SHARE: f64 = 0.01;
 
-/// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at blend 3.0
-/// (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0 (0x00AE2E00), at once (a
-/// grab's 0.001). The share decides, not the effect's kind (0x007A4D72..0x007A4D8D).
+/// Whether `PlayClipTimed` (0x007A4D50, the play of `PlayEffectOneShotPlaced` 0x007A7290) fades a placed clip in: at
+/// blend 3.0 (the float at 0x00AE7130) where its placement's share is [`PLACED_FADE_SHARE`] or more, else at -1.0
+/// (0x00AE2E00), at once (a grab's 0.001). The share decides, not the effect's kind (0x007A4D72..0x007A4D8D).
 pub fn placed_clip_fades(p: &Placement) -> bool {
     share_fades(p.percentage)
 }
@@ -97,10 +99,11 @@ fn share_fades(share: f32) -> bool {
 /// How `PlayEffectOneShotPlaced` plays an effect's clip: [`play_effect_one_shot_placed`]'s answer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlacedPlay {
-    /// Where the holder is put and turned as the clip begins; none where the record asks neither (its bytes 0 and 1 clear:
-    /// `ApplyAnimationPlacement` 0x007A3370 then sets no target).
+    /// Where the holder is put and turned as the clip begins; none where the record asks neither (its bytes 0 and 1
+    /// clear: `ApplyAnimationPlacement` 0x007A3370 then sets no target).
     pub placement: Option<Placement>,
-    /// Whether the clip fades in at blend 3.0 (else it comes at once, -1.0): the record's share against [`PLACED_FADE_SHARE`].
+    /// Whether the clip fades in at blend 3.0 (else it comes at once, -1.0): the record's share against
+    /// [`PLACED_FADE_SHARE`].
     pub fades: bool,
 }
 
@@ -116,18 +119,19 @@ impl From<Option<Placement>> for PlacedPlay {
     }
 }
 
-/// `CSSubActionHandler::PlayEffectOneShotPlaced` (0x007A7290): an effect's one-shot clip (its animation, +0x34 at 0x007A72DD)
-/// played placed. It fills the placement's record through `SyncEffectPlacement` (0x007A6DA0 at 0x007A72CE: [`placement`]; the
-/// record's side that writes the creature, the maker's dwarf offset, is [`sync_effect_record`]) and plays the clip with it through
-/// `PlayClipTimed` (0x007A4D50 at 0x007A72E8), which fades it in by the record's share whether or not the record places the
-/// holder: `ComputeClipPlacement` (0x007A5A30) stores the share before it looks for a partner, so a holder with no partner and
-/// nothing else to face is played at the default share's blend, 3.0, not at its callers' own. `None` where the effect's int 3 is
-/// set: neither caller plays such an effect through here (`ExecuteEffect` 0x007AAC10 at 0x007AB1BE, `OnSyncEffectApplied`
-/// 0x006B9170 at 0x006B924A).
+/// `CSSubActionHandler::PlayEffectOneShotPlaced` (0x007A7290): an effect's one-shot clip (its animation, +0x34 at
+/// 0x007A72DD) played placed. It fills the placement's record through `SyncEffectPlacement` (0x007A6DA0 at 0x007A72CE:
+/// [`placement`]; the record's side that writes the creature, the maker's dwarf offset, is [`sync_effect_record`]) and
+/// plays the clip with it through `PlayClipTimed` (0x007A4D50 at 0x007A72E8), which fades it in by the record's share
+/// whether or not the record places the holder: `ComputeClipPlacement` (0x007A5A30) stores the share before it looks
+/// for a partner, so a holder with no partner and nothing else to face is played at the default share's blend, 3.0, not
+/// at its callers' own. `None` where the effect's int 3 is set: neither caller plays such an effect through here
+/// (`ExecuteEffect` 0x007AAC10 at 0x007AB1BE, `OnSyncEffectApplied` 0x006B9170 at 0x006B924A).
 ///
 /// Not ported, as nothing can tell them apart: the record's starting values (zeros at +0x10..+0x20, 1.0 at +0x24:
 /// 0x007A729E..0x007A72BF) are all overwritten by `ComputeClipPlacement` before the play reads them, and its byte +0x28
-/// (0x007A72C3), slot 0xB0's last argument in `PlayClipTimed` (0x007A4D93), is written by nothing else, so it is always 0.
+/// (0x007A72C3), slot 0xB0's last argument in `PlayClipTimed` (0x007A4D93), is written by nothing else, so it is always
+/// 0.
 pub fn play_effect_one_shot_placed(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<PlacedPlay> {
     if dont_interpolate(e) {
         return None;
@@ -136,24 +140,25 @@ pub fn play_effect_one_shot_placed(world: &World, data: &dyn Data, holder: u32, 
     Some(PlacedPlay::from(placement(world, data, holder, e)))
 }
 
-/// The table and row of `PlayClipOnce`'s record (0x007A5E80: zero at +0x8 and +0xC, 0x007A5F05 and 0x007A5F09): no sync row, so a
-/// partner only turns the actor to it and the share is the default.
+/// The table and row of `PlayClipOnce`'s record (0x007A5E80: zero at +0x8 and +0xC, 0x007A5F05 and 0x007A5F09): no sync
+/// row, so a partner only turns the actor to it and the share is the default.
 const CLIP_ONCE_NO_TABLE: i32 = 0;
 
-/// `CSSubActionHandler::PlayClipOnce` (0x007A5E80): how sub-action 51 (`ExecuteEffect` 0x007AAC10) plays a clip once, its first tick
-/// (its flag 0 clear, then set: 0x007A5E9F..0x007A5EB1). Its record holds the partner (+0, its fourth argument), the role (+4, its
-/// fifth) and the ground-height byte (+0x10, its sixth) and nothing else: no table nor row, no float 2, no facing asked and a
-/// share of 0 (0x007A5EB6..0x007A5F28). `ComputeClipPlacement` (0x007A5A30 at 0x007A5F2C, [`compute_clip_placement`]) places the
-/// actor by it, and `PlayClipTimed` (0x007A4D50 at 0x007A5F43) plays the clip faded in by the record's share, which, with no sync
-/// row, is the default 0.25: always at blend 3.0. `ExecuteEffect`'s end clip (0x007AB77B) asks no partner and the ground
-/// height, which puts its holder on the ground under it; its INSTANT effect's clip (0x007AB605) the effect's creator as the
-/// partner, not as initiator, and no ground.
+/// `CSSubActionHandler::PlayClipOnce` (0x007A5E80): how sub-action 51 (`ExecuteEffect` 0x007AAC10) plays a clip once,
+/// its first tick (its flag 0 clear, then set: 0x007A5E9F..0x007A5EB1). Its record holds the partner (+0, its fourth
+/// argument), the role (+4, its fifth) and the ground-height byte (+0x10, its sixth) and nothing else: no table nor
+/// row, no float 2, no facing asked and a share of 0 (0x007A5EB6..0x007A5F28). `ComputeClipPlacement` (0x007A5A30 at
+/// 0x007A5F2C, [`compute_clip_placement`]) places the actor by it, and `PlayClipTimed` (0x007A4D50 at 0x007A5F43) plays
+/// the clip faded in by the record's share, which, with no sync row, is the default 0.25: always at blend 3.0.
+/// `ExecuteEffect`'s end clip (0x007AB77B) asks no partner and the ground height, which puts its holder on the ground
+/// under it; its INSTANT effect's clip (0x007AB605) the effect's creator as the partner, not as initiator, and no
+/// ground.
 ///
 /// Not ported: the -3 for a sub-action with no data arrays (0x007A5E96), as its only caller has returned before for one
 /// (0x007AAC76); the record's byte +0x28 (slot 0xB0's last argument, its seventh, 0x007A5F3F), which both calls pass 0
-/// (0x007AB5F7, 0x007AB76C). The answer, 1 once the sub-action's step is out (`[+0x14] - [+0xC] <= 0`, 0x007A5F4B..0x007A5F53)
-/// and 0 before, is the host's timing of the clip's step length (`AnimationStepLength` 0x006957A0, which `PlayClipTimed` adds to
-/// the step's start).
+/// (0x007AB5F7, 0x007AB76C). The answer, 1 once the sub-action's step is out (`[+0x14] - [+0xC] <= 0`,
+/// 0x007A5F4B..0x007A5F53) and 0 before, is the host's timing of the clip's step length (`AnimationStepLength`
+/// 0x006957A0, which `PlayClipTimed` adds to the step's start).
 pub fn play_clip_once(
     world: &World,
     data: &dyn Data,
@@ -169,29 +174,31 @@ pub fn play_clip_once(
     PlacedPlay::from(compute_clip_placement(world, data, actor, &request))
 }
 
-/// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers fill. A sync
-/// effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (sub-action 53, `InteractWithObject` 0x007A6EA0
-/// through `PlayClipWithPlacement` 0x007A6C10, zeroed but for its partner, its role, its table (123 or 124) and its row:
+/// The request `ComputeClipPlacement` (0x007A5A30) is handed: the record of a clip's placement, which three callers
+/// fill. A sync effect's (`SyncEffectPlacement` 0x007A6DA0, [`placement`]), an interaction's (sub-action 53,
+/// `InteractWithObject` 0x007A6EA0 through `PlayClipWithPlacement` 0x007A6C10, zeroed but for its partner, its role,
+/// its table (123 or 124) and its row:
 /// [`ClipRequest::new`]) and a deathblow's (`DeathblowParams`, the constructor
-/// 0x00742D60 zeroing all of it; its fields set by `Commands::DeathblowStart` 0x00745E10: [`deathblow_request`]). The offsets are
-/// the exe's.
+/// 0x00742D60 zeroing all of it; its fields set by `Commands::DeathblowStart` 0x00745E10: [`deathblow_request`]). The
+/// offsets are the exe's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ClipRequest {
     /// +0: the partner's object id (-1, [`OBJECT_INVALID`](crate::scripting::value::OBJECT_INVALID), for none).
     pub partner: u32,
     /// +4: the actor is the initiator of the pair (the attacker, the holder that made the effect).
     pub initiator: bool,
-    /// +8: the sync placement table (0 for none: its row then holds no `Percentage`, `GdaTables::GetSyncPlacement` 0x005CA7B0).
+    /// +8: the sync placement table (0 for none: its row then holds no `Percentage`, `GdaTables::GetSyncPlacement`
+    /// 0x005CA7B0).
     pub table: i32,
     /// +0xC: its row.
     pub row: i32,
-    /// +0x10: put the actor on the ground last (`CCArea::GetGroundHeight` 0x0073D520 of its area, slot 0xA0, at 0x007A5E62).
-    /// Zero in the sync effect's, the interaction's and the deathblow's records; `PlayClipOnce` (0x007A5E80) stores its sixth
-    /// argument here (0x007A5F1C), which `ExecuteEffect` (0x007AAC10) passes as 1, with no partner, at 0x007AB76E and as 0 at
-    /// 0x007AB5F9.
+    /// +0x10: put the actor on the ground last (`CCArea::GetGroundHeight` 0x0073D520 of its area, slot 0xA0, at
+    /// 0x007A5E62). Zero in the sync effect's, the interaction's and the deathblow's records; `PlayClipOnce`
+    /// (0x007A5E80) stores its sixth argument here (0x007A5F1C), which `ExecuteEffect` (0x007AAC10) passes as 1, with
+    /// no partner, at 0x007AB76E and as 0 at 0x007AB5F9.
     pub ground_height: bool,
-    /// +0x14: the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`); below 0 pulls the actor to that distance from the partner,
-    /// above 0 moves it that far back along its facing.
+    /// +0x14: the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`); below 0 pulls the actor to that distance from
+    /// the partner, above 0 moves it that far back along its facing.
     pub float2: f32,
     /// +0x18: the facing, in degrees, [`Self::face_float0`] asks for.
     pub float0: f32,
@@ -206,8 +213,8 @@ pub struct ClipRequest {
 }
 
 impl ClipRequest {
-    /// A request with everything but the partner, the role, the table and the row zero, as `PlayClipWithPlacement`'s (0x007A6C10) and
-    /// `DeathblowParams`' (0x00742D60) are.
+    /// A request with everything but the partner, the role, the table and the row zero, as `PlayClipWithPlacement`'s
+    /// (0x007A6C10) and `DeathblowParams`' (0x00742D60) are.
     pub fn new(partner: u32, initiator: bool, table: i32, row: i32) -> Self {
         Self {
             partner,
@@ -225,22 +232,24 @@ impl ClipRequest {
     }
 }
 
-/// `CSSubActionHandler::ComputeClipPlacement` (0x007A5A30): where the actor is put and which way it is turned as it plays a
-/// clip, by `req` (the rule is the pseudo-code of DAOLib dev/ANIMATION.md, "The placement", read again here against the
-/// disassembly), `None` where it is neither (the exe's two flags, bytes 0 and 1 of its output, both clear).
-/// - With a partner other than the actor (`GetObjectById` 0x005D5BE0, any object; the actor's own id compared, 0x007A5AC3, and the +0x31 byte, 0x007A5ACB) and
-///   no point to face (+0x31): where the table has a row (`GetSyncPlacement`: `Percentage` above 0) the actor goes to the partner's
-///   place plus `Distance` along the partner's orientation turned by -`AngleTarg` (the initiator) or `AngleATK`, and faces the
-///   partner's orientation reversed plus `AngleATK` (the initiator) or `AngleTarg`, over the row's `Percentage` (`GetSyncPlacement` is called at 0x007A5B1C);
-///   else it only turns to the partner. A float 2 below -1e-6 then puts it |float 2| from the partner on the line between them.
+/// `CSSubActionHandler::ComputeClipPlacement` (0x007A5A30): where the actor is put and which way it is turned as it
+/// plays a clip, by `req` (the rule is the pseudo-code of DAOLib dev/ANIMATION.md, "The placement", read again here
+/// against the disassembly), `None` where it is neither (the exe's two flags, bytes 0 and 1 of its output, both clear).
+/// - With a partner other than the actor (`GetObjectById` 0x005D5BE0, any object; the actor's own id compared,
+///   0x007A5AC3, and the +0x31 byte, 0x007A5ACB) and no point to face (+0x31): where the table has a row
+///   (`GetSyncPlacement`: `Percentage` above 0) the actor goes to the partner's place plus `Distance` along the
+///   partner's orientation turned by -`AngleTarg` (the initiator) or `AngleATK`, and faces the partner's orientation
+///   reversed plus `AngleATK` (the initiator) or `AngleTarg`, over the row's `Percentage` (`GetSyncPlacement` is called
+///   at 0x007A5B1C); else it only turns to the partner. A float 2 below -1e-6 then puts it |float 2| from the partner
+///   on the line between them.
 /// - Facing float 0 (+0x30), or the point (+0x31: or away from it and |float 2| from it with a float 2 below -1e-6).
 /// - A float 2 above 1e-6 moves it that far back along its facing.
 /// - The ground-height byte (+0x10) then puts it on the ground ([`Data::ground_height`]).
 ///
 /// The partner's orientation vector (0, 1, 0) at rest is `Vector3::UnitY` (0x00C30260). The angles are in degrees
-/// (`FromYawPitchRoll` 0x004EE200).
-/// A yaw of +a turns a facing by +a: `FromYawPitchRoll` (0x004EE200) is `FromAxisAngle` (0x004CBC40, cos and sin of half the angle) about
-/// +z of the angle in degrees, and `RotateVector` (0x004CB6D0) of such a quaternion takes (x, y) to (x cos a - y sin a, x sin a + y cos a).
+/// (`FromYawPitchRoll` 0x004EE200). A yaw of +a turns a facing by +a: `FromYawPitchRoll` (0x004EE200) is
+/// `FromAxisAngle` (0x004CBC40, cos and sin of half the angle) about +z of the angle in degrees, and `RotateVector`
+/// (0x004CB6D0) of such a quaternion takes (x, y) to (x cos a - y sin a, x sin a + y cos a).
 pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &ClipRequest) -> Option<Placement> {
     let me = world.place(actor)?;
     let float2 = req.float2;
@@ -259,8 +268,8 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         && !req.face_point
     {
         let float = |column: &str| data.m2da_float(req.table, column, req.row, "");
-        // `GetSyncPlacement` (0x005CA7B0) writes the share only where it answers true, and reads the three other columns into
-        // zeroes (the locals are set 0.0 before the call).
+        // `GetSyncPlacement` (0x005CA7B0) writes the share only where it answers true, and reads the three other
+        // columns into zeroes (the locals are set 0.0 before the call).
         let row = float("Percentage").filter(|&x| x > 0.0).map(|pct| {
             (
                 pct,
@@ -277,7 +286,8 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
             position =
                 p_place.position + Quat::from_yaw_pitch_roll(turn, 0.0, 0.0).rotate(p_place.orientation) * distance;
             moved = true;
-            // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by `then`.
+            // The partner's orientation reversed (`Vector::ToAngle` 0x004EE570 of its negated +0x130), turned by
+            // `then`.
             facing = crate::game::commands::facing_from((-p_place.orientation).to_angle() + then);
         } else {
             facing = (p_place.position - position).to_angle();
@@ -302,13 +312,14 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
         turned = true;
     }
     if float2 > EPSILON {
-        // `Vector3::UnitY` turned by `FromYawPitchRoll` of the facing in degrees (`RotateVector`), times float 2, taken off.
+        // `Vector3::UnitY` turned by `FromYawPitchRoll` of the facing in degrees (`RotateVector`), times float 2, taken
+        // off.
         position -= Quat::from_yaw_pitch_roll(facing, 0.0, 0.0).rotate(Vec3::Y) * float2;
         moved = true;
     }
     if req.ground_height {
-        // The place's z the ground's under it (`GetGroundHeight` 0x0073D520 at 0x007A5E62, stored at +0x18), where the host
-        // has a ground; moved either way (byte 1 at 0x007A5E6A).
+        // The place's z the ground's under it (`GetGroundHeight` 0x0073D520 at 0x007A5E62, stored at +0x18), where the
+        // host has a ground; moved either way (byte 1 at 0x007A5E6A).
         if let Some(z) = data.ground_height(position) {
             position.z = z;
         }
@@ -323,13 +334,14 @@ pub fn compute_clip_placement(world: &World, data: &dyn Data, actor: u32, req: &
 
 /// The placement of an effect's holder as it begins to show the effect's one-shot clip ([`Placement`]); none where the
 /// effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its int 3) or nothing is placed. Each of a pair holds its own effect
-/// and is placed by its own int 3 and role; the shipped grab and overwhelm scripts happen to set int 3 on the attacker's
-/// effect only (monster_singletarget.nss, monster_talent_overwhelm.nss). The record (`SyncEffectPlacement` 0x007A6DA0, from the
-/// effect's own +0x54 array): the partner ([`partner`]), whether the holder made the effect, table 101 and the effect's ability as its
-/// row, the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`), int 1 (1: face float 0; 2: vector 2 is the point), float 0 and
-/// vector 2 and a share of 0, then [`compute_clip_placement`].
+/// and is placed by its own int 3 and role; the shipped grab and overwhelm scripts happen to set int 3 on the
+/// attacker's effect only (monster_singletarget.nss, monster_talent_overwhelm.nss). The record (`SyncEffectPlacement`
+/// 0x007A6DA0, from the effect's own +0x54 array): the partner ([`partner`]), whether the holder made the effect, table
+/// 101 and the effect's ability as its row, the effect's float 2 (`EFFECT_FLOAT_KNOCKBACK_DISTANCE`), int 1 (1: face
+/// float 0; 2: vector 2 is the point), float 0 and vector 2 and a share of 0, then [`compute_clip_placement`].
 ///
-/// [I: that the scripts' DONT_INTERPOLATE on the attacker's effect is the int 3 the engine reads there; slot 29's callers.]
+/// [I: that the scripts' DONT_INTERPOLATE on the attacker's effect is the int 3 the engine reads there; slot 29's
+/// callers.]
 pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) -> Option<Placement> {
     if dont_interpolate(e) {
         return None;
@@ -351,10 +363,10 @@ pub fn placement(world: &World, data: &dyn Data, holder: u32, e: &EffectData) ->
     compute_clip_placement(world, data, holder, &request)
 }
 
-/// What `CSSubActionHandler::ExecuteEffect` (0x007AAC10) does as it shows the holder's top effect of `kind` (0x007AB171 `effect_shown`,
-/// then): for a sync effect ([`is_sync`], the `IsSync` flag the sub-action keeps in a local, tested at 0x007AB176) the holder is
-/// bound to the effect's partner (`SyncPartner` 0x0079F510, stored at creature +0x744: 0x007AB181-0x007AB186), so the pair's clips
-/// can align it ([`crate::animation::sync_align`]).
+/// What `CSSubActionHandler::ExecuteEffect` (0x007AAC10) does as it shows the holder's top effect of `kind` (0x007AB171
+/// `effect_shown`, then): for a sync effect ([`is_sync`], the `IsSync` flag the sub-action keeps in a local, tested at
+/// 0x007AB176) the holder is bound to the effect's partner (`SyncPartner` 0x0079F510, stored at creature +0x744:
+/// 0x007AB181-0x007AB186), so the pair's clips can align it ([`crate::animation::sync_align`]).
 pub fn sync_effect_shown(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
     let Some(e) = shown_effect(world, holder, kind) else {
         return;
@@ -369,9 +381,9 @@ fn shown_effect(world: &World, holder: u32, kind: i32) -> Option<EffectData> {
     world.effects(holder)?.valid().find(|e| e.kind == kind).cloned()
 }
 
-/// The record side of `SyncEffectPlacement` (0x007A6DA0, before `ComputeClipPlacement`), for the holder's effect of `kind` as the
-/// sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect (`IsHolderCreator`), the
-/// creator's dwarf offset ([`creator_dwarf_offset`], 0x007A6E12 and 0x007A6E1F).
+/// The record side of `SyncEffectPlacement` (0x007A6DA0, before `ComputeClipPlacement`), for the holder's effect of
+/// `kind` as the sub-action places it (its int 3 clear, [`placement`]'s gate): where the holder made the effect
+/// (`IsHolderCreator`), the creator's dwarf offset ([`creator_dwarf_offset`], 0x007A6E12 and 0x007A6E1F).
 pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind: i32) {
     let Some(e) = shown_effect(world, holder, kind) else {
         return;
@@ -382,17 +394,18 @@ pub fn sync_effect_record(world: &mut World, data: &dyn Data, holder: u32, kind:
     creator_dwarf_offset(world, data, holder, &e);
 }
 
-/// Whether the effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its engine int 3) set: its holder is not placed as its clip begins
-/// (`GetInteger(3)` at 0x006B9242 in `OnSyncEffectApplied`, and sub-action 51's at 0x007AB1A5).
+/// Whether the effect has `EFFECT_INTEGER_DONT_INTERPOLATE` (its engine int 3) set: its holder is not placed as its
+/// clip begins (`GetInteger(3)` at 0x006B9242 in `OnSyncEffectApplied`, and sub-action 51's at 0x007AB1A5).
 pub fn dont_interpolate(e: &EffectData) -> bool {
     e.engine.ints().get(DONT_INTERPOLATE).copied().unwrap_or(0) != 0
 }
 
-/// The dwarf offset of a sync effect's creator, as its clip begins: its record's dwarf offset set back to 1.0 where it has one
-/// (0x007A6E12 in the placed one-shot's record; 0x006B9279 in `OnSyncEffectApplied`'s unplaced branch) and
-/// `SetDwarfOffsetFromTable` asked of table 0x65, the effect's ability row and the partner's id (0x007A6E1F; 0x006B9291): the
-/// offset is set where the partner is a creature (`GetCreatureById` 0x005D58C0 at 0x007C160E: any other object answers null)
-/// whose appearance row is [`crate::game::combat::deathblow::DWARF_APPEARANCE`] and the row has a `DwarfOffset` above 1e-6.
+/// The dwarf offset of a sync effect's creator, as its clip begins: its record's dwarf offset set back to 1.0 where it
+/// has one (0x007A6E12 in the placed one-shot's record; 0x006B9279 in `OnSyncEffectApplied`'s unplaced branch) and
+/// `SetDwarfOffsetFromTable` asked of table 0x65, the effect's ability row and the partner's id (0x007A6E1F;
+/// 0x006B9291): the offset is set where the partner is a creature (`GetCreatureById` 0x005D58C0 at 0x007C160E: any
+/// other object answers null) whose appearance row is [`crate::game::combat::deathblow::DWARF_APPEARANCE`] and the row
+/// has a `DwarfOffset` above 1e-6.
 pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: &EffectData) {
     if let Some(r) = world
         .part_mut::<crate::animation::sync_align::SyncAlign>(holder)
@@ -420,29 +433,31 @@ pub fn creator_dwarf_offset(world: &mut World, data: &dyn Data, holder: u32, e: 
     }
 }
 
-/// A sync death shown by sub-action 51 (a deathblow's, `PlayEffectOneShotPlaced` 0x007A7290 at 0x007AB1C7): the holder bound to its
-/// partner ([`sync_effect_shown`]) and the record side of its placement ([`sync_effect_record`]).
+/// A sync death shown by sub-action 51 (a deathblow's, `PlayEffectOneShotPlaced` 0x007A7290 at 0x007AB1C7): the holder
+/// bound to its partner ([`sync_effect_shown`]) and the record side of its placement ([`sync_effect_record`]).
 pub fn sync_death_shown(world: &mut World, data: &dyn Data, holder: u32) {
     sync_effect_shown(world, data, holder, TYPE_DEATH);
     sync_effect_record(world, data, holder, TYPE_DEATH);
 }
 
-/// The share of a deathblow's cast the attacker's slide takes: the float at 0x00ADEEA8 (0.15), which `DeathblowStart` stores at
-/// the request's +0x38 (0x0074639D) where the blow has no large creature's spot.
+/// The share of a deathblow's cast the attacker's slide takes: the float at 0x00ADEEA8 (0.15), which `DeathblowStart`
+/// stores at the request's +0x38 (0x0074639D) where the blow has no large creature's spot.
 pub const DEATHBLOW_SLIDE_SHARE: f32 = 0.15;
-/// The distance past both personal spaces a deathblow's attacker stands from its target: the double at 0x00AFEBC0 (1.2), which
-/// `DeathblowStart` adds to `PersonalSpaces` and negates into the request's float 2 (0x0074638F-0x00746398).
+/// The distance past both personal spaces a deathblow's attacker stands from its target: the double at 0x00AFEBC0
+/// (1.2), which `DeathblowStart` adds to `PersonalSpaces` and negates into the request's float 2
+/// (0x0074638F-0x00746398).
 pub const DEATHBLOW_STAND_OFF: f32 = 1.2;
-/// The first of the large creatures' sync tables (118 to 122, "Sync Large Creatures 1 to 5"): `DeathblowStart` makes a placement `p`
-/// the table `p + 0x75` (0x00746375).
+/// The first of the large creatures' sync tables (118 to 122, "Sync Large Creatures 1 to 5"): `DeathblowStart` makes a
+/// placement `p` the table `p + 0x75` (0x00746375).
 pub const TABLE_LARGE_CREATURES_BASE: i32 = 0x75;
 /// The table `DeathblowStart` reads the dwarf offset from when the request names none (0x007463AB).
 pub const TABLE_DEATHBLOW_DEFAULT: i32 = 0x76;
 
-/// `DeathblowParams` as `Commands::DeathblowStart` (0x00745E10) fills them (0x00746325-0x0074639D): the target as the partner, the
-/// attacker byte (+4) set; with a placement above 0 and a target that has an appearance, the table `placement + 0x75` and the
-/// target's apr_base id as its row (`appearance`, the creature's `+0x7B0` row id, +0x58); with none, the float 2 the negated sum of
-/// the two personal spaces (`PersonalSpaces` 0x00695320, `spaces`) and [`DEATHBLOW_STAND_OFF`], and the share
+/// `DeathblowParams` as `Commands::DeathblowStart` (0x00745E10) fills them (0x00746325-0x0074639D): the target as the
+/// partner, the attacker byte (+4) set; with a placement above 0 and a target that has an appearance, the table
+/// `placement + 0x75` and the target's apr_base id as its row (`appearance`, the creature's `+0x7B0` row id, +0x58);
+/// with none, the float 2 the negated sum of the two personal spaces (`PersonalSpaces` 0x00695320, `spaces`) and
+/// [`DEATHBLOW_STAND_OFF`], and the share
 /// [`DEATHBLOW_SLIDE_SHARE`].
 pub fn deathblow_request(target: u32, placement: i32, appearance: Option<i32>, spaces: f32) -> ClipRequest {
     let mut request = ClipRequest::new(target, true, 0, 0);
@@ -483,8 +498,8 @@ mod tests {
         (a - b).abs() <= TOLERANCE
     }
 
-    /// An angle in degrees, in quarter turns, as `Vector3::ToAngle` (0x004EE570) gives it: by the exe's factor (the double
-    /// at 0x00AF0E50, a little over 180 / pi), so a quarter turn is 90.00008.
+    /// An angle in degrees, in quarter turns, as `Vector3::ToAngle` (0x004EE570) gives it: by the exe's factor (the
+    /// double at 0x00AF0E50, a little over 180 / pi), so a quarter turn is 90.00008.
     fn degrees(quarter_turns: f32) -> f32 {
         (f64::from(std::f32::consts::FRAC_PI_2 * quarter_turns) * crate::math::angle::DEGREES_PER_RADIAN) as f32
     }
@@ -578,8 +593,8 @@ mod tests {
         assert_eq!(placement(&w, &ROWS, spider, &own), None);
     }
 
-    /// 0x007A5A30 turns the partner's orientation vector (+0x130) as it is held, by `RotateVector`: one of length 2 puts the
-    /// victim at twice the row's distance, and its z carries.
+    /// 0x007A5A30 turns the partner's orientation vector (+0x130) as it is held, by `RotateVector`: one of length 2
+    /// puts the victim at twice the row's distance, and its z carries.
     #[test]
     fn the_partners_orientation_vector_is_turned_as_it_is_held() {
         let (mut w, ogre, hero) = ogre_and_hero(2.0);
@@ -599,9 +614,9 @@ mod tests {
         assert_eq!(along_from(at, at, 0.5), Vec3::new(1.5, 2.0, 3.0));
     }
 
-    /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the attacker only turns to its
-    /// target, and the float 2 (the negated personal spaces and 1.2) pulls it to that distance from the target on the line between them,
-    /// over 0.15 of the clip.
+    /// A deathblow's record (`DeathblowParams`, filled by `DeathblowStart` 0x0074632F-0x0074639D): no table, so the
+    /// attacker only turns to its target, and the float 2 (the negated personal spaces and 1.2) pulls it to that
+    /// distance from the target on the line between them, over 0.15 of the clip.
     #[test]
     fn a_deathblows_attacker_stands_off_its_target_on_the_line_between_them() {
         let mut w = World::default();
@@ -622,8 +637,9 @@ mod tests {
         assert_eq!(p.percentage, DEATHBLOW_SLIDE_SHARE);
     }
 
-    /// With a large creature's spot (a placement `p` above 0 and a target with an appearance) the record names table `p + 0x75` and the
-    /// target's appearance row, and no float 2 or share: the spot is the table row's, over its `Percentage`.
+    /// With a large creature's spot (a placement `p` above 0 and a target with an appearance) the record names table
+    /// `p + 0x75` and the target's appearance row, and no float 2 or share: the spot is the table row's, over its
+    /// `Percentage`.
     #[test]
     fn a_placed_deathblow_takes_the_large_creatures_spot_from_its_table() {
         const PLACEMENT: i32 = 1;
@@ -658,8 +674,8 @@ mod tests {
         assert_eq!(deathblow_request(target, PLACEMENT, None, SPACES).table, 0);
     }
 
-    /// The record's facing request (+0x30) turns the actor to float 0; its point (+0x31) skips the partner and turns it to the point, or
-    /// away and to |float 2| from it with a float 2 below 0.
+    /// The record's facing request (+0x30) turns the actor to float 0; its point (+0x31) skips the partner and turns it
+    /// to the point, or away and to |float 2| from it with a float 2 below 0.
     #[test]
     fn a_record_can_face_a_degree_or_a_point() {
         let mut w = World::default();
@@ -690,7 +706,8 @@ mod tests {
         );
     }
 
-    /// `ExecuteEffect` (0x007AB171-0x007AB186): a sync effect shown binds its holder to the partner (its creator for a victim); a plain one binds none.
+    /// `ExecuteEffect` (0x007AB171-0x007AB186): a sync effect shown binds its holder to the partner (its creator for a
+    /// victim); a plain one binds none.
     #[test]
     fn a_sync_effect_shown_binds_its_holder_to_its_partner() {
         // Every ability has a sync row.
@@ -715,9 +732,9 @@ mod tests {
         assert!(w.sync_align(ogre).is_none());
     }
 
-    /// `PlayEffectOneShotPlaced` (0x007A7290) at 0x007A72CE: the record of `SyncEffectPlacement` (0x007A6DA0) names table 101 and the
-    /// effect's ability as its row, and the holder's role (`IsHolderCreator`, 0x007A6DCB) picks the row's angles; the ogre grab's row
-    /// (AngleATK 1.75, AngleTarg -1.9, Distance 2.33, Percentage 0.001).
+    /// `PlayEffectOneShotPlaced` (0x007A7290) at 0x007A72CE: the record of `SyncEffectPlacement` (0x007A6DA0) names
+    /// table 101 and the effect's ability as its row, and the holder's role (`IsHolderCreator`, 0x007A6DCB) picks the
+    /// row's angles; the ogre grab's row (AngleATK 1.75, AngleTarg -1.9, Distance 2.33, Percentage 0.001).
     #[test]
     fn play_effect_one_shot_placed_0x007a72ce_places_the_holder_by_its_sync_row_and_role() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -746,8 +763,8 @@ mod tests {
         );
     }
 
-    /// With no sync row for the ability (`GetSyncPlacement` false in 0x007A5A30) the holder is only turned to its partner, not moved,
-    /// over the default share (the record's share 0 at 0x007A6DA0).
+    /// With no sync row for the ability (`GetSyncPlacement` false in 0x007A5A30) the holder is only turned to its
+    /// partner, not moved, over the default share (the record's share 0 at 0x007A6DA0).
     #[test]
     fn play_effect_one_shot_placed_0x007a72ce_without_a_row_only_turns_to_the_partner() {
         let (w, ogre, hero) = ogre_and_hero(3.0);
@@ -760,8 +777,8 @@ mod tests {
         assert_eq!(p.percentage, DEFAULT_PERCENTAGE);
     }
 
-    /// The effect's int 1, float 0, float 2 and vector 2 (0x007A6E24..0x007A6E6B): int 1 at 1 faces float 0, at 2 faces vector 2
-    /// and skips the partner's row; float 2 above 0 moves the holder back along its facing.
+    /// The effect's int 1, float 0, float 2 and vector 2 (0x007A6E24..0x007A6E6B): int 1 at 1 faces float 0, at 2 faces
+    /// vector 2 and skips the partner's row; float 2 above 0 moves the holder back along its facing.
     #[test]
     fn play_effect_one_shot_placed_0x007a6e24_faces_and_pushes_by_the_effects_own_values() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -807,9 +824,9 @@ mod tests {
             offset: Option<f32>,
         }
         let cases = [
-            // The record's dwarf offset (0x007A6E05..0x007A6E1F): where the holder made the effect, the offset goes back
-            // to 1.0 and the table's `DwarfOffset` (table 101, the ability's row) is taken for a dwarf partner; where
-            // another creature made it, it is left.
+            // The record's dwarf offset (0x007A6E05..0x007A6E1F): where the holder made the effect, the offset goes
+            // back to 1.0 and the table's `DwarfOffset` (table 101, the ability's row) is taken for a dwarf partner;
+            // where another creature made it, it is left.
             Case {
                 case: "the maker of a grab on a human: back to 1.0, no table value",
                 maker: true,
@@ -846,8 +863,8 @@ mod tests {
                 offset: Some(1.0),
             },
             // `SyncEffectPlacement` (0x007A6E0B..0x007A6E10): the 1.0 is stored only into a record the maker already
-            // has, and `SetDwarfOffsetFromTable` (0x007C1600) makes none for a partner that is no dwarf, so a maker with
-            // no record ends with none.
+            // has, and `SetDwarfOffsetFromTable` (0x007C1600) makes none for a partner that is no dwarf, so a maker
+            // with no record ends with none.
             Case {
                 case: "a maker with no record, on a human",
                 maker: true,
@@ -890,8 +907,9 @@ mod tests {
         }
     }
 
-    /// The clip played is the effect's animation (+0x34, `Stub::GetDword_0x34` at 0x007A72DD): a sync death, which `ExecuteEffect`
-    /// (0x007AAC10) plays through 0x007A7290, shows its effect's animation and is placed against its killer.
+    /// The clip played is the effect's animation (+0x34, `Stub::GetDword_0x34` at 0x007A72DD): a sync death, which
+    /// `ExecuteEffect` (0x007AAC10) plays through 0x007A7290, shows its effect's animation and is placed against its
+    /// killer.
     #[test]
     fn play_effect_one_shot_placed_0x007a72dd_plays_the_effects_animation_placed() {
         /// A death clip's row.
@@ -916,9 +934,10 @@ mod tests {
         assert!(placed_clip_fades(&p));
     }
 
-    /// `PlayClipTimed` (0x007A4D72..0x007A4D8D) fades the placed clip in at 3.0 from the share 0.01, at -1.0 below it: the grab's
-    /// 0.001 comes in at once, the overwhelm's 0.1 and the default 0.25 fade. The share is compared as a double with the double
-    /// 0.01 (`FCOMP double ptr [0x00B1B7D8]` at 0x007A4D75): the float nearest 0.01 lies under it and does not fade, the next does.
+    /// `PlayClipTimed` (0x007A4D72..0x007A4D8D) fades the placed clip in at 3.0 from the share 0.01, at -1.0 below it:
+    /// the grab's 0.001 comes in at once, the overwhelm's 0.1 and the default 0.25 fade. The share is compared as a
+    /// double with the double 0.01 (`FCOMP double ptr [0x00B1B7D8]` at 0x007A4D75): the float nearest 0.01 lies under
+    /// it and does not fade, the next does.
     #[test]
     fn play_effect_one_shot_placed_0x007a4d83_fades_in_by_the_placements_share() {
         let share = |percentage| Placement {
@@ -939,10 +958,10 @@ mod tests {
         assert!(placed_clip_fades(&plain), "the default share");
     }
 
-    /// `PlayClipTimed` (0x007A72E8) reads the record's share whether or not the record places the holder: `ComputeClipPlacement`
-    /// (0x007A5A30) stores the default share before it looks for a partner, so an effect with no partner and nothing to face
-    /// places nothing and still fades in at 3.0. One placed fades by its row's share. An effect whose int 3 is set is not played
-    /// through 0x007A7290 (0x007AB1BE, 0x006B924A).
+    /// `PlayClipTimed` (0x007A72E8) reads the record's share whether or not the record places the holder:
+    /// `ComputeClipPlacement` (0x007A5A30) stores the default share before it looks for a partner, so an effect with no
+    /// partner and nothing to face places nothing and still fades in at 3.0. One placed fades by its row's share. An
+    /// effect whose int 3 is set is not played through 0x007A7290 (0x007AB1BE, 0x006B924A).
     #[test]
     fn play_effect_one_shot_placed_0x007a72e8_fades_by_the_share_placed_or_not() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -970,8 +989,8 @@ mod tests {
         assert_eq!(play_effect_one_shot_placed(&w, &ROWS, ogre, &own), None);
     }
 
-    /// `ApplyAnimationPlacement` (0x007A3370, from 0x007A4D6D): the root motion lerps to the placement over its share of the clip,
-    /// never less than 101 ms.
+    /// `ApplyAnimationPlacement` (0x007A3370, from 0x007A4D6D): the root motion lerps to the placement over its share
+    /// of the clip, never less than 101 ms.
     #[test]
     fn play_effect_one_shot_placed_0x007a4d6d_lerps_over_the_placements_share_of_the_clip() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -983,7 +1002,8 @@ mod tests {
         assert_eq!(end_ms(grab.percentage, 2000), 101);
     }
 
-    /// A host whose ground lies at the height of a point's y (a slope), so a test can tell which x and y it was asked at.
+    /// A host whose ground lies at the height of a point's y (a slope), so a test can tell which x and y it was asked
+    /// at.
     struct Slope;
 
     impl Data for Slope {
@@ -1025,7 +1045,8 @@ mod tests {
         );
     }
 
-    /// 0x007A5CE4..0x007A5CED: facing float 0 (+0x30) wins over the point (+0x31): no turn to the point and no pull to it.
+    /// 0x007A5CE4..0x007A5CED: facing float 0 (+0x30) wins over the point (+0x31): no turn to the point and no pull to
+    /// it.
     #[test]
     fn compute_clip_placement_faces_float_0_over_the_point() {
         let mut w = World::default();
@@ -1040,8 +1061,8 @@ mod tests {
         assert_eq!((p.facing, p.position), (Some(degrees(EIGHTH)), None));
     }
 
-    /// 0x007A5D9E..0x007A5E44: a float 2 above 1e-6 with nothing else asked moves the actor that far back along its own facing
-    /// (UnitY turned by it), without turning it; one of 1e-6 itself does nothing.
+    /// 0x007A5D9E..0x007A5E44: a float 2 above 1e-6 with nothing else asked moves the actor that far back along its own
+    /// facing (UnitY turned by it), without turning it; one of 1e-6 itself does nothing.
     #[test]
     fn compute_clip_placement_pushes_back_along_the_actors_own_facing() {
         let mut w = World::default();
@@ -1057,8 +1078,9 @@ mod tests {
         assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
     }
 
-    /// 0x007A5E48..0x007A5E6A: the ground byte (+0x10) puts the placement's z on the ground under its final x and y, after the
-    /// push, and moves the actor even where nothing else does; a host with no ground leaves z and still moves it.
+    /// 0x007A5E48..0x007A5E6A: the ground byte (+0x10) puts the placement's z on the ground under its final x and y,
+    /// after the push, and moves the actor even where nothing else does; a host with no ground leaves z and still moves
+    /// it.
     #[test]
     fn compute_clip_placement_puts_the_actor_on_the_ground_last() {
         let mut w = World::default();
@@ -1081,9 +1103,9 @@ mod tests {
         assert_eq!(compute_clip_placement(&w, &Slope, actor, &r), None);
     }
 
-    /// Every `PlayClipOnce` fades in (`PlayClipTimed` 0x007A4D83 at blend 3.0, never -1.0): with no sync row its share is the
-    /// default, at least [`PLACED_FADE_SHARE`], with or without a partner, placed or not. Each row's doc is its own
-    /// contract, held for either role.
+    /// Every `PlayClipOnce` fades in (`PlayClipTimed` 0x007A4D83 at blend 3.0, never -1.0): with no sync row its share
+    /// is the default, at least [`PLACED_FADE_SHARE`], with or without a partner, placed or not. Each row's doc is its
+    /// own contract, held for either role.
     #[test]
     fn play_clip_once_places_by_its_partner_and_ground_byte_and_always_fades_in() {
         struct Case {
@@ -1114,9 +1136,9 @@ mod tests {
                 grounded: false,
                 turned: false,
             },
-            // `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no ground):
-            // table and row 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner, is not
-            // moved, at the default share.
+            // `PlayClipOnce` with a partner (the INSTANT effect's call, 0x007AB605: object 1, not initiator, no
+            // ground): table and row 0 (0x007A5F05, 0x007A5F09), so no sync row: the actor only turns to its partner,
+            // is not moved, at the default share.
             Case {
                 case: "a partner",
                 partner: true,
@@ -1159,8 +1181,8 @@ mod tests {
         }
     }
 
-    /// `PlayClipOnce`'s record holds no float 2, float 0 nor point (0x007A5EB6..0x007A5F28): an effect the actor stands under
-    /// with a knockback distance and a facing asked neither moves nor turns it.
+    /// `PlayClipOnce`'s record holds no float 2, float 0 nor point (0x007A5EB6..0x007A5F28): an effect the actor stands
+    /// under with a knockback distance and a facing asked neither moves nor turns it.
     #[test]
     fn play_clip_once_reads_no_effects_distance_or_facing() {
         let mut w = World::default();
@@ -1179,7 +1201,8 @@ mod tests {
         assert_eq!((p.position, p.facing), (Some(Vec3::new(0.0, FAR, 1.0)), None));
     }
 
-    /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever the ground.
+    /// `SyncEffectPlacement` (0x007A6DBE) zeroes the record's ground byte: a pushed holder keeps its own z, whatever
+    /// the ground.
     #[test]
     fn sync_effect_placement_asks_no_ground_height() {
         let mut w = World::default();
@@ -1191,8 +1214,8 @@ mod tests {
         assert!(near(at.y, FAR + SPOT) && at.z == 1.0, "{at:?}");
     }
 
-    /// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int 1 of 1 turns
-    /// the holder to the effect's float 0; with any other value it turns to its partner.
+    /// `SyncEffectPlacement` (0x007A6E38..0x007A6E47): the record's byte +0x30 is `GetInteger(1) == 1`, so only an int
+    /// 1 of 1 turns the holder to the effect's float 0; with any other value it turns to its partner.
     #[test]
     fn sync_effect_placement_faces_float_0_only_where_int_1_is_1() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -1211,8 +1234,9 @@ mod tests {
         }
     }
 
-    /// `SyncEffectPlacement` (0x007A6E58..0x007A6E7D): the record's byte +0x31 is `GetInteger(1) == 2` and its point the effect's
-    /// vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its partner.
+    /// `SyncEffectPlacement` (0x007A6E58..0x007A6E7D): the record's byte +0x31 is `GetInteger(1) == 2` and its point
+    /// the effect's vector 2, so only an int 1 of 2 turns the holder to the point; with any other value it turns to its
+    /// partner.
     #[test]
     fn sync_effect_placement_faces_the_point_only_where_int_1_is_2() {
         let (w, ogre, hero) = ogre_and_hero(2.0);
@@ -1232,7 +1256,8 @@ mod tests {
         }
     }
 
-    /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls the actor.
+    /// 0x007A5ACB: a partner with the point to face skips the partner's step, so the partner neither turns nor pulls
+    /// the actor.
     #[test]
     fn compute_clip_placement_skips_the_partner_where_a_point_is_faced() {
         let mut w = World::default();
@@ -1248,8 +1273,8 @@ mod tests {
         assert!(near(at.x, POINT_X - 1.0) && near(at.y, 0.0), "{at:?}");
     }
 
-    /// 0x007A5A64..0x007A5A6C, 0x007A5A9F, 0x007A5AC3: both flags start clear, and a partner that is the actor itself or is no
-    /// object sets neither; nor does a float 2 within 1e-6 of 0 (0x007A5C8A, 0x007A5DAC).
+    /// 0x007A5A64..0x007A5A6C, 0x007A5A9F, 0x007A5AC3: both flags start clear, and a partner that is the actor itself
+    /// or is no object sets neither; nor does a float 2 within 1e-6 of 0 (0x007A5C8A, 0x007A5DAC).
     #[test]
     fn compute_clip_placement_places_nothing_where_nothing_is_asked() {
         let mut w = World::default();
@@ -1264,9 +1289,9 @@ mod tests {
         assert_eq!(compute_clip_placement(&w, &ROWS, actor, &r), None);
     }
 
-    /// 0x007A5C7C..0x007A5CE0: with a partner taken, a float 2 below -1e-6 puts the actor |float 2| from the partner on the line
-    /// from the place it has by then (the row's spot where the row gave one, 0x007A5C8C reading the record's +0x10) to the
-    /// partner; one of -1e-6 itself leaves it only turned.
+    /// 0x007A5C7C..0x007A5CE0: with a partner taken, a float 2 below -1e-6 puts the actor |float 2| from the partner on
+    /// the line from the place it has by then (the row's spot where the row gave one, 0x007A5C8C reading the record's
+    /// +0x10) to the partner; one of -1e-6 itself leaves it only turned.
     #[test]
     fn compute_clip_placement_pulls_to_the_partner_only_below_minus_epsilon() {
         let mut w = World::default();
@@ -1282,8 +1307,8 @@ mod tests {
         r.float2 = -EPSILON;
         let p = compute_clip_placement(&w, &ROWS, actor, &r).unwrap();
         assert!(p.position.is_none() && p.facing.is_some(), "{p:?}");
-        // A row (the fixture's 90133: 2.1 along the partner's +y, no angles) puts the actor past the partner first, so the
-        // pull leaves it 1 m past it, not 1 m short.
+        // A row (the fixture's 90133: 2.1 along the partner's +y, no angles) puts the actor past the partner first, so
+        // the pull leaves it 1 m past it, not 1 m short.
         let mut r = ClipRequest::new(other, false, TABLE_SYNC_ABILITIES, 90133);
         r.float2 = -1.0;
         let at = compute_clip_placement(&w, &ROWS, actor, &r).unwrap().position.unwrap();
@@ -1332,8 +1357,8 @@ mod tests {
         compute_clip_placement(&w, data, actor, &ClipRequest::new(partner, initiator, table, SYNC_ROW)).unwrap()
     }
 
-    /// What a false answer leaves the caller: only turned to the partner (from (3, 3) toward the origin), unmoved, over the
-    /// default share.
+    /// What a false answer leaves the caller: only turned to the partner (from (3, 3) toward the origin), unmoved, over
+    /// the default share.
     fn assert_no_row(p: &Placement) {
         assert_eq!(p.position, None, "{p:?}");
         assert_eq!(p.percentage, DEFAULT_PERCENTAGE, "{p:?}");
@@ -1363,7 +1388,8 @@ mod tests {
         assert_no_row(&sync_placed(&data, true, SYNC_TABLE));
     }
 
-    /// 0x005CA7F0..0x005CA7FF: a Percentage of 0, below 0 or NaN answers false (FCOM, TEST AH 0x41), the row as if absent.
+    /// 0x005CA7F0..0x005CA7FF: a Percentage of 0, below 0 or NaN answers false (FCOM, TEST AH 0x41), the row as if
+    /// absent.
     #[test]
     fn get_sync_placement_answers_false_unless_the_percentage_is_above_0() {
         for pct in [0.0, -0.0, -1.0, f32::NAN] {
@@ -1382,9 +1408,9 @@ mod tests {
         assert!(p.position.is_some() && p.facing.is_some(), "{p:?}");
     }
 
-    /// 0x005CA819, 0x005CA82D, 0x005CA841: AngleATK goes to the 4th argument, AngleTarg to the 5th and Distance to the 6th,
-    /// as `ComputeClipPlacement` uses them: the other one turns by +AngleATK and faces back plus AngleTarg, the initiator
-    /// turns by -AngleTarg and faces back plus AngleATK, both `Distance` from the partner.
+    /// 0x005CA819, 0x005CA82D, 0x005CA841: AngleATK goes to the 4th argument, AngleTarg to the 5th and Distance to the
+    /// 6th, as `ComputeClipPlacement` uses them: the other one turns by +AngleATK and faces back plus AngleTarg, the
+    /// initiator turns by -AngleTarg and faces back plus AngleATK, both `Distance` from the partner.
     #[test]
     fn get_sync_placement_reads_angle_atk_angle_targ_and_distance_into_their_own_outputs() {
         let data = full_table(ROW_SHARE);
@@ -1404,8 +1430,8 @@ mod tests {
         assert!(near(p.facing.unwrap(), back_turned(ATK)), "{p:?}");
     }
 
-    /// 0x005CA819..0x005CA841: a column after Percentage that cannot be read leaves its output as the caller set it, which
-    /// `ComputeClipPlacement` sets to 0: the row still answers true and places the actor.
+    /// 0x005CA819..0x005CA841: a column after Percentage that cannot be read leaves its output as the caller set it,
+    /// which `ComputeClipPlacement` sets to 0: the row still answers true and places the actor.
     #[test]
     fn get_sync_placement_leaves_an_unread_column_at_the_callers_zero() {
         // No Distance: at the partner's own place, still turned by the row.
@@ -1435,8 +1461,8 @@ mod tests {
         assert!(near(at.x, 0.0) && near(at.y, DISTANCE), "{at:?}");
     }
 
-    /// `ComputeSyncPlacement`'s caller (0x005CA860) reads table 123 through it: a row only where Percentage is above 0, its
-    /// columns each in their own field.
+    /// `ComputeSyncPlacement`'s caller (0x005CA860) reads table 123 through it: a row only where Percentage is above 0,
+    /// its columns each in their own field.
     #[test]
     fn get_sync_placement_gates_the_interaction_row_on_its_percentage() {
         use crate::game::commands::interact::{SyncPlacement, sync_placement};

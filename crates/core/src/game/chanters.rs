@@ -2,20 +2,21 @@
 //! `ChanterBoard` does them (DAOLib GUI.md:233 "The Chanter's board", lib-agent-2's reading of the GOG exe). The host's
 //! screen (the full-screen GUI `Chanters`, scene 0x16) shows what is here and sends the movie's messages to these.
 //!
-//! - ShowChantersGUI(n) (0x00662F40) builds the board (`Journal::BuildChanterBoard`, 0x006F46A0, which clears any old board
-//!   first) from `jobboards` (table 115) row n: Texture, Label, HeaderStrID. A zero HeaderStrID falls back to the
-//!   literal L"?" (at 0xAEC7B4) and the Label, put together by `0x004C35F0` (0x006F4808 to 0x006F4834; GUI.md, "the header
-//!   fallback": the concatenation is \[I\], inferred pending `0x004C26B0`). Then `jobboardplots` (116) is walked in table order for the rows
-//!   whose BoardID is n, whose PlotRef is not in the journal's list at +0x74 (`0x006EBBF0`), whose plot resolves, and whose
-//!   VisibleFlag is set in it. The table is not sorted or de-duplicated. The journal's two lists: +0x58 is the plots in
-//!   progress and +0x74 the completed ones, by `SetPlotFlag`'s flow (0x0075FEF6, 0x00760067, 0x007600B8; the names, PlotList and
-//!   CompletedPlots, are \[I\]).
-//! - Each entry: PlotName the plot's name, JournalText the journal text of its VisibleFlag, PlotResRef the row's PlotRef,
-//!   Accepted whether the PlotRef is among the journal's plots in progress (+0x58, `Journal::IsInFirstPlotList` 0x006EBB70), and the row's AcceptedFlag kept
-//!   to itself. The row's OfferID is read by nothing.
+//! - ShowChantersGUI(n) (0x00662F40) builds the board (`Journal::BuildChanterBoard`, 0x006F46A0, which clears any old
+//!   board first) from `jobboards` (table 115) row n: Texture, Label, HeaderStrID. A zero HeaderStrID falls back to the
+//!   literal L"?" (at 0xAEC7B4) and the Label, put together by `0x004C35F0` (0x006F4808 to 0x006F4834; GUI.md, "the
+//!   header fallback": the concatenation is \[I\], inferred pending `0x004C26B0`). Then `jobboardplots` (116) is walked
+//!   in table order for the rows whose BoardID is n, whose PlotRef is not in the journal's list at +0x74
+//!   (`0x006EBBF0`), whose plot resolves, and whose VisibleFlag is set in it. The table is not sorted or de-duplicated.
+//!   The journal's two lists: +0x58 is the plots in progress and +0x74 the completed ones, by `SetPlotFlag`'s flow
+//!   (0x0075FEF6, 0x00760067, 0x007600B8; the names, PlotList and CompletedPlots, are \[I\]).
+//! - Each entry: PlotName the plot's name, JournalText the journal text of its VisibleFlag, PlotResRef the row's
+//!   PlotRef, Accepted whether the PlotRef is among the journal's plots in progress (+0x58,
+//!   `Journal::IsInFirstPlotList` 0x006EBB70), and the row's AcceptedFlag kept to itself. The row's OfferID is read by
+//!   nothing.
 //! - AcceptChantersQuestMessage(index) (0x006EB850): false for an index past the entries; else Accepted is 1 and
-//!   SetPlotFlag(plot, AcceptedFlag, 1) runs, which runs the plot's script with EVENT_TYPE_SET_PLOT. No other event, and
-//!   the board is not rebuilt. Accepting an accepted entry is not refused (the movie disables the button).
+//!   SetPlotFlag(plot, AcceptedFlag, 1) runs, which runs the plot's script with EVENT_TYPE_SET_PLOT. No other event,
+//!   and the board is not rebuilt. Accepting an accepted entry is not refused (the movie disables the button).
 //! - ClearChanterBoardMessage (0x006F3BC0, then 0x006F2580) frees the entries and the board.
 
 use crate::scripting::commands::Functions;
@@ -64,11 +65,12 @@ impl crate::world::World {
 }
 
 impl ChanterBoard {
-    /// `ChanterBoard::AddEntry` (0x006F3370): the plot found by its resref exactly (`ForScript_GetPlotGUID` 0x0075CB30, at
-    /// 0x006F33DA) and its visible flag set (`PlotManager::GetPlotFlag` 0x0075EA60, no script call, owner -1, at 0x006F33F6),
-    /// else no entry. The entry: PlotName the plot's name (`GetPlotName` 0x0075ED50), JournalText the visible flag's
-    /// journal text (`GetFlagJournalText` 0x0075F520), PlotResRef the reference as given (0x006F34AB), Accepted as the
-    /// caller gives it (0x006F34C4) and the AcceptedFlag (+0xF8, 0x006F34CA), put at the end of the entries.
+    /// `ChanterBoard::AddEntry` (0x006F3370): the plot found by its resref exactly (`ForScript_GetPlotGUID` 0x0075CB30,
+    /// at 0x006F33DA) and its visible flag set (`PlotManager::GetPlotFlag` 0x0075EA60, no script call, owner -1, at
+    /// 0x006F33F6), else no entry. The entry: PlotName the plot's name (`GetPlotName` 0x0075ED50), JournalText the
+    /// visible flag's journal text (`GetFlagJournalText` 0x0075F520), PlotResRef the reference as given (0x006F34AB),
+    /// Accepted as the caller gives it (0x006F34C4) and the AcceptedFlag (+0xF8, 0x006F34CA), put at the end of the
+    /// entries.
     pub fn add_entry(
         &mut self,
         f: &mut Functions<'_>,
@@ -110,9 +112,10 @@ impl Functions<'_> {
     }
 
     /// `Journal::BuildChanterBoard` (0x006F46A0): the board `id`, built from the tables and the plots (each entry as
-    /// `ChanterBoard::AddEntry` 0x006F3370 makes it: the plot's visible flag set, its name, the flag's journal text, the plot
-    /// reference and the accepted flag). A board is always made; it stays empty, with no header or texture, where `jobboards`,
-    /// the row's Texture, Label or HeaderStrID, or `jobboardplots` is missing (0x006F4745, 0x006F47C7, 0x006F47E4).
+    /// `ChanterBoard::AddEntry` 0x006F3370 makes it: the plot's visible flag set, its name, the flag's journal text,
+    /// the plot reference and the accepted flag). A board is always made; it stays empty, with no header or texture,
+    /// where `jobboards`, the row's Texture, Label or HeaderStrID, or `jobboardplots` is missing (0x006F4745,
+    /// 0x006F47C7, 0x006F47E4).
     pub fn build_chanter_board(&mut self, id: i32) -> ChanterBoard {
         let mut board = ChanterBoard {
             id,
@@ -171,11 +174,11 @@ impl Functions<'_> {
         );
     }
 
-    /// `Journal::HandleMessage_AcceptChantersQuestMessage` (0x006EB850): the entry `index` accepted (its Accepted set to 1,
-    /// 0x006EB909), then its plot found by the PlotResRef (`ForScript_GetPlotGUID` 0x0075CB30, at 0x006EB948) and, where it
-    /// is, its AcceptedFlag set TRUE with the script called, the owner the controlled creature (`GetControlledCreatureId`
-    /// 0x005D5CA0, at 0x006EB957; `PlotManager::SetPlotFlag` 0x0075F7E0). An unresolved plot still answers true. False for
-    /// an index past the entries (0x006EB8B3) or no board.
+    /// `Journal::HandleMessage_AcceptChantersQuestMessage` (0x006EB850): the entry `index` accepted (its Accepted set
+    /// to 1, 0x006EB909), then its plot found by the PlotResRef (`ForScript_GetPlotGUID` 0x0075CB30, at 0x006EB948)
+    /// and, where it is, its AcceptedFlag set TRUE with the script called, the owner the controlled creature
+    /// (`GetControlledCreatureId` 0x005D5CA0, at 0x006EB957; `PlotManager::SetPlotFlag` 0x0075F7E0). An unresolved plot
+    /// still answers true. False for an index past the entries (0x006EB8B3) or no board.
     pub fn accept_chanters_quest(&mut self, index: usize) -> bool {
         let Some(entry) = self
             .game
@@ -195,9 +198,10 @@ impl Functions<'_> {
         true
     }
 
-    /// `Journal::ClearChanterBoard` (0x006F2580), which ClearChanterBoardMessage (0x006F3BC0) runs: with a board, its entries
-    /// and the board freed and the journal's ChanterBoard attribute left empty (its change told to its observers, the
-    /// attribute's slot +0x24 at 0x006F25D7: here the screen's copy, which the host takes again); with none, nothing.
+    /// `Journal::ClearChanterBoard` (0x006F2580), which ClearChanterBoardMessage (0x006F3BC0) runs: with a board, its
+    /// entries and the board freed and the journal's ChanterBoard attribute left empty (its change told to its
+    /// observers, the attribute's slot +0x24 at 0x006F25D7: here the screen's copy, which the host takes again); with
+    /// none, nothing.
     pub fn clear_chanter_board(&mut self) {
         *self.game.world.chanter_board_mut() = None;
     }
@@ -332,8 +336,8 @@ mod tests {
         functions(&mut w).build_chanter_board(3)
     }
 
-    /// `Journal::IsInPlotList` (0x006EBB70), each row's doc its contract: which of board 3's entries are Accepted, by the
-    /// journal's plots in progress.
+    /// `Journal::IsInPlotList` (0x006EBB70), each row's doc its contract: which of board 3's entries are Accepted, by
+    /// the journal's plots in progress.
     #[test]
     fn is_in_plot_list_marks_the_plots_in_progress_accepted() {
         let cases: [(&str, &[&str], [bool; 2]); 4] = [
@@ -343,7 +347,8 @@ mod tests {
                 &["other", "zzz", "wrd100pt_far_afield"],
                 [false, true],
             ),
-            // `std::operator==` (0x004C0DE0, tested at 0x006EBBD3) is exact: an entry under another case is not the plot.
+            // `std::operator==` (0x004C0DE0, tested at 0x006EBBD3) is exact: an entry under another case is not the
+            // plot.
             (
                 "another case",
                 &["LOT100PT_BEARS", "Wrd100pt_Far_Afield"],
@@ -375,10 +380,11 @@ mod tests {
                 &[],
                 &["wrd100pt_far_afield"],
             ),
-            // `std::operator==` (0x004C0DE0, tested at 0x006EBC51) is exact: a completed entry under another case is not
-            // the plot.
+            // `std::operator==` (0x004C0DE0, tested at 0x006EBC51) is exact: a completed entry under another case is
+            // not the plot.
             ("another case", &["LOT100PT_BEARS", "Wrd100pt_Far_Afield"], &[], ALL),
-            // An empty completed list, or one without the plot, answers false (0x006EBC15, 0x006EBC5F): every row stays.
+            // An empty completed list, or one without the plot, answers false (0x006EBC15, 0x006EBC5F): every row
+            // stays.
             ("an empty list", &[], &[], ALL),
             ("no match", &["lot100pt", "wrd100pt_far_afield_2"], &[], ALL),
             // Only the completed list (+0x74) is asked: a plot in progress (+0x58) keeps its row.
@@ -389,7 +395,8 @@ mod tests {
         }
     }
 
-    /// `Journal::ClearChanterBoard` (0x006F2580): the board's attribute null afterwards (0x006F25C9), so Accept finds none.
+    /// `Journal::ClearChanterBoard` (0x006F2580): the board's attribute null afterwards (0x006F25C9), so Accept finds
+    /// none.
     #[test]
     fn clear_chanter_board_leaves_no_board() {
         let (mut w, _) = board_world();
@@ -401,8 +408,8 @@ mod tests {
         assert!(!f.accept_chanters_quest(0));
     }
 
-    /// 0x006F25A7, 0x006F25C0: the entries go with the board; a board built after starts with none of them (an entry put on
-    /// by hand is not there again).
+    /// 0x006F25A7, 0x006F25C0: the entries go with the board; a board built after starts with none of them (an entry
+    /// put on by hand is not there again).
     #[test]
     fn clear_chanter_board_frees_the_entries_with_the_board() {
         let (mut w, _) = board_world();
@@ -437,8 +444,8 @@ mod tests {
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
 
-    /// BuildChanterBoard (0x006F46A0) clears first: a board built again after an Accept and a clear reads the journal and
-    /// the tables afresh, the Accepted it was given gone where the journal does not list the plot.
+    /// BuildChanterBoard (0x006F46A0) clears first: a board built again after an Accept and a clear reads the journal
+    /// and the tables afresh, the Accepted it was given gone where the journal does not list the plot.
     #[test]
     fn a_board_built_after_a_clear_is_built_fresh() {
         let (mut w, _) = board_world();
@@ -472,7 +479,8 @@ mod tests {
         board
     }
 
-    /// 0x006F33E1: a PlotRef `ForScript_GetPlotGUID` does not find (none such, or the resref in another case) adds nothing.
+    /// 0x006F33E1: a PlotRef `ForScript_GetPlotGUID` does not find (none such, or the resref in another case) adds
+    /// nothing.
     #[test]
     fn add_entry_of_an_unresolved_plot_adds_nothing() {
         let (mut w, _) = board_world();
@@ -494,8 +502,8 @@ mod tests {
         assert!(board.entries.is_empty());
     }
 
-    /// 0x006F33EB/0x006F33ED: the visible flag is read with no script call: a stored flag's plot script is not asked, though
-    /// it has one and a creature is controlled.
+    /// 0x006F33EB/0x006F33ED: the visible flag is read with no script call: a stored flag's plot script is not asked,
+    /// though it has one and a creature is controlled.
     #[test]
     fn add_entry_reads_the_visible_flag_without_the_plot_script() {
         let (mut w, _) = board_world();
@@ -520,7 +528,8 @@ mod tests {
         );
     }
 
-    /// 0x006F34AB..0x006F34CA: PlotResRef the reference as given (not the GUID), Accepted and AcceptedFlag the caller's.
+    /// 0x006F34AB..0x006F34CA: PlotResRef the reference as given (not the GUID), Accepted and AcceptedFlag the
+    /// caller's.
     #[test]
     fn add_entry_keeps_the_reference_and_the_callers_accepted_values() {
         let (mut w, _) = board_world();
@@ -590,7 +599,8 @@ mod tests {
         assert!(f.game.printed().is_empty(), "{:?}", f.game.take_printed());
     }
 
-    /// 0x006EB909: Accepted set on that entry alone; the board is not rebuilt (a quest made visible since stays off it).
+    /// 0x006EB909: Accepted set on that entry alone; the board is not rebuilt (a quest made visible since stays off
+    /// it).
     #[test]
     fn accept_marks_only_that_entry_and_does_not_rebuild_the_board() {
         let (mut w, _) = board_world();
@@ -609,8 +619,8 @@ mod tests {
         );
     }
 
-    /// 0x006EB963..0x006EB96F: SetPlotFlag(plot, AcceptedFlag, TRUE, callScript TRUE): the plot's script hears the flag set
-    /// to 1 and the flag is kept.
+    /// 0x006EB963..0x006EB96F: SetPlotFlag(plot, AcceptedFlag, TRUE, callScript TRUE): the plot's script hears the flag
+    /// set to 1 and the flag is kept.
     #[test]
     fn accept_sets_the_accepted_flag_with_the_plot_script_told() {
         let (mut w, _) = board_world();
@@ -643,8 +653,8 @@ mod tests {
         assert_eq!(runs[0].2, (companion as i32).to_string());
     }
 
-    /// 0x006EB94F: a PlotResRef `ForScript_GetPlotGUID` does not find (another case, or no such plot) sets no flag and runs
-    /// no script, but the entry is accepted and the answer is true.
+    /// 0x006EB94F: a PlotResRef `ForScript_GetPlotGUID` does not find (another case, or no such plot) sets no flag and
+    /// runs no script, but the entry is accepted and the answer is true.
     #[test]
     fn accept_of_an_unresolved_plot_sets_nothing_and_answers_true() {
         let (mut w, _) = board_world();
@@ -739,9 +749,9 @@ mod tests {
         }
     }
 
-    /// A plot for each row, its GUID the resref in capitals (unlike the resref, so what is keyed by which shows), its name
-    /// 500, its script [`PLOT_SCRIPT`], and the row's visible flag (its text 600 + the flag) and accepted flag: SetPlotFlag
-    /// sets only a flag its plot lists (0x0075F7E0).
+    /// A plot for each row, its GUID the resref in capitals (unlike the resref, so what is keyed by which shows), its
+    /// name 500, its script [`PLOT_SCRIPT`], and the row's visible flag (its text 600 + the flag) and accepted flag:
+    /// SetPlotFlag sets only a flag its plot lists (0x0075F7E0).
     fn chanter_plots() -> crate::test_support::Plots {
         ROWS.iter().fold(crate::test_support::Plots::default(), |plots, row| {
             let (visible, accepted) = (row.2, row.3);
@@ -781,8 +791,8 @@ mod tests {
         PlotRow(Some(id), Some(board), Some(visible), Some(accepted), Some(plot))
     }
 
-    /// A test's tables: `jobboards` row 1 (Label, Texture, HeaderStrID, each maybe missing) and `jobboardplots` (none: no
-    /// such table). The plots and the strings are `Tables`'.
+    /// A test's tables: `jobboards` row 1 (Label, Texture, HeaderStrID, each maybe missing) and `jobboardplots` (none:
+    /// no such table). The plots and the strings are `Tables`'.
     struct Sheet {
         label: Option<&'static str>,
         texture: Option<&'static str>,
@@ -843,7 +853,8 @@ mod tests {
         }
     }
 
-    /// Board 1 shown over `sheet` (bears' flag 3 and far_afield's flag 6 set), the journal's lists as given; the board kept.
+    /// Board 1 shown over `sheet` (bears' flag 3 and far_afield's flag 6 set), the journal's lists as given; the board
+    /// kept.
     fn shown(sheet: &Sheet, completed: &[&str], active: &[&str]) -> ChanterBoard {
         let (mut w, _) = board_world();
         w.plots_mut().journal.completed = journal(completed);
@@ -941,8 +952,8 @@ mod tests {
     #[test]
     fn build_chanter_board_takes_its_header_and_texture_from_the_row() {
         let cases = [
-            // 0x006F4803: a nonzero HeaderStrID is the header's string. 0x006F4851..0x006F486C: the texture is the row's
-            // Texture.
+            // 0x006F4803: a nonzero HeaderStrID is the header's string. 0x006F4851..0x006F486C: the texture is the
+            // row's Texture.
             ("a header string", Sheet::with(Vec::new()), "text 42"),
             // 0x006F4808..0x006F483B: a zero HeaderStrID makes the header L"?" (0xAEC7B4) then the Label.
             (
@@ -964,8 +975,8 @@ mod tests {
         }
     }
 
-    /// 0x006F48ED, 0x006F4916: rows by index in table order, read by their IDs, only the board's own; not sorted, a plot
-    /// listed twice listed twice.
+    /// 0x006F48ED, 0x006F4916: rows by index in table order, read by their IDs, only the board's own; not sorted, a
+    /// plot listed twice listed twice.
     #[test]
     fn build_chanter_board_walks_its_rows_in_table_order() {
         let sheet = Sheet::with(vec![
@@ -980,8 +991,8 @@ mod tests {
         );
     }
 
-    /// 0x006F4909, 0x006F4953, 0x006F496F, 0x006F498B: a row lacking its BoardID, VisibleFlag, AcceptedFlag or PlotRef is
-    /// skipped; the rows after it are still read.
+    /// 0x006F4909, 0x006F4953, 0x006F496F, 0x006F498B: a row lacking its BoardID, VisibleFlag, AcceptedFlag or PlotRef
+    /// is skipped; the rows after it are still read.
     #[test]
     fn build_chanter_board_skips_a_row_with_a_cell_missing() {
         let sheet = Sheet::with(vec![
@@ -1004,8 +1015,8 @@ mod tests {
         assert_eq!(refs(&shown(&sheet, &["lot100pt_bears"], &[])), ["wrd100pt_far_afield"]);
     }
 
-    /// 0x006F49A8..0x006F49C3: AddEntry takes the PlotRef, the VisibleFlag (the flag that must be set), the AcceptedFlag
-    /// (the one kept), and Accepted from the plots in progress.
+    /// 0x006F49A8..0x006F49C3: AddEntry takes the PlotRef, the VisibleFlag (the flag that must be set), the
+    /// AcceptedFlag (the one kept), and Accepted from the plots in progress.
     #[test]
     fn build_chanter_board_passes_visible_then_accepted_flag_and_the_in_progress_answer() {
         let sheet = Sheet::with(vec![
@@ -1025,7 +1036,8 @@ mod tests {
         );
     }
 
-    /// ShowChantersGUI run by a script over `Tables` with these cells on the stack: the command's result and the stack after.
+    /// ShowChantersGUI run by a script over `Tables` with these cells on the stack: the command's result and the stack
+    /// after.
     fn show_chanters_gui(w: &mut World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
         use crate::scripting::commands::names::SHOW_CHANTERS_GUI;
         use crate::scripting::machine::Machine;
@@ -1085,8 +1097,8 @@ mod tests {
         assert!(board.entries.is_empty());
     }
 
-    /// 0x00662FA8..0x00663004: the board is asked for as the full-screen GUI L"Chanters" (0xB07F44), the Chanter's board's
-    /// scene, and the command answers 0: a board is kept for that screen even where the row gives it nothing.
+    /// 0x00662FA8..0x00663004: the board is asked for as the full-screen GUI L"Chanters" (0xB07F44), the Chanter's
+    /// board's scene, and the command answers 0: a board is kept for that screen even where the row gives it nothing.
     #[test]
     fn open_chanters_gui_asks_for_the_chanters_screen_and_succeeds() {
         assert_eq!(

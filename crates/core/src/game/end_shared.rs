@@ -1,11 +1,11 @@
-//! The movement and animation half of `Commands::EndShared` (0x00746900) and the rules around it, as plain data (#392; the
-//! specs endshared-movement.md and movement-batch.md of the movement batch, each fact checked twice in the exe).
+//! The movement and animation half of `Commands::EndShared` (0x00746900) and the rules around it, as plain data (#392;
+//! the specs endshared-movement.md and movement-batch.md of the movement batch, each fact checked twice in the exe).
 //!
 //! - **The controller's end** ([`end_controller`]): the command type's own end on the movement controller, then the
 //!   shared end's stop unless the keys drive it (the controller's states and update are
 //!   [`crate::ai::movement::movement_controller::MovementController`]'s).
-//! - **The loaded shot** ([`LoadedShots`], the creature's projectile queue at +0x158 and the look-at's byte +0x0E): set at
-//!   the animation event "Projectile Load" (0x006B6F60), cleared at the launch (0x006AFA40) and at the command's end
+//! - **The loaded shot** ([`LoadedShots`], the creature's projectile queue at +0x158 and the look-at's byte +0x0E): set
+//!   at the animation event "Projectile Load" (0x006B6F60), cleared at the launch (0x006AFA40) and at the command's end
 //!   (`ReleaseLookAtAndProjectiles` 0x00745D70), which lets go the first half of what is queued.
 //!
 //! The host (the app crate) keeps the components; it asks these for the decision and writes the answer back.
@@ -13,13 +13,14 @@
 use crate::world::World;
 
 /// A creature's command ends on its movement controller: the type's own end first, a move that did not succeed dropping
-/// its walk (`Commands::MoveToLocationEnd` 0x00746D60 and its kin, [`MovementController::drop_walk`] where `drop_walk`) or a
-/// turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`), then the
-/// shared end's stop unless the keys drive it (`EndShared` 0x00746A0C-0x00746A4C: `+0xF4`, creature +0xB24;
-/// [`MovementController::stop_movement`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same branch;
-/// `SelectPrimaryPath` 0x00A632C0 runs always, `mc.current_path = mc.primary_path`). The state 0 either leaves clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for
-/// a state already 0), so the shared end after it stops, and finding the state 0 asks no stop clip: a walk cleared
-/// mid-way stands where it is, with no stop clip's slide.
+/// its walk (`Commands::MoveToLocationEnd` 0x00746D60 and its kin, [`MovementController::drop_walk`] where `drop_walk`)
+/// or a turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`),
+/// then the shared end's stop unless the keys drive it (`EndShared` 0x00746A0C-0x00746A4C: `+0xF4`, creature +0xB24;
+/// [`MovementController::stop_movement`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same
+/// branch; `SelectPrimaryPath` 0x00A632C0 runs always, `mc.current_path = mc.primary_path`). The state 0 either leaves
+/// clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for a state already 0), so the
+/// shared end after it stops, and finding the state 0 asks no stop clip: a walk cleared mid-way stands where it is,
+/// with no stop clip's slide.
 ///
 /// [`MovementController::drop_walk`]: crate::ai::movement::movement_controller::MovementController::drop_walk
 /// [`MovementController::turn_end`]: crate::ai::movement::movement_controller::MovementController::turn_end
@@ -41,8 +42,8 @@ pub fn end_controller<N>(
     }
 }
 
-/// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
-/// +0x158) and the look-at's byte +0x0E.
+/// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's
+/// list at +0x158) and the look-at's byte +0x0E.
 ///
 /// A creature's and a placeable's alike (a placeable's container loads its shots too); a component of the object's
 /// entity beside its [`Object`](crate::world::state::object::Object) (#532, the objects' plan, step B5). Every object
@@ -54,8 +55,8 @@ pub fn end_controller<N>(
 pub struct LoadedShots {
     /// Projectile ids, the oldest first.
     pub queue: Vec<u32>,
-    /// The look-at's alternate part set (+0x0B..+0x0D: eyes, head, body) that `LookAt::Apply` uses while the shot is loaded: as
-    /// `InitState` makes it (0x006C9F80) until the projectile load writes [`LOADED_LOOK_PARTS`] there.
+    /// The look-at's alternate part set (+0x0B..+0x0D: eyes, head, body) that `LookAt::Apply` uses while the shot is
+    /// loaded: as `InitState` makes it (0x006C9F80) until the projectile load writes [`LOADED_LOOK_PARTS`] there.
     pub look_parts: [bool; 3],
     /// The look-at's loaded-shot set (parts: eyes 0, head 0, body 1) is the one `LookAt::Apply` uses (0x006CA990).
     pub look_loaded: bool,
@@ -77,8 +78,8 @@ impl World {
     }
 }
 
-/// The look-at's alternate parts the projectile load sets: bytes +0x0B, +0x0C and +0x0D := 0, 0, 1 (eyes and head off, body on), the
-/// stores at 0x006B72DD of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60).
+/// The look-at's alternate parts the projectile load sets: bytes +0x0B, +0x0C and +0x0D := 0, 0, 1 (eyes and head off,
+/// body on), the stores at 0x006B72DD of `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60).
 pub const LOADED_LOOK_PARTS: [bool; 3] = [false, false, true];
 
 /// The alternate set `InitState` (0x006C9F80) makes: eyes and head on, the body off.
@@ -95,31 +96,33 @@ impl Default for LoadedShots {
 }
 
 impl LoadedShots {
-    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's loaded set
-    /// on.
+    /// `CCCreature::OnAnimEventProjectileLoad` (0x006B6F60) once a projectile was made: queued, and the look-at's
+    /// loaded set on.
     pub fn on_anim_event_projectile_load(&mut self, projectile: u32) {
         self.queue.push(projectile);
         self.load_look_at();
     }
 
-    /// The look-at's half of the load alone, for a projectile the host keeps apart from this queue (an ability's: the stores at
-    /// 0x006B72DD come after either kind of projectile is made).
+    /// The look-at's half of the load alone, for a projectile the host keeps apart from this queue (an ability's: the
+    /// stores at 0x006B72DD come after either kind of projectile is made).
     pub fn load_look_at(&mut self) {
-        // The look-at's loaded set from 0x006B72DD: +0x0B..+0x0D := 0, 0, 1 ([`LOADED_LOOK_PARTS`]), then +0x0E := 1 ([`LoadedShots::look_loaded`]).
+        // The look-at's loaded set from 0x006B72DD: +0x0B..+0x0D := 0, 0, 1 ([`LOADED_LOOK_PARTS`]), then +0x0E := 1
+        // ([`LoadedShots::look_loaded`]).
         self.look_parts = LOADED_LOOK_PARTS;
         self.look_loaded = true;
     }
 
-    /// `RaiseProjectileLaunched` (0x006AFA40): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops the
-    /// oldest and answers it (the host marks it flying and spends the ammunition).
+    /// `RaiseProjectileLaunched` (0x006AFA40): the byte cleared first, then `CCObject::RaiseProjectileLaunched` pops
+    /// the oldest and answers it (the host marks it flying and spends the ammunition).
     pub fn launched(&mut self) -> Option<u32> {
         self.look_loaded = false;
         (!self.queue.is_empty()).then(|| self.queue.remove(0))
     }
 
-    /// `Commands::ReleaseLookAtAndProjectiles` (0x00745D70): the byte cleared, and the queue's first half popped (the loop
-    /// re-reads the shrinking size against a rising count, addr-lib-agent's second read: [`release_count`]); the ids are the
-    /// projectiles `CProjectileManager::RemoveProjectile` (0x00679B90) destroys: no impact, no ammunition, no script event.
+    /// `Commands::ReleaseLookAtAndProjectiles` (0x00745D70): the byte cleared, and the queue's first half popped (the
+    /// loop re-reads the shrinking size against a rising count, addr-lib-agent's second read: [`release_count`]); the
+    /// ids are the projectiles `CProjectileManager::RemoveProjectile` (0x00679B90) destroys: no impact, no ammunition,
+    /// no script event.
     pub fn release_look_at_and_projectiles(&mut self) -> Vec<u32> {
         self.look_loaded = false;
         let n = release_count(self.queue.len());
@@ -127,8 +130,8 @@ impl LoadedShots {
     }
 }
 
-/// How many of `size` queued ids the release pops: `if size != 0 { do { pop; i += 1 } while i < size }` with the size read
-/// anew each pass, so ceil(size / 2).
+/// How many of `size` queued ids the release pops: `if size != 0 { do { pop; i += 1 } while i < size }` with the size
+/// read anew each pass, so ceil(size / 2).
 fn release_count(size: usize) -> usize {
     size.div_ceil(2)
 }
@@ -137,8 +140,8 @@ fn release_count(size: usize) -> usize {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommandEnd {
     pub object: u32,
-    /// The command was a turn: its end handler (`Commands::TurnEnd` 0x00746E10) zeroes the creature's desired facing and
-    /// sets its controller's state 0 before `EndShared`
+    /// The command was a turn: its end handler (`Commands::TurnEnd` 0x00746E10) zeroes the creature's desired facing
+    /// and sets its controller's state 0 before `EndShared`
     /// ([`crate::ai::movement::movement_controller::MovementController::turn_end`]).
     pub turn_end: bool,
     /// The command was a move that did not succeed: its end handler (`Commands::MoveToLocationEnd` 0x00746D60,
@@ -146,25 +149,25 @@ pub struct CommandEnd {
     /// 0x006A2A20) before `EndShared`, whose stop then finds the state 0
     /// ([`crate::ai::movement::movement_controller::MovementController::drop_walk`]).
     pub drop_walk: bool,
-    /// The command's kind and its result, which an attack's end (`Commands::AttackEnd` 0x00746B30: the pause for a ranged
-    /// weapon's attacker whose status is not 1) and a use's (`Commands::UseAbilityEnd` 0x00746BA0) read on the body
-    /// (`crate::game::carry_out::step`).
+    /// The command's kind and its result, which an attack's end (`Commands::AttackEnd` 0x00746B30: the pause for a
+    /// ranged weapon's attacker whose status is not 1) and a use's (`Commands::UseAbilityEnd` 0x00746BA0) read on the
+    /// body (`crate::game::carry_out::step`).
     pub kind: i32,
     pub status: i32,
 }
 
-/// The ends of a creature's commands that its walker has yet to be given, in the order they ended (each `Commands::EndShared`
-/// 0x00746900's movement half, [`CommandEnd`]): the creature's step reads them (an attack's and a use's end on the body,
-/// `crate::game::carry_out::step`) and its host gives them to the walker right after (`CommandHost::end_commands`); those
-/// no step took, the host gives in the client pass, before the walk, and lets go the rest. A component of the creature's
-/// entity while any waits ([`World::command_ends`]); the exe makes each call on the controller inside the end, which the
-/// rules cannot reach here (the walker is the host's).
+/// The ends of a creature's commands that its walker has yet to be given, in the order they ended (each
+/// `Commands::EndShared` 0x00746900's movement half, [`CommandEnd`]): the creature's step reads them (an attack's and a
+/// use's end on the body, `crate::game::carry_out::step`) and its host gives them to the walker right after
+/// (`CommandHost::end_commands`); those no step took, the host gives in the client pass, before the walk, and lets go
+/// the rest. A component of the creature's entity while any waits ([`World::command_ends`]); the exe makes each call on
+/// the controller inside the end, which the rules cannot reach here (the walker is the host's).
 #[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct CommandEnds(pub Vec<CommandEnd>);
 
 impl World {
-    /// The ends of the commands of the object of id `id` waiting for its walker, in the order they ended ([`CommandEnds`]);
-    /// none where none waits, and for an id naming no object.
+    /// The ends of the commands of the object of id `id` waiting for its walker, in the order they ended
+    /// ([`CommandEnds`]); none where none waits, and for an id naming no object.
     pub fn command_ends(&self, id: u32) -> &[CommandEnd] {
         self.part::<CommandEnds>(id).map(|e| e.0.as_slice()).unwrap_or_default()
     }
@@ -181,8 +184,8 @@ impl World {
         }
     }
 
-    /// Every object's ends waiting for its walker, object by object in the order of their ids, each object's in the order
-    /// they ended.
+    /// Every object's ends waiting for its walker, object by object in the order of their ids, each object's in the
+    /// order they ended.
     #[cfg(test)]
     pub(crate) fn all_command_ends(&self) -> Vec<CommandEnd> {
         self.ids_holding::<CommandEnds>()
@@ -232,8 +235,8 @@ mod tests {
         assert_eq!([0, 1, 2, 3, 4, 5].map(release_count), [0, 1, 1, 2, 2, 3]);
     }
 
-    /// A shot loaded sets the look-at's loaded set; the launch pops the oldest and clears it; a command that ends before the
-    /// launch destroys what it queued.
+    /// A shot loaded sets the look-at's loaded set; the launch pops the oldest and clears it; a command that ends
+    /// before the launch destroys what it queued.
     #[test]
     fn a_shot_loaded_and_not_launched_is_destroyed_at_the_commands_end() {
         let mut s = LoadedShots::default();
@@ -252,9 +255,10 @@ mod tests {
         assert_eq!(LoadedShots::default().launched(), None);
     }
 
-    /// `Commands::AttackEnd` (0x00746B30) calls `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a creature
-    /// whatever the status (both ways past 0x00746B4C and 0x00746B58 reach it): an attack's end asks the end time zeroed with
-    /// the flags, a success's and a failure's alike; another command's end (`EndShared` alone) does not.
+    /// `Commands::AttackEnd` (0x00746B30) calls `CCCreature::ClearRootMotionFlags` (0x006A3CD0, at 0x00746B7E) for a
+    /// creature whatever the status (both ways past 0x00746B4C and 0x00746B58 reach it): an attack's end asks the end
+    /// time zeroed with the flags, a success's and a failure's alike; another command's end (`EndShared` alone) does
+    /// not.
     #[test]
     fn an_attacks_end_clears_the_root_motion_flags_whatever_its_status() {
         let mut world = World::default();
@@ -281,9 +285,9 @@ mod tests {
         assert_eq!(world.all_command_ends(), [end(hero, USE_ABILITY, SUCCESSFUL, false)]);
     }
 
-    /// `Commands::TurnEnd` (0x00746E10) reads no status before its calls (0x00746E1C..0x00746E52): a creature's turn asks the
-    /// turn's own end of the host whether it succeeded, failed or was cleared, and the shared end (0x00746E5E) follows: the
-    /// turn kept as the previous command.
+    /// `Commands::TurnEnd` (0x00746E10) reads no status before its calls (0x00746E1C..0x00746E52): a creature's turn
+    /// asks the turn's own end of the host whether it succeeded, failed or was cleared, and the shared end (0x00746E5E)
+    /// follows: the turn kept as the previous command.
     #[test]
     fn a_creatures_turn_end_asks_the_turns_own_end_whatever_the_status() {
         let mut world = World::default();
@@ -305,9 +309,9 @@ mod tests {
         }
     }
 
-    /// `Commands::TurnEnd` (0x00746E10): an object that is no creature (the cast at slot +0x10 null, JZ at 0x00746E2C) has no
-    /// controller to touch and goes straight to `EndShared` (0x00746E5E): nothing is asked of the host, the turn is still
-    /// kept as its previous command.
+    /// `Commands::TurnEnd` (0x00746E10): an object that is no creature (the cast at slot +0x10 null, JZ at 0x00746E2C)
+    /// has no controller to touch and goes straight to `EndShared` (0x00746E5E): nothing is asked of the host, the turn
+    /// is still kept as its previous command.
     #[test]
     fn a_turns_end_on_an_object_that_is_no_creature_runs_the_shared_end_alone() {
         let mut world = World::default();
@@ -322,9 +326,9 @@ mod tests {
         assert_eq!(previous, Some(TURN));
     }
 
-    /// `Commands::AttackEnd` (0x00746B30) always goes on to `EndShared` (0x00746900, at 0x00746B8B) with its command and
-    /// object: the attack is kept as the previous command and the creature's part of the shared end is done (a lunge's
-    /// flags off).
+    /// `Commands::AttackEnd` (0x00746B30) always goes on to `EndShared` (0x00746900, at 0x00746B8B) with its command
+    /// and object: the attack is kept as the previous command and the creature's part of the shared end is done (a
+    /// lunge's flags off).
     #[test]
     fn an_attacks_end_runs_the_shared_end() {
         let mut world = World::default();
@@ -342,8 +346,8 @@ mod tests {
         );
     }
 
-    /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46 taken) has
-    /// neither the pause nor `ClearRootMotionFlags`; nothing is asked of the host for its body.
+    /// `Commands::AttackEnd` (0x00746B30): an object that is no creature (the cast at slot +0x10 null, 0x00746B46
+    /// taken) has neither the pause nor `ClearRootMotionFlags`; nothing is asked of the host for its body.
     #[test]
     fn an_attacks_end_on_an_object_that_is_no_creature_clears_nothing() {
         let mut world = World::default();
@@ -373,7 +377,8 @@ mod tests {
         let shot = loaded_projectile(&mut world);
         world.end_shared_creature(hero, &CommandData::default(), SUCCESSFUL);
         assert_eq!(world.all_command_ends(), [end(hero, 0, SUCCESSFUL, false)]);
-        // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0), which destroys it.
+        // `ReleaseLookAtAndProjectiles` (0x00745D70) hands the popped id to `RemoveProjectile` (0x00745DB0), which
+        // destroys it.
         assert!(world.get(shot).is_none());
         assert!(!world.loaded_shots(hero).unwrap().look_loaded);
     }
@@ -390,8 +395,8 @@ mod tests {
         assert!(s.queue.is_empty());
     }
 
-    /// 0x00745D97: each pass pops the front (`ListPopFront` 0x00698460), so the oldest ceil(n/2) go in their order and the
-    /// newest floor(n/2) stay queued, in theirs.
+    /// 0x00745D97: each pass pops the front (`ListPopFront` 0x00698460), so the oldest ceil(n/2) go in their order and
+    /// the newest floor(n/2) stay queued, in theirs.
     #[test]
     fn the_release_pops_the_oldest_and_keeps_the_newest_in_order() {
         let mut s = LoadedShots::default();
@@ -409,8 +414,8 @@ mod tests {
         assert_eq!(s.queue, [3, 4]);
     }
 
-    /// 0x00745DAA: each popped id goes to the manager's `RemoveProjectile`, in pop order; the ones not popped stay on the
-    /// creature's queue, and in the world.
+    /// 0x00745DAA: each popped id goes to the manager's `RemoveProjectile`, in pop order; the ones not popped stay on
+    /// the creature's queue, and in the world.
     #[test]
     fn a_commands_end_destroys_each_popped_projectile() {
         let mut world = World::default();

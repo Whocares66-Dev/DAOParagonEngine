@@ -1,15 +1,16 @@
-//! The destination marker of a move order (#353): the "Movement Indicator", vfx row 30000 (`SR_MOV`), drawn at the place
-//! each selected member of the party was ordered to walk to.
+//! The destination marker of a move order (#353): the "Movement Indicator", vfx row 30000 (`SR_MOV`), drawn at the
+//! place each selected member of the party was ordered to walk to.
 //!
 //! `CCCreature::UpdatePartyAreaSlot` (0x006AE780), which `CCParty::RefreshMembers` (0x00630040) runs for each active
-//! member in the explore and the combat mode's update (`GameModeExplore::UpdatePartyFollowers` 0x0070C020): a creature in
-//! the party that is selected (`CCParty::IsSelected` 0x006316D0, the whole selection +0x184, not the controlled creature
-//! alone) and not dead (slot 0x1D0) and whose `move_target` answers has its place held in an **area slot**; otherwise any
-//! slot it holds is released. So a group ordered together shows a marker at each member's own place. A held slot is kept while the target stays the same; a new target releases it
-//! (`ReleaseAreaSlot` 0x006A0D40: `CCArea::StopVfxByKey` 0x0067D110 hides the pooled visual and frees its entry) and reserves
-//! another (`ReserveAreaSlot` 0x006A0CE0: `CCArea::PlacePooledVfx` 0x00685E50 takes a free pooled visual of the area, else
-//! places a new one of row 30000, and shows it at the position). The pool is the exe's way of not making visuals again; here a
-//! slot is a serial the host draws a visual by, and Bevy's entities need no pool.
+//! member in the explore and the combat mode's update (`GameModeExplore::UpdatePartyFollowers` 0x0070C020): a creature
+//! in the party that is selected (`CCParty::IsSelected` 0x006316D0, the whole selection +0x184, not the controlled
+//! creature alone) and not dead (slot 0x1D0) and whose `move_target` answers has its place held in an **area slot**;
+//! otherwise any slot it holds is released. So a group ordered together shows a marker at each member's own place. A
+//! held slot is kept while the target stays the same; a new target releases it (`ReleaseAreaSlot` 0x006A0D40:
+//! `CCArea::StopVfxByKey` 0x0067D110 hides the pooled visual and frees its entry) and reserves another
+//! (`ReserveAreaSlot` 0x006A0CE0: `CCArea::PlacePooledVfx` 0x00685E50 takes a free pooled visual of the area, else
+//! places a new one of row 30000, and shows it at the position). The pool is the exe's way of not making visuals again;
+//! here a slot is a serial the host draws a visual by, and Bevy's entities need no pool.
 
 use crate::game::commands::{FLAG_PLAYER, MOVE_TO_LOCATION};
 use crate::math::Vec3;
@@ -19,9 +20,9 @@ use std::collections::HashMap;
 /// `vfx_base` row 30000, "Movement Indicator" (`CCArea::PlacePooledVfx`'s row).
 pub const MOVEMENT_INDICATOR: i32 = 30000;
 
-/// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location (command
-/// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
-/// is the player's (flag 6, `FLAG_PLAYER`).
+/// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location
+/// (command type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where
+/// that command is the player's (flag 6, `FLAG_PLAYER`).
 fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
     let o = world.orders(creature)?;
     let command = o
@@ -113,8 +114,9 @@ mod tests {
         o.commands.push_back(c);
     }
 
-    /// While a party member is selected, alive and holds a move order of the player's, the game shall keep a destination
-    /// marker at that order's place, for every selected member and not the first alone; a member not selected has none.
+    /// While a party member is selected, alive and holds a move order of the player's, the game shall keep a
+    /// destination marker at that order's place, for every selected member and not the first alone; a member not
+    /// selected has none.
     /// [CCCreature::UpdatePartyAreaSlot 0x006AE780; CCParty::IsSelected 0x006316D0; RefreshMembers 0x00630040]
     #[test]
     fn every_selected_member_with_a_players_order_has_its_marker() {
@@ -137,8 +139,8 @@ mod tests {
         );
     }
 
-    /// The marker follows the player's own move order of a selected member: kept while the place stays, replaced when it
-    /// changes, gone when the order is (0x006AE780); a move a script gave (not the player's) shows none.
+    /// The marker follows the player's own move order of a selected member: kept while the place stays, replaced when
+    /// it changes, gone when the order is (0x006AE780); a move a script gave (not the player's) shows none.
     #[test]
     fn the_marker_follows_the_controlled_creatures_player_order() {
         let mut w = World::default();
@@ -152,7 +154,8 @@ mod tests {
         order(&mut w, hero, Vec3::new(5.0, 2.0, 0.0), true);
         let moved = slots.update(&w, hero).unwrap();
         assert_ne!(moved.serial, first.serial);
-        // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update reserves anew.
+        // Dialogue mode's enter lets a member's slot go (`RemoveMembersAreaEntries` 0x006300B0); its next update
+        // reserves anew.
         slots.remove_members_area_entries(&w);
         assert_ne!(slots.update(&w, hero).unwrap().serial, moved.serial);
         w.orders_mut(hero).unwrap().commands.clear();

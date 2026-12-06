@@ -95,8 +95,8 @@ pub enum PlaceableShape {
 /// One pair of shapes the report is made for: (creature, placeable, the placeable's shape).
 pub type ShapePair = (u32, u32, PlaceableShape);
 
-/// What one step of the physics scene reports ([`TriggerReport::step`]): each pair of shapes entered and each stayed in,
-/// in the order of the ids (PhysX's own order is unread).
+/// What one step of the physics scene reports ([`TriggerReport::step`]): each pair of shapes entered and each stayed
+/// in, in the order of the ids (PhysX's own order is unread).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TriggerReports {
     /// `NX_TRIGGER_ON_ENTER` (the report's status bit 1): a pair that did not overlap at the last step.
@@ -113,10 +113,10 @@ pub struct TriggerReports {
 /// lasts, and entered again once left, and [`on_trigger`] acts on them. One report for both branches, so the two share
 /// the capsule and the step.
 ///
-/// Inferred, as before the report was one: an overlap test at each substep stands for the physics step's reports, and a pair
-/// already overlapping at the first sample of an area is entered at that sample (what PhysX 2.8.1 reports for a capsule
-/// made inside a shape is unread; its probe showed only that a capsule set down by `setGlobalPosition` reports nothing
-/// and one moved by `moveGlobalPosition`, as the controller's is, does).
+/// Inferred, as before the report was one: an overlap test at each substep stands for the physics step's reports, and a
+/// pair already overlapping at the first sample of an area is entered at that sample (what PhysX 2.8.1 reports for a
+/// capsule made inside a shape is unread; its probe showed only that a capsule set down by `setGlobalPosition` reports
+/// nothing and one moved by `moveGlobalPosition`, as the controller's is, does).
 #[derive(Debug, Default)]
 pub struct TriggerReport {
     /// The pairs overlapping at the last step.
@@ -124,9 +124,9 @@ pub struct TriggerReport {
 }
 
 impl TriggerReport {
-    /// One substep of the scene ([`crate::physics::physics_scene::SceneClock`]): `overlapping` is every pair whose shapes
-    /// overlap now. A frame on which the scene takes no substep (a pause among them) samples nothing and keeps what was
-    /// inside: the host asks only on a substep.
+    /// One substep of the scene ([`crate::physics::physics_scene::SceneClock`]): `overlapping` is every pair whose
+    /// shapes overlap now. A frame on which the scene takes no substep (a pause among them) samples nothing and keeps
+    /// what was inside: the host asks only on a substep.
     pub fn step(&mut self, overlapping: &HashSet<ShapePair>) -> TriggerReports {
         let mut now: Vec<ShapePair> = overlapping.iter().copied().collect();
         now.sort_unstable();
@@ -252,12 +252,12 @@ pub fn raise_placeable_collision_event(world: &mut World, placeable: u32, creatu
 }
 
 /// `CCPlaceable::RaiseTrapTriggeredEvent` (0x0074F900): the trap's count taken off the walk grid first
-/// (`UnstampTrapPatch` 0x0074E640 at 0x0074F925, [`World::count_trap_patch`]: the placeable's current patch at its place
-/// and facing now; nothing where its area has no grid or its state no patch), its detected flag left as it is; then
-/// EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at 0x0074F9B0)
-/// does, to wait for the next drain, with no gate on the event: the placeable its creator and target (0x0074F96E),
-/// `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0 (`SetVector(0)` 0x00A5A9B0
-/// at 0x0074F988), no ints.
+/// (`UnstampTrapPatch` 0x0074E640 at 0x0074F925, [`World::count_trap_patch`]: the placeable's current patch at its
+/// place and facing now; nothing where its area has no grid or its state no patch), its detected flag left as it is;
+/// then EVENT_TYPE_TRAP_TRIGGERED queued as `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x0064ACE0 at
+/// 0x0074F9B0) does, to wait for the next drain, with no gate on the event: the placeable its creator and target
+/// (0x0074F96E), `object` its object 0 (`SetObject(0)` 0x00A5B950 at 0x0074F97A) and `position` its vector 0
+/// (`SetVector(0)` 0x00A5A9B0 at 0x0074F988), no ints.
 pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32, position: Vec3) {
     world.count_trap_patch(placeable, crate::world::objects::walk_patch::PatchWrite::Lift);
     let mut e = EventData::new(TRAP_TRIGGERED);

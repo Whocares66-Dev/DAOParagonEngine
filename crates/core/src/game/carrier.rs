@@ -1,11 +1,11 @@
-//! What the carrier of a command asks of its host, whichever command it is: an attack's ([`crate::game::swing::carry_out`]) and
-//! a use's ([`crate::game::cast::use_ability`]) drive the same body through the same sub-actions (the approach's move update,
-//! the turn to face, the draw, a clip's play), so the questions they share are asked once, here. Each carrier's own
-//! questions are its own trait's, which extends this one.
+//! What the carrier of a command asks of its host, whichever command it is: an attack's
+//! ([`crate::game::swing::carry_out`]) and a use's ([`crate::game::cast::use_ability`]) drive the same body through the
+//! same sub-actions (the approach's move update, the turn to face, the draw, a clip's play), so the questions they
+//! share are asked once, here. Each carrier's own questions are its own trait's, which extends this one.
 //!
-//! The host is the creature's body as the sub-action handler drives it (its animation object and its movement controller)
-//! and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's players and the
-//! install.
+//! The host is the creature's body as the sub-action handler drives it (its animation object and its movement
+//! controller) and the scene about it (the level's rays, the walk grid, the clips' files); the app answers with Bevy's
+//! players and the install.
 
 use crate::game::approach::Approach;
 use crate::game::combat::attack::turn_toward::TURN_NO_WAY_SQUARED;
@@ -32,8 +32,8 @@ pub trait CarrierHost {
 
     /// Where the creature stands.
     fn here(&self) -> Vec3;
-    /// The creature's orientation vector as the engine holds it (the object's +0x130): the aim's cone is measured from it
-    /// (0x007A2410) and the turn takes its bearing by `Vector3::ToAngle`, in degrees.
+    /// The creature's orientation vector as the engine holds it (the object's +0x130): the aim's cone is measured from
+    /// it (0x007A2410) and the turn takes its bearing by `Vector3::ToAngle`, in degrees.
     fn orientation(&self) -> Vec3;
     /// The length of an animation row's clip, where the creature has one loaded.
     fn clip(&self, row: i32) -> Option<f32>;
@@ -42,14 +42,14 @@ pub trait CarrierHost {
     fn cast_events(&self, row: i32) -> [Option<f32>; 3];
     /// The row's clip played, looping where `repeat`; nothing where the creature has no clip for it.
     fn play(&mut self, row: i32, repeat: bool, blend: Blend);
-    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set: weapons not as asked are drawn or sheathed
-    /// over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such clip the combat trees changed at
-    /// once); as asked, only the combat trees follow, under its guards.
+    /// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set: weapons not as asked are drawn or
+    /// sheathed over the legs' clip (row 108 or 109 by `PlayOverlayAnimation`, or with no such clip the combat trees
+    /// changed at once); as asked, only the combat trees follow, under its guards.
     fn overlay_stance(&mut self, world: &mut World, object: u32, drawn: bool);
-    /// `SetWeaponState` (0x007A4F90) with its overlay clear: weapons not as asked get the standing draw or sheathe put in
-    /// front (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none where
-    /// they are as asked, where the other half's overlay is already under way (the sub-action's own skip) or where the
-    /// creature has no clip for it.
+    /// `SetWeaponState` (0x007A4F90) with its overlay clear: weapons not as asked get the standing draw or sheathe put
+    /// in front (sub-action 48, `CSSubActionHandler::DrawOrSheathe` 0x007A26E0), whose clip's length is answered; none
+    /// where they are as asked, where the other half's overlay is already under way (the sub-action's own skip) or
+    /// where the creature has no clip for it.
     fn full_stance(&mut self, world: &mut World, object: u32, drawn: bool) -> Option<f32>;
     /// The path let go, the clips left as they are.
     fn drop_path(&mut self);
@@ -57,8 +57,8 @@ pub trait CarrierHost {
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// One run of the approach's move update (0x007A9130) toward `goal`: the walk begun or gone on with, its cycle
     /// played where it starts; `runs` is the sub-action's flag 1, a run on a long path. The status the walk ended with,
-    /// none while it goes on. It is given the game: a creature pushed aside from the walker's way is given a command whose
-    /// event its script receives at once (`QueueCommand` 0x0073CD10).
+    /// none while it goes on. It is given the game: a creature pushed aside from the walker's way is given a command
+    /// whose event its script receives at once (`QueueCommand` 0x0073CD10).
     fn walk(
         &mut self,
         game: &mut crate::game::Game<'_>,
@@ -70,13 +70,14 @@ pub trait CarrierHost {
         runs: bool,
     ) -> Option<i32>;
     /// The movement controller given the way to face and stepped once (`SetDesiredFacing` 0x00A638B0 at 0x007A5336, the
-    /// move target at 0x007A5345 and, for a creature not drawn, the step at 0x007A53D6), `drawn` and `ms` the creature's.
+    /// move target at 0x007A5345 and, for a creature not drawn, the step at 0x007A53D6), `drawn` and `ms` the
+    /// creature's.
     fn turn_toward(&mut self, way: Vec3, drawn: bool, ms: f32);
     /// The turn's goal let go (`ClearMoveTarget` at 0x007A53FC and `RequestStop` at 0x007A5403).
     fn turn_done(&mut self);
 
-    /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where the
-    /// level has no collision, not seen with no ray.
+    /// Whether the level's ray sees along `ray` with `target` ignored (`Combat::LineOfSight` 0x0067C750); clear where
+    /// the level has no collision, not seen with no ray.
     fn shot_sight(&self, ray: Option<crate::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool;
     /// The same to a point, nothing ignored (`Combat::LineOfSightToPoint` 0x0067C700).
     fn point_sight(&self, ray: crate::game::combat::attack::line_of_sight::SightRay) -> bool;
@@ -93,11 +94,12 @@ pub trait CarrierHost {
 }
 
 /// One run of a carrier's turn to face along `way` (sub-action 39 to an object, 40 to a point:
-/// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is [`turn_toward_run`](crate::game::combat::attack::turn_toward::turn_toward_run)'s), `turning` the sub-action's flag 0,
-/// set once a run has found the angle over a degree. A way of no length is done before anything else (0x007A522A). The
-/// angle is measured from the host's orientation vector by `Vector3::ToAngle` (0x007A5288). Within a degree on the first
-/// run it is done with nothing asked of the controller (0x007A52D3); over a degree with the effects' bit 2 it fails
-/// (0x007A5301). Else the controller is given the way to the target where it now is and stepped (0x007A5336 to
+/// `CSSubActionHandler::TurnToward` 0x007A51F0, whose answer is
+/// [`turn_toward_run`](crate::game::combat::attack::turn_toward::turn_toward_run)'s), `turning` the sub-action's flag
+/// 0, set once a run has found the angle over a degree. A way of no length is done before anything else (0x007A522A).
+/// The angle is measured from the host's orientation vector by `Vector3::ToAngle` (0x007A5288). Within a degree on the
+/// first run it is done with nothing asked of the controller (0x007A52D3); over a degree with the effects' bit 2 it
+/// fails (0x007A5301). Else the controller is given the way to the target where it now is and stepped (0x007A5336 to
 /// 0x007A53D6), on a later run within a degree too, which then lets the goal go (0x007A53FC, 0x007A5403) and is done:
 /// nothing writes the goal's own direction, so the facing stays where the last step put it.
 ///
@@ -164,7 +166,8 @@ pub(crate) mod recorded {
         pub lines: Vec<String>,
         pub asked: Vec<&'static str>,
         pub played: Vec<i32>,
-        /// The rows played at a speed of their own, with it ([`crate::game::cast::use_ability::UseHost::play_at_speed`]).
+        /// The rows played at a speed of their own, with it
+        /// ([`crate::game::cast::use_ability::UseHost::play_at_speed`]).
         pub speeds: Vec<(i32, f32)>,
         /// The use's body handed back ([`crate::game::cast::use_ability::UseHost::hand_back`]).
         pub handed_back: Option<(bool, Option<(f32, i32)>)>,
@@ -172,8 +175,8 @@ pub(crate) mod recorded {
         pub step_ms: i32,
         /// The marks of its clips, by row: seconds into the clip, the event's number in the clip's file, its text.
         pub marks: HashMap<i32, Vec<(f32, u32, &'static str)>>,
-        /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at what
-        /// speed: the playhead whose marks a stage raises.
+        /// The row it last played with [`crate::game::swing::carry_out::AttackHost::play_at`], when it began and at
+        /// what speed: the playhead whose marks a stage raises.
         pub playing: Option<(i32, f32, f32)>,
         pub placed: Vec<(i32, f32, crate::game::sync::Placement)>,
         pub launched: Vec<(Vec3, Vec3)>,
@@ -265,7 +268,8 @@ mod tests {
     use super::*;
     use crate::world::state::object::ObjectType;
 
-    /// A world of one creature in an area, its movement disabled (`GetEffectsFlags` bit 2, tested at 0x007A52FA) or not.
+    /// A world of one creature in an area, its movement disabled (`GetEffectsFlags` bit 2, tested at 0x007A52FA) or
+    /// not.
     fn at_rest(disabled: bool) -> (World, u32) {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
@@ -300,9 +304,9 @@ mod tests {
         assert_eq!(host.asked, ["turn_toward"]);
     }
 
-    /// 0x007A51F0: within a degree on the first run nothing is asked of the controller (0x007A52D3); over a degree it is
-    /// given the way and stepped each run (0x007A5336), and the run that finds the angle within a degree steps it once
-    /// more and then lets the goal go (0x007A53FC). The world's object faces as the body does after each run.
+    /// 0x007A51F0: within a degree on the first run nothing is asked of the controller (0x007A52D3); over a degree it
+    /// is given the way and stepped each run (0x007A5336), and the run that finds the angle within a degree steps it
+    /// once more and then lets the goal go (0x007A53FC). The world's object faces as the body does after each run.
     #[test]
     fn turn_toward_0x007a51f0_steps_the_controller_until_a_run_finds_it_within_a_degree() {
         let (mut world, c) = at_rest(false);
@@ -347,8 +351,9 @@ mod tests {
         );
     }
 
-    /// 0x007A52C6..0x007A52DF: on the first run an angle of [`crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE`] or less is done with
-    /// nothing asked; one over it sets flag 0 and turns.
+    /// 0x007A52C6..0x007A52DF: on the first run an angle of
+    /// [`crate::game::combat::attack::turn_toward::TURN_TOWARD_DONE`] or less is done with nothing asked; one over it
+    /// sets flag 0 and turns.
     #[test]
     fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
         let (mut world, c) = at_rest(false);
@@ -384,7 +389,8 @@ mod tests {
         assert_eq!(crate::game::combat::attack::turn_toward::TURN_DISABLED, -8);
     }
 
-    /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers 0.
+    /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers
+    /// 0.
     #[test]
     fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
         let (mut world, c) = at_rest(false);
@@ -400,7 +406,8 @@ mod tests {
         assert_eq!(f.game.world.place(c).unwrap().orientation, -Vec3::Y);
     }
 
-    /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.
+    /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and
+    /// answers 1.
     #[test]
     fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
         let (mut world, c) = at_rest(false);
@@ -446,10 +453,10 @@ mod tests {
         assert!(!turning && host.asked.is_empty());
     }
 
-    /// 0x007A52EE..0x007A52F5 (`FCOMPP; TEST AH, 0x5; JP 0x007a5311`): an angle that is not a number compares unordered, so
-    /// the jump past the effects' test is taken and a creature whose movement is disabled does not fail. The first run's
-    /// `JZ` at 0x007A52D3 is not taken either, so flag 0 is set (0x007A52DF), the controller is stepped, and the `JNZ` at
-    /// 0x007A53F8 answers 0.
+    /// 0x007A52EE..0x007A52F5 (`FCOMPP; TEST AH, 0x5; JP 0x007a5311`): an angle that is not a number compares
+    /// unordered, so the jump past the effects' test is taken and a creature whose movement is disabled does not fail.
+    /// The first run's `JZ` at 0x007A52D3 is not taken either, so flag 0 is set (0x007A52DF), the controller is
+    /// stepped, and the `JNZ` at 0x007A53F8 answers 0.
     #[test]
     fn turn_toward_0x007a51f0_an_angle_not_a_number_turns_on_without_asking_the_effects() {
         let (mut world, c) = at_rest(true);
