@@ -94,12 +94,27 @@ pub struct FrameStepSet;
 /// mode's countdowns run while paused: the cursor's pick (+0x6E4) and the post-cutscene filter in `GameModeExplore::Update`
 /// (0x00712F90), the camera, the roof fade, the sound's update and the time scale's fade. On the world's clock, a pause froze
 /// the pick, and a paused training step's move click found no ground (#519).
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct Frame {
-    /// When `FrameStep` last updated the clock: none before its first update, which only stamps it.
-    last: Option<std::time::Instant>,
+    /// When `FrameStep` last updated the clock, or before its first update when the clock was made: `ITimer::ITimer`
+    /// (0x004CB130) stamps `Clock::Microseconds`, so the first update steps by the time since.
+    last: std::time::Instant,
     /// The instant the next update reads in place of the machine's clock, taken by it: a test's.
     pub next: Option<std::time::Instant>,
+}
+
+impl Frame {
+    /// The clock made at `at` (`ITimer::ITimer` 0x004CB130: its stamp the machine's clock then, its step and total 0).
+    pub fn made_at(at: std::time::Instant) -> Self {
+        Self { last: at, next: None }
+    }
+}
+
+impl Default for Frame {
+    /// The clock made now.
+    fn default() -> Self {
+        Self::made_at(std::time::Instant::now())
+    }
 }
 
 /// The animation manager's clock (`AnimationManager::Update` 0x0080E280, which `FrameStep` 0x004025C0 calls with the frame
@@ -279,14 +294,13 @@ pub fn world_clock() -> Time<Virtual> {
 }
 
 /// `FrameStep`'s update of the frame clock at `now` (0x004025C0, `ITimer::Update` 0x004CB160): the step becomes the time
-/// since the last update, uncapped, which is what the clock's `delta` answers until the next; the first update only stamps
-/// the clock, which has no step until its second.
+/// since the last update, or for the first since the clock was made, uncapped, which is what the clock's `delta` answers
+/// until the next. Left: the exe's step kept from the update before where the machine's clock reads behind the stamp
+/// (`if (now >= microseconds)`): an `Instant` never goes back, so the step there is 0.
 pub fn step_frame_clock(clock: &mut Time<Frame>, now: std::time::Instant) {
     let last = clock.context().last;
-    if let Some(last) = last {
-        clock.advance_by(now.saturating_duration_since(last));
-    }
-    clock.context_mut().last = Some(now);
+    clock.advance_by(now.saturating_duration_since(last));
+    clock.context_mut().last = now;
 }
 
 /// `FrameStep`'s update of the frame clock (0x004025C0) at the machine's clock now, or at the instant a test gave.
@@ -458,9 +472,10 @@ mod tests {
     }
 
     /// While a frame's update runs, the frame clock shall answer the step its last update left, and after `FrameStep` has
-    /// updated it, the time since that update; before a second update it has no step to give. [CClientExoApp::FrameUpdate
-    /// 0x005D7560: the read at 0x005D759B; EclipseGame::Update 0x00412EB0: FrameUpdate at 0x00412FAD, FrameStep at
-    /// 0x00412FD4; ITimer::Update 0x004CB160]
+    /// updated it, the time since that update; its first update shall step by the time since the clock was made, before
+    /// which it has no step to give. [CClientExoApp::FrameUpdate 0x005D7560: the read at 0x005D759B; EclipseGame::Update
+    /// 0x00412EB0: FrameUpdate at 0x00412FAD, FrameStep at 0x00412FD4; ITimer::ITimer 0x004CB130; ITimer::Update
+    /// 0x004CB160]
     #[test]
     fn the_frame_clock_answers_its_last_step_until_frame_step_updates_it() {
         /// The clock's step as a reader finds it: none while it has made none.
@@ -473,15 +488,16 @@ mod tests {
             delta_secs(clock)
         }
         let start = std::time::Instant::now();
-        let mut clock = Time::<Frame>::default();
+        let mut clock = Time::new_with(Frame::made_at(start));
         assert_eq!(delta_secs(&clock), None);
-        assert_eq!(step_at(&mut clock, start), None);
-        // The second frame: its update reads nothing yet, its FrameStep makes the first step.
-        assert_eq!(delta_secs(&clock), None);
+        // The first frame's FrameStep steps by the time since the clock was made.
         assert_eq!(step_at(&mut clock, start + Duration::from_millis(20)), Some(0.02));
+        // The second frame's update reads that step until its FrameStep makes the next.
+        assert_eq!(delta_secs(&clock), Some(0.02));
+        assert_eq!(step_at(&mut clock, start + Duration::from_millis(40)), Some(0.02));
         // The third frame stalls for half a second: its update still reads the 20 ms, and the stall is the next frame's.
         assert_eq!(delta_secs(&clock), Some(0.02));
-        assert_eq!(step_at(&mut clock, start + Duration::from_millis(520)), Some(0.5));
+        assert_eq!(step_at(&mut clock, start + Duration::from_millis(540)), Some(0.5));
         assert_eq!(delta_secs(&clock), Some(0.5));
     }
 
@@ -493,9 +509,12 @@ mod tests {
     fn the_modes_update_reads_the_last_frames_step_and_the_clips_this_frames() {
         #[derive(Resource, Default)]
         struct Seen(Vec<(&'static str, f32)>);
+        let start = std::time::Instant::now();
         let mut app = App::new();
+        // The frame clock made at the first frame's instant, so that frame's step is nothing.
         app.init_resource::<Seen>()
             .insert_resource(Time::<()>::default())
+            .insert_resource(Time::new_with(Frame::made_at(start)))
             .add_plugins(FrameOrderPlugin)
             .add_systems(
                 Update,
@@ -505,7 +524,6 @@ mod tests {
             .add_systems(PostUpdate, |clock: Res<Time<Frame>>, mut seen: ResMut<Seen>| {
                 seen.0.push(("clips", clock.delta_secs()))
             });
-        let start = std::time::Instant::now();
         for ms in [0, 20, 520] {
             app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(start + Duration::from_millis(ms));
             app.update();
