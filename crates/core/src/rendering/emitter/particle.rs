@@ -16,7 +16,7 @@ use crate::math::Vec3;
 use crate::rendering::emitter::orientation::Axes;
 
 /// A particle in the level's space (0x80 bytes in the exe; a mesh particle's 0x60).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Particle {
     pub position: Vec3,
     pub velocity: Vec3,

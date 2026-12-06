@@ -163,32 +163,28 @@ pub fn get_row_priority(data: &dyn crate::world::game::Data, row: u32) -> i32 {
 pub fn model_for_size(sizes: &[(String, f32)], size: f32) -> Option<(String, f32)> {
     let named = sizes.iter().take_while(|(name, _)| !name.is_empty()).count();
     let sizes = &sizes[..named];
-    let (first, s0) = sizes.first()?;
-    let mut chosen = (first.clone(), *s0);
-    if size > 0.0 && *s0 > 0.0 && sizes.len() > 1 && size > *s0 {
-        for i in 1..sizes.len() {
-            let (name, s) = &sizes[i];
-            if size <= *s {
-                let (below, sb) = &sizes[i - 1];
-                chosen = if s - size < size - sb {
-                    (name.clone(), *s)
+    let first = sizes.first()?;
+    let (name, chosen) = if size > 0.0 && first.1 > 0.0 && size > first.1 {
+        match sizes.windows(2).find(|w| size <= w[1].1) {
+            Some([below, above]) => {
+                if above.1 - size < size - below.1 {
+                    above
                 } else {
-                    (below.clone(), *sb)
-                };
-                break;
+                    below
+                }
             }
-            if i == sizes.len() - 1 {
-                chosen = (name.clone(), *s);
-            }
+            _ => sizes.last()?,
         }
-    }
-    let ratio = if size > 0.0 && chosen.1 > 0.0 {
-        size / chosen.1
+    } else {
+        first
+    };
+    let ratio = if size > 0.0 && *chosen > 0.0 {
+        size / chosen
     } else {
         1.0
     };
     // The name cut of spaces and tabs at its ends only (`ECString::Trim` 0x004C3310 with 0x00ADEE0C, at 0x007EA817).
-    let name = crate::trim(&chosen.0, &crate::SPACE_AND_TAB)?;
+    let name = crate::trim(name, &crate::SPACE_AND_TAB)?;
     Some((name.to_owned(), ratio))
 }
 
