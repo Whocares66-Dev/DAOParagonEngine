@@ -115,24 +115,31 @@ pub fn update_rotation_controller(
 }
 
 /// A bound channel's value this frame from the active clips (heaviest last), each as its value where it keys the
-/// channel, its weight and its list. The normal tree is the normal clips' weighted mean (0x00544410, a rotation's
-/// 0x00544700), a clip that does not key the channel counting as its `rest`, as nothing active does. A float channel's
+/// channel, its weight and its list. The normal tree is the normal clips' weighted mean (`BlendTreeFloat` 0x00544410, a
+/// rotation's `BlendTreeRotation` 0x00544700): its root starts from its first clip's value and weight and folds in each
+/// further one by `AccumulateWeightedFloat` (0x00810E30, each lane alone) or `AccumulateWeightedRotation` (0x00811130); a
+/// clip that does not key the channel counts as its `rest`, as nothing active does. A float channel's
 /// lanes are each the float controller's ([`update_float_controller`], 0x00544F30), its override and additive clips over
 /// the normal tree's: the vec3 and vec4 controllers (0x00544E20, 0x00545170) are the same steps with each lane meant
 /// alone (0x00811030, 0x00810F40). A rotation's is the rotation controller's ([`update_rotation_controller`],
 /// 0x00545020) over the normal tree's.
 pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>, f32, Sampling)]) -> [f32; 4] {
-    let (mut normal, mut total) = (rest, 0.0);
-    for &(v, w, _) in active.iter().filter(|a| a.2 == Sampling::Normal) {
-        let v = v.unwrap_or(rest);
-        normal = if total > 0.0 {
-            blend_value(parameter, normal, v, total, w)
+    let rotation = matches!(parameter, tag::ROTATION | tag::GOB_ROTATION);
+    let mut normals = active
+        .iter()
+        .filter(|a| a.2 == Sampling::Normal)
+        .map(|&(v, w, _)| (v.unwrap_or(rest), w));
+    let (mut normal, mut total) = normals.next().unwrap_or((rest, 0.0));
+    for (v, w) in normals {
+        normal = if rotation {
+            accumulate_weighted_rotation(Quat::from_array(normal), &mut total, Quat::from_array(v), w).to_array()
         } else {
-            v
+            let mean = std::array::from_fn(|lane| accumulate_weighted_float(normal[lane], total, v[lane], w));
+            total += w;
+            mean
         };
-        total += w;
     }
-    if matches!(parameter, tag::ROTATION | tag::GOB_ROTATION) {
+    if rotation {
         let list = |sampling: Sampling| {
             active
                 .iter()
@@ -161,16 +168,6 @@ pub fn channel_value(parameter: u32, rest: [f32; 4], active: &[(Option<[f32; 4]>
     })
 }
 
-/// One step of the tree's weighted mean of a channel (0x00810E30: (acc W + v w) / (W + w); a rotation's by the running
-/// slerp, 0x00811130, `Quaternion::Slerp` 0x004CBC10).
-pub fn blend_value(parameter: u32, acc: [f32; 4], v: [f32; 4], total: f32, w: f32) -> [f32; 4] {
-    let s = w / (total + w);
-    if matches!(parameter, tag::ROTATION | tag::GOB_ROTATION) {
-        return Quat::from_array(acc).slerp(Quat::from_array(v), s).to_array();
-    }
-    std::array::from_fn(|i| acc[i] + (v[i] - acc[i]) * s)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,8 +175,8 @@ mod tests {
     /// The tree's weighted mean: a lone clip is itself whatever its weight; the fade moves between two.
     #[test]
     fn channels_blend_by_weight() {
-        let v = blend_value(tag::BIRTH_RATE, [10.0, 0.0, 0.0, 0.0], [0.0; 4], 0.75, 0.25);
-        assert!((v[0] - 7.5).abs() < 1e-5);
+        let v = accumulate_weighted_float(10.0, 0.75, 0.0, 0.25);
+        assert!((v - 7.5).abs() < 1e-5);
     }
 
     /// A rotation's channel is blended as a rotation (`Quaternion::Slerp` 0x004CBC10): halfway from no turn to a quarter
@@ -200,7 +197,11 @@ mod tests {
         for i in 0..4 {
             assert!((half[i] - eighth[i]).abs() < NEAR, "{half:?} against {eighth:?}");
         }
-        let blended = blend_value(tag::GOB_ROTATION, none, quarter, 1.0, 1.0);
+        let both = [
+            (Some(none), 1.0, Sampling::Normal),
+            (Some(quarter), 1.0, Sampling::Normal),
+        ];
+        let blended = channel_value(tag::GOB_ROTATION, none, &both);
         for i in 0..4 {
             assert!((blended[i] - eighth[i]).abs() < NEAR, "{blended:?}");
         }
@@ -226,20 +227,20 @@ mod tests {
     /// (accum W + v w) / (W + w).
     #[test]
     fn accumulate_weighted_float_0x00810e30_gives_the_weighted_mean() {
-        let v = blend_value(tag::BIRTH_RATE, [2.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0], 1.0, 2.0);
-        assert!((v[0] - (2.0 * 1.0 + 8.0 * 2.0) / 3.0).abs() < MEAN_NEAR, "{v:?}");
-        let v = blend_value(tag::BIRTH_RATE, [-4.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0], 3.0, 2.0);
-        assert!((v[0] - 0.0).abs() < MEAN_NEAR, "{v:?}");
+        let v = accumulate_weighted_float(2.0, 1.0, 8.0, 2.0);
+        assert!((v - (2.0 * 1.0 + 8.0 * 2.0) / 3.0).abs() < MEAN_NEAR, "{v}");
+        let v = accumulate_weighted_float(-4.0, 3.0, 6.0, 2.0);
+        assert!((v - 0.0).abs() < MEAN_NEAR, "{v}");
     }
 
     /// AccumulateWeightedFloat (0x00810E30): equal weights blend to the midpoint; a weight three times the total so far
     /// lands three quarters of the way.
     #[test]
     fn accumulate_weighted_float_0x00810e30_moves_by_the_weights_share() {
-        let half = blend_value(tag::BIRTH_RATE, [2.0, 0.0, 0.0, 0.0], [6.0, 0.0, 0.0, 0.0], 0.5, 0.5);
-        assert!((half[0] - 4.0).abs() < MEAN_NEAR, "{half:?}");
-        let most = blend_value(tag::BIRTH_RATE, [0.0, 0.0, 0.0, 0.0], [8.0, 0.0, 0.0, 0.0], 1.0, 3.0);
-        assert!((most[0] - 6.0).abs() < MEAN_NEAR, "{most:?}");
+        let half = accumulate_weighted_float(2.0, 0.5, 6.0, 0.5);
+        assert!((half - 4.0).abs() < MEAN_NEAR, "{half}");
+        let most = accumulate_weighted_float(0.0, 1.0, 8.0, 3.0);
+        assert!((most - 6.0).abs() < MEAN_NEAR, "{most}");
     }
 
     /// AccumulateWeightedFloat (0x00810E30) grows the total by the weight (0x00810E52): blended in turn, the running total
@@ -247,12 +248,12 @@ mod tests {
     #[test]
     fn accumulate_weighted_float_0x00810e30_in_turn_gives_the_mean_of_them_all() {
         let blend_all = |values: &[(f32, f32)]| {
-            let (mut acc, mut total) = ([0.0; 4], 0.0);
+            let (mut acc, mut total) = (0.0, 0.0);
             for &(v, w) in values {
-                acc = blend_value(tag::BIRTH_RATE, acc, [v, 0.0, 0.0, 0.0], total, w);
+                acc = accumulate_weighted_float(acc, total, v, w);
                 total += w;
             }
-            acc[0]
+            acc
         };
         let values = [(1.0, 1.0), (4.0, 2.0), (10.0, 0.5)];
         let mean = (1.0 * 1.0 + 4.0 * 2.0 + 10.0 * 0.5) / 3.5;
@@ -265,7 +266,11 @@ mod tests {
     /// mix.
     #[test]
     fn accumulate_weighted_float_0x00810e30_blends_each_lane_alone() {
-        let v = blend_value(tag::BIRTH_RATE, [0.0, 10.0, -2.0, 1.0], [4.0, 10.0, 2.0, 0.0], 1.0, 1.0);
+        let active = [
+            (Some([0.0, 10.0, -2.0, 1.0]), 1.0, Sampling::Normal),
+            (Some([4.0, 10.0, 2.0, 0.0]), 1.0, Sampling::Normal),
+        ];
+        let v = channel_value(tag::BIRTH_RATE, [0.0; 4], &active);
         let want = [2.0, 10.0, 0.0, 0.5];
         for i in 0..4 {
             assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
@@ -276,16 +281,8 @@ mod tests {
     /// accumulated one held.
     #[test]
     fn accumulate_weighted_float_0x00810e30_with_no_weight_yet_gives_the_value() {
-        let v = blend_value(
-            tag::BIRTH_RATE,
-            [100.0, -7.0, 3.0, 0.0],
-            [5.0, 1.0, 2.0, 3.0],
-            0.0,
-            0.25,
-        );
-        let want = [5.0, 1.0, 2.0, 3.0];
-        for i in 0..4 {
-            assert!((v[i] - want[i]).abs() < MEAN_NEAR, "{v:?}");
+        for (acc, v) in [(100.0, 5.0), (-7.0, 1.0), (3.0, 2.0)] {
+            assert!((accumulate_weighted_float(acc, 0.0, v, 0.25) - v).abs() < MEAN_NEAR);
         }
     }
 
@@ -566,10 +563,10 @@ mod tests {
     /// rotation controller drops such an entry before the step, so this is the tree's step of a rotation channel.
     #[test]
     fn accumulate_weighted_rotation_0x00811130_at_weight_0_changes_nothing() {
-        let v = blend_value(tag::ROTATION, turn(0.4).to_array(), turn(2.5).to_array(), 1.0, 0.0);
-        assert!(same_turn(Quat::from_array(v), turn(0.4)), "{v:?}");
-        let v = blend_value(tag::ROTATION, turn(0.2).to_array(), turn(1.5).to_array(), 0.25, 0.0);
-        assert!(same_turn(Quat::from_array(v), turn(0.2)), "{v:?}");
+        let v = accumulate_weighted_rotation(turn(0.4), &mut 1.0, turn(2.5), 0.0);
+        assert!(same_turn(v, turn(0.4)), "{v:?}");
+        let v = accumulate_weighted_rotation(turn(0.2), &mut 0.25, turn(1.5), 0.0);
+        assert!(same_turn(v, turn(0.2)), "{v:?}");
     }
 
     /// Each additive entry above 0 turns the rotation on its left by its key from no turn by its weight, after the
