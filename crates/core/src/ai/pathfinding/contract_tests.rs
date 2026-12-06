@@ -16,7 +16,7 @@
 //! A sentence's subject is one of these, the module that holds the rule as the exe names it:
 //!
 //! - the walk grid: `Pathfinding::Grid` and `Pathfinding::World`'s cell tests and stamps (grid.rs, is_free.rs,
-//!   patch_stamp.rs, area_effect_marks.rs, area_grids.rs, stopwatch.rs, ai/grid_cell.rs);
+//!   patch_stamp.rs, area_effect_marks.rs, area_grids.rs, stopwatch.rs);
 //! - the map abstraction: `Pathfinding::MapAbstraction` (map_abstraction.rs);
 //! - the search environment: `Pathfinding::SearchEnvironment`'s three variants (search_environment.rs);
 //! - the pathfinder: `Pathfinding::Pathfinder`, its searches, its driver and its smoothing (pathfinder.rs,
