@@ -252,12 +252,12 @@ pub fn approach_run(
         {
             return fail(host, object, crate::game::combat::attack::turn_toward::TURN_DISABLED);
         }
-        // Slot 33 (InMeleeReach) is asked at the first run, and on later runs only of a target that is no creature
-        // (0x007AA893); a creature's approach ends by the band of its place alone (the move update's WithinBand of the
-        // place, 0x007A9130). InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each
+        // Slot 33 (InMeleeReach) is asked at the first run alone of a creature (0x007AA749; the later runs ask it only of a
+        // target that is no creature, 0x007AA893, whose approach is the walk to its spot: `step::attack`'s start); a
+        // creature's approach ends by the band of its place (the move update's WithinBand of the place, 0x007A9130). InMeleeReach is only the early way out (0x007AA749 on the first run, 0x007AA8CF before each
         // re-path): a wolf's place (0.6 of its `MeleeRingOffset` 0.4 in the stand radius) lies outside InMeleeReach by
         // design, and the swing's InStrikingReach, a metre wider, lets the blow land from there (DAOLib dev/TURN_BASED.md).
-        let in_reach = crate::game::approach::reach_asked(f.game.world, step.approach.begun, target)
+        let in_reach = !step.approach.begun
             && crate::game::combat::melee_ring::in_melee_reach(f.game.world, f.game.tables(), object, target, place);
         let arrived = in_reach || crate::game::combat::melee_ring::on_place(here.xy(), place);
         (arrived, place, first_run && !in_reach)

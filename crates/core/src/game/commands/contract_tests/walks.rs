@@ -426,6 +426,27 @@ fn walking_to_placeable(command: impl Fn(u32) -> CommandData) -> (World, u32, u3
     (w, c, p, host, grid, now)
 }
 
+/// When a creature's melee attack is at an object that is no creature (an attackable placeable), it shall walk to the
+/// object's spot as a use does, drawing its weapons, and then prepare its blow; it does not fail for want of a ring.
+/// [`CSSubActionHandler::ApproachMelee` 0x007AA560: a ring place only of a creature (`GetCreature`), else the target's
+/// slot 0x98 (`CCPlaceable::MeleeRingSpot` 0x0074F240); `Commands::AttackStart` 0x00742FD0: sub-action 4 with int 2 1, then
+/// sub-action 50]
+#[test]
+fn a_melee_attack_at_a_placeable_walks_to_its_spot() {
+    let attack = |t: u32| CommandData {
+        kind: crate::game::commands::ATTACK,
+        objects: vec![t],
+        ..CommandData::default()
+    };
+    let (w, c, p, _, _, _) = walking_to_placeable(attack);
+    let walk = use_walk(&w, c).expect("the walk to the spot");
+    assert_eq!((walk.target, walk.mode, walk.spot.xy()), (p, 1, Vec2::new(2.0, 0.0)));
+    assert!(matches!(
+        steps(&w, c)[..],
+        [SubAction::ApproachMelee(_), SubAction::AttackPrepare(order)] if order.target == p
+    ));
+}
+
 /// [`walking_to_placeable`] for a use.
 fn use_walking() -> (World, u32, u32, Bare, WalkGrid, f32) {
     walking_to_placeable(|t| use_of(t, 0.0))

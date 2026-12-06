@@ -196,16 +196,6 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
     in_melee_reach(place.position, here, spot)
 }
 
-/// Whether ApproachMelee asks slot 33 (InMeleeReach, 0x006A3D00) of the walker on this run (0x007AA200..0x007AA8A0): at the first
-/// run for any target; on a later run only for a target that is no creature and whose +0x24 object's byte +0x638 is not 1
-/// (the placeable that is no door, as [`in_melee_reach`]); a creature's later runs end by the band of its ring place alone.
-pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
-    !begun
-        || world.get(target).is_some_and(|o| {
-            o.kind != ObjectType::Creature && !crate::world::objects::door::is_door(world, None, target)
-        })
-}
-
 /// The milliseconds between `ApproachMelee`'s re-asks of a use spot (its int 3, `PUSH 0x5dc` at 0x007AA71D, 0x007AA846,
 /// 0x007AA8F6 and 0x007AA92D).
 pub const USE_SPOT_RENEW_MS: i32 = 1500;
@@ -1856,7 +1846,7 @@ mod approach_tests {
     /// ends by the band alone; for any other placeable the walker within 1.0 of its centre, or no farther than the spot, has arrived.
     #[test]
     fn a_use_arrives_by_in_melee_reach_unless_the_placeable_is_a_door() {
-        use crate::game::approach::{reach_asked, use_arrived};
+        use crate::game::approach::use_arrived;
         use crate::world::state::object::ObjectType;
         let (mut w, area) = crate::test_support::world();
         let chest = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::new(0.0, 0.0, 0.0));
@@ -1875,13 +1865,10 @@ mod approach_tests {
         /// Fixture: a walker 2 m above the chest.
         const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 2.0);
         assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
-        assert!(reach_asked(&w, true, chest));
         if let Some(h) = w.placeable_mut(chest) {
             h.base_type = Some(1);
         }
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));
-        assert!(!reach_asked(&w, true, chest));
-        assert!(reach_asked(&w, false, chest), "the first run always asks");
     }
 
     /// `ApproachMelee` (0x007AA560) at 0x007AA89A..0x007AA89E: a later run asks slot 33 only of a target whose placeable cast

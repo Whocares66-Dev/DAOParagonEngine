@@ -71,6 +71,19 @@ pub struct ApproachMelee {
     pub walk: Walk,
 }
 
+/// The approach of a melee attack or a melee use at `target` where `target` is no creature (an attackable placeable):
+/// `ApproachMelee` (0x007AA560) asks a ring place only of a creature, and any other target gives the spot its slot 0x98
+/// answers (a placeable's use spot, `CCPlaceable::MeleeRingSpot` 0x0074F240; another object's own place, 0x0069A0E0), so
+/// it is this walk ([`approach`](fn@approach)), as `Commands::AttackStart` (0x00742FD0) and `UseAbilityStart` (0x00743F50)
+/// put sub-action 4 on the list for either. None for a creature target, whose ring place the attack's or the use's own
+/// approach asks.
+pub(super) fn melee_approach_at_object(world: &World, target: u32, timeout: Option<f32>, mode: i32) -> Option<Entry> {
+    world
+        .get(target)
+        .filter(|t| t.kind != ObjectType::Creature)
+        .map(|_| Entry::giving_way(SubAction::ApproachMelee(ApproachMelee::new(target, timeout, mode))))
+}
+
 impl ApproachMelee {
     /// A walk to `target`'s use spot, its first run not yet made.
     pub fn new(target: u32, timeout: Option<f32>, mode: i32) -> Self {

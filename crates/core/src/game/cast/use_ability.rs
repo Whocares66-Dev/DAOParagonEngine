@@ -707,7 +707,7 @@ impl Casting {
                 return self.end(host, object, NO_SPACE);
             };
             let arrived = melee_ring::on_place(here.xy(), place)
-                || (crate::game::approach::reach_asked(game.world, self.approach.begun, target)
+                || (!self.approach.begun
                     && melee_ring::in_melee_reach(game.world, game.tables(), object, target, place));
             (arrived, place)
         } else if let Some(reach) = self.reach {

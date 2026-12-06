@@ -8,16 +8,21 @@
 //! attack did not succeed with its pause ([`attack_end`]).
 
 use crate::game::approach;
-use crate::game::carry_out::step::{CommandHost, StepCx, stand};
+use crate::game::carry_out::step::{CommandHost, StepCx, stand, use_object};
 use crate::game::carry_out::sub_actions::{Answer, Entry, SubAction};
 use crate::game::combat::attack::reach;
 use crate::game::commands::CommandData;
 use crate::game::swing::carry_out::{approach_run, attack_steps, prepare_run, strike_run, turn_run};
 use crate::scripting::delivery;
 
+/// The weapon-state mode `Commands::AttackStart` (0x00742FD0) gives its melee approach (`SetInteger(2, 1)` on sub-action
+/// 4's data): the weapons drawn over the legs on the walk's first run (`SetWeaponState` 0x007A4F90, any mode but 0 and 2).
+const ATTACK_APPROACH_DRAWS: i32 = 1;
+
 /// `Commands::AttackStart` (0x00742FD0) for the creature's command: the approach and the preparation put on its list
 /// ([`attack_steps`]); none for a target id naming no object, so the command, with no step, ends with success at its
-/// next step. The approach's timeout is the command's float 5.
+/// next step. The approach's timeout is the command's float 5. A melee approach at a target that is no creature is the
+/// walk to its spot ([`use_object::melee_approach_at_object`]), not a ring place.
 pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
     let object = cx.object;
     let target = command
@@ -29,7 +34,13 @@ pub(super) fn attack_start(cx: &mut StepCx<'_, '_>, command: &CommandData) {
     else {
         return;
     };
-    let steps = attack_steps(order, approach::approach_timeout(command), cx.now);
+    let timeout = approach::approach_timeout(command);
+    let mut steps = attack_steps(order, timeout, cx.now);
+    if order.ranged.is_none()
+        && let Some(walk) = use_object::melee_approach_at_object(cx.game.world, target, timeout, ATTACK_APPROACH_DRAWS)
+    {
+        steps[0] = walk;
+    }
     if let Some(o) = cx.game.world.orders_mut(object) {
         for step in steps {
             o.sub_actions.push(step);

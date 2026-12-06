@@ -9,8 +9,8 @@
 //! puts the conjure and the use behind it ([`run`]); a projectile launched goes to the host to fly; at the end of a use
 //! that did not succeed, the body is handed back ([`use_end`]).
 
-use crate::game::carry_out::step::{CommandHost, StepCx};
-use crate::game::carry_out::sub_actions::Answer;
+use crate::game::carry_out::step::{CommandHost, StepCx, use_object};
+use crate::game::carry_out::sub_actions::{Answer, SubAction};
 use crate::game::cast::use_ability::{Casting, UseAbility, UseStep};
 use crate::game::commands::CommandData;
 use crate::game::effects::projectiles;
@@ -25,8 +25,26 @@ pub(super) fn use_start<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N
         casting = Casting::begin(game, caster, object, command);
     });
     let Some(casting) = casting else { return };
+    // A melee use's approach at a target that is no creature is the walk to its spot, int 2 the use's stance (`0x00742F20`:
+    // 0 leaves the weapons, 1 draws, 2 sheathes) and float 5 the command's.
+    let mode = match casting.stance {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    };
+    let at_object = casting
+        .melee
+        .then(|| use_object::melee_approach_at_object(cx.game.world, casting.target, casting.approach.timeout, mode))
+        .flatten();
+    let mut steps = UseAbility::started(casting);
+    if let Some(walk) = at_object
+        && let Some(first) = steps.first_mut()
+        && matches!(&first.action, SubAction::Use(u) if u.step == UseStep::Approach)
+    {
+        *first = walk;
+    }
     if let Some(o) = cx.game.world.orders_mut(object) {
-        for step in UseAbility::started(casting) {
+        for step in steps {
             o.sub_actions.push(step);
         }
     }
