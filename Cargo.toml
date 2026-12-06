@@ -29,6 +29,36 @@ all = { level = "warn", priority = -1 }
 # A Bevy system takes its world as parameters, and a query's tuple types are long by nature.
 too_many_arguments = "allow"
 type_complexity = "allow"
+# Beyond `all`, from pedantic and nursery: needless work, needless signatures, and the plainer form of the same code.
+# Left off on purpose: the casts (the exe's truncations and widenings are ported as they are), suboptimal_flops
+# (mul_add changes the exe's float results), float_cmp (the exe compares exactly), doc_markdown (the docs cite the
+# exe's names), unreadable_literal (the exe's constants are written as the exe writes them), and
+# needless_pass_by_value, which has no setting to spare a Bevy system's parameters (Res, Query, Commands) taken by
+# value as Bevy's convention is.
+cloned_instead_of_copied = "warn"
+comparison_to_empty = "warn"
+derive_partial_eq_without_eq = "warn"
+explicit_into_iter_loop = "warn"
+explicit_iter_loop = "warn"
+if_not_else = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+items_after_statements = "warn"
+manual_let_else = "warn"
+manual_string_new = "warn"
+map_unwrap_or = "warn"
+needless_pass_by_ref_mut = "warn"
+redundant_clone = "warn"
+redundant_closure_for_method_calls = "warn"
+redundant_else = "warn"
+ref_option = "warn"
+semicolon_if_nothing_returned = "warn"
+single_match_else = "warn"
+trivially_copy_pass_by_ref = "warn"
+unnecessary_wraps = "warn"
+unnested_or_patterns = "warn"
+unused_self = "warn"
+use_self = "warn"
 
 # Bevy is slow unoptimised; our own code stays debuggable.
 [profile.dev.package."*"]
