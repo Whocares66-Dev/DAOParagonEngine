@@ -1,10 +1,9 @@
 //! The movement and animation half of `Commands::EndShared` (0x00746900) and the rules around it, as plain data (#392; the
 //! specs endshared-movement.md and movement-batch.md of the movement batch, each fact checked twice in the exe).
 //!
-//! - **The controller's states** (`MovementController` +0xF0: 0 idle, 1 walk, 2 run, 3 stopping, 4 turning in place):
-//!   [`request_stop`] (`RequestStop` 0x00A63AC0) and the tail of the controller's update ([`update_tail`], 0x00A644E0): in
-//!   state 3 or 4 the speed is 0 at the next update, with no ramp, and `FollowPath` is not called; state 3 leaves when the
-//!   animation controller's mode is out of start, stop and turn.
+//! - **The controller's end** ([`end_controller`]): the command type's own end on the movement controller, then the
+//!   shared end's stop unless the keys drive it (the controller's states and update are
+//!   [`crate::ai::movement::movement_controller::MovementController`]'s).
 //! - **The loaded shot** ([`LoadedShots`], the creature's projectile queue at +0x158 and the look-at's byte +0x0E): set at
 //!   the animation event "Projectile Load" (0x006B6F60), cleared at the launch (0x006AFA40) and at the command's end
 //!   (`ReleaseLookAtAndProjectiles` 0x00745D70), which lets go the first half of what is queued.
@@ -13,39 +12,12 @@
 
 use crate::world::World;
 
-/// `MovementController::RequestStop` (0x00A63AC0): a walk or a run (1, 2) goes to stopping (3), a standing turn (4) to idle (0),
-/// anything else stays. It touches nothing but the state (the path is left; `SelectPrimaryPath` only reselects).
-pub fn request_stop(state: i32) -> i32 {
-    match state {
-        1 | 2 => 3,
-        4 => 0,
-        s => s,
-    }
-}
-
-/// What a command's end does to a creature's movement controller (`EndShared` 0x00746A0C-0x00746A4C): the stop is asked unless
-/// the keys drive it (`+0xF4`, creature +0xB24), the move target (+0xD0, +0xF7, +0xC0..+0xC8, +0xF8) is dropped in the same
-/// branch, and `SelectPrimaryPath` (0x00A632C0) runs always.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EndMovement {
-    /// `RequestStop` and the move target cleared (`!driven`).
-    pub stop: bool,
-    /// `mc.current_path = mc.primary_path`: the next walk is searched on the primary path object.
-    pub select_primary_path: bool,
-}
-
-pub fn end_movement(driven: bool) -> EndMovement {
-    EndMovement {
-        stop: !driven,
-        select_primary_path: true,
-    }
-}
-
 /// A creature's command ends on its movement controller: the type's own end first, a move that did not succeed dropping
 /// its walk (`Commands::MoveToLocationEnd` 0x00746D60 and its kin, [`MovementController::drop_walk`] where `drop_walk`) or a
 /// turn zeroing its facing (`Commands::TurnEnd` 0x00746E10, [`MovementController::turn_end`] where `turn_end`), then the
-/// shared end's stop unless the keys drive it ([`end_movement`]: [`MovementController::stop_movement`] and the move target
-/// dropped). The state 0 either leaves clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for
+/// shared end's stop unless the keys drive it (`EndShared` 0x00746A0C-0x00746A4C: `+0xF4`, creature +0xB24;
+/// [`MovementController::stop_movement`] and the move target, +0xD0, +0xF7, +0xC0..+0xC8, +0xF8, dropped in the same branch;
+/// `SelectPrimaryPath` 0x00A632C0 runs always, `mc.current_path = mc.primary_path`). The state 0 either leaves clears the drive where it changes the state (`SetState` 0x00A63800 does nothing for
 /// a state already 0), so the shared end after it stops, and finding the state 0 asks no stop clip: a walk cleared
 /// mid-way stands where it is, with no stop clip's slide.
 ///
@@ -63,42 +35,10 @@ pub fn end_controller<N>(
     if turn_end {
         controller.turn_end();
     }
-    if end_movement(controller.driven).stop {
+    if !controller.driven {
         controller.stop_movement(true);
         controller.move_target = None;
     }
-}
-
-/// What the controller's update (`MovementController::Update` 0x00A644E0) does about its state before the animation
-/// controller runs: in state 3 or 4 it turns toward the stored facing and writes the current speed 0 at once (0x00A64565..67),
-/// and neither `StepPosition` (driven) nor `FollowPath` runs; in states 1 and 2 it steps (the eased speed, `UpdateSpeed` 0x00A635D0).
-pub fn steps_along_path(state: i32) -> bool {
-    !matches!(state, 3 | 4)
-}
-
-/// The current speed the update leaves: 0 in state 3 or 4, else the speed it had.
-pub fn speed_after_update(state: i32, speed: f32) -> f32 {
-    if steps_along_path(state) { speed } else { 0.0 }
-}
-
-/// The animation controller's modes (`MovementAnimController` +0x54): bits 0x1C are start (4), stop (8) and turn (0x10).
-pub const MODE_START_STOP_TURN: u32 = 0x1C;
-
-/// The state after the update's tail (0x00A644E0): state 3 goes to 0 when there is no animation controller, or its motion-busy
-/// gate (+0x74) is clear (addr-lib-agent's second read), or its mode is out of start, stop and turn (`SetState(0)`, the
-/// desired facing set); else it stays in 3. State 4 is left by [`turn_done`].
-pub fn update_tail(state: i32, anim_controller: bool, mode: u32) -> i32 {
-    if state == 3 && (!anim_controller || mode & MODE_START_STOP_TURN == 0) {
-        0
-    } else {
-        state
-    }
-}
-
-/// State 4's tail: the turn is over when the creature's facing is within the angle of the stored one (`AngleBetween` >=
-/// 0.999999 means the turn goes on) and no gob clip is held by the animation controller's base (+0xC0).
-pub fn turn_done(angle_between: f32, holds_gob_clip: bool) -> bool {
-    angle_between < 0.999_999 && !holds_gob_clip
 }
 
 /// The loaded shot of a shooter: its queue of projectiles made at "Projectile Load" and not yet launched (the object's list at
@@ -189,18 +129,8 @@ impl LoadedShots {
 
 /// How many of `size` queued ids the release pops: `if size != 0 { do { pop; i += 1 } while i < size }` with the size read
 /// anew each pass, so ceil(size / 2).
-pub fn release_count(size: usize) -> usize {
-    let (mut i, mut left) = (0, size);
-    if left != 0 {
-        loop {
-            left -= 1;
-            i += 1;
-            if i >= left {
-                break;
-            }
-        }
-    }
-    i
+fn release_count(size: usize) -> usize {
+    size.div_ceil(2)
 }
 
 /// What EndShared asks of the host for a creature whose command ended (one of its [`CommandEnds`]).

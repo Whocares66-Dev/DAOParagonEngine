@@ -674,7 +674,7 @@ impl<N> MovementController<N> {
 
     /// Whether the stop is over (`MovementController::Update` 0x00A644E0, state 3, 0x00A64575..0x00A6458D), after the anim
     /// controller's update: in state 3 with the byte +0x74 clear (`drawn`, 0x00A64580), or the anim controller's mode (+0x54)
-    /// out of its start, stop and turn ([`crate::game::end_shared::MODE_START_STOP_TURN`], `TEST [EAX+0x54], 0x1C` at 0x00A64589:
+    /// out of its start, stop and turn (the bits 0x1C: start 4, stop 8, turn 0x10; `TEST [EAX+0x54], 0x1C` at 0x00A64589:
     /// `transition_held` false: its mode holds the clip it plays). The caller
     /// then ends it ([`Self::end_stop`]); a creature not drawn ends its stop at once, its stop clip held or not.
     pub fn stop_over(&self, drawn: bool, transition_held: bool) -> bool {
