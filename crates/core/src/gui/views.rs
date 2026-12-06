@@ -1667,48 +1667,12 @@ mod tests {
         }
     }
 
-    /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, destroys every
-    /// attribute (~DragData 0x0060E6C0): nothing of one drag outlives it, so the next drag's fields read as the constructor
-    /// leaves them (0x0060DD80).
+    /// Deleting a DragData through its second base (0x0060E690) or its third (0x0060E6A0), both to 0x0060E820, or through
+    /// its interface's thunk 0x0060E6B0, destroys every attribute and its SmartObject base (~DragData 0x0060E6C0, 0x005C5B30):
+    /// nothing of one drag outlives it, so the next drag's fields read as the constructor leaves them (0x0060DD80), however
+    /// many drags came before.
     #[test]
     fn a_deleted_drag_leaves_no_field_to_the_next() {
-        let strings = [
-            "DragImage",
-            "ItemTag",
-            "RefTemplate",
-            "DragSource",
-            "OnPickupCallback",
-            "OnValidDropCallback",
-            "OnInvalidDropCallback",
-            "DragAbortAttribute",
-        ];
-        let numbers = [
-            "AbilityID",
-            "ObjectID",
-            "StackSize",
-            "InfiniteStock",
-            "OwnedByStore",
-            "OwnedByBook",
-            "OwnedByInventory",
-            "OwnedByQuickbar",
-            "Indestructible",
-        ];
-        for _drag in 0..2 {
-            for field in strings {
-                assert_eq!(super::drag_data_default(field), Some(""), "{field}");
-            }
-            for field in numbers {
-                assert_eq!(super::drag_data_default(field), Some("0"), "{field}");
-            }
-        }
-    }
-
-    /// Destroying a DragData (`~DragData` 0x0060E6C0, which ends its 17 attributes and its SmartObject base 0x005C5B30,
-    /// through `scalar_deleting_destructor` 0x0060E820, also reached through its interface's thunk 0x0060E6B0) ends the
-    /// whole object: no field a drag set outlives it, so every field of the next one reads as the constructor
-    /// 0x0060DD80 leaves it, however many drags came before.
-    #[test]
-    fn a_destroyed_drag_data_leaves_no_field_behind() {
         let strings = [
             "DragImage",
             "ItemTag",
@@ -3419,160 +3383,103 @@ mod tests {
         assert!(!v.import_item_issues);
     }
 
-    /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520): six
-    /// significant digits, no padding, whole numbers bare, an exponent only far from one.
+    /// A float attribute reads as the engine's `stringstream << float` writes it (String::FromFloat 0x00458520), as
+    /// `Attribute<float>::GetTextInto` (0x005E60E0) and `Attribute<float, CustomStorage>::GetTextInto` (0x0073B340) write
+    /// it: six significant digits, no padding or trailing zeros, whole numbers bare, plain from 1e-4 up to 1e6, and
+    /// outside that an exponent of a sign and three digits (`__cftoe2_l` 0x008EEA64). The six-digit rounding decides the
+    /// style (999999.7 rounds to 1.00000e6, so it takes the exponent). Zero is "0" and negative zero keeps its sign.
     #[test]
     fn a_float_attribute_reads_as_the_engines_stream_writes_it() {
-        assert_eq!(number(0.0), "0");
-        assert_eq!(number(100.0), "100");
+        for (value, text) in [
+            (0.0, "0"),
+            (-0.0, "-0"),
+            (100.0, "100"),
+            (-2.5, "-2.5"),
+            (33.333332, "33.3333"),
+            (0.1, "0.1"),
+            (123456.0, "123456"),
+            (0.0001, "0.0001"),
+            (1_000_000.0, "1e+006"),
+            (0.00001, "1e-005"),
+            (1_234_567.0, "1.23457e+006"),
+            (-2.5e-7, "-2.5e-007"),
+            (1.0e20, "1e+020"),
+            (999_999.7, "1e+006"),
+            (0.5, "0.5"),
+            (12.0, "12"),
+            (-7.25, "-7.25"),
+            (123_456.79, "123457"),
+            (99_999.95, "100000"),
+            (0.000_123_45, "0.00012345"),
+            (2_500_000.0, "2.5e+006"),
+            (1.5e-5, "1.5e-005"),
+            (-3.0e-10, "-3e-010"),
+            (3.0, "3"),
+            (-0.75, "-0.75"),
+            (654_321.0, "654321"),
+            (0.0002, "0.0002"),
+            (7_000_000.0, "7e+006"),
+            (2.0e-6, "2e-006"),
+            (-4.5e12, "-4.5e+012"),
+        ] {
+            assert_eq!(number(value), text, "{value:e}");
+        }
+    }
+
+    /// 0x005E60E0, 0x0073B340 (after Get 0x007359F0) and `GetText` 0x0073B370 store the getter's value as a float (FSTP
+    /// float at 0x005E60E7, 0x0073B347, 0x0073B3CD) before FromFloat formats it, so the text is the six-digit rounding of
+    /// the f32, not of a wider value.
+    #[test]
+    fn get_text_formats_the_value_as_an_f32() {
+        for (value, text) in [
+            (0.1, "0.1"),
+            (0.3, "0.3"),
+            (1.0 / 3.0, "0.333333"),
+            (16_777_217.0, "1.67772e+007"),
+            (2.0 / 3.0, "0.666667"),
+            (0.7, "0.7"),
+            (1.1, "1.1"),
+            (100_000_001.0, "1e+008"),
+            (1.0 / 7.0, "0.142857"),
+            (0.9, "0.9"),
+            (2.2, "2.2"),
+            (33_554_433.0, "3.35544e+007"),
+        ] {
+            assert_eq!(number(value), text, "{value:e}");
+        }
+    }
+
+    /// A non-finite float is written as the CRT writes it (0x009071FF), by 0x005E60E0, 0x0073B340 and 0x0073B370: `1.#INF`
+    /// with its sign, `1.#QNAN`, `1.#SNAN` with their signs, and `-1.#IND` for the sign-set default NaN alone.
+    #[test]
+    fn get_text_writes_the_crt_text_for_a_non_finite_value() {
+        assert_eq!(number(f32::INFINITY), "1.#INF");
+        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
+        for (bits, text) in [
+            (0xFFC0_0000, "-1.#IND"),
+            (0x7FC0_0000, "1.#QNAN"),
+            (0xFFC0_0001, "-1.#QNAN"),
+            (0x7FC0_0001, "1.#QNAN"),
+            (0xFFC0_0002, "-1.#QNAN"),
+            (0x7F80_0001, "1.#SNAN"),
+            (0x7F80_0002, "1.#SNAN"),
+            (0xFF80_0001, "-1.#SNAN"),
+        ] {
+            assert_eq!(number(f32::from_bits(bits)), text, "{bits:#010x}");
+        }
+    }
+
+    /// `Attribute<float>::GetText` (0x005E6110) and `Attribute<float, CustomStorage>::GetText` (0x0073B370) build their
+    /// string empty (0x005E6151, 0x0073B3B1) before FromFloat fills it, so the text is the number alone, and asking again
+    /// gives the same text, never the old text with more appended.
+    #[test]
+    fn get_text_returns_only_the_floats_text() {
+        for value in [100.0, -2.5, 1.0, 4.5, -12.0, 0.25] {
+            let first = number(value);
+            assert_eq!(number(value), first, "{value}");
+        }
         assert_eq!(number(-2.5), "-2.5");
-        assert_eq!(number(33.333332), "33.3333");
-        assert_eq!(number(0.1), "0.1");
-        assert_eq!(number(123456.0), "123456");
-        assert_eq!(number(0.0001), "0.0001");
-    }
-
-    /// `Attribute<float>::GetTextInto` (0x005E60E0) writes String::FromFloat's text: plain from 1e-4 up to 1e6, and
-    /// outside that an exponent of a sign and three digits (`__cftoe2_l` 0x008EEA64). The six-digit rounding decides
-    /// the style.
-    #[test]
-    fn get_text_into_0x005e60e0_writes_an_exponent_only_outside_1e_4_to_1e6() {
-        assert_eq!(number(0.0001), "0.0001");
-        assert_eq!(number(123456.0), "123456");
-        assert_eq!(number(1_000_000.0), "1e+006");
-        assert_eq!(number(0.00001), "1e-005");
-        assert_eq!(number(1_234_567.0), "1.23457e+006");
-        assert_eq!(number(-2.5e-7), "-2.5e-007");
-        assert_eq!(number(1.0e20), "1e+020");
-        // 999999.6875 rounds to six digits as 1.00000e6, so it is written with the exponent.
-        assert_eq!(number(999_999.7), "1e+006");
-    }
-
-    /// 0x005E60E0 stores the getter's value as a float (FSTP float at 0x005E60E7) before FromFloat formats it, so the
-    /// text is the six-digit rounding of the f32, not of a wider value.
-    #[test]
-    fn get_text_into_0x005e60e0_formats_the_value_as_an_f32() {
-        assert_eq!(number(0.1), "0.1");
-        assert_eq!(number(0.3), "0.3");
-        assert_eq!(number(1.0 / 3.0), "0.333333");
-        assert_eq!(number(16_777_217.0), "1.67772e+007");
-    }
-
-    /// A non-finite float is written as the CRT writes it (0x009071FF): `1.#INF`, `1.#QNAN`, `1.#SNAN`, and `-1.#IND`
-    /// for the sign-set default NaN alone.
-    #[test]
-    fn get_text_into_0x005e60e0_writes_the_crt_text_for_a_non_finite_value() {
-        assert_eq!(number(f32::INFINITY), "1.#INF");
-        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
-        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
-        assert_eq!(number(f32::from_bits(0x7FC0_0000)), "1.#QNAN");
-        assert_eq!(number(f32::from_bits(0xFFC0_0001)), "-1.#QNAN");
-        assert_eq!(number(f32::from_bits(0x7F80_0001)), "1.#SNAN");
-    }
-
-    /// `Attribute<float>::GetText` (0x005E6110) builds its string empty (0x005E6151) before FromFloat fills it, so the
-    /// text is the number alone, and asking again gives the same text, never the old text with more appended.
-    #[test]
-    fn get_text_0x005e6110_returns_only_the_floats_text() {
-        assert_eq!(number(100.0), "100");
-        assert_eq!(number(100.0), "100");
-        let first = number(-2.5);
-        assert_eq!(first, "-2.5");
-        assert_eq!(number(-2.5), first);
-        assert_eq!(number(1.0), "1");
-    }
-
-    /// Zero is written "0", and negative zero keeps its sign: "-0".
-    #[test]
-    fn get_text_into_0x005e60e0_writes_zero_with_its_sign() {
-        assert_eq!(number(0.0), "0");
-        assert_eq!(number(-0.0), "-0");
-    }
-
-    /// `Attribute<float, CustomStorage>::GetTextInto` (0x0073B340) stores Get's (0x007359F0) value as a float (FSTP float
-    /// at 0x0073B347) before `String::FromFloat` (0x00458520) formats it: the text is that of the f32.
-    #[test]
-    fn get_text_into_0x0073b340_formats_the_value_as_an_f32() {
-        assert_eq!(number(2.0 / 3.0), "0.666667");
-        assert_eq!(number(0.7), "0.7");
-        assert_eq!(number(1.1), "1.1");
-        assert_eq!(number(100_000_001.0), "1e+008");
-    }
-
-    /// 0x0073B340's text is FromFloat's (0x00458520): six significant digits, no trailing zeros or point, an exponent of
-    /// a sign and three digits only where the rounded exponent is below -4 or from 6, and zero with its sign.
-    #[test]
-    fn get_text_into_0x0073b340_writes_six_digits_and_an_exponent_only_far_from_one() {
-        assert_eq!(number(0.5), "0.5");
-        assert_eq!(number(12.0), "12");
-        assert_eq!(number(-7.25), "-7.25");
-        assert_eq!(number(123_456.79), "123457");
-        assert_eq!(number(99_999.95), "100000");
-        assert_eq!(number(0.000_123_45), "0.00012345");
-        assert_eq!(number(2_500_000.0), "2.5e+006");
-        assert_eq!(number(1.5e-5), "1.5e-005");
-        assert_eq!(number(-3.0e-10), "-3e-010");
-        assert_eq!(number(0.0), "0");
-        assert_eq!(number(-0.0), "-0");
-    }
-
-    /// 0x0073B340 on a non-finite value gives the CRT's text (0x009071FF): `1.#INF` with its sign, `1.#QNAN`, `1.#SNAN`
-    /// with their signs, and `-1.#IND` for the sign-set default NaN alone.
-    #[test]
-    fn get_text_into_0x0073b340_writes_the_crt_text_for_a_non_finite_value() {
-        assert_eq!(number(f32::INFINITY), "1.#INF");
-        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
-        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
-        assert_eq!(number(f32::from_bits(0x7FC0_0001)), "1.#QNAN");
-        assert_eq!(number(f32::from_bits(0xFF80_0001)), "-1.#SNAN");
-    }
-
-    /// `Attribute<float, CustomStorage>::GetText` (0x0073B370) builds its string empty (0x0073B3B1) before FromFloat
-    /// fills it: the text is the number's alone, and asking again gives the same text, not the old with more after it.
-    #[test]
-    fn get_text_0x0073b370_returns_only_the_floats_text() {
-        let first = number(4.5);
-        assert_eq!(first, "4.5");
-        assert_eq!(number(4.5), first);
-        assert_eq!(number(-12.0), "-12");
-        assert_eq!(number(-12.0), "-12");
-        assert_eq!(number(0.25), "0.25");
-    }
-
-    /// 0x0073B370 stores Get's (0x007359F0) value as a float (FSTP float at 0x0073B3CD) before `String::FromFloat`
-    /// (0x00458520) formats it: the text is that of the f32.
-    #[test]
-    fn get_text_0x0073b370_formats_the_value_as_an_f32() {
-        assert_eq!(number(1.0 / 7.0), "0.142857");
-        assert_eq!(number(0.9), "0.9");
-        assert_eq!(number(2.2), "2.2");
-        assert_eq!(number(33_554_433.0), "3.35544e+007");
-    }
-
-    /// 0x0073B370's text is FromFloat's: six significant digits, no trailing zeros or point, an exponent of a sign and
-    /// three digits only where the rounded exponent is below -4 or from 6, and zero with its sign.
-    #[test]
-    fn get_text_0x0073b370_writes_six_digits_and_an_exponent_only_far_from_one() {
-        assert_eq!(number(3.0), "3");
-        assert_eq!(number(-0.75), "-0.75");
-        assert_eq!(number(654_321.0), "654321");
-        assert_eq!(number(0.0002), "0.0002");
-        assert_eq!(number(7_000_000.0), "7e+006");
-        assert_eq!(number(2.0e-6), "2e-006");
-        assert_eq!(number(-4.5e12), "-4.5e+012");
-        assert_eq!(number(0.0), "0");
-        assert_eq!(number(-0.0), "-0");
-    }
-
-    /// 0x0073B370 on a non-finite value gives the CRT's text (0x009071FF): `1.#INF` with its sign, `1.#QNAN`, `1.#SNAN`
-    /// with their signs, and `-1.#IND` for the sign-set default NaN alone.
-    #[test]
-    fn get_text_0x0073b370_writes_the_crt_text_for_a_non_finite_value() {
-        assert_eq!(number(f32::INFINITY), "1.#INF");
-        assert_eq!(number(f32::NEG_INFINITY), "-1.#INF");
-        assert_eq!(number(f32::from_bits(0xFFC0_0000)), "-1.#IND");
-        assert_eq!(number(f32::from_bits(0xFFC0_0002)), "-1.#QNAN");
-        assert_eq!(number(f32::from_bits(0x7F80_0002)), "1.#SNAN");
+        assert_eq!(number(4.5), "4.5");
     }
 
     /// `CCCreature::RefreshEffectList` 0x006B9470 lists only what `EffectsHolder::GetAbilityEffects` 0x00A64FA0 collects
@@ -3868,19 +3775,13 @@ mod tests {
     }
 
     /// `GUIBookback::GUIBookback` (0x007178B0) makes ShowContents (+0xC0) and ShowBlack (+0xD0) from a zeroed byte
-    /// (0x00717963, 0x00717977): a new bookback has both false.
+    /// (0x00717963, 0x00717977): a new bookback has both false. It makes it a scene through `GUIScene` (0x00A55AC0), which
+    /// starts it not shown: neither the back (0x3B) nor the front (0x3C) is up until a book screen shows them.
     #[test]
-    fn gui_bookback_0x007178b0_starts_with_both_attributes_false() {
-        let b = BookBack::default();
+    fn gui_bookback_0x007178b0_starts_with_both_attributes_false_and_neither_scene_up() {
+        let mut b = BookBack::default();
         assert!(!b.show_contents, "ShowContents false");
         assert!(!b.show_black, "ShowBlack false");
-    }
-
-    /// `GUIBookback::GUIBookback` (0x007178B0) makes it a scene through `GUIScene` (0x00A55AC0), which starts it not
-    /// shown: neither the back (0x3B) nor the front (0x3C) is up until a book screen shows them.
-    #[test]
-    fn gui_bookback_0x007178b0_starts_with_neither_scene_up() {
-        let mut b = BookBack::default();
         assert!(!b.back_up, "scene 0x3B down");
         assert!(!b.front_up, "scene 0x3C down");
         b.book_shown();
@@ -3951,116 +3852,33 @@ mod tests {
     }
 
     /// `GUIBookback`'s scalar deleting destructor (0x00717510, through `~GUIBookback` 0x00717150) destroys only its own
-    /// object's ShowContents (+0xC0) and ShowBlack (+0xD0): a clone's attributes stay as they were.
+    /// object's ShowContents (+0xC0) and ShowBlack (+0xD0); the copy constructor (0x00717240) copies both (0x00717276,
+    /// 0x00717288), set or not, and only reads its const source; `GUIBookback::Clone` (0x007174A0) makes a new object by
+    /// it: the copy carries both attributes as the original holds them, and setting either on one leaves the other as it
+    /// was.
     #[test]
-    fn destroying_a_bookback_leaves_its_clone_as_it_was() {
-        let c = {
-            let b = BookBack {
-                show_contents: true,
-                show_black: true,
-                ..BookBack::default()
-            };
-            #[allow(clippy::clone_on_copy)]
-            b.clone()
-        };
-        assert_eq!((c.show_contents, c.show_black), (true, true));
-        let d = BookBack {
-            show_contents: false,
-            show_black: true,
-            ..BookBack::default()
-        };
-        {
-            #[allow(clippy::clone_on_copy)]
-            let e = d.clone();
-            assert_eq!((e.show_contents, e.show_black), (false, true));
-        }
-        assert_eq!((d.show_contents, d.show_black), (false, true));
-    }
-
-    /// GUIBookback's copy constructor (0x00717240) copies ShowContents (+0xC0, 0x00717276) into the copy, set or not.
-    #[test]
-    fn a_copied_book_backing_keeps_its_show_contents() {
-        for set in [false, true] {
-            let original = BookBack {
-                show_contents: set,
-                ..Default::default()
-            };
-            let copy = original;
-            assert_eq!(copy.show_contents, set);
-        }
-    }
-
-    /// GUIBookback's copy constructor (0x00717240) copies ShowBlack (+0xD0, 0x00717288) into the copy, set or not.
-    #[test]
-    fn a_copied_book_backing_keeps_its_show_black() {
-        for set in [false, true] {
-            let original = BookBack {
-                show_black: set,
-                ..Default::default()
-            };
-            let copy = original;
-            assert_eq!(copy.show_black, set);
-        }
-    }
-
-    /// The copy constructor (0x00717240) only reads its const source: the original keeps both attributes, and changing the
-    /// copy afterwards leaves the original as it was.
-    #[test]
-    fn copying_a_book_backing_leaves_the_original_as_it_was() {
-        let original = BookBack {
-            show_contents: true,
-            show_black: true,
-            ..Default::default()
-        };
-        let mut copy = original;
-        assert!(original.show_contents && original.show_black);
-        copy.show_contents = false;
-        copy.show_black = false;
-        assert!(!copy.show_contents && !copy.show_black);
-        assert!(original.show_contents && original.show_black);
-    }
-
-    /// `GUIBookback::Clone` (0x007174A0, copy constructor 0x00717240): the copy carries both attributes, ShowContents (+0xC0)
-    /// and ShowBlack (+0xD0), as the original holds them.
-    #[test]
-    fn a_cloned_bookback_carries_both_attributes() {
+    fn a_cloned_bookback_carries_both_attributes_and_is_its_own_object() {
         for (contents, black) in [(false, false), (true, false), (false, true), (true, true)] {
-            let b = BookBack {
+            let original = BookBack {
                 show_contents: contents,
                 show_black: black,
                 ..BookBack::default()
             };
             #[allow(clippy::clone_on_copy)]
-            let c = b.clone();
-            assert_eq!((c.show_contents, c.show_black), (contents, black));
+            let mut copy = original.clone();
+            assert_eq!(
+                (copy.show_contents, copy.show_black),
+                (contents, black),
+                "{contents} {black}"
+            );
+            copy.show_contents = !contents;
+            copy.show_black = !black;
+            assert_eq!(
+                (original.show_contents, original.show_black),
+                (contents, black),
+                "{contents} {black}"
+            );
         }
-    }
-
-    /// `GUIBookback::Clone` (0x007174A0) makes a new object: setting either attribute on one leaves the other as it was.
-    #[test]
-    fn a_cloned_bookback_is_its_own_object() {
-        let b = BookBack {
-            show_contents: true,
-            show_black: false,
-            ..BookBack::default()
-        };
-        #[allow(clippy::clone_on_copy)]
-        let mut c = b.clone();
-        c.show_contents = false;
-        c.show_black = true;
-        assert_eq!((c.show_contents, c.show_black), (false, true));
-        assert_eq!((b.show_contents, b.show_black), (true, false));
-        let mut d = BookBack {
-            show_contents: true,
-            show_black: true,
-            ..BookBack::default()
-        };
-        #[allow(clippy::clone_on_copy)]
-        let e = d.clone();
-        d.show_contents = false;
-        d.show_black = false;
-        assert!(!d.show_contents && !d.show_black);
-        assert_eq!((e.show_contents, e.show_black), (true, true));
     }
 
     /// `GUIBookback::SetShowBlack` (0x00716A00) sets ShowBlack (+0xD0) to the value given, whatever it held: on and off,
