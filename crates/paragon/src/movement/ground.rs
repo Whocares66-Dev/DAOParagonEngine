@@ -2390,7 +2390,7 @@ mod tests {
         let (Ok(track), Ok(level)) = (std::env::var("PARAGON_TRACK"), std::env::var("PARAGON_TRACK_LEVEL")) else {
             return;
         };
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let game = std::path::PathBuf::from(crate::GOG_INSTALL);
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
         let ground = Ground::read(&Arc::new(install), &level);
         let samples: Vec<[f32; 4]> =

@@ -1827,7 +1827,7 @@ mod tests {
         };
         let path = daolib_sys::save::find_save(&name).expect("no such save");
         let save = paragon_data::savegame::open(&path).expect("save");
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let game = std::path::PathBuf::from(crate::GOG_INSTALL);
         // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the hero's
         // weapons are an add-in's.
         let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);

@@ -677,14 +677,9 @@ mod tests {
     /// The travel left of a clip at its start is its whole travel, and none past its end; none for no clip or speed.
     #[test]
     fn a_clips_travel_left_shrinks_along_it() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
-        if !game.join("bin_ship").exists() {
+        let Some(game) = crate::test_support::game() else {
             return;
-        }
+        };
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
         let gad = gad(&install, "mh_m.mov_wf_p_lfoot.ani").expect("gad");
         let whole = stop_clip_travel_left(true, 3.0, Some((&gad, 0.0)));

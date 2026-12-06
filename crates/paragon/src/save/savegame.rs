@@ -261,7 +261,7 @@ mod tests {
     #[test]
     fn an_addins_quest_files_with_its_tables() {
         let game = std::env::var_os("PARAGON_GAME").map_or_else(
-            || std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"),
+            || std::path::PathBuf::from(crate::GOG_INSTALL),
             std::path::PathBuf::from,
         );
         let Some(copies) = std::env::var_os("PARAGON_ADDINS")

@@ -219,10 +219,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
 }
 
 fn install() -> Option<(std::path::PathBuf, Arc<daolib_sys::Index>)> {
-    let game = std::env::var_os("PARAGON_GAME")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
-    game.join("bin_ship").exists().then_some(())?;
+    let game = crate::test_support::game()?;
     let index = daolib_sys::Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).ok()?;
     Some((game, Arc::new(index)))
 }

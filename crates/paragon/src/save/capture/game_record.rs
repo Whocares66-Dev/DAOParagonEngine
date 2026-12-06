@@ -455,7 +455,7 @@ mod tests {
     /// its backpack and purse, its plots and what the area held (PARAGON_TEST_SAVE names the save).
     #[test]
     fn a_loaded_save_is_captured_again() {
-        let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
+        let game = std::path::PathBuf::from(crate::GOG_INSTALL);
         let Some(name) = std::env::var("PARAGON_TEST_SAVE")
             .ok()
             .filter(|_| game.join("bin_ship").exists())

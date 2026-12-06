@@ -785,9 +785,7 @@ mod tests {
         };
         let game = std::env::var("PARAGON_GAME")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|_| {
-                std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins")
-            });
+            .unwrap_or_else(|_| std::path::PathBuf::from(crate::GOG_INSTALL));
         // On EQUIP: SetLocalInt(OBJECT_SELF, SEEN, GetPartyPlotFlag(OBJECT_SELF, PLOT, FLAG) + 1).
         let body = vec![
             Op::Const(Value::Int(FLAG)),
