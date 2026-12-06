@@ -45,11 +45,14 @@
 //!   actors, each with its actions on the cutscene's clock and the curves that move them, as the exe's constructors
 //!   keep them.
 //! - [`stage`]: a stage (`.stg`): the places a cutscene's actors are put at and the cameras it cuts to.
+//! - [`campaign`]: a campaign's info (`.cif`): its module script, entry area, script variables, tree of areas and
+//!   packages.
 
 pub mod addins;
 pub mod anb;
 pub mod area;
 pub mod bytes;
+pub mod campaign;
 pub mod clip;
 pub mod conversation;
 pub mod cutscene;

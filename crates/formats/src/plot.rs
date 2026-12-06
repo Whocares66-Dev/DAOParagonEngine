@@ -436,6 +436,30 @@ pub(crate) mod tests {
             self.u32(at, label, offset);
         }
 
+        /// A word appended to the data: its data offset, for a reference to it.
+        pub(crate) fn data_word(&mut self, word: u32) -> u32 {
+            let offset = self.data.len() as u32;
+            self.data.extend_from_slice(&word.to_le_bytes());
+            offset
+        }
+
+        /// A list of `count` structs of a template held in place, appended to the data and the slot pointed at it,
+        /// every byte of each 0: the structs.
+        pub(crate) fn inline_list(&mut self, at: At, label: u32, template: u16, count: u32) -> Vec<At> {
+            let offset = self.data.len() as u32;
+            self.data.extend_from_slice(&count.to_le_bytes());
+            let structs = (0..count).map(|_| self.add(template)).collect();
+            self.u32(at, label, offset);
+            structs
+        }
+
+        /// A generic field's eight bytes: its value's type and flags word, then its value or the value's data offset.
+        pub(crate) fn generic_value(&mut self, at: At, label: u32, type_word: u32, word: u32) {
+            let slot = self.slot(at, label);
+            self.put(slot, &type_word.to_le_bytes());
+            self.put(slot + 4, &word.to_le_bytes());
+        }
+
         /// A generic field by reference holding a struct.
         pub(crate) fn generic(&mut self, at: At, label: u32, to: At) {
             let slot = self.slot(at, label);

@@ -117,6 +117,27 @@ fn a_set_on_an_undeclared_variable_stores_nothing() {
     assert_eq!(stands, [I(3)], "an event: the int stands");
 }
 
+/// When a new game's module has loaded the campaign's variables, a script's SetLocalObject of one of its object
+/// variables shall be kept, and GetLocalObject shall answer OBJECT_INVALID before it. [`ReadFromListField17000`
+/// 0x00704F60 declares singleplayer.cif's kind-4 variables (`case 4`, -1 for a value that is no U32); SETLOCALOBJECT
+/// 0x00656A50 then finds the name (create 0, 0x00656B7B)]
+#[test]
+fn a_campaign_object_variable_is_declared_so_a_set_of_it_is_kept() {
+    use crate::scripting::commands::names::{GET_LOCAL_OBJECT, SET_LOCAL_OBJECT};
+    use crate::world::campaign::{CampaignVar, declare_module_variables};
+    let (mut w, area) = world();
+    let leader = creature(&mut w, area, "leader", Vec3::ZERO);
+    let campaign = [("PARTY_LEADER_STORE".to_owned(), CampaignVar::Object(OBJECT_INVALID))];
+    declare_module_variables(&mut w, &[], &campaign);
+    let module = w.module();
+    let name = text("PARTY_LEADER_STORE");
+    let before = call_declared(&mut w, GET_LOCAL_OBJECT, &[O(module), name.clone()]);
+    assert_eq!(before, [O(OBJECT_INVALID)], "declared as OBJECT_INVALID");
+    call_declared(&mut w, SET_LOCAL_OBJECT, &[O(module), name.clone(), O(leader)]);
+    let after = call_declared(&mut w, GET_LOCAL_OBJECT, &[O(module), name]);
+    assert_eq!(after, [O(leader)], "the set is kept");
+}
+
 /// When a script gets a local, the variable table shall immediately answer the value held under that name in the
 /// getter's type's table, as held, from the object's own table, an area's or the module's. [GETLOCALINT 0x00655FA0,
 /// GETLOCALFLOAT 0x00656290, GETLOCALSTRING 0x00656590, GETLOCALOBJECT 0x006568D0: an area's table (type byte 4), the

@@ -5850,7 +5850,6 @@ gog,decision,note
 0x005f10b0,replaced,AddInsManager::MarkAddInSeen: DAOLib's core reads AddIns.xml and the add-ins' contents (PARAGON_ADDINS); Paragon has no add-in manager of its own.
 0x005f1280,not-needed,"AddInsManager::ClearAddInSeenFlags: the DLC store and downloader (offers, purchase, install, download manager, the new-add-in badge): Paragon has no store; which add-ins are on is read from the install's AddIns.xml (daolib Index::whole, core AddIns) and the tree answers ContentManager.DlcEnabled with nothing, null to the movie, as the exe's content manager (0x004AE9B0) names no such attribute (core's gui/tree/get.rs, #569)."
 0x005f3240,not-needed,"AddInXmlEntry::AddInXmlEntry: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
-0x005f33f0,replaced,"AddInsManager::CollectEnabledAddInNames: Enabled add-in names for a module: add-ins are read from DAOLib core's plain-file dump per add-in (PARAGON_ADDINS), not through the add-ins manager."
 0x005f38c0,replaced,AddInsManager::ParsePrereqItemWithStrref: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f4610,replaced,AddInsManager::ApplyChanges: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
 0x005f5b10,replaced,AddInsManager::ClassifyAddInFiles: Add-in mounting: core reads a plain-file dump per add-in (PARAGON_ADDINS; DAOLib dev/PARAGON_ADDINS.md).
@@ -5888,7 +5887,6 @@ gog,decision,note
 0x005fe900,replaced,CCModule::OnGameLoaded: the restore after a load is save/savegame.rs; the exe's OnExit call sets the module's loaded flag
 0x005fead0,replaced,"ECBase::ECDynArray<CSAreaList::Entry>::GetCount: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 0x005feb00,left,"CCModule::RunEventScripts: the module's own script is run by the module's event handler (scripting/events.rs dispatch); the extra scripts after it, each CampaignCIFEntryScript of the add-in .cif files extending the campaign (CCModule::ReadCifAreaLists 0x006048B0, +0x268), are not: Paragon loads no add-in, so it has no such list."
-0x005ff010,replaced,"CCModule::ReadScriptVariablesFromCifs: daolib-sys Campaign.variables, DAOLib's campaign reader"
 0x005ff100,replaced,"CCModule::ReadRimTreesFromCifs: Reads the room or area layout's records (.rml, atmosphere, light subsets, tree controllers, placements, bounds): DAOLib core reads the format through the shim (daolib-sys), Paragon takes the values (world/level.rs)."
 0x005ff740,replaced,"CCModule::ReleaseResources: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x005ff7a0,replaced,"Gff4::BlockRef::ReadVector3ById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
@@ -5900,7 +5898,7 @@ gog,decision,note
 0x00601860,replaced,"CCModule::GetObjectsInAreaByTag: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 0x00601b10,replaced,"CCModule::InsertVectorElementAt<CCModule::TagIndexEntry>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
 0x00601e40,replaced,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
-0x00602780,replaced,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
+0x00602780,replaced,"CCModule::PreloadCifResources: paragon-data's campaign::add_in_variables reads each enabled add-in's <uid>.cif through the install's index (core's collect_enabled_add_in_names); the offer manager's add-ins are not read, its list being BioWare's servers'"
 0x00602b70,replaced,"ECResMan::ReloadModelInstances: Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
 0x00602dc0,not-needed,"CCModule::AreaListEntry::AreaListEntry: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 0x00602ef0,replaced,Gff4::DefineModuleStruct: the .das writer's MODU schema; core's Blank and Write replace it.
@@ -5910,7 +5908,7 @@ gog,decision,note
 0x006042d0,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x00604380,not-needed,"CCModule::`scalar deleting destructor': Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 0x006048b0,replaced,"CCModule::ReadCifAreaLists: daolib-sys Campaign.areas, DAOLib's reader"
-0x00604e30,replaced,"CCModule::LoadCampaignCif: daolib-sys Campaign (entry area, place, script, variables, areas)"
+0x00604e30,replaced,"CCModule::LoadCampaignCif: paragon-formats' campaign reader (script, entry area, area tree, packages) read by the app's world_of_campaign; the variables are core's world::campaign::declare_module_variables, which cites it"
 0x006058c0,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and core's interface/tree.rs members replace them."
 0x00605920,not-needed,"GUI::GoToQuestMessage::GoToQuestMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and core's interface/tree.rs members replace them."
 0x00605990,not-needed,"GUI::GoToCodexMessage::GoToCodexMessage: Constructor, copy or destructor of a scene or info object: data-tree members, vftables and allocation; Rust types and core's interface/tree.rs members replace them."
@@ -8800,7 +8798,6 @@ gog,decision,note
 0x00704200,left,"ScriptBackend::ForScript_SetLocalResource: the shipped scripts that call it (ghilana extract of every .ncs, ACTION 737: item_trap, item_trap_lure, item_singletarget) set PLC_TRAP_ITEM on the trap placeable, whose template genip_trap_trigger_1 declares it (VarTable type 12), so the exe's no-create path writes what Paragon's create path writes. Three more byte hits sit in long scripts that show no resource local."
 0x007048d0,replaced,"ScriptVariableTable::DefineSaveStruct: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00704ba0,replaced,"ScriptVariableTable::WriteToSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
-0x00704f60,replaced,ScriptVariableTable::ReadFromListField17000: Reads a script-variable table from a save's list field 17000: DAOLib's save reader gives the variables (save/savegame.rs).
 0x007053d0,replaced,"ScriptVariableTable::ReadFromSaveFixedList: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."
 0x00705760,replaced,ScriptVarTable::CopyFrom: copies each variable by its type; the locals table is a Rust value and is cloned (items/inventory.rs copies an item's locals so).
 0x00705a70,replaced,"ScriptVariableTable::WriteToSave: Save-file schema and (de)serialisation of the character and script-variable records: DAOLib core's save reader and writer (daolib-sys save/, DAOLib dev/SAVES.md, SAVE_WRITER.md) replace it."

@@ -8,6 +8,13 @@ use std::path::Path;
 use paragon_core::app::add_ins::{AddInFolder, AddInRecord, DEFAULT_IMAGE};
 use paragon_formats::addins::AddInItem;
 
+/// The settings' file the add-in manager reads (`OPTIONS` alias + L"AddIns.xml", 0x005FA760).
+const ADD_INS_XML: &str = "AddIns.xml";
+/// The profile's settings folder (the `OPTIONS` alias, `userDir + L"Settings\\"`).
+const SETTINGS_FOLDER: &str = "Settings";
+/// The add-ins' folder under the profile and under the install (`ADDINS` and `BUILD_ADDINS`: L"AddIns\\").
+const ADD_INS_FOLDER: &str = "AddIns";
+
 /// The characters `ToAddInRecord` (0x005F3AB0) trims from both ends of a text (`Trim(L"\t\n ")`).
 const TRIM: [char; 3] = ['\t', '\n', ' '];
 
@@ -107,6 +114,31 @@ pub fn load_add_ins(
         paragon_core::app::add_ins::EXECUTABLE_VERSION,
         has_resource,
     ))
+}
+
+/// The add-in manager's records as `LoadAddIns` (0x005FA760) loads them at the start: the player's settings' AddIns.xml
+/// (the profile's `Settings\`, [`daolib_sys::profile_folder`]) in the game's language, each item's folder looked for under
+/// the profile's `AddIns\` and the install's (`EclipseGame` 0x0040F000's `ADDINS` and `BUILD_ADDINS`), authorized where the
+/// install reads the add-in whole (the content manager's stand-in for the offer manager's entitlements), its release date
+/// made by `release_date`. None where there is no settings file or it does not read, as the exe's load leaves the list
+/// empty.
+pub fn records(
+    install: &daolib_sys::Index,
+    game: &Path,
+    release_date: impl Fn(&str) -> Option<String>,
+) -> Option<Vec<AddInRecord>> {
+    let profile = daolib_sys::profile_folder();
+    let xml = std::fs::read(profile.as_ref()?.join(SETTINGS_FOLDER).join(ADD_INS_XML)).ok()?;
+    let profile_add_ins = profile.as_ref().map(|p| p.join(ADD_INS_FOLDER));
+    let install_add_ins = game.join(ADD_INS_FOLDER);
+    load_add_ins(
+        &xml,
+        &daolib_sys::language(),
+        release_date,
+        |uid| find_add_in_folder(profile_add_ins.as_deref(), &install_add_ins, uid),
+        |uid| install.whole(uid),
+        |name| install.has(name),
+    )
 }
 
 #[cfg(test)]

@@ -124,9 +124,9 @@ pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creatu
     paragon_core::world::creature::appearance::size_from_apr_base(world, &InstallData::new(install, None), creature);
 }
 
-/// The script world of a new game: its module takes the campaign's script and variables (the
-/// single player campaign's `modules/single player/singleplayer.cif`, core's campaign::CampaignOf,
-/// DAOLib #168): sp_module, which MODULE_LOAD and MODULE_START go to.
+/// The script world of a new game: its module takes the campaign's script and variables (the single player campaign's
+/// `modules/single player/singleplayer.cif`, read by paragon-formats' `campaign`, and the enabled add-ins' files that
+/// extend it): sp_module, which MODULE_LOAD and MODULE_START go to.
 pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) -> World {
     let _phase = daolib_sys::profile::phase("world_of_campaign");
     let mut world = World::default();
@@ -137,7 +137,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     let file = single_player_cif(game);
     let campaign = std::fs::read(&file)
         .map_err(|e| e.to_string())
-        .and_then(|b| daolib_sys::Campaign::parse(&b).map_err(|e| e.to_string()));
+        .and_then(|b| paragon_formats::campaign::Campaign::parse(&b).map_err(|e| e.to_string()));
     match campaign {
         Ok(campaign) => {
             // The module's name (module +0x230, `CCModule::ForScript_GetName`): the constructor's argument (CCModule 0x00604410
@@ -148,28 +148,18 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
             world.module_lists_mut().module_name = SINGLE_PLAYER_MODULE.into();
             let module = world.module();
-            let mut declared = paragon_core::world::state::script_variables::Locals::default();
             if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();
-                for (name, kind, value) in campaign.variables {
-                    use daolib_sys::CampaignValue as V;
-                    match (kind, value) {
-                        (1, V::Int(i)) => _ = m.locals.ints.insert(name, i),
-                        (1, _) => _ = m.locals.ints.insert(name, 0),
-                        (2, V::Float(f)) => _ = m.locals.floats.insert(name, f),
-                        (2, _) => _ = m.locals.floats.insert(name, 0.0),
-                        (3, V::Text(t)) => _ = m.locals.strings.insert(name, t),
-                        (3, _) => _ = m.locals.strings.insert(name, String::new()),
-                        (12, V::Text(t)) => _ = m.locals.resources.insert(name, t),
-                        (12, _) => _ = m.locals.resources.insert(name, String::new()),
-                        _ => {}
-                    }
-                }
-                // The campaign's variables are the module's declaration: none has been set yet.
-                m.locals.mark_all_declared();
-                declared = m.locals.clone();
             }
-            world.insert_declared_vars(module, declared);
+            // The module's variables (`LoadCampaignCif` 0x00604E30): the enabled add-ins' files that extend the campaign,
+            // then its own.
+            let records = paragon_data::add_ins::records(install, game, |_| None).unwrap_or_default();
+            let add_ins = paragon_data::campaign::add_in_variables(install, &records, SINGLE_PLAYER_MODULE);
+            paragon_core::world::campaign::declare_module_variables(
+                &mut world,
+                &add_ins,
+                &paragon_data::campaign::variables(&campaign),
+            );
             // The area lists GetObjectByTag is bounded by (World::by_tag): each area's list, the
             // tree's top-level group (pre01al_kings_camp: pre100ar_kings_camp alone;
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).

@@ -1,0 +1,355 @@
+//! A campaign's info file (`.cif`): the module script its own events go to, the area a new game starts in, the
+//! module's script variables, the campaign's tree of areas and the packages it lists. The single player campaign's is
+//! `modules\single player\singleplayer.cif`; an add-in's is its module folder's `<uid>.cif`.
+//!
+//! Sources: the game's files (the install's 49 `.cif`: the campaign's, 40 add-ins' and 8 offers', every one GFF
+//! `V4.0` of type `CIF `); DAOLib's reading (`src/dao/core/Campaign.cpp`, `Campaign.h` at daa5266, DAOLib #168); and the
+//! exe's readers, which this follows where they differ: `CCModule::LoadCampaignCif` (0x00604E30) and
+//! `ScriptVariableTable::ReadFromListField17000` (0x00704F60, DAODecomp `src/Scripting/ScriptVariableTable.cpp`).
+//!
+//! # The file
+//!
+//! A GFF4 ([`crate::gff4`]) whose top struct (CMPN) holds:
+//!
+//! | Label | Type | What |
+//! |---|---|---|
+//! | 3290 | struct | the tree of areas: a node (3293 its tag, String; 3294 its area's resref, String, empty for a group; 3292 its children, a list of nodes) |
+//! | 17000 | list of VARS | the module's script variables: 17001 the name (String), 17002 the kind (U8), 17003 the value (generic) |
+//! | 17101 | String | the area a new game starts in |
+//! | 17104 | String | the module's script |
+//! | 17124 | list of String | the packages it lists; most files list none |
+//!
+//! # The variables
+//!
+//! `ReadFromListField17000` reads each element's kind as a byte and its value, a generic field, as the kind asks: an
+//! int's or a player's value its dword, a float's its float, a string's or a resource's its string, and an object's its
+//! dword where the value is a U32 and OBJECT_INVALID (-1) otherwise; it sets nothing for another kind. Over the 49 files
+//! (3,828 variables: 3,247 ints, 233 strings, 261 objects, 87 resources), every int's value is an S32, every string's
+//! and resource's a String, and every object's unset, so an object reads OBJECT_INVALID; no file has a float or a
+//! player. A value that is not of the type its kind reads (none in those files) is read here as the kind's zero.
+
+use crate::bytes::ReadError;
+use crate::gff4;
+use crate::plot::slot_byte;
+
+const TREE: u32 = 3290;
+const CHILDREN: u32 = 3292;
+const TAG: u32 = 3293;
+const AREA: u32 = 3294;
+const VARIABLES: u32 = 17000;
+const VARIABLE_NAME: u32 = 17001;
+const VARIABLE_KIND: u32 = 17002;
+const VARIABLE_VALUE: u32 = 17003;
+const ENTRY_AREA: u32 = 17101;
+const SCRIPT: u32 = 17104;
+const PACKAGES: u32 = 17124;
+
+/// The file's type (`"CIF "`, without its trailing space).
+const FILE_TYPE: &str = "CIF";
+
+/// The deepest node of the tree read: a deeper one is a loop in the file (DAOLib's `kDeepest`; a struct may refer to
+/// itself, [`crate::gff4`]). The install's trees are four deep at most.
+const DEEPEST: usize = 32;
+
+/// The id of no object, which an object variable holds where its value is no U32.
+const OBJECT_INVALID: u32 = u32::MAX;
+
+/// The kinds of a variable (17002), the scripts' types (`ReadFromListField17000`'s switch).
+const KIND_INT: u8 = 1;
+const KIND_FLOAT: u8 = 2;
+const KIND_STRING: u8 = 3;
+const KIND_OBJECT: u8 = 4;
+const KIND_PLAYER: u8 = 6;
+const KIND_RESOURCE: u8 = 12;
+
+/// A campaign's info.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Campaign {
+    /// The module's script (17104); empty for an add-in that extends another campaign.
+    pub script: String,
+    /// The area a new game starts in (17101); empty for an add-in that extends another campaign.
+    pub entry_area: String,
+    /// The module's script variables (17000), in the file's order.
+    pub variables: Vec<(String, Variable)>,
+    /// Every area of the tree, in the order of a walk of it (a node, then its children in order).
+    pub areas: Vec<Area>,
+    /// The packages it lists (17124), as written.
+    pub packages: Vec<String>,
+}
+
+/// A script variable as `ScriptVariableTable::ReadFromListField17000` (0x00704F60) sets it, by its kind.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Variable {
+    /// Kind 1: the value's dword.
+    Int(i32),
+    /// Kind 2: the value's float.
+    Float(f32),
+    /// Kind 3: the value's string.
+    String(String),
+    /// Kind 4: the value's dword where its type is U32, else OBJECT_INVALID (`ty == 4 ? ReadDword() : -1`).
+    Object(u32),
+    /// Kind 6: the value's dword, a player's handle.
+    Player(u32),
+    /// Kind 12: the value's string, a resource's name.
+    Resource(String),
+}
+
+/// An area of the tree: its resref, its node's tag, and the tag of the tree's top-level group it is under, its area
+/// list (the single player campaign's `"pre01al_kings_camp"`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub resref: String,
+    pub tag: String,
+    pub list: String,
+}
+
+impl Campaign {
+    /// The campaign of a `.cif` file's bytes. An error for bytes that are no GFF4, for one of another type than
+    /// `CIF`, and for one with no top struct.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ReadError> {
+        let file = gff4::File::parse(bytes)?;
+        if file.file_type() != FILE_TYPE {
+            return Err(ReadError {
+                at: 12,
+                what: "not a campaign's info: its type is not CIF",
+            });
+        }
+        let root = file.root().ok_or(ReadError {
+            at: 20,
+            what: "a campaign's info with no struct template",
+        })?;
+        let mut areas = Vec::new();
+        if let Some(tree) = root.child(TREE) {
+            for top in tree.structs(CHILDREN) {
+                let list = text(&top, TAG);
+                walk(&top, &list, 1, &mut areas);
+            }
+        }
+        Ok(Self {
+            script: text(&root, SCRIPT),
+            entry_area: text(&root, ENTRY_AREA),
+            variables: variables(&file, &root),
+            areas,
+            packages: root.strings(PACKAGES),
+        })
+    }
+}
+
+fn text(s: &gff4::Struct<'_>, label: u32) -> String {
+    s.string(label).unwrap_or_default()
+}
+
+/// A node of the tree and those under it, each that names an area added to `out` under `list`; `depth` the node's.
+fn walk(node: &gff4::Struct<'_>, list: &str, depth: usize, out: &mut Vec<Area>) {
+    let resref = text(node, AREA);
+    if !resref.is_empty() {
+        out.push(Area {
+            resref,
+            tag: text(node, TAG),
+            list: list.to_owned(),
+        });
+    }
+    if depth < DEEPEST {
+        for child in node.structs(CHILDREN) {
+            walk(&child, list, depth + 1, out);
+        }
+    }
+}
+
+/// The variables of the top struct's list as `ReadFromListField17000` reads them: each element's name (17001, "" where
+/// it has none), its kind (17002, its slot's first byte whatever the field's type, `ReadByte`; 0 where it has none) and
+/// its value (17003) as the kind asks. An element of a kind the exe sets nothing for is left out.
+fn variables(file: &gff4::File<'_>, root: &gff4::Struct<'_>) -> Vec<(String, Variable)> {
+    let bytes = file.bytes();
+    root.structs(VARIABLES)
+        .iter()
+        .filter_map(|v| {
+            let kind = slot_byte(bytes, v, VARIABLE_KIND).unwrap_or(0);
+            let dword = || {
+                v.i32(VARIABLE_VALUE)
+                    .map(|i| i as u32)
+                    .or_else(|| v.u32(VARIABLE_VALUE))
+                    .unwrap_or(0)
+            };
+            let string = || text(v, VARIABLE_VALUE);
+            let value = match kind {
+                KIND_INT => Variable::Int(dword() as i32),
+                KIND_FLOAT => Variable::Float(v.f32(VARIABLE_VALUE).unwrap_or(0.0)),
+                KIND_STRING => Variable::String(string()),
+                KIND_OBJECT => Variable::Object(v.u32(VARIABLE_VALUE).unwrap_or(OBJECT_INVALID)),
+                KIND_PLAYER => Variable::Player(dword()),
+                KIND_RESOURCE => Variable::Resource(string()),
+                _ => return None,
+            };
+            Some((text(v, VARIABLE_NAME), value))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gff4::{GENERIC, REFERENCE, STRUCT};
+    use crate::plot::tests::{At, Builder, S32, STRING, U8, U32};
+
+    /// A list of structs held in place: (the template, these flags).
+    const STRUCTS: u16 = gff4::LIST | STRUCT;
+    /// A generic value's type and flags where the writer left it unset: every byte 0xFF.
+    const UNSET: u32 = u32::MAX;
+
+    /// A variable of the test file: its name, its kind, and its value's type word and value word.
+    fn variable(b: &mut Builder, at: At, name: &str, kind: u8, value: (u32, u32)) {
+        b.string(at, VARIABLE_NAME, name);
+        b.u8(at, VARIABLE_KIND, kind);
+        b.generic_value(at, VARIABLE_VALUE, value.0, value.1);
+    }
+
+    /// A campaign file: a script, an entry area, a package, a tree of two lists (one with a group under it), and
+    /// variables of every kind the exe sets and one it does not, laid out as the install's: the top's variables in
+    /// place, each value a generic by reference.
+    fn campaign() -> Vec<u8> {
+        let mut b = Builder::new(b"CIF ", b"V0.1");
+        let top_t = b.template(
+            b"CMPN",
+            &[
+                (TREE, 1, STRUCT | REFERENCE),
+                (VARIABLES, 2, STRUCTS),
+                (ENTRY_AREA, STRING, 0),
+                (SCRIPT, STRING, 0),
+                (PACKAGES, STRING, gff4::LIST),
+            ],
+        );
+        let node_t = b.template(
+            b"RIMN",
+            &[(TAG, STRING, 0), (AREA, STRING, 0), (CHILDREN, 1, STRUCTS | REFERENCE)],
+        );
+        let var_t = b.template(
+            b"VARS",
+            &[
+                (VARIABLE_NAME, STRING, 0),
+                (VARIABLE_VALUE, GENERIC, REFERENCE),
+                (VARIABLE_KIND, U8, 0),
+            ],
+        );
+        assert_eq!((top_t, node_t, var_t), (0, 1, 2));
+        let top = b.add(top_t);
+        b.string(top, SCRIPT, "sp_module");
+        b.string(top, ENTRY_AREA, "default_start_area");
+        let package = b.text("pkg_a");
+        b.list(top, PACKAGES, &[package]);
+
+        let root = b.add(node_t);
+        b.string(root, TAG, "single player");
+        let camp = b.add(node_t);
+        b.string(camp, TAG, "pre01al_kings_camp");
+        let group = b.add(node_t);
+        b.string(group, TAG, "group");
+        let area = b.add(node_t);
+        b.string(area, TAG, "pre100ar_kings_camp");
+        b.string(area, AREA, "pre100ar_kings_camp");
+        let night = b.add(node_t);
+        b.string(night, TAG, "pre04al_kings_camp_night");
+        b.string(night, AREA, "pre110ar_night_camp");
+        b.list(group, CHILDREN, &[area.offset]);
+        b.list(camp, CHILDREN, &[group.offset]);
+        b.list(root, CHILDREN, &[camp.offset, night.offset]);
+        b.u32(top, TREE, root.offset);
+
+        let vars = b.inline_list(top, VARIABLES, var_t, 7);
+        let seven = b.data_word(7);
+        variable(&mut b, vars[0], "LOG_ACTIVE", KIND_INT, (u32::from(S32), seven));
+        let words = b.text("words");
+        variable(
+            &mut b,
+            vars[1],
+            "PARTY_TRIGGER_PLOT",
+            KIND_STRING,
+            (u32::from(STRING), words),
+        );
+        variable(
+            &mut b,
+            vars[2],
+            "RUNSCRIPT_VAR",
+            KIND_STRING,
+            (u32::from(STRING), gff4::NULL),
+        );
+        variable(&mut b, vars[3], "PARTY_STORE_SLOT_1", KIND_OBJECT, (UNSET, UNSET));
+        let id = b.data_word(0x42);
+        variable(&mut b, vars[4], "HELD", KIND_OBJECT, (u32::from(U32), id));
+        let dialog = b.text("gen00fl_banter");
+        variable(
+            &mut b,
+            vars[5],
+            "PARTY_BANTER_DIALOG_FILE",
+            KIND_RESOURCE,
+            (u32::from(STRING), dialog),
+        );
+        variable(&mut b, vars[6], "A_LOCATION", 5, (UNSET, UNSET));
+        b.bytes()
+    }
+
+    /// A campaign's script, entry area and packages shall be read as written.
+    #[test]
+    fn load_campaign_cif_0x00604e30_reads_the_script_entry_area_and_packages() {
+        let c = Campaign::parse(&campaign()).expect("a campaign");
+        assert_eq!(
+            (c.script.as_str(), c.entry_area.as_str(), c.packages),
+            ("sp_module", "default_start_area", vec!["pkg_a".to_owned()])
+        );
+    }
+
+    /// Every area of the tree shall be given with its node's tag and the tag of the top-level group it is under,
+    /// however deep under it; a group that names no area gives none.
+    #[test]
+    fn every_area_of_the_tree_is_given_under_its_top_level_group() {
+        let c = Campaign::parse(&campaign()).expect("a campaign");
+        let areas: Vec<(&str, &str, &str)> = c
+            .areas
+            .iter()
+            .map(|a| (a.resref.as_str(), a.tag.as_str(), a.list.as_str()))
+            .collect();
+        assert_eq!(
+            areas,
+            [
+                ("pre100ar_kings_camp", "pre100ar_kings_camp", "pre01al_kings_camp"),
+                (
+                    "pre110ar_night_camp",
+                    "pre04al_kings_camp_night",
+                    "pre04al_kings_camp_night"
+                ),
+            ]
+        );
+    }
+
+    /// `ScriptVariableTable::ReadFromListField17000` (0x00704F60) shall read each variable's value as its kind asks,
+    /// in the file's order: an int's dword, a string's string ("" for a null one), a resource's string, an object's
+    /// dword where the value is a U32 and OBJECT_INVALID where it is unset (`ty == 4 ? ReadDword() : -1`, :1396); and
+    /// set nothing for a kind the switch has no case for (5, a location).
+    #[test]
+    fn read_from_list_field_17000_0x00704f60_reads_each_value_as_its_kind_asks() {
+        let c = Campaign::parse(&campaign()).expect("a campaign");
+        assert_eq!(
+            c.variables,
+            [
+                ("LOG_ACTIVE".to_owned(), Variable::Int(7)),
+                ("PARTY_TRIGGER_PLOT".to_owned(), Variable::String("words".into())),
+                ("RUNSCRIPT_VAR".to_owned(), Variable::String(String::new())),
+                ("PARTY_STORE_SLOT_1".to_owned(), Variable::Object(OBJECT_INVALID)),
+                ("HELD".to_owned(), Variable::Object(0x42)),
+                (
+                    "PARTY_BANTER_DIALOG_FILE".to_owned(),
+                    Variable::Resource("gen00fl_banter".into())
+                ),
+            ]
+        );
+    }
+
+    /// A GFF4 of another type than CIF shall not be read as a campaign.
+    #[test]
+    fn a_file_of_another_type_is_no_campaign() {
+        let mut b = Builder::new(b"PLTS", b"V0.1");
+        let top = b.template(b"TOP ", &[(SCRIPT, STRING, 0)]);
+        b.add(top);
+        assert!(Campaign::parse(&b.bytes()).is_err());
+    }
+}

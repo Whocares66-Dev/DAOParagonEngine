@@ -7,6 +7,7 @@
 //! the readers that make Bevy's values and the answers only a running game has.
 //!
 //! - [`add_ins`]: the add-in manager's records, from the settings' AddIns.xml and the add-ins' folders.
+//! - [`campaign`]: a campaign's info files (the campaign's own and its add-ins') as the module's script variables.
 //! - [`install_data`]: core's data trait answered from the install, which the script functions and the rules ask: the
 //!   data tables as `GetM2DA*` reads them, the talk tables' strings, the templates and the items they carry.
 //! - [`item_views`]: an item as the interface's movies read it, its template's and base item's texts read once.
@@ -30,6 +31,7 @@
 
 pub mod add_ins;
 pub mod animation_clips;
+pub mod campaign;
 pub mod conversations;
 pub mod cursor_file;
 pub mod dialogue_dof;

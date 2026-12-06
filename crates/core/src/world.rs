@@ -15,6 +15,7 @@ pub mod area;
 pub mod area_index;
 pub mod area_list;
 pub mod area_objects;
+pub mod campaign;
 pub mod codex;
 #[cfg(test)]
 mod contract_tests;

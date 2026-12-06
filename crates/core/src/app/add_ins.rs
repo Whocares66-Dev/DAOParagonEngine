@@ -136,6 +136,23 @@ pub fn check_game_version(needed: &str, executable_version: &str) -> bool {
     f64::from(wcstod_f32(needed)) <= f64::from(wcstod_f32(&executable_version[..second_point]))
 }
 
+/// The type of an add-in of content (`AddInRecord::addInType` 1; 2 is a campaign of its own).
+pub const CONTENT_ADD_IN: i32 = 1;
+
+/// `AddInsManager::CollectEnabledAddInNames` (0x005F33F0) as `CCModule::PreloadCifResources` (0x00602780) calls it, with
+/// `decorate` 1 (its one caller): the UID of each record, in the records' order, that is enabled, of type
+/// [`CONTENT_ADD_IN`], and extends `module` (its module and `module` compared after `ToLowerAscii`), lowered and with
+/// its spaces taken out; an empty UID is left out.
+pub fn collect_enabled_add_in_names(records: &[AddInRecord], module: &str) -> Vec<String> {
+    let module = module.to_ascii_lowercase();
+    records
+        .iter()
+        .filter(|r| r.enabled && r.kind == CONTENT_ADD_IN && r.module.to_ascii_lowercase() == module)
+        .map(|r| r.uid.to_ascii_lowercase().replace(' ', ""))
+        .filter(|uid| !uid.is_empty())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +233,36 @@ mod tests {
             |_| true,
         );
         assert!(!records[0].meets_requirements && !records[0].enabled);
+    }
+
+    /// `CollectEnabledAddInNames` (0x005F33F0): an enabled add-in of content extending the module, whatever the case of
+    /// either name, gives its UID lowered and without spaces, in the records' order; a disabled one, a campaign of its
+    /// own, one extending another module and one with no UID give none.
+    #[test]
+    fn collect_enabled_add_in_names_0x005f33f0_names_the_modules_enabled_content() {
+        let content = |uid: &str, module: &str| AddInRecord {
+            module: module.into(),
+            kind: CONTENT_ADD_IN,
+            ..record(uid, 1)
+        };
+        let records = [
+            content("DAO_PRC_CP_3", "Single Player"),
+            AddInRecord {
+                enabled: false,
+                ..content("disabled", "single player")
+            },
+            AddInRecord {
+                kind: 2,
+                ..content("campaign", "single player")
+            },
+            content("elsewhere", "dao_prc_ep_1"),
+            content("", "single player"),
+            content("Feast Day 7", "single player"),
+        ];
+        assert_eq!(
+            collect_enabled_add_in_names(&records, "single player"),
+            ["dao_prc_cp_3", "feastday7"]
+        );
     }
 
     /// `IsComplete` (0x005EE150): a UID, a type other than -1 and a priority other than -1.
