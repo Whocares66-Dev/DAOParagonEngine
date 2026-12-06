@@ -667,31 +667,24 @@ mod tests {
         assert_eq!(credits_module(&w), None, "no module");
     }
 
-    fn unix_now() -> u64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs()
-    }
-
     /// `ForScript_LogStoryEvent` (0x00643BF0) appends at the end (0x00643C2F, element count-1 read at 0x00643C4A): the
-    /// events already there are kept, in order.
+    /// events already there are kept, in order, and no search comes before the append, so the same id logged twice is
+    /// two elements. Field 0x424B is the id as given (SetUInt32 at 0x00643CA8); field 0x424E the string as given
+    /// (SetStringById at 0x00643CEF).
     #[test]
-    fn for_script_log_story_event_0x00643bf0_appends_after_the_events_there() {
+    fn for_script_log_story_event_0x00643bf0_appends_the_id_and_string_as_given() {
         let mut w = World::default();
-        w.for_script_log_story_event(3, "");
-        w.for_script_log_story_event(9, "");
-        w.for_script_log_story_event(5, "");
-        let ids: Vec<u32> = w.interface().story_so_far.events.iter().map(|e| e.id).collect();
-        assert_eq!(ids, [3, 9, 5]);
-    }
-
-    /// Field 0x424B is the id as given (SetUInt32 at 0x00643CA8).
-    #[test]
-    fn for_script_log_story_event_0x00643bf0_keeps_the_id_as_given() {
-        let mut w = World::default();
-        w.for_script_log_story_event(12345, "");
-        assert_eq!(w.interface().story_so_far.events[0].id, 12345);
+        for (id, shot) in [(3, ""), (12345, "shot_0001"), (5, ""), (5, "")] {
+            w.for_script_log_story_event(id, shot);
+        }
+        let events: Vec<_> = w
+            .interface()
+            .story_so_far
+            .events
+            .iter()
+            .map(|e| (e.id, e.screenshot.as_str()))
+            .collect();
+        assert_eq!(events, [(3, ""), (12345, "shot_0001"), (5, ""), (5, "")]);
     }
 
     /// Field 0x424C is GetPlayTime's answer at the log (0x0069D340, called at 0x00643C92): whole seconds, truncated.
@@ -721,28 +714,11 @@ mod tests {
     #[test]
     fn for_script_log_story_event_0x00643bf0_stamps_the_utc_time_of_the_log() {
         let mut w = World::default();
-        let before = unix_now();
+        let before = crate::save::story_so_far::utc_now();
         w.for_script_log_story_event(1, "");
-        let after = unix_now();
+        let after = crate::save::story_so_far::utc_now();
         let at = w.interface().story_so_far.events[0].logged_at;
         assert!((before..=after).contains(&at), "{before} <= {at} <= {after}");
-    }
-
-    /// Field 0x424E is the string as given (SetStringById at 0x00643CEF).
-    #[test]
-    fn for_script_log_story_event_0x00643bf0_keeps_the_string_as_given() {
-        let mut w = World::default();
-        w.for_script_log_story_event(1, "shot_0001");
-        assert_eq!(w.interface().story_so_far.events[0].screenshot, "shot_0001");
-    }
-
-    /// No search before the append: the same id logged twice is two elements.
-    #[test]
-    fn for_script_log_story_event_0x00643bf0_keeps_a_repeated_id() {
-        let mut w = World::default();
-        w.for_script_log_story_event(4, "");
-        w.for_script_log_story_event(4, "");
-        assert_eq!(w.interface().story_so_far.events.len(), 2);
     }
 
     /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading
@@ -785,10 +761,14 @@ mod tests {
     }
 
     /// `GameMode::Enter` (0x00694AE0) sets the band pass timer to -1 (0x00694B99) on every enter, a forced enter of the
-    /// mode already current included.
+    /// mode already current included; `GameModeExplore::Enter` (0x0070E820), which `GameModeCombat::Enter` (0x0076E5B0)
+    /// runs too, calls it first (0x0070E849), forced or not.
     #[test]
     fn game_mode_enter_0x00694ae0_asks_the_band_pass_on_every_enter() {
         let mut w = World::default().without_band_pass();
+        w.ask_and_take(GameMode::Combat, false);
+        assert!(w.band_pass_asked(), "an unforced switch enters");
+        w.forget_band_pass();
         w.ask_and_take(GameMode::Combat, true);
         assert!(w.band_pass_asked());
         w.forget_band_pass();
@@ -802,20 +782,5 @@ mod tests {
         w.leave_dialogue();
         assert_eq!(w.game_mode_controller().mode(), GameMode::Invalid);
         assert!(!w.band_pass_asked());
-    }
-}
-
-/// `GameModeExplore::Enter` (0x0070E820), which `GameModeCombat::Enter` (0x0076E5B0) runs too, as the mode switch makes it.
-#[cfg(test)]
-mod explore_enter_tests {
-    use super::*;
-    use crate::gui::GameMode;
-
-    /// `GameMode::Enter` (0x00694AE0, called first at 0x0070E849) asks for the band pass.
-    #[test]
-    fn game_mode_explore_enter_0x0070e820_runs_game_mode_enter_which_asks_the_band_pass() {
-        let mut w = World::default().without_band_pass();
-        w.ask_and_take(GameMode::Combat, false);
-        assert!(w.band_pass_asked());
     }
 }

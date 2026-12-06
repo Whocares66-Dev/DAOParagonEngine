@@ -756,6 +756,7 @@ pub(crate) fn on_position_changed(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::NoTables;
 
     /// `GetControllerHeight` (0x0069EE10): a height below 1.7 is returned as it is (0x0069EE39).
     #[test]
@@ -792,15 +793,13 @@ mod tests {
 
     /// The controller of a creature, not in the party, of the given gender under the given host.
     fn controller_under(data: &crate::test_support::TableRows, gender: Option<i32>) -> Controller {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         if let Some(g) = gender {
             w.creature_data_mut(c).identity.gender = g;
         }
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(data);
-        crate::world::placement::controller_of(f.game.world, f.game.tables(), c)
+        controller_of(&w, data, c)
     }
 
     /// The height capped is `GetHeight(0)` (slot 0x1B0, the 0 pushed at 0x0069EE1C): the apr_base Height, Height_F for a woman
@@ -831,22 +830,15 @@ mod tests {
             ],
             ..crate::test_support::Tables::NONE
         };
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let hero = w.hero();
-        let f = {
-            let mut f = crate::scripting::delivery::functions(&mut w);
-            f.game.tables = Some(&SMALL);
-            crate::world::placement::controller_of(f.game.world, f.game.tables(), hero)
-        };
-        assert_eq!(f, Controller::new(PARTY_HEIGHT, PARTY_SPACE));
+        assert_eq!(
+            controller_of(&w, &SMALL, hero),
+            Controller::new(PARTY_HEIGHT, PARTY_SPACE)
+        );
         let party = w.party();
         w.destroy(party);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&SMALL);
-        assert_eq!(
-            crate::world::placement::controller_of(f.game.world, f.game.tables(), hero),
-            Controller::new(1.0, 0.2)
-        );
+        assert_eq!(controller_of(&w, &SMALL, hero), Controller::new(1.0, 0.2));
     }
 
     /// A host whose apr_base rows give one Height and one PerSpace.
@@ -862,19 +854,14 @@ mod tests {
     /// outside the party (the JZ at 0x006B1FEC) takes both as they are.
     #[test]
     fn each_party_floor_applies_alone_and_none_to_a_creature_outside_the_party() {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let hero = w.hero();
         let other = w.add(ObjectType::Creature, "other", "other", w.module(), Vec3::ZERO);
-        let of = |w: &mut crate::world::World, who: u32, height: f32, space: f32| {
-            let host = apr(height, space);
-            let mut f = crate::scripting::delivery::functions(w);
-            f.game.tables = Some(&host);
-            crate::world::placement::controller_of(f.game.world, f.game.tables(), who)
-        };
-        assert_eq!(of(&mut w, hero, 1.0, 0.5), Controller::new(PARTY_HEIGHT, 0.5));
-        assert_eq!(of(&mut w, hero, 1.6, 0.2), Controller::new(1.6, PARTY_SPACE));
-        assert_eq!(of(&mut w, hero, 1.6, 0.5), Controller::new(1.6, 0.5));
-        assert_eq!(of(&mut w, other, 1.0, 0.2), Controller::new(1.0, 0.2));
+        let of = |who: u32, height: f32, space: f32| controller_of(&w, &apr(height, space), who);
+        assert_eq!(of(hero, 1.0, 0.5), Controller::new(PARTY_HEIGHT, 0.5));
+        assert_eq!(of(hero, 1.6, 0.2), Controller::new(1.6, PARTY_SPACE));
+        assert_eq!(of(hero, 1.6, 0.5), Controller::new(1.6, 0.5));
+        assert_eq!(of(other, 1.0, 0.2), Controller::new(1.0, 0.2));
         assert_ne!(Controller::new(1.0, 0.2), Controller::new(PARTY_HEIGHT, PARTY_SPACE));
     }
 
@@ -882,12 +869,9 @@ mod tests {
     /// member's NaN PerSpace is not floored at 0.35, and its sizes are NaN.
     #[test]
     fn a_party_members_nan_personal_space_is_not_floored() {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let hero = w.hero();
-        let host = apr(1.6, f32::NAN);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&host);
-        let c = crate::world::placement::controller_of(f.game.world, f.game.tables(), hero);
+        let c = controller_of(&w, &apr(1.6, f32::NAN), hero);
         assert!(c.radius.is_nan());
         assert!(c.height.is_nan());
         assert!(c.above.is_nan());
@@ -914,7 +898,7 @@ mod tests {
     }
 
     /// A creature in an area beside the hero, active: one `CreatePhysicsController` (0x006B1ED0) gives a controller.
-    fn other_in_an_area(world: &mut crate::world::World) -> (u32, u32) {
+    fn other_in_an_area(world: &mut World) -> (u32, u32) {
         let (hero, area) = hero_in_an_area(world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.activity_mut(other).unwrap().active = true;
@@ -942,90 +926,39 @@ mod tests {
     /// controller, and so is no shape the ray or the overlap test meets.
     #[test]
     fn create_physics_controller_builds_none_for_an_inactive_creature() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, other) = other_in_an_area(&mut world);
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
-        assert_eq!(
-            crate::world::placement::safe_probe(&world, &crate::game::NoTables, hero, false)
-                .others
-                .len(),
-            1
-        );
-        assert!(crate::world::placement::placement_overlaps(
-            &world,
-            &crate::game::NoTables,
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(has_controller(&world, &NoTables, other));
+        assert_eq!(safe_probe(&world, &NoTables, hero, false).others.len(), 1);
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::ZERO));
         world.activity_mut(other).unwrap().active = false;
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
-        assert!(
-            crate::world::placement::safe_probe(&world, &crate::game::NoTables, hero, false)
-                .others
-                .is_empty()
-        );
-        assert!(!crate::world::placement::placement_overlaps(
-            &world,
-            &crate::game::NoTables,
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
+        assert!(safe_probe(&world, &NoTables, hero, false).others.is_empty());
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::ZERO));
         world.activity_mut(other).unwrap().active = true;
         world.activity_mut(other).unwrap().deactivating = true;
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
     }
 
     /// `IsDead` (slot 0x1D0) and `GetDecayBehaviour` (0x006A3A80, `CMP EAX, 2` at 0x006B1F36): a corpse has no controller
     /// unless its decay behaviour is 2; a living creature has one whatever its behaviour.
     #[test]
     fn create_physics_controller_builds_one_for_a_corpse_only_of_decay_behaviour_2() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
         crate::test_support::set_health(&mut world, other, 10.0);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Decays);
-        assert!(crate::world::placement::has_controller(
-            f.game.world,
-            f.game.tables(),
-            other
-        ));
-        drop(f);
+        assert!(has_controller(&world, &Decays, other));
         crate::test_support::set_health(&mut world, other, 0.0);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Decays);
-        assert!(!crate::world::placement::has_controller(
-            f.game.world,
-            f.game.tables(),
-            other
-        ));
-        drop(f);
+        assert!(!has_controller(&world, &Decays, other));
         world.model_state_mut(other).unwrap().appearance = 2;
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&Decays);
-        assert!(crate::world::placement::has_controller(
-            f.game.world,
-            f.game.tables(),
-            other
-        ));
+        assert!(has_controller(&world, &Decays, other));
     }
 
     /// `HasSimulateDeath` (0x0079FD80 at 0x006B1F49, JNZ 0x006B1F80): a creature playing dead has no controller; an invalid
     /// SimulateDeath effect does not count.
     #[test]
     fn create_physics_controller_builds_none_under_simulate_death() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
         world
             .effects_mut(other)
@@ -1035,46 +968,26 @@ mod tests {
                 invalid: true,
                 ..Default::default()
             });
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
         world.effects_mut(other).unwrap()[0].invalid = false;
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
     }
 
     /// The script local the gate reads is local int 11, PHYSICS_DISABLED (key {0, 0xB} at 0x006B1F5F, JNZ 0x006B1F6E), not
     /// CREATURE_SPAWN_DEAD (key {0, 4}): a creature with the first set has none, one with the second set may.
     #[test]
     fn create_physics_controller_builds_none_with_local_int_11_set() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
-        let set = |w: &mut crate::world::World, key: &str, v: i32| {
+        let set = |w: &mut World, key: &str, v: i32| {
             w.script_state_mut(other).unwrap().locals.ints.insert(key.into(), v);
         };
         set(&mut world, crate::game::effects::death::SPAWN_DEAD, 1);
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
         set(&mut world, crate::gui::PHYSICS_DISABLED, 1);
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
         set(&mut world, crate::gui::PHYSICS_DISABLED, 0);
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
     }
 
     /// While a scene holds a creature it shall have no physics controller, and it shall have one again once the scene lets
@@ -1083,73 +996,41 @@ mod tests {
     /// 0x007F2B00]
     #[test]
     fn a_creature_a_scene_holds_has_no_physics_controller() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
         world.set_movement_enabled(other, false);
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
-        assert!(!crate::world::placement::controller_stands(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
+        assert!(!controller_stands(&world, &NoTables, other));
         world.set_movement_enabled(other, true);
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
     }
 
     /// GetArea (slot 0xA0, 0x006B1F94) and the area's slot 8 (0x006B1FB1): a creature whose area id names nothing, or an
     /// object that is not an area, has no controller.
     #[test]
     fn create_physics_controller_builds_none_outside_an_area() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
         world.put_in_area(other, OBJECT_INVALID);
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let placeable = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         world.put_in_area(other, placeable);
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
         world.put_in_area(other, area);
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
     }
 
     /// +0xC90, the ghost byte SetCreatureIsGhost sets, ends the build after `DestroyPhysicsController` (JNZ 0x006B1FC5): a
     /// ghost has no controller; one whose flag is 0 again has one.
     #[test]
     fn create_physics_controller_builds_none_for_a_ghost() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (_, other) = other_in_an_area(&mut world);
         world.creature_data_mut(other).controller.ghost = 1;
-        assert!(!crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(!has_controller(&world, &NoTables, other));
         world.creature_data_mut(other).controller.ghost = 0;
-        assert!(crate::world::placement::has_controller(
-            &world,
-            &crate::game::NoTables,
-            other
-        ));
+        assert!(has_controller(&world, &NoTables, other));
     }
 
     /// The sizes take s = 0.6 PerSpace (0x006B2028): the radius is floored at [`LEAST_RADIUS`], the cylinder and the centre take s
@@ -1180,7 +1061,7 @@ mod tests {
     /// A host's physics answer must be used even when false; no host retains the standalone reference behavior.
     #[test]
     fn placement_uses_the_physics_hosts_controller_overlap() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         let separate = crate::test_support::Collision {
@@ -1191,24 +1072,11 @@ mod tests {
             controllers_overlap: Some(true),
             ..Default::default()
         };
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
-        f.game.tables = Some(&separate);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
-        f.game.tables = Some(&overlapping);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::ZERO));
+        assert!(!placement_overlaps(&world, &separate, hero, Vec3::ZERO));
+        assert!(placement_overlaps(
+            &world,
+            &overlapping,
             hero,
             Vec3::new(20.0, 20.0, 20.0)
         ));
@@ -1230,7 +1098,7 @@ mod tests {
     }
 
     /// Fixture: the default world's hero (made in no area) put into a new area, active. Answers the hero and the area.
-    fn hero_in_an_area(world: &mut crate::world::World) -> (u32, u32) {
+    fn hero_in_an_area(world: &mut World) -> (u32, u32) {
         let hero = world.hero();
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         world.put_in_area(hero, area);
@@ -1245,38 +1113,14 @@ mod tests {
     /// PHYSICS_DISABLED set) overlaps nothing, even where every shape and controller would meet it.
     #[test]
     fn a_creature_with_no_controller_overlaps_nothing() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.activity_mut(other).unwrap().active = true;
-        {
-            let mut f = crate::scripting::delivery::functions(&mut world);
-            f.game.tables = Some(&EVERYTHING);
-            assert!(crate::world::placement::placement_overlaps(
-                f.game.world,
-                f.game.tables(),
-                hero,
-                Vec3::ZERO
-            ));
-        }
+        assert!(placement_overlaps(&world, &EVERYTHING, hero, Vec3::ZERO));
         world.activity_mut(hero).unwrap().active = false;
-        {
-            let mut f = crate::scripting::delivery::functions(&mut world);
-            f.game.tables = Some(&EVERYTHING);
-            assert!(!crate::world::placement::placement_overlaps(
-                f.game.world,
-                f.game.tables(),
-                hero,
-                Vec3::ZERO
-            ));
-            f.game.tables = None;
-            assert!(!crate::world::placement::placement_overlaps(
-                f.game.world,
-                f.game.tables(),
-                hero,
-                Vec3::ZERO
-            ));
-        }
+        assert!(!placement_overlaps(&world, &EVERYTHING, hero, Vec3::ZERO));
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::ZERO));
         world.activity_mut(hero).unwrap().active = true;
         world
             .script_state_mut(hero)
@@ -1284,53 +1128,25 @@ mod tests {
             .locals
             .ints
             .insert(crate::gui::PHYSICS_DISABLED.into(), 1);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&EVERYTHING);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(!placement_overlaps(&world, &EVERYTHING, hero, Vec3::ZERO));
     }
 
     /// 0x006B1600 then asks slot 0xA0 (`GetArea` 0x00695CD0, JZ 0x006B1648): a creature whose area id names nothing, or
     /// names an object that is not an area, overlaps nothing, even with a creature on the spot in that same id.
     #[test]
     fn a_creature_in_no_area_overlaps_nothing() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let hero = world.hero();
         world.activity_mut(hero).unwrap().active = true;
         let other = world.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
         world.activity_mut(other).unwrap().active = true;
-        {
-            let mut f = crate::scripting::delivery::functions(&mut world);
-            assert!(!crate::world::placement::placement_overlaps(
-                f.game.world,
-                f.game.tables(),
-                hero,
-                Vec3::ZERO
-            ));
-            f.game.tables = Some(&EVERYTHING);
-            assert!(!crate::world::placement::placement_overlaps(
-                f.game.world,
-                f.game.tables(),
-                hero,
-                Vec3::ZERO
-            ));
-        }
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::ZERO));
+        assert!(!placement_overlaps(&world, &EVERYTHING, hero, Vec3::ZERO));
         let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);
         let not_an_area = world.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         world.put_in_area(hero, not_an_area);
         world.put_in_area(other, not_an_area);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&EVERYTHING);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(!placement_overlaps(&world, &EVERYTHING, hero, Vec3::ZERO));
     }
 
     /// A host whose apr_base gives a height of 1.5 and a personal space of 0.5 (a controller of radius 0.3 and cylinder
@@ -1365,25 +1181,21 @@ mod tests {
     }
 
     /// The hero's controller as it stands under `host` after one more `UpdateControllerExtents`.
-    fn grown(world: &mut crate::world::World, host: &Walled, hero: u32) -> Controller {
+    fn grown(world: &mut World, host: &Walled, hero: u32) -> Controller {
         let mut f = crate::scripting::delivery::functions(world);
         f.game.tables = Some(host);
-        crate::world::placement::update_controller_extents(&mut f.game, hero);
-        crate::world::placement::controller_of(f.game.world, f.game.tables(), hero)
+        update_controller_extents(&mut f.game, hero);
+        controller_of(f.game.world, f.game.tables(), hero)
     }
 
     /// Whenever a creature with a controller is updated where nothing overlaps its capsule, the creature's controller
     /// shall stand at the creature's own radius and height. [CCCreature::UpdateControllerExtents 0x006B11D0]
     #[test]
     fn a_controller_in_the_clear_grows_to_the_creatures_own_extents() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         let host = Walled::new(f32::INFINITY);
-        let own = {
-            let mut f = crate::scripting::delivery::functions(&mut world);
-            f.game.tables = Some(&host);
-            crate::world::placement::controller_wanted(f.game.world, f.game.tables(), hero)
-        };
+        let own = controller_wanted(&world, &host, hero);
         assert_eq!(grown(&mut world, &host, hero), own);
     }
 
@@ -1393,7 +1205,7 @@ mod tests {
     /// extent put aside only within 1e-6 of it 0x006B14CA]
     #[test]
     fn a_controller_against_a_shape_stays_small_until_it_is_clear() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         let host = Walled::new(0.25);
         let held = grown(&mut world, &host, hero);
@@ -1412,7 +1224,7 @@ mod tests {
     /// old one had grown to. [CCCreature::CreatePhysicsController 0x006B1ED0: radius and height 1e-6 in the description]
     #[test]
     fn a_controller_made_again_starts_as_made() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         let host = Walled::new(0.25);
         let old = grown(&mut world, &host, hero);
@@ -1454,20 +1266,13 @@ mod tests {
                 Some(false)
             }
         }
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         world.place_mut(hero).unwrap().position = Vec3::new(1.0, 1.0, 1.0);
         let record = Record(std::sync::Mutex::new(None));
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&record);
         let at = Vec3::new(4.0, 5.0, 6.0);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            at
-        ));
-        let me = crate::world::placement::controller_of(f.game.world, f.game.tables(), hero);
+        assert!(!placement_overlaps(&world, &record, hero, at));
+        let me = controller_of(&world, &record, hero);
         assert_eq!(*record.0.lock().unwrap(), Some((at, me.radius, me.height, me.above)));
     }
 
@@ -1475,7 +1280,7 @@ mod tests {
     /// another area, or inactive, is not.
     #[test]
     fn creatures_in_another_area_or_with_no_controller_are_not_met() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let elsewhere = world.add(ObjectType::Area, "b", "b", world.module(), Vec3::ZERO);
         let other = world.add(
@@ -1486,74 +1291,35 @@ mod tests {
             Vec3::new(3.0, 0.0, 0.0),
         );
         world.activity_mut(other).unwrap().active = true;
-        assert!(!crate::world::placement::placement_overlaps(
-            &world,
-            &crate::game::NoTables,
-            hero,
-            Vec3::new(3.0, 0.0, 0.0)
-        ));
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
         world.put_in_area(other, area);
-        assert!(crate::world::placement::placement_overlaps(
-            &world,
-            &crate::game::NoTables,
-            hero,
-            Vec3::new(3.0, 0.0, 0.0)
-        ));
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
         world.activity_mut(other).unwrap().active = false;
-        assert!(!crate::world::placement::placement_overlaps(
-            &world,
-            &crate::game::NoTables,
-            hero,
-            Vec3::new(3.0, 0.0, 0.0)
-        ));
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
     }
 
     /// GetActorObjectId (0x0081C970) gives -1 for an actor with no owner (0x0081C9A1), so the mover's id on the exclusion
     /// list never removes a level shape: a static the capsule meets counts even for a mover alone in its area.
     #[test]
     fn a_static_shape_has_no_owner_so_the_movers_exclusion_never_removes_it() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, _) = hero_in_an_area(&mut world);
         let statics = shapes(true, false);
         let nothing = shapes(false, false);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&statics);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
-        f.game.tables = Some(&nothing);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(placement_overlaps(&world, &statics, hero, Vec3::ZERO));
+        assert!(!placement_overlaps(&world, &nothing, hero, Vec3::ZERO));
     }
 
     /// GetActorObjectId (0x0081C970) gives an owned actor its owner's id (0x0081C99A, or the attribute 0x0081C995): another
     /// creature's controller is reported under that creature's id, not the mover's, so it counts where it stands.
     #[test]
     fn another_creatures_controller_is_its_own_id_and_counts() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(3.0, 0.0, 0.0));
         world.activity_mut(other).unwrap().active = true;
-        let f = crate::scripting::delivery::functions(&mut world);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::new(3.0, 0.0, 0.0)
-        ));
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::new(9.0, 0.0, 0.0)
-        ));
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(3.0, 0.0, 0.0)));
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(9.0, 0.0, 0.0)));
     }
 
     /// OverlapCapsule's report (0x008276B0) skips a shape whose GetActorObjectId (0x0081C970) is on the exclusion list
@@ -1561,47 +1327,26 @@ mod tests {
     /// that says every pair of controllers overlaps; another's at the same place still does.
     #[test]
     fn the_movers_own_controller_never_counts_wherever_it_stands() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let all = shapes(false, true);
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&all);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
-        let here = f.game.world.place(hero).unwrap().position;
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            here
-        ));
-        drop(f);
+        assert!(!placement_overlaps(&world, &all, hero, Vec3::ZERO));
+        let here = world.place(hero).unwrap().position;
+        assert!(!placement_overlaps(&world, &all, hero, here));
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::ZERO);
         world.activity_mut(other).unwrap().active = true;
-        let mut f = crate::scripting::delivery::functions(&mut world);
-        f.game.tables = Some(&all);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::ZERO
-        ));
+        assert!(placement_overlaps(&world, &all, hero, Vec3::ZERO));
     }
 
     /// The report 0x008276B0 with no exclusion list (+0x14 null, 0x008276D5) keeps every shape it meets, the mover's own
     /// included; with the mover's id on it, the mover's own is dropped and only it.
     #[test]
     fn with_no_exclusion_list_every_controller_is_kept_the_movers_own_included() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(2.0, 0.0, 0.0));
         world.activity_mut(other).unwrap().active = true;
         let hero_at = world.place(hero).unwrap().position;
-        let f = crate::scripting::delivery::functions(&mut world);
         let feet = |p: &SafeProbe| {
             let mut v: Vec<Vec3> = p.others.iter().map(|o| o.feet).collect();
             v.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
@@ -1609,24 +1354,9 @@ mod tests {
         };
         let mut both = vec![hero_at, Vec3::new(2.0, 0.0, 0.0)];
         both.sort_by(|a, b| a.to_array().partial_cmp(&b.to_array()).unwrap());
+        assert_eq!(feet(&safe_probe_at(&world, &NoTables, area, 0.3, None)), both);
         assert_eq!(
-            feet(&crate::world::placement::safe_probe_at(
-                f.game.world,
-                f.game.tables(),
-                area,
-                0.3,
-                None
-            )),
-            both
-        );
-        assert_eq!(
-            feet(&crate::world::placement::safe_probe_at(
-                f.game.world,
-                f.game.tables(),
-                area,
-                0.3,
-                Some(hero)
-            )),
+            feet(&safe_probe_at(&world, &NoTables, area, 0.3, Some(hero))),
             vec![Vec3::new(2.0, 0.0, 0.0)]
         );
     }
@@ -1635,46 +1365,27 @@ mod tests {
     /// another creature's controller standing on the same spot, which counts.
     #[test]
     fn each_shape_is_judged_on_its_own_an_excluded_one_does_not_drop_the_next() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         world.place_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let other = world.add(ObjectType::Creature, "other", "other", area, Vec3::new(5.0, 0.0, 0.0));
         world.activity_mut(other).unwrap().active = true;
-        let f = crate::scripting::delivery::functions(&mut world);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::new(5.0, 0.0, 0.0)
-        ));
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(5.0, 0.0, 0.0)));
     }
 
     /// 0x008277BD: the report always answers true, so the query goes on through every shape: with the mover's own
     /// controller and one far creature met before it, the last creature, on the spot, still counts.
     #[test]
     fn the_query_goes_on_past_excluded_and_clear_shapes_to_the_last() {
-        let mut world = crate::world::World::default();
+        let mut world = World::default();
         let (hero, area) = hero_in_an_area(&mut world);
         world.place_mut(hero).unwrap().position = Vec3::new(5.0, 0.0, 0.0);
         let far = world.add(ObjectType::Creature, "far", "far", area, Vec3::new(20.0, 0.0, 0.0));
         world.activity_mut(far).unwrap().active = true;
-        let f = crate::scripting::delivery::functions(&mut world);
-        assert!(!crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::new(5.0, 0.0, 0.0)
-        ));
-        drop(f);
+        assert!(!placement_overlaps(&world, &NoTables, hero, Vec3::new(5.0, 0.0, 0.0)));
         let last = world.add(ObjectType::Creature, "last", "last", area, Vec3::new(5.0, 0.0, 0.0));
         world.activity_mut(last).unwrap().active = true;
-        let f = crate::scripting::delivery::functions(&mut world);
-        assert!(crate::world::placement::placement_overlaps(
-            f.game.world,
-            f.game.tables(),
-            hero,
-            Vec3::new(5.0, 0.0, 0.0)
-        ));
+        assert!(placement_overlaps(&world, &NoTables, hero, Vec3::new(5.0, 0.0, 0.0)));
     }
 
     /// Fixture: a place inside the plate trigger of [`plate`].
@@ -1684,8 +1395,8 @@ mod tests {
 
     /// A world with a plate trigger over (-1..1, -1..1) and a living, active creature at `at`, its trigger set as `regions`
     /// says (not refreshed from its place): what a SetPosition's handler would change is seen against it.
-    fn plate(at: Vec3, regions: bool) -> (crate::world::World, u32, u32) {
-        let mut w = crate::world::World::default();
+    fn plate(at: Vec3, regions: bool) -> (World, u32, u32) {
+        let mut w = World::default();
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let hero = w.hero();
         w.put_in_area(hero, area);
@@ -1713,14 +1424,14 @@ mod tests {
     }
 
     /// The trigger events queued for `trigger`, by kind, drained.
-    fn kinds(w: &mut crate::world::World, trigger: u32) -> Vec<i32> {
+    fn kinds(w: &mut World, trigger: u32) -> Vec<i32> {
         std::iter::from_fn(|| w.next_due_to())
             .filter(|(to, _)| *to == trigger)
             .map(|(_, q)| q.event.kind)
             .collect()
     }
 
-    fn regions(w: &crate::world::World, c: u32) -> Vec<u32> {
+    fn regions(w: &World, c: u32) -> Vec<u32> {
         w.creature_data(c).regions.clone()
     }
 
@@ -1730,13 +1441,13 @@ mod tests {
     fn set_position_to_its_own_place_without_force_does_nothing_0x0069555e() {
         // Standing outside with a stale set: a refresh would empty it and queue an EXIT.
         let (mut w, trigger, c) = plate(OUTSIDE, true);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, OUTSIDE, false);
+        set_position(&mut w, &NoTables, c, OUTSIDE, false);
         assert_eq!(w.place(c).unwrap().position, OUTSIDE);
         assert_eq!(regions(&w, c), [trigger], "the set left as it was");
         assert!(kinds(&mut w, trigger).is_empty());
         // Standing inside with an empty set: a refresh would find the trigger and queue an ENTER.
         let (mut w, trigger, c) = plate(INSIDE, false);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, INSIDE, false);
+        set_position(&mut w, &NoTables, c, INSIDE, false);
         assert!(regions(&w, c).is_empty());
         assert!(kinds(&mut w, trigger).is_empty());
     }
@@ -1752,7 +1463,7 @@ mod tests {
             to[axis] = step(to[axis]);
             let to = Vec3::from_array(to);
             assert_ne!(to, INSIDE);
-            crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, to, false);
+            set_position(&mut w, &NoTables, c, to, false);
             assert_eq!(w.place(c).unwrap().position, to, "axis {axis}: stored as given");
             assert_eq!(regions(&w, c), [trigger], "axis {axis}: the handler refreshed the set");
             assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::ENTER], "axis {axis}");
@@ -1765,13 +1476,13 @@ mod tests {
     fn a_nan_place_is_never_equal_so_set_position_always_runs_the_handler() {
         let nan = Vec3::new(f32::NAN, 0.0, 0.0);
         let (mut w, trigger, c) = plate(nan, true);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, nan, false);
+        set_position(&mut w, &NoTables, c, nan, false);
         assert!(w.place(c).unwrap().position.x.is_nan());
         assert!(regions(&w, c).is_empty(), "the handler ran");
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
         // A NaN asked of a creature at a plain place: stored too.
         let (mut w, trigger, c) = plate(INSIDE, true);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, nan, false);
+        set_position(&mut w, &NoTables, c, nan, false);
         assert!(w.place(c).unwrap().position.x.is_nan());
         assert!(regions(&w, c).is_empty());
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
@@ -1782,7 +1493,7 @@ mod tests {
     #[test]
     fn a_place_differing_only_in_the_sign_of_a_zero_is_equal_so_set_position_does_nothing() {
         let (mut w, trigger, c) = plate(OUTSIDE, true);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, Vec3::new(5.0, -0.0, -0.0), false);
+        set_position(&mut w, &NoTables, c, Vec3::new(5.0, -0.0, -0.0), false);
         let at = w.place(c).unwrap().position;
         assert_eq!(at.y.to_bits(), 0.0f32.to_bits(), "the +0 kept, the -0 not stored");
         assert_eq!(at.z.to_bits(), 0.0f32.to_bits());
@@ -1795,12 +1506,12 @@ mod tests {
     #[test]
     fn set_position_with_force_runs_the_handler_at_its_own_place_0x00695554() {
         let (mut w, trigger, c) = plate(OUTSIDE, true);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, OUTSIDE, true);
+        set_position(&mut w, &NoTables, c, OUTSIDE, true);
         assert_eq!(w.place(c).unwrap().position, OUTSIDE);
         assert!(regions(&w, c).is_empty());
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
         let (mut w, trigger, c) = plate(INSIDE, false);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, INSIDE, true);
+        set_position(&mut w, &NoTables, c, INSIDE, true);
         assert_eq!(regions(&w, c), [trigger]);
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::ENTER]);
     }
@@ -1815,11 +1526,9 @@ mod tests {
 
     /// `CCCreature::OnPositionChanged` (0x006B5EF0) on a creature of `plate` moved to `to` by SetPosition over the flat ground
     /// at [`GROUND_Z`]: where it is then.
-    fn moved(w: &mut crate::world::World, c: u32, to: Vec3) -> Vec3 {
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&GROUND);
-        crate::world::placement::set_position(f.game.world, f.game.tables(), c, to, false);
-        f.game.world.place(c).unwrap().position
+    fn moved(w: &mut World, c: u32, to: Vec3) -> Vec3 {
+        set_position(w, &GROUND, c, to, false);
+        w.place(c).unwrap().position
     }
 
     /// The base `CCObject::OnPositionChanged` (0x006B5FC3, its MoveLinkedObjects): an area of effect attached to the creature is
@@ -1845,10 +1554,10 @@ mod tests {
     #[test]
     fn set_position_refreshes_the_trigger_set_against_the_new_place_inside_the_call() {
         let (mut w, trigger, c) = plate(OUTSIDE, false);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, INSIDE, false);
+        set_position(&mut w, &NoTables, c, INSIDE, false);
         assert_eq!(regions(&w, c), [trigger]);
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::ENTER]);
-        crate::world::placement::set_position(&mut w, &crate::game::NoTables, c, OUTSIDE, false);
+        set_position(&mut w, &NoTables, c, OUTSIDE, false);
         assert!(regions(&w, c).is_empty());
         assert_eq!(kinds(&mut w, trigger), [crate::game::combat::aoe::EXIT]);
     }
@@ -1878,7 +1587,7 @@ mod tests {
     }
 
     /// A lone creature in an area of its own, at the origin.
-    fn lone(w: &mut crate::world::World) -> u32 {
+    fn lone(w: &mut World) -> u32 {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO)
     }
@@ -1888,16 +1597,14 @@ mod tests {
     /// given, its x and y kept.
     #[test]
     fn refresh_ground_cache_0x006954c0_holds_the_ground_straight_under_the_place() {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let c = lone(&mut w);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&Slope);
         assert_eq!(
-            crate::world::placement::snap_placement(f.game.world, f.game.tables(), c, Vec3::new(4.0, 3.0, 9.0)),
+            snap_placement(&w, &Slope, c, Vec3::new(4.0, 3.0, 9.0)),
             Vec3::new(4.0, 3.0, 2.0)
         );
         assert_eq!(
-            crate::world::placement::snap_placement(f.game.world, f.game.tables(), c, Vec3::new(6.0, -1.0, -5.0)),
+            snap_placement(&w, &Slope, c, Vec3::new(6.0, -1.0, -5.0)),
             Vec3::new(6.0, -1.0, 3.0)
         );
     }
@@ -1906,12 +1613,10 @@ mod tests {
     /// `GroundHeight`'s miss answers again, its result being the place's z): the snap leaves the place as it is.
     #[test]
     fn refresh_ground_cache_0x006954c0_keeps_the_own_z_where_no_ground_is_met() {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let c = lone(&mut w);
-        let mut f = crate::scripting::delivery::functions(&mut w);
-        f.game.tables = Some(&Slope);
         assert_eq!(
-            crate::world::placement::snap_placement(f.game.world, f.game.tables(), c, Vec3::new(12.0, 3.0, 9.0)),
+            snap_placement(&w, &Slope, c, Vec3::new(12.0, 3.0, 9.0)),
             Vec3::new(12.0, 3.0, 9.0)
         );
     }
@@ -1920,11 +1625,10 @@ mod tests {
     /// place as given.
     #[test]
     fn refresh_ground_cache_0x006954c0_keeps_the_own_z_with_nothing_to_ask() {
-        let mut w = crate::world::World::default();
+        let mut w = World::default();
         let c = lone(&mut w);
-        let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
-            crate::world::placement::snap_placement(f.game.world, f.game.tables(), c, Vec3::new(4.0, 3.0, 9.0)),
+            snap_placement(&w, &NoTables, c, Vec3::new(4.0, 3.0, 9.0)),
             Vec3::new(4.0, 3.0, 9.0)
         );
     }
