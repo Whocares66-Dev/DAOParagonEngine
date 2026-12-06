@@ -6,14 +6,13 @@
 
 use crate::audio::Speak;
 use crate::audio::ambience::AmbiencePlugin;
-use crate::audio::mixer::{Mixer, MixerPlugin, Spatial, VoiceId, VoiceSpec};
+use crate::audio::mixer::{Mixer, MixerPlugin, VoiceId};
 use crate::audio::music::{MusicCommand, MusicPlugin};
 use crate::audio::soundbank::{SoundBank, parts};
 use crate::scripting::rules;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
 use paragon_core::audio::event::Repeat;
-use paragon_core::audio::event::{MODE_CUSTOM_ROLLOFF, MODE_HEAD_RELATIVE, fade_out_seconds};
 use paragon_core::audio::sound_set::{ProjectStep, disables_2da_probabilities};
 use paragon_core::gui::sound::SoundRequest;
 use paragon_data::tables::Tables;
@@ -423,39 +422,26 @@ fn script_requests(
                             r.interface.push(row, column);
                         }
                     }
+                    // `ScriptCommand::PLAYSOUND` (0x0065CEB0) calls `SoundManager::PlayOneShot(path, &position, 0, 0)`
+                    // (0x005BC7F0): the event resolved, placed (`Set3DPosition`, which a 2-D event does not hear) and
+                    // started with no cutscene scale (`Start(0, 0)`), as every one-shot is: [`start_event`]'s start,
+                    // its looping parts looping until StopSound finds the path.
+                    //
+                    // [`start_event`]: crate::audio::creature_sound::start_event
                     SoundRequest::Play { event, position, .. } => {
-                        let Some(e) = mixer.bank.event(&event) else {
-                            debug!("PlaySound: no event {event}");
-                            continue;
-                        };
-                        // A `music` event outside the group `cutscene` does not resolve (0x005BAC30).
-                        if !paragon_core::audio::sound_manager::resolves_in_its_group(e.path(), &e.event().category) {
-                            debug!("PlaySound: {event} refused, a music event outside a cutscene");
-                            continue;
-                        }
-                        let max = e.event().max_distance;
-                        let mut ids = Vec::new();
-                        for part in parts(&e, &[]) {
-                            let Some(i) = part.pick(None) else { continue };
-                            let (wave, _, file) = &part.entries[i];
-                            let mut spec = VoiceSpec::new(format!("script {event} [{file}]"), wave.clone(), part.gain);
-                            spec.pitch = part.pitch;
-                            spec.category = e.event().category.to_ascii_lowercase();
-                            spec.fade_out = fade_out_seconds(e.event().fade_out_ms);
-                            spec.looping = part.repeat == Repeat::Loop;
-                            spec.spatial = Some(Spatial {
-                                at: position.glam(),
-                                min: e.event().min_distance,
-                                max,
-                                envelope: part.distance_envelope().cloned(),
-                                occludable: paragon_core::audio::occlusion::occludable_category(&spec.category),
-                                scale: 1.0,
-                                custom_rolloff: e.event().mode & MODE_CUSTOM_ROLLOFF != 0,
-                                relative: e.event().mode & MODE_HEAD_RELATIVE != 0,
-                            });
-                            ids.push(mixer.play(spec));
-                        }
-                        mixer.on_start(&ids, &e);
+                        let Ok(r) = reads.get(world) else { continue };
+                        let listener = *r.listener;
+                        crate::audio::creature_sound::start_event(
+                            &mut mixer,
+                            &listener,
+                            &event,
+                            position.glam(),
+                            true,
+                            true,
+                            false,
+                            &[],
+                            "script",
+                        );
                     }
                     // `ForScript_PlaySound(path, 0, 0, 0)` (0x005BC7F0): no place, so 2-D at the listener.
                     SoundRequest::Engine(path) => {
