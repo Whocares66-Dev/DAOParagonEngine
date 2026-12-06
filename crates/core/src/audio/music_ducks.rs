@@ -237,65 +237,49 @@ mod ducking_tests {
         assert!(m.playing().is_empty());
     }
 
-    // 0x005BCD4B..0x005BCDC6, 0x005BCE91: to `main` with the gain above 0, explore plays and combat stops.
+    /// `MusicController::UpdateDucks` 0x005BCCD0, a row each (the tracks sounding with the music's gain, from none, then
+    /// the events playing):
+    /// - 0x005BCD4B..0x005BCDC6, 0x005BCE91: to `main` with the gain above 0, explore plays and combat stops;
+    /// - 0x005BCDCB..0x005BCE46, 0x005BCE91: to `combat` with the gain above 0, combat plays and explore stops;
+    /// - 0x005BCD74, 0x005BCDF4 → 0x005BCEAA: at a gain at or below 0 neither changes; what was on stays on;
+    /// - 0x005BCF19, 0x005BCF26: the track is kept even when the gain held the events; a later gain starts nothing;
+    /// - 0x005BCE48..0x005BCEA5: another track sounding stops both;
+    /// - 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain;
+    /// - std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: the track names are compared exactly, case and all;
+    /// - a replay while the event still plays adds a second instance.
     #[test]
-    fn main_plays_the_explore_duck_and_stops_the_combat_one() {
-        let m = music_after(&[(Some(COMBAT), 1.0), (Some(MAIN), 0.5)]);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
-    }
-
-    // 0x005BCDCB..0x005BCE46, 0x005BCE91: to `combat` with the gain above 0, combat plays and explore stops.
-    #[test]
-    fn combat_plays_the_combat_duck_and_stops_the_explore_one() {
-        let m = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.5)]);
-        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
-    }
-
-    // 0x005BCD74, 0x005BCDF4 → 0x005BCEAA: at a gain at or below 0 neither changes; what was on stays on.
-    #[test]
-    fn at_no_music_gain_main_or_combat_changes_neither() {
-        let m = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0)]);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
-        let m = music_after(&[(Some(COMBAT), 1.0), (Some(MAIN), -1.0)]);
-        assert_eq!(m.playing(), vec![ON_COMBAT_MUSIC]);
-        let m = music_after(&[(Some(MAIN), 0.0)]);
-        assert!(m.playing().is_empty());
-    }
-
-    // 0x005BCF19, 0x005BCF26: the track is kept even when the gain held the events; a later gain starts nothing.
-    #[test]
-    fn the_track_is_kept_so_a_later_gain_starts_no_duck() {
+    fn update_ducks_0x005bccd0_plays_the_tracks_duck_on_a_change() {
+        let jowan = "bhm_jowan_mage";
+        let rows: [(&[(Option<&str>, f32)], &[&str]); 14] = [
+            (&[(Some(COMBAT), 1.0), (Some(MAIN), 0.5)], &[ON_EXPLORE_MUSIC]),
+            (&[(Some(MAIN), 1.0), (Some(COMBAT), 0.5)], &[ON_COMBAT_MUSIC]),
+            (&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0)], &[ON_EXPLORE_MUSIC]),
+            (&[(Some(COMBAT), 1.0), (Some(MAIN), -1.0)], &[ON_COMBAT_MUSIC]),
+            (&[(Some(MAIN), 0.0)], &[]),
+            (&[(Some(MAIN), 0.0), (Some(MAIN), 1.0)], &[]),
+            (&[(Some(MAIN), 1.0), (Some(jowan), 1.0)], &[]),
+            (&[(Some(COMBAT), 1.0), (Some(jowan), 0.0)], &[]),
+            (&[(Some(MAIN), 1.0), (None, 1.0)], &[]),
+            (&[(Some(COMBAT), 1.0), (None, 0.0)], &[]),
+            (&[(Some(MAIN), 1.0), (Some("Main"), 1.0)], &[]),
+            (&[(Some("COMBAT"), 1.0)], &[]),
+            (
+                &[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0)],
+                &[ON_EXPLORE_MUSIC, ON_EXPLORE_MUSIC],
+            ),
+            (
+                &[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0), (None, 1.0)],
+                &[],
+            ),
+        ];
+        for (updates, playing) in rows {
+            assert_eq!(music_after(updates).playing(), playing, "{updates:?}");
+        }
         let m = music_after(&[(Some(MAIN), 0.0), (Some(MAIN), 1.0)]);
         assert_eq!(m.track.as_deref(), Some(MAIN));
-        assert!(m.playing().is_empty());
-    }
-
-    // 0x005BCE48..0x005BCEA5: another track sounding stops both.
-    #[test]
-    fn another_track_stops_both() {
-        let m = music_after(&[(Some(MAIN), 1.0), (Some("bhm_jowan_mage"), 1.0)]);
-        assert!(m.playing().is_empty());
-        let m = music_after(&[(Some(COMBAT), 1.0), (Some("bhm_jowan_mage"), 0.0)]);
-        assert!(m.playing().is_empty());
-    }
-
-    // 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain.
-    #[test]
-    fn the_theme_stopping_stops_both() {
-        let m = music_after(&[(Some(MAIN), 1.0), (None, 1.0)]);
-        assert!(m.playing().is_empty());
-        let m = music_after(&[(Some(COMBAT), 1.0), (None, 0.0)]);
-        assert!(m.playing().is_empty());
-        assert_eq!(m.track, None);
-    }
-
-    // std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: exact, case and all.
-    #[test]
-    fn the_track_names_are_compared_exactly() {
-        let m = music_after(&[(Some(MAIN), 1.0), (Some("Main"), 1.0)]);
-        assert!(m.playing().is_empty());
-        let m = music_after(&[(Some("COMBAT"), 1.0)]);
-        assert!(m.playing().is_empty());
+        assert_eq!(music_after(&[(Some(COMBAT), 1.0), (None, 0.0)]).track, None);
+        let m = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0)]);
+        assert_ne!(m.instances[0].0, m.instances[1].0);
     }
 
     // ForScript_PlaySound 0x005BC7F0 makes a new instance (its ducks fresh, 0x005BA530, 0x005BAC80) at each change.
@@ -307,16 +291,6 @@ mod ducking_tests {
         m.update_ducks(Some(MAIN), 1.0);
         assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC]);
         assert_ne!(m.instances, first);
-    }
-
-    // A replay while the event still plays adds a second instance; ForScript_StopSound 0x005BA100 stops every one.
-    #[test]
-    fn a_replay_while_playing_adds_an_instance_and_a_stop_ends_all() {
-        let mut m = music_after(&[(Some(MAIN), 1.0), (Some(COMBAT), 0.0), (Some(MAIN), 1.0)]);
-        assert_eq!(m.playing(), vec![ON_EXPLORE_MUSIC, ON_EXPLORE_MUSIC]);
-        assert_ne!(m.instances[0].0, m.instances[1].0);
-        m.update_ducks(None, 1.0);
-        assert!(m.playing().is_empty());
     }
 
     // ForScript_StopSound 0x005BA160..0x005BA1F4: the walk covers every instance held, each that matches stopped
