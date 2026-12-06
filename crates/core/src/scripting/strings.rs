@@ -10,8 +10,8 @@ pub(crate) fn text(s: impl Into<Arc<str>>) -> Value {
     Value::String(s.into())
 }
 
-/// A script string as the exe holds it, an MSVC `std::wstring`: its UTF-16 units, which every length, position and count
-/// of the string commands counts (DAOLib dev/script_commands/strings.md).
+/// A script string as the exe holds it, an MSVC `std::wstring`: its UTF-16 units, which every length, position and
+/// count of the string commands counts (DAOLib dev/script_commands/strings.md).
 fn units(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
@@ -26,8 +26,8 @@ fn unsigned(n: i32) -> usize {
     n as u32 as usize
 }
 
-/// `ForScript_InsertString` (0x004C25D0): `s` put into `dest` before unit `at`, where `at` is not past the end (compared
-/// unsigned: a negative position is a huge one); past it `dest` stays as it is, with no failure.
+/// `ForScript_InsertString` (0x004C25D0): `s` put into `dest` before unit `at`, where `at` is not past the end
+/// (compared unsigned: a negative position is a huge one); past it `dest` stays as it is, with no failure.
 pub(crate) fn insert_string(dest: &str, s: &str, at: i32) -> String {
     let d = units(dest);
     let at = unsigned(at);
@@ -69,7 +69,8 @@ pub(crate) fn sub_string(s: &str, start: i32, count: i32) -> String {
 
 /// `FindSubString` (0x00650550, `std::wstring::find` 0x004C0F70): the unit index of the first match at or after `start`
 /// (unsigned: past the end, or negative, finds nothing), exact in case; -1 for none. An empty `sub` is found at `start`
-/// (`std::wstring::find` 0x004C0F70 answers -1 past the end, then its search 0x004C03F0 returns the start (its param_3) for a length-0 `sub` not past the end).
+/// (`std::wstring::find` 0x004C0F70 answers -1 past the end, then its search 0x004C03F0 returns the start (its param_3)
+/// for a length-0 `sub` not past the end).
 pub(crate) fn find_sub_string(s: &str, sub: &str, start: i32) -> i32 {
     let (u, sub) = (units(s), units(sub));
     let start = unsigned(start);
@@ -149,8 +150,8 @@ fn long((negative, value, overflow): (bool, u64, bool)) -> i32 {
     }
 }
 
-/// `wcstoul(s, &end, 0)`, which `String::WideToLong` (0x004C0990) is: as `wcstol` but unsigned: past the end `u32::MAX`,
-/// and a minus sign negates the value modulo 2^32 (the CRT's).
+/// `wcstoul(s, &end, 0)`, which `String::WideToLong` (0x004C0990) is: as `wcstol` but unsigned: past the end
+/// `u32::MAX`, and a minus sign negates the value modulo 2^32 (the CRT's).
 pub(crate) fn wcstoul(s: &str) -> u32 {
     let (negative, value, overflow) = crt_integer(s, 0);
     if overflow || value > u64::from(u32::MAX) {
@@ -162,10 +163,10 @@ pub(crate) fn wcstoul(s: &str) -> u32 {
     }
 }
 
-/// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float. Blanks, a
-/// sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's, 0x0064F82B) are read as far as they go; no
-/// digits gives 0, trailing junk is ignored, the C locale's point. Open, on #169: whether this CRT reads an `inf` or `nan`
-/// word. Left: its 25-digit mantissa and the 80-bit rounding before the float (dev/ledger_notes.csv, 0x0064f830).
+/// `ForScript_StringToFloat` (0x004C09D0): the CRT's `wcstod` (0x008E84B5) of the string, narrowed to a float. Blanks,
+/// a sign, digits with a point and an `e`, `E`, `d` or `D` exponent (the CRT's, 0x0064F82B) are read as far as they go;
+/// no digits gives 0, trailing junk is ignored, the C locale's point. Open, on #169: whether this CRT reads an `inf` or
+/// `nan` word. Left: its 25-digit mantissa and the 80-bit rounding before the float (dev/ledger_notes.csv, 0x0064f830).
 pub fn wcstod_f32(s: &str) -> f32 {
     let s = s.trim_start_matches(is_space);
     let b = s.as_bytes();
@@ -195,10 +196,10 @@ pub fn wcstod_f32(s: &str) -> f32 {
         .map_or(0.0, |d| d as f32)
 }
 
-/// The CRT's `%f` of a float widened to a double (`ECString::Format` with `L"%f %f %f"`, the CALL at 0x0064FA6F): the exact
-/// decimal expansion rounded half away from zero (Rust's `{:.6}` rounds a tie to even), and for a value that is not finite
-/// the CRT's own words: `1.#INF00`, `1.#QNAN0`, and `-1.#IND00` for the x87's default NaN (the negative quiet NaN), each with
-/// its sign.
+/// The CRT's `%f` of a float widened to a double (`ECString::Format` with `L"%f %f %f"`, the CALL at 0x0064FA6F): the
+/// exact decimal expansion rounded half away from zero (Rust's `{:.6}` rounds a tie to even), and for a value that is
+/// not finite the CRT's own words: `1.#INF00`, `1.#QNAN0`, and `-1.#IND00` for the x87's default NaN (the negative
+/// quiet NaN), each with its sign.
 pub(crate) fn msvc_fixed(f: f32) -> String {
     let sign = if f.is_sign_negative() { "-" } else { "" };
     if f.is_infinite() {
@@ -212,8 +213,8 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
         };
     }
     let magnitude = f64::from(f.abs());
-    // Rust's `{:.6}` is the exact expansion rounded, so only an exact tie can come out apart from the CRT's. At a tie the
-    // double just above is shown instead: away from zero, where Rust rounds the tie itself to even.
+    // Rust's `{:.6}` is the exact expansion rounded, so only an exact tie can come out apart from the CRT's. At a tie
+    // the double just above is shown instead: away from zero, where Rust rounds the tie itself to even.
     let shown = if is_tie_at_six_places(f) {
         f64::from_bits(magnitude.to_bits() + 1)
     } else {
@@ -228,7 +229,8 @@ pub(crate) fn msvc_fixed(f: f32) -> String {
 fn is_tie_at_six_places(f: f32) -> bool {
     let bits = f.abs().to_bits();
     let (biased, fraction) = (bits >> 23, bits & 0x7F_FFFF);
-    // A subnormal's exponent is the least normal's, -126, less the 23 bits of its fraction; a normal's has the hidden bit.
+    // A subnormal's exponent is the least normal's, -126, less the 23 bits of its fraction; a normal's has the hidden
+    // bit.
     let (m, e) = if biased == 0 {
         (fraction, -149)
     } else {
@@ -245,101 +247,80 @@ mod tests {
     use super::*;
 
     /// `atol` (0x008E53AC, `strtol` base 10), as `ListTacticItems` 0x00714770 reads its argument: blanks, a sign,
-    /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix.
+    /// decimal digits as far as they go, the rest ignored; no digits is 0. Base 10: no hex or octal prefix. Past a 32-bit
+    /// long it clamps, as `strtol` does: `LONG_MAX`, or `LONG_MIN` for a negative, never wrapped.
     #[test]
-    fn atol_reads_leading_decimal_digits_of_the_whole_string() {
-        assert_eq!(atol("3"), 3);
-        assert_eq!(atol("  \t-12"), -12);
-        assert_eq!(atol("+7"), 7);
-        assert_eq!(atol("5abc"), 5);
-        assert_eq!(atol("3.7"), 3);
-        assert_eq!(atol("1e2"), 1);
-        assert_eq!(atol("4 9"), 4);
-        assert_eq!(atol("x 5"), 0);
-        assert_eq!(atol(""), 0);
-        assert_eq!(atol("-"), 0);
-        assert_eq!(atol("0x10"), 0);
-        assert_eq!(atol("010"), 10);
-        assert_eq!(atol("09"), 9);
+    fn atol_reads_leading_decimal_digits_and_clamps_past_the_long_range() {
+        let rows: [(&str, i32); 19] = [
+            ("3", 3),
+            ("  \t-12", -12),
+            ("+7", 7),
+            ("5abc", 5),
+            ("3.7", 3),
+            ("1e2", 1),
+            ("4 9", 4),
+            ("x 5", 0),
+            ("", 0),
+            ("-", 0),
+            ("0x10", 0),
+            ("010", 10),
+            ("09", 9),
+            ("2147483647", i32::MAX),
+            ("2147483648", i32::MAX),
+            ("99999999999999999999999", i32::MAX),
+            ("-2147483648", i32::MIN),
+            ("-2147483649", i32::MIN),
+            ("-99999999999999999999999", i32::MIN),
+        ];
+        for (text, want) in rows {
+            assert_eq!(atol(text), want, "{text:?}");
+        }
     }
 
-    /// `atol` clamps past a 32-bit long, as `strtol` does: `LONG_MAX`, or `LONG_MIN` for a negative, never wrapped.
+    /// `String::WideToLong` (0x004C0990) is `_wcstoul(text, &end, 0)` (0x004C09BD), base 0 pushed at 0x004C09B5.
     #[test]
-    fn atol_clamps_past_the_long_range() {
-        assert_eq!(atol("2147483647"), i32::MAX);
-        assert_eq!(atol("2147483648"), i32::MAX);
-        assert_eq!(atol("99999999999999999999999"), i32::MAX);
-        assert_eq!(atol("-2147483648"), i32::MIN);
-        assert_eq!(atol("-2147483649"), i32::MIN);
-        assert_eq!(atol("-99999999999999999999999"), i32::MIN);
-    }
-
-    /// 0x004C09BD: `String::WideToLong` is `_wcstoul(text, &end, 0)`; decimal text is its unsigned value.
-    #[test]
-    fn wide_to_long_0x004c0990_reads_decimal() {
-        assert_eq!(wcstoul("255"), 255);
-        assert_eq!(
-            wcstoul("4294967295"),
-            u32::MAX,
-            "the greatest unsigned long, not clamped as a long"
-        );
-    }
-
-    /// 0x004C09B5 pushes base 0: a `0x` or `0X` prefix reads hex.
-    #[test]
-    fn wide_to_long_0x004c0990_reads_hex_after_0x() {
-        assert_eq!(wcstoul("0xff"), 255);
-        assert_eq!(wcstoul("0XFF"), 255);
-        assert_eq!(wcstoul("0xFFFFFFFF"), u32::MAX);
-    }
-
-    /// 0x004C09B5 pushes base 0: a leading `0` reads octal, so an 8 or 9 ends the digits.
-    #[test]
-    fn wide_to_long_0x004c0990_reads_octal_after_0() {
-        assert_eq!(wcstoul("0377"), 255);
-        assert_eq!(wcstoul("08"), 0);
-        assert_eq!(wcstoul("0"), 0);
-    }
-
-    /// `_wcstoul` (0x008E8388) skips C's blanks before the number.
-    #[test]
-    fn wide_to_long_0x004c0990_skips_leading_blanks() {
-        assert_eq!(wcstoul(" \t\n\u{b}\u{c}\r255"), 255);
-    }
-
-    /// `_wcstoul` reads as far as the base's digits go; the rest is ignored (the end pointer is discarded, 0x004C09C5).
-    #[test]
-    fn wide_to_long_0x004c0990_stops_at_the_first_non_digit() {
-        assert_eq!(wcstoul("255 rest"), 255);
-        assert_eq!(wcstoul("0x1Fg"), 31);
-        assert_eq!(wcstoul("12.9"), 12);
-    }
-
-    /// Text with no digits is 0.
-    #[test]
-    fn wide_to_long_0x004c0990_reads_no_digits_as_zero() {
-        assert_eq!(wcstoul(""), 0);
-        assert_eq!(wcstoul("abc"), 0);
-        assert_eq!(wcstoul("0x"), 0);
-        assert_eq!(wcstoul("   "), 0);
-    }
-
-    /// A `+` is taken; a `-` negates the value modulo 2^32.
-    #[test]
-    fn wide_to_long_0x004c0990_takes_a_sign_and_wraps_a_minus() {
-        assert_eq!(wcstoul("+255"), 255);
-        assert_eq!(wcstoul("-1"), u32::MAX);
-        assert_eq!(wcstoul("-255"), 0xFFFF_FF01);
-        assert_eq!(wcstoul("-0x10"), 0xFFFF_FFF0);
-    }
-
-    /// A value past 32 bits is ULONG_MAX whatever its sign.
-    #[test]
-    fn wide_to_long_0x004c0990_is_the_greatest_past_32_bits() {
-        assert_eq!(wcstoul("4294967296"), u32::MAX);
-        assert_eq!(wcstoul("-4294967296"), u32::MAX);
-        assert_eq!(wcstoul("99999999999999999999999"), u32::MAX);
-        assert_eq!(wcstoul("0x100000000"), u32::MAX);
+    fn wide_to_long_0x004c0990_reads_as_wcstoul_base_0() {
+        let rows: [(&str, &str, u32); 24] = [
+            ("decimal text is its unsigned value", "255", 255),
+            (
+                "the greatest unsigned long, not clamped as a long",
+                "4294967295",
+                u32::MAX,
+            ),
+            ("a 0x prefix reads hex", "0xff", 255),
+            ("a 0X prefix reads hex", "0XFF", 255),
+            ("hex to the greatest", "0xFFFFFFFF", u32::MAX),
+            ("a leading 0 reads octal", "0377", 255),
+            ("an 8 ends an octal's digits", "08", 0),
+            ("0 alone", "0", 0),
+            (
+                "C's blanks skipped before the number (_wcstoul 0x008E8388)",
+                " \t\n\u{b}\u{c}\r255",
+                255,
+            ),
+            (
+                "read as far as the digits go (the end pointer discarded, 0x004C09C5)",
+                "255 rest",
+                255,
+            ),
+            ("hex stops at a g", "0x1Fg", 31),
+            ("decimal stops at a point", "12.9", 12),
+            ("no digits is 0: empty", "", 0),
+            ("no digits is 0: letters", "abc", 0),
+            ("no digits is 0: a bare prefix", "0x", 0),
+            ("no digits is 0: blanks", "   ", 0),
+            ("a + taken", "+255", 255),
+            ("a - negates modulo 2^32", "-1", u32::MAX),
+            ("a - negates modulo 2^32: 255", "-255", 0xFFFF_FF01),
+            ("a - negates hex", "-0x10", 0xFFFF_FFF0),
+            ("past 32 bits the greatest", "4294967296", u32::MAX),
+            ("past 32 bits the greatest whatever the sign", "-4294967296", u32::MAX),
+            ("far past 32 bits the greatest", "99999999999999999999999", u32::MAX),
+            ("hex past 32 bits the greatest", "0x100000000", u32::MAX),
+        ];
+        for (case, text, want) in rows {
+            assert_eq!(wcstoul(text), want, "{case}");
+        }
     }
 
     /// `CCCreature::OnAnimationEvent` (0x006C0BF0, case 8) files the event string's integer at +0xCF4: a string reading
