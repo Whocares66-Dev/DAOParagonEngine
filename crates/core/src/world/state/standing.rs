@@ -109,15 +109,20 @@ crate::record! { Interaction {
     interactive: Flag;
 } }
 
-/// Whether the area map marks an object as one with a plot to give (`CCObject`).
+/// Whether the area map marks an object as one with a plot to give, and whether its pin shows (`CCObject`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapMarker {
     /// The plot giver byte (+0x25A): off as made (0x006998E8); SetPlotGiver and the template's IsPlotGiver write it.
     pub plot_giver: bool,
+    /// `MapNoteVisible` (+0x25C): off as made (the constructor 0x00699670), not saved, and written only by
+    /// `SetMapNoteVisible` (0x00697970) from the full map's show (`GUIMap::OnShow` 0x0072F410, through
+    /// `ExploredAreaMap::UpdateMapNoteVisibility` 0x007C9E30). Both map movies read it of every pin.
+    pub map_note_visible: bool,
 }
 
 crate::record! { MapMarker {
     plot_giver: Flag;
+    map_note_visible: Flag;
 } }
 
 /// How an object stands with the rules and the player (`CCObject`'s records above): who it sides with, whether it can
@@ -307,7 +312,8 @@ mod tests {
     }
 
     /// When an object is made it shall stand as `CCObject`'s constructor makes it: no group or team, not plot nor
-    /// immortal, destroyable, interactive, no plot to give; its standing shall be found by the object's id, on the
+    /// immortal, destroyable, interactive, no plot to give, its map pin not shown (`MapNoteVisible` false, 0x00699670); its
+    /// standing shall be found by the object's id, on the
     /// object's own entity; once the object is destroyed its id shall find none.
     #[test]
     fn an_objects_standing_is_found_by_its_id_until_it_is_gone() {
@@ -320,6 +326,10 @@ mod tests {
             (-1, crate::world::area_objects::NO_TEAM)
         );
         assert!(s.removal.destroyable && s.interaction.interactive);
+        assert!(
+            !s.map_marker.map_note_visible,
+            "no pin shown until the full map's show says so"
+        );
         let p = set_down(&mut w);
         assert_eq!(held(&w, p), Some((true, TEAM)));
         let entity = w.entity_of(p).unwrap();

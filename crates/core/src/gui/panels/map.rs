@@ -463,7 +463,8 @@ pub struct MapObject {
     pub name: String,
     pub x: f32,
     pub y: f32,
-    /// `MapNoteVisible`: on the full map an object shows only within 34.2 m of an explored cell (fog.rs).
+    /// `MapNoteVisible`: the object's flag (`MapMarker::map_note_visible`), which the full map's show sets from the explored
+    /// cells (fog.rs) and both map movies read.
     pub visible: bool,
 }
 

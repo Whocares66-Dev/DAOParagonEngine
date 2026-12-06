@@ -167,13 +167,16 @@ pub struct Batch {
 
 /// What [`map_view`] read for the rules, which [`world_map_view`] writes: the area whose map a script revealed, the area's
 /// explored cells where they changed, the creatures' icons as a batch moved them, the world's random streams as the mask's
-/// stamps left them (each stamp reseeds and draws the CRT stream, core's `stamp_angle`), and whether a map screen is up.
+/// stamps left them (each stamp reseeds and draws the CRT stream, core's `stamp_angle`), the pins' `MapNoteVisible` as the
+/// full map's show set them, and whether a map screen is up.
 #[derive(Default)]
 pub struct MapViewTold {
     revealed: Option<u32>,
     explored: Option<(String, Vec<u8>)>,
     icons: Option<std::collections::HashMap<u32, Option<(f32, f32)>>>,
     random: Option<paragon_core::random::Randoms>,
+    /// Each pinned object's `MapNoteVisible` as the full map's show worked it out (`GUIMap::OnShow` 0x0072F410).
+    notes_visible: Option<HashMap<u32, bool>>,
     screens_up: bool,
 }
 
@@ -389,15 +392,16 @@ pub fn map_view(
     }
     let w = world;
     let Fog { grid, names, .. } = &mut *fog;
-    let (givers, destinations, notes) = pins(
+    let ((givers, destinations, notes), notes_visible) = pins(
         w,
         area,
         &install.0,
         &talks,
         (plot_assist, plot_assist_level),
-        grid.as_ref(),
+        grid.as_ref().filter(|_| shown_now),
         names,
     );
+    told.notes_visible = notes_visible;
     let view = MapView {
         map,
         north,
@@ -423,9 +427,10 @@ pub fn map_view(
 pub fn world_map_view(
     In(told): In<MapViewTold>,
     tree: Res<SharedTree>,
-    (objects, mut map_icons): (
+    (objects, mut map_icons, mut standing): (
         Res<paragon_core::world::state::object_table::Objects>,
         Query<&mut paragon_core::world::creature::minimap::MapIcon>,
+        Query<&mut paragon_core::world::state::standing::Standing>,
     ),
     mut interface: ResMut<paragon_core::gui::Interface>,
     mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
@@ -448,6 +453,12 @@ pub fn world_map_view(
             if let Some(mut icon) = objects.entity(id).and_then(|e| map_icons.get_mut(e).ok()) {
                 icon.0 = at;
             }
+        }
+    }
+    // `SetMapNoteVisible` (0x00697970) on each pinned object, as the full map's show worked it out.
+    for (id, visible) in told.notes_visible.into_iter().flatten() {
+        if let Some(mut s) = objects.entity(id).and_then(|e| standing.get_mut(e).ok()) {
+            s.map_marker.map_note_visible = visible;
         }
     }
     if !told.screens_up {
@@ -522,26 +533,30 @@ pub(crate) fn object_name(
 ///   with HasMapNote and MapNoteEnabled in the controlled creature's area; the pin's picture is the Icon of the waypointtypes
 ///   row (table 106) of the note's type.
 ///
-/// `MapNoteVisible` is true within 34.2 m of an explored cell (`ExploredAreaMap::UpdateMapNoteVisible` 0x007C9BF0, written as
-/// `!NoExploredCellNear` 0x007C9A50, over the map notes, the plot givers and the plot destinations by `UpdateMapNoteVisibility`
-/// 0x007C9E30, [`paragon_core::gui::panels::fog::Grid::update_map_note_visibility`]), or whatever there is no grid to say. With the
-/// PlotAssist option above 1 (`g_ClientOptions + 0xA8`, 0x007C9ED7) every plot destination is visible without the test. The flag
-/// is the object's, so an object pinned by more than one list shows alike on each.
+/// `MapNoteVisible` is the object's flag (+0x25C), false as the object is made, so an object pinned by more than one list
+/// shows alike on each, on the minimap as on the full map. Only the full map's show writes it (`GUIMap::OnShow` 0x0072F410):
+/// `shown` is the area's grid in the frame the full map comes up, when each pin's flag is worked out over the three lists
+/// (`UpdateMapNoteVisibility` 0x007C9E30, [`paragon_core::gui::panels::fog::Grid::update_map_note_visibility`]: within
+/// 34.2 m of an explored cell, every plot destination with the PlotAssist option above 1) and answered with the pins, for
+/// [`world_map_view`] to keep; with no grid, as with no show, the flags stay as they are.
 fn pins(
     w: &paragon_core::world::World,
     area: Option<u32>,
     install: &daolib_sys::Index,
     talks: &Talks,
     (plot_assist, plot_assist_level): (bool, i32),
-    grid: Option<&Grid>,
+    shown: Option<&Grid>,
     names: &mut HashMap<String, String>,
-) -> (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>) {
+) -> (
+    (Vec<MapObject>, Vec<DestinationView>, Vec<NoteView>),
+    Option<HashMap<u32, bool>>,
+) {
     use paragon_core::world::state::object::ObjectType;
     let mut givers = Vec::new();
     let mut destinations = Vec::new();
     let mut notes = Vec::new();
     if area.is_none() {
-        return (Vec::new(), Vec::new(), Vec::new());
+        return ((Vec::new(), Vec::new(), Vec::new()), None);
     }
     // The plot lists' own area and gate: the controlled creature's area (-1 with none), and none without a player.
     let plot_area = paragon_core::gui::panels::map::plot_pin_area(w);
@@ -626,8 +641,8 @@ fn pins(
             },
         ));
     }
-    // One flag per object, whatever list it is pinned by; with no grid there is nothing to say, and every pin shows.
-    let visible = grid.map(|g| {
+    // One flag per object, whatever list it is pinned by: the show's answer, else the object's as kept.
+    let fresh = shown.map(|g| {
         g.update_map_note_visibility(
             w,
             &notes.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
@@ -636,8 +651,13 @@ fn pins(
             plot_assist_level,
         )
     });
-    let shown = |id: u32| visible.as_ref().is_none_or(|v| v.get(&id).copied().unwrap_or(true));
-    (
+    let shown = |id: u32| {
+        fresh
+            .as_ref()
+            .and_then(|f| f.get(&id).copied())
+            .unwrap_or_else(|| w.standing(id).is_some_and(|s| s.map_marker.map_note_visible))
+    };
+    let lists = (
         givers
             .into_iter()
             .map(|(id, o)| MapObject {
@@ -659,7 +679,8 @@ fn pins(
                 n
             })
             .collect(),
-    )
+    );
+    (lists, fresh)
 }
 
 /// A leg of a journey, each frame (paragon-core's `panels::world_map::travel_with`).
