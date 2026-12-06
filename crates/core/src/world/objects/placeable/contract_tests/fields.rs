@@ -257,45 +257,24 @@ enum Field {
 #[test]
 fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
     use Field::{Int, Text};
-    struct Case {
-        command: u16,
-        field: Field,
-        set: Value,
-        as_made: Value,
-        not_placeable: Value,
-    }
-    const fn row(command: u16, field: Field, set: Value, as_made: Value, not_placeable: Value) -> Case {
-        Case {
-            command,
-            field,
-            set,
-            as_made,
-            not_placeable,
-        }
-    }
     let text = |s: &str| Value::String(s.into());
     #[rustfmt::skip]
     let cases = [
-        row(GET_PLACEABLE_AUTO_REMOVE_KEY, Int("placeable.lock.key.auto_remove"), Value::Int(7), Value::Int(1), Value::Int(0)),
-        row(GET_PLACEABLE_KEY_REQUIRED, Int("placeable.lock.key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_PICK_LOCK_LEVEL, Int("placeable.lock.pick_lock"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_RANK, Int("placeable.container.treasure_rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_TREASURE_CATEGORY, Int("placeable.container.treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
-        row(GET_PLACEABLE_KEY_TAG, Text("placeable.lock.key.name"), text("Lab Key_01"), text(""), text("")),
+        (GET_PLACEABLE_AUTO_REMOVE_KEY, Int("placeable.lock.key.auto_remove"), Value::Int(7), Value::Int(1), Value::Int(0)),
+        (GET_PLACEABLE_KEY_REQUIRED, Int("placeable.lock.key_required"), Value::Int(7), Value::Int(0), Value::Int(0)),
+        (GET_PLACEABLE_PICK_LOCK_LEVEL, Int("placeable.lock.pick_lock"), Value::Int(70_000), Value::Int(10), Value::Int(0)),
+        (GET_PLACEABLE_TREASURE_RANK, Int("placeable.container.treasure_rank"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        (GET_PLACEABLE_TREASURE_CATEGORY, Int("placeable.container.treasure_category"), Value::Int(70_000), Value::Int(0), Value::Int(0)),
+        (GET_PLACEABLE_KEY_TAG, Text("placeable.lock.key.name"), text("Lab Key_01"), text(""), text("")),
     ];
-    for case in cases {
+    for (command, field, set, as_made, not_placeable) in cases {
         let (mut w, p) = made();
-        let ask = |w: &mut World, o: u32| call_with(w, None, OBJECT_INVALID, case.command, &[Value::Object(o)]);
-        assert_eq!(
-            ask(&mut w, p),
-            std::slice::from_ref(&case.as_made),
-            "{}: as made",
-            case.command
-        );
+        let ask = |w: &mut World, o: u32| call_with(w, None, OBJECT_INVALID, command, &[Value::Object(o)]);
+        assert_eq!(ask(&mut w, p), std::slice::from_ref(&as_made), "{}: as made", command);
         let area = w.place(p).unwrap().area;
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         for o in [p, c, area] {
-            match (case.field, &case.set) {
+            match (field, &set) {
                 (Int(key), Value::Int(v)) => {
                     _ = w.set_object_field(o, key, crate::world::state::record::Value::Int(*v))
                 }
@@ -305,19 +284,14 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
                 _ => unreachable!(),
             }
         }
-        assert_eq!(
-            ask(&mut w, p),
-            std::slice::from_ref(&case.set),
-            "{}: as stored",
-            case.command
-        );
+        assert_eq!(ask(&mut w, p), std::slice::from_ref(&set), "{}: as stored", command);
         let module = w.module();
         for o in [c, area, module, OBJECT_INVALID] {
             assert_eq!(
                 ask(&mut w, o),
-                std::slice::from_ref(&case.not_placeable),
+                std::slice::from_ref(&not_placeable),
                 "{}: object {o}",
-                case.command
+                command
             );
         }
     }

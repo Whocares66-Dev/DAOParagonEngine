@@ -140,43 +140,27 @@ fn the_same_state_set_by_a_script_changes_nothing() {
 /// 0x0074FA5B, 0x0074FA66, 0x0074FA78; IsAnimationLooping 0x00A5E940: 0x00A5E966, 0x00A5E9AA]
 #[test]
 fn a_transition_that_does_not_loop_sets_the_transition_byte() {
-    struct Case {
-        name: &'static str,
-        from: i32,
-        to: i32,
-        before: bool,
-        after: bool,
-    }
-    const fn row(name: &'static str, from: i32, to: i32, before: bool, after: bool) -> Case {
-        Case {
-            name,
-            from,
-            to,
-            before,
-            after,
-        }
-    }
     #[rustfmt::skip]
     let cases = [
-        row("a tree node that does not loop sets it", 0, 1, false, true),
-        row("no tree: the table's Type bit 0 loops and clears it", 1, 2, true, false),
-        row("a tree with no node: Type bit 0 loops and clears it", 2, 0, true, false),
-        row("a row with no AnimName never loops, its node aside", 2, 1, false, true),
-        row("no transition leaves it set", 1, 0, true, true),
-        row("no transition leaves it clear", 1, 0, false, false),
+        ("a tree node that does not loop sets it", 0, 1, false, true),
+        ("no tree: the table's Type bit 0 loops and clears it", 1, 2, true, false),
+        ("a tree with no node: Type bit 0 loops and clears it", 2, 0, true, false),
+        ("a row with no AnimName never loops, its node aside", 2, 1, false, true),
+        ("no transition leaves it set", 1, 0, true, true),
+        ("no transition leaves it clear", 1, 0, false, false),
     ];
-    for case in cases {
+    for (name, from, to, before, after) in cases {
         let mut w = World::default();
-        let p = standing(&mut w, 1, case.from);
-        words(&mut w, p).set_transition_playing(case.before);
+        let p = standing(&mut w, 1, from);
+        words(&mut w, p).set_transition_playing(before);
         call_with(
             &mut w,
             Some(&Looping),
             OBJECT_INVALID,
             SET_PLACEABLE_STATE,
-            &[Value::Object(p), Value::Int(case.to)],
+            &[Value::Object(p), Value::Int(to)],
         );
-        assert_eq!(transition_playing(&w, p), case.after, "{}", case.name);
+        assert_eq!(transition_playing(&w, p), after, "{}", name);
     }
 }
 

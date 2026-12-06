@@ -313,22 +313,6 @@ const FAR_END: Vec2 = Vec2::new(13.25, 0.25);
 /// 0x004EE0CF; Geometry::PointInPolygon2D 0x004EB100]
 #[test]
 fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
-    struct Case {
-        name: &'static str,
-        appearance: i32,
-        orientation: Vec3,
-        offset: Vec2,
-        covered: bool,
-    }
-    const fn row(name: &'static str, appearance: i32, orientation: Vec3, offset: Vec2, covered: bool) -> Case {
-        Case {
-            name,
-            appearance,
-            orientation,
-            offset,
-            covered,
-        }
-    }
     const fn v(x: f32, y: f32) -> Vec2 {
         Vec2::new(x, y)
     }
@@ -336,39 +320,39 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     const NORTH: Vec3 = Vec3::Y;
     #[rustfmt::skip]
     let cases = [
-        row("the row's far end", 1, NORTH, FAR_END, true),
-        row("inside the half-cell margin", 1, NORTH, v(13.65, 0.25), true),
-        row("a metre past the margin", 1, NORTH, v(14.75, 0.25), false),
-        row("not the column's far end", 1, NORTH, v(5.25, 8.25), false),
-        row("not back past the base", 1, NORTH, v(-4.0, 0.25), false),
-        row("the column's far end", 2, NORTH, v(5.25, 8.25), true),
-        row("not the row's far end from the column", 2, NORTH, FAR_END, false),
-        row("no rows", 3, NORTH, FAR_END, false),
-        row("no rows, its first cell", 3, NORTH, v(5.25, 0.25), false),
-        row("no columns", 4, NORTH, FAR_END, false),
-        row("no columns, its first cell", 4, NORTH, v(5.25, 0.25), false),
-        row("no patch for the appearance", 9, NORTH, FAR_END, false),
-        row("faced +x: (x, y) to (y, -x)", 1, EAST, v(0.25, -13.25), true),
-        row("faced +x: not unturned", 1, EAST, FAR_END, false),
-        row("a long orientation is made unit", 1, Vec3::new(3.0, 0.0, 0.0), v(0.25, -13.25), true),
-        row("a zero orientation is +x", 1, Vec3::ZERO, v(0.25, -13.25), true),
-        row("a zero orientation is not +y", 1, Vec3::ZERO, FAR_END, false),
-        row("faced -y: a half turn", 1, Vec3::new(0.0, -1.0, 0.0), v(-13.25, -0.25), true),
-        row("faced -y: not unturned", 1, Vec3::new(0.0, -1.0, 0.0), FAR_END, false),
+        ("the row's far end", 1, NORTH, FAR_END, true),
+        ("inside the half-cell margin", 1, NORTH, v(13.65, 0.25), true),
+        ("a metre past the margin", 1, NORTH, v(14.75, 0.25), false),
+        ("not the column's far end", 1, NORTH, v(5.25, 8.25), false),
+        ("not back past the base", 1, NORTH, v(-4.0, 0.25), false),
+        ("the column's far end", 2, NORTH, v(5.25, 8.25), true),
+        ("not the row's far end from the column", 2, NORTH, FAR_END, false),
+        ("no rows", 3, NORTH, FAR_END, false),
+        ("no rows, its first cell", 3, NORTH, v(5.25, 0.25), false),
+        ("no columns", 4, NORTH, FAR_END, false),
+        ("no columns, its first cell", 4, NORTH, v(5.25, 0.25), false),
+        ("no patch for the appearance", 9, NORTH, FAR_END, false),
+        ("faced +x: (x, y) to (y, -x)", 1, EAST, v(0.25, -13.25), true),
+        ("faced +x: not unturned", 1, EAST, FAR_END, false),
+        ("a long orientation is made unit", 1, Vec3::new(3.0, 0.0, 0.0), v(0.25, -13.25), true),
+        ("a zero orientation is +x", 1, Vec3::ZERO, v(0.25, -13.25), true),
+        ("a zero orientation is not +y", 1, Vec3::ZERO, FAR_END, false),
+        ("faced -y: a half turn", 1, Vec3::new(0.0, -1.0, 0.0), v(-13.25, -0.25), true),
+        ("faced -y: not unturned", 1, Vec3::new(0.0, -1.0, 0.0), FAR_END, false),
     ];
-    for case in cases {
-        let (w, p) = faced(case.appearance, case.orientation);
+    for (name, appearance, orientation, offset, covered) in cases {
+        let (w, p) = faced(appearance, orientation);
         assert_eq!(
             covers(
                 Some(&Patches),
                 w.placeable(p),
                 w.place(p).unwrap(),
                 w.model_state(p).unwrap(),
-                Vec2::new(10.0, 10.0) + case.offset
+                Vec2::new(10.0, 10.0) + offset
             ),
-            case.covered,
+            covered,
             "{}",
-            case.name
+            name
         );
     }
     let (mut w, p) = faced(1, NORTH);

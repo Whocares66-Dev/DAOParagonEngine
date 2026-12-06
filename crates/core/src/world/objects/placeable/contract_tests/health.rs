@@ -56,40 +56,24 @@ fn a_placeables_health_is_kept_unclamped() {
 /// 0x0074E8EA, 0x0074E8F9, 0x0074E900, 0x0074E905, JG 0x0074E92F]
 #[test]
 fn an_empty_placeable_set_dead_is_not_interactive() {
-    struct Case {
-        name: &'static str,
-        items: bool,
-        before: i32,
-        health: i32,
-        after: i32,
-    }
-    const fn row(name: &'static str, items: bool, before: i32, health: i32, after: i32) -> Case {
-        Case {
-            name,
-            items,
-            before,
-            health,
-            after,
-        }
-    }
     #[rustfmt::skip]
     let cases = [
-        row("empty at 0", false, 1, 0, 0),
-        row("empty at -1", false, 1, -1, 0),
-        row("empty at -20", false, 1, -20, 0),
-        row("holding an item at 0", true, 1, 0, 1),
-        row("holding an item, not interactive, stays so", true, 0, -4, 0),
-        row("above 0 does not make it interactive", false, 0, 1, 0),
-        row("above 0 does not make it not interactive", false, 1, 8, 1),
+        ("empty at 0", false, 1, 0, 0),
+        ("empty at -1", false, 1, -1, 0),
+        ("empty at -20", false, 1, -20, 0),
+        ("holding an item at 0", true, 1, 0, 1),
+        ("holding an item, not interactive, stays so", true, 0, -4, 0),
+        ("above 0 does not make it interactive", false, 0, 1, 0),
+        ("above 0 does not make it not interactive", false, 1, 8, 1),
     ];
-    for case in cases {
+    for (name, items, before, health, after) in cases {
         let (mut w, p) = alive();
-        if case.items {
+        if items {
             held_item(&mut w, p, 1);
         }
-        standing_of(&mut w, p).interaction.interactive = case.before != 0;
-        no_rules(&mut w).set_placeable_current_health(p, case.health);
-        assert_eq!(interactive_byte(&w, p), Some(case.after), "{}", case.name);
+        standing_of(&mut w, p).interaction.interactive = before != 0;
+        no_rules(&mut w).set_placeable_current_health(p, health);
+        assert_eq!(interactive_byte(&w, p), Some(after), "{}", name);
     }
     // The script command does the same.
     let (mut w, empty) = alive();
