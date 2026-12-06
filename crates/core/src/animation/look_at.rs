@@ -1206,28 +1206,17 @@ impl CursorHover {
     }
 }
 
-/// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3), the milliseconds to its next decision, and the
-/// multiplier on its turn speeds. Its random numbers are the engine's two streams ([`Randoms`]): the decision's roll and the
+/// A creature's glances (`LookAt::Update` 0x006CAD80): who it looks at (slot 3) and the milliseconds to its next decision; the
+/// multiplier it draws on its turn speeds is kept by the parts (`PartLookAtController::speedMultiplier`, [`Parts::
+/// set_turn_speed_multiplier`]). Its random numbers are the engine's two streams ([`Randoms`]): the decision's roll and the
 /// time to the next from the shared stream (`RandomBelow` 0x0053DF70), the multiplier on gaining a target from the look-at's own
 /// (`s_randomSeed`, 0x00C35780) and on losing one from the shared stream again (`RandomUnitFloat` 0x0053DEF0).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Glance {
     /// The object it glances at (slot 3 of the four candidate slots, `LookAt::SetTargetSlot` 0x006CA950).
     pub target: Option<u32>,
     /// +0x148: the milliseconds to its next glance decision (the made look-at has 0, so the first frame decides).
     pub next: i32,
-    /// The multiplier on its turn speeds (`SetTurnSpeedMultiplier`).
-    pub multiplier: f32,
-}
-
-impl Default for Glance {
-    fn default() -> Self {
-        Self {
-            target: None,
-            next: 0,
-            multiplier: 1.0,
-        }
-    }
 }
 
 impl Glance {
@@ -1267,7 +1256,7 @@ impl Glance {
     /// 0x0053DF1A), but their difference, its product with the unit and the sum are carried in double (the `FSTP double` at
     /// 0x006CB1EE, 0x006CB229, 0x006CB2AE and 0x006CB2BE) and rounded to a float once, at the end (0x006CB247, 0x006CB2DC).
     pub fn acquire(
-        &mut self,
+        &self,
         aim: &mut Aim,
         parts: &mut Parts,
         target: Option<Vec3>,
@@ -1286,7 +1275,6 @@ impl Glance {
             None
         };
         if let Some(k) = changed {
-            self.multiplier = k;
             parts.set_turn_speed_multiplier(k);
         }
         aim.set_target_position(target);
@@ -3747,7 +3735,7 @@ mod tests {
     fn the_multiplier_is_drawn_as_a_target_is_gained_or_lost() {
         let globals = Globals::shipped();
         let mut rng = Randoms::default();
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim::default();
         let mut parts = Parts::new(PartConfig::shipped(), [None; 3]);
         let there = Some(Vec3::new(0.0, 3.0, 0.0));
@@ -3761,8 +3749,9 @@ mod tests {
             (k - (0.4 + 0.2 * 38.0 / 32767.0)).abs() < 1e-6,
             "the shared stream's first unit"
         );
+        let lost = parts;
         assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), None);
-        assert_eq!(g.multiplier, k);
+        assert_eq!(parts, lost, "no draw: the parts keep the multiplier drawn last");
     }
 
     /// `CCCreature::UpdateLookAt` (0x0069EAF0) tests the updating byte (+0x76C) before anything `LookAt::Update` does (the JZ at
@@ -3832,7 +3821,7 @@ mod tests {
         assert_eq!(update_look_at(true, false, true, false, true), LookStep::Hold);
         let globals = Globals::shipped();
         let mut rng = Randoms::default();
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()
@@ -3978,7 +3967,7 @@ mod tests {
         let r = expected_rng.look_at_unit();
         let (least, most) = globals.look_speed;
         let k = (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(r)) as f32;
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim::default();
         let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
         let mut expected_parts = parts;
@@ -3987,7 +3976,6 @@ mod tests {
         assert_eq!(g.acquire(&mut aim, &mut parts, there, &globals, &mut rng), Some(k));
         assert_eq!(rng, expected_rng);
         assert_eq!(parts, expected_parts);
-        assert_eq!(g.multiplier, k);
         assert!(aim.is_aimed());
     }
 
@@ -3998,7 +3986,7 @@ mod tests {
     fn look_at_update_0x006cad80_draws_the_away_multiplier_on_losing_a_target() {
         let globals = Globals::shipped();
         let mut rng = Randoms::default();
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim {
             mode: Mode::Returning,
             ..Aim::default()
@@ -4041,7 +4029,7 @@ mod tests {
             (f64::from(least) + (f64::from(most) - f64::from(least)) * f64::from(unit)) as f32
         };
         let mut rng = Randoms::default();
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim::default();
         let mut parts = Parts::new(PartConfig::shipped(), [Some(6.0); 3]);
         let there = Some(Vec3::new(0.0, 3.0, 1.0));
@@ -4053,7 +4041,6 @@ mod tests {
             let away = between(globals.away_speed, expected.random_unit_float());
             assert_eq!(g.acquire(&mut aim, &mut parts, None, &globals, &mut rng), Some(away));
             assert_eq!(rng, expected, "the shared stream alone");
-            assert_eq!(g.multiplier, away);
         }
     }
 
@@ -4063,7 +4050,7 @@ mod tests {
     fn look_at_update_0x006cad80_hands_the_target_to_the_aim() {
         let globals = Globals::shipped();
         let mut rng = Randoms::default();
-        let mut g = Glance::default();
+        let g = Glance::default();
         let mut aim = Aim {
             mode: Mode::Automatic,
             ..Aim::default()

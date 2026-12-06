@@ -203,7 +203,7 @@ pub struct LookAt {
     line_held: bool,
     /// Slot 2: the cursor's object or the selected target, which only the controlled creature is given.
     cursor: Option<u32>,
-    /// Slot 3, the countdown to the next glance and the turn speeds' multiplier.
+    /// Slot 3 and the countdown to the next glance.
     glance: Glance,
     cut: Cut,
 }
@@ -392,7 +392,6 @@ impl LookAt {
             }
             Cut::Bound { .. } if !heard.acting && !heard.talking => {
                 self.cut = Cut::Free;
-                self.glance.multiplier = 1.0;
                 self.aim.reset_to_neutral(&mut self.parts);
                 self.parts.set_turn_speed_multiplier(1.0);
                 resume = true;
@@ -505,7 +504,6 @@ impl LookAt {
                             self.cut = Cut::Bound {
                                 track: Some(track.start),
                             };
-                            self.glance.multiplier = track.speed;
                             self.parts.set_turn_speed_multiplier(track.speed);
                             // Its first update with no target: the neutral itself (`SetNeutralOffset(0, 0)`, CALL 0x007D0D6D).
                             if track.eyes.is_none() {
