@@ -231,7 +231,8 @@ fn import_hero_from_save(
         |entry| {
             let save = crate::save::savegame::open(&entry.load)
                 .map_err(|e| warn!("character creation: import: {e}"))
-                .ok()?;
+                .ok()?
+                .save;
             crate::save::savegame::world_restore::import_hero(world, install, talks, &save, appearance_only).then(
                 || {
                     let name = world

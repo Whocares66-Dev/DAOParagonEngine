@@ -797,7 +797,7 @@ pub fn run_jobs(world: &mut World) {
         // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is loaded; a
         // module that fails to load resets the record as well, and a success records the character, slot and kind.
         let outcome = match crate::save::savegame::open(&name) {
-            Ok(save) => crate::save::savegame::loading::load_opened(world, &name, save)
+            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded)
                 .map_err(|e| (paragon_core::gui::load_slot::SlotLoad::ModuleFailed, e)),
             Err(e) => Err((paragon_core::gui::load_slot::SlotLoad::Unreadable, e)),
         };

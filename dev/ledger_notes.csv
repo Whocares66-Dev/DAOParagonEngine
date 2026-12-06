@@ -7133,7 +7133,6 @@ gog,decision,note
 0x00645fc0,replaced,SaveGame::CreateCharacterFolder: the original writer's character folder; Paragon's own saves keep theirs under PARAGON_SAVES (savewrite.rs).
 0x0064616a,left,"SaveGame::CreateSlotFolder: left: CreateDirectory accepts an existing slot (0x0064616A), and Paragon does too for a slot of its own characters folder (replace, swapped in whole); a slot of the original profile is never written over, a deliberate policy: a save of the player's own install is not to be destroyed by a port."
 0x006461b0,replaced,"SaveGame::LoadFromSlot: finds the slot's file and reads it; daolib_sys::save::find_save and Save::parse do it, the host loads the result."
-0x00646740,not-needed,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
 0x00647710,replaced,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
 0x006478b0,replaced,"SaveGame::BuildGameStateTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."
 0x00647990,replaced,"SaveGame::BuildVersionTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."

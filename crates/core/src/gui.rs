@@ -47,20 +47,6 @@ pub use game_mode::{ExploreOrCombat, GameMode, ModeSlots, MovieMode};
 use quickbar::Quickbar;
 use std::collections::{HashMap, HashSet};
 
-/// One element of the save record's story-so-far list (`SavegameStorySoFarEventList`, 0x424A), its fields as
-/// `ForScript_LogStoryEvent` (0x00643BF0) sets them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StoryEvent {
-    /// The event id (field 0x424B, `SetUInt32` at 0x00643CA8).
-    pub id: u32,
-    /// The play time's whole seconds as `ForScript_GetPlayTime` (0x0069D340) answers it at the log (field 0x424C, 0x00643CBA).
-    pub play_time: u32,
-    /// The UTC time of the log, in seconds since 1970 (`_time64` at 0x00643C77; field 0x424D, `SetUInt64` at 0x00643CDC).
-    pub logged_at: u64,
-    /// The string (field 0x424E, `SetStringById` at 0x00643CEF): "" from a script (`LOGSTORYEVENT` 0x00666E13).
-    pub text: String,
-}
-
 /// A script's message box (ShowPopup, 0x00663810), for the host's popup layer: its text, its popups.gda row (whose
 /// Button1 to Button4 are its buttons' labels), its owner, and the input field. The host shows it and, on a press, sends
 /// the module EVENT_TYPE_POPUP_RESULT (76): object 0 the owner, int 0 the row, int 1 the button (1 to 4), string 0 the
@@ -369,9 +355,10 @@ pub struct Interface {
     pub tournament_scoreboard: Vec<BracketEntry>,
     /// The GUI elements `HighlightGuiElement` marked, with its argument; only a training step or mode change clears them.
     pub gui_highlights: [Option<i32>; GUI_HIGHLIGHTS],
-    /// The story-so-far events `LogStoryEvent` (0x00666DA0) appended to the save record's `SavegameStorySoFarEventList`
-    /// (16970), in order, each as `ForScript_LogStoryEvent` (0x00643BF0) fills it; the host writes them with the save.
-    pub story_events: Vec<StoryEvent>,
+    /// The story so far of the save the game holds ([`crate::save::story_so_far`]): the events `LogStoryEvent` (0x00666DA0)
+    /// and the hero's level-ups `RecordStorySoFarLevelUp` (0x00646740) appended, in order. A load makes it the save's and
+    /// a new game empty (the module's world is made with it); a save writes it.
+    pub story_so_far: crate::save::story_so_far::StorySoFar,
     /// The areas whose explored map `RevealCurrentMap` (0x00665030) filled; the host fills the bitmap (every byte 0xFF).
     pub revealed_maps: Vec<u32>,
     /// The client options the getters read (`ClientOptions` 0x00C32938; the host sets them from DragonAge.ini): AutoPauseCombat
@@ -717,7 +704,7 @@ impl Default for Interface {
             championship_scoreboard: vec![BracketEntry::default(); CHAMPIONSHIP_SLOTS],
             tournament_scoreboard: vec![BracketEntry::default(); TOURNAMENT_SLOTS],
             gui_highlights: [None; GUI_HIGHLIGHTS],
-            story_events: Vec::new(),
+            story_so_far: Default::default(),
             revealed_maps: Vec::new(),
             auto_pause_combat: false,
             target_required: false,

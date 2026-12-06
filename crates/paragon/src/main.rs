@@ -191,7 +191,7 @@ fn main() -> AppExit {
     // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
     let loaded = match std::env::var("PARAGON_LOAD") {
         Ok(name) => match save::savegame::open(&name) {
-            Ok(save) => Some(save::savegame::LoadedGame { name, save }),
+            Ok(loaded) => Some(loaded),
             Err(e) => {
                 eprintln!("PARAGON_LOAD: {e}");
                 return AppExit::error();
@@ -330,7 +330,7 @@ fn main() -> AppExit {
         Some(l) => {
             // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
             // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
-            let mut world = save::savegame::world_restore::world_from_save(&game, &index, &talks, &l.save, 0.0, None);
+            let mut world = l.world(&game, &index, &talks, 0.0, None);
             world.ask_game_load();
             world
         }

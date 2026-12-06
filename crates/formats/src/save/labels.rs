@@ -10,6 +10,7 @@ pub const PARTY_LIST: u32 = 16003;
 pub const VERSION: u32 = 16004;
 pub const GAME_STATE: u32 = 16005;
 pub const ADD_INS_LIST: u32 = 16006;
+pub const STORY_SO_FAR: u32 = 16008;
 pub const WORLD_DATABASE: u32 = 16500;
 
 // Shared by the objects
@@ -429,6 +430,36 @@ pub const SAVE_VERSION: u32 = 16771;
 pub const ADD_IN_UID: u32 = 16420;
 /// The first of an add-in's ten names, 16421 to 16430, one a language.
 pub const ADD_IN_FIRST_NAME: u32 = 16421;
+
+// The story so far (SSF1) and its records: an event (SSFE), a level-up (SSFL) with its attributes (SSFA), equipment (SEQP)
+// and an item's properties (SSFI)
+pub const SSF_EVENT_LIST: u32 = 16970;
+pub const SSF_EVENT_ID: u32 = 16971;
+pub const SSF_GAME_TIME: u32 = 16972;
+pub const SSF_UTC: u32 = 16973;
+pub const SSF_SCREENSHOT: u32 = 16974;
+pub const SSF_LEVEL_UP_LIST: u32 = 16975;
+pub const SSF_AREA: u32 = 16976;
+pub const SSF_LEVEL: u32 = 16977;
+pub const SSF_MONEY: u32 = 16978;
+pub const SSF_CURRENT_HEALTH: u32 = 16979;
+pub const SSF_TOTAL_HEALTH: u32 = 16980;
+pub const SSF_CURRENT_STAMINA: u32 = 16981;
+pub const SSF_TOTAL_STAMINA: u32 = 16982;
+pub const SSF_CURRENT_XP: u32 = 16983;
+pub const SSF_SPELL_LIST: u32 = 16984;
+pub const SSF_TALENT_LIST: u32 = 16985;
+pub const SSF_SKILL_LIST: u32 = 16986;
+pub const SSF_ATTRIBUTE_LIST: u32 = 16987;
+pub const SSF_ATTRIBUTE_BASE: u32 = 16988;
+pub const SSF_ATTRIBUTE_MODIFIER: u32 = 16989;
+pub const SSF_EQUIPMENT_LIST: u32 = 16990;
+pub const SSF_EQUIPMENT_SLOT_ID: u32 = 16991;
+pub const SSF_EQUIPMENT_RESREF: u32 = 16992;
+pub const SSF_EQUIPMENT_STACK_SIZE: u32 = 16993;
+pub const SSF_ITEM_PROPERTY: u32 = 16994;
+pub const SSF_ITEM_POWER: u32 = 16995;
+pub const SSF_ITEM_DATA: u32 = 16996;
 
 // The metadata (.das.met, SVMT)
 pub const META_STORY: u32 = 16511;

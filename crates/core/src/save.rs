@@ -8,6 +8,7 @@
 //! - [`worker`]: a save written, from the loading mode taking it to the game handed back (`GameModeLoading::Worker`).
 //! - [`game_load`]: a saved game's load in the exe's order of steps (`GameModeLoading::UpdateGameLoad`).
 //! - [`marks`]: the loading state's words and the areas' built-from-the-tree words the holders read.
+//! - [`story_so_far`]: the story so far the save holds, which the game appends to as it is played.
 
 pub mod ask;
 #[cfg(test)]
@@ -15,4 +16,5 @@ pub(crate) mod contract_tests;
 pub mod game_load;
 pub mod labels;
 pub mod marks;
+pub mod story_so_far;
 pub mod worker;

@@ -23,6 +23,7 @@
 
 use daolib_sys::MapNote;
 use daolib_sys::save as model;
+use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp, StorySoFar};
 use paragon_formats::save as read;
 use std::path::Path;
 use std::sync::Arc;
@@ -50,9 +51,116 @@ const UNSET_I32: i32 = -1;
 /// The save in a `.das`'s bytes, read whole: an error for bytes that are no save, and for a save with no hero, which
 /// the engine's load refuses (`LoadFromSavegame` fails, `LoadFailureCharacter`).
 pub fn parse(bytes: &[u8]) -> Result<model::Save, String> {
-    let save = read::Save::parse(bytes).map_err(|e| e.to_string())?;
+    parse_with_story(bytes).map(|(save, _)| save)
+}
+
+/// [`parse`], with the save's story so far as core holds it (16008, [`paragon_core::save::story_so_far`]), which the
+/// model of a save has no room for: the load puts it into the world, and a save writes it ([`write_story_so_far`]).
+pub fn parse_with_story(bytes: &[u8]) -> Result<(model::Save, StorySoFar), String> {
+    let mut save = read::Save::parse(bytes).map_err(|e| e.to_string())?;
+    let story = story_of(std::mem::take(&mut save.story));
     let file: Arc<[u8]> = Arc::from(bytes);
-    save_of(save, &file)
+    Ok((save_of(save, &file)?, story))
+}
+
+/// A save's bytes with the story so far written over them (paragon-formats' `story::write`): a list that reads as given
+/// is left byte for byte, one that does not is written anew at the end of the data.
+pub fn write_story_so_far(bytes: &[u8], story: &StorySoFar) -> Result<Vec<u8>, String> {
+    read::story::write(bytes, &story_for_file(story)).map_err(|e| e.to_string())
+}
+
+/// The file's story so far as core holds it, field for field.
+fn story_of(s: read::story::StorySoFar) -> StorySoFar {
+    StorySoFar {
+        events: s
+            .events
+            .into_iter()
+            .map(|e| StoryEvent {
+                id: e.id,
+                play_time: e.play_time,
+                logged_at: e.logged_at,
+                screenshot: e.screenshot,
+            })
+            .collect(),
+        level_ups: s
+            .level_ups
+            .into_iter()
+            .map(|u| StoryLevelUp {
+                id: u.id,
+                play_time: u.play_time,
+                logged_at: u.logged_at,
+                area: u.area,
+                level: u.level,
+                money: u.money,
+                current_health: u.current_health,
+                total_health: u.total_health,
+                current_stamina: u.current_stamina,
+                total_stamina: u.total_stamina,
+                current_xp: u.current_xp,
+                spells: u.spells,
+                talents: u.talents,
+                skills: u.skills,
+                attributes: u.attributes,
+                equipment: u
+                    .equipment
+                    .into_iter()
+                    .map(|i| StoryItem {
+                        slot: i.slot,
+                        resref: i.resref,
+                        stack: i.stack,
+                        properties: i.properties,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// Core's story so far as the file's records, field for field ([`story_of`]'s inverse).
+fn story_for_file(s: &StorySoFar) -> read::story::StorySoFar {
+    read::story::StorySoFar {
+        events: s
+            .events
+            .iter()
+            .map(|e| read::story::StoryEvent {
+                id: e.id,
+                play_time: e.play_time,
+                logged_at: e.logged_at,
+                screenshot: e.screenshot.clone(),
+            })
+            .collect(),
+        level_ups: s
+            .level_ups
+            .iter()
+            .map(|u| read::story::StoryLevelUp {
+                id: u.id,
+                play_time: u.play_time,
+                logged_at: u.logged_at,
+                area: u.area.clone(),
+                level: u.level,
+                money: u.money,
+                current_health: u.current_health,
+                total_health: u.total_health,
+                current_stamina: u.current_stamina,
+                total_stamina: u.total_stamina,
+                current_xp: u.current_xp,
+                spells: u.spells.clone(),
+                talents: u.talents.clone(),
+                skills: u.skills.clone(),
+                attributes: u.attributes.clone(),
+                equipment: u
+                    .equipment
+                    .iter()
+                    .map(|i| read::story::StoryItem {
+                        slot: i.slot,
+                        resref: i.resref.clone(),
+                        stack: i.stack,
+                        properties: i.properties.clone(),
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
 }
 
 /// A save's `.das` file, read whole.

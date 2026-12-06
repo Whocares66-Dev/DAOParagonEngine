@@ -9,7 +9,8 @@
 //!
 //! The top struct (`SAVE`) holds the campaign (16000, `MODU`), the areas kept (16001, a list of `ARE1`), the player
 //! (16002, `PLYR`, with the hero's `CRP1`), the party (16003, `PRTY`), the version (16004, `VERS`), the game's state
-//! (16005, `GMST`), the add-ins (16006) and the world database's id pools (16500, `WDBE` each).
+//! (16005, `GMST`), the add-ins (16006), the story so far (16008, `SSF1`, [`story`]) and the world database's id pools
+//! (16500, `WDBE` each).
 //!
 //! # The load's order
 //!
@@ -40,8 +41,7 @@
 //! Every part daolib-sys's `Saved*` records carry, from the version and the metadata to the event queue. Left out,
 //! though the loaders read them: a creature's looping animation, interaction radius, heartbeat, ghost, statue,
 //! show-as-ally, can-change-equipment, max items, crafting recipes, treasure group, default sound set and minimised
-//! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, ignored on load); the story so
-//! far of the save (16008, which the load reads nowhere).
+//! headers; a placeable's RoomIDs (not saved); a trap's and a transition's fields (written, ignored on load).
 
 pub mod area;
 pub mod campaign;
@@ -55,6 +55,7 @@ pub mod labels;
 pub mod meta;
 pub mod party;
 pub mod placeable;
+pub mod story;
 pub mod trigger;
 pub mod variables;
 pub mod world_map;
@@ -120,6 +121,8 @@ pub struct Save {
     pub id_pools: Vec<(u32, u32)>,
     /// The AI master's queue: the events still to come.
     pub events: Vec<events::SavedEvent>,
+    /// The story so far (16008), which the game goes on appending to after the load (the tree is the save's own).
+    pub story: story::StorySoFar,
 }
 
 impl Save {
@@ -169,6 +172,7 @@ impl Save {
             next_effect_id: state.next_effect_id,
             id_pools: meta::id_pools(&top),
             events: state.events,
+            story: story::StorySoFar::read(&top),
         })
     }
 

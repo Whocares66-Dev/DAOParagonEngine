@@ -17449,7 +17449,7 @@ Save,0x00645fc0,12677,SaveGame::CreateCharacterFolder,replaced,crates/core/src/g
 Save,0x006460e0,12678,SaveGame::CreateSlotFolder,ported,crates/core/src/gui/panels/saves.rs,,
 Save,0x006461b0,12679,SaveGame::LoadFromSlot,replaced,crates/core/src/gui/views.rs,,"SaveGame::LoadFromSlot: finds the slot's file and reads it; daolib_sys::save::find_save and Save::parse do it, the host loads the result."
 Save,0x00646280,12680,SaveGame::Write,ported,crates/core/src/gui/panels/saves.rs,,
-Save,0x00646740,12681,SaveGame::RecordStorySoFarLevelUp,not-needed,crates/core/src/game_modes/chargen/gui_char_gen_base.rs,yes,"SaveGame::RecordStorySoFarLevelUp: appends a level-up to the tree's story so far, which no part of a game reads back."
+Save,0x00646740,12681,SaveGame::RecordStorySoFarLevelUp,cited,crates/core/src/game_modes/chargen/gui_char_gen_base.rs,yes,
 Save,0x00647280,12683,SaveGame::LoadAddInNames,ported,crates/core/src/gui/load_slot.rs,yes,
 Save,0x00647710,12684,SaveGame::BuildMetaTemplate,replaced,,yes,SaveGame::BuildMetaTemplate: the .das.met writer's schema; core's SaveMeta::Blank and Write replace it.
 Save,0x006478b0,12685,SaveGame::BuildGameStateTemplate,replaced,,yes,"SaveGame::BuildGameStateTemplate: the .das writer's schema; JSON by default, core's Blank and Write for the original format."

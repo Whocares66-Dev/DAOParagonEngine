@@ -3,22 +3,19 @@
 
 use crate::save::savegame::area_overlay::overlay_area;
 use crate::save::savegame::saved_objects::hero_turn;
-use crate::save::savegame::world_restore::world_from_save;
 use crate::save::savegame::{LoadedGame, SaveTree, open};
 use crate::scripting::rules;
 use crate::world::area::Area;
 use bevy::prelude::*;
-use daolib_sys::save::Save;
 use paragon_core::world::state::object::ObjectType;
 use std::collections::HashMap;
-use std::sync::Arc;
 
 /// A saved game loaded into the running game (the remote control's `paragon/load`): the save opened and its load asked
 /// for ([`load_opened`]); the loading mode's routine ([`load_routine`]) makes the rest.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))]
 pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<String, String> {
-    let save = open(name)?;
-    load_opened(world, name, save)
+    let loaded = open(name)?;
+    load_opened(world, loaded)
 }
 
 /// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is core's
@@ -31,7 +28,8 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
 /// tests the save's module and asks for the loading mode with a saved game's request (`SetGameMode(9, 1, data)` at
 /// 0x005D9A5F). The save is kept for the routine, as the exe's `SaveGame` (+0x14C) holds the tree it read. Answers the
 /// area the load arrives in.
-pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Save>) -> Result<String, String> {
+pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> Result<String, String> {
+    let (name, save) = (loaded.name.as_str(), &loaded.save);
     let game = world.resource::<crate::world::level::GameDir>().0.clone();
     // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing module
     // box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and loads
@@ -49,10 +47,7 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, name: &str, save: Arc<Sa
         return Err(format!("save {name}: its module {module} cannot be opened"));
     }
     let area = save.campaign.entry_area.clone();
-    world.insert_resource(PendingLoad(Some(LoadedGame {
-        name: name.to_owned(),
-        save,
-    })));
+    world.insert_resource(PendingLoad(Some(loaded)));
     rules::rules_mut(world).ask_game_load();
     Ok(area)
 }
@@ -147,7 +142,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     };
     let install = world.resource::<Install>().0.clone();
     let game = world.resource::<GameDir>().0.clone();
-    let LoadedGame { name, save } = loaded;
+    let save = loaded.save.clone();
     let mut area = Area::read(&install, &save.campaign.entry_area)?;
     // The creatures the graphics detail chooses (CCArea::ReadCreatureList 0x00683820, ClientOptions +0x4F0; #438).
     let detail = rules::rules(world).interface().graphics_detail_level;
@@ -175,7 +170,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let now = world.resource::<Time>().elapsed_secs_f64();
     let frame_clock = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
-    let script = world_from_save(&game, &install, &talks, &save, now, Some(frame_clock));
+    let script = loaded.world(&game, &install, &talks, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
@@ -206,7 +201,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     world.insert_resource(crate::world::area::KeptAreas::default());
     world.insert_resource(crate::world::area::Fixtures::default());
     world.insert_resource(crate::save::savewrite::HeroFolder::default()); // the save's own folder is the game's (0x006460E0)
-    world.insert_resource(LoadedGame { name, save });
+    world.insert_resource(loaded);
     type Step = (&'static str, fn(&mut bevy::ecs::world::World) -> Result<(), String>);
     let steps: [Step; 4] = [
         ("level", |w| {
@@ -408,6 +403,8 @@ pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<St
 mod tests {
     use super::*;
     use crate::vector::ToCore;
+    use daolib_sys::save::Save;
+    use std::sync::Arc;
 
     /// A new game's first transition leaves no area (the hero is in none): the save tree must still be there for the
     /// area entered to read.
@@ -495,6 +492,7 @@ mod tests {
         world.insert_resource(PendingLoad(Some(LoadedGame {
             name: "refused".into(),
             save: Arc::new(save),
+            story: Default::default(),
         })));
         load_routine(&mut world);
         let w = rules::rules(&world);

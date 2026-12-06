@@ -7,6 +7,10 @@
 //! (DAOLib dev/SAVE_WRITER.md, section C) that depend on Paragon's state are here, in [`quirks`], in one place: a tag
 //! equal to the template is saved as "" and an object is saved active only if it is not deactivating. Made ammunition
 //! (ItemData.made) is not in the model capture.rs builds, so it is not written.
+//!
+//! What the typed writer does not carry is written over its bytes in Rust (paragon-data): the placeables' structs by their
+//! class, the creatures' looping animations, and the story so far (16008), Paragon's own writer of a part of the `.das`
+//! (paragon-formats' `save::story`), the first step of moving the save's writing off the shim.
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
@@ -227,6 +231,12 @@ pub fn write_slot(
         written.bytes = paragon_data::fields::write_placeables(&written.bytes, world)?;
     }
     written.bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save)?;
+    // The story so far (16008), the world's, which DAOLib's typed writer does not carry: the base's lists where they read
+    // as the world's (a load keeps the file's tree, `SaveGame::ParseData` 0x006488A0, and the game only appends to them),
+    // else written anew (paragon-data's `write_story_so_far`).
+    if let Some(world) = target.objects {
+        written.bytes = paragon_data::savegame::write_story_so_far(&written.bytes, &world.interface().story_so_far)?;
+    }
     // The metadata: the base's through core's SaveMeta::Write with this one's fields set (the base's area name where this
     // has none; the story and the file's other fields ride along), or the blank's with all of it set.
     let met_path = match base_folder {

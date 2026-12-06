@@ -16,7 +16,7 @@ use crate::world::properties::{BASE, CURRENT, MODIFIER, TOTAL};
 use crate::world::state::object::Object;
 
 /// The experience property, whose total is the file's `XP` (`PUSH 0x13` at 0x007B9232, its slot +0xC).
-const EXPERIENCE: i32 = 19;
+pub(crate) const EXPERIENCE: i32 = 19;
 /// The level's property: `CCCreature::GetLevel` (0x00630460) truncates the total (+0x78) of the creature's sixteenth
 /// attribute record (`CMP EAX, 0xf` at 0x0063047D), which mirrors property 15.
 const LEVEL: i32 = 15;

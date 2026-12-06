@@ -702,7 +702,12 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     let mut bad = Vec::new();
     for path in &saves {
         let original = std::fs::read(path).expect("read");
-        let written = savegame::parse(&original).and_then(|s| s.write_original(&original).map_err(|e| e.to_string()));
+        // As a save's write writes it (savewrite.rs's `write_slot`): the typed writer, then the story so far the load read.
+        let written = savegame::parse_with_story(&original).and_then(|(s, story)| {
+            let typed = s.write_original(&original).map_err(|e| e.to_string())?;
+            let bytes = savegame::write_story_so_far(&typed.bytes, &story)?;
+            Ok(daolib_sys::save::Written { bytes, ..typed })
+        });
         match written {
             Ok(w) if w.bytes == original => {}
             Ok(w) => bad.push(format!(
@@ -734,6 +739,81 @@ fn every_save_in_a_folder_is_written_back_byte_for_byte() {
     }
     eprintln!("{} saves", saves.len());
     assert!(bad.is_empty(), "not written back as read:\n{}", bad.join("\n"));
+}
+
+/// The story so far (16008) of every `.das` under PARAGON_TEST_SAVES (a scratch copy of saves, never the player's profile):
+/// read and written back over its own file it is the file byte for byte; a level-up and an event appended (as
+/// `RecordStorySoFarLevelUp` 0x00646740 and `ForScript_LogStoryEvent` 0x00643BF0 append them) read back after the saved
+/// ones, and the grown file written again with the same story is unchanged. At least one save has a story to read.
+#[test]
+fn every_saves_story_so_far_round_trips() {
+    use paragon_core::save::story_so_far::{StoryEvent, StoryItem, StoryLevelUp};
+    let Some(root) = std::env::var_os("PARAGON_TEST_SAVES") else {
+        return;
+    };
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                files(&p, out);
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("das")) {
+                out.push(p);
+            }
+        }
+    }
+    let mut saves = Vec::new();
+    files(std::path::Path::new(&root), &mut saves);
+    let mut told = 0;
+    for path in &saves {
+        let original = std::fs::read(path).expect("read");
+        let Ok((_, story)) = savegame::parse_with_story(&original) else {
+            continue;
+        };
+        told += usize::from(!story.events.is_empty() || !story.level_ups.is_empty());
+        let same = savegame::write_story_so_far(&original, &story).expect("written");
+        assert!(
+            same == original,
+            "{}: the story written back changed the file",
+            path.display()
+        );
+        let mut grown = story.clone();
+        grown.level_ups.push(StoryLevelUp {
+            id: 100_099,
+            level: 99,
+            area: "Ostagar".into(),
+            talents: vec![1, 2],
+            attributes: vec![(10, 1); 6],
+            equipment: vec![StoryItem {
+                slot: 4,
+                resref: "gen_im_arm_cht_lgt_ltr".into(),
+                stack: 1,
+                properties: vec![(1004, 3)],
+            }],
+            ..Default::default()
+        });
+        grown.events.push(StoryEvent {
+            id: 7,
+            play_time: 1,
+            logged_at: 2,
+            screenshot: String::new(),
+        });
+        let bytes = savegame::write_story_so_far(&original, &grown).expect("grown");
+        assert_eq!(
+            savegame::parse_with_story(&bytes).expect("reads").1,
+            grown,
+            "{}",
+            path.display()
+        );
+        assert!(
+            savegame::write_story_so_far(&bytes, &grown).expect("again") == bytes,
+            "{}: written again",
+            path.display()
+        );
+    }
+    assert!(
+        saves.is_empty() || told > 0,
+        "no save under the folder has a story to read"
+    );
 }
 
 /// The journal's conversations (the story so far, 16516 to 16520) read from the save, are written back as they were, and a

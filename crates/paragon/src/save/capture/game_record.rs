@@ -497,7 +497,7 @@ mod tests {
         else {
             return;
         };
-        let Ok(save) = savegame::open(&name) else {
+        let Ok(savegame::LoadedGame { save, .. }) = savegame::open(&name) else {
             return;
         };
         let install = std::sync::Arc::new(

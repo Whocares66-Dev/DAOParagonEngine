@@ -231,9 +231,10 @@ fn install() -> Option<(std::path::PathBuf, Arc<daolib_sys::Index>)> {
 /// area the party is in), with the world it was captured from.
 fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     let (game, install) = install()?;
-    let save = savegame::open(name).ok()?;
+    let loaded = savegame::open(name).ok()?;
+    let save = loaded.save.clone();
     let talks = crate::conversation::dialogue::talks::Talks::new(install.clone());
-    let mut world = savegame::world_restore::world_from_save(&game, &install, &talks, &save, 0.0, None);
+    let mut world = loaded.world(&game, &install, &talks, 0.0, None);
     let saved_area = save.area(&save.campaign.entry_area).expect("the entry area");
     let area = put_area(&mut world, &saved_area, &install);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
@@ -258,10 +259,11 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
 }
 
 /// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`): DAOLib's typed writer, then
-/// each placeable's own struct by its class.
+/// each placeable's own struct by its class, then the world's story so far.
 fn written(again: &Save, world: &World, base: &[u8]) -> Vec<u8> {
     let typed = again.write_original(base).expect("written");
-    paragon_data::fields::write_placeables(&typed.bytes, world).expect("the placeables written")
+    let placed = paragon_data::fields::write_placeables(&typed.bytes, world).expect("the placeables written");
+    paragon_data::savegame::write_story_so_far(&placed, &world.interface().story_so_far).expect("the story written")
 }
 
 fn report(before: &Save, after: &Save) -> BTreeMap<String, (usize, String)> {
@@ -307,6 +309,11 @@ fn a_save_restored_and_captured_is_the_save() {
         let written = written(&again, &world, &original);
         keep("paragon.das", &written);
         eprintln!("{name}");
+        // The story so far a load read (`SaveGame::ParseData` 0x006488A0 keeps the file's tree) is what the save writes.
+        let story = |bytes: &[u8]| paragon_data::savegame::parse_with_story(bytes).expect("reads").1;
+        if story(&written) != story(&original) {
+            wrong.push(format!("{name}: the story so far"));
+        }
         let out = report(
             &paragon_data::savegame::parse(&original).expect("base"),
             &paragon_data::savegame::parse(&written).expect("reads"),

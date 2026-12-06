@@ -103,13 +103,16 @@ fn logstoryevent_0x00666da0_logs_an_id_above_0_with_an_empty_text() {
     let mut world = World::default();
     world.tick(5.5);
     log_story_event(&mut world, vec![int(7)]).unwrap();
-    let events = &world.interface().story_events;
+    let events = &world.interface().story_so_far.events;
     assert_eq!(events.len(), 1, "{events:?}");
-    assert_eq!((events[0].id, events[0].play_time, events[0].text.as_str()), (7, 5, ""));
+    assert_eq!(
+        (events[0].id, events[0].play_time, events[0].screenshot.as_str()),
+        (7, 5, "")
+    );
     // The smallest id that passes the test.
     log_story_event(&mut world, vec![int(1)]).unwrap();
-    assert_eq!(world.interface().story_events.len(), 2);
-    assert_eq!(world.interface().story_events[1].id, 1);
+    assert_eq!(world.interface().story_so_far.events.len(), 2);
+    assert_eq!(world.interface().story_so_far.events[1].id, 1);
 }
 
 /// `JLE` at 0x00666DF6 is a signed compare against 0: 0 and any negative id (i32::MIN included) are not logged, and the
@@ -121,9 +124,9 @@ fn logstoryevent_0x00666da0_logs_nothing_at_or_below_0() {
         assert!(log_story_event(&mut world, vec![int(id)]).is_ok(), "{id}");
     }
     assert!(
-        world.interface().story_events.is_empty(),
+        world.interface().story_so_far.events.is_empty(),
         "{:?}",
-        world.interface().story_events
+        world.interface().story_so_far.events
     );
 }
 
@@ -134,7 +137,7 @@ fn logstoryevent_0x00666da0_a_failed_pop_fails_and_logs_nothing() {
     for pushed in [vec![s("7")], vec![Op::Const(Value::Float(7.0))], vec![]] {
         let mut world = World::default();
         assert!(log_story_event(&mut world, pushed).is_err());
-        assert!(world.interface().story_events.is_empty());
+        assert!(world.interface().story_so_far.events.is_empty());
     }
 }
 
@@ -152,7 +155,7 @@ fn logstoryevent_0x00666da0_pushes_nothing_and_appends_every_call() {
         [Value::Int(9)]
     );
     log_story_event(&mut world, vec![int(4)]).unwrap();
-    let ids: Vec<u32> = world.interface().story_events.iter().map(|e| e.id).collect();
+    let ids: Vec<u32> = world.interface().story_so_far.events.iter().map(|e| e.id).collect();
     assert_eq!(ids, [4, 4]);
 }
 
@@ -3472,6 +3475,27 @@ fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
     assert!(w.interface().chargen_import_enabled, "the import flag untouched");
     assert!(!w.interface().chargen.level_up, "the level-up byte not written");
     assert!(w.game_mode_controller().requests().is_empty(), "no mode asked for");
+}
+
+/// STARTCHARGEN (0x0066B0E0): after the auto level-up's event, for the party's hero alone (0x0066B253) the story so far
+/// records the level (`RecordStorySoFarLevelUp` 0x00646740); another creature's auto level-up records nothing.
+#[test]
+fn start_char_gen_0x0066b0e0_records_the_heros_auto_level_up_in_the_story() {
+    let mut w = World::default();
+    let hero = w.hero();
+    let area = w.place(hero).unwrap().area;
+    let other = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+    for c in [hero, other] {
+        w.interface_mut().auto_level_up.insert(c, 1);
+    }
+    start_char_gen_run(&mut w, None, &[O(other), I(1), I(0)]).0.unwrap();
+    assert!(w.interface().story_so_far.level_ups.is_empty(), "not the hero");
+    start_char_gen_run(&mut w, None, &[O(hero), I(1), I(0)]).0.unwrap();
+    assert_eq!(
+        w.interface().story_so_far.level_ups.len(),
+        1,
+        "the hero's level recorded"
+    );
 }
 
 /// STARTCHARGEN (0x0066B0E0) takes the auto level-up path in mode 1 alone (`CMP [ESP+0xC],1` at 0x0066B1D6) and only for a

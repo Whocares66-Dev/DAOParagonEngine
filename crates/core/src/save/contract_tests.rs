@@ -47,8 +47,9 @@
 //!    the running game.
 //! 5. The selection is restored by the app's `world_from_save` before the area exists, where the exe applies it after
 //!    the placement (step 0x15, 0x00638560); core's `place_party_after_load` has the exe's order.
-//! 6. The story so far and the add-ins list are not written at a save (ledger: `ExportStorySoFar` not-needed,
-//!    `AddInList::WriteToSave` replaced).
+//! 6. The add-ins list is not written at a save (ledger: `AddInList::WriteToSave` replaced). The story so far is
+//!    (`save::story_so_far`, written by the host over the typed writer's bytes); its export beside the save is not
+//!    (`ExportStorySoFar` not-needed).
 //! 7. A creature's combat state across a save: no requirement states what a load makes of it. The creature's writer
 //!    (`CCCreature::WriteToSave` 0x006B2470, DAOLib dev/SAVE_WRITER.md section B) writes no field of its combat data
 //!    (`CCCombatData` at +0xC60), so a loaded creature would hold the made creature's state 0 (`InitMembers` 0x006B4070,

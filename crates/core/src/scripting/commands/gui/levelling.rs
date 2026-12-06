@@ -131,8 +131,9 @@ impl Functions<'_> {
         // 0 without party data) is sent AutoLevelUpMessage (0x0064DC30) to the "GUILevelUp" token's object, the level-up
         // screen, whose handler (`GUICharGenBase::HandleMessage_AutoLevelUpMessage` 0x007FCF60) delivers CHARGEN_AUTOLEVEL
         // to the module at once, inside this command (`Messages::Send` 0x004D20C0 at 0x0066B22C). Then it ends (the jump at
-        // 0x0066B2C2): no screen and no mode. For the party's hero (0x0066B253) the exe also sends the online telemetry
-        // ('GAME' 'LAUT', 0x0047D4D0) and records the story so far (0x00646740), neither of which Paragon keeps.
+        // 0x0066B2C2): no screen and no mode. For the party's hero (0x0066B253) the exe then records the story so far
+        // (`SaveGame::RecordStorySoFarLevelUp` 0x00646740, through the app's save game, which it always has), after the
+        // online telemetry ('GAME' 'LAUT', 0x0047D4D0), which Paragon does not send (no online service).
         let auto = mode == 1
             && self
                 .game
@@ -145,6 +146,10 @@ impl Functions<'_> {
             let module = self.game.world.module();
             let event = gui_char_gen_base::handle_message_auto_level_up_message(module, creature);
             self.run_event_script(module, event); // Messages::Send, CALL 0x004D20C0 at 0x0066B22C
+            if creature == self.game.world.hero() {
+                let tables = self.game.tables();
+                self.game.world.record_story_so_far_level_up(Some(tables));
+            }
             return Ok(());
         }
         // The import button is the creation screen's alone (0x0066B0E0: stored only for mode 0).

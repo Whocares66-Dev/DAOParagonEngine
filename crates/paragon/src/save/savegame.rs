@@ -117,10 +117,30 @@ impl SavedObject {
 pub struct LoadedGame {
     pub name: String,
     pub save: Arc<Save>,
+    /// The save's story so far (16008), which Paragon's model of a save has no room for; empty for one of Paragon's own
+    /// JSON saves, which keep none.
+    pub story: paragon_core::save::story_so_far::StorySoFar,
+}
+
+impl LoadedGame {
+    /// The world made again from the save ([`world_restore::world_from_save`]), its story so far the save's: the tree the
+    /// game holds after a load is the file's (`SaveGame::ParseData` 0x006488A0), so its records go on from those.
+    pub fn world(
+        &self,
+        game: &std::path::Path,
+        install: &daolib_sys::Index,
+        talks: &crate::conversation::dialogue::talks::Talks,
+        now: f64,
+        frame_clock: Option<f64>,
+    ) -> paragon_core::world::World {
+        let mut world = world_restore::world_from_save(game, install, talks, &self.save, now, frame_clock);
+        world.interface_mut().story_so_far = self.story.clone();
+        world
+    }
 }
 
 /// The save named by PARAGON_LOAD (`<character>/<slot>`, as `Hero/Slot_4`), opened.
-pub fn open(name: &str) -> Result<Arc<Save>, String> {
+pub fn open(name: &str) -> Result<LoadedGame, String> {
     let _phase = daolib_sys::profile::phase("savegame::open");
     // One of Paragon's own (capture.rs): `paragon:<name>` in its saves folder, or the path of a `.json`.
     let own = name
@@ -130,7 +150,11 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     if let Some(path) = own {
         let save = crate::save::capture::read(&path)?;
         crate::save::capture::save_slots::remember_played(name);
-        return Ok(Arc::new(save));
+        return Ok(LoadedGame {
+            name: name.to_owned(),
+            save: Arc::new(save),
+            story: Default::default(),
+        });
     }
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
@@ -144,14 +168,14 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
     let mut parsed = None;
     let read = paragon_core::gui::panels::saves::save_game_read(
         &bytes,
-        || matches!(parsed.insert(paragon_data::savegame::parse(&bytes)), Ok(save) if save.supported()),
+        || matches!(parsed.insert(paragon_data::savegame::parse_with_story(&bytes)), Ok((save, _)) if save.supported()),
         &path.to_string_lossy(),
         &players,
     );
-    let save = match parsed {
+    let (save, story) = match parsed {
         None => return Err(format!("save {name}: not a PC GFF V4.0 file")),
         Some(Err(e)) => return Err(e),
-        Some(Ok(save)) => save,
+        Some(Ok(opened)) => opened,
     };
     let Some(read) = read else {
         return Err(format!(
@@ -177,7 +201,11 @@ pub fn open(name: &str) -> Result<Arc<Save>, String> {
         save.campaign.entry_position,
         started.elapsed()
     );
-    Ok(Arc::new(save))
+    Ok(LoadedGame {
+        name: name.to_owned(),
+        save: Arc::new(save),
+        story,
+    })
 }
 
 #[cfg(test)]

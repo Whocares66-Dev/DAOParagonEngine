@@ -536,22 +536,19 @@ impl World {
 
     /// `ScriptBackend::ForScript_LogStoryEvent` (0x00643BF0): an element appended to the save record's story-so-far list
     /// (0x00643C2F) with the id, the play time's whole seconds (`ForScript_GetPlayTime` at 0x00643C92), the UTC time
-    /// (`_time64` at 0x00643C77) and the text, as given; no dedup.
+    /// (`_time64` at 0x00643C77) and the screenshot's string, as given; no dedup.
     /// Not ported, as play cannot reach them: the exits for a save record with no story-so-far struct (`JZ` at 0x00643C02),
     /// no list in it (0x00643C20) or no element after the append (0x00643C54), since the list here is a `Vec` that is
     /// always there; and the play time left 0 with no client app or player (0x00643C86, 0x00643C90), which both callers
     /// (`LOGSTORYEVENT` 0x00666DA0, the screenshot handler 0x00642050) run only in a loaded game.
-    pub fn for_script_log_story_event(&mut self, id: i32, text: &str) {
-        let logged_at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let event = crate::gui::StoryEvent {
+    pub fn for_script_log_story_event(&mut self, id: i32, screenshot: &str) {
+        let event = crate::save::story_so_far::StoryEvent {
             id: id as u32,
             play_time: self.play_time() as u32,
-            logged_at,
-            text: text.to_owned(),
+            logged_at: crate::save::story_so_far::utc_now(),
+            screenshot: screenshot.to_owned(),
         };
-        self.interface_mut().story_events.push(event);
+        self.interface_mut().story_so_far.events.push(event);
     }
 }
 
@@ -673,7 +670,7 @@ mod tests {
         w.for_script_log_story_event(3, "");
         w.for_script_log_story_event(9, "");
         w.for_script_log_story_event(5, "");
-        let ids: Vec<u32> = w.interface().story_events.iter().map(|e| e.id).collect();
+        let ids: Vec<u32> = w.interface().story_so_far.events.iter().map(|e| e.id).collect();
         assert_eq!(ids, [3, 9, 5]);
     }
 
@@ -682,7 +679,7 @@ mod tests {
     fn for_script_log_story_event_0x00643bf0_keeps_the_id_as_given() {
         let mut w = World::default();
         w.for_script_log_story_event(12345, "");
-        assert_eq!(w.interface().story_events[0].id, 12345);
+        assert_eq!(w.interface().story_so_far.events[0].id, 12345);
     }
 
     /// Field 0x424C is GetPlayTime's answer at the log (0x0069D340, called at 0x00643C92): whole seconds, truncated.
@@ -693,7 +690,7 @@ mod tests {
         w.for_script_log_story_event(1, "");
         w.tick(42.2);
         w.for_script_log_story_event(2, "");
-        let times: Vec<u32> = w.interface().story_events.iter().map(|e| e.play_time).collect();
+        let times: Vec<u32> = w.interface().story_so_far.events.iter().map(|e| e.play_time).collect();
         assert_eq!(times, [10, 42], "truncated, not rounded, and read at each log");
     }
 
@@ -705,7 +702,7 @@ mod tests {
         w.reset_play_time();
         w.tick(37.0);
         w.for_script_log_story_event(1, "");
-        assert_eq!(w.interface().story_events[0].play_time, 7);
+        assert_eq!(w.interface().story_so_far.events[0].play_time, 7);
     }
 
     /// Field 0x424D is the UTC time of the log in seconds since 1970 (`_time64` at 0x00643C77, SetUInt64 at 0x00643CDC).
@@ -715,7 +712,7 @@ mod tests {
         let before = unix_now();
         w.for_script_log_story_event(1, "");
         let after = unix_now();
-        let at = w.interface().story_events[0].logged_at;
+        let at = w.interface().story_so_far.events[0].logged_at;
         assert!((before..=after).contains(&at), "{before} <= {at} <= {after}");
     }
 
@@ -724,7 +721,7 @@ mod tests {
     fn for_script_log_story_event_0x00643bf0_keeps_the_string_as_given() {
         let mut w = World::default();
         w.for_script_log_story_event(1, "shot_0001");
-        assert_eq!(w.interface().story_events[0].text, "shot_0001");
+        assert_eq!(w.interface().story_so_far.events[0].screenshot, "shot_0001");
     }
 
     /// No search before the append: the same id logged twice is two elements.
@@ -733,7 +730,7 @@ mod tests {
         let mut w = World::default();
         w.for_script_log_story_event(4, "");
         w.for_script_log_story_event(4, "");
-        assert_eq!(w.interface().story_events.len(), 2);
+        assert_eq!(w.interface().story_so_far.events.len(), 2);
     }
 
     /// `GameModeLoading::Enter` (0x006C5950) runs `GameMode::Enter` (0x00694AE0, the CALL at 0x006C595A): entering the loading

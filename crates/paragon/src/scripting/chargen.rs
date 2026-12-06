@@ -135,8 +135,9 @@ pub fn end_character(
 /// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the `CharGenCreature` token (the tree's) and the
 /// paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0, which the creation screen's host has the
 /// portraits' studio write, ui/portrait.rs) and the hero's stats file after them (`WriteHeroStatsXml` 0x007B8ED0,
-/// ui/portrait.rs's `write_hero_stats_xml`). Not ported, so nothing a host does: the online telemetry (the online
-/// service's) and the story so far (`RecordStorySoFarLevelUp` 0x00646740). An event whose script fails
+/// ui/portrait.rs's `write_hero_stats_xml`). The story so far is recorded here, on the world
+/// (`RecordStorySoFarLevelUp` 0x00646740, [`paragon_core::world::World::record_story_so_far_level_up`]). Not ported, so
+/// nothing a host does: the online telemetry (the online service's). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut World,
@@ -171,6 +172,10 @@ pub fn char_gen_end(
                     }
                     Err(e) => failed = Some(format!("event {kind}: {e}")),
                 }
+            }
+            CharGenEndStep::RecordStorySoFarLevelUp => {
+                let data = super::install_data::InstallData::new(install, talks);
+                world.record_story_so_far_level_up(Some(&data));
             }
             CharGenEndStep::AiMasterUpdate => {
                 let mut scripts = super::InstallScripts {
