@@ -50,7 +50,7 @@ impl<'a> InstallData<'a> {
     fn projectile_box(&self, projectile: i32) -> Option<(f32, f32)> {
         let name = self
             .m2da_string(
-                paragon_core::game::combat::ability::PROJECTILES_TABLE,
+                paragon_core::game::combat::ability::TABLE_PROJECTILES,
                 "ModelName",
                 projectile,
                 "",

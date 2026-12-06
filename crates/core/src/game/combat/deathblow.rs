@@ -74,11 +74,7 @@ impl World {
             return;
         }
         self.interface_mut().camera_followed.push(attacker);
-        if let Some(c) = self
-            .orders_mut(attacker)
-            .and_then(|o| o.current.as_mut())
-            .filter(|c| c.kind == DEATHBLOW)
-        {
+        if let Some(c) = current_deathblow(self, attacker) {
             if c.flags.len() <= FLAG_FOLLOWED {
                 c.flags.resize(FLAG_FOLLOWED + 1, false);
             }
@@ -92,10 +88,7 @@ impl World {
     /// `tables`' walk grid. Nothing of it for an object that is no creature (its slot 0x10, `CALL EDX` at 0x00747398, null: the
     /// JZ at 0x0074739E straight to EndShared).
     pub(crate) fn deathblow_end(&mut self, tables: &dyn Data, attacker: u32, done: &CommandData) {
-        if !self
-            .get(attacker)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-        {
+        if !crate::game::combat::is_creature(self, attacker) {
             return;
         }
         if done.flags.get(FLAG_FOLLOWED).copied().unwrap_or(false) {
@@ -159,6 +152,14 @@ pub enum DeathblowStarted {
     },
 }
 
+/// The attacker's command under way where it is the deathblow.
+fn current_deathblow(world: &mut World, attacker: u32) -> Option<&mut CommandData> {
+    world
+        .orders_mut(attacker)
+        .and_then(|o| o.current.as_mut())
+        .filter(|c| c.kind == DEATHBLOW)
+}
+
 /// A creature's apr_base row: the world's, else the host's (a template with no Appearance field leaves the world's at 0).
 fn appearance_of(world: &World, id: u32, look: Option<i32>) -> Option<i32> {
     world.model_state(id).map(|o| o.appearance).filter(|a| *a != 0).or(look)
@@ -183,10 +184,7 @@ pub fn deathblow_start(
     kind: i32,
     host: DeathblowHost<'_>,
 ) -> DeathblowStarted {
-    let creature = game
-        .world
-        .get(attacker)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
+    let creature = crate::game::combat::is_creature(game.world, attacker);
     let attacker_apr = appearance_of(game.world, attacker, host.attacker_look);
     if !creature
         || !crate::game::combat::attack::deathblow_start::combat_humanoid_look(game.tables(), attacker_apr.unwrap_or(0))
@@ -225,12 +223,7 @@ pub fn deathblow_start(
         if let Some(tree) = tree {
             game.world
                 .apply_animation_tree(attacker, crate::animation::trees::APPLY_FIRST, &tree, true);
-            if let Some(c) = game
-                .world
-                .orders_mut(attacker)
-                .and_then(|o| o.current.as_mut())
-                .filter(|c| c.kind == DEATHBLOW)
-            {
+            if let Some(c) = current_deathblow(game.world, attacker) {
                 if c.strings.is_empty() {
                     c.strings.push(String::new());
                 }

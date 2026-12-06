@@ -419,7 +419,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     fn projectile_model_loads(&self, projectile: i32) -> Option<bool> {
         let name = self
             .cell(
-                paragon_core::game::combat::ability::PROJECTILES_TABLE,
+                paragon_core::game::combat::ability::TABLE_PROJECTILES,
                 "ModelName",
                 projectile,
                 "",

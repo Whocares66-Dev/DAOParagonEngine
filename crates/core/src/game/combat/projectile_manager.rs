@@ -8,6 +8,10 @@
 //! projectile's own ([`update_projectiles`]); a projectile's object goes at its arrival, its stay and fade being its
 //! drawing's.
 
+use crate::game::Game;
+use crate::game::effects::projectiles;
+use crate::world::World;
+
 /// A creature whose stuck projectiles go (`CProjectileManager::RemoveProjectilesStuckInTarget` 0x00679A00, which
 /// `CCCreature::SetAppearance` calls at 0x006C15AA when the appearance changes), told to the host
 /// ([`crate::world::World::tell`]): the host removes each projectile stuck in the target.
@@ -28,29 +32,26 @@ pub struct ProjectilesCleared;
 /// area's destruction (`CCArea::DestroyContents` 0x00684760, [`crate::world::transition::drop_area_list`]). The world objects
 /// go here (a projectile is on no area's list, so nothing else takes them); the arrived ones, whose stay is the host's
 /// drawing, go with the [`ProjectilesCleared`] told.
-pub fn clear_projectiles(world: &mut crate::world::World) {
-    let ids: Vec<u32> = world
-        .ids()
-        .into_iter()
-        .filter(|&id| world.projectile(id).is_some())
-        .collect();
+pub fn clear_projectiles(world: &mut World) {
+    let ids = projectile_ids(world);
     world.unload(&ids);
     world.tell(ProjectilesCleared);
 }
 
-/// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
-/// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
-/// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.
-use crate::game::Game;
-use crate::game::effects::projectiles;
-
-pub fn update_projectiles(game: &mut Game<'_>, host: &mut dyn crate::game::effects::projectiles::ProjectileHost) {
-    let mut ids: Vec<u32> = game
-        .world
+/// The projectiles' ids, the world's objects that are projectiles.
+fn projectile_ids(world: &World) -> Vec<u32> {
+    world
         .ids()
         .into_iter()
-        .filter(|&id| game.world.projectile(id).is_some())
-        .collect();
+        .filter(|&id| world.projectile(id).is_some())
+        .collect()
+}
+
+/// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
+/// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
+/// runs it in each frame [`World::projectile_update_secs`] gives time to, before the world's events are taken.
+pub fn update_projectiles(game: &mut Game<'_>, host: &mut dyn projectiles::ProjectileHost) {
+    let mut ids = projectile_ids(game.world);
     ids.sort_unstable();
     for id in ids {
         projectiles::update_projectile(game, host, id);

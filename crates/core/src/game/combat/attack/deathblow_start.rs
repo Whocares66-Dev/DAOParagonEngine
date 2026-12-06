@@ -77,11 +77,9 @@ pub fn deathblow_choice(
     target_playing: Option<i32>,
     rand: &mut dyn FnMut() -> u32,
 ) -> DeathblowChoice {
-    let victim = (target != attacker).then_some(target).filter(|&t| {
-        game.world
-            .get(t)
-            .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
-    });
+    let victim = (target != attacker)
+        .then_some(target)
+        .filter(|&t| crate::game::combat::is_creature(game.world, t));
     let choice = |row: i32, placement: i32, victim: Option<u32>, why: String| DeathblowChoice {
         row,
         placement,

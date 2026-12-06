@@ -5,7 +5,7 @@
 //! and the sound).
 
 use super::*;
-use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
+use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
 use crate::game::combat::attack::ATTACK_IMPACT;
 use crate::game::combat::projectile::{ARROW_MASK, Flying, LONGEST_FLIGHT, Struck};
 use crate::game::commands::LOCATION;
@@ -390,7 +390,7 @@ const CRATE: i32 = 40;
 
 /// The sound tables of the fixture, and prj_base's row with the `timeout` and the `material` given.
 fn arriving(timeout: Option<f32>, material: Option<i32>) -> Cells {
-    let prj = PROJECTILES_TABLE.to_string();
+    let prj = TABLE_PROJECTILES.to_string();
     let mut t = Cells::default()
         .int("materialtypes", CHEST_MATERIAL, "Sound_MatType", CHAIN)
         .text("sound_item_materials", CHAIN, "Label", "Armor-Chain")
@@ -1895,14 +1895,14 @@ impl crate::world::game::Data for Projectiles {
             (1006, "Simulation" | "StaticCollisions", 5 | 6) | (1006, "DynamicCollisions", 7)
         )
         .then_some(1)
-        .or_else(|| (table == PROJECTILES_TABLE && column == "DynamicCollisions" && row == WIDE_ROW).then_some(1))
+        .or_else(|| (table == TABLE_PROJECTILES && column == "DynamicCollisions" && row == WIDE_ROW).then_some(1))
     }
     fn m2da_float(&self, table: i32, column: &str, row: i32, _: &str) -> Option<f32> {
         match (table, column, row) {
             (1006, "InitialSpeed" | "TopSpeed", 3 | 7) => Some(10.0),
             (1006, "Acceleration" | "Mass", 3 | 7) => Some(0.0),
-            (PROJECTILES_TABLE, "InitialSpeed" | "TopSpeed", WIDE_ROW) => Some(WIDE_SPEED),
-            (PROJECTILES_TABLE, "Acceleration" | "Mass", WIDE_ROW) => Some(0.0),
+            (TABLE_PROJECTILES, "InitialSpeed" | "TopSpeed", WIDE_ROW) => Some(WIDE_SPEED),
+            (TABLE_PROJECTILES, "Acceleration" | "Mass", WIDE_ROW) => Some(0.0),
             (1006, "Mass", 5) => Some(1.0),
             (1006, "InitialSpeed", 5) => Some(40.0),
             (1006, "InitialSpeed", 6) => Some(10.0),
@@ -1937,7 +1937,7 @@ impl crate::world::game::Data for ModelRows {
         None
     }
     fn m2da_float(&self, table: i32, column: &str, _: i32, _: &str) -> Option<f32> {
-        (table == PROJECTILES_TABLE && matches!(column, "InitialSpeed" | "TopSpeed")).then_some(10.0)
+        (table == TABLE_PROJECTILES && matches!(column, "InitialSpeed" | "TopSpeed")).then_some(10.0)
     }
     fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
         None

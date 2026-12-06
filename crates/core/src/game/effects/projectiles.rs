@@ -22,7 +22,7 @@
 
 use crate::game::Game;
 use crate::game::combat::CastRecord;
-use crate::game::combat::ability::{Flight, PROJECTILES_TABLE};
+use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
 use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, RESULT_BLOCKED, Struck};
@@ -500,10 +500,10 @@ pub struct ProjectileArrival {
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
     world.object(ended_on)?;
     let stick = data
-        .m2da_float(PROJECTILES_TABLE, "ImpactTimeout", row, "")
+        .m2da_float(TABLE_PROJECTILES, "ImpactTimeout", row, "")
         .is_some_and(|timeout| timeout > 0.0);
     let impact_sound = data
-        .m2da_int(PROJECTILES_TABLE, "SoundMatType", row, "")
+        .m2da_int(TABLE_PROJECTILES, "SoundMatType", row, "")
         .and_then(|material| crate::audio::materials::play_impact_sound(data, world, ended_on, material));
     Some(ProjectileArrival { stick, impact_sound })
 }

@@ -35,9 +35,8 @@ pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
 /// creature with none recorded, and for anything `GetCreatureById` (0x005D58C0) does not find a creature.
 pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
     world
-        .get(creature)
-        .filter(|o| o.kind == ObjectType::Creature)
-        .and(world.creature(creature))
+        .creature(creature)
+        .filter(|_| crate::game::combat::is_creature(world, creature))
         .map_or(OBJECT_INVALID, recorded_body_bag)
 }
 
@@ -81,7 +80,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
         return;
     }
     if decay::behaviour(game.world, game.tables(), creature) == 3 {
-        super::decay::set_decay_delay(game.world, creature, 1000.0);
+        decay::set_decay_delay(game.world, creature, 1000.0);
     }
     let name = bag_name(game.world, creature);
     let world = &mut *game.world;
@@ -96,7 +95,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if !force
         && !(world.creature_dead(creature)
             && (has_loot(world, o) || recorded != OBJECT_INVALID)
-            && !super::decay::pooled(world, creature))
+            && !decay::pooled(world, creature))
     {
         return;
     }

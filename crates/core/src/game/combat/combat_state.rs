@@ -47,14 +47,14 @@ pub const OVERLAY_DRAW: i32 = 108;
 pub const OVERLAY_SHEATHE: i32 = 109;
 
 /// The least delay of a humanoid's draw, ms (`EnterCombat::s_weaponDrawDelayMinMs`, the int at 0x00C353B8).
-pub const WEAPON_DRAW_DELAY_MIN_MS: i32 = 0;
+const WEAPON_DRAW_DELAY_MIN_MS: i32 = 0;
 /// The bound of a humanoid's draw delay, ms, never reached (`EnterCombat::s_weaponDrawDelayMaxMs`, the int at 0x00C021F0).
-pub const WEAPON_DRAW_DELAY_MAX_MS: i32 = 100;
+const WEAPON_DRAW_DELAY_MAX_MS: i32 = 100;
 /// The least delay of a humanoid's sheathe, ms (`LeaveCombat::s_weaponSheatheDelayMinMs`, the int at 0x00C021F4).
-pub const WEAPON_SHEATHE_DELAY_MIN_MS: i32 = 1000;
+const WEAPON_SHEATHE_DELAY_MIN_MS: i32 = 1000;
 /// The bound of a humanoid's sheathe delay, ms, never reached (`LeaveCombat::s_weaponSheatheDelayMaxMs`, the int at
 /// 0x00C021F8).
-pub const WEAPON_SHEATHE_DELAY_MAX_MS: i32 = 3000;
+const WEAPON_SHEATHE_DELAY_MAX_MS: i32 = 3000;
 
 /// What a change of combat state asks of the creature's body, in the order asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

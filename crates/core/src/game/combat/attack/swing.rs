@@ -174,11 +174,7 @@ pub fn attack_pending(game: &mut Game<'_>, attacker: u32, target: u32, ranged: b
 /// attacker dies or is disabled mid-clip ends at once, its blows not yet struck never landing.
 pub fn swing_run_failure(world: &World, tables: &dyn Data, attacker: u32) -> Option<i32> {
     // 0x007A8809 `TEST EDI, EDI` / 0x007A8820 `CMP EAX, 0x1 (IsDead); JZ 0x007a8965` (`OR EAX, 0xffffffff`).
-    if world
-        .get(attacker)
-        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-        || world.creature_dead(attacker)
-    {
+    if !crate::game::combat::is_creature(world, attacker) || world.creature_dead(attacker) {
         return Some(FAILED);
     }
     // 0x007A882E `TEST AL, 0x4` on `GetEffectsFlags`, 0x007A8830 `JZ`, else `MOV EAX, 0xfffffff8`.
@@ -260,7 +256,7 @@ pub fn swing_key(swing: &Swing, forced: i32, weapon_style: crate::game::combat::
 }
 
 /// How near the attacker must be to its ring place for the swing to start no lunge (the float 0.25 at 0x00AFF3E8).
-pub const LUNGE_LEAST: f32 = 0.25;
+const LUNGE_LEAST: f32 = 0.25;
 /// The widest angle, in degrees, between the attacker's facing and the way from its place to the strike point (0x00AF7068).
 pub const LUNGE_CONE: f32 = 30.0;
 /// The lunge's time, ms (`StartRootMotionLunge` 0x006A3C50: the root motion's +0x64 = 0x1F4).

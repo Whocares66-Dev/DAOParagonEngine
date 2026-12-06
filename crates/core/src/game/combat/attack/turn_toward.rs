@@ -18,7 +18,7 @@ pub(crate) const FLAG_TURN_DISABLED: i32 = 2;
 pub const TURN_DISABLED: i32 = crate::game::combat::ability::DISABLED;
 
 /// Whether the creature's effects forbid its turn to face (`TurnToward`, asked only when the angle is over a degree).
-pub fn turn_disabled(world: &mut World, tables: &dyn Data, object: u32) -> bool {
+fn turn_disabled(world: &mut World, tables: &dyn Data, object: u32) -> bool {
     queries::effects_flags(world, Some(tables), object) & FLAG_TURN_DISABLED != 0
 }
 

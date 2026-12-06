@@ -65,9 +65,8 @@ use crate::scripting::events;
 const TABLE_RANGES: i32 = 134;
 const TABLE_CONJURING_SPEEDS: i32 = 135;
 const TABLE_ANIMATIONS: i32 = 0;
-const TABLE_PROJECTILES: i32 = 1006;
-/// prj_base's table number, for the hosts that read its rows themselves.
-pub const PROJECTILES_TABLE: i32 = TABLE_PROJECTILES;
+/// prj_base's, which the hosts read rows of too.
+pub const TABLE_PROJECTILES: i32 = 1006;
 
 /// The columns of an ability's abi_* row the engine reads to carry it out.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -293,10 +292,7 @@ pub fn conjure_first_run(
     conjure_anim: i32,
     effect: i32,
 ) -> Result<bool, i32> {
-    if world
-        .get(caster)
-        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-    {
+    if !combat::is_creature(world, caster) {
         return Err(NOT_A_CREATURE);
     }
     if conjure_disabled(world, data, caster, ability_type) {
@@ -363,29 +359,19 @@ impl Flight {
             return None;
         }
         let float = |c: &str| data.m2da_float(TABLE_PROJECTILES, c, projectile, "");
-        let initial = float("InitialSpeed")?;
-        let acceleration = float("Acceleration").unwrap_or(0.0);
-        let top = float("TopSpeed").unwrap_or(0.0);
-        let min = float("MinSpeed").unwrap_or(0.0);
-        let simulation = data
-            .m2da_int(TABLE_PROJECTILES, "Simulation", projectile, "")
-            .is_some_and(|s| s != 0);
-        let mass = float("Mass").unwrap_or(0.0);
-        let static_collisions = data
-            .m2da_int(TABLE_PROJECTILES, "StaticCollisions", projectile, "")
-            .is_some_and(|s| s != 0);
-        let dynamic_collisions = data
-            .m2da_int(TABLE_PROJECTILES, "DynamicCollisions", projectile, "")
-            .is_some_and(|s| s != 0);
+        let flag = |c: &str| {
+            data.m2da_int(TABLE_PROJECTILES, c, projectile, "")
+                .is_some_and(|s| s != 0)
+        };
         Some(Self {
-            initial,
-            acceleration,
-            min,
-            top,
-            simulation,
-            mass,
-            static_collisions,
-            dynamic_collisions,
+            initial: float("InitialSpeed")?,
+            acceleration: float("Acceleration").unwrap_or(0.0),
+            min: float("MinSpeed").unwrap_or(0.0),
+            top: float("TopSpeed").unwrap_or(0.0),
+            simulation: flag("Simulation"),
+            mass: float("Mass").unwrap_or(0.0),
+            static_collisions: flag("StaticCollisions"),
+            dynamic_collisions: flag("DynamicCollisions"),
             length: data.projectile_length(projectile).unwrap_or(0.0),
             width: data.projectile_width(projectile).unwrap_or(0.0),
         })
@@ -492,11 +478,7 @@ pub fn check_use_why(
     if game.world.get(caster).is_none() || game.world.creature_dead(caster) {
         return Err((FAILED, "the caster is gone or dead".into()));
     }
-    if game
-        .world
-        .get(caster)
-        .is_some_and(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-    {
+    if !combat::is_creature(game.world, caster) {
         return Err((FAILED, "the caster is not a creature".into()));
     }
     let row = AbilityRow::read(game.tables(), ability)
@@ -581,6 +563,12 @@ pub fn use_item(
 
 /// abi_base's `AbilityType` of an item ability (`ABILITY_TYPE_ITEM`).
 pub const ITEM_TYPE: i32 = 4;
+
+/// Whether an ability is an item's: its abi_base `AbilityType` is [`ITEM_TYPE`] (`Abilities::SetItemObjectForAbility`
+/// 0x006A0DA0's test; 0x00719990).
+fn is_item_ability(data: &dyn Data, ability: i32) -> bool {
+    data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE)
+}
 
 /// An ability's `TargetType` bits (ABI_base; the scripts' `TARGET_TYPE_*`): the engine's target test reads them.
 pub const TARGET_SELF: i32 = 0x01;
@@ -696,8 +684,7 @@ pub fn ability_pending(
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
     let answer = game.world.orders(caster).map(|o| o.command_result);
-    let item_ability = game.tables().m2da_int(TABLE_ABILITIES, "AbilityType", ability, "") == Some(ITEM_TYPE);
-    if item_ability && !can_use::reserve_for_use(game.world, caster, item) {
+    if is_item_ability(game.tables(), ability) && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
     }
     match answer {
@@ -726,8 +713,7 @@ pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, abilit
     if kind == ITEM_TYPE {
         return item_abilities::instance_of(world, who, ability, tag).map(|i| i.item);
     }
-    (tag.is_empty() && world.abilities(who).is_some_and(|o| o.holds(ability)))
-        .then_some(crate::scripting::value::OBJECT_INVALID)
+    (tag.is_empty() && world.abilities(who).is_some_and(|o| o.holds(ability))).then_some(OBJECT_INVALID)
 }
 
 /// `CCCreatureStats::GetAbilityGuiInfo` (0x00719A70): the instance `FindInstance` finds for the ability and tag (as
@@ -768,11 +754,7 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
 pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, item: u32) -> Result<(), i32> {
     // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
     // health of it.
-    if game
-        .world
-        .get(caster)
-        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-    {
+    if !combat::is_creature(game.world, caster) {
         return Err(crate::game::commands::INVALID_DATA);
     }
     let row = AbilityRow::read(game.tables(), ability).ok_or(FAILED)?;
@@ -843,11 +825,7 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
 /// the use's end. The at-once impact is [`Functions::run_event_script`](crate::scripting::commands::Functions::run_event_script)'s.
 pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
-    let item_ability = game
-        .tables()
-        .m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "")
-        .unwrap_or(0)
-        == ITEM_TYPE;
+    let item_ability = is_item_ability(game.tables(), record.ability);
     let item_object = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::use_ability(
         crate::scripting::event_types::ability_cast_impact::Cast {
@@ -910,11 +888,7 @@ pub fn queue_ability_cast_impact(
     flying: &crate::game::combat::projectile::Flying,
     hits: Option<&[u32]>,
 ) {
-    let receiver_is_creature = world
-        .get(receiver)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature);
-    let item_ability = data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE);
-    let item = if receiver_is_creature && item_ability {
+    let item = if combat::is_creature(world, receiver) && is_item_ability(data, record.ability) {
         record.item
     } else {
         OBJECT_INVALID
@@ -1011,15 +985,12 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
     let hit = record.hits;
     record.hits += 1;
     let record = *record;
-    if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
+    let item_ability = is_item_ability(data, record.ability);
+    if item_ability {
         can_use::release_for_use(world, creature, record.item);
     }
     let not_left = (!event_text.is_empty()).then(|| i32::from(!event_text.starts_with("Left")));
-    let item = if data.m2da_int(TABLE_ABILITIES, "AbilityType", record.ability, "") == Some(ITEM_TYPE) {
-        record.item
-    } else {
-        OBJECT_INVALID
-    };
+    let item = if item_ability { record.item } else { OBJECT_INVALID };
     let e = crate::scripting::event_types::ability_cast_impact::animation(
         crate::scripting::event_types::ability_cast_impact::Cast {
             caster: creature,
@@ -1032,15 +1003,7 @@ pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event
         hit,
         not_left,
     );
-    let at = world.world_ms();
     // AddEventDeltaTime(0, 0, creature, creature, 10, event), the CALL at 0x006AF5C6: a queued event.
-    world.queue_to(
-        creature,
-        Queued {
-            at,
-            event: e,
-            script: Some(ABILITY_CORE.to_owned()),
-        },
-    );
+    queue_impact(world, creature, e);
     true
 }

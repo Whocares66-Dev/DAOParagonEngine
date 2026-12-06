@@ -60,7 +60,7 @@ pub fn ranged_flight_seconds(game: &mut Game<'_>, attacker: u32, target: u32) ->
 }
 
 /// The prj_base `Flight` of a ranged attacker's projectile: none without a projectile row.
-pub fn ranged_flight(game: &mut Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
+fn ranged_flight(game: &mut Game<'_>, attacker: u32) -> Option<crate::game::combat::ability::Flight> {
     crate::game::items::equipment::weapon_projectile(game.world, game.tables(), attacker)
         .and_then(|row| crate::game::combat::ability::Flight::read(game.tables(), row))
 }
@@ -89,9 +89,10 @@ pub fn ranged_spaces(world: &World, tables: &dyn Data, attacker: u32, target: u3
 /// An object's slot 39 as `CCObject::PersonalSpaces` (`0x00695320`) sums it: a creature's `PerSpace`, 0.0 for any other object
 /// (`CCObject` slot 39 = `0x0083A430`, `fldz`, which items, triggers and placeables inherit; DAOLib dev/TURN_BASED.md).
 pub(crate) fn space_of_target(world: &World, tables: &dyn Data, object: u32) -> f32 {
-    match world.get(object) {
-        Some(o) if o.kind == crate::world::state::object::ObjectType::Creature => per_space(world, tables, object),
-        _ => 0.0,
+    if crate::game::combat::is_creature(world, object) {
+        per_space(world, tables, object)
+    } else {
+        0.0
     }
 }
 
