@@ -1406,17 +1406,60 @@ fn reverb_buses(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// A wave of no samples, for a voice made live by hand.
-    fn silent_pcm() -> Arc<PcmData> {
-        Arc::new(PcmData {
-            samples: Vec::new(),
-            rate: 100,
-            channels: 1,
-            markers: Vec::new(),
-        })
+    /// A mixer that plays, with no bank behind it (its voices stay loading).
+    pub(crate) fn test_mixer() -> Mixer {
+        AsyncComputeTaskPool::get_or_init(Default::default);
+        let mut m = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
+        m.off = false;
+        m
+    }
+
+    /// What to play: a wave of a bank that is not there, at full gain.
+    pub(crate) fn test_spec() -> VoiceSpec {
+        let wave = Wave {
+            bank: "none".into(),
+            index: 0,
+        };
+        VoiceSpec::new("test", wave, 1.0)
+    }
+
+    /// Heard from `at`, rolled off by its own curve from 1 m to 10 m, occludable, at the scale 1.
+    pub(crate) fn spatial(at: Vec3) -> Spatial {
+        Spatial {
+            at,
+            min: 1.0,
+            max: 10.0,
+            envelope: None,
+            occludable: true,
+            scale: 1.0,
+            custom_rolloff: true,
+            relative: false,
+        }
+    }
+
+    /// A voice that sounds as `entity`, a wave of no samples with `seconds` left from its start, at full gain.
+    fn sounding(entity: Entity, seconds: f32) -> Live {
+        Live {
+            entity,
+            pcm: Arc::new(PcmData {
+                samples: Vec::new(),
+                rate: 100,
+                channels: 1,
+                markers: Vec::new(),
+            }),
+            start: 0.0,
+            lead: 0.0,
+            controls: Arc::new(Controls::default()),
+            seconds,
+            age: 0.0,
+            fade: 1.0,
+            target: 1.0,
+            rate: f32::INFINITY,
+            stopping: false,
+        }
     }
 
     fn clip(samples: Vec<i16>, channels: u16, start: usize, lead: usize, looping: bool) -> Clip {
@@ -1458,24 +1501,11 @@ mod tests {
         assert_eq!(send_of("audio_cat/duck", "", false, &g), NO_SEND);
     }
 
-    fn test_mixer() -> Mixer {
-        AsyncComputeTaskPool::get_or_init(Default::default);
-        let mut m = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
-        m.off = false;
-        m
-    }
-
     fn test_voice(m: &mut Mixer, category: &str) -> VoiceId {
-        let mut spec = VoiceSpec::new(
-            "test",
-            Wave {
-                bank: "none".into(),
-                index: 0,
-            },
-            1.0,
-        );
-        spec.category = category.into();
-        m.play(spec)
+        m.play(VoiceSpec {
+            category: category.into(),
+            ..test_spec()
+        })
     }
 
     /// `GameModePartyPicker::Enter` (0x0076CF40) shall hold `ambient` and `vfxamb_combat` (0x0076CFD5, 0x0076D00B) as the switch
@@ -1951,31 +1981,14 @@ mod tests {
     fn only_a_sounding_spatial_voice_is_visited_by_the_occlusion_pass() {
         let mut m = test_mixer();
         let id = test_voice(&mut m, "vfx");
-        m.voices.get_mut(&id).unwrap().spec.spatial = Some(Spatial {
-            at: Vec3::ZERO,
-            min: 1.0,
-            max: 10.0,
-            envelope: None,
-            occludable: true,
-            scale: 1.0,
-            custom_rolloff: true,
-            relative: false,
-        });
+        m.voices.get_mut(&id).unwrap().spec.spatial = Some(spatial(Vec3::ZERO));
         let mut seen = 0;
         m.each_spatial(&Volumes::default(), |_, _, _| seen += 1);
         assert_eq!(seen, 0, "still loading: no event to test (0x005B72E8)");
         let live = State::Live(Live {
-            entity: World::new().spawn_empty().id(),
-            pcm: silent_pcm(),
-            start: 0.0,
-            lead: 0.0,
-            controls: Arc::new(Controls::default()),
-            seconds: 4.0,
-            age: 0.0,
             fade: 0.5,
-            target: 1.0,
             rate: 1.0,
-            stopping: false,
+            ..sounding(World::new().spawn_empty().id(), 4.0)
         });
         m.voices.get_mut(&id).unwrap().state = live;
         m.each_spatial(&Volumes::default(), |_, _, gain| {
@@ -2117,17 +2130,10 @@ mod tests {
         assert_eq!(m.position_ms(id), None);
         let live = |age| {
             State::Live(Live {
-                entity: World::new().spawn_empty().id(),
-                pcm: silent_pcm(),
                 start: 1.0,
-                lead: 0.0,
-                controls: Arc::new(Controls::default()),
-                seconds: 4.0,
                 age,
-                fade: 1.0,
-                target: 1.0,
                 rate: 1.0,
-                stopping: false,
+                ..sounding(World::new().spawn_empty().id(), 4.0)
             })
         };
         m.voices.get_mut(&id).unwrap().state = live(0.5);
@@ -2142,14 +2148,8 @@ mod tests {
         let mut m = test_mixer();
         let id = test_voice(&mut m, "vfx");
         m.voices.get_mut(&id).unwrap().spec.spatial = Some(Spatial {
-            at: Vec3::ZERO,
-            min: 1.0,
-            max: 10.0,
-            envelope: None,
-            occludable: true,
             scale: 1.8,
-            custom_rolloff: true,
-            relative: false,
+            ..spatial(Vec3::ZERO)
         });
         let reach = |m: &Mixer| m.voices[&id].spec.spatial.as_ref().unwrap().reach();
         m.mode = GameMode::Dialog;
@@ -2165,19 +2165,7 @@ mod tests {
         let entity = app.world_mut().spawn_empty().id();
         let mut m = app.world_mut().resource_mut::<Mixer>();
         let id = test_voice(&mut m, category);
-        m.voices.get_mut(&id).unwrap().state = State::Live(Live {
-            entity,
-            pcm: silent_pcm(),
-            start: 0.0,
-            lead: 0.0,
-            controls: Arc::new(Controls::default()),
-            seconds,
-            age: 0.0,
-            fade: 1.0,
-            target: 1.0,
-            rate: f32::INFINITY,
-            stopping: false,
-        });
+        m.voices.get_mut(&id).unwrap().state = State::Live(sounding(entity, seconds));
         id
     }
 
@@ -2330,16 +2318,6 @@ mod tests {
     #[test]
     fn the_controlled_creatures_movement_sound_stays_3d_and_is_only_not_occluded() {
         let mut m = test_mixer();
-        let spatial = |at| Spatial {
-            at,
-            min: 1.0,
-            max: 10.0,
-            envelope: None,
-            occludable: true,
-            scale: 1.0,
-            custom_rolloff: true,
-            relative: false,
-        };
         let mine = test_voice(&mut m, "footsteps");
         let theirs = test_voice(&mut m, "footsteps");
         let flat = test_voice(&mut m, "footsteps");
@@ -2365,19 +2343,7 @@ mod tests {
         let id = test_voice(m, "vfx");
         let e = m.voices.get_mut(&id).unwrap();
         e.spec.fade_out = own;
-        e.state = State::Live(Live {
-            entity: World::new().spawn_empty().id(),
-            pcm: silent_pcm(),
-            start: 0.0,
-            lead: 0.0,
-            controls: Arc::new(Controls::default()),
-            seconds: 60.0,
-            age: 0.0,
-            fade: 1.0,
-            target: 1.0,
-            rate: f32::INFINITY,
-            stopping: false,
-        });
+        e.state = State::Live(sounding(World::new().spawn_empty().id(), 60.0));
         id
     }
 

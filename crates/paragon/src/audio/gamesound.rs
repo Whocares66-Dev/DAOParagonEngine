@@ -735,7 +735,7 @@ mod tests {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_plugins(bevy::time::TimePlugin)
-            .insert_resource(Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("")))))
+            .insert_resource(crate::audio::mixer::tests::test_mixer())
             .insert_resource(crate::world::level::Install(install))
             .insert_resource(crate::audio::Voices(Arc::new(crate::audio::Silent)))
             .init_resource::<crate::audio::mixer::Listener>()

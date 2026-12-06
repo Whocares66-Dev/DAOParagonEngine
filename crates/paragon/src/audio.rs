@@ -627,12 +627,9 @@ mod tests {
     /// `Resolve` 0x005BA530) decoded to as many samples as its header says.
     #[test]
     fn a_line_of_the_mage_origin_decodes_from_its_bank() {
-        let game = std::env::var("PARAGON_GAME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins"));
-        if !game.join("bin_ship").exists() {
+        let Some(game) = crate::audio::soundbank::tests::game() else {
             return;
-        }
+        };
         let voices = InstallVoices::new(&game);
         let clip = voices.voice("bhm100_jowan", 36667, false).expect("Jowan's line 0");
         assert_eq!(clip.name, "bhm100_jowan/36667_m.wav");

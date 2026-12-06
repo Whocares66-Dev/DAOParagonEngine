@@ -1257,19 +1257,12 @@ fn projectile_sounds(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sounding_mixer() -> Mixer {
-        let mut m = Mixer::new(Arc::new(crate::audio::soundbank::SoundBank::new(std::path::Path::new(
-            ".",
-        ))));
-        m.off = false;
-        m
-    }
+    use crate::audio::mixer::tests::{spatial, test_mixer, test_spec};
 
     /// `ForScript_PlaySound` 0x005BC7F0 returns at once on a path of length 0 (0x005BC819): no instance, nothing played.
     #[test]
     fn for_script_play_sound_plays_nothing_for_an_empty_path() {
-        let mut m = sounding_mixer();
+        let mut m = test_mixer();
         let listener = Listener::default();
         assert!(start_event(&mut m, &listener, "", Vec3::ZERO, true, false, false, &[], "test").is_empty());
         assert!(m.take_music_orders().is_empty());
@@ -1279,7 +1272,7 @@ mod tests {
     /// (0x005BC90F) and nothing plays, with a position or without one.
     #[test]
     fn for_script_play_sound_plays_nothing_for_an_event_that_does_not_resolve() {
-        let mut m = sounding_mixer();
+        let mut m = test_mixer();
         let listener = Listener::default();
         let path = "no_project/no_group/no_event";
         assert!(
@@ -1305,7 +1298,7 @@ mod tests {
     /// start, kept and at the cutscene's scale as `cutscene_sounds` asks it, sounds nothing at its actor's emitter.
     #[test]
     fn action_sound_0x007da670_plays_nothing_for_an_event_that_does_not_resolve() {
-        let mut m = sounding_mixer();
+        let mut m = test_mixer();
         let listener = Listener::default();
         let voices = start_event(
             &mut m,
@@ -1482,37 +1475,28 @@ mod tests {
         assert_eq!(sound_tables::wall_impact(&data, None, 5), None);
     }
 
-    /// A mixer that plays, with no bank behind it (its voices stay loading).
-    fn test_mixer() -> Mixer {
-        use crate::audio::soundbank::SoundBank;
-        bevy::tasks::AsyncComputeTaskPool::get_or_init(Default::default);
-        let mut mixer = Mixer::new(Arc::new(SoundBank::new(std::path::Path::new("."))));
-        mixer.off = false;
-        mixer
+    /// Five voices at the origin, the first four held by `voice` as its body's, its weapon's, a foot's and a foley slot's
+    /// sounds; the fifth held by none.
+    fn hold_four(mixer: &mut Mixer, voice: &mut Voice) -> [VoiceId; 5] {
+        let voices = std::array::from_fn(|_| test_voice(mixer, Vec3::ZERO));
+        voice.body.push(voices[0]);
+        voice.weapon.push(voices[1]);
+        voice.feet[0].push(voices[2]);
+        voice.foley[1].push(voices[3]);
+        voices
     }
 
     /// A voice heard from a place, as a 3-D event's is.
     fn test_voice(mixer: &mut Mixer, at: Vec3) -> VoiceId {
-        use crate::audio::soundbank::Wave;
-        let mut spec = VoiceSpec::new(
-            "test",
-            Wave {
-                bank: "none".into(),
-                index: 0,
-            },
-            1.0,
-        );
-        spec.spatial = Some(Spatial {
-            at,
-            min: 1.0,
-            max: 40.0,
-            envelope: None,
-            occludable: false,
-            scale: 1.0,
-            custom_rolloff: false,
-            relative: false,
-        });
-        mixer.play(spec)
+        mixer.play(VoiceSpec {
+            spatial: Some(Spatial {
+                max: 40.0,
+                occludable: false,
+                custom_rolloff: false,
+                ..spatial(at)
+            }),
+            ..test_spec()
+        })
     }
 
     /// `CCCreature::StopAllSounds` (0x0069E590, the calls at 0x0069E599 and 0x0069E5A5): every sound the creature's two emitters
@@ -1521,15 +1505,12 @@ mod tests {
     #[test]
     fn stop_all_sounds_ends_every_sound_the_creatures_emitters_hold() {
         let mut mixer = test_mixer();
-        let [body, weapon, foot, foley, other] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
+        let mut mine = Voice::default();
+        let [body, weapon, foot, foley, other] = hold_four(&mut mixer, &mut mine);
         let mut app = App::new();
         let (a, b) = (app.world_mut().spawn_empty().id(), app.world_mut().spawn_empty().id());
         let mut voices = Voices::default();
-        let mine = voices.0.entry(a).or_default();
-        mine.body.push(body);
-        mine.weapon.push(weapon);
-        mine.feet[0].push(foot);
-        mine.foley[1].push(foley);
+        voices.0.insert(a, mine);
         voices.0.entry(b).or_default().body.push(other);
         app.insert_resource(mixer)
             .insert_resource(voices)
@@ -1552,12 +1533,8 @@ mod tests {
     #[test]
     fn set_reverb_preset_name_gives_every_held_sound_the_name() {
         let mut mixer = test_mixer();
-        let [body, weapon, foot, foley, other] = std::array::from_fn(|_| test_voice(&mut mixer, Vec3::ZERO));
         let mut voice = Voice::default();
-        voice.body.push(body);
-        voice.weapon.push(weapon);
-        voice.feet[0].push(foot);
-        voice.foley[1].push(foley);
+        let [body, weapon, foot, foley, other] = hold_four(&mut mixer, &mut voice);
         voice.set_reverb_preset_name(&mut mixer, "cave");
         for v in [body, weapon, foot, foley] {
             assert_eq!(mixer.place_and_preset(v).expect("alive").1, "cave", "{v}");
@@ -1609,6 +1586,14 @@ mod tests {
         voice.body.push(later);
         assert_eq!(mixer.place_and_preset(later).expect("alive").1, "");
         assert_eq!(voice.body_reverb_preset, "cave");
+    }
+
+    /// Runs one update of `update_sound_emitters` a frame on.
+    fn step(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Time>()
+            .advance_by(std::time::Duration::from_millis(16));
+        app.update();
     }
 
     /// The world, mixer and area `update_sound_emitters` runs over: an area holding a creature of apr_base row 1 at (10, 20, 0),
@@ -1710,10 +1695,7 @@ mod tests {
         state.weapon.push(weapon);
         state.feet[1].push(foot);
         turn(&mut app, entity);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(16));
-        app.update();
+        step(&mut app);
         let expected = Vec3::new(10.0, 20.0, height * 0.5);
         let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
         assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
@@ -1741,10 +1723,7 @@ mod tests {
         // The cut moved the model; the object stays where it was.
         rules::rules_mut(app.world_mut()).place_mut(id).unwrap().position =
             paragon_core::math::Vec3::new(-50.0, -60.0, 0.0);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(16));
-        app.update();
+        step(&mut app);
         let places = app.world().resource::<Voices>().0[&entity].places.expect("placed");
         let expected = Vec3::new(10.0, 20.0, height * 0.5);
         assert!((places.0 - expected).length() < 1e-4, "{:?}", places.0);
@@ -1767,12 +1746,9 @@ mod tests {
             .or_default()
             .body
             .push(body);
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(16));
         let mut stream = *app.world().resource::<paragon_core::random::Randoms>();
         turn(&mut app, entity);
-        app.update();
+        step(&mut app);
         let (at, preset) = app.world().resource::<Mixer>().place_and_preset(body).expect("alive");
         assert!(at.is_some_and(|p| p.z > 0.0), "{at:?}");
         assert_eq!(preset, "");
@@ -1833,14 +1809,6 @@ mod tests {
         assert!(!in_update, "not in Update");
     }
 
-    /// Runs one update of `update_sound_emitters` a frame on.
-    fn step(app: &mut App) {
-        app.world_mut()
-            .resource_mut::<Time>()
-            .advance_by(std::time::Duration::from_millis(16));
-        app.update();
-    }
-
     /// Where a voice is heard from.
     fn heard_at(app: &App, v: VoiceId) -> Vec3 {
         let (at, _) = app.world().resource::<Mixer>().place_and_preset(v).expect("alive");
@@ -1853,17 +1821,9 @@ mod tests {
     /// move (the null skip, 0x005B7753).
     #[test]
     fn flush_transform_to_instances_0x005b7710_moves_a_3d_sound_and_no_other() {
-        use crate::audio::soundbank::Wave;
         let mut mixer = test_mixer();
         let held = test_voice(&mut mixer, Vec3::ZERO);
-        let flat = mixer.play(VoiceSpec::new(
-            "flat",
-            Wave {
-                bank: "none".into(),
-                index: 0,
-            },
-            1.0,
-        ));
+        let flat = mixer.play(test_spec());
         let to = Vec3::new(1.0, 2.0, 3.0);
         mixer.set_at(held, to);
         mixer.set_at(flat, to);

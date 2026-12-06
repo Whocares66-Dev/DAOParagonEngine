@@ -537,9 +537,7 @@ mod tests {
         let mut world = World::new();
         world.insert_resource(crate::world::level::AreaToShow(Some(area)));
         world.insert_resource(Music::default());
-        world.insert_resource(Mixer::new(std::sync::Arc::new(
-            crate::audio::soundbank::SoundBank::new(std::path::Path::new(".")),
-        )));
+        world.insert_resource(crate::audio::mixer::tests::test_mixer());
         world.run_system_once(area_theme).expect("the system runs");
         world.resource::<Music>().saved_regions()
     }
