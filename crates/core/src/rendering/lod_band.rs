@@ -89,10 +89,20 @@ mod tests {
     use crate::game::party::tests_support::OTHER_AREA;
     use crate::game::party::tests_support::banded_creature;
     use crate::math::Vec3;
+    use crate::rendering::model_lod_level::{MODEL_LEVELS, forced_unavailable_levels};
     use crate::world::state::object::ObjectType;
+
+    /// A banded creature whose model has `unavailable` levels.
+    fn pinned_creature(w: &mut World, unavailable: u8) -> u32 {
+        let c = banded_creature(w);
+        w.model_state_mut(c).unwrap().unavailable_levels = unavailable;
+        c
+    }
 
     /// The model stores the level the band draws, not the band (0x00A5D5F0-0x00A5D61B): the band itself with no level
     /// unavailable, and the one free level of a model pinned to it.
+    /// `CCCreature::SetModelLodLevel` (0x0069F180) hands the band to `CCObject::SetModelLodLevel` (CALL 0x00695E00 at
+    /// 0x0069F1A5): the creature keeps the level the band's row draws, a pinned model its one free level.
     #[test]
     fn set_model_lod_level_0x00695e00_stores_the_level_the_band_draws() {
         let mut w = World::default();
@@ -101,11 +111,11 @@ mod tests {
             set_band(&mut w, c, Some(b));
             assert_eq!(band(&w, c), Some(b));
         }
-        let pinned = banded_creature(&mut w);
-        w.model_state_mut(pinned).unwrap().unavailable_levels =
-            crate::rendering::model_lod_level::forced_unavailable_levels(2);
-        set_band(&mut w, pinned, Some(0));
-        assert_eq!(band(&w, pinned), Some(2));
+        for level in [2, 3] {
+            let pinned = pinned_creature(&mut w, forced_unavailable_levels(level));
+            set_band(&mut w, pinned, Some(0));
+            assert_eq!(band(&w, pinned), Some(level));
+        }
         // Band 1's row is 1, 0, 2, 3 and level 1 is never free (0x00A5CB10): level 0.
         set_band(&mut w, c, Some(1));
         assert_eq!(band(&w, c), Some(0));
@@ -113,51 +123,61 @@ mod tests {
 
     /// A band whose level is the one held answers 0 (0x00A5D60A), so the creature does not run UpdateAILevel
     /// (0x0069F1AC): an area written behind its back is not seen.
+    /// The JZ at 0x0069F1AE: the same band again leaves the level held, so no `UpdateAILevel` runs and the creature's
+    /// level stays as it was, though its area changed.
+    /// Bands 0 and 1 both draw level 0 (band 1's row is 1, 0, 2, 3 and level 1 is never free): the second is no change
+    /// of level, so no `UpdateAILevel` (0x0069F1AE).
     #[test]
     fn set_model_lod_level_0x00695e00_a_band_of_the_level_held_changes_nothing() {
         let mut w = World::default();
-        let c = banded_creature(&mut w);
-        w.model_state_mut(c).unwrap().unavailable_levels =
-            crate::rendering::model_lod_level::forced_unavailable_levels(2);
+        let c = pinned_creature(&mut w, forced_unavailable_levels(2));
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 2);
         w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(2));
         assert_eq!(ai_level(&w, c), 2);
-        // The same band again, with no level unavailable.
-        let free = banded_creature(&mut w);
-        set_band(&mut w, free, Some(0));
-        w.put_in_area(free, OTHER_AREA);
-        set_band(&mut w, free, Some(0));
-        assert_eq!(ai_level(&w, free), 3);
+        for (first, again, level, ai) in [(0, 0, 0, 3), (2, 2, 2, 2), (0, 1, 0, 3)] {
+            let free = banded_creature(&mut w);
+            set_band(&mut w, free, Some(first));
+            assert_eq!(ai_level(&w, free), ai);
+            w.put_in_area(free, OTHER_AREA);
+            set_band(&mut w, free, Some(again));
+            assert_eq!(band(&w, free), Some(level));
+            assert_eq!(ai_level(&w, free), ai, "band {first} then {again}");
+        }
     }
 
     /// A band of another level answers 1 (0x00A5D628) and the creature runs UpdateAILevel at once (0x0069F1BA), whose
     /// bonus is the new level's: also where the band is the same and the levels unavailable are others.
+    /// 0x0069F1AE-0x0069F1BA: a changed level runs slot 0x154, `UpdateAILevel`, at once: the creature's level is chosen
+    /// again with the new band's bonus (band 0 +2, band 2 +1, band 3 none) and anything else that changed since.
     #[test]
     fn set_model_lod_level_0x00695e00_a_changed_level_runs_update_ai_level() {
         let mut w = World::default();
         let c = banded_creature(&mut w);
-        set_band(&mut w, c, Some(0));
-        assert_eq!(ai_level(&w, c), 3);
-        set_band(&mut w, c, Some(2));
-        assert_eq!(ai_level(&w, c), 2);
+        for (b, ai) in [(0, 3), (2, 2), (3, 1), (0, 3)] {
+            set_band(&mut w, c, Some(b));
+            assert_eq!(ai_level(&w, c), ai, "band {b}");
+        }
         set_band(&mut w, c, Some(3));
-        assert_eq!(ai_level(&w, c), 1);
-        w.model_state_mut(c).unwrap().unavailable_levels =
-            crate::rendering::model_lod_level::forced_unavailable_levels(0);
+        w.model_state_mut(c).unwrap().unavailable_levels = forced_unavailable_levels(0);
         set_band(&mut w, c, Some(3));
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
+        // The area written behind the engine's back is seen at the next change of level.
+        w.model_state_mut(c).unwrap().unavailable_levels = 0;
+        set_band(&mut w, c, Some(3));
+        w.put_in_area(c, OTHER_AREA);
+        set_band(&mut w, c, Some(0));
+        assert_eq!(ai_level(&w, c), -1);
     }
 
     /// With every level unavailable the row's loop ends with the band kept (0x00A5D5FE-0x00A5D606): the band is stored.
     #[test]
     fn set_model_lod_level_0x00695e00_no_level_free_stores_the_band() {
         let mut w = World::default();
-        let c = banded_creature(&mut w);
-        w.model_state_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
+        let c = pinned_creature(&mut w, MODEL_LEVELS);
         for b in [3, 2, 1, 0] {
             set_band(&mut w, c, Some(b));
             assert_eq!(band(&w, c), Some(b));
@@ -173,9 +193,7 @@ mod tests {
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), Some(0));
         assert_eq!(ai_level(&w, c), 3);
-        let pinned = banded_creature(&mut w);
-        w.model_state_mut(pinned).unwrap().unavailable_levels =
-            crate::rendering::model_lod_level::forced_unavailable_levels(3);
+        let pinned = pinned_creature(&mut w, forced_unavailable_levels(3));
         set_band(&mut w, pinned, None);
         assert_eq!(band(&w, pinned), Some(3));
         assert_eq!(ai_level(&w, pinned), 1);
@@ -189,73 +207,13 @@ mod tests {
         let c = banded_creature(&mut w);
         set_band(&mut w, c, Some(0));
         assert_eq!(ai_level(&w, c), 3);
-        w.model_state_mut(c).unwrap().unavailable_levels = crate::rendering::model_lod_level::MODEL_LEVELS;
+        w.model_state_mut(c).unwrap().unavailable_levels = MODEL_LEVELS;
         set_band(&mut w, c, None);
         assert_eq!(band(&w, c), None);
         assert_eq!(ai_level(&w, c), 1);
         w.put_in_area(c, OTHER_AREA);
         set_band(&mut w, c, None);
         assert_eq!(ai_level(&w, c), 1);
-    }
-
-    /// `CCCreature::SetModelLodLevel` (0x0069F180) hands the band to `CCObject::SetModelLodLevel` (CALL 0x00695E00 at
-    /// 0x0069F1A5): the creature keeps the level the band's row draws, a pinned model its one free level.
-    #[test]
-    fn set_model_lod_level_0x0069f180_stores_the_level_the_band_draws() {
-        let mut w = World::default();
-        let c = banded_creature(&mut w);
-        set_band(&mut w, c, Some(3));
-        assert_eq!(band(&w, c), Some(3));
-        let pinned = banded_creature(&mut w);
-        w.model_state_mut(pinned).unwrap().unavailable_levels =
-            crate::rendering::model_lod_level::forced_unavailable_levels(3);
-        set_band(&mut w, pinned, Some(0));
-        assert_eq!(band(&w, pinned), Some(3));
-    }
-
-    /// 0x0069F1AE-0x0069F1BA: a changed level runs slot 0x154, `UpdateAILevel`, at once: the creature's level is chosen
-    /// again with the new band's bonus (band 0 +2, band 2 +1, band 3 none) and anything else that changed since.
-    #[test]
-    fn set_model_lod_level_0x0069f180_a_changed_level_runs_update_ai_level() {
-        let mut w = World::default();
-        let c = banded_creature(&mut w);
-        set_band(&mut w, c, Some(2));
-        assert_eq!(ai_level(&w, c), 2);
-        set_band(&mut w, c, Some(0));
-        assert_eq!(ai_level(&w, c), 3);
-        set_band(&mut w, c, Some(3));
-        assert_eq!(ai_level(&w, c), 1);
-        // The area written behind the engine's back is seen at the next change of level.
-        w.put_in_area(c, OTHER_AREA);
-        set_band(&mut w, c, Some(0));
-        assert_eq!(ai_level(&w, c), -1);
-    }
-
-    /// The JZ at 0x0069F1AE: the same band again leaves the level held, so no `UpdateAILevel` runs and the creature's level
-    /// stays as it was, though its area changed.
-    #[test]
-    fn set_model_lod_level_0x0069f180_the_level_held_runs_no_update() {
-        let mut w = World::default();
-        let c = banded_creature(&mut w);
-        set_band(&mut w, c, Some(2));
-        w.put_in_area(c, OTHER_AREA);
-        set_band(&mut w, c, Some(2));
-        assert_eq!(band(&w, c), Some(2));
-        assert_eq!(ai_level(&w, c), 2);
-    }
-
-    /// Bands 0 and 1 both draw level 0 (band 1's row is 1, 0, 2, 3 and level 1 is never free): the second is no change of
-    /// level, so no `UpdateAILevel` (0x0069F1AE).
-    #[test]
-    fn set_model_lod_level_0x0069f180_two_bands_of_one_level_are_no_change() {
-        let mut w = World::default();
-        let c = banded_creature(&mut w);
-        set_band(&mut w, c, Some(0));
-        assert_eq!(ai_level(&w, c), 3);
-        w.put_in_area(c, OTHER_AREA);
-        set_band(&mut w, c, Some(1));
-        assert_eq!(band(&w, c), Some(0));
-        assert_eq!(ai_level(&w, c), 3);
     }
 
     /// Only a creature's slot 0x144 is `CCCreature::SetModelLodLevel`: a placeable handed a band keeps none and its level is
@@ -271,72 +229,64 @@ mod tests {
         assert_eq!(ai_level(&w, p), before);
     }
 
-    /// `LodManager::SetBandEdge` (0x00616FF0) stores a band's outer edge as its edge plus the double 0.5 (0x00AE70F8, `FADD`
-    /// at 0x0061700A): from the edge up to, not at, edge + 0.5 a creature in that band or the next keeps it, and any other
-    /// takes the band; at edge + 0.5 the window is over.
     #[test]
-    fn set_band_edge_0x00616ff0_puts_the_outer_edge_half_a_metre_out() {
-        // Band 2's window, 29 to 29.5 m: band 2 or 3 kept, band 0 taking 2.
-        assert_eq!(band_of(29.0, Some(3), false), 3);
-        assert_eq!(band_of(29.4, Some(2), false), 2);
-        assert_eq!(band_of(29.2, Some(3), false), 3);
-        assert_eq!(band_of(29.2, Some(0), false), 2);
-        assert_eq!(band_of(28.9, Some(3), false), 2);
-        // At the outer edge the window is over.
-        assert_eq!(band_of(10.5, Some(0), false), 2);
-        assert_eq!(band_of(29.5, Some(2), false), 3);
-    }
-
-    /// Band 2's edge outside a cutscene is 29 m (`GameMode::SetLodBandEdges` 0x006942E0, 0x00B0EB3C for band 2), so past its
-    /// outer edge, 29.5 m, an object is in band 3 whatever band it had.
-    #[test]
-    fn set_band_edge_0x00616ff0_band_two_ends_at_29_and_a_half_metres() {
-        assert_eq!(band_of(29.4, None, false), 2);
-        assert_eq!(band_of(29.5, None, false), 3);
-        assert_eq!(band_of(29.6, Some(2), false), 3);
-        assert_eq!(band_of(1000.0, None, false), 3);
-    }
-
-    /// Band 0's edge outside a cutscene is 10 m (0x00AE72F8, `GameMode::SetLodBandEdges` 0x006942F7): under it band 0, and in
-    /// 10 to 10.5 m a creature in band 0 or 1 keeps it and any other takes band 0; at 10.5 m it is past.
-    #[test]
-    fn set_band_edge_0x00616ff0_band_zero_ends_at_10_metres() {
-        assert_eq!(band_of(9.9, None, false), 0);
-        assert_eq!(band_of(9.9, Some(2), false), 0);
-        assert_eq!(band_of(10.0, None, false), 0);
-        assert_eq!(band_of(10.4, Some(0), false), 0);
-        assert_eq!(band_of(10.2, Some(2), false), 0);
-        assert_eq!(band_of(10.2, Some(1), false), 1);
-        assert_eq!(band_of(10.5, None, false), 2);
-    }
-
-    /// Band 1's edge is 0 (`FLDZ` at 0x006942FC and 0x00691E92), its outer edge 0.5: no distance is under it, and its window
-    /// [0, 0.5) is inside band 0's, which is tested first, so a creature that close is in band 0, a band-1 one too.
-    #[test]
-    fn set_band_edge_0x00616ff0_band_one_has_the_edge_zero() {
-        assert_eq!(band_of(0.0, None, false), 0);
-        assert_eq!(band_of(0.2, Some(1), false), 0);
-        assert_eq!(band_of(0.2, Some(1), true), 0);
-    }
-
-    /// In a cutscene the edges are 19 m and 39 m (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 0x00B0E6B4, 0x00B0E6B0), so
-    /// the outer edges are 19.5 m and 39.5 m.
-    #[test]
-    fn set_band_edge_0x00616ff0_a_cutscenes_edges_are_19_and_39_metres() {
-        assert_eq!(band_of(18.0, None, true), 0);
-        assert_eq!(band_of(19.2, Some(2), true), 0);
-        assert_eq!(band_of(19.5, None, true), 2);
-        assert_eq!(band_of(38.0, None, true), 2);
-        assert_eq!(band_of(39.2, Some(3), true), 3);
-        assert_eq!(band_of(39.4, None, true), 2);
-        assert_eq!(band_of(39.5, None, true), 3);
+    fn set_band_edge_0x00616ff0() {
+        let (explore, cut) = (false, true);
+        for (distance, previous, cutscene, band) in [
+            // `LodManager::SetBandEdge` (0x00616FF0) stores a band's outer edge as its edge plus the double 0.5
+            // (0x00AE70F8, `FADD` at 0x0061700A): from the edge up to, not at, edge + 0.5 a creature in that band or the
+            // next keeps it, and any other takes the band; at edge + 0.5 the window is over. Band 2's window, 29 to
+            // 29.5 m: band 2 or 3 kept, band 0 taking 2.
+            (29.0, Some(3), explore, 3),
+            (29.4, Some(2), explore, 2),
+            (29.2, Some(3), explore, 3),
+            (29.2, Some(0), explore, 2),
+            (28.9, Some(3), explore, 2),
+            (10.5, Some(0), explore, 2),
+            (29.5, Some(2), explore, 3),
+            // Band 2's edge outside a cutscene is 29 m (`GameMode::SetLodBandEdges` 0x006942E0, 0x00B0EB3C for band 2),
+            // so past its outer edge, 29.5 m, an object is in band 3 whatever band it had.
+            (29.4, None, explore, 2),
+            (29.5, None, explore, 3),
+            (29.6, Some(2), explore, 3),
+            (1000.0, None, explore, 3),
+            // Band 0's edge outside a cutscene is 10 m (0x00AE72F8, `GameMode::SetLodBandEdges` 0x006942F7): under it
+            // band 0, and in 10 to 10.5 m a creature in band 0 or 1 keeps it and any other takes band 0; at 10.5 m it
+            // is past.
+            (9.9, None, explore, 0),
+            (9.9, Some(2), explore, 0),
+            (10.0, None, explore, 0),
+            (10.4, Some(0), explore, 0),
+            (10.2, Some(2), explore, 0),
+            (10.2, Some(1), explore, 1),
+            (10.5, None, explore, 2),
+            // Band 1's edge is 0 (`FLDZ` at 0x006942FC and 0x00691E92), its outer edge 0.5: no distance is under it, and
+            // its window [0, 0.5) is inside band 0's, which is tested first, so a creature that close is in band 0, a
+            // band-1 one too.
+            (0.0, None, explore, 0),
+            (0.2, Some(1), explore, 0),
+            (0.2, Some(1), cut, 0),
+            // In a cutscene the edges are 19 m and 39 m (`GameModeCutscene::SetLodBandEdges` 0x00691E70: 0x00B0E6B4,
+            // 0x00B0E6B0), so the outer edges are 19.5 m and 39.5 m.
+            (18.0, None, cut, 0),
+            (19.2, Some(2), cut, 0),
+            (19.5, None, cut, 2),
+            (38.0, None, cut, 2),
+            (39.2, Some(3), cut, 3),
+            (39.4, None, cut, 2),
+            (39.5, None, cut, 3),
+        ] {
+            assert_eq!(
+                band_of(distance, previous, cutscene),
+                band,
+                "{distance} from {previous:?}, cut {cutscene}"
+            );
+        }
     }
 }
 
 #[cfg(test)]
-// The party's contracts: a follower's slot behind its leader (`CCParty::GetFollowerSlot` 0x00631D90) and the place the
-// party asks for it (`GetFollowerWouldBeLocation` 0x00632640); when a follower sets off (`PartyFollow::ShouldMove`
-// 0x00760980, `PartyFollow::Update` 0x00760DC0); and a player's group move (`CCParty::MoveGroupTo` 0x006389F0).
+// The LOD class the party's lists give (`LodManager::UpdateObjectBand` 0x00618A90 files a distance under it).
 mod party_tests {
     use crate::game::party::tests_support::party_of;
     use crate::math::Vec3;
