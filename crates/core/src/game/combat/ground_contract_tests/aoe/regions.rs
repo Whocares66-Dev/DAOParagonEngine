@@ -707,7 +707,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
     {
         let near_listed = near_listed_is == NearListed;
         let (mut w, area, owner, near, aoe) = linked(!matches!(setup, Setup::Unowned));
-        let waiting = w.waiting();
+        let waiting = w.queue_len();
         let mut second = None;
         match setup {
             Setup::Reattached => {
@@ -745,7 +745,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
                 printed(ENTER, OBJECT_INVALID, near, 0, aoe, WhileListed),
                 "{case}"
             ),
-            Setup::Still => assert_eq!(w.waiting(), waiting, "{case}: no scan, no event"),
+            Setup::Still => assert_eq!(w.queue_len(), waiting, "{case}: no scan, no event"),
             _ => {}
         }
     }

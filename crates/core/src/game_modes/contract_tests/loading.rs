@@ -441,7 +441,7 @@ fn a_load_delivers_queued_events_only_at_its_area_steps() {
     let mut waiting_event = EventData::new(1001);
     waiting_event.target = w.module();
     let at = w.world_ms();
-    w.queue_delayed(Queued {
+    w.queue(Queued {
         at,
         event: waiting_event,
         script: None,

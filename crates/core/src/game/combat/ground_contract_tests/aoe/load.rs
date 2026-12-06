@@ -311,7 +311,7 @@ fn a_pending_placing_puts_the_area_effect_at_its_owner() {
         if owner_id != 0 {
             record_mut(&mut w, aoe).owner = owner_id;
         }
-        let waiting = w.waiting();
+        let waiting = w.queue_len();
         let ran = with_scripts(&mut w, |f| {
             update_area_of_effect(&mut f.game, aoe, 16.0);
         });
@@ -323,7 +323,7 @@ fn a_pending_placing_puts_the_area_effect_at_its_owner() {
         );
         assert_eq!(record(&w, aoe).linked, pending, "{case}");
         if same || pending {
-            assert!(ran.is_empty() && w.waiting() == waiting, "{case}: no scan, no event");
+            assert!(ran.is_empty() && w.queue_len() == waiting, "{case}: no scan, no event");
         }
     }
 }

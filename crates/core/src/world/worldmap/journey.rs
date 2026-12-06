@@ -34,13 +34,13 @@ use crate::world::World;
 use crate::world::worldmap::WorldMap;
 
 /// script.ldf's `EVENT_TYPE_WORLD_MAP_CLOSED`.
-const WORLD_MAP_CLOSED: i32 = 75;
+pub(super) const WORLD_MAP_CLOSED: i32 = 75;
 /// script.ldf's `EVENT_TYPE_BEGIN_TRAVEL`.
-const BEGIN_TRAVEL: i32 = 91;
+pub(super) const BEGIN_TRAVEL: i32 = 91;
 /// script.ldf's `EVENT_TYPE_WORLDMAP_PRETRANSITION`.
-const PRE_TRANSITION: i32 = 92;
+pub(super) const PRE_TRANSITION: i32 = 92;
 /// script.ldf's `EVENT_TYPE_WORLDMAP_POSTTRANSITION`.
-const POST_TRANSITION: i32 = 103;
+pub(super) const POST_TRANSITION: i32 = 103;
 
 /// Where a journey stands (`GUITravelStatus`, `WorldMap` +0xA8), as the movie reads it: 0, 1 or 2. The engine's three
 /// writers set no other value (0x00700990, 0x00700A60, 0x00700610), and a save does not keep it.
@@ -207,7 +207,7 @@ impl World {
                 let arrival = (journey.encounter_area.clone(), journey.encounter_waypoint.clone());
                 let module = self.get(self.module()).is_some();
                 if module && self.module_has_area(&arrival.0) {
-                    self.ask_area_transition(&arrival.0, &arrival.1, crate::scripting::value::OBJECT_INVALID);
+                    self.ask_area_transition(&arrival.0, &arrival.1, OBJECT_INVALID);
                 } else {
                     self.world_map_complete_random_encounter();
                 }

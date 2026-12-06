@@ -186,7 +186,7 @@ pub fn raise_options_changed(world: &mut World) {
     event.creator = module;
     event.target = module;
     let at = world.world_ms();
-    world.queue_delayed(Queued {
+    world.queue(Queued {
         at,
         event,
         script: None,

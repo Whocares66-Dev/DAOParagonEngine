@@ -496,10 +496,10 @@ fn a_moved_area_effect_scans_at_once() {
     // In no area: nothing.
     let (mut w, _, near, aoe) = scene();
     w.put_in_area(aoe, OBJECT_INVALID);
-    let waiting = w.waiting();
+    let waiting = w.queue_len();
     crate::world::placement::set_position(&mut w, &crate::game::NoTables, aoe, xyz(10.0, 0.0, 0.0), false);
     assert!(
-        !listed(&w, near, aoe) && w.waiting() == waiting,
+        !listed(&w, near, aoe) && w.queue_len() == waiting,
         "in no area: no scan, no event"
     );
 }

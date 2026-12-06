@@ -604,7 +604,7 @@ impl World {
     /// delivered at once, which a held world still delivers, for the caller with the scripts to take straight back and run
     /// (`events::end_finished_command`). Any other end (a clear's) goes through
     /// `AIMaster::AddEventDeltaTime(0, 0, id, id, 10, ev)` (0x00743F2C): due now, and waiting while the world is held
-    /// ([`World::queue_delayed`]).
+    /// ([`World::queue`]).
     ///
     /// The type's end handler runs its work inside the end, as the exe's does: the ends that let a manual placement go snap
     /// the creature to the ground there (`EndManualPlacement` 0x006BA870), and a deathblow's end puts its attacker on its
@@ -754,7 +754,7 @@ impl World {
         if immediate {
             self.deliver_now(object, queued.event, None); // run at once: RunEventScript, CALL 0x00698960 at 0x00743EFA
         } else {
-            self.queue_delayed(queued); // CALL 0x0064ACE0 at 0x00743F2C
+            self.queue(queued); // CALL 0x0064ACE0 at 0x00743F2C
         }
     }
 }

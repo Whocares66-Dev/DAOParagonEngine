@@ -168,7 +168,7 @@ pub(super) fn arrive(area: u32) -> impl FnOnce(&mut World) {
         e.target = area;
         e.creator = crate::game::party::selection::controlled(w.party_state());
         let at = w.world_ms();
-        w.queue_delayed(Queued {
+        w.queue(Queued {
             at,
             event: e,
             script: None,

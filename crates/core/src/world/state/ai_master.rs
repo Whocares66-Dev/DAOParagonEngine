@@ -2,8 +2,7 @@
 //! and the object pass's order and gates.
 
 use crate::math::Vec3;
-use crate::scripting::events::EventData;
-use crate::scripting::events::Queued;
+use crate::scripting::events::{EventData, Queued};
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::destroy;
@@ -93,7 +92,7 @@ pub struct ReadEvent {
 /// names one.
 #[derive(Clone, Debug)]
 pub struct ReadScriptEvent {
-    pub event: crate::scripting::events::EventData,
+    pub event: EventData,
     pub script: Option<String>,
 }
 
@@ -131,21 +130,20 @@ impl World {
         if !SAVED_PLAIN_EVENTS.contains(&id) {
             return false; // CAIEvent::ReadFromSave, the switch at 0x0079C0F0: deleted at 0x0064ABBF
         }
-        {
-            let mut event = crate::scripting::events::EventData::new(id);
-            event.creator = caller;
-            event.target = target;
-            event.plain = Some(id);
-            // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the call at 0x0064ABD9).
-            self.queue_restored(
-                target,
-                Queued {
-                    at,
-                    event,
-                    script: None,
-                },
-            );
-        }
+        let mut event = EventData::new(id);
+        event.creator = caller;
+        event.target = target;
+        event.plain = Some(id);
+        // As `AIMaster::Load` (0x0064AAD0) appends each event it reads (`AIEventList::PushBack`, the CALL at
+        // 0x0064ABD9).
+        self.queue_restored(
+            target,
+            Queued {
+                at,
+                event,
+                script: None,
+            },
+        );
         true
     }
 
@@ -295,7 +293,7 @@ impl World {
 
     /// The events given since the last take, for a test: [`Self::take_due_for_test`] without the objects.
     #[cfg(test)]
-    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<crate::scripting::events::EventData> {
+    pub(crate) fn take_due_events_for_test(&mut self) -> Vec<EventData> {
         self.take_due_for_test().into_iter().map(|(_, event)| event).collect()
     }
 
@@ -303,7 +301,7 @@ impl World {
     /// raised: the deliveries at once in the order raised ([`World::deliver_now`]: each has run, or found no script),
     /// then every event waiting, in the queue's order.
     #[cfg(test)]
-    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, crate::scripting::events::EventData)> {
+    pub(crate) fn take_due_for_test(&mut self) -> Vec<(u32, EventData)> {
         let mut given = self.take_raised_now();
         given.extend(self.queue.drain(..).map(|(to, q, ..)| (to, q.event)));
         given
@@ -336,7 +334,10 @@ impl World {
     }
 
     /// Queues an event for its time, delivered to its target: a queued event, due now or later, that only the drain
-    /// delivers ([`Self::queue_to`]).
+    /// delivers ([`Self::queue_to`]). So it goes through `AIMaster::AddEventDeltaTime` (0x0064ACE0) even when it is
+    /// due now: `DelayEvent`, and `SignalEvent` without bProcessImmediate (AddEventDeltaTime(0, 0, ...) at
+    /// 0x00657EDE). Only `AIMaster::Update` (0x0064AF00, the due loop 0x0064AE30 at 0x0064AF3C) delivers such an
+    /// event, so it waits while the world is held (DAOLib dev/CUTSCENES.md, "What holds and what runs during a cut").
     pub fn queue(&mut self, queued: Queued) {
         let to = queued.event.target;
         self.queue_to(to, queued);
@@ -354,16 +355,6 @@ impl World {
         self.push_queued(to, queued, caller);
     }
 
-    /// Queues an event through `AIMaster::AddEventDeltaTime` (0x0064ACE0) even when it is due now: `DelayEvent`, and
-    /// `SignalEvent` without bProcessImmediate (AddEventDeltaTime(0, 0, ...) at 0x00657EDE). Only `AIMaster::Update`
-    /// (0x0064AF00, the due loop 0x0064AE30 at 0x0064AF3C) delivers such an event, so it waits while the world is held
-    /// (DAOLib dev/CUTSCENES.md, "What holds and what runs during a cut").
-    pub fn queue_delayed(&mut self, queued: Queued) {
-        let to = queued.event.target;
-        let caller = queued.event.creator;
-        self.push_queued(to, queued, caller);
-    }
-
     /// The last event queued to `to`, taken back off the queue where it is of `kind`, for a test.
     #[cfg(test)]
     pub(crate) fn take_last_queued(&mut self, to: u32, kind: i32) -> Option<Queued> {
@@ -371,7 +362,7 @@ impl World {
         (self.queue[i].1.event.plain.is_none() && self.queue[i].1.event.kind == kind).then(|| self.queue.remove(i).1)
     }
 
-    /// `queue_delayed` to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
+    /// [`Self::queue`] to `to` whatever the event's target: an area of effect's ENTER and EXIT, whose target is the
     /// creature (`AIMaster::AddEventDeltaTime(0, 0, creature, aoe, 10, event)` at 0x00698850; aoe.rs).
     pub(crate) fn queue_delayed_to(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
@@ -392,7 +383,7 @@ impl World {
         to: u32,
         days: i32,
         ms: i32,
-        event: crate::scripting::events::EventData,
+        event: EventData,
         script: Option<String>,
     ) -> bool {
         let caller = event.creator;
@@ -411,7 +402,7 @@ impl World {
         to: u32,
         days: i32,
         ms: i32,
-        event: crate::scripting::events::EventData,
+        event: EventData,
         script: Option<String>,
     ) -> bool {
         if i64::from(ms) >= DAY_MS {
@@ -492,14 +483,7 @@ impl World {
     /// Its caller is the event's creator; [`World::load`] gives the record's own.
     pub fn queue_restored(&mut self, to: u32, queued: Queued) {
         let caller = queued.event.creator;
-        self.push_restored(caller, to, queued, None);
-    }
-
-    /// [`Self::queue_restored`] with the record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads
-    /// into the node's +0xC for every id).
-    /// `off` is the record's day where its milliseconds are outside a day ([`World::load`]).
-    fn push_restored(&mut self, caller: u32, to: u32, queued: Queued, off: Option<i32>) {
-        self.queue.push((to, queued, caller, off)); // AIEventList::PushBack, CALL 0x0064ABD9
+        self.queue.push((to, queued, caller, None)); // AIEventList::PushBack, CALL 0x0064ABD9
     }
 
     /// `AIMaster::Load` (0x0064AAD0): a save's AI event list (field 0x40F6) read back element by element in file order,
@@ -548,14 +532,16 @@ impl World {
                 continue; // CAIEvent::ReadFromSave answers false: deleted at 0x0064ABCD
             }
             let ReadScriptEvent { event, script } = record.data.unwrap_or(ReadScriptEvent {
-                event: crate::scripting::events::EventData::new(0),
+                event: EventData::new(0),
                 script: None,
             });
             let mut queued = Queued { at, event, script };
             if record.id == LOCATION_EVENT {
                 queued.event.plain = Some(LOCATION_EVENT); // as `restore_location_event` marks it
             }
-            self.push_restored(record.caller, record.target, queued, off);
+            // The record's caller (field 0x40F9, which `CAIEvent::ReadBaseFromSave` 0x0079BF60 reads into the
+            // node's +0xC for every id), and its day where its milliseconds are outside a day.
+            self.queue.push((record.target, queued, record.caller, off)); // AIEventList::PushBack, CALL 0x0064ABD9
             kept += 1;
         }
         kept
@@ -566,11 +552,6 @@ impl World {
         self.queue
             .iter()
             .any(|(_, q, ..)| q.event.plain.is_none() && q.event.kind == kind)
-    }
-
-    /// How many events wait.
-    pub fn waiting(&self) -> usize {
-        self.queue.len()
     }
 
     /// The destroy events due by now, delivered ahead of the queue's other events, which are left: a test's shorthand for

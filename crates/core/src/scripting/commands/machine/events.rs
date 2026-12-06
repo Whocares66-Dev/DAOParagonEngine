@@ -17,7 +17,7 @@ impl Functions<'_> {
         // With bProcessImmediate the engine delivers at once (`AIMaster::DeliverNow` 0x0064AD80, which calls
         // `ProcessEvent` before it returns, 0x0064ADD0): the object's script runs inside the call, before the
         // calling script goes on (`run_event_script`); without, through AddEventDeltaTime(0, 0) (0x00657EDE), which
-        // waits for the next drain and while the world is held (`World::queue_delayed`).
+        // waits for the next drain and while the world is held (`World::queue`).
         // The object is the queue's recipient, apart from the event: its target field (+0x28) is not written here
         // (0x00657E40 passes the id to 0x0064ACE0 alone), so an event copied from another keeps its target, as
         // a trap's ENTER does for the creature that stepped in; delivery fills a target of -1 with the receiver

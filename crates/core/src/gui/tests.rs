@@ -3457,7 +3457,7 @@ fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
     let hero = w.hero();
     w.interface_mut().auto_level_up.insert(hero, 1);
     w.interface_mut().chargen_import_enabled = true;
-    let queued = w.waiting();
+    let queued = w.queue_len();
     let (result, log) = start_char_gen_run(&mut w, None, &[O(hero), I(1), I(0)]);
     assert!(result.is_ok());
     assert_eq!(
@@ -3468,7 +3468,7 @@ fn start_char_gen_0x0066b0e0_delivers_the_auto_level_up_inside_the_command() {
             "after".to_owned()
         ]
     );
-    assert_eq!(w.waiting(), queued, "delivered, not queued");
+    assert_eq!(w.queue_len(), queued, "delivered, not queued");
     assert_eq!(w.interface().start_chargen, None, "no level-up screen");
     assert!(w.interface().chargen_import_enabled, "the import flag untouched");
     assert!(!w.interface().chargen.level_up, "the level-up byte not written");

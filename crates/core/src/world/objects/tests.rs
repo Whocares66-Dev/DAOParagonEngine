@@ -874,7 +874,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
 fn create_reads_its_template_and_spawns() {
     let mut world = World::default();
     let area = area_with(&mut world);
-    let waiting = world.waiting();
+    let waiting = world.queue_len();
     let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 0);
     let o = world.get(demon).unwrap();
     let s = world.script_state(demon).unwrap();
@@ -908,7 +908,7 @@ fn create_reads_its_template_and_spawns() {
         "ss_monster_demon_rage"
     );
     // Its EVENT_TYPE_SPAWN waits.
-    assert_eq!(world.waiting(), waiting + 1);
+    assert_eq!(world.queue_len(), waiting + 1);
     // An override script takes the template's place; a template that does not load makes nothing (0x006861F0).
     let other = create(&mut world, area, "bhm600cr_demon.utc", "my_script", 1);
     assert_eq!(world.script_state(other).unwrap().script, "my_script");

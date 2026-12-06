@@ -789,7 +789,7 @@ fn a_landed_blows_events_wait_behind_the_events_due_and_while_the_world_is_held(
     b.w.set_held(true);
     b.with(|f| crate::game::items::item_props::item_on_hit(f.game.world, f.game.tables(), hero, target, item));
     assert!(b.w.next_due_to().is_none());
-    assert_eq!(b.w.waiting(), 2);
+    assert_eq!(b.w.queue_len(), 2);
     b.w.set_held(false);
     let (to, q) = b.w.next_due_to().unwrap();
     assert_eq!((to, q.event.kind), (item, EVENT_ITEM_ONHIT));

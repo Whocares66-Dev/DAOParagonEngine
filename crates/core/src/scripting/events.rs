@@ -738,7 +738,7 @@ mod tests {
             [(area, 9)],
             "the area's script is run with EXIT"
         );
-        assert_eq!(world.waiting(), 0);
+        assert_eq!(world.queue_len(), 0);
         world.script_state_mut(area).unwrap().disabled_events.insert(9);
         assert!(controlled_exits_area(&mut world, &mut table(), None).ran.is_empty());
         // A hero in no area, as a new game's before its first transition, tells none.
@@ -1113,7 +1113,7 @@ mod tests {
         );
         world.party_state_mut().selection.put(&[]);
         assert!(!queue_controlled_exit(&mut world));
-        assert_eq!(world.waiting(), 0);
+        assert_eq!(world.queue_len(), 0);
     }
 }
 

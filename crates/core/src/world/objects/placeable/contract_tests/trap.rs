@@ -35,7 +35,7 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
         h.trap.flag = 1;
     }
     assert!(trap_on_use(&mut w, p, hero), "the use ends");
-    assert_eq!(w.waiting(), 1);
+    assert_eq!(w.queue_len(), 1);
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!((queued.event.creator, queued.event.target), (hero, p));
     assert!(
@@ -58,7 +58,7 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
             hero
         };
         assert!(!trap_on_use(&mut w, p, user), "{case}: used as before");
-        assert_eq!(w.waiting(), 0, "{case}");
+        assert_eq!(w.queue_len(), 0, "{case}");
     }
 }
 
@@ -72,7 +72,7 @@ fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
     }
     w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     assert!(trap_on_use(&mut w, p, hero));
-    assert_eq!(w.waiting(), 0);
+    assert_eq!(w.queue_len(), 0);
 }
 
 /// When a placeable's trap is triggered, the trap shall immediately queue TRAP_TRIGGERED (16) to it for the next drain,
@@ -87,7 +87,7 @@ fn a_triggered_trap_queues_its_own_event_16_with_the_object_and_place() {
     w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
     let at = Vec3::new(1.0, 2.0, 3.0);
     raise_trap_triggered_event(&mut w, p, hero, at);
-    assert_eq!(w.waiting(), 1, "queued all the same");
+    assert_eq!(w.queue_len(), 1, "queued all the same");
     let queued = w.take_last_queued(p, TRAP_TRIGGERED).expect("queued");
     assert_eq!(
         (queued.event.kind, queued.event.creator, queued.event.target),
@@ -138,10 +138,10 @@ fn the_controlled_creatures_enter_into_a_twin_raises_the_collision_once() {
     let mut step = |w: &mut World, moving: bool, pairs: &[ShapePair]| {
         w.set_moving(hero, moving);
         w.set_moving(other, true);
-        let before = w.waiting();
+        let before = w.queue_len();
         let reports = report.step(&pairs.iter().copied().collect());
         on_trigger(w, &DOORS, &reports);
-        w.waiting() - before
+        w.queue_len() - before
     };
     #[rustfmt::skip]
     let steps: [(&str, bool, &[ShapePair], usize); 9] = [
@@ -171,7 +171,7 @@ fn a_placeable_collision_queues_event_77_with_the_creature() {
         .disabled_events
         .insert(PLACEABLE_COLLISION);
     raise_placeable_collision_event(&mut w, p, hero);
-    assert_eq!(w.waiting(), 1);
+    assert_eq!(w.queue_len(), 1);
     let queued = w
         .take_last_queued(p, PLACEABLE_COLLISION)
         .expect("queued to the placeable");

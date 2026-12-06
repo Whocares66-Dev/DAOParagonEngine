@@ -471,10 +471,7 @@ pub fn write_save<R: Record>(r: &R, s: &mut dyn Sink) {
 /// a flag where it is not 0, an object by its script id, an int set to it. False, with nothing stored, for a path that
 /// names no field or a value that does not fit it.
 pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
-    let (name, rest) = match path.split_once('.') {
-        Some((name, rest)) => (name, Some(rest)),
-        None => (path, None),
-    };
+    let (name, rest) = split_path(path);
     let Some(f) = R::FIELDS.iter().find(|f| f.name == name) else {
         return false;
     };
@@ -486,27 +483,20 @@ pub fn set<R: Record>(r: &mut R, path: &str, value: Value) -> bool {
     }
 }
 
-/// The value of the field of `r` at `path`, as [`set`] names it; none for a path that names no field.
-pub fn get<R: Record>(r: &R, path: &str) -> Option<Value> {
-    let (name, rest) = match path.split_once('.') {
-        Some((name, rest)) => (name, Some(rest)),
-        None => (path, None),
-    };
-    let (_, value) = view(r).into_iter().find(|(n, _)| *n == name)?;
-    match (rest, value) {
-        (None, value) => Some(value),
-        (Some(rest), Value::Record(fields)) => get_in(&fields, rest),
-        (Some(part), Value::Tlk(t)) => t.get(part),
-        (Some(_), _) => None,
-    }
+/// A path's first name and the rest after its first `.`, none where it names one field.
+fn split_path(path: &str) -> (&str, Option<&str>) {
+    path.split_once('.')
+        .map_or((path, None), |(name, rest)| (name, Some(rest)))
 }
 
-/// [`get`] within a held record's view.
+/// The value of the field of `r` at `path`, as [`set`] names it; none for a path that names no field.
+pub fn get<R: Record>(r: &R, path: &str) -> Option<Value> {
+    get_in(&view(r), path)
+}
+
+/// [`get`] within a record's view.
 fn get_in(fields: &[(&'static str, Value)], path: &str) -> Option<Value> {
-    let (name, rest) = match path.split_once('.') {
-        Some((name, rest)) => (name, Some(rest)),
-        None => (path, None),
-    };
+    let (name, rest) = split_path(path);
     let (_, value) = fields.iter().find(|(n, _)| *n == name)?;
     match (rest, value) {
         (None, value) => Some(value.clone()),

@@ -160,7 +160,7 @@ fn the_frame_delivers_queued_events_only_where_the_world_runs_and_in_character_c
         let mut event = EventData::new(100);
         event.target = w.hero();
         let at = w.world_ms();
-        w.queue_delayed(Queued {
+        w.queue(Queued {
             at,
             event,
             script: None,

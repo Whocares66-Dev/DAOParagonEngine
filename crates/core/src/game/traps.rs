@@ -273,7 +273,7 @@ pub fn raise_trap_triggered_event(world: &mut World, placeable: u32, object: u32
 /// no delay).
 fn queue_now(world: &mut World, event: EventData) {
     let at = world.world_ms();
-    world.queue_delayed(Queued {
+    world.queue(Queued {
         at,
         event,
         script: None,
