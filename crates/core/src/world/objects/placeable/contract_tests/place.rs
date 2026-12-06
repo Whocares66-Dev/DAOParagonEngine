@@ -52,13 +52,7 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
         }
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
         assert_eq!(
-            door_of(
-                w.placeable(p),
-                w.activity(p).unwrap(),
-                w.model_state(p).unwrap(),
-                blocks
-            )
-            .is_some(),
+            door_of(w.placeable(p), w.model_state(p).unwrap(), blocks).is_some(),
             case.door,
             "{}",
             case.name
@@ -72,13 +66,7 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
         h.rooms.room_2 = 3;
     }
     assert!(
-        door_of(
-            w.placeable(p),
-            w.activity(p).unwrap(),
-            w.model_state(p).unwrap(),
-            |_, _| None
-        )
-        .is_none(),
+        door_of(w.placeable(p), w.model_state(p).unwrap(), |_, _| None).is_none(),
         "no state table"
     );
 }

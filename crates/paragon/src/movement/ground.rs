@@ -1141,6 +1141,7 @@ pub(crate) fn placeable_shapes(
             c.set_prop_enabled(prop, false);
         }
     }
+    let data = crate::scripting::install_data::InstallData::new(&install.0, None);
     for id in w.ids() {
         let (Some(o), Some(place), Some(appearance)) =
             (w.get(id), w.place(id), w.model_state(id).map(|m| m.appearance))
@@ -1162,7 +1163,6 @@ pub(crate) fn placeable_shapes(
         {
             added.remove(&id);
         }
-        let state = w.placeable(id).map_or(0, |p| p.state());
         let is_door = paragon_core::world::objects::door::is_door(w, None, id);
         // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
         // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
@@ -1178,7 +1178,7 @@ pub(crate) fn placeable_shapes(
             w.placeable(id),
             activity,
             is_door,
-            paragon_data::install_data::placeable_blocks(&install.0, appearance, state) == Some(true),
+            paragon_core::world::objects::door::door_blocks(w, Some(&data), id),
             || {
                 install
                     .0

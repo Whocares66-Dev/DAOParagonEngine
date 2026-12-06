@@ -696,7 +696,7 @@ fn a_door_blocks_sight_while_closed_and_active() {
         let door = placeable(&mut w, area, Vec3::ZERO);
         w.placeable_mut(door).unwrap().load(state);
         w.activity_mut(door).unwrap().active = door_is == Door::Active;
-        let seen = crate::game::combat::perception::blocks_sight(&w, &rows, door);
+        let seen = crate::world::objects::door::door_blocks(&w, Some(&rows), door);
         assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");
     }
 }

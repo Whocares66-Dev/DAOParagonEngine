@@ -1004,6 +1004,7 @@ mod tests {
             );
             world.model_state_mut(id).expect("object").appearance = appearance;
             world.place_mut(id).expect("object").set_facing(z.to_degrees());
+            world.placeable_mut(id).expect("placeable").load(p.state);
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
                 grid.stamp(id, &patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
             }
@@ -1017,7 +1018,10 @@ mod tests {
                     .and_then(|m| crate::movement::ground::model_shapes(&install, &m.to_ascii_lowercase()))
             {
                 let half = z * 0.5;
-                let on = paragon_data::install_data::placeable_blocks(&install, appearance, p.state).unwrap_or(true);
+                // As the shapes are put in (`ground::placeable_shapes`): a door's by `DoorBlocks`, any other's on.
+                let data = crate::scripting::install_data::InstallData::new(&install, None);
+                let on = !paragon_core::world::objects::door::is_door(&world, Some(&data), id)
+                    || paragon_core::world::objects::door::door_blocks(&world, Some(&data), id);
                 ground.add_placeable(
                     id,
                     &phy,
@@ -1410,9 +1414,9 @@ mod haven_walk_tests {
             else {
                 continue;
             };
-            let state = world.placeable(id).map_or(0, |p| p.state());
+            let data = crate::scripting::install_data::InstallData::new(install, None);
             let on = !paragon_core::world::objects::door::is_door(world, None, id)
-                || paragon_data::install_data::placeable_blocks(install, appearance, state) == Some(true);
+                || paragon_core::world::objects::door::door_blocks(world, Some(&data), id);
             let half = place.facing().to_radians() * 0.5;
             ground.add_placeable(
                 id,

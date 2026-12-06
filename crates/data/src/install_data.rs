@@ -713,15 +713,6 @@ pub fn is_combat_humanoid(install: &daolib_sys::Index, appearance: i32) -> bool 
     })
 }
 
-/// Whether a placeable's state blocks sight (its state controller's BlockVis): none where it has no
-/// controller. A door's collision follows it (0x0074D350, crates/paragon's ground.rs).
-pub fn placeable_blocks(install: &daolib_sys::Index, appearance: i32, state: i32) -> Option<bool> {
-    use paragon_core::world::game::Data;
-    InstallData::new(install, None)
-        .placeable_state(appearance, state)
-        .map(|r| r[6] != 0)
-}
-
 /// `GdaStore::FindTableByName` (0x004E0590): the merged table whose m2da_base row has the name as its label, in any case;
 /// none where no m2da_base file has such a row.
 pub fn worksheet_named(install: &daolib_sys::Index, name: &str) -> Option<i32> {

@@ -736,17 +736,6 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     }
 }
 
-/// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and its state controller's
-/// row for its current state has BlockVis. None of the data tables, or a placeable with no controller, blocks nothing.
-pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
-    let Some(_) = world.get(door) else { return false };
-    let state = world.placeable(door).map_or(0, |p| p.state());
-    world.activity(door).is_some_and(|a| a.active)
-        && world
-            .model_state(door)
-            .is_some_and(|m| data.placeable_state(m.appearance, state).is_some_and(|r| r[6] != 0))
-}
-
 /// Whether the party's tracking holds `o` (the newcomers' loop of `0x006B8540`, 0x006B87A2-0x006B8820): a Trackable
 /// creature (+0xB94, default 1) whose level as the interface last showed it (`Attributes[15]`, the Total at +0x78 of the
 /// creature's element 15, truncated: 0x006B87DD) is at most the party's threshold (+0x428, 0x006B87EE), or, still

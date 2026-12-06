@@ -12,7 +12,6 @@ use crate::math::ease::sine_ease;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::placeable::Placeable;
-use crate::world::state::activity::Activity;
 use std::collections::{HashMap, HashSet};
 
 /// The script object state keys of a placeable's RoomIDs (-1 for none).
@@ -219,23 +218,22 @@ pub struct Door {
     pub blocks: bool,
 }
 
-/// The door a placeable is, if registered (`CCPlaceable::SetLocation` 0x00750B10 into `CCArea::RegisterDoorBetweenRooms`, 0x0068C190):
-/// RoomIDs (+0x6A8, +0x6AC; -1 where unset) that are not both -1 and not equal (0x00750C19: one of them may be -1), and a state
-/// of the controller with BlockVis (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index <
-/// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
-/// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
+/// The pair of rooms a placeable is registered as a door between, if it is one (`CCPlaceable::SetLocation`
+/// 0x00750B10 into `CCArea::RegisterDoorBetweenRooms`, 0x0068C190): RoomIDs (+0x6A8, +0x6AC; -1 where unset) that
+/// are not both -1 and not equal (0x00750C19: one of them may be -1), and a state of the controller with BlockVis
+/// (DAOLib dev/COMBAT.md), found by the walk over all the table's states (0x00750BE5 `index < [table + 0x20]`), the
+/// lower room first. `blocks_in(appearance, state)` is that state's BlockVis, none past the table's last state.
+/// Whether the door blocks is asked live ([`crate::world::objects::door::door_blocks`]).
 pub fn door_of(
     placeable: Option<&Placeable>,
-    activity: &Activity,
     model: &crate::world::state::object::model_state::ModelState,
     mut blocks_in: impl FnMut(i32, i32) -> Option<bool>,
-) -> Option<Door> {
+) -> Option<(i32, i32)> {
     let a = placeable.map(|h| h.rooms.room_1).unwrap_or(-1);
     let b = placeable.map(|h| h.rooms.room_2).unwrap_or(-1);
     if (a == -1 && b == -1) || a == b || model.appearance <= 0 {
         return None;
     }
-    let state = placeable.map_or(0, |p| p.state());
     let mut registered = false;
     for s in 0.. {
         match blocks_in(model.appearance, s) {
@@ -247,10 +245,7 @@ pub fn door_of(
             None => break,
         }
     }
-    registered.then(|| Door {
-        pair: (a.min(b), a.max(b)),
-        blocks: activity.active && blocks_in(model.appearance, state) == Some(true),
-    })
+    registered.then_some((a.min(b), a.max(b)))
 }
 
 /// Whether the doors registered between rooms `a` and `b` all block (0x00686A70's step: taken when no door is
@@ -594,26 +589,19 @@ impl World {
     /// with BlockVis (the walk over the table's states, 0x00750BE5) and whose RoomIDs are not both -1 and not equal
     /// (0x00750C19) is registered as a door between them ([`door_of`] says which). `data` answers the state table.
     pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: &dyn Data) {
-        let Some(door) = self
-            .get(placeable)
-            .and(self.activity(placeable))
-            .zip(self.model_state(placeable))
-            .and_then(|(activity, model)| {
-                let count = data.placeable_state_count(model.appearance).unwrap_or(0);
-                door_of(self.placeable(placeable), activity, model, |appearance, state| {
-                    (state < count).then(|| {
-                        data.placeable_state(appearance, state).is_some_and(|cells| {
-                            crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()
-                        })
+        let Some((a, b)) = self.get(placeable).and(self.model_state(placeable)).and_then(|model| {
+            let count = data.placeable_state_count(model.appearance).unwrap_or(0);
+            door_of(self.placeable(placeable), model, |appearance, state| {
+                (state < count).then(|| {
+                    data.placeable_state(appearance, state).is_some_and(|cells| {
+                        crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()
                     })
                 })
             })
-        else {
+        }) else {
             return;
         };
-        self.area_entry(area)
-            .rooms
-            .register_door(placeable, door.pair.0, door.pair.1);
+        self.area_entry(area).rooms.register_door(placeable, a, b);
     }
 
     /// The doors registered in `area`, each with whether it blocks sight now (`CCPlaceable::DoorBlocks` 0x0074BCC0, asked
