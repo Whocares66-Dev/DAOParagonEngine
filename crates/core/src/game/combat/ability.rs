@@ -356,7 +356,7 @@ impl Flight {
     /// negative MinSpeed or a TopSpeed of 0 included; the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own.
     /// `InitialSpeed` and `Mass` are the launch's reads (0x007E80E0) into the projectile's constructor's 0.0.
     ///
-    /// Left: a row without `InitialSpeed` is taken as a row not read (none), where the exe makes a projectile of speed 0;
+    /// Left: a row without `InitialSpeed` gives no flight here, where the exe makes a projectile of speed 0;
     /// every vanilla prj_base row has the cell, and the uses take a flight's presence as their projectile's.
     pub fn read(data: &dyn Data, projectile: i32) -> Option<Self> {
         if projectile <= 0 {

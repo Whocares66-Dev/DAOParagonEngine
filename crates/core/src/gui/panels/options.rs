@@ -745,7 +745,8 @@ impl Options {
     /// from the file at the start by `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60, from `CClientOptions::LoadFromDragonAgeIni`
     /// 0x005E6600), its key found whatever its case, its text taken as the bool attribute takes it (`SetFromText` 0x00489C40,
     /// a stream's `>> bool`): 0 clears it, 1 sets it, and any other text leaves the registered false. INFERRED: that a text
-    /// beginning with a number and going on past it (`1x`) is not read as that number (the stream's own parse is not read).
+    /// beginning with a number and going on past it (`1x`) leaves the false, as a whole-text match would (the stream's
+    /// own `>> bool` is an inference listed on #169).
     pub fn disable_movies(&self) -> bool {
         const KEY: &str = "DebugOptions.DisableMovies";
         const REGISTERED: bool = false;
