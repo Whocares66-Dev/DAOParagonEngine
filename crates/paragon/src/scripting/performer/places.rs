@@ -474,17 +474,7 @@ mod acting_places {
                 )
                     .chain(),
             );
-        let id = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.add(
-                ObjectType::Area,
-                "area",
-                "area",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            w.add(ObjectType::Creature, "c", "c", area, PARKED.core())
-        };
+        let id = creature(&mut app, "c", PARKED);
         let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(PARKED));
         // The script's SetPosition, in the frame, before the creature's turn.
         {
@@ -516,17 +506,7 @@ mod acting_places {
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
-        let id = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.add(
-                ObjectType::Area,
-                "area",
-                "area",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
-        };
+        let id = creature(&mut app, "c", Vec3::ZERO);
         let creature = crate::scripting::objects::spawn_drawing(
             app.world_mut(),
             id,
@@ -561,17 +541,7 @@ mod acting_places {
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
             .add_systems(Update, places_to_world);
-        let id = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.add(
-                ObjectType::Area,
-                "area",
-                "area",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            w.add(ObjectType::Creature, "c", "c", area, paragon_core::math::Vec3::ZERO)
-        };
+        let id = creature(&mut app, "c", Vec3::ZERO);
         let creature =
             crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_xyz(1.0, 2.0, 3.0));
         let head = app

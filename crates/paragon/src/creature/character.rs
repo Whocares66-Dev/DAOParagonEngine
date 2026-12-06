@@ -831,6 +831,13 @@ mod tests {
     /// The tests below share the one made head (MADE_HEAD): each holds this while it makes heads.
     static MADE_HEAD_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// [`MADE_HEAD_TESTS`] held, whatever a test that panicked holding it left.
+    fn hold_made_head() -> std::sync::MutexGuard<'static, ()> {
+        MADE_HEAD_TESTS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// A head the sliders made, its one part named.
     fn made(part: &str) -> (Morph, Vec<u8>) {
         let morph = Morph {
@@ -849,9 +856,7 @@ mod tests {
         assert_eq!(COMPOSED_MORPH_STEM, "Head_Morph");
         let count = std::sync::atomic::AtomicU32::new(12);
         assert_eq!(compose_morph_name(&count), "Head_Morph12");
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         make_head(Some(made("face_a")));
         let name = made_head().expect("a made head");
         let number = name.strip_prefix(COMPOSED_MORPH_STEM).expect("the stem");
@@ -868,9 +873,7 @@ mod tests {
         let count = std::sync::atomic::AtomicU32::new(0);
         let names: Vec<String> = (0..3).map(|_| compose_morph_name(&count)).collect();
         assert_eq!(names, ["Head_Morph0", "Head_Morph1", "Head_Morph2"]);
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         make_head(Some(made("face_a")));
         let first = made_head().expect("a made head");
         make_head(None);
@@ -889,9 +892,7 @@ mod tests {
     /// (0x004C3970 lowercases it), draws it; another name does not.
     #[test]
     fn a_made_head_is_found_by_its_name_in_any_case() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         make_head(Some(made("face_a")));
         let name = made_head().expect("a made head");
         let parts = |n: &str| made_head_morph(n).map(|m| m.parts);
@@ -904,9 +905,7 @@ mod tests {
     /// 0x00802E96 and 0x00802FA7: a newer head takes the place of the one before; the old name draws nothing.
     #[test]
     fn a_newer_head_replaces_the_one_made_before() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         make_head(Some(made("face_a")));
         let old = made_head().expect("a made head");
         make_head(Some(made("face_b")));
@@ -928,9 +927,7 @@ mod tests {
     /// and its name draws nothing.
     #[test]
     fn reset_head_lets_the_made_head_go() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         make_head(Some(made("face_a")));
         let name = made_head().expect("a made head");
         reset_head();
@@ -943,9 +940,7 @@ mod tests {
     /// empty.
     #[test]
     fn reset_head_empties_the_figures_morph_name() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         let world = world_with_hero();
         make_head(Some(made("face_a")));
         let name = made_head().expect("a made head");
@@ -959,9 +954,7 @@ mod tests {
     /// 0x0074BADC to 0x0074BAE8: the head parts' three variations (+0x1A8, +0x1A9, +0x1AA) are 1 after the reset.
     #[test]
     fn reset_head_leaves_the_three_head_variations_at_1() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         let world = world_with_hero();
         make_head(Some(made("face_a")));
         reset_head();
@@ -974,9 +967,7 @@ mod tests {
     /// head.
     #[test]
     fn reset_head_and_clear_player_char_morph_each_clear_their_own() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         embed_morph(b"saved".to_vec());
         make_head(Some(made("face_a")));
         reset_head();
@@ -992,9 +983,7 @@ mod tests {
     /// so the head the save held is no longer the hero's to save.
     #[test]
     fn clear_player_char_morph_empties_the_saves_morph_field() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         embed_morph(b"saved".to_vec());
         assert_eq!(hero_morph_bytes(), b"saved".to_vec());
         clear_player_char_morph();
@@ -1006,9 +995,7 @@ mod tests {
     #[test]
     fn clear_player_char_morph_leaves_no_saved_head() {
         use paragon_core::game_modes::chargen::gui_char_gen::{has_saved_player_morph, rebuild_paper_creature};
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         embed_morph(b"saved".to_vec());
         assert!(has_saved_player_morph(Some(hero_morph_bytes().as_slice())));
         clear_player_char_morph();
@@ -1021,9 +1008,7 @@ mod tests {
     /// 0x007FEEEC, 0x007FEF06: with nothing saved there is nothing to resize, and the field stays empty.
     #[test]
     fn clear_player_char_morph_on_an_empty_field_leaves_it_empty() {
-        let _held = MADE_HEAD_TESTS
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = hold_made_head();
         embed_morph(Vec::new());
         clear_player_char_morph();
         assert!(hero_morph_bytes().is_empty());
