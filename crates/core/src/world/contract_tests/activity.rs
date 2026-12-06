@@ -24,8 +24,10 @@ struct Plain {
 }
 
 /// When a script asks SetObjectActive with no animation to play, the object shall immediately have the activity asked,
-/// queuing no command and adding no effect. [`SETOBJECTACTIVE` 0x006618B0: the `JNZ` at 0x00661996, the `JG` at
-/// 0x006619CB, the `JZ` at 0x00661A95, slot 0x140 at 0x006619BB and 0x00661B40]
+/// adding no effect and queuing no command but, on an activation, the ExecuteEffect its resumed effects queue for the
+/// top animation effect it holds. [`SETOBJECTACTIVE` 0x006618B0: the `JNZ` at 0x00661996, the `JG` at 0x006619CB, the
+/// `JZ` at 0x00661A95, slot 0x140 at 0x006619BB and 0x00661B40; `CCObject::SetActive` 0x00698CD0 calls
+/// `ResumeEffects` 0x006978F0 at 0x00698E22, which ends in `QueueExecuteEffect` of `GetTopAnimationEffect`]
 #[test]
 fn set_object_active_without_an_animation_changes_the_activity_at_once() {
     #[rustfmt::skip]
@@ -48,7 +50,10 @@ fn set_object_active_without_an_animation_changes_the_activity_at_once() {
         set_object_active(&mut w, c, row.asked, row.animation, VFX);
         assert_eq!(activity(&w, c).0, row.asked, "{}", row.name);
         assert!(!activity(&w, c).1, "{}: nothing pending", row.name);
-        assert!(commands(&w, c).is_empty(), "{}", row.name);
+        let resumed = row.asked && !row.active_before && row.outranked;
+        let queued: Vec<i32> = commands(&w, c).iter().map(|(kind, _)| *kind).collect();
+        let expected: &[i32] = if resumed { &[crate::game::commands::EXECUTE_EFFECT] } else { &[] };
+        assert_eq!(queued, expected, "{}", row.name);
         assert_eq!(effects_of(&w, c).len(), held, "{}: no effect added", row.name);
         assert!(activation_clips(&mut w).is_empty(), "{}: no clip", row.name);
     }

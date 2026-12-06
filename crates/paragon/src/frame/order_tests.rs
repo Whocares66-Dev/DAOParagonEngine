@@ -225,6 +225,9 @@ fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
             .map(|(name, ..)| name.clone())
             .collect();
         let is_pass = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(_, is_pass, _)| *is_pass);
+        // The other side must take the streams itself: a system reading the whole world conflicts with every write
+        // but draws nothing, and is the world-writers check's, as the sentence says.
+        let takes = |key: &bevy::ecs::schedule::SystemKey| systems.get(key).is_some_and(|(.., takes)| *takes);
         let name =
             |key: &bevy::ecs::schedule::SystemKey| systems.get(key).map(|(name, ..)| name.clone()).unwrap_or_default();
         let unordered: Vec<String> = schedule
@@ -234,8 +237,8 @@ fn every_system_taking_the_randoms_is_ordered_against_the_world_pass() {
             .iter()
             .filter(|(_, _, on)| on.contains(&randoms))
             .filter_map(|(a, b, _)| match (is_pass(a), is_pass(b)) {
-                (true, false) => Some(name(b)),
-                (false, true) => Some(name(a)),
+                (true, false) if takes(b) => Some(name(b)),
+                (false, true) if takes(a) => Some(name(a)),
                 _ => None,
             })
             .collect();
