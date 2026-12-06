@@ -1353,590 +1353,196 @@ mod pose_tests {
         assert_eq!(pose.distance, before.distance);
     }
 
-    /// GetPortraitLookUpDown (0x007FE900) returns the record's pitch (+0x58) as stored: no conversion, no clamp, no sign
-    /// change (0x007FE915).
+    /// One portrait slider of the appearance page and what the record keeps for it (the getters 0x007FE900 to 0x007FE9C0,
+    /// the setters 0x007FF310 to 0x007FF4E0), as the tests below check them one rule at a time.
+    struct PortraitSlider {
+        /// The slider's name, with the getter, setter and RenderPortrait call addresses it is read from.
+        name: &'static str,
+        id: u8,
+        /// The pose's field the slider writes.
+        get: fn(&Pose) -> f32,
+        set: fn(&mut Pose, f32),
+        /// Whether the camera takes the record's value the other way (`x`: Render, 0x007F49C9), so the pose holds it negated.
+        negated: bool,
+        /// Values the setter is given and the getter returns: no rounding, no clamp, no scale, no sign change.
+        values: &'static [f32],
+        /// A value for the "writes only its own field" case.
+        moved: f32,
+        /// The slider's (value, min, max) in the movie, and the two values it is moved to in turn.
+        scene: (f32, f32, f32),
+        moves: (f32, f32),
+    }
+
+    fn portrait_sliders() -> [PortraitSlider; 6] {
+        [
+            PortraitSlider {
+                name: "Look Up / Down (record +0x58): getter 0x007FE900 (0x007FE915), setter 0x007FF310 (FLD 0x007FF328, FSTP 0x007FF330), RenderPortrait 0x007FF33A",
+                id: 0x32,
+                get: |p| p.pitch,
+                set: |p, v| p.pitch = v,
+                negated: false,
+                values: &[-7.5, -7.25, 0.0, 0.333, 12.25, 12.5, -400.0, 65505.0],
+                moved: 3.5,
+                scene: (1.0, -10.0, 10.0),
+                moves: (2.5, -3.0),
+            },
+            PortraitSlider {
+                name: "Turn Left / Right (+0x5C): getter 0x007FE920 (0x007FE935), setter 0x007FF350 (FLD 0x007FF368, FSTP 0x007FF370), RenderPortrait 0x007FF37A",
+                id: 0x33,
+                get: |p| p.rotation,
+                set: |p, v| p.rotation = v,
+                negated: false,
+                values: &[23.5, -90.0, 0.0, 0.333, 359.5, 370.0, 720.25, -1000.0, 65505.0],
+                moved: 53.5,
+                scene: (0.0, -180.0, 180.0),
+                moves: (30.0, -45.5),
+            },
+            PortraitSlider {
+                name: "Camera Distance (+0x60, not PlaceCamera's scaled distance): getter 0x007FE940 (0x007FE955), setter 0x007FF390 (FLD 0x007FF3A8, FSTP 0x007FF3B0), RenderPortrait 0x007FF3BA",
+                id: 0x34,
+                get: |p| p.distance,
+                set: |p, v| p.distance = v,
+                negated: false,
+                values: &[0.675, -0.5, -1.5, 0.0, 0.333, 1.75, 30.0, 40.0, 65505.0],
+                moved: 2.675,
+                scene: (1.0, 0.0, 5.0),
+                moves: (1.5, 2.25),
+            },
+            PortraitSlider {
+                name: "Move Left / Right (+0x64, the camera takes it the other way): getter 0x007FE960, setter 0x007FF3D0 (FLD 0x007FF3E8, FSTP 0x007FF3F0), RenderPortrait 0x007FF3FA",
+                id: 0x35,
+                get: |p| p.x,
+                set: |p, v| p.x = v,
+                negated: true,
+                values: &[-0.036, -0.001, 0.0, 0.0123, 0.036, 65505.0],
+                moved: 0.02,
+                scene: (0.0, -0.036, 0.036),
+                moves: (0.01, -0.02),
+            },
+            PortraitSlider {
+                name: "Move Up / Down (+0x68, no sign change): getter 0x007FE980, setter 0x007FF410 (FLD 0x007FF428, FSTP 0x007FF430), RenderPortrait 0x007FF43A",
+                id: 0x36,
+                get: |p| p.z,
+                set: |p, v| p.z = v,
+                negated: false,
+                values: &[-0.038, -0.001, 0.0, 0.0123, 0.038, 65505.0],
+                moved: 0.058,
+                scene: (0.0, -0.038, 0.038),
+                moves: (0.01, -0.02),
+            },
+            PortraitSlider {
+                name: "Expression (+0x7C): getter 0x007FE9C0 (0x007FE9D5), setter 0x007FF4E0 (FLD 0x007FF4F8, FSTP 0x007FF500), RenderPortrait 0x007FF50A",
+                id: 0x39,
+                get: |p| p.expression,
+                set: |p, v| p.expression = v,
+                negated: false,
+                values: &[2.75, -0.5, -1.5, 0.0, 0.0333, 0.133_333, 65505.0],
+                moved: 0.1,
+                scene: (0.0, 0.0, 0.133_333),
+                moves: (0.05, 0.1),
+            },
+        ]
+    }
+
+    /// Each portrait slider's setter stores the value it is given as the record's field as it is (no rounding, no clamp, no
+    /// scale, no sign change; the camera's sideways move is held negated, as Render takes it the other way), and its getter
+    /// returns the record's field as stored.
     #[test]
-    fn the_look_up_down_slider_reads_the_pitch_as_stored() {
-        for pitch in [-7.5, 0.0, 12.25, -400.0, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.pitch = pitch;
-            assert_eq!(pose.slider_value(0x32), Some(pitch));
+    fn a_portrait_sliders_setter_stores_the_value_and_its_getter_returns_it_as_stored() {
+        for s in portrait_sliders() {
+            for &v in s.values {
+                let mut pose = Pose::DEFAULT;
+                pose.apply_moves(&[(s.id, v)]);
+                let held = if s.negated { -v } else { v };
+                assert_eq!((s.get)(&pose), held, "{}: setter of {v}", s.name);
+                assert_eq!(pose.slider_value(s.id), Some(v), "{}: getter of {v}", s.name);
+                if !s.negated {
+                    let mut pose = Pose::DEFAULT;
+                    (s.set)(&mut pose, v);
+                    assert_eq!(
+                        pose.slider_value(s.id),
+                        Some(v),
+                        "{}: the record's own value {v}",
+                        s.name
+                    );
+                }
+            }
         }
     }
 
-    /// The Look Up / Down getter (0x007FE900) reads the +0x58 that its setter (0x007FF310) writes: a value moved in reads
-    /// back unchanged, and moving any other portrait slider leaves it as it was.
+    /// Each portrait slider's getter reads the field its setter writes: a value moved in reads back unchanged (with its
+    /// sign), and moving any other portrait slider leaves it as it was.
     #[test]
-    fn the_look_up_down_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x32, 3.5)]);
-        assert_eq!(pose.slider_value(0x32), Some(3.5));
-        pose.apply_moves(&[
-            (0x33, 9.0),
-            (0x34, 1.0),
-            (0x35, 2.0),
-            (0x36, 4.0),
-            (0x38, 5.0),
-            (0x39, 6.0),
-        ]);
-        assert_eq!(pose.slider_value(0x32), Some(3.5));
-        assert_eq!(pose.pitch, 3.5);
-    }
-
-    /// SetPortraitLookUpDown (0x007FF310) stores the value it is given as the record's pitch (+0x58) as it is (FLD at
-    /// 0x007FF328, FSTP at 0x007FF330): no rounding, no clamp, no scale, no sign change.
-    #[test]
-    fn the_look_up_down_setter_stores_the_value_as_given() {
-        for v in [-7.25, 0.0, 0.333, 12.5, -400.0, 65505.0] {
+    fn a_portrait_slider_reads_back_what_its_setter_wrote() {
+        const IDS: [u8; 7] = [0x32, 0x33, 0x34, 0x35, 0x36, 0x38, 0x39];
+        for s in portrait_sliders() {
             let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x32, v)]);
-            assert_eq!(pose.pitch, v);
+            pose.apply_moves(&[(s.id, s.moved)]);
+            assert_eq!(pose.slider_value(s.id), Some(s.moved), "{}", s.name);
+            let others: Vec<(u8, f32)> = IDS
+                .iter()
+                .filter(|&&id| id != s.id)
+                .enumerate()
+                .map(|(i, &id)| (id, i as f32 + 1.0))
+                .collect();
+            pose.apply_moves(&others);
+            assert_eq!(
+                pose.slider_value(s.id),
+                Some(s.moved),
+                "{}: after the others moved",
+                s.name
+            );
         }
     }
 
-    /// SetPortraitLookUpDown (0x007FF310) writes the pitch and nothing else of the record (its one store, 0x007FF330).
+    /// Each portrait slider's setter writes its field and nothing else of the record (its one store).
     #[test]
-    fn the_look_up_down_setter_writes_only_the_pitch() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x32, before.pitch + 11.0)]);
-        assert_eq!(pose.pitch, before.pitch + 11.0);
-        assert_eq!(
-            (
-                pose.rotation,
-                pose.distance,
-                pose.x,
-                pose.z,
-                pose.tint,
-                pose.expression,
-                pose.light
-            ),
-            (
-                before.rotation,
-                before.distance,
-                before.x,
-                before.z,
-                before.tint,
-                before.expression,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitLookUpDown (0x007FF310) ends in CCCreature::RenderPortrait (0x007FF33A): the paper creature's portrait is
-    /// made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_look_up_down_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x32,
-            name: String::new(),
-            group: 0,
-            value: 1.0,
-            stored: 1.0,
-            min: -10.0,
-            max: 10.0,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "2.5".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x32, 2.5)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-3".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.pitch, -3.0);
-    }
-
-    /// GetPortraitTurnLeftRight (0x007FE920) returns the record's turn (+0x5C) as stored: no conversion, no wrap, no clamp,
-    /// no sign change (0x007FE935).
-    #[test]
-    fn the_turn_left_right_slider_reads_the_turn_as_stored() {
-        for turn in [23.5, 0.0, -90.0, 370.0, 65505.0] {
+    fn a_portrait_sliders_setter_writes_only_its_own_field() {
+        for s in portrait_sliders() {
             let mut pose = Pose::DEFAULT;
-            pose.rotation = turn;
-            assert_eq!(pose.slider_value(0x33), Some(turn));
+            pose.apply_moves(&[(s.id, s.moved)]);
+            let mut expected = Pose::DEFAULT;
+            (s.set)(&mut expected, if s.negated { -s.moved } else { s.moved });
+            assert_eq!(pose, expected, "{}", s.name);
         }
     }
 
-    /// The Turn Left / Right getter (0x007FE920) reads the +0x5C that its setter (0x007FF350) writes: a turn moved in reads
-    /// back unchanged, and moving any other portrait slider leaves it as it was.
+    /// Each portrait setter ends in CCCreature::RenderPortrait: the paper creature's portrait is made again whenever the
+    /// movie moves the slider. The moves the portrait is made again for are the paper moves; the slider moved shows in them
+    /// with its new value, and moved again it shows the next one.
     #[test]
-    fn the_turn_left_right_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x33, 45.0)]);
-        assert_eq!(pose.slider_value(0x33), Some(45.0));
-        pose.apply_moves(&[
-            (0x32, 9.0),
-            (0x34, 1.0),
-            (0x35, 2.0),
-            (0x36, 4.0),
-            (0x38, 5.0),
-            (0x39, 6.0),
-        ]);
-        assert_eq!(pose.slider_value(0x33), Some(45.0));
-        assert_eq!(pose.rotation, 45.0);
-    }
-
-    /// SetPortraitTurnLeftRight (0x007FF350) stores the value it is given as the record's turn (+0x5C) as it is (FLD at
-    /// 0x007FF368, FSTP at 0x007FF370): no rounding, no wrap, no clamp, no scale, no sign change.
-    #[test]
-    fn the_turn_left_right_setter_stores_the_value_as_given() {
-        for v in [-90.0, 0.0, 0.333, 359.5, 720.25, -1000.0, 65505.0] {
+    fn moving_a_portrait_slider_has_the_portrait_made_again() {
+        for s in portrait_sliders() {
+            let (start, min, max) = s.scene;
+            let mut tree = Tree::default();
+            tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
+                id: s.id,
+                name: String::new(),
+                group: 0,
+                value: start,
+                stored: start,
+                min,
+                max,
+                integral: false,
+            }];
+            assert!(
+                paper_moves(&tree).is_empty(),
+                "{}: not moved: nothing to render again",
+                s.name
+            );
+            tree.written
+                .insert("GUICharGen.AppearanceSliders.0.Value".into(), s.moves.0.to_string());
+            let first = paper_moves(&tree);
+            assert_eq!(first, vec![(s.id, s.moves.0)], "{}", s.name);
+            tree.written
+                .insert("GUICharGen.AppearanceSliders.0.Value".into(), s.moves.1.to_string());
+            let second = paper_moves(&tree);
+            assert_ne!(first, second, "{}: a new value is a new render", s.name);
+            assert_eq!(second, vec![(s.id, s.moves.1)], "{}", s.name);
             let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x33, v)]);
-            assert_eq!(pose.rotation, v);
+            pose.apply_moves(&second);
+            assert_eq!(pose.slider_value(s.id), Some(s.moves.1), "{}", s.name);
         }
-    }
-
-    /// SetPortraitTurnLeftRight (0x007FF350) writes the turn and nothing else of the record (its one store, 0x007FF370).
-    #[test]
-    fn the_turn_left_right_setter_writes_only_the_turn() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x33, before.rotation + 30.0)]);
-        assert_eq!(pose.rotation, before.rotation + 30.0);
-        assert_eq!(
-            (
-                pose.pitch,
-                pose.distance,
-                pose.x,
-                pose.z,
-                pose.tint,
-                pose.expression,
-                pose.light
-            ),
-            (
-                before.pitch,
-                before.distance,
-                before.x,
-                before.z,
-                before.tint,
-                before.expression,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitTurnLeftRight (0x007FF350) ends in CCCreature::RenderPortrait (0x007FF37A): the paper creature's portrait
-    /// is made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_turn_left_right_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x33,
-            name: String::new(),
-            group: 0,
-            value: 0.0,
-            stored: 0.0,
-            min: -180.0,
-            max: 180.0,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "30".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x33, 30.0)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-45.5".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.rotation, -45.5);
-    }
-
-    /// GetPortraitCameraDistance (0x007FE940) returns the record's distance (+0x60) as stored: no clamp, no sign change, not
-    /// PlaceCamera's scaled distance (0x007FE955).
-    #[test]
-    fn the_camera_distance_slider_reads_the_distance_as_stored() {
-        for distance in [0.675, 0.0, -1.5, 30.0, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.distance = distance;
-            assert_eq!(pose.slider_value(0x34), Some(distance));
-        }
-    }
-
-    /// The Camera Distance getter (0x007FE940) reads the +0x60 that its setter (0x007FF390) writes: a distance moved in
-    /// reads back unchanged, and moving any other portrait slider leaves it as it was.
-    #[test]
-    fn the_camera_distance_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x34, 1.25)]);
-        assert_eq!(pose.slider_value(0x34), Some(1.25));
-        pose.apply_moves(&[
-            (0x32, 9.0),
-            (0x33, 1.0),
-            (0x35, 2.0),
-            (0x36, 4.0),
-            (0x38, 5.0),
-            (0x39, 6.0),
-        ]);
-        assert_eq!(pose.slider_value(0x34), Some(1.25));
-        assert_eq!(pose.distance, 1.25);
-    }
-
-    /// SetPortraitCameraDistance (0x007FF390) stores the value it is given as the record's distance (+0x60) as it is (FLD
-    /// at 0x007FF3A8, FSTP at 0x007FF3B0): no rounding, no clamp, no scale, no sign change.
-    #[test]
-    fn the_camera_distance_setter_stores_the_value_as_given() {
-        for v in [-0.5, 0.0, 0.333, 1.75, 40.0, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x34, v)]);
-            assert_eq!(pose.distance, v);
-        }
-    }
-
-    /// SetPortraitCameraDistance (0x007FF390) writes the distance and nothing else of the record (its one store,
-    /// 0x007FF3B0).
-    #[test]
-    fn the_camera_distance_setter_writes_only_the_distance() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x34, before.distance + 2.0)]);
-        assert_eq!(pose.distance, before.distance + 2.0);
-        assert_eq!(
-            (
-                pose.pitch,
-                pose.rotation,
-                pose.x,
-                pose.z,
-                pose.tint,
-                pose.expression,
-                pose.light
-            ),
-            (
-                before.pitch,
-                before.rotation,
-                before.x,
-                before.z,
-                before.tint,
-                before.expression,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitCameraDistance (0x007FF390) ends in CCCreature::RenderPortrait (0x007FF3BA): the paper creature's portrait
-    /// is made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_camera_distance_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x34,
-            name: String::new(),
-            group: 0,
-            value: 1.0,
-            stored: 1.0,
-            min: 0.0,
-            max: 5.0,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "1.5".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x34, 1.5)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "2.25".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.distance, 2.25);
-    }
-
-    /// The Move Left / Right getter (0x007FE960) reads the +0x64 that its setter (0x007FF3D0) writes: a value moved in reads
-    /// back unchanged with its sign, and moving any other portrait slider leaves it as it was.
-    #[test]
-    fn the_move_left_right_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x35, -0.03)]);
-        assert_eq!(pose.slider_value(0x35), Some(-0.03));
-        pose.apply_moves(&[
-            (0x32, 9.0),
-            (0x33, 1.0),
-            (0x34, 2.0),
-            (0x36, 4.0),
-            (0x38, 5.0),
-            (0x39, 6.0),
-        ]);
-        assert_eq!(pose.slider_value(0x35), Some(-0.03));
-    }
-
-    /// SetPortraitMoveLeftRight (0x007FF3D0) stores the value it is given as the record's left / right move (+0x64) as it is
-    /// (FLD at 0x007FF3E8, FSTP at 0x007FF3F0): no rounding, no clamp, no scale, no sign change. The camera takes that move
-    /// the other way (Render, 0x007F49C9), so `x` holds it negated.
-    #[test]
-    fn the_move_left_right_setter_stores_the_value_as_given() {
-        for v in [-0.036, -0.001, 0.0, 0.0123, 0.036, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x35, v)]);
-            assert_eq!(pose.slider_value(0x35), Some(v));
-            assert_eq!(pose.x, -v);
-        }
-    }
-
-    /// SetPortraitMoveLeftRight (0x007FF3D0) writes the left / right move and nothing else of the record (its one store,
-    /// 0x007FF3F0).
-    #[test]
-    fn the_move_left_right_setter_writes_only_the_left_right_move() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x35, -before.x + 0.02)]);
-        assert_eq!(pose.slider_value(0x35), Some(-before.x + 0.02));
-        assert_eq!(
-            (
-                pose.pitch,
-                pose.rotation,
-                pose.distance,
-                pose.z,
-                pose.tint,
-                pose.expression,
-                pose.light
-            ),
-            (
-                before.pitch,
-                before.rotation,
-                before.distance,
-                before.z,
-                before.tint,
-                before.expression,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitMoveLeftRight (0x007FF3D0) ends in CCCreature::RenderPortrait (0x007FF3FA): the paper creature's portrait
-    /// is made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_move_left_right_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x35,
-            name: String::new(),
-            group: 0,
-            value: 0.0,
-            stored: 0.0,
-            min: -0.036,
-            max: 0.036,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0.01".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x35, 0.01)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-0.02".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        assert_eq!(second, vec![(0x35, -0.02)]);
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.slider_value(0x35), Some(-0.02));
-    }
-
-    /// The Move Up / Down getter (0x007FE980) reads the +0x68 that its setter writes: a value moved in reads back
-    /// unchanged with its sign, and moving any other portrait slider leaves it as it was.
-    #[test]
-    fn the_move_up_down_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x36, -0.04)]);
-        assert_eq!(pose.slider_value(0x36), Some(-0.04));
-        pose.apply_moves(&[
-            (0x32, 9.0),
-            (0x33, 1.0),
-            (0x34, 2.0),
-            (0x35, 3.0),
-            (0x38, 5.0),
-            (0x39, 6.0),
-        ]);
-        assert_eq!(pose.slider_value(0x36), Some(-0.04));
-    }
-
-    /// SetPortraitMoveUpDown (0x007FF410) stores the value it is given as the record's up / down move (+0x68) as it is (FLD
-    /// at 0x007FF428, FSTP at 0x007FF430): no rounding, no clamp, no scale, and unlike left / right no sign change, so the
-    /// camera's `z` holds it as given.
-    #[test]
-    fn the_move_up_down_setter_stores_the_value_as_given() {
-        for v in [-0.038, -0.001, 0.0, 0.0123, 0.038, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x36, v)]);
-            assert_eq!(pose.z, v);
-            assert_eq!(pose.slider_value(0x36), Some(v));
-        }
-    }
-
-    /// SetPortraitMoveUpDown (0x007FF410) writes the up / down move and nothing else of the record (its one store,
-    /// 0x007FF430).
-    #[test]
-    fn the_move_up_down_setter_writes_only_the_up_down_move() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x36, before.z + 0.02)]);
-        assert_eq!(pose.z, before.z + 0.02);
-        assert_eq!(
-            (
-                pose.pitch,
-                pose.rotation,
-                pose.distance,
-                pose.x,
-                pose.tint,
-                pose.expression,
-                pose.light
-            ),
-            (
-                before.pitch,
-                before.rotation,
-                before.distance,
-                before.x,
-                before.tint,
-                before.expression,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitMoveUpDown (0x007FF410) ends in CCCreature::RenderPortrait (0x007FF43A): the paper creature's portrait is
-    /// made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_move_up_down_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x36,
-            name: String::new(),
-            group: 0,
-            value: 0.0,
-            stored: 0.0,
-            min: -0.038,
-            max: 0.038,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0.01".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x36, 0.01)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "-0.02".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        assert_eq!(second, vec![(0x36, -0.02)]);
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.z, -0.02);
-    }
-
-    /// GetPortraitExpression (0x007FE9C0) returns the record's expression (+0x7C) as stored (0x007FE9D5): no rounding, no
-    /// clamp, no scale, no sign change.
-    #[test]
-    fn the_expression_slider_reads_the_record_as_stored() {
-        for e in [2.75, 0.0, -1.5, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.expression = e;
-            assert_eq!(pose.slider_value(0x39), Some(e));
-        }
-    }
-
-    /// The Expression getter (0x007FE9C0) reads the +0x7C that its setter writes: a value moved in reads back unchanged, and
-    /// moving any other portrait slider leaves it as it was.
-    #[test]
-    fn the_expression_slider_reads_back_what_its_setter_wrote() {
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x39, 3.25)]);
-        assert_eq!(pose.slider_value(0x39), Some(3.25));
-        pose.apply_moves(&[
-            (0x32, 9.0),
-            (0x33, 1.0),
-            (0x34, 2.0),
-            (0x35, 3.0),
-            (0x36, 4.0),
-            (0x38, 5.0),
-        ]);
-        assert_eq!(pose.slider_value(0x39), Some(3.25));
-    }
-
-    /// SetPortraitExpression (0x007FF4E0) stores the value it is given as the record's expression (+0x7C) as it is (FLD at
-    /// 0x007FF4F8, FSTP at 0x007FF500): no rounding, no clamp, no scale, no sign change.
-    #[test]
-    fn the_expression_setter_stores_the_value_as_given() {
-        for v in [-0.5, 0.0, 0.0333, 0.133_333, 2.75, 65505.0] {
-            let mut pose = Pose::DEFAULT;
-            pose.apply_moves(&[(0x39, v)]);
-            assert_eq!(pose.expression, v);
-            assert_eq!(pose.slider_value(0x39), Some(v));
-        }
-    }
-
-    /// SetPortraitExpression (0x007FF4E0) writes the expression and nothing else of the record (its one store, 0x007FF500).
-    #[test]
-    fn the_expression_setter_writes_only_the_expression() {
-        let before = Pose::DEFAULT;
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&[(0x39, before.expression + 0.1)]);
-        assert_eq!(pose.expression, before.expression + 0.1);
-        assert_eq!(
-            (
-                pose.pitch,
-                pose.rotation,
-                pose.distance,
-                pose.x,
-                pose.z,
-                pose.tint,
-                pose.light
-            ),
-            (
-                before.pitch,
-                before.rotation,
-                before.distance,
-                before.x,
-                before.z,
-                before.tint,
-                before.light
-            )
-        );
-    }
-
-    /// SetPortraitExpression (0x007FF4E0) ends in CCCreature::RenderPortrait (0x007FF50A): the paper creature's portrait is
-    /// made again whenever the movie moves the slider. The moves the portrait is made again for are the paper moves; the
-    /// slider moved shows in them with its new value, and moved again it shows the next one.
-    #[test]
-    fn moving_the_expression_slider_has_the_portrait_made_again() {
-        let mut tree = Tree::default();
-        tree.appearance.sliders = vec![crate::gui::panels::appearance::Slider {
-            id: 0x39,
-            name: String::new(),
-            group: 0,
-            value: 0.0,
-            stored: 0.0,
-            min: 0.0,
-            max: 0.133_333,
-            integral: false,
-        }];
-        assert!(paper_moves(&tree).is_empty(), "not moved: nothing to render again");
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0.05".into());
-        let first = paper_moves(&tree);
-        assert_eq!(first, vec![(0x39, 0.05)]);
-        tree.written
-            .insert("GUICharGen.AppearanceSliders.0.Value".into(), "0.1".into());
-        let second = paper_moves(&tree);
-        assert_ne!(first, second, "a new value is a new render");
-        assert_eq!(second, vec![(0x39, 0.1)]);
-        let mut pose = Pose::DEFAULT;
-        pose.apply_moves(&second);
-        assert_eq!(pose.expression, 0.1);
     }
 
     /// A slider of the appearance page with the id given, standing at `value`.
