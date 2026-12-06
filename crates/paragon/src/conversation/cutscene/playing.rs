@@ -1014,7 +1014,7 @@ impl Playing {
             henchman: self.henchman,
             heights: &heights,
             order: &self.step_order,
-            ground: crate::movement::ground::current(),
+            ground: crate::movement::ground::walk_scene(),
             overlays: &overlays,
             random,
         };

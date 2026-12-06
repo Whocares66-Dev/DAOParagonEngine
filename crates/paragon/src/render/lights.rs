@@ -108,7 +108,7 @@ pub(crate) fn prepare_lights(
         .map(paragon_core::game::party::selection::controlled)
         .and_then(|id| creatures.get(objects.entity(id)?).ok())
         .map(|t| t.translation);
-    let ground = crate::movement::ground::current();
+    let ground = crate::movement::ground::walk_scene();
     let camera = cutscenes
         .as_ref()
         .and_then(|c| c.playing.as_ref())
@@ -206,7 +206,7 @@ fn light_figures(
         part.meshes.push(entity);
         part.seen |= seen.get();
     }
-    let ground = crate::movement::ground::current();
+    let ground = crate::movement::ground::walk_scene();
     let mut bodies = Vec::new();
     for (object_entity, part) in by_object {
         // Only what a camera draws this frame (0x0045BE65).

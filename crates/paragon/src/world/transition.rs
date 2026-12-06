@@ -270,7 +270,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     let install = world
         .get_resource::<crate::world::level::Install>()
         .map(|i| i.0.clone());
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let played;
     {
         let script = rules::rules_mut(world);

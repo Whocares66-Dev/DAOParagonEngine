@@ -237,7 +237,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn line_of_sight(&self, from: CoreVec3, to: CoreVec3) -> Option<bool> {
-        crate::movement::ground::sight().map(|g| g.line_of_sight(from.to_array(), to.to_array()))
+        crate::movement::ground::current().map(|g| g.line_of_sight(from.to_array(), to.to_array()))
     }
 
     fn attack_line_of_sight(
@@ -248,20 +248,20 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         end: CoreVec3,
         mask: u32,
     ) -> Option<bool> {
-        crate::movement::ground::sight()
+        crate::movement::ground::current()
             .map(|g| g.attack_sight(from.to_array(), to.to_array(), ignore, end.to_array(), mask))
     }
 
     fn room_views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.views(world, a, b))
+        crate::movement::ground::walk_scene().map(|g| g.views(world, a, b))
     }
 
     fn rooms_seen(&self, world: &paragon_core::world::World, id: u32) -> Option<paragon_core::world::rooms::RoomMask> {
-        crate::movement::ground::current().map(|g| g.rooms_seen(world, id))
+        crate::movement::ground::walk_scene().map(|g| g.rooms_seen(world, id))
     }
 
     fn ground_height(&self, at: CoreVec3) -> Option<f32> {
-        crate::movement::ground::current().map(|g| g.height(at.to_array()))
+        crate::movement::ground::walk_scene().map(|g| g.height(at.to_array()))
     }
 
     fn free_formation_spot(&self, spot: CoreVec3, toward: CoreVec3) -> Option<CoreVec3> {
@@ -353,11 +353,12 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn capsule_overlaps(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
+        crate::movement::ground::walk_scene().map(|g| g.overlaps_capsule(feet.to_array(), radius, height, above))
     }
 
     fn controller_extents_overlap(&self, feet: CoreVec3, radius: f32, height: f32, above: f32) -> Option<bool> {
-        crate::movement::ground::current().map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
+        crate::movement::ground::walk_scene()
+            .map(|g| g.controller_extents_overlap(feet.to_array(), radius, height, above))
     }
 
     fn controllers_overlap(

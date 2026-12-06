@@ -492,7 +492,7 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     if let Some((entity, object, at, clip_tree, graph, has_rest)) = turn {
         // Its milliseconds are those since its last update (ObjectTimer +8, 0x006FA1D0).
         let update_ms = rules::rules(world).update_ms(object, frame_ms);
-        let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+        let ground = crate::movement::ground::Ground::walk_of(world).cloned();
         let mut at = at;
         with_body(world, entity, |world, performer, player, transitions, rows, walker| {
             with_rest(world, entity, has_rest, |world, rest| {
@@ -886,7 +886,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
         retry: bool,
         probe: &paragon_core::world::placement::SafeProbe,
     ) -> Option<paragon_core::math::Vec2> {
-        let ground = crate::movement::ground::current();
+        let ground = crate::movement::ground::walk_scene();
         crate::world::doors::use_spot(
             self.install,
             grid,
@@ -915,7 +915,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn sees(&self, ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>, target: u32) -> bool {
-        let ground = crate::movement::ground::current();
+        let ground = crate::movement::ground::walk_scene();
         super::attack::shot_sight(ground.as_ref(), ray, target)
     }
 

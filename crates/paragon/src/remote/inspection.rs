@@ -25,7 +25,7 @@ pub(super) fn creatures(In(params): In<Option<Value>>, world: &mut World) -> Brp
         .filter_map(|(o, w)| Some((o.id(world)?, w.map(|w| w.speed))))
         .collect();
     let script = rules::rules(world);
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let rooms = world.resource::<crate::world::rooms::RoomVisibility>();
     let mut out = Vec::new();
     for (id, speed) in listed {

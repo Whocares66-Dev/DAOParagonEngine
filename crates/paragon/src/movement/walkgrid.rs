@@ -71,11 +71,12 @@ pub fn read(arl: &[u8]) -> daolib_sys::Result<WalkGrid> {
     .with_clock(clock()))
 }
 
-/// The physics scene the grid's searches ask ([`Scene`]): the level's collision where it has one. With none, a point's
-/// height is the one asked at, the walk line is clear and no sphere touches anything, as the engine's are with no static
-/// physics; the segment ray is cast through the placeables' shapes alone (`crate::movement::ground::sight`: every area has
-/// its one physics scene, `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 casting through it), and the ray across a
-/// candidate's footprint still meets the creatures' controllers.
+/// The physics scene the grid's searches ask ([`Scene`]): the area's scene where its static physics is in it
+/// ([`Ground::walk`]). With none, a point's height is the one asked at, the walk line is clear and no sphere touches
+/// anything, as the engine's are with no static physics; the segment ray is cast through the area's scene, its
+/// placeables' shapes alone (`crate::movement::ground::current`: every area has its one physics scene,
+/// `CCArea::IsSegmentClearExceptMover` 0x0067CFA0 casting through it), and the ray across a candidate's footprint still
+/// meets the creatures' controllers.
 pub struct SceneOf<'a>(pub Option<&'a Ground>);
 
 impl Scene for SceneOf<'_> {
@@ -87,7 +88,7 @@ impl Scene for SceneOf<'_> {
         let clear = |g: &Ground| g.segment_clear_except_creatures(from.to_array(), to.to_array());
         match self.0 {
             Some(ground) => clear(ground),
-            None => crate::movement::ground::sight().is_none_or(|g| clear(&g)),
+            None => crate::movement::ground::current().is_none_or(|g| clear(&g)),
         }
     }
 

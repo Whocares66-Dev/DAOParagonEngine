@@ -341,7 +341,10 @@ pub(crate) fn simulate_emitters(
     );
     let teleported: Vec<Entity> = teleports.read().map(|t| t.0).collect();
     budget.next_frame();
-    let scene = ground.as_deref().map(|g| g as &dyn ParticleScene);
+    let scene = ground
+        .as_deref()
+        .and_then(crate::movement::ground::Ground::walk)
+        .map(|g| g as &dyn ParticleScene);
     let to_level = root.affine().inverse();
     let eye_affine = to_level * camera.affine();
     let eye = Eye {

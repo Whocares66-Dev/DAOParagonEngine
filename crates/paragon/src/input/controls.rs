@@ -385,7 +385,7 @@ fn pick_system(
 /// What the cursor's pick needs of the world beside the script objects: the collision scene, the rooms' seen states, and the explore camera and the area's cutoff (the pick's flag B).
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PickScene<'w, 's> {
-    ground: crate::movement::ground::RayScene<'w>,
+    ground: Option<Res<'w, crate::movement::ground::Ground>>,
     rooms: Res<'w, crate::world::rooms::RoomVisibility>,
     cutoff: Option<Res<'w, crate::camera::cutoff::Cutoff>>,
     camera: Option<Res<'w, crate::camera::GameCamera>>,
@@ -552,9 +552,10 @@ impl PickScene<'_, '_> {
             .map_or_else(Vec::new, |s| s.capsules(&self.globals))
     }
 
-    /// The scene the pick is cast through (ground.rs `RayScene`).
+    /// The scene the pick is cast through: the area's one scene (`CastCursorRay` 0x0070B590), its placeables' shapes alone
+    /// where the level has no static physics.
     fn scene(&self) -> Option<&crate::movement::ground::Ground> {
-        self.ground.get()
+        self.ground.as_deref()
     }
 
     /// The pick's flag B (0x0070EAA0, DAOLib dev/GUI.md "The cursor's pick"): true when the GameModeController's +0x60,

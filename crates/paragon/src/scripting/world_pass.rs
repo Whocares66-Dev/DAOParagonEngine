@@ -110,9 +110,10 @@ pub(crate) struct Core<'w> {
 
 /// The level's rooms and sight, as core's parts ask them.
 struct Host<'a> {
+    /// The area's scene where its static physics is loaded (ground.rs `Ground::walk`).
     ground: Option<&'a crate::movement::ground::Ground>,
-    /// The placeables' scene where the level has no shapes (ground.rs `sight`).
-    placeables: Option<&'a crate::movement::ground::Ground>,
+    /// The area's scene whatever it holds, its placeables' shapes alone where the level has no static physics.
+    scene: Option<&'a crate::movement::ground::Ground>,
     doors: &'a [paragon_core::world::rooms::Door],
 }
 
@@ -129,15 +130,15 @@ impl CreatureHost for Host<'_> {
     }
     // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0, at
     // 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was perceived, and
-    // the party tried and failed to reach it for ever). A level with no shapes of its own has the placeables' scene, which
-    // the ray alone is cast through (ground.rs `sight`); its rooms are not walked, as before.
+    // the party tried and failed to reach it for ever). A level with no shapes of its own has the scene of its placeables
+    // alone, which the ray alone is cast through; its rooms are not walked, as before.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         match self.ground {
             Some(g) => {
                 let blocked = |x: i32, y: i32| paragon_core::world::rooms::pair_blocked(self.doors, x, y);
                 g.walks(world, a, b, &blocked) && g.sees(world, a, b)
             }
-            None => self.placeables.is_none_or(|p| p.sees(world, a, b)),
+            None => self.scene.is_none_or(|p| p.sees(world, a, b)),
         }
     }
 }
@@ -162,14 +163,11 @@ fn doors(world: &World) -> Vec<paragon_core::world::rooms::Door> {
 fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     let doors = doors(world);
     let dying: Vec<u32> = rules::rules(world).deaths().dying.iter().map(|d| d.creature).collect();
-    // The level's scenes, shared (`Arc`), held for the call.
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
-    let placeables = world
-        .get_resource::<crate::movement::ground::PlaceablesOnly>()
-        .map(|p| p.0.clone());
+    // The area's scene, shared (`Arc`), held for the call.
+    let scene = world.get_resource::<crate::movement::ground::Ground>().cloned();
     let host = Host {
-        ground: ground.as_ref(),
-        placeables: placeables.as_ref(),
+        ground: scene.as_ref().and_then(crate::movement::ground::Ground::walk),
+        scene: scene.as_ref(),
         doors: &doors,
     };
     let mut done = Dispatched::default();

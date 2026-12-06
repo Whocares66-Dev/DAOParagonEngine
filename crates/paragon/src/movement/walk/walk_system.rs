@@ -532,7 +532,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     let Some(frame_dt) = world.get_resource::<Time>().map(|t| t.delta_secs()) else {
         return;
     };
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let install = world.get_resource::<Install>().cloned();
     let data = install
         .as_ref()

@@ -238,9 +238,8 @@ pub(crate) fn gate(world: &mut World, frame: &mut SystemState<GateFrame>, stores
         // The update that runs (slot 0x160 past the throttle): core's rest of it, from the room the host finds it in.
         if let (Some(dt), false) = (runs, held) {
             turns.push((seen.entity, object, dt));
-            let room = world
-                .get_resource::<crate::movement::ground::Ground>()
-                .and_then(|g| g.room_of(rules::rules(world), object));
+            let room =
+                crate::movement::ground::Ground::walk_of(world).and_then(|g| g.room_of(rules::rules(world), object));
             let darkness = world
                 .get_resource::<crate::world::rooms::RoomVisibility>()
                 .map_or(Some(0.0), |r| r.darkness_of_room(room));

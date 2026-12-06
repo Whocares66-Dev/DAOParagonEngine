@@ -255,7 +255,7 @@ pub(crate) fn drive_leader(
         // The creatures' clock (`scripting::creature_clock`): the world's time.
         let now = rules::rules(world).clock().now as f32;
         // The level's sight, held apart from the world for the calls (a copy of its scene's handle).
-        let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+        let ground = crate::movement::ground::Ground::walk_of(world).cloned();
         let step = {
             let mut f = paragon_core::scripting::delivery::functions(rules::rules_mut(world));
             f.game.tables = tables;

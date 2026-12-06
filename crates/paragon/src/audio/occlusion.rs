@@ -15,7 +15,6 @@
 //! ray already cast in the pass, and the answer is the same (a `left` row of dev/ledger_notes.csv, 0x00A2C7A4).
 
 use crate::audio::mixer::{Listener, Mixer, Spatial};
-use crate::movement::ground::RayScene;
 use crate::scripting::rules::Rules;
 use crate::vector::ToCore;
 use crate::world::level::Install;
@@ -77,7 +76,7 @@ fn occlude(
     controller: Res<paragon_core::game_modes::game_mode_controller::GameModeController>,
     install: Res<Install>,
     volumes: Res<crate::audio::mixer::Volumes>,
-    ground: RayScene,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     mut mixer: ResMut<Mixer>,
     mut factors: Local<HashMap<i32, f32>>,
     mut surfaces: Local<HashMap<i32, Option<f32>>>,
@@ -112,7 +111,7 @@ fn occlude(
                 // `Query` casts from the sound to the listener (0x00A2C852: `World::CollectRayHits` from its first
                 // argument, the sound's position, to its second, the listener's, as 0x005B7220 passes them).
                 let hits = ground
-                    .get()
+                    .as_deref()
                     .map_or_else(Vec::new, |g| g.sound_ray(spec.at.to_array(), listener.at.to_array()));
                 let kinds: Vec<Occluder> = hits
                     .iter()

@@ -341,7 +341,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             continue;
         };
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = world.contains_resource::<crate::movement::ground::Ground>();
+        let has_ground = crate::movement::ground::Ground::walk_of(world).is_some();
         let place = if plain {
             // A dead creature without a capsule is placed plainly (`paragon_core::ai::movement::plain_placed`): `CreatePhysicsController`
             // (0x006B1ED0) builds none for one dead whose decay behaviour is not 2, and `UpdateController` (0x006B6880) then
@@ -376,7 +376,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // (`paragon_core::ai::movement::no_capsule_move`, which sets the rules' place). A body the line is refused
             // for stays where it is.
             let manual = w.place(object).is_some_and(|o| o.placement.manual);
-            let g = world.get_resource::<crate::movement::ground::Ground>().cloned();
+            let g = crate::movement::ground::Ground::walk_of(world).cloned();
             let stepped = if manual {
                 None
             } else if place == here {
@@ -513,9 +513,9 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         };
         let goal = step.goal.glam();
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
-        let has_ground = world.contains_resource::<crate::movement::ground::Ground>();
+        let has_ground = crate::movement::ground::Ground::walk_of(world).is_some();
         let placed = if plain {
-            let g = world.get_resource::<crate::movement::ground::Ground>();
+            let g = crate::movement::ground::Ground::walk_of(world);
             let z = g.map_or(start.z, |g| g.walk_height(start.to_array(), [goal.x, goal.y]));
             plain_placement(goal.core(), z).glam()
         } else if has_ground && walker.is_some() {
@@ -543,9 +543,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         turn_walker(world, entity, object, walker, turned);
         positions.insert(object, placed.core());
         place_creature(world, object, Some(placed), turned);
-        let ground_z = world
-            .get_resource::<crate::movement::ground::Ground>()
-            .map_or(placed.z, |g| g.height(placed.to_array()));
+        let ground_z =
+            crate::movement::ground::Ground::walk_of(world).map_or(placed.z, |g| g.height(placed.to_array()));
         rules::rules_mut(world).sync_reverse_step(object, dt, model, left.core(), ground_z, orientation);
     }
 }

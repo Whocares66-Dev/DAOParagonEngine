@@ -43,7 +43,7 @@ pub fn shared_ground(level: &str) -> Option<Ground> {
     if let Some(ground) = grounds.get(level) {
         return Some(ground.clone());
     }
-    let ground = Ground::read(&install, level)?;
+    let ground = Ground::read(&install, level).walk().cloned()?;
     grounds.insert(level.to_owned(), ground.clone());
     Some(ground)
 }

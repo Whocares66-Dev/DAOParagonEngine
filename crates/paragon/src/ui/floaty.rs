@@ -402,7 +402,7 @@ fn update(
         data: InstallData::new(&install.0, None),
         heights: &names.heights,
         room_level: cutoff.rooms(),
-        ground: ground.as_deref(),
+        ground: ground.as_deref().and_then(crate::movement::ground::Ground::walk),
         rooms: &rooms,
     };
     // The layer's scene shown (`ShowScene(0x2F)` by `ShowHud` 0x00606CA0, or its open): its `OnShow` (0x00725200).

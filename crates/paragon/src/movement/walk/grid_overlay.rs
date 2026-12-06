@@ -40,28 +40,13 @@ pub fn read_grid(
     // The level's collision, for the ground under a creature (issue #72).
     // The trees' actors, which vanilla makes as each tree is placed (render/trees.rs), go in the area's scene unless its
     // static physics is loaded (`attach_to_physics_scene`, 0x00531E90): so not in a level's own scene.
-    use crate::movement::ground::{Ground, PlaceablesOnly, attach_to_physics_scene};
-    match Ground::read(&install.0, &level.0) {
-        Some(ground) => {
-            if let Some(trees) = &trees {
-                attach_to_physics_scene(Some(&ground), &trees.0);
-            }
-            commands.remove_resource::<PlaceablesOnly>();
-            commands.insert_resource(ground)
-        }
-        None => {
-            commands.remove_resource::<Ground>();
-            match Ground::placeables_only() {
-                Some(only) => {
-                    if let Some(trees) = &trees {
-                        attach_to_physics_scene(Some(&only.0), &trees.0);
-                    }
-                    commands.insert_resource(only)
-                }
-                None => commands.remove_resource::<PlaceablesOnly>(),
-            }
-        }
+    use crate::movement::ground::{Ground, attach_to_physics_scene};
+    // The area's one scene, its static physics in it or not.
+    let ground = Ground::read(&install.0, &level.0);
+    if let Some(trees) = &trees {
+        attach_to_physics_scene(Some(&ground), &trees.0);
     }
+    commands.insert_resource(ground);
     let grid = match install
         .0
         .read(&format!("{}.arl", level.0))
@@ -112,7 +97,7 @@ pub fn read_grid(
         .unwrap_or_default();
     if let [x1, y1, x2, y2] = ends[..] {
         let (from, to) = (Vec2::new(x1, y1), Vec2::new(x2, y2));
-        let ground = crate::movement::ground::current();
+        let ground = crate::movement::ground::walk_scene();
         match grid.find_path(
             from.core(),
             to.core(),
@@ -273,7 +258,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             world.resource_mut::<Route>().start = None;
             return;
         }
-        let ground = crate::movement::ground::current();
+        let ground = crate::movement::ground::walk_scene();
         match grid.find_path(
             place.truncate().core(),
             hit.core(),
@@ -307,7 +292,7 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             start.core(),
             hit.core(),
             Some(&crate::movement::walkgrid::SceneOf(
-                crate::movement::ground::current().as_ref(),
+                crate::movement::ground::walk_scene().as_ref(),
             )),
             rules::rules_mut(world).random_mut(),
         ) {

@@ -21,7 +21,7 @@ pub fn safe_spot(
     toward: Option<Vec2>,
     probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<[f32; 3]> {
-    let ground = crate::movement::ground::current();
+    let ground = crate::movement::ground::walk_scene();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     let at = paragon_core::math::Vec3::from_array(at);
     let spot = match toward {
@@ -49,7 +49,7 @@ pub fn get_safe_location(
     ask: SafeLocationAsk,
     probe: &paragon_core::world::placement::SafeProbe,
 ) -> SafeSearch {
-    let ground = crate::movement::ground::current();
+    let ground = crate::movement::ground::walk_scene();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     grid.get_safe_location(Some(&scene), paragon_core::math::Vec3::from_array(at), ask, probe)
 }
@@ -92,7 +92,7 @@ pub(crate) fn ray_clear(
 /// level and the probe's controllers.
 pub fn is_location_safe(grid: &WalkGrid, at: [f32; 3], probe: &paragon_core::world::placement::SafeProbe) -> bool {
     // `WalkGrid::is_location_safe_in`: IsFree at the half radius (0x0073DE94), then the one ray (0x0073DF06, [`ray_clear`]).
-    let ground = crate::movement::ground::current();
+    let ground = crate::movement::ground::walk_scene();
     let scene = crate::movement::walkgrid::SceneOf(ground.as_ref());
     grid.is_location_safe_in(Some(&scene), paragon_core::math::Vec3::from_array(at), probe)
 }

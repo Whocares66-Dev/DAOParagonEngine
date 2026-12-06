@@ -198,7 +198,7 @@ fn steer_sun(
     mut suns: Query<(&mut VanillaSun, &mut Transform)>,
 ) {
     let Some(lights) = lights else { return };
-    if crate::movement::ground::current().is_none_or(|g| g.chunked()) {
+    if crate::movement::ground::walk_scene().is_none_or(|g| g.chunked()) {
         return;
     }
     let going = lights.scene.manager.shadow_direction().glam();

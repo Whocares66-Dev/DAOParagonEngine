@@ -155,7 +155,7 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
     let Some(start) = start else { return };
     let (row, column) = grid.cell_of(start.core());
     let mut at = start.extend(grid.height(row, column));
-    if let Some(ground) = world.get_resource::<crate::movement::ground::Ground>() {
+    if let Some(ground) = crate::movement::ground::Ground::walk_of(world) {
         at.z = ground.height(at.to_array());
     }
     let hero = w.hero();

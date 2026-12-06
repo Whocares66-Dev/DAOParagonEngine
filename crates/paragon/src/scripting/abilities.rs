@@ -768,7 +768,7 @@ pub(super) fn abilities_frame(
         return;
     };
     // Every projectile flies as its own object, swept by the level's ray (0x007E9170) and its objects' shapes.
-    let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
+    let ground = crate::movement::ground::Ground::walk_of(world).cloned();
     let ground = ground.as_ref();
     let index = &*install;
     let mut frame = ProjectileFrame {

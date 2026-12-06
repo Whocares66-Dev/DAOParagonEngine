@@ -116,7 +116,7 @@ pub(super) fn update_camera(
     mut input: CameraInput,
     platform: Res<crate::Platform>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
-    ground: crate::movement::ground::RayScene,
+    ground: Option<Res<crate::movement::ground::Ground>>,
     cameras: Query<(&Camera, &GlobalTransform), With<crate::render::render_path::PathCamera>>,
     world: rules::Rules,
     (controller, interface): (
@@ -188,7 +188,7 @@ pub(super) fn update_camera(
         })
     };
     let around = Around {
-        scene: ground.sweeps(),
+        scene: ground.as_deref().map(|g| g as &dyn paragon_core::camera::Sweeps),
         find: &find,
         cutscene_view: None,
     };

@@ -40,10 +40,10 @@
 //! The level's shapes are its `.opf`'s, or where it has none (the Wilds, ost100d, the add-ins'
 //! levels) the `.arl`'s EnvStatPhysData, the same collection in NXU's binary form, which core reads
 //! into the same shapes (DAOLib #197, checked equal on the 132 levels with both). Eight levels have
-//! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels): no ground scene, and
-//! the walk grid's height stays. Their scene in the exe holds the placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10
-//! returns early at 0x00822B4E and 0x00822B79), so the sight rays are cast through a scene of the placeables
-//! ([`sight`], [`PlaceablesOnly`]): a placeable blocks them there, nothing else does.
+//! neither (brc201d, combat2, den510c, lak519d, orz703d and three test levels). Their scene in the exe holds the
+//! placeables' shapes alone (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), and so does the
+//! area's one scene here ([`current`]): the rays are cast through it, a placeable alone blocking them, and the walk keeps
+//! the walk grid's heights there ([`Ground::walk`]).
 
 use crate::vector::ToCore;
 use paragon_core::ai::movement::controller;
@@ -212,54 +212,19 @@ fn simulate_physics(world: &mut World) {
 /// The scene of the area shown, for the script host (a `Data` is made in many places).
 static CURRENT: RwLock<Option<Ground>> = RwLock::new(None);
 
-/// The scene of the area shown, where it has one.
+/// The scene of the area shown: every area has one (`CCArea::CCArea` 0x00688CB0 calls `EclipseGame::CreateScene`
+/// 0x0040AE60 at 0x006892AE), holding its level's static physics where it has some and its placeables' shapes. The
+/// rays that meet what is there are cast through it whatever it holds: the eye-to-eye ray and the line of sight
+/// (`CCArea::IsSegmentClear` 0x0067C530, `CCArea::LineOfSight` 0x0067C3F0, mask 0x24), the camera's pull-in
+/// (`CameraRig` 0x006C3710), the cursor's pick (`CastCursorRay` 0x0070B590) and a sound's occlusion
+/// (`SoundOcclusionCache::Query` 0x00A2C700); a placeable alone blocks them on a level with no static physics.
 pub fn current() -> Option<Ground> {
     CURRENT.read().ok().and_then(|g| g.clone())
 }
 
-/// The placeables' scene of an area whose level has no shapes of its own (the same for the script host).
-static PLACEABLES_ONLY: RwLock<Option<Ground>> = RwLock::new(None);
-
-/// The scene the eye-to-eye ray and the line of sight are cast through: the level's ([`current`]), else the placeables'
-/// alone. Every area has a physics scene (`CCArea::CCArea` 0x00688CB0 calls `EclipseGame::CreateScene` 0x0040AE60 at
-/// 0x006892AE); for a level with no static physics `PhysicsScene::LoadEnvStatPhys` (0x00822B10) returns early (0x00822B4E,
-/// 0x00822B79) and the scene holds only the placeables' shapes, so `CCArea::IsSegmentClear` (0x0067C530) and
-/// `CCArea::LineOfSight` (0x0067C3F0) under mask 0x24 are blocked there by a placeable alone (DAOLib dev/COLLISION.md).
-pub fn sight() -> Option<Ground> {
-    current().or_else(|| PLACEABLES_ONLY.read().ok().and_then(|g| g.clone()))
-}
-
-/// The placeables' scene of an area whose level has no static physics ([`sight`]): its placeables' shapes put in as in a
-/// level's scene ([`placeable_shapes`]); only the sight rays are cast through it, the walk and the ground keeping the walk
-/// grid's heights there.
-#[derive(Resource, Clone)]
-pub struct PlaceablesOnly(pub Ground);
-
-/// The scene the camera's pull-in (`CameraRig` 0x006C3710, mask 0x1024), the cursor's pick (`CastCursorRay` 0x0070B590,
-/// mask 0x2607) and a sound's occlusion ray (`SoundOcclusionCache::Query` 0x00A2C700, mask 0x1024) are cast through: the
-/// level's, else the placeables' alone, as [`sight`]'s (every area has the one physics scene, whose static actors a level
-/// with no static physics lacks, 0x00822B4E; DAOLib dev/COLLISION.md section 1). None of the three falls back to the walk
-/// grid, the terrain or a mesh: with no scene in reach there is nothing to meet.
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct RayScene<'w> {
-    level: Option<Res<'w, Ground>>,
-    placeables: Option<Res<'w, PlaceablesOnly>>,
-}
-
-impl RayScene<'_> {
-    pub fn get(&self) -> Option<&Ground> {
-        ray_scene(self.level.as_deref(), self.placeables.as_deref())
-    }
-
-    /// The scene as the camera's sweeps take it.
-    pub fn sweeps(&self) -> Option<&dyn paragon_core::camera::Sweeps> {
-        self.get().map(|g| g as &dyn paragon_core::camera::Sweeps)
-    }
-}
-
-/// [`RayScene`]'s choice: the level's scene where it has one, else the placeables'.
-pub fn ray_scene<'a>(level: Option<&'a Ground>, placeables: Option<&'a PlaceablesOnly>) -> Option<&'a Ground> {
-    level.or(placeables.map(|p| &p.0))
+/// [`current`] where the level's static physics is in it ([`Ground::walk`]).
+pub fn walk_scene() -> Option<Ground> {
+    current().filter(Ground::is_static_physics_loaded)
 }
 
 /// `GraphicsStructures::SpeedTreeInstance::AttachToPhysicsScene` (0x00531E90), for the level's placed trees at once (the
@@ -300,21 +265,31 @@ pub fn controller_geometry(placed: paragon_core::world::placement::Placed) -> da
 }
 
 impl Ground {
-    /// The scene of a level (its `.opf`, or its `.arl`'s static physics); none where it has no readable shapes. Replaces
-    /// [`current`] either way.
-    pub fn read(install: &Arc<Index>, level: &str) -> Option<Self> {
-        let (ground, placeables) = Self::scenes(install, level);
+    /// The scene of a level: its static physics (its `.opf`, or its `.arl`'s) where it has readable shapes, else none
+    /// (`LoadEnvStatPhys` 0x00822B10 returns early at 0x00822B4E and 0x00822B79), the placeables' shapes put in after
+    /// ([`placeable_shapes`]). Replaces [`current`].
+    pub fn read(install: &Arc<Index>, level: &str) -> Self {
+        let ground = Self::scene(install, level);
         if let Ok(mut current) = CURRENT.write() {
-            current.clone_from(&ground);
-        }
-        if let Ok(mut only) = PLACEABLES_ONLY.write() {
-            *only = placeables;
+            *current = Some(ground.clone());
         }
         ground
     }
 
-    /// The level's scene, or, where it has no shapes, the scene of its placeables alone for the sight rays ([`sight`]).
-    fn scenes(install: &Arc<Index>, level: &str) -> (Option<Self>, Option<Self>) {
+    /// The scene itself where the level's static physics is in it, none otherwise (`PhysicsScene::IsStaticPhysicsLoaded`
+    /// 0x0082D7E0): the walk, the ground's height, the creatures' controllers and their snap ask it there alone, and keep
+    /// the walk grid's heights on a level with none (Paragon's: the exe's would meet the placeables' shapes alone there,
+    /// and nothing under them).
+    pub fn walk(&self) -> Option<&Self> {
+        self.is_static_physics_loaded().then_some(self)
+    }
+
+    /// The area's scene in the world where its static physics is in it ([`Ground::walk`]).
+    pub fn walk_of(world: &World) -> Option<&Self> {
+        world.get_resource::<Self>().and_then(Self::walk)
+    }
+
+    fn scene(install: &Arc<Index>, level: &str) -> Self {
         let _phase = daolib_sys::profile::phase("Ground::read");
         // PARAGON_NO_GROUND: no collision, the walk grid's heights as before (for comparing pictures).
         let disabled = std::env::var_os("PARAGON_NO_GROUND").is_some();
@@ -356,23 +331,21 @@ impl Ground {
         let (sees, connects) = layout.as_ref().map(|l| room_visibility(install, l)).unwrap_or_default();
         let list: Vec<i32> = layout.iter().flat_map(|l| l.rooms.iter()).map(|(id, _)| *id).collect();
         let chunked = layout.as_ref().is_some_and(|l| l.chunked);
-        let scene = |collision, static_physics| {
-            Self::of(
-                collision,
-                static_physics,
-                chunked,
-                &list,
-                (sees, connects),
-                Some(install.clone()),
-            )
-        };
-        match ground {
-            Ok(collision) => (Some(scene(collision, true)), None),
+        let (collision, static_physics) = match ground {
+            Ok(collision) => (collision, true),
             Err(e) => {
-                warn!("{level}: no collision: {e}");
-                (None, Some(scene(Collision::new(), false)))
+                warn!("{level}: no static physics: {e}");
+                (Collision::new(), false)
             }
-        }
+        };
+        Self::of(
+            collision,
+            static_physics,
+            chunked,
+            &list,
+            (sees, connects),
+            Some(install.clone()),
+        )
     }
 
     /// A scene of `collision` and the layout's rooms: `list` the room list's numbers in order, with each read room's
@@ -404,11 +377,6 @@ impl Ground {
     #[cfg(test)]
     pub(crate) fn empty() -> Self {
         Self::of(Collision::new(), false, false, &[], RoomLists::default(), None)
-    }
-
-    /// The placeables' scene [`Ground::read`] made last, for a level with no static physics.
-    pub fn placeables_only() -> Option<PlaceablesOnly> {
-        PLACEABLES_ONLY.read().ok().and_then(|g| g.clone()).map(PlaceablesOnly)
     }
 
     /// The ground under a point: GroundHeight, the input z where nothing is met.
@@ -1174,7 +1142,6 @@ pub(crate) fn placeable_shapes(
     world: &World,
     install: Res<crate::world::level::Install>,
     ground: Option<Res<Ground>>,
-    only: Option<Res<PlaceablesOnly>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
 ) {
@@ -1182,12 +1149,10 @@ pub(crate) fn placeable_shapes(
         return;
     }
     let w = crate::scripting::rules::rules(world);
-    // The level's scene, else the placeables' alone where the level has none (`sight`).
-    let (ground, new) = match (&ground, &only) {
-        (Some(g), _) => (&**g, g.is_added() || g.is_changed()),
-        (None, Some(p)) => (&p.0, p.is_added() || p.is_changed()),
-        (None, None) => return,
-    };
+    // The area's one scene, whatever static physics it holds.
+    let Some(ground) = &ground else { return };
+    let new = ground.is_added() || ground.is_changed();
+    let ground: &Ground = ground;
     if new {
         added.clear();
     }
@@ -1321,7 +1286,6 @@ pub(crate) fn placeable_shapes(
 /// doorway for the cursor's ray.
 pub(crate) fn kinematic_shapes(
     ground: Option<Res<Ground>>,
-    only: Option<Res<PlaceablesOnly>>,
     placeables: Query<(Entity, &crate::scripting::Draws, &GlobalTransform), With<crate::world::doors::PlaceableRest>>,
     ids: Query<&paragon_core::world::state::object_table::ObjectId>,
     children: Query<&Children>,
@@ -1329,12 +1293,10 @@ pub(crate) fn kinematic_shapes(
     mut props: Local<HashMap<u32, Vec<String>>>,
     mut sent: Local<HashMap<(u32, String), (Quat, Vec3)>>,
 ) {
-    // The level's scene, else the placeables' alone where the level has none (`sight`).
-    let (ground, new) = match (&ground, &only) {
-        (Some(g), _) => (&**g, g.is_added() || g.is_changed()),
-        (None, Some(p)) => (&p.0, p.is_added() || p.is_changed()),
-        (None, None) => return,
-    };
+    // The area's one scene, whatever static physics it holds.
+    let Some(ground) = &ground else { return };
+    let new = ground.is_added() || ground.is_changed();
+    let ground: &Ground = ground;
     if new {
         props.clear();
         sent.clear();
@@ -1443,30 +1405,16 @@ mod tests {
     use paragon_core::world::World;
     use paragon_core::world::state::object::ObjectType;
 
-    /// The camera's, the cursor's and the sound's rays share the sight rays' scene choice (0x00822B4E): the level's where it
-    /// has one, else the placeables' alone, else none; no walk grid stands in.
+    /// Every area has one scene (`CCArea::CCArea` 0x00688CB0, `EclipseGame::CreateScene` at 0x006892AE), its level's static
+    /// physics in it or not (`IsStaticPhysicsLoaded` 0x0082D7E0, `LoadEnvStatPhys` 0x00822B10 returning at 0x00822B4E):
+    /// the walk asks it only where the static physics is, the rays whatever it holds, and an empty one meets nothing, no
+    /// pull-in sweep, pick or occlusion ray.
     #[test]
-    fn the_camera_cursor_and_sound_rays_take_the_level_else_the_placeables_scene() {
-        let level = scene(&[]);
-        let only = PlaceablesOnly(scene(&[]));
-        assert!(ray_scene(None, None).is_none());
-        assert!(Arc::ptr_eq(&ray_scene(Some(&level), None).unwrap().0, &level.0));
-        assert!(Arc::ptr_eq(&ray_scene(None, Some(&only)).unwrap().0, &only.0.0));
-        assert!(Arc::ptr_eq(&ray_scene(Some(&level), Some(&only)).unwrap().0, &level.0));
-
-        let mut world = bevy::ecs::world::World::new();
-        let seen = |world: &mut bevy::ecs::world::World| {
-            use bevy::ecs::system::RunSystemOnce;
-            world.run_system_once(|rays: RayScene| rays.get().is_some()).unwrap()
-        };
-        assert!(!seen(&mut world));
-        world.insert_resource(only);
-        assert!(
-            seen(&mut world),
-            "a level with no static physics still has its placeables' scene"
-        );
-        // Empty scenes meet nothing: no hit for a pull-in sweep, a pick or an occlusion ray.
-        let rays = ray_scene(None, world.get_resource::<PlaceablesOnly>()).unwrap();
+    fn every_area_has_one_scene_the_walk_asks_only_with_static_physics() {
+        let with = tree_scene(true);
+        assert!(with.walk().is_some_and(|g| Arc::ptr_eq(&g.0, &with.0)));
+        let rays = tree_scene(false);
+        assert!(rays.walk().is_none());
         assert!(
             rays.camera_sweep([0.0, 0.0, 2.0], [0.0, 3.0, 2.0], 0.25, 0x1024)
                 .is_none()
@@ -1757,9 +1705,8 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        let (ground, sight) = Ground::scenes(&install, "brc201d");
-        assert!(ground.is_none(), "brc201d has no static physics");
-        let sight = sight.expect("the placeables' scene");
+        let sight = Ground::scene(&install, "brc201d");
+        assert!(sight.walk().is_none(), "brc201d has no static physics");
         let (eye, beyond) = ([0.0, 0.0, 1.7], [20.0, 0.0, 1.7]);
         assert!(
             sight.line_of_sight(eye, beyond) && sight.ray_clear(eye, beyond, SIGHT_MASK),
@@ -2443,7 +2390,7 @@ mod tests {
         };
         let game = std::path::PathBuf::from(r"C:\Program Files (x86)\GOG Galaxy\Games\Dragon Age Origins");
         let install = Index::build(&game, None, Some(&std::env::temp_dir().join("paragon-index"))).expect("index");
-        let ground = Ground::read(&Arc::new(install), &level).expect("scene");
+        let ground = Ground::read(&Arc::new(install), &level);
         let samples: Vec<[f32; 4]> =
             serde_json::from_str(&std::fs::read_to_string(&track).expect("track")).expect("json");
         let (h, r) = std::env::var("PARAGON_TRACK_CAPSULE")
@@ -2501,7 +2448,7 @@ mod tests {
             return;
         };
         let area = crate::world::area::Area::read(&install, "den200ar_market").expect("area");
-        let ground = Ground::read(&install, &area.layout).expect("ground");
+        let ground = Ground::read(&install, &area.layout);
         let mut props = Vec::new();
         for (id, placed) in area.placeables.iter().enumerate() {
             let Some(model) = crate::world::area::placeable_model(&install, &placed.template) else {
@@ -2594,7 +2541,7 @@ mod tests {
     /// own); none where the game is not installed.
     fn tower() -> Option<(Arc<Index>, Ground)> {
         let install = crate::test_support::install()?;
-        let ground = Ground::read(&install, "lak303d").expect("scene");
+        let ground = Ground::read(&install, "lak303d");
         Some((install, ground))
     }
 
@@ -3240,11 +3187,10 @@ mod tests {
     /// Fixture: the sound query's mask (`SoundOcclusionCache::Query` pushes 0x1024 at 0x00A2C847).
     const SOUND_QUERY_MASK: u32 = 0x1024;
 
-    /// `World::CollectRayHits` 0x00648BD0: with no current scene (0x00648BD7) nothing is cast and there are no hits. In
-    /// Paragon that means no ray scene at all, or an empty one.
+    /// `World::CollectRayHits` 0x00648BD0: with no current scene (0x00648BD7) nothing is cast and there are no hits; an
+    /// empty scene meets nothing either.
     #[test]
     fn collect_ray_hits_with_no_scene_casts_nothing() {
-        assert!(ray_scene(None, None).is_none());
         assert!(scene(&[]).sound_ray([-3.0, 0.0, 0.0], [3.0, 0.0, 0.0]).is_empty());
     }
 

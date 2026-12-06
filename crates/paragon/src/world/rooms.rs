@@ -140,7 +140,7 @@ fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>
     let area = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
     let (Some(area), true, true) = (
         area,
-        world.contains_resource::<crate::movement::ground::Ground>(),
+        crate::movement::ground::Ground::walk_of(world).is_some(),
         world.contains_resource::<Install>(),
     ) else {
         if vis.engaged || !vis.hidden.is_empty() {
@@ -278,9 +278,7 @@ fn placeable_ai_updates(
                 .place(id)
                 .and_then(|o| w.area_rooms(o.area))
                 .is_some_and(|rooms| rooms.is_door(id));
-            let stands_in = world
-                .get_resource::<crate::movement::ground::Ground>()
-                .and_then(|g| g.room_of(w, id));
+            let stands_in = crate::movement::ground::Ground::walk_of(world).and_then(|g| g.room_of(w, id));
             if let Some(alpha) = paragon_core::world::objects::placeables::placeable_ai_update(
                 rules::rules_mut(world),
                 &vis,

@@ -526,7 +526,9 @@ mod tests {
         };
         let area = crate::world::area::Area::read(&install, "pre430ar_tower_level_3").expect("area");
         let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
-        let ground = crate::movement::ground::Ground::read(&install, &area.layout);
+        let ground = crate::movement::ground::Ground::read(&install, &area.layout)
+            .walk()
+            .cloned();
         let from = Vec2::new(7.9, -7.9);
         let bare = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
             .expect("grid");
@@ -628,7 +630,7 @@ mod tests {
         let layout = crate::world::area::Area::read(&install, "arl210ar_castle_dungeon")
             .expect("area")
             .layout;
-        let scene = crate::movement::ground::Ground::read(&install, &layout).expect("scene");
+        let scene = crate::movement::ground::Ground::read(&install, &layout);
         assert!(grid.clearance > 0.0, "the layout's AreaGridClearance");
         let (from, to) = (Vec2::new(-15.4, 44.5), Vec2::new(3.9, 8.0));
         assert!(
@@ -673,6 +675,8 @@ mod tests {
                 .expect("index");
             let layout = crate::world::area::Area::read(&install, &name).expect("area").layout;
             crate::movement::ground::Ground::read(&std::sync::Arc::new(install), &layout)
+                .walk()
+                .cloned()
         };
         if let Ok(out) = std::env::var("PARAGON_SURVEY_DUMP") {
             let stride: i32 = std::env::var("PARAGON_SURVEY_STRIDE")
@@ -1005,7 +1009,9 @@ mod tests {
         let area = crate::world::area::Area::read(&install, "pre100ar_kings_camp_night").expect("area");
         let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
             .expect("grid");
-        let ground = crate::movement::ground::Ground::read(&install, &area.layout);
+        let ground = crate::movement::ground::Ground::read(&install, &area.layout)
+            .walk()
+            .cloned();
         let mut world = paragon_core::world::World::default();
         let mut door = None;
         for p in &area.placeables {
@@ -1231,7 +1237,7 @@ mod haven_doorway_tests {
         let facing = placed.turn.to_euler(EulerRot::ZYX).0.to_degrees();
         assert!((facing + 90.0).abs() < 0.01, "{facing}");
         let walk = |degrees: f32| {
-            let ground = crate::movement::ground::Ground::read(&install, &area.layout).expect("ground");
+            let ground = crate::movement::ground::Ground::read(&install, &area.layout);
             let (phy, mmh) = crate::movement::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
             let half = degrees.to_radians() * 0.5;
             ground.add_placeable(
@@ -1341,7 +1347,7 @@ mod open_doorway_tests {
             "{route:?}"
         );
         let walk = |shift: f32| {
-            let ground = crate::movement::ground::Ground::read(&install, &area.layout).expect("ground");
+            let ground = crate::movement::ground::Ground::read(&install, &area.layout);
             let (phy, mmh) = crate::movement::ground::model_shapes(&install, "plc_bdoor01_0").expect("shapes");
             let prop = ground
                 .add_placeable(1, &phy, &mmh, placed.at.to_array(), turn.to_array(), true, false)
@@ -1414,7 +1420,7 @@ mod haven_walk_tests {
         let world = rules::rules(app.world());
         let grid = grid(&app);
         let area = crate::world::area::Area::read(install, "urn100ar_cultists_village").expect("area");
-        let ground = crate::movement::ground::Ground::read(install, &area.layout).expect("ground");
+        let ground = crate::movement::ground::Ground::read(install, &area.layout);
         // The placeables' shapes, as ground.rs's `placeable_shapes` puts them in: a door's by its state, the rest on.
         for id in world.ids() {
             let (Some(o), Some(place), Some(appearance)) = (
