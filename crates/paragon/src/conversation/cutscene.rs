@@ -311,10 +311,8 @@ pub struct Playing {
     stepped: f32,
     /// The actor the last MakeActiveCamera named (the player's +0x1D8).
     camera_id: Option<u32>,
-    /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
-    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`set_fog_override`] gives each change to the renderer.
-    fog: Option<paragon_formats::cutscene::Fog>,
-    /// The SetFog action (actor, action) whose fog that is, as the step keeps it.
+    /// The SetFog action (actor, action) whose fog the latest SetFog (46) put on the atmosphere's global override, as the
+    /// step keeps it ([`Playing::fog`]).
     fog_action: Option<(usize, usize)>,
     /// The cut as the step reads it ([`plain_actors`]); none until the first step and after its actions are changed.
     plain: Option<Vec<step::Actor>>,
@@ -1758,10 +1756,10 @@ mod tests {
         };
         let mut on = Playing::new("t".into(), cut(fog(true)), (Vec3::ZERO, Quat::IDENTITY), None);
         on.run_to(1.0);
-        assert_eq!(on.fog.as_ref().map(|f| f.intensity), Some(0.5));
+        assert_eq!(on.fog().map(|f| f.intensity), Some(0.5));
         let mut off = Playing::new("t".into(), cut(fog(false)), (Vec3::ZERO, Quat::IDENTITY), None);
         off.run_to(1.0);
-        assert!(off.fog.is_none());
+        assert!(off.fog().is_none());
     }
 
     /// A seek's `ResetActions` (0x007D0B20) calls each action's slot +0xC, not `ActionSetFog::Reset` (slot +0x8, 0x007CD3F0):
@@ -1770,12 +1768,12 @@ mod tests {
     fn a_seek_does_not_clear_the_set_fog() {
         let mut playing = Playing::new("t".into(), fog_cut(), (Vec3::ZERO, Quat::IDENTITY), None);
         playing.run_to(1.0);
-        assert!(playing.fog.is_some());
+        assert!(playing.fog().is_some());
         assert!(playing.seek_marker(), "the marker at 5 s is ahead");
         let sought = (0..3).any(|_| playing.step(0.1));
         assert!(sought, "an update goes to the marker");
         assert!(playing.player.time() >= 5.0);
-        assert_eq!(playing.fog.as_ref().map(|f| f.intensity), Some(0.5));
+        assert_eq!(playing.fog().map(|f| f.intensity), Some(0.5));
     }
 
     /// A cut of two movie actions (the first until 8 s, the second from 9 s) and a skip marker at 5 s.

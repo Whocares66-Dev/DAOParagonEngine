@@ -18,7 +18,7 @@ pub(super) fn set_fog_override(
     let now = cutscenes
         .playing
         .as_ref()
-        .and_then(|p| p.fog.as_ref())
+        .and_then(|p| p.fog())
         .map(|f| crate::render::render_path::FogRecord {
             colour: Vec3::from_array(f.color),
             intensity: f.intensity,

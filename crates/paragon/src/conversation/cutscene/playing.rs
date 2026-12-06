@@ -587,7 +587,6 @@ impl Playing {
             offset: Vec3::ZERO,
             stepped: f32::NEG_INFINITY,
             camera_id: None,
-            fog: None,
             started: Default::default(),
             movie_requests: Vec::new(),
             movie_stops: Vec::new(),
@@ -682,6 +681,17 @@ impl Playing {
                     });
                 }
             }
+        }
+    }
+
+    /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
+    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`super::picture::set_fog_override`] gives each
+    /// change to the renderer.
+    pub(super) fn fog(&self) -> Option<&paragon_formats::cutscene::Fog> {
+        let (a, n) = self.fog_action?;
+        match &self.cut.actors[a].actions[n].kind {
+            Kind::SetFog(fog) => Some(fog),
+            _ => None,
         }
     }
 
@@ -955,10 +965,6 @@ impl Playing {
         });
         self.camera_id = player.camera_id;
         self.fog_action = player.fog;
-        self.fog = player.fog.and_then(|(a, n)| match &self.cut.actors[a].actions[n].kind {
-            Kind::SetFog(fog) => Some(fog.clone()),
-            _ => None,
-        });
         self.offset = player.offset.glam();
         self.derive(t);
     }
