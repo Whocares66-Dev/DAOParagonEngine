@@ -18,7 +18,11 @@ use crate::math::Vec3;
 /// follower pose's end, `+0x4D8 + +0x4D0` (the pose's start, read from the file by the constructor 0x007DFC60, and its clip's length, which
 /// `UpdateFollowerAniHack` 0x007D6140 sets) while it has a pose (+0x450) and a positive length: 0x007D8CED; `actor::follower_pose_end`), the whole sorted
 /// ascending, and `t` itself added when there is none or the last is more than 1e-4 ([`SEEK_NEAR`], a double, the sum not
-/// rounded to a float) below it. `before` is the window's start ([`step_window_start`]). `intervals` are the actions'
+/// rounded to a float) below it. `before` is the window's start (`CutscenePlayer::CollectStepTimes` 0x007DA0F0,
+/// 0x007DA145..0x007DA154): the time less the step's seconds (`Step`'s `dt`, the clock's
+/// [`ClockStep::dt`](crate::conversation::cutscene::clock::ClockStep::dt)), rounded to a float, which each actor's
+/// `CollectStepTimes` (0x007D8B00) is given as the time before; a cut's first step is by none (the clock's warm-up), so
+/// its window is its time alone. `intervals` are the actions'
 /// (start, stop). The head trackings' 1/30 s substeps (0x007D8DF0..0x007D8E8A) are added only in the player's state 5,
 /// which no caller enters.
 pub fn step_times(
@@ -50,15 +54,6 @@ pub fn step_times(
         times.push(t);
     }
     times
-}
-
-/// Where a step's window starts (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, 0x007DA145..0x007DA154): the time less the
-/// step's seconds (`Step`'s `dt`, the clock's [`ClockStep::dt`](crate::conversation::cutscene::clock::ClockStep::dt)),
-/// rounded to a float, which each actor's `CollectStepTimes`
-/// (0x007D8B00) is given as the time before ([`step_times`]' `before`). A cut's first step is by none (the clock's warm-up,
-/// [`Clock::update`](crate::conversation::cutscene::clock::Clock::update)), so its window is its time alone.
-pub fn step_window_start(t: f32, dt: f32) -> f32 {
-    t - dt
 }
 
 /// `CutscenePlayer::FindActorById` (0x007D0470): the first actor whose id is `id`.
@@ -363,16 +358,15 @@ mod tests {
     /// warm-up, the cut's first) has its time alone: an action that starts and stops before 0 adds nothing to it.
     #[test]
     fn collect_step_times_0x007da0f0_the_window_starts_at_the_time_less_the_steps_seconds() {
-        assert_eq!(step_window_start(TIME, TIME - PREV), PREV);
         let mut clock = Clock::new(30.0, 10.0);
         let first = clock.update(0.5);
-        let start = step_window_start(clock.time(), first.dt);
+        let start = clock.time() - first.dt;
         assert_eq!(start, 0.0, "the warm-up steps by none");
         assert_eq!(step_times([(-1.0, -0.5)], [], start, clock.time()), [0.0]);
         clock.update(0.5);
         let later = clock.update(0.5);
         assert_eq!(
-            step_window_start(clock.time(), later.dt),
+            clock.time() - later.dt,
             0.0,
             "a later step starts where the last one ended"
         );

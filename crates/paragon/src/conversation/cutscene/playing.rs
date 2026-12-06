@@ -272,7 +272,7 @@ pub(super) fn quat(q: [f32; 4]) -> Quat {
 
 /// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::conversation::cutscene::actor_list::step_times`):
 /// every action's start and stop in [before, t], ascending, once each, and t where none is within 1e-4 below it. `before` is the
-/// time less the step's seconds (`paragon_core::conversation::cutscene::actor_list::step_window_start`): the cut's first step is by none, so its window is its time alone.
+/// time less the step's seconds (0x007DA145..0x007DA154): the cut's first step is by none, so its window is its time alone.
 /// Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0 at 0x007D8D0B, once per
 /// action the actor has, so only an actor with one): the transition's start as the bind left it plus the transition clip's
 /// length once the actor's update has taken it ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]), `acted` being the actors as played, in the cut's order.
@@ -918,10 +918,10 @@ impl Playing {
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
     /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]).
-    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, [`paragon_core::conversation::cutscene::actor_list::step_window_start`]).
+    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, 0x007DA145..0x007DA154).
     fn step_to(&mut self, t: f32, dt: f32, play_all: bool, random: &std::cell::Cell<paragon_core::random::Randoms>) {
         self.stepped = t;
-        let before = paragon_core::conversation::cutscene::actor_list::step_window_start(t, dt);
+        let before = t - dt;
         // The step's own time is among them (0x007DA0F0's final rule).
         let times = step_times(&self.cut, &self.actors, before, t);
         let mut player = step::PlayerState {
