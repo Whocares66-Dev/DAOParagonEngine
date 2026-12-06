@@ -25,7 +25,7 @@ fn a_placeable_is_told_of_an_item_arriving_and_leaving() {
         chest
     );
     assert_eq!(raised(&g, REMOVED), [(chest, chest, sword, 0)]);
-    assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    assert_eq!(g.w.item(sword).unwrap().owner, OBJECT_INVALID);
 }
 
 /// When an item arrives in or leaves an owner, the inventory shall queue the event with no target field, from the owner

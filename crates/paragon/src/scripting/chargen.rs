@@ -347,7 +347,7 @@ mod chargen_tests {
         // its DefaultResource template's own, MakeAmmunition 0x006A0750).
         let resref = |i: u32| {
             w.get(i)
-                .filter(|o| !o.item.as_ref().is_some_and(|d| d.made))
+                .filter(|o| !w.item(hero).is_some_and(|d| d.made))
                 .map(|o| o.resref.clone())
                 .unwrap_or_default()
         };
@@ -361,12 +361,7 @@ mod chargen_tests {
             .backpack(hero)
             .iter()
             .filter(|i| !resref(**i).starts_with("gen_im_cft"))
-            .map(|i| {
-                (
-                    resref(*i),
-                    w.get(*i).and_then(|o| o.item.as_ref()).map_or(0, |i| i.stack),
-                )
-            })
+            .map(|i| (resref(*i), w.item(*i).map_or(0, |i| i.stack)))
             .collect();
         // PLT_GEN00PT_BACKGROUNDS, by its GUID.
         let flags = (0..300)
@@ -386,8 +381,8 @@ mod chargen_tests {
             other_set,
             backpack,
             flags,
-            tactics: o
-                .creature_data()
+            tactics: w
+                .creature(hero)
                 .unwrap()
                 .tactics
                 .as_ref()

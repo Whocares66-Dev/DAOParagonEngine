@@ -53,7 +53,6 @@ use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::placement::SafeProbe;
-use crate::world::state::object::Object;
 
 pub(super) mod approach_ranged;
 pub(super) mod attack;
@@ -116,15 +115,13 @@ pub trait CommandHost<N> {
     fn stop_left(&self, world: &World, object: u32) -> f32;
     /// The placeable's use spot (`CCPlaceable::GetUseSpot` 0x0074F240) for a user at `user` of that personal space and eye
     /// height; `retry` its 5th argument; `probe` the user's, for IsLocationSafe's ray in its GetSafeLocation calls. None where
-    /// its melee ring has no room. `target_model` and `target_locals` are the placeable's model state and local
-    /// variables.
+    /// its melee ring has no room. `target` is the placeable's id in `world`, whose place, model state, local variables
+    /// and placeable's part the spot reads.
     fn use_spot(
         &self,
         grid: &WalkGrid,
-        target: &Object,
-        target_place: &crate::world::state::object::place::Place,
-        target_model: &crate::world::state::object::model_state::ModelState,
-        target_locals: &crate::world::state::script_variables::Locals,
+        world: &World,
+        target: u32,
         user: Vec3,
         personal_space: f32,
         eye: f32,

@@ -207,7 +207,7 @@ fn a_regions_diff_tells_each_left_then_each_entered() {
             Aoe => aoe,
             Gone => 0xDEAD,
         };
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).regions = before.iter().map(id).collect();
+        w.creature_data_mut(c).regions = before.iter().map(id).collect();
         if talking {
             in_conversation(&mut w, &[c]);
         }
@@ -313,7 +313,7 @@ fn a_regions_event_carries_the_creature_and_the_regions_creator() {
         let (mut w, area, c, trigger, aoe) = affecting(Vec3::ZERO);
         let k = w.add(ObjectType::Creature, "k", "k", area, xyz(30.0, 0.0, 0.0));
         if caster {
-            let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+            let a = w.aoe_mut(aoe).unwrap();
             a.creator = k;
             a.ability = ABILITY;
         }
@@ -535,7 +535,7 @@ fn a_walk_into_or_out_of_a_region_is_heard_at_the_next_update() {
     // The Dwarf Noble's floor plate (bdn200ip_floor_pad: EffectAreaOfEffect(10) on itself): made on the plate.
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(plate) {
         h.durability.health = 1;
     }
     let c = creature_at(&mut w, area, 0.0);
@@ -641,7 +641,7 @@ fn linked(owned: bool) -> (World, u32, u32, u32, u32) {
     let owner = creature_at(&mut w, area, 0.0);
     let near = creature_at(&mut w, area, 11.0);
     let aoe = sphere_at(&mut w, area, 0.0, 3.0);
-    let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+    let a = w.aoe_mut(aoe).unwrap();
     a.heartbeat_pending = false;
     a.owner = if owned { owner } else { OBJECT_INVALID };
     scan_area_of_effect(&mut w, aoe, None, None);
@@ -721,7 +721,7 @@ fn a_creature_carries_its_attached_area_effects_where_it_moves() {
             Setup::Second => {
                 let s = sphere_at(&mut w, area, 0.0, 3.0);
                 attach_to_object(&mut w, s, owner);
-                w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = OBJECT_INVALID;
+                w.aoe_mut(aoe).unwrap().owner = OBJECT_INVALID;
                 second = Some(s);
             }
             _ => {}
@@ -923,8 +923,8 @@ fn an_owners_placement_takes_its_area_effects_along_and_tells_those_inside_again
     let at = xyz(5.0, 0.0, 0.0);
     w.place_mut(owner).unwrap().position = at;
     with_scripts(&mut w, |f| crate::game::combat::aoe::carry_attached(&mut f.game, owner));
-    let (o, here) = (w.get(aoe).unwrap(), w.place(aoe).unwrap());
-    let mut laid = o.aoe.clone().unwrap();
+    let (o, here) = (w.aoe(aoe).unwrap(), w.place(aoe).unwrap());
+    let mut laid = o.clone();
     laid.place_corners(at, here.facing());
     assert_eq!(
         (here.area, &record(&w, aoe).corners),

@@ -77,6 +77,9 @@ pub(crate) struct Rules<'w, 's> {
     objects: Query<'w, 's, &'static Object>,
     places: Query<'w, 's, &'static Place>,
     models: Query<'w, 's, &'static ModelState>,
+    creatures: Query<'w, 's, &'static paragon_core::game::combat::CreatureData>,
+    projectiles: Query<'w, 's, &'static paragon_core::game::effects::projectiles::Projectile>,
+    placeables: Query<'w, 's, &'static paragon_core::world::objects::placeable::Placeable>,
 }
 
 impl Rules<'_, '_> {
@@ -121,7 +124,30 @@ impl Rules<'_, '_> {
 
     /// A creature's own fields by its id (core's `World::creature`).
     pub(crate) fn creature(&self, id: u32) -> Option<&paragon_core::game::combat::CreatureData> {
-        self.get(id).and_then(Object::creature_data)
+        self.creatures.get(self.table.entity(id)?).ok()
+    }
+
+    /// The creature's own fields of the object a drawing draws, read off the object's entity its
+    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
+    pub(crate) fn drawn_creature(
+        &self,
+        draws: &super::objects::Draws,
+    ) -> Option<&paragon_core::game::combat::CreatureData> {
+        self.creatures.get(draws.0).ok()
+    }
+
+    /// The placeable's own fields of the object a drawing draws, read off the object's entity its
+    /// [`Draws`](super::objects::Draws) names, as [`Self::drawn`] reads the object; none for an object of another kind.
+    pub(crate) fn drawn_placeable(
+        &self,
+        draws: &super::objects::Draws,
+    ) -> Option<&paragon_core::world::objects::placeable::Placeable> {
+        self.placeables.get(draws.0).ok()
+    }
+
+    /// A projectile's own values by its id (core's `World::projectile`).
+    pub(crate) fn projectile(&self, id: u32) -> Option<&paragon_core::game::effects::projectiles::Projectile> {
+        self.projectiles.get(self.table.entity(id)?).ok()
     }
 
     /// The hero's id (core's `WorldState::hero`): the object a reader of the rules looks up most.
@@ -171,6 +197,15 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::properties::set::CreatureProperties>(),
         world.component_id::<paragon_core::game::cast::SubActionProgress>(),
         world.component_id::<paragon_core::game::end_shared::LoadedShots>(),
+        world.component_id::<paragon_core::game::combat::CreatureData>(),
+        world.component_id::<paragon_core::game::items::ItemData>(),
+        world.component_id::<paragon_core::game::effects::projectiles::Projectile>(),
+        world.component_id::<paragon_core::game::store::Store>(),
+        world.component_id::<paragon_core::game::combat::aoe::AoeData>(),
+        world.component_id::<paragon_core::world::objects::placeable::Placeable>(),
+        world.component_id::<paragon_core::world::objects::trigger::Trigger>(),
+        world.component_id::<paragon_core::world::objects::sound::Sound>(),
+        world.component_id::<paragon_core::world::objects::waypoint::Waypoint>(),
     ]
     .into_iter()
     .flatten()

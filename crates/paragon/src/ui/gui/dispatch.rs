@@ -260,7 +260,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                     .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world));
                 let item = word(2)
                     .map(|i| i as u32)
-                    .filter(|i| world.get(*i).is_some_and(|o| o.item.is_some()))
+                    .filter(|i| world.item(*i).is_some())
                     .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
                 let selected = world.input.explore.selected_target;
                 crate::input::aim::perform_ability(

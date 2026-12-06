@@ -872,11 +872,10 @@ pub(super) fn module_named(w: &mut World, tag: &str, resref: &str) -> u32 {
 
 /// `c` made by the pool of the resource `pool`, as `CCArea::CreatePoolCreatures` makes a pool's creature.
 pub(super) fn made_by_pool(w: &mut World, c: u32, pool: &str) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature")).pool =
-        Some(crate::world::pool::PoolRef {
-            name: pool.into(),
-            available: false,
-        });
+    w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
+        name: pool.into(),
+        available: false,
+    });
 }
 
 /// The variables a save writes of `c` (`ScriptVariableTable::WriteToSave` 0x00705A70).
@@ -891,7 +890,7 @@ pub(super) fn with_script(w: &mut World, c: u32, script: &str) {
 
 /// `c`'s modal list (the stats' modes in force), as a save's load leaves it.
 pub(super) fn in_modes(w: &mut World, c: u32, modes: &[i32]) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature")).modal = modes.to_vec();
+    w.creature_data_mut(c).modal = modes.to_vec();
 }
 
 /// A use of `ability` queued at the back of `c`'s list, as `CCObject::QueueCommand` (0x0073CD10) queues it.
@@ -1078,9 +1077,7 @@ pub(super) fn nobody_controlled(w: &mut World) {
 
 /// `c`'s corpse fade as the decay last left it (`CCCreature::UpdateCorpseDecay` 0x006BC670), or none.
 pub(super) fn corpse_faded_to(w: &mut World, c: u32, fade: Option<f32>) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
-        .decay
-        .fade = fade;
+    w.creature_data_mut(c).decay.fade = fade;
 }
 
 /// The graphics detail level set in the options (`SetGraphicsDetailLevel` 0x00458EB0).
@@ -1090,9 +1087,7 @@ pub(super) fn graphics_detail(w: &mut World, level: i32) {
 
 /// `c` fighting `target` (its combat data's attack target), or no one.
 pub(super) fn fighting(w: &mut World, c: u32, target: Option<u32>) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
-        .combat
-        .set_attack_target(target);
+    w.creature_data_mut(c).combat.set_attack_target(target);
 }
 
 /// The band pass's taking of the request `SetActive` made, as its frame does.
@@ -1584,15 +1579,12 @@ pub(super) fn position_cells(o: u32, to: Vec3, safe: bool) -> Vec<Value> {
 
 /// `c` holding a root-motion clip, as a clip's play leaves it.
 pub(super) fn holding_root_motion(w: &mut World, c: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature")).root_motion =
-        crate::ai::movement::root_motion::holding_a_clip();
+    w.creature_data_mut(c).root_motion = crate::ai::movement::root_motion::holding_a_clip();
 }
 
 /// Whether `c` still holds its root-motion clip.
 pub(super) fn holds_root_motion(w: &World, c: u32) -> bool {
-    crate::test_support::creature_data(w.get(c).expect("the creature"))
-        .root_motion
-        .is_root_motion_clip_held()
+    w.creature_data(c).root_motion.is_root_motion_clip_held()
 }
 
 /// `a` and `b` bound to each other by a sync, both rates running, `a`'s link naming `b`.
@@ -1612,9 +1604,7 @@ pub(super) fn sync_runs(w: &World, c: u32) -> bool {
 
 /// `c` with the party byte set (`CCCreature::InPartyByte` 0x0069F140), as joining a party leaves it.
 pub(super) fn party_byte(w: &mut World, c: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
-        .timers
-        .party_byte = true;
+    w.creature_data_mut(c).timers.party_byte = true;
 }
 
 /// The script's GetArea(o) (223), run by the hero.
@@ -1666,23 +1656,13 @@ pub(super) fn destroy_pending(w: &World, o: u32) -> bool {
 /// An area of effect in `area`, attached to `owner` (its owner link, +0x118).
 pub(super) fn attached_aoe(w: &mut World, area: u32, owner: u32) -> u32 {
     let a = object(w, area, ObjectType::AreaOfEffect, "aoe", Vec3::ZERO);
-    w.get_mut(a)
-        .expect("the area of effect")
-        .aoe
-        .as_mut()
-        .expect("its record")
-        .owner = owner;
+    w.aoe_mut(a).expect("its record").owner = owner;
     a
 }
 
 /// The owner an area of effect is attached to.
 pub(super) fn owner_of(w: &World, a: u32) -> u32 {
-    w.get(a)
-        .expect("the area of effect")
-        .aoe
-        .as_ref()
-        .expect("its record")
-        .owner
+    w.aoe(a).expect("its record").owner
 }
 
 /// The script's GetNameStrRef over `cell` (838), run by the hero above a 5 the test left beneath: the stack, or the
@@ -1765,12 +1745,12 @@ pub(super) fn loaded_waypoint(w: &mut World, area: u32, at: Vec3, rotation: crat
 pub(super) fn rotations(w: &World, o: u32) -> (crate::math::Quat, crate::math::Quat) {
     let x = w.get(o).expect("the object");
     let x_place = w.place(o).expect("the object");
-    (x_place.rotation, x_place.saved_rotation(x))
+    (x_place.rotation, x_place.saved_rotation(x, w.placeable(o)))
 }
 
 /// A placeable whose model never loaded (the no-model mark).
 pub(super) fn modelless(w: &mut World, p: u32) {
-    if let Some(h) = w.get_mut(p).expect("the placeable").placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.no_model = true;
     }
 }
@@ -1906,11 +1886,9 @@ pub(super) fn mobiles(w: &World, area: u32) -> Vec<u32> {
 /// made in `area` that each of `creatures` stands in, and the creatures it answers, in the list's order.
 pub(super) fn creatures_listed(w: &mut World, area: u32, creatures: &[u32]) -> Vec<u32> {
     let aoe = object(w, area, ObjectType::AreaOfEffect, "aoe", Vec3::ZERO);
-    w.get_mut(aoe).expect("the area of effect").aoe = Some(crate::game::combat::aoe::AoeData::default());
+    w.insert_part(aoe, crate::game::combat::aoe::AoeData::default());
     for &c in creatures {
-        crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
-            .regions
-            .push(aoe);
+        w.creature_data_mut(c).regions.push(aoe);
     }
     crate::game::combat::aoe::creatures_in(w, aoe)
 }
@@ -2782,14 +2760,14 @@ pub(super) const SHUT: i32 = 1;
 pub(super) fn door(w: &mut World, area: u32, state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     w.model_state_mut(id).unwrap().appearance = 1;
-    let o = w.get_mut(id).expect("the door");
-    if let Some(h) = o.placeable.as_mut() {
+    w.get_mut(id).expect("the door");
+    if let Some(h) = w.placeable_mut(id) {
         h.rooms.room_1 = 2;
     }
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(id) {
         h.rooms.room_2 = 3;
     }
-    o.placeable.as_mut().expect("a placeable's").load(state);
+    w.placeable_mut(id).expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], &Doors);
     id
 }
@@ -3159,8 +3137,8 @@ pub(super) fn hero_on_plate(at: Vec3) -> (World, u32) {
     let h = w.place_mut(hero).expect("the hero");
     h.position = at;
     h.orientation = Vec3::new(1.0, 0.0, 0.0);
-    let h = w.get_mut(hero).expect("the hero");
-    crate::test_support::creature_data_mut(h).regions.push(trigger);
+    w.get_mut(hero).expect("the hero");
+    w.creature_data_mut(hero).regions.push(trigger);
     (w, trigger)
 }
 
@@ -3183,7 +3161,7 @@ pub(super) fn saved_turn(facing: Vec3) -> [f32; 4] {
     w.place_mut(hero).expect("the hero").orientation = facing;
     w.place(hero)
         .expect("the hero")
-        .saved_rotation(w.get(hero).expect("the hero"))
+        .saved_rotation(w.get(hero).expect("the hero"), w.placeable(hero))
         .to_array()
 }
 
@@ -3194,9 +3172,7 @@ pub(super) fn orientation_vector(w: &World, id: u32) -> Vec3 {
 
 /// The script triggers `c` is listed in.
 pub(super) fn regions(w: &World, c: u32) -> Vec<u32> {
-    crate::test_support::creature_data(w.get(c).expect("the creature"))
-        .regions
-        .clone()
+    w.creature_data(c).regions.clone()
 }
 
 /// The kinds of the events waiting for `to`, in the queue's order.
@@ -3352,11 +3328,8 @@ pub(super) fn available(w: &World, id: u32) -> bool {
 
 /// `id`'s pool reference: its name and its available byte, as a save writes them (0x405F).
 pub(super) fn pool_ref(w: &World, id: u32) -> Option<(String, bool)> {
-    let o = w.get(id).expect("the creature");
-    crate::test_support::creature_data(o)
-        .pool
-        .as_ref()
-        .map(|p| (p.name.clone(), p.available))
+    w.get(id).expect("the creature");
+    w.creature_data(id).pool.as_ref().map(|p| (p.name.clone(), p.available))
 }
 
 /// `id` given a pool reference named `name` (`CreaturePoolRef::Ensure` 0x0069FCC0), its available byte then set where
@@ -3392,16 +3365,14 @@ pub(super) fn deactivated(w: &mut World, id: u32) {
 
 /// `id`'s head gone (its appearance's +0x5D), as a decapitating deathblow leaves it.
 pub(super) fn decapitated(w: &mut World, id: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(id).expect("the creature")).decapitated = true;
+    w.creature_data_mut(id).decapitated = true;
 }
 
 /// `c`'s corpse decayed to its end: dead for 59 s of a 60 s decay with its death effect raised, then 2 s of decay and the
 /// destroys due run (`UpdateCorpseDecay` 0x006BC670, `DecayCorpse` 0x006B98E0).
 pub(super) fn decayed(w: &mut World, c: u32) {
     w.set_dead_for_test(c, true);
-    crate::test_support::creature_data_mut(w.get_mut(c).expect("the creature"))
-        .decay
-        .dead_ms = 59_000.0;
+    w.creature_data_mut(c).decay.dead_ms = 59_000.0;
     w.effects_mut(c)
         .expect("the creature")
         .push(crate::game::effects::EffectData {
@@ -3580,14 +3551,14 @@ pub(super) fn hide_object(rooms: &mut crate::world::rooms::RoomVisibility, objec
 pub(super) fn door_in(w: &mut World, area: u32, pair: (i32, i32), state: i32) -> u32 {
     let id = w.add_waiting(None, ObjectType::Placeable, "door", "door", area, Vec3::ZERO);
     w.model_state_mut(id).unwrap().appearance = 1;
-    let o = w.get_mut(id).expect("the door");
-    if let Some(h) = o.placeable.as_mut() {
+    w.get_mut(id).expect("the door");
+    if let Some(h) = w.placeable_mut(id) {
         h.rooms.room_1 = pair.0;
     }
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(id) {
         h.rooms.room_2 = pair.1;
     }
-    o.placeable.as_mut().expect("a placeable's").load(state);
+    w.placeable_mut(id).expect("a placeable's").load(state);
     w.enter_waiting_objects(&[area], &Doors);
     id
 }

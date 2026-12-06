@@ -60,12 +60,12 @@ fn an_applied_area_effect_stands_where_its_holder_says() {
         e.script.set_vectors(vec![xyz(2.0, 3.0, 0.0), xyz(45.0, 0.0, 0.0)]);
         let holder = if at_area { area } else { c };
         assert_eq!(apply(&mut w, holder, &mut e), AreaOfEffectApplied::Made, "{case}");
-        let o = w.get(e.script.objects()[0]).unwrap();
+        let o = w.aoe(e.script.objects()[0]).unwrap();
         let at = w.place(e.script.objects()[0]).unwrap();
         assert_eq!((at.area, at.position), (area, place), "{case}");
         assert!((at.facing() - facing).abs() < 1e-3, "{case}: {}", at.facing());
-        assert_eq!(o.aoe.as_ref().unwrap().stationary, stationary, "{case}");
-        assert_eq!(o.aoe.as_ref().unwrap().owner, holder, "{case}: attached to its holder");
+        assert_eq!(o.stationary, stationary, "{case}");
+        assert_eq!(o.owner, holder, "{case}: attached to its holder");
     }
 }
 
@@ -146,7 +146,7 @@ fn a_holder_in_no_area_makes_no_area_effect() {
     assert!(held.len() == 1 && held[0].invalid, "no area: listed invalid");
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
-    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(plate) {
         h.durability.health = 1;
     }
     apply_on(
@@ -304,15 +304,14 @@ fn an_area_effect_holds_its_effects_creator_ability_id_and_script() {
         e.creator = creator;
         e.script.set_strings(vec![string.into()]);
         apply(&mut w, area, &mut e);
-        let o = w.get(e.script.objects()[0]).unwrap();
-        let a = o.aoe.as_ref().unwrap();
+        let a = w.aoe(e.script.objects()[0]).unwrap();
         assert_eq!((a.creator, a.ability, a.effect), (held, ABILITY, EFFECT_ID), "{case}");
         assert_eq!(w.script_state(e.script.objects()[0]).unwrap().script, script, "{case}");
         assert_eq!(e.script.objects().len(), 1, "{case}: object 0 names it");
     }
     // A script's apply: "plate.ncs" kept as "plate".
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(30.0, 0.0, 0.0));
-    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(plate) {
         h.durability.health = 1;
     }
     apply_on(
@@ -501,12 +500,15 @@ fn a_stationary_area_effect_counts_the_cells_it_holds() {
     /// A sphere of radius 1 at `at`, stationary or not.
     fn placed(w: &mut World, area: u32, at: Vec3, stationary: bool) -> u32 {
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, at);
-        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
-            shape: b'S',
-            radius: 1.0,
-            stationary,
-            ..AoeData::default()
-        });
+        w.insert_part(
+            aoe,
+            AoeData {
+                shape: b'S',
+                radius: 1.0,
+                stationary,
+                ..AoeData::default()
+            },
+        );
         aoe
     }
     // The middle of cell (10, 10) of a 0.5 m grid.

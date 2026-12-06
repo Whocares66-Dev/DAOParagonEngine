@@ -722,9 +722,7 @@ fn make_area_contents(
         // AILevel and Conversation, each only where the instance has it.
         world.read_instance_reactions(id, &wp.instance_reactions());
         // Its map note, which the area map shows while it is enabled (CCWayPoint load, exe 0x007C4522).
-        if let Some(o) = world.get_mut(id) {
-            crate::ui::fog::set_map_note(o, wp.map_note);
-        }
+        crate::ui::fog::set_map_note(world.waypoint_mut(id), wp.map_note);
         if let Some(saved) = &wp.saved {
             crate::scripting::install_data::with_install_data(world, install, |f| {
                 crate::save::savegame::saved_objects::apply_saved(f, id, saved)
@@ -773,20 +771,20 @@ fn make_area_contents(
             // (the order inside CCPlaceable's load is not read).
             o.load_rotation(placed.turn.core());
         }
-        if let Some(o) = world.get_mut(object) {
+        if world.get(object).is_some() {
             // Its state from the area's InitialState, as the engine's load sets it
             // (SetPlaceableState(InitialState, 1): no transition, the state's idle and patch).
-            if let Some(placeable) = o.placeable.as_mut() {
+            if let Some(placeable) = world.placeable_mut(object) {
                 placeable.load(placed.state.max(0));
             }
             // The rooms it stands between (RoomIDs): a door's registration for the room visibility (rooms.rs).
-            if let Some(h) = o.placeable.as_mut() {
+            if let Some(h) = world.placeable_mut(object) {
                 h.rooms.room_1 = placed.rooms.0;
             }
-            if let Some(h) = o.placeable.as_mut() {
+            if let Some(h) = world.placeable_mut(object) {
                 h.rooms.room_2 = placed.rooms.1;
             }
-            if bare && let Some(h) = o.placeable.as_mut() {
+            if bare && let Some(h) = world.placeable_mut(object) {
                 h.no_model = true;
             }
         }
@@ -804,13 +802,14 @@ fn make_area_contents(
             // `CCObject::ReadFields` 0x0069AAD0, `CopyLowered` at 0x0069B21F), which BeginConversation with none named plays
             // and HasConversation asks, which placeable_core asks before BeginConversation (the basement's talking statue).
             paragon_core::world::area::load_template_dialog(o, &t.dialog);
-            // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door test of
-            // slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
-            if let Some(base) = paragon_data::placeable_types::base_type(install, t.appearance.unwrap_or(0))
-                && let Some(h) = o.placeable.as_mut()
-            {
-                h.base_type = Some(base);
-            }
+        }
+        // Its BaseType, read at the template's load into the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0): the door
+        // test of slot 33's arrival (0x0074D0A0's caller 0x007AA893) and of `HasLosMask` (0x0074D28E) read it.
+        if let Some(t) = &template
+            && let Some(base) = paragon_data::placeable_types::base_type(install, t.appearance.unwrap_or(0))
+            && let Some(h) = world.placeable_mut(object)
+        {
+            h.base_type = Some(base);
         }
         if let (Some(s), Some(t)) = (world.script_state_mut(object), template) {
             s.script = t.script;
@@ -989,11 +988,11 @@ fn make_area_contents(
         if let Some(m) = world.model_state_mut(object) {
             m.appearance = appearance.unwrap_or(0);
         }
-        if let Some(o) = world.get_mut(object) {
+        if let Some(kind) = world.get(object).map(|o| o.kind) {
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), a
             // save's laid over it below.
             if let Some(t) = &template
-                && let Some(c) = o.creature_data_mut()
+                && let Some(c) = world.creature_mut(object)
             {
                 c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
             }
@@ -1002,7 +1001,9 @@ fn make_area_contents(
                 // with it in another area (draw_made): the camp's recruits in the Wilds, where
                 // pre200pt_dying_soldier's UT_Talk(oJory, oPC) found none. With HasConversation's answer, as a
                 // placeable's, and in lower case (0x006C0B87).
-                paragon_core::world::area::load_template_dialog(o, &t.dialog);
+                if let Some(o) = world.get_mut(object) {
+                    paragon_core::world::area::load_template_dialog(o, &t.dialog);
+                }
                 template_state = t.state;
                 template_abilities = t.abilities;
                 // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
@@ -1010,18 +1011,18 @@ fn make_area_contents(
                 if let Some(range) = t
                     .perception_class
                     .and_then(|c| install.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
-                    && let Some(c) = o.creature_data_mut()
+                    && let Some(c) = world.creature_mut(object)
                 {
                     c.perception.set_range(range as f32);
                 }
             }
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields
             // 0x006C06F0 reads the .are instance (area.rs's instance_state; #275): stored with the template's below.
-            instance_state = placed.instance_state(o.kind);
+            instance_state = placed.instance_state(kind);
             // Its Importance (+0xCF8): the instance's (`CCCreature::ReadFields` 0x006C06F0, 0x006C076A) or the save's
             // (`LoadFromStruct` 0x006BE980, 0x3F87), which its save writes again (`SaveToStruct` 0x006B2470).
             if let Some(importance) = placed.importance
-                && let Some(c) = o.creature_data_mut()
+                && let Some(c) = world.creature_mut(object)
             {
                 c.profile.importance = importance;
             }
@@ -1029,7 +1030,7 @@ fn make_area_contents(
             // 0x006C0AE5); its model's load (`OnModelLoaded` 0x006C04C0) then draws its weapons at once with no clip
             // (0x006A8580(1, 0), below, once its equipment is on); kept for the idle re-check (`scripting::idle_twitch`).
             if placed.weapons_drawn
-                && let Some(c) = o.creature_data_mut()
+                && let Some(c) = world.creature_mut(object)
             {
                 c.combat.set_keeps_weapons_drawn(true);
             }

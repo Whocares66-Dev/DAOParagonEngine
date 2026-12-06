@@ -36,7 +36,7 @@ fn a_created_creature_has_its_templates_appearance_and_items() {
     assert_eq!(o.equipped.keys().copied().collect::<Vec<_>>(), [4, 6]);
     assert_eq!(w.get(o.equipped[&4]).unwrap().resref, "robe");
     assert_eq!(o.inventory.len(), 1);
-    let i = w.get(o.inventory[0]).unwrap().item.as_ref().unwrap();
+    let i = w.item(o.inventory[0]).unwrap();
     assert_eq!((i.stack, i.droppable), (4, true));
 }
 

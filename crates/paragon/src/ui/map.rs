@@ -579,14 +579,14 @@ fn pins(
         }
     }
     for &id in &ids {
-        let (Some(o), Some(place)) = (w.get(id), w.place(id)) else {
+        let (Some(_), Some(place)) = (w.get(id), w.place(id)) else {
             continue;
         };
         // The map note list (`CCWayPoint::UpdateMapNoteList` 0x007C4370).
         if !paragon_core::gui::panels::map::update_map_note_list(w, id) {
             continue;
         }
-        let Some(note) = crate::ui::fog::map_note_of(o) else {
+        let Some(note) = crate::ui::fog::map_note_of(w.waypoint(id)) else {
             continue;
         };
         // The Icon column of waypointtypes (table 106); a type with none draws nothing.

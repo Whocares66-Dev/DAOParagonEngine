@@ -130,12 +130,11 @@ fn a_release_drops_the_cuts_worn_set() {
         ("no saved look", None),
     ] {
         if let Some(worn) = worn {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cut_worn = Some(worn);
+            w.creature_data_mut(c).cut_worn = Some(worn);
         }
         let before = w.object_records(c).unwrap();
         let_go(&mut w, &release);
-        let o = w.get(c).unwrap();
-        assert_eq!(crate::test_support::creature_data(o).cut_worn, None, "{case}");
+        assert_eq!(w.creature_data(c).cut_worn, None, "{case}");
         if worn.is_none() {
             assert_eq!(w.object_records(c).unwrap(), before, "{case}: nothing changes");
         }
@@ -200,8 +199,7 @@ fn a_release_hands_an_ambient_creature_back_and_pauses_the_rest() {
 #[test]
 fn a_released_participant_is_released_inside_the_call() {
     let (mut w, c) = world_with(ObjectType::Creature, "c", Vec3::ZERO);
-    let o = w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(o).cut_worn = Some(1);
+    w.creature_data_mut(c).cut_worn = Some(1);
     w.script_state_mut(c)
         .unwrap()
         .locals
@@ -216,7 +214,7 @@ fn a_released_participant_is_released_inside_the_call() {
     );
     assert_eq!(w.release_shown.len(), 1, "its animation handed to the host");
     assert!(w.spawn_dead_pending.is_empty(), "no spawn-dead read left for later");
-    assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).cut_worn, None);
+    assert_eq!(w.creature_data(c).cut_worn, None);
 }
 
 /// When AMBIENT_CONTINUE is sent to a creature, the conversation shall immediately deliver one event 1026 to it, from it,

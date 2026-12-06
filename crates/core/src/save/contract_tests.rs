@@ -186,11 +186,14 @@ pub(crate) fn standing(w: &mut World, area: u32, x: f32) -> u32 {
 /// A sphere area of effect of radius 2 at the origin of `area`.
 pub(super) fn sphere(w: &mut World, area: u32) -> u32 {
     let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
-    w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-        shape: b'S',
-        radius: 2.0,
-        ..Default::default()
-    });
+    w.insert_part(
+        aoe,
+        crate::game::combat::aoe::AoeData {
+            shape: b'S',
+            radius: 2.0,
+            ..Default::default()
+        },
+    );
     aoe
 }
 

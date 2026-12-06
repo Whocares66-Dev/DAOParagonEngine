@@ -146,7 +146,7 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     functions(&mut w, &masked(Some(ITEMS_MASK)), None).on_model_ready(p, false);
     assert_eq!(
-        seen(&w, p).placeable.as_ref().unwrap().collision_mask(),
+        w.placeable(p).unwrap().collision_mask(),
         Some(STAMPING_MASK),
         "the first mask kept"
     );
@@ -155,7 +155,7 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
     w.add_object(bare, area, Entry::Arrival);
     functions(&mut w, &masked(None), None).on_model_ready(bare, false);
     assert_eq!(cell_under(&w, area).0, LEVEL_KIND, "no model: never stamped");
-    assert_eq!(seen(&w, bare).placeable.as_ref().unwrap().collision_mask(), None);
+    assert_eq!(w.placeable(bare).unwrap().collision_mask(), None);
 }
 
 /// When a placeable of a type removed when dead has its health set below 1, the placeable shall immediately lift its
@@ -204,11 +204,11 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
     for (case, health, removed, lost) in cases {
         let (mut w, p) = made();
         match health {
-            Some(h) => object(&mut w, p).placeable.as_mut().unwrap().durability.health = h,
+            Some(h) => w.placeable_mut(p).unwrap().durability.health = h,
             // No health given: the constructor's 0.
-            None => object(&mut w, p).placeable.as_mut().unwrap().durability.health = 0,
+            None => w.placeable_mut(p).unwrap().durability.health = 0,
         }
-        assert_eq!(patch_lost_dead(seen(&w, p), || removed), lost, "{case}");
+        assert_eq!(patch_lost_dead(w.placeable(p), || removed), lost, "{case}");
     }
 }
 
@@ -224,11 +224,10 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     let loaded = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, PATCHED_AT);
     w.model_state_mut(loaded).unwrap().appearance = 1;
-    let o = object(&mut w, loaded);
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(loaded) {
         h.durability.health = 5;
     }
-    o.placeable.as_mut().unwrap().load(SHUT_STATE);
+    w.placeable_mut(loaded).unwrap().load(SHUT_STATE);
     functions(
         &mut w,
         &Masked {
@@ -240,7 +239,7 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
     .set_placeable_current_health(loaded, 0);
     assert_eq!(cell_under(&w, area).0, SHUT_KIND, "the load lifts nothing");
     assert_eq!(
-        seen(&w, loaded).placeable.as_ref().unwrap().durability.health,
+        w.placeable(loaded).unwrap().durability.health,
         0,
         "the health is stored"
     );
@@ -263,11 +262,7 @@ fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
     words(&mut w, trap).load(PATCHLESS_STATE);
     w.for_script_set_trap_detected(trap, 1, false);
     assert_eq!(cell_under(&w, area).1, 2, "a state with no patch counts nothing");
-    assert_eq!(
-        seen(&w, trap).placeable.as_ref().unwrap().trap_detected(),
-        1,
-        "the value is kept"
-    );
+    assert_eq!(w.placeable(trap).unwrap().trap_detected(), 1, "the value is kept");
     // Through the script command, the count held within 0 to 3.
     let (mut w, p, _) = stage(CHEST, CLOSED);
     on_grid(&mut w, p, false, false);
@@ -366,7 +361,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
         assert_eq!(
             covers(
                 Some(&Patches),
-                seen(&w, p),
+                w.placeable(p),
                 w.place(p).unwrap(),
                 w.model_state(p).unwrap(),
                 Vec2::new(10.0, 10.0) + case.offset
@@ -381,7 +376,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     assert!(
         !covers(
             Some(&Patches),
-            seen(&w, p),
+            w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),
             Vec2::new(10.0, 10.0) + FAR_END
@@ -391,7 +386,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     assert!(
         !covers(
             None,
-            seen(&w, p),
+            w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),
             Vec2::new(10.0, 10.0)
@@ -403,7 +398,7 @@ fn a_patch_covers_its_cells_and_margin_turned_with_the_placeable() {
     assert!(
         covers(
             Some(&Patches),
-            seen(&w, p),
+            w.placeable(p),
             w.place(p).unwrap(),
             w.model_state(p).unwrap(),
             Vec2::new(10.0, 10.0) + FAR_END

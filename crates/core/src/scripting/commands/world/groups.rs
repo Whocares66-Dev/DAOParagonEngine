@@ -239,18 +239,10 @@ mod tests {
     fn setgroupid_0x0065bb00_a_change_runs_on_group_changed() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_HOSTILE)]);
-        assert!(
-            crate::test_support::creature_data(w.get(other).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(w.creature_data(other).hostility.is_hostile);
         assert_eq!(pending_of(&w, other), [me]);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
-        assert!(
-            !crate::test_support::creature_data(w.get(other).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(!w.creature_data(other).hostility.is_hostile);
     }
 
     /// `CCCreature::ForScript_SetGroupId` (0x006B8450) returns for the group held (`CMP`/`JZ` at 0x006B845A): no
@@ -259,20 +251,12 @@ mod tests {
     fn setgroupid_0x0065bb00_the_group_held_changes_nothing() {
         let (mut w, me, other) = hostility_fixture(GROUP_FRIENDLY);
         call(&mut w, other, SET_GROUP_ID, &[O(other), I(GROUP_FRIENDLY)]);
-        assert!(
-            !crate::test_support::creature_data(w.get(other).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(!w.creature_data(other).hostility.is_hostile);
         assert!(pending_of(&w, other).is_empty());
         assert!(pending_of(&w, me).is_empty());
         let fresh = w.add(ObjectType::Creature, "f", "f", w.module(), Vec3::ZERO);
         call(&mut w, fresh, SET_GROUP_ID, &[O(fresh), I(-1)]);
-        assert!(
-            !crate::test_support::creature_data(w.get(fresh).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(!w.creature_data(fresh).hostility.is_hostile);
         assert_eq!(call(&mut w, fresh, GET_GROUP_ID, &[O(fresh)]), [I(-1)]);
     }
 
@@ -282,9 +266,7 @@ mod tests {
         let (mut w, me, _) = hostility_fixture(GROUP_FRIENDLY);
         let area = w.place(me).unwrap().area;
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
-            .perception
-            .insert(p);
+        w.creature_data_mut(me).perception.insert(p);
         for g in [GROUP_HOSTILE, GROUP_HOSTILE] {
             call(&mut w, me, SET_GROUP_ID, &[O(p), I(g)]);
             assert_eq!(call(&mut w, me, GET_GROUP_ID, &[O(p)]), [I(g)]);
@@ -404,11 +386,7 @@ mod tests {
         assert!(pending_of(&w, me).is_empty());
         assert!(pending_of(&w, other).is_empty());
         for id in [me, other] {
-            assert!(
-                !crate::test_support::creature_data(w.get(id).unwrap())
-                    .hostility
-                    .is_hostile
-            );
+            assert!(!w.creature_data(id).hostility.is_hostile);
         }
     }
 

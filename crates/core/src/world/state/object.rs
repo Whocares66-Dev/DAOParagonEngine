@@ -1,12 +1,12 @@
 //! `CCObject`, the base of every placed object: [`Object`], its kinds, and the methods asked of one object.
 
-use crate::game::commands::Location;
 use crate::scripting::value::OBJECT_INVALID;
 use crate::world::World;
 use crate::world::state::effect_pictures::ActivityChange;
 use crate::world::state::record;
 use std::hash::Hash;
 
+pub mod kind_parts;
 pub mod model_state;
 pub mod place;
 pub mod saved;
@@ -90,11 +90,11 @@ impl ObjectType {
 
 /// One of the game's objects.
 ///
-/// Each class's own part (a creature's [`Self::creature`], a placeable's, a trigger's, a sound's, a waypoint's, a store's,
-/// an area of effect's) is an `Option` the object table's constructor makes `Some` for an object of that class and `None`
-/// for every other: an object holds its own class's part and no other's. A reader asks the class by asking for the part
-/// ([`Self::creature_data`], `World::creature`, as `CServerExoAppInternal::GetCreatureById` 0x005D58C0 answers null for an
-/// object of another class), so the compiler holds every reader to the answer it gives an object of another class.
+/// Each class's own part (a creature's, an item's, a projectile's, a store's, an area of effect's, a placeable's, a
+/// trigger's, a sound's, a waypoint's) is a component of the object's entity of its own, on an object of that class and
+/// no other ([`kind_parts`]): a reader asks the class by asking for the part (`World::creature`, `World::placeable`,
+/// ...), as `CServerExoAppInternal::GetCreatureById` 0x005D58C0 answers null for an object of another class, so the
+/// compiler holds every reader to the answer it gives an object of another class.
 ///
 /// One component of the object's entity, beside its [`ObjectId`](crate::world::state::object_table::ObjectId) and
 /// [`Kind`](crate::world::state::object_table::Kind): its groups leave it as components of their own as their areas
@@ -120,29 +120,6 @@ pub struct Object {
     /// An area's area list, the campaign's group of areas it is built with (`World::by_tag`); empty
     /// for none known and for every other object.
     pub list: String,
-    /// Where it roams about and how far.
-    pub roam: Option<Location>,
-    pub roam_radius: f32,
-    /// A creature's own fields (`CCCreature`'s): its threat table, cooldowns, perception list, tactics and heartbeat
-    /// (combat.rs, party.rs). Some exactly for an object made as a creature; read it through [`Self::creature_data`] or
-    /// `World::creature`.
-    pub creature: Option<crate::game::combat::CreatureData>,
-    /// An item's own values (items.rs); none for any other object.
-    pub item: Option<crate::game::items::ItemData>,
-    /// A projectile's own values (effects.rs); none for any other object.
-    pub projectile: Option<crate::game::effects::projectiles::Projectile>,
-    /// A store's own values (store.rs); none for any other object.
-    pub store: Option<crate::game::store::Store>,
-    /// An area of effect's own values (aoe.rs); none for any other object.
-    pub aoe: Option<crate::game::combat::aoe::AoeData>,
-    /// A placeable's state machine ([`crate::world::objects::placeable`]); none for any other object.
-    pub placeable: Option<crate::world::objects::placeable::Placeable>,
-    /// A trigger's own fields ([`crate::world::objects::trigger`]); none for any other object.
-    pub trigger: Option<crate::world::objects::trigger::Trigger>,
-    /// A sound object's own flags ([`crate::world::objects::sound`]); none for any other object.
-    pub sound: Option<crate::world::objects::sound::Sound>,
-    /// A waypoint's own fields ([`crate::world::objects::waypoint`]); none for any other object.
-    pub waypoint: Option<crate::world::objects::waypoint::Waypoint>,
     /// Its name (`CCObject` +0xD4, a `LocString`): what its template's LocName, SetLocName or SetName gave it.
     pub name: TlkString,
     /// Its own conversation.
@@ -294,77 +271,24 @@ crate::record! { Purse {
 } }
 
 impl Object {
-    /// The object's records, each by its name and as its fields' view ([`record::view`]): what the remote control
+    /// The object's own records, each by its name and as its fields' view ([`record::view`]): what the remote control
     /// prints, with its standing's ([`Standing::records`](crate::world::state::standing::Standing::records)), its
-    /// activity's ([`Activity::records`](crate::world::state::activity::Activity::records)) and its model state's
-    /// ([`ModelState::records`](crate::world::state::object::model_state::ModelState::records)).
+    /// activity's ([`Activity::records`](crate::world::state::activity::Activity::records)), its model state's
+    /// ([`ModelState::records`](crate::world::state::object::model_state::ModelState::records)) and its kind part's
+    /// (`World::kind_part_records`).
     pub fn records(&self) -> Vec<(&'static str, record::Value)> {
         use record::{Value::Record as R, view};
-        [
+        vec![
             ("name", record::Value::Tlk(self.name.clone())),
             ("dialog", R(view(&self.dialog))),
         ]
-        .into_iter()
-        .chain(
-            self.placeable
-                .as_ref()
-                .map(|p| ("placeable", record::Value::Record(p.records()))),
-        )
-        .chain(
-            self.creature_data()
-                .map(|c| ("creature", record::Value::Record(c.records()))),
-        )
-        .chain(
-            self.trigger
-                .as_ref()
-                .map(|t| ("trigger", record::Value::Record(t.records()))),
-        )
-        .chain(self.sound.as_ref().map(|s| ("sound", R(view(s)))))
-        .chain(
-            self.waypoint
-                .as_ref()
-                .map(|w| ("waypoint", record::Value::Record(w.records()))),
-        )
-        .collect()
     }
 
-    /// The first-entry record of an object whose class has one: a creature's, a placeable's or a trigger's; none for any
-    /// other (their add-to-area, slot +0xF8, is the class's own: `CCCreature::SetLocation` 0x006B6BC0,
-    /// `CCPlaceable::SetLocation` 0x00750B10, `CCTrigger::SetLocation` 0x0079B6B0).
-    pub fn lifecycle(&self) -> Option<&Lifecycle> {
-        match self.kind {
-            ObjectType::Creature => self.creature_data().map(|c| &c.lifecycle),
-            ObjectType::Placeable => self.placeable.as_ref().map(|p| &p.lifecycle),
-            ObjectType::Trigger => self.trigger.as_ref().map(|t| &t.lifecycle),
-            _ => None,
-        }
-    }
-
-    /// A creature's own fields, where the object is one (`CCCreature`'s); none for any other class.
-    pub fn creature_data(&self) -> Option<&crate::game::combat::CreatureData> {
-        self.creature.as_ref()
-    }
-
-    /// [`Self::creature_data`], to change it.
-    pub fn creature_data_mut(&mut self) -> Option<&mut crate::game::combat::CreatureData> {
-        self.creature.as_mut()
-    }
-
-    /// [`Self::lifecycle`], to change it.
-    pub fn lifecycle_mut(&mut self) -> Option<&mut Lifecycle> {
-        match self.kind {
-            ObjectType::Creature => self.creature_data_mut().map(|c| &mut c.lifecycle),
-            ObjectType::Placeable => self.placeable.as_mut().map(|p| &mut p.lifecycle),
-            ObjectType::Trigger => self.trigger.as_mut().map(|t| &mut t.lifecycle),
-            _ => None,
-        }
-    }
-
-    /// One field of the object's records stored by its path, `record.field` ([`record::set`]): the remote control's
+    /// One field of the object's own records stored by its path, `record.field` ([`record::set`]): the remote control's
     /// setter, and the lists that still name an object's fields by a string (a template's, an area instance's, a save's),
     /// whose walk family 5's declarations take over; those go through
-    /// [`World::set_object_field`](crate::world::World::set_object_field), which reaches the standing's records too.
-    /// False, with nothing stored, for a path no record of the object has.
+    /// [`World::set_object_field`](crate::world::World::set_object_field), which reaches the standing's and the kind
+    /// part's records too. False, with nothing stored, for a path no record of the object has.
     pub fn set_field(&mut self, path: &str, value: record::Value) -> bool {
         let Some((name, rest)) = path.split_once('.') else {
             return false;
@@ -372,32 +296,17 @@ impl Object {
         match name {
             "name" => self.name.set(rest, value),
             "dialog" => record::set(&mut self.dialog, rest, value),
-            // A creature's records: nothing for an object that is not one, as `GetCreatureById` answers for it.
-            "creature" => self.creature_data_mut().is_some_and(|c| c.set_field(rest, value)),
-            // A placeable's records: nothing for an object that is not one, as `GetPlaceableById` answers for it.
-            "placeable" => self.placeable.as_mut().is_some_and(|p| p.set_field(rest, value)),
-            // A trigger's records: nothing for an object that is not one.
-            "trigger" => self.trigger.as_mut().is_some_and(|t| t.set_field(rest, value)),
-            // A sound object's flags: nothing for an object that is not one.
-            "sound" => self.sound.as_mut().is_some_and(|s| record::set(s, rest, value)),
-            // A waypoint's records: nothing for an object that is not one.
-            "waypoint" => self.waypoint.as_mut().is_some_and(|w| w.set_field(rest, value)),
             _ => false,
         }
     }
 
-    /// The value of a field of the object's records by its path, as [`Self::set_field`] names it; none for a path no
-    /// record of the object has.
+    /// The value of a field of the object's own records by its path, as [`Self::set_field`] names it; none for a path
+    /// no record of the object has.
     pub fn field(&self, path: &str) -> Option<record::Value> {
         let (name, rest) = path.split_once('.')?;
         match name {
             "name" => self.name.get(rest),
             "dialog" => record::get(&self.dialog, rest),
-            "creature" => self.creature_data()?.field(rest),
-            "placeable" => self.placeable.as_ref()?.field(rest),
-            "trigger" => self.trigger.as_ref()?.field(rest),
-            "sound" => record::get(self.sound.as_ref()?, rest),
-            "waypoint" => self.waypoint.as_ref()?.field(rest),
             _ => None,
         }
     }

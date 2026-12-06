@@ -220,7 +220,7 @@ mod lod_state_tests {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
         w.model_levels.insert(c, level);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         c
@@ -322,7 +322,7 @@ mod lod_state_tests {
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.set_dead_for_test(c, false);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         crate::rendering::lod_band::set_band(&mut w, c, Some(3));

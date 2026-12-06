@@ -168,8 +168,8 @@ pub fn update_execute_effect(world: &mut World, creature: u32) -> bool {
 /// `CCObject::IsAnimationLooping` (0x00695390) of an object in the world, with the tables `data`: [`animation_loops`](crate::game::effects::animation::animation_loops)'s
 /// rule, for a caller that holds the world only to read it.
 pub fn object_animation_loops(world: &World, data: &dyn Data, object: u32, row: i32) -> bool {
-    let model = world.get(object).zip(world.model_state(object)).and_then(|(o, m)| {
-        let gender = crate::world::creature::appearance::gender(o);
+    let model = world.get(object).zip(world.model_state(object)).and_then(|(_, m)| {
+        let gender = crate::world::creature::appearance::gender(world.creature(object));
         data.clip_loops(m.appearance, gender, row)
     });
     crate::animation::is_animation_looping(data, row, model)
@@ -279,7 +279,7 @@ pub(super) fn animate_effect(world: &mut World, tables: Option<&dyn Data>, targe
     {
         return false;
     }
-    let gender = crate::world::creature::appearance::gender(o);
+    let gender = crate::world::creature::appearance::gender(world.creature(target));
     // The clip's length in whole milliseconds, as `CCObject::AnimationLength` (0x00694E50) answers it.
     let clip_ms = tables
         .zip(world.model_state(target))

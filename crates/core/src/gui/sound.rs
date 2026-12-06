@@ -128,7 +128,7 @@ impl crate::world::World {
         if self.place(id)?.area != area {
             return None;
         }
-        self.get_mut(id).and_then(|o| o.sound.as_mut())
+        self.sound_mut(id)
     }
 }
 
@@ -151,14 +151,13 @@ mod tests {
 
     /// A sound object's flags, (Active, playing).
     fn flags(world: &crate::world::World, o: u32) -> (bool, bool) {
-        let s = world.get(o).unwrap().sound.as_ref().expect("a sound object");
+        let s = world.sound(o).expect("a sound object");
         (s.active, s.playing)
     }
 
     /// A sound object's flags set as a script or a load leaves them.
     fn set_flags(world: &mut crate::world::World, o: u32, active: bool, playing: bool) {
-        *world.get_mut(o).unwrap().sound.as_mut().expect("a sound object") =
-            crate::world::objects::sound::Sound { active, playing };
+        *world.sound_mut(o).expect("a sound object") = crate::world::objects::sound::Sound { active, playing };
     }
 
     fn play_sound_object() -> Op {
@@ -248,7 +247,7 @@ mod tests {
         run_script(&mut world, ops).unwrap();
         assert!(world.told::<SoundRequest>().is_empty());
         for o in [creature, placeable, trigger, area, module] {
-            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
+            assert!(world.sound(o).is_none(), "{o}: no sound object's flags");
         }
     }
 
@@ -645,7 +644,7 @@ mod tests {
         run_script(&mut world, ops).unwrap();
         assert!(world.told::<SoundRequest>().is_empty());
         for o in [creature, placeable, trigger, area, module] {
-            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
+            assert!(world.sound(o).is_none(), "{o}: no sound object's flags");
         }
     }
 

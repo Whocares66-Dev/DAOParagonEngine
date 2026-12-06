@@ -230,9 +230,7 @@ pub(crate) fn result_heard(s: &mut Stage, attacker: u32) -> i32 {
 
 /// The attacker's two hands' records.
 pub(crate) fn hands(s: &Stage, attacker: u32) -> [Hand; 2] {
-    crate::test_support::creature_data(s.w.get(attacker).unwrap())
-        .attack
-        .hands
+    s.w.creature_data(attacker).attack.hands
 }
 
 // The melee rings': the test install of appearance rows and meleering tables, the ring's numbers, claims, refreshes
@@ -507,9 +505,7 @@ pub(crate) fn refresh_open(world: &mut World, owner: u32) {
 
 /// `owner` perceives exactly `ids`.
 pub(crate) fn perceive(world: &mut World, owner: u32, ids: &[u32]) {
-    crate::test_support::creature_data_mut(world.get_mut(owner).unwrap())
-        .perception
-        .replace(ids.iter().copied());
+    world.creature_data_mut(owner).perception.replace(ids.iter().copied());
 }
 
 /// The bodies GetCreaturesInMeleeRing lists on place `p` of `owner`'s ring `ring` (the owner facing +Y).
@@ -797,11 +793,14 @@ pub(crate) fn creature_at(w: &mut World, area: u32, x: f32) -> u32 {
 pub(crate) fn sphere_at(w: &mut World, area: u32, x: f32, radius: f32) -> u32 {
     let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::new(x, 0.0, 0.0));
     w.script_state_mut(aoe).unwrap().script = "plate".into();
-    w.get_mut(aoe).unwrap().aoe = Some(AoeData {
-        shape: b'S',
-        radius,
-        ..AoeData::default()
-    });
+    w.insert_part(
+        aoe,
+        AoeData {
+            shape: b'S',
+            radius,
+            ..AoeData::default()
+        },
+    );
     aoe
 }
 
@@ -817,7 +816,7 @@ pub(crate) fn rectangle_at(w: &mut World, area: u32, x: f32) -> u32 {
         ..AoeData::default()
     };
     a.place_corners(at, 0.0);
-    w.get_mut(aoe).unwrap().aoe = Some(a);
+    w.insert_part(aoe, a);
     aoe
 }
 
@@ -830,20 +829,17 @@ pub(crate) fn list_on(w: &mut World, c: u32, aoe: u32) {
 
 /// `c`'s regions (+0xBA8), in their order; an object of another class has none.
 pub(crate) fn regions(w: &World, c: u32) -> Vec<u32> {
-    w.get(c)
-        .unwrap()
-        .creature_data()
-        .map_or_else(Vec::new, |c| c.regions.clone())
+    w.creature(c).map_or_else(Vec::new, |c| c.regions.clone())
 }
 
 /// The area effect's own record.
 pub(crate) fn record(w: &World, aoe: u32) -> &AoeData {
-    w.get(aoe).unwrap().aoe.as_ref().unwrap()
+    w.aoe(aoe).unwrap()
 }
 
 /// The area effect's own record, to change.
 pub(crate) fn record_mut(w: &mut World, aoe: u32) -> &mut AoeData {
-    w.get_mut(aoe).unwrap().aoe.as_mut().unwrap()
+    w.aoe_mut(aoe).unwrap()
 }
 
 /// Every event queued, taken in order: (to whom, the event).

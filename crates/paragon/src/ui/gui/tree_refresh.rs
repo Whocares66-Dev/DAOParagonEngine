@@ -399,7 +399,7 @@ pub(super) fn refresh_tree(
     let mut view = |id: u32| -> Option<Member> {
         let o = w.get(id)?;
         // A member is a creature: its own fields.
-        let c = o.creature_data()?;
+        let c = w.creature(id)?;
         let mut attributes = std::collections::HashMap::new();
         let mut bases = std::collections::HashMap::new();
         // Every property the creature has, and the two bars (7 health, 8 mana or stamina).
@@ -454,7 +454,7 @@ pub(super) fn refresh_tree(
                     paragon_core::gui::views::race_name(name, |strref| talks.string(strref)) // CALL 0x006A7D74 (CCCreature::SetRacialType)
                 })
                 .clone(),
-            gender: paragon_core::world::creature::appearance::gender(o),
+            gender: paragon_core::world::creature::appearance::gender(Some(c)),
             // `[[+0xC60]] == 1` (CCCombatData's state) as the floaty layer reads `IsInCombat` (floaty.rs): `combat_state` 1.
             // The token `InCombat` is the attribute at +0x624 (`CCCreature::InitMembers` 0x006B4DB4, named at 0x006B5297), which `SetCombatState`
             // (0x006AE0A0) sets to `state == 1` (0x006AE0D7 to 0x006AE0E9) with the state's own write.
@@ -704,12 +704,7 @@ pub(super) fn refresh_tree(
         .iter()
         .chain(tree.container.iter().flat_map(|c| &c.items))
         .chain(tree.store.iter().flat_map(|s| &s.items))
-        .filter(|e| {
-            e.newly_acquired
-                && w.get(e.id)
-                    .and_then(|o| o.item.as_ref())
-                    .is_some_and(|i| !i.newly_acquired)
-        })
+        .filter(|e| e.newly_acquired && w.item(e.id).is_some_and(|i| !i.newly_acquired))
         .cloned()
         .collect();
     Refreshed {

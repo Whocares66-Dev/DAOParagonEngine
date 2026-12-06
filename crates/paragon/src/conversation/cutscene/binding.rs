@@ -106,12 +106,12 @@ pub(super) fn bind(
             // The mapped creature (+0x1C0), which alone has a model holder (`GetEntity` 0x007CF410) and a look: a placeable's
             // actor has its model only (+0x154).
             let mapped = pair.creature == Some(object);
-            if let Some(o) = world.get_mut(object) {
-                // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29, for a mapped creature:
-                // 0x007E3BD4..0x007E3BF8; CreatureData::cut_worn).
-                if mapped && let Some(c) = o.creature_data_mut() {
-                    c.cut_worn = Some(i32::from(actor.inventory));
-                }
+            // What this actor keeps on of the look it was bound in (Actor::Bind, at 0x007E3C29, for a mapped creature:
+            // 0x007E3BD4..0x007E3BF8; CreatureData::cut_worn).
+            if mapped && let Some(c) = world.creature_mut(object) {
+                c.cut_worn = Some(i32::from(actor.inventory));
+            }
+            if let Some(o) = world.get(object) {
                 // BindObjectToActor (0x007E30B0, the caller of ApplyHenchmanActions): core's rule.
                 if rules::player::bind_object_to_actor_takes_henchman(
                     playing.henchman,
@@ -697,12 +697,15 @@ mod tests {
                 area,
                 Vec3::ZERO.core(),
             );
-            world.get_mut(aoe).unwrap().aoe = Some(paragon_core::game::combat::aoe::AoeData {
-                shape: b'S',
-                radius: 3.0,
-                owner: creature,
-                ..Default::default()
-            });
+            world.insert_part(
+                aoe,
+                paragon_core::game::combat::aoe::AoeData {
+                    shape: b'S',
+                    radius: 3.0,
+                    owner: creature,
+                    ..Default::default()
+                },
+            );
             if moved {
                 world.place_mut(creature).unwrap().position = Vec3::new(30.0, 0.0, 0.0).core();
             }
@@ -1656,10 +1659,7 @@ mod tests {
         assert_eq!(playing.actors[0].object, Some(chest));
         let w = crate::scripting::rules::rules(&world);
         assert_eq!(w.model_state(chest).unwrap().unavailable_levels, 0);
-        assert!(
-            w.get(chest).unwrap().creature_data().is_none(),
-            "a placeable has no look to keep"
-        );
+        assert!(w.creature(chest).is_none(), "a placeable has no look to keep");
     }
 
     /// `EC::Cutscene::Actor::Bind` (0x007E36B0, 0x007E3BD4..0x007E3C29): a mapped creature's look is cleared of the slots the
@@ -1672,8 +1672,8 @@ mod tests {
             0,
             false,
         );
-        let o = crate::scripting::rules::rules(&world).get(guard).unwrap();
-        assert_eq!(o.creature_data().unwrap().cut_worn, Some(0x37));
+        let c = crate::scripting::rules::rules(&world).creature(guard).unwrap();
+        assert_eq!(c.cut_worn, Some(0x37));
     }
 
     /// `EC::Cutscene::Actor::Bind` (0x007E36B0): a mapping tag that resolves to an object neither creature nor placeable leaves

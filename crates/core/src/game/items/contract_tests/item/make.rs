@@ -547,7 +547,7 @@ fn a_placeable_loaded_from_its_template_holds_the_templates_items() {
     let held = b.w.holdings(chest).unwrap().inventory.clone();
     assert_eq!(held.len(), 2, "the entry whose item is not there is skipped");
     let first = b.w.get(held[0]).unwrap();
-    let i = first.item.as_ref().unwrap();
+    let i = b.w.item(held[0]).unwrap();
     assert_eq!(
         (&*first.resref, i.stack, i.droppable, i.owner),
         ("sword", 3, true, chest)
@@ -710,7 +710,7 @@ fn a_store_stocks_its_templates_entries_as_an_item_list_does() {
     let w = &b.w;
     let held = w.holdings(store).unwrap().inventory.clone();
     assert_eq!(held.len(), 1);
-    let i = w.get(held[0]).unwrap().item.as_ref().unwrap();
+    let i = w.item(held[0]).unwrap();
     let got = Held {
         stack: i.stack,
         droppable: i.droppable,

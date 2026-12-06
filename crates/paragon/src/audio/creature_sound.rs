@@ -197,9 +197,9 @@ fn surface_byte(grid: Option<&paragon_core::ai::pathfinding::grid::WalkGrid>, at
 /// such object and for an object that is no creature.
 fn materials(data: &InstallData, world: &paragon_core::world::World, id: u32) -> Option<Materials> {
     world
-        .get(id)
+        .creature(id)
         .zip(world.model_state(id))
-        .and_then(|(o, m)| set_sound_materials(data, o, m))
+        .and_then(|(c, m)| set_sound_materials(data, c, m))
 }
 
 /// Plays an event once at a place, picking one wave of each of its parts. `at` is the game's
@@ -873,9 +873,7 @@ fn clip_rules(world: &World, mut events: MessageReader<ClipSound>, creatures: Qu
             // `CCCreature::SwingIsMainHand` (0x0069E690), as `PlayAnimationEventSound` (0x006B6290) asks it of the event.
             let left = !paragon_core::game::combat::attack::swing::swing_is_main_hand(&ev.text);
             let hit = match (&materials, ev.id) {
-                (Some(m), 1 | 7) => w
-                    .get(id)
-                    .and_then(|attacker| sound_tables::hit(&data, w, attacker, m, ev.id, &ev.text, left)),
+                (Some(m), 1 | 7) => sound_tables::hit(&data, w, id, m, ev.id, &ev.text, left),
                 _ => None,
             };
             Some(ClipRules {

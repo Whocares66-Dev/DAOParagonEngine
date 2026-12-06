@@ -14,7 +14,7 @@ fn owned() -> (World, u32, u32, u32) {
     let (mut w, area) = scan_world();
     let owner = creature_at(&mut w, area, 4.0);
     let aoe = sphere_at(&mut w, area, 0.0, 1.0);
-    let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+    let a = w.aoe_mut(aoe).unwrap();
     a.owner = owner;
     a.heartbeat_pending = false;
     (w, area, owner, aoe)
@@ -33,7 +33,7 @@ fn update(w: &mut World, aoe: u32, ms: f32) -> (bool, Vec<String>) {
 #[test]
 fn an_area_effects_first_update_runs_its_one_heartbeat() {
     let (mut w, _, owner, aoe) = owned();
-    let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+    let a = w.aoe_mut(aoe).unwrap();
     (a.heartbeat_pending, a.creator, a.ability) = (true, owner, ABILITY);
     let mut beats = Vec::new();
     for _ in 0..3 {
@@ -117,7 +117,7 @@ fn a_temporary_area_effect_counts_its_time_down_then_asks_its_destroy() {
         let asked = asked_is == DestroyAsked;
         let (mut w, _, _, aoe) = owned();
         w.clock_mut().now = 5.0;
-        let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+        let a = w.aoe_mut(aoe).unwrap();
         (a.duration_type, a.duration_ms) = (kind, left);
         assert_eq!(update(&mut w, aoe, 30.0).0, on, "{case}");
         assert_eq!(record(&w, aoe).duration_ms, after, "{case}");
@@ -139,7 +139,7 @@ fn a_used_up_area_effect_is_placed_and_beats_before_it_ends() {
     let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let owner = creature_at(&mut w, area, 4.0);
     let aoe = sphere_at(&mut w, other, 0.0, 1.0);
-    let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+    let a = w.aoe_mut(aoe).unwrap();
     (a.owner, a.linked, a.creator) = (owner, true, owner);
     (a.duration_type, a.duration_ms) = (DURATION_TEMPORARY, 0);
     let (on, log) = update(&mut w, aoe, 16.0);
@@ -178,7 +178,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
     ] {
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
@@ -214,11 +214,7 @@ fn an_area_effects_effect_removed_asks_its_destroy() {
         if let Some(p) = w.effects(plate).filter(|_| !matches!(ending, Ending::Handler)) {
             assert!(p.iter().all(|e| e.invalid), "{ending:?}: off its holder");
         }
-        assert_eq!(
-            w.get(aoe).map(|o| o.aoe.as_ref().unwrap().effect),
-            Some(-1),
-            "{ending:?}: only asked"
-        );
+        assert_eq!(w.aoe(aoe).map(|a| a.effect), Some(-1), "{ending:?}: only asked");
         frame(&mut w, 16);
         assert!(w.get(aoe).is_none(), "{ending:?}: gone at the next update");
     }
@@ -263,7 +259,7 @@ fn an_effects_removal_naming_no_area_effect_destroys_nothing() {
 fn a_kept_effect_applied_again_makes_a_new_area_effect() {
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, Vec3::ZERO);
-    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(plate) {
         h.durability.health = 1;
     }
     apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
@@ -345,14 +341,13 @@ fn the_destroy_event_removes_a_standing_effect_before_the_area_effect() {
         };
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         apply_on(&mut w, plate, plate, SPHERE_ROW, DURATION_TEMPORARY, 30.0);
         let aoe = the_aoe(&w).unwrap();
         let held = w.effects(plate).unwrap()[0].id;
-        let o = w.get_mut(aoe).unwrap();
-        let a = o.aoe.as_mut().unwrap();
+        let a = w.aoe_mut(aoe).unwrap();
         match case {
             Destroy::EffectOnOwner => {}
             Destroy::OwnerLacksIt => a.effect = held + 100,
@@ -393,7 +388,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
         // The plate, a creature standing on it and one listed that has walked off with no diff of its own.
         let (mut w, area) = scan_world();
         let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         let on = creature_at(&mut w, area, 0.0);
@@ -433,7 +428,7 @@ fn the_removal_runs_exit_for_each_listed_creature_inside() {
     // Its effect run out: the effect goes first, then the destroy's EXIT at once, the area effect gone.
     let (mut w, area) = scan_world();
     let plate = w.add(ObjectType::Placeable, "pad", "pad", area, xyz(10.0, 10.0, 0.0));
-    if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(plate) {
         h.durability.health = 1;
     }
     let c = joined_at(&mut w, ObjectType::Creature, area, xyz(9.5, 9.5, 0.0));

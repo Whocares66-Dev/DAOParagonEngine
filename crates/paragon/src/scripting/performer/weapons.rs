@@ -227,9 +227,9 @@ pub(in crate::scripting) fn move_weapons(
     let mut ended = Vec::new();
     let w = rules::rules_mut(world);
     for (entity, object, due, over) in reached {
-        if let Some(o) = w.get_mut(object) {
+        if let Some(c) = w.creature_mut(object) {
             for id in due {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(o, id);
+                paragon_core::world::creature::drawn_weapons::equip_animation_event(c, id);
             }
         }
         // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the combat
@@ -271,10 +271,7 @@ pub(in crate::scripting) fn hang_weapons(
     weapons: crate::creature::figure::Figured<&crate::world::level::Weapons>,
 ) {
     for (entity, draws, mut performer, acting) in &mut creatures {
-        let Some(o) = rules
-            .drawn(draws)
-            .and_then(paragon_core::world::state::object::Object::creature_data)
-        else {
+        let Some(o) = rules.drawn_creature(draws) else {
             continue;
         };
         let drawn = (o.combat.main_hand_drawn(), o.combat.off_hand_drawn());
@@ -420,7 +417,7 @@ mod figure_tests {
         {
             let w = rules::rules_mut(app.world_mut());
             for event in [3, 4] {
-                paragon_core::world::creature::drawn_weapons::equip_animation_event(w.get_mut(id).unwrap(), event);
+                paragon_core::world::creature::drawn_weapons::equip_animation_event(w.creature_mut(id).unwrap(), event);
             }
         }
         for _ in 0..5 {
@@ -471,15 +468,7 @@ mod figure_tests {
             }
             hands(&mut app, id, false);
             app.update();
-            let main_hand = |app: &App| {
-                rules::rules(app.world())
-                    .get(id)
-                    .unwrap()
-                    .creature_data()
-                    .unwrap()
-                    .combat
-                    .main_hand_drawn()
-            };
+            let main_hand = |app: &App| rules::rules(app.world()).creature(id).unwrap().combat.main_hand_drawn();
             {
                 let world = app.world_mut();
                 let mut performer = std::mem::replace(
@@ -573,7 +562,7 @@ mod figure_tests {
         };
         let counted = |app: &App| {
             let w = rules::rules(app.world());
-            w.get(id).unwrap().creature_data().unwrap().combat.weapons_drawn()
+            w.creature(id).unwrap().combat.weapons_drawn()
         };
         rules::rules_mut(app.world_mut()).tick(0.4);
         app.update();
@@ -588,12 +577,7 @@ mod figure_tests {
     /// One hand's drawn byte, the other's left as it is.
     fn hand(app: &mut App, id: u32, which: paragon_core::game::combat::combat_data::DrawnHand, drawn: bool) {
         let w = rules::rules_mut(app.world_mut());
-        w.get_mut(id)
-            .unwrap()
-            .creature_data_mut()
-            .unwrap()
-            .combat
-            .set_weapons_drawn(drawn, which);
+        w.creature_mut(id).unwrap().combat.set_weapons_drawn(drawn, which);
     }
 
     /// An app that only hangs the weapons, and a creature in it.

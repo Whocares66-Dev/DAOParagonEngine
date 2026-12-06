@@ -1242,9 +1242,7 @@ fn the_engines_idle_commands_are_queued_silent() {
         assert_eq!((c.kind, c.silent), (SHEATHING, true), "entering combat {fighting}");
     }
     let (mut w, _, c) = owner();
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .combat
-        .set_keeps_weapons_drawn(true);
+    w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
     assert_eq!(
         crate::world::creature::drawn_weapons::recheck_weapons_drawn(&mut w, c, false),
         crate::world::creature::drawn_weapons::Recheck::Queued
@@ -1295,9 +1293,7 @@ fn a_steps_end_runs_command_complete_inside_the_step() {
     w.add_command(c, wait_of(1.0));
     w.add_command(c, wait_of(1.0));
     w.start_next(c, &crate::game::NoTables);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .cast
-        .ability = 9;
+    w.creature_data_mut(c).cast.ability = 9;
     w.take_raised_now();
     w.complete(c, FAILURE);
     assert!(
@@ -1306,10 +1302,7 @@ fn a_steps_end_runs_command_complete_inside_the_step() {
             .any(|(to, e)| *to == c && e.kind == COMMAND_COMPLETE),
         "delivered inside the end"
     );
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).cast,
-        CastRecord::RESET
-    );
+    assert_eq!(w.creature_data(c).cast, CastRecord::RESET);
 }
 
 /// When a clear ends a command, the command's end shall queue its COMMAND_COMPLETE due now, to the owner, run at the
@@ -1519,19 +1512,14 @@ fn every_end_resets_the_creatures_combat_records() {
         let (mut w, _, c) = owner();
         w.add_command(c, CommandData { silent, ..wait_of(1.0) });
         w.start_next(c, &crate::game::NoTables);
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).cast.ability = 9;
-        crate::test_support::creature_data_mut(o).attack.hands = [Hand {
+        w.creature_data_mut(c).cast.ability = 9;
+        w.creature_data_mut(c).attack.hands = [Hand {
             result: 1,
             target: 5,
             effect: 3,
         }; 2];
-        crate::test_support::creature_data_mut(o)
-            .combat
-            .set_attack_duration(1.5);
-        crate::test_support::creature_data_mut(o)
-            .combat
-            .set_aim_loop_duration(0.5);
+        w.creature_data_mut(c).combat.set_attack_duration(1.5);
+        w.creature_data_mut(c).combat.set_aim_loop_duration(0.5);
         match by {
             None => {
                 w.complete(c, SUCCESSFUL);
@@ -1540,14 +1528,9 @@ fn every_end_resets_the_creatures_combat_records() {
             Some(CLEARED) => w.clear_all_commands(c),
             Some(result) => w.complete(c, result),
         }
-        let o = w.get(c).unwrap();
-        assert_eq!(crate::test_support::creature_data(o).cast, CastRecord::RESET, "{case}");
-        assert_eq!(
-            crate::test_support::creature_data(o).attack.hands,
-            [Hand::RESET; 2],
-            "{case}"
-        );
-        for hand in crate::test_support::creature_data(o).attack.hands {
+        assert_eq!(w.creature_data(c).cast, CastRecord::RESET, "{case}");
+        assert_eq!(w.creature_data(c).attack.hands, [Hand::RESET; 2], "{case}");
+        for hand in w.creature_data(c).attack.hands {
             assert_eq!(
                 (hand.result, hand.target, hand.effect),
                 (0, OBJECT_INVALID, -1),
@@ -1556,8 +1539,8 @@ fn every_end_resets_the_creatures_combat_records() {
         }
         assert_eq!(
             (
-                crate::test_support::creature_data(o).combat.attack_duration_ms(),
-                crate::test_support::creature_data(o).combat.aim_loop_ms()
+                w.creature_data(c).combat.attack_duration_ms(),
+                w.creature_data(c).combat.aim_loop_ms()
             ),
             (0, 0),
             "{case}"
@@ -1565,15 +1548,9 @@ fn every_end_resets_the_creatures_combat_records() {
     }
     for kind in handled_types() {
         let (mut w, _, c) = owner();
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .cast
-            .ability = 7;
+        w.creature_data_mut(c).cast.ability = 7;
         w.command_ended(c, &of(kind), SUCCESSFUL, false);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).cast,
-            CastRecord::RESET,
-            "type {kind}"
-        );
+        assert_eq!(w.creature_data(c).cast, CastRecord::RESET, "type {kind}");
     }
 }
 
@@ -1601,9 +1578,7 @@ fn every_end_lets_go_the_loaded_shot() {
 #[test]
 fn every_end_clears_the_root_motion_flags() {
     let (mut w, _, c) = owner();
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .root_motion
-        .run_without_clip();
+    w.creature_data_mut(c).root_motion.run_without_clip();
     failed(
         &mut w,
         c,
@@ -1613,11 +1588,7 @@ fn every_end_clears_the_root_motion_flags() {
         },
         FAILURE,
     );
-    assert!(
-        !crate::test_support::creature_data(w.get(c).unwrap())
-            .root_motion
-            .is_lunging()
-    );
+    assert!(!w.creature_data(c).root_motion.is_lunging());
 }
 
 /// When a creature's command ends, signalled or silent, the command's end shall immediately ask its body to resume its
@@ -1906,9 +1877,8 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
             w.place_mut(c).unwrap().placement.manual = true;
         }
         w.command_ended(c, &of(kind), status, status != CLEARED);
-        let o = w.get(c).unwrap();
         let place = w.place(c).unwrap();
-        let count = Some(crate::test_support::creature_data(o).controller.interaction_count);
+        let count = Some(w.creature_data(c).controller.interaction_count);
         assert_eq!(count, Some(if given_back { 1 } else { before }), "{case}");
         if given_back {
             if kind == FLY {
@@ -1933,12 +1903,7 @@ fn a_flight_effect_or_deathblow_end_gives_the_controller_back() {
     w.start_next(c, &crate::game::NoTables);
     disable_controller_collision(&mut w, c);
     w.clear_all_commands(c);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .controller
-            .interaction_count,
-        1
-    );
+    assert_eq!(w.creature_data(c).controller.interaction_count, 1);
     assert_eq!(w.placement_snaps, [c], "the flight's placement ended with a snap");
 }
 
@@ -1953,9 +1918,8 @@ fn a_flight_or_effect_end_leaves_an_object_that_is_no_creature() {
             w.place_mut(p).unwrap().placement.manual = true;
             running_rate(&mut w, p, c);
             w.command_ended(p, &of(kind), status, false);
-            let o = w.get(p).unwrap();
             let place = w.place(p).unwrap();
-            assert!(o.creature_data().is_none(), "type {kind}, result {status}");
+            assert!(w.creature(p).is_none(), "type {kind}, result {status}");
             assert!(place.placement.manual, "type {kind}, result {status}");
             assert!(w.placement_snaps.is_empty(), "type {kind}, result {status}");
             assert_eq!(rate(&w, p), 1.0, "type {kind}, result {status}");
@@ -2084,7 +2048,7 @@ fn reserved_item(w: &mut World, area: u32, held: Vec<u32>) -> u32 {
         ..Default::default()
     });
     data.reservations = held;
-    w.get_mut(item).unwrap().item = Some(data);
+    w.insert_part(item, data);
     item
 }
 
@@ -2137,14 +2101,10 @@ fn a_failed_item_use_lets_go_the_items_reservation() {
         let a = creature(&mut w, area, 0, Vec3::ZERO);
         let b = creature(&mut w, area, 0, Vec3::ZERO);
         let item = reserved_item(&mut w, area, vec![a, c, b]);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cast.item = item;
+        w.creature_data_mut(c).cast.item = item;
         w.command_completed(c, &use_of(7), status, false);
         let expected = if kept { vec![a, c, b] } else { vec![a, b] };
-        assert_eq!(
-            w.get(item).unwrap().item.as_ref().unwrap().reservations,
-            expected,
-            "{case}"
-        );
+        assert_eq!(w.item(item).unwrap().reservations, expected, "{case}");
     }
     // An owner that is no creature: its end goes straight to EndShared.
     let (mut w, area, _) = owner();
@@ -2152,11 +2112,7 @@ fn a_failed_item_use_lets_go_the_items_reservation() {
     let item = reserved_item(&mut w, area, vec![p]);
     w.command_completed(p, &use_of(7), FAILED, false);
     assert!(w.failed_uses.is_empty(), "no conjure for a placeable");
-    assert_eq!(
-        w.get(item).unwrap().item.as_ref().unwrap().reservations,
-        [p],
-        "its reservation kept"
-    );
+    assert_eq!(w.item(item).unwrap().reservations, [p], "its reservation kept");
     assert_eq!(
         previous_of(&mut w, p),
         (USE_ABILITY, vec![7]),
@@ -2179,18 +2135,13 @@ fn a_party_members_use_out_of_combat_clears_its_target() {
         for status in [SUCCESSFUL, FAILED] {
             let (mut w, area, c) = owner();
             let target = creature(&mut w, area, 0, Vec3::ZERO);
-            let o = w.get_mut(c).unwrap();
-            crate::test_support::creature_data_mut(o).timers.party_byte = party;
-            crate::test_support::creature_data_mut(o)
+            w.creature_data_mut(c).timers.party_byte = party;
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::from_script(combat));
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_attack_target(Some(target));
+            w.creature_data_mut(c).combat.set_attack_target(Some(target));
             w.command_completed(c, &use_of(7), status, false);
-            let target_after = crate::test_support::creature_data(w.get(c).unwrap())
-                .combat
-                .attack_target();
+            let target_after = w.creature_data(c).combat.attack_target();
             assert_eq!(target_after, kept.then_some(target), "{case}, result {status}");
         }
     }
@@ -2209,13 +2160,10 @@ fn a_drives_start_stores_the_movement_mode() {
     ];
     for (case, combat, drawn, expected) in CASES {
         let (mut w, _, c) = owner();
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o)
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(combat));
-        crate::test_support::creature_data_mut(o)
-            .combat
-            .set_keeps_weapons_drawn(drawn);
+        w.creature_data_mut(c).combat.set_keeps_weapons_drawn(drawn);
         let mut command = of(DRIVE);
         crate::ai::drive::drive_start(&w, c, &mut command);
         assert_eq!(command.ints[crate::ai::drive::MOVEMENT_MODE], expected, "{case}");

@@ -121,12 +121,17 @@ impl Place {
     /// turned since, which is what the save can see (a turn to the very same vector gives back the same quaternion to a
     /// rounding). Whether the holder answers an object (the `CALL EAX` of slot 0x60 at 0x00697F4A, `CCObject::GetAnimation` 0x0069A000, the pointer the model's load stores) is the model's being made: a placeable whose appearance has no model (an empty ModelName, a body bag) never has one, which the host marks on the placeable
     /// ([`Placeable::no_model`](crate::world::objects::placeable::Placeable::no_model)) and which is saved as any object without a model; one that has is saved after its area's load, in the explore mode, with its model (the orientation enters at 0x00752015, when `OnModelReady`'s callback says it loaded).
-    pub fn saved_rotation(&self, object: &Object) -> Quat {
+    /// `placeable` is the object's placeable part ([`World::placeable`]), none for another kind.
+    pub fn saved_rotation(
+        &self,
+        object: &Object,
+        placeable: Option<&crate::world::objects::placeable::Placeable>,
+    ) -> Quat {
         let v = self.orientation;
         let yaw = v.to_angle();
         match object.kind {
             ObjectType::Creature => Quat::from_yaw_pitch_roll(yaw, 0.0, 0.0),
-            ObjectType::Placeable if object.placeable.as_ref().is_some_and(|p| p.no_model) => {
+            ObjectType::Placeable if placeable.is_some_and(|p| p.no_model) => {
                 Quat::from_yaw_pitch_roll(yaw, v.elevation(), 0.0)
             }
             ObjectType::Placeable if self.rotation.y_axis() == v => self.rotation,

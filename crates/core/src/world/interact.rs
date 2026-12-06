@@ -8,7 +8,6 @@ use crate::scripting::commands::Functions;
 use crate::scripting::events::EventData;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::Object;
 use crate::world::state::standing::Standing;
 
 /// Whether a point is inside a trigger's outline (`CCTrigger::ContainsPoint` 0x00799130): the count of the outline's edges
@@ -120,7 +119,7 @@ pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
 /// at 0x006AD25F and 0x006AD26A, a set one there answering false; the first reads having found both clear, nothing
 /// between them writes either, so that answer is never given.
 pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) -> bool {
-    let (Some(o), Some(model)) = (world.get(creature), world.model_state(creature)) else {
+    let (Some(_), Some(model)) = (world.get(creature), world.model_state(creature)) else {
         return false;
     };
     if !can_glow(world, creature, model.shown_in_room) {
@@ -134,7 +133,7 @@ pub fn creature_can_glow(world: &World, data: Option<&dyn Data>, creature: u32) 
         || crate::gui::explore_actions::is_hostile(world, creature)
         || crate::game::party::membership::in_party(world, creature)
         || world.game_mode_controller.mode() != crate::gui::GameMode::Combat
-        || o.creature_data().is_some_and(|c| !c.combat.state().is_out())
+        || world.creature(creature).is_some_and(|c| !c.combat.state().is_out())
 }
 
 /// `GameModeExplore::UpdateHoverObject` (0x0070D170), from the explore (and combat) mode's update: the hover object after
@@ -216,11 +215,16 @@ pub struct GlowMarks {
 /// [`GlowLevel::Trapped`] when slot 0x24's object has its detected-trap word (+0x5EC) set (a placeable is its own,
 /// 0x0079AF30; any other's is `Stub::ReturnZero` 0x004137B0, none); else [`GlowLevel::Lit`] with any of `marks`; else
 /// none.
-pub fn update_glow(o: &Object, can_glow: bool, in_view: bool, marks: GlowMarks) -> GlowLevel {
+pub fn update_glow(
+    placeable: Option<&crate::world::objects::placeable::Placeable>,
+    can_glow: bool,
+    in_view: bool,
+    marks: GlowMarks,
+) -> GlowLevel {
     if !can_glow || !in_view {
         return GlowLevel::None;
     }
-    let trapped = o.placeable.as_ref().is_some_and(|p| p.trap_detected() != 0);
+    let trapped = placeable.is_some_and(|p| p.trap_detected() != 0);
     if trapped {
         GlowLevel::Trapped
     } else if marks.key || marks.mouse_over || marks.drag_select || marks.aimed_area {
@@ -245,16 +249,10 @@ pub fn set_mouse_over(world: &World, hovered: u32, id: u32) -> bool {
         .is_some_and(|h| h.kind == crate::world::state::object::ObjectType::Creature);
     is_creature
         && crate::game::combat::body_bag::body_bag(world, hovered) == id
-        && world.get(id).is_some_and(|b| {
-            b.kind == crate::world::state::object::ObjectType::Placeable
-                && b.placeable
-                    .as_ref()
-                    .map(|h| h.container.is_body_bag)
-                    .as_ref()
-                    .copied()
-                    .unwrap_or(0)
-                    != 0
-        })
+        && world
+            .get(id)
+            .is_some_and(|b| b.kind == crate::world::state::object::ObjectType::Placeable)
+        && world.placeable(id).map_or(0, |h| h.container.is_body_bag) != 0
 }
 
 /// Whether `id`'s drag-select byte (+0x430) is set, `marked` being the list `UpdateDragSelect` (0x00712450) last handed
@@ -389,9 +387,8 @@ mod tests {
     fn every_reason(w: &mut World, c: u32) {
         crate::game::party::selection::set_selection(w, c, false);
         crate::game::party::membership::set_follower_state(w, c, crate::game::party::membership::ACTIVE);
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).hostility.is_hostile = true;
-        crate::test_support::creature_data_mut(o)
+        w.creature_data_mut(c).hostility.is_hostile = true;
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         w.game_mode_controller.set_mode_for_test(crate::gui::GameMode::Explore);
@@ -426,9 +423,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.holdings_mut(bag).unwrap().inventory.push(item);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        w.creature_data_mut(c).corpse.body_bag = Some(bag);
         assert!(creature_can_glow(&w, Some(&bag_tables()), c), "a bag holding an item");
         // The state tables give the bag's action: with none, the bag offers no use and the corpse does not glow.
         assert!(!creature_can_glow(&w, None, c), "no state controller");
@@ -522,9 +517,7 @@ mod tests {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", w.module(), Vec3::ZERO);
         let item = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
         w.holdings_mut(bag).unwrap().inventory.push(item);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        w.creature_data_mut(c).corpse.body_bag = Some(bag);
         assert_eq!(
             update_hover_object(&w, Some(&bag_tables()), None, None, Some(c), false),
             Some(c),
@@ -650,9 +643,7 @@ mod tests {
     fn creature_can_glow_0x006ad200_a_hostile_creature_glows_in_combat() {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .hostility
-            .is_hostile = true;
+        w.creature_data_mut(c).hostility.is_hostile = true;
         assert!(creature_can_glow(&w, None, c));
     }
 
@@ -691,7 +682,7 @@ mod tests {
         let (mut w, c) = glow_world();
         assert!(!creature_can_glow(&w, None, c));
         for (word, glows) in [(0, false), (1, true), (2, true), (-1, true)] {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::from_script(word));
             assert_eq!(creature_can_glow(&w, None, c), glows, "{word}");
@@ -1022,9 +1013,7 @@ mod tests {
     fn creature_with_bag(world: &mut World, flag: i32) -> (u32, u32) {
         let c = world.add(ObjectType::Creature, "c", "c", 0, Vec3::ZERO);
         let bag = world.add(ObjectType::Placeable, "bag", "bag", 0, Vec3::ZERO);
-        crate::test_support::creature_data_mut(world.get_mut(c).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        world.creature_data_mut(c).corpse.body_bag = Some(bag);
         crate::world::objects::placeables::set_is_body_bag(world, bag, flag);
         (c, bag)
     }
@@ -1043,7 +1032,7 @@ mod tests {
         let mut world = World::default();
         let (c, _) = creature_with_bag(&mut world, 1);
         let other = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
-        let o = world.get(c).unwrap();
+        let o = world.placeable(c);
         assert!(set_mouse_over(&world, c, c));
         assert_eq!(
             update_glow(o, true, true, marks(set_mouse_over(&world, c, c))),
@@ -1064,7 +1053,7 @@ mod tests {
         let (c, bag) = creature_with_bag(&mut world, 1);
         let other = world.add(ObjectType::Creature, "o", "o", 0, Vec3::ZERO);
         assert!(set_mouse_over(&world, c, bag));
-        let b = world.get(bag).unwrap();
+        let b = world.placeable(bag);
         assert_eq!(
             update_glow(b, true, true, marks(set_mouse_over(&world, c, bag))),
             GlowLevel::Lit
@@ -1112,12 +1101,10 @@ mod tests {
         assert!(!set_mouse_over(&world, lone, stray));
         // A creature recorded as the bag: not a placeable.
         let not_bag = world.add(ObjectType::Creature, "n", "n", 0, Vec3::ZERO);
-        if let Some(h) = world.get_mut(not_bag).unwrap().placeable.as_mut() {
+        if let Some(h) = world.placeable_mut(not_bag) {
             h.container.is_body_bag = 1;
         }
-        crate::test_support::creature_data_mut(world.get_mut(lone).unwrap())
-            .corpse
-            .body_bag = Some(not_bag);
+        world.creature_data_mut(lone).corpse.body_bag = Some(not_bag);
         assert!(!set_mouse_over(&world, lone, not_bag));
         // The bag destroyed: the recorded id names nothing.
         let _ = world.destroy(bag);
@@ -1167,7 +1154,7 @@ mod tests {
         assert!(set_mouse_over(&world, old, old) && set_mouse_over(&world, old, bag));
         assert!(!set_mouse_over(&world, new, old));
         assert!(!set_mouse_over(&world, new, bag));
-        let o = world.get(old).unwrap();
+        let o = world.placeable(old);
         assert_eq!(
             update_glow(o, true, true, marks(set_mouse_over(&world, new, old))),
             GlowLevel::None
@@ -1183,7 +1170,7 @@ mod tests {
         assert!(!set_mouse_over(&world, old, new) && !set_mouse_over(&world, old, bag));
         assert!(set_mouse_over(&world, new, new));
         assert!(set_mouse_over(&world, new, bag));
-        let n = world.get(new).unwrap();
+        let n = world.placeable(new);
         assert_eq!(
             update_glow(n, true, true, marks(set_mouse_over(&world, new, new))),
             GlowLevel::Lit
@@ -1229,13 +1216,7 @@ mod tests {
     fn placeable(world: &mut World, trapped: bool) -> u32 {
         let id = world.add(ObjectType::Placeable, "p", "p", 0, Vec3::ZERO);
         if trapped {
-            world
-                .get_mut(id)
-                .unwrap()
-                .placeable
-                .as_mut()
-                .unwrap()
-                .load_trap_detected(1);
+            world.placeable_mut(id).unwrap().load_trap_detected(1);
         }
         id
     }
@@ -1246,10 +1227,7 @@ mod tests {
     fn ccobject_update_glow_0x006965e0_is_none_when_it_cannot_glow() {
         let mut world = World::default();
         let p = placeable(&mut world, true);
-        assert_eq!(
-            update_glow(world.get(p).unwrap(), false, true, ALL_MARKS),
-            GlowLevel::None
-        );
+        assert_eq!(update_glow(world.placeable(p), false, true, ALL_MARKS), GlowLevel::None);
     }
 
     /// `JZ 0x00696675` after slot 0x1A4 (0x00696603): a placeable out of view is at 0 even with the key held.
@@ -1257,10 +1235,7 @@ mod tests {
     fn ccobject_update_glow_0x006965e0_is_none_when_slot_0x1a4_is_false() {
         let mut world = World::default();
         let p = placeable(&mut world, true);
-        assert_eq!(
-            update_glow(world.get(p).unwrap(), true, false, ALL_MARKS),
-            GlowLevel::None
-        );
+        assert_eq!(update_glow(world.placeable(p), true, false, ALL_MARKS), GlowLevel::None);
     }
 
     /// 0x00696612 to 0x00696627: a placeable's detected trap (+0x5EC) gives 2, lit or not.
@@ -1268,7 +1243,7 @@ mod tests {
     fn ccobject_update_glow_0x006965e0_a_detected_trap_is_level_2_lit_or_not() {
         let mut world = World::default();
         let p = placeable(&mut world, true);
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::Trapped);
         assert_eq!(update_glow(o, true, true, ALL_MARKS), GlowLevel::Trapped);
     }
@@ -1282,7 +1257,7 @@ mod tests {
             key: true,
             ..GlowMarks::default()
         };
-        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(world.placeable(p), true, true, marks), GlowLevel::Lit);
     }
 
     /// The mouse-over byte +0x42F alone gives 1 (0x00696644).
@@ -1294,7 +1269,7 @@ mod tests {
             mouse_over: true,
             ..GlowMarks::default()
         };
-        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(world.placeable(p), true, true, marks), GlowLevel::Lit);
     }
 
     /// The drag box's byte +0x430 alone gives 1 (0x0069664D).
@@ -1306,7 +1281,7 @@ mod tests {
             drag_select: true,
             ..GlowMarks::default()
         };
-        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(world.placeable(p), true, true, marks), GlowLevel::Lit);
     }
 
     /// 0x0070C94B: each creature of the list gets the flag in its +0x430: marked with 1 (the list handed), cleared with 0
@@ -1327,7 +1302,7 @@ mod tests {
             drag_select: set_drag_select_highlight(&w, &[c], c),
             ..GlowMarks::default()
         };
-        let o = w.get(c).unwrap();
+        let o = w.placeable(c);
         assert_eq!(update_glow(o, true, true, marks), GlowLevel::Lit);
         assert_eq!(update_glow(o, false, true, marks), GlowLevel::None);
     }
@@ -1337,7 +1312,7 @@ mod tests {
     #[test]
     fn set_drag_select_highlight_0x0070c900_a_cleared_creature_is_lit_only_by_another_mark() {
         let (w, c) = glow_world();
-        let o = w.get(c).unwrap();
+        let o = w.placeable(c);
         let cleared = GlowMarks {
             drag_select: set_drag_select_highlight(&w, &[], c),
             ..GlowMarks::default()
@@ -1391,7 +1366,7 @@ mod tests {
             aimed_area: true,
             ..GlowMarks::default()
         };
-        assert_eq!(update_glow(world.get(p).unwrap(), true, true, marks), GlowLevel::Lit);
+        assert_eq!(update_glow(world.placeable(p), true, true, marks), GlowLevel::Lit);
     }
 
     /// Able to glow and in view, no trap, no mark: 0 (PUSH 0 at 0x0069666F).
@@ -1400,7 +1375,7 @@ mod tests {
         let mut world = World::default();
         let p = placeable(&mut world, false);
         assert_eq!(
-            update_glow(world.get(p).unwrap(), true, true, GlowMarks::default()),
+            update_glow(world.placeable(p), true, true, GlowMarks::default()),
             GlowLevel::None
         );
     }
@@ -1411,7 +1386,7 @@ mod tests {
     fn ccobject_set_mouse_over_0x0069a110_on_lights_it() {
         let mut world = World::default();
         let p = placeable(&mut world, false);
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::None);
         let on = GlowMarks {
             mouse_over: true,
@@ -1425,7 +1400,7 @@ mod tests {
     fn ccobject_set_mouse_over_0x0069a110_off_puts_it_out() {
         let mut world = World::default();
         let p = placeable(&mut world, false);
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         let on = GlowMarks {
             mouse_over: true,
             ..GlowMarks::default()
@@ -1443,7 +1418,7 @@ mod tests {
     fn ccobject_set_mouse_over_0x0069a110_off_keeps_the_other_marks() {
         let mut world = World::default();
         let p = placeable(&mut world, false);
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         let none = GlowMarks::default();
         for other in [
             GlowMarks { key: true, ..none },
@@ -1473,17 +1448,11 @@ mod tests {
                 ..GlowMarks::default()
             };
             assert_eq!(
-                update_glow(world.get(trapped).unwrap(), true, true, marks),
+                update_glow(world.placeable(trapped), true, true, marks),
                 GlowLevel::Trapped
             );
-            assert_eq!(
-                update_glow(world.get(plain).unwrap(), false, true, marks),
-                GlowLevel::None
-            );
-            assert_eq!(
-                update_glow(world.get(plain).unwrap(), true, false, marks),
-                GlowLevel::None
-            );
+            assert_eq!(update_glow(world.placeable(plain), false, true, marks), GlowLevel::None);
+            assert_eq!(update_glow(world.placeable(plain), true, false, marks), GlowLevel::None);
         }
     }
 
@@ -1493,7 +1462,7 @@ mod tests {
     fn ccobject_update_glow_0x006965e0_a_creature_has_no_trap_level() {
         let mut world = World::default();
         let c = glowing_creature(&mut world);
-        let o = world.get(c).unwrap();
+        let o = world.placeable(c);
         assert_eq!(update_glow(o, true, true, GlowMarks::default()), GlowLevel::None);
         let marks = GlowMarks {
             key: true,
@@ -1588,7 +1557,7 @@ mod tests {
     fn cccreature_set_glow_0x006a1b80_any_mark_gives_the_same_colour() {
         let mut world = World::default();
         let c = glowing_creature(&mut world);
-        let o = world.get(c).unwrap();
+        let o = world.placeable(c);
         let each = [
             GlowMarks {
                 key: true,
@@ -1624,7 +1593,7 @@ mod tests {
             key: true,
             ..GlowMarks::default()
         };
-        let level = update_glow(world.get(c).unwrap(), true, true, marks);
+        let level = update_glow(world.placeable(c), true, true, marks);
         assert_eq!(set_glow(level, false), Some(CREATURE_GLOW_FRIENDLY));
     }
 
@@ -1681,18 +1650,12 @@ mod tests {
     fn ccplaceable_set_glow_0x0074bd00_a_detected_trap_glows_red_over_the_key() {
         let mut world = World::default();
         let p = glowing_placeable(&mut world);
-        world
-            .get_mut(p)
-            .unwrap()
-            .placeable
-            .as_mut()
-            .unwrap()
-            .load_trap_detected(1);
+        world.placeable_mut(p).unwrap().load_trap_detected(1);
         let key = GlowMarks {
             key: true,
             ..GlowMarks::default()
         };
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         assert_eq!(
             placeable_set_glow(update_glow(o, true, true, key)),
             PLACEABLE_GLOW_TRAPPED
@@ -1710,7 +1673,7 @@ mod tests {
         use crate::world::rooms::{RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore, is_room_in_view};
         let mut world = World::default();
         let p = placeable(&mut world, false);
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         for (state, lit) in [(NeverSeen, false), (InView, true), (SeenBefore, false), (InView, true)] {
             assert_eq!(is_room_in_view(state), lit, "state {state:?}");
             let level = update_glow(o, true, is_room_in_view(state), ALL_MARKS);
@@ -1726,7 +1689,7 @@ mod tests {
         let mut world = World::default();
         let plain = placeable(&mut world, false);
         let trapped = placeable(&mut world, true);
-        let (plain, trapped) = (world.get(plain).unwrap(), world.get(trapped).unwrap());
+        let (plain, trapped) = (world.placeable(plain), world.placeable(trapped));
         assert_eq!(
             update_glow(plain, true, is_room_in_view(InView), ALL_MARKS),
             GlowLevel::Lit
@@ -1754,18 +1717,12 @@ mod tests {
     fn ccplaceable_set_glow_0x0074bd00_out_of_view_is_black() {
         let mut world = World::default();
         let p = glowing_placeable(&mut world);
-        world
-            .get_mut(p)
-            .unwrap()
-            .placeable
-            .as_mut()
-            .unwrap()
-            .load_trap_detected(1);
+        world.placeable_mut(p).unwrap().load_trap_detected(1);
         let key = GlowMarks {
             key: true,
             ..GlowMarks::default()
         };
-        let o = world.get(p).unwrap();
+        let o = world.placeable(p);
         assert_eq!(placeable_set_glow(update_glow(o, true, false, key)), [0.0; 3]);
     }
 }

@@ -277,7 +277,7 @@ fn a_setter_given_what_is_no_item_changes_nothing() {
             assert_eq!(b.call(c, command, &args), want, "{case}");
         }
     }
-    assert!(b.w.get(c).unwrap().item.is_none());
+    assert!(b.w.item(c).is_none());
     assert_eq!((b.data(sword).clone(), b.w.pending_events().len()), (before, queued));
 }
 
@@ -336,9 +336,7 @@ fn an_item_command_short_of_its_int_fails_and_touches_nothing() {
         assert!(b.w.effects(boots).unwrap().is_empty(), "{case}");
         assert!(b.w.visuals.shown().is_empty(), "{case}");
         assert_eq!(
-            crate::test_support::creature_data(b.w.get(c).unwrap())
-                .slot_looks
-                .heraldry,
+            b.w.creature_data(c).slot_looks.heraldry,
             [None; crate::animation::character::APPEARANCE_SLOTS]
         );
     }
@@ -640,9 +638,9 @@ fn a_stack_size_of_zero_or_less_takes_the_item_out_and_queues_its_destruction() 
         b.w.holdings_mut(c).unwrap().inventory.push(held);
         for item in [loose, held] {
             b.call(c, SET_ITEM_STACK_SIZE, &[O(item), I(asked)]);
-            let o = b.w.get(item).expect("still there until its event");
+            b.w.get(item).expect("still there until its event");
             assert!(b.w.activity(item).unwrap().destroy_pending, "asked {asked}");
-            assert_eq!(o.item.as_ref().unwrap().owner, OBJECT_INVALID, "asked {asked}");
+            assert_eq!(b.w.item(item).unwrap().owner, OBJECT_INVALID, "asked {asked}");
         }
         assert!(!b.w.holdings(c).unwrap().inventory.contains(&held));
         b.w.destroy_due();
@@ -709,10 +707,10 @@ fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
                     !b.w.holdings(c).unwrap().inventory.contains(&item),
                     "{case}: out of its holder"
                 );
-                let o = b.w.get(item).expect("not destroyed before its event");
+                b.w.get(item).expect("not destroyed before its event");
                 assert!(b.w.activity(item).unwrap().destroy_pending, "{case}");
                 assert_eq!(
-                    (o.item.as_ref().unwrap().owner, o.item.as_ref().unwrap().stack),
+                    (b.w.item(item).unwrap().owner, b.w.item(item).unwrap().stack),
                     (OBJECT_INVALID, stack.max(0)),
                     "{case}"
                 );
@@ -804,13 +802,7 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
         if let Some(slot) = slot {
             want[slot] = Some(HERALDRY as u8);
         }
-        assert_eq!(
-            crate::test_support::creature_data(b.w.get(c).unwrap())
-                .slot_looks
-                .heraldry,
-            want,
-            "{case}"
-        );
+        assert_eq!(b.w.creature_data(c).slot_looks.heraldry, want, "{case}");
         assert_eq!(b.data(item).heraldry, HERALDRY, "{case}");
     }
 }
@@ -829,9 +821,7 @@ fn heraldry_set_on_an_item_no_creature_holds_is_kept_by_the_item_alone() {
         assert_eq!(b.data(item).heraldry, value);
     }
     assert_eq!(
-        crate::test_support::creature_data(b.w.get(c).unwrap())
-            .slot_looks
-            .heraldry,
+        b.w.creature_data(c).slot_looks.heraldry,
         [None; crate::animation::character::APPEARANCE_SLOTS]
     );
 }

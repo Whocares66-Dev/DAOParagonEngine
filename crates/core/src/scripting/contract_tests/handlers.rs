@@ -106,9 +106,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
         let o = match char_type {
             Some(t) => {
                 if let Some(t) = t {
-                    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-                        .profile
-                        .char_type = t;
+                    w.creature_data_mut(c).profile.char_type = t;
                 }
                 c
             }
@@ -119,7 +117,7 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
                     ..Default::default()
                 });
                 data.owner = c;
-                w.get_mut(item).unwrap().item = Some(data);
+                w.insert_part(item, data);
                 item
             }
         };
@@ -137,18 +135,10 @@ fn a_saves_plain_event_changes_its_object_as_its_owner_does() {
             Then::Kept => assert_eq!(w.place(o).map(|x| (x.area, x.position)), before, "{case}"),
             Then::Destroyed => assert!(w.get(o).is_none(), "{case}"),
             Then::Stack(first, second) => {
-                assert_eq!(
-                    w.get(o).and_then(|x| x.item.as_ref()).map(|i| i.stack),
-                    Some(first),
-                    "{case}"
-                );
+                assert_eq!(w.item(o).map(|i| i.stack), Some(first), "{case}");
                 later(&mut w, 1000);
                 drain(&mut w, &mut book);
-                assert_eq!(
-                    w.get(o).and_then(|x| x.item.as_ref()).map(|i| i.stack),
-                    (second > 0).then_some(second),
-                    "{case}"
-                );
+                assert_eq!(w.item(o).map(|i| i.stack), (second > 0).then_some(second), "{case}");
                 assert!(w.get(c).is_some(), "{case}: the creature untouched");
             }
         }

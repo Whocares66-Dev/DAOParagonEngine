@@ -778,7 +778,7 @@ mod tests {
         );
         assert!(ambience.link(area, "TST100AR_AUDIO", &[amb]));
         // ActivateSoundByTag("amb", FALSE), as core keeps it on the object.
-        world.get_mut(amb).unwrap().sound.as_mut().unwrap().active = false;
+        world.sound_mut(amb).unwrap().active = false;
         ambience.follow(&mut world);
         let (own, regions) = ambience.saved("TST100AR_AUDIO").expect("the area's");
         assert!(!own[0].active, "the object a script switched off");
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(ambience.set_active(amb, true), 1);
         assert!(ambience.objects[1].sound.active && !ambience.objects[1].started);
         ambience.give_back(&mut world);
-        let sound = world.get(amb).unwrap().sound.clone().unwrap();
+        let sound = world.sound(amb).cloned().unwrap();
         assert_eq!((sound.active, sound.playing), (true, true));
     }
 }

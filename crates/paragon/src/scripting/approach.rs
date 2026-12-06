@@ -16,10 +16,10 @@ use paragon_core::game::approach::clamp_range;
 /// The trees an object's animations are looked up by, from the world where its body gives none: its appearance and gender,
 /// no weapon set.
 pub(super) fn clip_tree_of(world: &paragon_core::world::World, object: u32) -> Option<crate::world::level::ClipTree> {
-    let o = world.get(object)?;
+    world.get(object)?;
     Some(crate::world::level::ClipTree {
         appearance: world.model_state(object)?.appearance,
-        gender: paragon_core::world::creature::appearance::gender(o),
+        gender: paragon_core::world::creature::appearance::gender(world.creature(object)),
     })
 }
 

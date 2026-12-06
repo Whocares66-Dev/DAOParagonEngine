@@ -1,6 +1,6 @@
 //! A trigger's own fields (`CCTrigger` and the classes `CCTrigger::Create` 0x0067A690 makes): its key, its first entry,
 //! and what its class adds, a trap trigger's trap and a music-volume trigger's enter state. Only a trigger holds one
-//! ([`Object::trigger`](crate::world::state::object::Object::trigger)).
+//! (a component of its entity, [`World::trigger`](crate::world::World::trigger)).
 //!
 //! The key, a trap trigger's trap and the trap class itself are the exe's shape and are read from no file here: the shipped
 //! game has none of them (lib-agent's count of the install, DAOLib dev/gff3_schema_utt.csv: the 773 `.utt` hold only Tag,
@@ -13,7 +13,7 @@ use crate::world::state::object::Lifecycle;
 use crate::world::state::record;
 
 /// A trigger's own fields: the class it was made as, its key and its first-entry flag.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct Trigger {
     /// The class it was made as, with that class's own fields.
     pub class: TriggerClass,
@@ -178,6 +178,19 @@ impl Trigger {
             ("music_volume", TriggerClass::MusicVolume(music)) => get(music, rest),
             _ => None,
         }
+    }
+}
+
+impl crate::world::World {
+    /// A trigger's own fields (`CCTrigger`'s), the part of the object of id `id`: none for an id naming no object and
+    /// for an object of another kind.
+    pub fn trigger(&self, id: u32) -> Option<&Trigger> {
+        self.part(id)
+    }
+
+    /// [`World::trigger`], to change it: the part is marked changed, not the object.
+    pub fn trigger_mut(&mut self, id: u32) -> Option<&mut Trigger> {
+        self.part_mut(id)
     }
 }
 

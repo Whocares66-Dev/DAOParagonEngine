@@ -293,7 +293,7 @@ mod tests {
             door,
             &crate::fields::TemplateFields(file.root()),
         );
-        let lock = &world.get(door).unwrap().placeable.as_ref().unwrap().lock;
+        let lock = &world.placeable(door).unwrap().lock;
         assert_eq!(lock.key.name, "bhm200ip_laboratory_key");
         assert_eq!((lock.key_required, lock.key.auto_remove, lock.pick_lock), (1, 1, 10000));
     }

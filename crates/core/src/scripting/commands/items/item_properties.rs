@@ -663,7 +663,7 @@ mod tests {
     fn for_script_get_item_property_power_0x007556d0_passes_over_a_rune_that_is_no_item() {
         let mut w = World::default();
         let (hero, item) = unworn(&mut w, &[(13, 2)]);
-        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
+        w.item_mut(item).unwrap().runes.push(hero);
         rune(&mut w, item, &[(13, 4)]);
         let f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(
@@ -787,7 +787,7 @@ mod tests {
     fn get_item_properties_0x00674260_passes_over_a_rune_that_is_no_item() {
         let mut w = World::default();
         let (hero, item) = unworn(&mut w, &[(10, 1)]);
-        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(hero);
+        w.item_mut(item).unwrap().runes.push(hero);
         rune(&mut w, item, &[(12, 1)]);
         let mut f = crate::scripting::delivery::functions(&mut w);
         assert_eq!(properties_of(&mut f, item, 1), [10, 12]);

@@ -470,8 +470,8 @@ impl World {
     /// (`ResetConversationState` 0x0068F420 clears another vector, +0x1A4): only `reactivate_hostiles` does.
     pub(crate) fn deactivate_hostiles(&mut self) {
         for id in self.visible_order().to_vec() {
-            let hostile = self.get(id).is_some_and(|o| {
-                o.creature_data().is_some_and(|c| c.hostility.is_hostile)
+            let hostile = self.get(id).is_some_and(|_| {
+                self.creature(id).is_some_and(|c| c.hostility.is_hostile)
                     && !self.creature_dead(id)
                     && self.activity(id).is_some_and(|a| a.is_active())
             });
@@ -679,10 +679,13 @@ mod tests {
         let (mut w, area) = world();
         let owner = creature(&mut w, area, 0, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(AoeData {
-            creator: owner,
-            ..AoeData::default()
-        });
+        w.insert_part(
+            aoe,
+            AoeData {
+                creator: owner,
+                ..AoeData::default()
+            },
+        );
         crate::world::objects::script_commands::anim_event_vfx_instant(
             &mut crate::scripting::delivery::functions(&mut w).game,
             aoe,
@@ -1160,7 +1163,7 @@ mod orientation_tests {
             Vec3::new(0.6, -0.8, 0.0),
         ] {
             w.place_mut(c).unwrap().orientation = v;
-            let q = w.place(c).unwrap().saved_rotation(w.get(c).unwrap());
+            let q = w.place(c).unwrap().saved_rotation(w.get(c).unwrap(), w.placeable(c));
             assert!((q.yaw() - v.to_angle()).abs() < 1e-3, "{v:?}: yaw {}", q.yaw());
             assert!(
                 q.pitch().abs() < 1e-3 && q.roll().abs() < 1e-3,
@@ -1395,11 +1398,7 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_deactivates_and_lists_a_living_active_hostile() {
         let (mut w, area) = scene();
         let c = grouped(&mut w, area, 1);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(w.creature_data(c).hostility.is_hostile);
         w.switch_mode_at_once(GameMode::Dialog, true);
         w.deactivate_hostiles();
         assert!(!active(&w, c));
@@ -1413,11 +1412,7 @@ mod deactivate_hostiles_tests {
         let (mut w, area) = scene();
         let friend = grouped(&mut w, area, 2);
         w.set_hostile(0, 2, true);
-        assert!(
-            !crate::test_support::creature_data(w.get(friend).unwrap())
-                .hostility
-                .is_hostile
-        );
+        assert!(!w.creature_data(friend).hostility.is_hostile);
         w.deactivate_hostiles();
         assert!(active(&w, friend));
         assert!(w.dialog_deactivated.is_empty());
@@ -1867,8 +1862,7 @@ mod creature_set_active_tests {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         w.activity_mut(c).unwrap().deactivating = true;
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).pool = Some(crate::world::pool::PoolRef {
+        w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
             name: "p".into(),
             available: false,
         });
@@ -1928,17 +1922,9 @@ mod creature_set_active_tests {
         )];
         let c = alive(&mut w, area);
         w.set_active(c, false);
-        assert!(
-            !crate::test_support::creature_data(w.get(c).unwrap())
-                .regions
-                .contains(&t)
-        );
+        assert!(!w.creature_data(c).regions.contains(&t));
         w.set_active(c, true);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .regions
-                .contains(&t)
-        );
+        assert!(w.creature_data(c).regions.contains(&t));
     }
 
     /// 0x006B5E8B-0x006B5EAB: a deactivation makes a pool reference available, whether the byte changed or not, unless the
@@ -1948,7 +1934,7 @@ mod creature_set_active_tests {
         let (mut w, area) = world();
         let pooled = |w: &mut World| {
             let c = creature(w, area, 0, Vec3::ZERO);
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).pool = Some(crate::world::pool::PoolRef {
+            w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
                 name: "p".into(),
                 available: false,
             });
@@ -1961,7 +1947,7 @@ mod creature_set_active_tests {
         w.set_active(c, false);
         assert!(w.get_pool_available(c), "the byte unchanged: available all the same");
         let headless = pooled(&mut w);
-        crate::test_support::creature_data_mut(w.get_mut(headless).unwrap()).decapitated = true;
+        w.creature_data_mut(headless).decapitated = true;
         w.set_active(headless, false);
         assert!(!w.get_pool_available(headless));
         let active = pooled(&mut w);
@@ -2024,11 +2010,7 @@ mod creature_set_active_tests {
         let host = Ground::default();
         set(&mut w, &host, c, true);
         assert_eq!(position(&w, c), FOUND);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .regions
-                .contains(&t)
-        );
+        assert!(w.creature_data(c).regions.contains(&t));
     }
 
     /// The script's SetObjectActive(TRUE) (0x006618B0, slot 0x140(1)) on an inactive creature reaches the controller's build
@@ -2186,12 +2168,8 @@ mod set_health_tests {
         let party = w.add(ObjectType::Party, "party", "party", OBJECT_INVALID, Vec3::ZERO);
         for o in [area, module, party] {
             assert_eq!(set_health(&mut w, o, 0), [], "{o}");
-            let x = w.get(o).unwrap();
             assert!(
-                !x.placeable
-                    .as_ref()
-                    .map(|h| h.durability.health)
-                    .is_some_and(|v| v != 0),
+                !w.placeable(o).map(|h| h.durability.health).is_some_and(|v| v != 0),
                 "{o}"
             );
             assert!(w.standing(o).unwrap().interaction.interactive, "{o}");
@@ -2331,7 +2309,7 @@ mod get_max_health_tests {
     fn get_max_health_pops_one_object_and_pushes_one_int() {
         let (mut w, area) = world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.durability.max_health = 9;
         }
         let run = |w: &mut World, top: Value| {

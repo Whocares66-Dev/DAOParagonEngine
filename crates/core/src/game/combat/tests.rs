@@ -796,7 +796,7 @@ fn set_max_health_0x0065a330_stores_a_placeables_maximum_and_leaves_its_health()
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 40;
     }
     for maximum in [70, 10, 0, -4] {
@@ -828,12 +828,8 @@ fn set_max_health_0x0065a330_does_nothing_to_an_object_that_is_no_creature_or_pl
         assert_eq!(call(&mut w, c, GET_HEALTH, &[O(o)]), [I(health)], "{kind:?}");
         assert_eq!(call(&mut w, c, DEPRECATED_GET_MAX_HEALTH, &[O(o)]), [I(-1)], "{kind:?}");
         assert!(w.properties(o).unwrap().is_empty(), "{kind:?}");
-        let o = w.get(o).unwrap();
         assert!(
-            !o.placeable
-                .as_ref()
-                .map(|h| h.durability.max_health)
-                .is_some_and(|v| v != 0),
+            !w.placeable(o).map(|h| h.durability.max_health).is_some_and(|v| v != 0),
             "{kind:?}"
         );
     }
@@ -892,7 +888,7 @@ fn is_dead_and_get_health_agree() {
     assert_eq!(check(&mut w, c), 12);
     // A placeable: its health (none set, 0); a waypoint 1; an item -1; no object -1, not dead.
     assert_eq!(check(&mut w, p), 0);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 30;
     }
     assert_eq!(check(&mut w, p), 30);
@@ -951,7 +947,7 @@ fn get_health_of_other_kinds_is_their_slot() {
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
     call(&mut w, c, SET_MAX_HEALTH, &[O(p), I(70)]);
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(0)]);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 30;
     }
     assert_eq!(call(&mut w, c, GET_HEALTH, &[O(p)]), [I(30)]);
@@ -1028,11 +1024,11 @@ fn is_dead_0x0065a3a0_of_a_placeable_is_its_health_at_or_below_0() {
     let area = w.place(c).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 30;
     }
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(0)]);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = -2;
     }
     assert_eq!(call(&mut w, c, IS_DEAD, &[O(p)]), [I(1)]);
@@ -1229,9 +1225,7 @@ fn perceiving_hostiles_alone_and_as_a_party() {
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     w.standing_mut(foe).unwrap().allegiance.group = 1;
     w.set_dead_for_test(foe, true);
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .perception
-        .insert(foe);
+    w.creature_data_mut(hero).perception.insert(foe);
     assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
     assert_eq!(call(&mut w, c, IS_PERCEIVING_HOSTILES, &[O(c)]), [I(0)]);
     assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
@@ -1260,12 +1254,8 @@ fn the_party_perceives_no_hostile_when_no_member_lists_one() {
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .perception
-        .insert(friend);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .insert(friend);
+    w.creature_data_mut(hero).perception.insert(friend);
+    w.creature_data_mut(c).perception.insert(friend);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
 }
 
@@ -1278,9 +1268,7 @@ fn any_active_member_perceiving_a_hostile_holds_the_party() {
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .insert(foe);
+    w.creature_data_mut(c).perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
     assert_eq!(call(&mut w, c, IS_PARTY_PERCEIVING_HOSTILES, &[O(c)]), [I(1)]);
     let stranger = of_group(&mut w, c, 0, 8.0);
@@ -1300,12 +1288,8 @@ fn only_the_active_party_s_perception_counts() {
     let hero = w.hero();
     let foe = of_group(&mut w, c, 1, 5.0);
     let outsider = of_group(&mut w, c, 0, 2.0);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .insert(foe);
-    crate::test_support::creature_data_mut(w.get_mut(outsider).unwrap())
-        .perception
-        .insert(foe);
+    w.creature_data_mut(c).perception.insert(foe);
+    w.creature_data_mut(outsider).perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PERCEIVING_HOSTILES, &[O(outsider)]), [I(1)]);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
@@ -1321,13 +1305,9 @@ fn a_hostile_near_but_unperceived_does_not_hold_the_party() {
     let hero = w.hero();
     let friend = of_group(&mut w, c, 0, 3.0);
     let foe = of_group(&mut w, c, 1, 1.0);
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .perception
-        .insert(friend);
+    w.creature_data_mut(hero).perception.insert(friend);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(0)]);
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .perception
-        .insert(foe);
+    w.creature_data_mut(hero).perception.insert(foe);
     assert_eq!(call(&mut w, hero, IS_PARTY_PERCEIVING_HOSTILES, &[O(hero)]), [I(1)]);
 }
 
@@ -1381,35 +1361,38 @@ fn print_integer_is_not_a_state() {
 pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
     let area = world.place(holder).unwrap().area;
     let id = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    world.get_mut(id).unwrap().item = Some(crate::game::items::ItemData {
-        base_item: 1,
-        variation: 0,
-        material: 0,
-        material_progress: 0,
-        stack: 1,
-        owner: holder,
-        droppable,
-        stealable: false,
-        indestructible: false,
-        irremovable: false,
-        plot: false,
-        unique: false,
-        damaged: false,
-        made: false,
-        no_template: false,
-        heraldry: 0,
-        newly_acquired: false,
-        value: 0,
-        base_cost: 0,
-        sub_group: 0,
-        store_mark: crate::game::store::StoreMark::Unmarked,
-        ability: 0,
-        applied: Vec::new(),
-        props: Default::default(),
-        runes: Vec::new(),
-        reservations: Vec::new(),
-        property_vfx: Default::default(),
-    });
+    world.insert_part(
+        id,
+        crate::game::items::ItemData {
+            base_item: 1,
+            variation: 0,
+            material: 0,
+            material_progress: 0,
+            stack: 1,
+            owner: holder,
+            droppable,
+            stealable: false,
+            indestructible: false,
+            irremovable: false,
+            plot: false,
+            unique: false,
+            damaged: false,
+            made: false,
+            no_template: false,
+            heraldry: 0,
+            newly_acquired: false,
+            value: 0,
+            base_cost: 0,
+            sub_group: 0,
+            store_mark: crate::game::store::StoreMark::Unmarked,
+            ability: 0,
+            applied: Vec::new(),
+            props: Default::default(),
+            runes: Vec::new(),
+            reservations: Vec::new(),
+            property_vfx: Default::default(),
+        },
+    );
     world.holdings_mut(holder).unwrap().inventory.push(id);
     id
 }
@@ -1441,7 +1424,7 @@ fn body_bag_spawned_for_the_dead_with_loot() {
     assert!(w.holdings(bag).unwrap().inventory.is_empty());
     // The bag is plot (its slot 0x164, `ForScript_SetPlot` 0x00699FD0, at 0x006A9343): IsPlot answers TRUE.
     assert_eq!(call(&mut w, c, IS_PLOT, &[O(bag)]), [I(1)]);
-    assert_eq!(w.get(loot).unwrap().item.as_ref().unwrap().owner, c);
+    assert_eq!(w.item(loot).unwrap().owner, c);
     assert_eq!(w.holdings(c).unwrap().inventory, [kept, loot]);
     // Spawned again, the same bag; forced, a living creature gets one too.
     call(&mut w, c, SPAWN_BODY_BAG, &[O(c), I(0)]);
@@ -1539,7 +1522,7 @@ fn get_creature_body_bag_0x0065f3d0_pushes_one_object() {
 /// SpawnBodyBag (0x006A91E0) with `force` (0 or 1) on `c`, then the bag the creature records (+0x790), stored or not.
 fn spawn(w: &mut World, c: u32, force: i32) -> Option<u32> {
     call(w, c, SPAWN_BODY_BAG, &[O(c), I(force)]);
-    crate::test_support::creature_data(w.get(c).unwrap()).corpse.body_bag
+    w.creature_data(c).corpse.body_bag
 }
 
 /// The body bags in the world.
@@ -1578,7 +1561,7 @@ fn unforced_a_dead_pooled_creature_gets_no_bag() {
     let c = creature(&mut w);
     item(&mut w, c, true);
     w.set_dead_for_test(c, true);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).pool = Some(crate::world::pool::PoolRef {
+    w.creature_data_mut(c).pool = Some(crate::world::pool::PoolRef {
         name: "pool".into(),
         available: false,
     });
@@ -1620,7 +1603,7 @@ fn spawn_one_argument(w: &mut World, c: u32, under: Value) -> Vec<Value> {
 }
 
 fn body_bag_of(w: &World, c: u32) -> Option<u32> {
-    crate::test_support::creature_data(w.get(c).unwrap()).corpse.body_bag
+    w.creature_data(c).corpse.body_bag
 }
 
 /// 0x0065E3D1 `CMP argc,1 / JLE`: with one argument bForce is not popped and stays 0 (0x0065E3B5). The cell under the object
@@ -1719,10 +1702,9 @@ fn a_dead_creature_with_loot_gets_a_new_bag_linked_both_ways() {
     );
     assert!(w.standing(bag).unwrap().protection.plot);
     assert!(w.standing(bag).unwrap().interaction.interactive);
-    assert_eq!(b.placeable.as_ref().map(|h| h.container.is_body_bag), Some(1));
+    assert_eq!(w.placeable(bag).map(|h| h.container.is_body_bag), Some(1));
     assert_eq!(
-        b.placeable
-            .as_ref()
+        w.placeable(bag)
             .and_then(|h| h.container.lootable_object.map(|o| o as i32))
             .as_ref(),
         Some(&(c as i32))
@@ -1740,7 +1722,7 @@ fn a_recorded_bag_is_used_again_and_moved_to_the_creature() {
     w.set_dead_for_test(c, true);
     let bag = spawn(&mut w, c, 0).unwrap();
     // No loot left: the recorded bag still passes the test (0x006A9255).
-    w.get_mut(i).unwrap().item.as_mut().unwrap().droppable = false;
+    w.item_mut(i).unwrap().droppable = false;
     let o = w.place_mut(c).unwrap();
     o.position = Vec3::new(7.0, 8.0, 9.0);
     o.orientation = Vec3::new(1.0, 0.0, 0.0);
@@ -1838,7 +1820,7 @@ fn an_item_with_its_droppable_byte_clear_is_no_loot() {
     o.equipped.insert(0, worn);
     assert_eq!(w.money(c), 0);
     assert!(!super::body_bag::has_loot(&w, w.get(c).unwrap()));
-    w.get_mut(carried).unwrap().item.as_mut().unwrap().droppable = true;
+    w.item_mut(carried).unwrap().droppable = true;
     assert!(super::body_bag::has_loot(&w, w.get(c).unwrap()));
 }
 
@@ -2164,16 +2146,13 @@ fn rank_strength_permanent_death_and_the_cast_record() {
     // SetAbilityResult: nothing with no command under way; else the record, which the impact
     // gives back in its int 1.
     call(&mut w, c, SET_ABILITY_RESULT, &[O(c), I(3), I(1)]);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).cast,
-        CastRecord::RESET
-    );
+    assert_eq!(w.creature_data(c).cast, CastRecord::RESET);
     w.orders_mut(c).unwrap().current = Some(crate::game::commands::CommandData {
         ints: vec![10500],
         ..Default::default()
     });
     call(&mut w, c, SET_ABILITY_RESULT, &[O(c), I(3), I(1)]);
-    let record = crate::test_support::creature_data(w.get(c).unwrap()).cast;
+    let record = w.creature_data(c).cast;
     assert_eq!(
         record,
         CastRecord {
@@ -2208,9 +2187,7 @@ fn get_can_die_permanently_a_creature_outside_the_pool_without_no_perm_death_can
     let mut w = World::default();
     let c = creature(&mut w);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .profile
-        .no_permanent_death = false;
+    w.creature_data_mut(c).profile.no_permanent_death = false;
     assert_eq!(can_die_permanently(&mut w, c, c), [I(1)]);
 }
 
@@ -2220,9 +2197,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
     let mut w = World::default();
     let c = creature(&mut w);
     for flag in [1, 2, -1] {
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .profile
-            .no_permanent_death = flag != 0;
+        w.creature_data_mut(c).profile.no_permanent_death = flag != 0;
         assert_eq!(can_die_permanently(&mut w, c, c), [I(0)], "flag {flag}");
     }
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::AVAILABLE);
@@ -2234,9 +2209,7 @@ fn get_can_die_permanently_no_perm_death_answers_zero() {
 fn get_can_die_permanently_a_pool_member_cannot() {
     let mut w = World::default();
     let c = creature(&mut w);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .profile
-        .no_permanent_death = false;
+    w.creature_data_mut(c).profile.no_permanent_death = false;
     crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
     assert_eq!(can_die_permanently(&mut w, c, c), [I(0)]);
 }
@@ -2248,11 +2221,7 @@ fn get_can_die_permanently_the_hero_cannot() {
     let c = creature(&mut w);
     let hero = w.hero();
     assert_eq!(w.get(hero).unwrap().kind, ObjectType::Creature);
-    assert!(
-        !crate::test_support::creature_data(w.get(hero).unwrap())
-            .profile
-            .no_permanent_death
-    );
+    assert!(!w.creature_data(hero).profile.no_permanent_death);
     assert_eq!(can_die_permanently(&mut w, c, hero), [I(0)]);
 }
 
@@ -2306,9 +2275,7 @@ fn get_can_die_permanently_changes_nothing() {
     let c = creature(&mut w);
     let a = creature(&mut w);
     crate::game::party::membership::set_follower_state(&mut w, a, crate::game::party::membership::AVAILABLE);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .profile
-        .no_permanent_death = true;
+    w.creature_data_mut(c).profile.no_permanent_death = true;
     let states = |w: &World| [c, a].map(|o| w.object_records(o).unwrap());
     let before = (states(&w), crate::game::party::membership::pool(&w));
     for o in [c, a, w.hero()] {
@@ -3854,9 +3821,7 @@ fn health_handler_world() -> (World, u32) {
     let (mut w, c) = set_modifier_world();
     let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::ZERO);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .insert(seen);
+    w.creature_data_mut(c).perception.insert(seen);
     w.look_at_writes.clear();
     w.forget_told_on::<crate::game::effects::death::DeathNotice>();
     (w, c)
@@ -3903,26 +3868,14 @@ fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
     let (mut w, c) = health_handler_world();
     write_health(&mut w, c, 20.0, true);
     assert_eq!(death_effects(&w, c), 0, "alive to alive");
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .perception
-            .perceived()
-            .count(),
-        1,
-        "alive to alive"
-    );
+    assert_eq!(w.creature_data(c).perception.perceived().count(), 1, "alive to alive");
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 1, "alive to dead");
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .insert(c);
+    w.creature_data_mut(c).perception.insert(c);
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 1, "dead to dead: no second death");
     assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .perception
-            .perceived()
-            .collect::<Vec<_>>(),
+        w.creature_data(c).perception.perceived().collect::<Vec<_>>(),
         [c],
         "dead to dead"
     );
@@ -3935,13 +3888,7 @@ fn on_health_changed_0x006bc4b0_takes_a_branch_only_across_zero() {
         .store(HEALTH, crate::world::properties::CURRENT, f32::NAN);
     write_health(&mut w, c, 0.0, true);
     assert_eq!(death_effects(&w, c), 0, "a NaN old health goes down neither branch");
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .perception
-            .perceived()
-            .count(),
-        1
-    );
+    assert_eq!(w.creature_data(c).perception.perceived().count(), 1);
 }
 
 /// The death applies a death effect (slot 0x50 at 0x006BC512) only with the writer's flag (0x006BC4F7) and on a creature that
@@ -3971,12 +3918,7 @@ fn on_health_changed_0x006bc4b0_clears_the_perception_list_at_a_death() {
     for flag in [true, false] {
         let (mut w, c) = health_handler_world();
         write_health(&mut w, c, 0.0, flag);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .perception
-                .is_empty(),
-            "flag {flag}"
-        );
+        assert!(w.creature_data(c).perception.is_empty(), "flag {flag}");
     }
 }
 
@@ -4082,21 +4024,11 @@ fn on_health_changed_0x006bc4b0_removes_the_death_effects_at_a_revive_with_the_f
 #[test]
 fn on_health_changed_0x006bc4b0_resets_the_dead_time_at_a_revive() {
     let (mut w, c) = health_handler_world();
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .decay
-        .dead_ms = 5000.0;
+    w.creature_data_mut(c).decay.dead_ms = 5000.0;
     write_health(&mut w, c, 0.0, false);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms,
-        5000.0,
-        "the death keeps it"
-    );
+    assert_eq!(w.creature_data(c).decay.dead_ms, 5000.0, "the death keeps it");
     write_health(&mut w, c, 20.0, false);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms,
-        0.0,
-        "the revive resets it"
-    );
+    assert_eq!(w.creature_data(c).decay.dead_ms, 0.0, "the revive resets it");
 }
 
 /// The revive refreshes the creature's trigger membership (`RefreshTriggerMembership` 0x006B2F70 at 0x006BC5E4): the region
@@ -4119,12 +4051,12 @@ fn on_health_changed_0x006bc4b0_puts_a_revived_creature_back_in_its_regions() {
         ],
     )];
     refresh_trigger_membership(&mut w, c);
-    assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).regions, [trigger]);
+    assert_eq!(w.creature_data(c).regions, [trigger]);
     write_health(&mut w, c, 0.0, false);
-    assert!(crate::test_support::creature_data(w.get(c).unwrap()).regions.is_empty());
+    assert!(w.creature_data(c).regions.is_empty());
     w.take_due_for_test();
     write_health(&mut w, c, 20.0, false);
-    assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).regions, [trigger]);
+    assert_eq!(w.creature_data(c).regions, [trigger]);
     let kinds: Vec<i32> = w
         .take_due_for_test()
         .into_iter()
@@ -4228,32 +4160,21 @@ fn on_health_changed_0x006bc4b0_a_simulate_death_skips_the_hooks_alone() {
     let (mut w, c) = health_handler_world();
     simulating_death(&mut w, c);
     write_health(&mut w, c, 0.0, false);
-    assert!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .perception
-            .is_empty(),
-        "the death's list clear"
-    );
+    assert!(w.creature_data(c).perception.is_empty(), "the death's list clear");
     assert!(
         w.told_on::<crate::game::effects::death::DeathNotice>().is_empty(),
         "no death hook"
     );
 
-    let o = w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(o).decay.dead_ms = 5000.0;
+    w.creature_data_mut(c).decay.dead_ms = 5000.0;
     w.orders_mut(c)
         .unwrap()
         .commands
         .push_back(crate::game::commands::CommandData::default());
     w.script_state_mut(c).unwrap().locals.set_int(SPAWN_DEAD, 1);
     write_health(&mut w, c, 20.0, false);
-    let o = w.get(c).unwrap();
     assert!(w.orders(c).unwrap().commands.is_empty(), "the revive's command clear");
-    assert_eq!(
-        crate::test_support::creature_data(o).decay.dead_ms,
-        0.0,
-        "the revive's dead time"
-    );
+    assert_eq!(w.creature_data(c).decay.dead_ms, 0.0, "the revive's dead time");
     assert_eq!(
         w.script_state(c).unwrap().locals.ints.get(SPAWN_DEAD),
         Some(&0),
@@ -4274,10 +4195,7 @@ fn new_stats_creature() -> (World, u32) {
 #[test]
 fn creature_stats_0x0071e940_start_with_no_perception_range() {
     let (w, c) = new_stats_creature();
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).perception.range(),
-        0.0
-    );
+    assert_eq!(w.creature_data(c).perception.range(), 0.0);
 }
 
 /// The race (+0xB0) starts at 0 (0x0071E9F5..0x0071E9F9): GetCreatureRacialType answers 0 for a creature never given one.
@@ -4482,7 +4400,7 @@ fn two_sets() -> (World, u32, u32, u32) {
         });
         // No item ability (200000, the shipped items' none).
         data.ability = 200_000;
-        w.get_mut(id).unwrap().item = Some(data);
+        w.insert_part(id, data);
         id
     };
     let (first, second) = (sword(&mut w), sword(&mut w));
@@ -4509,9 +4427,8 @@ fn two_sets() -> (World, u32, u32, u32) {
 
 /// The active set (`Gear::active_weapon_set`, 0 as made) and what the main hand holds.
 fn active_and_hand(w: &World, c: u32) -> (i32, Option<u32>) {
-    let o = w.get(c).unwrap();
     (
-        crate::test_support::creature_data(o).gear.active_weapon_set,
+        w.creature_data(c).gear.active_weapon_set,
         w.holdings(c)
             .unwrap()
             .equipped
@@ -4738,10 +4655,7 @@ fn set_appearance_type_0x00674c80_a_refused_row_set_as_original_is_still_the_ori
     let c = creature_of_row(&mut w, APR_HUMANOID);
     set_appearance_type(&mut w, c, APR_UNFIT, 1);
     assert_eq!(row_of(&w, c), APR_HUMANOID);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(c).unwrap()).original_appearance,
-        Some(APR_UNFIT)
-    );
+    assert_eq!(w.creature_data(c).original_appearance, Some(APR_UNFIT));
 }
 
 /// 0x00674D57: the row the creature has already returns before SetAppearance (0x006C1400), whose LOD class 1 is not given.
@@ -4858,9 +4772,7 @@ fn get_perceived_creature_list_0x00670d40_pops_object_then_filter_and_pushes_one
     let c = creature(&mut w);
     let area = w.place(c).unwrap().area;
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .replace([seen]);
+    w.creature_data_mut(c).perception.replace([seen]);
     for (o, ids) in [(c, vec![O(seen)]), (OBJECT_INVALID, vec![])] {
         let ops = vec![
             Op::Const(I(7)),
@@ -4908,9 +4820,7 @@ fn get_perceived_creature_list_0x00670d40_filter_0_answers_the_whole_set_ascendi
     w.standing_mut(b).unwrap().allegiance.group = 1;
     let mut ids = [a, b, d];
     ids.sort_unstable();
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .replace([ids[2], ids[0], ids[1]]);
+    w.creature_data_mut(c).perception.replace([ids[2], ids[0], ids[1]]);
     assert_eq!(perceived_list(&mut w, c, c, 0), ids.map(O));
 }
 
@@ -4928,9 +4838,7 @@ fn get_perceived_creature_list_0x00670d40_filter_1_answers_the_hostile_of_the_cr
     for f in [foe1, foe2] {
         w.standing_mut(f).unwrap().allegiance.group = 1;
     }
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .replace([foe2, friend, foe1]);
+    w.creature_data_mut(c).perception.replace([foe2, friend, foe1]);
     let mut foes = [foe1, foe2];
     foes.sort_unstable();
     // The caller is a foe itself: hostile to `c` and to the friend, not to the other foe.
@@ -4948,9 +4856,7 @@ fn get_perceived_creature_list_0x00670d40_other_filters_answer_an_empty_array() 
     let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.standing_mut(foe).unwrap().allegiance.group = 1;
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .replace([foe]);
+    w.creature_data_mut(c).perception.replace([foe]);
     for filter in [2, -1, 100] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
     }
@@ -4966,9 +4872,7 @@ fn get_perceived_creature_list_0x00670d40_answers_an_id_the_world_no_longer_has(
     let seen = w.add(ObjectType::Creature, "s", "s", area, Vec3::new(2.0, 0.0, 0.0));
     let gone = 0x7777;
     assert!(w.get(gone).is_none() && seen < gone, "fixture");
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .perception
-        .replace([gone, seen]);
+    w.creature_data_mut(c).perception.replace([gone, seen]);
     assert_eq!(perceived_list(&mut w, c, c, 0), [O(seen), O(gone)]);
 }
 
@@ -4981,12 +4885,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
     let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "x", "x", area, Vec3::new(3.0, 0.0, 0.0));
     w.standing_mut(foe).unwrap().allegiance.group = 1;
-    assert!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .perception
-            .is_empty(),
-        "fixture"
-    );
+    assert!(w.creature_data(c).perception.is_empty(), "fixture");
     for filter in [0, 1] {
         assert_eq!(perceived_list(&mut w, c, c, filter), [], "filter {filter}");
     }
@@ -4996,7 +4895,7 @@ fn get_perceived_creature_list_0x006b3330_an_empty_set_answers_an_empty_array() 
 fn add_body_bag_of(w: &mut World, c: u32) -> u32 {
     let area = w.place(c).unwrap().area;
     let bag = w.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    if let Some(h) = w.get_mut(bag).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(bag) {
         h.container.lootable_object = Some(c);
     }
     crate::world::objects::placeables::set_is_body_bag(w, bag, 1);
@@ -5016,7 +4915,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_sets_the_bags_creatures_de
         crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(bag), I(500)],
     );
-    assert!(crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set);
+    assert!(w.creature_data(c).decay.delay_set);
 }
 
 /// Case 0x2BA is a placeable's alone (slot 0x24 at 0x0066C11F): a creature given directly is not a bag, and its own cases do
@@ -5031,7 +4930,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_on_a_creature_does_nothing
         crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(c), I(500)],
     );
-    assert!(!crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set);
+    assert!(!w.creature_data(c).decay.delay_set);
 }
 
 /// A placeable whose body-bag flag (+0x600) is clear (`JZ` at 0x0066C134) sets nothing, though it still names a creature.
@@ -5047,7 +4946,7 @@ fn set_object_property_0x0066be50_bodybag_decay_delay_needs_the_body_bag_flag() 
         crate::scripting::commands::names::SET_BODYBAG_DECAY_DELAY,
         &[O(bag), I(500)],
     );
-    assert!(!crate::test_support::creature_data(w.get(c).unwrap()).decay.delay_set);
+    assert!(!w.creature_data(c).decay.delay_set);
 }
 
 /// ClearCreatureProperties (case 0x14D) is a creature's alone: a placeable's properties are left as they are.

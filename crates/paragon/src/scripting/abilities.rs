@@ -932,10 +932,10 @@ pub(super) fn place_projectile(
 ) {
     let mut from = launched.start;
     if let Some((hold, turn)) = held
-        && let Some(o) = world.get_mut(projectile)
+        && world.get(projectile).is_some()
     {
         from = hold.core();
-        if let Some(p) = o.projectile.as_mut() {
+        if let Some(p) = world.projectile_mut(projectile) {
             p.flying = paragon_core::game::combat::projectile::Flying::new(from).held_in(turn.core());
         }
         if let Some(at) = world.place_mut(projectile) {
@@ -1222,13 +1222,7 @@ mod cast_end_tests {
         let Some(install) = install() else { return };
         let mut world = World::default();
         let (caster, _, mut state) = casting(&mut world);
-        world
-            .get_mut(caster)
-            .unwrap()
-            .creature_data_mut()
-            .unwrap()
-            .cast
-            .resistance = RESISTANCE;
+        world.creature_mut(caster).unwrap().cast.resistance = RESISTANCE;
         state.load = Some(0.0);
         let state = frame(&mut world, &install, caster, state).expect("the use waits for its next step");
         assert_eq!(

@@ -292,13 +292,13 @@ const NO_GROUND: Modes = Modes { ground: None };
 /// A live creature at the origin with a move to `at` of `floats` queued and auto-cancel mode 5 on.
 fn moder(at: Vec3, floats: &[f32]) -> (World, u32) {
     let (mut w, c) = mover(move_order(at, floats));
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).modal = vec![5];
+    w.creature_data_mut(c).modal = vec![5];
     (w, c)
 }
 
 /// The trees the creature's modes were switched off with since last asked: the modes cancelled.
 fn cancelled(w: &mut World, c: u32) -> Vec<String> {
-    std::mem::take(&mut crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).blend_tree_changes)
+    std::mem::take(&mut w.creature_data_mut(c).blend_tree_changes)
         .into_iter()
         .map(|t| t.tree)
         .collect()
@@ -306,9 +306,7 @@ fn cancelled(w: &mut World, c: u32) -> Vec<String> {
 
 /// Puts `c` in combat.
 fn into_combat(w: &mut World, c: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .combat
-        .set_state(CombatState::InCombat);
+    w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
 }
 
 /// Data whose every placeable has a 20 m walk patch about it, so that a placeable on a door's cells covers the place a
@@ -377,7 +375,7 @@ fn use_fixture(kind: ObjectType, at: Vec3, command: impl Fn(u32) -> CommandData)
     let user = w.add(kind, "u", "u", area, Vec3::ZERO);
     set_health(&mut w, user, 10.0);
     let target = w.add(ObjectType::Placeable, "p", "p", area, at);
-    if let Some(h) = w.get_mut(target).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(target) {
         h.durability.health = 1;
     }
     w.add_command(user, command(target));
@@ -845,7 +843,7 @@ fn talker(at: Vec3, radius: f32, orientation: Vec3) -> (World, u32, u32) {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     set_health(&mut w, c, 10.0);
     let t = w.add(ObjectType::Placeable, "t", "t", area, at);
-    if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(t) {
         h.durability.health = 10;
     }
     let o = w.place_mut(t).unwrap();
@@ -933,7 +931,7 @@ fn a_move_with_a_delay_sets_off_only_once_its_owner_has_waited_it_out() {
         let mut command = move_order(at, &[]);
         command.ints[crate::game::party::follow::MOVE_DELAY] = 300;
         let (mut w, c) = mover(command);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).modal = vec![5];
+        w.creature_data_mut(c).modal = vec![5];
         (w, c)
     };
     let wait_out = |w: &mut World, host: &mut Bare, c: u32| {
@@ -1278,13 +1276,8 @@ fn a_walker_not_drawn_turns_toward_its_new_move_target_in_the_run_that_takes_it(
     }
     let before = s.w.place(c).unwrap().orientation;
     assert!(before.y.abs() < EAST_WITHIN, "fixture: facing its way east: {before:?}");
-    let o = s.w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(o)
-        .combat
-        .set_attack_target(Some(foe));
-    crate::test_support::creature_data_mut(o)
-        .combat
-        .set_state(CombatState::InCombat);
+    s.w.creature_data_mut(c).combat.set_attack_target(Some(foe));
+    s.w.creature_data_mut(c).combat.set_state(CombatState::InCombat);
     let was = s.w.place(c).unwrap().position;
     for _ in 0..MOST_FRAMES {
         s.frame(FRAME_MS);
@@ -1702,16 +1695,11 @@ fn a_walk_through_places_keeps_the_movement_mode_as_its_int_2() {
     ];
     for (case, combat, drawn, mode) in cases {
         let (mut w, c) = mover(through_points());
-        let o = w.get_mut(c).unwrap();
         if let Some(state) = combat {
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_state(CombatState::from_script(state));
+            w.creature_data_mut(c).combat.set_state(CombatState::from_script(state));
         }
         if drawn {
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_keeps_weapons_drawn(true);
+            w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
         }
         step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());
         let current = w.orders(c).unwrap().current.clone().expect("under way");
@@ -2161,9 +2149,7 @@ fn a_refused_jump_to_a_location_leaves_its_owner_where_it_stood() {
 #[test]
 fn a_heros_jump_to_a_location_stays_under_way_while_it_is_in_no_area() {
     let (mut w, c) = jumping_to_location(Vec3::new(3.0, 0.0, 0.0), Vec3::X, None);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .profile
-        .char_type = 1;
+    w.creature_data_mut(c).profile.char_type = 1;
     w.put_in_area(c, GONE);
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert!(ended(&mut w, c).is_empty(), "not ended");
@@ -2267,12 +2253,8 @@ fn a_party_members_jump_onto_the_controlled_creatures_spot_lands_at_its_formatio
     let f = creature(&mut w, area, 0, Vec3::ZERO);
     set_health(&mut w, f, 10.0);
     crate::game::party::membership::set_follower_state(&mut w, f, crate::game::party::membership::ACTIVE);
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .perception
-        .insert(f);
-    crate::test_support::creature_data_mut(w.get_mut(f).unwrap())
-        .timers
-        .party_byte = true;
+    w.creature_data_mut(hero).perception.insert(f);
+    w.creature_data_mut(f).timers.party_byte = true;
     assert_eq!(crate::game::party::selection::controlled(&w), hero);
     w.add_command(
         f,
@@ -2342,13 +2324,16 @@ fn a_jump_to_a_location_that_lands_carries_its_owners_areas_of_effect() {
     w.activity_mut(c).unwrap().active = true;
     let area = w.place(c).unwrap().area;
     let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-    w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-        shape: b'S',
-        radius: 3.0,
-        heartbeat_pending: false,
-        owner: c,
-        ..crate::game::combat::aoe::AoeData::default()
-    });
+    w.insert_part(
+        aoe,
+        crate::game::combat::aoe::AoeData {
+            shape: b'S',
+            radius: 3.0,
+            heartbeat_pending: false,
+            owner: c,
+            ..crate::game::combat::aoe::AoeData::default()
+        },
+    );
     step(&mut w, &mut Bare::default(), c, 0.0);
     assert_eq!(ended(&mut w, c), [(JUMP_TO_LOCATION, SUCCESSFUL)]);
     assert_eq!(w.place(c).unwrap().position, there);
@@ -2888,7 +2873,7 @@ fn a_creatures_use_walks_to_the_use_spot_then_uses_the_target() {
     assert!(use_walk(&w, c).is_none() && searching(&w, c).is_none(), "no walk");
     let uses: Vec<_> = events(&mut w).into_iter().filter(|e| e.1 == EVENT_TYPE_USE).collect();
     assert_eq!(uses.len(), 1);
-    assert_eq!(w.get(target).unwrap().placeable.as_ref().unwrap().action_in_use(), 0);
+    assert_eq!(w.placeable(target).unwrap().action_in_use(), 0);
     assert!(w.finished(c));
 }
 
@@ -2928,9 +2913,7 @@ fn a_uses_walk_keeps_no_move_target() {
     let (mut w, c, _) = using(ObjectType::Waypoint, at);
     let area = w.place(c).unwrap().area;
     let foe = w.add(ObjectType::Creature, "foe", "", area, Vec3::new(0.0, 1.0, 0.0));
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .combat
-        .set_attack_target(Some(foe));
+    w.creature_data_mut(c).combat.set_attack_target(Some(foe));
     into_combat(&mut w, c);
     let mut grid = open_ground();
     let mut host = Bare {
@@ -3092,7 +3075,7 @@ fn a_creatures_move_to_a_placeable_in_reach_succeeds_using_nothing() {
 /// The use's walk to a placeable dead since it began.
 fn dead_since() -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = use_walking();
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 0;
     }
     step_on(&mut w, &mut host, c, now, &mut grid);
@@ -3187,7 +3170,7 @@ fn door_in_reach() -> Vec<(i32, i32)> {
 fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
     let (mut w, c, p, mut host, mut grid, now) = walking_to_placeable(|t| move_to_placeable(t, 0.0));
     w.place_mut(p).unwrap().position = Vec3::new(0.5, 0.0, 0.0);
-    if door && let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if door && let Some(h) = w.placeable_mut(p) {
         h.base_type = Some(1);
     }
     use_walk_mut(&mut w, c).unwrap().renew_ms = 0;
@@ -3199,7 +3182,7 @@ fn in_reach_later(door: bool) -> Vec<(i32, i32)> {
 /// A use of a live placeable whose own spot is none (the body finds none).
 fn placeable_without_a_spot() -> Vec<(i32, i32)> {
     let (mut w, c, p) = using(ObjectType::Placeable, Vec3::new(3.0, 0.0, 0.0));
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 1;
     }
     step_on(&mut w, &mut Bare::default(), c, 0.0, &mut open_ground());

@@ -164,7 +164,7 @@ pub fn item_view(
     id: u32,
 ) -> Option<paragon_core::gui::tree::ItemView> {
     let o = w.get(id)?;
-    let data = o.item.as_ref()?;
+    let data = w.item(id)?;
     let template = cache.template(install, talks, &o.resref).clone();
     let base = cache.base(install, talks, data.base_item).clone();
     let name = template.name.or(base.name).unwrap_or_else(|| o.tag.clone());

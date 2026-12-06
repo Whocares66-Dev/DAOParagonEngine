@@ -96,7 +96,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             continue;
         };
         let object = o.id;
-        let Some(placeable) = o.placeable.as_ref() else {
+        let Some(placeable) = rules.drawn_placeable(drawn) else {
             continue;
         };
         let Some((asked, look)) = placeable.look() else {
@@ -205,20 +205,18 @@ struct Looks<'w, 's> {
     kinds: Local<'s, HashMap<i32, Option<(String, String)>>>,
 }
 
-/// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over 0x0074DFB0,
-/// DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its InteractRadius,
-/// its circle where the patch gives no spot (`paragon_core::world::doors::use_circle_radius`) and, for a door, its extra and its
-/// line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none where the area has no
-/// collision); `probe` is the user's, for IsLocationSafe's ray over `ground`; `target_model` and `target_locals` are
-/// the placeable's model state and local variables. None where no spot is found
-/// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5).
+/// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over
+/// 0x0074DFB0, DAOLib dev/PLACEABLES.md (a)), from its patch for its state, its facing, the user's PersonalSpace, its
+/// InteractRadius, its circle where the patch gives no spot (`paragon_core::world::doors::use_circle_radius`) and, for
+/// a door, its extra and its line of sight to each spot (the level's collision `ground`, `Ground::attack_sight`; none
+/// where the area has no collision); `probe` is the user's, for IsLocationSafe's ray over `ground`; `target` is the
+/// placeable's id in `world`, whose place, model state and placeable's part the spot reads. None where no spot is found
+/// (`COMMAND_FAILED_NO_SPACE_IN_MELEE_RING`, -5), and where the target has no place or model.
 pub fn use_spot(
     install: &daolib_sys::Index,
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
-    target: &paragon_core::world::state::object::Object,
-    target_place: &paragon_core::world::state::object::place::Place,
-    target_model: &paragon_core::world::state::object::model_state::ModelState,
-    target_locals: &paragon_core::world::state::script_variables::Locals,
+    world: &paragon_core::world::World,
+    target: u32,
     ground: Option<&crate::movement::ground::Ground>,
     user: Vec3,
     personal_space: f32,
@@ -226,6 +224,7 @@ pub fn use_spot(
     retry: bool,
     probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<Vec2> {
+    let (target_place, target_model) = (world.place(target)?, world.model_state(target)?);
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
     // field), else the constructor's 0.
     let interact = target_place.interaction_radius;
@@ -238,12 +237,12 @@ pub fn use_spot(
         personal_space,
         interact,
         door,
-        area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(target, target_locals),
+        area_transition: paragon_core::game::combat::attack::line_of_sight::has_los_mask(world, target),
         retry,
-        circle: paragon_core::world::doors::use_circle_radius(Some(&data), target, personal_space),
+        circle: paragon_core::world::doors::use_circle_radius(Some(&data), world.placeable(target), personal_space),
     };
     let facing = facing_direction(target_place.facing());
-    let state = target.placeable.as_ref().map_or(0, |p| p.state());
+    let state = world.placeable(target).map_or(0, |p| p.state());
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
     // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
     // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::line_of_sight::head_height`) to the placeable's slot 29 point
@@ -251,17 +250,17 @@ pub fn use_spot(
     let sees = |p: paragon_core::math::Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
-        let ray = paragon_core::game::combat::attack::line_of_sight::sight_ray_from(
+        let Some(ray) = paragon_core::game::combat::attack::line_of_sight::sight_ray_from(
+            world,
             p.extend(grid.height(row, column) + eye),
             target,
-            target_place,
-            target_model,
-            target_locals,
-        );
+        ) else {
+            return true;
+        };
         ground.attack_sight(
             ray.from.to_array(),
             ray.to.to_array(),
-            target.id,
+            target,
             ray.end.to_array(),
             ray.mask,
         )
@@ -414,17 +413,12 @@ mod tests {
         );
         world.model_state_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
-        let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
-        let model = world.model_state(id).expect("object");
-        let locals = &world.script_state(id).expect("object").locals;
         let from = Vec2::new(16.0, -8.0);
         let spot = use_spot(
             &install,
             &grid,
-            object,
-            place,
-            model,
-            locals,
+            &world,
+            id,
             None,
             from.extend(stairs.at.z),
             0.35,
@@ -540,17 +534,12 @@ mod tests {
         );
         world.model_state_mut(id).expect("object").appearance = appearance;
         world.place_mut(id).expect("object").set_facing(z.to_degrees());
-        let (object, place) = (world.get(id).expect("object"), world.place(id).expect("object"));
-        let model = world.model_state(id).expect("object");
-        let locals = &world.script_state(id).expect("object").locals;
         let spot = |retry| {
             use_spot(
                 &install,
                 &grid,
-                object,
-                place,
-                model,
-                locals,
+                &world,
+                id,
                 ground.as_ref(),
                 from.extend(0.0),
                 0.35,
@@ -846,8 +835,8 @@ mod tests {
             world.activity_mut(id).expect("object").active = p.active;
             world.model_state_mut(id).unwrap().appearance =
                 crate::world::area::placeable_appearance(&install, &p.template).unwrap_or(0);
-            let object = world.get_mut(id).expect("object");
-            object.placeable.as_mut().unwrap().load(p.state);
+            world.get_mut(id).expect("object");
+            world.placeable_mut(id).unwrap().load(p.state);
             world
                 .place_mut(id)
                 .unwrap()
@@ -1046,17 +1035,13 @@ mod tests {
             }
         }
         let door = door.expect("the tower door");
-        let locals = &world.script_state(door).expect("object").locals;
-        let model = world.model_state(door).expect("object");
-        let (door, door_place) = (world.get(door).expect("object"), world.place(door).expect("object"));
+        let door_place = world.place(door).expect("object");
         let user = Vec3::new(648.0, 278.0, door_place.position.z);
         let spot = use_spot(
             &install,
             &grid,
+            &world,
             door,
-            door_place,
-            model,
-            locals,
             ground.as_ref(),
             user,
             0.35,
@@ -1425,7 +1410,7 @@ mod haven_walk_tests {
             else {
                 continue;
             };
-            let state = o.placeable.as_ref().map_or(0, |p| p.state());
+            let state = world.placeable(id).map_or(0, |p| p.state());
             let on = !crate::movement::ground::is_door(install, appearance)
                 || paragon_data::install_data::placeable_blocks(install, appearance, state) == Some(true);
             let half = place.facing().to_radians() * 0.5;

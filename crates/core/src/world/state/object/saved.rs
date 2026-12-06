@@ -154,7 +154,7 @@ pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn 
     };
     OBJECT_ID.write_save(s, &(id as i32));
     POSITION.write_save(s, &place.position);
-    ORIENTATION.write_save(s, &place.saved_rotation(o));
+    ORIENTATION.write_save(s, &place.saved_rotation(o, world.placeable(id)));
     lists.effects(world, id, s);
     // An object about to deactivate is written inactive (0x00697FF8 to 0x0069800E).
     let active = world.activity(id).is_some_and(|a| a.active && !a.deactivating);

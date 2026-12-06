@@ -145,10 +145,7 @@ pub fn area_load_minimap(
 /// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
 /// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
-    let (Some(w), Some(place)) = (
-        world.get(waypoint).and_then(|o| o.waypoint.as_ref()),
-        world.place(waypoint),
-    ) else {
+    let (Some(w), Some(place)) = (world.waypoint(waypoint), world.place(waypoint)) else {
         return false;
     };
     w.map_note.has
@@ -892,9 +889,7 @@ mod creature_list_tests {
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .insert(foe);
+        w.creature_data_mut(hero).perception.insert(foe);
         assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
     }
 
@@ -910,9 +905,7 @@ mod creature_list_tests {
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .replace([foe, friend]);
+        w.creature_data_mut(hero).perception.replace([foe, friend]);
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
         crate::game::combat::tests::call(
             &mut w,
@@ -933,9 +926,7 @@ mod creature_list_tests {
         let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
         let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(near).unwrap().allegiance.group = 1;
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .insert(near);
+        w.creature_data_mut(hero).perception.insert(near);
         w.tracked = vec![far, near];
         assert_eq!(map_creatures(&w, &[hero], hero), [near, far, hero]);
     }
@@ -950,9 +941,7 @@ mod creature_list_tests {
         let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
         let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
         assert!(low < high);
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .replace([low, high]);
+        w.creature_data_mut(hero).perception.replace([low, high]);
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
         w.tracked = vec![high, low];
         assert_eq!(map_creatures(&w, &[hero], hero), [low, high, hero]);
@@ -991,12 +980,8 @@ mod creature_list_tests {
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .insert(foe);
-        crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
-            .perception
-            .insert(foe);
+        w.creature_data_mut(hero).perception.insert(foe);
+        w.creature_data_mut(b).perception.insert(foe);
         assert_eq!(map_creatures(&w, &[hero, b], hero), [foe, b, hero]);
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, b]);
     }
@@ -1332,9 +1317,8 @@ mod tests {
     /// A waypoint in an area with its HasMapNote (+0x440) and MapNoteEnabled (+0x444) flags.
     fn waypoint(w: &mut World, area: u32, has: i32, enabled: i32) -> u32 {
         let id = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        let o = w.get_mut(id).unwrap();
-        o.waypoint.as_mut().unwrap().map_note.has = has != 0;
-        o.waypoint.as_mut().unwrap().map_note.enabled = enabled != 0;
+        w.waypoint_mut(id).unwrap().map_note.has = has != 0;
+        w.waypoint_mut(id).unwrap().map_note.enabled = enabled != 0;
         id
     }
 
@@ -1402,7 +1386,7 @@ mod tests {
     fn update_map_note_list_holds_waypoints_alone() {
         let (mut w, area) = plot_world();
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        assert!(w.get(p).unwrap().waypoint.is_none(), "a placeable has no map note");
+        assert!(w.waypoint(p).is_none(), "a placeable has no map note");
         assert!(!update_map_note_list(&w, p));
     }
 
@@ -1439,7 +1423,7 @@ mod tests {
         w.journal.destinations = vec![("door".into(), guids(&["quest"]))];
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
-        w.get_mut(hero).unwrap().creature = None;
+        w.remove_part::<crate::game::combat::CreatureData>(hero);
         assert!(rebuild(&w, true).is_empty());
     }
 
@@ -1568,9 +1552,7 @@ mod tests {
         w.party_state.selection.put(&[hero]);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(300.0, 200.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .perception
-            .insert(foe);
+        w.creature_data_mut(hero).perception.insert(foe);
         // Tracked too, so it is listed whether or not the default world counts the hero a member.
         w.tracked = vec![foe];
         (w, hero, foe)

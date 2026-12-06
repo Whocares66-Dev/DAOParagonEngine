@@ -7,9 +7,9 @@ use crate::world::state::object::ObjectType;
 /// stealth word (+0x7F0) is 0: a stealthed creature outside the party is not shown even in a room in view.
 pub fn shown_in_room(world: &crate::world::World, creature: u32) -> bool {
     world.model_state(creature).is_some_and(|m| m.shown_in_room)
-        && world.get(creature).is_some_and(|o| {
+        && world.get(creature).is_some_and(|_| {
             crate::game::party::membership::in_party(world, creature)
-                || o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
+                || world.creature(creature).is_none_or(|c| c.concealment.stealth_mode == 0)
         })
 }
 

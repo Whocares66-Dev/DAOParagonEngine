@@ -5,7 +5,6 @@ use crate::math::Vec3;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::Value;
-use crate::world::state::object::ObjectType;
 
 impl Functions<'_> {
     // RandomFloat 0x0064EB20 (random.rs unit: MSVC rand on its own state, 0 to 1 inclusive).
@@ -21,8 +20,8 @@ impl Functions<'_> {
         let r = m.pop_float()?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666AEF): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666AF6); a creature's +0xCE0 takes the float as given (0x00666AFC).
-        if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-            o.roam_radius = r;
+        if let Some(c) = self.game.world.creature_mut(o) {
+            c.roam_radius = r;
         }
         Ok(())
     }
@@ -33,8 +32,8 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         // The object is found by `GetCreatureById` (CALL 0x005D58C0 at 0x00666A5B): anything not a creature is none
         // and nothing is written (`JZ` at 0x00666A62). Only the position is read back (+0xCD0, `MOVAPS` at 0x00666A81).
-        if let Some(o) = self.game.world.get_mut(o).filter(|c| c.kind == ObjectType::Creature) {
-            o.roam = Some(l);
+        if let Some(c) = self.game.world.creature_mut(o) {
+            c.roam = Some(l);
         }
         Ok(())
     }
@@ -46,19 +45,16 @@ impl Functions<'_> {
         // memory is zeroed when it is made), its own area (+0x254) and the zero orientation; none found keeps the
         // constructor's default (the CALL to 0x007ABD00 at 0x00666916, area -1), pushed as it is. The object is found
         // by `GetCreatureById` (CALL 0x005D58C0 at 0x00666960): anything not a creature is none (`JZ` at 0x00666967).
-        let l = self
-            .game
-            .world
-            .get(o)
-            .filter(|c| c.kind == ObjectType::Creature)
-            .zip(self.game.world.place(o))
-            .map_or_else(crate::game::commands::Location::empty, |(c, at)| {
+        let l = self.game.world.creature(o).zip(self.game.world.place(o)).map_or_else(
+            crate::game::commands::Location::empty,
+            |(c, at)| {
                 crate::game::commands::Location {
                     area: at.area,
                     position: c.roam.map_or(Vec3::ZERO, |r| r.position),
                     ..crate::game::commands::Location::empty() // the constructor's CALL at 0x00666916
                 }
-            });
+            },
+        );
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())
@@ -151,10 +147,10 @@ mod tests {
         );
         assert_eq!(stack, [I(77)]);
         assert_eq!(
-            w.get(d).unwrap().roam.map(|r| r.position),
+            w.creature(d).unwrap().roam.map(|r| r.position),
             Some(Vec3::new(2.0, 2.0, 0.0))
         );
-        assert!(w.get(hero).unwrap().roam.is_none());
+        assert!(w.creature(hero).unwrap().roam.is_none());
     }
 
     /// SetRoamRadius (0x00666AB0) pops the object (0x00666ABD) and then the float (`StackPopFloat` at 0x00666ADC), pushes
@@ -164,7 +160,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let d = w.add(ObjectType::Creature, "d", "d", w.module(), Vec3::ZERO);
-        let before = w.get(hero).unwrap().roam_radius;
+        let before = w.creature(hero).unwrap().roam_radius;
         let stack = crate::test_support::call_counted(
             &mut w,
             hero,
@@ -173,7 +169,7 @@ mod tests {
             2,
         );
         assert_eq!(stack, [I(77)]);
-        assert_eq!(w.get(d).unwrap().roam_radius, 6.0);
-        assert_eq!(w.get(hero).unwrap().roam_radius, before);
+        assert_eq!(w.creature(d).unwrap().roam_radius, 6.0);
+        assert_eq!(w.creature(hero).unwrap().roam_radius, before);
     }
 }

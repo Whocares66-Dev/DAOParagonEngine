@@ -30,13 +30,13 @@ pub fn restore_state(world: &mut World, id: u32) {
             .backpack(id)
             .iter()
             .copied()
-            .filter(|&i| !world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot))
+            .filter(|&i| !world.item(i).is_some_and(|d| d.plot))
             .collect();
         if let Some(c) = world.holdings(id) {
             items.extend(c.equipped.values().chain(c.weapon_sets.values()).copied());
         }
         for item in items {
-            if let Some(data) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+            if let Some(data) = world.item_mut(item) {
                 data.droppable = true;
             }
         }

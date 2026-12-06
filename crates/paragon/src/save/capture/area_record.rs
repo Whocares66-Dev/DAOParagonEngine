@@ -73,7 +73,7 @@ pub(crate) fn area_of(
                     template: o.resref.clone(),
                     tag: o.tag.clone(),
                     position: place.position.to_array(),
-                    orientation: place.saved_rotation(o).to_array(),
+                    orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
                     active: world.activity(id).is_some_and(|a| a.active),
                     event_script: state.script.clone(),
                     // Each point less the trigger's place, x, y and z, as the engine's writer keeps it (0x00799E10).
@@ -90,15 +90,15 @@ pub(crate) fn area_of(
             ObjectType::AreaOfEffect => out.aoe_objects.extend(
                 world
                     .script_state(id)
-                    .and_then(|state| crate::save::savegame::area_overlay::aoe_of(o, place, state)),
+                    .and_then(|state| crate::save::savegame::area_overlay::aoe_of(o, world.aoe(id), place, state)),
             ),
             ObjectType::Waypoint => out.waypoints.push(SavedWaypoint {
                 id,
                 tag: o.tag.clone(),
                 position: place.position.to_array(),
-                orientation: place.saved_rotation(o).to_array(),
+                orientation: place.saved_rotation(o, world.placeable(id)).to_array(),
                 active: world.activity(id).is_some_and(|a| a.active),
-                map_note: crate::ui::fog::map_note_of(o),
+                map_note: crate::ui::fog::map_note_of(world.waypoint(id)),
             }),
             _ => {}
         }

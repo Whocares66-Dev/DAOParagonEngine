@@ -31,15 +31,15 @@ use crate::ai::pathfinding::CreatureStamp;
 use crate::math::Vec2;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 use std::collections::{HashMap, HashSet};
 
 /// The DecayBehaviour whose corpse keeps its obstacle: the death hook skips `LiftObstacle` for it (`CMP EAX, 2` at 0x006B3647).
 const DECAY_KEPT: i32 = 2;
 
 /// The ghost word a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-pub fn is_ghost(o: &Object) -> bool {
-    o.creature_data().is_some_and(|c| c.controller.is_ghost())
+pub fn is_ghost(world: &World, creature: u32) -> bool {
+    world.creature(creature).is_some_and(|c| c.controller.is_ghost())
 }
 
 /// A creature's apr_base row: its PerSpace (the stamp's size) and its DecayBehaviour.
@@ -100,7 +100,7 @@ impl StampSync {
             let stands = CreatureStamp {
                 position,
                 personal_space: row.personal_space,
-                ghost: is_ghost(o),
+                ghost: is_ghost(world, id),
                 soft: walker.as_ref().is_some_and(|w| w.stamps_soft()),
             };
             // Its gates are `IsDead` and the active byte (+0x2C5) alone: a creature whose deactivation is pending (+0x421, on

@@ -49,7 +49,7 @@ impl Functions<'_> {
             ("DisabledStrRef", "DisabledLabel")
         };
         let texts = (label(first, s0, l0), label(second, "StrRef", "Label"));
-        if let Some(p) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+        if let Some(p) = self.game.world.placeable_mut(o) {
             p.labels.primary_action.text = Some(texts.0);
             p.labels.secondary_action.text = Some(texts.1);
         }
@@ -75,7 +75,7 @@ impl Functions<'_> {
             return;
         }
         self.add_to_scene_walk_patch(o);
-        let Some(state) = self.game.world.get(o).map(state_of) else {
+        let Some(state) = self.game.world.get(o).map(|_| state_of(self.game.world.placeable(o))) else {
             return;
         };
         // 0x00752071 `PUSH 0x1`: at once.
@@ -110,9 +110,10 @@ impl Functions<'_> {
         let nodes = self.game.tables.map(|d| d.use_points(appearance)).unwrap_or_default();
         let Some(at) = self.game.world.place(o) else { return };
         let placed = Mat4::from_quaternion_translation(at.rotation, at.position);
-        let Some(p) = self.game.world.get_mut(o) else { return };
         // The placeable's own list: `CollectNodePoints` is a `CCPlaceable` method, called only for one.
-        let Some(placeable) = p.placeable.as_mut() else { return };
+        let Some(placeable) = self.game.world.placeable_mut(o) else {
+            return;
+        };
         placeable.use_points.extend(
             nodes
                 .into_iter()
@@ -164,20 +165,18 @@ fn placeable_action_enabled(world: &World, creature: u32, placeable: u32, action
     if action != ACTION_UNLOCK {
         return true;
     }
-    let (Some(p), Some(c)) = (world.get(placeable), world.abilities(creature)) else {
+    let (Some(_), Some(c)) = (world.get(placeable), world.abilities(creature)) else {
         return false;
     };
+    let p = world.placeable(placeable);
     // The lock's fields; anything not a placeable reads as one made with no key required and an easy lock, as before.
-    let open = p
-        .placeable
-        .as_ref()
-        .is_none_or(|h| h.lock.key_required == 0 && h.lock.pick_lock < PICK_LOCK_LIMIT);
+    let open = p.is_none_or(|h| h.lock.key_required == 0 && h.lock.pick_lock < PICK_LOCK_LIMIT);
     if open && c.holds(HIDDEN_ROGUE) {
         return true;
     }
     // `FindByTag` is given the tag as it stands, an empty one too (0x006A88CD): no emptiness filter. Each item's tag (+0xB8) is
     // compared exactly, with case (`std::operator==` 0x004C0DE0 at 0x00761408, a `wstring::compare`).
-    let key = p.placeable.as_ref().map_or("", |h| h.lock.key.name.as_str());
+    let key = p.map_or("", |h| h.lock.key.name.as_str());
     world
         .backpack(creature)
         .iter()
@@ -210,10 +209,10 @@ pub(crate) fn anim_type_has_flag(data: &dyn Data, row: i32, mask: i32) -> bool {
 /// ([`crate::world::rooms::placeable_room_in_view`]), which the pick asks of a placeable before slot 0x194 ([`super::placeable::is_usable_now`]). An
 /// absent interactive flag reads as interactive.
 pub fn is_pickable(
-    o: &crate::world::state::object::Object,
+    placeable: Option<&crate::world::objects::placeable::Placeable>,
     standing: &crate::world::state::standing::Standing,
 ) -> bool {
-    interact::interactive(standing) && crate::world::rooms::placeable_room_in_view(o)
+    interact::interactive(standing) && crate::world::rooms::placeable_room_in_view(placeable)
 }
 
 /// A placeable's treasure rank (+0x6BC, `CCPlaceable::ReadFields` 0x00750370 stores the field Rank there at 0x0075099B),
@@ -243,9 +242,7 @@ impl Functions<'_> {
             shimmer::set_object_interactive(&mut self.game, o, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
         }
         self.lift_walk_patch_at_death(o, health); // CALL 0x0074DBA0 at 0x0074E91D
-        if let Some(p) = self.game.world.get_mut(o)
-            && let Some(h) = p.placeable.as_mut()
-        {
+        if let Some(h) = self.game.world.placeable_mut(o) {
             h.durability.health = health;
         }
     }
@@ -330,7 +327,7 @@ pub fn placeable_should_show_interactive_effect(world: &World, data: Option<&dyn
 /// Part of `CCPlaceable::SetFacingAngle`: `CCPlaceable::SetFacingAngle` (0x0074BB10): the angle a placeable is to turn to (the engine's, degrees), turning begun; `placeable_turn`
 /// does the turning each update.
 pub fn placeable_set_facing_angle(world: &mut World, o: u32, angle: f32) {
-    if let Some(p) = world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+    if let Some(p) = world.placeable_mut(o) {
         p.turn_target = angle;
         p.turning = true;
     }
@@ -360,14 +357,14 @@ const TURN_DONE: f32 = 1e-6;
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
     let facing = world.place(o).map_or(0.0, |at| at.facing());
     let appearance = world.model_state(o).map_or(0, |m| m.appearance);
-    let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
+    if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
-    };
+    }
     let Some(&crate::world::objects::placeable::Placeable {
         turning: true,
         turn_target: target,
         ..
-    }) = p.placeable.as_ref()
+    }) = world.placeable(o)
     else {
         return;
     };
@@ -378,7 +375,7 @@ pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32,
     // 0x0074CEDE `TEST AH, 0x41` and 0x0074CEED `TEST AH, 0x5; JP`: an unordered compare ends the turn as well.
     let done = left.is_nan() || left.abs() <= TURN_DONE || rate.is_nan() || rate <= 0.0;
     let at = if done {
-        if let Some(turn) = p.placeable.as_mut() {
+        if let Some(turn) = world.placeable_mut(o) {
             turn.turning = false;
         }
         target
@@ -434,7 +431,7 @@ pub fn placeable_ai_update(
     stands_in: Option<i32>,
 ) -> Option<f32> {
     use crate::world::rooms::{ROOM_1, ROOM_2, RoomSeen::InView, RoomSeen::NeverSeen, RoomSeen::SeenBefore};
-    let p = world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
+    world.get(o).filter(|p| p.kind == ObjectType::Placeable)?;
     let p_place = world.place(o)?;
     let in_area = world.get(p_place.area).is_some_and(|a| a.kind == ObjectType::Area);
     // The room +0x150 names, as the area is asked for it (0x0074D8F6): a door does not ask.
@@ -443,11 +440,13 @@ pub fn placeable_ai_update(
         NeverSeen
     } else if door {
         // 0x0074D978 and 0x0074D995, each room's +0x100 (0x0074D981, 0x0074D99E).
-        let [a, b] = [ROOM_1, ROOM_2].map(|k| match p.field(k).and_then(|v| v.word()).unwrap_or(-1) {
-            -1 => NeverSeen,
-            _ if !rooms.engaged => InView, // INFERRED (see the doc)
-            room => rooms.state.get(&room).copied().unwrap_or(NeverSeen),
-        });
+        let [a, b] = [ROOM_1, ROOM_2].map(
+            |k| match world.object_field(o, k).and_then(|v| v.word()).unwrap_or(-1) {
+                -1 => NeverSeen,
+                _ if !rooms.engaged => InView, // INFERRED (see the doc)
+                room => rooms.state.get(&room).copied().unwrap_or(NeverSeen),
+            },
+        );
         if a == InView || b == InView {
             InView
         } else if a == SeenBefore || b == SeenBefore {
@@ -460,22 +459,20 @@ pub fn placeable_ai_update(
         own_room.map_or(NeverSeen, |room| rooms.state_of(room).unwrap_or(InView))
     };
     // 0x0074D905-0x0074D95A: the darkness of the room a +0x610 placeable stands in, given to its model on a change.
-    let kept = room_darkness(p);
+    let kept = room_darkness(world, o);
     let tint_alpha = own_room
         .and_then(|room| rooms.darkness_of_room(Some(room)))
         .filter(|d| !crate::world::area::within_tolerance(*d, kept, DARKNESS_TOLERANCE));
     // 0x0074D9D9-0x0074D9E9: +0x41C is the room `stands_in` names (`SetRoom` 0x00695D10 writes both together).
     let shown = state != NeverSeen && (door || stands_in.is_some());
     room_visibility::set_shown_in_room(world, o, shown);
-    if let Some(p) = world.get_mut(o) {
-        if let Some(d) = tint_alpha
-            && let Some(kept) = p.placeable.as_mut()
-        {
-            kept.room_darkness = d; // 0x0074D944
-        }
-        if let Some(h) = p.placeable.as_mut() {
-            h.rooms.seen = state;
-        }
+    if let Some(d) = tint_alpha
+        && let Some(kept) = world.placeable_mut(o)
+    {
+        kept.room_darkness = d; // 0x0074D944
+    }
+    if let Some(h) = world.placeable_mut(o) {
+        h.rooms.seen = state;
     }
     tint_alpha
 }
@@ -486,8 +483,8 @@ pub const DARKNESS_TOLERANCE: f32 = 1e-6;
 
 /// A placeable's kept room darkness (+0x65C): 0.0 as `InitFields` (0x0074EA90, FLDZ at 0x0074EE0C) leaves it, until
 /// [`placeable_ai_update`] keeps another.
-pub fn room_darkness(p: &crate::world::state::object::Object) -> f32 {
-    p.placeable.as_ref().map_or(0.0, |p| p.room_darkness)
+pub fn room_darkness(world: &World, o: u32) -> f32 {
+    world.placeable(o).map_or(0.0, |p| p.room_darkness)
 }
 
 /// The label of a use-point node's struct in a model file (`.mmh`): `usrp`, the four bytes of 0x70727375, for which the
@@ -554,9 +551,9 @@ pub fn nearest_use_point(placeable_at: Vec3, points: &[Vec3], from: Vec3) -> Vec
 /// (`Vector3::Normalized` 0x00451A30 at 0x007A3DE2), so (1, 0, 0) where the point is the place. [`crate::game::party::follow::jump_spot`] answers
 /// this for a placeable.
 pub fn jump_point_of_placeable(world: &World, target: u32) -> Option<(Vec3, Vec3)> {
-    let t = world.get(target)?;
+    world.get(target)?;
     let t_place = world.place(target)?;
-    let placeable = t.placeable.as_ref()?;
+    let placeable = world.placeable(target)?;
     // `GetNearestPointInList` (0x0074F650 at 0x007A3DC0) from the placeable's own place (+0x120, 0x007A3DAF).
     let spot = nearest_use_point(t_place.position, &placeable.use_points, t_place.position);
     Some((spot, (t_place.position - spot).normalized()))
@@ -605,9 +602,7 @@ pub fn set_is_body_bag(world: &mut World, o: u32, flag: i32) {
     crate::world::objects::scene::set_visibility_target(world, o, flag == 0);
     // 0x00695C34: SetVisibilityImmediate stores the shown state and its target alpha at once.
     crate::world::objects::scene::set_visibility_immediate(world, o, flag == 0);
-    if let Some(p) = world.get_mut(o)
-        && let Some(h) = p.placeable.as_mut()
-    {
+    if let Some(h) = world.placeable_mut(o) {
         h.container.is_body_bag = flag;
     }
 }
@@ -680,7 +675,7 @@ pub fn patch_covers(corners: &[Vec2; 4], cell: f32, orientation: Vec3, at: Vec2,
 /// rounded once to a float); the place (+0x120) and facing (+0x130) are the placeable's own.
 pub fn covers(
     data: Option<&dyn Data>,
-    placeable: &crate::world::state::object::Object,
+    placeable: Option<&crate::world::objects::placeable::Placeable>,
     place: &crate::world::state::object::place::Place,
     model: &crate::world::state::object::model_state::ModelState,
     point: Vec2,
@@ -760,14 +755,14 @@ pub fn shapes_of(active: bool, door: bool, door_blocks: bool) -> Shapes {
 /// which mask a dead door has is the order of those calls, which the health alone does not give; and no door type is
 /// removed when dead (DAOLib dev/PLACEABLES.md: every `StateCnt_Door` type has `RemoveWhenDead` 0).
 pub fn placeable_shapes(
-    o: &crate::world::state::object::Object,
+    placeable: Option<&crate::world::objects::placeable::Placeable>,
     activity: &crate::world::state::activity::Activity,
     door: bool,
     door_blocks: bool,
     removed_when_dead: impl FnOnce() -> bool,
 ) -> Shapes {
     match shapes_of(activity.active, door, door_blocks) {
-        Shapes::Own if doors::patch_lost_dead(o, removed_when_dead) => Shapes::Dead,
+        Shapes::Own if doors::patch_lost_dead(placeable, removed_when_dead) => Shapes::Dead,
         shapes => shapes,
     }
 }

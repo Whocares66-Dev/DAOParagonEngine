@@ -214,7 +214,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
         locals.objects.insert(k.clone(), *v);
     }
     let (base, material) = (data.base_item, data.material);
-    game.world.get_mut(id)?.item = Some(data);
+    game.world.insert_part(id, data)?;
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
     s.locals = locals;
@@ -269,7 +269,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
                 o.area = area;
                 o.position = position;
             }
-            if let Some(i) = game.world.get_mut(id).and_then(|o| o.item.as_mut()) {
+            if let Some(i) = game.world.item_mut(id) {
                 i.owner = owner;
                 i.applied = applied;
             }

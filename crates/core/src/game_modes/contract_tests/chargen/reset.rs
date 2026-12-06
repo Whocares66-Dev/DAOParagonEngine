@@ -27,7 +27,7 @@ fn the_reset_leaves_a_new_hero_alone_in_a_new_party() {
         let follower = w.add(ObjectType::Creature, "alistair", "gen00fl_alistair", 1, Vec3::ZERO);
         set_follower_state(&mut w, follower, ACTIVE);
         let aoe = w.add(ObjectType::AreaOfEffect, "aura", "", 1, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe.as_mut().unwrap().owner = follower;
+        w.aoe_mut(aoe).unwrap().owner = follower;
         if hero_gone.yes() {
             w.destroy(old);
         }

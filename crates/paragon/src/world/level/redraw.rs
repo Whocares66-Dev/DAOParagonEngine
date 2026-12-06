@@ -6,6 +6,7 @@ use crate::world::level::Install;
 use crate::world::level::creature_spawn::{ClipTree, DrawnAs};
 use crate::world::level::hero::{Player, Walker, spawn_character};
 use bevy::prelude::*;
+use paragon_core::game::combat::CreatureData;
 use paragon_core::game::items::list_item_location::Holdings;
 use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
@@ -54,13 +55,21 @@ pub struct Redress(pub(super) daolib_sys::Look);
 /// (Actor::Bind's IsDifferentFrom 0x00747EF0, then SetAppearance; a bareheaded creature in a cut that takes helmets off
 /// stays as it is). The hero's is `redraw_hero`. Its looks are core's read of the creature's equipment over the rules'
 /// world ([`crate::creature::character::worn_items`]); its writes are commands. A frame in which no object changed,
-/// neither its own fields (a cut's worn set) nor its model state (an appearance) nor what it holds and wears (an equip,
-/// a weapon switch), is skipped.
+/// neither its own fields nor its creature's (a cut's worn set) nor its model state (an appearance) nor what it holds
+/// and wears (an equip, a weapon switch), is skipped.
 pub fn redraw_worn(
     mut commands: Commands,
     install: Res<Install>,
     world: &World,
-    changed: Query<(), Or<(Changed<Object>, Changed<ModelState>, Changed<Holdings>)>>,
+    changed: Query<
+        (),
+        Or<(
+            Changed<Object>,
+            Changed<CreatureData>,
+            Changed<ModelState>,
+            Changed<Holdings>,
+        )>,
+    >,
     creatures: Query<(Entity, &Draws, Option<&DrawnWorn>, Option<&DrawnHands>), (With<DrawnAs>, Without<Player>)>,
 ) {
     use crate::creature::character::{template_look, worn_items};
@@ -77,7 +86,8 @@ pub fn redraw_worn(
         ) else {
             continue;
         };
-        let (now, was) = (o.creature_data().and_then(|c| c.cut_worn), drawn.and_then(|d| d.0));
+        let now = world.ecs().get::<CreatureData>(object.0).and_then(|c| c.cut_worn);
+        let was = drawn.and_then(|d| d.0);
         let held = DrawnHands(
             [0, 1]
                 .into_iter()

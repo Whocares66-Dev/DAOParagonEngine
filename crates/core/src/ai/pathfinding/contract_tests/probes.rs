@@ -249,13 +249,9 @@ fn a_probes_discs_are_the_active_creatures_shown_and_not_stealthed() {
     let a = in_room(&mut w, area, Vec3::new(1.0, 0.0, 0.0));
     let b = in_room(&mut w, area, Vec3::new(2.0, 0.0, 0.0));
     assert_eq!(probe_discs(&mut w, hero, &[a, b]), [a, b], "both active and shown");
-    crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
-        .concealment
-        .stealth_mode = 1;
+    w.creature_data_mut(b).concealment.stealth_mode = 1;
     assert_eq!(probe_discs(&mut w, hero, &[a, b]), [a], "a stealthed one is no disc");
-    crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
-        .concealment
-        .stealth_mode = 0;
+    w.creature_data_mut(b).concealment.stealth_mode = 0;
     crate::world::creature::room_visibility::set_shown_in_room(&mut w, b, false);
     assert_eq!(
         probe_discs(&mut w, hero, &[a, b]),

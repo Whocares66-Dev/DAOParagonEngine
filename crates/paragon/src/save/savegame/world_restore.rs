@@ -292,13 +292,12 @@ fn read_party(
                         .world
                         .set_object_field(id, key, paragon_core::world::state::record::Value::Int(v));
                 }
+                // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
+                // 0x00748CB9), the save's laid over it by `apply_creature`.
+                if let Some(c) = f.game.world.creature_mut(id) {
+                    c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                }
                 if let Some(o) = f.game.world.get_mut(id) {
-                    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
-                    // 0x00748CB9), the save's laid over it by `apply_creature`.
-                    if let Some(c) = o.creature_data_mut() {
-                        c.morph_name =
-                            paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
-                    }
                     paragon_core::world::area::load_template_dialog(o, &template.dialog);
                 }
             }
@@ -489,7 +488,7 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
         world.party_state.stored_items.insert(s.item, at);
     }
     for &id in &p.new_items {
-        if let Some(item) = world.get_mut(id).and_then(|o| o.item.as_mut()) {
+        if let Some(item) = world.item_mut(id) {
             item.newly_acquired = true;
         }
     }
@@ -602,7 +601,7 @@ mod tests {
             let mut f = paragon_core::scripting::delivery::functions(&mut world);
             f.game.tables = Some(&Races);
             apply_creature(&mut f, id, &saved);
-            world.get(id).unwrap().creature_data().unwrap().original_appearance
+            world.creature(id).unwrap().original_appearance
         };
         assert_eq!(load(RACE, None), Some(RACE_APPEARANCE));
         assert_eq!(load(RACE, Some(0)), Some(RACE_APPEARANCE));

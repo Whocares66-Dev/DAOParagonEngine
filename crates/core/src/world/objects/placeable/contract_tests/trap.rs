@@ -24,14 +24,14 @@ fn trap_and_hero() -> (World, u32, u32) {
 #[test]
 fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use() {
     let (mut w, p, user) = stage(CHEST, CLOSED);
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.trap.flag = 1;
     }
     assert_eq!(crate::game::carry_out::use_object(&mut w, &DOORS, p, user, OPEN), 1);
     let due: Vec<(i32, u32)> = w.take_due_for_test().iter().map(|(_, e)| (e.kind, e.creator)).collect();
     assert_eq!(due, [(EVENT_TRAP_TRIGGERED, user)]);
     let (mut w, p, hero) = trap_and_hero();
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.trap.flag = 1;
     }
     assert!(trap_on_use(&mut w, p, hero), "the use ends");
@@ -48,7 +48,7 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
     for (case, flag, other_user) in cases {
         let (mut w, p, hero) = trap_and_hero();
         if let Some(f) = flag
-            && let Some(h) = object(&mut w, p).placeable.as_mut()
+            && let Some(h) = w.placeable_mut(p)
         {
             h.trap.flag = f;
         }
@@ -67,7 +67,7 @@ fn a_trapped_placeable_used_by_a_creature_springs_its_trap_in_place_of_the_use()
 #[test]
 fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
     let (mut w, p, hero) = trap_and_hero();
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.trap.flag = 1;
     }
     w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
@@ -118,11 +118,7 @@ fn a_sprung_trap_takes_its_count_off_the_grid_in_the_call_and_stays_detected() {
     words(&mut w, p).load(SHUT_STATE_OF_TRAP);
     raise_trap_triggered_event(&mut w, p, hero, Vec3::ZERO);
     assert_eq!(cell_under(&w, area).1, 0);
-    assert_eq!(
-        seen(&w, p).placeable.as_ref().unwrap().trap_detected(),
-        1,
-        "still detected"
-    );
+    assert_eq!(w.placeable(p).unwrap().trap_detected(), 1, "still detected");
     w.for_script_set_trap_detected(p, 0, false);
     assert_eq!(cell_under(&w, area).1, 0, "the undetect's count is at its floor");
 }
@@ -220,7 +216,7 @@ fn set_trap_detected_gives_the_value_to_the_placeable_named() {
     let (mut w, trap) = made();
     let area = w.place(trap).unwrap().area;
     let other = made_in(&mut w, area);
-    let detected = |w: &World, o: u32| seen(w, o).placeable.as_ref().map_or(0, |p| p.trap_detected());
+    let detected = |w: &World, o: u32| w.placeable(o).map_or(0, |p| p.trap_detected());
     let set = |w: &mut World, o: u32, v: i32| {
         call_with(
             w,
@@ -256,7 +252,7 @@ fn a_trap_detected_glows_as_a_trap() {
     let (mut w, p, _) = stage(CHEST, CLOSED);
     for (value, glow) in [(1, GlowLevel::Trapped), (0, GlowLevel::None)] {
         call(&mut w, SET_TRAP_DETECTED, &[Value::Object(p), Value::Int(value)]);
-        assert_eq!(update_glow(seen(&w, p), true, true, GlowMarks::default()), glow);
+        assert_eq!(update_glow(w.placeable(p), true, true, GlowMarks::default()), glow);
     }
 }
 

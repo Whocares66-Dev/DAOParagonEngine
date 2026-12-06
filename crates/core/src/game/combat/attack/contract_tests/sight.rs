@@ -38,16 +38,13 @@ fn close(a: Vec3, b: Vec3) -> bool {
 
 /// `c`'s weapons drawn in both hands.
 fn draw(w: &mut World, c: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .combat
-        .set_weapons_drawn(true, DrawnHand::Both);
+    w.creature_data_mut(c).combat.set_weapons_drawn(true, DrawnHand::Both);
 }
 
 /// A door at `at` (BaseType 1), its local `PLC_AT_DEST_AREA_TAG` set to `tag` where given.
 fn door(w: &mut World, area: u32, at: Vec3, tag: Option<&str>) -> u32 {
     let d = w.add(ObjectType::Placeable, "door", "door", area, at);
-    let o = w.get_mut(d).unwrap();
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(d) {
         h.base_type = Some(SIGHT_BLOCKING_DOOR);
     }
     if let Some(tag) = tag {
@@ -89,11 +86,14 @@ fn a_drawn_bow_or_staff_shifts_the_sight_to_the_right() {
             Held::InactiveBowActiveSword => {
                 let c = armed(&mut w, area, HUMANOID, Some(SWORD));
                 let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
-                w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
-                    base_item: BOW,
-                    stack: 1,
-                    ..Default::default()
-                }));
+                w.insert_part(
+                    bow,
+                    ItemData::of(&ItemTemplate {
+                        base_item: BOW,
+                        stack: 1,
+                        ..Default::default()
+                    }),
+                );
                 w.holdings_mut(c).unwrap().weapon_sets.insert((1, SLOT_MAIN), bow);
                 c
             }
@@ -130,11 +130,8 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     assert_eq!(ray.mask, CREATURE_SIGHT_MASK);
     // A head with no model is 1.75 (0x00B0F44C); a head node's height is its own.
     let plain = creature(&mut w, area, 0, Vec3::ZERO);
-    assert_eq!(
-        head_height(w.get(plain).unwrap(), w.model_state(plain).unwrap()),
-        DEFAULT_HEAD
-    );
-    assert_eq!(head_height(w.get(ogre).unwrap(), w.model_state(ogre).unwrap()), 3.0);
+    assert_eq!(head_height(&w, plain), DEFAULT_HEAD);
+    assert_eq!(head_height(&w, ogre), 3.0);
     // The shift: along normalize(normalize(dir) x up), each Normalized giving +x for a way too short (0x00451A30).
     // (case, the target's place, the shift, the start)
     #[rustfmt::skip]
@@ -145,33 +142,13 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     ];
     for (case, at, shift, start) in cases {
         let t = creature(&mut w, area, 1, at);
-        let ray = sight_ray(
-            w.get(plain).unwrap(),
-            w.place(plain).unwrap(),
-            w.model_state(plain).unwrap(),
-            w.get(t).unwrap(),
-            w.place(t).unwrap(),
-            w.model_state(t).unwrap(),
-            &w.script_state(t).unwrap().locals,
-            None,
-            shift,
-        );
+        let ray = sight_ray(&w, plain, t, None, shift).unwrap();
         assert!(close(ray.from, start), "{case}: {ray:?}");
     }
     // A start given (a use spot's) is taken unshifted, raised by the head alone.
     let t = creature(&mut w, area, 1, Vec3::new(0.0, 4.0, 0.0));
     for shift in [0.0, BOW_OFFSET, STAFF_OFFSET] {
-        let given = sight_ray(
-            w.get(plain).unwrap(),
-            w.place(plain).unwrap(),
-            w.model_state(plain).unwrap(),
-            w.get(t).unwrap(),
-            w.place(t).unwrap(),
-            w.model_state(t).unwrap(),
-            &w.script_state(t).unwrap().locals,
-            Some(Vec3::new(7.0, 8.0, 0.5)),
-            shift,
-        );
+        let given = sight_ray(&w, plain, t, Some(Vec3::new(7.0, 8.0, 0.5)), shift).unwrap();
         assert!(
             close(given.from, Vec3::new(7.0, 8.0, 0.5 + DEFAULT_HEAD)),
             "{shift}: {given:?}"
@@ -180,18 +157,7 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     // An attacker that is no creature is not shifted.
     let trap = w.add(ObjectType::Placeable, "trap", "trap", area, Vec3::new(1.0, 1.0, 0.0));
     let foe = creature(&mut w, area, 1, Vec3::new(5.0, 1.0, 0.0));
-    let unshifted = sight_ray(
-        w.get(trap).unwrap(),
-        w.place(trap).unwrap(),
-        w.model_state(trap).unwrap(),
-        w.get(foe).unwrap(),
-        w.place(foe).unwrap(),
-        w.model_state(foe).unwrap(),
-        &w.script_state(foe).unwrap().locals,
-        None,
-        STAFF_OFFSET,
-    )
-    .from;
+    let unshifted = sight_ray(&w, trap, foe, None, STAFF_OFFSET).unwrap().from;
     assert!(
         (unshifted.x - 1.0).abs() < TOLERANCE && (unshifted.y - 1.0).abs() < TOLERANCE,
         "{unshifted:?}"
@@ -204,11 +170,14 @@ fn an_attacks_sight_at_a_creature_runs_head_to_head_under_0x24() {
     let (mut w, _, a, t) = crate::game::combat::attack::tests_support::fight(HIT, 0);
     w.place_mut(t).unwrap().position = Vec3::new(3.0, 0.0, 4.0);
     let bow = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
-    w.get_mut(bow).unwrap().item = Some(ItemData::of(&ItemTemplate {
-        base_item: 9,
-        stack: 1,
-        ..Default::default()
-    }));
+    w.insert_part(
+        bow,
+        ItemData::of(&ItemTemplate {
+            base_item: 9,
+            stack: 1,
+            ..Default::default()
+        }),
+    );
     w.holdings_mut(a).unwrap().equipped.insert(SLOT_MAIN, bow);
     let start = |w: &mut World| {
         let mut f = crate::scripting::delivery::functions(w);
@@ -257,19 +226,16 @@ fn an_attacks_sight_at_a_placeable_runs_to_its_strike_point_unraised() {
     for (case, base, tag, transition) in cases {
         let d = door(&mut w, area, Vec3::new(3.0, 0.0, 0.0), tag);
         if base == 0 {
-            if let Some(h) = w.get_mut(d).unwrap().placeable.as_mut() {
+            if let Some(h) = w.placeable_mut(d) {
                 h.base_type = None;
             }
         } else {
-            if let Some(h) = w.get_mut(d).unwrap().placeable.as_mut() {
+            if let Some(h) = w.placeable_mut(d) {
                 h.base_type = Some(base);
             }
         }
         assert_eq!(
-            crate::game::combat::attack::line_of_sight::has_los_mask(
-                w.get(d).unwrap(),
-                &w.script_state(d).unwrap().locals
-            ),
+            crate::game::combat::attack::line_of_sight::has_los_mask(&w, d),
             transition,
             "{case}"
         );

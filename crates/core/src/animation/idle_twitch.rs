@@ -233,7 +233,7 @@ fn run(world: &mut World, object: u32, party: &Party, frame: &Frame, countdown: 
     let Some(o) = world.get(object) else { return };
     // The tests in the exe's order, each returning (0x006AB708 to 0x006AB793): out of combat by the combat state
     // (0x006A2580), not by the stance (a drawn creature keeps the combat trees); the pause the base animation; no command.
-    let idle = !o.creature_data().is_some_and(|c| c.combat.is_in_combat())
+    let idle = !world.creature(object).is_some_and(|c| c.combat.is_in_combat())
         && frame.playing == Some(crate::game::performing::PAUSE_ROW) // GetPlayingAnimation 0x006956B0 == 1, at 0x006AB71F
         && world.orders(object).is_some_and(|q| q.current.is_none() && q.commands.is_empty());
     if !idle {
@@ -678,8 +678,7 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_skips_a_creature_in_combat() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
-            let o = w.get_mut(c).unwrap();
-            crate::test_support::creature_data_mut(o)
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         });
@@ -747,12 +746,9 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_blend_tree_ability_queues_nothing_and_rerolls() {
         let p = pass(Vec3::ZERO, 0, 100, false, &blend_trees(), |w, c| {
-            let o = w.get_mut(c).unwrap();
-            crate::test_support::creature_data_mut(o).modal = vec![7];
+            w.creature_data_mut(c).modal = vec![7];
             // A template drawn and the weapons sheathed: a recheck would queue a Sheathing.
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_keeps_weapons_drawn(true);
+            w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
         });
         assert!(p.queued().is_empty());
         assert!(crate::test_support::look_at_switches(&p.world, p.creature).is_empty());
@@ -764,10 +760,7 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_recheck_queues_the_sheathing_instead_of_a_twitch() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
-            let o = w.get_mut(c).unwrap();
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_keeps_weapons_drawn(true);
+            w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
         });
         let q = p.queued();
         assert_eq!(
@@ -784,11 +777,8 @@ mod idle_twitch_tests {
     #[test]
     fn update_idle_twitch_a_drawn_weapon_queues_nothing() {
         let p = pass(Vec3::ZERO, 0, 100, false, &no_tables(), |w, c| {
-            let o = w.get_mut(c).unwrap();
-            crate::test_support::creature_data_mut(o)
-                .combat
-                .set_keeps_weapons_drawn(true);
-            crate::test_support::creature_data_mut(o)
+            w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
+            w.creature_data_mut(c)
                 .combat
                 .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Both);
         });

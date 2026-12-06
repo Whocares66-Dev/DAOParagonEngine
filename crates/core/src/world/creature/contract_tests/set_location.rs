@@ -29,17 +29,13 @@ fn set_location_refreshes_the_triggers_only_for_a_new_place() {
         let (mut w, area, trigger, c) = plate(from);
         let l = crate::game::commands::script_commands::location_value(faced(area, inside, 0.0).with_vector(Vec3::X));
         call(&mut w, c, SET_LOCATION, &[O(c), l]);
-        let (o, at) = (w.get(c).unwrap(), w.place(c).unwrap());
+        let at = w.place(c).unwrap();
         assert_eq!(
             (at.position, at.orientation),
             (inside, Vec3::X),
             "{case}: placed and turned"
         );
-        assert_eq!(
-            crate::test_support::creature_data(o).regions == [trigger],
-            listed,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(c).regions == [trigger], listed, "{case}");
         let entered: Vec<i32> = std::iter::from_fn(|| w.next_given_to())
             .filter(|(to, _)| *to == trigger)
             .map(|(_, q)| q.event.kind)
@@ -198,13 +194,16 @@ fn a_creatures_areas_of_effect_go_with_it_and_a_placeables_stay() {
         let holder = if creature { p.c } else { p.placeable };
         p.w.set_dead_for_test(p.c, false);
         let aoe = p.w.add(ObjectType::AreaOfEffect, "", "", here, Vec3::ZERO);
-        p.w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-            shape: b'S',
-            radius: 3.0,
-            heartbeat_pending: false,
-            owner: holder,
-            ..crate::game::combat::aoe::AoeData::default()
-        });
+        p.w.insert_part(
+            aoe,
+            crate::game::combat::aoe::AoeData {
+                shape: b'S',
+                radius: 3.0,
+                heartbeat_pending: false,
+                owner: holder,
+                ..crate::game::combat::aoe::AoeData::default()
+            },
+        );
         class_set_location(&mut p.w, holder, there, at, SET_LOCATION_MODE_MOVE);
         let h = p.w.place(holder).unwrap();
         assert_eq!((h.area, h.position), (there, at), "{case}: the holder moved");
@@ -242,9 +241,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
     ];
     for (case, off, tos, spawned, flag) in cases {
         let (mut w, c, here, there) = creature_in_two_areas();
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .lifecycle
-            .spawned = false;
+        w.creature_data_mut(c).lifecycle.spawned = false;
         if off {
             w.script_state_mut(c).unwrap().disabled_events.insert(SPAWN);
         }
@@ -261,7 +258,7 @@ fn a_creatures_first_entry_to_another_area_queues_spawn() {
         }
         let spawn = std::iter::from_fn(|| w.next_given_to()).find(|(_, q)| q.event.kind == SPAWN);
         assert_eq!(spawn.as_ref().map(|(to, _)| *to), spawned.then_some(c), "{case}");
-        let got = i32::from(crate::test_support::creature_data(w.get(c).unwrap()).lifecycle.spawned);
+        let got = i32::from(w.creature_data(c).lifecycle.spawned);
         assert_eq!(got, flag, "{case}");
     }
 }
@@ -444,21 +441,20 @@ fn a_creature_removed_from_its_area_leaves_every_region() {
     let mut p = places();
     let (c, area) = (p.c, p.area);
     let region = p.w.add(ObjectType::AreaOfEffect, "r", "r", area, Vec3::ZERO);
-    p.w.get_mut(region).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-        shape: b'S',
-        radius: 3.0,
-        ..crate::game::combat::aoe::AoeData::default()
-    });
-    crate::test_support::creature_data_mut(p.w.get_mut(c).unwrap()).regions = vec![region];
+    p.w.insert_part(
+        region,
+        crate::game::combat::aoe::AoeData {
+            shape: b'S',
+            radius: 3.0,
+            ..crate::game::combat::aoe::AoeData::default()
+        },
+    );
+    p.w.creature_data_mut(c).regions = vec![region];
     crate::game::commands::script_commands::remove_from_area(
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         c,
     );
-    assert!(
-        crate::test_support::creature_data(p.w.get(c).unwrap())
-            .regions
-            .is_empty()
-    );
+    assert!(p.w.creature_data(c).regions.is_empty());
     let exits: Vec<_> = crate::test_support::events(&mut p.w)
         .into_iter()
         .filter(|e| e.1 == EXIT)
@@ -480,29 +476,26 @@ fn a_creature_removed_from_its_area_takes_its_areas_of_effect_out() {
     let inside = p.w.add(ObjectType::Creature, "i", "i", area, Vec3::new(1.0, 0.0, 0.0));
     let aoe_of = |w: &mut World, holder: u32| {
         let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-            shape: b'S',
-            radius: 3.0,
-            owner: holder,
-            ..crate::game::combat::aoe::AoeData::default()
-        });
+        w.insert_part(
+            aoe,
+            crate::game::combat::aoe::AoeData {
+                shape: b'S',
+                radius: 3.0,
+                owner: holder,
+                ..crate::game::combat::aoe::AoeData::default()
+            },
+        );
         aoe
     };
     let held = aoe_of(&mut p.w, owner);
     let others = aoe_of(&mut p.w, other);
     crate::game::combat::aoe::enter_regions(&mut p.w, inside, vec![held, others]);
-    assert_eq!(
-        crate::test_support::creature_data(p.w.get(inside).unwrap()).regions,
-        [held, others]
-    );
+    assert_eq!(p.w.creature_data(inside).regions, [held, others]);
     crate::game::commands::script_commands::remove_from_area(
         &mut crate::scripting::delivery::functions(&mut p.w).game,
         owner,
     );
-    assert_eq!(
-        crate::test_support::creature_data(p.w.get(inside).unwrap()).regions,
-        [others]
-    );
+    assert_eq!(p.w.creature_data(inside).regions, [others]);
 }
 
 /// When a creature is removed from its area, `CCCreature::RemoveFromArea` shall immediately ask its root motion reset.

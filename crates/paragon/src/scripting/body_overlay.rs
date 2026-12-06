@@ -126,12 +126,13 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
             c.wield_overlay_ask = false;
         }
         let w = rules::rules(world);
-        let Some(o) = w.get(id) else { continue };
+        if w.get(id).is_none() {
+            continue;
+        }
         let chest = w
             .holdings(id)
             .and_then(|h| h.equipped.get(&CHEST))
-            .and_then(|i| w.get(*i))
-            .and_then(|i| i.item.as_ref())
+            .and_then(|i| w.item(*i))
             .map(|item| {
                 let named = install
                     .worksheet_cell_hashed(BITM_BASE, item.base_item, WIELD_MODEL_OVERLAY)
@@ -143,7 +144,7 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
                     has_overlay_tree: named,
                 }
             });
-        let gender = paragon_core::world::creature::appearance::gender(o);
+        let gender = paragon_core::world::creature::appearance::gender(w.creature(id));
         let appearance = w.model_state(id).map_or(0, |m| m.appearance);
         looks.push((entity, wield, appearance, gender, chest));
     }

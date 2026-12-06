@@ -35,7 +35,7 @@ impl World {
         );
         // A new creature has no tactics (the constructor leaves +0xC00 null); its join to the pool gives it them.
         let hero = self.hero;
-        if let Some(c) = self.get_mut(hero).and_then(|h| h.creature_data_mut()) {
+        if let Some(c) = self.creature_mut(hero) {
             c.profile.char_type = 1;
         }
         // The player's own group, GROUP_PC (0): the template's GroupId, which `ReadFields` reads over the constructor's

@@ -68,7 +68,7 @@ fn a_sale_takes_the_count_for_its_price() {
         let mut s = paying_store(-1);
         let (store, hero) = (s.store, s.hero);
         let arrows = give(&mut s, "arrows", hero, held);
-        s.b.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.infinite = infinite;
+        s.b.w.item_mut(arrows).unwrap().props.infinite = infinite;
         assert_eq!(
             s.b.with(|f| crate::game::store::trade::sell(&mut f.game, store, hero, arrows, count)),
             Ok(price),

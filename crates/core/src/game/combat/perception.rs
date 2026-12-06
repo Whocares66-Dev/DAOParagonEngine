@@ -705,11 +705,11 @@ pub fn cache_hostility(world: &mut World, creature: u32) {
 /// 0x006B8352) that perceives it and whose group's hostility differs puts it on its own.
 pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
     cache_hostility(world, creature);
-    let (Some(me), Some(me_place)) = (world.get(creature), world.place(creature)) else {
+    let (Some(_), Some(me_place)) = (world.get(creature), world.place(creature)) else {
         return;
     };
     let (area, new) = (me_place.area, group(world, creature));
-    let Some(me) = me.creature_data() else { return };
+    let Some(me) = world.creature(creature) else { return };
     let differs = |g: i32| world.hostile(g, old) != world.hostile(g, new);
     let mine: Vec<u32> = me
         .perception
@@ -722,10 +722,8 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
         .into_iter()
         .filter(|&id| {
             in_area
-                && world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
-                    place.area == area
-                        && o.creature_data().is_some_and(|c| c.perception.perceives(creature))
-                        && differs(group(world, id))
+                && world.creature(id).zip(world.place(id)).is_some_and(|(c, place)| {
+                    place.area == area && c.perception.perceives(creature) && differs(group(world, id))
                 })
         })
         .collect();
@@ -740,8 +738,8 @@ pub(crate) fn group_changed(world: &mut World, creature: u32, old: i32) {
 /// Whether a door (a placeable) blocks sight now (0x0074BCC0, lib-agent-2's reading): active, and its state controller's
 /// row for its current state has BlockVis. None of the data tables, or a placeable with no controller, blocks nothing.
 pub fn blocks_sight(world: &World, data: &dyn Data, door: u32) -> bool {
-    let Some(o) = world.get(door) else { return false };
-    let state = o.placeable.as_ref().map_or(0, |p| p.state());
+    let Some(_) = world.get(door) else { return false };
+    let state = world.placeable(door).map_or(0, |p| p.state());
     world.activity(door).is_some_and(|a| a.active)
         && world
             .model_state(door)

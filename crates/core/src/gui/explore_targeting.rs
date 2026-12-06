@@ -1181,9 +1181,7 @@ mod tests {
     }
 
     fn set_hostile_byte(w: &mut World, id: u32, hostile: bool) {
-        crate::test_support::creature_data_mut(w.get_mut(id).unwrap())
-            .hostility
-            .is_hostile = hostile;
+        w.creature_data_mut(id).hostility.is_hostile = hostile;
     }
 
     /// 0x0070D557: no object is refused, whatever the bits.
@@ -1331,9 +1329,7 @@ mod tests {
             Order::Use(t) if t == placeable
         ));
         // The selection is not taken: the aim begins, though AutoTarget is set and the caster has a valid attack target.
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap())
-            .combat
-            .set_attack_target(Some(friend));
+        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert!(matches!(
             order_off_caster(&w, caster, Some(placeable), true, TARGET_SELF),
             Order::Begin
@@ -2340,9 +2336,7 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_self_alone_is_used_on_the_caster() {
         let (mut w, caster, friend, placeable) = order_world();
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap())
-            .combat
-            .set_attack_target(Some(friend));
+        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(&mut w, (TARGET_SELF, 0, 1), caster, false, Some(placeable))),
             Some(caster)
@@ -2390,8 +2384,7 @@ mod tests {
         w.abilities_mut(caster)
             .unwrap()
             .give(crate::game::abilities::held::AbilityType::Talent, ORDER_ABILITY);
-        w.get_mut(caster)
-            .unwrap()
+        w.creature_data_mut(caster)
             .set_ability_gui_attribute(true, true, ORDER_ABILITY, 0);
         assert!(begun(&order(
             &mut w,
@@ -2400,8 +2393,7 @@ mod tests {
             false,
             None
         )));
-        w.get_mut(caster)
-            .unwrap()
+        w.creature_data_mut(caster)
             .set_ability_gui_attribute(true, true, ORDER_ABILITY, 1);
         assert_eq!(
             used_on(&order(&mut w, (TARGET_HOSTILE, USE_TYPE_MODE, 0), caster, false, None)),
@@ -2415,9 +2407,7 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_a_selected_target_is_used_or_begins_the_aim() {
         let (mut w, caster, friend, placeable) = order_world();
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap())
-            .combat
-            .set_attack_target(Some(friend));
+        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(
                 &mut w,
@@ -2441,9 +2431,7 @@ mod tests {
     #[test]
     fn perform_ability_message_0x00711b50_no_auto_target_begins_the_aim() {
         let (mut w, caster, friend, _) = order_world();
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap())
-            .combat
-            .set_attack_target(Some(friend));
+        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 0), caster, false, None)));
     }
 
@@ -2453,9 +2441,7 @@ mod tests {
     fn perform_ability_message_0x00711b50_auto_target_uses_a_valid_attack_target() {
         let (mut w, caster, friend, _) = order_world();
         assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)));
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap())
-            .combat
-            .set_attack_target(Some(friend));
+        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
         assert_eq!(
             used_on(&order(&mut w, (TARGET_FRIENDLY, 0, 1), caster, false, None)),
             Some(friend)

@@ -234,7 +234,7 @@ impl TacticRow {
         display(&item.resref, &mut shown);
         self.item_name = shown.name;
         self.item_icon = shown.icon;
-        self.command_param = item.item.as_ref().map_or(0, |d| d.ability);
+        self.command_param = world.item(id).map_or(0, |d| d.ability);
     }
 
     /// The row as saved (`PartyTacticEntry::WriteToSave` 0x007AD880): the target a byte, the condition 16 bits.

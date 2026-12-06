@@ -216,9 +216,8 @@ fn update_area_rooms(world: &mut World, objects: &mut QueryState<&'static Draws>
         else {
             continue;
         };
-        let rooms = o
-            .placeable
-            .as_ref()
+        let rooms = w
+            .placeable(o.id)
             .map(|h| (h.rooms.room_1, h.rooms.room_2))
             .filter(|&(a, b)| a >= 0 && b >= 0 && a != b);
         if vis.unseen(rooms, || ground.room_of(w, o.id)) {

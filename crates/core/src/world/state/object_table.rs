@@ -6,7 +6,8 @@
 //! [`Activity`], its commands ([`Orders`]), its script state ([`ScriptState`]), its model's ([`ModelState`]), what it
 //! holds and wears ([`Holdings`]), its [`Standing`], and what the exe keeps on several of its classes: its
 //! [`Abilities`], its properties ([`CreatureProperties`]), its sub-action progress ([`SubActionProgress`]) and its
-//! loaded shots ([`LoadedShots`]). The id is the exe's (the pools of
+//! loaded shots ([`LoadedShots`]); and its kind's own part where its kind has one
+//! ([`kind_parts`](crate::world::state::object::kind_parts)). The id is the exe's (the pools of
 //! [`WorldIds`](crate::world::area_index::WorldIds)), the one a script, a save or a test sees; the entity is never seen
 //! outside. [`Objects`] finds an entity by its id, kept by the id's own hooks, in ascending id order, the order every
 //! pass over the objects takes.
@@ -25,6 +26,7 @@ use crate::world::state::effect_pictures::VfxRemoval;
 use crate::world::state::effects_holder::Effects;
 use crate::world::state::object::Object;
 use crate::world::state::object::ObjectType;
+use crate::world::state::object::kind_parts::KindParts;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
 use crate::world::state::script_variables::ScriptState;
@@ -144,17 +146,6 @@ impl World {
                 tag: tag.to_owned(),
                 resref: resref.to_owned(),
                 list,
-                roam: None,
-                roam_radius: 0.0,
-                creature: (kind == ObjectType::Creature).then(Default::default),
-                item: None,
-                projectile: None,
-                store: (kind == ObjectType::Store).then(Default::default),
-                aoe: (kind == ObjectType::AreaOfEffect).then(Default::default),
-                placeable: (kind == ObjectType::Placeable).then(Default::default),
-                trigger: (kind == ObjectType::Trigger).then(Default::default),
-                sound: (kind == ObjectType::Sound).then(Default::default),
-                waypoint: (kind == ObjectType::Waypoint).then(Default::default),
                 name: Default::default(),
                 dialog: Default::default(),
             },
@@ -173,6 +164,7 @@ impl World {
                 LoadedShots::default(),
             ),
         ));
+        self.make_kind_part(id, kind);
         if kind.is_object() {
             self.visible_order.push(id);
         }
@@ -216,12 +208,12 @@ impl World {
     /// object (`CGameObjectArray::GetGameObject` failing) and for an object that is not a creature (its type byte, +0x14,
     /// not 6). The one lookup a rule that reads a creature's fields by id makes; the answer it gives for none is its own.
     pub fn creature(&self, id: u32) -> Option<&crate::game::combat::CreatureData> {
-        self.get(id).and_then(Object::creature_data)
+        self.part(id)
     }
 
     /// [`World::creature`], to change it.
     pub fn creature_mut(&mut self, id: u32) -> Option<&mut crate::game::combat::CreatureData> {
-        self.get_mut(id).and_then(Object::creature_data_mut)
+        self.part_mut(id)
     }
 
     /// The facing a script asked of a creature's movement controller and its controller has not been handed yet
@@ -320,10 +312,10 @@ impl World {
     }
 
     /// The objects of `made` moved into this world under their ids (each one's kind, object, effects, place, activity,
-    /// orders, script state, model state, holdings, standing, abilities, properties, sub-action progress and loaded
-    /// shots), in place of this world's, which are despawned with their entities; `made`'s id pools with them. The Bevy
-    /// world itself is kept: a host's own entities and resources stay, and what it kept on an old object's entity goes
-    /// with that entity.
+    /// orders, script state, model state, holdings, standing, abilities, properties, sub-action progress, loaded shots
+    /// and kind part), in place of this world's, which are despawned with their entities; `made`'s id pools with them.
+    /// The Bevy world itself is kept: a host's own entities and resources stay, and what it kept on an old object's
+    /// entity goes with that entity.
     pub(crate) fn replace_objects(&mut self, made: &mut World) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
@@ -333,6 +325,7 @@ impl World {
             let Some(entity) = made.entity_of(id) else {
                 continue;
             };
+            let parts = KindParts::take(&mut made.0.entity_mut(entity));
             if let Some((
                 kind,
                 object,
@@ -358,7 +351,7 @@ impl World {
                 Standing,
                 (Abilities, CreatureProperties, SubActionProgress, LoadedShots),
             )>() {
-                self.0.spawn((
+                let mut spawned = self.0.spawn((
                     ObjectId(id),
                     kind,
                     object,
@@ -372,6 +365,7 @@ impl World {
                     standing,
                     held,
                 ));
+                parts.put(&mut spawned);
             }
         }
         self.0.resource_mut::<Objects>().ids = made.0.resource::<Objects>().ids;
@@ -478,8 +472,11 @@ impl World {
         // Out of the module's tag index and its area's lists (`~CCObject` 0x0069A140: 0x00600270, `RemoveFromArea`).
         self.unregister(id);
         self.forget_in_area(id);
-        // What it holds, taken before its entity goes, for its items to go with it below.
+        // What it holds, taken before its entity goes, for its items to go with it below, and the parts of its kind the
+        // steps below read: an item's values, a creature's own fields.
         let holdings = self.holdings_mut(id).map(std::mem::take).unwrap_or_default();
+        let item = self.remove_part::<crate::game::items::ItemData>(id);
+        let creature = self.remove_part::<crate::game::combat::CreatureData>(id);
         let o = self.despawn_object(id)?;
         self.destroyed.push(id);
         // ~CCObject (0x0069A140) ends every bark the object owns or takes part in, its voice's fade cut (`Clear(id, 0, 1)`).
@@ -496,7 +493,7 @@ impl World {
         });
         // A creature that has a sound set (+0x980, its name's length, tested at 0x006BB3CD) lets its project go
         // (`SoundManager::UnloadProject` 0x005B8630, CALL 0x006BB3E4).
-        if let Some(set) = o.creature_data().map(|c| &c.voice.sound_set)
+        if let Some(set) = creature.as_ref().map(|c| &c.voice.sound_set)
             && !set.is_empty()
         {
             self.tell(crate::audio::sound_set::ProjectStep::Unload(set.clone()));
@@ -506,28 +503,27 @@ impl World {
         // has its link to its owner (+0x118) set to -1; it is taken off its own owner's list, which is derived from the
         // links here (`carry_attached`) and so needs no step.
         // Each object is changed alone, so the pass takes the entities in any order; one is marked changed only where it is.
-        let mut every = self.0.query::<&mut Object>();
-        for mut x in every.iter_mut(&mut self.0) {
-            if x.aoe.as_ref().is_some_and(|a| a.owner == id)
-                && let Some(a) = x.aoe.as_mut()
-            {
+        let mut attached = self.0.query::<&mut crate::game::combat::aoe::AoeData>();
+        for mut a in attached.iter_mut(&mut self.0) {
+            if a.owner == id {
                 a.owner = OBJECT_INVALID;
             }
-            // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
-            // crossing, GetObjectById answering none).
-            if o.kind == ObjectType::AreaOfEffect
-                && x.creature_data().is_some_and(|c| c.regions.contains(&id))
-                && let Some(c) = x.creature_data_mut()
-            {
-                c.regions.retain(|&a| a != id);
+        }
+        // An area of effect gone leaves no creature listed in it (the engine's creature drops the id at its next
+        // crossing, GetObjectById answering none).
+        if o.kind == ObjectType::AreaOfEffect {
+            let mut creatures = self.0.query::<&mut crate::game::combat::CreatureData>();
+            for mut c in creatures.iter_mut(&mut self.0) {
+                if c.regions.contains(&id) {
+                    c.regions.retain(|&a| a != id);
+                }
             }
         }
-        if let Some(item) = &o.item {
+        if let Some(item) = &item {
             crate::game::items::release(self, id, &o.tag, item);
         }
         // An item's destructor (CCItem 0x00755F60) deletes each rune in its slots (+0x4BC) with it.
-        let runes = o
-            .item
+        let runes = item
             .iter()
             .flat_map(|i| i.runes.iter().copied())
             .filter(|&r| r != crate::scripting::value::OBJECT_INVALID);
@@ -545,16 +541,12 @@ impl World {
         // A creature's destructor (0x006BAFE0) destroys its body bag (+0x790) with it only while the bag is still a body bag
         // (+0x600 != 0, 0x006BB17F; JZ 0x006BB185 skips it): the decay's `InitBodyBagFromCreature` (0x007526F0) clears that
         // flag, so a decayed corpse's bag stays, its link (+0x664) left as it was.
-        let bag = crate::game::combat::body_bag::recorded_body_bag(&o);
+        let bag = creature
+            .as_ref()
+            .map_or(OBJECT_INVALID, crate::game::combat::body_bag::recorded_body_bag);
         if o.kind == ObjectType::Creature
-            && self.get(bag).is_some_and(|b| {
-                b.kind == ObjectType::Placeable
-                    && b.placeable
-                        .as_ref()
-                        .map(|h| h.container.is_body_bag)
-                        .as_ref()
-                        .is_some_and(|&f| f != 0)
-            })
+            && self.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable)
+            && self.placeable(bag).is_some_and(|h| h.container.is_body_bag != 0)
         {
             self.destroy(bag);
         }
@@ -571,12 +563,12 @@ mod tests {
         let id = w.add(ObjectType::Item, tag, "", OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.owner = owner;
-        w.get_mut(id).unwrap().item = Some(data);
+        w.insert_part(id, data);
         id
     }
 
     fn set_runes(w: &mut World, item: u32, runes: Vec<u32>) {
-        w.get_mut(item).unwrap().item.as_mut().unwrap().runes = runes;
+        w.item_mut(item).unwrap().runes = runes;
     }
 
     /// `~CCItem` 0x00755F60: `AIMaster::ClearAILevel` (CALL 0x0075607A) takes an item a script gave a level off that
@@ -719,7 +711,7 @@ mod tests {
         let id = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.owner = owner;
-        w.get_mut(id).unwrap().item = Some(data);
+        w.insert_part(id, data);
         id
     }
 

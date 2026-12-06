@@ -25,9 +25,7 @@ fn both_hands() -> (World, u32, u32) {
     let attacker = world.add(ObjectType::Creature, "a", "", area, Vec3::ZERO);
     let target = world.add(ObjectType::Creature, "t", "", area, Vec3::X);
     let hand = |(result, effect): (i32, i32)| Hand { result, target, effect };
-    crate::test_support::creature_data_mut(world.get_mut(attacker).unwrap())
-        .attack
-        .hands = [hand(MAIN), hand(OFF)];
+    world.creature_data_mut(attacker).attack.hands = [hand(MAIN), hand(OFF)];
     world.take_due_events_for_test();
     (world, attacker, target)
 }
@@ -95,17 +93,8 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
         },
         "a miss keeps no effect: the id left as the reset made it"
     );
-    assert_eq!(
-        crate::test_support::creature_data(w.get(a).unwrap()).attack.hands,
-        swing.hands,
-        "the creature's records"
-    );
-    assert_eq!(
-        crate::test_support::creature_data(w.get(a).unwrap())
-            .combat
-            .attack_duration_ms(),
-        1250
-    );
+    assert_eq!(w.creature_data(a).attack.hands, swing.hands, "the creature's records");
+    assert_eq!(w.creature_data(a).combat.attack_duration_ms(), 1250);
     assert_eq!(
         impact_effect(&mut w, a, kept).script.floats(),
         [5.0],
@@ -120,10 +109,7 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     let mut e = EventData::new(COMMAND_PENDING);
     e.data.set_objects(vec![a, t]);
     let _ = f.run_on_object(a, e);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(a).unwrap()).attack.hands,
-        [Hand::RESET; 2]
-    );
+    assert_eq!(w.creature_data(a).attack.hands, [Hand::RESET; 2]);
 }
 
 /// When a swing's clip raises its impact event, the attack command shall immediately queue ATTACK_IMPACT (29) to the
@@ -225,9 +211,7 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
     let (mut w, a, t) = both_hands();
     assert_eq!(impact_event(&mut w, a, ""), [(t, MAIN.0, MAIN.1)]);
     let other = t + 100;
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-        .attack
-        .hands[0] = Hand {
+    w.creature_data_mut(a).attack.hands[0] = Hand {
         result: RESULT_MISS,
         target: other,
         effect: 0,
@@ -237,15 +221,11 @@ fn an_impact_carries_the_record_as_it_stands_at_the_event() {
         [(other, RESULT_MISS, 0)],
         "the record changed"
     );
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-        .attack
-        .end_command();
+    w.creature_data_mut(a).attack.end_command();
     assert!(impact_event(&mut w, a, "").is_empty(), "the record reset");
     for (case, hand, text) in [("an empty off hand", 1, LEFT_SWING), ("an empty main hand", 0, "")] {
         let (mut w, a, _) = both_hands();
-        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-            .attack
-            .hands[hand] = Hand::RESET;
+        w.creature_data_mut(a).attack.hands[hand] = Hand::RESET;
         assert!(impact_event(&mut w, a, text).is_empty(), "{case}");
     }
     // Through the stage: a result a script sets after the swing began is the one raised.
@@ -299,19 +279,14 @@ fn a_swing_strikes_only_through_its_clips_impact_event() {
 fn the_clips_reaction_event_asks_the_evade_of_a_miss_target() {
     let (mut w, a, t) = both_hands();
     assert_eq!(on_attack_impact_reaction_event(&w, a, ""), None, "the main hand hit");
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-        .attack
-        .hands[1]
-        .result = RESULT_MISS;
+    w.creature_data_mut(a).attack.hands[1].result = RESULT_MISS;
     assert_eq!(
         on_attack_impact_reaction_event(&w, a, ""),
         None,
         "the main hand's event"
     );
     assert_eq!(on_attack_impact_reaction_event(&w, a, "Left"), Some(t));
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-        .attack
-        .end_command();
+    w.creature_data_mut(a).attack.end_command();
     assert_eq!(
         on_attack_impact_reaction_event(&w, a, "Left"),
         None,
@@ -348,15 +323,10 @@ fn a_commands_end_resets_the_records_and_the_times() {
     attack(&mut s, a, t, 0);
     until_swing(&mut s, a);
     assert_eq!(hands(&s, a).map(|h| h.result), [HIT, HIT]);
-    assert!(
-        crate::test_support::creature_data(s.w.get(a).unwrap())
-            .combat
-            .attack_duration_ms()
-            > 0
-    );
+    assert!(s.w.creature_data(a).combat.attack_duration_ms() > 0);
     s.cmd(a, CLEAR_ALL_COMMANDS, &[O(a), I(1)]);
     assert_eq!(hands(&s, a), [Hand::RESET, Hand::RESET]);
-    let combat = &crate::test_support::creature_data(s.w.get(a).unwrap()).combat;
+    let combat = &s.w.creature_data(a).combat;
     assert_eq!((combat.attack_duration_ms(), combat.aim_loop_ms()), (0, 0));
     assert_eq!(result_heard(&mut s, a), CLEARED);
     s.frames((CLIP / (FRAME_MS / 1000.0)) as usize);

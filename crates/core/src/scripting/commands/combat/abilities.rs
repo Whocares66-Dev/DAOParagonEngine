@@ -126,8 +126,8 @@ impl Functions<'_> {
                 self.game
                     .world
                     .get(r)
-                    .filter(|r| r.kind == ObjectType::AreaOfEffect)
-                    .and_then(|r| r.aoe.as_ref())
+                    .filter(|o| o.kind == ObjectType::AreaOfEffect)
+                    .and(self.game.world.aoe(r))
                     .map(|a| a.ability)
             })
             .filter(|&a| a != 0)

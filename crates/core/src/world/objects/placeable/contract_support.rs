@@ -176,11 +176,10 @@ impl Data for Doors {
 pub(crate) fn placeable(w: &mut World, area: u32, appearance: i32, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
     w.model_state_mut(p).unwrap().appearance = appearance;
-    let o = w.get_mut(p).unwrap();
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 1;
     }
-    o.placeable.as_mut().unwrap().load(state);
+    w.placeable_mut(p).unwrap().load(state);
     p
 }
 
@@ -242,13 +241,7 @@ pub(crate) fn action_result(w: &mut World, p: u32, action: i32, success: bool, v
 
 /// What the model of `p` was last asked to show.
 pub(crate) fn look(w: &World, p: u32) -> Option<Look> {
-    w.get(p)
-        .unwrap()
-        .placeable
-        .as_ref()
-        .unwrap()
-        .look()
-        .map(|(_, look)| look)
+    w.placeable(p).unwrap().look().map(|(_, look)| look)
 }
 
 /// Whether `p` is interactive (the byte at `CCObject` +0x25C; 1 when never written).
@@ -309,11 +302,6 @@ pub(crate) fn no_rules(w: &mut World) -> Functions<'_> {
     crate::scripting::delivery::functions(w)
 }
 
-/// The object `o`, to set a test's situation on it.
-pub(crate) fn object(w: &mut World, o: u32) -> &mut Object {
-    w.get_mut(o).unwrap()
-}
-
 /// The object `o`, as a reader finds it.
 pub(crate) fn seen(w: &World, o: u32) -> &Object {
     w.get(o).unwrap()
@@ -331,7 +319,7 @@ pub(crate) fn seen_standing(w: &World, o: u32) -> &crate::world::state::standing
 
 /// The placeable's own words (`CCPlaceable`'s run-time state), to set a test's situation on them.
 pub(crate) fn words(w: &mut World, p: u32) -> &mut super::Placeable {
-    w.get_mut(p).unwrap().placeable.as_mut().unwrap()
+    w.placeable_mut(p).unwrap()
 }
 
 /// An area of the module of `w`.
@@ -365,32 +353,31 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
     let p = made_in(w, area);
     w.activity_mut(p).expect("the placeable").active = true;
     w.model_state_mut(p).unwrap().appearance = appearance;
-    let o = object(w, p);
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 5;
     }
-    o.placeable.as_mut().unwrap().load(state);
+    w.placeable_mut(p).unwrap().load(state);
     p
 }
 
 /// What `o` holds of a placeable's state (0 for what holds none).
 pub(crate) fn stored(w: &World, o: u32) -> i32 {
-    seen(w, o).placeable.as_ref().map_or(0, |p| p.state())
+    w.placeable(o).map_or(0, |p| p.state())
 }
 
 /// The action in use `o` holds (0 for what holds none).
 pub(crate) fn in_use(w: &World, o: u32) -> i32 {
-    seen(w, o).placeable.as_ref().map_or(0, |p| p.action_in_use())
+    w.placeable(o).map_or(0, |p| p.action_in_use())
 }
 
 /// Whether `o`'s non-looping transition is playing (+0x6CC).
 pub(crate) fn transition_playing(w: &World, o: u32) -> bool {
-    seen(w, o).placeable.as_ref().is_some_and(|p| p.transition_playing())
+    w.placeable(o).is_some_and(|p| p.transition_playing())
 }
 
 /// What `IsUsableNow` (0x00750F90) answers of `p`.
 pub(crate) fn usable_now(w: &World, p: u32) -> bool {
-    super::is_usable_now(seen(w, p), seen_standing(w, p))
+    super::is_usable_now(w.placeable(p), seen_standing(w, p))
 }
 
 /// The interactive byte (the constructor's 1 where nothing wrote it).
@@ -400,12 +387,9 @@ pub(crate) fn interactive_byte(w: &World, o: u32) -> Option<i32> {
 
 /// The two action labels the pointer shows (`None`: never written).
 pub(crate) fn labels(w: &World, p: u32) -> (Option<String>, Option<String>) {
-    let o = seen(w, p);
     (
-        o.placeable.as_ref().and_then(|h| h.labels.primary_action.text.clone()),
-        o.placeable
-            .as_ref()
-            .and_then(|h| h.labels.secondary_action.text.clone()),
+        w.placeable(p).and_then(|h| h.labels.primary_action.text.clone()),
+        w.placeable(p).and_then(|h| h.labels.secondary_action.text.clone()),
     )
 }
 
@@ -828,11 +812,10 @@ pub(crate) fn patched_area(door: bool, removed_when_dead: bool) -> (World, u32) 
 pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
     w.model_state_mut(p).unwrap().appearance = 1;
-    let o = object(w, p);
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 5;
     }
-    o.placeable.as_mut().unwrap().load(state);
+    w.placeable_mut(p).unwrap().load(state);
     p
 }
 
@@ -874,7 +857,7 @@ pub(crate) fn loose_item(w: &mut World, base: i32) -> u32 {
     };
     let mut data = crate::game::items::ItemData::of(&t);
     data.ability = 200_000;
-    object(w, id).item = Some(data);
+    w.insert_part(id, data);
     id
 }
 
@@ -898,7 +881,7 @@ pub(crate) fn turn_rate(rate: f32) -> crate::test_support::TableRows {
 
 /// Whether `p` is turning toward its target facing (`CCPlaceable` +0x6E0).
 pub(crate) fn turning(w: &World, p: u32) -> bool {
-    seen(w, p).placeable.as_ref().is_some_and(|p| p.turning)
+    w.placeable(p).is_some_and(|p| p.turning)
 }
 
 // The plots: the install's plot types and talk table, the game's plots entered as a new game enters them, two plot

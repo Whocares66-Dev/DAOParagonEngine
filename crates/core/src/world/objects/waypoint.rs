@@ -1,10 +1,10 @@
 //! A waypoint's own fields (`CCWayPoint`): its map note. Only a waypoint holds one
-//! ([`Object::waypoint`](crate::world::state::object::Object::waypoint)).
+//! (a component of its entity, [`World::waypoint`](crate::world::World::waypoint)).
 
 use crate::world::state::record;
 
 /// A waypoint's own fields.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct Waypoint {
     /// Its map note.
     pub map_note: MapNote,
@@ -53,5 +53,18 @@ impl Waypoint {
             Some(("map_note", rest)) => record::get(&self.map_note, rest),
             _ => None,
         }
+    }
+}
+
+impl crate::world::World {
+    /// A waypoint's own fields (`CCWaypoint`'s), the part of the object of id `id`: none for an id naming no object and
+    /// for an object of another kind.
+    pub fn waypoint(&self, id: u32) -> Option<&Waypoint> {
+        self.part(id)
+    }
+
+    /// [`World::waypoint`], to change it: the part is marked changed, not the object.
+    pub fn waypoint_mut(&mut self, id: u32) -> Option<&mut Waypoint> {
+        self.part_mut(id)
     }
 }

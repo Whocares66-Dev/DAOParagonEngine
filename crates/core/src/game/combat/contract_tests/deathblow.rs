@@ -160,18 +160,10 @@ fn a_deathblows_end_sets_the_interaction_count_to_one() {
         let mut w = World::default();
         let a = attacker(&mut w);
         if let Some(count) = before {
-            crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-                .controller
-                .interaction_count = count;
+            w.creature_data_mut(a).controller.interaction_count = count;
         }
         end(&mut w, a, CLEARED);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(a).unwrap())
-                .controller
-                .interaction_count,
-            1,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(a).controller.interaction_count, 1, "{case}");
     }
 }
 
@@ -247,11 +239,7 @@ fn a_deathblows_end_chains_to_the_shared_end() {
         (slowed, vec![p]),
         "held, followed"
     );
-    let o = w.get(p).unwrap();
-    assert!(
-        o.creature_data().is_none() && w.place(p).unwrap().placement.manual,
-        "kept"
-    );
+    assert!(w.creature(p).is_none() && w.place(p).unwrap().placement.manual, "kept");
     assert!(
         w.deathblow_ends.is_empty() && w.placement_snaps.is_empty(),
         "no safe place, no snap"
@@ -304,10 +292,13 @@ fn choose(busy: Busy, kind: i32, playing: Option<i32>, no_target: bool, main_ite
     let a = attacker(&mut w);
     if main_item {
         let sword = w.add(ObjectType::Item, "sword", "sword", 0, Vec3::ZERO);
-        w.get_mut(sword).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
-            base_item: 3,
-            ..crate::game::items::ItemTemplate::default()
-        }));
+        w.insert_part(
+            sword,
+            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                base_item: 3,
+                ..crate::game::items::ItemTemplate::default()
+            }),
+        );
         w.holdings_mut(a)
             .unwrap()
             .equipped
@@ -507,17 +498,15 @@ fn a_deathblow_of_an_attacker_that_is_no_humanoid_begins_nothing() {
     ] {
         let mut w = World::default();
         let (a, t) = pair(&mut w, if kind == ObjectType::Creature { BEAST } else { HUMAN }, OGRE);
-        let o = w.get_mut(a).unwrap();
-        o.kind = kind;
-        crate::test_support::creature_data_mut(o).temporary_trees = vec!["old".into()];
+        w.get_mut(a).unwrap().kind = kind;
+        w.creature_data_mut(a).temporary_trees = vec!["old".into()];
         assert_eq!(
             start(&mut w, a, t, SCRIPT_ROW, BLADE),
             DeathblowStarted::NotHumanoid,
             "{case}"
         );
-        let o = w.get(a).unwrap();
-        assert_eq!(crate::test_support::creature_data(o).temporary_trees, ["old"], "{case}");
-        assert!(crate::test_support::creature_data(o).tree_orders.is_empty(), "{case}");
+        assert_eq!(w.creature_data(a).temporary_trees, ["old"], "{case}");
+        assert!(w.creature_data(a).tree_orders.is_empty(), "{case}");
         assert!(deaths(&w, t).is_empty() && !bound(&w, a), "{case}");
     }
 }
@@ -529,19 +518,14 @@ fn a_deathblow_of_an_attacker_that_is_no_humanoid_begins_nothing() {
 fn a_deathblows_start_takes_off_the_temporary_trees_first() {
     let mut w = World::default();
     let (a, t) = pair(&mut w, HUMAN, PLAIN);
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap()).temporary_trees =
-        vec!["first".into(), "second".into()];
+    w.creature_data_mut(a).temporary_trees = vec!["first".into(), "second".into()];
     assert!(matches!(start(&mut w, a, t, 0, NO_CLASS), DeathblowStarted::Refused(_)));
     let remove = |name: &str| TreeOrder::Apply {
         kind: crate::animation::trees::REMOVE,
         name: name.into(),
     };
-    let o = w.get(a).unwrap();
-    assert_eq!(
-        crate::test_support::creature_data(o).tree_orders,
-        [remove("first"), remove("second")]
-    );
-    assert!(crate::test_support::creature_data(o).temporary_trees.is_empty());
+    assert_eq!(w.creature_data(a).tree_orders, [remove("first"), remove("second")]);
+    assert!(w.creature_data(a).temporary_trees.is_empty());
 }
 
 /// When a creature applies an animation tree with its flag, the creature shall keep a kind 0 or 1 name as temporary; a
@@ -560,13 +544,8 @@ fn only_a_flagged_add_is_kept_as_a_temporary_tree() {
     ] {
         w.apply_animation_tree(a, kind, name, flag);
     }
-    let o = w.get(a).unwrap();
-    assert_eq!(crate::test_support::creature_data(o).temporary_trees, ["zero", "one"]);
-    assert_eq!(
-        crate::test_support::creature_data(o).tree_orders.len(),
-        4,
-        "an empty name asks nothing"
-    );
+    assert_eq!(w.creature_data(a).temporary_trees, ["zero", "one"]);
+    assert_eq!(w.creature_data(a).tree_orders.len(), 4, "an empty name asks nothing");
 }
 
 /// When a script's deathblow starts, the deathblow command shall immediately take its type as the row with no weapon
@@ -597,12 +576,7 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
         let (choice, cast, placed) = begun(start(&mut w, a, target, SPOT_ROW, BLADE));
         assert_eq!((choice.victim, cast, placed), (None, SPOT_CAST, None), "{case}");
         assert!(deaths(&w, a).is_empty() && !bound(&w, a), "{case}");
-        assert!(
-            crate::test_support::creature_data(w.get(a).unwrap())
-                .tree_orders
-                .is_empty(),
-            "{case}"
-        );
+        assert!(w.creature_data(a).tree_orders.is_empty(), "{case}");
     }
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&KIT);
@@ -610,11 +584,7 @@ fn a_deathblow_with_no_victim_kills_lends_and_binds_nothing() {
     let (choice, ..) = begun(start(&mut w, a, t, 0, BLADE));
     assert_eq!(choice.victim, None, "a target already dying");
     assert_eq!(deaths(&w, t).len(), 1, "killed no more");
-    assert!(
-        crate::test_support::creature_data(w.get(a).unwrap())
-            .tree_orders
-            .is_empty()
-    );
+    assert!(w.creature_data(a).tree_orders.is_empty());
 }
 
 /// If an automatic deathblow's main hand is of a PiercingType neither 1 nor 2, then the deathblow command shall
@@ -626,11 +596,7 @@ fn a_deathblow_of_a_main_hand_of_no_class_is_refused() {
     let refused = start(&mut w, a, t, 0, NO_CLASS);
     assert!(matches!(refused, DeathblowStarted::Refused(c) if c.row == DEATHBLOW_REFUSED));
     assert!(deaths(&w, t).is_empty() && !bound(&w, a));
-    assert!(
-        crate::test_support::creature_data(w.get(a).unwrap())
-            .tree_orders
-            .is_empty()
-    );
+    assert!(w.creature_data(a).tree_orders.is_empty());
 }
 
 /// When a deathblow's target is a victim, the deathblow command shall immediately give it one death effect of duration
@@ -733,26 +699,22 @@ fn a_deathblow_lends_the_victims_sync_tree_until_the_next_blow() {
     let mut w = World::default();
     let (a, t) = pair(&mut w, HUMAN, OGRE);
     begun(start(&mut w, a, t, SCRIPT_ROW, BLADE));
-    let o = w.get(a).unwrap();
     assert_eq!(
-        crate::test_support::creature_data(o).tree_orders,
+        w.creature_data(a).tree_orders,
         [tree(crate::animation::trees::APPLY_FIRST, OGRE_TREE)]
     );
-    assert_eq!(crate::test_support::creature_data(o).temporary_trees, [OGRE_TREE]);
+    assert_eq!(w.creature_data(a).temporary_trees, [OGRE_TREE]);
     assert_eq!(w.orders(a).unwrap().current.as_ref().unwrap().strings, [OGRE_TREE]);
-    crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-        .tree_orders
-        .clear();
+    w.creature_data_mut(a).tree_orders.clear();
     let other = w.add(ObjectType::Creature, "other", "other", 0, Vec3::new(0.0, 3.0, 0.0));
     w.model_state_mut(other).unwrap().appearance = PLAIN;
     begun(start(&mut w, a, other, SCRIPT_ROW, BLADE));
-    let o = w.get(a).unwrap();
     assert_eq!(
-        crate::test_support::creature_data(o).tree_orders,
+        w.creature_data(a).tree_orders,
         [tree(crate::animation::trees::REMOVE, OGRE_TREE)],
         "taken off, none lent"
     );
-    assert!(crate::test_support::creature_data(o).temporary_trees.is_empty());
+    assert!(w.creature_data(a).temporary_trees.is_empty());
 }
 
 /// When a deathblow starts, the deathblow command shall immediately play as its cast animation 107 for row 0 and the

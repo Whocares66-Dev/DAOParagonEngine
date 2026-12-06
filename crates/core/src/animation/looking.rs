@@ -562,10 +562,8 @@ impl LookAt {
         let world = &*world;
         let place = |id: Option<u32>| {
             let id = id.filter(|&t| t != crate::scripting::value::OBJECT_INVALID)?;
-            let stealthed = world
-                .get(id)?
-                .creature_data()
-                .is_some_and(|c| c.concealment.stealthed());
+            world.get(id)?;
+            let stealthed = world.creature(id).is_some_and(|c| c.concealment.stealthed());
             (!stealthed).then(|| eyes_of(world, id, Some(&filled.aim))).flatten()
         };
         pick(

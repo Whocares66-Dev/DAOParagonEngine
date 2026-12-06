@@ -215,11 +215,7 @@ fn appear_carries_the_perceivers_hostility() {
 
 /// The interface's IsHostile of `c` (+0x4E8).
 fn is_hostile(w: &World, c: u32) -> Option<i32> {
-    Some(i32::from(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .hostility
-            .is_hostile,
-    ))
+    Some(i32::from(w.creature_data(c).hostility.is_hostile))
 }
 
 /// When a creature's group, or its group's hostility to the party's, changes, perception shall immediately cache

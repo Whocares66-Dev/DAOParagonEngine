@@ -8,9 +8,7 @@ use crate::world::World;
 
 /// Whether an object is a woman (gender 2), as the voice and the talk tables ask.
 fn is_female(world: &World, id: u32) -> bool {
-    world
-        .get(id)
-        .is_some_and(|o| crate::world::creature::appearance::gender(o) == VOICE_FEMALE_GENDER)
+    crate::world::creature::appearance::gender(world.creature(id)) == VOICE_FEMALE_GENDER
 }
 
 /// The gender `Conversation::BuildVoiceOverName` compares the party leader's with (`CMP ..., 2` at 0x007F2C2A): 2, a woman.

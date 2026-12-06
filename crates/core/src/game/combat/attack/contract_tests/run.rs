@@ -80,7 +80,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
             Scene::AttackerDead => w.set_dead_for_test(a, true),
             Scene::AttackerPlaceable => {
                 a = w.add(ObjectType::Placeable, "chest", "chest", area, Vec3::ZERO);
-                if let Some(h) = w.get_mut(a).unwrap().placeable.as_mut() {
+                if let Some(h) = w.placeable_mut(a) {
                     h.durability.health = 5;
                 }
             }
@@ -96,7 +96,7 @@ fn a_swings_first_run_fails_in_its_order_before_the_scripts() {
             Scene::TargetDead => set_health(&mut w, t, 0.0),
             Scene::TargetPlaceableNoHealth => {
                 t = w.add(ObjectType::Placeable, "p", "p", area, Vec3::X);
-                if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
+                if let Some(h) = w.placeable_mut(t) {
                     h.durability.health = 0;
                 }
             }
@@ -216,7 +216,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
             }
             Scene::AttackerPlaceable => {
                 a = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-                if let Some(h) = w.get_mut(a).unwrap().placeable.as_mut() {
+                if let Some(h) = w.placeable_mut(a) {
                     h.durability.health = 5;
                 }
             }
@@ -230,7 +230,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
             Scene::TargetDead => set_health(&mut w, t, 0.0),
             Scene::TargetPlaceableNoHealth => {
                 t = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
-                if let Some(h) = w.get_mut(t).unwrap().placeable.as_mut() {
+                if let Some(h) = w.placeable_mut(t) {
                     h.durability.health = 0;
                 }
             }
@@ -246,7 +246,7 @@ fn a_shots_run_fails_in_its_order_before_the_scripts() {
     let (mut w, mut scripts, a, t) = turn_scene(TWO_AHEAD, result_is(1));
     let area = w.place(t).unwrap().area;
     let p = w.add(ObjectType::Placeable, "p", "p", area, TWO_AHEAD);
-    if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 3;
     }
     assert!(shot(&mut w, &mut scripts, a, p).is_ok());

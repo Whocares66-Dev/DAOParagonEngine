@@ -157,8 +157,7 @@ impl World {
             .filter(|&&i| {
                 !inventory
                     || self
-                        .get(i)
-                        .and_then(|o| o.item.as_ref())
+                        .item(i)
                         .is_some_and(|i| !i.plot && i.base_item != crate::game::items::loot::COPPER)
             })
             .count()

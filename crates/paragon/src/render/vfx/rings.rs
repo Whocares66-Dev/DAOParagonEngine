@@ -220,7 +220,7 @@ pub(crate) fn ring_creatures(
             continue;
         };
         let id = o.id;
-        let Some(c) = o.creature_data() else {
+        let Some(c) = world.get::<paragon_core::game::combat::CreatureData>(draws.0) else {
             continue;
         };
         let inputs = selection_ring::RingInputs {

@@ -1001,31 +1001,31 @@ mod tests {
         let (mut w, t) = target_with_nodes(vec![(FALLBACK_TARGET_HOOK as i32, Vec3::new(4.0, 5.0, 1.2))]);
         let area = w.place(t).unwrap().area;
         let p = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
-        w.get_mut(p).unwrap().projectile = Some(crate::game::effects::projectiles::Projectile {
-            kind: 1,
-            point: Vec3::ZERO,
-            target: t,
-            crust: 0,
-            hook: 0,
-            wide_angle: false,
-            event_target: crate::scripting::value::OBJECT_INVALID,
-            owner: crate::scripting::value::OBJECT_INVALID,
-            base_item: 0,
-            phase: crate::game::effects::projectiles::Phase::Flying,
-            impact: None,
-            flight: Some(FAST),
-            flying: crate::game::combat::projectile::Flying::new(Vec3::ZERO),
-            hits: Vec::new(),
-            last: 0.0,
-            ..Default::default()
-        });
+        w.insert_part(
+            p,
+            crate::game::effects::projectiles::Projectile {
+                kind: 1,
+                point: Vec3::ZERO,
+                target: t,
+                crust: 0,
+                hook: 0,
+                wide_angle: false,
+                event_target: crate::scripting::value::OBJECT_INVALID,
+                owner: crate::scripting::value::OBJECT_INVALID,
+                base_item: 0,
+                phase: crate::game::effects::projectiles::Phase::Flying,
+                impact: None,
+                flight: Some(FAST),
+                flying: crate::game::combat::projectile::Flying::new(Vec3::ZERO),
+                hits: Vec::new(),
+                last: 0.0,
+                ..Default::default()
+            },
+        );
         // Its launch reads the destination and keeps the hook it fell back to; nothing moves.
         w.clock_mut().now = 1.0;
         crate::game::effects::projectiles::fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
-        assert_eq!(
-            w.get(p).unwrap().projectile.as_ref().unwrap().hook,
-            FALLBACK_TARGET_HOOK
-        );
+        assert_eq!(w.projectile(p).unwrap().hook, FALLBACK_TARGET_HOOK);
         // Its next step reaches the node, where it arrives.
         w.clock_mut().now = 2.0;
         let ended =

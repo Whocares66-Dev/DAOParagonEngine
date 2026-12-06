@@ -37,14 +37,11 @@ fn mark(s: &Scene, item: u32) -> StoreMark {
 
 /// An item's stack, 1 for one of no stack.
 fn stack(s: &Scene, item: u32) -> i32 {
-    s.b.w
-        .get(item)
-        .and_then(|o| o.item.as_ref())
-        .map_or(1, |i| i.stack.max(1))
+    s.b.w.item(item).map_or(1, |i| i.stack.max(1))
 }
 
 fn owner_of(s: &Scene, item: u32) -> u32 {
-    s.b.w.get(item).unwrap().item.as_ref().unwrap().owner
+    s.b.w.item(item).unwrap().owner
 }
 
 /// A separate stack made in `to`, under the no-merge flag, so it joins no stack already there.
@@ -73,7 +70,7 @@ fn fill_pack(s: &mut Scene) {
 fn grouped(s: &mut Scene, groups: &[f32]) -> Vec<u32> {
     let items = s.b.w.backpack(s.store).to_vec();
     for (i, g) in items.iter().zip(groups) {
-        s.b.w.get_mut(*i).unwrap().item.as_mut().unwrap().props.stacking_group = *g;
+        s.b.w.item_mut(*i).unwrap().props.stacking_group = *g;
     }
     items
 }
@@ -84,14 +81,7 @@ fn swords(s: &mut Scene, who: u32, groups: &[f32]) -> Vec<u32> {
         .iter()
         .map(|g| {
             let sword = give(s, "sword", who, 1);
-            s.b.w
-                .get_mut(sword)
-                .unwrap()
-                .item
-                .as_mut()
-                .unwrap()
-                .props
-                .stacking_group = *g;
+            s.b.w.item_mut(sword).unwrap().props.stacking_group = *g;
             sword
         })
         .collect()

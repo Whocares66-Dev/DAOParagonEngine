@@ -345,14 +345,14 @@ fn the_path_blocker_is_the_first_covering_placeable_within_5_m() {
     // A state with no patch, then one; no host data.
     let (mut w, area, creature) = area_with_creature();
     let shut = placeable_at(&mut w, area, BIG_PATCH, Vec3::new(1.0, 0.0, 0.0));
-    w.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(1);
+    w.placeable_mut(shut).unwrap().load(1);
     assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), OBJECT_INVALID);
     assert_eq!(
         path_blocker(&w, &crate::game::NoTables, creature, Vec3::ZERO),
         OBJECT_INVALID,
         "no host data"
     );
-    w.get_mut(shut).unwrap().placeable.as_mut().unwrap().load(0);
+    w.placeable_mut(shut).unwrap().load(0);
     assert_eq!(path_blocker(&w, &Patches, creature, Vec3::ZERO), shut);
     // Only placeables of the creature's own area: a creature over the position, and a placeable elsewhere, skipped.
     let (mut w, area, creature) = area_with_creature();

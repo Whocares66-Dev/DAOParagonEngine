@@ -56,7 +56,7 @@ pub(crate) mod tests {
         data.props.properties = props.iter().map(|p| p.0).collect();
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.props.property_effects = (0..props.len() as i32).map(|n| 100 + n).collect();
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         w.holdings_mut(hero).unwrap().equipped.insert(0, item);
         for n in 0..props.len() as i32 {
             w.effects_mut(hero).unwrap().push(EffectData {
@@ -124,8 +124,8 @@ pub(crate) mod tests {
         data.props.properties = props.iter().map(|p| p.0).collect();
         data.props.powers = props.iter().map(|p| p.1).collect();
         data.props.property_effects = vec![-1; props.len()];
-        w.get_mut(rune).unwrap().item = Some(data);
-        w.get_mut(item).unwrap().item.as_mut().unwrap().runes.push(rune);
+        w.insert_part(rune, data);
+        w.item_mut(item).unwrap().runes.push(rune);
         rune
     }
 }

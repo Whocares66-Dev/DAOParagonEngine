@@ -384,7 +384,7 @@ fn a_creature_joining_the_pool_moves_its_pack_and_money_into_the_partys() {
     g.call(hero, SET_FOLLOWER_STATE, &[O(follower), I(2)]);
     assert!(held(&g, follower).is_empty());
     assert_eq!(held(&g, party), [mine, spare, plot]);
-    assert_eq!(g.w.get(spare).unwrap().item.as_ref().unwrap().owner, party);
+    assert_eq!(g.w.item(spare).unwrap().owner, party);
     assert_eq!(g.w.money(party), 7540);
     assert_eq!(g.w.holdings(follower).unwrap().purse.money, 0);
     assert_eq!(g.call(hero, GET_CREATURE_MONEY, &[O(follower)]), [I(7540)]);

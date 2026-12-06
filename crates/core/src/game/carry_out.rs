@@ -375,7 +375,7 @@ pub fn use_object(world: &mut World, tables: &dyn Data, target: u32, user: u32, 
     if asked != offered(0) && asked != offered(1) {
         return crate::game::combat::attack::FAILED;
     }
-    if let Some(p) = world.get_mut(target).and_then(|p| p.placeable.as_mut()) {
+    if let Some(p) = world.placeable_mut(target) {
         p.begin_use(i32::from(asked));
     }
     if traps::trap_on_use(world, target, user) {
@@ -621,10 +621,8 @@ pub(crate) mod tests {
         fn use_spot(
             &self,
             _: &WalkGrid,
-            _: &crate::world::state::object::Object,
-            _: &crate::world::state::object::place::Place,
-            _: &crate::world::state::object::model_state::ModelState,
-            _: &crate::world::state::script_variables::Locals,
+            _: &World,
+            _: u32,
             _: Vec3,
             radius: f32,
             _: f32,
@@ -689,7 +687,7 @@ pub(crate) mod tests {
             self.sheathed.push((command.ints.clone(), now));
             let set = world
                 .get(object)
-                .map(|o| crate::test_support::creature_data(o).gear.active_weapon_set);
+                .map(|_| world.creature_data(object).gear.active_weapon_set);
             self.drew.push((command.clone(), set));
             // The draw's clip runs a second.
             Some(DRAW_SECONDS)

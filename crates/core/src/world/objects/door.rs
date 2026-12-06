@@ -79,9 +79,9 @@ impl Functions<'_> {
             .filter(|&id| {
                 self.game
                     .world
-                    .get(id)
+                    .placeable(id)
                     .zip(self.game.world.place(id))
-                    .is_some_and(|(p, p_place)| p_place.area == area && p.placeable.is_some())
+                    .is_some_and(|(_, p_place)| p_place.area == area)
             })
             .collect();
         for o in placeables {

@@ -404,11 +404,7 @@ mod tests {
             let (mut w, area) = world();
             let hero = w.hero();
             let c = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
-            let set = |w: &World| {
-                crate::test_support::creature_data(w.get(c).unwrap())
-                    .gear
-                    .active_weapon_set
-            };
+            let set = |w: &World| w.creature_data(c).gear.active_weapon_set;
             call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(2)]);
             assert_eq!(set(&w), 0);
             call(&mut w, hero, SWITCH_WEAPON_SET, &[O(c), I(-5)]);
@@ -539,11 +535,11 @@ mod tests {
             let hero = w.hero();
             let c = creature(&mut w, area, 0, Vec3::new(3.0, 0.0, 0.0));
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(9)]);
-            assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).identity.gender, 1);
+            assert_eq!(w.creature_data(c).identity.gender, 1);
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(2)]);
-            assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).identity.gender, 2);
+            assert_eq!(w.creature_data(c).identity.gender, 2);
             call(&mut w, hero, SET_CREATURE_GENDER, &[O(c), I(0)]);
-            assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).identity.gender, 1);
+            assert_eq!(w.creature_data(c).identity.gender, 1);
         }
 
         /// `SetGameCompletionPercentage` (0x0073BF80, command 844): a NaN is 0 (0x0073BF8D); the rest is clamped to 0..100.

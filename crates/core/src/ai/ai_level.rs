@@ -37,13 +37,13 @@ fn banded(world: &World, o: u32, base: i32) -> i32 {
 /// party member 3; a creature in the controlled creature's area 0x007C49B0(self, 1), 1..3; else -1 (in no list: never
 /// updated). With nobody controlled the area test fails.
 pub fn chosen_ai_level(world: &World, o: u32) -> i32 {
-    let (Some(c), Some(c_place)) = (world.get(o), world.place(o)) else {
+    let (Some(_), Some(c_place)) = (world.get(o), world.place(o)) else {
         return -1;
     };
     if o == controlled(world) {
         return AI_CONTROLLED;
     }
-    if c.creature_data().is_some_and(|cd| !cd.combat.state().is_out()) {
+    if world.creature(o).is_some_and(|cd| !cd.combat.state().is_out()) {
         return banded(world, o, 2);
     }
     if in_party(world, o) {
@@ -480,7 +480,7 @@ mod tests {
         let hero = w.hero();
         let here = w.place(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         call(&mut w, hero, SET_AI_LEVEL, &[O(plate), I(3)]);
@@ -636,7 +636,7 @@ mod tests {
         let c = banded_creature(&mut w);
         w.set_dead_for_test(c, dead);
         if in_combat {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
@@ -716,7 +716,7 @@ mod tests {
         let hero = w.hero();
         let here = w.place(hero).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
@@ -737,7 +737,7 @@ mod tests {
         let mut w = World::default();
         let here = w.place(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 0;
         }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
@@ -751,7 +751,7 @@ mod tests {
         let mut w = World::default();
         let here = w.place(w.hero()).unwrap().area;
         let plate = w.add(ObjectType::Placeable, "plate", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(plate).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(plate) {
             h.durability.health = 1;
         }
         crate::world::objects::placeables::update_ai_level(&mut w, plate);
@@ -791,7 +791,7 @@ mod tests {
     fn request_ai_level_update_0x00695170_a_placeable_takes_1_here_and_0_elsewhere() {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.durability.health = 1;
         }
         w.activity_mut(p).unwrap().ai_level.level = 0;
@@ -827,7 +827,7 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.durability.health = 1;
         }
         w.activity_mut(p).unwrap().ai_level.level = 0;
@@ -844,7 +844,7 @@ mod tests {
         let (mut w, here) = crate::test_support::world();
         let p = w.add(ObjectType::Placeable, "p", "", here, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "", here, Vec3::ZERO);
-        if let Some(h) = w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.durability.health = 1;
         }
         set_current(&mut w, here);

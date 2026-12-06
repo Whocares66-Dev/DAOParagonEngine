@@ -253,7 +253,7 @@ fn sword(w: &mut World) -> u32 {
         ..ItemTemplate::default()
     });
     data.ability = 200_000;
-    w.get_mut(id).unwrap().item = Some(data);
+    w.insert_part(id, data);
     id
 }
 
@@ -281,7 +281,7 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
             1
         ));
     }
-    crate::test_support::creature_data_mut(s.w.get_mut(c).unwrap())
+    s.w.creature_data_mut(c)
         .combat
         .set_weapons_drawn(drawn, DrawnHand::Both);
     events(&mut s.w);
@@ -291,9 +291,7 @@ fn armed(drawn: bool) -> (Stage, u32, u32, u32) {
 
 /// The set active on `c`, as GetActiveWeaponSet reads it.
 fn active_set(s: &Stage, c: u32) -> i32 {
-    crate::test_support::creature_data(s.w.get(c).unwrap())
-        .gear
-        .active_weapon_set
+    s.w.creature_data(c).gear.active_weapon_set
 }
 
 fn main_hand(s: &Stage, c: u32) -> Option<u32> {
@@ -478,7 +476,7 @@ fn talk_stage(at: Vec3, placeable: Option<(f32, Vec3)>) -> (Stage, u32, u32) {
             let area = s.area;
             let t = s.w.add(ObjectType::Placeable, "t", "t", area, at);
             // Alive: a placeable's health is its own state.
-            if let Some(h) = s.w.get_mut(t).unwrap().placeable.as_mut() {
+            if let Some(h) = s.w.placeable_mut(t) {
                 h.durability.health = 10;
             }
             let o = s.w.place_mut(t).unwrap();
@@ -781,7 +779,7 @@ fn door_and_user() -> (World, u32, u32) {
     let mut w = World::default();
     let area = w.module();
     let door = w.add(ObjectType::Placeable, "door", "door", area, Vec3::new(0.0, 1.0, 0.0));
-    if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(door) {
         h.durability.health = 1;
     }
     let user = w.add(ObjectType::Creature, "user", "user", area, Vec3::ZERO);
@@ -800,7 +798,7 @@ fn queued(w: &mut World, kind: i32) -> Vec<EventData> {
 
 /// What GetPlaceableAction answers for `p`.
 fn action_in_use(w: &World, p: u32) -> i32 {
-    w.get(p).unwrap().placeable.as_ref().unwrap().action_in_use()
+    w.placeable(p).unwrap().action_in_use()
 }
 
 /// When the use sub-action runs on a placeable, it shall use the action only if its low 16 bits are one the state
@@ -849,7 +847,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
         other
     }
     fn a_dead_door(w: &mut World, door: u32, _: u32) -> u32 {
-        if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(door) {
             h.durability.health = 0;
         }
         door
@@ -906,7 +904,7 @@ fn a_use_fails_on_a_target_gone_dead_or_unseen() {
 #[test]
 fn a_creature_using_a_trapped_placeable_springs_the_trap_and_uses_nothing() {
     let (mut w, door, user) = door_and_user();
-    if let Some(h) = w.get_mut(door).unwrap().placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(door) {
         h.trap.flag = 1;
     }
     assert_eq!(use_object(&mut w, &door_data(), door, user, 5), SUCCESSFUL);
@@ -1019,13 +1017,12 @@ fn a_plays_tree_is_applied_before_its_clip_or_after_it_by_its_kind() {
             },
         );
         s.frame(FRAME_MS);
-        let o = s.w.get(c).unwrap();
         let expected = if first {
             vec![TreeOrder::Apply { kind, name: "t".into() }]
         } else {
             Vec::new()
         };
-        assert_eq!(crate::test_support::creature_data(o).tree_orders, expected, "{case}");
+        assert_eq!(s.w.creature_data(c).tree_orders, expected, "{case}");
         assert!(
             s.w.orders(c).unwrap().sub_actions.plays_animation(),
             "{case}: the clip begins in the starting step"
@@ -1121,11 +1118,7 @@ fn killed_by(s: &Stage, target: u32, attacker: u32) -> bool {
 }
 
 fn interaction_count(s: &Stage, c: u32) -> Option<i32> {
-    Some(
-        crate::test_support::creature_data(s.w.get(c).unwrap())
-            .controller
-            .interaction_count,
-    )
+    Some(s.w.creature_data(c).controller.interaction_count)
 }
 
 /// When a deathblow by a combat humanoid starts, the owner's step shall immediately give the target the attacker's
@@ -1178,9 +1171,7 @@ fn a_deathblows_cast_takes_its_attacker_out_of_the_others_way_while_it_plays() {
     /// A count above the one a creature starts with, so that "down by one" and "set to one" differ.
     const COUNT: i32 = 2;
     let (mut s, a, t) = blow_stage(true);
-    crate::test_support::creature_data_mut(s.w.get_mut(a).unwrap())
-        .controller
-        .interaction_count = COUNT;
+    s.w.creature_data_mut(a).controller.interaction_count = COUNT;
     deathblow(&mut s, a, t);
     s.frame(FRAME_MS);
     assert_eq!(interaction_count(&s, a), Some(COUNT - 1));
@@ -1269,11 +1260,14 @@ fn attack_ended(bow: bool, tables: bool, ended: Ended) -> (usize, bool) {
     set_health(&mut w, attacker, 10.0);
     if bow {
         let item = w.add(ObjectType::Item, "bow", "bow", OBJECT_INVALID, Vec3::ZERO);
-        w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
-            base_item: 10,
-            stack: 1,
-            ..Default::default()
-        }));
+        w.insert_part(
+            item,
+            ItemData::of(&ItemTemplate {
+                base_item: 10,
+                stack: 1,
+                ..Default::default()
+            }),
+        );
         w.holdings_mut(attacker).unwrap().equipped.insert(SLOT_MAIN, item);
     }
     w.add_command(

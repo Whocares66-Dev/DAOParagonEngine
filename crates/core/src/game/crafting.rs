@@ -127,8 +127,7 @@ fn backpack(world: &World) -> Vec<u32> {
         .copied()
         .filter(|&i| {
             world
-                .get(i)
-                .and_then(|o| o.item.as_ref())
+                .item(i)
                 .is_some_and(|d| InventoryList::of(d) == InventoryList::Backpack)
         })
         .collect()

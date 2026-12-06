@@ -492,9 +492,7 @@ fn a_creature_destroyed_takes_its_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    crate::test_support::creature_data_mut(world.get_mut(c).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    world.creature_data_mut(c).corpse.body_bag = Some(bag);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 1);
     world.destroy(c);
     assert!(world.get(bag).is_none());
@@ -567,9 +565,7 @@ fn creature_destructor_0x006bafe0_leaves_a_bag_that_is_no_longer_a_body_bag() {
     let area = area_with(&mut world);
     let c = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     let bag = world.add(ObjectType::Placeable, "bag", "gen_ip_bodybag", area, Vec3::ZERO);
-    crate::test_support::creature_data_mut(world.get_mut(c).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    world.creature_data_mut(c).corpse.body_bag = Some(bag);
     crate::world::objects::placeables::set_is_body_bag(&mut world, bag, 0);
     world.destroy(c);
     assert!(world.get(bag).is_some());
@@ -850,15 +846,9 @@ fn appearance_save_to_struct_0x00748e90_a_made_creature_holds_its_templates_head
     let mut world = World::default();
     let area = area_with(&mut world);
     let talker = create(&mut world, area, "talker.utc", "", 1);
-    assert_eq!(
-        crate::test_support::creature_data(world.get(talker).unwrap()).morph_name,
-        "dm_talker"
-    );
+    assert_eq!(world.creature_data(talker).morph_name, "dm_talker");
     let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
-    assert_eq!(
-        crate::test_support::creature_data(world.get(demon).unwrap()).morph_name,
-        ""
-    );
+    assert_eq!(world.creature_data(demon).morph_name, "");
 }
 
 /// 0x006C083B: the template's GroupId goes through the creature's SetGroupId (slot +0x170), which caches whether the
@@ -871,9 +861,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         // The demon's template is of group 3.
         world.set_hostile(crate::game::party::membership::PARTY_GROUP, 3, hostile);
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
-        crate::test_support::creature_data(world.get(demon).unwrap())
-            .hostility
-            .is_hostile
+        world.creature_data(demon).hostility.is_hostile
     };
     assert!(cached(true));
     assert!(!cached(false));
@@ -900,23 +888,20 @@ fn create_reads_its_template_and_spawns() {
         (
             world.standing(demon).unwrap().allegiance.group,
             world.standing(demon).unwrap().allegiance.team,
-            crate::test_support::creature_data(o).profile.rank
+            world.creature_data(demon).profile.rank
         ),
         (3, 2, 3)
     );
     let abilities = world.abilities(demon).unwrap();
     assert!(abilities.holds(90081) && abilities.holds(90102));
-    assert_eq!(crate::test_support::creature_data(o).perception.range(), 30.0);
+    assert_eq!(world.creature_data(demon).perception.range(), 30.0);
     assert_eq!(s.locals.ints.get("CREATURE_SPAWNED"), Some(&0));
     assert_eq!(o.dialog.conversation, "bhm600_demon_new");
     assert!(o.dialog.is_set());
     // Its template's sound set, as its set and its default (0x006C06F0).
+    assert_eq!(world.creature_data(demon).voice.sound_set, "ss_monster_demon_rage");
     assert_eq!(
-        crate::test_support::creature_data(o).voice.sound_set,
-        "ss_monster_demon_rage"
-    );
-    assert_eq!(
-        crate::test_support::creature_data(o).voice.default_sound_set,
+        world.creature_data(demon).voice.default_sound_set,
         "ss_monster_demon_rage"
     );
     // Its EVENT_TYPE_SPAWN waits.
@@ -1290,8 +1275,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
             let o = world.add(ObjectType::Creature, "c", "c", area, at);
             world.standing_mut(o).unwrap().allegiance.group = 1;
-            let x = world.get_mut(o).unwrap();
-            crate::test_support::creature_data_mut(x).concealment.stealth_mode = 1;
+            world.creature_data_mut(o).concealment.stealth_mode = 1;
         }
         rebuild_creature_trees(&mut world, &|_, _, _| true, &|_, _| crate::world::rooms::RoomMask::ALL);
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1425,18 +1409,14 @@ fn the_candidates_are_within_the_perception_range_and_a_stealthed_one_within_its
     let pair = [(Vec3::new(15.0, 20.0, 0.0), 1), (Vec3::new(18.0, 24.0, 0.0), 1)];
     let (mut world, area, me, _) = cluster_world(&pair, true);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0).area, area);
-    crate::test_support::creature_data_mut(world.get_mut(me).unwrap())
-        .perception
-        .set_range(29.0);
+    world.creature_data_mut(me).perception.set_range(29.0);
     assert_eq!(cluster_with(&mut world, &param1(5.0), me, 2, 0), no_cluster());
 
     // A stealthed enemy at its StealthRadius exactly, and a plain one beside it.
     let stealthed_at = |x: f32| {
         let (mut world, area, me, ids) =
             cluster_world(&[(Vec3::new(x, 0.0, 0.0), 1), (Vec3::new(3.5, 0.5, 0.0), 1)], true);
-        crate::test_support::creature_data_mut(world.get_mut(ids[0]).unwrap())
-            .concealment
-            .stealth_mode = 1;
+        world.creature_data_mut(ids[0]).concealment.stealth_mode = 1;
         (cluster_with(&mut world, &param1(1.0), me, 2, 0).area, area)
     };
     let (found, area) = stealthed_at(STEALTH_RADIUS);
@@ -1716,7 +1696,7 @@ fn a_visual_effects_location_and_the_traps() {
     let trap = world.add(ObjectType::Placeable, "t", "t", area, Vec3::ZERO);
     let trigger = world.add(ObjectType::Trigger, "g", "g", area, Vec3::ZERO);
     for o in [trap, trigger] {
-        if let Some(h) = world.get_mut(o).unwrap().placeable.as_mut() {
+        if let Some(h) = world.placeable_mut(o) {
             h.trap.checks.detection = 12;
         }
         run(
@@ -1747,15 +1727,8 @@ fn a_visual_effects_location_and_the_traps() {
     };
     assert_eq!(get(&mut world, trap), [Value::Int(12)]);
     assert_eq!(get(&mut world, trigger), [Value::Int(0)]);
-    assert_eq!(world.get(trap).unwrap().placeable.as_ref().unwrap().trap_detected(), 3);
-    assert!(
-        world
-            .get(trigger)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .is_none_or(|p| p.trap_detected() == 0)
-    );
+    assert_eq!(world.placeable(trap).unwrap().trap_detected(), 3);
+    assert!(world.placeable(trigger).is_none_or(|p| p.trap_detected() == 0));
 }
 
 /// GetAOEFlags and SetAOEFlags answer an area of effect alone: on a placeable, SetAOEFlags does nothing and GetAOEFlags
@@ -2320,9 +2293,7 @@ fn update_room_starts_the_ray_at_the_objects_height() {
     w.model_state_mut(man).unwrap().appearance = 1;
     let woman = creature(&mut w, area, 0, Vec3::ZERO);
     w.model_state_mut(woman).unwrap().appearance = 1;
-    crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
-        .identity
-        .gender = 2;
+    w.creature_data_mut(woman).identity.gender = 2;
     let unknown = creature(&mut w, area, 0, Vec3::ZERO);
     w.model_state_mut(unknown).unwrap().appearance = 99;
     let chest = w.add(ObjectType::Placeable, "p", "p", area, Vec3::new(0.0, 0.0, 3.0));

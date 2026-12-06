@@ -30,8 +30,7 @@ fn saveable(fight: &mut Scene) -> bool {
 #[test]
 fn a_fight_loaded_goes_on_with_its_attack_and_delivers_what_its_update_queued() {
     let mut fight = scene(Role::Fighter);
-    crate::test_support::creature_data_mut(fight.stage.w.get_mut(fight.hero).expect("the hero")).heartbeat =
-        Some(HEARTBEAT_EVERY);
+    fight.stage.w.creature_data_mut(fight.hero).heartbeat = Some(HEARTBEAT_EVERY);
     fight.order_attack();
     for _ in 0..MOST_FRAMES {
         fight.frame();

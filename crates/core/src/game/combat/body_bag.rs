@@ -18,16 +18,14 @@ const BODY_BAG_SCRIPT: &str = "placeable_core";
 /// The body bag a creature records (+0x790) as it stands: what SpawnBodyBag or a save wrote, else the constructor's
 /// OBJECT_INVALID (`OR EDI, -1` at 0x006BA1DB, stored at 0x006BA3B4 by `CCCreature::CCCreature` 0x006B9ED0). Every reader
 /// of the link reads it here.
-pub(crate) fn recorded_body_bag(o: &crate::world::state::object::Object) -> u32 {
-    o.creature_data()
-        .and_then(|c| c.corpse.body_bag)
-        .unwrap_or(OBJECT_INVALID)
+pub(crate) fn recorded_body_bag(c: &crate::game::combat::CreatureData) -> u32 {
+    c.corpse.body_bag.unwrap_or(OBJECT_INVALID)
 }
 
 /// A creature's body bag, where SpawnBodyBag left one that is still there.
 pub(crate) fn body_bag(world: &World, creature: u32) -> u32 {
     world
-        .get(creature)
+        .creature(creature)
         .map(recorded_body_bag)
         .filter(|&b| world.get(b).is_some())
         .unwrap_or(OBJECT_INVALID)
@@ -40,6 +38,7 @@ pub(crate) fn get_creature_body_bag(world: &World, creature: u32) -> u32 {
     world
         .get(creature)
         .filter(|o| o.kind == ObjectType::Creature)
+        .and(world.creature(creature))
         .map_or(OBJECT_INVALID, recorded_body_bag)
 }
 
@@ -53,7 +52,7 @@ pub(crate) fn has_loot(world: &World, o: &crate::world::state::object::Object) -
             .iter()
             .chain(world.holdings(o.id).into_iter().flat_map(|h| h.equipped.values()))
             .chain(world.holdings(o.id).into_iter().flat_map(|h| h.weapon_sets.values()))
-            .any(|&i| world.get(i).and_then(|i| i.item.as_ref()).is_some_and(|i| i.droppable))
+            .any(|&i| world.item(i).is_some_and(|i| i.droppable))
 }
 
 /// The name LocString slot 0x130 (0x0074CFC0) copies to the bag, the creature's (+0xD4): its text (SetName's) and its strref
@@ -100,11 +99,11 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
         return;
     }
     // +0x790 as it stands (0x006A9255, 0x006A92B9): a bag destroyed since is still recorded.
-    let recorded = recorded_body_bag(o);
+    let recorded = world.creature(creature).map_or(OBJECT_INVALID, recorded_body_bag);
     if !force
         && !(world.creature_dead(creature)
             && (has_loot(world, o) || recorded != OBJECT_INVALID)
-            && !super::decay::pooled(o))
+            && !super::decay::pooled(world, creature))
     {
         return;
     }
@@ -131,7 +130,7 @@ pub(crate) fn spawn_body_bag(game: &mut Game<'_>, creature: u32, force: bool) {
     if let Some(o) = world.creature_mut(creature) {
         o.corpse.body_bag = Some(bag);
     }
-    if let Some(h) = world.get_mut(bag).and_then(|b| b.placeable.as_mut()) {
+    if let Some(h) = world.placeable_mut(bag) {
         h.container.lootable_object = Some(creature);
     }
     if let Some(b) = world.place_mut(bag) {

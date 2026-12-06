@@ -34,7 +34,7 @@ pub(crate) struct ItemRecords<'a> {
 
 impl ItemRecords<'_> {
     pub(super) fn item(&self, id: u32) -> Option<&ItemData> {
-        self.world.get(id)?.item.as_ref()
+        self.world.item(id)
     }
 
     /// bitm_base's StackSize of an item's base item; 0 where it has none.

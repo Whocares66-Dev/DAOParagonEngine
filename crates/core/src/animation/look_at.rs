@@ -721,9 +721,9 @@ pub fn get_model_placement(
 /// Where another object's eyes are for the candidate slots (`GetObjectEyePlacement` with `aim`, outPos alone): its model's hook, else
 /// its own place.
 pub fn eyes_of(world: &crate::world::World, object: u32, aim: Option<&AimInfo>) -> Option<Vec3> {
-    let (o, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
+    let (_, at, model) = (world.get(object)?, world.place(object)?, world.model_state(object)?);
     // An object of another class holds no model pose: its own place.
-    let pose = o.creature_data().map(|_| ModelPose::of(&model.posed));
+    let pose = world.creature(object).map(|_| ModelPose::of(&model.posed));
     // The flat unit direction of its facing (`Vector3::FromAngle` 0x004EAE30 of `ToAngle`'s degrees).
     let facing = Vec3::from_angle(at.facing());
     Some(object_eye_placement(pose.as_ref(), at.position, facing, None, aim).position)
@@ -741,17 +741,13 @@ pub struct AttackSlot {
 }
 
 pub fn attack_slot(world: &crate::world::World, creature: u32) -> AttackSlot {
-    let (Some(o), Some(loaded)) = (world.get(creature), world.loaded_shots(creature)) else {
+    let (Some(_), Some(loaded)) = (world.get(creature), world.loaded_shots(creature)) else {
         return AttackSlot::default();
     };
-    let projectile = loaded
-        .queue
-        .first()
-        .and_then(|&id| world.get(id))
-        .and_then(|p| p.projectile.as_ref());
+    let projectile = loaded.queue.first().and_then(|&id| world.projectile(id));
     match projectile {
         None => AttackSlot {
-            slot: o.creature_data().and_then(|c| c.combat.attack_target()),
+            slot: world.creature(creature).and_then(|c| c.combat.attack_target()),
             aim: AimInfo::default(),
         },
         Some(p) if p.target != crate::scripting::value::OBJECT_INVALID => AttackSlot {
@@ -3583,9 +3579,7 @@ mod tests {
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer), AttackSlot::default());
-        crate::test_support::creature_data_mut(world.get_mut(archer).unwrap())
-            .combat
-            .set_attack_target(Some(foe));
+        world.creature_data_mut(archer).combat.set_attack_target(Some(foe));
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
         let arrow = world.add(
             ObjectType::Projectile,
@@ -3612,7 +3606,7 @@ mod tests {
             last: 0.0,
             ..Default::default()
         };
-        world.get_mut(arrow).unwrap().projectile = Some(shot(crate::scripting::value::OBJECT_INVALID));
+        world.insert_part(arrow, shot(crate::scripting::value::OBJECT_INVALID));
         world
             .loaded_shots_mut(archer)
             .unwrap()
@@ -3620,11 +3614,11 @@ mod tests {
         let point = attack_slot(&world, archer);
         assert_eq!(point.slot, Some(archer));
         assert_eq!(point.aim.point, Some(Vec3::new(7.0, 7.0, 1.0)));
-        world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
+        world.insert_part(arrow, shot(foe));
         let object = attack_slot(&world, archer);
         assert_eq!((object.slot, object.aim.hook, object.aim.point), (Some(foe), 6, None));
         // A target gone from the world still fills the slot.
-        world.get_mut(arrow).unwrap().projectile = Some(shot(4_000));
+        world.insert_part(arrow, shot(4_000));
         assert_eq!(attack_slot(&world, archer).slot, Some(4_000));
     }
 
@@ -4705,9 +4699,7 @@ mod look_at_tests {
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
         assert_eq!(attack_slot(&world, archer).slot, None);
-        crate::test_support::creature_data_mut(world.get_mut(archer).unwrap())
-            .combat
-            .set_attack_target(Some(foe));
+        world.creature_data_mut(archer).combat.set_attack_target(Some(foe));
         assert_eq!(attack_slot(&world, archer).slot, Some(foe));
         let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
         let shot = |target| Projectile {
@@ -4728,7 +4720,7 @@ mod look_at_tests {
             last: 0.0,
             ..Default::default()
         };
-        world.get_mut(arrow).unwrap().projectile = Some(shot(OBJECT_INVALID));
+        world.insert_part(arrow, shot(OBJECT_INVALID));
         world
             .loaded_shots_mut(archer)
             .unwrap()
@@ -4738,10 +4730,10 @@ mod look_at_tests {
             (point.slot, point.aim.point),
             (Some(archer), Some(Vec3::new(7.0, 7.0, 1.0)))
         );
-        world.get_mut(arrow).unwrap().projectile = Some(shot(foe));
+        world.insert_part(arrow, shot(foe));
         let object = attack_slot(&world, archer);
         assert_eq!((object.slot, object.aim.hook, object.aim.point), (Some(foe), 6, None));
-        world.get_mut(arrow).unwrap().projectile = Some(shot(4_000));
+        world.insert_part(arrow, shot(4_000));
         assert_eq!(attack_slot(&world, archer).slot, Some(4_000));
         assert_eq!(eyes_of(&world, foe, None), Some(Vec3::new(5.0, 0.0, 0.0)));
     }
@@ -4774,16 +4766,14 @@ mod look_at_tests {
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let archer = world.add(ObjectType::Creature, "archer", "", area, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "foe", "", area, Vec3::new(5.0, 0.0, 0.0));
-        crate::test_support::creature_data_mut(world.get_mut(archer).unwrap())
-            .combat
-            .set_attack_target(Some(foe));
+        world.creature_data_mut(archer).combat.set_attack_target(Some(foe));
         (world, archer, foe)
     }
 
     /// Puts `shot` in the world and loads it on the archer's queue; answers its id.
     fn load(world: &mut World, archer: u32, shot: Projectile) -> u32 {
         let arrow = world.add(ObjectType::Projectile, "", "", OBJECT_INVALID, Vec3::ZERO);
-        world.get_mut(arrow).unwrap().projectile = Some(shot);
+        world.insert_part(arrow, shot);
         world
             .loaded_shots_mut(archer)
             .unwrap()

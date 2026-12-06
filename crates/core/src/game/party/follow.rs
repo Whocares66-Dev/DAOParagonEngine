@@ -523,14 +523,14 @@ pub fn leader_perceives(world: &World, leader: u32, follower: u32) -> bool {
 /// or turning (0x00760A8A-0x00760AA7, the host leaving such a leader out of `motion`). Exactly at the distance moves
 /// (0x00760ABD `TEST AH, 0x41`).
 pub fn should_move(world: &World, tables: &dyn Data, follower: u32, leader: u32, slot: usize) -> bool {
-    let (Some(o), Some(l)) = (world.get(follower), world.get(leader)) else {
+    if world.get(follower).is_none() || world.get(leader).is_none() {
         return false;
-    };
+    }
     let (Some(o_place), Some(l_place)) = (world.place(follower), world.place(leader)) else {
         return false;
     };
     // `PartyFollow::ShouldMove` (0x00760980) is given the two creatures.
-    let (Some(oc), Some(lc)) = (o.creature_data(), l.creature_data()) else {
+    let (Some(oc), Some(lc)) = (world.creature(follower), world.creature(leader)) else {
         return false;
     };
     let motion = world.party_state.motion.get(&leader);
@@ -604,11 +604,11 @@ pub fn reset_catch_up(world: &mut World) {
 /// and not on the screen (`IsObjectOnScreen` 0x007C4D20) runs (distance - 2) / 2.5 m/s faster than its run speed until the
 /// next plan (0x00AE1998, 0x00AE7108, 0x0076050B).
 pub fn set_catch_up(world: &mut World, leader: u32, follower: u32) {
-    let (Some(l), Some(o), Some(o_place)) = (world.place(leader), world.get(follower), world.place(follower)) else {
+    let (Some(l), Some(_), Some(o_place)) = (world.place(leader), world.get(follower), world.place(follower)) else {
         return;
     };
     // The follower is a creature (`PartyFollow::SetCatchUp` 0x00760460 reads its combat data, +0xC60).
-    if !o.creature_data().is_some_and(|c| c.combat.state().is_out()) {
+    if !world.creature(follower).is_some_and(|c| c.combat.state().is_out()) {
         return;
     }
     // The difference in single precision (`SUBPS`, 0x00760491), its squares summed on the x87 stack unrounded, x² + y²

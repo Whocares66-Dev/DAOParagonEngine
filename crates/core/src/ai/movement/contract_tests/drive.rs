@@ -263,7 +263,7 @@ fn a_creatures_drive_begins_on_its_data_with_the_movement_mode() {
     for case in cases {
         let mut w = World::default();
         let a = driver(&mut w);
-        let combat = &mut crate::test_support::creature_data_mut(w.get_mut(a).unwrap()).combat;
+        let combat = &mut w.creature_data_mut(a).combat;
         if case.combat {
             combat.set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
@@ -381,17 +381,11 @@ fn a_drives_first_run_gives_the_direction_the_weapon_state_and_a_replan() {
                 CombatState::Out
             }
         };
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .combat
-            .set_state(state(case.start_in_combat));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .combat
-            .set_keeps_weapons_drawn(case.drawn);
+        w.creature_data_mut(c).combat.set_state(state(case.start_in_combat));
+        w.creature_data_mut(c).combat.set_keeps_weapons_drawn(case.drawn);
         steered(&mut w, c, steer(45.0, false));
         assert!(!current(&w, c).flag(FLAG_STARTED));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .combat
-            .set_state(state(case.run_in_combat));
+        w.creature_data_mut(c).combat.set_state(state(case.run_in_combat));
         w.party_state.follow.timer = -1.0;
         let first = run(&mut w, c, Driven::Idle).unwrap();
         assert!(

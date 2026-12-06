@@ -320,7 +320,7 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     };
     let (log, stack) = run(&mut world, set(hero, "ss_pc_mHuman_wise"));
     assert!(log.is_empty() && stack.is_empty(), "{log:?} {stack:?}");
-    let voice = &crate::test_support::creature_data(world.get(hero).unwrap()).voice;
+    let voice = &world.creature_data(hero).voice;
     assert_eq!(voice.sound_set, "ss_pc_mHuman_wise");
     assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // Not a creature: nothing.
@@ -328,7 +328,7 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     assert!(world.creature(chest).is_none_or(|c| c.voice.sound_set.is_empty()));
     // The save load's 16951 (and the GUI's message): the set alone, the default kept.
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_mhuman_cocky", false);
-    let voice = &crate::test_support::creature_data(world.get(hero).unwrap()).voice;
+    let voice = &world.creature_data(hero).voice;
     assert_eq!(voice.sound_set, "ss_pc_mhuman_cocky");
     assert_eq!(voice.default_sound_set, "ss_pc_mHuman_wise");
     // The template's name cut at its first '.' (0x006C0972).
@@ -340,12 +340,7 @@ fn set_sound_set_gives_a_creature_its_set_and_default_and_a_save_only_its_set() 
     // The template load stores its default even when the set is the same name (+0x988 before the call).
     crate::world::creature::set_sound_set::set_sound_set(&mut world, hero, "ss_pc_default", false);
     crate::world::creature::set_sound_set::load_sound_set(&mut world, hero, "ss_pc_default");
-    assert_eq!(
-        crate::test_support::creature_data(world.get(hero).unwrap())
-            .voice
-            .default_sound_set,
-        "ss_pc_default"
-    );
+    assert_eq!(world.creature_data(hero).voice.default_sound_set, "ss_pc_default");
 }
 
 /// An install with one whole add-in, DAO_PRC_CP_1.
@@ -908,7 +903,7 @@ fn an_item_slot_keeps_its_copies_when_the_item_is_gone() {
         });
         data.ability = 500;
         data.owner = w.pack_of(hero);
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         let pack = w.pack_of(hero);
         w.holdings_mut(pack).unwrap().inventory.push(item);
         // The party's OnItemAdded gives the pool the item's ability (a quickbar slot is usable only with it).
@@ -2562,7 +2557,7 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
     let far = world.add(ObjectType::Sound, "fire", "fire", other, Vec3::ZERO);
     let music = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
     let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
-    world.get_mut(music).unwrap().trigger = Some(Trigger::made(crate::world::area::MUSIC_REGION));
+    world.insert_part(music, Trigger::made(crate::world::area::MUSIC_REGION));
     run(
         &mut world,
         vec![
@@ -2662,10 +2657,10 @@ fn sounds_kept_on_their_objects_and_queued_for_the_host() {
             },
         ]
     );
-    let flags = |id: u32| world.get(id).unwrap().sound.clone().map(|s| (s.active, s.playing));
+    let flags = |id: u32| world.sound(id).cloned().map(|s| (s.active, s.playing));
     assert_eq!(flags(fire), Some((false, true)));
     assert_eq!(flags(far), Some((true, false)), "another area's, as it was made");
-    let enter_state = |id: u32| match world.get(id).unwrap().trigger.as_ref().map(|t| &t.class) {
+    let enter_state = |id: u32| match world.trigger(id).map(|t| &t.class) {
         Some(TriggerClass::MusicVolume(music)) => Some(music.enter_state),
         _ => None,
     };
@@ -2695,7 +2690,7 @@ fn an_areas_sound_objects_are_the_ones_activate_sound_by_tag_reaches() {
     let lit = crate::world::area::add_sound(&mut world, area, sound(FILE_ID, true));
     let off = crate::world::area::add_sound(&mut world, area, sound(SAVED_OFF_ID, false));
     assert_eq!((lit, off), (FILE_ID, SAVED_OFF_ID), "the ids they were read with");
-    let flags = |w: &World, id: u32| w.get(id).unwrap().sound.clone().map(|s| (s.active, s.playing));
+    let flags = |w: &World, id: u32| w.sound(id).cloned().map(|s| (s.active, s.playing));
     assert_eq!(
         flags(&world, lit),
         Some((true, false)),
@@ -2737,17 +2732,14 @@ fn a_sound_objects_flags_and_its_object_of_the_area() {
     let other_area = world.add(ObjectType::Area, "there", "there", world.module(), Vec3::ZERO);
     let bare = world.add(ObjectType::Sound, "amb", "", area, Vec3::ZERO);
     let creature = world.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
-    let flags = |w: &World| w.get(bare).unwrap().sound.clone().map(|s| (s.active, s.playing));
+    let flags = |w: &World| w.sound(bare).cloned().map(|s| (s.active, s.playing));
     assert_eq!(flags(&world), Some((true, false)), "none given: Active, not playing");
-    *world.get_mut(bare).unwrap().sound.as_mut().unwrap() = crate::world::objects::sound::Sound {
+    *world.sound_mut(bare).unwrap() = crate::world::objects::sound::Sound {
         active: false,
         playing: true,
     };
     assert_eq!(flags(&world), Some((false, true)));
-    assert!(
-        world.get(creature).unwrap().sound.is_none(),
-        "another class has no sound flags"
-    );
+    assert!(world.sound(creature).is_none(), "another class has no sound flags");
     assert!(world.sound_object_mut(bare, area).is_some());
     assert!(world.sound_object_mut(bare, other_area).is_none(), "another area's");
     assert!(world.sound_object_mut(creature, area).is_none(), "no sound object");
@@ -3630,7 +3622,7 @@ fn map_pins_are_waypoints_and_patches_abort() {
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(pin)]), [I(1)]);
     call(&mut world, c, SET_MAP_PIN_STATE, &[O(c), I(1)]);
     assert_eq!(call(&mut world, c, GET_MAP_PIN_STATE, &[O(c)]), [I(-1)]);
-    assert!(world.get(c).unwrap().waypoint.is_none());
+    assert!(world.waypoint(c).is_none());
     let ops = vec![
         int(1),
         Op::Const(Value::Object(pin)),
@@ -3673,10 +3665,7 @@ fn init_fields_0x0074ea90_cannot_add_is_cleared_only_by_open_inventory_with_can_
     let hero = world.hero();
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let flag = |w: &World, o: u32| {
-        w.get(o)
-            .unwrap()
-            .placeable
-            .as_ref()
+        w.placeable(o)
             .map(|h| i32::from(h.container.cannot_add_items))
             .as_ref()
             .copied()
@@ -3705,36 +3694,21 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     assert_eq!(world.interface.open_container, Some(chest));
     assert!(world.interface.open_container_can_add);
     assert_eq!(
-        world
-            .get(chest)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .map(|h| i32::from(h.container.cannot_add_items)),
+        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
         Some(0)
     );
     // Read-only: the flag set, the message's byte clear.
     open_inventory(&mut world, chest, hero, 0);
     assert!(!world.interface.open_container_can_add);
     assert_eq!(
-        world
-            .get(chest)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .map(|h| i32::from(h.container.cannot_add_items)),
+        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
         Some(1)
     );
     // A store and a creature have an inventory (vtable +0x34); the flag is a placeable's alone.
     open_inventory(&mut world, store, hero, 0);
     assert_eq!(world.interface.open_container, Some(store));
     assert_eq!(
-        world
-            .get(store)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .map(|h| i32::from(h.container.cannot_add_items)),
+        world.placeable(store).map(|h| i32::from(h.container.cannot_add_items)),
         None
     );
     open_inventory(&mut world, hero, hero, 1);
@@ -3746,12 +3720,7 @@ fn open_inventory_keeps_a_container_opened_by_a_creature_as_read() {
     open_inventory(&mut world, 9999, hero, 1);
     assert_eq!(world.interface.open_container, None);
     assert_eq!(
-        world
-            .get(chest)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .map(|h| i32::from(h.container.cannot_add_items)),
+        world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
         Some(1)
     );
 }
@@ -3810,12 +3779,7 @@ fn open_inventory_0x0065fa40_a_placeable_s_cannot_add_is_the_flag_s_zero_test() 
     for (given, cannot) in [(5, 0), (0, 1), (-3, 0), (0, 1), (1, 0)] {
         open_inventory(&mut world, chest, hero, given);
         assert_eq!(
-            world
-                .get(chest)
-                .unwrap()
-                .placeable
-                .as_ref()
-                .map(|h| i32::from(h.container.cannot_add_items)),
+            world.placeable(chest).map(|h| i32::from(h.container.cannot_add_items)),
             Some(cannot),
             "bCanAddItems {given}"
         );
@@ -3835,12 +3799,7 @@ fn open_inventory_0x0065fa40_a_creature_container_opens_without_the_mark() {
     assert_eq!(world.interface.open_container, Some(other));
     assert!(!world.interface.open_container_can_add);
     assert_eq!(
-        world
-            .get(other)
-            .unwrap()
-            .placeable
-            .as_ref()
-            .map(|h| i32::from(h.container.cannot_add_items)),
+        world.placeable(other).map(|h| i32::from(h.container.cannot_add_items)),
         None
     );
 }
@@ -3857,12 +3816,7 @@ fn open_inventory_0x0065fa40_an_object_without_an_inventory_opens_nothing() {
         open_inventory(&mut world, o, hero, 1);
         assert_eq!(world.interface.open_container, None);
         assert_eq!(
-            world
-                .get(o)
-                .unwrap()
-                .placeable
-                .as_ref()
-                .map(|h| i32::from(h.container.cannot_add_items)),
+            world.placeable(o).map(|h| i32::from(h.container.cannot_add_items)),
             None
         );
     }
@@ -3877,10 +3831,7 @@ fn get_item_container_0x00750ec0_each_object_is_its_own_container() {
     let a = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let b = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let mark = |w: &World, o: u32| {
-        w.get(o)
-            .unwrap()
-            .placeable
-            .as_ref()
+        w.placeable(o)
             .map(|h| i32::from(h.container.cannot_add_items))
             .as_ref()
             .copied()
@@ -3914,10 +3865,7 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     let chest = world.add(ObjectType::Placeable, "chest", "", OBJECT_INVALID, Vec3::ZERO);
     let store = world.add(ObjectType::Store, "store", "", OBJECT_INVALID, Vec3::ZERO);
     let before = world
-        .get(chest)
-        .unwrap()
-        .placeable
-        .as_ref()
+        .placeable(chest)
         .map(|h| i32::from(h.container.cannot_add_items))
         .as_ref()
         .copied();
@@ -3927,10 +3875,7 @@ fn open_inventory_0x0065fa40_a_player_that_is_no_creature_changes_nothing() {
     assert_eq!(world.interface.open_container, None);
     assert_eq!(
         world
-            .get(chest)
-            .unwrap()
-            .placeable
-            .as_ref()
+            .placeable(chest)
             .map(|h| i32::from(h.container.cannot_add_items))
             .as_ref()
             .copied(),
@@ -8235,14 +8180,14 @@ fn set_object_property_0x0066be50_physics_controller_sets_the_interaction_count(
     let mut world = World::default();
     let c = physics_creature(&mut world);
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(0)]);
-    assert_eq!(crate::ai::movement::interaction_count(world.get(c).unwrap()), 0);
+    assert_eq!(crate::ai::movement::interaction_count(&world, c), 0);
     assert_eq!(
         world.script_state(c).unwrap().locals.ints.get(PHYSICS_DISABLED),
         None,
         "never created"
     );
     crate::test_support::call(&mut world, c, SET_PHYSICS_CONTROLLER, &[O(c), I(7)]);
-    assert_eq!(crate::ai::movement::interaction_count(world.get(c).unwrap()), 1);
+    assert_eq!(crate::ai::movement::interaction_count(&world, c), 1);
 }
 
 /// PHYSICS_DISABLED is written as whether the int is 0 (`SETZ` at 0x0066C025) where the creature has it; enabling a creature
@@ -8296,12 +8241,11 @@ fn set_object_property_0x0066be50_physics_controller_leaves_a_placeable() {
         .ints
         .insert(PHYSICS_DISABLED.to_owned(), 0);
     crate::test_support::call(&mut world, p, SET_PHYSICS_CONTROLLER, &[O(p), I(0)]);
-    let o = world.get(p).unwrap();
     assert_eq!(
         world.script_state(p).unwrap().locals.ints.get(PHYSICS_DISABLED),
         Some(&0)
     );
-    assert!(o.creature_data().is_none_or(|c| c.controller.included.is_none()));
+    assert!(world.creature(p).is_none_or(|c| c.controller.included.is_none()));
 }
 
 /// Case 0x325: the look-at asked enabled for any non-zero int (`SETNZ` at 0x0066BFDF), disabled for 0.

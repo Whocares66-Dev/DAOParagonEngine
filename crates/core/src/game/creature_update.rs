@@ -198,15 +198,14 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let Some(at) = world.place(id).map(|p| p.position) else {
         return;
     };
-    let Some(o) = world.get_mut(id) else { return };
+    let Some(c) = world.creature_mut(id) else { return };
     let (radius, centre) = (
-        o.roam_radius,
-        o.roam.as_ref().map_or(Vec3::ZERO, |l: &Location| l.position),
+        c.roam_radius,
+        c.roam.as_ref().map_or(Vec3::ZERO, |l: &Location| l.position),
     );
     if radius == 0.0 {
         return;
     }
-    let Some(c) = o.creature_data_mut() else { return };
     let t = &mut c.timers;
     let mut out = false;
     if t.roam_ms > ROAM_CHECK_MS {
@@ -335,8 +334,8 @@ pub fn ambient(
     };
     let Some(s) = world.script_state(id) else { return };
     let state = s.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
-    let Some(o) = world.get_mut(id) else { return };
-    let Some(c) = o.creature_data_mut() else { return };
+    let Some(_) = world.get(id) else { return };
+    let Some(c) = world.creature_mut(id) else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
     // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
     c.timers.ambient_ms += ms;
@@ -630,12 +629,11 @@ mod tests {
         w.activity_mut(far).unwrap().active = false;
         assert!(!updates(&w, far), "CCCreature::Update would not run it");
         assert!(client_update_combatant_block(&w, far));
-        let o = w.get_mut(far).unwrap();
-        crate::test_support::creature_data_mut(o).timers.effects_dirty = true;
-        crate::test_support::creature_data_mut(o).timers.stealth_dirty = true;
+        w.creature_data_mut(far).timers.effects_dirty = true;
+        w.creature_data_mut(far).timers.stealth_dirty = true;
         refresh_pool_member_state_in_update(&mut w, None, far);
         refresh_hand_item_stealth(&mut w, far);
-        let t = &crate::test_support::creature_data(w.get(far).unwrap()).timers;
+        let t = &w.creature_data(far).timers;
         assert!(!t.effects_dirty, "RefreshPoolMemberState ran (0x006BBCE6)");
         assert!(!t.stealth_dirty, "RefreshHandItemStealth ran");
     }
@@ -644,14 +642,13 @@ mod tests {
     #[test]
     fn refresh_is_in_party_0x006bd4d0_a_combatant_skips_the_member_block() {
         let (mut w, c) = setup();
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).profile.combatant = 1;
-        crate::test_support::creature_data_mut(o).timers.effects_dirty = true;
-        crate::test_support::creature_data_mut(o).timers.stealth_dirty = true;
+        w.creature_data_mut(c).profile.combatant = 1;
+        w.creature_data_mut(c).timers.effects_dirty = true;
+        w.creature_data_mut(c).timers.stealth_dirty = true;
         assert!(!client_update_combatant_block(&w, c));
         refresh_pool_member_state_in_update(&mut w, None, c);
         refresh_hand_item_stealth(&mut w, c);
-        let t = &crate::test_support::creature_data(w.get(c).unwrap()).timers;
+        let t = &w.creature_data(c).timers;
         assert!(t.effects_dirty && t.stealth_dirty);
     }
 
@@ -707,9 +704,7 @@ mod tests {
         let (mut w, hero, other) = pool_world();
         refresh_pool_member_state(&mut w, None, hero);
         crate::game::party::selection::take_input_group_refreshes(&mut w);
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .gear
-            .can_change_equipment = false;
+        w.creature_data_mut(hero).gear.can_change_equipment = false;
         w.interface.quickbars.get_mut(&hero).unwrap().locked = true;
         w.effects_mut(hero).unwrap().push(link(1, vec![other, hero]));
         refresh_pool_member_state(&mut w, None, hero);
@@ -726,11 +721,7 @@ mod tests {
         let (mut w, _, other) = pool_world();
         mark_effects_dirty(&mut w, other);
         refresh_pool_member_state(&mut w, None, other);
-        assert!(
-            !crate::test_support::creature_data(w.get(other).unwrap())
-                .timers
-                .effects_dirty
-        );
+        assert!(!w.creature_data(other).timers.effects_dirty);
         assert_eq!(attribute(&w, other, "creature.gear.can_change_equipment"), Some(1));
         assert_eq!(attribute(&w, other, "creature.summon_link.is_summoned"), Some(0));
         assert_eq!(attribute(&w, other, "creature.summon_link.summoned_creature"), None);
@@ -743,11 +734,7 @@ mod tests {
         let party = w.party();
         w.destroy(party);
         refresh_pool_member_state(&mut w, None, hero);
-        assert!(
-            !crate::test_support::creature_data(w.get(hero).unwrap())
-                .timers
-                .effects_dirty
-        );
+        assert!(!w.creature_data(hero).timers.effects_dirty);
         assert_eq!(attribute(&w, hero, "creature.gear.can_change_equipment"), Some(1));
         assert_eq!(attribute(&w, hero, "creature.summon_link.is_summoned"), Some(0));
         assert!(crate::game::party::selection::take_input_group_refreshes(&mut w).is_empty());
@@ -877,7 +864,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         refresh_pool_member_state(&mut w, None, hero);
-        let timers = |w: &World| crate::test_support::creature_data(w.get(hero).unwrap()).timers;
+        let timers = |w: &World| w.creature_data(hero).timers;
         let clean = timers(&w);
         assert!(!clean.effects_dirty, "the refresh cleared the byte");
         let state = w.object_records(hero).unwrap();
@@ -912,27 +899,20 @@ mod tests {
         let (mut w, _) = setup();
         let hero = w.hero();
         refresh_pool_member_state(&mut w, Some(&LOCKED), hero);
-        assert!(
-            !crate::test_support::creature_data(w.get(hero).unwrap())
-                .gear
-                .can_change_equipment
-        );
+        assert!(!w.creature_data(hero).gear.can_change_equipment);
     }
 
     #[test]
     fn the_heartbeat_fires_strictly_past_its_interval() {
         let (mut w, c) = setup();
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1.0);
+        w.creature_data_mut(c).heartbeat = Some(1.0);
         raise_update_events(&mut w, 500.0);
         raise_update_events(&mut w, 500.0);
         assert!(drained(&mut w).is_empty(), "a sum equal to the interval is not past it");
         raise_update_events(&mut w, 1.0);
         assert_eq!(drained(&mut w), [HEARTBEAT2]);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.0
-        );
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(0.0);
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
+        w.creature_data_mut(c).heartbeat = Some(0.0);
         raise_update_events(&mut w, 5000.0);
         assert!(drained(&mut w).is_empty());
     }
@@ -940,7 +920,7 @@ mod tests {
     #[test]
     fn roaming_beyond_the_radius_is_told_once() {
         let (mut w, c) = setup();
-        w.get_mut(c).unwrap().roam_radius = 5.0;
+        w.creature_mut(c).unwrap().roam_radius = 5.0;
         w.place_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
         // The timer passes 2,000 ms on the third frame; the check runs on the fourth.
         for _ in 0..3 {
@@ -969,7 +949,7 @@ mod tests {
         let (mut w, c) = setup();
         let area = w.place(c).unwrap().area;
         w.place_mut(c).unwrap().position = at;
-        let o = w.get_mut(c).unwrap();
+        let o = w.creature_data_mut(c);
         o.roam_radius = radius;
         o.roam = Some(Location {
             area,
@@ -977,13 +957,13 @@ mod tests {
             facing: 0.0,
             orientation: None,
         });
-        crate::test_support::creature_data_mut(o).timers.roam_ms = timer_ms;
-        crate::test_support::creature_data_mut(o).timers.roam_out = out;
+        w.creature_data_mut(c).timers.roam_ms = timer_ms;
+        w.creature_data_mut(c).timers.roam_out = out;
         (w, c)
     }
 
     fn roam_timers(w: &World, c: u32) -> (f32, bool) {
-        let t = crate::test_support::creature_data(w.get(c).unwrap()).timers;
+        let t = w.creature_data(c).timers;
         (t.roam_ms, t.roam_out)
     }
 
@@ -1043,8 +1023,7 @@ mod tests {
         assert!(!roam_timers(&w, c).1);
         assert_eq!(w.queue_len(), 0);
         w.place_mut(c).unwrap().position = Vec3::new(10.0, 0.0, 0.0);
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).timers.roam_ms = ROAM_CHECK_MS + 1.0;
+        w.creature_data_mut(c).timers.roam_ms = ROAM_CHECK_MS + 1.0;
         check_roam_distance(&mut w, c, 100.0);
         assert!(roam_timers(&w, c).1);
         assert_eq!(drained(&mut w), [ROAM_DIST_EXCEEDED]);
@@ -1083,7 +1062,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         {
-            let o = w.get_mut(hero).unwrap();
+            let o = w.creature_data_mut(hero);
             o.roam_radius = 5.0;
         }
         crate::game::party::selection::restore_selected(&mut w, hero, hero);
@@ -1226,14 +1205,10 @@ mod tests {
         let far = w.add(ObjectType::Creature, "f", "", 99_999, Vec3::ZERO);
         let statue_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.statue_block);
         assert!(statue_block(&w) && !updates(&w, far));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .statue
-            .is_statue = true;
+        w.creature_data_mut(c).statue.is_statue = true;
         let combatant_block = |w: &World| crate::frame::turn_of(w, c).is_some_and(|t| t.combatant_block);
         assert!(combatant_block(&w) && !statue_block(&w));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .profile
-            .combatant = 1;
+        w.creature_data_mut(c).profile.combatant = 1;
         assert!(updates(&w, c) && !combatant_block(&w));
     }
 
@@ -1917,7 +1892,7 @@ mod tests {
         crate::game::party::selection::restore_selected(&mut w, hero, hero);
         crate::ai::ai_level::update_all_ai_levels(&mut w);
         for c in [hero, stranger, m] {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(0.5);
+            w.creature_data_mut(c).heartbeat = Some(0.5);
         }
         crate::ai::ai_slice::run_pass(&mut w, 16.0, false, &mut |_, _| {});
         crate::ai::ai_slice::run_pass(&mut w, 1000.0, false, &mut |w, id| {
@@ -1938,9 +1913,7 @@ mod tests {
         crate::game::party::membership::add_non_party_follower(&mut w, escort);
         raise_update_events(&mut w, 16.0);
         assert!(party_byte(&w, escort) && !party_byte(&w, c));
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .statue
-            .is_statue = true;
+        w.creature_data_mut(c).statue.is_statue = true;
         crate::game::party::membership::set_follower_state(&mut w, c, 1);
         raise_update_events(&mut w, 16.0);
         assert!(!party_byte(&w, c), "a statue's byte is not made again");
@@ -1971,6 +1944,6 @@ mod tests {
         let m = member(&mut w, Vec3::ZERO);
         assert!(!party_byte(&w, m));
         assert!(!party_byte(&w, m));
-        assert!(!crate::test_support::creature_data(w.get(m).unwrap()).timers.party_byte);
+        assert!(!w.creature_data(m).timers.party_byte);
     }
 }

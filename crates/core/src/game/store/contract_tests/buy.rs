@@ -105,13 +105,13 @@ fn a_part_bought_keeps_the_stacks_properties() {
     let mut s = scene(stock_of(&[("arrows", 20, false)], |_| {}));
     let (store, hero) = (s.store, s.hero);
     let arrows = s.b.w.backpack(store)[0];
-    s.b.w.get_mut(arrows).unwrap().item.as_mut().unwrap().props.properties = vec![5];
+    s.b.w.item_mut(arrows).unwrap().props.properties = vec![5];
     assert!(
         s.b.with(|f| crate::game::store::trade::buy(&mut f.game, store, hero, arrows, 8))
             .is_ok()
     );
     let bought = s.b.w.backpack(hero)[0];
-    assert_eq!(s.b.w.get(bought).unwrap().item.as_ref().unwrap().props.properties, [5]);
+    assert_eq!(s.b.w.item(bought).unwrap().props.properties, [5]);
 }
 
 /// When the store gives an item, the store shall immediately mark it Bought, or Unmarked if it was marked Sold.

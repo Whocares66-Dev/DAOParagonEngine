@@ -214,9 +214,9 @@ impl World {
             // before anything is queued; only for a creature, and a target that names an object.
             let target = (next.kind == ATTACK).then(|| next.objects.first().copied()).flatten();
             let target = target.filter(|&t| self.get(t).is_some());
-            let o = self.get_mut(object)?;
+            self.get(object)?;
             if let Some(t) = target
-                && let Some(c) = o.creature_data_mut()
+                && let Some(c) = self.creature_mut(object)
             {
                 c.combat.set_attack_target(Some(t));
             }

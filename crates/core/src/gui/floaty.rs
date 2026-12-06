@@ -789,8 +789,9 @@ pub fn is_within_camera_range(f: &impl Frame, placeable: u32) -> bool {
         return false;
     }
     let rooms = crate::world::rooms::gather_member_rooms(f.members(), |m| f.room_of(m));
-    let ids = f.world().get(placeable).map_or([None, None], |o| {
-        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2].map(|k| o.field(k).and_then(|v| v.word()))
+    let ids = f.world().get(placeable).map_or([None, None], |_| {
+        [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
+            .map(|k| f.world().object_field(placeable, k).and_then(|v| v.word()))
     });
     std::iter::once(f.room_of(placeable))
         .chain(ids)
@@ -808,7 +809,7 @@ pub fn height(f: &impl Frame, o: &Object) -> f32 {
     if o.kind != ObjectType::Creature {
         return objects::get_height(f.world(), f.data().unwrap_or(&crate::game::NoTables), o.id, true);
     }
-    let female = crate::world::area::is_female(crate::world::creature::appearance::gender(o));
+    let female = crate::world::area::is_female(crate::world::creature::appearance::gender(f.world().creature(o.id)));
     // 0x00748AAA: a found cell is stored as it is, even 0; only a missing one falls back.
     let appearance = f.world().model_state(o.id).map_or(0, |m| m.appearance);
     creature_height(f.apr_base_height(appearance, female))
@@ -1058,19 +1059,19 @@ impl FloatyLayer {
                         let party = f.members().contains(&id);
                         floaty_stats::creature_stats_floaty(crate::gui::floaty_stats::StatsInputs {
                             // +0xA10, 0x006A52CA: set by `UpdateSelectedTargetMarker` (0x00712700) before this pass.
-                            target: o.creature_data().is_some_and(|c| c.cursor_targeted),
+                            target: w.creature(id).is_some_and(|c| c.cursor_targeted),
                             hover: model.highlighted, // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
                             active: w.activity(id).is_some_and(|a| a.is_active()), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
                             interactive,
-                            stealthed: o.creature_data().is_some_and(|c| c.concealment.stealth_mode != 0), // +0x7F0 of 0x006BA810
+                            stealthed: w.creature(id).is_some_and(|c| c.concealment.stealth_mode != 0), // +0x7F0 of 0x006BA810
                             in_party: party,
                             can_glow: f.can_glow(id), // slot 0x19C, 0x006A532D
                             in_world,
                             camera_range: to_camera <= CAMERA_RANGE, // `CCObject::IsWithinCameraRange` 0x00694DF0, in slot 0x1A0
                             party_present: membership::get_party(w).is_some(), // `CCCreature::GetParty` 0x006A2CC0
-                            seen_by_party: o.creature_data().is_some_and(|c| c.seen_by_party), // +0xB80, 0x006A3E9B
+                            seen_by_party: w.creature(id).is_some_and(|c| c.seen_by_party), // +0xB80, 0x006A3E9B
                             // CALL `IsObjectNearCameraFocus` (0x007C4AE0) at 0x006A5362.
                             near_focus: floaty_stats::is_object_near_camera_focus(w, id),
                         })
@@ -1080,7 +1081,7 @@ impl FloatyLayer {
                         lit && f.can_glow(id) // slot 0x19C, 0x0074CA9B
                             && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
-                            && !is_door(o.placeable.as_ref().and_then(|h| h.base_type))
+                            && !is_door(w.placeable(id).and_then(|h| h.base_type))
                             && w.activity(id).is_some_and(|a| a.is_active())
                             && in_world
                             && to_camera <= CAMERA_RANGE
@@ -3305,7 +3306,7 @@ mod tests {
         h.w.put_in_area(hero, 1);
         h.w.layout_origin = Some(Vec3::ZERO);
         crate::test_support::set_health(&mut h.w, c, 5.0);
-        crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap()).seen_by_party = true;
+        h.w.creature_data_mut(c).seen_by_party = true;
         h.w.switch_mode_at_once(GameMode::Explore, true);
         (h, c)
     }
@@ -3349,7 +3350,7 @@ mod tests {
             |h, c| h.w.activity_mut(c).unwrap().active = false,
             |h, c| h.w.activity_mut(c).unwrap().deactivating = true,
             |h, c| crate::test_support::set_health(&mut h.w, c, 0.0),
-            |h, c| crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap()).seen_by_party = false,
+            |h, c| h.w.creature_data_mut(c).seen_by_party = false,
         ];
         for (i, fail) in fails.iter().enumerate() {
             let (mut h, c) = marker_host();
@@ -3428,7 +3429,7 @@ mod tests {
         let other = h.w.add(ObjectType::Creature, "far", "", 2, Vec3::ZERO);
         crate::world::objects::scene::set_visible(&mut h.w, other, true, 0.0, 0.0);
         crate::test_support::set_health(&mut h.w, other, 5.0);
-        crate::test_support::creature_data_mut(h.w.get_mut(other).unwrap()).seen_by_party = true;
+        h.w.creature_data_mut(other).seen_by_party = true;
         let mut layer = FloatyLayer::default();
         layer.markers(&h, true, &Choices::default());
         assert!(layer.find(c, Kind::Stats).is_some(), "the area's creature");
@@ -3456,7 +3457,7 @@ mod tests {
         h.w.layout_origin = Some(Vec3::ZERO);
         for &id in &ids {
             crate::test_support::set_health(&mut h.w, id, 5.0);
-            crate::test_support::creature_data_mut(h.w.get_mut(id).unwrap()).seen_by_party = true;
+            h.w.creature_data_mut(id).seen_by_party = true;
         }
         h.w.switch_mode_at_once(GameMode::Explore, true);
         h.w.destroy(ids[1]);
@@ -4136,9 +4137,7 @@ mod tests {
     }
 
     fn set_cached_hostile(h: &mut Host, c: u32, hostile: bool) {
-        crate::test_support::creature_data_mut(h.w.get_mut(c).unwrap())
-            .hostility
-            .is_hostile = hostile;
+        h.w.creature_data_mut(c).hostility.is_hostile = hostile;
     }
 
     /// SignalDamage (oDamager, oTarget) run by the hero's script and the layer taking what it asked: whether the damager's
@@ -4287,11 +4286,10 @@ mod tests {
         h.members = vec![a];
         h.rooms = HashMap::from([(p, 4), (a, 7)]);
         let set = |h: &mut Host, one: i32, two: i32| {
-            let o = h.w.get_mut(p).unwrap();
-            if let Some(h) = o.placeable.as_mut() {
+            if let Some(h) = h.w.placeable_mut(p) {
                 h.rooms.room_1 = one;
             }
-            if let Some(h) = o.placeable.as_mut() {
+            if let Some(h) = h.w.placeable_mut(p) {
                 h.rooms.room_2 = two;
             }
         };
@@ -4313,11 +4311,10 @@ mod tests {
         h.room_level = true;
         h.members = vec![a, b];
         h.rooms = HashMap::from([(a, 7)]);
-        let o = h.w.get_mut(p).unwrap();
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = h.w.placeable_mut(p) {
             h.rooms.room_1 = -1;
         }
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = h.w.placeable_mut(p) {
             h.rooms.room_2 = -1;
         }
         assert!(!is_within_camera_range(&h, p));
@@ -4431,14 +4428,14 @@ mod tests {
     #[test]
     fn update_interaction_marker_0x0074ca80_a_door_has_none() {
         let (mut h, p) = placeable_marker_host();
-        if let Some(h) = h.w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = h.w.placeable_mut(p) {
             h.base_type = Some(crate::gui::floaty_stats::DOOR_BASE_TYPE);
         }
         assert!(
             !marked(&mut FloatyLayer::default(), &mut h, false, Some(p), p),
             "a door"
         );
-        if let Some(h) = h.w.get_mut(p).unwrap().placeable.as_mut() {
+        if let Some(h) = h.w.placeable_mut(p) {
             h.base_type = Some(2);
         }
         assert!(

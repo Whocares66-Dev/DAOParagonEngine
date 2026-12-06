@@ -486,8 +486,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let o = world.get(p).unwrap();
-        let h = o.placeable.as_ref().unwrap();
+        let h = world.placeable(p).unwrap();
         assert_eq!(
             (
                 h.lock.pick_lock,
@@ -541,8 +540,7 @@ mod tests {
             0,
             paragon_core::math::Vec3::ZERO,
         );
-        let pick_lock =
-            |world: &paragon_core::world::World| world.get(p).unwrap().placeable.as_ref().unwrap().lock.pick_lock;
+        let pick_lock = |world: &paragon_core::world::World| world.placeable(p).unwrap().lock.pick_lock;
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
             let d = f.game.tables();
             assert!(d.with_template_fields("genip_door_tev_lrg_r.utp", &mut |s| {

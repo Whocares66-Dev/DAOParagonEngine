@@ -270,10 +270,13 @@ fn listed_talent(w: &mut World, o: u32, ability: i32) {
 /// An object of `kind` in `area` carrying area-of-effect data whose ability is `ability`.
 fn aoe_of(w: &mut World, area: u32, kind: ObjectType, ability: i32) -> u32 {
     let id = w.add(kind, "a", "a", area, Vec3::ZERO);
-    w.get_mut(id).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-        ability,
-        ..Default::default()
-    });
+    w.insert_part(
+        id,
+        crate::game::combat::aoe::AoeData {
+            ability,
+            ..Default::default()
+        },
+    );
     id
 }
 

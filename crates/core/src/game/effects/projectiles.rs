@@ -129,7 +129,7 @@ pub(crate) fn add_projectile(
         OBJECT_INVALID
     };
     let id = world.add(ObjectType::Projectile, "", "", area, source);
-    if let Some(o) = world.get_mut(id) {
+    if world.get(id).is_some() {
         let mut projectile = Projectile {
             kind,
             flight,
@@ -141,7 +141,7 @@ pub(crate) fn add_projectile(
         if removed {
             projectile.phase = Phase::Removed;
         }
-        o.projectile = Some(projectile);
+        world.insert_part(id, projectile);
     }
     id
 }
@@ -208,7 +208,7 @@ pub fn load_attack_projectile(
 /// [`Flying::released_from`]; the owner's hand height where no node is posed), and for an attack record of a miss (3) its
 /// aim is turned to a point past the target and its target cleared (`ScatterMissAim` 0x007E76D0, called at 0x007E822A).
 pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
-    let Some(p) = game.world.get(id).and_then(|o| o.projectile.clone()) else {
+    let Some(p) = game.world.projectile(id).cloned() else {
         return;
     };
     if p.phase != Phase::Held {
@@ -218,7 +218,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
         crate::game::items::shot_fired(game, p.owner);
     }
     let (Some(owner), Some(owner_place)) = (game.world.model_state(p.owner), game.world.place(p.owner)) else {
-        if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
+        if let Some(p) = game.world.projectile_mut(id) {
             p.phase = Phase::Flying;
         }
         return;
@@ -242,7 +242,7 @@ pub fn launch_projectile(game: &mut Game<'_>, id: u32) {
     if let Some(o) = game.world.place_mut(id) {
         o.position = flying.at;
     }
-    if let Some(p) = game.world.get_mut(id).and_then(|o| o.projectile.as_mut()) {
+    if let Some(p) = game.world.projectile_mut(id) {
         p.phase = Phase::Flying;
         p.flying = flying;
         p.point = point;
@@ -295,7 +295,7 @@ pub fn attach_to_hold_node(offset: f32) -> Vec3 {
 /// object (+0x4C0), the crust effect (+0x4AC, the effect the start 0x007E7062 makes and keeps at +0x480), the wide angle
 /// (+0x4B9), the event target (+0x4C4), the blow it carries (the attack record and the cast record), the custom impact event
 /// (+0x4F4, SetProjectileImpactEvent's), its flight and where it is in its life.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct Projectile {
     pub kind: i32,
     pub point: Vec3,
@@ -386,14 +386,10 @@ impl Projectile {
 /// creature's, which is a script's). One in no area is drawn too, for a host with no areas: the exe puts that model in no
 /// scene (the `JZ` at 0x007E69D9), a case play does not reach, a script firing only while a creature is controlled in an
 /// area. None for any other object.
-pub fn drawn_projectile<'a>(
-    world: &World,
-    o: &'a crate::world::state::object::Object,
-    shown: Option<u32>,
-) -> Option<&'a Projectile> {
+pub fn drawn_projectile(world: &World, o: u32, shown: Option<u32>) -> Option<&Projectile> {
     let shown = shown.unwrap_or(OBJECT_INVALID);
-    let area = world.place(o.id).map_or(OBJECT_INVALID, |at| at.area);
-    o.projectile.as_ref().filter(|p| {
+    let area = world.place(o).map_or(OBJECT_INVALID, |at| at.area);
+    world.projectile(o).filter(|p| {
         p.in_flight()
             && (area == OBJECT_INVALID || area == shown)
             && !world.get(p.owner).is_some_and(|w| w.kind == ObjectType::Creature)
@@ -419,14 +415,13 @@ pub struct ProjectileArrival {
 /// new place (0x007E9147), which plays its impact ([`crate::audio::materials::play_impact_sound`]) whatever the blow's
 /// result was; a row without the cell plays nothing (`JZ` 0x007E9131).
 pub fn arrival_on(data: &dyn Data, world: &World, row: i32, ended_on: u32) -> Option<ProjectileArrival> {
-    let object = world.get(ended_on)?;
-    let model = world.model_state(ended_on)?;
+    world.get(ended_on).and(world.model_state(ended_on))?;
     let stick = data
         .m2da_float(PROJECTILES_TABLE, "ImpactTimeout", row, "")
         .is_some_and(|timeout| timeout > 0.0);
     let impact_sound = data
         .m2da_int(PROJECTILES_TABLE, "SoundMatType", row, "")
-        .and_then(|material| crate::audio::materials::play_impact_sound(data, object, model, material));
+        .and_then(|material| crate::audio::materials::play_impact_sound(data, world, ended_on, material));
     Some(ProjectileArrival { stick, impact_sound })
 }
 
@@ -553,7 +548,7 @@ pub struct Arrived {
 /// one marked for removal goes; a held one waits for its launch; one flown past 1000 m begins its cessation, with no
 /// impact; a flying one is flown ([`fly`]).
 pub fn update_projectile(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32) {
-    let Some(p) = game.world.get(id).and_then(|o| o.projectile.clone()) else {
+    let Some(p) = game.world.projectile(id).cloned() else {
         return;
     };
     match p.phase {
@@ -634,8 +629,8 @@ fn fly(game: &mut Game<'_>, host: &mut dyn ProjectileHost, id: u32, mut p: Proje
     }
     if stop.is_some() || arrived {
         arrive(game, host, id, p);
-    } else if let Some(o) = game.world.get_mut(id) {
-        o.projectile = Some(p);
+    } else if game.world.get(id).is_some() {
+        game.world.insert_part(id, p);
     }
 }
 
@@ -778,3 +773,16 @@ pub const DYNAMIC_MASK: u32 = 0x20002;
 /// A model's width at most this casts no side rays (the double at 0x00AE7D70, compared at 0x007E8D7C with the f32 width
 /// widened: a width of 0.1f32, just above the double, casts them).
 const SIDE_RAYS_OVER: f64 = 0.1;
+
+impl World {
+    /// A projectile's own values (`CCProjectile`'s), the part of the object of id `id`: none for an id naming no object
+    /// and for an object of another kind.
+    pub fn projectile(&self, id: u32) -> Option<&Projectile> {
+        self.part(id)
+    }
+
+    /// [`World::projectile`], to change it: the part is marked changed, not the object.
+    pub fn projectile_mut(&mut self, id: u32) -> Option<&mut Projectile> {
+        self.part_mut(id)
+    }
+}

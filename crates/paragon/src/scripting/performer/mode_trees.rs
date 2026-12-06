@@ -61,13 +61,18 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
         let w = rules::rules_mut(world);
         let mut asked = Vec::with_capacity(creatures.len());
         for &(_, id) in &creatures {
-            let Some(o) = w.get_mut(id) else {
+            if w.get(id).is_none() {
                 asked.push(None);
                 continue;
-            };
-            let mut orders = paragon_core::game::performing::due_tree_orders(o);
+            }
+            let mut orders = w
+                .creature_mut(id)
+                .map(paragon_core::game::performing::due_tree_orders)
+                .unwrap_or_default();
             orders.extend(
-                paragon_core::game::performing::due_blend_tree_changes(o)
+                w.creature_mut(id)
+                    .map(paragon_core::game::performing::due_blend_tree_changes)
+                    .unwrap_or_default()
                     .into_iter()
                     .map(|(name, kind)| TreeOrder::Apply { kind, name }),
             );

@@ -37,9 +37,7 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
     w.place_mut(hero).unwrap().area = area;
     let shooter = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
     let target = crate::test_support::creature(&mut w, area, 1, Vec3::new(far, 0.0, 0.0));
-    crate::test_support::creature_data_mut(w.get_mut(shooter).unwrap())
-        .attack
-        .hands[0] = Hand {
+    w.creature_data_mut(shooter).attack.hands[0] = Hand {
         result,
         target,
         effect: EFFECT,
@@ -51,7 +49,7 @@ fn stage(far: f32, result: i32) -> (World, u32, u32) {
 fn load(w: &mut World, shooter: u32, target: u32) -> u32 {
     let id =
         crate::game::effects::projectiles::load_attack_projectile(w, None, shooter, target, ROW).expect("an arrow");
-    w.get_mut(id).unwrap().projectile.as_mut().unwrap().flight = Some(FLOWN);
+    w.projectile_mut(id).unwrap().flight = Some(FLOWN);
     id
 }
 
@@ -101,7 +99,7 @@ fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
 
 /// The arrow's flight, as it stands.
 fn flying(w: &World, id: u32) -> Flying {
-    w.get(id).unwrap().projectile.as_ref().unwrap().flying
+    w.projectile(id).unwrap().flying
 }
 
 /// When a shot's clip reaches its load event with ammunition, the creature shall immediately hand its main hand's
@@ -110,10 +108,7 @@ fn flying(w: &World, id: u32) -> Flying {
 fn at_the_load_the_main_hands_record_is_the_arrows() {
     let (mut w, shooter, target) = stage(5.0, 1);
     load(&mut w, shooter, target);
-    assert_eq!(
-        crate::test_support::creature_data(w.get(shooter).unwrap()).attack.hands[0],
-        Hand::RESET
-    );
+    assert_eq!(w.creature_data(shooter).attack.hands[0], Hand::RESET);
 }
 
 /// When a shot's arrow arrives, the projectile manager shall immediately queue one ATTACK_IMPACT to the shooter from
@@ -179,7 +174,7 @@ fn an_arrow_flown_past_1000_m_ends_with_no_impact() {
         frame(&mut w, &mut level, shooter);
         let mut flight = flying(&w, arrow);
         flight.flown = flown;
-        w.get_mut(arrow).unwrap().projectile.as_mut().unwrap().flying = flight;
+        w.projectile_mut(arrow).unwrap().flying = flight;
         assert!(frame(&mut w, &mut level, shooter).is_empty(), "{case}: no impact");
         assert_eq!(w.get(arrow).is_none(), ended, "{case}");
         assert_eq!(level.ended, if ended { vec![None] } else { vec![] }, "{case}");
@@ -255,7 +250,7 @@ fn a_miss_flies_at_a_point_1000_m_out_with_no_target() {
     let (mut w, shooter, target) = stage(5.0, RESULT_MISS);
     let arrow = load(&mut w, shooter, target);
     fire(&mut w, shooter);
-    let p = w.get(arrow).unwrap().projectile.clone().unwrap();
+    let p = w.projectile(arrow).cloned().unwrap();
     assert_eq!(p.target, OBJECT_INVALID);
     let out = p.point.distance(p.flying.at);
     assert!((out - LONGEST_FLIGHT).abs() < 1.0, "{out}");

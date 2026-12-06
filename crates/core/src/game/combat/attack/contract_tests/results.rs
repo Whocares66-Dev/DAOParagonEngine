@@ -157,20 +157,10 @@ fn a_swings_mask_is_every_hand_but_a_dual_wielders_hands_that_struck() {
     // The style as it stands when the swing asks: a set changed to two weapons gets the per-hand mask.
     let (mut w, _, a, _) = scripted(HIT, 0);
     let swing = swing_of(HIT);
-    let key = |w: &World| {
-        swing_key(
-            &swing,
-            0,
-            crate::test_support::creature_data(w.get(a).unwrap())
-                .combat
-                .weapon_style(),
-        )
-    };
+    let key = |w: &World| swing_key(&swing, 0, w.creature_data(a).combat.weapon_style());
     let mut keys = vec![key(&w)];
     for set in [WeaponSet::DualWield, WeaponSet::TwoHanded] {
-        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-            .combat
-            .set_weapon_set(set);
+        w.creature_data_mut(a).combat.set_weapon_set(set);
         keys.push(key(&w));
     }
     assert_eq!(keys, [(HIT, EVERY_HAND), (HIT, 1), (HIT, EVERY_HAND)]);

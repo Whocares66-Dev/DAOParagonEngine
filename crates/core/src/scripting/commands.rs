@@ -607,9 +607,7 @@ mod tests {
         let c = world.add(ObjectType::Creature, "c", "", a, Vec3::ZERO);
         let foe = world.add(ObjectType::Creature, "f", "", a, Vec3::ZERO);
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(OBJECT_INVALID)]);
-        crate::test_support::creature_data_mut(world.get_mut(c).unwrap())
-            .combat
-            .set_attack_target(Some(foe));
+        world.creature_data_mut(c).combat.set_attack_target(Some(foe));
         assert_eq!(call(&mut world, a, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
         // The target is read as it is kept: the area's id is not asked of it (0x0065506D).
         assert_eq!(call(&mut world, foe, GET_ATTACK_TARGET, &[O(c)]), [O(foe)]);
@@ -662,15 +660,11 @@ mod tests {
         let target = |w: &mut World| call(w, area, 522, &[O(mage)]);
         let chosen = |w: &mut World, t: u32| {
             let t = Some(t).filter(|&t| w.get(t).is_some());
-            crate::test_support::creature_data_mut(w.get_mut(mage).unwrap())
-                .combat
-                .ability_target_chosen(mage, t);
+            w.creature_data_mut(mage).combat.ability_target_chosen(mage, t);
         };
         let ended = |w: &mut World| {
             let in_party = crate::game::creature_update::party_byte(w, mage);
-            crate::test_support::creature_data_mut(w.get_mut(mage).unwrap())
-                .combat
-                .ability_ended(in_party);
+            w.creature_data_mut(mage).combat.ability_ended(in_party);
         };
         // A cast replaces the target; a self-cast keeps it; a ground-target cast (no object) puts none.
         chosen(&mut world, foe);

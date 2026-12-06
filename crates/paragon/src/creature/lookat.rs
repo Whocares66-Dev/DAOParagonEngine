@@ -560,7 +560,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
                     let Some((o, m)) = object.and_then(|o| w.get(o).zip(w.model_state(o))) else {
                         return Some(at.translation + Vec3::Z * NO_MODEL_EYES);
                     };
-                    let pose = o.creature_data().map(|_| ModelPose::of(&m.posed));
+                    let pose = w.creature(o.id).map(|_| ModelPose::of(&m.posed));
                     Some(
                         get_model_placement(pose.as_ref(), None, at.translation.core(), at.rotation.core())
                             .position

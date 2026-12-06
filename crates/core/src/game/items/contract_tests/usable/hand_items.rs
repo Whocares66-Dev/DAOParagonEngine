@@ -49,9 +49,7 @@ fn a_ghosts_hand_item_gets_the_ghost_effect_and_other_gear_not() {
     {
         let mut g = Bench::new();
         let c = g.stranger();
-        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
-            .controller
-            .ghost = 1;
+        g.w.creature_data_mut(c).controller.ghost = 1;
         let item = g.loose(resref);
         assert!(g.equip_item(c, item, slot, -1), "{case}");
         assert_eq!(effect_abilities(&g, item).contains(&GHOST_ABILITY), ghosted, "{case}");
@@ -92,9 +90,7 @@ fn a_stealthed_party_members_hand_item_gets_the_stealth_effect() {
             Wearer::Hero => g.w.hero(),
             Wearer::Stranger => g.stranger(),
         };
-        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
-            .concealment
-            .stealth_mode = 1;
+        g.w.creature_data_mut(c).concealment.stealth_mode = 1;
         let sword = g.loose("sword");
         assert!(g.equip_item(c, sword, MAIN, -1), "{case}");
         assert_eq!(effect_abilities(&g, sword).contains(&STEALTH_ABILITY), marked, "{case}");
@@ -115,8 +111,7 @@ fn a_hand_items_effect_is_added_after_the_models_rebuild_and_starts_once() {
     let c = g.stranger();
     g.w.activity_mut(c).unwrap().active = true;
     g.w.model_state_mut(c).unwrap().appearance = OTHER_HUMANOID;
-    let creature = g.w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(creature).controller.ghost = 1;
+    g.w.creature_data_mut(c).controller.ghost = 1;
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));
     let ghosts: Vec<i32> =
@@ -155,9 +150,7 @@ fn a_loads_on_equip_gives_a_ghosts_hand_item_the_ghost_effect() {
     for Loaded { case, set, ghosts } in LOADED {
         let mut g = Bench::new();
         let c = g.stranger();
-        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
-            .controller
-            .ghost = 1;
+        g.w.creature_data_mut(c).controller.ghost = 1;
         let saved = SavedItem {
             resref: "sword".into(),
             stack: 1,
@@ -186,6 +179,6 @@ fn an_equip_writes_the_appearance_slot_from_the_item() {
     let sword = g.loose("sword");
     assert!(g.equip_item(c, sword, MAIN, -1));
     let base_item = g.data(sword).base_item;
-    let looks = &crate::test_support::creature_data(g.w.get(c).unwrap()).slot_looks;
+    let looks = &g.w.creature_data(c).slot_looks;
     assert_eq!(looks.get_slot_base_item(slot_of_inventory_slot(MAIN)), base_item as u16);
 }

@@ -2245,13 +2245,9 @@ mod tests {
     fn appearance_save_to_struct_0x00748e90_writes_the_slots_heraldry_and_the_gore_the_option_allows() {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 0, Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .slot_looks
-            .set_slot_heraldry(3, 5);
+        w.creature_data_mut(c).slot_looks.set_slot_heraldry(3, 5);
         assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .slot_looks
-                .saved_heraldry(),
+            w.creature_data(c).slot_looks.saved_heraldry(),
             [0xFF, 0xFF, 0xFF, 5, 0xFF, 0xFF, 0xFF]
         );
         w.model_state_mut(c).unwrap().gore = 0.75;
@@ -2684,9 +2680,9 @@ mod tests {
     #[test]
     fn on_decapitate_event_0x006aac20_sets_the_decapitated_byte() {
         let (mut w, c, _) = decapitation_world();
-        assert!(!crate::test_support::creature_data(w.get(c).unwrap()).decapitated);
+        assert!(!w.creature_data(c).decapitated);
         decapitate(&mut w, c, &[]);
-        assert!(crate::test_support::creature_data(w.get(c).unwrap()).decapitated);
+        assert!(w.creature_data(c).decapitated);
     }
 
     /// 0x006AAC3E: the head parts are then updated as headless: face and the rest hidden, the neck stump shown, the helmet
@@ -2720,7 +2716,7 @@ mod tests {
             Some(&true),
             "the face's first node is hidden: the update reads the byte as set"
         );
-        assert!(crate::test_support::creature_data(w.get(c).unwrap()).decapitated);
+        assert!(w.creature_data(c).decapitated);
     }
 
     /// A creature already decapitated: the byte stays set and the head ends in the same headless state.
@@ -2732,7 +2728,7 @@ mod tests {
         let flags: Vec<(&str, bool)> = once.iter().map(|(n, h)| (n.as_str(), *h)).collect();
         let (_, twice) = decapitate(&mut w, c, &flags);
         assert_eq!(twice, once);
-        assert!(crate::test_support::creature_data(w.get(c).unwrap()).decapitated);
+        assert!(w.creature_data(c).decapitated);
     }
 
     /// 0x006AAC46: the event answers true.

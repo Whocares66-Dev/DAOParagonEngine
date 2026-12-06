@@ -563,23 +563,14 @@ impl Drawing<'_, '_, '_, '_> {
 /// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
 /// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
 /// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
-pub fn corpse_model_of(install: &daolib_sys::Index, o: &paragon_core::world::state::object::Object) -> Option<String> {
-    if o.placeable
-        .as_ref()
-        .map(|h| h.container.is_body_bag)
-        .as_ref()
-        .copied()
-        .unwrap_or(0)
-        != 0
-    {
+pub fn corpse_model_of(
+    install: &daolib_sys::Index,
+    placeable: Option<&paragon_core::world::objects::placeable::Placeable>,
+) -> Option<String> {
+    if placeable.map_or(0, |h| h.container.is_body_bag) != 0 {
         return None;
     }
-    let appearance = *o
-        .placeable
-        .as_ref()
-        .map(|h| h.container.body_bag_appearance)
-        .as_ref()
-        .filter(|&&a| a != 0)?;
+    let appearance = placeable.map(|h| h.container.body_bag_appearance).filter(|&a| a != 0)?;
     Some(
         install
             .worksheet_cell(2, appearance, "CorpseModel")
@@ -623,7 +614,7 @@ pub fn draw_made(
     };
     let install = install.0.clone();
     // A body bag's model once its corpse has decayed.
-    let corpse_model = |id: u32| w.get(id).and_then(|o| corpse_model_of(&install, o));
+    let corpse_model = |id: u32| w.get(id).and_then(|_| corpse_model_of(&install, w.placeable(id)));
     // Such a bag drawn as nothing before (no model while its corpse lay there) is drawn again with it.
     let mut drawn = std::collections::HashSet::new();
     let mut gone = Vec::new();

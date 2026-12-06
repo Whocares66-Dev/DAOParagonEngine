@@ -587,9 +587,7 @@ fn out_of_combat_party_bytes_and_bump_levels_choose_who_is_pushed() {
             }
             Who::Unset => {
                 let c = member(w, at);
-                crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-                    .timers
-                    .party_byte = false;
+                w.creature_data_mut(c).timers.party_byte = false;
                 c
             }
         };

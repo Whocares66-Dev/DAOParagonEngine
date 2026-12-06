@@ -289,10 +289,7 @@ fn a_body_bags_flag_hides_it_at_once_and_its_clearing_shows_it() {
     let steps = [(1, false, 0.0), (0, true, 1.0), (7, false, 0.0), (0, true, 1.0)];
     for (flag, shown, alpha) in steps {
         set_is_body_bag(&mut w, bag, flag);
-        assert_eq!(
-            seen(&w, bag).placeable.as_ref().map(|h| h.container.is_body_bag),
-            Some(flag)
-        );
+        assert_eq!(w.placeable(bag).map(|h| h.container.is_body_bag), Some(flag));
         assert_eq!(
             (
                 drawn(&w, bag),
@@ -327,11 +324,11 @@ fn a_body_bags_personal_space_is_its_creatures_or_0() {
 fn a_placeables_use_circle_is_a_body_bags_creatures_size_or_four_spaces() {
     use crate::world::doors::{body_bag_radius, no_patch_radius, use_circle_radius};
     let (mut w, p) = made();
-    assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), no_patch_radius(0.5));
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    assert_eq!(use_circle_radius(None, w.placeable(p), 0.5), no_patch_radius(0.5));
+    if let Some(h) = w.placeable_mut(p) {
         h.container.lootable_object = Some(7_u32);
     }
-    assert_eq!(use_circle_radius(None, seen(&w, p), 0.5), body_bag_radius(0.0, 0.5));
+    assert_eq!(use_circle_radius(None, w.placeable(p), 0.5), body_bag_radius(0.0, 0.5));
     assert!(
         body_bag_radius(1.0, 0.35) > body_bag_radius(0.3, 0.35),
         "a large corpse is not walked into"
@@ -381,7 +378,7 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
         .insert("ITEM_CRUST".into(), 42);
     let before = w.loaded_shots(p).unwrap().clone();
     let first = load(&mut w, &data, p).unwrap();
-    let shot = seen(&w, first).projectile.clone().unwrap();
+    let shot = w.projectile(first).cloned().unwrap();
     let area = w.place(p).unwrap().area;
     assert_eq!(
         (seen(&w, first).kind, w.place(first).unwrap().area),
@@ -406,10 +403,7 @@ fn a_projectile_load_makes_one_of_the_first_item_with_a_projectile() {
         .ints
         .insert("ITEM_CRUST".into(), 42);
     let id = load(&mut w, &data, p).unwrap();
-    assert_eq!(
-        seen(&w, id).projectile.as_ref().map(|s| (s.kind, s.crust)),
-        Some((11, 42))
-    );
+    assert_eq!(w.projectile(id).map(|s| (s.kind, s.crust)), Some((11, 42)));
 }
 
 /// After a placeable loads a projectile, the projectile manager shall never fly, land or unqueue it through its
@@ -429,7 +423,7 @@ fn a_loaded_projectile_is_held_through_the_projectiles_updates() {
         fly_projectiles(&mut w, &mut |_, _, _| None, &mut |_, _, _, _| Vec::new());
     }
     assert!(w.next_due().is_none());
-    assert_eq!(seen(&w, id).projectile.as_ref().map(|s| s.phase), Some(Phase::Held));
+    assert_eq!(w.projectile(id).map(|s| s.phase), Some(Phase::Held));
     assert_eq!(
         (w.place(id).unwrap().position, &w.loaded_shots(p).unwrap().queue),
         (at, &vec![id])

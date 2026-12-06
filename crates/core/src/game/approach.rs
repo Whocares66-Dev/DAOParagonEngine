@@ -190,7 +190,7 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
     let (Some(o), Some(place)) = (world.get(target), world.place(target)) else {
         return false;
     };
-    if o.kind != ObjectType::Placeable || o.placeable.as_ref().and_then(|h| h.base_type) == Some(1) {
+    if o.kind != ObjectType::Placeable || world.placeable(target).and_then(|h| h.base_type) == Some(1) {
         return false;
     }
     in_melee_reach(place.position, here, spot)
@@ -202,7 +202,7 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
 pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
     !begun
         || world.get(target).is_some_and(|o| {
-            o.kind != ObjectType::Creature && o.placeable.as_ref().and_then(|h| h.base_type) != Some(1)
+            o.kind != ObjectType::Creature && world.placeable(target).and_then(|h| h.base_type) != Some(1)
         })
 }
 
@@ -1784,7 +1784,7 @@ mod approach_tests {
         assert!(!fighting(&w, c) && !is_in_combat(&w, c) && !quick_stall(&w, c));
         /// Fixture: a combat state other than 1, set for the run and the limit, and no `IsInCombat`.
         const OTHER_COMBAT_STATE: i32 = 2;
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::from_script(
                 OTHER_COMBAT_STATE,
@@ -1795,7 +1795,7 @@ mod approach_tests {
             quick_stall(&w, c),
             "before the host has said, every creature is flagged"
         );
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(is_in_combat(&w, c));
@@ -1812,7 +1812,7 @@ mod approach_tests {
         use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         assert!(is_in_combat(&w, c));
@@ -1824,12 +1824,12 @@ mod approach_tests {
         use crate::game::approach::is_in_combat;
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+        w.creature_data_mut(c)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::Out);
         assert!(!is_in_combat(&w, c), "no state is 0");
         for state in [0, 2, 3, -1] {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
             assert!(!is_in_combat(&w, c), "state {state}");
@@ -1843,17 +1843,11 @@ mod approach_tests {
         let (mut w, area) = crate::test_support::world();
         let c = crate::test_support::creature(&mut w, area, 1, Vec3::ZERO);
         for state in [0, 1, 2] {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
+            w.creature_data_mut(c)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::from_script(state));
             let first = is_in_combat(&w, c);
-            assert_eq!(
-                crate::test_support::creature_data(w.get(c).unwrap())
-                    .combat
-                    .state()
-                    .script_value(),
-                state
-            );
+            assert_eq!(w.creature_data(c).combat.state().script_value(), state);
             assert_eq!(is_in_combat(&w, c), first);
         }
     }
@@ -1882,7 +1876,7 @@ mod approach_tests {
         const ABOVE: Vec3 = Vec3::new(0.0, 0.0, 2.0);
         assert!(!use_arrived(&w, chest, ABOVE, NEARER_SPOT));
         assert!(reach_asked(&w, true, chest));
-        if let Some(h) = w.get_mut(chest).unwrap().placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(chest) {
             h.base_type = Some(1);
         }
         assert!(!use_arrived(&w, chest, INSIDE, FAR_SPOT));

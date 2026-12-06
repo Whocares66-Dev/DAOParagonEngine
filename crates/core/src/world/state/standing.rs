@@ -224,26 +224,42 @@ impl World {
     }
 
     /// The records of the object of id `id` by their name: its standing's, then its own
-    /// ([`Object::records`](crate::world::state::object::Object::records)); none for an id naming no object.
+    /// ([`Object::records`](crate::world::state::object::Object::records)), then its kind part's
+    /// ([`World::kind_part_records`]); none for an id naming no object.
     pub fn object_records(&self, id: u32) -> Option<Vec<(&'static str, record::Value)>> {
         let own = self.get(id)?.records();
-        Some(self.standing(id)?.records().into_iter().chain(own).collect())
+        let part = self.kind_part_records(id);
+        Some(
+            self.standing(id)?
+                .records()
+                .into_iter()
+                .chain(own)
+                .chain(part)
+                .collect(),
+        )
     }
 
     /// One field of the records of the object of id `id` stored by its path, `record.field`: its standing's
-    /// ([`Standing::set_field`]) or its own ([`Object::set_field`](crate::world::state::object::Object::set_field)).
-    /// False, with nothing stored, for a path neither has and for an id naming no object.
+    /// ([`Standing::set_field`]), its own ([`Object::set_field`](crate::world::state::object::Object::set_field)) or
+    /// its kind part's ([`World::set_kind_part_field`]). False, with nothing stored, for a path none has and for an id
+    /// naming no object.
     pub fn set_object_field(&mut self, id: u32, path: &str, value: record::Value) -> bool {
         if self.standing_mut(id).is_some_and(|s| s.set_field(path, value.clone())) {
             return true;
         }
-        self.get_mut(id).is_some_and(|o| o.set_field(path, value))
+        if self.get_mut(id).is_some_and(|o| o.set_field(path, value.clone())) {
+            return true;
+        }
+        self.set_kind_part_field(id, path, value)
     }
 
     /// The value of a field of the records of the object of id `id` by its path, as [`World::set_object_field`] names
-    /// it; none for a path neither has and for an id naming no object.
+    /// it; none for a path none has and for an id naming no object.
     pub fn object_field(&self, id: u32, path: &str) -> Option<record::Value> {
-        self.standing(id)?.field(path).or_else(|| self.get(id)?.field(path))
+        self.standing(id)?
+            .field(path)
+            .or_else(|| self.get(id)?.field(path))
+            .or_else(|| self.kind_part_field(id, path))
     }
 
     /// Whether a destroy event destroys the object of id `id` (+0x2BC): as `SetDestroyable` or the host (the template's

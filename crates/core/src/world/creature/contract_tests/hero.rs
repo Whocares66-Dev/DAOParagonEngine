@@ -146,7 +146,7 @@ fn restore_state_makes_the_heros_backpack_droppable() {
         let hero = w.hero();
         let item = carried(&mut w, hero, c.plot);
         crate::world::creature::restore_state::restore_state(&mut w, hero);
-        let droppable = w.get(item).unwrap().item.as_ref().unwrap().droppable;
+        let droppable = w.item(item).unwrap().droppable;
         assert_eq!(droppable, c.droppable, "{}", c.name);
     }
 }

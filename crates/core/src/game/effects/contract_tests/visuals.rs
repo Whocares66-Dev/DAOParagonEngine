@@ -641,7 +641,7 @@ fn asking(who: Asker) -> (World, u32) {
             ..Default::default()
         });
         data.owner = owner;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         item
     };
     let asker = match who {

@@ -84,20 +84,15 @@ fn changed(before: Before, from: i32, to: i32) -> (World, u32) {
     let mut w = World::default();
     let c = in_area(&mut w, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = look(before.humanoid);
-    let x = w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(x)
-        .combat
-        .set_state(CombatState::from_script(from));
-    crate::test_support::creature_data_mut(x)
+    w.creature_data_mut(c).combat.set_state(CombatState::from_script(from));
+    w.creature_data_mut(c)
         .combat
         .set_weapons_drawn(before.drawn, DrawnHand::Main);
-    crate::test_support::creature_data_mut(x)
+    w.creature_data_mut(c)
         .combat
         .set_keeps_weapons_drawn(before.keeps_drawn);
-    crate::test_support::creature_data_mut(x).movement_state = u8::from(before.moving);
-    crate::test_support::creature_data_mut(x)
-        .combat
-        .set_attack_target(Some(7));
+    w.creature_data_mut(c).movement_state = u8::from(before.moving);
+    w.creature_data_mut(c).combat.set_attack_target(Some(7));
     if before.busy {
         w.orders_mut(c).unwrap().current = Some(command(WAIT));
     }
@@ -210,9 +205,7 @@ fn the_leave_makes_the_attack_target_none() {
     ];
     for (case, from, to, kept) in cases {
         let (w, c) = changed(HUMAN, from, to);
-        let target = crate::test_support::creature_data(w.get(c).unwrap())
-            .combat
-            .attack_target();
+        let target = w.creature_data(c).combat.attack_target();
         assert_eq!(target == Some(7), kept, "{case}");
         assert!(kept || target.is_none(), "{case}");
     }
@@ -321,9 +314,7 @@ fn a_humanoid_busy_or_armed_queues_no_draw() {
     assert_eq!(w.orders(c).unwrap().current.as_ref().map(|q| q.kind), Some(WAIT));
     let d = in_area(&mut w, Vec3::ZERO);
     w.model_state_mut(d).unwrap().appearance = HUMANOID_LOOK;
-    crate::test_support::creature_data_mut(w.get_mut(d).unwrap())
-        .combat
-        .set_weapons_drawn(true, DrawnHand::Both);
+    w.creature_data_mut(d).combat.set_weapons_drawn(true, DrawnHand::Both);
     set_combat_state(&mut w, d, d, 1);
     assert!(w.orders(d).unwrap().commands.is_empty(), "armed");
 }

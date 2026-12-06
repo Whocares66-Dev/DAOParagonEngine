@@ -27,7 +27,7 @@ impl Functions<'_> {
         // creator (SetCreatorFromObjectId 0x0079F410, reached at 0x0065C510, the caller's lookup at 0x0065C519); else it stays -1.
         let creator = match self.game.world.get(m.caller) {
             None => OBJECT_INVALID,
-            Some(o) => o.aoe.as_ref().map_or(m.caller, |a| a.creator),
+            Some(_) => self.game.world.aoe(m.caller).map_or(m.caller, |a| a.creator),
         };
         let e = record::new_effect(self.game.world, self.game.tables, kind, creator); // EFFECT's CGameEffect constructor call, 0x0065C4DD
         let v = script_commands::effect_value(e);
@@ -499,10 +499,13 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-                creator: owner,
-                ..crate::game::combat::aoe::AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                crate::game::combat::aoe::AoeData {
+                    creator: owner,
+                    ..crate::game::combat::aoe::AoeData::default()
+                },
+            );
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
 
@@ -635,10 +638,13 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-                creator: owner,
-                ..crate::game::combat::aoe::AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                crate::game::combat::aoe::AoeData {
+                    creator: owner,
+                    ..crate::game::combat::aoe::AoeData::default()
+                },
+            );
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
 
@@ -770,10 +776,13 @@ mod tests {
             let (mut w, area) = world();
             let owner = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-                creator: owner,
-                ..crate::game::combat::aoe::AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                crate::game::combat::aoe::AoeData {
+                    creator: owner,
+                    ..crate::game::combat::aoe::AoeData::default()
+                },
+            );
             assert_eq!(made(&mut w, aoe).creator, owner);
         }
 
@@ -889,10 +898,13 @@ mod tests {
         fn applyeffectonparty_0x00672200_the_left_out_creator_is_compared_as_given() {
             let (mut w, hero, a, _) = party();
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", w.module(), Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-                creator: hero,
-                ..crate::game::combat::aoe::AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                crate::game::combat::aoe::AoeData {
+                    creator: hero,
+                    ..crate::game::combat::aoe::AoeData::default()
+                },
+            );
             let e = handle();
             apply(&mut w, hero, e, aoe, 1);
             let on = held(&w, hero);
@@ -1042,10 +1054,13 @@ mod tests {
             let module = w.module();
             let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "", "", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-                creator: other,
-                ..crate::game::combat::aoe::AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                crate::game::combat::aoe::AoeData {
+                    creator: other,
+                    ..crate::game::combat::aoe::AoeData::default()
+                },
+            );
             for caller in [hero, area, module, aoe] {
                 assert_eq!(made(&mut w, caller, "s", 0).creator, caller);
             }
@@ -1428,10 +1443,13 @@ mod tests {
             let caster = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
             let target = w.add(ObjectType::Creature, "t", "t", area, Vec3::ZERO);
             let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(AoeData {
-                creator: caster,
-                ..AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                AoeData {
+                    creator: caster,
+                    ..AoeData::default()
+                },
+            );
             for (given, stored) in [(aoe, caster), (caster, caster), (9999, 9999)] {
                 visual(&mut w, given, target, 1, DURATION_PERMANENT, 0.0, 0);
                 assert_eq!(visuals(&w, target).last().unwrap().creator, stored);
@@ -3050,10 +3068,13 @@ mod tests {
             let (mut w, area) = world();
             let hero = w.hero();
             let aoe = w.add(ObjectType::AreaOfEffect, "aoe", "aoe", area, Vec3::ZERO);
-            w.get_mut(aoe).unwrap().aoe = Some(AoeData {
-                creator: hero,
-                ..AoeData::default()
-            });
+            w.insert_part(
+                aoe,
+                AoeData {
+                    creator: hero,
+                    ..AoeData::default()
+                },
+            );
             let e = effect(&mut w, aoe, 1).remove(0);
             assert_eq!(call(&mut w, hero, GET_EFFECT_CREATOR, &[e]), [O(hero)]);
             let module = w.module();

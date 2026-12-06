@@ -239,9 +239,7 @@ pub fn for_script_set_party_leader(world: &mut World, o: u32) {
         return; // JZ at 0x00636199
     }
     set_leader(world, o);
-    let female = world
-        .get(o)
-        .is_some_and(|c| appearance::gender(c) == crate::gui::portrait::GENDER_FEMALE); // 0x006361B7
+    let female = appearance::gender(world.creature(o)) == crate::gui::portrait::GENDER_FEMALE; // 0x006361B7
     world.party_state.talk_female = Some(female); // CALL 0x004E5CF0 at 0x006361D5
 }
 
@@ -358,12 +356,11 @@ pub fn write_to_save(world: &World) -> PartyWritten {
         .filter(|&o| o != hero)
         .collect();
     let newly_acquired = |plot: bool| {
-        world.backpack(hero).iter().copied().filter(move |&i| {
-            world
-                .get(i)
-                .and_then(|o| o.item.as_ref())
-                .is_some_and(|d| d.plot == plot && d.newly_acquired)
-        })
+        world
+            .backpack(hero)
+            .iter()
+            .copied()
+            .filter(move |&i| world.item(i).is_some_and(|d| d.plot == plot && d.newly_acquired))
     };
     PartyWritten {
         pool,

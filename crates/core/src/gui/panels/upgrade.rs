@@ -336,9 +336,7 @@ mod tests {
         let set0_main = stored(&mut w, a, 0, SLOT_MAIN);
         let all = [(set0_main, a), (set0_off, a), (set1_main, a)];
         for active in [0, 1] {
-            crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-                .gear
-                .active_weapon_set = active;
+            w.creature_data_mut(a).gear.active_weapon_set = active;
             assert_eq!(gui_item_upgrade_on_show(&w), all);
         }
     }

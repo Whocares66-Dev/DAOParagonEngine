@@ -693,7 +693,7 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     if disabled.unwrap_or(0) != 0 {
         return false;
     }
-    world.area(object).is_some() && o.creature_data().is_some_and(|c| !c.controller.is_ghost())
+    world.area(object).is_some() && world.creature(object).is_some_and(|c| !c.controller.is_ghost())
 }
 
 /// Whether the creature's physics controller stands now, for another creature's sweep to meet and its own move to step:
@@ -841,9 +841,7 @@ mod tests {
         let area = w.module();
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         if let Some(g) = gender {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-                .identity
-                .gender = g;
+            w.creature_data_mut(c).identity.gender = g;
         }
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(data);
@@ -1158,17 +1156,13 @@ mod tests {
     fn create_physics_controller_builds_none_for_a_ghost() {
         let mut world = crate::world::World::default();
         let (_, other) = other_in_an_area(&mut world);
-        crate::test_support::creature_data_mut(world.get_mut(other).unwrap())
-            .controller
-            .ghost = 1;
+        world.creature_data_mut(other).controller.ghost = 1;
         assert!(!crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
             other
         ));
-        crate::test_support::creature_data_mut(world.get_mut(other).unwrap())
-            .controller
-            .ghost = 0;
+        world.creature_data_mut(other).controller.ghost = 0;
         assert!(crate::world::placement::has_controller(
             &world,
             &crate::game::NoTables,
@@ -1730,9 +1724,8 @@ mod tests {
         w.properties_mut(c)
             .unwrap()
             .store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 10.0);
-        let o = w.get_mut(c).unwrap();
         if regions {
-            crate::test_support::creature_data_mut(o).regions.push(trigger);
+            w.creature_data_mut(c).regions.push(trigger);
         }
         (w, trigger, c)
     }
@@ -1746,7 +1739,7 @@ mod tests {
     }
 
     fn regions(w: &crate::world::World, c: u32) -> Vec<u32> {
-        crate::test_support::creature_data(w.get(c).unwrap()).regions.clone()
+        w.creature_data(c).regions.clone()
     }
 
     /// 0x0069555E: without force, a place equal to the object's own (Vector3::Equals 0x004D4EB0) returns at once (JZ
@@ -1854,10 +1847,13 @@ mod tests {
         let (mut w, _, c) = plate(OUTSIDE, false);
         let area = w.place(c).unwrap().area;
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, OUTSIDE);
-        w.get_mut(aoe).unwrap().aoe = Some(crate::game::combat::aoe::AoeData {
-            owner: c,
-            ..crate::game::combat::aoe::AoeData::default()
-        });
+        w.insert_part(
+            aoe,
+            crate::game::combat::aoe::AoeData {
+                owner: c,
+                ..crate::game::combat::aoe::AoeData::default()
+            },
+        );
         let at = moved(&mut w, c, Vec3::new(8.0, 0.0, 0.0));
         assert_eq!(w.place(aoe).unwrap().position, at);
     }

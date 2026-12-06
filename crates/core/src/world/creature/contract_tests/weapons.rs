@@ -25,14 +25,12 @@ const OFF: Hands = (false, true);
 const BOTH: Hands = (true, true);
 
 fn hands(w: &World, c: u32) -> Hands {
-    let combat = &crate::test_support::creature_data(w.get(c).unwrap()).combat;
+    let combat = &w.creature_data(c).combat;
     (combat.main_hand_drawn(), combat.off_hand_drawn())
 }
 
 fn tree_orders(w: &World, c: u32) -> Vec<TreeOrder> {
-    crate::test_support::creature_data(w.get(c).unwrap())
-        .tree_orders
-        .clone()
+    w.creature_data(c).tree_orders.clone()
 }
 
 /// When an equip animation event (3 to 6) reaches the creature, the creature shall immediately draw (3, 4) or sheathe
@@ -68,7 +66,7 @@ fn an_equip_event_draws_or_sheathes_its_own_hand() {
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         // Holding nothing (no record): the event's id alone decides.
         arm(&mut w, c, NONE, row.before.0, row.before.1, false);
-        equip_animation_event(w.get_mut(c).unwrap(), row.event);
+        equip_animation_event(w.creature_data_mut(c), row.event);
         assert_eq!(hands(&w, c), row.after, "{}", row.case);
         let orders: Vec<TreeOrder> = row
             .orders_equip
@@ -178,7 +176,7 @@ fn a_change_of_gear_keeps_or_sheathes_the_weapons() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         arm(&mut w, c, SHIELD, row.before.0, row.before.1, false);
-        refresh_wielded_weapons(w.get_mut(c).unwrap(), row.slot);
+        refresh_wielded_weapons(w.creature_data_mut(c), row.slot);
         assert_eq!(hands(&w, c), row.after, "{}", row.case);
         let orders: Vec<TreeOrder> = row.orders_equip.iter().map(|&equip| WeaponTrees { equip }).collect();
         assert_eq!(tree_orders(&w, c), orders, "{}", row.case);
@@ -308,7 +306,12 @@ fn the_forced_instant_recheck_draws_a_drawn_template_again() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         arm(&mut w, c, DUAL, row.before.0, row.before.1, row.template);
-        assert_eq!(recheck_instant(w.get_mut(c).unwrap(), true), row.answer, "{}", row.case);
+        assert_eq!(
+            recheck_instant(w.creature_data_mut(c), true),
+            row.answer,
+            "{}",
+            row.case
+        );
         let after = if row.draws > 0 { BOTH } else { row.before };
         assert_eq!(hands(&w, c), after, "{}", row.case);
         assert_eq!(

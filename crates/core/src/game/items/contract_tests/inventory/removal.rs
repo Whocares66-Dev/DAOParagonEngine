@@ -187,7 +187,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
     let o = g.w.get_mut(source).unwrap();
     o.resref = "res".into();
     o.name.text = Some("Blade".into());
-    let d = o.item.as_mut().unwrap();
+    let d = g.w.item_mut(source).unwrap();
     d.plot = true;
     d.droppable = true;
     d.stealable = true;
@@ -217,7 +217,7 @@ fn a_copy_takes_the_sources_identity_and_attributes() {
         (&b.tag, &b.resref, &sb.script, &b.name),
         (&a.tag, &a.resref, &sa.script, &a.name)
     );
-    let (a, b) = (a.item.as_ref().unwrap(), b.item.as_ref().unwrap());
+    let (a, b) = (g.w.item(source).unwrap(), g.w.item(copy).unwrap());
     assert_eq!(
         (b.plot, b.droppable, b.stealable, b.base_item, b.stack, b.material),
         (true, true, true, a.base_item, 7, 4)
@@ -253,26 +253,23 @@ fn a_copy_has_no_script_variables_runes_or_reservations() {
     l.ints.insert("x".into(), 1);
     l.strings.insert("s".into(), "v".into());
     l.ints.insert(crate::game::items::runes::RUNE_ENABLED.into(), 1);
-    let o = g.w.get_mut(source).unwrap();
-    let d = o.item.as_mut().unwrap();
+    let d = g.w.item_mut(source).unwrap();
     d.runes = vec![rune, OBJECT_INVALID];
     d.made = true;
     d.reservations = vec![42];
     let copy = g
         .with(|f| crate::game::items::inventory::copy_from(&mut f.game, source))
         .unwrap();
-    let c = g.w.get(copy).unwrap();
     let l = &g.w.script_state(copy).unwrap().locals;
     assert!(l.ints.is_empty() && l.strings.is_empty());
-    let d = c.item.as_ref().unwrap();
+    let d = g.w.item(copy).unwrap();
     assert!(d.runes.is_empty() && !d.made && d.reservations.is_empty());
-    let kept = g.w.get(source).unwrap();
     assert_eq!(
         g.w.script_state(source).unwrap().locals.ints.get("x"),
         Some(&1),
         "the source keeps its own"
     );
-    assert_eq!(kept.item.as_ref().unwrap().runes, [rune, OBJECT_INVALID]);
+    assert_eq!(g.w.item(source).unwrap().runes, [rune, OBJECT_INVALID]);
 }
 
 /// When an item is copied, the item shall immediately give the copy the source's name, its strref and its text.
@@ -363,8 +360,8 @@ fn an_item_taken_from_its_holder_exists_held_by_no_one() {
         "the holder is answered"
     );
     assert!(held(&g, chest).is_empty());
-    assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
-    assert!(g.w.get(sword).is_some_and(|o| o.item.is_some()), "not destroyed");
+    assert_eq!(g.w.item(sword).unwrap().owner, OBJECT_INVALID);
+    assert!(g.w.item(sword).is_some(), "not destroyed");
     assert_eq!(queued(&g, REMOVED), [(chest, sword, 0)]);
 }
 
@@ -382,7 +379,7 @@ fn a_worn_item_taken_leaves_its_slot() {
     );
     assert_eq!(g.slot(c, MAIN), None);
     assert!(!g.w.holdings(c).unwrap().inventory.contains(&sword));
-    assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, OBJECT_INVALID);
+    assert_eq!(g.w.item(sword).unwrap().owner, OBJECT_INVALID);
 }
 
 /// When an item held by no one, or no item, is taken, the inventory shall immediately do nothing and tell no one.

@@ -191,10 +191,10 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     });
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);
-    let (Some(o), Some(place), Some(properties)) = (world.get(id), world.place(id), world.properties(id)) else {
+    let (Some(_), Some(place), Some(properties)) = (world.get(id), world.place(id), world.properties(id)) else {
         return;
     };
-    let Some(c) = o.creature_data() else { return };
+    let Some(c) = world.creature(id) else { return };
     if c.combat.threat().is_empty() || c.combat.state().is_out() {
         return;
     }

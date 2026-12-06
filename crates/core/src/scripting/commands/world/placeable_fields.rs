@@ -49,11 +49,7 @@ impl Functions<'_> {
                 0
             }
         } else if let Some(word) = word {
-            self.game
-                .world
-                .get(o)
-                .and_then(|p| p.placeable.as_ref())
-                .map_or(0, word)
+            self.game.world.placeable(o).map_or(0, word)
         } else {
             field.map_or(0, |&(_, _, key, default)| self.state_of(o, key, default))
         };
@@ -108,7 +104,7 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|_| !refused(self.game.world, o))
-            .and_then(|p| match p.field(key)? {
+            .and_then(|_| match self.game.world.object_field(o, key)? {
                 crate::world::state::record::Value::Text(text) => Some(text),
                 // GetPlaceablePopupText (0x0065F2E0): the placeable's LocPopupText (+0x5B8), its text, else its talk-table
                 // string taken when it is asked (`LocString::GetText` 0x004D1EB0 resolving through 0x004D1D50); a string
@@ -151,10 +147,15 @@ impl Functions<'_> {
         let o = m.pop_object()?;
         let v = match self.game.world.get(o).filter(|_| !refused(self.game.world, o)) {
             None => 0,
-            Some(p) => p.placeable.as_ref().and_then(|h| h.base_type).unwrap_or_else(|| {
-                let appearance = self.game.world.model_state(o).map_or(0, |m| m.appearance);
-                placeable_types::base_type(self.game.tables(), appearance) & 0xFF
-            }),
+            Some(_) => self
+                .game
+                .world
+                .placeable(o)
+                .and_then(|h| h.base_type)
+                .unwrap_or_else(|| {
+                    let appearance = self.game.world.model_state(o).map_or(0, |m| m.appearance);
+                    placeable_types::base_type(self.game.tables(), appearance) & 0xFF
+                }),
         };
         m.push(Value::Int(v));
         Ok(())

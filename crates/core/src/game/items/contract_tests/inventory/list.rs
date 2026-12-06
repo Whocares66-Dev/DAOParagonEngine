@@ -368,7 +368,7 @@ fn a_move_of_nothing_or_to_nowhere_is_refused() {
         );
     }
     assert_eq!(held(&g, from), [sword]);
-    assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, from);
+    assert_eq!(g.w.item(sword).unwrap().owner, from);
     assert_eq!(queued(&g, REMOVED), removed);
 }
 

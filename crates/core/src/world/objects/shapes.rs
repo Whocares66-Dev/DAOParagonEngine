@@ -86,7 +86,7 @@ pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec
     }
     match o.kind {
         ObjectType::Creature => {
-            if let Some(c) = o.creature_data_mut() {
+            if let Some(c) = world.creature_mut(id) {
                 c.facing_asked = Some(d);
             }
             false
@@ -272,10 +272,10 @@ pub(crate) fn cluster_center(
         area: OBJECT_INVALID,
         ..Location::default()
     };
-    let (Some(me), Some(me_place)) = (world.get(creator), world.place(creator)) else {
+    let (Some(_), Some(me_place)) = (world.get(creator), world.place(creator)) else {
         return none;
     };
-    let Some(perception) = me.creature_data().map(|c| &c.perception) else {
+    let Some(perception) = world.creature(creator).map(|c| &c.perception) else {
         return none;
     };
     if world.get(me_place.area).is_none() {
@@ -296,12 +296,12 @@ pub(crate) fn cluster_center(
         .unwrap_or(crate::world::rooms::RoomMask::ALL);
     let found: Vec<(u32, Vec3, bool, bool)> = creature_tree::creatures_near(world, area, query, at, range)
         .into_iter()
-        .filter_map(|id| world.get(id).zip(world.place(id)).map(|(o, place)| (id, o, place)))
-        .filter(|&(_, o, place)| {
-            o.creature_data().is_none_or(|c| c.concealment.stealth_mode == 0)
+        .filter_map(|id| world.get(id).zip(world.place(id)).map(|(_, place)| (id, place)))
+        .filter(|&(id, place)| {
+            world.creature(id).is_none_or(|c| c.concealment.stealth_mode == 0)
                 || at.distance(place.position) <= STEALTH_RADIUS
         })
-        .map(|(id, _, place)| {
+        .map(|(id, place)| {
             let hostile = combat::hostile_to(world, creator, id);
             (id, place.position, hostile, world.creature_dead(id))
         })

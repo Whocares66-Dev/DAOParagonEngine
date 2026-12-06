@@ -299,7 +299,7 @@ fn a_changed_appearance_takes_the_default_sound_set_again_and_an_unchanged_one_d
         let mut g = Bench::new();
         let (c, sword) = built(&mut g);
         set_sound_set(&mut g.w, c, SCRIPTED_SOUND_SET, false);
-        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap()).original_appearance = Some(HUMANOID);
+        g.w.creature_data_mut(c).original_appearance = Some(HUMANOID);
         make_change(&mut g, c, sword, change);
         assert_eq!(sound_set(&g.w, c), want, "{case}");
     }
@@ -337,16 +337,11 @@ fn a_changed_appearance_at_another_row_takes_that_rows_default_sound_set() {
             OTHER_SOUND_SET.into(),
         );
         let (c, sword) = built(&mut g);
-        crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap()).original_appearance = Some(HUMANOID);
+        g.w.creature_data_mut(c).original_appearance = Some(HUMANOID);
         g.w.model_state_mut(c).unwrap().appearance = row;
         make_change(&mut g, c, sword, Change::RebuildChanged);
         assert_eq!(sound_set(&g.w, c), want, "{case}");
-        let default = Some(
-            crate::test_support::creature_data(g.w.get(c).unwrap())
-                .voice
-                .default_sound_set
-                .clone(),
-        );
+        let default = Some(g.w.creature_data(c).voice.default_sound_set.clone());
         assert_eq!(
             default.as_deref(),
             Some(OWN_SOUND_SET),
@@ -381,20 +376,10 @@ fn a_heraldry_change_applies_the_hand_items_effects_again() {
 fn a_new_material_rechecks_the_weapons_drawn_for_an_appearance_slot() {
     let mut g = Bench::new();
     let (c, sword) = built(&mut g);
-    crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
-        .combat
-        .set_keeps_weapons_drawn(true);
-    assert!(
-        !crate::test_support::creature_data(g.w.get(c).unwrap())
-            .combat
-            .main_hand_drawn()
-    );
+    g.w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
+    assert!(!g.w.creature_data(c).combat.main_hand_drawn());
     g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(MATERIAL)]);
-    assert!(
-        crate::test_support::creature_data(g.w.get(c).unwrap())
-            .combat
-            .main_hand_drawn()
-    );
+    assert!(g.w.creature_data(c).combat.main_hand_drawn());
 }
 
 /// When a worn item gets a new material, the creature shall immediately hold it in the appearance slot the item's slot
@@ -405,7 +390,7 @@ fn a_new_material_is_held_in_the_appearance_slot_of_the_items_slot() {
     let mut g = Bench::new();
     let (c, sword) = built(&mut g);
     g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(sword), I(MATERIAL)]);
-    let looks = &crate::test_support::creature_data(g.w.get(c).unwrap()).slot_looks;
+    let looks = &g.w.creature_data(c).slot_looks;
     assert_eq!(looks.get_slot_material_type(slot_of_inventory_slot(MAIN)), MATERIAL);
 }
 
@@ -424,19 +409,10 @@ fn a_new_material_of_an_item_with_no_appearance_slot_leaves_the_appearance() {
     let worn = g.loose("sword");
     g.data(worn).owner = c;
     g.w.holdings_mut(c).unwrap().equipped.insert(NO_APPEARANCE_SLOT, worn);
-    crate::test_support::creature_data_mut(g.w.get_mut(c).unwrap())
-        .combat
-        .set_keeps_weapons_drawn(true);
-    let looks = crate::test_support::creature_data(g.w.get(c).unwrap()).slot_looks;
+    g.w.creature_data_mut(c).combat.set_keeps_weapons_drawn(true);
+    let looks = g.w.creature_data(c).slot_looks;
     g.call(c, SET_ITEM_MATERIAL_TYPE, &[O(worn), I(OTHER_MATERIAL)]);
     assert_eq!(g.data(worn).material, OTHER_MATERIAL);
-    assert_eq!(
-        crate::test_support::creature_data(g.w.get(c).unwrap()).slot_looks,
-        looks
-    );
-    assert!(
-        !crate::test_support::creature_data(g.w.get(c).unwrap())
-            .combat
-            .main_hand_drawn()
-    );
+    assert_eq!(g.w.creature_data(c).slot_looks, looks);
+    assert!(!g.w.creature_data(c).combat.main_hand_drawn());
 }

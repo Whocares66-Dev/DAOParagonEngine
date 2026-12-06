@@ -283,7 +283,7 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     let bag = b.w.add(ObjectType::Placeable, "bag", "bag", b.w.module(), Vec3::ZERO);
     let sword = b.loose("sword");
     let look = |b: &Bench| {
-        crate::test_support::creature_data(b.w.get(c).unwrap())
+        b.w.creature_data(c)
             .slot_looks
             .get_slot_base_item(slot_of_inventory_slot(MAIN))
     };
@@ -291,9 +291,7 @@ fn an_unequip_clears_the_appearance_slot_unless_a_lootable_corpse() {
     assert_eq!(look(&b), NO_BASE_ITEM);
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     b.w.set_dead_for_test(c, true);
-    crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    b.w.creature_data_mut(c).corpse.body_bag = Some(bag);
     let loot = b.loose("sword");
     b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));
@@ -311,34 +309,26 @@ fn an_unequip_sheathes_a_drawn_weapon_unless_a_lootable_corpse() {
     let bag = b.w.add(ObjectType::Placeable, "bag", "bag", b.w.module(), Vec3::ZERO);
     let sword = b.loose("sword");
     let draw = |b: &mut Bench| {
-        let o = b.w.get_mut(c).unwrap();
-        crate::world::creature::drawn_weapons::equip_animation_event(o, 3);
-        crate::test_support::creature_data_mut(o).tree_orders.clear();
+        crate::world::creature::drawn_weapons::equip_animation_event(b.w.creature_data_mut(c), 3);
+        b.w.creature_data_mut(c).tree_orders.clear();
     };
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     draw(&mut b);
     assert!(b.unequip(c, sword));
-    let o = b.w.get(c).unwrap();
-    assert!(!crate::test_support::creature_data(o).combat.main_hand_drawn());
+    assert!(!b.w.creature_data(c).combat.main_hand_drawn());
     assert!(
-        crate::test_support::creature_data(o)
+        b.w.creature_data(c)
             .tree_orders
             .contains(&TreeOrder::WeaponTrees { equip: false })
     );
     assert!(b.equip(c, sword, MAIN, ACTIVE));
     draw(&mut b);
     b.w.set_dead_for_test(c, true);
-    crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    b.w.creature_data_mut(c).corpse.body_bag = Some(bag);
     let loot = b.loose("sword");
     b.with(|f| crate::game::items::inventory::put_in(&mut f.game, bag, loot));
     assert!(b.unequip(c, sword));
-    let o = b.w.get(c).unwrap();
-    assert!(
-        crate::test_support::creature_data(o).combat.main_hand_drawn()
-            && crate::test_support::creature_data(o).tree_orders.is_empty()
-    );
+    assert!(b.w.creature_data(c).combat.main_hand_drawn() && b.w.creature_data(c).tree_orders.is_empty());
 }
 
 /// When ammunition is equipped into the ammunition slot, the creature shall leave a drawn main hand drawn. [`CCCreature::RefreshWieldedWeapons`
@@ -350,7 +340,7 @@ fn an_ammunition_equip_keeps_a_drawn_hand() {
     let staff = b.loose("staff");
     assert!(b.equip(c, staff, MAIN, ACTIVE));
     let bolt = b.slot(c, AMMO).unwrap();
-    crate::world::creature::drawn_weapons::equip_animation_event(b.w.get_mut(c).unwrap(), 3);
+    crate::world::creature::drawn_weapons::equip_animation_event(b.w.creature_data_mut(c), 3);
     assert!(b.unequip(c, bolt), "the made bolt destroyed, the slot emptied");
     b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
     assert_eq!(b.slot(c, AMMO), None, "nothing is made with the slot empty");
@@ -361,11 +351,7 @@ fn an_ammunition_equip_keeps_a_drawn_hand() {
         b.slot(c, AMMO).is_some_and(|made| b.is_made(made)),
         "a bolt made again once the real one is spent"
     );
-    let o = b.w.get(c).unwrap();
-    assert!(
-        crate::test_support::creature_data(o).combat.main_hand_drawn()
-            && crate::test_support::creature_data(o).combat.weapons_drawn()
-    );
+    assert!(b.w.creature_data(c).combat.main_hand_drawn() && b.w.creature_data(c).combat.weapons_drawn());
 }
 
 /// When a creature is made, the creature shall read its equipment layout from the first row of equipmentlayout, and keep the
@@ -514,14 +500,12 @@ fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
         assert!(b.equip(c, boots, BOOTS, ACTIVE), "{}", r.case);
         set_area_id(&mut b, c, AREA_54);
         if matches!(r.kind, Kind::Combatant) {
-            crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
-                .profile
-                .combatant = 1;
+            b.w.creature_data_mut(c).profile.combatant = 1;
         }
-        crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap()).items_scaled = matches!(r.kind, Kind::Scaled);
+        b.w.creature_data_mut(c).items_scaled = matches!(r.kind, Kind::Scaled);
         scale(&mut b, c, r.level);
         let changed = b.data(boots).material != BOOTS_MADE_OF;
-        let marked = crate::test_support::creature_data(b.w.get(c).unwrap()).items_scaled;
+        let marked = b.w.creature_data(c).items_scaled;
         let (changes, marks) = match r.outcome {
             Outcome::Scaled => (true, true),
             Outcome::Untouched => (false, false),
@@ -541,10 +525,7 @@ fn a_scale_marks_the_creature_even_where_nothing_changes() {
         b.data = columned();
         let c = b.stranger();
         scale(&mut b, c, level);
-        assert!(
-            crate::test_support::creature_data(b.w.get(c).unwrap()).items_scaled,
-            "level {level}"
-        );
+        assert!(b.w.creature_data(c).items_scaled, "level {level}");
     }
 }
 
@@ -672,9 +653,7 @@ fn a_scale_sets_the_material_even_where_it_is_the_same() {
     let (c, boots) = scaling_boots(&mut b, BOOTS);
     let before = crate::game::items::contract_tests::armour(&b.w, c);
     let look = crate::animation::character::slot_of_inventory_slot(BOOTS);
-    crate::test_support::creature_data_mut(b.w.get_mut(c).unwrap())
-        .slot_looks
-        .set_slot_material_type(look, 999);
+    b.w.creature_data_mut(c).slot_looks.set_slot_material_type(look, 999);
     scale(&mut b, c, 3);
     assert_eq!(
         b.data(boots).material,
@@ -682,9 +661,7 @@ fn a_scale_sets_the_material_even_where_it_is_the_same() {
         "Material2 of row 45 is the boots' own"
     );
     assert_eq!(
-        crate::test_support::creature_data(b.w.get(c).unwrap())
-            .slot_looks
-            .get_slot_material_type(look),
+        b.w.creature_data(c).slot_looks.get_slot_material_type(look),
         BOOTS_MADE_OF
     );
     assert!((crate::game::items::contract_tests::armour(&b.w, c) - before).abs() < 1e-6);
@@ -707,10 +684,7 @@ fn the_scale_command_takes_an_object_and_a_level_and_pushes_nothing() {
         let left = b.call(c, SCALE_EQUIPPED_ITEMS, &[O(target), I(2)]);
         assert!(left.is_empty(), "{name}");
         assert_eq!(b.data(boots).material, BOOTS_MADE_OF, "{name}");
-        assert!(
-            !crate::test_support::creature_data(b.w.get(c).unwrap()).items_scaled,
-            "{name}"
-        );
+        assert!(!b.w.creature_data(c).items_scaled, "{name}");
     }
     assert!(b.call(c, SCALE_EQUIPPED_ITEMS, &[O(c), I(2)]).is_empty());
     assert_eq!(b.data(boots).material, super::FIRST_COLUMN);

@@ -285,12 +285,13 @@ pub fn swing_lunge(
     target: u32,
     fits: crate::game::combat::melee_ring::RingFit<'_>,
 ) -> Result<Option<Vec3>, i32> {
-    let (Some(a), Some(t)) = (world.place(attacker), world.get(target)) else {
+    let (Some(a), Some(_)) = (world.place(attacker), world.get(target)) else {
         return Ok(None);
     };
     // 0x007A8AA5 `TEST EBX, EBX; JZ 0x007a8bac` (no creature target: no lunge); 0x007A8AAD-0x007A8AD2: the target's combat data
     // (+0xC60) with +4 the attacker (`CMP EAX, [ECX + 0x4]; JNZ`) and `IsRootMotionLunging` true (`JNZ 0x007a8bac`) skips it.
-    if t.creature_data()
+    if world
+        .creature(target)
         .is_none_or(|t| t.combat.attack_target() == Some(attacker) && t.root_motion.is_lunging())
     {
         return Ok(None);

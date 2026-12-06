@@ -136,10 +136,10 @@ pub(crate) fn build_model(game: &mut Game<'_>, creature: u32, changed: bool) {
     }
     let Some(original) = game
         .world
-        .get(creature)
+        .creature(creature)
         .filter(|_| changed)
         .zip(game.world.model_state(creature))
-        .and_then(|(o, m)| Some(o.creature_data()?.original_appearance.unwrap_or(m.appearance)))
+        .map(|(c, m)| c.original_appearance.unwrap_or(m.appearance))
     else {
         return;
     };
@@ -293,8 +293,8 @@ fn make_ammunition(game: &mut Game<'_>, base_item: i32, launcher: u32, creature:
             ability: -1,
             ..ItemTemplate::default()
         });
-        if let Some(o) = game.world.get_mut(id) {
-            o.item = Some(data);
+        if game.world.get(id).is_some() {
+            game.world.insert_part(id, data);
         }
         id
     });
@@ -466,10 +466,7 @@ pub(crate) fn weapon_column(world: &World, tables: &dyn Data, creature: u32, mai
 /// whose MaterialProgress is not 0 takes that cell's material, a 0 or unread cell skipping
 /// it, by `SetItemMaterialType` even where the material is the same (its stats off and on).
 pub(crate) fn scale_equipped_items(game: &mut Game<'_>, creature: u32, level: i32) {
-    let (Some(o), Some(place)) = (game.world.get(creature), game.world.place(creature)) else {
-        return;
-    };
-    let Some(c) = o.creature_data() else {
+    let (Some(c), Some(place)) = (game.world.creature(creature), game.world.place(creature)) else {
         return;
     };
     if (c.items_scaled && level == 0) || c.profile.combatant != 0 || membership::in_party(game.world, creature) {
@@ -627,8 +624,10 @@ pub(crate) fn equip_event(game: &mut Game<'_>, kind: i32, creature: u32, item: u
             set_appearance(game, creature, false); // CALL 0x006C1400 at 0x006C1841, 0x006C1ABF
         }
         // `RefreshWieldedWeapons` (0x006A6640) follows the style in both handlers (0x006C1850, 0x006C1AC7), under the same gate.
-        if let Some(o) = game.world.get_mut(creature).filter(|o| o.kind == ObjectType::Creature) {
-            drawn_weapons::refresh_wielded_weapons(o, slot);
+        if game.world.get(creature).is_some_and(|o| o.kind == ObjectType::Creature)
+            && let Some(c) = game.world.creature_mut(creature)
+        {
+            drawn_weapons::refresh_wielded_weapons(c, slot);
         }
     }
     if kind == EVENT_EQUIP {
@@ -1045,7 +1044,7 @@ fn equip_move(game: &mut Game<'_>, creature: u32, item: u32, slot: i32, set: i32
         o.area = area;
         o.position = position;
     }
-    if let Some(i) = game.world.get_mut(item).and_then(|o| o.item.as_mut()) {
+    if let Some(i) = game.world.item_mut(item) {
         i.owner = creature;
     }
     if in_active {

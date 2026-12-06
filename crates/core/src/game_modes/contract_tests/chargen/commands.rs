@@ -37,8 +37,7 @@ fn the_background_defaults_row_is_race_class_and_background_or_minus_1() {
     let made = w.add(ObjectType::Creature, "made", "made", area, Vec3::ZERO);
     let thing = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
     for o in [made, thing] {
-        let x = w.get_mut(o).unwrap();
-        if let Some(c) = x.creature_data_mut() {
+        if let Some(c) = w.creature_mut(o) {
             c.identity.race = 3;
         }
         let p = w.properties_mut(o).unwrap();

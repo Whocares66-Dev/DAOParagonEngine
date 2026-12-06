@@ -161,7 +161,7 @@ pub fn gui_inventory_on_show(
 /// [`refresh`]'s, whose `newly_acquired` is already that; an entry whose item is gone is skipped (0x007FB8BC).
 pub fn mark_newly_acquired(world: &mut World, entries: &[ItemView]) {
     for e in entries.iter().filter(|e| e.newly_acquired) {
-        if let Some(i) = world.get_mut(e.id).and_then(|o| o.item.as_mut())
+        if let Some(i) = world.item_mut(e.id)
             && !i.newly_acquired
         {
             i.newly_acquired = true;
@@ -324,14 +324,14 @@ mod tests {
             );
             let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
             data.newly_acquired = new;
-            w.get_mut(id).unwrap().item = Some(data);
+            w.insert_part(id, data);
             id
         };
         let (older, newest, alone) = (add(&mut world, true), add(&mut world, false), add(&mut world, false));
         let view = |w: &World, id: u32, group| ItemView {
             id,
             stacking_group: group,
-            newly_acquired: w.get(id).unwrap().item.as_ref().unwrap().newly_acquired,
+            newly_acquired: w.item(id).unwrap().newly_acquired,
             ..Default::default()
         };
         let items = vec![view(&world, older, 3), view(&world, newest, 3), view(&world, alone, 0)];
@@ -342,7 +342,7 @@ mod tests {
             ..Default::default()
         });
         mark_newly_acquired(&mut world, &out);
-        let new = |id: u32| world.get(id).unwrap().item.as_ref().unwrap().newly_acquired;
+        let new = |id: u32| world.item(id).unwrap().newly_acquired;
         assert!(new(newest));
         assert!(new(older));
         assert!(!new(alone));
@@ -362,14 +362,14 @@ mod tests {
         );
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.newly_acquired = false;
-        world.get_mut(id).unwrap().item = Some(data);
+        world.insert_part(id, data);
         let mut shown = NewlyAcquiredShown(vec![ItemView {
             id,
             newly_acquired: true,
             ..Default::default()
         }]);
         shown.write_back(&mut world);
-        assert!(world.get(id).unwrap().item.as_ref().unwrap().newly_acquired);
+        assert!(world.item(id).unwrap().newly_acquired);
         assert!(shown.0.is_empty());
     }
 

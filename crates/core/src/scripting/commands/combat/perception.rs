@@ -74,10 +74,10 @@ impl Functions<'_> {
             w.get(id).filter(|o| o.kind == ObjectType::Creature).zip(w.place(id))
         };
         let seen = match (creature(a), creature(b)) {
-            (Some((x, x_place)), Some((_, y_place))) => {
+            (Some((_, x_place)), Some((_, y_place))) => {
                 let d = perception::distance_2d(x_place.position, y_place.position); // CALL 0x0067A000 at 0x006A2C88
                 a != b
-                    && !x.creature_data().is_some_and(|c| c.perception.perceives(b))
+                    && !self.game.world.creature(a).is_some_and(|c| c.perception.perceives(b))
                     // The perceiver's area, `CCObject::Area` (0x00695180) as the handler finds it (0x0065A80C)
                     // and hands it on (0x006A2BB9: none, 0), and the other in it (+0x254, 0x006A2BF2).
                     && self.game.world.area(a).is_some()

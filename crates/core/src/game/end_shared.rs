@@ -426,16 +426,13 @@ mod tests {
     fn an_attacks_end_runs_the_shared_end() {
         let mut world = crate::world::World::default();
         let hero = world.hero();
-        crate::test_support::creature_data_mut(world.get_mut(hero).unwrap())
-            .root_motion
-            .run_without_clip();
+        world.creature_data_mut(hero).root_motion.run_without_clip();
         let attack = crate::game::commands::CommandData {
             kind: crate::game::commands::ATTACK,
             ..Default::default()
         };
         world.command_ended(hero, &attack, crate::game::commands::CLEARED, false);
-        let o = world.get(hero).unwrap();
-        assert!(!crate::test_support::creature_data(o).root_motion.is_lunging());
+        assert!(!world.creature_data(hero).root_motion.is_lunging());
         assert_eq!(
             world.orders(hero).unwrap().previous.as_ref().map(|p| p.kind),
             Some(crate::game::commands::ATTACK)

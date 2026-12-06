@@ -26,12 +26,7 @@ pub fn destroy_party(world: &mut World) {
         let owned: Vec<u32> = world
             .ids()
             .into_iter()
-            .filter(|&a| {
-                world
-                    .get(a)
-                    .and_then(|o| o.aoe.as_ref())
-                    .is_some_and(|a| a.owner == member)
-            })
+            .filter(|&a| world.aoe(a).is_some_and(|a| a.owner == member))
             .collect();
         for aoe in owned {
             world.destroy(aoe);

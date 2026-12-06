@@ -44,30 +44,36 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
     ];
     for case in cases {
         let (mut w, p) = made_of(case.appearance);
-        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.rooms.room_1 = case.rooms[0];
         }
-        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.rooms.room_2 = case.rooms[1];
         }
         let blocks = |_: i32, s: i32| (s < STATES_HELD).then_some(Some(s) == case.blocking);
         assert_eq!(
-            door_of(seen(&w, p), w.activity(p).unwrap(), w.model_state(p).unwrap(), blocks).is_some(),
+            door_of(
+                w.placeable(p),
+                w.activity(p).unwrap(),
+                w.model_state(p).unwrap(),
+                blocks
+            )
+            .is_some(),
             case.door,
             "{}",
             case.name
         );
     }
     let (mut w, p) = made_of(90);
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.rooms.room_1 = 7;
     }
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.rooms.room_2 = 3;
     }
     assert!(
         door_of(
-            seen(&w, p),
+            w.placeable(p),
             w.activity(p).unwrap(),
             w.model_state(p).unwrap(),
             |_, _| None
@@ -82,7 +88,7 @@ fn a_placeable_is_the_door_between_two_different_rooms_when_a_state_blocks() {
 /// 0x00750BBB]
 #[test]
 fn a_placeables_first_placing_queues_spawn_once() {
-    let spawned = |w: &World, p: u32| seen(w, p).lifecycle().map(|l| l.spawned);
+    let spawned = |w: &World, p: u32| w.lifecycle(p).map(|l| l.spawned);
     let (mut w, p) = made_of(1);
     let area = w.place(p).unwrap().area;
     let other = area_of(&mut w);
@@ -114,9 +120,9 @@ fn a_placeable_is_pickable_interactive_and_in_view() {
         standing_of(&mut w, p).interaction.interactive = interactive != 0;
         // Never updated: the state as made, which `InitFields` (0x0074EA90) stores as 1, in view (0x0074EFB2).
         if let Some(state) = seen_state {
-            object(&mut w, p).placeable.as_mut().unwrap().rooms.seen = state;
+            w.placeable_mut(p).unwrap().rooms.seen = state;
         }
-        assert_eq!(is_pickable(seen(&w, p), seen_standing(&w, p)), pickable, "{case}");
+        assert_eq!(is_pickable(w.placeable(p), seen_standing(&w, p)), pickable, "{case}");
     }
 }
 
@@ -128,10 +134,10 @@ const NO_ROOM: i32 = 9;
 /// A placeable whose RoomIDs are `ids` (-1 none), as made in an area of its own.
 fn in_rooms(ids: [i32; 2]) -> (World, u32) {
     let (mut w, p) = made();
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.rooms.room_1 = ids[0];
     }
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.rooms.room_2 = ids[1];
     }
     (w, p)
@@ -188,24 +194,24 @@ fn a_placeables_frame_update_stores_its_rooms_seen_state() {
     for case in cases {
         let (mut w, p) = in_rooms(case.ids);
         placeable_ai_update(&mut w, &rooms(case.states, &[]), p, case.door, case.stands_in);
-        assert_eq!(room_seen_state(seen(&w, p)), case.stored, "{}", case.name);
+        assert_eq!(room_seen_state(w.placeable(p)), case.stored, "{}", case.name);
     }
     // In no area (its area the module): never seen, not shown, no darkness asked.
     for door in [true, false] {
         let mut w = World::default();
         let module = w.module();
         let p = made_in(&mut w, module);
-        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.rooms.room_1 = A;
         }
-        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.rooms.room_2 = B;
         }
         w.model_state_mut(p).unwrap().shown_in_room = true;
         let vis = rooms(&[(A, InView), (B, InView)], &[(A, 0.5)]);
         assert_eq!(placeable_ai_update(&mut w, &vis, p, door, Some(A)), None);
         assert_eq!(
-            (room_seen_state(seen(&w, p)), w.model_state(p).unwrap().shown_in_room),
+            (room_seen_state(w.placeable(p)), w.model_state(p).unwrap().shown_in_room),
             (NeverSeen, false),
             "door {door}"
         );
@@ -230,7 +236,7 @@ fn a_placeable_is_shown_for_rooms_in_view_or_seen_before() {
                 (shown, shown),
                 "drawn and emitting, {state:?}"
             );
-            assert_eq!(placeable_room_in_view(seen(&w, p)), state == InView, "{state:?}");
+            assert_eq!(placeable_room_in_view(w.placeable(p)), state == InView, "{state:?}");
         }
     }
     let (mut w, p) = in_rooms([-1, -1]);
@@ -262,17 +268,17 @@ fn a_placeable_is_shown_for_rooms_in_view_or_seen_before() {
 fn a_placeables_tint_follows_its_rooms_darkness_on_a_change() {
     use crate::world::rooms::DARK_SEEN_BEFORE;
     let (mut w, p) = in_rooms([-1, -1]);
-    assert_eq!(room_darkness(seen(&w, p)), 0.0);
+    assert_eq!(room_darkness(&w, p), 0.0);
     let at = |d: f32| rooms(&[(A, InView)], &[(A, d)]);
     #[rustfmt::skip]
     let steps = [("0 from 0", at(0.0), Some(A), None, 0.0), ("within the tolerance", at(DARKNESS_TOLERANCE / 2.0), Some(A), None, 0.0), ("seen before's", rooms(&[(A, SeenBefore)], &[(A, DARK_SEEN_BEFORE)]), Some(A), Some(DARK_SEEN_BEFORE), DARK_SEEN_BEFORE), ("unchanged", rooms(&[(A, SeenBefore)], &[(A, DARK_SEEN_BEFORE)]), Some(A), None, DARK_SEEN_BEFORE), ("fading", at(0.35), Some(A), Some(0.35), 0.35), ("lit", at(0.0), Some(A), Some(0.0), 0.0), ("a move", at(0.5), Some(A), Some(0.5), 0.5), ("in no room", at(0.25), None, None, 0.5)];
     for (step, vis, room, tint, kept) in steps {
         assert_eq!(placeable_ai_update(&mut w, &vis, p, false, room), tint, "{step}");
-        assert_eq!(room_darkness(seen(&w, p)), kept, "{step}");
+        assert_eq!(room_darkness(&w, p), kept, "{step}");
     }
     let (mut w, p) = in_rooms([A, -1]);
     assert_eq!(placeable_ai_update(&mut w, &at(0.5), p, true, Some(A)), None, "a door");
-    assert_eq!(room_darkness(seen(&w, p)), 0.0);
+    assert_eq!(room_darkness(&w, p), 0.0);
 }
 
 /// Whenever a placeable's update level is chosen, the placeable shall take -1 inactive, 1 active, alive and in the

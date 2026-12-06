@@ -303,11 +303,14 @@ pub(crate) fn armed(w: &mut World, area: u32, appearance: i32, base_item: Option
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
-            base_item,
-            stack: 1,
-            ..Default::default()
-        }));
+        w.insert_part(
+            item,
+            ItemData::of(&ItemTemplate {
+                base_item,
+                stack: 1,
+                ..Default::default()
+            }),
+        );
         w.holdings_mut(c).unwrap().equipped.insert(0, item);
     }
     c

@@ -5,7 +5,7 @@
 
 use crate::math::Vec2;
 use crate::math::Vec3;
-use crate::world::state::object::Object;
+use crate::world::objects::placeable::Placeable;
 
 /// A placeable's aim point, `CCPlaceable` slot 29 (`0x0074D580`, the point `Combat::LineOfSight` `0x0067C750` rays to; DAOLib
 /// dev/PLACEABLES.md, "The placeable's aim point"): its place; but with a model whose crust hook 1 has a node (`node`, the
@@ -68,8 +68,8 @@ pub fn facing_direction(degrees: f32) -> Vec2 {
 /// constructor sets to 0 (`InitFields` 0x0074EEC4, DAOLib dev/PLACEABLES.md) and the template's or the instance's Health
 /// replaces, below 1. `Placeable_HandleSpawned` (placeable_h.nss) raises only the maximum (`SetMaxHealth` leaves the health), so
 /// a placeable of a removed-when-dead type whose health is 0 is never stamped.
-pub fn patch_lost_dead(o: &Object, removed_when_dead: impl FnOnce() -> bool) -> bool {
-    o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0) < 1 && removed_when_dead()
+pub fn patch_lost_dead(placeable: Option<&Placeable>, removed_when_dead: impl FnOnce() -> bool) -> bool {
+    placeable.map(|h| h.durability.health).unwrap_or(0) < 1 && removed_when_dead()
 }
 
 /// The radius of the circle a placeable with no patch for its state has for the rectangle, 4 times the user's PersonalSpace (read at
@@ -89,8 +89,8 @@ pub const BODY_BAG_APPEARANCE: &str = "placeable.container.body_bag_appearance";
 /// model's name (`GetBodyBagModelName` 0x0074CB80) and the use radius (`GetBodyBagPersonalSpace` 0x0074CC30).
 pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32, creature: Option<u32>) {
     let Some(b) = world.get(bag) else { return };
-    if b.placeable
-        .as_ref()
+    if world
+        .placeable(bag)
         .map(|h| h.container.body_bag_appearance)
         .unwrap_or(0)
         != 0
@@ -99,8 +99,8 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
     }
     let appearance = creature
         .or_else(|| {
-            b.placeable
-                .as_ref()
+            world
+                .placeable(bag)
                 .and_then(|h| h.container.lootable_object.map(|o| o as i32))
                 .map(|id| id as u32)
         })
@@ -112,8 +112,8 @@ pub fn cache_body_bag_appearance_type(world: &mut crate::world::World, bag: u32,
         .and_then(|id| world.model_state(id))
         // The appearance record's word (+0x58) stored as a word (`MOV DX, word ptr [ECX + 0x58]` at 0x0074CB61).
         .map_or(0, |c| i32::from(c.appearance as u16));
-    if let Some(b) = world.get_mut(bag)
-        && let Some(h) = b.placeable.as_mut()
+    if world.get(bag).is_some()
+        && let Some(h) = world.placeable_mut(bag)
     {
         h.container.body_bag_appearance = appearance;
     }
@@ -129,8 +129,8 @@ pub fn get_body_bag_model_name(
 ) -> String {
     cache_body_bag_appearance_type(world, bag, creature);
     let appearance = world
-        .get(bag)
-        .and_then(|b| b.placeable.as_ref().map(|h| h.container.body_bag_appearance))
+        .placeable(bag)
+        .map(|h| h.container.body_bag_appearance)
         .unwrap_or(0);
     data.and_then(|d| d.m2da_string(crate::TABLE_APPEARANCE, "CorpseModel", appearance, ""))
         .filter(|m| !m.is_empty())
@@ -164,21 +164,15 @@ pub fn body_bag_radius(bag_space: f32, personal_space: f32) -> f32 {
 /// 0x0074F305), any other placeable [`no_patch_radius`].
 pub fn use_circle_radius(
     data: Option<&dyn crate::world::game::Data>,
-    target: &crate::world::state::object::Object,
+    target: Option<&Placeable>,
     personal_space: f32,
 ) -> f32 {
     match target
-        .placeable
-        .as_ref()
         .and_then(|h| h.container.lootable_object.map(|o| o as i32))
         .as_ref()
     {
         Some(_) => {
-            let appearance = target
-                .placeable
-                .as_ref()
-                .map(|h| h.container.body_bag_appearance)
-                .unwrap_or(0);
+            let appearance = target.map(|h| h.container.body_bag_appearance).unwrap_or(0);
             body_bag_radius(get_body_bag_personal_space(data, appearance), personal_space)
         }
         None => no_patch_radius(personal_space),

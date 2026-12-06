@@ -117,9 +117,9 @@ pub(in crate::scripting) fn places_to_world(
     let w = rules::rules_mut(world);
     let placed = std::mem::take(&mut w.placed);
     for (entity, id, at, walker, acting) in bodies {
-        let Some(o) = w.get_mut(id) else { continue };
+        let Some(_) = w.get(id) else { continue };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
-        if let Some(c) = o.creature_data_mut() {
+        if let Some(c) = w.creature_mut(id) {
             c.movement_state = walker.map_or(0, |(state, _)| state);
         }
         let Some(place) = w.place_mut(id) else { continue };

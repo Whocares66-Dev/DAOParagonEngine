@@ -370,12 +370,7 @@ mod tests {
         let hero = w.hero();
         crate::game::party::selection::set_selection(&mut w, hero, false);
         let set = |w: &mut World, target: Option<u32>| {
-            w.get_mut(hero)
-                .unwrap()
-                .creature_data_mut()
-                .unwrap()
-                .combat
-                .set_attack_target(target);
+            w.creature_mut(hero).unwrap().combat.set_attack_target(target);
         };
         w.store_pending_target();
         assert_eq!(w.input.explore.pending_target(), None);

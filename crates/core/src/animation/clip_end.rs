@@ -132,8 +132,7 @@ mod tests {
         let a = w.activity_mut(c).unwrap();
         a.active = true;
         a.deactivating = pending;
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o).root_motion.run_without_clip();
+        w.creature_data_mut(c).root_motion.run_without_clip();
         (w, c)
     }
 
@@ -223,13 +222,8 @@ mod tests {
             let done = clip_done(&mut w, c, clip, playing);
             assert_eq!(done, answer, "{case}");
             assert_eq!(done.clears_root_motion(), !lunging, "{case}");
-            let o = w.get(c).unwrap();
             assert_eq!(w.activity(c).unwrap().active, active, "{case}");
-            assert_eq!(
-                crate::test_support::creature_data(o).root_motion.is_lunging(),
-                lunging,
-                "{case}"
-            );
+            assert_eq!(w.creature_data(c).root_motion.is_lunging(), lunging, "{case}");
         }
     }
 
@@ -246,9 +240,8 @@ mod tests {
             sampling: Sampling::Normal,
         };
         assert_eq!(clip_done(&mut w, c, clip, ENDED), AnimationDone::Deactivated);
-        let o = w.get(c).unwrap();
         let a = w.activity(c).unwrap();
-        assert!(a.active && !a.deactivating && !crate::test_support::creature_data(o).root_motion.is_lunging());
+        assert!(a.active && !a.deactivating && !w.creature_data(c).root_motion.is_lunging());
     }
 
     /// A BlendStart fades a clip played over the body and is any other clip's Done.

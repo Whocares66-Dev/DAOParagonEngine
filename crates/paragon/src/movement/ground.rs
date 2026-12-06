@@ -1156,14 +1156,14 @@ pub(crate) fn placeable_shapes(
         }
         // A bag whose corpse has decayed has a model now: its shapes are asked for again, once (a corpse model
         // already tried, with or without a .phy, is not asked again).
-        let corpse = crate::world::level::drawing::corpse_model_of(&install.0, o);
+        let corpse = crate::world::level::drawing::corpse_model_of(&install.0, w.placeable(id));
         if let Some(model) = &corpse
             && added.get(&id).is_some_and(|a| a.0 == u32::MAX)
             && !models.contains_key(&(appearance, model.clone()))
         {
             added.remove(&id);
         }
-        let state = o.placeable.as_ref().map_or(0, |p| p.state());
+        let state = w.placeable(id).map_or(0, |p| p.state());
         let is_door = *doors
             .entry(appearance)
             .or_insert_with(|| is_door(&install.0, appearance));
@@ -1178,7 +1178,7 @@ pub(crate) fn placeable_shapes(
         // Items alone (`SetCurrentHealth` 0x0074E8E0's `SetCollisionBlocking(0)`).
         let Some(activity) = w.activity(id) else { continue };
         let shapes = paragon_core::world::objects::placeables::placeable_shapes(
-            o,
+            w.placeable(id),
             activity,
             is_door,
             paragon_data::install_data::placeable_blocks(&install.0, appearance, state) == Some(true),

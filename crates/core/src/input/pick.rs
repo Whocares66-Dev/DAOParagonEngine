@@ -292,23 +292,18 @@ pub fn update_highlighted_object(world: &mut crate::world::World, cursor: Option
 fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
     let Some(m) = world.model_state_mut(id) else { return };
     m.highlighted = on;
-    let Some(o) = world
+    let Some(c) = world
         .get(id)
         .filter(|o| o.kind == crate::world::state::object::ObjectType::Creature)
+        .and(world.creature(id))
     else {
         return;
     };
-    let bag = crate::game::combat::body_bag::recorded_body_bag(o);
-    let is_bag = world.get(bag).is_some_and(|b| {
-        b.kind == crate::world::state::object::ObjectType::Placeable
-            && b.placeable
-                .as_ref()
-                .map(|h| h.container.is_body_bag)
-                .as_ref()
-                .copied()
-                .unwrap_or(0)
-                != 0
-    });
+    let bag = crate::game::combat::body_bag::recorded_body_bag(c);
+    let is_bag = world
+        .get(bag)
+        .is_some_and(|b| b.kind == crate::world::state::object::ObjectType::Placeable)
+        && world.placeable(bag).map_or(0, |h| h.container.is_body_bag) != 0;
     if is_bag && let Some(b) = world.model_state_mut(bag) {
         b.highlighted = on;
     }
@@ -692,9 +687,7 @@ mod tests {
     fn pick_under_cursor_0x0070eaa0_a_creature_not_pickable_is_passed_over() {
         let (mut w, _, stranger) = with_stranger();
         assert_eq!(plain(&w, stranger), Verdict::Take);
-        crate::test_support::creature_data_mut(w.get_mut(stranger).unwrap())
-            .concealment
-            .stealth_mode = 1;
+        w.creature_data_mut(stranger).concealment.stealth_mode = 1;
         assert_eq!(plain(&w, stranger), Verdict::Skip);
     }
 
@@ -1000,9 +993,7 @@ mod tests {
     fn with_bag(w: &mut World, c: u32, flag: i32) -> u32 {
         let bag = w.add(ObjectType::Placeable, "bag", "bag", 0, crate::math::Vec3::ZERO);
         crate::world::objects::placeables::set_is_body_bag(w, bag, flag);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        w.creature_data_mut(c).corpse.body_bag = Some(bag);
         bag
     }
 

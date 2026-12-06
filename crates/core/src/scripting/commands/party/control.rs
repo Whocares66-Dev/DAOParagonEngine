@@ -188,9 +188,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
-        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-            .identity
-            .gender = GENDER_FEMALE;
+        w.creature_data_mut(a).identity.gender = GENDER_FEMALE;
         let party = w.party();
         w.destroy(party);
         assert_eq!(get_party(&w), None);
@@ -223,12 +221,8 @@ mod tests {
         let hero = w.hero();
         let a = tagged_follower(&mut w, "a", ACTIVE);
         let b = tagged_follower(&mut w, "b", ACTIVE);
-        crate::test_support::creature_data_mut(w.get_mut(a).unwrap())
-            .identity
-            .gender = GENDER_FEMALE;
-        crate::test_support::creature_data_mut(w.get_mut(b).unwrap())
-            .identity
-            .gender = 1;
+        w.creature_data_mut(a).identity.gender = GENDER_FEMALE;
+        w.creature_data_mut(b).identity.gender = 1;
         call(&mut w, hero, SET_PARTY_LEADER, &[O(a)]);
         assert_eq!(w.party_state.talk_female, Some(true));
         call(&mut w, hero, SET_PARTY_LEADER, &[O(b)]);
@@ -408,10 +402,7 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         for interval in [2.5, 0.0, -3.0, 0.1] {
             call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(interval)]);
-            assert_eq!(
-                crate::test_support::creature_data(w.get(c).unwrap()).heartbeat,
-                Some(interval)
-            );
+            assert_eq!(w.creature_data(c).heartbeat, Some(interval));
         }
     }
 
@@ -421,15 +412,10 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1.0);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .timers
-            .heartbeat_s = 0.9;
+        w.creature_data_mut(c).heartbeat = Some(1.0);
+        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.0
-        );
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
     }
 
     #[test]
@@ -439,16 +425,11 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).heartbeat = Some(1.0);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .timers
-            .heartbeat_s = 0.9;
+        w.creature_data_mut(c).heartbeat = Some(1.0);
+        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         crate::game::creature_update::heartbeat(&mut w, c, 500.0);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.5
-        );
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.5);
     }
 
     /// InitHeartbeat (0x00666380) looks the id up with `GetCreatureById` (0x005D58C0 at 0x006663B4): a placeable, the
@@ -474,16 +455,9 @@ mod tests {
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .heartbeat
-                .is_none_or(|i| i == 0.0)
-        );
+        assert!(w.creature_data(c).heartbeat.is_none_or(|i| i == 0.0));
         crate::game::creature_update::heartbeat(&mut w, c, 5000.0);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.0
-        );
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
     }
 
     /// 0x0069F460's FSTP to +0xC9C: the sum gathered toward the next heartbeat is 0 after EndHeartbeat, so a heartbeat
@@ -494,20 +468,12 @@ mod tests {
         let hero = w.hero();
         let c = w.add(ObjectType::Creature, "c", "", w.module(), Vec3::ZERO);
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .timers
-            .heartbeat_s = 0.9;
+        w.creature_data_mut(c).timers.heartbeat_s = 0.9;
         call(&mut w, hero, END_HEARTBEAT, &[O(c)]);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.0
-        );
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.0);
         call(&mut w, hero, INIT_HEARTBEAT, &[O(c), Value::Float(1.0)]);
         crate::game::creature_update::heartbeat(&mut w, c, 500.0);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).timers.heartbeat_s,
-            0.5
-        );
+        assert_eq!(w.creature_data(c).timers.heartbeat_s, 0.5);
     }
 
     /// 0x00666400 looks the id up with `GetCreatureById` (0x005D58C0 at 0x0066642F): a placeable, OBJECT_INVALID and an
@@ -585,10 +551,7 @@ mod tests {
         let (result, stack) = run(&mut w, hero, &[O(c), Value::Float(3.0), I(5)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(c).unwrap()).heartbeat,
-            Some(3.0)
-        );
+        assert_eq!(w.creature_data(c).heartbeat, Some(3.0));
         let (result, stack) = run(&mut w, hero, &[O(chest), Value::Float(3.0), I(5)]);
         assert!(result.is_ok());
         assert_eq!(stack, [I(5)]);
@@ -622,11 +585,7 @@ mod tests {
         call(&mut w, hero, SET_CONTROLLABLE, &[O(b), I(0)]);
         call(&mut w, hero, SET_PRIMARY_CONTROLLED, &[O(b)]);
         assert_eq!(call(&mut w, hero, GET_MAIN_CONTROLLED, &[]), [O(a)]);
-        assert!(
-            crate::test_support::creature_data(w.get(b).unwrap())
-                .control
-                .controllable
-        );
+        assert!(w.creature_data(b).control.controllable);
         // The controlled made uncontrollable: the first of the party controllable and alive
         // (the hero), not the dead.
         call(&mut w, hero, SET_CONTROLLABLE, &[O(a), I(0)]);

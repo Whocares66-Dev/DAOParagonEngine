@@ -143,7 +143,7 @@ fn scene() -> Scene {
     for o in [hero, chest] {
         world.script_state_mut(o).unwrap().script = "counts_swords".into();
     }
-    if let Some(h) = world.get_mut(chest).unwrap().placeable.as_mut() {
+    if let Some(h) = world.placeable_mut(chest) {
         h.container.cannot_add_items = true;
     }
     let mut b = Bench::over(world, area, Tables);
@@ -177,7 +177,7 @@ impl Scene {
     fn corpse_and_bag(&mut self) -> (u32, u32) {
         let module = self.b.w.module();
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
-        if let Some(h) = self.b.w.get_mut(self.chest).unwrap().placeable.as_mut() {
+        if let Some(h) = self.b.w.placeable_mut(self.chest) {
             h.container.lootable_object = Some(corpse);
         }
         (corpse, self.chest)
@@ -186,9 +186,7 @@ impl Scene {
     /// A corpse and the chest as its body bag linked both ways, the corpse dead as `dead` says.
     fn corpse_with_bag(&mut self, dead: bool) -> (u32, u32) {
         let (corpse, bag) = self.corpse_and_bag();
-        crate::test_support::creature_data_mut(self.b.w.get_mut(corpse).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        self.b.w.creature_data_mut(corpse).corpse.body_bag = Some(bag);
         self.b.w.set_dead_for_test(corpse, dead);
         (corpse, bag)
     }
@@ -198,20 +196,17 @@ impl Scene {
         let module = self.b.w.module();
         let corpse = self.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = self.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
-        let o = self.b.w.get_mut(bag).unwrap();
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = self.b.w.placeable_mut(bag) {
             h.container.lootable_object = Some(corpse);
         }
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = self.b.w.placeable_mut(bag) {
             h.container.cannot_add_items = true;
         }
         let appearance = if coin { COIN_BAG_APPEARANCE } else { OTHER_APPEARANCE };
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = self.b.w.placeable_mut(bag) {
             h.container.body_bag_appearance = appearance;
         }
-        crate::test_support::creature_data_mut(self.b.w.get_mut(corpse).unwrap())
-            .corpse
-            .body_bag = Some(bag);
+        self.b.w.creature_data_mut(corpse).corpse.body_bag = Some(bag);
         (corpse, bag)
     }
 
@@ -225,7 +220,7 @@ impl Scene {
             Some(set) => c.weapon_sets.insert((set, slot), item),
             None => c.equipped.insert(slot, item),
         };
-        self.b.w.get_mut(item).unwrap().item.as_mut().unwrap().owner = corpse;
+        self.b.w.item_mut(item).unwrap().owner = corpse;
         item
     }
 
@@ -634,7 +629,7 @@ fn a_fill_destroys_every_sets_made_ammunition_first() {
     let active = s.wear(corpse, "arrows", SLOT_RANGEDAMMO, None);
     let other = s.wear(corpse, "arrows", SLOT_RANGEDAMMO, Some(1));
     for ammo in [active, other] {
-        s.b.w.get_mut(ammo).unwrap().item.as_mut().unwrap().made = true;
+        s.b.w.item_mut(ammo).unwrap().made = true;
     }
     s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     assert!(s.b.w.get(active).is_none() && s.b.w.get(other).is_none());
@@ -650,12 +645,12 @@ fn a_fill_moves_every_droppable_item_into_the_bag() {
     let (corpse, bag) = s.corpse_and_bag();
     let (a, kept) = (s.give(corpse, "sword", 1), s.give(corpse, "sword", 1));
     let (b, c) = (s.give(corpse, "arrows", 5), s.give(corpse, "sword", 1));
-    s.b.w.get_mut(kept).unwrap().item.as_mut().unwrap().droppable = false;
+    s.b.w.item_mut(kept).unwrap().droppable = false;
     let copper = s.give(corpse, COPPER_ITEM, 40);
     let worn = s.wear(corpse, "sword", SLOT_MAIN, None);
     let other_set = s.wear(corpse, "arrows", SLOT_RANGEDAMMO, Some(1));
     let kept_on = s.wear(corpse, "sword", SLOT_MAIN, Some(1));
-    s.b.w.get_mut(kept_on).unwrap().item.as_mut().unwrap().droppable = false;
+    s.b.w.item_mut(kept_on).unwrap().droppable = false;
     s.b.with_printed(|f| fill_body_bag(&mut f.game, bag));
     let held = s.b.w.backpack(bag).to_vec();
     assert!(
@@ -728,7 +723,7 @@ fn a_fill_moves_the_creatures_money_in_as_copper() {
         assert_eq!(stacks, copper.into_iter().collect::<Vec<_>>(), "{case}");
         assert_eq!(s.b.w.money(corpse), purse, "{case}");
         if let Some(&item) = held.first() {
-            let data = s.b.w.get(item).unwrap().item.as_ref().unwrap();
+            let data = s.b.w.item(item).unwrap();
             assert_eq!(
                 (data.droppable, data.owner),
                 (false, bag),
@@ -850,7 +845,7 @@ fn an_emptied_body_bag_is_made_not_interactive() {
         let (hero, bag) = (s.hero, s.chest);
         if bag_of_a_corpse {
             s.corpse_and_bag();
-        } else if !left && let Some(h) = s.b.w.get_mut(bag).unwrap().placeable.as_mut() {
+        } else if !left && let Some(h) = s.b.w.placeable_mut(bag) {
             h.container.cannot_add_items = false;
         }
         if left || take_all {
@@ -903,15 +898,14 @@ fn an_emptied_coin_bag_is_destroyed() {
         let module = s.b.w.module();
         let corpse = s.b.w.add(ObjectType::Creature, "dead", "dead", module, Vec3::ZERO);
         let bag = s.b.w.add(ObjectType::Placeable, "bag", "bag", module, Vec3::ZERO);
-        let o = s.b.w.get_mut(bag).unwrap();
-        if let Some(h) = o.placeable.as_mut() {
+        if let Some(h) = s.b.w.placeable_mut(bag) {
             h.container.cannot_add_items = true;
         }
-        if linked && let Some(h) = o.placeable.as_mut() {
+        if linked && let Some(h) = s.b.w.placeable_mut(bag) {
             h.container.lootable_object = Some(corpse);
         }
         if let Some(a) = appearance
-            && let Some(h) = o.placeable.as_mut()
+            && let Some(h) = s.b.w.placeable_mut(bag)
         {
             h.container.body_bag_appearance = a;
         }
@@ -1013,21 +1007,13 @@ fn an_emptied_body_bags_creature_starts_decaying_if_it_may() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(false);
         if combatant {
-            crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
-                .profile
-                .combatant = 1;
+            s.b.w.creature_data_mut(corpse).profile.combatant = 1;
         }
-        assert!(
-            !crate::test_support::creature_data(s.b.w.get(corpse).unwrap())
-                .decay
-                .delay_set,
-            "{case}"
-        );
+        assert!(!s.b.w.creature_data(corpse).decay.delay_set, "{case}");
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
-        let c = s.b.w.get(corpse).unwrap();
         assert_eq!(
             (
-                crate::test_support::creature_data(c).decay.delay_set,
+                s.b.w.creature_data(corpse).decay.delay_set,
                 i32::from(s.b.w.standing(corpse).unwrap().interaction.interactive)
             ),
             (decays, 0),
@@ -1044,10 +1030,7 @@ fn an_emptied_coin_bags_creature_forgets_it() {
         let mut s = scene();
         let (corpse, bag) = s.emptied_bag(coin);
         s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
-        let link = crate::test_support::creature_data(s.b.w.get(corpse).unwrap())
-            .corpse
-            .body_bag
-            .map(|o| o as i32);
+        let link = s.b.w.creature_data(corpse).corpse.body_bag.map(|o| o as i32);
         assert_eq!(link, (!coin).then_some(bag as i32), "coin {coin}");
     }
 }
@@ -1070,19 +1053,19 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     s.b.w.set_money(corpse, 0);
     let sword = s.give(corpse, "sword", 1);
     assert_eq!(s.lootable(corpse), Some(bag), "a droppable item");
-    s.b.w.get_mut(sword).unwrap().item.as_mut().unwrap().droppable = false;
+    s.b.w.item_mut(sword).unwrap().droppable = false;
     assert_eq!(s.lootable(corpse), None, "an item not droppable is no loot of its own");
     let in_bag = s.give(bag, "sword", 1);
-    s.b.w.get_mut(in_bag).unwrap().item.as_mut().unwrap().droppable = false;
+    s.b.w.item_mut(in_bag).unwrap().droppable = false;
     s.b.w.standing_mut(bag).unwrap().interaction.interactive = false;
     assert_eq!(
         s.lootable(corpse),
         Some(bag),
         "any item in the bag, the bag not interactive"
     );
-    s.b.w.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(1);
+    s.b.w.placeable_mut(bag).unwrap().load(1);
     assert_eq!(s.lootable(corpse), None, "the bag's state offers no action");
-    s.b.w.get_mut(bag).unwrap().placeable.as_mut().unwrap().load(0);
+    s.b.w.placeable_mut(bag).unwrap().load(0);
     assert_eq!(
         lootable_body_bag(&s.b.w, &crate::game::NoTables, corpse),
         None,
@@ -1090,17 +1073,11 @@ fn a_creature_has_a_lootable_body_bag_while_dead_with_loot() {
     );
     assert_eq!(s.lootable(bag), None, "no creature");
     let hero = s.hero;
-    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
-        .corpse
-        .body_bag = Some(hero);
+    s.b.w.creature_data_mut(corpse).corpse.body_bag = Some(hero);
     assert_eq!(s.lootable(corpse), None, "a creature recorded as the bag");
-    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
-        .corpse
-        .body_bag = None;
+    s.b.w.creature_data_mut(corpse).corpse.body_bag = None;
     assert_eq!(s.lootable(corpse), None, "no bag recorded");
-    crate::test_support::creature_data_mut(s.b.w.get_mut(corpse).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    s.b.w.creature_data_mut(corpse).corpse.body_bag = Some(bag);
     s.b.w.destroy(bag);
     assert_eq!(s.lootable(corpse), None, "the bag gone");
     // Through a fill and a take-all: the bag while it holds the loot, none once emptied.
@@ -1199,7 +1176,7 @@ fn plot_copper_plot_recipes_and_copper_outside_the_pool_stay_items() {
         }
         let item = s.give(chest, resref, n);
         if plot {
-            s.b.w.get_mut(item).unwrap().item.as_mut().unwrap().plot = true;
+            s.b.w.item_mut(item).unwrap().plot = true;
         }
         s.b.with_printed(|f| crate::game::items::loot::acquire_all_items(&mut f.game, hero, chest));
         let pack = s.b.w.pack_of(hero);
@@ -1363,7 +1340,7 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
         let mut s = scene();
         let hero = s.hero;
         let first = s.give(hero, "arrows", 1);
-        let data = s.b.w.get_mut(first).unwrap().item.as_mut().unwrap();
+        let data = s.b.w.item_mut(first).unwrap();
         data.stack = entries[0];
         data.props.infinite = infinite;
         let second =
@@ -1376,7 +1353,7 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
         let module = s.b.w.module();
         let holder = s.b.w.add(ObjectType::Placeable, "h", "h", module, Vec3::ZERO);
         let item = s.give(holder, "arrows", 1);
-        s.b.w.get_mut(item).unwrap().item.as_mut().unwrap().stack = arriving;
+        s.b.w.item_mut(item).unwrap().stack = arriving;
         assert_eq!(
             s.b.with_printed(|f| crate::game::items::stacking::merge_onto_stacks(
                 f.game.world,
@@ -1400,34 +1377,34 @@ fn an_arriving_stack_fills_its_like_entries_to_their_size() {
 /// 0x00755AD2; ItemLocation::Add 0x00762240 passing the item's own cell]
 #[test]
 fn an_item_merges_only_onto_its_like() {
-    use crate::world::state::object::Object;
-    type Change = fn(&mut Object);
-    fn data(o: &mut Object) -> &mut crate::game::items::ItemData {
-        o.item.as_mut().unwrap()
+    use crate::world::World;
+    type Change = fn(&mut World, u32);
+    fn data(w: &mut World, o: u32) -> &mut crate::game::items::ItemData {
+        w.item_mut(o).unwrap()
     }
-    fn other_template(o: &mut Object) {
-        o.resref = "other_arrows".into();
+    fn other_template(w: &mut World, o: u32) {
+        w.get_mut(o).unwrap().resref = "other_arrows".into();
     }
-    fn other_case(o: &mut Object) {
-        o.tag = "ARROWS".into();
+    fn other_case(w: &mut World, o: u32) {
+        w.get_mut(o).unwrap().tag = "ARROWS".into();
     }
-    fn other_material(o: &mut Object) {
-        data(o).material = 3;
+    fn other_material(w: &mut World, o: u32) {
+        data(w, o).material = 3;
     }
-    fn other_ability(o: &mut Object) {
-        data(o).ability = 7;
+    fn other_ability(w: &mut World, o: u32) {
+        data(w, o).ability = 7;
     }
-    fn marked(o: &mut Object) {
-        data(o).store_mark = crate::game::store::StoreMark::Bought;
+    fn marked(w: &mut World, o: u32) {
+        data(w, o).store_mark = crate::game::store::StoreMark::Bought;
     }
-    fn damaged(o: &mut Object) {
-        data(o).damaged = true;
+    fn damaged(w: &mut World, o: u32) {
+        data(w, o).damaged = true;
     }
-    fn indestructible(o: &mut Object) {
-        data(o).indestructible = true;
+    fn indestructible(w: &mut World, o: u32) {
+        data(w, o).indestructible = true;
     }
-    fn other_properties(o: &mut Object) {
-        data(o).props.properties = vec![5];
+    fn other_properties(w: &mut World, o: u32) {
+        data(w, o).props.properties = vec![5];
     }
     struct Row {
         case: &'static str,
@@ -1436,7 +1413,7 @@ fn an_item_merges_only_onto_its_like() {
     }
     let row = |case, change, merges| Row { case, change, merges };
     let cases = [
-        row("alike", |_| {}, MERGES),
+        row("alike", |_, _| {}, MERGES),
         row("another template, same tag", other_template, MERGES),
         row("a tag of another case", other_case, APART),
         row("another material", other_material, APART),
@@ -1451,7 +1428,7 @@ fn an_item_merges_only_onto_its_like() {
         let (hero, chest) = (s.hero, s.chest);
         let base = s.give(hero, "arrows", 10);
         let item = s.give(chest, "arrows", 5);
-        change(s.b.w.get_mut(item).unwrap());
+        change(&mut s.b.w, item);
         assert_eq!(
             s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
                 f.game.world,
@@ -1467,7 +1444,7 @@ fn an_item_merges_only_onto_its_like() {
     let mut s = scene();
     let hero = s.hero;
     let own = s.give(hero, "arrows", 1);
-    s.b.w.get_mut(own).unwrap().item.as_mut().unwrap().stack = ARROWS_STACK - 1;
+    s.b.w.item_mut(own).unwrap().stack = ARROWS_STACK - 1;
     assert_eq!(
         s.b.with_printed(|f| crate::game::items::inventory::find_location_for_or_invalid(
             f.game.world,

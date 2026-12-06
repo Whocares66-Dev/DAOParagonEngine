@@ -11,8 +11,8 @@
 use crate::math::ease::sine_ease;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::objects::placeable::Placeable;
 use crate::world::state::activity::Activity;
-use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
 /// The script object state keys of a placeable's RoomIDs (-1 for none).
@@ -62,14 +62,14 @@ pub fn is_room_in_view(state: RoomSeen) -> bool {
 }
 
 /// A placeable's rooms' state (+0x6E4) as its last update stored it: [`NeverSeen`] before its first.
-pub fn room_seen_state(o: &Object) -> RoomSeen {
-    o.placeable.as_ref().map_or(NeverSeen, |h| h.rooms.seen)
+pub fn room_seen_state(placeable: Option<&Placeable>) -> RoomSeen {
+    placeable.map_or(NeverSeen, |h| h.rooms.seen)
 }
 
 /// A placeable's slot 0x1A4 (`IsRoomInView` 0x0074CA70, [`is_room_in_view`]) of the state its update stored
 /// ([`room_seen_state`]).
-pub fn placeable_room_in_view(o: &Object) -> bool {
-    is_room_in_view(room_seen_state(o))
+pub fn placeable_room_in_view(placeable: Option<&Placeable>) -> bool {
+    is_room_in_view(room_seen_state(placeable))
 }
 
 /// A room's darkness once seen before (0xB58750) and the time it takes to fade (0xAFFFAC).
@@ -225,17 +225,17 @@ pub struct Door {
 /// [table + 0x20]`); it blocks while active and its state has BlockVis (0x0074BCC0). `blocks_in(appearance, state)` is that state's
 /// BlockVis, none past the table's last state (the app keeps each (appearance, state)'s from the install).
 pub fn door_of(
-    o: &Object,
+    placeable: Option<&Placeable>,
     activity: &Activity,
     model: &crate::world::state::object::model_state::ModelState,
     mut blocks_in: impl FnMut(i32, i32) -> Option<bool>,
 ) -> Option<Door> {
-    let a = o.placeable.as_ref().map(|h| h.rooms.room_1).unwrap_or(-1);
-    let b = o.placeable.as_ref().map(|h| h.rooms.room_2).unwrap_or(-1);
+    let a = placeable.map(|h| h.rooms.room_1).unwrap_or(-1);
+    let b = placeable.map(|h| h.rooms.room_2).unwrap_or(-1);
     if (a == -1 && b == -1) || a == b || model.appearance <= 0 {
         return None;
     }
-    let state = o.placeable.as_ref().map_or(0, |p| p.state());
+    let state = placeable.map_or(0, |p| p.state());
     let mut registered = false;
     for s in 0.. {
         match blocks_in(model.appearance, s) {
@@ -596,11 +596,11 @@ impl World {
     pub fn register_placeable_door(&mut self, area: u32, placeable: u32, data: &dyn Data) {
         let Some(door) = self
             .get(placeable)
-            .zip(self.activity(placeable))
+            .and(self.activity(placeable))
             .zip(self.model_state(placeable))
-            .and_then(|((o, activity), model)| {
+            .and_then(|(activity, model)| {
                 let count = data.placeable_state_count(model.appearance).unwrap_or(0);
-                door_of(o, activity, model, |appearance, state| {
+                door_of(self.placeable(placeable), activity, model, |appearance, state| {
                     (state < count).then(|| {
                         data.placeable_state(appearance, state).is_some_and(|cells| {
                             crate::world::objects::placeable::StateRow::from_cells(cells).blocks_sight()

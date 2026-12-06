@@ -79,7 +79,7 @@ pub fn worn_items(world: &paragon_core::world::World, creature: u32) -> Vec<Look
         .iter()
         .filter_map(|(slot, id)| {
             let object = world.get(*id)?;
-            let item = object.item.as_ref()?;
+            let item = world.item(*id)?;
             // An item whose template was not read (an add-in's, enciphered) has no base item or variation to draw: it
             // leaves its slot to the bare body, and a helmet that is not there hides no head (ItemData::no_template).
             if item.no_template {
@@ -218,9 +218,10 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
 /// (RebuildAppearanceFromEquipment 0x006C1BF0). None for a creature not bound, which wears everything.
 use paragon_core::animation::character::cut_keeps;
 
-/// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`).
-pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &mut Vec<LookItem>) {
-    if let Some(inventory) = o.creature_data().and_then(|c| c.cut_worn) {
+/// What a creature wears of `equipment` as the cut that bound it has it (`CreatureData::cut_worn`); none for an object
+/// that is no creature (`creature` its creature part).
+pub fn worn_in_cut(creature: Option<&paragon_core::game::combat::CreatureData>, equipment: &mut Vec<LookItem>) {
+    if let Some(inventory) = creature.and_then(|c| c.cut_worn) {
         equipment.retain(|item| cut_keeps(inventory, item.slot));
     }
 }
@@ -231,12 +232,12 @@ pub fn worn_in_cut(o: &paragon_core::world::state::object::Object, equipment: &m
 /// DAOLib dev/CHARGEN.md), and what it has equipped (each slot's item's template); none before a
 /// race is chosen.
 pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
-    let hero = world.get(world.hero())?;
-    let creature = hero.creature_data()?;
+    world.get(world.hero())?;
+    let creature = world.creature(world.hero())?;
     let appearance = world.model_state(world.hero())?.appearance;
     (appearance > 0).then(|| Look {
         appearance,
-        gender: paragon_core::world::creature::appearance::gender(hero),
+        gender: paragon_core::world::creature::appearance::gender(Some(creature)),
         // The save's morph only in the hero's own appearance (core's `build_appearance_model_takes_player_morph`).
         head_morph: made_head()
             .or_else(|| {
@@ -255,7 +256,7 @@ pub fn hero_look(world: &paragon_core::world::World) -> Option<Look> {
         head_rows: [1, 1, 1, 0xFF, 0xFF, 0xFF],
         equipment: {
             let mut equipment = worn_items(world, world.hero());
-            worn_in_cut(hero, &mut equipment);
+            worn_in_cut(Some(creature), &mut equipment);
             equipment
         },
     })
@@ -680,13 +681,16 @@ mod tests {
                 OBJECT_INVALID,
                 paragon_core::math::Vec3::ZERO,
             );
-            world.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate {
-                base_item,
-                variation,
-                material,
-                heraldry,
-                ..ItemTemplate::default()
-            }));
+            world.insert_part(
+                item,
+                ItemData::of(&ItemTemplate {
+                    base_item,
+                    variation,
+                    material,
+                    heraldry,
+                    ..ItemTemplate::default()
+                }),
+            );
             world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
         }
         let worn = worn_items(&world, creature);
@@ -738,7 +742,7 @@ mod tests {
                 ..ItemTemplate::default()
             });
             data.no_template = no_template;
-            world.get_mut(item).unwrap().item = Some(data);
+            world.insert_part(item, data);
             world.holdings_mut(creature).unwrap().equipped.insert(slot, item);
         }
         let worn = worn_items(&world, creature);

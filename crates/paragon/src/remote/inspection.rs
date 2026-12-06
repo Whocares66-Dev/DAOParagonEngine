@@ -93,10 +93,14 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
     if let Some(Value::Object(states)) = param(&params, "state") {
         let script = rules::rules_mut(world);
         for (name, value) in states {
-            let Some(o) = script.get_mut(id) else { break };
+            if script.get(id).is_none() {
+                break;
+            }
             // The combat record's words (combat_state, drawn_main, ...) are its own, written as given.
             if let Some(v) = value.as_i64()
-                && o.creature_data_mut().is_some_and(|c| c.combat.set_word(name, v as i32))
+                && script
+                    .creature_mut(id)
+                    .is_some_and(|c| c.combat.set_word(name, v as i32))
             {
                 continue;
             }
@@ -185,7 +189,7 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
     let mut abilities: Vec<_> = known.iter().copied().collect();
     abilities.sort_unstable();
     // A creature's own fields; an object of another class has none, and answers null for each.
-    let creature = o.creature_data();
+    let creature = script.creature(id);
     // Its records (its standing's and its own), those of where it is, its model's, its activity's and its holdings',
     // each by its name, as their declarations give them.
     let records: Vec<_> = script
@@ -279,10 +283,10 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         "decay": json!({ "deadMs": creature.map(|c| c.decay.dead_ms), "stepped": creature.map(|c| c.decay.stepped), "fade": creature.and_then(|c| c.decay.fade), "destroyAt": paragon_core::world::destroy::due_at(script, o.id), "totalMs": script.decay.total_ms, "limit": paragon_core::game::combat::decay::get_corpse_limit(script.interface.graphics_detail_level) }),
         "maxInventory": script.max_slots(o.id),
         "sharedInventory": script.pack_of(o.id) != o.id,
-        "item": o.item.as_ref().map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
+        "item": script.item(id).map(|i| json!({ "owner": i.owner, "baseItem": i.base_item, "material": i.material, "stack": i.stack })),
         // A placeable's state machine (paragon-core's world/objects/placeable.rs): its state, the action a use is
         // carrying out, whether a transition plays, the trap's detected word.
-        "placeable": o.placeable.as_ref().map(|p| json!({
+        "placeable": script.placeable(id).map(|p| json!({
             "state": p.state(),
             "actionInUse": p.action_in_use(),
             "transitionPlaying": p.transition_playing(),
@@ -366,7 +370,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
     };
     let mut listed = serde_json::Map::new();
     for o in &creatures {
-        let (Some(c), Some(place)) = (o.creature_data(), script.place(o.id)) else {
+        let (Some(c), Some(place)) = (script.creature(o.id), script.place(o.id)) else {
             continue;
         };
         let key = &keys[&o.id];

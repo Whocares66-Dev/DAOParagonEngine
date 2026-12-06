@@ -36,7 +36,7 @@ pub(crate) const HEARTBEAT: i32 = crate::scripting::event_types::heartbeat::KIND
 const PERMANENT: i32 = 3;
 
 /// An area of effect's own values, by the exe's offsets (aoe.md "Layout"; its save 0x007E4C70 writes them).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct AoeData {
     /// Its row of `persistent.gda` (+0x4CC).
     pub row: i32,
@@ -227,12 +227,7 @@ pub(crate) fn listed(world: &World, creature: u32, region: u32) -> bool {
 /// of 0x00682450 reaches it at 0x00682480;
 /// the walk by index at 0x007E5E90, `GetCreaturesInside` 0x007E5E60, called at 0x00672DF9): [`World::mobile_objects`].
 pub(crate) fn creatures_in(world: &World, aoe: u32) -> Vec<u32> {
-    let Some(area) = world
-        .get(aoe)
-        .filter(|o| o.aoe.is_some())
-        .and(world.place(aoe))
-        .map(|o| o.area)
-    else {
+    let Some(area) = world.aoe(aoe).and(world.place(aoe)).map(|o| o.area) else {
         return Vec::new();
     };
     world
@@ -267,7 +262,7 @@ fn enter_withheld(world: &World, creature: u32) -> bool {
 /// while its area is being built from the save tree (the area's +0x234, tested first at 0x00698850:
 /// [`crate::save::marks::SaveMarks::built_from_tree`]): the creature is listed in it all the same, in silence.
 fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Option<EventData> {
-    let o = world.get(region)?;
+    world.get(region)?;
     let place = world.place(region)?;
     if world.save_marks.built_from_tree(place.area) {
         return None;
@@ -276,7 +271,7 @@ fn region_event(world: &World, region: u32, enter: bool, creature: u32) -> Optio
     if events::gated(world, region, kind) {
         return None;
     }
-    let (creator, ability) = match &o.aoe {
+    let (creator, ability) = match world.aoe(region) {
         Some(a) => (a.creator, a.ability),
         None => (creature, 0),
     };
@@ -329,7 +324,7 @@ fn region_candidates(world: &World) -> Vec<u32> {
         .into_iter()
         .filter(|&id| {
             world.get(id).is_some_and(|o| {
-                o.aoe.is_some() || o.kind == ObjectType::Trigger && trigger_outline(world, id).is_some()
+                world.aoe(id).is_some() || o.kind == ObjectType::Trigger && trigger_outline(world, id).is_some()
             })
         })
         .collect()
@@ -353,7 +348,7 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
         .filter(|&id| {
             world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
                 place.area == c_place.area
-                    && match &o.aoe {
+                    && match world.aoe(id) {
                         Some(a) => a.contains(place.position, at),
                         None => {
                             o.kind == ObjectType::Trigger
@@ -384,12 +379,7 @@ pub(crate) fn owned_areas_of_effect(world: &World, creature: u32) -> Vec<u32> {
     let mut owned: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|&id| {
-            world
-                .get(id)
-                .and_then(|o| o.aoe.as_ref())
-                .is_some_and(|a| a.owner == creature)
-        })
+        .filter(|&id| world.aoe(id).is_some_and(|a| a.owner == creature))
         .collect();
     owned.sort_unstable();
     owned
@@ -413,7 +403,7 @@ pub(crate) fn attach_to_object(world: &mut World, aoe: u32, owner: u32) {
     {
         c.regions.push(aoe);
     }
-    if let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+    if let Some(a) = world.aoe_mut(aoe) {
         a.owner = owner; // 0x007E65FD, 0x007E6610, 0x007E661F
     }
 }
@@ -451,7 +441,7 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
         }
     }
     for &region in set.iter().filter(|r| !was.contains(r)) {
-        let Some(aoe) = world.get(region).map(|o| o.aoe.is_some()) else {
+        let Some(aoe) = world.get(region).map(|_| world.aoe(region).is_some()) else {
             continue;
         };
         if !(aoe && enter_withheld(world, creature)) {
@@ -468,13 +458,13 @@ pub fn enter_regions(world: &mut World, creature: u32, set: Vec<u32>) {
 /// else the regions it stands in ([`regions_at`] over the area's script triggers the host gave, `World::triggers`; none
 /// where it is not active or is dead) diffed with its +0xBA8 ([`enter_regions`]), where either is not empty.
 pub fn refresh_trigger_membership(world: &mut World, creature: u32) {
-    let (Some(c), Some(c_place)) = (world.get(creature), world.place(creature)) else {
+    let (Some(_), Some(c_place)) = (world.get(creature), world.place(creature)) else {
         return;
     };
     if world.get(c_place.area).is_none() {
         return;
     }
-    let had = c.creature_data().is_some_and(|c| !c.regions.is_empty());
+    let had = world.creature(creature).is_some_and(|c| !c.regions.is_empty());
     let set = regions_at(world, creature);
     if had || !set.is_empty() {
         enter_regions(world, creature, set);
@@ -546,12 +536,7 @@ pub(crate) fn move_linked_objects(world: &mut World, owner: u32) {
     let mut attached: Vec<u32> = world
         .ids()
         .into_iter()
-        .filter(|&id| {
-            world
-                .get(id)
-                .and_then(|o| o.aoe.as_ref())
-                .is_some_and(|a| a.owner == owner)
-        })
+        .filter(|&id| world.aoe(id).is_some_and(|a| a.owner == owner))
         .collect();
     attached.sort_unstable();
     for aoe in attached {
@@ -615,8 +600,10 @@ pub fn read_fields(world: &mut World, tables: &dyn Data, id: u32, mut saved: Aoe
     let label = tables
         .m2da_string(TABLE_PERSISTENT, "Label", saved.row, "")
         .unwrap_or_default();
-    let Some(o) = world.get_mut(id) else { return };
-    o.aoe = Some(saved);
+    if world.get(id).is_none() {
+        return;
+    }
+    world.insert_part(id, saved);
     world.retag(id, &label);
 }
 
@@ -720,9 +707,7 @@ pub(crate) fn apply_area_of_effect(
     if let Some(o) = world.place_mut(id) {
         o.set_facing(facing);
     }
-    if let Some(o) = world.get_mut(id) {
-        o.aoe = Some(a);
-    }
+    world.insert_part(id, a);
     // The effect's string 0 its event script where it is not empty (0x00651A90: +0x26C, and +0x288 so the save
     // writes it); else none, the constructor's.
     if let Some(s) = e.script.strings().first().filter(|s| !s.is_empty())
@@ -777,9 +762,9 @@ fn destroy_area_of_effect(game: &mut Game<'_>, aoe: u32) {
 fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
     let Some((a, centre)) = game
         .world
-        .get(aoe)
+        .aoe(aoe)
         .zip(game.world.place(aoe))
-        .and_then(|(o, place)| o.aoe.clone().map(|a| (a, place.position)))
+        .map(|(a, place)| (a.clone(), place.position))
     else {
         return;
     };
@@ -810,11 +795,7 @@ fn exit_listed_inside(game: &mut Game<'_>, aoe: u32) {
 /// `World::next_due_event`).
 pub(crate) fn area_of_effect_destroy_event(game: &mut Game<'_>, aoe: u32) {
     let destroyable = game.world.destroyable(aoe);
-    let Some((owner, effect)) = game
-        .world
-        .get(aoe)
-        .and_then(|o| o.aoe.as_ref().map(|a| (a.owner, a.effect)))
-    else {
+    let Some((owner, effect)) = game.world.aoe(aoe).map(|a| (a.owner, a.effect)) else {
         return;
     };
     if effect >= 0 {
@@ -857,7 +838,7 @@ fn remove_from_area(game: &mut Game<'_>, aoe: u32) {
 /// script events off, 0x007A16F0) ends it the same way. Only an area of effect (slot 0xC, 0x007A0564; none for any other
 /// object or an id no object has) is touched.
 pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
-    let Some(a) = world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) else {
+    let Some(a) = world.aoe_mut(aoe) else {
         return;
     };
     a.effect = -1; // 0x007A056C
@@ -872,12 +853,12 @@ pub(crate) fn area_of_effect_effect_ended(world: &mut World, aoe: u32) {
 /// +0x4A4 clear), an area whose grid is not loaded (0x007E62C3), or one counted already (the placement is refused while the
 /// area lists it, 0x007E6100).
 pub(crate) fn count_on_walk_grid(world: &mut World, aoe: u32) {
-    let Some((area, at, a)) = world.get(aoe).zip(world.place(aoe)).and_then(|(o, place)| {
-        o.aoe
-            .as_ref()
-            .filter(|a| a.stationary)
-            .map(|a| (place.area, place.position, a.clone()))
-    }) else {
+    let Some((area, at, a)) = world
+        .aoe(aoe)
+        .zip(world.place(aoe))
+        .filter(|(a, _)| a.stationary)
+        .map(|(a, place)| (place.area, place.position, a.clone()))
+    else {
         return;
     };
     let Some(grid) = world.walk_grid_mut(area) else { return };
@@ -910,9 +891,9 @@ pub(crate) fn count_areas_of_effect_on_walk_grid(world: &mut World, area: u32) {
         .into_iter()
         .filter(|&id| {
             world
-                .get(id)
+                .aoe(id)
                 .zip(world.place(id))
-                .is_some_and(|(o, place)| place.area == area && o.aoe.is_some())
+                .is_some_and(|(_, place)| place.area == area)
         })
         .collect();
     for id in placed {
@@ -938,9 +919,9 @@ const SCAN_MARGIN: f32 = 0.5;
 /// else `MOVAPS XMM0,[EDI]` at 0x007E5981).
 pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3>, centre: Option<Vec3>) {
     let Some((own, radius)) = world
-        .get(aoe)
+        .aoe(aoe)
         .zip(world.place(aoe))
-        .and_then(|(o, place)| o.aoe.as_ref().map(|a| (place.position, a.radius)))
+        .map(|(a, place)| (place.position, a.radius))
     else {
         return;
     };
@@ -979,9 +960,9 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
 /// taken off (0x004E9640) and sent EXIT. All queued.
 fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: Option<Vec3>, centre: Vec3) -> bool {
     let Some((a, own)) = world
-        .get(aoe)
+        .aoe(aoe)
         .zip(world.place(aoe))
-        .and_then(|(o, place)| o.aoe.clone().map(|a| (a, place.position)))
+        .map(|(a, place)| (a.clone(), place.position))
     else {
         return false;
     };
@@ -1037,7 +1018,7 @@ fn area_of_effect_membership(world: &mut World, aoe: u32, creature: u32, from: O
 ///
 /// Whether the update goes on to the effects and the step: not where it destroyed itself, nor where it did not run.
 pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bool {
-    if game.world.update_held(aoe) || game.world.get(aoe).is_none_or(|o| o.aoe.is_none()) {
+    if game.world.update_held(aoe) || game.world.aoe(aoe).is_none() {
         return false;
     }
     // The update's `ObjectTimer` +8 (whole milliseconds: `ObjectTimer::Update` 0x006FA1D0).
@@ -1045,20 +1026,14 @@ pub fn update_area_of_effect(game: &mut Game<'_>, aoe: u32, frame_ms: f32) -> bo
 
     attach_loaded(game.world, aoe);
     place_at_owner(game, aoe);
-    let Some(o) = game.world.get_mut(aoe) else {
-        return false;
-    };
-    let Some(a) = o.aoe.as_mut() else { return false };
+    let Some(a) = game.world.aoe_mut(aoe) else { return false };
     if std::mem::take(&mut a.heartbeat_pending) {
         let e = crate::scripting::event_types::heartbeat::first_update(a.creator, aoe, a.ability);
         if let Err(error) = delivery::run_on_object(game, aoe, e) {
             game.print(format!("area of effect {aoe}: event {HEARTBEAT}: {error}"));
         }
     }
-    let Some(o) = game.world.get_mut(aoe) else {
-        return false;
-    };
-    let Some(a) = o.aoe.as_mut() else { return false };
+    let Some(a) = game.world.aoe_mut(aoe) else { return false };
     // 0x007E4BFE `CMP byte [ESI+0x4BC], 0x2`; 0x007E4C16 `CMP EAX, ECX; JA` (time left above the update's: counted down);
     // else slot 0x198 (`DestroyObject(0)`) and `RET`.
     if a.duration_type == crate::game::effects::DURATION_TEMPORARY {
@@ -1084,11 +1059,7 @@ pub(crate) fn update_areas_of_effect(functions: &mut crate::scripting::commands:
 /// native area-of-effect type. After a load the effects are on their holders and the areas of effect restored
 /// without owners (the new save format keeps none: the load 0x007E5060 reads +0x118 only from `LinkedToObject`).
 fn attach_loaded(world: &mut World, aoe: u32) {
-    if !world
-        .get(aoe)
-        .and_then(|o| o.aoe.as_ref())
-        .is_some_and(|a| a.owner == OBJECT_INVALID)
-    {
+    if !world.aoe(aoe).is_some_and(|a| a.owner == OBJECT_INVALID) {
         return;
     }
     let holder = world.ids().into_iter().find(|&id| {
@@ -1107,13 +1078,7 @@ fn attach_loaded(world: &mut World, aoe: u32) {
 /// area already, else its leaving the old one, [`exit_listed_inside`](crate::game::combat::aoe::exit_listed_inside), and its join, scan and all); the flag
 /// is cleared.
 fn place_at_owner(game: &mut Game<'_>, aoe: u32) {
-    let Some(owner) = game
-        .world
-        .get(aoe)
-        .and_then(|o| o.aoe.as_ref())
-        .filter(|a| a.linked)
-        .map(|a| a.owner)
-    else {
+    let Some(owner) = game.world.aoe(aoe).filter(|a| a.linked).map(|a| a.owner) else {
         return;
     };
     let Some((area, at)) = game
@@ -1125,7 +1090,7 @@ fn place_at_owner(game: &mut Game<'_>, aoe: u32) {
         return;
     };
     join_area(game, aoe, area, at);
-    if let Some(a) = game.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+    if let Some(a) = game.world.aoe_mut(aoe) {
         a.linked = false;
     }
 }
@@ -1148,7 +1113,7 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
     let facing = game.world.place(aoe).map_or(0.0, |o| o.facing());
-    if let Some(a) = game.world.get_mut(aoe).and_then(|o| o.aoe.as_mut()) {
+    if let Some(a) = game.world.aoe_mut(aoe) {
         a.place_corners(at, facing);
     }
     count_on_walk_grid(game.world, aoe);
@@ -1287,19 +1252,27 @@ mod trigger_membership_tests {
     #[test]
     fn deathblow_end_at_its_own_place_refreshes_nothing_0x0069555e() {
         let (mut w, trigger, c) = plate(SAFE);
-        crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-            .regions
-            .clear();
+        w.creature_data_mut(c).regions.clear();
         w.deathblow_ends.push(c);
         let place = safe_place();
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&place);
         crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
         assert_eq!(w.place(c).unwrap().position, SAFE);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap()).regions.is_empty(),
-            "no refresh"
-        );
+        assert!(w.creature_data(c).regions.is_empty(), "no refresh");
         assert!(!events(&mut w).iter().any(|e| e.0 == trigger));
+    }
+}
+
+impl World {
+    /// An area of effect's own values (`CCAreaOfEffectObject`'s), the part of the object of id `id`: none for an id
+    /// naming no object and for an object of another kind.
+    pub fn aoe(&self, id: u32) -> Option<&AoeData> {
+        self.part(id)
+    }
+
+    /// [`World::aoe`], to change it: the part is marked changed, not the object.
+    pub fn aoe_mut(&mut self, id: u32) -> Option<&mut AoeData> {
+        self.part_mut(id)
     }
 }

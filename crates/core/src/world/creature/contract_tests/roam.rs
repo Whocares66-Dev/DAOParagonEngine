@@ -40,7 +40,7 @@ fn set_roam_radius(w: &mut World, o: u32, r: f32) -> Vec<Value> {
 
 /// The roam radius a creature holds (+0xCE0), which its roam reads.
 fn roam_radius(w: &World, o: u32) -> f32 {
-    w.get(o).unwrap().roam_radius
+    w.creature(o).unwrap().roam_radius
 }
 
 /// When a script asks a creature's roam location, the creature shall immediately answer its roam position, in its own
@@ -119,7 +119,7 @@ fn a_roam_location_set_on_no_creature_is_stored_nowhere() {
     ] {
         let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));
         assert!(set_roam_location(&mut w, o, l).is_empty(), "{case}");
-        assert!(w.get(o).unwrap().roam.is_none(), "{case}");
+        assert!(w.creature(o).unwrap().roam.is_none(), "{case}");
     }
     for (case, o) in [("a destroyed creature", gone), ("no object", OBJECT_INVALID)] {
         let l = location_at(&mut w, area, Vec3::new(4.0, 5.0, 6.0));

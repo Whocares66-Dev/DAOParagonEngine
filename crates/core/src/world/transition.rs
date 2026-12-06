@@ -527,10 +527,12 @@ pub fn game_mode_loading_worker_hero_place(
         h.orientation = table_turn; // CALL 0x00694CE0 at 0x006C6830
     }
     // `CCPlayer::WriteToSave` (CALL at 0x006C6841): the record's place and quaternion, read while the hero stands there.
-    let written = world
-        .get(hero)
-        .zip(world.place(hero))
-        .map(|(h, h_place)| (h_place.position.to_array(), h_place.saved_rotation(h).to_array()));
+    let written = world.get(hero).zip(world.place(hero)).map(|(h, h_place)| {
+        (
+            h_place.position.to_array(),
+            h_place.saved_rotation(h, world.placeable(hero)).to_array(),
+        )
+    });
     placement::set_position(world, tables, hero, place, false); // CALL 0x00695540 at 0x006C684F
     if let Some(h) = world.place_mut(hero) {
         h.orientation = turn; // CALL 0x00694CE0 at 0x006C685E

@@ -156,7 +156,7 @@ mod destroy_object_tests {
         let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate::default());
         data.owner = chest;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         w.holdings_mut(chest).unwrap().inventory.push(item);
         (chest, item)
     }
@@ -164,7 +164,7 @@ mod destroy_object_tests {
     /// Whether the chest still holds the item, by both ends: the chest's list and the item's owner.
     fn held(w: &World, chest: u32, item: u32) -> bool {
         let listed = w.holdings(chest).unwrap().inventory.contains(&item);
-        let owned = w.get(item).unwrap().item.as_ref().unwrap().owner == chest;
+        let owned = w.item(item).unwrap().owner == chest;
         assert_eq!(listed, owned);
         listed
     }
@@ -216,8 +216,8 @@ mod destroy_object_tests {
         w.destroy_due();
         assert!(w.get(item).is_none());
         assert!(!w.holdings(chest).unwrap().inventory.contains(&item));
-        let x = w.get(kept).expect("not destroyable: kept");
-        assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
+        w.get(kept).expect("not destroyable: kept");
+        assert_eq!(w.item(kept).unwrap().owner, OBJECT_INVALID);
         assert!(!w.holdings(kept_chest).unwrap().inventory.contains(&kept));
     }
 
@@ -230,15 +230,15 @@ mod destroy_object_tests {
         let item = w.add(ObjectType::Item, "blade", "blade", area, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate::default());
         data.owner = c;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         w.holdings_mut(c)
             .unwrap()
             .equipped
             .insert(crate::game::items::SLOT_MAIN, item);
         destroy_object(&mut w, item, 0);
         assert!(w.holdings(c).unwrap().equipped.is_empty(), "00752ca7: off its wearer");
-        let x = w.get(item).expect("not destroyed before its event");
-        assert_eq!(x.item.as_ref().unwrap().owner, OBJECT_INVALID);
+        w.get(item).expect("not destroyed before its event");
+        assert_eq!(w.item(item).unwrap().owner, OBJECT_INVALID);
         assert!(w.activity(item).unwrap().destroy_pending);
         assert_eq!(destroys_queued(&w, item), 1);
     }
@@ -250,7 +250,7 @@ mod destroy_object_tests {
         let (mut w, area) = world();
         w.clock_mut().now = 4.0;
         let item = w.add(ObjectType::Item, "gem", "gem", area, Vec3::ZERO);
-        w.get_mut(item).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+        w.insert_part(item, ItemData::of(&ItemTemplate::default()));
         destroy_object(&mut w, item, 0);
         assert!(w.activity(item).expect("there until its event").destroy_pending);
         assert_eq!(destroys_queued(&w, item), 1);
@@ -266,7 +266,7 @@ mod destroy_object_tests {
     fn destroy_queued_by_an_items_last_use_is_delivered_in_the_same_drain() {
         let (mut w, area) = world();
         let (chest, item) = chest_with_item(&mut w, area);
-        w.get_mut(item).unwrap().item.as_mut().unwrap().stack = 1;
+        w.item_mut(item).unwrap().stack = 1;
         let now = w.world_ms();
         assert!(w.restore_plain_event(0x10, item, item, now));
         // The whole drain: what it hands on (the chest's INVENTORY_REMOVED) is the holder's, not this rule's, and the

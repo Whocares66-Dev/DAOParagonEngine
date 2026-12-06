@@ -10,12 +10,7 @@ impl Functions<'_> {
         // GetAOEFlags (0x00668A20, the AOE cast's block at 0x00668CA7, aoe.md): the area of effect's +0x4DC;
         // 0 for anything else.
         let (o, _, _) = Self::pop_object_property(m, args)?;
-        let flags = self
-            .game
-            .world
-            .get(o)
-            .and_then(|o| o.aoe.as_ref())
-            .map_or(0, |a| a.flags);
+        let flags = self.game.world.aoe(o).map_or(0, |a| a.flags);
         m.push(Value::Int(flags));
         Ok(())
     }
@@ -23,7 +18,7 @@ impl Functions<'_> {
     pub(crate) fn set_aoe_flags(&mut self, m: &mut Machine, args: u8) -> Result<(), String> {
         // SetAOEFlags (0x0066BE50, at 0x0066C0EE): the int whole into +0x4DC; nothing for anything else.
         let (o, flags) = Self::pop_object_property_value(m, args)?;
-        if let Some(a) = self.game.world.get_mut(o).and_then(|o| o.aoe.as_mut()) {
+        if let Some(a) = self.game.world.aoe_mut(o) {
             a.flags = flags;
         }
         Ok(())
@@ -70,10 +65,10 @@ mod tests {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         let aoe = w.add(ObjectType::AreaOfEffect, "e", "e", area, Vec3::ZERO);
-        w.get_mut(aoe).unwrap().aoe = Some(AoeData::default());
+        w.insert_part(aoe, AoeData::default());
         crate::test_support::call(&mut w, c, SET_AOE_FLAGS, &[Value::Object(aoe), Value::Int(0x1234)]);
-        assert_eq!(w.get(aoe).unwrap().aoe.as_ref().unwrap().flags, 0x1234);
+        assert_eq!(w.aoe(aoe).unwrap().flags, 0x1234);
         assert!(crate::test_support::call(&mut w, c, SET_AOE_FLAGS, &[Value::Object(c), Value::Int(3)]).is_empty());
-        assert!(w.get(c).unwrap().aoe.is_none());
+        assert!(w.aoe(c).is_none());
     }
 }

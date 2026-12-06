@@ -253,9 +253,7 @@ fn a_long_move_is_snapped_to_the_ground() {
         let mut w = World::default();
         let c = in_area(&mut w, Vec3::new(5.0, 0.0, 0.0));
         if m.ghost {
-            crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-                .controller
-                .ghost = 1;
+            w.creature_data_mut(c).controller.ghost = 1;
         }
         w.place_mut(c).unwrap().placement.manual = m.manual;
         if m.loading {

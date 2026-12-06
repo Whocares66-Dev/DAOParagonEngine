@@ -699,8 +699,8 @@ pub fn add_trigger(world: &mut World, area_object: u32, t: TriggerObject, vars: 
     if let Some(a) = world.activity_mut(id) {
         a.active = t.active;
     }
-    if let Some(o) = world.get_mut(id) {
-        o.trigger = Some(crate::world::objects::trigger::Trigger::made(t.class));
+    if world.get(id).is_some() {
+        world.insert_part(id, crate::world::objects::trigger::Trigger::made(t.class));
     }
     if let Some(s) = world.script_state_mut(id) {
         match t.template_locals {
@@ -768,7 +768,7 @@ pub fn add_sound(world: &mut World, area_object: u32, s: SoundObject) -> u32 {
     if let Some(o) = world.place_mut(id) {
         o.load_rotation(s.turn);
     }
-    if let Some(sound) = world.get_mut(id).and_then(|o| o.sound.as_mut()) {
+    if let Some(sound) = world.sound_mut(id) {
         sound.active = s.active;
     }
     id
@@ -1036,11 +1036,10 @@ mod tests {
         let mut f = crate::scripting::delivery::functions(&mut w);
         crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &template);
         crate::world::objects::placeable::saved::read_fields(&mut f.game, p, &instance);
-        let o = w.get(p).unwrap();
         assert_eq!(w.standing(p).unwrap().allegiance.team, 134);
         assert!(!w.standing(p).unwrap().interaction.interactive);
-        assert_eq!(o.placeable.as_ref().map(|h| h.container.treasure_rank), Some(1));
-        assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&30));
+        assert_eq!(w.placeable(p).map(|h| h.container.treasure_rank), Some(1));
+        assert_eq!(w.placeable(p).map(|h| h.lock.pick_lock).as_ref(), Some(&30));
     }
 
     /// `CCPlaceable::LoadFromAreaInstance` (0x0074EFE0): an instance with no TemplateResRef loads no template (the `JZ` at
@@ -1065,9 +1064,8 @@ mod tests {
             },
         );
         w.add_to_area(p);
-        let o = w.get(p).unwrap();
         assert_eq!(w.standing(p).unwrap().allegiance.team, 134);
-        assert_eq!(o.placeable.as_ref().map(|h| h.lock.pick_lock).as_ref(), Some(&20));
+        assert_eq!(w.placeable(p).map(|h| h.lock.pick_lock).as_ref(), Some(&20));
         assert!(w.standing(p).unwrap().protection.plot);
         assert!(kinds_to(&mut w, p).contains(&SPAWN));
     }

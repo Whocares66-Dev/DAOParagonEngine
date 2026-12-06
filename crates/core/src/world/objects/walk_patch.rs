@@ -22,7 +22,8 @@ use crate::ai::pathfinding::placeable_patch::WalkPatch;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::doors::{facing_direction, patch_index};
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::objects::placeable::Placeable;
+use crate::world::state::object::ObjectType;
 use std::sync::Arc;
 
 /// What the install says of a placeable type for the walk grid, read with the grid by the host.
@@ -61,8 +62,8 @@ fn mask_lets_stamp(mask: Option<u32>) -> bool {
 
 /// Whether a placeable is dead for its walk patch: health (+0x66C) below 1. The constructor's health is 0 (`InitFields`
 /// 0x0074EEC4) until the template's or the instance's replaces it.
-fn dead(o: &Object) -> bool {
-    o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0) < 1
+fn dead(p: &Placeable) -> bool {
+    p.durability.health < 1
 }
 
 impl World {
@@ -78,16 +79,16 @@ impl World {
         if self.is_waiting(placeable) {
             return;
         }
-        let (Some(o), Some(place), Some(model)) =
+        let (Some(_), Some(place), Some(model)) =
             (self.get(placeable), self.place(placeable), self.model_state(placeable))
         else {
             return;
         };
-        let Some(p) = o.placeable.as_ref() else { return };
+        let Some(p) = self.placeable(placeable) else { return };
         if !types.is_door(model.appearance) && !mask_lets_stamp(p.collision_mask()) {
             return;
         }
-        if dead(o) && types.removed_when_dead(model.appearance) {
+        if dead(p) && types.removed_when_dead(model.appearance) {
             return;
         }
         let Some(patch) = state_patch(types.as_ref(), model.appearance, state) else {
@@ -106,11 +107,7 @@ impl World {
 
     /// The patch of the state the placeable is in now, applied: what its entry, its activation and its removal write.
     pub(crate) fn apply_current_walk_patch(&mut self, placeable: u32, write: PatchWrite) {
-        let Some(state) = self
-            .get(placeable)
-            .and_then(|o| o.placeable.as_ref())
-            .map(|p| p.state())
-        else {
+        let Some(state) = self.placeable(placeable).map(|p| p.state()) else {
             return;
         };
         self.apply_walk_patch(placeable, state, write);
@@ -136,12 +133,12 @@ impl World {
     /// the health is asked: a trap on a model that never stamps its kinds is counted all the same.
     pub(crate) fn count_trap_patch(&mut self, placeable: u32, write: PatchWrite) {
         let Some(types) = self.walk_grids.types() else { return };
-        let (Some(o), Some(place), Some(model)) =
+        let (Some(_), Some(place), Some(model)) =
             (self.get(placeable), self.place(placeable), self.model_state(placeable))
         else {
             return;
         };
-        let Some(p) = o.placeable.as_ref() else { return };
+        let Some(p) = self.placeable(placeable) else { return };
         let Some(patch) = state_patch(types.as_ref(), model.appearance, p.state()) else {
             return;
         };
@@ -160,7 +157,7 @@ impl World {
     /// forced; else the flag (+0x5EC) stored, then any value but 0 counts the trap's patch and 0 takes the count off. The
     /// glow is drawn from the flag. A flag changed from one value other than 0 to another counts again.
     pub(crate) fn for_script_set_trap_detected(&mut self, placeable: u32, detected: i32, force: bool) {
-        let Some(p) = self.get_mut(placeable).and_then(|o| o.placeable.as_mut()) else {
+        let Some(p) = self.placeable_mut(placeable) else {
             return;
         };
         if !p.set_trap_detected(detected) && !force {
@@ -188,10 +185,7 @@ impl World {
         });
         for id in placeables {
             self.placeable_entered(id);
-            let detected = self
-                .get(id)
-                .and_then(|o| o.placeable.as_ref())
-                .map_or(0, |p| p.trap_detected());
+            let detected = self.placeable(id).map_or(0, |p| p.trap_detected());
             self.for_script_set_trap_detected(id, detected, true);
         }
     }
@@ -205,8 +199,7 @@ impl Functions<'_> {
         let Some(appearance) = self
             .game
             .world
-            .get(o)
-            .filter(|p| p.placeable.is_some())
+            .placeable(o)
             .and(self.game.world.model_state(o))
             .map(|m| m.appearance)
         else {
@@ -218,8 +211,7 @@ impl Functions<'_> {
         let first = self
             .game
             .world
-            .get_mut(o)
-            .and_then(|p| p.placeable.as_mut())
+            .placeable_mut(o)
             .is_some_and(|p| p.take_collision_mask(mask));
         if first {
             self.game.world.apply_current_walk_patch(o, PatchWrite::Stamp);
@@ -233,8 +225,7 @@ impl Functions<'_> {
         let Some(appearance) = self
             .game
             .world
-            .get(o)
-            .filter(|p| p.placeable.is_some())
+            .placeable(o)
             .and(self.game.world.model_state(o))
             .map(|m| m.appearance)
         else {

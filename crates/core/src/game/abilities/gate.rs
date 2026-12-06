@@ -83,7 +83,7 @@ fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> 
     let Some(item) = item_abilities::instance_of(game.world, creature, ability, tag).map(|i| i.item) else {
         return false;
     };
-    if game.world.get(item).is_none_or(|o| o.item.is_none()) {
+    if game.world.item(item).is_none() {
         return false;
     }
     can_use::can_use_item(game, creature, item)
@@ -115,13 +115,13 @@ pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str
         }
     }
     let world = &*game.world;
-    let (Some(o), Some(properties), Some(abilities)) =
+    let (Some(_), Some(properties), Some(abilities)) =
         (world.get(caster), world.properties(caster), world.abilities(caster))
     else {
         return Err(no(FAILED, None, "the caster is gone".into()));
     };
     // The stats asked are a creature's (`CCCreatureStats`): its callers have the creature's.
-    let Some(c) = o.creature_data() else {
+    let Some(c) = world.creature(caster) else {
         return Err(no(FAILED, None, "the caster is not a creature".into()));
     };
     if c.modal.contains(&ability) {

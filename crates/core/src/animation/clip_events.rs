@@ -454,9 +454,7 @@ mod tests {
         let mut s = Stage::new();
         let (killer, victim) = (shown_creature(&mut s), shown_creature(&mut s));
         let wield = |s: &mut Stage, c: u32, set: WeaponSet| {
-            crate::test_support::creature_data_mut(s.w.get_mut(c).unwrap())
-                .combat
-                .set_weapon_set(set);
+            s.w.creature_data_mut(c).combat.set_weapon_set(set);
         };
         wield(&mut s, killer, WeaponSet::TwoHanded);
         wield(&mut s, victim, WeaponSet::None);
@@ -625,9 +623,8 @@ mod tests {
         s.raise(c, DECAPITATE, "");
         s.raise(c, CONTROLLER_ON, "");
         s.frame(FRAME_MS);
-        let o = s.w.get(c).unwrap();
-        assert!(crate::test_support::creature_data(o).decapitated);
+        assert!(s.w.creature_data(c).decapitated);
         assert!(s.heard.order.contains(&"head"));
-        assert_eq!(crate::ai::movement::interaction_count(o), 1);
+        assert_eq!(crate::ai::movement::interaction_count(&s.w, c), 1);
     }
 }

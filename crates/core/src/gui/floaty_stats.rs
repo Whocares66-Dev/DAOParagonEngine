@@ -412,9 +412,7 @@ mod tests {
         let n = stats_floaty_numbers(&world, id, false, false);
         assert_eq!((n.current, n.total), (40, 50));
         assert_eq!(n.rank, 0);
-        crate::test_support::creature_data_mut(world.get_mut(id).unwrap())
-            .profile
-            .rank = 3;
+        world.creature_data_mut(id).profile.rank = 3;
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 3, "+0x4B0");
         let mut rows = crate::world::properties::definitions::Rows::new();
         rows.insert(
@@ -448,9 +446,7 @@ mod tests {
         ));
         assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
         world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, false);
-        crate::test_support::creature_data_mut(world.get_mut(id).unwrap())
-            .hostility
-            .is_hostile = true;
+        world.creature_data_mut(id).hostility.is_hostile = true;
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,
             STATS_NAME_AND_HEALTH + STATS_HOSTILE
@@ -476,10 +472,10 @@ mod tests {
         let mut world = World::default();
         let id = creature(&mut world);
         assert_eq!(stats_floaty_numbers(&world, id, false, false).rank, 0);
-        let o = world.get_mut(id).unwrap();
-        crate::test_support::creature_data_mut(o).profile.rank = 4;
-        crate::test_support::creature_data_mut(o).hostility.is_hostile = true;
-        crate::test_support::creature_data_mut(o)
+        world.creature_data_mut(id).profile.rank = 4;
+        world.creature_data_mut(id).hostility.is_hostile = true;
+        world
+            .creature_data_mut(id)
             .combat
             .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         let n = stats_floaty_numbers(&world, id, false, true);

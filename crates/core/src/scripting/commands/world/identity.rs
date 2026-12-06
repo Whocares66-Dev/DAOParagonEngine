@@ -109,9 +109,7 @@ impl Functions<'_> {
                 crate::world::properties::TOTAL,
             )
             .map_or(0, |v| v as i32),
-            Some(ObjectType::Placeable) => self.game.world.get(o).map_or(0, |o| {
-                o.placeable.as_ref().map(|h| h.durability.max_health).unwrap_or(0)
-            }),
+            Some(ObjectType::Placeable) => self.game.world.placeable(o).map_or(0, |h| h.durability.max_health),
             _ => -1,
         };
         m.push(Value::Int(v));

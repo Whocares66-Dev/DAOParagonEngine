@@ -269,7 +269,7 @@ pub fn write_hero_stats_xml(
     let hero = world.hero();
     let h = world.get(hero)?;
     let abilities = world.abilities(hero)?;
-    let hc = h.creature_data()?;
+    let hc = world.creature(hero)?;
     // `LocString::GetText` (0x004D1EB0): the talk table's text of a name's string reference.
     let text = |o: &Object| {
         let strref = o.name.strref.filter(|&id| id >= 0);
@@ -304,7 +304,7 @@ pub fn write_hero_stats_xml(
     root.set_attribute("Avatar", format!("{folder}{AVATAR_SUFFIX}"));
     root.set_attribute("Race", hc.identity.race);
     root.set_attribute("Class", value(CLASS, BASE));
-    root.set_attribute("Gender", crate::world::creature::appearance::gender(h) as u8);
+    root.set_attribute("Gender", crate::world::creature::appearance::gender(Some(hc)) as u8);
     root.set_attribute("Area", area);
     root.set_attribute("Origin", value(BACKGROUND, BASE));
     root.set_attribute("SoundSet", hc.voice.sound_set.as_str());
@@ -386,7 +386,7 @@ pub fn write_hero_stats_xml(
             e.set_attribute("Set", set);
         }
         e.set_attribute("ResRef", &o.tag);
-        let stack = o.item.as_ref().map_or(0, |i| i.stack);
+        let stack = world.item(item).map_or(0, |i| i.stack);
         if stack > 1 {
             e.set_attribute("StackSize", stack);
         }
@@ -489,7 +489,7 @@ mod tests {
             properties: properties.to_vec(),
             ..ItemTemplate::default()
         });
-        w.get_mut(i).unwrap().item = Some(data);
+        w.insert_part(i, data);
         i
     }
 
@@ -515,7 +515,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         w.get_mut(hero).unwrap().kind = ObjectType::Placeable;
-        w.get_mut(hero).unwrap().creature = None;
+        w.remove_part::<crate::game::combat::CreatureData>(hero);
         assert_eq!(written(&mut w, &Fixture::default(), "Ana"), None);
     }
 
@@ -623,10 +623,9 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         {
-            let h = w.get_mut(hero).unwrap();
-            crate::test_support::creature_data_mut(h).identity.race = 3;
-            crate::test_support::creature_data_mut(h).identity.gender = 2;
-            crate::test_support::creature_data_mut(h).voice.sound_set = "ss_pc_fhuman_wise".to_owned();
+            w.creature_data_mut(hero).identity.race = 3;
+            w.creature_data_mut(hero).identity.gender = 2;
+            w.creature_data_mut(hero).voice.sound_set = "ss_pc_fhuman_wise".to_owned();
         }
         set(&mut w, CLASS, BASE, 2.9);
         set(&mut w, BACKGROUND, BASE, 4.2);
@@ -722,7 +721,7 @@ mod tests {
     fn write_hero_stats_xml_0x007b8ed0_writes_the_portraits_backdrop_as_the_tint() {
         let mut w = World::default();
         let hero = w.hero();
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap()).portrait_background = Some(3.9);
+        w.creature_data_mut(hero).portrait_background = Some(3.9);
         assert_eq!(player(&mut w, &Fixture::default()).attribute("Tint"), Some("3"));
     }
 
@@ -813,9 +812,7 @@ mod tests {
             h.weapon_sets.insert((1, SLOT_MAIN), set1);
             h.weapon_sets.insert((0, SLOT_OFFHAND), set0);
             h.equipped.insert(5, worn);
-            crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-                .gear
-                .active_weapon_set = 1;
+            w.creature_data_mut(hero).gear.active_weapon_set = 1;
         }
         let root = player(&mut w, &Fixture::default());
         let equipped = root.child("EquippedItems").unwrap();
@@ -842,9 +839,7 @@ mod tests {
                 h.equipped.insert(SLOT_RANGEDAMMO, arrows);
                 h.equipped.insert(3, armour);
                 h.weapon_sets.insert((1 - active, SLOT_OFFHAND), bow);
-                crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-                    .gear
-                    .active_weapon_set = active;
+                w.creature_data_mut(hero).gear.active_weapon_set = active;
             }
             let root = player(&mut w, &Fixture::default());
             let equipped = root.child("EquippedItems").unwrap();
@@ -918,7 +913,7 @@ mod tests {
         let hero = w.hero();
         let rune = item(&mut w, "rune", 1, &[(5, 3), (9, 1)]);
         let sword = item(&mut w, "sword", 1, &[(5, 2)]);
-        w.get_mut(sword).unwrap().item.as_mut().unwrap().runes = vec![rune];
+        w.item_mut(sword).unwrap().runes = vec![rune];
         let plain = item(&mut w, "plain", 1, &[]);
         {
             let h = w.holdings_mut(hero).unwrap();

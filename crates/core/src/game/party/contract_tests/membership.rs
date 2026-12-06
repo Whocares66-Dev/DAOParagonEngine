@@ -768,13 +768,9 @@ fn set_party_leader_makes_the_leader_and_moves_it_to_the_head_once() {
 fn set_party_leader_orders_the_talk_tables_by_the_leaders_gender() {
     let (mut w, hero) = hero_alone();
     let woman = follower(&mut w, "w", ACTIVE);
-    crate::test_support::creature_data_mut(w.get_mut(woman).unwrap())
-        .identity
-        .gender = crate::gui::portrait::GENDER_FEMALE;
+    w.creature_data_mut(woman).identity.gender = crate::gui::portrait::GENDER_FEMALE;
     let man = stranger(&mut w, "m");
-    crate::test_support::creature_data_mut(w.get_mut(man).unwrap())
-        .identity
-        .gender = 1;
+    w.creature_data_mut(man).identity.gender = 1;
     let unset = stranger(&mut w, "u");
     assert_eq!(w.party_state.talk_female, None, "the hero's, until named");
     // (case, how, creature, female after)
@@ -1049,7 +1045,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
     let dog = dogs[1];
     w.model_state_mut(dog).unwrap().unavailable_levels =
         crate::rendering::model_lod_level::forced_unavailable_levels(2);
-    crate::test_support::creature_data_mut(w.get_mut(dog).unwrap())
+    w.creature_data_mut(dog)
         .combat
         .set_state(crate::game::combat::combat_data::CombatState::InCombat);
     let held = ai_level(&w, dog);
@@ -1071,8 +1067,7 @@ fn remove_non_party_follower_takes_a_listed_creature_out() {
             let m = w.model_state_mut(o).unwrap();
             m.lod_class = LOD_CLASS_PARTY;
             m.unavailable_levels = crate::rendering::model_lod_level::forced_unavailable_levels(2);
-            let c = w.get_mut(o).unwrap();
-            crate::test_support::creature_data_mut(c)
+            w.creature_data_mut(o)
                 .combat
                 .set_state(crate::game::combat::combat_data::CombatState::InCombat);
         }
@@ -1231,7 +1226,7 @@ fn a_save_writes_the_pool_the_leader_the_controlled_creature_and_the_options() {
         (second, false, true),
         (old_plot, true, false),
     ] {
-        let data = w.get_mut(id).unwrap().item.as_mut().unwrap();
+        let data = w.item_mut(id).unwrap();
         data.plot = is_plot;
         data.newly_acquired = new;
     }

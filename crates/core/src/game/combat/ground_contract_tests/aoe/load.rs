@@ -233,7 +233,7 @@ fn placing(same_area: bool) -> (World, u32, u32, u32, u32) {
     let owner = creature_at(&mut w, area, 4.0);
     let held = if same_area { area } else { other };
     let aoe = sphere_at(&mut w, held, 0.0, 1.0);
-    let a = w.get_mut(aoe).unwrap().aoe.as_mut().unwrap();
+    let a = w.aoe_mut(aoe).unwrap();
     (a.owner, a.linked, a.heartbeat_pending) = (owner, true, false);
     (w, area, held, owner, aoe)
 }

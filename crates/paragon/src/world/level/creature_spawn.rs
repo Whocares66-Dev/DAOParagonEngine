@@ -250,7 +250,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
             .map(|r| r.appearance);
         (template != Some(appearance)).then(|| daolib_sys::Look {
             appearance,
-            gender: paragon_core::world::creature::appearance::gender(o),
+            gender: paragon_core::world::creature::appearance::gender(world.creature(id)),
             head_morph: String::new(),
             hair_color: 0,
             skin_tint: 0,
@@ -267,7 +267,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
     // what that cut leaves it (`CreatureData::cut_worn`).
     look.or_else(|| {
         let o = world.get(id)?;
-        let worn = o.creature_data().is_some_and(|c| c.cut_worn.is_some());
+        let worn = world.creature(id).is_some_and(|c| c.cut_worn.is_some());
         (world.holdings(id).is_some_and(|h| !h.equipped.is_empty()) || worn)
             .then(|| {
                 let mut look = crate::creature::character::template_look(
@@ -275,7 +275,7 @@ pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u3
                     &o.resref,
                     crate::creature::character::worn_items(world, id),
                 )?;
-                crate::creature::character::worn_in_cut(o, &mut look.equipment);
+                crate::creature::character::worn_in_cut(world.creature(id), &mut look.equipment);
                 Some(look)
             })
             .flatten()

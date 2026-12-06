@@ -25,7 +25,7 @@ use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
 use crate::world::objects::walk_patch::PatchWrite;
-use crate::world::state::object::{Object, ObjectType};
+use crate::world::state::object::ObjectType;
 
 #[cfg(test)]
 pub(crate) mod contract_support;
@@ -34,10 +34,10 @@ pub mod saved;
 #[cfg(test)]
 mod contract_tests;
 
-/// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one
-/// ([`Object::placeable`]), with its template's fields as its records (its lock, trap, container, durability, rooms and
-/// labels).
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The run-time words of a placeable (`CCPlaceable`): its state and what follows it. Only a placeable holds one (a
+/// component of its entity, [`World::placeable`]), with its template's fields as its records (its lock, trap,
+/// container, durability, rooms and labels).
+#[derive(Clone, Debug, Default, PartialEq, bevy_ecs::component::Component)]
 pub struct Placeable {
     /// The row of its state table it is in (+0x658), what GetPlaceableState answers.
     state: i32,
@@ -568,16 +568,16 @@ impl StateRow {
 /// A placeable's row for a state (its current one by default): none where the tables or its type's state table are not at
 /// hand.
 pub(crate) fn state_row(world: &World, data: Option<&dyn Data>, o: u32, state: Option<i32>) -> Option<StateRow> {
-    let p = world.get(o)?;
-    let state = state.unwrap_or_else(|| state_of(p));
+    world.get(o)?;
+    let state = state.unwrap_or_else(|| state_of(world.placeable(o)));
     data?
         .placeable_state(world.model_state(o)?.appearance, state)
         .map(StateRow::from_cells)
 }
 
-/// A placeable's state (+0x658), 0 for any other object.
-pub fn state_of(o: &Object) -> i32 {
-    o.placeable.as_ref().map_or(0, Placeable::state)
+/// A placeable's state (+0x658), of its part ([`World::placeable`]); 0 for any other object.
+pub fn state_of(placeable: Option<&Placeable>) -> i32 {
+    placeable.map_or(0, Placeable::state)
 }
 
 /// `CCPlaceable::GetAction` (slot +0x100, 0x0074C720): the action its current state offers, `index` 0 or 1, 0 with no
@@ -603,8 +603,8 @@ pub(crate) fn removed_when_dead(data: Option<&dyn Data>, appearance: i32) -> boo
 
 /// `CCPlaceable::IsUsableNow` (slot 0x194, 0x00750F90): interactive (an absent byte reads as interactive) and no transition
 /// that does not loop playing.
-pub fn is_usable_now(o: &Object, standing: &crate::world::state::standing::Standing) -> bool {
-    !o.placeable.as_ref().is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(standing)
+pub fn is_usable_now(placeable: Option<&Placeable>, standing: &crate::world::state::standing::Standing) -> bool {
+    !placeable.is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(standing)
 }
 
 /// Whether a placeable's BaseType (+0x638, a byte) is a door's, as `ForScript_SetPlaceableState` (0x0074F9FD) and the
@@ -614,8 +614,8 @@ pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool
     world
         .get(o)
         .filter(|p| p.kind == ObjectType::Placeable)
-        .is_some_and(|p| {
-            p.placeable.as_ref().and_then(|h| h.base_type).map_or_else(
+        .is_some_and(|_| {
+            world.placeable(o).and_then(|h| h.base_type).map_or_else(
                 || is_door(data, world.model_state(o).map_or(0, |m| m.appearance)),
                 |t| t & 0xFF == DOOR_BASE_TYPE,
             )
@@ -628,10 +628,10 @@ pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool
 /// ends.
 pub fn placeable_animation_done(world: &mut World, data: Option<&dyn Data>, o: u32) {
     let appearance = world.model_state(o).map_or(0, |m| m.appearance);
-    let Some(p) = world.get_mut(o).filter(|p| p.kind == ObjectType::Placeable) else {
+    if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;
-    };
-    if let Some(placeable) = p.placeable.as_mut() {
+    }
+    if let Some(placeable) = world.placeable_mut(o) {
         placeable.transition_playing = false;
         // The same event in `OnAnimationEvent` (0x0074C360, case 13): a door's moving word cleared. Only a door's is
         // ever set, so the exe's BaseType test there changes nothing.
@@ -679,11 +679,11 @@ impl Functions<'_> {
         // The state asked is its low 16 bits, unsigned: the compare with the held state is `CMP AX, BP` (0x0074F9ED) and
         // every later use takes the word.
         let state = i32::from(state as u16);
-        let Some(p) = self.game.world.get(o).filter(|p| p.placeable.is_some()) else {
+        let Some(p) = self.game.world.placeable(o) else {
             return;
         };
+        let old = state_of(Some(p));
         let appearance = self.game.world.model_state(o).map_or(0, |m| m.appearance);
-        let old = state_of(p);
         // A host with rows but no count has a table with no rows to clamp against.
         let Some(count) = self
             .game
@@ -698,7 +698,7 @@ impl Functions<'_> {
         // A door is marked moving first of all (0x0074F9FD, 0x0074FA06), whether or not the change plays a clip: an
         // at-once change, or one with no transition clip, leaves it set until some later animation of the door ends.
         if base_type_is_door(self.game.world, self.game.tables, o)
-            && let Some(placeable) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut())
+            && let Some(placeable) = self.game.world.placeable_mut(o)
         {
             placeable.set_door_moving(true);
         }
@@ -717,23 +717,15 @@ impl Functions<'_> {
             (Look::Transition { from: old, to: state }, loops)
         };
         // The area's rooms worked out again where the placeable names a room (0x0074FADB to 0x0074FAF7).
-        let named_room = |p: &crate::world::state::object::Object| {
-            [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
-                .iter()
-                .any(|k| p.field(k).and_then(|v| v.word()).unwrap_or(-1) != -1)
-        };
-        if let Some(area) = self
-            .game
-            .world
-            .get(o)
-            .filter(|p| named_room(p))
-            .and(self.game.world.place(o))
-            .map(|p| p.area)
-        {
+        let world = &*self.game.world;
+        let named_room = [crate::world::rooms::ROOM_1, crate::world::rooms::ROOM_2]
+            .iter()
+            .any(|k| world.object_field(o, k).and_then(|v| v.word()).unwrap_or(-1) != -1);
+        if let Some(area) = world.get(o).filter(|_| named_room).and(world.place(o)).map(|p| p.area) {
             self.game.world.mark_rooms_changed(area);
         }
         let stored = if (0..count).contains(&state) { state } else { 0 };
-        if let Some(placeable) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+        if let Some(placeable) = self.game.world.placeable_mut(o) {
             placeable.change(look, loops, stored);
         }
         self.game.world.apply_walk_patch(o, old, PatchWrite::Lift);
@@ -755,7 +747,7 @@ impl Functions<'_> {
     /// `CCPlaceable::SnapToCurrentState` (0x0074FBC0): the state it is in applied again at once, as a conversation letting
     /// the placeable go does (`Conversation::ReleaseLookAt` 0x007F2800).
     pub(crate) fn snap_to_current_state(&mut self, o: u32) {
-        if let Some(state) = self.game.world.get(o).map(state_of) {
+        if let Some(state) = self.game.world.get(o).map(|_| state_of(self.game.world.placeable(o))) {
             self.for_script_set_placeable_state(o, state, true);
         }
     }
@@ -765,7 +757,7 @@ impl Functions<'_> {
     /// nothing changes when the row has not that action or its result is none. The action in use is cleared in every case.
     pub(crate) fn placeable_action_result(&mut self, o: u32, action: i32, success: bool, variation: bool) {
         let to = state_row(self.game.world, self.game.tables, o, None).and_then(|row| row.result_of(action, variation));
-        if let Some(placeable) = self.game.world.get_mut(o).and_then(|p| p.placeable.as_mut()) {
+        if let Some(placeable) = self.game.world.placeable_mut(o) {
             placeable.action_in_use = 0;
         }
         if let Some(to) = to.filter(|_| success) {
@@ -777,5 +769,18 @@ impl Functions<'_> {
     /// changes, the glow drawn from it, and the trap's patch counted on the walk grid or the count taken off.
     pub(crate) fn set_trap_detected(&mut self, o: u32, detected: i32) {
         self.game.world.for_script_set_trap_detected(o, detected, false);
+    }
+}
+
+impl World {
+    /// A placeable's state machine and records (`CCPlaceable`'s, as `GetPlaceableById` (0x005D5B40) finds them), the
+    /// part of the object of id `id`: none for an id naming no object and for an object of another kind.
+    pub fn placeable(&self, id: u32) -> Option<&Placeable> {
+        self.part(id)
+    }
+
+    /// [`World::placeable`], to change it: the part is marked changed, not the object.
+    pub fn placeable_mut(&mut self, id: u32) -> Option<&mut Placeable> {
+        self.part_mut(id)
     }
 }

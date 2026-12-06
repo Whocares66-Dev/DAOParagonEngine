@@ -43,7 +43,7 @@ impl Functions<'_> {
     /// saved as on).
     pub(crate) fn play_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
+        if let Some(sound) = self.game.world.sound_mut(o) {
             sound.playing = true;
             self.game.world.tell(SoundRequest::StartObject(o));
         }
@@ -55,7 +55,7 @@ impl Functions<'_> {
     /// is (an Active sound stopped this way the sound object's tick may start again: the host's).
     pub(crate) fn stop_sound_object(&mut self, m: &mut Machine) -> Result<(), String> {
         let o = m.pop_object()?;
-        if let Some(sound) = self.game.world.get_mut(o).and_then(|x| x.sound.as_mut()) {
+        if let Some(sound) = self.game.world.sound_mut(o) {
             sound.playing = false;
             self.game.world.tell(SoundRequest::StopObject(o));
         }
@@ -82,7 +82,7 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let active = m.pop_int()? != 0;
         for id in self.in_players_area(ObjectType::Sound, &tag) {
-            let Some(sound) = self.game.world.get_mut(id).and_then(|x| x.sound.as_mut()) else {
+            let Some(sound) = self.game.world.sound_mut(id) else {
                 continue;
             };
             if sound.active == active {
@@ -106,13 +106,7 @@ impl Functions<'_> {
         let tag = m.pop_string()?;
         let state = m.pop_int()?;
         for id in self.in_players_area(ObjectType::Trigger, &tag) {
-            let Some(TriggerClass::MusicVolume(music)) = self
-                .game
-                .world
-                .get_mut(id)
-                .and_then(|x| x.trigger.as_mut())
-                .map(|t| &mut t.class)
-            else {
+            let Some(TriggerClass::MusicVolume(music)) = self.game.world.trigger_mut(id).map(|t| &mut t.class) else {
                 continue;
             };
             music.enter_state = state;
@@ -185,7 +179,7 @@ mod tests {
     /// A sound object of `tag` in `area` with its Active and playing flags.
     fn sound_in(world: &mut World, area: u32, tag: &str, active: bool) -> u32 {
         let o = world.add(ObjectType::Sound, tag, tag, area, Vec3::ZERO);
-        *world.get_mut(o).unwrap().sound.as_mut().unwrap() = crate::world::objects::sound::Sound {
+        *world.sound_mut(o).unwrap() = crate::world::objects::sound::Sound {
             active,
             playing: active,
         };
@@ -194,7 +188,7 @@ mod tests {
 
     /// A sound object's flags, (Active, playing).
     fn flags(world: &World, o: u32) -> (bool, bool) {
-        let s = world.get(o).unwrap().sound.as_ref().expect("a sound object");
+        let s = world.sound(o).expect("a sound object");
         (s.active, s.playing)
     }
 
@@ -326,7 +320,7 @@ mod tests {
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert!(world.told::<SoundRequest>().is_empty());
         for o in others {
-            assert!(world.get(o).unwrap().sound.is_none(), "{o}: no sound object's flags");
+            assert!(world.sound(o).is_none(), "{o}: no sound object's flags");
         }
     }
 
@@ -361,7 +355,7 @@ mod tests {
     fn activate_sound_by_tag_0x0065d0c0_the_same_value_does_nothing() {
         let (mut world, area) = controlled_world();
         let fire = sound_in(&mut world, area, "fire", true);
-        world.get_mut(fire).unwrap().sound.as_mut().unwrap().playing = false;
+        world.sound_mut(fire).unwrap().playing = false;
         run_script(&mut world, activate(1, "fire")).unwrap();
         assert_eq!(
             flags(&world, fire),
@@ -407,13 +401,13 @@ mod tests {
         let o = world.add(ObjectType::Trigger, tag, tag, area, Vec3::ZERO);
         let mut trigger = Trigger::made(crate::world::area::MUSIC_REGION);
         trigger.class = TriggerClass::MusicVolume(MusicVolume { enter_state: state });
-        world.get_mut(o).unwrap().trigger = Some(trigger);
+        world.insert_part(o, trigger);
         o
     }
 
     /// A music-volume trigger's enter state; none for an object of any other class.
     fn enter_state(world: &World, o: u32) -> Option<i32> {
-        match world.get(o).unwrap().trigger.as_ref().map(|t| &t.class) {
+        match world.trigger(o).map(|t| &t.class) {
             Some(TriggerClass::MusicVolume(music)) => Some(music.enter_state),
             _ => None,
         }

@@ -123,7 +123,7 @@ impl<'a> Offers<'a> {
             .iter()
             .copied()
             .filter(|&i| {
-                let ability = self.world.get(i).and_then(|o| o.item.as_ref()).map_or(0, |d| d.ability);
+                let ability = self.world.item(i).map_or(0, |d| d.ability);
                 ability != 0
                     && matches!(
                         (
@@ -361,7 +361,7 @@ mod tests {
             .give(crate::game::abilities::held::AbilityType::Talent, 50);
         let party_pack = w.party();
         let item = w.add(ObjectType::Item, "p", "p", party_pack, Vec3::ZERO);
-        w.get_mut(item).unwrap().item = Some(item_data(party_pack, 60));
+        w.insert_part(item, item_data(party_pack, 60));
         w.holdings_mut(party_pack).unwrap().inventory.push(item);
         let data = tables().int(1, "TargetType", 60, 4).int(1, "ShowInTactics", 60, 1);
         let offers = Offers::new(&w, &data);
@@ -426,7 +426,7 @@ mod tests {
         let pack = w.party();
         let item = |w: &mut crate::world::World, ability| {
             let i = w.add(ObjectType::Item, "i", "i", pack, Vec3::ZERO);
-            w.get_mut(i).unwrap().item = Some(item_data(pack, ability));
+            w.insert_part(i, item_data(pack, ability));
             w.holdings_mut(pack).unwrap().inventory.push(i);
             i
         };

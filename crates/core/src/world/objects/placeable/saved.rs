@@ -56,12 +56,12 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
         return;
     }
     game.world.mark_spawned(id); // spawnHandled = 1
-    if let Some(p) = placeable_mut(game.world, id) {
+    if let Some(p) = game.world.placeable_mut(id) {
         let state = STATE.read_save(s).unwrap_or(p.state());
         p.load(state);
     }
     object::load_from_struct(game, id, s, lists); // CALL 0x0074FE65
-    let Some(p) = placeable_mut(game.world, id) else {
+    let Some(p) = game.world.placeable_mut(id) else {
         return;
     };
     // MaxHealth through SetMaxHealth (slot 0x12C at 0x0074FE96, a plain store 0x00750F70), the current one the default.
@@ -73,14 +73,17 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
     let interactive = game.world.standing(id).is_some_and(|o| o.interaction.interactive);
     let useable = USEABLE.read_save(s).unwrap_or(interactive);
     crate::game::effects::shimmer::set_object_interactive(game, id, useable); // CALL 0x0069BA70 at 0x0074FEEB
-    let bag = placeable_mut(game.world, id).map_or(0, |p| i32::from(p.container.is_body_bag != 0));
+    let bag = game
+        .world
+        .placeable_mut(id)
+        .map_or(0, |p| i32::from(p.container.is_body_bag != 0));
     let bag = BODY_BAG.read_save(s).unwrap_or(bag);
     crate::world::objects::placeables::set_is_body_bag(game.world, id, bag); // CALL 0x0074BD70 at 0x0074FF15
     let world = &mut *game.world;
     if let Some(giver) = PLOT_GIVER.read_save(s) {
         world.set_plot_giver(id, giver);
     }
-    if let Some(p) = placeable_mut(world, id) {
+    if let Some(p) = world.placeable_mut(id) {
         record::read_save(&mut p.container, s); // LootableObjectId, Rank, TreasureCategory, the corpse's appearance
         record::read_save(&mut p.lock, s); // PickLock
         if let Some(detected) = TRAP_DETECTED.read_save(s) {
@@ -100,13 +103,13 @@ pub fn load_from_struct(game: &mut Game<'_>, id: u32, s: &dyn Source, lists: &mu
 /// `CCPlaceable::SaveToStruct` (0x0074D600): a placeable's fields set into a save's struct, each where the struct's
 /// template has it; nothing for an object that is not a placeable.
 pub fn save_to_struct(world: &World, id: u32, s: &mut dyn Sink, lists: &mut dyn SaveLists) {
-    let (Some(o), Some(standing)) = (
+    let (Some(_), Some(standing)) = (
         world.get(id).filter(|o| o.kind == ObjectType::Placeable),
         world.standing(id),
     ) else {
         return;
     };
-    let p = o.placeable.clone().unwrap_or_default();
+    let p = world.placeable(id).cloned().unwrap_or_default();
     object::save_to_struct(world, id, s, lists); // CALL 0x0074D60F
     record::write_save(&p.durability, s); // MaxHealth, Health: GetMaxHealth, GetHealth
     STATE.write_save(s, &p.state());
@@ -157,7 +160,7 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
         return;
     }
     object::read_fields(game.world, id, s); // CALL 0x0069AAD0 at 0x007503C9
-    let Some(p) = placeable_mut(game.world, id) else {
+    let Some(p) = game.world.placeable_mut(id) else {
         return;
     };
     record::read_template(&mut p.lock, s);
@@ -167,7 +170,7 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     record::read_template(&mut p.rooms, s);
     let health = Durability::HEALTH.read_template(s).unwrap_or(p.durability.health);
     through_functions(game, |f| f.set_placeable_current_health(id, health)); // CALL at 0x00750491
-    let Some(p) = placeable_mut(game.world, id) else {
+    let Some(p) = game.world.placeable_mut(id) else {
         return;
     };
     p.durability.max_health = Durability::MAX_HEALTH
@@ -187,9 +190,4 @@ pub fn read_fields(game: &mut Game<'_>, id: u32, s: &dyn Source) {
     if STATIC.read_template(s) == Some(STATIC_MAKES_PLOT) {
         o.protection.plot = true;
     }
-}
-
-/// The placeable's own fields, where `id` is one.
-fn placeable_mut(world: &mut World, id: u32) -> Option<&mut super::Placeable> {
-    world.get_mut(id)?.placeable.as_mut()
 }

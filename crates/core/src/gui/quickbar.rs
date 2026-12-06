@@ -1195,9 +1195,7 @@ mod tests {
 
         /// The hero's active weapon set (`ForScript_SwitchWeaponSet`'s, 0 until switched).
         fn weapon_set(&self) -> i32 {
-            crate::test_support::creature_data(self.w.get(self.hero).unwrap())
-                .gear
-                .active_weapon_set
+            self.w.creature_data(self.hero).gear.active_weapon_set
         }
 
         /// The hero doing a command of `kind`, with `queued` behind it.
@@ -1325,7 +1323,7 @@ mod tests {
         });
         data.ability = POTION;
         data.owner = r.w.pack_of(r.hero);
-        r.w.get_mut(item).unwrap().item = Some(data);
+        r.w.insert_part(item, data);
         let pack = r.w.pack_of(r.hero);
         r.w.holdings_mut(pack).unwrap().inventory.push(item);
         r.set(5, POTION, "Potion", "");
@@ -1507,7 +1505,7 @@ mod tests {
             });
             data.ability = ability;
             data.owner = self.w.pack_of(self.hero);
-            self.w.get_mut(item).unwrap().item = Some(data);
+            self.w.insert_part(item, data);
             let pack = self.w.pack_of(self.hero);
             self.w.holdings_mut(pack).unwrap().inventory.push(item);
             item
@@ -2176,7 +2174,7 @@ mod tests {
                 ..Default::default()
             });
             data.owner = hero;
-            w.get_mut(i).unwrap().item = Some(data);
+            w.insert_part(i, data);
             w.holdings_mut(hero).unwrap().equipped.insert(slot, i);
         }
         {
@@ -2394,9 +2392,7 @@ mod tests {
 
     /// Whether the creature's effects-dirty byte (+0xC3D) is still set: the pool member's state not yet refreshed.
     fn dirty(w: &World, o: u32) -> bool {
-        crate::test_support::creature_data(w.get(o).unwrap())
-            .timers
-            .effects_dirty
+        w.creature_data(o).timers.effects_dirty
     }
 
     /// The money events queued, as (target, creator, ints).
@@ -2451,9 +2447,7 @@ mod tests {
     fn refresh_is_in_party_0x006bd4d0_a_combatant_takes_no_quickbar_step() {
         let (mut w, hero, _, _) = gui_party();
         w.interface.quickbars.insert(hero, Quickbar::default());
-        crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-            .profile
-            .combatant = 1;
+        w.creature_data_mut(hero).profile.combatant = 1;
         w.slice.set_client_pass([(hero, Some(0.1))]);
         update_quickbars_in_client_update(&mut crate::scripting::delivery::functions(&mut w), 0.1);
         assert!(!w.interface.quickbar_cursor.contains_key(&hero));
@@ -2479,9 +2473,7 @@ mod tests {
     fn update_member_gui_stats_0x0062fd60_walks_the_active_party_or_in_camp_the_pool() {
         let (mut w, hero, member, benched) = gui_party();
         for o in [hero, member, benched] {
-            crate::test_support::creature_data_mut(w.get_mut(o).unwrap())
-                .timers
-                .effects_dirty = true;
+            w.creature_data_mut(o).timers.effects_dirty = true;
         }
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(
@@ -2591,24 +2583,14 @@ mod tests {
     #[test]
     fn update_member_gui_stats_0x0062fd60_refreshes_the_pool_state_whatever_the_creatures_update() {
         let (mut w, _, member, _) = gui_party();
-        crate::test_support::creature_data_mut(w.get_mut(member).unwrap())
-            .profile
-            .combatant = 1;
-        crate::test_support::creature_data_mut(w.get_mut(member).unwrap())
-            .timers
-            .effects_dirty = true;
-        crate::test_support::creature_data_mut(w.get_mut(member).unwrap())
-            .gear
-            .can_change_equipment = true;
+        w.creature_data_mut(member).profile.combatant = 1;
+        w.creature_data_mut(member).timers.effects_dirty = true;
+        w.creature_data_mut(member).gear.can_change_equipment = true;
         crate::game::creature_update::refresh_pool_member_state_in_update(&mut w, None, member);
         assert!(dirty(&w, member), "the creature's own update does not get to it");
         update_quickbars(&mut crate::scripting::delivery::functions(&mut w));
         assert!(!dirty(&w, member));
-        assert!(
-            crate::test_support::creature_data(w.get(member).unwrap())
-                .gear
-                .can_change_equipment
-        );
+        assert!(w.creature_data(member).gear.can_change_equipment);
     }
 
     /// `CCParty::UpdateMemberGuiStats` (0x0062FE94, 0x0062FF26-0x0062FF57): a written purse raises EVENT_TYPE_PARTY_MONEY_CHANGED

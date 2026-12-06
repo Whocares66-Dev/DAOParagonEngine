@@ -461,15 +461,16 @@ impl World {
     /// ([`Lifecycle::spawned`](crate::world::state::object::Lifecycle::spawned): +0xC54, +0x6D0, +0x500) is 0 and the
     /// event is not in its disabled set (0x00698490(3), +0x28C); the flag then set to 1 either way (0x006B6C87), before the
     /// object's SetLocation. Any other kind has no such flag and gets none
-    /// ([`Object::lifecycle`](crate::world::state::object::Object::lifecycle)).
+    /// ([`World::lifecycle`]).
     ///
     /// The event's creator and target are not written (the three senders set `type` only; `CScriptEvent`'s constructor
     /// leaves both -1, and `AddEventDeltaTime` 0x0064ACE0 keeps its caller and target in the queue's entry): the script
     /// reads OBJECT_INVALID from GetEventCreator, and from GetEventTarget the object, which the delivery gives an
     /// untargeted event (`CCObject::DeliverEventScript` 0x006985F0).
     pub fn add_to_area(&mut self, object: u32) {
-        let Some(o) = self.get_mut(object) else { return };
-        let Some(lifecycle) = o.lifecycle_mut() else { return };
+        let Some(lifecycle) = self.lifecycle_mut(object) else {
+            return;
+        };
         let first = !std::mem::replace(&mut lifecycle.spawned, true);
         let off = |s: &crate::world::state::script_variables::ScriptState| {
             s.disabled_events.contains(&crate::scripting::events::SPAWN)
@@ -543,7 +544,7 @@ impl World {
     /// 1: `CCTrigger::LoadFromStruct` 0x0079A7E0 among them), so being added to its area sends no SPAWN (DAOLib
     /// dev/LOAD_EVENTS.md "Never resent"). An object of another class has no such flag.
     pub fn mark_spawned(&mut self, object: u32) {
-        if let Some(lifecycle) = self.get_mut(object).and_then(|o| o.lifecycle_mut()) {
+        if let Some(lifecycle) = self.lifecycle_mut(object) {
             lifecycle.spawned = true;
         }
     }
@@ -605,7 +606,10 @@ mod tests {
             let o = w.add(kind, "o", "o", area, Vec3::ZERO);
             let restored = w.add(kind, "r", "r", area, Vec3::ZERO);
             while w.next_given().is_some() {}
-            let flag = |w: &World, id: u32| w.get(id).unwrap().lifecycle().map(|l| l.spawned);
+            let flag = |w: &World, id: u32| {
+                w.get(id).unwrap();
+                w.lifecycle(id).map(|l| l.spawned)
+            };
             assert_eq!(flag(&w, o), flagged.then_some(false), "{kind:?} as made");
             w.add_to_area(o);
             assert_eq!(

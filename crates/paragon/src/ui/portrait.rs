@@ -618,10 +618,7 @@ fn subject(
         (
             o.map_or_else(String::new, |o| o.tag.clone()),
             world.model_state(member).map_or(0, |m| m.appearance),
-            o.map_or(
-                paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
-                paragon_core::world::creature::appearance::gender,
-            ),
+            paragon_core::world::creature::appearance::gender(world.creature(member)),
         )
     };
     Some(Subject {

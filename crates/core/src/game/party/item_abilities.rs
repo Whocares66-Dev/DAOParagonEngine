@@ -112,7 +112,7 @@ pub fn has_ability_source(world: &World, who: u32, ability: i32, tag: &str, item
 /// An item's ability and tag, none for an item with no ability (`INVALID_ITEM_ABILITY`, 200000: the test of 0x0063144A).
 fn ability_of(world: &World, item: u32) -> Option<(i32, String)> {
     let o = world.get(item)?;
-    let ability = o.item.as_ref()?.ability;
+    let ability = world.item(item)?.ability;
     has_item_ability(ability).then(|| (ability, o.tag.clone()))
 }
 
@@ -222,12 +222,7 @@ pub(crate) fn remove_item_ability_from_members(world: &mut World, item: u32, abi
     if !has_ability_source(world, first, ability, tag, Some(item)) {
         return;
     }
-    let of_ability = |i: u32| {
-        i != item
-            && world
-                .get(i)
-                .is_some_and(|o| o.item.as_ref().is_some_and(|d| d.ability == ability))
-    };
+    let of_ability = |i: u32| i != item && world.item(i).is_some_and(|d| d.ability == ability);
     let pack = world.backpack(first);
     let same = pack
         .iter()

@@ -549,7 +549,7 @@ pub fn held_pictures(world: &World, object: u32) -> Vec<(i32, i64)> {
 /// host asks for no pictures; and the answer (the visual's handle), which no caller here reads.
 pub fn draws_its_visuals(world: &World, object: u32, graphics_placed: bool) -> bool {
     let Some(o) = world.get(object) else { return false };
-    let area = match (o.kind, &o.item) {
+    let area = match (o.kind, world.item(object)) {
         (ObjectType::Item, Some(item)) => world.object(item.owner).and_then(|_| world.area(item.owner)),
         (ObjectType::Item, None) => None,
         _ => world.area(object),

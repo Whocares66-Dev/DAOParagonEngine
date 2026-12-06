@@ -127,8 +127,8 @@ impl Functions<'_> {
         );
         if opener && inventory {
             if kind == Some(ObjectType::Placeable)
-                && let Some(o) = self.game.world.get_mut(container)
-                && let Some(h) = o.placeable.as_mut()
+                && self.game.world.get(container).is_some()
+                && let Some(h) = self.game.world.placeable_mut(container)
             {
                 h.container.cannot_add_items = !can_add;
             }

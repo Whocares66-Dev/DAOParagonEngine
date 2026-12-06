@@ -89,7 +89,7 @@ pub(crate) fn make_item(game: &mut Game<'_>, resref: &str) -> Option<u32> {
     let id = game
         .world
         .add(ObjectType::Item, &t.tag, resref, OBJECT_INVALID, Vec3::ZERO);
-    game.world.get_mut(id)?.item = Some(ItemData::of(&t));
+    game.world.insert_part(id, ItemData::of(&t))?;
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
     s.locals = t.locals;
@@ -135,7 +135,7 @@ fn place_in(world: &mut World, to: u32, item: u32) -> bool {
         o.area = area;
         o.position = position;
     }
-    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+    if let Some(i) = world.item_mut(item) {
         i.owner = holder;
     }
     added
@@ -344,9 +344,9 @@ pub(crate) fn create_items(
             if !tag.is_empty() && tag != "player" {
                 o.tag = tag.to_owned();
             }
-            if let Some(i) = &mut o.item {
-                i.droppable = droppable;
-            }
+        }
+        if let Some(i) = game.world.item_mut(item) {
+            i.droppable = droppable;
         }
         // Its tag given as it is made: registered under it (World::by_tag).
         if !tag.is_empty() {
@@ -431,9 +431,7 @@ pub(crate) fn held(world: &World, o: u32, option: i32) -> Vec<u32> {
 /// flag is kept in PlotItems, any other in the Backpack (`Inventory::FindLocationFor` 0x0073F710 tests the byte +0x2C4 first), so the
 /// plot items go last, each group in the pack's own order.
 pub(crate) fn backpack_then_plot(world: &World, items: Vec<u32>) -> Vec<u32> {
-    let (plot, rest): (Vec<u32>, Vec<u32>) = items
-        .into_iter()
-        .partition(|&i| world.get(i).and_then(|o| o.item.as_ref()).is_some_and(|d| d.plot));
+    let (plot, rest): (Vec<u32>, Vec<u32>) = items.into_iter().partition(|&i| world.item(i).is_some_and(|d| d.plot));
     rest.into_iter().chain(plot).collect()
 }
 
@@ -587,7 +585,7 @@ pub(crate) fn for_script_remove_items_by_tag(game: &mut Game<'_>, moved: Vec<u32
 /// `CopyFrom`, so the exe's copy holds whatever its memory held; here they are the source's.
 pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
     let o = game.world.get(source)?;
-    let mut data = o.item.clone()?;
+    let mut data = game.world.item(source).cloned()?;
     let (tag, resref, name) = (o.tag.clone(), o.resref.clone(), o.name.clone());
     let plot = game.world.standing(source)?.protection.plot;
     let script = game.world.script_state(source)?.script.clone();
@@ -604,9 +602,8 @@ pub(crate) fn copy_from(game: &mut Game<'_>, source: u32) -> Option<u32> {
         .world
         .add(ObjectType::Item, &tag, &resref, OBJECT_INVALID, Vec3::ZERO);
     game.world.script_state_mut(id)?.script = script;
-    let c = game.world.get_mut(id)?;
-    c.item = Some(data);
-    c.name = name;
+    game.world.insert_part(id, data)?;
+    game.world.get_mut(id)?.name = name;
     // The plot byte (+0x2C4, copied at 0x00758A8C..0x00758A92); the object's other records are the new item's own.
     game.world.standing_mut(id)?.protection.plot = plot;
     *game.world.effects_mut(id)? = effects.into();
@@ -645,8 +642,8 @@ pub(crate) fn set_material(game: &mut Game<'_>, item: u32, material: i32) {
             // `SetAppearance` with the creature's own appearance (all its arguments 0): unchanged.
             equipment::set_appearance(game, owner, false); // CALL 0x006C1400 at 0x00756629
             // The draws it raises (events 3 and 4) are left on the creature's state, as the load's own call leaves them.
-            if let Some(o) = game.world.get_mut(owner) {
-                drawn_weapons::recheck_instant(o, true);
+            if let Some(c) = game.world.creature_mut(owner) {
+                drawn_weapons::recheck_instant(c, true);
             }
         }
     }
@@ -675,11 +672,11 @@ pub(crate) fn notify_holder(game: &mut Game<'_>, item: u32) {
 }
 
 pub(crate) fn item(world: &World, id: u32) -> Option<&ItemData> {
-    world.get(id)?.item.as_ref()
+    world.item(id)
 }
 
 pub(crate) fn item_mut(world: &mut World, id: u32) -> Option<&mut ItemData> {
-    world.get_mut(id)?.item.as_mut()
+    world.item_mut(id)
 }
 
 /// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole (`ItemLocation::Remove` with count -1, the
@@ -1120,7 +1117,7 @@ mod remove_items_by_tag_tests {}
 pub(crate) fn forget_party_item_ability(world: &mut World, owner: u32, item: u32) {
     if owner == world.party()
         && let Some(o) = world.get(item)
-        && let Some(ability) = o.item.as_ref().map(|i| i.ability)
+        && let Some(ability) = world.item(item).map(|i| i.ability)
     {
         let tag = o.tag.clone();
         crate::game::party::item_abilities::remove_item_ability_from_members(world, item, ability, &tag); // CALL 0x006314C4

@@ -830,7 +830,7 @@ impl<T: Data> Bench<T> {
             ..Default::default()
         });
         data.ability = crate::game::items::can_use::NO_ITEM_ABILITY;
-        self.w.get_mut(item).unwrap().item = Some(data);
+        self.w.insert_part(item, data);
         item
     }
 
@@ -909,17 +909,17 @@ impl<T: Data> Bench<T> {
 
     /// The item's own record, to read or to set.
     pub(crate) fn data(&mut self, item: u32) -> &mut ItemData {
-        self.w.get_mut(item).unwrap().item.as_mut().unwrap()
+        self.w.item_mut(item).unwrap()
     }
 
     /// The item's stack.
     pub(crate) fn stack(&self, item: u32) -> i32 {
-        self.w.get(item).unwrap().item.as_ref().unwrap().stack
+        self.w.item(item).unwrap().stack
     }
 
     /// Who holds the item (its owner field).
     pub(crate) fn owner(&self, item: u32) -> u32 {
-        self.w.get(item).unwrap().item.as_ref().unwrap().owner
+        self.w.item(item).unwrap().owner
     }
 
     /// What `o` holds in its one list, in order.
@@ -939,7 +939,7 @@ impl<T: Data> Bench<T> {
 
     /// Whether the item is ammunition a launcher made.
     pub(crate) fn is_made(&self, item: u32) -> bool {
-        self.w.get(item).and_then(|o| o.item.as_ref()).is_some_and(|i| i.made)
+        self.w.item(item).is_some_and(|i| i.made)
     }
 
     /// What a creature wears in a live slot (the active set's).
@@ -1058,7 +1058,7 @@ impl Scene {
             .iter()
             .map(|i| {
                 let o = self.b.w.get(*i).unwrap();
-                (o.resref.clone(), o.item.as_ref().map_or(1, |d| d.stack.max(1)))
+                (o.resref.clone(), self.b.w.item(*i).map_or(1, |d| d.stack.max(1)))
             })
             .collect()
     }
@@ -1075,7 +1075,7 @@ impl Scene {
 
     /// Whether the item's stack is infinite.
     pub(crate) fn item_infinite(&self, item: u32) -> bool {
-        self.b.w.get(item).unwrap().item.as_ref().unwrap().props.infinite
+        self.b.w.item(item).unwrap().props.infinite
     }
 }
 

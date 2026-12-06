@@ -517,7 +517,7 @@ impl HeldShapes {
                     .get(*id)
                     .filter(|c| c.kind == paragon_core::world::state::object::ObjectType::Creature)
                     .filter(|_| w.activity(*id).is_some_and(|a| a.active))?;
-                let (ps, height) = body_size(install, c, w.model_state(*id)?);
+                let (ps, height) = body_size(install, w.creature(*id), w.model_state(*id)?);
                 // The creature's selection actor, posed by `UpdateCoarseSelectionActor` (0x006A6FF0, called at 0x006AA8CE).
                 let selection = (mask & paragon_core::input::pick::SELECTION != 0 && !w.creature_dead(*id))
                     .then(|| selection_capsule(*at, ps, height)); // posed by 0x006A6FF0 at 0x006AA8CE
@@ -577,7 +577,7 @@ impl PickScene<'_, '_> {
 /// A creature's PerSpace and Height (Height_F for a woman), the appearance's: what its selection capsule is made of.
 pub(crate) fn body_size(
     install: &daolib_sys::Index,
-    c: &paragon_core::world::state::object::Object,
+    creature: Option<&paragon_core::game::combat::CreatureData>,
     model: &paragon_core::world::state::object::model_state::ModelState,
 ) -> (f32, f32) {
     let number = |column: &str| {
@@ -588,7 +588,8 @@ pub(crate) fn body_size(
             .map(|n| n as f32)
             .filter(|n| *n > 0.0)
     };
-    let female = paragon_core::world::creature::appearance::gender(c) == paragon_core::gui::portrait::GENDER_FEMALE;
+    let female =
+        paragon_core::world::creature::appearance::gender(creature) == paragon_core::gui::portrait::GENDER_FEMALE;
     let radius = number("PerSpace").unwrap_or(0.4);
     let height = number(if female { "Height_F" } else { "Height" }).unwrap_or(1.8);
     (radius, height)
@@ -727,7 +728,7 @@ fn cursor_pick_traced(
             let Some(model) = w.model_state(c.id) else {
                 continue;
             };
-            let (ps, height) = body_size(install, c, model);
+            let (ps, height) = body_size(install, w.creature(c.id), model);
             let selection =
                 (!w.creature_dead(c.id)).then(|| ("selection", selection_capsule(at.translation(), ps, height)));
             let bodies = scene.body_capsules(entity).into_iter().map(|b| ("bone", b));
@@ -749,7 +750,7 @@ fn cursor_pick_traced(
     hits.extend(
         creature_bodies(
             w,
-            |c, model| body_size(install, c, model),
+            |c, model| body_size(install, w.creature(c.id), model),
             |e| scene.body_capsules(e),
             |e| scene.is_faded_object(e), // CALL 0x006c37a0 at 0x0070ebf4
             ray,
@@ -822,11 +823,11 @@ fn object_verdict(
         paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x190 (`IsPickable` 0x00750ED0).
             if w.model_state(id).is_some_and(|m| m.shown_in_room)
-                && paragon_core::world::objects::placeables::is_pickable(o, standing)
+                && paragon_core::world::objects::placeables::is_pickable(w.placeable(id), standing)
             {
                 // Slot 0x194 (`IsUsableNow` 0x00750F90) after slot 0x190: with the transition byte (+0x6CC) set it answers
                 // false and the walk ends with nothing picked.
-                let usable = paragon_core::world::objects::placeable::is_usable_now(o, standing); // 0x00750F90, called at 0x0070ED90
+                let usable = paragon_core::world::objects::placeable::is_usable_now(w.placeable(id), standing); // 0x00750F90, called at 0x0070ED90
                 if usable { Verdict::Take } else { Verdict::Stop }
             } else {
                 Verdict::Skip

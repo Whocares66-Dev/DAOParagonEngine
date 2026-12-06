@@ -229,8 +229,7 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
         at.extend(0.0),
     );
     world.model_state_mut(door).unwrap().appearance = 1;
-    let o = world.get_mut(door).unwrap();
-    if let Some(h) = o.placeable.as_mut() {
+    if let Some(h) = world.placeable_mut(door) {
         h.durability.health = 1;
     }
     world.add_object(door, area, crate::world::area_objects::Entry::Arrival);

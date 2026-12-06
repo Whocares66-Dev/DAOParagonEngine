@@ -213,11 +213,14 @@ pub(super) fn scene() -> (World, u32) {
 /// An item tagged `tag`, held by nothing, of base `base`, a stack of one, as a template's make leaves it.
 pub(super) fn item(w: &mut World, tag: &str, base: i32) -> u32 {
     let i = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
-    w.get_mut(i).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
-        base_item: base,
-        stack: 1,
-        ..Default::default()
-    }));
+    w.insert_part(
+        i,
+        crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+            base_item: base,
+            stack: 1,
+            ..Default::default()
+        }),
+    );
     i
 }
 
@@ -552,10 +555,7 @@ pub(super) fn mode_on(w: &mut World, c: u32, ability: i32) -> bool {
 
 /// `c`'s modal list, in order; an object of another class has none.
 pub(super) fn modes(w: &World, c: u32) -> Vec<i32> {
-    w.get(c)
-        .unwrap()
-        .creature_data()
-        .map_or_else(Vec::new, |c| c.modal.clone())
+    w.creature(c).map_or_else(Vec::new, |c| c.modal.clone())
 }
 
 /// The kinds of `c`'s queued commands, in order.
@@ -658,8 +658,7 @@ pub(super) fn order_sees_on(w: &World, rows: &TableRows, c: u32, ability: i32) -
 /// The interface's status of `ability`'s instance on `c` stored as `value`, as the use's pending step stores its 0
 /// (0x007A858A) or the modal list its switch (`SetAbilityGuiAttribute` 0x00719A40).
 pub(super) fn stored_status(w: &mut World, c: u32, ability: i32, value: i32) {
-    w.get_mut(c)
-        .unwrap()
+    w.creature_data_mut(c)
         .set_ability_gui_attribute(true, true, ability, value);
 }
 
@@ -689,9 +688,7 @@ pub(super) fn alerts(w: &mut World) -> Vec<crate::gui::AlertRequest> {
 
 /// The animation-tree orders `c` has asked of the host, in order.
 pub(super) fn tree_orders(w: &World, c: u32) -> Vec<crate::world::properties::TreeOrder> {
-    crate::test_support::creature_data(w.get(c).unwrap())
-        .tree_orders
-        .clone()
+    w.creature_data(c).tree_orders.clone()
 }
 
 /// `c` given party data with `slots` ((bar, slot), ability) on its bars, as the interface leaves them.
@@ -816,9 +813,7 @@ pub(super) fn running(w: &mut World, o: u32, ability: i32, tag: &str, left: f32,
 
 /// `c` of a combatant type other than 0, as its template gives it.
 pub(super) fn not_a_combatant(w: &mut World, c: u32) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .profile
-        .combatant = 1;
+    w.creature_data_mut(c).profile.combatant = 1;
 }
 
 /// `c` a participant of a conversation (the dialogue's frozen set).
@@ -938,7 +933,7 @@ pub(super) fn flagged(w: &mut World, o: u32, flags: i32, invalid: bool) {
 
 /// `item` damaged, as a fight or a script leaves it.
 pub(super) fn damaged(w: &mut World, item: u32) {
-    w.get_mut(item).unwrap().item.as_mut().unwrap().damaged = true;
+    w.item_mut(item).unwrap().damaged = true;
 }
 
 /// Whether `c` has a source of `ability` under `tag` (and of `item`, given), as `HasAbilitySource` answers.
@@ -993,7 +988,7 @@ pub(super) fn local_event(w: &World, c: u32, name: &str) -> Option<EventData> {
 
 /// `c`'s cast record, as its use's start leaves it.
 pub(super) fn cast_record(w: &mut World, c: u32, record: CastRecord) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cast = record;
+    w.creature_data_mut(c).cast = record;
 }
 
 /// The events due now, in order, taken: (to whom, kind, objects).
@@ -1023,22 +1018,22 @@ pub(super) fn step_commands(w: &mut World) {
 
 /// The creatures `item` is reserved for, in order (`CItem` reservations).
 pub(super) fn reservations(w: &World, item: u32) -> Vec<u32> {
-    w.get(item).unwrap().item.as_ref().unwrap().reservations.clone()
+    w.item(item).unwrap().reservations.clone()
 }
 
 /// `item` reserved for `by`, in order, as earlier uses left it.
 pub(super) fn reserved_for(w: &mut World, item: u32, by: &[u32]) {
-    w.get_mut(item).unwrap().item.as_mut().unwrap().reservations = by.to_vec();
+    w.item_mut(item).unwrap().reservations = by.to_vec();
 }
 
 /// `item` owned by `owner` (a creature, or the party object), as a pick-up or a give leaves it.
 pub(super) fn owned_by(w: &mut World, item: u32, owner: u32) {
-    w.get_mut(item).unwrap().item.as_mut().unwrap().owner = owner;
+    w.item_mut(item).unwrap().owner = owner;
 }
 
 /// `item` given `ability`, as its template's ability property gives it (-1 none).
 pub(super) fn with_ability(w: &mut World, item: u32, ability: i32) {
-    w.get_mut(item).unwrap().item.as_mut().unwrap().ability = ability;
+    w.item_mut(item).unwrap().ability = ability;
 }
 
 /// An item tagged `tag` of `ability`, a stack of one, put at the end of `holder`'s backpack.
@@ -1107,9 +1102,7 @@ pub(super) fn at_health(w: &mut World, o: u32, health: f32) {
 
 /// `c`'s attack target, as GetAttackTarget reads it.
 pub(super) fn attack_target(w: &World, c: u32) -> Option<u32> {
-    crate::test_support::creature_data(w.get(c).unwrap())
-        .combat
-        .attack_target()
+    w.creature_data(c).combat.attack_target()
 }
 
 /// `c`'s effect `id` as the conjure's add leaves it: (kind, ability, duration in ms, held, the row shown).
@@ -1133,9 +1126,7 @@ pub(super) fn placed_at(w: &mut World, o: u32, at: Vec3) {
 
 /// The use's start choosing `target` (none for the ground) for `c` (`UseAbilityStart` 0x00743F50 at 0x007441F8).
 pub(super) fn target_chosen(w: &mut World, c: u32, target: Option<u32>) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap())
-        .combat
-        .ability_target_chosen(c, target);
+    w.creature_data_mut(c).combat.ability_target_chosen(c, target);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1158,7 +1149,7 @@ pub(super) fn current_kind(w: &World, c: u32) -> Option<i32> {
 
 /// `c`'s cast record as CAST_START's SetAbilityResult leaves it.
 pub(super) fn with_cast_record(w: &mut World, c: u32, record: crate::game::combat::CastRecord) {
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).cast = record;
+    w.creature_data_mut(c).cast = record;
 }
 
 /// The ABILITY_CAST_IMPACTs queued, in order, taken: (to whom, the event).
@@ -1335,7 +1326,7 @@ pub(super) fn owned_item(w: &mut World, owner: u32, base: i32, ability: i32, tag
     });
     data.ability = ability;
     data.owner = owner;
-    w.get_mut(i).unwrap().item = Some(data);
+    w.insert_part(i, data);
     if let Some(slot) = slot {
         in_slot(w, owner, slot, i);
     }
@@ -1499,7 +1490,7 @@ pub(super) fn poultice_scene(stack: i32) -> (World, u32, u32) {
     data.ability = POULTICE;
     data.owner = hero;
     data.droppable = true;
-    w.get_mut(item).unwrap().item = Some(data);
+    w.insert_part(item, data);
     w.holdings_mut(hero).unwrap().inventory.push(item);
     listed(&mut w, hero, AbilityType::Talent, POULTICE);
     (w, hero, item)

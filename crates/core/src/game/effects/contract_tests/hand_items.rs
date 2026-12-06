@@ -60,9 +60,7 @@ fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
         after,
     } in cases
     {
-        crate::test_support::creature_data_mut(w.get_mut(creature).unwrap())
-            .concealment
-            .stealth_mode = stealth;
+        w.creature_data_mut(creature).concealment.stealth_mode = stealth;
         set_stealth_enabled(&mut w, creature);
         assert_eq!(marks(&w, item), before, "{case}: not before the update");
         rule(&mut w, None, |f| {
@@ -91,13 +89,9 @@ fn a_party_creatures_stealth_ending_shows_its_weapons_property_visual_again_at_i
     data.props.properties = vec![ON_HIT];
     data.props.powers = vec![1];
     data.props.property_effects = vec![-1];
-    w.get_mut(item).unwrap().item = Some(data);
-    crate::test_support::creature_data_mut(w.get_mut(creature).unwrap())
-        .concealment
-        .stealth_mode = 0;
-    crate::test_support::creature_data_mut(w.get_mut(creature).unwrap())
-        .timers
-        .stealth_dirty = true;
+    w.insert_part(item, data);
+    w.creature_data_mut(creature).concealment.stealth_mode = 0;
+    w.creature_data_mut(creature).timers.stealth_dirty = true;
     crate::game::creature_update::refresh_hand_item_stealth(&mut w, creature);
     assert_eq!(marks(&w, item), [ON_HIT]);
 }

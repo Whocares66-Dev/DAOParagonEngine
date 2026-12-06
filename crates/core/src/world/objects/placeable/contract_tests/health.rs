@@ -19,7 +19,7 @@ fn alive() -> (World, u32) {
 #[test]
 fn a_placeables_health_is_kept_unclamped() {
     let (mut w, p) = alive();
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.max_health = 10;
     }
     for health in [50, 25] {
@@ -151,7 +151,7 @@ fn a_dead_placeable_of_a_removed_type_loses_its_collision_and_a_door_keeps_its_s
         w.activity_mut(p).unwrap().active = case.active;
         no_rules(&mut w).set_placeable_current_health(p, case.health);
         assert_eq!(
-            placeable_shapes(seen(&w, p), w.activity(p).unwrap(), case.door, case.blocks, || case
+            placeable_shapes(w.placeable(p), w.activity(p).unwrap(), case.door, case.blocks, || case
                 .removed),
             case.shapes,
             "{}",

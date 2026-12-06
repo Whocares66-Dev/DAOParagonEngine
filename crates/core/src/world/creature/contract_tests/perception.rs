@@ -461,7 +461,7 @@ fn the_party_marks_what_it_takes_in() {
         ("a member not controlled", Member, Marked, Marked),
     ];
     let mark = |w: &World, c: u32| {
-        if crate::test_support::creature_data(w.get(c).unwrap()).seen_by_party {
+        if w.creature_data(c).seen_by_party {
             Marked
         } else {
             Unmarked
@@ -694,8 +694,7 @@ fn a_door_blocks_sight_while_closed_and_active() {
     for (case, state, door_is, blocks) in CASES {
         let (mut w, area) = world();
         let door = placeable(&mut w, area, Vec3::ZERO);
-        let o = w.get_mut(door).unwrap();
-        o.placeable.as_mut().unwrap().load(state);
+        w.placeable_mut(door).unwrap().load(state);
         w.activity_mut(door).unwrap().active = door_is == Door::Active;
         let seen = crate::game::combat::perception::blocks_sight(&w, &rows, door);
         assert_eq!(if seen { Blocks::Blocking } else { Blocks::Clear }, blocks, "{case}");

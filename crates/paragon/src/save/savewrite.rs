@@ -406,10 +406,7 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         seconds_played: w.play_time() as i32,
         level: w.property(h, 15, paragon_core::world::properties::PropertyValue::Total) as i32,
         class: w.property(h, 27, paragon_core::world::properties::PropertyValue::Total) as i32,
-        gender: w.get(h).map_or(
-            paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
-            paragon_core::world::creature::appearance::gender,
-        ),
+        gender: paragon_core::world::creature::appearance::gender(w.creature(h)),
         race: w.creature(h).map_or(0, |o| o.identity.race),
         background: w.property(h, 37, paragon_core::world::properties::PropertyValue::Total) as i32,
         // Empty where no story was set: the file's own rides along (dl_save_meta_write).

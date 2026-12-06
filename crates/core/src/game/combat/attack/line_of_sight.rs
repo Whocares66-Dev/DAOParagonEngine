@@ -6,7 +6,6 @@ use crate::world::World;
 use crate::world::doors;
 use crate::world::state::object::model_state::ModelState;
 use crate::world::state::object::place::Place;
-use crate::world::state::script_variables::Locals;
 
 /// A creature's head height where it has no model or no `head` node (0x00B0F44C).
 pub const DEFAULT_HEAD: f32 = 1.75;
@@ -26,15 +25,19 @@ pub const PLC_AT_DEST_AREA_TAG: &str = "PLC_AT_DEST_AREA_TAG";
 /// (0x0074D2C5) and is not "none" in any case (`EqualsNoCase`, 0x0074D2F7; the answer at 0x0074D32A): an area transition. The ray of
 /// `Combat::LineOfSight` at it then takes static geometry too (0x0067C8EC), and its use spot's door extra is 0.25
 /// (`GetPatchUseSpot` 0x0074E3AC). The test of the embedded variable table at 0x0074D29C (this + 0x2E0 null, only for a null
-/// placeable) has no case in an object that exists. The door is the object's `base_type` state, where the host gives
-/// one; `locals` are the object's own.
-pub fn has_los_mask(o: &crate::world::state::object::Object, locals: &Locals) -> bool {
-    o.kind == crate::world::state::object::ObjectType::Placeable
-        && o.placeable.as_ref().and_then(|h| h.base_type) == Some(1)
-        && locals
-            .strings
-            .get(PLC_AT_DEST_AREA_TAG)
-            .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+/// placeable) has no case in an object that exists. The door is the placeable's `base_type` state, where the host gives
+/// one; the locals are the object's own. False for an id naming no object.
+pub fn has_los_mask(world: &World, o: u32) -> bool {
+    world
+        .get(o)
+        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Placeable)
+        && world.placeable(o).and_then(|h| h.base_type) == Some(1)
+        && world.script_state(o).is_some_and(|s| {
+            s.locals
+                .strings
+                .get(PLC_AT_DEST_AREA_TAG)
+                .is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("none"))
+        })
 }
 
 /// The ray `Combat::LineOfSight` (0x0067C750) casts: from `from` to `to` under `mask`, through `CCArea::LineOfSightRaised`
@@ -61,23 +64,16 @@ pub struct SightRay {
 ///   [`placeable_strike_point`]), unraised, the start raised by the attacker's `GetHeight(1)` (0x0067C90D); mask 4, or 0x24
 ///   for a placeable (0x0067C8E1) that [`has_los_mask`] holds for.
 ///
-/// The heights are `GetHeight(1)` (`CCCreature::GetHeight` 0x006A1A30, [`head_height`]). `target_locals` are the
-/// target's local variables (an area transition's tag, [`has_los_mask`]).
-pub fn sight_ray(
-    attacker: &crate::world::state::object::Object,
-    attacker_place: &Place,
-    attacker_model: &ModelState,
-    target: &crate::world::state::object::Object,
-    target_place: &Place,
-    target_model: &ModelState,
-    target_locals: &Locals,
-    start: Option<Vec3>,
-    shift: f32,
-) -> SightRay {
+/// The heights are `GetHeight(1)` (`CCCreature::GetHeight` 0x006A1A30, [`head_height`]). The target's local variables
+/// give an area transition's tag ([`has_los_mask`]). None where either end is no object with a place and a model.
+pub fn sight_ray(world: &World, attacker: u32, target: u32, start: Option<Vec3>, shift: f32) -> Option<SightRay> {
     use crate::world::state::object::ObjectType;
+    let (a_kind, attacker_place) = (world.get(attacker)?.kind, world.place(attacker)?);
+    world.model_state(attacker)?;
+    let target_place = world.place(target)?;
     let from = start.unwrap_or_else(|| {
         let a = attacker_place.position;
-        if attacker.kind != ObjectType::Creature {
+        if a_kind != ObjectType::Creature {
             return a;
         }
         let d = (target_place.position - a).normalized();
@@ -85,60 +81,54 @@ pub fn sight_ray(
         let right = Vec3::new(d.y, -d.x, 0.0).normalized();
         a + right * shift
     });
-    let (Vec3 { x, y, z }, head) = (from, head_height(attacker, attacker_model));
-    sight_ray_from(
-        Vec3::new(x, y, z + head),
-        target,
-        target_place,
-        target_model,
-        target_locals,
-    )
+    let (Vec3 { x, y, z }, head) = (from, head_height(world, attacker));
+    sight_ray_from(world, Vec3::new(x, y, z + head), target)
 }
 
 /// [`sight_ray`] from a start already raised by the attacker's `GetHeight(1)`: the target's end, its unraised end and the
-/// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC); `target_locals` are the target's local variables.
-pub fn sight_ray_from(
-    from: Vec3,
-    target: &crate::world::state::object::Object,
-    target_place: &Place,
-    target_model: &ModelState,
-    target_locals: &Locals,
-) -> SightRay {
+/// mask, by what the target is (0x0067C88C, 0x0067C8E1, 0x0067C8EC). None where the target is no object with a place, a
+/// model and its script state.
+pub fn sight_ray_from(world: &World, from: Vec3, target: u32) -> Option<SightRay> {
     use crate::world::state::object::ObjectType;
-    if target.kind == ObjectType::Creature {
+    let kind = world.get(target)?.kind;
+    let (target_place, target_model) = (world.place(target)?, world.model_state(target)?);
+    world.script_state(target)?;
+    if kind == ObjectType::Creature {
         let Vec3 { x, y, z } = target_place.position;
-        return SightRay {
+        return Some(SightRay {
             from,
-            to: Vec3::new(x, y, z + head_height(target, target_model)),
+            to: Vec3::new(x, y, z + head_height(world, target)),
             end: target_place.position,
             mask: CREATURE_SIGHT_MASK,
-        };
+        });
     }
-    let point = if target.kind == ObjectType::Placeable {
+    let point = if kind == ObjectType::Placeable {
         placeable_strike_point(target_model, target_place)
     } else {
         target_place.position
     };
-    SightRay {
+    Some(SightRay {
         from,
         to: point,
         end: point,
-        mask: if has_los_mask(target, target_locals) {
+        mask: if has_los_mask(world, target) {
             CREATURE_SIGHT_MASK
         } else {
             PLACEABLE_SIGHT_MASK
         },
-    }
+    })
 }
 
 /// `CCCreature::GetHeight(1)` (0x006A1A30, slot 0x1B0, the argument 1 at 0x006A1A69 sending it past the appearance's height):
 /// the `head` node's height above the model's place as the host last posed it (`Posed::head`, 0x006A1AF6 found), else
 /// [`DEFAULT_HEAD`] (no model, no animation base, no such node: 0x006A1A8F, 0x006A1A9D, 0x006A1AAE, 0x006A1AF6). An object that
 /// is no creature has no head (its own `GetHeight` ignores the argument; [`crate::world::objects::get_height`]): 0 here, as no
-/// caller asks it of one.
-pub fn head_height(o: &crate::world::state::object::Object, model: &ModelState) -> f32 {
-    o.creature_data()
-        .map_or(0.0, |_| model.posed.head.unwrap_or(DEFAULT_HEAD))
+/// caller asks it of one, nor for an id naming no object with a model.
+pub fn head_height(world: &World, o: u32) -> f32 {
+    world
+        .creature(o)
+        .and(world.model_state(o))
+        .map_or(0.0, |model| model.posed.head.unwrap_or(DEFAULT_HEAD))
 }
 
 /// A placeable's slot 29 point (`CCPlaceable::GetStrikePoint` 0x0074D580): its place, unless its model has a node for crust
@@ -207,14 +197,8 @@ pub fn line_of_sight_raised(passes: bool, hit: Vec3, end: Vec3) -> bool {
 /// is in no area (`Combat::LineOfSight` answers false at 0x0067C77D: its slot 0xA0, the area, null).
 pub fn attack_sight_ray(game: &mut Game<'_>, attacker: u32, target: u32) -> Option<SightRay> {
     let offset = ranged_sight_offset(game, attacker);
-    let (a, t) = (game.world.get(attacker)?, game.world.get(target)?);
-    let (a_place, t_place) = (game.world.place(attacker)?, game.world.place(target)?);
-    let (a_model, t_model) = (game.world.model_state(attacker)?, game.world.model_state(target)?);
-    game.world.get(a_place.area)?;
-    let locals = &game.world.script_state(target)?.locals;
-    Some(sight_ray(
-        a, a_place, a_model, t, t_place, t_model, locals, None, offset,
-    ))
+    game.world.get(game.world.place(attacker)?.area)?;
+    sight_ray(game.world, attacker, target, None, offset)
 }
 
 /// `Combat::LineOfSightToPoint` (0x0067C700, cdecl: creature, point, ignore id): the ray from the creature's place to a point,

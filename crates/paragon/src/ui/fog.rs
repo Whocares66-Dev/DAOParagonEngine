@@ -10,15 +10,16 @@
 //! `img://mapmask.dds` and blends the map's picture with it. The grid is saved as SavegameAreaMap (16016), taken on a load only
 //! when its size is the grid's own (0x007C9620), and the grids of the areas `LinkAreaMiniMaps` joined are OR-ed in (0x007C9640).
 
-use paragon_core::world::state::object::Object;
+use paragon_core::world::objects::waypoint::Waypoint;
 
 /// A map note's text that names no talk-table string, as the file and the save keep it.
 const NO_TEXT: u32 = u32::MAX;
 
 /// A waypoint's map note set on its object, as the load does (`CCWayPoint::Load` 0x007C4520, from 0x007C4522: HasMapNote
-/// is stored, and where it is zero the rest is left unread). Anything not a waypoint has no map note.
-pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {
-    let Some(w) = o.waypoint.as_mut() else { return };
+/// is stored, and where it is zero the rest is left unread), `waypoint` the object's waypoint part (core's
+/// `World::waypoint_mut`). Anything not a waypoint has no map note.
+pub fn set_map_note(waypoint: Option<&mut Waypoint>, note: Option<daolib_sys::MapNote>) {
+    let Some(w) = waypoint else { return };
     let map_note = &mut w.map_note;
     map_note.has = note.is_some();
     if let Some(n) = note {
@@ -29,9 +30,9 @@ pub fn set_map_note(o: &mut Object, note: Option<daolib_sys::MapNote>) {
 }
 
 /// A waypoint's map note as its object holds it (SetMapPinState having changed the enabled state); none for one without a
-/// note and for anything not a waypoint.
-pub fn map_note_of(o: &Object) -> Option<daolib_sys::MapNote> {
-    let n = &o.waypoint.as_ref()?.map_note;
+/// note and for anything not a waypoint (`waypoint` its waypoint part, core's `World::waypoint`).
+pub fn map_note_of(waypoint: Option<&Waypoint>) -> Option<daolib_sys::MapNote> {
+    let n = &waypoint?.map_note;
     n.has.then(|| daolib_sys::MapNote {
         enabled: n.enabled,
         kind: n.kind,

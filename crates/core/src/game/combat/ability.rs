@@ -431,7 +431,7 @@ pub fn disabled_mask(ability_type: i32) -> i32 {
 /// its flag clear (`PUSH 0` at 0x007440A9, before the `CALL` at 0x007440B4).
 pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: u32) -> Option<u32> {
     if given != OBJECT_INVALID {
-        return world.get(given).and_then(|o| o.item.as_ref()).map(|_| given);
+        return world.item(given).map(|_| given);
     }
     find_ability_item(world, caster, ability, tag, false)
 }
@@ -445,7 +445,7 @@ pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, ex
     for &item in world.backpack(holder) {
         let Some(o) = world
             .get(item)
-            .filter(|o| o.item.as_ref().is_some_and(|i| i.ability == ability))
+            .filter(|_| world.item(item).is_some_and(|i| i.ability == ability))
         else {
             continue;
         };
@@ -531,11 +531,11 @@ pub fn use_item(
     let tag = {
         let o = world
             .get(item)
-            .filter(|o| o.item.is_some())
+            .filter(|_| world.item(item).is_some())
             .ok_or("that object is not an item")?;
         o.tag.clone()
     };
-    let own = world.get(item).and_then(|o| o.item.as_ref()).map_or(-1, |i| i.ability);
+    let own = world.item(item).map_or(-1, |i| i.ability);
     let ability = ability.unwrap_or(own);
     if ability <= 0 {
         return Err("the item has no ability".into());
@@ -684,8 +684,8 @@ pub fn ability_pending(
     // the ability is reset whatever the answer.
     let has_party_data = quickbar::has_party_data(game.world, caster);
     let found = find_instance(game.world, game.tables(), caster, ability);
-    if let Some(o) = game.world.get_mut(caster) {
-        o.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
+    if let Some(c) = game.world.creature_mut(caster) {
+        c.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
     // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
     // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.

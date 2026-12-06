@@ -48,7 +48,7 @@ fn a_picked_voice_is_given_to_the_paper_creature_not_as_its_default() {
         assert_eq!(sound_set(&w, hero), name, "{case}");
         let default = w
             .get(hero)
-            .map(|x| crate::test_support::creature_data(x).voice.default_sound_set.clone());
+            .map(|_| w.creature_data(hero).voice.default_sound_set.clone());
         assert_eq!(default.as_deref(), Some(before), "{case}: the default kept");
         let loaded: Vec<(u32, String)> = if loads.yes() {
             vec![(hero, name.to_owned())]

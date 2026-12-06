@@ -99,13 +99,12 @@ pub(super) fn store(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
         .iter()
         .filter_map(|i| {
             let item = script.get(*i)?;
-            let data = item.item.as_ref()?;
+            let data = script.item(*i)?;
             Some(json!([i, item.resref, data.stack, data.props.infinite]))
         })
         .collect();
-    let d = o
-        .store
-        .as_ref()
+    let d = script
+        .store(store)
         .map(paragon_core::game::store::Store::fields)
         .unwrap_or_default();
     Ok(json!({

@@ -240,7 +240,7 @@ pub(crate) fn remove_created_item_vfx(game: &mut Game<'_>, item: u32, creator: u
 /// effect record (+0x158, 0x00A64900 at 0x0065D59B), not run: the record is the object's ordinary one (`effects`),
 /// which the on-equip resumes ([`Self::replay_item_effects`](crate::game::effects::suspend::replay_item_effects)). Not an item: nothing. The row is not checked.
 pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
-    let Some(owner) = game.world.get(item).and_then(|o| o.item.as_ref()).map(|i| i.owner) else {
+    let Some(owner) = game.world.item(item).map(|i| i.owner) else {
         return;
     };
     let mut e = super::record::new_effect(game.world, game.tables, TYPE_VISUAL_EFFECT, item);
@@ -267,7 +267,7 @@ pub(crate) fn add_item_visual_effect(game: &mut Game<'_>, item: u32, vfx: i32) {
 /// (+0x70, 0x0067490D and 0x00674949) with `TypeIs` 4 (and `IdIs` for one id), the keep byte +0x75 set round it, over the
 /// item's one list (+0x158, made in `CCObject::CCObject`), so an effect stored while unequipped goes too. Not an item: nothing.
 pub(crate) fn remove_item_visual_effects(game: &mut Game<'_>, item: u32, id: Option<i32>) {
-    if game.world.get(item).is_some_and(|o| o.item.is_some()) {
+    if game.world.item(item).is_some() {
         super::suspend::keeping(game, item, |f| {
             super::life::remove_effects_where(&mut f.game, item, |e| {
                 e.kind == TYPE_VISUAL_EFFECT && id.is_none_or(|id| e.id == id)

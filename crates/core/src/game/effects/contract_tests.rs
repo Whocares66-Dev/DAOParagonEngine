@@ -270,9 +270,10 @@ fn item_holding_visuals(world: &mut World, ids: &[i32]) -> u32 {
     let c = drawn(world, "");
     let area = world.place(c).unwrap().area;
     let item = world.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
-    world.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(
-        &crate::game::items::ItemTemplate::default(),
-    ));
+    world.insert_part(
+        item,
+        crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default()),
+    );
     for &id in ids {
         hold_visual(world, item, id);
     }
@@ -297,8 +298,7 @@ fn alphas(valid: &[bool]) -> (World, u32) {
         .collect::<Vec<_>>()
         .into();
     w.model_state_mut(c).unwrap().fade_scale = 0.5;
-    let o = w.get_mut(c).unwrap();
-    crate::test_support::creature_data_mut(o).timers.effects_dirty = false;
+    w.creature_data_mut(c).timers.effects_dirty = false;
     (w, c)
 }
 
@@ -581,12 +581,12 @@ fn fade_of(w: &World, o: u32) -> f32 {
 /// The creature's speed multiplier, the product its movement rate effects give; none where none was given, and for an
 /// object of another class.
 fn speed_of(w: &World, o: u32) -> Option<f32> {
-    object_of(w, o).creature_data().and_then(|c| c.speed_multiplier)
+    w.creature(o).and_then(|c| c.speed_multiplier)
 }
 
 /// The creature's ability upkeep cost, the sum its upkeep effects give.
 fn upkeep_of(w: &World, o: u32) -> f32 {
-    crate::test_support::creature_data(object_of(w, o)).ability_upkeep_cost
+    w.creature_data(o).ability_upkeep_cost
 }
 
 /// The object's command under way.

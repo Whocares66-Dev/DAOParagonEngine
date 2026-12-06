@@ -352,7 +352,7 @@ fn move_item_moves_nothing_for_a_non_possessor_or_a_non_item() {
     }
     g.call(from, MOVE_ITEM, &[O(from), O(to), O(to)]);
     assert_eq!(held(&g, from), [sword]);
-    assert_eq!(g.w.get(sword).unwrap().item.as_ref().unwrap().owner, from);
+    assert_eq!(g.w.item(sword).unwrap().owner, from);
     assert!(held(&g, to).is_empty());
 }
 

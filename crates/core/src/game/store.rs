@@ -112,7 +112,7 @@ impl Copper {
 }
 
 /// A merchant's terms, purse and lists (`Store` +0x454 to +0x48C); its stock is the store object's inventory.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, bevy_ecs::component::Component)]
 pub struct Store {
     /// The percentage of an item's cost the store sells at (`MarkUp`, +0x454).
     markup: i32,
@@ -303,12 +303,12 @@ pub struct StoreTemplate {
 /// The store of an object; none for an object that is not one (the object's "as a store" cast, slot +0x50, which only a
 /// `Store` answers).
 pub fn get(world: &World, id: u32) -> Option<&Store> {
-    world.get(id)?.store.as_ref()
+    world.store(id)
 }
 
 /// The store of an object, to change.
 pub fn get_mut(world: &mut World, id: u32) -> Option<&mut Store> {
-    world.get_mut(id)?.store.as_mut()
+    world.store_mut(id)
 }
 
 /// The store's mark-up and mark-down, as the store screen shows them; 100 each for an object that is no store.
@@ -318,7 +318,7 @@ pub fn marks(world: &World, store: u32) -> (i32, i32) {
 
 /// What the store asks for `count` of the item as it is now (its cost and its mark); 0 where either is missing.
 pub fn charges(world: &World, store: u32, item: u32, count: i32) -> i32 {
-    let (Some(s), Some(i)) = (get(world, store), world.get(item).and_then(|o| o.item.as_ref())) else {
+    let (Some(s), Some(i)) = (get(world, store), world.item(item)) else {
         return 0;
     };
     s.charges(i.value, i.store_mark, count)
@@ -326,7 +326,7 @@ pub fn charges(world: &World, store: u32, item: u32, count: i32) -> i32 {
 
 /// What the store pays for `count` of the item as it is now; 0 where either is missing.
 pub fn pays(world: &World, store: u32, item: u32, count: i32) -> i32 {
-    let (Some(s), Some(i)) = (get(world, store), world.get(item).and_then(|o| o.item.as_ref())) else {
+    let (Some(s), Some(i)) = (get(world, store), world.item(item)) else {
         return 0;
     };
     s.pays(i.value, i.store_mark, count)
@@ -334,15 +334,12 @@ pub fn pays(world: &World, store: u32, item: u32, count: i32) -> i32 {
 
 /// An item's mark; unmarked for anything that is no item.
 fn mark_of(world: &World, item: u32) -> StoreMark {
-    world
-        .get(item)
-        .and_then(|o| o.item.as_ref())
-        .map_or(StoreMark::Unmarked, |i| i.store_mark)
+    world.item(item).map_or(StoreMark::Unmarked, |i| i.store_mark)
 }
 
 /// An item's mark set (its attribute's setter, slot +0x54).
 fn set_mark(world: &mut World, item: u32, mark: StoreMark) {
-    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut()) {
+    if let Some(i) = world.item_mut(item) {
         i.store_mark = mark;
     }
 }
@@ -361,4 +358,17 @@ pub enum Refused {
     WillNotBuy,
     /// The item found no place where it was going (the move's answer).
     NoRoom,
+}
+
+impl World {
+    /// A store's terms, purse and lists (`Store`'s, the object's "as a store" cast (slot +0x50) answering it alone),
+    /// the part of the object of id `id`: none for an id naming no object and for an object of another kind.
+    pub fn store(&self, id: u32) -> Option<&Store> {
+        self.part(id)
+    }
+
+    /// [`World::store`], to change it: the part is marked changed, not the object.
+    pub fn store_mut(&mut self, id: u32) -> Option<&mut Store> {
+        self.part_mut(id)
+    }
 }

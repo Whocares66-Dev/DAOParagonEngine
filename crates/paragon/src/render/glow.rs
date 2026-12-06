@@ -190,10 +190,10 @@ fn colour_of(
         paragon_core::world::state::object::ObjectType::Placeable => {
             // Slot 0x19C, `CCObject::CanGlow` (0x00695640) of +0x23C, and slot 0x1A4 (0x0074CA70), its rooms' state in view
             // (`CCPlaceable::AIUpdate` 0x0074D8C0 makes both, `paragon_core::world::objects::placeables::placeable_ai_update`).
-            let in_view = paragon_core::world::rooms::placeable_room_in_view(o);
+            let in_view = paragon_core::world::rooms::placeable_room_in_view(w.placeable(id));
             // Slot 0x1B8, `placeable_set_glow` (0x0074BD00).
             Vec3::from_array(paragon_core::world::interact::placeable_set_glow(update_glow(
-                o,
+                w.placeable(id),
                 can_glow(w, id, w.model_state(id).is_some_and(|m| m.shown_in_room)),
                 in_view,
                 marks,
@@ -201,7 +201,7 @@ fn colour_of(
         }
         paragon_core::world::state::object::ObjectType::Creature => {
             // Slot 0x1A4 is true for a creature. Slot 0x1B8, `set_glow` (0x006A1B80), never gets level 2 from it.
-            let level = update_glow(o, creature_can_glow(w, install, id), true, marks);
+            let level = update_glow(w.placeable(id), creature_can_glow(w, install, id), true, marks);
             // The cached attribute (+0x4E8), as `SetGlow` reads it: not the relation to the controlled creature.
             paragon_core::world::interact::set_glow(level, paragon_core::gui::explore_actions::is_hostile(w, id))
                 .map_or(Vec3::ZERO, Vec3::from_array)
@@ -495,12 +495,7 @@ mod tests {
             zero,
         );
         if trapped {
-            w.get_mut(here)
-                .unwrap()
-                .placeable
-                .as_mut()
-                .unwrap()
-                .load_trap_detected(1);
+            w.placeable_mut(here).unwrap().load_trap_detected(1);
         }
         (w, here, there)
     }
@@ -517,7 +512,7 @@ mod tests {
             drag_select,
             aimed_area: false,
         };
-        placeable_set_glow(update_glow(w.get(id).unwrap(), true, true, marks))
+        placeable_set_glow(update_glow(w.placeable(id), true, true, marks))
     }
 
     /// `ClearAllGlow` (0x0070D410) gives every object of the area slot 0x1B8 with 0 (0x0070D47D), and the leave's
@@ -589,7 +584,7 @@ mod tests {
         use paragon_core::world::interact::{GlowLevel, GlowMarks, can_glow, placeable_set_glow, update_glow};
         let (mut w, here, _) = placeables(false);
         w.standing_mut(here).unwrap().interaction.interactive = false;
-        let o = w.get(here).unwrap();
+        let o = w.placeable(here);
         assert!(!can_glow(&w, here, true), "slot 0x19C answers false");
         let marks = GlowMarks {
             key: true,
@@ -615,7 +610,7 @@ mod tests {
         );
         w.model_state_mut(id).unwrap().shown_in_room = true;
         assert!(creature_can_glow(&w, None, id));
-        let o = w.get(id).unwrap();
+        let o = w.placeable(id);
         let on = GlowMarks {
             key: true,
             ..Default::default()

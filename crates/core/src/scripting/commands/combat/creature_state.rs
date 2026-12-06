@@ -159,8 +159,9 @@ impl Functions<'_> {
             .world
             .get(o)
             .filter(|b| b.kind == ObjectType::Placeable)
-            .filter(|b| b.placeable.as_ref().is_some_and(|h| h.container.is_body_bag != 0))
-            .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object))
+            .and(self.game.world.placeable(o))
+            .filter(|h| h.container.is_body_bag != 0)
+            .and_then(|h| h.container.lootable_object)
             .filter(|&c| combat::is_creature(self.game.world, c));
         if let Some(creature) = creature {
             decay::set_decay_delay(self.game.world, creature, f64::from(ms)); // CALL 0x0069F360 at 0x0066C153

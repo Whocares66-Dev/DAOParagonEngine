@@ -91,7 +91,7 @@ pub use crate::tables::materialtypes::ID as MATERIAL_TYPES;
 /// whole numbers the groups are.
 pub fn clear_newly_acquired(world: &mut World, item: u32) {
     use inventory::InventoryList;
-    let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
+    let Some(i) = world.item(item) else {
         return;
     };
     let (group, own_list) = (i.props.stacking_group, InventoryList::of(i));
@@ -102,7 +102,7 @@ pub fn clear_newly_acquired(world: &mut World, item: u32) {
         ids.extend(world.backpack(party).iter().copied());
     }
     for id in ids {
-        if let Some(i) = world.get_mut(id).and_then(|o| o.item.as_mut())
+        if let Some(i) = world.item_mut(id)
             && (id == item || (InventoryList::of(i) == own_list && i.props.stacking_group == group))
         {
             i.newly_acquired = false;
@@ -229,7 +229,7 @@ pub struct TemplateItems {
 }
 
 /// An item's own values.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, bevy_ecs::component::Component)]
 pub struct ItemData {
     pub base_item: i32,
     /// Its row of its base item's Variation_Worksheet (the item's +0x466).
@@ -479,7 +479,7 @@ pub(crate) fn hands_of(world: &World, tables: &dyn Data, creature: u32) -> (Opti
     let set = active_set(world, creature);
     let of = |slot| {
         let item = in_slot(world, creature, slot, set)?;
-        let base = world.get(item)?.item.as_ref()?.base_item;
+        let base = world.item(item)?.base_item;
         Some((
             bitm_base::type_(tables, base),
             bitm_base::equippable_slots(tables, base) == 1,
@@ -674,7 +674,7 @@ pub fn unequip_item_gui(game: &mut Game<'_>, creature: u32, item: u32) -> GuiIte
 /// `DragonAgeGUISystem` 0x00613B40): nothing in the exe's code posts it, so the shipped game never sends it. The handler is
 /// ported for the by-name path alone (ledger: left).
 pub fn repair_item_gui(world: &mut World, item: u32) -> GuiItemMove {
-    let Some(data) = world.get_mut(item).and_then(|o| o.item.as_mut()) else {
+    let Some(data) = world.item_mut(item) else {
         return GuiItemMove::default();
     };
     data.damaged = false;
@@ -804,7 +804,7 @@ mod items_tests {
             ..Default::default()
         });
         data.owner = holder;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         item
     }
 
@@ -1048,7 +1048,7 @@ mod items_tests {
                 ability: -1,
                 ..Default::default()
             });
-            self.w.get_mut(item).unwrap().item = Some(data);
+            self.w.insert_part(item, data);
             item
         }
 
@@ -1317,5 +1317,18 @@ mod items_tests {
         looks.set_slot_heraldry(7, 1);
         looks.set_slot_material_type(NO_SLOT, 1);
         assert_eq!(looks.heraldry.iter().flatten().count(), 1);
+    }
+}
+
+impl World {
+    /// An item's own values (`CCItem`'s), the part of the object of id `id`: none for an id naming no object and for an
+    /// object of another kind.
+    pub fn item(&self, id: u32) -> Option<&crate::game::items::ItemData> {
+        self.part(id)
+    }
+
+    /// [`World::item`], to change it: the part is marked changed, not the object.
+    pub fn item_mut(&mut self, id: u32) -> Option<&mut crate::game::items::ItemData> {
+        self.part_mut(id)
     }
 }

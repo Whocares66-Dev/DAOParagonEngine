@@ -123,7 +123,7 @@ fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
     let module = world.module();
     let item = |w: &mut World| {
         let i = w.add(ObjectType::Item, "i", "i", module, Vec3::ZERO);
-        w.get_mut(i).unwrap().item = Some(ItemData::of(&ItemTemplate::default()));
+        w.insert_part(i, ItemData::of(&ItemTemplate::default()));
         i
     };
     let (listed, unlisted) = (item(&mut world), item(&mut world));
@@ -133,8 +133,8 @@ fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
         ..Default::default()
     };
     super::savegame::world_restore::restore_party_settings(&mut world, &saved);
-    let marked = |w: &World, i: u32| w.get(i).unwrap().item.as_ref().unwrap().newly_acquired;
+    let marked = |w: &World, i: u32| w.item(i).unwrap().newly_acquired;
     assert!(marked(&world, listed));
     assert!(!marked(&world, unlisted));
-    assert!(world.get(creature).unwrap().item.is_none());
+    assert!(world.item(creature).is_none());
 }

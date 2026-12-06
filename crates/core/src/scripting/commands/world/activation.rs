@@ -32,7 +32,7 @@ impl Functions<'_> {
         let (kind, appearance, gender, is_active, pending) = (
             object.kind,
             model.appearance,
-            appearance::gender(object),
+            appearance::gender(self.game.world.creature(o)),
             activity.is_active(), // slot 0x6C, called at 0x00661992 (activate) and 0x00661A91 (deactivate)
             activity.deactivating,
         );

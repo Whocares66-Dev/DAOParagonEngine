@@ -423,9 +423,7 @@ mod tests {
     #[test]
     fn object_passes_search_filter_0x0067fec0_perceived_is_the_set_alone() {
         let (mut w, _, me, [_, _, far]) = nearest_scene();
-        crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
-            .perception
-            .replace([far]);
+        w.creature_data_mut(me).perception.replace([far]);
         let args = [O(me), I(-1), I(5), I(0), I(1), I(0)];
         assert_eq!(nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT, &args)), [O(far)]);
     }

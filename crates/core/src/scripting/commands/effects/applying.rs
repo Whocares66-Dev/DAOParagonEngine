@@ -719,10 +719,13 @@ mod tests {
         /// An area of effect in `area` whose own creator is `creator`.
         fn aoe(w: &mut World, area: u32, creator: u32) -> u32 {
             let a = w.add(ObjectType::Placeable, "aoe", "aoe", area, Vec3::ZERO);
-            w.get_mut(a).unwrap().aoe = Some(AoeData {
-                creator,
-                ..AoeData::default()
-            });
+            w.insert_part(
+                a,
+                AoeData {
+                    creator,
+                    ..AoeData::default()
+                },
+            );
             a
         }
 

@@ -657,7 +657,7 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
             if let Some(p) = game.world.properties_mut(creature) {
                 p.store(crate::game::combat::HEALTH, crate::game::combat::CURRENT, 0.0);
             }
-            if let Some(h) = game.world.get_mut(creature).and_then(|o| o.placeable.as_mut()) {
+            if let Some(h) = game.world.placeable_mut(creature) {
                 h.durability.health = 0;
             }
         }

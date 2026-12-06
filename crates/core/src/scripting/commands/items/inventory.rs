@@ -98,7 +98,7 @@ impl Functions<'_> {
                     let Some(object) = self.game.world.get(i) else {
                         return false;
                     };
-                    let data = object.item.as_ref();
+                    let data = self.game.world.item(i);
                     (base == 0 || data.is_some_and(|d| d.base_item == base)) && matches_tag(object)
                 };
                 equipped.into_iter().chain(backpack).filter(|&i| wanted(i)).collect()
@@ -569,7 +569,7 @@ mod tests {
             ..Default::default()
         });
         data.owner = c;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         let pack = w.pack_of(c);
         w.holdings_mut(pack).unwrap().inventory.push(item);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
@@ -586,7 +586,7 @@ mod tests {
         });
         data.owner = holder;
         data.plot = plot;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         let pack = w.pack_of(holder);
         w.holdings_mut(pack).unwrap().inventory.push(item);
         item
@@ -601,7 +601,7 @@ mod tests {
             ..Default::default()
         });
         data.owner = c;
-        w.get_mut(item).unwrap().item = Some(data);
+        w.insert_part(item, data);
         w.holdings_mut(c).unwrap().equipped.insert(slot, item);
         item
     }

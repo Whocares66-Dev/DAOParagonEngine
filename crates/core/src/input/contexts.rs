@@ -305,9 +305,7 @@ mod tests {
         let foe_side = &mut w.standing_mut(foe).unwrap().allegiance;
         foe_side.group = 1;
         foe_side.reaction_override = Some(1);
-        crate::test_support::creature_data_mut(w.get_mut(foe).unwrap())
-            .hostility
-            .is_hostile = true;
+        w.creature_data_mut(foe).hostility.is_hostile = true;
         let corpse = w.add(Creature, "corpse", "corpse", area, at);
         for living in [hero, member, friend, foe] {
             crate::test_support::set_health(&mut w, living, 10.0);
@@ -574,9 +572,7 @@ mod tests {
         let mut c = cast();
         let controlled = crate::game::party::selection::controlled(&c.w);
         let cached = |w: &mut crate::world::World, id: u32, hostile: bool| {
-            crate::test_support::creature_data_mut(w.get_mut(id).unwrap())
-                .hostility
-                .is_hostile = hostile;
+            w.creature_data_mut(id).hostility.is_hostile = hostile;
         };
         cached(&mut c.w, c.foe, false);
         assert!(

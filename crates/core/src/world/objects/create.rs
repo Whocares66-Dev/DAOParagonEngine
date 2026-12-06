@@ -105,9 +105,9 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             if k == ObjectType::Creature {
                 set_sound_set::load_sound_set(game.world, id, &t.sound_set);
             }
-            let o = game.world.get_mut(id).expect("just added");
+            game.world.get(id).expect("just added");
             // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
-            if let Some(c) = o.creature_data_mut() {
+            if let Some(c) = game.world.creature_mut(id) {
                 c.morph_name = character::set_morph_name(&t.head_morph).to_owned();
             }
             // The location's orientation vector as it is (`CCObject::SetOrientation` at 0x00669734), (0, 0, 0) for a
@@ -135,13 +135,13 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
                 game.world
                     .set_object_field(id, key, crate::world::state::record::Value::Int(v));
             }
-            let o = game.world.get_mut(id).expect("just added");
             let template_abilities = t.abilities;
             if let Some(range) = t.perception_range
-                && let Some(c) = o.creature_data_mut()
+                && let Some(c) = game.world.creature_mut(id)
             {
                 c.perception.set_range(range);
             }
+            let o = game.world.get_mut(id).expect("just added");
             crate::world::area::load_template_dialog(o, &t.dialog);
             // The template's lists (`LoadTemplateAbilityLists` 0x0071F1F0, from `LoadFromTemplate`): each ability given
             // with its passive, before the items.

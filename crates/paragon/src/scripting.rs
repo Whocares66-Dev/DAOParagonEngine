@@ -71,11 +71,11 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     };
     s.script = t.script;
     s.locals = t.locals;
-    let Some(h) = world.get_mut(hero) else {
+    let Some(_) = world.get(hero) else {
         return false;
     };
     // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
-    if let Some(c) = h.creature_data_mut() {
+    if let Some(c) = world.creature_mut(hero) {
         c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
     }
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
@@ -1127,14 +1127,13 @@ mod hero_template_tests {
         let mut world = World::default();
         let hero = world.hero();
         assert!(hero_template_script(&mut world, &install, hero, "default_player"));
-        let h = world.get(hero).unwrap();
         assert_eq!(world.model_state(hero).unwrap().appearance, DEFAULT_PLAYER_APPEARANCE);
         assert_eq!(
-            Some(h.creature_data().unwrap().identity.gender),
+            Some(world.creature(hero).unwrap().identity.gender),
             Some(DEFAULT_PLAYER_GENDER)
         );
         assert_eq!(
-            Some(h.creature_data().unwrap().identity.race),
+            Some(world.creature(hero).unwrap().identity.race),
             Some(DEFAULT_PLAYER_RACE)
         );
         let look = crate::creature::character::hero_look(&world);

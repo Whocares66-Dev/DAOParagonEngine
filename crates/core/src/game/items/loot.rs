@@ -157,11 +157,7 @@ fn take_one(game: &mut Game<'_>, to: u32, item: u32) -> Loot {
 /// the backpack, the equipment, the money. The creature's equipped items flagged +0x5D0 (made ammunition, DefaultAmmo)
 /// are destroyed first, for each weapon set (0x006A5CD0, `destroy_made_ammo`). Nothing for anything else.
 pub fn fill_body_bag(game: &mut Game<'_>, bag: u32) {
-    let Some(creature) = game
-        .world
-        .get(bag)
-        .and_then(|b| b.placeable.as_ref().and_then(|h| h.container.lootable_object))
-    else {
+    let Some(creature) = game.world.placeable(bag).and_then(|h| h.container.lootable_object) else {
         return;
     };
     if game.world.get(creature).is_none_or(|c| c.kind != ObjectType::Creature) {
@@ -243,34 +239,46 @@ fn handle_emptied_body_bag(game: &mut Game<'_>, creature: u32, coin_bag: bool) {
 /// interactive; a body bag's creature is handled (`handle_emptied_body_bag`, 0x006A93F0, CALL 0x0074E7C9); a coin
 /// bag (by its model's name) and a placeable with +0x614 are destroyed. An ordinary body bag stays.
 pub(crate) fn emptied(game: &mut Game<'_>, container: u32) {
-    let Some(o) = game.world.get(container).filter(|o| o.kind == ObjectType::Placeable) else {
+    if game
+        .world
+        .get(container)
+        .is_none_or(|o| o.kind != ObjectType::Placeable)
+    {
         return;
-    };
+    }
     if game.world.holdings(container).is_some_and(|h| !h.inventory.is_empty()) {
         return;
     }
     // After the +0x618 block, whatever +0x618 is, an empty inventory has its innate type-2 effects removed (0x0074E81E:
     // `RemoveInnateType2Effects`, 0x0074E81C the count test).
-    if o.placeable.as_ref().is_none_or(|h| !h.container.cannot_add_items) {
+    if game
+        .world
+        .placeable(container)
+        .is_none_or(|h| !h.container.cannot_add_items)
+    {
         shimmer::remove_markers(game, container);
         return;
     }
     // The model's name is asked only inside the +0x664 != -1 branch (0x0074E77C), with the creature by that id
     // (`GetBodyBagModelName` 0x0074CB80, CALL 0x0074E7A5, which caches its appearance): a placeable with no linked creature is never a coin
     // bag here.
-    let creature = o
-        .placeable
-        .as_ref()
+    let creature = game
+        .world
+        .placeable(container)
         .and_then(|h| h.container.lootable_object.map(|o| o as i32))
         .map(|c| c as u32);
     let coin_bag = creature.is_some_and(|c| {
         let model = doors::get_body_bag_model_name(game.world, Some(game.tables()), container, Some(c));
         model.eq_ignore_ascii_case(COIN_BAG_MODEL)
     });
-    let Some(o) = game.world.get(container) else {
+    let Some(_) = game.world.get(container) else {
         return;
     };
-    let destroy = coin_bag || o.placeable.as_ref().is_some_and(|h| h.container.die_when_empty);
+    let destroy = coin_bag
+        || game
+            .world
+            .placeable(container)
+            .is_some_and(|h| h.container.die_when_empty);
     shimmer::set_object_interactive(game, container, false); // CCObject::SetObjectInteractive(0) 0x0069BA70
     if let Some(creature) = creature.filter(|&c| game.world.get(c).is_some()) {
         handle_emptied_body_bag(game, creature, coin_bag);

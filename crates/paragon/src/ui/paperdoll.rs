@@ -416,10 +416,7 @@ fn paperdoll(
         .get(copy.entity)
         .map_or(Vec3::ZERO, GlobalTransform::translation);
     let who = rules.get(member);
-    let gender = who.map_or(
-        paragon_core::world::creature::appearance::GENDER_CONSTRUCTED,
-        paragon_core::world::creature::appearance::gender,
-    );
+    let gender = paragon_core::world::creature::appearance::gender(rules.creature(member));
     let appearance = rules.model_state(member).map_or(0, |m| m.appearance);
     let apr_height = paragon_core::world::area::height_from_apr_base(
         |column| {

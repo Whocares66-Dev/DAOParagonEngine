@@ -57,7 +57,7 @@ impl Functions<'_> {
         let pin = m.pop_object()?;
         let on = m.pop_int()? != 0;
         // The waypoint's own MapNoteEnabled (+0x444), which the area's placing and a save set as it loads.
-        if let Some(w) = self.game.world.get_mut(pin).and_then(|o| o.waypoint.as_mut()) {
+        if let Some(w) = self.game.world.waypoint_mut(pin) {
             w.map_note.enabled = on;
         }
         Ok(())
@@ -67,7 +67,7 @@ impl Functions<'_> {
         // GetMapPinState (0x0065EE00, waypatches.md): a waypoint's MapNoteEnabled (+0x444) as its load or SetMapPinState
         // left it, 0 as made; -1 for anything not a waypoint.
         let pin = m.pop_object()?;
-        let v = match self.game.world.get(pin).and_then(|o| o.waypoint.as_ref()) {
+        let v = match self.game.world.waypoint(pin) {
             None => -1,
             Some(w) => w.map_note.enabled.into(),
         };
@@ -172,9 +172,8 @@ mod tests {
         let hero = w.hero();
         w.put_in_area(hero, area);
         let pin = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
-        let o = w.get_mut(pin).unwrap();
-        o.waypoint.as_mut().unwrap().map_note.has = true;
-        o.waypoint.as_mut().unwrap().map_note.enabled = enabled != 0;
+        w.waypoint_mut(pin).unwrap().map_note.has = true;
+        w.waypoint_mut(pin).unwrap().map_note.enabled = enabled != 0;
         (w, pin)
     }
 
@@ -193,7 +192,7 @@ mod tests {
             vec![Value::String("1".into()), Value::Object(pin)],
         ] {
             assert!(run_in(&mut w, SET_MAP_PIN_STATE, 2, &cells).0.is_err());
-            assert!(!w.get(pin).unwrap().waypoint.as_ref().unwrap().map_note.enabled);
+            assert!(!w.waypoint(pin).unwrap().map_note.enabled);
         }
     }
 
@@ -208,10 +207,7 @@ mod tests {
                     .0
                     .is_ok()
             );
-            assert_eq!(
-                w.get(pin).unwrap().waypoint.as_ref().unwrap().map_note.enabled,
-                stored != 0
-            );
+            assert_eq!(w.waypoint(pin).unwrap().map_note.enabled, stored != 0);
             assert_eq!(
                 run_in(&mut w, GET_MAP_PIN_STATE, 1, &[Value::Object(pin)]).1,
                 [I(stored)]
@@ -246,15 +242,15 @@ mod tests {
         use crate::scripting::commands::names::SET_MAP_PIN_STATE;
         use crate::world::state::object::ObjectType;
         let (mut w, noteless) = pin_world(0);
-        w.get_mut(noteless).unwrap().waypoint.as_mut().unwrap().map_note.has = false;
+        w.waypoint_mut(noteless).unwrap().map_note.has = false;
         let elsewhere_area = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Waypoint, "wp2", "wp2", elsewhere_area, Vec3::ZERO);
-        w.get_mut(elsewhere).unwrap().waypoint.as_mut().unwrap().map_note.has = true;
+        w.waypoint_mut(elsewhere).unwrap().map_note.has = true;
         for pin in [noteless, elsewhere] {
             run_in(&mut w, SET_MAP_PIN_STATE, 2, &[I(1), Value::Object(pin)])
                 .0
                 .unwrap();
-            assert!(w.get(pin).unwrap().waypoint.as_ref().unwrap().map_note.enabled);
+            assert!(w.waypoint(pin).unwrap().map_note.enabled);
             assert!(!update_map_note_list(&w, pin));
         }
     }
@@ -277,7 +273,7 @@ mod tests {
             );
         }
         for o in [c, p] {
-            assert!(w.get(o).unwrap().waypoint.is_none(), "no map note");
+            assert!(w.waypoint(o).is_none(), "no map note");
         }
     }
 

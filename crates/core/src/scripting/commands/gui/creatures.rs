@@ -252,9 +252,7 @@ mod tests {
 
     /// The creature's set and default set, "" for none.
     fn sound_sets(w: &crate::world::World, o: u32) -> (String, String) {
-        w.get(o)
-            .expect("the object")
-            .creature_data()
+        w.creature(o)
             .map(|c| (c.voice.sound_set.clone(), c.voice.default_sound_set.clone()))
             .unwrap_or_default()
     }
@@ -321,9 +319,9 @@ mod tests {
     fn set_sound_set_0x00664350_the_same_set_changes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let o = w.get_mut(hero).expect("the hero");
-        crate::test_support::creature_data_mut(o).voice.sound_set = "ss_a".to_owned();
-        crate::test_support::creature_data_mut(o).voice.default_sound_set = "ss_b".to_owned();
+        w.get_mut(hero).expect("the hero");
+        w.creature_data_mut(hero).voice.sound_set = "ss_a".to_owned();
+        w.creature_data_mut(hero).voice.default_sound_set = "ss_b".to_owned();
         let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
         assert!(same.is_ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
@@ -340,9 +338,7 @@ mod tests {
     fn set_sound_set_0x00664350_an_empty_name_is_stored_and_loads_nothing() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        crate::test_support::creature_data_mut(w.get_mut(hero).expect("the hero"))
-            .voice
-            .sound_set = "ss_a".to_owned();
+        w.creature_data_mut(hero).voice.sound_set = "ss_a".to_owned();
         let (result, _) = set_sound_set(&mut w, &[string(""), Value::Object(hero)], &[]);
         assert!(result.is_ok());
         assert_eq!(sound_sets(&w, hero), (String::new(), String::new()));
@@ -409,7 +405,7 @@ mod tests {
                 .0
                 .is_err()
         );
-        assert!(!crate::test_support::creature_data(w.get(hero).unwrap()).weapon_trail);
+        assert!(!w.creature_data(hero).weapon_trail);
     }
 
     /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
@@ -419,11 +415,11 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(7)]).0.is_ok());
-        assert!(crate::test_support::creature_data(w.get(hero).unwrap()).weapon_trail);
+        assert!(w.creature_data(hero).weapon_trail);
         assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(0)]).0.is_ok());
-        assert!(!crate::test_support::creature_data(w.get(hero).unwrap()).weapon_trail);
+        assert!(!w.creature_data(hero).weapon_trail);
         assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(-1)]).0.is_ok());
-        assert!(crate::test_support::creature_data(w.get(hero).unwrap()).weapon_trail);
+        assert!(w.creature_data(hero).weapon_trail);
     }
 
     /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes on.

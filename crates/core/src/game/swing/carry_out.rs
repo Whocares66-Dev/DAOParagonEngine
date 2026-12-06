@@ -575,9 +575,11 @@ fn melee_swing(
         .game
         .world
         .get(object)
-        .map_or(crate::game::combat::combat_data::WeaponStyle::None, |o| {
+        .map_or(crate::game::combat::combat_data::WeaponStyle::None, |_| {
             if armed {
-                o.creature_data()
+                f.game
+                    .world
+                    .creature(object)
                     .map_or(crate::game::combat::combat_data::WeaponStyle::None, |c| {
                         c.combat.weapon_style()
                     })
@@ -625,7 +627,7 @@ fn melee_swing(
         orientation,
         ..
     }) = f.game.world.place(object)
-        && let Some(c) = f.game.world.get_mut(object).and_then(|o| o.creature_data_mut())
+        && let Some(c) = f.game.world.creature_mut(object)
     {
         c.root_motion.play(None, place, orientation, speed);
     }
@@ -1187,7 +1189,7 @@ mod tests {
             let (attacker, creature, order) = in_reach(&mut world, 1);
             let area = world.place(creature).unwrap().area;
             let placeable = world.add(ObjectType::Placeable, "p", "p", area, HERE + Vec3::X);
-            if let Some(h) = world.get_mut(placeable).unwrap().placeable.as_mut() {
+            if let Some(h) = world.placeable_mut(placeable) {
                 h.durability.health = health;
             }
             approached(
@@ -1411,9 +1413,7 @@ mod tests {
         let mut world = World::default();
         let (attacker, target, order) = attacking(&mut world, 0);
         let swing = swinging(target, crate::game::combat::attack::RESULT_MISS);
-        crate::test_support::creature_data_mut(world.get_mut(attacker).unwrap())
-            .attack
-            .hands = swing.swing.hands;
+        world.creature_data_mut(attacker).attack.hands = swing.swing.hands;
         at_blow(&mut world, attacker, order, StrikeKind::Swing, Some(swing));
         let mut host = Recorded { now: 1.0, ..host() };
         let mut f = crate::scripting::delivery::functions(&mut world);
@@ -1495,11 +1495,7 @@ mod tests {
         let set_up = melee_swing(&mut f, &mut host, attacker, target, Swing::default());
         assert!(matches!(set_up, Ok(None)), "{set_up:?}");
         assert!(host.played.is_empty(), "{:?}", host.played);
-        assert!(
-            !crate::test_support::creature_data(f.game.world.get(attacker).unwrap())
-                .root_motion
-                .is_lunging()
-        );
+        assert!(!f.game.world.creature_data(attacker).root_motion.is_lunging());
     }
 
     /// A shot under way at `target`, its main hand's record `result`: its arrow (row 7) loaded at 1 s and launched at 2 s,
@@ -1531,7 +1527,7 @@ mod tests {
     /// The arrow the shot under way has made, as the world holds it.
     fn arrow(world: &World, attacker: u32) -> Option<crate::game::effects::projectiles::Projectile> {
         let id = blow(world, attacker).shot.as_ref()?.projectile?;
-        world.get(id)?.projectile.clone()
+        world.projectile(id).cloned()
     }
 
     /// A shot's arrow is made at its load event and held at the hand until it leaves (0x006B6F60, 0x007E6F70); at its
@@ -1560,7 +1556,7 @@ mod tests {
         let id = blow(f.game.world, attacker).shot.as_ref().unwrap().projectile.unwrap();
         assert_eq!(step(&mut f, &mut host, attacker, 2.1), Answer::GoingOn, "Fire plays on");
         assert!(blow(f.game.world, attacker).shot.is_none());
-        let flying = f.game.world.get(id).unwrap().projectile.clone().unwrap();
+        let flying = f.game.world.projectile(id).cloned().unwrap();
         assert_eq!(flying.phase, Phase::Flying, "loosed at the fire");
         // Heard from above the shooter's feet to above the target's.
         let above = Vec3::Z * PROJECTILE_HEIGHT;
@@ -1596,12 +1592,14 @@ mod tests {
                 crate::scripting::value::OBJECT_INVALID,
                 Vec3::ZERO,
             );
-            world.get_mut(id).unwrap().item =
-                Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+            world.insert_part(
+                id,
+                crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
                     base_item: base,
                     stack: 1,
                     ..Default::default()
-                }));
+                }),
+            );
             world.holdings_mut(attacker).unwrap().equipped.insert(slot, id);
             id
         };
@@ -1669,24 +1667,18 @@ mod tests {
     fn a_shots_load_hands_the_main_hands_record_to_the_arrow_and_resets_the_shooters() {
         let mut world = World::default();
         let (attacker, target, order) = attacking(&mut world, 0);
-        crate::test_support::creature_data_mut(world.get_mut(attacker).unwrap())
-            .attack
-            .hands = records(target);
+        world.creature_data_mut(attacker).attack.hands = records(target);
         at_shot(&mut world, attacker, order, shooting(target, 1));
         let mut host = host();
         let mut f = crate::scripting::delivery::functions(&mut world);
         step(&mut f, &mut host, attacker, 0.5);
         assert_eq!(
-            crate::test_support::creature_data(f.game.world.get(attacker).unwrap())
-                .attack
-                .hands,
+            f.game.world.creature_data(attacker).attack.hands,
             records(target),
             "nothing before the load"
         );
         step(&mut f, &mut host, attacker, 1.2);
-        let hands = crate::test_support::creature_data(f.game.world.get(attacker).unwrap())
-            .attack
-            .hands;
+        let hands = f.game.world.creature_data(attacker).attack.hands;
         assert_eq!(hands[0], crate::game::combat::attack::attack_record::Hand::RESET);
         assert_eq!(
             (hands[0].result, hands[0].target, hands[0].effect),
@@ -1722,9 +1714,7 @@ mod tests {
     fn a_shot_with_no_projectile_loads_nothing_and_keeps_the_record() {
         let mut world = World::default();
         let (attacker, target, order) = attacking(&mut world, 0);
-        crate::test_support::creature_data_mut(world.get_mut(attacker).unwrap())
-            .attack
-            .hands = records(target);
+        world.creature_data_mut(attacker).attack.hands = records(target);
         let mut shot = shooting(target, 1);
         shot.shot = None;
         at_shot(&mut world, attacker, order, shot);
@@ -1735,8 +1725,7 @@ mod tests {
             Answer::GoingOn,
             "the shot goes on"
         );
-        let o = f.game.world.get(attacker).unwrap();
-        assert_eq!(crate::test_support::creature_data(o).attack.hands, records(target));
+        assert_eq!(f.game.world.creature_data(attacker).attack.hands, records(target));
         let loaded = f.game.world.loaded_shots(attacker).unwrap();
         assert!(loaded.queue.is_empty());
         assert!(!loaded.look_loaded);

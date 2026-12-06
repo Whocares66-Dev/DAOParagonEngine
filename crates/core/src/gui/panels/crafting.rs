@@ -741,7 +741,7 @@ mod screen_tests {
             ..Default::default()
         });
         data.owner = party;
-        w.get_mut(i).unwrap().item = Some(data);
+        w.insert_part(i, data);
         w.holdings_mut(party).unwrap().inventory.push(i);
     }
 

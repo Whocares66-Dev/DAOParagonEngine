@@ -135,10 +135,7 @@ fn value(b: &mut Bench, caller: u32, item: u32) -> Vec<Value> {
 
 /// The stack each of `items` carries, in order.
 fn stacks(b: &Bench, items: &[u32]) -> Vec<i32> {
-    items
-        .iter()
-        .map(|&i| b.w.get(i).unwrap().item.as_ref().unwrap().stack)
-        .collect()
+    items.iter().map(|&i| b.w.item(i).unwrap().stack).collect()
 }
 
 /// The tables and the lists of items a test's placeable templates hold: the equip bench's tables over lists of its own (the
@@ -206,6 +203,6 @@ fn loaded_from_list(entries: &[TemplateItem]) -> Vec<ItemData> {
         .unwrap()
         .inventory
         .iter()
-        .map(|i| w.get(*i).unwrap().item.clone().unwrap())
+        .map(|i| w.item(*i).cloned().unwrap())
         .collect()
 }

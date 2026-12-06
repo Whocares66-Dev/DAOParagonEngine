@@ -120,21 +120,20 @@ impl crate::game::combat::CreatureData {
     }
 }
 
-impl crate::world::state::object::Object {
-    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities` (`partyData`,
-    /// `has_party_data`, [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)) and `FindInstance` found an instance of the ability
-    /// (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status (`Attribute<int>::Set`) is the value, which the
-    /// interface reads ([`CreatureData::ability_gui`](crate::game::combat::CreatureData)); else nothing is written. Whether it wrote.
-    /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A). Nothing for an object that is no creature:
-    /// the stats are a creature's.
+impl crate::game::combat::CreatureData {
+    /// `CCCreatureStats::SetAbilityGuiAttribute` (0x00719A40): where the stats have their `CreatureAbilities`
+    /// (`partyData`, `has_party_data`,
+    /// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)) and `FindInstance` found
+    /// an instance of the ability (`found`, [`crate::game::combat::ability::find_instance`]), the instance's Status
+    /// (`Attribute<int>::Set`) is the value, which the interface reads
+    /// ([`CreatureData::ability_gui`](crate::game::combat::CreatureData)); else nothing is written. Whether it wrote.
+    /// Called with 0 by the use's pending step (`UseAbilityPending` 0x007A858A). The stats are a creature's: an object
+    /// that is no creature has none to write (`World::creature_mut`).
     pub fn set_ability_gui_attribute(&mut self, has_party_data: bool, found: bool, ability: i32, value: i32) -> bool {
         if !has_party_data || !found {
             return false;
         }
-        let Some(c) = self.creature_data_mut() else {
-            return false;
-        };
-        let gui = &mut c.ability_gui;
+        let gui = &mut self.ability_gui;
         match gui.iter_mut().find(|g| g.ability == ability) {
             Some(g) => g.value = value,
             None => gui.push(AbilityGuiAttribute { ability, value }),
@@ -215,10 +214,7 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     // SetAbilityGuiAttribute's gates (0x00719A48, 0x00719A58): the stats' CreatureAbilities and the ability's instance.
     let has_party_data = quickbar::has_party_data(game.world, creature);
     let found = crate::game::combat::ability::find_instance(game.world, game.tables(), creature, ability);
-    let Some(o) = game.world.get_mut(creature) else {
-        return;
-    };
-    let Some(c) = o.creature_data_mut() else {
+    let Some(c) = game.world.creature_mut(creature) else {
         return;
     };
     let listed = c.modal.contains(&ability);
@@ -234,16 +230,16 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     // the state it is in leaves INT_MIN there.
     let value = if changed { i32::from(on) } else { i32::MIN };
     if !changed {
-        o.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
+        c.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
         return;
     }
     if let Some(tree) = tree.filter(|_| hands_allow) {
         queue_blend_tree(game, creature, tree, on, quiet);
     }
-    let Some(o) = game.world.get_mut(creature) else {
+    let Some(c) = game.world.creature_mut(creature) else {
         return;
     };
-    o.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
+    c.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
 }
 
 /// Whether the hands let a mode's blend tree play (0x0071DA90's `ok`): each hand counts as 1, an empty one too, and a
@@ -256,7 +252,7 @@ fn held_items_allow_tree(world: &World, tables: &dyn Data, creature: u32) -> boo
     let hand = |slot: &i32| {
         o.equipped
             .get(slot)
-            .and_then(|&i| world.get(i).and_then(|i| i.item.as_ref()))
+            .and_then(|&i| world.item(i))
             .map_or(EMPTY_HAND_ALLOWS_TREE, |i| {
                 bitm_base::modalability_blend_tree(tables, i.base_item)
             })
@@ -525,8 +521,8 @@ mod tests {
         let (mut world, c) = scene();
         let trail = |world: &mut World, appearance: i32| {
             world.model_state_mut(c).unwrap().appearance = appearance;
-            crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).first_appearance = None;
-            crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).weapon_trail = false;
+            world.creature_data_mut(c).first_appearance = None;
+            world.creature_data_mut(c).weapon_trail = false;
             let mut f = crate::scripting::delivery::functions(world);
             f.game.tables = Some(&Kinds);
             let script = Arc::new(Script::assemble(
@@ -542,7 +538,7 @@ mod tests {
                 ],
             ));
             crate::scripting::events::run_event(&mut f, &script, c, EventData::new(0)).unwrap();
-            crate::test_support::creature_data(world.get(c).unwrap()).weapon_trail
+            world.creature_data(c).weapon_trail
         };
         assert!(!trail(&mut world, 0), "no kind, no base: unchanged");
         assert!(trail(&mut world, HUMANOID), "a base: set");

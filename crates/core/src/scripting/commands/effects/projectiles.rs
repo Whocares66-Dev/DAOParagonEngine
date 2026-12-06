@@ -16,7 +16,7 @@ impl Functions<'_> {
         // second call's in the first's place; nothing for anything not a projectile.
         let o = m.pop_object()?;
         let e = self.pop_event(m)?;
-        if let Some(p) = self.game.world.get_mut(o).and_then(|o| o.projectile.as_mut()) {
+        if let Some(p) = self.game.world.projectile_mut(o) {
             p.impact = Some(e);
         }
         Ok(())
@@ -145,9 +145,7 @@ mod tests {
         }
 
         fn impact(w: &World, p: u32) -> Option<EventData> {
-            w.get(p)
-                .and_then(|o| o.projectile.as_ref())
-                .and_then(|p| p.impact.clone())
+            w.projectile(p).and_then(|p| p.impact.clone())
         }
 
         /// 0x00661E87 then 0x00661EBD: the object, then the event; nothing pushed (0x00661F2B).
@@ -201,11 +199,11 @@ mod tests {
                 assert!(call(&mut w, hero, SET_PROJECTILE_IMPACT_EVENT, &[O(not_projectile), e]).is_empty());
             }
             assert_eq!(impact(&w, p), None);
-            assert!(w.ids().into_iter().all(|id| {
-                w.get(id)
-                    .and_then(|o| o.projectile.as_ref())
-                    .is_none_or(|p| p.impact.is_none())
-            }));
+            assert!(
+                w.ids()
+                    .into_iter()
+                    .all(|id| { w.projectile(id).is_none_or(|p| p.impact.is_none()) })
+            );
         }
 
         /// The copy (a new 0x50 block, 0x00661EE5-0x00661F04) is the projectile's own: the script's event changed after

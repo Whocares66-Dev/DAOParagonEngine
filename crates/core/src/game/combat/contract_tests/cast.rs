@@ -109,7 +109,7 @@ fn of_type(ability_type: i32) -> crate::test_support::TableRows {
 
 /// The caster's record put as `record`, one ability-impact event of `text`: the event queued to the caster.
 fn impact(w: &mut World, data: Option<&dyn Data>, caster: u32, record: CastRecord, text: &str) -> Queued {
-    crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = record;
+    w.creature_data_mut(caster).cast = record;
     assert!(
         animation_impact(w, data.unwrap_or(&crate::game::NoTables), caster, text),
         "raised"
@@ -175,19 +175,14 @@ fn set_ability_result_fills_the_cast_record_from_the_use_under_way() {
         ("two arguments write projectile target 0", None, before, vec![O(caster), I(4), I(99)], 2, two, vec![I(99)]),
     ];
     for (case, use_item, record, cells, args, want, left) in cases {
-        let o = w.get_mut(caster).unwrap();
-        crate::test_support::creature_data_mut(o).cast = CastRecord {
+        w.creature_data_mut(caster).cast = CastRecord {
             projectile_target: 7,
             ..record
         };
         w.orders_mut(caster).unwrap().current = Some(use_of(ARCANE_BOLT, target, use_item, point));
         let stack = crate::test_support::call_counted(&mut w, hero, SET_ABILITY_RESULT, &cells, args);
         assert_eq!(stack, left, "{case}: nothing pushed");
-        assert_eq!(
-            crate::test_support::creature_data(w.get(caster).unwrap()).cast,
-            want,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(caster).cast, want, "{case}");
     }
 }
 
@@ -314,7 +309,7 @@ fn a_cast_impacts_object_1_is_the_item_only_for_an_item_ability() {
             object,
             "{case}: an arrival's"
         );
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = filled(target);
+        w.creature_data_mut(caster).cast = filled(target);
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = data;
         cast_impact(&mut f.game, caster);
@@ -343,7 +338,7 @@ fn each_ability_impact_counts_on_from_the_record() {
             q.event
                 .data
                 .get(crate::scripting::event_types::ability_cast_impact::HIT),
-            crate::test_support::creature_data(w.get(caster).unwrap()).cast.hits
+            w.creature_data(caster).cast.hits
         ),
         (4, 5),
         "from the counter as it stood"
@@ -389,17 +384,13 @@ fn an_ability_impact_of_a_record_with_no_ability_raises_nothing() {
         ),
         ("the reset", CastRecord::RESET),
     ] {
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = record;
+        w.creature_data_mut(caster).cast = record;
         assert!(
             !animation_impact(&mut w, &crate::game::NoTables, caster, "|PlayHit"),
             "{case}"
         );
         assert!(w.next_due_to().is_none(), "{case}");
-        assert_eq!(
-            crate::test_support::creature_data(w.get(caster).unwrap()).cast,
-            record,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(caster).cast, record, "{case}");
     }
 }
 
@@ -446,13 +437,9 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
         ("no ability writes nothing", filled(target), 0, caster, filled(target)),
     ];
     for (case, before, ability, partner, after) in cases {
-        crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = before;
+        w.creature_data_mut(caster).cast = before;
         effect_shown(&mut w, caster, ability, partner);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(caster).unwrap()).cast,
-            after,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(caster).cast, after, "{case}");
     }
     // An effect with one object: the shown top effect's partner is none (GetObject(1) 0x00A5A2D9), written as target.
     w.effects_mut(caster).unwrap().push(crate::game::effects::EffectData {
@@ -468,7 +455,7 @@ fn an_effect_shown_fills_the_cast_records_ability_and_target() {
     });
     let (_, _, ability, partner, _) = crate::game::effects::animation::top_effect(&w, caster).unwrap();
     effect_shown(&mut w, caster, ability, partner);
-    let record = crate::test_support::creature_data(w.get(caster).unwrap()).cast;
+    let record = w.creature_data(caster).cast;
     assert_eq!((record.ability, record.target), (OVERWHELM, OBJECT_INVALID));
 }
 
@@ -553,13 +540,9 @@ fn a_load_hands_the_whole_cast_record_to_the_projectile() {
     let area = w.place(caster).unwrap().area;
     let item = w.add(ObjectType::Item, "i", "i", area, Vec3::ZERO);
     let record = CastRecord { item, ..filled(target) };
-    crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = record;
+    w.creature_data_mut(caster).cast = record;
     assert_eq!(launch_record(&mut w, caster), record, "every field");
-    assert_eq!(
-        crate::test_support::creature_data(w.get(caster).unwrap()).cast,
-        CastRecord::RESET,
-        "the caster's reset"
-    );
+    assert_eq!(w.creature_data(caster).cast, CastRecord::RESET, "the caster's reset");
     assert_eq!(
         launch_record(&mut w, caster),
         CastRecord::RESET,
@@ -744,7 +727,7 @@ fn a_use_with_no_cast_clip_queues_cast_impact_from_the_record() {
     let (mut w, caster, target) = using();
     let mut scripts = keeper();
     w.clock_mut().now = 2.0;
-    crate::test_support::creature_data_mut(w.get_mut(caster).unwrap()).cast = CastRecord {
+    w.creature_data_mut(caster).cast = CastRecord {
         ability: ARCANE_BOLT,
         target,
         point: Vec3::new(10.0, 0.0, 0.0),

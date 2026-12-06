@@ -381,7 +381,7 @@ mod clear_transition_tests {
             paragon_core::math::Vec3::ZERO,
         );
         if let Some(motion) = motion {
-            made.get_mut(object).unwrap().creature_data_mut().unwrap().root_motion = motion;
+            made.creature_mut(object).unwrap().root_motion = motion;
         }
         rules::rules_into(&mut world, made);
         let mut player = AnimationPlayer::default();
@@ -394,14 +394,7 @@ mod clear_transition_tests {
         }
         let entity = crate::scripting::objects::spawn_drawing(&mut world, object, (walker, player, ClipSet::new()));
         // The record as the system takes it: what the world holds as it runs.
-        let record = RecordView::of(
-            &rules::rules(&world)
-                .get(object)
-                .unwrap()
-                .creature_data()
-                .unwrap()
-                .root_motion,
-        );
+        let record = RecordView::of(&rules::rules(&world).creature(object).unwrap().root_motion);
         world
             .run_system_once(
                 move |mut commands: Commands, mut walkers: Query<(&mut Walker, &AnimationPlayer, &mut ClipSet)>| {
@@ -420,13 +413,7 @@ mod clear_transition_tests {
                 },
             )
             .unwrap();
-        let runs = rules::rules(&world)
-            .get(object)
-            .unwrap()
-            .creature_data()
-            .unwrap()
-            .root_motion
-            .runs();
+        let runs = rules::rules(&world).creature(object).unwrap().root_motion.runs();
         let entity = world.entity(entity);
         Cleared {
             root_motion: runs,

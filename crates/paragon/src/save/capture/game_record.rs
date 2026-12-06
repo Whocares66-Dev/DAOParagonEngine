@@ -172,9 +172,8 @@ pub fn capture_of_kind(
     paragon_data::world_maps::write_saved_world_map(&world.world_map_for_save(), &mut campaign);
     let party_id = world.party();
     let pack: Vec<u32> = world.backpack(hero).to_vec();
-    let (plot_items, backpack): (Vec<u32>, Vec<u32>) = pack
-        .into_iter()
-        .partition(|id| world.get(*id).and_then(|o| o.item.as_ref()).is_some_and(|i| i.plot));
+    let (plot_items, backpack): (Vec<u32>, Vec<u32>) =
+        pack.into_iter().partition(|id| world.item(*id).is_some_and(|i| i.plot));
     // The party's own part, as `CCParty::WriteToSave` (0x006343A0) writes it.
     let written = paragon_core::game::party::membership::write_to_save(world);
     let party = SavedParty {
@@ -1036,13 +1035,7 @@ mod tests {
             let id = world.add(ObjectType::Creature, tag, tag, area, Vec3::new(1.0, 2.0, 0.0).core());
             paragon_core::game::party::membership::set_follower_state(&mut world, id, state);
             if tag == "sten" {
-                world
-                    .get_mut(id)
-                    .unwrap()
-                    .creature_data_mut()
-                    .unwrap()
-                    .modal
-                    .extend([200, 201]);
+                world.creature_mut(id).unwrap().modal.extend([200, 201]);
             }
         }
         let tree = savegame::SaveTree::default();
@@ -1081,9 +1074,7 @@ mod tests {
             );
             paragon_core::game::party::membership::set_follower_state(&mut again, id, m.follower_state);
             again
-                .get_mut(id)
-                .unwrap()
-                .creature_data_mut()
+                .creature_mut(id)
                 .unwrap()
                 .modal
                 .extend(m.modal_abilities.iter().copied());
@@ -1188,16 +1179,17 @@ mod tests {
             area,
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
-        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::from_fields(
-            &paragon_core::game::store::StoreFields {
+        world.insert_part(
+            store,
+            paragon_core::game::store::Store::from_fields(&paragon_core::game::store::StoreFields {
                 markup: Some(150),
                 markdown: Some(50),
                 money: Some(400),
                 max_buy_price: Some(900),
                 will_not_buy: vec![5, 7],
                 will_only_buy: Vec::new(),
-            },
-        ));
+            }),
+        );
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
         for (resref, stack, infinite) in [("gen_im_wep_sword", 1, false), ("gen_im_potion", 3, true)] {
             let item = paragon_core::game::items::saved::SavedItem {
@@ -1267,7 +1259,7 @@ mod tests {
             Some(&template),
             &saved,
         );
-        let d = again.get(store2).unwrap().store.clone().unwrap().fields();
+        let d = again.store(store2).cloned().unwrap().fields();
         assert_eq!(
             (d.markup, d.markdown, d.money, d.max_buy_price),
             (Some(150), Some(50), Some(400), Some(900))
@@ -1306,7 +1298,7 @@ mod tests {
             area,
             paragon_core::math::Vec3::ZERO,
         );
-        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::from_fields(&data));
+        world.insert_part(store, paragon_core::game::store::Store::from_fields(&data));
         if let Some(slots) = slots {
             world.set_max_slots(store, slots);
         }
@@ -1422,19 +1414,22 @@ mod tests {
         {
             let o = world.get_mut(aoe).unwrap();
             o.tag = "AOE_PRESSURE_PLATE_SQR_DWF".into();
-            o.aoe = Some(paragon_core::game::combat::aoe::AoeData {
-                row: 10,
-                shape: b'R',
-                width: 1.5,
-                length: 1.5,
-                radius: 1.5f32.hypot(1.5) / 2.0,
-                creator: pad,
-                flags: 1,
-                owner: pad,
-                effect: 7,
-                heartbeat_pending: false,
-                ..Default::default()
-            });
+            world.insert_part(
+                aoe,
+                paragon_core::game::combat::aoe::AoeData {
+                    row: 10,
+                    shape: b'R',
+                    width: 1.5,
+                    length: 1.5,
+                    radius: 1.5f32.hypot(1.5) / 2.0,
+                    creator: pad,
+                    flags: 1,
+                    owner: pad,
+                    effect: 7,
+                    heartbeat_pending: false,
+                    ..Default::default()
+                },
+            );
         }
         let tree = savegame::SaveTree::default();
         let first = capture(&world, None, &tree, &Default::default(), &|_, _| None).expect("capture");
@@ -1490,7 +1485,7 @@ mod tests {
         assert_eq!(id, aoe);
         let o = again.get(id).unwrap();
         let place = again.place(id).unwrap();
-        let a = o.aoe.as_ref().unwrap();
+        let a = again.aoe(id).unwrap();
         assert_eq!(
             (
                 place.area,
@@ -1525,7 +1520,7 @@ mod tests {
         let c = again.add(ObjectType::Creature, "c", "c", area2, Vec3::new(4.2, 5.1, 0.5).core());
         again.store_property(c, 7, paragon_core::world::properties::PropertyValue::Current, 50.0);
         paragon_core::game::combat::aoe::creatures_moved(&mut again);
-        assert!(again.get(c).unwrap().creature_data().unwrap().regions.contains(&id));
+        assert!(again.creature(c).unwrap().regions.contains(&id));
         assert!(
             again
                 .pending_events()
@@ -1555,7 +1550,7 @@ mod tests {
             area,
             Vec3::new(4.0, 5.0, 0.0).core(),
         );
-        world.get_mut(store).unwrap().store = Some(paragon_core::game::store::Store::default());
+        world.insert_part(store, paragon_core::game::store::Store::default());
         let mut f = paragon_core::scripting::delivery::functions(&mut world);
         let boots = paragon_core::game::items::saved::SavedItem {
             resref: "gen_im_arm_boo".into(),
@@ -1688,7 +1683,7 @@ mod tests {
         paragon_core::game::party::membership::adopt_party(&mut world, area);
         let hero = world.hero();
         let (new, old) = pack(&mut world);
-        world.get_mut(new).unwrap().item.as_mut().unwrap().newly_acquired = true;
+        world.item_mut(new).unwrap().newly_acquired = true;
         world.party_state.quickbar_locked = true;
         world.party_state.quickbar_expand = 94.0;
         world.party_state.backpack_sort = 1;
@@ -1850,7 +1845,7 @@ mod tests {
             })
         };
         for (id, is_plot, new) in [(plot, true, true), (pack, false, true), (old, false, false)] {
-            let data = world.get_mut(id).unwrap().item.as_mut().unwrap();
+            let data = world.item_mut(id).unwrap();
             data.plot = is_plot;
             data.newly_acquired = new;
         }

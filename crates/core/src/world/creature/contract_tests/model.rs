@@ -44,14 +44,8 @@ fn the_model_load_gives_the_statue_byte_to_set_is_statue() {
         template_field(&mut w, c, "creature.statue.is_statue", row.statue);
         queue_command(&mut w, c, crate::game::commands::SHEATHING);
         model_callback(&mut w, c, MODEL_LOADED);
-        let o = w.get(c).unwrap();
         assert_eq!(w.orders(c).unwrap().commands.len(), row.commands_left, "{}", row.case);
-        assert_eq!(
-            crate::test_support::creature_data(o).combat.weapons_drawn(),
-            row.drawn,
-            "{}",
-            row.case
-        );
+        assert_eq!(w.creature_data(c).combat.weapons_drawn(), row.drawn, "{}", row.case);
         assert_eq!(w.statues, [(c, row.statue != 0)], "{}", row.case);
     }
 }
@@ -65,7 +59,7 @@ fn the_model_load_shows_each_active_mode_as_on() {
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     in_modes(&mut w, c, &[10, 20]);
     model_callback(&mut w, c, MODEL_LOADED);
-    let o = crate::test_support::creature_data(w.get(c).unwrap());
+    let o = w.creature_data(c);
     assert_eq!(
         [o.ability_status(10), o.ability_status(20), o.ability_status(30)],
         [1, 1, 0]
@@ -79,11 +73,7 @@ fn a_level_swap_makes_the_hand_items_stealth_due() {
     let (mut w, area) = world();
     let c = creature(&mut w, area, 0, Vec3::ZERO);
     model_callback(&mut w, c, MODEL_LEVEL_SWAPPED);
-    assert!(
-        crate::test_support::creature_data(w.get(c).unwrap())
-            .timers
-            .stealth_dirty
-    );
+    assert!(w.creature_data(c).timers.stealth_dirty);
 }
 
 /// When a model of another level of detail takes over (mode 1), the creature shall immediately refresh its synced
@@ -185,13 +175,12 @@ fn the_load_end_excludes_a_physics_disabled_creatures_controller() {
             local_int(&mut w, c, crate::gui::PHYSICS_DISABLED, v);
         }
         on_created(&mut crate::scripting::delivery::functions(&mut w).game, c);
-        let o = w.get(c).unwrap();
-        assert_eq!(interaction_count(o), row.count, "{}", row.case);
+        assert_eq!(interaction_count(&w, c), row.count, "{}", row.case);
         if row.count == 0 {
             assert!(!controller_included(&w, c), "{}", row.case);
         } else {
             assert!(
-                crate::test_support::creature_data(o).controller.included.is_none(),
+                w.creature_data(c).controller.included.is_none(),
                 "{}: no flag written",
                 row.case
             );

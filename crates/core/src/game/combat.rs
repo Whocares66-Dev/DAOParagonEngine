@@ -93,7 +93,7 @@ impl Default for CastRecord {
 }
 
 /// What a creature keeps of a fight and of its party life besides its properties.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, bevy_ecs::component::Component)]
 pub struct CreatureData {
     /// Its combat record (`CCCombatData`, +0xC60): its combat state, attack target, drawn weapons, threat table, weapon set,
     /// the scripts' swing times and the kept impact effects (combat_data.rs).
@@ -120,6 +120,11 @@ pub struct CreatureData {
     /// a standing turn (`MovementController::sound_state`). The enter and the leave of combat read whether it is 0
     /// ([`crate::game::combat::combat_state`]).
     pub movement_state: u8,
+    /// Where it roams about (+0xCD0, SetRoamLocation's; only the position is read back): none as made, the creature's
+    /// memory zeroed (`CheckRoamDistance` 0x006A2D30 reads it).
+    pub roam: Option<crate::game::commands::Location>,
+    /// How far it roams (+0xCE0, SetRoamRadius's): 0 as made.
+    pub roam_radius: f32,
     /// A facing a script asked of its movement controller and the host's walker has yet to hand it
     /// (`MovementController::SetDesiredFacing` 0x00A638B0, called by the facing apply 0x00655170 for an active creature): the
     /// direction as the script gave it. Paragon's own: the exe's controller is the creature's member (+0xA30) and is asked

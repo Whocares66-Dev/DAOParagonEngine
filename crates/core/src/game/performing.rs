@@ -19,7 +19,6 @@ use crate::game::swing::WITHDRAW;
 use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::state::object::Object;
 use std::collections::{HashMap, HashSet};
 
 /// The movement tree's transition clips (movement.anb's Transition node; lib-agent-2, animmove and
@@ -1191,10 +1190,8 @@ pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
 /// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2, the
 /// `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A mode's tree put on
 /// or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
-pub fn due_blend_tree_changes(o: &mut Object) -> Vec<(String, i32)> {
-    o.creature_data_mut()
-        .map(|c| std::mem::take(&mut c.blend_tree_changes))
-        .unwrap_or_default()
+pub fn due_blend_tree_changes(c: &mut crate::game::combat::CreatureData) -> Vec<(String, i32)> {
+    std::mem::take(&mut c.blend_tree_changes)
         .into_iter()
         .map(|change| (change.tree, crate::animation::trees::REMOVE))
         .collect()
@@ -1237,11 +1234,8 @@ pub fn animation_tree_order(
 /// `AddAbility` 0x0071EAC0 and `RemoveAbility` 0x0071EF00), taken in order for the host to apply. `ApplyAnimationTree` does nothing for an
 /// empty name (0x006B5B3E), so those are dropped here: every guitypes row of the install has an empty `BlendTree`, which makes an
 /// ability's order empty unless an add-in gives one.
-pub fn due_tree_orders(o: &mut Object) -> Vec<crate::world::properties::TreeOrder> {
-    let mut orders = o
-        .creature_data_mut()
-        .map(|c| std::mem::take(&mut c.tree_orders))
-        .unwrap_or_default();
+pub fn due_tree_orders(c: &mut crate::game::combat::CreatureData) -> Vec<crate::world::properties::TreeOrder> {
+    let mut orders = std::mem::take(&mut c.tree_orders);
     orders.retain(|t| !matches!(t, crate::world::properties::TreeOrder::Apply { name, .. } if name.is_empty()));
     orders
 }
@@ -1480,11 +1474,14 @@ mod tests {
             crate::scripting::value::OBJECT_INVALID,
             Vec3::ZERO,
         );
-        w.get_mut(item).unwrap().item = Some(crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
-            base_item,
-            stack: 1,
-            ..Default::default()
-        }));
+        w.insert_part(
+            item,
+            crate::game::items::ItemData::of(&crate::game::items::ItemTemplate {
+                base_item,
+                stack: 1,
+                ..Default::default()
+            }),
+        );
         w.holdings_mut(creature).unwrap().equipped.insert(0, item);
     }
 
@@ -2415,18 +2412,13 @@ mod tests {
             kind,
             name: name.into(),
         };
-        crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).tree_orders =
-            vec![order(0, ""), order(0, "a"), order(2, "a")];
-        let due = due_tree_orders(world.get_mut(c).unwrap());
+        world.creature_data_mut(c).tree_orders = vec![order(0, ""), order(0, "a"), order(2, "a")];
+        let due = due_tree_orders(world.creature_data_mut(c));
         assert_eq!(due, [order(0, "a"), order(2, "a")]);
-        assert!(due_tree_orders(world.get_mut(c).unwrap()).is_empty());
-        crate::test_support::creature_data_mut(world.get_mut(c).unwrap()).tree_orders = vec![order(0, "a")];
+        assert!(due_tree_orders(world.creature_data_mut(c)).is_empty());
+        world.creature_data_mut(c).tree_orders = vec![order(0, "a")];
         drop_undrawn_blend_trees(&mut world, &HashSet::new());
-        assert!(
-            crate::test_support::creature_data(world.get(c).unwrap())
-                .tree_orders
-                .is_empty()
-        );
+        assert!(world.creature_data(c).tree_orders.is_empty());
     }
 
     fn command(kind: i32, run: bool) -> CommandData {
@@ -3426,25 +3418,24 @@ mod tests {
             module,
             Vec3::ZERO,
         );
-        let o = w.get_mut(c).unwrap();
-        crate::test_support::creature_data_mut(o)
+        w.creature_data_mut(c)
             .combat
             .set_weapons_drawn(true, crate::game::combat::combat_data::DrawnHand::Main);
-        crate::test_support::creature_data_mut(o)
+        w.creature_data_mut(c)
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(1));
         assert!(finished_animation_ends_stance(
             UNEQUIP_ROW,
             crate::game::combat::combat_data::CombatState::Out,
-            crate::test_support::creature_data(o).combat.weapons_drawn()
+            w.creature_data(c).combat.weapons_drawn()
         ));
-        crate::test_support::creature_data_mut(o)
+        w.creature_data_mut(c)
             .combat
             .set_weapon_set(crate::game::combat::combat_data::WeaponSet::of_id(0));
         assert!(!finished_animation_ends_stance(
             UNEQUIP_ROW,
             crate::game::combat::combat_data::CombatState::Out,
-            crate::test_support::creature_data(o).combat.weapons_drawn()
+            w.creature_data(c).combat.weapons_drawn()
         ));
     }
 

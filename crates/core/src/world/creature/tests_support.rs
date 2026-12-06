@@ -73,9 +73,7 @@ pub(crate) fn held(w: &World, o: u32) -> Vec<i32> {
 
 /// The trees `o` asked applied or removed, in order.
 pub(crate) fn tree_orders(w: &World, o: u32) -> Vec<crate::world::properties::TreeOrder> {
-    crate::test_support::creature_data(w.get(o).unwrap())
-        .tree_orders
-        .clone()
+    w.creature_data(o).tree_orders.clone()
 }
 
 /// Fixture: script.ldf's GROUP_PC, the player's group.
@@ -131,14 +129,11 @@ pub(crate) fn set_health_current(w: &mut World, c: u32, value: f32) -> f32 {
 /// A creature holding `ranks` as its class list (+0x544), as a save loads it.
 pub(crate) fn creature_with_ranks(w: &mut World, ranks: &[(i32, i32)]) -> u32 {
     let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-    crate::test_support::creature_data_mut(w.get_mut(c).unwrap()).class_ranks = ranks.to_vec();
+    w.creature_data_mut(c).class_ranks = ranks.to_vec();
     c
 }
 
 /// The creature's class list as it stands; an object of another class has none.
 pub(crate) fn ranks_of(w: &World, c: u32) -> Vec<(i32, i32)> {
-    w.get(c)
-        .unwrap()
-        .creature_data()
-        .map_or_else(Vec::new, |c| c.class_ranks.clone())
+    w.creature(c).map_or_else(Vec::new, |c| c.class_ranks.clone())
 }

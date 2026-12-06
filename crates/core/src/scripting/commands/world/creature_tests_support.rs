@@ -54,20 +54,13 @@ pub(crate) mod tests {
         w.standing_mut(me).unwrap().allegiance.group = GROUP_PC;
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::new(5.0, 0.0, 0.0));
         w.standing_mut(other).unwrap().allegiance.group = group;
-        crate::test_support::creature_data_mut(w.get_mut(me).unwrap())
-            .perception
-            .replace([other]);
-        crate::test_support::creature_data_mut(w.get_mut(other).unwrap())
-            .perception
-            .replace([me]);
+        w.creature_data_mut(me).perception.replace([other]);
+        w.creature_data_mut(other).perception.replace([me]);
         (w, me, other)
     }
 
     pub(crate) fn pending_of(w: &World, id: u32) -> Vec<u32> {
-        crate::test_support::creature_data(w.get(id).unwrap())
-            .perception
-            .pending()
-            .to_vec()
+        w.creature_data(id).perception.pending().to_vec()
     }
 
     /// Fixture: the attribute Health regenerates by out of combat (properties.gda's NonCombatEffect).
@@ -132,7 +125,7 @@ pub(crate) mod tests {
         let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
         let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::new(10.0, 0.0, 0.0));
-        w.get_mut(c).unwrap().roam = Some(
+        w.creature_mut(c).unwrap().roam = Some(
             crate::game::commands::Location {
                 area: elsewhere,
                 position: Vec3::new(3.0, 4.0, 5.0),

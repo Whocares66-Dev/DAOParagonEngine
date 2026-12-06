@@ -1858,9 +1858,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
         sit(&mut s, c, bench, SIT, 1, 0, false);
         s.frame(FRAME_MS);
         assert_eq!(
-            crate::test_support::creature_data(s.w.get(c).unwrap())
-                .controller
-                .interaction_count,
+            s.w.creature_data(c).controller.interaction_count,
             0,
             "{case}: out of the way"
         );
@@ -1874,13 +1872,7 @@ fn an_interactions_end_puts_its_creature_back_in_the_others_way() {
             }
         }
         lasted(&mut s, c);
-        assert_eq!(
-            crate::test_support::creature_data(s.w.get(c).unwrap())
-                .controller
-                .interaction_count,
-            1,
-            "{case}"
-        );
+        assert_eq!(s.w.creature_data(c).controller.interaction_count, 1, "{case}");
         assert!(!s.w.place(c).unwrap().placement.manual, "{case}");
         assert_eq!(s.w.placement_snaps, [c], "{case}");
         assert_eq!(s.completes(c), [(INTERACT, result)], "{case}");
@@ -1906,9 +1898,7 @@ fn an_interacts_end_counts_a_creature_in_once_and_leaves_any_other_object() {
             set_controller_interaction_count(&mut w, c, before);
             w.command_ended(c, &interact_command(p), status, false);
             assert_eq!(
-                crate::test_support::creature_data(w.get(c).unwrap())
-                    .controller
-                    .interaction_count,
+                w.creature_data(c).controller.interaction_count,
                 1,
                 "{status}, from {before}"
             );

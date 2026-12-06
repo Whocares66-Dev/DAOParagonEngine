@@ -342,10 +342,9 @@ fn creatures_projectiles(rules: &rules::Rules) -> Vec<ArrowSeen> {
     use paragon_core::game::effects::projectiles::{Phase, attach_to_hold_node};
     let mut frames = Vec::new();
     for id in rules.ids() {
-        let (Some(o), Some(place)) = (rules.get(id), rules.place(id)) else {
+        let (Some(p), Some(place)) = (rules.projectile(id), rules.place(id)) else {
             continue;
         };
-        let Some(p) = o.projectile.as_ref() else { continue };
         if !rules
             .get(p.owner)
             .is_some_and(|w| w.kind == paragon_core::world::state::object::ObjectType::Creature)
@@ -458,9 +457,8 @@ fn fired_seen<'a>(
         if d.landed {
             continue;
         }
-        let object = world.get(d.id);
-        let flying = object
-            .and_then(|o| o.projectile.as_ref())
+        let flying = world
+            .projectile(d.id)
             .filter(|p| p.in_flight())
             .map(|p| p.flying.rotation().map(ToGlam::glam));
         seen.drawn.insert(
@@ -475,10 +473,10 @@ fn fired_seen<'a>(
         if ids.contains(&id) {
             continue;
         }
-        let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
+        let (Some(_), Some(place)) = (world.get(id), world.place(id)) else {
             continue;
         };
-        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, o, shown) else {
+        let Some(p) = paragon_core::game::effects::projectiles::drawn_projectile(world, id, shown) else {
             continue;
         };
         seen.new.push(NewFired {
@@ -572,10 +570,10 @@ enum Gone {
     CutOff,
 }
 
-/// [`Gone`] for an arrow drawn, its world object `object` (none where it went), none while its object stands or once it has
-/// arrived.
-fn gone(object: Option<&paragon_core::world::state::object::Object>, d: &Drawn) -> Option<Gone> {
-    if d.landed || object.is_some_and(|o| o.projectile.is_some()) {
+/// [`Gone`] for an arrow drawn, its world object's projectile part `projectile` (none where its object went), none
+/// while its object stands or once it has arrived.
+fn gone(projectile: Option<&paragon_core::game::effects::projectiles::Projectile>, d: &Drawn) -> Option<Gone> {
+    if d.landed || projectile.is_some() {
         return None;
     }
     Some(if d.flying { Gone::CutOff } else { Gone::Released })
@@ -589,7 +587,7 @@ fn remove_projectiles(
     arrows: Query<(Entity, &Drawn), Without<crate::render::vfx::Landed>>,
 ) {
     for (entity, d) in &arrows {
-        match gone(rules.get(d.key), d) {
+        match gone(rules.projectile(d.key), d) {
             Some(Gone::CutOff) => {
                 commands
                     .entity(entity)
@@ -708,22 +706,24 @@ mod tests {
             paragon_core::scripting::value::OBJECT_INVALID,
             paragon_core::math::Vec3::ZERO,
         );
-        world.get_mut(standing).unwrap().projectile =
-            Some(paragon_core::game::effects::projectiles::Projectile::default());
+        world.insert_part(
+            standing,
+            paragon_core::game::effects::projectiles::Projectile::default(),
+        );
         /// Fixture: an object id the world does not hold.
         const GONE: u32 = 4_000;
-        assert_eq!(gone(world.get(GONE), &held(GONE)), Some(Gone::Released));
-        assert_eq!(gone(world.get(standing), &held(standing)), None);
+        assert_eq!(gone(world.projectile(GONE), &held(GONE)), Some(Gone::Released));
+        assert_eq!(gone(world.projectile(standing), &held(standing)), None);
         let flying = Drawn {
             flying: true,
             ..held(GONE)
         };
-        assert_eq!(gone(world.get(GONE), &flying), Some(Gone::CutOff));
+        assert_eq!(gone(world.projectile(GONE), &flying), Some(Gone::CutOff));
         let arrived = Drawn {
             landed: true,
             ..held(GONE)
         };
-        assert_eq!(gone(world.get(GONE), &arrived), None);
+        assert_eq!(gone(world.projectile(GONE), &arrived), None);
     }
 
     /// Fixture: a prj_base row and the model it names.

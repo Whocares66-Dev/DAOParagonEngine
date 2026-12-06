@@ -177,9 +177,8 @@ fn a_forced_result_runs_no_command_pending() {
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.scripts = Some(&mut scripts);
         let swing = attack_pending(&mut f.game, a, t, ranged).unwrap();
-        let attacker = w.get(a).unwrap();
         assert_eq!(
-            crate::test_support::creature_data(attacker).combat.attack_duration_ms(),
+            w.creature_data(a).combat.attack_duration_ms(),
             0,
             "{case}: the scripts did not run"
         );
@@ -188,11 +187,7 @@ fn a_forced_result_runs_no_command_pending() {
             (RESULT_MISS, 3),
             "{case}: the forced result over every hand"
         );
-        assert_eq!(
-            crate::test_support::creature_data(w.get(a).unwrap()).attack.hands[0].result,
-            main,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(a).attack.hands[0].result, main, "{case}");
     }
     // Through the stage: the swing plays, no event, the records untouched; the shot's main hand holds the result.
     let (mut s, a, t) = fight(CLOSE);

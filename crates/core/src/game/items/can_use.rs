@@ -372,14 +372,14 @@ pub fn get_item_requirements(
 /// party; and the stack not used in full by others, or the creature already among them; then the place is made if it is not
 /// there (`CCItem::AddReservationIfAbsent` 0x007A83C0). False fails the use (-1).
 pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bool {
-    let Some(i) = world.get(item).and_then(|o| o.item.as_ref()) else {
+    let Some(i) = world.item(item) else {
         return true;
     };
     let owned = i.owner == creature || (i.owner == world.party() && membership::in_party(world, creature));
     if !owned || !stack_free_to(i.stack, &i.reservations, creature) {
         return false;
     }
-    if let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut())
+    if let Some(i) = world.item_mut(item)
         && !i.reservations.contains(&creature)
     {
         i.reservations.push(creature);
@@ -392,7 +392,7 @@ pub(crate) fn reserve_for_use(world: &mut World, creature: u32, item: u32) -> bo
 /// is raised (`CCCreature::RaiseAbilityImpact` 0x006AF600; the direct use's, 0x007A77F1).
 pub(crate) fn release_for_use(world: &mut World, creature: u32, item: u32) {
     if item != OBJECT_INVALID
-        && let Some(i) = world.get_mut(item).and_then(|o| o.item.as_mut())
+        && let Some(i) = world.item_mut(item)
     {
         i.reservations.retain(|c| *c != creature);
     }

@@ -27,7 +27,7 @@ pub fn update_projectiles(game: &mut Game<'_>, host: &mut dyn crate::game::effec
         .world
         .ids()
         .into_iter()
-        .filter(|&id| game.world.get(id).is_some_and(|o| o.projectile.is_some()))
+        .filter(|&id| game.world.projectile(id).is_some())
         .collect();
     ids.sort_unstable();
     for id in ids {

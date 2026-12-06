@@ -265,8 +265,7 @@ impl Functions<'_> {
         let item = m.pop_object()?;
         let world = &*self.game.world;
         let ids = world
-            .get(item)
-            .filter(|o| o.item.is_some())
+            .item(item)
             .and(world.effects(item))
             .map(|listed| {
                 // The handler walks the record itself and asks the type alone (0x00673BE0): no validity.

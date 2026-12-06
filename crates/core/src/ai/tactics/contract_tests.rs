@@ -508,7 +508,7 @@ fn the_follower_words_read_as_stored() {
 fn the_item_refresh_follows_the_item() {
     let (mut w, _, a, _) = party();
     let item = w.add(ObjectType::Item, "potion_tag", "potion_ref", a, Vec3::ZERO);
-    w.get_mut(item).unwrap().item = Some(item_data(a, 60));
+    w.insert_part(item, item_data(a, 60));
     for (i, command, picked) in [
         ("0", "7", item.to_string()),
         ("1", "7", "9999".into()),

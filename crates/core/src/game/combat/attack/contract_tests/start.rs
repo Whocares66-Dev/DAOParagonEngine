@@ -51,13 +51,7 @@ fn an_attacks_start_writes_its_target_as_the_attack_target() {
         );
         w.start_next(me, &crate::game::NoTables);
         let expected = written.then_some(foe);
-        assert_eq!(
-            crate::test_support::creature_data(w.get(me).unwrap())
-                .combat
-                .attack_target(),
-            expected,
-            "{case}"
-        );
+        assert_eq!(w.creature_data(me).combat.attack_target(), expected, "{case}");
     }
 }
 

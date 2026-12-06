@@ -43,8 +43,8 @@ pub struct PathContext<'a> {
 }
 
 /// The ghost flag a creature's `SetCreatureIsGhost` (property 643) leaves: `creature+0xC90`.
-fn is_ghost(o: &crate::world::state::object::Object) -> bool {
-    o.creature_data().is_some_and(|c| c.controller.is_ghost())
+fn is_ghost(world: &World, creature: u32) -> bool {
+    world.creature(creature).is_some_and(|c| c.controller.is_ghost())
 }
 
 /// The pathfinder's mover for a creature: its size is the creature's personal space (apr_base's PerSpace by its
@@ -52,10 +52,9 @@ fn is_ghost(o: &crate::world::state::object::Object) -> bool {
 /// follows from it (`Mover::is_wide`, section 12), its class is the ghost flag (`creature+0xC90`: which of the creature
 /// stamps it minds), and its budget the search limit of its AI level ([`crate::game::approach::search_limit`]).
 pub fn mover_of(world: &World, tables: &dyn Data, object: u32) -> Mover {
-    let o = world.get(object);
     Mover {
         size: reach::per_space_of(tables, world.model_state(object).map_or(0, |m| m.appearance)),
-        class: u8::from(o.is_some_and(is_ghost)),
+        class: u8::from(is_ghost(world, object)),
         budget: Some(crate::game::approach::search_limit(crate::ai::ai_level::ai_level(
             world, object,
         ))),
@@ -246,7 +245,7 @@ pub fn path_blocker(world: &World, tables: &dyn Data, object: u32, barred: Vec3)
             let squared = ((dx * dx + dy * dy) + dz * dz) as f32;
             // A NaN is unordered and fails (the JP at 0x006A7EE5).
             f64::from(squared) <= PATH_BLOCKER_REACH_SQUARED
-                && placeables::covers(Some(tables), p, at, model, barred.xy())
+                && placeables::covers(Some(tables), world.placeable(p.id), at, model, barred.xy())
         })
         .map_or(crate::scripting::value::OBJECT_INVALID, |(p, ..)| p.id)
 }

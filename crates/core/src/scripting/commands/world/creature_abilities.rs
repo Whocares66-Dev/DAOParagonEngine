@@ -230,11 +230,7 @@ mod tests {
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(c), I(1)]), [I(0)]);
         // A rank of 0 takes the class off; a placeable keeps no classes.
         call(&mut w, c, SET_CLASS_RANK, &[O(c), I(2), I(0)]);
-        assert!(
-            crate::test_support::creature_data(w.get(c).unwrap())
-                .class_ranks
-                .is_empty()
-        );
+        assert!(w.creature_data(c).class_ranks.is_empty());
         let p = w.add(ObjectType::Placeable, "p", "p", w.module(), Vec3::ZERO);
         call(&mut w, c, SET_CLASS_RANK, &[O(p), I(2), I(5)]);
         assert_eq!(call(&mut w, c, GET_CLASS_RANK, &[O(p), I(2)]), [I(0)]);
@@ -294,7 +290,7 @@ mod tests {
         let c = creature_with_ranks(&mut w, &ranks);
         call(&mut w, c, GET_CLASS_RANK, &[O(c), I(4)]);
         call(&mut w, c, GET_CLASS_RANK, &[O(c), I(9)]);
-        assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).class_ranks, ranks);
+        assert_eq!(w.creature_data(c).class_ranks, ranks);
     }
 
     /// `GetClassRank` (0x0065F510): the int popped after the object is the class (pushed to `ForScript_GetClassRank` at
@@ -417,10 +413,13 @@ mod tests {
     /// An item in a new world, the engine's made ammunition where `made`.
     fn equip_item(w: &mut World, made: bool) -> u32 {
         let i = w.add(ObjectType::Item, "i", "i", w.module(), Vec3::ZERO);
-        w.get_mut(i).unwrap().item = Some(crate::game::items::ItemData {
-            made,
-            ..crate::game::items::ItemData::of(&Default::default())
-        });
+        w.insert_part(
+            i,
+            crate::game::items::ItemData {
+                made,
+                ..crate::game::items::ItemData::of(&Default::default())
+            },
+        );
         i
     }
 

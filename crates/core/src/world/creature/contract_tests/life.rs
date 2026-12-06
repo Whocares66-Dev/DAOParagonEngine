@@ -130,7 +130,7 @@ fn a_revival_removes_the_death_effects() {
 #[test]
 fn a_revival_puts_the_decay_time_back_to_0() {
     let (w, c) = revived();
-    assert_eq!(crate::test_support::creature_data(w.get(c).unwrap()).decay.dead_ms, 0.0);
+    assert_eq!(w.creature_data(c).decay.dead_ms, 0.0);
 }
 
 /// When a notified write takes health from 0 or below to above 0, the creature shall immediately set its local int

@@ -154,7 +154,7 @@ fn item(w: &mut World, tag: &str, ability: i32) -> u32 {
     let mut data = ItemData::of(&crate::game::items::ItemTemplate::default());
     data.ability = ability;
     data.stack = 1;
-    w.get_mut(id).unwrap().item = Some(data);
+    w.insert_part(id, data);
     id
 }
 
@@ -616,7 +616,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
         {
             let h = w.get_mut(hero).unwrap();
             h.name.text = Some("Aldric".to_string());
-            crate::test_support::creature_data_mut(h).identity.race = race;
+            w.creature_data_mut(hero).identity.race = race;
             let p = w.properties_mut(hero).unwrap();
             for &(property, kind, value) in stored {
                 p.store(property, kind, value);
@@ -630,9 +630,7 @@ fn the_hero_names_the_party_and_its_background_names_the_dog() {
     let mut w = World::default();
     let hero = w.hero();
     w.party_state.names.dog = "Kept".into();
-    crate::test_support::creature_data_mut(w.get_mut(hero).unwrap())
-        .identity
-        .race = 3;
+    w.creature_data_mut(hero).identity.race = 3;
     w.properties_mut(hero).unwrap().store(27, BASE, 1.0);
     set_hero(&mut w, &table(2_301), hero);
     assert_eq!(w.party_state.names.dog, "Kept");
@@ -696,7 +694,7 @@ fn a_forgotten_item_is_no_longer_stored() {
 /// An area of effect owned by `owner`.
 fn aoe_of(w: &mut World, owner: u32) -> u32 {
     let a = w.add(ObjectType::AreaOfEffect, "aoe", "", w.module(), Vec3::ZERO);
-    w.get_mut(a).unwrap().aoe.as_mut().unwrap().owner = owner;
+    w.aoe_mut(a).unwrap().owner = owner;
     a
 }
 

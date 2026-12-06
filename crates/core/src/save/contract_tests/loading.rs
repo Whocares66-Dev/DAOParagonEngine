@@ -55,12 +55,7 @@ fn a_load_lists_the_creatures_inside_a_region_in_silence_and_their_leaving_raise
         region_events(&w, aoe).is_empty(),
         "no ENTER for a creature the load put inside"
     );
-    assert!(
-        crate::test_support::creature_data(w.get(inside).unwrap())
-            .regions
-            .contains(&aoe),
-        "listed all the same"
-    );
+    assert!(w.creature_data(inside).regions.contains(&aoe), "listed all the same");
     assert!(
         !w.save_marks.built_from_tree(area),
         "the word cleared after the placement"
@@ -84,12 +79,7 @@ fn a_list_come_back_to_keeps_its_own_creatures_silent_and_hears_the_partys_arriv
     let aoe = sphere(&mut w, area);
     w.save_marks.area_built_from_tree(area);
     w.place_party_after_load(area, |_| {});
-    assert!(
-        crate::test_support::creature_data(w.get(own).unwrap())
-            .regions
-            .contains(&aoe)
-            && region_events(&w, aoe).is_empty()
-    );
+    assert!(w.creature_data(own).regions.contains(&aoe) && region_events(&w, aoe).is_empty());
     crate::game::combat::aoe::creatures_moved(&mut w);
     let entered: Vec<u32> = w
         .pending_events()

@@ -419,6 +419,50 @@ mod tests {
         assert_eq!(app.world().resource::<PlacesRead>().0, [MOVED]);
     }
 
+    /// What a reader of the drawings read of their objects' placeable part in each frame: each placeable's health, and
+    /// whether a drawing's object had no placeable part.
+    #[derive(Resource, Default)]
+    struct PlaceablesRead(Vec<Option<i32>>);
+
+    /// When the rules change a placeable's own fields in a frame, a system after them in that frame shall read the change
+    /// through the object's drawing (its `Draws`, to the placeable part on the object's entity), with no lookup by the
+    /// object's id; and a drawing of an object of another kind shall find no placeable part there.
+    #[test]
+    fn a_drawing_reads_its_placeables_part_in_the_frame_it_changes() {
+        /// Fixture: the health the rules give the placeable.
+        const HEALTH: i32 = 12;
+        let mut app = app();
+        app.init_resource::<PlaceablesRead>();
+        let chest = placeable(&mut app, "chest");
+        spawn_drawing(app.world_mut(), chest, ());
+        let other = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.module();
+            w.add(ObjectType::Waypoint, "wp", "", area, Vec3::ZERO)
+        };
+        spawn_drawing(app.world_mut(), other, ());
+        let hurt_once = move |world: &mut World, mut done: Local<bool>| {
+            if !*done {
+                *done = true;
+                if let Some(p) = rules::rules_mut(world).placeable_mut(chest) {
+                    p.durability.health = HEALTH;
+                }
+            }
+        };
+        let read = |drawings: Query<&Draws>,
+                    placeables: Query<&paragon_core::world::objects::placeable::Placeable>,
+                    mut seen: ResMut<PlaceablesRead>| {
+            for draws in &drawings {
+                seen.0.push(placeables.get(draws.0).ok().map(|p| p.durability.health));
+            }
+        };
+        app.add_systems(Update, (hurt_once, read).chain());
+        app.update();
+        let mut read = app.world().resource::<PlaceablesRead>().0.clone();
+        read.sort_unstable();
+        assert_eq!(read, [None, Some(HEALTH)]);
+    }
+
     /// What a reader of the drawings read of their objects' activity in each frame: whether each is active.
     #[derive(Resource, Default)]
     struct ActivityRead(Vec<bool>);

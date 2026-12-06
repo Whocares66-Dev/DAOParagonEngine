@@ -541,7 +541,7 @@ fn a_lootable_corpses_unequip_still_moves_the_passives() {
     equip(&mut w, &rows, cr, sword, SLOT_MAIN);
     equip(&mut w, &rows, cr, second, SLOT_OFFHAND);
     let look = |w: &World| {
-        crate::test_support::creature_data(w.get(cr).unwrap())
+        w.creature_data(cr)
             .slot_looks
             .get_slot_base_item(slot_of_inventory_slot(SLOT_OFFHAND))
     };
@@ -550,9 +550,7 @@ fn a_lootable_corpses_unequip_still_moves_the_passives() {
     let bag = placeable(&mut w, area);
     let loot = item(&mut w, "loot", MELEE);
     w.set_dead_for_test(cr, true);
-    crate::test_support::creature_data_mut(w.get_mut(cr).unwrap())
-        .corpse
-        .body_bag = Some(bag);
+    w.creature_data_mut(cr).corpse.body_bag = Some(bag);
     rule(&mut w, |f| {
         crate::game::items::inventory::put_in(&mut f.game, bag, loot)
     });

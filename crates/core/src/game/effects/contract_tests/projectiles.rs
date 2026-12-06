@@ -54,7 +54,7 @@ fn quarter() -> Quat {
 
 /// The projectile `id`'s record, while it is an object.
 fn projectile(w: &World, id: u32) -> Option<&Projectile> {
-    w.get(id).and_then(|o| o.projectile.as_ref())
+    w.projectile(id)
 }
 
 /// The events due, each with its receiver, its due time and the event, the queue emptied.
@@ -237,7 +237,7 @@ fn turning_strike() -> (World, u32, EventData) {
     let (mut w, id, _) = aimed_world(Vec3::new(20.0, 0.0, 0.0), 10.0, 0.0);
     launch(&mut w);
     clear_frame(&mut w);
-    w.get_mut(id).unwrap().projectile.as_mut().unwrap().point = Vec3::new(1.0, 20.0, 0.0);
+    w.projectile_mut(id).unwrap().point = Vec3::new(1.0, 20.0, 0.0);
     struck_frame(&mut w, &[31]);
     let e = due(&mut w).remove(0).2;
     (w, id, e)
@@ -308,21 +308,24 @@ fn straight(point: Vec3, flying: bool) -> (World, u32, u32) {
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let hero = w.hero();
     let id = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
-    w.get_mut(id).unwrap().projectile = Some(Projectile {
-        kind: 1,
-        point,
-        event_target: hero,
-        phase: if flying { Phase::Flying } else { Phase::Held },
-        flight: Some(STRAIGHT),
-        flying: Flying::new(Vec3::ZERO),
-        ..Default::default()
-    });
+    w.insert_part(
+        id,
+        Projectile {
+            kind: 1,
+            point,
+            event_target: hero,
+            phase: if flying { Phase::Flying } else { Phase::Held },
+            flight: Some(STRAIGHT),
+            flying: Flying::new(Vec3::ZERO),
+            ..Default::default()
+        },
+    );
     clear_frame(&mut w);
     (w, id, hero)
 }
 
 fn set_flown(w: &mut World, id: u32, flown: f32) {
-    w.get_mut(id).unwrap().projectile.as_mut().unwrap().flying.flown = flown;
+    w.projectile_mut(id).unwrap().flying.flown = flown;
 }
 
 /// Cells by (worksheet number, or the table's file where it is read by name; row; column in lower case).
@@ -407,9 +410,7 @@ fn ended_on() -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let creature = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    crate::test_support::creature_data_mut(w.get_mut(creature).unwrap())
-        .slot_looks
-        .material[0] = CHEST_MATERIAL;
+    w.creature_data_mut(creature).slot_looks.material[0] = CHEST_MATERIAL;
     let placeable = w.add(ObjectType::Placeable, "p", "", area, Vec3::ZERO);
     w.model_state_mut(placeable).unwrap().appearance = CRATE;
     let waypoint = w.add(ObjectType::Waypoint, "w", "", area, Vec3::ZERO);
@@ -716,11 +717,11 @@ fn a_projectile_whose_model_fails_is_not_flying() {
     let good = fire_model_row(&mut w, MEASURED_ROW);
     let p = projectile(&w, broken).unwrap();
     assert!(!p.in_flight());
-    assert!(drawn_projectile(&w, object_of(&w, broken), None).is_none());
+    assert!(drawn_projectile(&w, broken, None).is_none());
     let flight = p.flight.as_ref().unwrap();
     assert_eq!((flight.length, flight.width), (0.0, 0.0));
     assert!(
-        drawn_projectile(&w, object_of(&w, good), None).is_some(),
+        drawn_projectile(&w, good, None).is_some(),
         "a loaded one, fired alike, is drawn"
     );
 }
@@ -824,11 +825,7 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
         Case { case: "an object that is no projectile", id: me, shown: Some(area), drawn: false },
     ];
     for Case { case, id, shown, drawn } in cases {
-        assert_eq!(
-            drawn_projectile(&w, object_of(&w, id), shown).is_some(),
-            drawn,
-            "{case}"
-        );
+        assert_eq!(drawn_projectile(&w, id, shown).is_some(), drawn, "{case}");
     }
 }
 
@@ -1460,7 +1457,7 @@ fn the_objects_found_are_struck_once_in_order() {
     // Those struck before, the target and the caster left out.
     let (mut w, id, receiver, target) = sweep_world(sweeping(false, true, 0.0), true);
     let caster = projectile(&w, id).unwrap().owner;
-    w.get_mut(id).unwrap().projectile.as_mut().unwrap().hits = vec![902];
+    w.projectile_mut(id).unwrap().hits = vec![902];
     launch(&mut w);
     struck_frame(&mut w, &[901, 902, target, caster, 903]);
     assert_eq!(
@@ -2123,7 +2120,7 @@ fn fired(world: &mut World, caller: u32, ops: Vec<Op>) -> (u32, Option<super::pr
     let [Value::Object(id)] = got[..] else {
         panic!("{got:?}")
     };
-    (id, world.get(id).and_then(|o| o.projectile.clone()))
+    (id, world.projectile(id).cloned())
 }
 
 /// A world with an area, a placeable in it that fires, and a creature in it to aim at.

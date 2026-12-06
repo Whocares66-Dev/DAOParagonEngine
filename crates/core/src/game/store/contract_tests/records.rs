@@ -239,11 +239,7 @@ fn a_new_store_is_stocked_from_its_template_in_order() {
     let stock = s.b.w.backpack(s.store).to_vec();
     let infinite: Vec<bool> = stock.iter().map(|i| s.item_infinite(*i)).collect();
     assert_eq!(infinite, [false, true, false]);
-    assert!(
-        stock
-            .iter()
-            .all(|i| !s.b.w.get(*i).unwrap().item.as_ref().unwrap().droppable)
-    );
+    assert!(stock.iter().all(|i| !s.b.w.item(*i).unwrap().droppable));
     assert_eq!(s.b.w.max_slots(s.store), crate::game::items::NO_ITEM_LIMIT);
     let s = scene(stock_of(&[("arrows", 10, false), ("arrows", 5, false)], |_| {}));
     assert_eq!(s.held(s.store), [("arrows".to_owned(), 15)], "like entries merged");

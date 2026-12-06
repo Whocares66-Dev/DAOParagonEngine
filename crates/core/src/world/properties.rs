@@ -225,7 +225,7 @@ pub fn health_of(world: &World, object: u32) -> i32 {
         ObjectType::Creature => world
             .properties(object)
             .map_or(-1, |p| p.current(crate::game::combat::HEALTH) as i32),
-        ObjectType::Placeable => o.placeable.as_ref().map(|h| h.durability.health).unwrap_or(0),
+        ObjectType::Placeable => world.placeable(object).map(|h| h.durability.health).unwrap_or(0),
         ObjectType::Waypoint => 1,
         _ => -1,
     }
@@ -438,11 +438,11 @@ pub(crate) fn read_property_tables(world: &mut World, tables: &dyn Data) {
 /// (0x006BD600); a throttled creature's gathered seconds come with its next update.
 pub fn tick_cooldowns(world: &mut World, seconds: f32) {
     for id in world.ids() {
-        let (Some(o), Some(abilities)) = (world.get(id), world.abilities(id)) else {
+        let (Some(_), Some(abilities)) = (world.get(id), world.abilities(id)) else {
             continue;
         };
         // The tick is the creature's update's: an object of another class runs none.
-        if abilities.cooldowns().entries().is_empty() || o.creature_data().is_none_or(|c| c.profile.combatant != 0) {
+        if abilities.cooldowns().entries().is_empty() || world.creature(id).is_none_or(|c| c.profile.combatant != 0) {
             continue;
         }
         let Some(dt) = world.client_secs(id, seconds) else {

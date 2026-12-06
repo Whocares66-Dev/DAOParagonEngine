@@ -322,17 +322,19 @@ fn overlay_audio_trigger(t: &mut crate::world::area::Trigger, s: &SavedTrigger) 
 
 /// An area of effect as the save keeps it (0x007E4C70, DAOLib dev/script_commands/aoe.md): its object's place, facing
 /// and event script, and its own fields. Not the creatures inside: no field of the creature's keeps its +0xBA8, which
-/// its crossings build again after a load. `state` is the object's script state, whose event script is kept.
+/// its crossings build again after a load. `a` is its area of effect's part (none for another object), `state` its
+/// script state, whose event script is kept.
 pub fn aoe_of(
     o: &paragon_core::world::state::object::Object,
+    a: Option<&paragon_core::game::combat::aoe::AoeData>,
     place: &paragon_core::world::state::object::place::Place,
     state: &paragon_core::world::state::script_variables::ScriptState,
 ) -> Option<daolib_sys::save::SavedAoe> {
-    let a = o.aoe.as_ref()?;
+    let a = a?;
     Some(daolib_sys::save::SavedAoe {
         id: o.id,
         position: place.position.to_array(),
-        orientation: place.saved_rotation(o).to_array(),
+        orientation: place.saved_rotation(o, None).to_array(),
         event_script: state.script.clone(),
         tag: o.tag.clone(),
         row: a.row,
@@ -394,7 +396,7 @@ pub fn restore_aoe(
     paragon_core::game::combat::aoe::read_fields(functions.game.world, functions.game.tables(), id, saved);
     // Added to its area as the load builds it (slot 62, 0x007E60D0), its corners laid there.
     let facing = functions.game.world.place(id).map_or(0.0, |o| o.facing());
-    if let Some(a) = functions.game.world.get_mut(id).and_then(|o| o.aoe.as_mut()) {
+    if let Some(a) = functions.game.world.aoe_mut(id) {
         a.place_corners(paragon_core::math::Vec3::from_array(s.position), facing);
     }
     id
@@ -428,10 +430,10 @@ mod tests {
     fn save_to_struct_0x007e4c70_writes_the_objects_own_fields() {
         let (w, id) = aoe_world(paragon_core::game::combat::aoe::AoeData::default());
         let (o, place) = (w.get(id).unwrap(), w.place(id).unwrap());
-        let s = aoe_of(o, place, w.script_state(id).unwrap()).unwrap();
+        let s = aoe_of(o, w.aoe(id), place, w.script_state(id).unwrap()).unwrap();
         assert_eq!(s.id, id);
         assert_eq!(s.position, [1.0, 2.0, 3.0]);
-        assert_eq!(s.orientation, place.saved_rotation(o).to_array());
+        assert_eq!(s.orientation, place.saved_rotation(o, None).to_array());
         assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
     }
 

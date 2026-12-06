@@ -42,8 +42,7 @@ fn word(w: &World, p: u32, key: &str) -> i32 {
 fn a_placeable_as_made_holds_the_constructors_fields() {
     use crate::game::items::loot::{CANNOT_ADD, DESTROY_WHEN_EMPTY};
     let (w, p) = made();
-    let o = seen(&w, p);
-    let field = |k: &str| o.field(k).and_then(|v| v.word()).unwrap_or(0);
+    let field = |k: &str| w.object_field(p, k).and_then(|v| v.word()).unwrap_or(0);
     let fields = [
         "placeable.lock.key.auto_remove",
         "placeable.lock.pick_lock",
@@ -54,8 +53,7 @@ fn a_placeable_as_made_holds_the_constructors_fields() {
     .map(field);
     assert_eq!(fields, [1, 10, 0, 1, 0]);
     assert!(
-        !o.placeable
-            .as_ref()
+        !w.placeable(p)
             .and_then(|h| h.container.lootable_object.map(|o| o as i32))
             .is_some()
     );
@@ -402,7 +400,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     for (case, appearance, cell, byte, answer) in cases {
         let (mut w, p) = made_of(appearance);
         if let Some(b) = byte
-            && let Some(h) = object(&mut w, p).placeable.as_mut()
+            && let Some(h) = w.placeable_mut(p)
         {
             h.base_type = Some(b);
         }
@@ -420,7 +418,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
         [Value::Int(0)],
         "no tables"
     );
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.base_type = Some(1);
     }
     assert_eq!(
@@ -437,7 +435,7 @@ fn get_placeable_base_type_answers_the_byte_or_its_types_low_8_bits() {
     let area = w.place(p).unwrap().area;
     let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
     w.model_state_mut(c).unwrap().appearance = 7;
-    if let Some(h) = object(&mut w, c).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(c) {
         h.base_type = Some(3);
     }
     for o in [c, area, OBJECT_INVALID] {
@@ -458,12 +456,12 @@ fn get_placeable_popup_text_answers_the_resolved_text_of_a_placeable_alone() {
     let (mut w, p) = made();
     let area = w.place(p).unwrap().area;
     let (q, bare) = (made_in(&mut w, area), made_in(&mut w, area));
-    object(&mut w, p).placeable.as_mut().unwrap().labels.popup.strref = Some(77);
-    object(&mut w, q).placeable.as_mut().unwrap().labels.popup.strref = Some(5);
+    w.placeable_mut(p).unwrap().labels.popup.strref = Some(77);
+    w.placeable_mut(q).unwrap().labels.popup.strref = Some(5);
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"));
     assert_eq!(ask(&mut w, Some(&talk), p), text("Pull the lever"), "asked again");
     assert_eq!(
-        seen(&w, p).placeable.as_ref().map(|h| h.labels.popup.clone()),
+        w.placeable(p).map(|h| h.labels.popup.clone()),
         Some(crate::world::state::object::TlkString {
             strref: Some(77),
             text: None
@@ -487,7 +485,7 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
         |w: &mut World, p: u32| call_with(w, None, OBJECT_INVALID, DEPRECATED_GET_MAX_HEALTH, &[Value::Object(p)]);
     let (mut w, p) = made();
     assert_eq!(ask(&mut w, p), [Value::Int(0)], "as made");
-    if let Some(h) = object(&mut w, p).placeable.as_mut() {
+    if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 90;
     }
     assert_eq!(
@@ -496,7 +494,7 @@ fn a_placeables_maximum_health_is_its_own_field_apart_from_its_health() {
         "the health neither replaces nor raises it"
     );
     for max in [70, 1, 0, -1, 40_000] {
-        if let Some(h) = object(&mut w, p).placeable.as_mut() {
+        if let Some(h) = w.placeable_mut(p) {
             h.durability.max_health = max;
         }
         assert_eq!(ask(&mut w, p), [Value::Int(max)]);

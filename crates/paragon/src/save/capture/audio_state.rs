@@ -91,10 +91,7 @@ fn own_sounds_of(
         .enumerate()
         .map(|(i, s)| {
             let mut saved = sound_of(s);
-            let object = objects
-                .get(i)
-                .and_then(|&id| script?.get(id))
-                .and_then(|o| Some((o.id, o.sound.as_ref()?)));
+            let object = objects.get(i).and_then(|&id| Some((id, script?.sound(id)?)));
             if let Some((id, sound)) = object {
                 saved.id = id;
                 saved.active = sound.active;
@@ -342,7 +339,7 @@ mod tests {
             },
         );
         // ActivateSoundByTag("amb_a", FALSE), as core keeps it on the object.
-        script.get_mut(sound).unwrap().sound.as_mut().unwrap().active = false;
+        script.sound_mut(sound).unwrap().active = false;
         let mut host = bevy::ecs::world::World::new();
         crate::scripting::rules::rules_into(&mut host, script);
         host.insert_resource(crate::world::level::AreaToShow(Some(audio_area())));
