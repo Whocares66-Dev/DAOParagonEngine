@@ -99,10 +99,6 @@ pub struct WorldState {
     visible_order: Vec<u32>,
     /// The clip events raised and not yet handed out (`Animation::AnimationManager`'s list; animation/clip_events.rs).
     pub clip_events: crate::animation::clip_events::ClipEvents,
-    /// The objects a script placed or turned (SetPosition, SetLocation, SetFacing,
-    /// SetOrientation, SetFacingPosition, SetFacingObject) since the host last took them, so it
-    /// moves what shows them to the script's place and facing instead of reading its own back.
-    pub placed: Vec<u32>,
     /// The objects a cut's suspension or release turned the shown-in-room flag on for ([`crate::world::creature::room_visibility::suspend_for_cutscene`]), since the
     /// host last took them: it wakes their update throttles (`CCCreature::SetShownInRoom` 0x006A0EA0 stores the wake-up value).
     pub shown_on: Vec<u32>,
@@ -302,7 +298,6 @@ impl Default for WorldState {
             dialog_deactivated: Vec::new(),
             visible_order: Vec::new(),
             clip_events: Default::default(),
-            placed: Vec::new(),
             shown_on: Vec::new(),
             visible_changed: Vec::new(),
             effects_requests: Vec::new(),
@@ -419,6 +414,7 @@ impl std::fmt::Debug for World {
                     self.move_direction(id),
                     self.path_target(id),
                     self.path_blocker(id),
+                    self.is_placed(id),
                 )
             })
             .collect();

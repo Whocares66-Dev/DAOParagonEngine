@@ -2707,9 +2707,9 @@ pub(super) fn in_area_scene(w: &World, area: u32, o: u32) -> bool {
     w.scene_creatures.of(area).contains(&o)
 }
 
-/// The objects the host has been told were placed since the last look, in the order told, taken.
+/// The objects the host has been told were placed since the last look, in the order of their ids, taken.
 pub(super) fn told_placed(w: &mut World) -> Vec<u32> {
-    std::mem::take(&mut w.placed)
+    w.take_placed()
 }
 
 // ---- The transitions', rooms', pools' and creature tree's set-ups ----
@@ -2999,7 +2999,7 @@ pub(super) fn flag_and_local(w: &World, c: u32, key: &str, name: &str) -> (Optio
 
 /// Whether the host was told to move `id`'s drawn body to its new place.
 pub(super) fn placed_told(w: &World, id: u32) -> bool {
-    w.placed.contains(&id)
+    w.is_placed(id)
 }
 
 /// The host's lists of creatures stopped hard (`MovementController::HardStop` 0x00A63AF0) and paths cleared
@@ -3017,7 +3017,7 @@ pub(super) fn stopped_and_cleared(w: &World, id: u32) -> (bool, bool) {
 /// The hero put at `at` facing `facing` by a transition (`put_hero`), the host having filed the hero as placed before.
 pub(super) fn hero_put(w: &mut World, at: Vec3, facing: f32) {
     let hero = w.hero();
-    w.placed.push(hero);
+    w.mark_placed(hero);
     crate::world::transition::put_hero(w, at, facing);
 }
 

@@ -142,13 +142,13 @@ fn a_deathblow_leaves_its_attacker_on_a_safe_place() {
         w.deathblow_begun(c, 0);
         end(&mut w, c, CLEARED);
     }
-    w.placed.clear();
+    w.take_placed();
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.tables = Some(&Unsafe);
     crate::game::combat::deathblow::deathblow_safe_places(&mut f.game);
     assert_eq!(w.place(unsafe_place).unwrap().position, Vec3::new(1.0, 0.0, 0.0));
     assert_eq!(w.place(safe).unwrap().position, Vec3::new(3.0, 0.0, 0.0));
-    assert_eq!(w.placed, [unsafe_place], "only the one moved is placed");
+    assert_eq!(w.take_placed(), [unsafe_place], "only the one moved is placed");
     assert!(w.deathblow_ends.is_empty());
 }
 

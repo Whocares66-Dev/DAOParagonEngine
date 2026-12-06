@@ -1749,10 +1749,10 @@ fn a_conversations_end_places_the_members_out_of_sight() {
         if placed {
             assert!(near(after.position, want.unwrap()), "{case}: {:?}", after.position);
             assert_eq!(after.area, area, "{case}");
-            assert!(w.placed.contains(&o), "{case}");
+            assert!(w.is_placed(o), "{case}");
         } else {
             assert_eq!(after.position, before, "{case}");
-            assert!(!w.placed.contains(&o), "{case}");
+            assert!(!w.is_placed(o), "{case}");
         }
     }
 }

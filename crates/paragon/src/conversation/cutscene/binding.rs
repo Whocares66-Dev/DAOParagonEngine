@@ -456,7 +456,7 @@ pub(super) fn release(
                 e.insert(back);
             });
             // Kept by the world as a script's place is, so the drawn one follows.
-            world.placed.push(record.object);
+            world.mark_placed(record.object);
             if let Some(o) = world.place_mut(record.object) {
                 o.position = back.translation.core();
                 o.set_facing(back.rotation.to_euler(EulerRot::ZYX).0.to_degrees());

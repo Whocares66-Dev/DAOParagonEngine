@@ -129,7 +129,7 @@ pub(super) fn object(In(params): In<Option<Value>>, world: &mut World) -> BrpRes
         let script = rules::rules_mut(world);
         if let Some(o) = script.place_mut(id) {
             o.position = paragon_core::math::Vec3::from_array(at);
-            script.placed.push(id);
+            script.mark_placed(id);
         }
     }
     // With `appearance`, its apr_base row is set first, as SetAppearanceType does (a shape taken).

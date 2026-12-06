@@ -1359,7 +1359,7 @@ mod tests {
         f.game.tables = Some(&data);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, high, c);
         assert_eq!(w.place(high).unwrap().position, Vec3::new(6.0, 3.0, 1.0));
-        assert!(w.placed.contains(&high));
+        assert!(w.is_placed(high));
     }
 
     /// The move is unforced (PUSH 0x0 at 0x00752808; `SetPosition` returns at 0x00695568 for an equal place): a bag on the
@@ -1371,13 +1371,13 @@ mod tests {
         let low = bagged(&mut w, c);
         // The test's ground at x 6 is 1.0.
         w.place_mut(low).unwrap().position = Vec3::new(6.0, 5.0, 1.0);
-        w.placed.clear();
+        w.take_placed();
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
         crate::game::combat::decay::init_body_bag_from_creature(&mut f.game, low, c);
         assert_eq!(w.place(low).unwrap().position, Vec3::new(6.0, 5.0, 1.0));
-        assert!(!w.placed.contains(&low), "no position change");
+        assert!(!w.is_placed(low), "no position change");
         assert_eq!(
             w.placeable(low).map(|h| h.container.is_body_bag),
             Some(0),
@@ -1397,7 +1397,7 @@ mod tests {
             h.container.lootable_object = Some(c);
         }
         let facing = w.place(plain).unwrap().facing();
-        w.placed.clear();
+        w.take_placed();
         let data = Behaviours;
         let mut f = crate::scripting::delivery::functions(&mut w);
         f.game.tables = Some(&data);
@@ -1410,7 +1410,7 @@ mod tests {
                 .map(|h| h.container.body_bag_appearance)
                 .is_some_and(|v| v != 0)
         );
-        assert!(!w.placed.contains(&plain));
+        assert!(!w.is_placed(plain));
     }
 
     /// 0x007527B4..0x007527C5: the bag's model takes the orientation of the creature's, so the bag faces as the corpse does.

@@ -255,7 +255,7 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         run(world, "character", r);
     }
     // The hero where the transition put it: a place a script or a cutscene's end left queued for it
-    // (World::placed, applied in the next frame) belongs to the area left, and would pull it back.
+    // (World::is_placed, applied in the next frame) belongs to the area left, and would pull it back.
     let mut heroes = world.query_filtered::<&Transform, With<crate::world::level::hero::Player>>();
     if let Some(at) = heroes.iter(world).next().copied() {
         paragon_core::world::transition::put_hero(

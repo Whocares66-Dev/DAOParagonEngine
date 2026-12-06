@@ -160,11 +160,9 @@ impl World {
     }
 
     /// An object's place or facing set by a script, or by a move that ends where `CCObject::SetLocation` (0x00696F90)
-    /// would: kept for the host (`placed`), and its AI level updated, as SetLocation runs UpdateAILevel.
+    /// would: kept for the host ([`World::mark_placed`]), and its AI level updated, as SetLocation runs UpdateAILevel.
     pub(crate) fn after_set_location(&mut self, object: u32) {
-        if self.get(object).is_some() && !self.placed.contains(&object) {
-            self.placed.push(object);
-        }
+        self.mark_placed(object);
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.
         crate::ai::ai_level::update_ai_level(self, object);
         crate::world::objects::placeables::update_ai_level(self, object); // slot 0x154, 0x00697042

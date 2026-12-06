@@ -1,7 +1,8 @@
 //! What the rules keep of a creature's movement, beside the creature: its movement controller's off byte
 //! ([`MovementOff`]), whether the controller is moving as its walker last answered ([`Moving`]) and its move direction
-//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]). Each is a
-//! component of the object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
+//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and, for any
+//! object, whether a script placed it since the host last moved what shows it ([`Placed`]). Each is a component of the
+//! object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
 //! The walker itself is a Bevy component of the host that the rules cannot reach; these are what the rules read of it
 //! (#532, plan-objects step B5). To go to `ai/movement/`.
 
@@ -48,6 +49,15 @@ pub struct PathTarget(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Component)]
 pub struct PathBlocker(pub u32);
 
+/// An object a script placed or turned since the host last moved what shows it (SetPosition, SetLocation, SetFacing,
+/// SetOrientation, SetFacingPosition, SetFacingObject, a pooled creature taken by CreateObject, a move that ends where
+/// `CCObject::SetLocation` 0x00696F90 would: [`World::after_set_location`]): the host moves its drawing to the object's
+/// place and facing instead of reading its own back, before the object's command step begins in the frame it was placed
+/// (#417), and lets the marker go once it has ([`World::take_placed`]). Read through [`World::is_placed`]; a host reads it
+/// with `With<Placed>` on the object's entity.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Component)]
+pub struct Placed;
+
 /// The movement components of one object, taken off its entity and put on another's: what a world moved in carries
 /// (`World::replace_objects`).
 pub(crate) struct MovementParts {
@@ -56,6 +66,7 @@ pub(crate) struct MovementParts {
     direction: Option<MoveDirection>,
     target: Option<PathTarget>,
     blocker: Option<PathBlocker>,
+    placed: Option<Placed>,
 }
 
 impl MovementParts {
@@ -67,6 +78,7 @@ impl MovementParts {
             direction: entity.take(),
             target: entity.take(),
             blocker: entity.take(),
+            placed: entity.take(),
         }
     }
 
@@ -82,6 +94,7 @@ impl MovementParts {
         put(entity, self.direction);
         put(entity, self.target);
         put(entity, self.blocker);
+        put(entity, self.placed);
     }
 }
 
@@ -168,6 +181,30 @@ impl World {
         for entity in barred {
             self.0.entity_mut(entity).remove::<PathBlocker>();
         }
+    }
+
+    /// Whether a script placed the object of id `id` since the host last moved what shows it ([`Placed`]); false for an id
+    /// naming no object.
+    pub fn is_placed(&self, id: u32) -> bool {
+        self.part::<Placed>(id).is_some()
+    }
+
+    /// The object of id `id` placed for the host to move what shows it ([`Placed`]); nothing for an id naming no object.
+    pub fn mark_placed(&mut self, id: u32) {
+        self.mark::<Placed>(id, true);
+    }
+
+    /// The place filed for the host on the object of id `id` let go ([`Placed`]): the host will not move what shows it there.
+    pub fn unmark_placed(&mut self, id: u32) {
+        self.mark::<Placed>(id, false);
+    }
+
+    /// The objects placed for the host ([`Placed`]), in ascending id order, each marker let go: the host moves what shows
+    /// each one to its place.
+    pub fn take_placed(&mut self) -> Vec<u32> {
+        let placed = self.ids_holding::<Placed>();
+        self.remove_from_all::<Placed>();
+        placed
     }
 
     /// The marker `T` put on the object of id `id` (`on`) or taken off it; nothing for an id naming no object.

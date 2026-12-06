@@ -6,10 +6,11 @@ use crate::vector::ToGlam;
 use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
+use paragon_core::world::state::movement_controller::Placed;
 
 /// Each creature's place and facing into the script world, as it moves (GetPosition, GetLocation,
 /// the nearest objects); first, a creature a script placed or turned (SetPosition, SetFacing, ...:
-/// the world's `placed`) is moved there, so the script's place is not lost to the drawn one (#22:
+/// marked [`Placed`] on its object) is moved there, so the script's place is not lost to the drawn one (#22:
 /// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE). A creature a cut is playing
 /// keeps its own place: the cut drives its model's place, not the object's (0x007CF450 sets the model's, not the
 /// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), so a script asks it where it was bound or where a script
@@ -115,7 +116,7 @@ pub(in crate::scripting) fn places_to_world(
     // orientation vector.
     let mut moves = Vec::new();
     let w = rules::rules_mut(world);
-    let placed = std::mem::take(&mut w.placed);
+    let placed = w.take_placed();
     for (entity, id, at, walker, acting) in bodies {
         let Some(_) = w.get(id) else { continue };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
@@ -215,32 +216,32 @@ pub(in crate::scripting) struct Places<'w, 's> {
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
 }
 
-/// A creature a script has just placed (`SetPosition`, a pooled creature taken by `CreateObject`: the world's `placed`) is moved
-/// where the script put it before any command of this frame begins. The exe's `SetPosition` writes the object's place at
-/// once (0x006B5EF0), and the commands that follow read it; `places_to_world`, later in the frame, would leave a command
-/// beginning in the frame of the placement to search from the creature's drawn place (a pooled creature taken from its
-/// parking at (65505, 65505) found no path, #417). `places_to_world` still takes the list and does the same.
+/// A creature a script has just placed (`SetPosition`, a pooled creature taken by `CreateObject`: marked [`Placed`] on its
+/// object) is moved where the script put it before any command of this frame begins. The exe's `SetPosition` writes the
+/// object's place at once (0x006B5EF0), and the commands that follow read it; `places_to_world`, later in the frame, would
+/// leave a command beginning in the frame of the placement to search from the creature's drawn place (a pooled creature
+/// taken from its parking at (65505, 65505) found no path, #417). `places_to_world` still takes the markers and does the
+/// same.
 pub(in crate::scripting) fn place_early(
     rules: rules::Rules,
+    placed: Query<(), With<Placed>>,
     mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
     mut creatures: Query<(Entity, &Draws, &mut Transform, Option<&mut crate::world::level::Walker>)>,
     pass: Res<crate::scripting::world_pass::PassCreature>,
 ) {
-    if !rules.placed.contains(&pass.id) {
-        return;
-    }
     let mut turn = creatures.iter_many_mut(&pass.entity);
     while let Some(item) = turn.fetch_next() {
         // The creature's entity where it is not of this query (no performer) is passed by.
         let Ok((entity, draws, mut at, walker)) = item else {
             continue;
         };
-        let (Some(o), Some(place)) = (rules.drawn(draws), rules.drawn_place(draws)) else {
-            continue;
-        };
-        if !rules.placed.contains(&o.id) {
+        // Its object placed by a script since the host last moved its drawing.
+        if !placed.contains(draws.0) {
             continue;
         }
+        let Some(place) = rules.drawn_place(draws) else {
+            continue;
+        };
         teleports.write(crate::render::vfx::PlaceTeleport(entity));
         at.translation = place.position.glam();
         at.rotation = Quat::from_rotation_z(place.facing().to_radians());
@@ -350,7 +351,7 @@ mod acting_places {
         {
             let w = rules::rules_mut(app.world_mut());
             w.place_mut(acting).unwrap().position = Vec3::new(5.0, 6.0, 7.0).core();
-            w.placed.push(acting);
+            w.mark_placed(acting);
         }
         app.update();
         assert_eq!(place(&app, acting), Vec3::new(5.0, 6.0, 7.0).core());
@@ -405,7 +406,7 @@ mod acting_places {
         {
             let w = rules::rules_mut(app.world_mut());
             w.place_mut(id).unwrap().position = PUT.core();
-            w.placed.push(id);
+            w.mark_placed(id);
         }
         app.world_mut().insert_resource(PassCreature {
             id,

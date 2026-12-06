@@ -302,11 +302,11 @@ pub struct Arrival {
     pub facing: f32,
 }
 
-/// The hero where the transition put it: a place a script or a cutscene's end left queued for it (`World::placed`, applied in the
-/// next frame) belongs to the area left, and would pull it back.
+/// The hero where the transition put it: a place a script or a cutscene's end left queued for it (`World::is_placed`, applied
+/// in the next frame) belongs to the area left, and would pull it back.
 pub fn put_hero(world: &mut World, position: Vec3, facing: f32) {
     let hero = world.hero();
-    world.placed.retain(|o| *o != hero);
+    world.unmark_placed(hero);
     if let Some(o) = world.place_mut(hero) {
         o.position = position;
         o.set_facing(facing);
@@ -422,8 +422,8 @@ pub fn place_party(
         // sf-creatures (#18): placed, so that a member already drawn (one the area itself places, entered again: the camp's
         // Alistair, Daveth and Jory back from the Wilds, drawn by spawn_area where the script world had them, in the area left)
         // is moved to its slot rather than its old place copied back from its entity (places_to_world).
-        if moved && !world.placed.contains(&member) {
-            world.placed.push(member);
+        if moved {
+            world.mark_placed(member);
         }
     }
     // The area changed under the party: UpdateAILevel for every creature (the show/hide pass, 0x006AA890).
