@@ -300,27 +300,12 @@ fn the_nearest_search_passes_over_the_kinds_not_asked_for() {
     }
     use ObjectType::{Creature as C, Placeable as P, Waypoint as W};
     let made = [(W, 0.0), (C, 1.0), (P, 2.0), (W, 3.0)];
+    #[rustfmt::skip]
     let rows = [
-        Kinds {
-            name: "waypoints",
-            asked: &[W],
-            found: &[3],
-        },
-        Kinds {
-            name: "creatures",
-            asked: &[C],
-            found: &[1],
-        },
-        Kinds {
-            name: "placeables",
-            asked: &[P],
-            found: &[2],
-        },
-        Kinds {
-            name: "a kind none is of",
-            asked: &[ObjectType::Store],
-            found: &[],
-        },
+        Kinds { name: "waypoints", asked: &[W], found: &[3] },
+        Kinds { name: "creatures", asked: &[C], found: &[1] },
+        Kinds { name: "placeables", asked: &[P], found: &[2] },
+        Kinds { name: "a kind none is of", asked: &[ObjectType::Store], found: &[] },
     ];
     for row in rows {
         let (mut w, a) = empty_area();

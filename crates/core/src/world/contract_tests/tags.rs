@@ -17,27 +17,12 @@ fn get_object_by_tag_answers_the_latest_registered_first() {
         set_tag: &'static [usize],
         found: &'static [usize],
     }
+    #[rustfmt::skip]
     let rows = [
-        Registered {
-            name: "as made",
-            set_tag: &[],
-            found: &[2, 1, 0],
-        },
-        Registered {
-            name: "the oldest tagged again",
-            set_tag: &[0],
-            found: &[0, 2, 1],
-        },
-        Registered {
-            name: "another given the tag",
-            set_tag: &[3],
-            found: &[3, 2, 1, 0],
-        },
-        Registered {
-            name: "two given it in turn",
-            set_tag: &[1, 3],
-            found: &[3, 1, 2, 0],
-        },
+        Registered { name: "as made", set_tag: &[], found: &[2, 1, 0] },
+        Registered { name: "the oldest tagged again", set_tag: &[0], found: &[0, 2, 1] },
+        Registered { name: "another given the tag", set_tag: &[3], found: &[3, 2, 1, 0] },
+        Registered { name: "two given it in turn", set_tag: &[1, 3], found: &[3, 1, 2, 0] },
     ];
     for row in rows {
         let (mut w, _, a, b) = two_areas();
@@ -73,55 +58,21 @@ fn get_object_by_tag_compares_the_first_64_units_with_their_case() {
         found: bool,
     }
     let stem = "x".repeat(crate::world::module::TAG_INDEX_UNITS);
+    #[rustfmt::skip]
     let rows = [
-        Asked {
-            name: "the same",
-            registered: "Chest".into(),
-            asked: "Chest".into(),
-            found: true,
-        },
-        Asked {
-            name: "lower case",
-            registered: "Chest".into(),
-            asked: "chest".into(),
-            found: false,
-        },
-        Asked {
-            name: "upper case",
-            registered: "Chest".into(),
-            asked: "CHEST".into(),
-            found: false,
-        },
+        Asked { name: "the same", registered: "Chest".into(), asked: "Chest".into(), found: true },
+        Asked { name: "lower case", registered: "Chest".into(), asked: "chest".into(), found: false },
+        Asked { name: "upper case", registered: "Chest".into(), asked: "CHEST".into(), found: false },
         Asked {
             name: "agreeing in the first 64",
             registered: format!("{stem}a"),
             asked: format!("{stem}b"),
             found: true,
         },
-        Asked {
-            name: "the first 64 alone",
-            registered: format!("{stem}a"),
-            asked: stem.clone(),
-            found: true,
-        },
-        Asked {
-            name: "63 of them",
-            registered: format!("{stem}a"),
-            asked: stem[1..].to_owned(),
-            found: false,
-        },
-        Asked {
-            name: "a tag nobody has",
-            registered: "somebody".into(),
-            asked: "nobody".into(),
-            found: false,
-        },
-        Asked {
-            name: "a longer tag begun by it",
-            registered: "gate_north".into(),
-            asked: "gate".into(),
-            found: false,
-        },
+        Asked { name: "the first 64 alone", registered: format!("{stem}a"), asked: stem.clone(), found: true },
+        Asked { name: "63 of them", registered: format!("{stem}a"), asked: stem[1..].to_owned(), found: false },
+        Asked { name: "a tag nobody has", registered: "somebody".into(), asked: "nobody".into(), found: false },
+        Asked { name: "a longer tag begun by it", registered: "gate_north".into(), asked: "gate".into(), found: false },
     ];
     for row in rows {
         let (mut w, a) = world();
@@ -358,6 +309,7 @@ struct ById {
 #[test]
 fn get_object_id_by_tag_walks_from_the_lower_bound_without_case() {
     use ObjectType::{Placeable as P, Waypoint as W};
+    #[rustfmt::skip]
     let rows = [
         ById {
             name: "the same case",
@@ -375,22 +327,8 @@ fn get_object_id_by_tag_walks_from_the_lower_bound_without_case() {
             skip: 0,
             found: Some(0),
         },
-        ById {
-            name: "no such tag",
-            registered: &[(P, "chest")],
-            asked: "nobody",
-            kind: P,
-            skip: 0,
-            found: None,
-        },
-        ById {
-            name: "only another type",
-            registered: &[(P, "chest")],
-            asked: "chest",
-            kind: W,
-            skip: 0,
-            found: None,
-        },
+        ById { name: "no such tag", registered: &[(P, "chest")], asked: "nobody", kind: P, skip: 0, found: None },
+        ById { name: "only another type", registered: &[(P, "chest")], asked: "chest", kind: W, skip: 0, found: None },
         ById {
             name: "below the lower bound: never reached",
             registered: &[(W, "AB")],
@@ -399,14 +337,7 @@ fn get_object_id_by_tag_walks_from_the_lower_bound_without_case() {
             skip: 0,
             found: None,
         },
-        ById {
-            name: "above it: reached",
-            registered: &[(W, "ab")],
-            asked: "AB",
-            kind: W,
-            skip: 0,
-            found: Some(0),
-        },
+        ById { name: "above it: reached", registered: &[(W, "ab")], asked: "AB", kind: W, skip: 0, found: Some(0) },
         ById {
             name: "reached before another tag",
             registered: &[(W, "aB")],
@@ -471,14 +402,7 @@ fn get_object_id_by_tag_walks_from_the_lower_bound_without_case() {
             skip: 0,
             found: Some(0),
         },
-        ById {
-            name: "the whole tag",
-            registered: &[(W, "gate_north")],
-            asked: "gate",
-            kind: W,
-            skip: 0,
-            found: None,
-        },
+        ById { name: "the whole tag", registered: &[(W, "gate_north")], asked: "gate", kind: W, skip: 0, found: None },
         ById {
             name: "the whole tag in upper case",
             registered: &[(W, "gate_north")],
@@ -550,6 +474,7 @@ fn the_nearest_object_by_tag_is_of_any_type_or_activity_in_the_area() {
         near_active: bool,
         found: Found,
     }
+    #[rustfmt::skip]
     let rows = [
         Case {
             name: "a nearer creature of another case over a farther placeable",
@@ -558,13 +483,7 @@ fn the_nearest_object_by_tag_is_of_any_type_or_activity_in_the_area() {
             near_active: true,
             found: Found::Near,
         },
-        Case {
-            name: "itself, asked",
-            include_self: 1,
-            near_tag: "GUARD",
-            near_active: true,
-            found: Found::Me,
-        },
+        Case { name: "itself, asked", include_self: 1, near_tag: "GUARD", near_active: true, found: Found::Me },
         Case {
             name: "itself, by any int but 0",
             include_self: -5,
@@ -572,13 +491,7 @@ fn the_nearest_object_by_tag_is_of_any_type_or_activity_in_the_area() {
             near_active: true,
             found: Found::Me,
         },
-        Case {
-            name: "an inactive match",
-            include_self: 0,
-            near_tag: "guard",
-            near_active: false,
-            found: Found::Near,
-        },
+        Case { name: "an inactive match", include_self: 0, near_tag: "guard", near_active: false, found: Found::Near },
         Case {
             name: "another tag passed over",
             include_self: 0,
@@ -633,31 +546,14 @@ fn the_nearest_object_by_tag_of_no_placed_reference_or_no_match_is_none() {
         name: &'static str,
         reference: Reference,
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "an area",
-            reference: Reference::AnArea,
-        },
-        Case {
-            name: "the module",
-            reference: Reference::TheModule,
-        },
-        Case {
-            name: "the party",
-            reference: Reference::TheParty,
-        },
-        Case {
-            name: "no object",
-            reference: Reference::NoObject,
-        },
-        Case {
-            name: "an object standing in the module, beside a match",
-            reference: Reference::InTheModule,
-        },
-        Case {
-            name: "a match in another area alone",
-            reference: Reference::MatchElsewhere,
-        },
+        Case { name: "an area", reference: Reference::AnArea },
+        Case { name: "the module", reference: Reference::TheModule },
+        Case { name: "the party", reference: Reference::TheParty },
+        Case { name: "no object", reference: Reference::NoObject },
+        Case { name: "an object standing in the module, beside a match", reference: Reference::InTheModule },
+        Case { name: "a match in another area alone", reference: Reference::MatchElsewhere },
     ];
     let (mut w, area) = empty_area();
     let elsewhere = super::area(&mut w, "b");

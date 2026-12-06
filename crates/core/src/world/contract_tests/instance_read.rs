@@ -113,43 +113,14 @@ struct Level {
 /// 0x0069AAD0: 0x0069B179, the CALL to `SetAILevel` 0x00699FC0 at 0x0069B18B, the lock 0x0069B18D]
 #[test]
 fn an_instances_ai_level_is_stored_as_given_and_locked() {
+    #[rustfmt::skip]
     let rows = [
-        Level {
-            name: "none read",
-            held: (2, false),
-            read: None,
-            then: (2, false),
-        },
-        Level {
-            name: "over the one held",
-            held: (2, false),
-            read: Some(3),
-            then: (3, true),
-        },
-        Level {
-            name: "past 4",
-            held: (2, false),
-            read: Some(7),
-            then: (7, true),
-        },
-        Level {
-            name: "-1",
-            held: (2, false),
-            read: Some(-1),
-            then: (-1, true),
-        },
-        Level {
-            name: "through a lock",
-            held: (1, true),
-            read: Some(3),
-            then: (3, true),
-        },
-        Level {
-            name: "the same again",
-            held: (2, false),
-            read: Some(2),
-            then: (2, true),
-        },
+        Level { name: "none read", held: (2, false), read: None, then: (2, false) },
+        Level { name: "over the one held", held: (2, false), read: Some(3), then: (3, true) },
+        Level { name: "past 4", held: (2, false), read: Some(7), then: (7, true) },
+        Level { name: "-1", held: (2, false), read: Some(-1), then: (-1, true) },
+        Level { name: "through a lock", held: (1, true), read: Some(3), then: (3, true) },
+        Level { name: "the same again", held: (2, false), read: Some(2), then: (2, true) },
     ];
     for row in rows {
         let (mut w, area) = world();

@@ -126,17 +126,10 @@ struct Moved {
 #[test]
 fn the_post_campaign_move_and_move_back_queue_the_triggers_exit_then_enter() {
     use crate::game::combat::aoe::{ENTER, EXIT};
+    #[rustfmt::skip]
     let rows = [
-        Moved {
-            name: "standing on the trigger",
-            at: Vec3::new(0.5, 0.0, 0.0),
-            events: &[EXIT, ENTER],
-        },
-        Moved {
-            name: "already at the table's place",
-            at: Vec3::new(10.0, 20.0, 3.0),
-            events: &[],
-        },
+        Moved { name: "standing on the trigger", at: Vec3::new(0.5, 0.0, 0.0), events: &[EXIT, ENTER] },
+        Moved { name: "already at the table's place", at: Vec3::new(10.0, 20.0, 3.0), events: &[] },
     ];
     for row in rows {
         let (mut w, trigger) = hero_on_plate(row.at);

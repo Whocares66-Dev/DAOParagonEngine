@@ -56,27 +56,16 @@ fn get_objects_in_shape_walks_the_locations_area_in_x_order() {
         /// Indices into (three at x 3, one at x 1, two at x 2, one later at x 1, away in the other area).
         found: &'static [usize],
     }
+    #[rustfmt::skip]
     let rows = [
         Case {
             name: "the area's list in x order, equal x the latest first",
             asked: Asked::TheArea,
             found: &[3, 1, 2, 0],
         },
-        Case {
-            name: "another area: its own objects alone",
-            asked: Asked::Another,
-            found: &[4],
-        },
-        Case {
-            name: "no area: an empty array",
-            asked: Asked::NoArea,
-            found: &[],
-        },
-        Case {
-            name: "an object's id for the area: an empty array",
-            asked: Asked::AnObject,
-            found: &[],
-        },
+        Case { name: "another area: its own objects alone", asked: Asked::Another, found: &[4] },
+        Case { name: "no area: an empty array", asked: Asked::NoArea, found: &[] },
+        Case { name: "an object's id for the area: an empty array", asked: Asked::AnObject, found: &[] },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -127,17 +116,14 @@ fn filter_objects_in_shape_keeps_the_arrays_order_and_repeats() {
         found: &'static [Among],
     }
     use Among::{Elsewhere, Here, Nothing};
+    #[rustfmt::skip]
     let rows = [
         Case {
             name: "two areas, the array's order and repeats",
             among: &[Elsewhere, Here, Elsewhere],
             found: &[Elsewhere, Here, Elsewhere],
         },
-        Case {
-            name: "an id of nothing left out",
-            among: &[Here, Nothing, Here],
-            found: &[Here, Here],
-        },
+        Case { name: "an id of nothing left out", among: &[Here, Nothing, Here], found: &[Here, Here] },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -166,15 +152,10 @@ fn a_shape_never_keeps_an_inactive_object() {
         name: &'static str,
         from_an_array: bool,
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "the area's list",
-            from_an_array: false,
-        },
-        Case {
-            name: "an array",
-            from_an_array: true,
-        },
+        Case { name: "the area's list", from_an_array: false },
+        Case { name: "an array", from_an_array: true },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -204,27 +185,12 @@ fn a_shape_keeps_the_types_of_its_mask() {
         /// Indices into (a placeable at x 0, a creature at x 1).
         found: &'static [usize],
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "placeables",
-            mask: PLACEABLE_BIT,
-            found: &[0],
-        },
-        Case {
-            name: "creatures",
-            mask: CREATURE_BIT,
-            found: &[1],
-        },
-        Case {
-            name: "both, in x order",
-            mask: PLACEABLE_BIT | CREATURE_BIT,
-            found: &[0, 1],
-        },
-        Case {
-            name: "items: none here",
-            mask: ITEM_BIT,
-            found: &[],
-        },
+        Case { name: "placeables", mask: PLACEABLE_BIT, found: &[0] },
+        Case { name: "creatures", mask: CREATURE_BIT, found: &[1] },
+        Case { name: "both, in x order", mask: PLACEABLE_BIT | CREATURE_BIT, found: &[0, 1] },
+        Case { name: "items: none here", mask: ITEM_BIT, found: &[] },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -252,17 +218,10 @@ fn excluding_the_dead_leaves_out_whatever_has_no_health() {
         /// Indices into (a dead creature, a living one, a placeable of no health, one of 5, an item), in x order.
         found: &'static [usize],
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "excluded: the living alone",
-            exclude_dead: true,
-            found: &[1, 3],
-        },
-        Case {
-            name: "kept: every one",
-            exclude_dead: false,
-            found: &[0, 1, 2, 3, 4],
-        },
+        Case { name: "excluded: the living alone", exclude_dead: true, found: &[1, 3] },
+        Case { name: "kept: every one", exclude_dead: false, found: &[0, 1, 2, 3, 4] },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -295,37 +254,18 @@ fn a_sphere_keeps_what_its_radius_and_the_objects_space_reach() {
         body: Body,
         kept: bool,
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "a placeable on the bound",
-            at: Vec3::new(5.0, 0.0, 0.0),
-            body: Body::Placeable,
-            kept: true,
-        },
-        Case {
-            name: "a placeable just past it",
-            at: Vec3::new(5.1, 0.0, 0.0),
-            body: Body::Placeable,
-            kept: false,
-        },
-        Case {
-            name: "a placeable high above",
-            at: Vec3::new(0.0, 3.0, 40.0),
-            body: Body::Placeable,
-            kept: true,
-        },
+        Case { name: "a placeable on the bound", at: Vec3::new(5.0, 0.0, 0.0), body: Body::Placeable, kept: true },
+        Case { name: "a placeable just past it", at: Vec3::new(5.1, 0.0, 0.0), body: Body::Placeable, kept: false },
+        Case { name: "a placeable high above", at: Vec3::new(0.0, 3.0, 40.0), body: Body::Placeable, kept: true },
         Case {
             name: "a creature past it by less than the default space",
             at: Vec3::new(0.0, 5.3, 0.0),
             body: Body::Unlisted,
             kept: true,
         },
-        Case {
-            name: "a space of 0.35 reaching it",
-            at: Vec3::new(0.0, 5.3, 0.0),
-            body: Body::Space(0.35),
-            kept: true,
-        },
+        Case { name: "a space of 0.35 reaching it", at: Vec3::new(0.0, 5.3, 0.0), body: Body::Space(0.35), kept: true },
         Case {
             name: "a space of 0.35 short of it",
             at: Vec3::new(0.0, 5.4, 0.0),
@@ -361,37 +301,14 @@ fn a_cone_of_a_width_outside_0_to_180_keeps_nothing() {
         width: f32,
         kept: bool,
     }
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "below 0",
-            width: -1.0,
-            kept: false,
-        },
-        Case {
-            name: "above 180",
-            width: 181.0,
-            kept: false,
-        },
-        Case {
-            name: "wider still",
-            width: 200.0,
-            kept: false,
-        },
-        Case {
-            name: "NaN",
-            width: f32::NAN,
-            kept: false,
-        },
-        Case {
-            name: "0",
-            width: 0.0,
-            kept: true,
-        },
-        Case {
-            name: "180",
-            width: 180.0,
-            kept: true,
-        },
+        Case { name: "below 0", width: -1.0, kept: false },
+        Case { name: "above 180", width: 181.0, kept: false },
+        Case { name: "wider still", width: 200.0, kept: false },
+        Case { name: "NaN", width: f32::NAN, kept: false },
+        Case { name: "0", width: 0.0, kept: true },
+        Case { name: "180", width: 180.0, kept: true },
     ];
     for row in rows {
         let (mut w, here) = empty_area();
@@ -470,42 +387,13 @@ fn a_cone_keeps_a_centre_between_its_edges_along_the_locations_bearing() {
         kept: bool,
     }
     let north = Along::Vector(NORTH);
+    #[rustfmt::skip]
     let rows = [
-        Case {
-            name: "straight ahead",
-            along: north,
-            width: WIDTH,
-            at: bearing_at(0.0, 5.0),
-            kept: true,
-        },
-        Case {
-            name: "20 to the left",
-            along: north,
-            width: WIDTH,
-            at: bearing_at(20.0, 5.0),
-            kept: true,
-        },
-        Case {
-            name: "20 to the right",
-            along: north,
-            width: WIDTH,
-            at: bearing_at(-20.0, 5.0),
-            kept: true,
-        },
-        Case {
-            name: "40 to the left",
-            along: north,
-            width: WIDTH,
-            at: bearing_at(40.0, 5.0),
-            kept: false,
-        },
-        Case {
-            name: "40 to the right",
-            along: north,
-            width: WIDTH,
-            at: bearing_at(-40.0, 5.0),
-            kept: false,
-        },
+        Case { name: "straight ahead", along: north, width: WIDTH, at: bearing_at(0.0, 5.0), kept: true },
+        Case { name: "20 to the left", along: north, width: WIDTH, at: bearing_at(20.0, 5.0), kept: true },
+        Case { name: "20 to the right", along: north, width: WIDTH, at: bearing_at(-20.0, 5.0), kept: true },
+        Case { name: "40 to the left", along: north, width: WIDTH, at: bearing_at(40.0, 5.0), kept: false },
+        Case { name: "40 to the right", along: north, width: WIDTH, at: bearing_at(-40.0, 5.0), kept: false },
         Case {
             name: "a vector along +x: ahead",
             along: Along::Vector(Vec3::new(1.0, 0.0, 0.0)),
@@ -628,6 +516,7 @@ fn a_cone_keeps_an_object_outside_its_edges_only_by_its_space_meeting_one() {
         kept: bool,
     }
     let beside = bearing_at(32.0, 5.0);
+    #[rustfmt::skip]
     let rows = [
         Case {
             name: "2 degrees outside, a space of 0.2 meets the edge",
@@ -643,13 +532,7 @@ fn a_cone_keeps_an_object_outside_its_edges_only_by_its_space_meeting_one() {
             body: Body::Space(0.1),
             kept: false,
         },
-        Case {
-            name: "2 degrees outside, no space",
-            width: WIDTH,
-            at: beside,
-            body: Body::Placeable,
-            kept: false,
-        },
+        Case { name: "2 degrees outside, no space", width: WIDTH, at: beside, body: Body::Placeable, kept: false },
         Case {
             name: "on a line of no width, no space",
             width: 0.0,
@@ -706,13 +589,7 @@ fn a_cone_keeps_an_object_outside_its_edges_only_by_its_space_meeting_one() {
             body: Body::Space(0.35),
             kept: false,
         },
-        Case {
-            name: "at the apex, no space",
-            width: WIDTH,
-            at: APEX,
-            body: Body::Placeable,
-            kept: true,
-        },
+        Case { name: "at the apex, no space", width: WIDTH, at: APEX, body: Body::Placeable, kept: true },
         Case {
             name: "2 degrees outside, a NaN space",
             width: WIDTH,

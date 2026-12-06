@@ -20,56 +20,15 @@ struct Opened {
 /// 0x00687453, `JZ` 0x00687462, `CMP EBP,0x32`/`JA` 0x00687468, the slots 0x006874E3..0x00687514, `MOV AL,1` 0x00687538]
 #[test]
 fn create_pool_opens_its_empty_slots_in_the_loading_mode_for_1_to_50() {
+    #[rustfmt::skip]
     let rows = [
-        Opened {
-            name: "outside the loading mode",
-            loading: false,
-            template: "wolf.utc",
-            size: 3,
-            opened: false,
-        },
-        Opened {
-            name: "a size of 0",
-            loading: true,
-            template: "wolf.utc",
-            size: 0,
-            opened: false,
-        },
-        Opened {
-            name: "a size of 51",
-            loading: true,
-            template: "wolf.utc",
-            size: 51,
-            opened: false,
-        },
-        Opened {
-            name: "a size of -1, unsigned",
-            loading: true,
-            template: "wolf.utc",
-            size: -1,
-            opened: false,
-        },
-        Opened {
-            name: "a size of 50",
-            loading: true,
-            template: "wolf.utc",
-            size: 50,
-            opened: true,
-        },
-        Opened {
-            name: "a size of 1",
-            loading: true,
-            template: "bear.utc",
-            size: 1,
-            opened: true,
-        },
-        Opened {
-            name: "a name in upper case",
-            loading: true,
-            template: "Hurlock.UTC",
-            size: 4,
-            opened: true,
-        },
+        Opened { name: "outside the loading mode", loading: false, template: "wolf.utc", size: 3, opened: false },
+        Opened { name: "a size of 0", loading: true, template: "wolf.utc", size: 0, opened: false },
+        Opened { name: "a size of 51", loading: true, template: "wolf.utc", size: 51, opened: false },
+        Opened { name: "a size of -1, unsigned", loading: true, template: "wolf.utc", size: -1, opened: false },
+        Opened { name: "a size of 50", loading: true, template: "wolf.utc", size: 50, opened: true },
+        Opened { name: "a size of 1", loading: true, template: "bear.utc", size: 1, opened: true },
+        Opened { name: "a name in upper case", loading: true, template: "Hurlock.UTC", size: 4, opened: true },
     ];
     for row in rows {
         let (mut w, area) = world();
@@ -487,31 +446,11 @@ struct Reset {
 /// 0x006ABA30]
 #[test]
 fn a_taken_pooled_creature_is_reset_to_its_totals_and_original_team() {
+    #[rustfmt::skip]
     let rows = [
-        Reset {
-            name: "taken",
-            pooled: true,
-            taken: true,
-            team: 2,
-            health: 50.0,
-            plays: 1,
-        },
-        Reset {
-            name: "still available",
-            pooled: true,
-            taken: false,
-            team: 7,
-            health: 5.0,
-            plays: 0,
-        },
-        Reset {
-            name: "no pool reference",
-            pooled: false,
-            taken: true,
-            team: 7,
-            health: 5.0,
-            plays: 0,
-        },
+        Reset { name: "taken", pooled: true, taken: true, team: 2, health: 50.0, plays: 1 },
+        Reset { name: "still available", pooled: true, taken: false, team: 7, health: 5.0, plays: 0 },
+        Reset { name: "no pool reference", pooled: false, taken: true, team: 7, health: 5.0, plays: 0 },
     ];
     for row in rows {
         let (mut w, area, [id, _]) = pooled();
@@ -569,22 +508,11 @@ struct ResetTeam {
 /// 0x006AB9EA (`GetArea` 0x00695CD0), `RemoveObjectFromTeam` and `AddObjectToTeam` 0x006AB9F6..0x006ABA0B]
 #[test]
 fn a_reset_puts_the_creature_at_the_end_of_its_original_team_in_an_area() {
+    #[rustfmt::skip]
     let rows = [
-        ResetTeam {
-            name: "in its area",
-            in_area: Some(true),
-            team: 2,
-        },
-        ResetTeam {
-            name: "its area id naming the hero",
-            in_area: Some(false),
-            team: 7,
-        },
-        ResetTeam {
-            name: "in no area",
-            in_area: None,
-            team: 7,
-        },
+        ResetTeam { name: "in its area", in_area: Some(true), team: 2 },
+        ResetTeam { name: "its area id naming the hero", in_area: Some(false), team: 7 },
+        ResetTeam { name: "in no area", in_area: None, team: 7 },
     ];
     for row in rows {
         let (mut w, area, [id, _]) = pooled();

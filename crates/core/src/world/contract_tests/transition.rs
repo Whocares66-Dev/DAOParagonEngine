@@ -62,37 +62,13 @@ struct Read {
 fn the_arrival_sets_the_light_loading_within_the_list_and_the_swap_otherwise() {
     let light = LoadKind::LightLoading as i32;
     let swap = LoadKind::AreaListSwap as i32;
+    #[rustfmt::skip]
     let rows = [
-        Read {
-            name: "another area of the list in memory",
-            target: "b",
-            row: true,
-            kind: light,
-        },
-        Read {
-            name: "the same, its tag in another case",
-            target: "B",
-            row: true,
-            kind: light,
-        },
-        Read {
-            name: "an area of another list",
-            target: "d",
-            row: true,
-            kind: swap,
-        },
-        Read {
-            name: "the area the party is in, any case",
-            target: "A",
-            row: true,
-            kind: LOAD_KIND_NO_ARRIVAL,
-        },
-        Read {
-            name: "an area with no row",
-            target: "nowhere",
-            row: false,
-            kind: LOAD_KIND_NO_ARRIVAL,
-        },
+        Read { name: "another area of the list in memory", target: "b", row: true, kind: light },
+        Read { name: "the same, its tag in another case", target: "B", row: true, kind: light },
+        Read { name: "an area of another list", target: "d", row: true, kind: swap },
+        Read { name: "the area the party is in, any case", target: "A", row: true, kind: LOAD_KIND_NO_ARRIVAL },
+        Read { name: "an area with no row", target: "nowhere", row: false, kind: LOAD_KIND_NO_ARRIVAL },
     ];
     for row in rows {
         let (mut w, _) = in_list_l();
@@ -164,15 +140,10 @@ struct Placed {
 /// 0x006C73C0: 0x006C7476, 0x006C7588, 0x006C7599, 0x006C75BF; `GetFollowerSlot` 0x00631D90]
 #[test]
 fn the_controlled_creature_takes_the_arrival_point_and_each_other_member_its_slot() {
+    #[rustfmt::skip]
     let rows = [
-        Placed {
-            name: "the hero controlled",
-            ally_controlled: false,
-        },
-        Placed {
-            name: "the ally controlled",
-            ally_controlled: true,
-        },
+        Placed { name: "the hero controlled", ally_controlled: false },
+        Placed { name: "the ally controlled", ally_controlled: true },
     ];
     for row in rows {
         let (mut w, hero, ally, new) = party_crossing();
@@ -218,15 +189,10 @@ struct Safe {
 /// 0x006C762F, `GetSafeLocation` 0x006C7664, 0x006C766B]
 #[test]
 fn each_active_member_takes_the_safe_place_found_or_keeps_its_spot() {
+    #[rustfmt::skip]
     let rows = [
-        Safe {
-            name: "a place found",
-            found: Some(Vec3::new(50.0, 60.0, 0.0)),
-        },
-        Safe {
-            name: "none found",
-            found: None,
-        },
+        Safe { name: "a place found", found: Some(Vec3::new(50.0, 60.0, 0.0)) },
+        Safe { name: "none found", found: None },
     ];
     for row in rows {
         let (mut w, hero, ally, _) = party_crossing();

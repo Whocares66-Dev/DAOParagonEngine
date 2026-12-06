@@ -107,47 +107,16 @@ struct Refused {
 /// 0x0064ACE0 at 0x0064AD32, `WorldTimer::AddTime` 0x00A35B90 at 0x00A35BA2; the client's 0x0064A230 at 0x0064A280]
 #[test]
 fn milliseconds_of_a_day_or_more_are_refused() {
+    #[rustfmt::skip]
     let rows = [
-        Refused {
-            name: "a day's milliseconds",
-            delay: (0, DAY),
-            queued: false,
-        },
-        Refused {
-            name: "three days and a day's milliseconds and one",
-            delay: (3, DAY + 1),
-            queued: false,
-        },
-        Refused {
-            name: "two days and a day's milliseconds and five",
-            delay: (2, DAY + 5),
-            queued: false,
-        },
-        Refused {
-            name: "the largest count, a day back",
-            delay: (-1, i32::MAX),
-            queued: false,
-        },
-        Refused {
-            name: "a day less a millisecond",
-            delay: (0, DAY - 1),
-            queued: true,
-        },
-        Refused {
-            name: "a millisecond back",
-            delay: (0, -1),
-            queued: true,
-        },
-        Refused {
-            name: "none",
-            delay: (0, 0),
-            queued: true,
-        },
-        Refused {
-            name: "two days and ten milliseconds",
-            delay: (2, 10),
-            queued: true,
-        },
+        Refused { name: "a day's milliseconds", delay: (0, DAY), queued: false },
+        Refused { name: "three days and a day's milliseconds and one", delay: (3, DAY + 1), queued: false },
+        Refused { name: "two days and a day's milliseconds and five", delay: (2, DAY + 5), queued: false },
+        Refused { name: "the largest count, a day back", delay: (-1, i32::MAX), queued: false },
+        Refused { name: "a day less a millisecond", delay: (0, DAY - 1), queued: true },
+        Refused { name: "a millisecond back", delay: (0, -1), queued: true },
+        Refused { name: "none", delay: (0, 0), queued: true },
+        Refused { name: "two days and ten milliseconds", delay: (2, 10), queued: true },
     ];
     for row in rows {
         let mut w = made(&[Put(0.0, 0, 100, 1)]);
@@ -421,22 +390,11 @@ struct AsGiven {
 /// (node +0xC..+0x18), `ProcessEvent` 0x0064A8C0; `CCPlaceable::EventHandler` 0x0074D030 at 0x0074D08B]
 #[test]
 fn a_due_event_is_handed_as_queued_to_its_object() {
+    #[rustfmt::skip]
     let rows = [
-        AsGiven {
-            name: "to the hero, two seconds on",
-            to_placeable: false,
-            delay_ms: 2_000,
-        },
-        AsGiven {
-            name: "to the hero, no delay",
-            to_placeable: false,
-            delay_ms: 0,
-        },
-        AsGiven {
-            name: "to a placeable, as to any object",
-            to_placeable: true,
-            delay_ms: 0,
-        },
+        AsGiven { name: "to the hero, two seconds on", to_placeable: false, delay_ms: 2_000 },
+        AsGiven { name: "to the hero, no delay", to_placeable: false, delay_ms: 0 },
+        AsGiven { name: "to a placeable, as to any object", to_placeable: true, delay_ms: 0 },
     ];
     for row in rows {
         let mut w = made(&[]);
@@ -499,32 +457,13 @@ struct Gate {
 /// 0x0064B01C, `GameModeController::Update` 0x00641F90 at 0x00641FA8, `AIMaster::Load` 0x0064AAD0]
 #[test]
 fn a_frame_that_does_not_drain_delivers_nothing_queued() {
+    #[rustfmt::skip]
     let rows = [
-        Gate {
-            name: "a cut's hold, a script's event",
-            held_by: NoDrain::Held,
-            waits: Waits::Queued,
-        },
-        Gate {
-            name: "the pause, a script's event",
-            held_by: NoDrain::Paused,
-            waits: Waits::Queued,
-        },
-        Gate {
-            name: "a movie, the engine's SPAWN",
-            held_by: NoDrain::Movie,
-            waits: Waits::Spawn,
-        },
-        Gate {
-            name: "a movie, a save's event already due",
-            held_by: NoDrain::Movie,
-            waits: Waits::Loaded,
-        },
-        Gate {
-            name: "a cut's hold, a save's event already due",
-            held_by: NoDrain::Held,
-            waits: Waits::Loaded,
-        },
+        Gate { name: "a cut's hold, a script's event", held_by: NoDrain::Held, waits: Waits::Queued },
+        Gate { name: "the pause, a script's event", held_by: NoDrain::Paused, waits: Waits::Queued },
+        Gate { name: "a movie, the engine's SPAWN", held_by: NoDrain::Movie, waits: Waits::Spawn },
+        Gate { name: "a movie, a save's event already due", held_by: NoDrain::Movie, waits: Waits::Loaded },
+        Gate { name: "a cut's hold, a save's event already due", held_by: NoDrain::Held, waits: Waits::Loaded },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -605,37 +544,13 @@ struct AtOnce {
 /// 0x00641F72 in `GameModeController::SwitchMode` 0x00641D30]
 #[test]
 fn a_delivery_at_once_is_made_inside_the_call_and_never_queued() {
+    #[rustfmt::skip]
     let rows = [
-        AtOnce {
-            name: "the switch to the dead mode",
-            mode: GameMode::Dead,
-            paused: false,
-            held: false,
-        },
-        AtOnce {
-            name: "the switch to a movie",
-            mode: GameMode::Movie,
-            paused: false,
-            held: false,
-        },
-        AtOnce {
-            name: "the switch to the party picker",
-            mode: GameMode::PartyPicker,
-            paused: false,
-            held: false,
-        },
-        AtOnce {
-            name: "the switch to the dead mode while paused",
-            mode: GameMode::Dead,
-            paused: true,
-            held: false,
-        },
-        AtOnce {
-            name: "the switch to explore in a held cut",
-            mode: GameMode::Explore,
-            paused: false,
-            held: true,
-        },
+        AtOnce { name: "the switch to the dead mode", mode: GameMode::Dead, paused: false, held: false },
+        AtOnce { name: "the switch to a movie", mode: GameMode::Movie, paused: false, held: false },
+        AtOnce { name: "the switch to the party picker", mode: GameMode::PartyPicker, paused: false, held: false },
+        AtOnce { name: "the switch to the dead mode while paused", mode: GameMode::Dead, paused: true, held: false },
+        AtOnce { name: "the switch to explore in a held cut", mode: GameMode::Explore, paused: false, held: true },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -692,22 +607,11 @@ struct Dropped {
 /// 0x0074D030; `CCItem::EventHandler` 0x00753B10 acts on 0x10 for an item alone]
 #[test]
 fn a_due_plain_event_is_freed_and_runs_no_script() {
+    #[rustfmt::skip]
     let rows = [
-        Dropped {
-            name: "an inventory event to the hero",
-            id: 6,
-            to_placeable: false,
-        },
-        Dropped {
-            name: "an item's use of its stack to a placeable",
-            id: 0x10,
-            to_placeable: true,
-        },
-        Dropped {
-            name: "id 0xC to the hero",
-            id: 0xC,
-            to_placeable: false,
-        },
+        Dropped { name: "an inventory event to the hero", id: 6, to_placeable: false },
+        Dropped { name: "an item's use of its stack to a placeable", id: 0x10, to_placeable: true },
+        Dropped { name: "id 0xC to the hero", id: 0xC, to_placeable: false },
     ];
     for row in rows {
         let mut w = made(&[]);
@@ -748,31 +652,12 @@ struct Budget {
 /// 0x0064AE33, 0x0064AE4A, the budget 1,000 + 100 x (queued / 10) us at 0x0064AE65..0x0064AE76]
 #[test]
 fn a_drain_out_of_time_delivers_one_event_a_frame() {
+    #[rustfmt::skip]
     let rows = [
-        Budget {
-            name: "three due, out of time",
-            count: 3,
-            loading: false,
-            left_after_frames: &[2, 1, 0],
-        },
-        Budget {
-            name: "the loading mode has no budget",
-            count: 3,
-            loading: true,
-            left_after_frames: &[0],
-        },
-        Budget {
-            name: "500 queued are still budgeted",
-            count: 500,
-            loading: false,
-            left_after_frames: &[499],
-        },
-        Budget {
-            name: "more than 500 queued: all due",
-            count: 501,
-            loading: false,
-            left_after_frames: &[0],
-        },
+        Budget { name: "three due, out of time", count: 3, loading: false, left_after_frames: &[2, 1, 0] },
+        Budget { name: "the loading mode has no budget", count: 3, loading: true, left_after_frames: &[0] },
+        Budget { name: "500 queued are still budgeted", count: 500, loading: false, left_after_frames: &[499] },
+        Budget { name: "more than 500 queued: all due", count: 501, loading: false, left_after_frames: &[0] },
     ];
     for row in rows {
         let mut w = out_of_time(row.count, 100);

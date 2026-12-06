@@ -224,25 +224,11 @@ struct Fade {
 #[test]
 fn every_rooms_fade_restarts_toward_its_states_darkness_over_0_7_seconds() {
     use crate::world::rooms::FADE_SECONDS;
+    #[rustfmt::skip]
     let rows = [
-        Fade {
-            name: "into view from black",
-            party: &[2],
-            room: 2,
-            to: 0.0,
-        },
-        Fade {
-            name: "seen before",
-            party: &[3],
-            room: 1,
-            to: DARK_SEEN_BEFORE,
-        },
-        Fade {
-            name: "never seen, black already",
-            party: &[3],
-            room: 2,
-            to: DARK_HIDDEN,
-        },
+        Fade { name: "into view from black", party: &[2], room: 2, to: 0.0 },
+        Fade { name: "seen before", party: &[3], room: 1, to: DARK_SEEN_BEFORE },
+        Fade { name: "never seen, black already", party: &[3], room: 2, to: DARK_HIDDEN },
     ];
     for row in rows {
         let (mut w, _, a, _) = two_areas();
@@ -328,27 +314,12 @@ struct ShownRow {
 /// 0x005D2360; `CRoom::UpdateDarkness` 0x005D2DF0]
 #[test]
 fn a_room_is_shown_below_full_darkness_and_hidden_at_it() {
+    #[rustfmt::skip]
     let rows = [
-        ShownRow {
-            name: "in view",
-            darkness: 0.0,
-            shown: true,
-        },
-        ShownRow {
-            name: "seen before",
-            darkness: DARK_SEEN_BEFORE,
-            shown: true,
-        },
-        ShownRow {
-            name: "fading, near black",
-            darkness: 0.999,
-            shown: true,
-        },
-        ShownRow {
-            name: "never seen",
-            darkness: DARK_HIDDEN,
-            shown: false,
-        },
+        ShownRow { name: "in view", darkness: 0.0, shown: true },
+        ShownRow { name: "seen before", darkness: DARK_SEEN_BEFORE, shown: true },
+        ShownRow { name: "fading, near black", darkness: 0.999, shown: true },
+        ShownRow { name: "never seen", darkness: DARK_HIDDEN, shown: false },
     ];
     for row in rows {
         assert_eq!(room_shown(row.darkness), row.shown, "{}", row.name);
@@ -590,22 +561,11 @@ struct Gathered {
 /// 0x0068AF97]
 #[test]
 fn the_partys_rooms_are_each_members_once_in_the_partys_order() {
+    #[rustfmt::skip]
     let rows = [
-        Gathered {
-            name: "two in one room, one in none",
-            members: &[Some(4), Some(4), None],
-            rooms: &[4],
-        },
-        Gathered {
-            name: "only one in no room",
-            members: &[None],
-            rooms: &[],
-        },
-        Gathered {
-            name: "the party's order",
-            members: &[Some(2), Some(1), Some(2)],
-            rooms: &[2, 1],
-        },
+        Gathered { name: "two in one room, one in none", members: &[Some(4), Some(4), None], rooms: &[4] },
+        Gathered { name: "only one in no room", members: &[None], rooms: &[] },
+        Gathered { name: "the party's order", members: &[Some(2), Some(1), Some(2)], rooms: &[2, 1] },
     ];
     for row in rows {
         assert_eq!(members_rooms(row.members), row.rooms, "{}", row.name);

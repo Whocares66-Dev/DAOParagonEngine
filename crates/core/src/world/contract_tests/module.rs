@@ -68,37 +68,13 @@ struct Load {
 /// switched-off count 0x006055FE, the save's test 0x006056A4, `RunEventScripts` at 0x0060576E]
 #[test]
 fn the_modules_load_queues_load_then_start_and_runs_getcharstage_at_once() {
+    #[rustfmt::skip]
     let rows = [
-        Load {
-            name: "a new game",
-            from_save: false,
-            off: &[],
-            queued: &[MODULE_LOAD, MODULE_START],
-        },
-        Load {
-            name: "a saved game: no START",
-            from_save: true,
-            off: &[],
-            queued: &[MODULE_LOAD],
-        },
-        Load {
-            name: "START switched off",
-            from_save: false,
-            off: &[MODULE_START],
-            queued: &[MODULE_LOAD],
-        },
-        Load {
-            name: "both switched off",
-            from_save: false,
-            off: &[MODULE_LOAD, MODULE_START],
-            queued: &[],
-        },
-        Load {
-            name: "a saved game with LOAD off",
-            from_save: true,
-            off: &[MODULE_LOAD],
-            queued: &[],
-        },
+        Load { name: "a new game", from_save: false, off: &[], queued: &[MODULE_LOAD, MODULE_START] },
+        Load { name: "a saved game: no START", from_save: true, off: &[], queued: &[MODULE_LOAD] },
+        Load { name: "START switched off", from_save: false, off: &[MODULE_START], queued: &[MODULE_LOAD] },
+        Load { name: "both switched off", from_save: false, off: &[MODULE_LOAD, MODULE_START], queued: &[] },
+        Load { name: "a saved game with LOAD off", from_save: true, off: &[MODULE_LOAD], queued: &[] },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -130,23 +106,12 @@ fn an_empty_stage_area_takes_both_defaults() {
         given: (&'static str, &'static str),
         named: (&'static str, &'static str),
     }
+    #[rustfmt::skip]
     let rows = [
-        Stage {
-            given: ("", "my_table"),
-            named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME),
-        },
-        Stage {
-            given: ("", ""),
-            named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME),
-        },
-        Stage {
-            given: ("my_stage", "my_table"),
-            named: ("my_stage", "my_table"),
-        },
-        Stage {
-            given: ("my_stage", ""),
-            named: ("my_stage", ""),
-        },
+        Stage { given: ("", "my_table"), named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME) },
+        Stage { given: ("", ""), named: (DEFAULT_CHAR_STAGE_NAME, DEFAULT_PARTY_PICKER_NAME) },
+        Stage { given: ("my_stage", "my_table"), named: ("my_stage", "my_table") },
+        Stage { given: ("my_stage", ""), named: ("my_stage", "") },
     ];
     for row in rows {
         let (area, table) = stage_names(row.given);
@@ -163,22 +128,11 @@ fn open_12_the_module_events_are_sent_with_the_first_area_alone() {
         held: bool,
         due: bool,
     }
+    #[rustfmt::skip]
     let rows = [
-        Shown {
-            sent_before: false,
-            held: false,
-            due: true,
-        },
-        Shown {
-            sent_before: true,
-            held: false,
-            due: false,
-        },
-        Shown {
-            sent_before: false,
-            held: true,
-            due: false,
-        },
+        Shown { sent_before: false, held: false, due: true },
+        Shown { sent_before: true, held: false, due: false },
+        Shown { sent_before: false, held: true, due: false },
     ];
     for row in rows {
         assert_eq!(

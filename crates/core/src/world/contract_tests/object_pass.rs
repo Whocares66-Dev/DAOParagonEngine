@@ -58,17 +58,10 @@ struct RoundRobin {
 /// (0x0064B0C0), `LevelList::NextObject` 0x0064AC10]
 #[test]
 fn a_level_past_its_budget_serves_its_objects_round_robin() {
+    #[rustfmt::skip]
     let rows = [
-        RoundRobin {
-            name: "a frame of play: one a frame",
-            loading: false,
-            served: 1,
-        },
-        RoundRobin {
-            name: "the loading mode: all",
-            loading: true,
-            served: 2,
-        },
+        RoundRobin { name: "a frame of play: one a frame", loading: false, served: 1 },
+        RoundRobin { name: "the loading mode: all", loading: true, served: 2 },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -171,25 +164,11 @@ struct Client {
 /// 0x0064A2D0: the step at 0x0064A2D9, slot +0x160 at 0x0064A463; the paused walk 0x0064A100]
 #[test]
 fn a_shown_object_gets_its_client_update_every_frame_outside_the_levels() {
+    #[rustfmt::skip]
     let rows = [
-        Client {
-            name: "shown, the level pass not reaching it",
-            hidden: false,
-            paused: false,
-            step: Some(STEP),
-        },
-        Client {
-            name: "off the shown list",
-            hidden: true,
-            paused: false,
-            step: None,
-        },
-        Client {
-            name: "the clocks stopped by the pause",
-            hidden: false,
-            paused: true,
-            step: None,
-        },
+        Client { name: "shown, the level pass not reaching it", hidden: false, paused: false, step: Some(STEP) },
+        Client { name: "off the shown list", hidden: true, paused: false, step: None },
+        Client { name: "the clocks stopped by the pause", hidden: false, paused: true, step: None },
     ];
     for row in rows {
         let mut w = bare_world();
@@ -286,37 +265,14 @@ struct WalkRow {
 /// `ClientAIMaster::Update` 0x0064A2D0's paused branch 0x0064A100]
 #[test]
 fn the_frames_gates_hold_the_client_masters_walk() {
+    #[rustfmt::skip]
     let rows = [
-        WalkRow {
-            name: "explore runs it",
-            frame: Frame::Running,
-            held: false,
-        },
-        WalkRow {
-            name: "the pause",
-            frame: Frame::Paused,
-            held: true,
-        },
-        WalkRow {
-            name: "a cut's hold",
-            frame: Frame::Held,
-            held: true,
-        },
-        WalkRow {
-            name: "the cutscene mode",
-            frame: Frame::Mode(GameMode::Cutscene),
-            held: true,
-        },
-        WalkRow {
-            name: "a movie",
-            frame: Frame::Mode(GameMode::Movie),
-            held: true,
-        },
-        WalkRow {
-            name: "a conversation with a participant",
-            frame: Frame::Talking,
-            held: false,
-        },
+        WalkRow { name: "explore runs it", frame: Frame::Running, held: false },
+        WalkRow { name: "the pause", frame: Frame::Paused, held: true },
+        WalkRow { name: "a cut's hold", frame: Frame::Held, held: true },
+        WalkRow { name: "the cutscene mode", frame: Frame::Mode(GameMode::Cutscene), held: true },
+        WalkRow { name: "a movie", frame: Frame::Mode(GameMode::Movie), held: true },
+        WalkRow { name: "a conversation with a participant", frame: Frame::Talking, held: false },
     ];
     for row in rows {
         let mut w = bare_world();

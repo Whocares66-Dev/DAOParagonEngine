@@ -73,15 +73,10 @@ struct Undeclared {
 /// 0x00703E46, 0x00703E83]
 #[test]
 fn a_set_on_an_undeclared_variable_stores_nothing() {
+    #[rustfmt::skip]
     let rows = [
-        Undeclared {
-            name: "a name no type declares",
-            variable: "NEW",
-        },
-        Undeclared {
-            name: "a name declared under another type alone",
-            variable: "OTHER",
-        },
+        Undeclared { name: "a name no type declares", variable: "NEW" },
+        Undeclared { name: "a name declared under another type alone", variable: "OTHER" },
     ];
     let types = typed();
     for (i, t) in types.iter().enumerate() {
