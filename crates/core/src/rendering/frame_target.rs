@@ -111,6 +111,11 @@ mod tests {
         }
     }
 
+    /// What `Create` makes of a target of that name, sharing and texture of its own.
+    fn create(targets: &mut SharedTargets, name: &str, shared: bool, own_texture: bool) -> Created {
+        targets.fb_render_target_resource_create(&target(name, shared, own_texture))
+    }
+
     /// The name of the texture `Create` makes for a target `name` at the count `count`.
     fn texture(name: &str, count: u32) -> Created {
         Created::Made(format!("{name}{ANONYMOUS_SUFFIX}{count}"))
@@ -122,23 +127,11 @@ mod tests {
     #[test]
     fn create_0x00461c00_adopts_a_registered_shared_target() {
         let mut targets = SharedTargets::default();
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, true)),
-            texture("S", 0)
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, true)),
-            Created::Adopted
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, false)),
-            Created::Adopted
-        );
+        assert_eq!(create(&mut targets, "S", true, true), texture("S", 0));
+        assert_eq!(create(&mut targets, "S", true, true), Created::Adopted);
+        assert_eq!(create(&mut targets, "S", true, false), Created::Adopted);
         // No texture was made by adopting: the next one made has the next count.
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, true)),
-            texture("U", 1)
-        );
+        assert_eq!(create(&mut targets, "U", false, true), texture("U", 1));
     }
 
     /// Create 0x00461C00: a target adopting nothing is made only with a format or a depth of its own (the mask of 3 at
@@ -146,24 +139,12 @@ mod tests {
     #[test]
     fn create_0x00461c00_refuses_a_target_with_nothing_to_make() {
         let mut targets = SharedTargets::default();
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, false)),
-            Created::Refused
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, false)),
-            Created::Refused
-        );
+        assert_eq!(create(&mut targets, "U", false, false), Created::Refused);
+        assert_eq!(create(&mut targets, "S", true, false), Created::Refused);
         assert!(!targets.is_registered("S"));
         // Refused again: the refusal registered nothing to adopt.
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, false)),
-            Created::Refused
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, true)),
-            texture("U", 0)
-        );
+        assert_eq!(create(&mut targets, "S", true, false), Created::Refused);
+        assert_eq!(create(&mut targets, "U", false, true), texture("U", 0));
     }
 
     /// Create 0x00461C00: a shared target made is registered under its name (0x00461DC2, RegisterSharedTarget at
@@ -172,15 +153,9 @@ mod tests {
     fn create_0x00461c00_registers_a_shared_target_made() {
         let mut targets = SharedTargets::default();
         assert!(!targets.is_registered("S"));
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, true)),
-            texture("S", 0)
-        );
+        assert_eq!(create(&mut targets, "S", true, true), texture("S", 0));
         assert!(targets.is_registered("S"));
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, false)),
-            Created::Adopted
-        );
+        assert_eq!(create(&mut targets, "S", true, false), Created::Adopted);
     }
 
     /// Create 0x00461C00: the registry is a map of names found exactly (IsRegistered 0x00457150 on 0x00C1EA80), so a
@@ -188,15 +163,9 @@ mod tests {
     #[test]
     fn create_0x00461c00_matches_registered_names_exactly() {
         let mut targets = SharedTargets::default();
-        targets.fb_render_target_resource_create(&target("Shared", true, true));
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("shared", true, false)),
-            Created::Refused
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("shared", true, true)),
-            texture("shared", 1)
-        );
+        create(&mut targets, "Shared", true, true);
+        assert_eq!(create(&mut targets, "shared", true, false), Created::Refused);
+        assert_eq!(create(&mut targets, "shared", true, true), texture("shared", 1));
         assert!(targets.is_registered("Shared") && targets.is_registered("shared"));
     }
 
@@ -205,24 +174,12 @@ mod tests {
     #[test]
     fn create_0x00461c00_neither_looks_up_nor_registers_an_unshared_target() {
         let mut targets = SharedTargets::default();
-        targets.fb_render_target_resource_create(&target("S", true, true));
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", false, false)),
-            Created::Refused
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", false, true)),
-            texture("S", 1)
-        );
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, true)),
-            texture("U", 2)
-        );
+        create(&mut targets, "S", true, true);
+        assert_eq!(create(&mut targets, "S", false, false), Created::Refused);
+        assert_eq!(create(&mut targets, "S", false, true), texture("S", 1));
+        assert_eq!(create(&mut targets, "U", false, true), texture("U", 2));
         assert!(!targets.is_registered("U"));
-        assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", true, false)),
-            Created::Refused
-        );
+        assert_eq!(create(&mut targets, "U", true, false), Created::Refused);
     }
 
     /// Create 0x00461C00: each texture made is named the target's name, "_FBE" (0x00AE7BC4) and the count 0x00C1EDAC,
@@ -233,15 +190,15 @@ mod tests {
         assert_eq!(ANONYMOUS_SUFFIX, "_FBE");
         let mut targets = SharedTargets::default();
         assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, true)),
+            create(&mut targets, "U", false, true),
             Created::Made("U_FBE0".to_owned())
         );
         assert_eq!(
-            targets.fb_render_target_resource_create(&target("S", true, true)),
+            create(&mut targets, "S", true, true),
             Created::Made("S_FBE1".to_owned())
         );
         assert_eq!(
-            targets.fb_render_target_resource_create(&target("U", false, true)),
+            create(&mut targets, "U", false, true),
             Created::Made("U_FBE2".to_owned())
         );
     }

@@ -87,23 +87,6 @@ mod tests {
     }
 
     #[test]
-    fn the_mesh_has_8_vertices_and_12_indices() {
-        let mesh = build_vignette_mesh();
-        assert_eq!(mesh.vertices.len(), 8);
-        assert_eq!(mesh.indices.len(), 12);
-        assert_eq!(VERTEX_COUNT, 8);
-        assert_eq!(INDEX_COUNT, 12);
-    }
-
-    #[test]
-    fn every_vertex_is_in_clip_space_with_z_0_and_w_1() {
-        for v in build_vignette_mesh().vertices {
-            assert_eq!(v.position[2], 0.0);
-            assert_eq!(v.position[3], 1.0);
-        }
-    }
-
-    #[test]
     fn the_left_quad_covers_the_left_quarter_with_u_0_at_the_frames_edge() {
         let mesh = build_vignette_mesh();
         assert_eq!(
@@ -129,11 +112,6 @@ mod tests {
                 vertex([1.0, -1.0, 0.0, 1.0], [0.0, 1.0]),
             ]
         );
-    }
-
-    #[test]
-    fn each_quad_is_two_triangles_split_between_its_second_and_third_vertex() {
-        assert_eq!(build_vignette_mesh().indices, [0, 1, 2, 2, 1, 3, 4, 5, 6, 6, 5, 7]);
     }
 
     #[test]

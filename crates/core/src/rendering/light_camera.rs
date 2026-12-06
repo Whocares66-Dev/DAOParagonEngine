@@ -65,13 +65,8 @@ impl LightCamera {
 mod tests {
     use super::*;
 
-    fn unit(v: Vec3) -> Vec3 {
-        let n = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-        Vec3::new(v.x / n, v.y / n, v.z / n)
-    }
-
     fn at(from: Vec3, along: Vec3, t: f32) -> Vec3 {
-        Vec3::new(from.x + along.x * t, from.y + along.y * t, from.z + along.z * t)
+        from + along * t
     }
 
     /// Partition::SetUpLightCamera 0x00452F90: up is world (0, 1, 0) for a light of unit length (0x0045300C, the test
@@ -79,7 +74,7 @@ mod tests {
     /// direction; the axes are not made perpendicular.
     #[test]
     fn set_up_light_camera_0x00452f90_has_the_exes_axes() {
-        let d = unit(Vec3::new(0.3, 0.5, -0.8));
+        let d = Vec3::new(0.3, 0.5, -0.8).normalized();
         let camera = set_up_light_camera(d, Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0));
         assert_eq!(camera.axes[1], Vec3::new(0.0, 1.0, 0.0));
         assert_eq!(camera.axes[2], d);
@@ -140,7 +135,7 @@ mod tests {
     /// its edge for a slanting sun, where a perpendicular frame's would put it beyond.
     #[test]
     fn set_up_light_camera_0x00452f90_the_y_extent_runs_along_world_y() {
-        let d = unit(Vec3::new(0.3, 0.5, -0.8));
+        let d = Vec3::new(0.3, 0.5, -0.8).normalized();
         let centre = Vec3::new(4.0, -2.0, 1.0);
         let camera = set_up_light_camera(d, centre, Vec3::new(centre.x + 10.0, centre.y, centre.z));
         assert!(camera.meets_sphere(at(centre, Vec3::new(0.0, 1.0, 0.0), 9.9), 0.0));

@@ -66,6 +66,7 @@ pub fn plane(d: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gui::GameMode;
 
     /// `Object::SetEnvModelCutAwayOverride` (0x00546650) with true writes true into every mesh node's cut-away byte
     /// (0x005466CC), the ones that were false and the ones already true.
@@ -122,11 +123,30 @@ mod tests {
         assert!(!flag);
     }
 
+    /// Every game mode but the cutscene's and the conversation's.
+    const ORBIT_MODES: [GameMode; 12] = {
+        use GameMode::*;
+        [
+            Invalid,
+            Explore,
+            Combat,
+            Dead,
+            Gui,
+            FlyCam,
+            Fixed,
+            Pregame,
+            Loading,
+            Movie,
+            CharGen,
+            PartyPicker,
+        ]
+    };
+
     /// `FrameUpdate` (0x005D7560): game mode 5 (0x005D7730) and game mode 4 (0x005D773C) both jump to the `FLDZ` at
     /// 0x005D775D, before the orbit is asked for: the camera's float is 0 with an orbit at any zoom and with none.
     #[test]
     fn a_cutscene_or_a_conversation_gives_the_camera_zero() {
-        for mode in [crate::gui::GameMode::Cutscene, crate::gui::GameMode::Dialog] {
+        for mode in [GameMode::Cutscene, GameMode::Dialog] {
             for orbit_zoom in [None, Some(0.0), Some(0.25), Some(1.0)] {
                 assert_eq!(
                     super::frame_update_split_blend(mode, orbit_zoom),
@@ -141,21 +161,7 @@ mod tests {
     /// float is 1 less the rig's eased zoom (+0x24): 1 at the tactical end, 0 at the close one.
     #[test]
     fn an_orbit_gives_the_camera_one_less_its_zoom() {
-        use crate::gui::GameMode::*;
-        for mode in [
-            Invalid,
-            Explore,
-            Combat,
-            Dead,
-            Gui,
-            FlyCam,
-            Fixed,
-            Pregame,
-            Loading,
-            Movie,
-            CharGen,
-            PartyPicker,
-        ] {
+        for mode in ORBIT_MODES {
             assert_eq!(super::frame_update_split_blend(mode, Some(0.0)), Some(1.0), "{mode:?}");
             assert_eq!(super::frame_update_split_blend(mode, Some(1.0)), Some(0.0), "{mode:?}");
             assert_eq!(
@@ -170,80 +176,49 @@ mod tests {
     /// 0x24, so the camera is given nothing.
     #[test]
     fn no_orbit_gives_the_camera_nothing() {
-        use crate::gui::GameMode::*;
-        for mode in [
-            Invalid,
-            Explore,
-            Combat,
-            Dead,
-            Gui,
-            FlyCam,
-            Fixed,
-            Pregame,
-            Loading,
-            Movie,
-            CharGen,
-            PartyPicker,
-        ] {
+        for mode in ORBIT_MODES {
             assert_eq!(super::frame_update_split_blend(mode, None), None, "{mode:?}");
         }
     }
 
-    /// 0x0086A548: windowed, the factor is 1.0 however the display would stretch.
     #[test]
-    fn a_windowed_game_has_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), false, false), 1.0);
-    }
-
-    /// 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching display.
-    #[test]
-    fn disabling_the_correction_gives_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((1920, 1080), (1024, 768), true, true), 1.0);
-    }
-
-    /// 0x0086A579-0x0086A593: no display mode (the enumeration failing or lacking its sizes) leaves the factor 1.0.
-    #[test]
-    fn no_display_mode_gives_no_pixel_aspect() {
-        assert_eq!(pixel_aspect((0, 0), (1024, 768), true, false), 1.0);
-    }
-
-    /// 0x0086A613-0x0086A6BB: fullscreen, (display w / back w) / (display h / back h), in floats. A display taller than
-    /// wide is divided the same way: the inverted quotient at 0x0086A5C0 is never taken on the primary display.
-    #[test]
-    fn the_pixel_aspect_is_the_displays_over_the_back_buffers() {
-        let stretched = pixel_aspect((1920, 1080), (1024, 768), true, false);
-        assert_eq!(stretched, (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0));
+    fn update_aspect_correction_0x0086a500() {
+        let stretched = (1920.0_f32 / 1024.0) / (1080.0_f32 / 768.0);
+        let upright = (1080.0_f32 / 768.0) / (1920.0_f32 / 1024.0);
+        for (display, back, fullscreen, disabled, factor) in [
+            // 0x0086A548: windowed, the factor is 1.0 however the display would stretch.
+            ((1920, 1080), (1024, 768), false, false, 1.0),
+            // 0x0086A52B: `DisableAspectRatioCorrection` set, the factor is 1.0 even fullscreen on a stretching display.
+            ((1920, 1080), (1024, 768), true, true, 1.0),
+            // 0x0086A579-0x0086A593: no display mode (the enumeration failing or lacking its sizes) leaves the factor
+            // 1.0.
+            ((0, 0), (1024, 768), true, false, 1.0),
+            // 0x0086A613-0x0086A6BB: fullscreen, (display w / back w) / (display h / back h), in floats. A display
+            // taller than wide is divided the same way: the inverted quotient at 0x0086A5C0 is never taken on the
+            // primary display.
+            ((1920, 1080), (1024, 768), true, false, stretched),
+            ((1080, 1920), (768, 1024), true, false, upright),
+            // 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native
+            // mode: 1280x1024 (1.25) against 1200x1000 (1.2) is 1.0417, within the band; 0.96 below 1 too.
+            ((1280, 1024), (1200, 1000), true, false, 1.0),
+            ((960, 1000), (1000, 1000), true, false, 1.0),
+            ((1920, 1080), (1920, 1080), true, false, 1.0),
+            // 0x0086A6DB: the band is the double 0.05 (0x00AF70B0), the ratio kept only strictly over it: a ratio of
+            // 0.95 as a float is 0.0500000119 from 1, a hair over, and is kept; 0.951 is under it.
+            ((950, 1000), (1000, 1000), true, false, 0.95),
+            ((951, 1000), (1000, 1000), true, false, 1.0),
+            // 0x0086A6C7: ratios on either side of 1 are kept alike once out of the band.
+            ((1000, 1000), (1000, 1250), true, false, 1.25),
+            ((1000, 1250), (1000, 1000), true, false, 0.8),
+        ] {
+            assert_eq!(
+                pixel_aspect(display, back, fullscreen, disabled),
+                factor,
+                "{display:?} on {back:?}"
+            );
+        }
         assert!((stretched - (16.0 / 9.0) / (4.0 / 3.0)).abs() < 1e-4);
-        let upright = pixel_aspect((1080, 1920), (768, 1024), true, false);
-        assert_eq!(upright, (1080.0_f32 / 768.0) / (1920.0_f32 / 1024.0));
-    }
-
-    /// 0x0086A6E3: a ratio at most [`PIXEL_ASPECT_BAND`] from 1 gives 1.0, on either side of 1 and at the native mode.
-    #[test]
-    fn a_ratio_within_the_band_gives_no_pixel_aspect() {
-        // 1280x1024 (1.25) against 1200x1000 (1.2): 1.0417, within the band.
-        assert_eq!(pixel_aspect((1280, 1024), (1200, 1000), true, false), 1.0);
-        // 0.96 below 1, within the band too.
-        assert_eq!(pixel_aspect((960, 1000), (1000, 1000), true, false), 1.0);
-        // The native mode: no stretch.
-        assert_eq!(pixel_aspect((1920, 1080), (1920, 1080), true, false), 1.0);
-    }
-
-    /// 0x0086A6DB: the band is the double 0.05 (0x00AF70B0), the ratio kept only strictly over it: a ratio of 0.95 as a float
-    /// is 0.0500000119 from 1, a hair over, and is kept.
-    #[test]
-    fn the_band_is_the_double_at_0x00af70b0_kept_only_strictly_over() {
         assert_eq!(PIXEL_ASPECT_BAND, 0.05);
         assert!(f64::from(1.0 - 0.95_f32) > PIXEL_ASPECT_BAND);
-        assert_eq!(pixel_aspect((950, 1000), (1000, 1000), true, false), 0.95);
-        // 0.951 is under it.
-        assert_eq!(pixel_aspect((951, 1000), (1000, 1000), true, false), 1.0);
-    }
-
-    /// 0x0086A6C7: ratios on either side of 1 are kept alike once out of the band.
-    #[test]
-    fn ratios_below_and_above_one_are_both_kept() {
-        assert_eq!(pixel_aspect((1000, 1000), (1000, 1250), true, false), 1.25);
-        assert_eq!(pixel_aspect((1000, 1250), (1000, 1000), true, false), 0.8);
     }
 }
