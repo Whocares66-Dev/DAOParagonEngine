@@ -58,6 +58,3 @@ pub fn get_model_object(
         _ => ItemModelObject::Wearer,
     }
 }
-
-#[cfg(test)]
-mod tests {}

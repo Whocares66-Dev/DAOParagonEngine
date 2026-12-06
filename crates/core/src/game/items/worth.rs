@@ -89,6 +89,3 @@ fn cost_of(base_cost: i32, multiplier: f32, properties: Option<&[PropertyCost]>,
     }
     value
 }
-
-#[cfg(test)]
-mod tests {}

@@ -213,6 +213,3 @@ pub(crate) fn split_off(game: &mut Game<'_>, item: u32, n: i32) -> Option<u32> {
     }
     Some(id)
 }
-
-#[cfg(test)]
-mod tests {}

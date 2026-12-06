@@ -55,6 +55,3 @@ impl World {
         self.set_money(who, self.money(who).wrapping_add(by));
     }
 }
-
-#[cfg(test)]
-mod tests {}

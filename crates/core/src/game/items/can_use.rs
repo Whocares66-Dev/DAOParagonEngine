@@ -397,6 +397,3 @@ pub(crate) fn release_for_use(world: &mut World, creature: u32, item: u32) {
         i.reservations.retain(|c| *c != creature);
     }
 }
-
-#[cfg(test)]
-mod tests {}

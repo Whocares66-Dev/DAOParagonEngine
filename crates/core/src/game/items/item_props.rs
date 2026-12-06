@@ -378,6 +378,3 @@ pub fn landed_blow(
         }
     }
 }
-
-#[cfg(test)]
-mod tests {}

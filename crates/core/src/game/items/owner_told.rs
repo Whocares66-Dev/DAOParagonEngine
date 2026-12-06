@@ -206,6 +206,3 @@ pub(crate) fn raise_inventory_event(game: &mut Game<'_>, event: InventoryEvent, 
         game.world.add_event_delta_time_by(recipient, recipient, 0, 0, e, None);
     }
 }
-
-#[cfg(test)]
-mod tests {}

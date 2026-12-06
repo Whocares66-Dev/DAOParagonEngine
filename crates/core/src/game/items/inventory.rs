@@ -1124,17 +1124,6 @@ fn learn_recipe(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     true
 }
 
-#[cfg(test)]
-// `ListItemLocation::ReAddItem` (0x007CA770): an item of a list location taken out whole and added again under the flags 0x46.
-mod re_add_item_tests {}
-
-#[cfg(test)]
-mod tests {}
-
-#[cfg(test)]
-/// `ScriptBackend::ForScript_RemoveItemsByTag` (0x007621E0): a move's items each asked their slot 0x198 with 0.
-mod remove_items_by_tag_tests {}
-
 /// The party's OnItemRemoved (0x00631470), last of it: the item's ability taken from the pool's members
 /// (`RemoveItemAbilityFromMembers` 0x0062FB40), after the INVENTORY_REMOVED events it raises; not for an item with no ability
 /// (the compare with 200000 at 0x006314B9). Nothing for an item that was not the party's.

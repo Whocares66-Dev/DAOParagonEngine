@@ -376,9 +376,3 @@ pub fn saved_property_vfx(effects: &[i32], properties: usize) -> Vec<i32> {
 pub fn tag_of(tag: &str, template: &str) -> String {
     if tag == template { String::new() } else { tag.to_owned() }
 }
-
-#[cfg(test)]
-mod tests {}
-
-#[cfg(test)]
-mod saved_list_tests {}
