@@ -530,8 +530,6 @@ pub(crate) fn list_saves(
 #[derive(Resource, Default)]
 pub struct SaveJob {
     load: Option<String>,
-    /// The character, slot and kind the load is of, where the message gave them (`LoadGameFromSlot`'s arguments).
-    load_as: Option<(String, i32, i32)>,
     /// The `SaveGameMessage`'s slot, the proxy's open slot (+0x6C) and the description, for a manual save.
     save: Option<(i32, i32, String)>,
     /// An own save's stem.
@@ -618,12 +616,9 @@ pub fn message(
                 .files
                 .iter()
                 .find(|e| e.slot == slot && e.kind == kind)
-                .map(|e| (e.load.clone(), e.hero.clone()));
+                .map(|e| e.load.clone());
             match load {
-                Some((l, hero)) => {
-                    job.load = Some(l);
-                    job.load_as = Some((hero, slot, kind));
-                }
+                Some(l) => job.load = Some(l),
                 None => warn!("save screen: no save at slot {slot} kind {kind}"),
             }
         }
@@ -741,7 +736,7 @@ fn loadable(load: &str) -> bool {
 /// and is asked of the loading mode (saving.rs), which writes Paragon's own (capture.rs) with its sidecar and the picture
 /// taken when the menu opened. The load is `LoadGameFromSlot` (0x005DA500), which the LoadGameMessage's handler
 /// (`SaveLoadProxy::HandleMessage_LoadGameMessage` 0x006D1E60) calls at 0x006D1FCE with the hero's save folder, the slot and
-/// the kind the message gave (what `load_as` holds); the load's own unload of the module (`GameModeLoading::UpdateGameLoad`
+/// the kind the message gave (the save `job.load` names); the load's own unload of the module (`GameModeLoading::UpdateGameLoad`
 /// 0x006C76F0 calls `UnloadModule` at 0x006C78CB) is the world made again in `load_opened`.
 pub fn run_jobs(world: &mut World) {
     let back = std::mem::take(
@@ -795,22 +790,14 @@ pub fn run_jobs(world: &mut World) {
     if let Some(name) = job.load {
         close_screens(world);
         // `LoadGameFromSlot` (0x005DA500): a save that cannot be read shows the box (strref 0x5B697) and nothing is loaded; a
-        // module that fails to load resets the record as well, and a success records the character, slot and kind.
-        let outcome = match crate::save::savegame::open(&name) {
-            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded)
-                .map_err(|e| (paragon_core::gui::load_slot::SlotLoad::ModuleFailed, e)),
-            Err(e) => Err((paragon_core::gui::load_slot::SlotLoad::Unreadable, e)),
+        // module that fails to load asks for its own box, if any (`LoadModule` 0x005D95C0, `load_opened`).
+        let loaded = match crate::save::savegame::open(&name) {
+            Ok(loaded) => crate::save::savegame::loading::load_opened(world, loaded),
+            Err(e) => {
+                rules::rules_mut(world).interface_mut().load_game_from_slot_unreadable();
+                Err(e)
+            }
         };
-        let loaded = outcome.map_err(|(failure, e)| {
-            let interface = rules::rules_mut(world).interface_mut();
-            interface.load_game_from_slot(failure);
-            e
-        });
-        if let (Ok(_), Some((character, slot, kind))) = (&loaded, job.load_as) {
-            rules::rules_mut(world)
-                .interface_mut()
-                .load_game_from_slot(paragon_core::gui::load_slot::SlotLoad::Loaded { character, slot, kind });
-        }
         match loaded {
             Ok(area) => {
                 into_game(world);

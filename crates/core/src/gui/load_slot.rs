@@ -1,16 +1,17 @@
-//! `CClientExoApp::LoadGameFromSlot` (0x005DA500): what the app keeps of the save it loaded, and the box a save that cannot
-//! be read shows; and `CClientExoApp::LoadModule`'s (0x005D95C0) box for a module that cannot be opened, named from the
-//! save's add-ins (`SaveGame::LoadAddInNames` 0x00647280).
+//! `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box a save that cannot be read shows; and
+//! `CClientExoApp::LoadModule`'s (0x005D95C0) box for a module that cannot be opened, named from the save's add-ins
+//! (`SaveGame::LoadAddInNames` 0x00647280).
 //!
 //! The function builds a `SaveGame` and has it read the slot (`SaveGame::LoadFromSlot`). A save that read gives its
 //! campaign's name (`GetCampaignResource`); an empty name, which a failed read leaves, frees the `SaveGame`
 //! and shows the box (`PopupData` text 0x5B697, its button's label 0x4F76B, its callback 0x00AEB32C's string, shown by
-//! `DragonAgeGUISystem::ShowPopup` 0x00606BD0). A name that is there goes to `LoadModule`: a result of 0 is a
-//! success, which records the character (+0x234), the slot (+0x250) and the kind (+0x254); any other result is a failure.
-//! Both failures leave the character empty and the slot and kind 0 (the app keeps a `SaveGame` of its own at +0x14C: the
-//! host's loaded game).
-//!
-//! The app's string at +0x218 (cleared on every outcome) has no reader in the world and is not kept.
+//! `DragonAgeGUISystem::ShowPopup` 0x00606BD0). A name that is there goes to `LoadModule`, which answers 1 only once it has
+//! asked for the loading mode (0x005D9A5F) and 0 on a failure, the add-in warning's box included. On a 0 (the `JNZ` at
+//! 0x005DA606 not taken) the old `SaveGame` is put back and the app keeps the load to try again (0x005DA608 to
+//! 0x005DA65C): the file (+0x218) emptied, the character (+0x234), the slot (+0x250) and the kind (+0x254); a success,
+//! and an unreadable save, clear all four (0x005DA744 to 0x005DA76A). Their one reader is that retry, the add-in warning's "load anyway" buttons
+//! (`HandleMessage_GUIDialogResultMessage` 0x005DAA30, results 1 and 3: `LoadSelectedSlot` with them, or
+//! `LoadGameFromFile` with the file), which is not ported with the add-in warning; so the four are not kept.
 
 use super::mode_effects::{FAIL_POPUP_BUTTON, FAIL_POPUP_EVENT};
 use super::{Interface, Notice, Popup};
@@ -18,26 +19,6 @@ use super::{Interface, Notice, Popup};
 /// The string `LoadGameFromSlot` gives its box (`LocString::SetStringId` at 0x005DA5E8): TLK 0x5B697, "Unable to
 /// open file. Your file may have been corrupted."; also the text of a bad save's failed load (`FailLoad` 0x006C5A60).
 pub const LOAD_FAILED_TEXT: i32 = 0x5B697;
-
-/// The save the app has loaded by slot: `CClientExoApp` +0x234 (the character's folder), +0x250 (the slot) and +0x254 (the
-/// kind). Empty, 0 and 0 when none has, or after a load that failed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LoadedSlot {
-    pub character: String,
-    pub slot: i32,
-    pub kind: i32,
-}
-
-/// How a `LoadGameFromSlot` ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum SlotLoad {
-    /// The save read and its module loaded (`LoadModule` 0): the character, slot and kind asked for.
-    Loaded { character: String, slot: i32, kind: i32 },
-    /// The save could not be read, or it names no campaign (0x005DA5D6 taken).
-    Unreadable,
-    /// The save read but its module did not load (`LoadModule` not 0, 0x005DA606 taken).
-    ModuleFailed,
-}
 
 /// The string `LoadModule` formats its missing module's box with (`PUSH 0x590B9` at 0x005DA37E, `ECString::Format` at
 /// 0x005DA3CF): TLK 0x590B9, `The module "%ls" is missing.`, its `%ls` the module's name.
@@ -140,25 +121,17 @@ pub fn failed_popup() -> Popup {
 }
 
 impl Interface {
-    /// The end of a `LoadGameFromSlot` (0x005DA500): a success records the character, slot and kind (0x005DA655 to
-    /// 0x005DA668); an unreadable save asks for the box (the GUI system, when there is one, shows it: the host's popup
-    /// gate refuses it while another is up, as `ShowPopup` does) and both failures reset the record (0x005DA747 to 0x005DA761).
-    pub fn load_game_from_slot(&mut self, result: SlotLoad) {
-        match result {
-            SlotLoad::Loaded { character, slot, kind } => self.loaded_slot = LoadedSlot { character, slot, kind },
-            SlotLoad::Unreadable => {
-                self.popups.push(failed_popup());
-                self.loaded_slot = LoadedSlot::default();
-            }
-            SlotLoad::ModuleFailed => self.loaded_slot = LoadedSlot::default(),
-        }
+    /// `LoadGameFromSlot` (0x005DA500) with a save that could not be read, or that names no campaign (0x005DA5D6 taken):
+    /// the box asked for (the GUI system, when there is one, shows it: the host's popup gate refuses it while another is
+    /// up, as `ShowPopup` does), and nothing is loaded.
+    pub fn load_game_from_slot_unreadable(&mut self) {
+        self.popups.push(failed_popup());
     }
 
     /// `LoadModule` (0x005D95C0) failing to open its module's file (neither the module's own `.cif` nor its
     /// `campaign.cif`: no file, or its handle -1, the jumps at 0x005D9A5F and 0x005D9A69): the box asked for, naming the
     /// module as [`missing_module_name`] does, and nothing is loaded; `LoadModule` then answers 0 (0x005DA4D2). The host's
-    /// load ends in an error there, which its save screen hands to [`Interface::load_game_from_slot`] as
-    /// [`SlotLoad::ModuleFailed`]: no second box.
+    /// load ends in an error there, and its save screen asks no second box.
     pub fn module_missing(&mut self, module: &str, add_ins: Option<&[(String, String)]>) {
         self.popups
             .push(module_missing_popup(missing_module_name(module, add_ins)));
@@ -166,22 +139,17 @@ impl Interface {
 }
 
 #[cfg(test)]
-// `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box of a save that cannot be read and the record of the slot loaded.
+// `CClientExoApp::LoadGameFromSlot` (0x005DA500): the box of a save that cannot be read.
 mod load_game_from_slot_tests {
-    use crate::gui::load_slot::{LOAD_FAILED_TEXT, LoadedSlot, SlotLoad};
+    use crate::gui::load_slot::LOAD_FAILED_TEXT;
     use crate::world::World;
 
-    /// 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697 and resets the record (0x005DA747 to 0x005DA761).
+    /// 0x005DA5D6 taken: an unreadable save asks for the box with TLK 0x5B697, its one button 0x4F76B sending
+    /// `GUI.DialogBoxClosed` (0x005DA6A1 to 0x005DA6F5).
     #[test]
-    fn load_game_from_slot_unreadable_shows_the_box_and_resets_the_slot() {
+    fn load_game_from_slot_unreadable_shows_the_box() {
         let mut w = World::default();
-        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
-            character: "Hero".into(),
-            slot: 4,
-            kind: 1,
-        });
-        w.interface_mut().load_game_from_slot(SlotLoad::Unreadable);
-        assert_eq!(w.interface().loaded_slot, LoadedSlot::default());
+        w.interface_mut().load_game_from_slot_unreadable();
         let [popup] = w.interface().popups.as_slice() else {
             panic!("one box asked for");
         };
@@ -191,40 +159,6 @@ mod load_game_from_slot_tests {
         assert_eq!(button.label, 0x4F76B);
         assert_eq!(button.callback, "GUI.DialogBoxClosed");
         assert_eq!(popup.argument, None, "a plain string, nothing formatted into it");
-    }
-
-    /// 0x005DA606 taken: a module that fails to load resets the record and shows no box.
-    #[test]
-    fn load_game_from_slot_module_failure_resets_without_a_box() {
-        let mut w = World::default();
-        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
-            character: "Hero".into(),
-            slot: 4,
-            kind: 1,
-        });
-        w.interface_mut().load_game_from_slot(SlotLoad::ModuleFailed);
-        assert_eq!(w.interface().loaded_slot, LoadedSlot::default());
-        assert!(w.interface().popups.is_empty());
-    }
-
-    /// 0x005DA655 to 0x005DA668: a success records the character, slot and kind (+0x234, +0x250, +0x254).
-    #[test]
-    fn load_game_from_slot_success_records_character_slot_and_kind() {
-        let mut w = World::default();
-        w.interface_mut().load_game_from_slot(SlotLoad::Loaded {
-            character: "Hero".into(),
-            slot: 4,
-            kind: 1,
-        });
-        assert_eq!(
-            w.interface().loaded_slot,
-            LoadedSlot {
-                character: "Hero".into(),
-                slot: 4,
-                kind: 1
-            }
-        );
-        assert!(w.interface().popups.is_empty());
     }
 }
 
@@ -381,7 +315,7 @@ mod missing_module_tests {
     }
 
     /// 0x005DA37E to 0x005DA448: the box's text is TLK 0x590B9 with the name formatted in, its one button TLK 0x4F76C
-    /// sending `CClientExoApp.GUIDialogResult` with no number; nothing else is asked and the slot record is not touched.
+    /// sending `CClientExoApp.GUIDialogResult` with no number; nothing else is asked.
     #[test]
     fn the_missing_modules_box_names_it_with_one_button() {
         let mut w = World::default();
@@ -396,6 +330,5 @@ mod missing_module_tests {
         assert_eq!(button.label, 0x4F76C);
         assert_eq!(button.callback, "CClientExoApp.GUIDialogResult");
         assert_eq!((popup.kind, popup.input), (0, false));
-        assert_eq!(w.interface().loaded_slot, crate::gui::load_slot::LoadedSlot::default());
     }
 }

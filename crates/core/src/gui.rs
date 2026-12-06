@@ -507,9 +507,6 @@ pub struct Interface {
     /// The message box the pregame data (+8) has the pregame mode show as it is entered (`GameModePregame::Enter`
     /// 0x0064CB50, `ShowPopup` at 0x0064CCC4): a failed load's ([`crate::world::World::fail_load`]), none otherwise.
     pub pregame_popup: Option<Popup>,
-    /// The save the app last loaded by slot (`CClientExoApp` +0x234 the character, +0x250 the slot, +0x254 the kind), none
-    /// loaded as zero and an empty character ([`load_slot`]).
-    pub loaded_slot: load_slot::LoadedSlot,
     /// The HUD's seven scenes as the last mode switch left them ([`Interface::on_game_mode_changed`]); the Escape menu's show
     /// hides them whatever the switch left (`GUIMainMenu::OnShow` 0x0072E130 → `HideHud`).
     pub hud: views::Hud,
@@ -750,7 +747,6 @@ impl Default for Interface {
             pregame_scene: -1,
             pregame_credits_module: None,
             pregame_popup: None,
-            loaded_slot: Default::default(),
             hud: Default::default(),
             hud_closed: false,
             full_screen_panel: false,
