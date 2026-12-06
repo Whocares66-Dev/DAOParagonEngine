@@ -146,9 +146,14 @@ impl Functions<'_> {
     // GetLocation 0x0065B2A0: handler (DAOLib dev/script_commands)
     pub(crate) fn get_location(&mut self, m: &mut Machine) -> Result<(), String> {
         let object = m.pop_object()?;
-        // The default location (0x007ABD00: zero vectors, area -1) for an id not found; else the object's
+        // The default location (0x007ABD00: zero vectors, area -1) for an id `GetObjectById` (0x005D5BE0) does not find,
+        // the module, an area and the party among them (`World::object`, the `JZ` at 0x0065B337); else the object's
         // position, orientation vector (+0x130, raw) and area.
-        let l = self.game.world.place(object).map_or(Location::empty(), Location::of);
+        let world = &self.game.world;
+        let l = world
+            .object(object)
+            .and(world.place(object))
+            .map_or(Location::empty(), Location::of);
         let v = script_commands::location_value(l);
         m.push(v);
         Ok(())

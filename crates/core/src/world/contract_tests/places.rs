@@ -300,14 +300,19 @@ fn get_location_copies_the_objects_area_position_and_raw_orientation() {
     }
 }
 
-/// If GetObjectById finds no object, then the object shall immediately answer GetLocation with the default location:
-/// area OBJECT_INVALID, position and orientation zero, not valid, facing -90.00008. [GetLocation 0x0065B2A0: the `JZ`
-/// at 0x0065B337; `CScriptLocation` 0x007ABD00: 0x007ABD0C..0x007ABD15]
+/// If GetObjectById finds no object (no id, an id of nothing, an area, the module, the party), then the object shall
+/// immediately answer GetLocation with the default location: area OBJECT_INVALID, position and orientation zero, not
+/// valid, facing -90.00008. [GetLocation 0x0065B2A0: `GetObjectById` 0x005D5BE0, the `JZ` at 0x0065B337; `CScriptLocation`
+/// 0x007ABD00: 0x007ABD0C..0x007ABD15]
 #[test]
 fn get_location_of_no_object_is_the_default_location() {
-    for id in [OBJECT_INVALID, MISSING] {
+    let (area, module, party) = {
+        let p = places();
+        (p.area, p.w.module(), p.w.party())
+    };
+    for id in [OBJECT_INVALID, MISSING, area, module, party] {
         let mut p = places();
-        assert!(!exists(&p.w, id));
+        assert!(p.w.object(id).is_none(), "id {id}");
         let l = p.cmd(GET_LOCATION, &[O(id)]);
         assert_eq!(p.cmd(GET_AREA_FROM_LOCATION, &l), [O(OBJECT_INVALID)], "id {id}");
         assert_eq!(p.cmd(GET_POSITION_FROM_LOCATION, &l), floats(Vec3::ZERO), "id {id}");
