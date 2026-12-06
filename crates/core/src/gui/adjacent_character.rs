@@ -92,35 +92,70 @@ mod tests {
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::state::object::ObjectType;
 
-    /// 0x0060EE9A, 0x0060EF04: with nobody to walk, or the selected creature not in the list (`VectorIndexOf` -1), nothing
-    /// is selected.
+    /// The walk of `SelectAdjacentCharacter` (0x0060EE60) over a list, each row a rule of it:
+    /// - 0x0060EE9A, 0x0060EF04: with nobody to walk, or the selected creature not in the list (`VectorIndexOf` -1),
+    ///   nothing is selected;
+    /// - 0x0060EF34-0x0060EF45: `(count + direction + index) % count`, one forward for next and one back for previous,
+    ///   wrapping past either end;
+    /// - 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the way;
+    /// - 0x0060EFBB: an entry of -1 is taken where it is the selected creature itself, its follower state not asked;
+    /// - 0x0060EFE4-0x0060EFEC: any other entry of -1 is taken only where `GetFollowerState` of the entry (-1 itself)
+    ///   answers [`WALK_STOPS_ON_FOLLOWER_STATE`]; else the walk goes on.
     #[test]
-    fn select_adjacent_character_0x0060ee60_selects_nobody_where_the_selected_is_not_listed() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[], 1, true, &[], state), None);
-        assert_eq!(adjacent_member(&[1, 2, 3], 9, true, &[], state), None);
-        let (w, _, _, _) = party_of_three();
-        assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
-    }
-
-    /// 0x0060EF34-0x0060EF45: `(count + direction + index) % count`, one forward for next and one back for previous,
-    /// wrapping past either end.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_one_either_way_and_wraps() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, true, &[], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3], 2, false, &[], state), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 3, true, &[], state), Some(1));
-        assert_eq!(adjacent_member(&[1, 2, 3], 1, false, &[], state), Some(3));
-        assert_eq!(
-            adjacent_member(&[1], 1, true, &[], state),
-            Some(1),
-            "a list of one wraps to itself"
-        );
+    fn select_adjacent_character_0x0060ee60_walks_the_list() {
+        const HOLE: u32 = OBJECT_INVALID;
+        let stops = WALK_STOPS_ON_FOLLOWER_STATE;
+        // (case, list, from, next, summons, the hole's follower state, the creature selected)
+        let cases: [(&str, &[u32], u32, bool, &[u32], i32, Option<u32>); 14] = [
+            ("nobody to walk", &[], 1, true, &[], 0, None),
+            ("the selected is not listed", &[1, 2, 3], 9, true, &[], 0, None),
+            ("next", &[1, 2, 3], 2, true, &[], 0, Some(3)),
+            ("previous", &[1, 2, 3], 2, false, &[], 0, Some(1)),
+            ("next wraps past the end", &[1, 2, 3], 3, true, &[], 0, Some(1)),
+            ("previous wraps past the start", &[1, 2, 3], 1, false, &[], 0, Some(3)),
+            ("a list of one wraps to itself", &[1], 1, true, &[], 0, Some(1)),
+            ("a summon stepped over", &[1, 2, 3, 4], 1, true, &[2], 0, Some(3)),
+            ("two summons stepped over", &[1, 2, 3, 4], 1, true, &[2, 3], 0, Some(4)),
+            (
+                "a summon stepped over going back",
+                &[1, 2, 3, 4],
+                1,
+                false,
+                &[4],
+                0,
+                Some(3),
+            ),
+            (
+                "a hole that is the selected creature",
+                &[HOLE, 5],
+                HOLE,
+                true,
+                &[5],
+                0,
+                Some(HOLE),
+            ),
+            (
+                "a hole whose follower state stops the walk",
+                &[1, HOLE, 3],
+                1,
+                true,
+                &[],
+                stops,
+                Some(HOLE),
+            ),
+            ("a hole of follower state 0", &[1, HOLE, 3], 1, true, &[], 0, Some(3)),
+            ("a hole of follower state 2", &[1, HOLE, 3], 1, true, &[], 2, Some(3)),
+        ];
+        for (case, list, from, next, summons, hole_state, selected) in cases {
+            let state = |c: u32| if c == HOLE { hole_state } else { 0 };
+            assert_eq!(adjacent_member(list, from, next, summons, state), selected, "{case}");
+        }
     }
 
     /// `HandleMessage_SelectNextCharacterMessage` (0x0060F3B0) is `SelectAdjacentCharacter(1)` (`PUSH 0x1` at 0x0060F3B0):
-    /// the next of the active party from the one selected, never the previous, wrapping from the last to the first.
+    /// the next of the active party from the one selected, never the previous, wrapping from the last to the first. The
+    /// handler answers 1 whatever the step found (0x0060F3B7); with the selected creature not in the walk, the step
+    /// selects nobody (0x0060EF04) and nothing else changes.
     #[test]
     fn handle_message_select_next_character_message_0x0060f3b0_steps_forward() {
         let (w, hero, a, b) = party_of_three();
@@ -136,23 +171,7 @@ mod tests {
             select_adjacent_character(&w, false, a, false),
             "next is not previous"
         );
-    }
-
-    /// 0x0060F3B7: the handler answers 1 whatever the step found; with the selected creature not in the walk, the step
-    /// selects nobody (0x0060EF04) and nothing else changes.
-    #[test]
-    fn handle_message_select_next_character_message_0x0060f3b0_selects_nobody_off_the_list() {
-        let (w, _, _, _) = party_of_three();
         assert_eq!(select_adjacent_character(&w, false, 0x7fff_0000, true), None);
-    }
-
-    /// 0x0060EF64-0x0060EF6B: an entry in the party's summons is stepped over, and the next one tried, whichever the way.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_steps_over_a_summon() {
-        let state = |_: u32| 0;
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, true, &[2], state), Some(3));
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, true, &[2, 3], state), Some(4));
-        assert_eq!(adjacent_member(&[1, 2, 3, 4], 1, false, &[4], state), Some(3));
     }
 
     /// 0x0060EF8A: an entry that is not -1 (and no summon) is taken at once, whatever its follower state.
@@ -165,35 +184,6 @@ mod tests {
         };
         assert_eq!(adjacent_member(&[1, 2, 3], 1, true, &[], state), Some(2));
         assert_eq!(asked.get(), 0, "no follower state is asked of it");
-    }
-
-    /// 0x0060EFBB: an entry of -1 is taken where it is the selected creature itself, its follower state not asked.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_takes_a_hole_that_is_the_selected_creature() {
-        let state = |_: u32| 0;
-        assert_eq!(
-            adjacent_member(&[OBJECT_INVALID, 5], OBJECT_INVALID, true, &[5], state),
-            Some(OBJECT_INVALID)
-        );
-    }
-
-    /// 0x0060EFE4-0x0060EFEC: any other entry of -1 is taken only where `GetFollowerState` of the entry (-1 itself) answers
-    /// [`WALK_STOPS_ON_FOLLOWER_STATE`]; else the walk goes on.
-    #[test]
-    fn select_adjacent_character_0x0060ee60_takes_a_hole_only_by_its_follower_state() {
-        let stops = |c: u32| {
-            if c == OBJECT_INVALID {
-                WALK_STOPS_ON_FOLLOWER_STATE
-            } else {
-                0
-            }
-        };
-        assert_eq!(
-            adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], stops),
-            Some(OBJECT_INVALID)
-        );
-        assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], |_| 0), Some(3));
-        assert_eq!(adjacent_member(&[1, OBJECT_INVALID, 3], 1, true, &[], |_| 2), Some(3));
     }
 
     /// The summons stepped over are the party's +0x100 as `RebuildBar` stores it (0x00635C27, 0x00635DB1): four slots,
@@ -275,7 +265,8 @@ mod tests {
     }
 
     /// 0x0060F01C-0x0060F0AD: with the character record shown, event 0x5F goes to the module at once, created by it,
-    /// object 0 the creature selected; with the record not shown, none.
+    /// object 0 the creature selected; with the record not shown, none. The record's show (0x0073C2AD) and the arrows with
+    /// the record up (0x0060F07D) send the same event.
     #[test]
     fn select_adjacent_character_0x0060ee60_tells_the_module_only_with_the_record_up() {
         let (w, _, a, _) = party_of_three();
@@ -285,29 +276,29 @@ mod tests {
         assert_eq!((event.creator, event.target), (w.module(), w.module()));
         assert_eq!(event.data.objects(), vec![a]);
         assert!(char_record_opened(&w, false, a).is_none());
+        let shown = gui_character_record_on_show(&w, Some(a));
+        assert_eq!(
+            (shown.kind, shown.creator, shown.target, shown.data.objects()),
+            (event.kind, event.creator, event.target, event.data.objects())
+        );
     }
 
     /// `GUICharacterRecord::OnShow` (0x0073C2AD-0x0073C2D1): the show tells the module at once with event 0x5F
-    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_tells_the_module_its_own_event_0x5f() {
-        let (w, _, a, _) = party_of_three();
-        let event = gui_character_record_on_show(&w, Some(a));
-        assert_eq!(event.kind, CHAR_RECORD_OPENED);
-        assert_eq!(event.kind, 0x5F);
-        assert_ne!(w.module(), crate::scripting::value::OBJECT_INVALID);
-        assert_eq!(event.creator, w.module(), "created by the module");
-        assert_eq!(event.target, w.module(), "delivered to the module");
-    }
-
-    /// 0x0073C204, 0x0073C2B7: object 0 is the GUI system's selected creature (+0x15C), the one the screens picked, not the
-    /// controlled one, and it is the event's only object.
+    /// (`EVENT_TYPE_CHAR_RECORD_OPENED`), created by the module and delivered to it. Object 0 is the GUI system's selected
+    /// creature (+0x15C; 0x0073C204, 0x0073C2B7), the one the screens picked, not the controlled one, and it is the
+    /// event's only object.
     #[test]
     fn gui_character_record_on_show_0x0073c1d0_object_0_is_the_selected_creature() {
         let (mut w, hero, a, b) = party_of_three();
         assert!(set_selection_list(&mut w, &[hero], true));
         assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
-        assert_eq!(gui_character_record_on_show(&w, Some(a)).data.objects(), vec![a]);
+        let event = gui_character_record_on_show(&w, Some(a));
+        assert_eq!(event.kind, CHAR_RECORD_OPENED);
+        assert_eq!(event.kind, 0x5F);
+        assert_ne!(w.module(), OBJECT_INVALID);
+        assert_eq!(event.creator, w.module(), "created by the module");
+        assert_eq!(event.target, w.module(), "delivered to the module");
+        assert_eq!(event.data.objects(), vec![a]);
         assert_eq!(gui_character_record_on_show(&w, Some(b)).data.objects(), vec![b]);
     }
 
@@ -334,17 +325,5 @@ mod tests {
         assert!(set_selection_list(&mut w, &[a], true));
         assert_eq!(crate::game::party::selection::controlled(w.party_state()), a);
         assert_eq!(gui_character_record_on_show(&w, None).data.objects(), vec![a]);
-    }
-
-    /// The record's show (0x0073C2AD) and the arrows with the record up (0x0060F07D) send the same event.
-    #[test]
-    fn gui_character_record_on_show_0x0073c1d0_is_the_event_the_arrows_send_with_the_record_up() {
-        let (w, _, a, _) = party_of_three();
-        let shown = gui_character_record_on_show(&w, Some(a));
-        let stepped = char_record_opened(&w, true, a).unwrap();
-        assert_eq!(
-            (shown.kind, shown.creator, shown.target, shown.data.objects()),
-            (stepped.kind, stepped.creator, stepped.target, stepped.data.objects())
-        );
     }
 }
