@@ -25,7 +25,6 @@ fn object_name(o: &paragon_core::world::state::object::Object, talks: &Talks) ->
         .unwrap_or_default()
 }
 
-/// The party as the script world holds it, as the interface's tree.
 /// The party's per-frame quickbar step (`CCParty::UpdateMemberGuiStats` 0x0062FD60, from the explore, combat, GUI and
 /// creation modes' updates): `paragon_core::gui::quickbar::update_quickbars`, one slot of each member's bar asked `CanUseAbility` and the
 /// reasons published once a bar's cycle ends (0x0071D4A0), before the tree reads them. The interface's selected character,
