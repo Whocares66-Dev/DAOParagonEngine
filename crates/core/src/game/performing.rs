@@ -29,8 +29,8 @@ use std::collections::{HashMap, HashSet};
 /// movement controller plays them (movement/walk.rs, movement/transition.rs).
 pub const TRANSITIONS: [i32; 10] = [74, 75, 84, 87, 88, 91, 92, 59, 61, 97];
 
-/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, 110, 111 their unarmed ones and 177, 178 their quick ones, which
-/// the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
+/// The draw and the sheathing of anim_combat: 100 enter, 101 exit, 110, 111 their unarmed ones and 177, 178 their quick
+/// ones, which the commands use while the combat state is set (lib-agent-2, sheathe.md, sub-action 48).
 pub const DRAWS: [i32; 6] = [
     DRAW_ANIMATION,
     SHEATHE_ANIMATION,
@@ -48,8 +48,9 @@ pub const TWITCHES: [i32; 5] = [640, 641, 642, 643, 644];
 /// override clips of its weapon style's overlay tree (lib-agent-2, ANIMATION.md "Drawing", 0x00696B50(row, 0, 3.0)).
 pub const UPPER: [i32; 2] = [108, 109];
 
-/// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon style's
-/// (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit 3).
+/// anim_combat's Evade v1 and v2 (rows 181 and 176): the target's block or dodge on a miss. The clip is the weapon
+/// style's (`rct_ow_block`, `rct_sw_block`, `rct_tw_block_v2`, `rct_dw_block`, else `rct_ev_v1`; lib-agent-2, anim2hit
+/// 3).
 pub const EVADE_V1: i32 = 181;
 pub const EVADE_V2: i32 = 176;
 /// The angle within which a target must face its attacker to evade (0x006AAE20: 30 degrees).
@@ -116,7 +117,8 @@ impl<N: Copy> ClipCache<N> {
         &self.trees
     }
 
-    /// Whether the combat trees are on: the combat flag `SetCombatTrees` last set (`CCCreature` +0xB29, the controller's +0xF9).
+    /// Whether the combat trees are on: the combat flag `SetCombatTrees` last set (`CCCreature` +0xB29, the
+    /// controller's +0xF9).
     pub fn combat_trees(&self) -> bool {
         self.combat_trees
     }
@@ -151,8 +153,8 @@ impl<N: Copy> ClipCache<N> {
         }
     }
 
-    /// Each known row without a clip for the arrangement now takes the clip of the file the list finds it in, where that has been
-    /// made; a row whose file has not been waits for its first load.
+    /// Each known row without a clip for the arrangement now takes the clip of the file the list finds it in, where
+    /// that has been made; a row whose file has not been waits for its first load.
     fn find_rows(&mut self, file_of: &impl Fn(&TreeSet, i32) -> Option<String>) {
         let stamp = self.trees.stamp();
         for &row in &self.known {
@@ -179,8 +181,8 @@ impl<N: Copy> ClipCache<N> {
         self.insert_for(self.trees.stamp(), row, clip);
     }
 
-    /// A row's clip for an arrangement the list can be in (`TreeSet::stamp`): the figure's build makes each row's clip for the
-    /// arrangements a draw, a sheathe and the combat trees put the list in.
+    /// A row's clip for an arrangement the list can be in (`TreeSet::stamp`): the figure's build makes each row's clip
+    /// for the arrangements a draw, a sheathe and the combat trees put the list in.
     pub fn insert_for(&mut self, stamp: u64, row: i32, clip: (N, f32)) {
         self.known.insert(row);
         self.rows.insert((row, stamp), clip);
@@ -208,12 +210,12 @@ impl<N: Copy> ClipCache<N> {
 
 /// Whether the animation table's row has DisableLookAt set (`GdaTables::GetAnimDisableLookAt` 0x005CA660, read by
 /// `CCCreature::ResumeLookAt` 0x006A0040): draw and sheathe, the damage and death rows and most reactions. Row 0 is no
-/// animation and disables nothing, its row unread (`TEST ESI, ESI; JBE` at 0x005CA66E). The cell is read as a byte by the
-/// table's slot +0x2C (`CALL EDX` at 0x005CA69A, column hash 0x7EF3CC0) and any non-zero byte disables it (`TEST AL, AL`
-/// at 0x006A0061); a row or column the table lacks leaves the 0 the answer starts at (0x005CA66A).
+/// animation and disables nothing, its row unread (`TEST ESI, ESI; JBE` at 0x005CA66E). The cell is read as a byte by
+/// the table's slot +0x2C (`CALL EDX` at 0x005CA69A, column hash 0x7EF3CC0) and any non-zero byte disables it (`TEST
+/// AL, AL` at 0x006A0061); a row or column the table lacks leaves the 0 the answer starts at (0x005CA66A).
 ///
-/// Left: the exe reaches its table store through the global at 0x00C1D090 (0x005CA670) and `FindTable` (0x004DF580) loads
-/// the worksheet on its first use; here the tables are the host's `Data`.
+/// Left: the exe reaches its table store through the global at 0x00C1D090 (0x005CA670) and `FindTable` (0x004DF580)
+/// loads the worksheet on its first use; here the tables are the host's `Data`.
 pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
     row != 0
         && data
@@ -221,7 +223,8 @@ pub fn disables_look_at(data: &dyn Data, row: i32) -> bool {
             .is_some_and(|v| v != 0)
 }
 
-/// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for none.
+/// A row's TransitionTo (the next clip, AnimBase +0x140 when the creature's trees have the row, 0x00A5FCC0); 0 for
+/// none.
 pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
     data.m2da_int(crate::tables::anim_base::ID, "TransitionTo", row, "")
         .unwrap_or(0)
@@ -231,15 +234,15 @@ pub fn row_transition(data: &dyn Data, row: i32) -> i32 {
 pub const BLEND_CODE_FIFTH: f32 = -2.0;
 /// The play call's blend code for a fade over a twentieth of the step (the float at 0x00AF553C).
 pub const BLEND_CODE_TWENTIETH: f32 = -3.0;
-/// How near a blend must be to a code for `Animation::BlendLength` to take it as that code: the double at 0x00AE09B0, whose
-/// bytes `00 00 00 A0 F7 C6 B0 3E` are the float 1e-6 widened (9.999999974752427e-7), not the double 1e-6.
+/// How near a blend must be to a code for `Animation::BlendLength` to take it as that code: the double at 0x00AE09B0,
+/// whose bytes `00 00 00 A0 F7 C6 B0 3E` are the float 1e-6 widened (9.999999974752427e-7), not the double 1e-6.
 const BLEND_CODE_NEAR: f64 = 1.0e-6_f32 as f64;
 
-/// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the step
-/// `step_ms`. A code within [`BLEND_CODE_NEAR`] of -2.0 (the double at 0x00AF2660) fades over 0x14 per cent of the step; one
-/// within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at 0x0069504C); any other code over 0x14 per
-/// cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a hundred the exe makes as `imul 0x51EB851F;
-/// sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as Rust's does.
+/// `Animation::BlendLength` (0x00694FE0): the fade of a play call whose blend is a code, in whole milliseconds of the
+/// step `step_ms`. A code within [`BLEND_CODE_NEAR`] of -2.0 (the double at 0x00AF2660) fades over 0x14 per cent of the
+/// step; one within it of -3.0 (the double at 0x00AFEBB0) over 5 per cent (`mov ecx, 0x5` at 0x0069504C); any other
+/// code over 0x14 per cent. The per cent is `imul ecx, [esp+4]`, then the signed division by a hundred the exe makes as
+/// `imul 0x51EB851F; sar edx, 5` (0x00695015..0x00695029), which truncates toward zero as Rust's does.
 pub fn blend_length(step_ms: i32, code: f32) -> i32 {
     let near = |c: f32| (f64::from(code) - f64::from(c)).abs() <= BLEND_CODE_NEAR;
     // `mov ecx, 0x14`, or `mov ecx, 0x5` for -3.0, in `Animation::BlendLength` (0x00694FE0).
@@ -282,19 +285,19 @@ pub fn stance_skipped(flag0: bool, combat_state: crate::game::combat::combat_dat
 /// What sub-action 48 does for a change of stance once it is not done at once.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StanceStep {
-    /// The row's clip as sub-action 37 with its flag 3 set (0x007A28B8), then sub-action 5 (0x007A28CB), which drops the creature's
-    /// extra animation trees, a list only a command's string 0 fills (ANIMATION.md, "Sub-action 48").
+    /// The row's clip as sub-action 37 with its flag 3 set (0x007A28B8), then sub-action 5 (0x007A28CB), which drops
+    /// the creature's extra animation trees, a list only a command's string 0 fills (ANIMATION.md, "Sub-action 48").
     Clip(i32),
-    /// No clip for the row: both hands' drawn bytes are set to the new state at once (`SetWeaponsDrawn`, 0x007A28E8), then the
-    /// unarmed row's clip is sub-action 37 (0x007A295E) where the creature has one, else the combat trees follow the new state
-    /// (`SetCombatTrees(!drawn)`, 0x007A296D).
+    /// No clip for the row: both hands' drawn bytes are set to the new state at once (`SetWeaponsDrawn`, 0x007A28E8),
+    /// then the unarmed row's clip is sub-action 37 (0x007A295E) where the creature has one, else the combat trees
+    /// follow the new state (`SetCombatTrees(!drawn)`, 0x007A296D).
     Hands { unarmed: Option<i32> },
 }
 
-/// Sub-action 48's change of stance (`DrawOrSheathe` 0x007A26E0): `drawn` the state asked (the draw, row 100, or the sheathe,
-/// 101), `combat_state` the creature's (`[[+0xC60]]`, whatever it is but 0 makes the quick rows: 0x007A2815), `has_row`
-/// `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F2, 0x007A28F4: `EBX` is 0 for 177 and 178; a
-/// row 0 is not an animation the trees have, so the creature has none).
+/// Sub-action 48's change of stance (`DrawOrSheathe` 0x007A26E0): `drawn` the state asked (the draw, row 100, or the
+/// sheathe, 101), `combat_state` the creature's (`[[+0xC60]]`, whatever it is but 0 makes the quick rows: 0x007A2815),
+/// `has_row` `CCCreature::HasAnimation` (0x00694E70). The unarmed row is only for rows 100 and 101 (0x007A28F2,
+/// 0x007A28F4: `EBX` is 0 for 177 and 178; a row 0 is not an animation the trees have, so the creature has none).
 pub fn draw_or_sheathe_step(
     drawn: bool,
     combat_state: crate::game::combat::combat_data::CombatState,
@@ -319,8 +322,8 @@ pub fn draw_or_sheathe_step(
     }
 }
 
-/// What `CCCreature::Play` (0x006AA7E0) asks 0x006A7F30 for the combat trees with a row: on with the enter rows 100 and 110,
-/// off with the exit rows 101 and 111, nothing for any other.
+/// What `CCCreature::Play` (0x006AA7E0) asks 0x006A7F30 for the combat trees with a row: on with the enter rows 100 and
+/// 110, off with the exit rows 101 and 111, nothing for any other.
 pub fn combat_trees_asked_by(row: i32) -> Option<bool> {
     match row {
         100 | 110 => Some(true),
@@ -343,43 +346,45 @@ pub fn overlay_row(drawn: bool) -> i32 {
     if drawn { 108 } else { 109 }
 }
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50): whether a row's clip is played over what the object plays. The clip must
-/// be one its tree flags as an override or an additive clip (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1 or 2: the
-/// clip's own flags, not the row's `State` column; 0x00696B67, 0x00696B74), and, unless `force`, its row must not already
-/// have weight (`GetWeightById` 0x00A5F810 compared with 0.0 at 0x00696B8E: `weighted` is that weight not 0, a NaN too).
-/// A played clip goes on at speed 1 to weight 1 over the caller's blend (the animation base's slot 0x58, 0x00696BC5).
+/// `CCObject::PlayOverlayAnimation` (0x00696B50): whether a row's clip is played over what the object plays. The clip
+/// must be one its tree flags as an override or an additive clip (`AnimBase::GetAnimationState` 0x00A5E8A0 answering 1
+/// or 2: the clip's own flags, not the row's `State` column; 0x00696B67, 0x00696B74), and, unless `force`, its row must
+/// not already have weight (`GetWeightById` 0x00A5F810 compared with 0.0 at 0x00696B8E: `weighted` is that weight not
+/// 0, a NaN too). A played clip goes on at speed 1 to weight 1 over the caller's blend (the animation base's slot 0x58,
+/// 0x00696BC5).
 pub fn play_overlay_animation(sampling: Sampling, force: bool, weighted: bool) -> bool {
     matches!(sampling, Sampling::Override | Sampling::Additive) && (force || !weighted)
 }
 
 /// `ScriptCommand::PLAYOVERLAYANIMATION` (0x00659300, PlayAdditiveAnimation), on an object found (`GetObjectById`
-/// 0x005D5BE0): whether the request goes on to `CCObject::PlayOverlayAnimation` (0x00696B50, [`play_overlay_animation`]).
-/// It is declined while the object's playing animation (`GetPlayingAnimation` 0x006956B0, `playing`: 0 for an object with
-/// no animation base) has the anim_base `State` 1 (`GetAnimState` 0x005CA710 compared at 0x00659387, `JZ` past the play):
-/// a creature lying dying, down or asleep takes no overlay. Any other State, a row without one (-1) too, goes on.
+/// 0x005D5BE0): whether the request goes on to `CCObject::PlayOverlayAnimation` (0x00696B50,
+/// [`play_overlay_animation`]). It is declined while the object's playing animation (`GetPlayingAnimation` 0x006956B0,
+/// `playing`: 0 for an object with no animation base) has the anim_base `State` 1 (`GetAnimState` 0x005CA710 compared
+/// at 0x00659387, `JZ` past the play): a creature lying dying, down or asleep takes no overlay. Any other State, a row
+/// without one (-1) too, goes on.
 pub fn script_command_play_overlay_animation(data: &dyn Data, playing: i32) -> bool {
     crate::animation::rows::get_anim_state(data, playing) != crate::animation::rows::STATE_LYING
 }
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99: `GetWeightById(row)
-/// != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row and the seconds it has run). The
-/// layer starts at weight 0 and rises, so a clip that has run any time has weight.
+/// `CCObject::PlayOverlayAnimation` (0x00696B50) not forced declines a clip whose own layer has weight (0x00696B99:
+/// `GetWeightById(row) != 0.0`), whatever the other row does: `drawing` is the draw or sheathe clip under way (its row
+/// and the seconds it has run). The layer starts at weight 0 and rises, so a clip that has run any time has weight.
 pub fn overlay_blocked(drawing: Option<(i32, f32)>, drawn: bool) -> bool {
     let row = overlay_row(drawn);
     drawing.is_some_and(|(r, seen)| r == row && seen > 0.0)
 }
 
-/// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired` already
-/// raised (the events are in time order).
+/// The weapon events a draw or sheathing clip has passed: those at or before `seen` seconds into it, after the `fired`
+/// already raised (the events are in time order).
 pub fn events_due(events: &[(f32, i32)], fired: usize, seen: f32) -> &[(f32, i32)] {
     let rest = events.get(fired..).unwrap_or(&[]);
     let n = rest.iter().take_while(|(at, _)| *at <= seen).count();
     &rest[..n]
 }
 
-/// Which hands a swing's row must fit (`CCCreature::GetSwingResults` 0x006A40D0): for a creature whose weapon style is 2 (dual
-/// weapons, `GetWeaponStyle` now, whatever it was drawn with) bit 0 if the main hand's blow landed and bit 1 if the off hand's; 3
-/// (any row) for every other style.
+/// Which hands a swing's row must fit (`CCCreature::GetSwingResults` 0x006A40D0): for a creature whose weapon style is
+/// 2 (dual weapons, `GetWeaponStyle` now, whatever it was drawn with) bit 0 if the main hand's blow landed and bit 1 if
+/// the off hand's; 3 (any row) for every other style.
 pub fn swing_hand_mask(weapon_style: crate::game::combat::combat_data::WeaponStyle, landed: [bool; 2]) -> u8 {
     if weapon_style == crate::game::combat::combat_data::WeaponStyle::DualWield {
         u8::from(landed[0]) | (u8::from(landed[1]) << 1)
@@ -388,10 +393,10 @@ pub fn swing_hand_mask(weapon_style: crate::game::combat::combat_data::WeaponSty
     }
 }
 
-/// Sub-action 48's skip when the other half of a draw or sheathe is already under way (`CSSubActionHandler::DrawOrSheathe`
-/// 0x007A26E0): a draw (row 100) is done at once if the weapons are drawn, or if 108 `equip` has weight (the overlay is drawing);
-/// a sheathe (row 101) if they are sheathed, or if 109 `unequip` has weight. `overlay` is the row of the upper-body overlay under
-/// way, if any.
+/// Sub-action 48's skip when the other half of a draw or sheathe is already under way
+/// (`CSSubActionHandler::DrawOrSheathe` 0x007A26E0): a draw (row 100) is done at once if the weapons are drawn, or if
+/// 108 `equip` has weight (the overlay is drawing); a sheathe (row 101) if they are sheathed, or if 109 `unequip` has
+/// weight. `overlay` is the row of the upper-body overlay under way, if any.
 pub fn stance_already(draw: bool, weapons_drawn: bool, overlay: Option<i32>) -> bool {
     if draw {
         weapons_drawn || overlay == Some(108)
@@ -400,13 +405,15 @@ pub fn stance_already(draw: bool, weapons_drawn: bool, overlay: Option<i32>) -> 
     }
 }
 
-/// The animation row whose end can take the combat trees away: 109 `unequip` (the 0x6D `FadeOutFinishedAnimation` compares).
+/// The animation row whose end can take the combat trees away: 109 `unequip` (the 0x6D `FadeOutFinishedAnimation`
+/// compares).
 pub const UNEQUIP_ROW: i32 = 109;
 
-/// `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0, read whole): a finished animation of row 109 (`unequip`, the `CMP` with
-/// 0x6D on `AnimationEvent::GetAnimationId`) on a creature not in combat (`IsInCombat` 0x006A2580: the combat state 1) whose
-/// weapons are not drawn (`CCCombatData::WeaponsDrawn`) turns the combat trees off (`SetCombatTrees(0)` 0x006A7F30). Any other
-/// row's end, the draw's 108 `equip` among them, leaves the trees as they are.
+/// `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0, read whole): a finished animation of row 109 (`unequip`, the
+/// `CMP` with 0x6D on `AnimationEvent::GetAnimationId`) on a creature not in combat (`IsInCombat` 0x006A2580: the
+/// combat state 1) whose weapons are not drawn (`CCCombatData::WeaponsDrawn`) turns the combat trees off
+/// (`SetCombatTrees(0)` 0x006A7F30). Any other row's end, the draw's 108 `equip` among them, leaves the trees as they
+/// are.
 pub fn finished_animation_ends_stance(
     row: i32,
     combat_state: crate::game::combat::combat_data::CombatState,
@@ -415,51 +422,53 @@ pub fn finished_animation_ends_stance(
     row == UNEQUIP_ROW && !combat_state.is_in_combat() && !unsheathed
 }
 
-/// The weight a finished row is left at: the 0.0 `CCObject::FadeOutFinishedAnimation` hands `SetWeightById` (the `FLDZ` at
-/// 0x00694EB4).
+/// The weight a finished row is left at: the 0.0 `CCObject::FadeOutFinishedAnimation` hands `SetWeightById` (the `FLDZ`
+/// at 0x00694EB4).
 const FINISHED_WEIGHT: f32 = 0.0;
 
-/// `CCObject::FadeOutFinishedAnimation` (0x00694E90, the object's slot 0xD0, which Done 0x00696C50 calls for a row its tree
-/// flags override or additive): `tween` is the weight tween of the finished row's clip (`AnimationEvent::GetAnimationId`
-/// 0x00694C40 names the row). In the exe's order:
+/// `CCObject::FadeOutFinishedAnimation` (0x00694E90, the object's slot 0xD0, which Done 0x00696C50 calls for a row its
+/// tree flags override or additive): `tween` is the weight tween of the finished row's clip
+/// (`AnimationEvent::GetAnimationId` 0x00694C40 names the row). In the exe's order:
 /// - the row's weight goes to [`FINISHED_WEIGHT`] at the blend code -1.0 (the float at 0x00AE2E00,
-///   [`BLEND_IMMEDIATE`](crate::animation::clip_set::BLEND_IMMEDIATE); `AnimBase::SetWeightById` 0x00A5C840 at 0x00694EBA),
-///   so at once, whatever weight it had and whatever fade it was on: there is no fall;
+///   [`BLEND_IMMEDIATE`](crate::animation::clip_set::BLEND_IMMEDIATE); `AnimBase::SetWeightById` 0x00A5C840 at
+///   0x00694EBA), so at once, whatever weight it had and whatever fade it was on: there is no fall;
 /// - the row's clip is stopped on the animation base (its slot +0x60, `AnimBase::StopAnimationById` 0x00A5D2E0, at
 ///   0x00694ECB, which is `AnimBase::StopAnimation` 0x00A606B0 of the row's name): the caller's, on its player;
 /// - the event is handled: the answer is always true (`MOV AL, 1` at 0x00694ECE), whatever the two calls answered.
 ///
 /// Nothing is played after it: the function makes those two calls on the base and returns, with no play among them.
 ///
-/// Left: both calls find the clip by the row's name (`GdaTables::GetAnimName` 0x005CB720) and do nothing for row 0 or a row
-/// with no name (0x00A5C84F, 0x00A5D2EF); Done sends only a row whose clip its tree flags here, so a row with a clip, which
-/// the caller holds by its node.
+/// Left: both calls find the clip by the row's name (`GdaTables::GetAnimName` 0x005CB720) and do nothing for row 0 or a
+/// row with no name (0x00A5C84F, 0x00A5D2EF); Done sends only a row whose clip its tree flags here, so a row with a
+/// clip, which the caller holds by its node.
 pub fn fade_out_finished_animation(tween: &mut crate::animation::clip_set::WeightTween) -> bool {
     tween.set_weight(FINISHED_WEIGHT, crate::animation::clip_set::BLEND_IMMEDIATE); // CALL 0x00A5C840 at 0x00694EBA
     true
 }
 
-/// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0, `0x00659300` to
-/// `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out was found in the exe (the sampler
-/// `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip ends, where Done's
-/// `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and stops the clip.
+/// An override layer (the hit's flinch, row 103) rises linearly from 0 to weight 1 over 0.20 s (blend rate 5.0,
+/// `0x00659300` to `0x00696B50`; lib-agent-2, layer2) and then holds the clip's pose on the bones it keys. No fade-out
+/// was found in the exe (the sampler `0x00549E30` gives W >= 1 the override alone): the layer is let go when the clip
+/// ends, where Done's `FadeOutFinishedAnimation` (0x00694E90, State 1 and 2 rows) takes its weight to 0 at once and
+/// stops the clip.
 const OVERRIDE_WEIGHT: f32 = 1.0;
 const OVERRIDE_RISE: f32 = 0.20;
-/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, so 1/3 s: a blend is the weight's change a second
-/// (`WeightTween::SetLinear` 0x00815130 sets the rate to blend / |target - weight|, `Update` 0x008151F0 takes it up over the time
-/// stepped), as for the flinch's 5.0, 0.2 s.
+/// The equip overlay's (rows 108, 109) rise: they are played at a 3.0 blend, so 1/3 s: a blend is the weight's change a
+/// second (`WeightTween::SetLinear` 0x00815130 sets the rate to blend / |target - weight|, `Update` 0x008151F0 takes it
+/// up over the time stepped), as for the flinch's 5.0, 0.2 s.
 const UPPER_RISE: f32 = 1.0 / 3.0;
 
-/// The weight of a layer `t` seconds after it began (`upper`: the equip overlay's rise, else the flinch's): it rises over the blend
-/// it was played at and holds to the clip's end.
+/// The weight of a layer `t` seconds after it began (`upper`: the equip overlay's rise, else the flinch's): it rises
+/// over the blend it was played at and holds to the clip's end.
 pub fn layer_weight(t: f32, upper: bool) -> f32 {
     OVERRIDE_WEIGHT * (t / if upper { UPPER_RISE } else { OVERRIDE_RISE }).min(1.0)
 }
 
 /// A layer's weight `t` seconds after it began as [`layer_weight`] gives it, and once its BlendStart has come (at
-/// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0 blend's
-/// rate, as the rise runs (the rate is the blend a second: `WeightTween::SetLinear` 0x00815130), to [`BLEND_START_WEIGHT`]. Only an override
-/// or additive clip fades ([`crate::animation::clip_end::blend_start`]); any other clip's BlendStart is its Done.
+/// `blend_start`, seconds from the clip's start; `None` for a clip with none) falling from what it had then at the 3.0
+/// blend's rate, as the rise runs (the rate is the blend a second: `WeightTween::SetLinear` 0x00815130), to
+/// [`BLEND_START_WEIGHT`]. Only an override or additive clip fades ([`crate::animation::clip_end::blend_start`]); any
+/// other clip's BlendStart is its Done.
 pub fn layer_weight_fading(t: f32, upper: bool, blend_start: Option<f32>) -> f32 {
     let weight = layer_weight(t, upper);
     match blend_start {
@@ -479,12 +488,12 @@ pub fn xorshift(state: &mut u32) -> u32 {
     *state
 }
 
-/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at 0x006AAE9E to
-/// 0x006AAF4E), after the clip and facing: the target is idle (no command) and the attacker's own queue is empty
-/// ([`waiting_commands`]: the command under way is not in it); or its own attack command is in its Swing sub-action (1:
-/// `0x0073C7B0`), aimed at this attacker, with a melee weapon, and both its hands' results still 0 or 3 (no result yet, or a
-/// miss), which is `swinging_at_attacker`. Never while it walks up (sub-actions 4, 50, 39), turns or uses an ability.
-/// `current` is the kind of the target's command under way.
+/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the gate (cbt-ev, "Q3", read at
+/// 0x006AAE9E to 0x006AAF4E), after the clip and facing: the target is idle (no command) and the attacker's own queue
+/// is empty ([`waiting_commands`]: the command under way is not in it); or its own attack command is in its Swing
+/// sub-action (1: `0x0073C7B0`), aimed at this attacker, with a melee weapon, and both its hands' results still 0 or 3
+/// (no result yet, or a miss), which is `swinging_at_attacker`. Never while it walks up (sub-actions 4, 50, 39), turns
+/// or uses an ability. `current` is the kind of the target's command under way.
 pub fn evade_allowed(current: Option<i32>, attacker_queue: usize, swinging_at_attacker: bool) -> bool {
     match current {
         None => attacker_queue == 0,
@@ -493,17 +502,17 @@ pub fn evade_allowed(current: Option<i32>, attacker_queue: usize, swinging_at_at
     }
 }
 
-/// The attacker's queue as `PlayMissEvadeReaction` counts it (0x006AAEC6: `Stub::GetDword_0x8` of the list at +0x2CC, the size
-/// at +0x2D4): the commands waiting. `StartNextCommand` (0x0073C7D0) pops the head into the command under way, so that one is
-/// not in the count, and an attacker mid-attack with nothing queued after it counts 0.
+/// The attacker's queue as `PlayMissEvadeReaction` counts it (0x006AAEC6: `Stub::GetDword_0x8` of the list at +0x2CC,
+/// the size at +0x2D4): the commands waiting. `StartNextCommand` (0x0073C7D0) pops the head into the command under way,
+/// so that one is not in the count, and an attacker mid-attack with nothing queued after it counts 0.
 pub fn waiting_commands(world: &World, object: u32) -> usize {
     world.orders(object).map_or(0, |o| o.commands.len())
 }
 
-/// The target must face the attacker within 30 degrees (0x006AAE20): the way from the target to the attacker, normalised in
-/// 3-D (`Vector3::Normalized`, CALL 0x006AAF88: (1, 0, 0) where they stand within a millimetre), against the target's
-/// orientation vector (+0x130) by `Vector3::AngleBetween` (CALL 0x006AAF99), which takes both on the ground. More than 30
-/// refuses (0x006AAFB4); a NaN does not.
+/// The target must face the attacker within 30 degrees (0x006AAE20): the way from the target to the attacker,
+/// normalised in 3-D (`Vector3::Normalized`, CALL 0x006AAF88: (1, 0, 0) where they stand within a millimetre), against
+/// the target's orientation vector (+0x130) by `Vector3::AngleBetween` (CALL 0x006AAF99), which takes both on the
+/// ground. More than 30 refuses (0x006AAFB4); a NaN does not.
 #[allow(clippy::neg_cmp_op_on_partial_ord)]
 pub fn evade_faces(target: Vec3, attacker: Vec3, orientation: Vec3) -> bool {
     let (Vec3 { x: ax, y: ay, z: az }, Vec3 { x: tx, y: ty, z: tz }) = (attacker, target);
@@ -517,37 +526,39 @@ pub fn evade_row(random: u32) -> i32 {
     if random & 1 == 0 { EVADE_V2 } else { EVADE_V1 }
 }
 
-/// The hand-record results that leave a swinging target free to evade (0x006AAF24 to 0x006AAF4E): 0, no result yet, and 3, a
-/// miss (`RESULT_MISS`).
+/// The hand-record results that leave a swinging target free to evade (0x006AAF24 to 0x006AAF4E): 0, no result yet, and
+/// 3, a miss (`RESULT_MISS`).
 const EVADE_FREE_RESULTS: [i32; 2] = [0, crate::game::combat::attack::RESULT_MISS];
 
-/// The add behaviour `QueuePlayAnimation` (0x0073D150) is given (`PUSH 0x2` at 0x006AAFE0): in front, the queue cleared hard
-/// first (`ClearAllCommands(1, 0)`).
+/// The add behaviour `QueuePlayAnimation` (0x0073D150) is given (`PUSH 0x2` at 0x006AAFE0): in front, the queue cleared
+/// hard first (`ClearAllCommands(1, 0)`).
 const EVADE_QUEUE_BEHAVIOUR: i32 = 2;
 
-/// The evade's block as `PlayMissEvadeReaction` (0x006AAE20) fills it: its +4, the command's data int 7, set to 1 (0x006AAFFC),
-/// the play's fade at 3.0 ([`crate::game::commands::animation::BLOCK_BLEND_FOLLOW_ON`]).
+/// The evade's block as `PlayMissEvadeReaction` (0x006AAE20) fills it: its +4, the command's data int 7, set to 1
+/// (0x006AAFFC), the play's fade at 3.0 ([`crate::game::commands::animation::BLOCK_BLEND_FOLLOW_ON`]).
 const EVADE_BLOCK_BLEND: i32 = crate::game::commands::animation::BLOCK_BLEND_FOLLOW_ON;
 
-/// The evade's block's +8, the command's data int 1, as `CommandParameterBlock`'s constructor leaves it (0x0069F68D): a tree
-/// kind of 1, which with the block's empty tree name changes no tree (`PlayAnimationStart` 0x00744870, 0x007449B5).
+/// The evade's block's +8, the command's data int 1, as `CommandParameterBlock`'s constructor leaves it (0x0069F68D): a
+/// tree kind of 1, which with the block's empty tree name changes no tree (`PlayAnimationStart` 0x00744870,
+/// 0x007449B5).
 const EVADE_BLOCK_KIND: i32 = crate::animation::trees::APPLY_FIRST;
 
 /// `CCCreature::PlayMissEvadeReaction` (0x006AAE20), for an attacker's hand whose record is a miss (3) on `target`, the
-/// caller's (`OnAttackImpactReactionEvent` 0x006AB040) part: the target, a creature found (0x006AAE8F), must have Evade v1's clip
-/// (`HasAnimation(0xB5)` 0x006AAEA5: `has_evade`), and then either be idle with the attacker's queue empty
-/// ([`waiting_commands`], 0x006AAEC6), or be in its own attack's Swing sub-action (`IsConjuring` 1, 0x006AAEE4: the swing
-/// itself, not the side turn attack's clip, sub-action 37, nor a shot's steps) at this attacker (its combat data +4,
-/// 0x006AAEFD), with no ranged weapon now (`HasRangedWeapon` 0x006AAF07) and both its hands' records 0 or 3 (its swing,
-/// the front step of its list). The attacker must have it in striking reach (`InStrikingReach` 0x006A3DC0) and it must face the
-/// attacker ([`evade_faces`]). Only then is rand() drawn (`random`), the row picked ([`evade_row`]) and queued as a
-/// PlayAnimation in front of a cleared queue (`QueuePlayAnimation` 0x0073D150 with front 1, static 0 and behaviour 2): of the
-/// row alone, no loops and no play next (the data's int 2 and flag 4 are not set), fading in at 3.0 (its int 7 of 1), its
-/// speed the block's 1.0. The row queued, or none. `f` carries the game's tables, which the ranged weapon and the reach read.
+/// caller's (`OnAttackImpactReactionEvent` 0x006AB040) part: the target, a creature found (0x006AAE8F), must have Evade
+/// v1's clip (`HasAnimation(0xB5)` 0x006AAEA5: `has_evade`), and then either be idle with the attacker's queue empty
+/// ([`waiting_commands`], 0x006AAEC6), or be in its own attack's Swing sub-action (`IsConjuring` 1, 0x006AAEE4: the
+/// swing itself, not the side turn attack's clip, sub-action 37, nor a shot's steps) at this attacker (its combat
+/// data +4, 0x006AAEFD), with no ranged weapon now (`HasRangedWeapon` 0x006AAF07) and both its hands' records 0 or 3
+/// (its swing, the front step of its list). The attacker must have it in striking reach (`InStrikingReach` 0x006A3DC0)
+/// and it must face the attacker ([`evade_faces`]). Only then is rand() drawn (`random`), the row picked
+/// ([`evade_row`]) and queued as a PlayAnimation in front of a cleared queue (`QueuePlayAnimation` 0x0073D150 with
+/// front 1, static 0 and behaviour 2): of the row alone, no loops and no play next (the data's int 2 and flag 4 are not
+/// set), fading in at 3.0 (its int 7 of 1), its speed the block's 1.0. The row queued, or none. `f` carries the game's
+/// tables, which the ranged weapon and the reach read.
 ///
 /// Left out: the answer in AL (0 for a null event or record or a record's result of 0, else 1), which the one caller
-/// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss (0x006AAE7C), made where the reaction is raised
-/// (`crate::game::swing::carry_out`), with the hand the event names.
+/// (0x006AB040) drops, going straight from its CALL (0x006AB0D2) to its epilogue; and the record's own test for a miss
+/// (0x006AAE7C), made where the reaction is raised (`crate::game::swing::carry_out`), with the hand the event names.
 pub fn play_miss_evade_reaction(
     f: &mut crate::scripting::commands::Functions<'_>,
     attacker: u32,
@@ -581,7 +592,8 @@ pub fn play_miss_evade_reaction(
     if !evade_allowed(current, waiting_commands(f.game.world, attacker), swinging) {
         return None;
     }
-    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables(), attacker, target); // CALL 0x006A3DC0 at 0x006AAF5D
+    // CALL 0x006A3DC0 at 0x006AAF5D
+    let reach = crate::game::combat::attack::reach::in_striking_reach(f.game.world, f.game.tables(), attacker, target);
     if !reach || !evade_faces(at, from, orientation) {
         return None;
     }
@@ -607,7 +619,8 @@ pub fn play_miss_evade_reaction(
 /// - an attack (`Commands::AttackStep` 0x00742FD0): 1 for the melee approach (sub-action 4); the ranged one (15) sets
 ///   none, which the attack's approach gives itself, so this is the melee's;
 /// - an ability (0x00743F50): 1 for each approach, 4, 14 and 15;
-/// - a use (`Commands::UseObjectStart` 0x00745920, sub-action 4) and a conversation (0x007452A0, sub-action 15 or 14): 1;
+/// - a use (`Commands::UseObjectStart` 0x00745920, sub-action 4) and a conversation (0x007452A0, sub-action 15 or 14):
+///   1;
 /// - an interaction's reposition (0x00743690, sub-action 15 or 14) sets none, and nothing else walks.
 pub fn run_flag(command: &CommandData) -> bool {
     match command.kind {
@@ -624,20 +637,21 @@ const LONG_PATH_LIMIT: f32 = 2.0;
 /// #277: whether a walk runs, as the move update decides it when it starts the walk on a new path
 /// (`CSSubActionHandler::MoveUpdate` 0x007A9130, at 0x007A9370..0x007A93D0): `SetMoving(run)` (0x00A639C0: movement
 /// state 2, run, else 1, walk) with run = (the sub-action's flag 1, or the creature's combat state, the first dword of
-/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`is_long_path`] with 2.0). In combat the
-/// speed is the combat one whichever (`Mover::GetSpeed` 0x00A63120 takes Game_CbtSpeed for states 1 and 2 once the
-/// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here.
-/// `start` and `goal` are the walk's ends the path holds (`MovementPath::SetStart`, `SetGoal`).
-/// Byte +0xB25 is the controller's +0xF5, written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
+/// its combat data +0xC60, non-zero) and its byte +0xB25 clear and the path long ([`is_long_path`] with 2.0). In combat
+/// the speed is the combat one whichever (`Mover::GetSpeed` 0x00A63120 takes Game_CbtSpeed for states 1 and 2 once the
+/// combat trees are on, 0x00A631D0 from 0x006A7F30), which the stance's walk and run both are here. `start` and `goal`
+/// are the walk's ends the path holds (`MovementPath::SetStart`, `SetGoal`). Byte +0xB25 is the controller's +0xF5,
+/// written only by its constructor, so it never blocks a run (DAOLib dc0d73b).
 pub fn runs<P: Copy + Into<Vec3>>(flag: bool, fighting: bool, start: Vec3, goal: Vec3, path: &[P]) -> bool {
     (flag || fighting) && is_long_path(start, goal, path, LONG_PATH_LIMIT)
 }
 
 /// `MovementPath::IsLongPath` (0x00A62E00, `limit`; the creature's MovementPath at [creature+0xA40], ID 33580; DAOLib
-/// PATHFINDING.md): 5 waypoints or more is long; under 2 is not; else the path's stored start (+0x60, `SetStart` 0x00A62990, the walk's own start) more than `limit` from its stored goal (+0x30, `SetGoal` 0x00A629C0)
-/// on the ground (`MOVAPS` of +0x60 and +0x30 at 0x00A62E50, not the first and last waypoints), or the squares of
-/// the waypoint legs' ground lengths summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg
-/// added and tested in turn.
+/// PATHFINDING.md): 5 waypoints or more is long; under 2 is not; else the path's stored start (+0x60, `SetStart`
+/// 0x00A62990, the walk's own start) more than `limit` from its stored goal (+0x30, `SetGoal` 0x00A629C0) on the ground
+/// (`MOVAPS` of +0x60 and +0x30 at 0x00A62E50, not the first and last waypoints), or the squares of the waypoint legs'
+/// ground lengths summed past limit squared (sic: the squares summed, 0x00A62EA8..0x00A62F16), each leg added and
+/// tested in turn.
 fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], limit: f32) -> bool {
     let n = path.len();
     if n >= 5 {
@@ -664,8 +678,8 @@ fn is_long_path<P: Copy + Into<Vec3>>(start: Vec3, goal: Vec3, path: &[P], limit
     false
 }
 
-/// A man's size, which the band distance takes a creature's over (the float at 0x00C33B10, `FDIV` at 0x006171BA): made at
-/// start-up (0x00AD06E0) as the root of the double at 0x00B03C18 (the float 3.5525 widened) rounded to a float,
+/// A man's size, which the band distance takes a creature's over (the float at 0x00C33B10, `FDIV` at 0x006171BA): made
+/// at start-up (0x00AD06E0) as the root of the double at 0x00B03C18 (the float 3.5525 widened) rounded to a float,
 /// 1.8848077 (0x3FF14161), not the 1.8848 its square was written from.
 const MAN_SIZE: f32 = 1.884_807_7;
 
@@ -685,11 +699,13 @@ fn size_factor(size: f32) -> f32 {
     }
 }
 
-/// The LodManager's countdown (`LodManager::Update` 0x00619060: the float it takes dt off at each call, due when it falls
-/// below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second, [`crate::rendering::lod_band::BAND_PERIOD`]).
-/// Not due, the exe only classifies distances in its time slice. The timer is asked for at once by writing -1
-/// ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5, `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378,
-/// `GameMode::Enter` 0x00694B99; each a float store of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due on the first call that takes time.
+/// The LodManager's countdown (`LodManager::Update` 0x00619060: the float it takes dt off at each call, due when it
+/// falls below 0, then reloaded from `_s_reclassifyIntervalSeconds` 0x00B03C10, a third of a second,
+/// [`crate::rendering::lod_band::BAND_PERIOD`]). Not due, the exe only classifies distances in its time slice. The
+/// timer is asked for at once by writing -1 ([`BandCountdown::ask`]: `CCObject::SetActive(1)` 0x00698DD5,
+/// `CCParty::Add` 0x00637786, `AddNonPartyFollower` 0x00634378, `GameMode::Enter` 0x00694B99; each a float store
+/// of -1.0, the double at 0x00AE2E00). It starts at 0.0 (the constructor 0x00618CC0, `FSTP [+0x24]` at 0x00618D18), due
+/// on the first call that takes time.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct BandCountdown(f32);
 
@@ -710,37 +726,39 @@ impl BandCountdown {
     }
 }
 
-/// The point the band pass measures from: the area's ChunkManager's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads it
-/// when a pass is due). In explore and combat it is the explore controller's focus (ctl+0xC0), which `ChunkManager::Update`
-/// 0x005CA1B0 copies from the active viewer inside the module's update; `GameMode::Update` 0x00694640 runs the camera
-/// (slot 0x58, which sets this frame's focus), then `LodManager::Update`, then the module's update. So a pass reads the focus
-/// the previous frame's copy left: call [`ChunkOrigin::point`] for the pass, then [`ChunkOrigin::copy_focus`] with this
-/// frame's focus. A conversation's camera and a cutscene's LOD position are written to the same place by their own writers
-/// (0x0068D4B0, 0x007D3A10) and the host keeps them apart.
-/// `_s_viewerJumpDistanceSquared` (0x00AFFDF0), the double compared at 0x005CA329.
+/// The viewer's jump: `_s_viewerJumpDistanceSquared` (0x00AFFDF0), the double compared at 0x005CA329 ([`ChunkOrigin`]).
 const JUMP_DISTANCE_SQUARED: f64 = 900.0;
 
-/// The ChunkManager's stream point (+0x550) as its viewer feeds it. The game has one viewer: the explore controller's (+0xB0,
-/// its record built only by `CameraControllerExplore::CameraControllerExplore` 0x0076F890, which
-/// `GameModeController::Initialize` 0x00641870 makes once). `SyncZoomToScene` 0x0076FD70 and `SnapToTarget`
-/// 0x0076FCE0 register it with the current area's manager (`ChunkManager::SetViewer` 0x005C97F0), the former marking it
-/// active (ctl+0xD0, the viewer's +0x20, 0x0076FDB8), and `ChunkManager::Update` 0x005CA1B0 copies the first active
-/// viewer's point (its +0x10, ctl+0xC0, the focus): [`ChunkOrigin::copy_focus`] is that copy, so the registration has no
-/// state of its own here. SetViewer's own jump test (0x005C9877, the same 30 m as Update's) never fires: the list is emptied
-/// (0x005C98DB) before the viewer is pushed (0x005C98E6), so it only ever holds that one viewer, and the test measures it
-/// against itself, or is skipped on a new area's empty list.
+/// The point the band pass measures from: the area's ChunkManager's +0x550 (`LodManager::UpdateOrigin` 0x006170B0 reads
+/// it when a pass is due). In explore and combat it is the explore controller's focus (ctl+0xC0), which
+/// `ChunkManager::Update` 0x005CA1B0 copies from the active viewer inside the module's update; `GameMode::Update`
+/// 0x00694640 runs the camera (slot 0x58, which sets this frame's focus), then `LodManager::Update`, then the module's
+/// update. So a pass reads the focus the previous frame's copy left: call [`ChunkOrigin::point`] for the pass, then
+/// [`ChunkOrigin::copy_focus`] with this frame's focus. A conversation's camera and a cutscene's LOD position are
+/// written to the same place by their own writers (0x0068D4B0, 0x007D3A10) and the host keeps them apart.
+///
+/// The game has one viewer: the explore controller's (+0xB0, its record built only by
+/// `CameraControllerExplore::CameraControllerExplore` 0x0076F890, which `GameModeController::Initialize` 0x00641870
+/// makes once). `SyncZoomToScene` 0x0076FD70 and `SnapToTarget` 0x0076FCE0 register it with the current area's manager
+/// (`ChunkManager::SetViewer` 0x005C97F0), the former marking it active (ctl+0xD0, the viewer's +0x20, 0x0076FDB8), and
+/// `ChunkManager::Update` 0x005CA1B0 copies the first active viewer's point (its +0x10, ctl+0xC0, the focus):
+/// [`ChunkOrigin::copy_focus`] is that copy, so the registration has no state of its own here. SetViewer's own jump
+/// test (0x005C9877, the same 30 m as Update's) never fires: the list is emptied (0x005C98DB) before the viewer is
+/// pushed (0x005C98E6), so it only ever holds that one viewer, and the test measures it against itself, or is skipped
+/// on a new area's empty list.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct ChunkOrigin(Option<Vec3>);
 
 impl ChunkOrigin {
-    /// The module update's copy of the controller's focus. Returns whether the viewer jumped: in explore (`explore`, game mode
-    /// 0, 0x005D5E70), the new point more than 30 m (900 squared, the double at 0x00AFFDF0, 3-D `DistanceSquared` 0x0045B080)
-    /// from the old one, which sets the ChunkManager's jump state (0x005CA339..0x005CA351). The state pauses the game
-    /// (`SetPaused(1)`), forces one `LodManager::Update` of 1000 s with a 1 ms classify budget (`_DAT_00C33C80` = 1) and ends,
-    /// budget back to 0 and the pause let go, once no room is pending to load and the LodManager's pending byte (+0x15c) is 0
-    /// (0x005CA4C1..0x005CA51B). Paragon loads an area's rooms whole and the pending byte is never set here
-    /// ([`LodManager::update`]), so the state ends in the same call that began it: the pause lasts no frame and the one
-    /// thing left is the forced pass ([`LodManager::update`] with [`ChunkOrigin::JUMP_BUDGET_MS`]). A first copy has no old point to jump from.
+    /// The module update's copy of the controller's focus. Returns whether the viewer jumped: in explore (`explore`,
+    /// game mode 0, 0x005D5E70), the new point more than 30 m (900 squared, the double at 0x00AFFDF0, 3-D
+    /// `DistanceSquared` 0x0045B080) from the old one, which sets the ChunkManager's jump state
+    /// (0x005CA339..0x005CA351). The state pauses the game (`SetPaused(1)`), forces one `LodManager::Update` of 1000 s
+    /// with a 1 ms classify budget (`_DAT_00C33C80` = 1) and ends, budget back to 0 and the pause let go, once no room
+    /// is pending to load and the LodManager's pending byte (+0x15c) is 0 (0x005CA4C1..0x005CA51B). Paragon loads an
+    /// area's rooms whole and the pending byte is never set here ([`LodManager::update`]), so the state ends in the
+    /// same call that began it: the pause lasts no frame and the one thing left is the forced pass
+    /// ([`LodManager::update`] with [`ChunkOrigin::JUMP_BUDGET_MS`]). A first copy has no old point to jump from.
     pub fn copy_focus(&mut self, focus: Vec3, explore: bool) -> bool {
         let old = self.0.replace(focus);
         explore
@@ -750,7 +768,8 @@ impl ChunkOrigin {
             })
     }
 
-    /// The classify budget the jump's forced pass runs under (`_DAT_00C33C80` := 1, 0x005CA347), in milliseconds; 0 outside it.
+    /// The classify budget the jump's forced pass runs under (`_DAT_00C33C80` := 1, 0x005CA347), in milliseconds; 0
+    /// outside it.
     pub const JUMP_BUDGET_MS: u32 = 1;
 
     /// What the next pass measures from; `None` before any copy.
@@ -760,30 +779,31 @@ impl ChunkOrigin {
 }
 
 /// The band distance of an object not measured (`LodManager::BandDistance` 0x006170F0's start, the float 1000.0 at
-/// 0x00ADDCB0): one in no area or another area than the controlled creature's, or with no model. It is returned as it is,
-/// no factor on it (the jumps to 0x00617257).
+/// 0x00ADDCB0): one in no area or another area than the controlled creature's, or with no model. It is returned as it
+/// is, no factor on it (the jumps to 0x00617257).
 const UNMEASURED_BAND_DISTANCE: f32 = 1000.0;
 
 /// The factor on a dead creature's band distance where it is not an active party member (the double 1.2 at 0x00AFEBC0,
-/// 0x00617229): a double, so the float distance is multiplied by 1.2 as a double has it and the product stored as a float
-/// (`FMUL double ptr`, `FSTP float ptr` 0x0061722F), which is not always the float product by the float 1.2.
+/// 0x00617229): a double, so the float distance is multiplied by 1.2 as a double has it and the product stored as a
+/// float (`FMUL double ptr`, `FSTP float ptr` 0x0061722F), which is not always the float product by the float 1.2.
 const DEAD_BAND_FACTOR: f64 = 1.2;
 
 /// `LodManager::BandDistance` 0x006170F0, an object's distance for the band pass from the pass's point `eye`
-/// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and `AnimBase::GetPosition`
-/// 0x00A5D9B0; `None` for no model):
+/// ([`update_origin`]), `model` where its model is drawn (the model holder's slot 0x60 on +0x70 and
+/// `AnimBase::GetPosition` 0x00A5D9B0; `None` for no model):
 /// - [`UNMEASURED_BAND_DISTANCE`] for an object in no area (+0x254 -1, 0x0061711A), in another area than the controlled
 ///   creature's (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, 0x0061713A) or with no model (0x0061714D).
-/// - Else the 3-D distance to the model (`Vector4f::Distance` 0x004519D0). A creature's (slot 0x10) is then scaled by its
-///   size ([`size_factor`] of `size`, its appearance's, 0 for none known: [creature +0x7B0] +0x68), and by
-///   [`DEAD_BAND_FACTOR`] where it is dead (slot 0x1D0) and not an active party member (`CCCreature::IsActivePartyMember`
-///   0x006A2CE0, 0x0061721C: a follower left in the pool but not in the party gets it). A door's (`door`: a placeable,
-///   slot 0x24, whose BaseType +0x638 is 1) is halved (0x00617240).
+/// - Else the 3-D distance to the model (`Vector4f::Distance` 0x004519D0). A creature's (slot 0x10) is then scaled by
+///   its size ([`size_factor`] of `size`, its appearance's, 0 for none known: [creature +0x7B0] +0x68), and by
+///   [`DEAD_BAND_FACTOR`] where it is dead (slot 0x1D0) and not an active party member
+///   (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x0061721C: a follower left in the pool but not in the party gets
+///   it). A door's (`door`: a placeable, slot 0x24, whose BaseType +0x638 is 1) is halved (0x00617240).
 ///
-/// Not ported, as play does not reach them: the manager's own factor on the distance (+0x20, skipped where +0x29 is set,
-/// 0x00617176) is the 1.0 the constructor stores (`FLD1`, 0x00618D0D) and nothing writes it after; the force argument that
-/// skips the area tests (0x006170F9) is 0 from both ported callers (`RebuildBands` 0x00618E76, `UpdateObjectBand`
-/// 0x00618AB3; `BandOfObject` 0x006173C0, the third, is not ported); and the world always has its player (0x0061712D).
+/// Not ported, as play does not reach them: the manager's own factor on the distance (+0x20, skipped where +0x29 is
+/// set, 0x00617176) is the 1.0 the constructor stores (`FLD1`, 0x00618D0D) and nothing writes it after; the force
+/// argument that skips the area tests (0x006170F9) is 0 from both ported callers (`RebuildBands` 0x00618E76,
+/// `UpdateObjectBand` 0x00618AB3; `BandOfObject` 0x006173C0, the third, is not ported); and the world always has its
+/// player (0x0061712D).
 pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, size: f32, door: bool) -> f32 {
     let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
         return UNMEASURED_BAND_DISTANCE;
@@ -809,17 +829,19 @@ pub fn band_distance(world: &World, id: u32, eye: Vec3, model: Option<Vec3>, siz
     d
 }
 
-/// What an object adds to a band's tally (`CCObject` +0x244): 1.0, the `FLD1` the constructor stores (`CCObject::CCObject`
-/// 0x00699670, at 0x00699A8F); only the copy constructor writes it after (0x00751959, the source's value).
+/// What an object adds to a band's tally (`CCObject` +0x244): 1.0, the `FLD1` the constructor stores
+/// (`CCObject::CCObject` 0x00699670, at 0x00699A8F); only the copy constructor writes it after (0x00751959, the
+/// source's value).
 const OBJECT_BAND_COST: f32 = 1.0;
 
-/// Each of bands 0 to 2's cap on its tally (`LodBand` +8, `SetBandEdge` 0x00616FF0's third argument), the same in every mode
-/// (`GameMode::SetLodBandEdges` 0x006942E0, `GameModeCutscene::SetLodBandEdges` 0x00691E70): the float 10.0 at 0x00AE72F8
-/// for bands 0 and 2, 0 for band 1 (`FLDZ` at 0x006942FC and 0x00691E92). Band 3 has none (0x00618528).
+/// Each of bands 0 to 2's cap on its tally (`LodBand` +8, `SetBandEdge` 0x00616FF0's third argument), the same in every
+/// mode (`GameMode::SetLodBandEdges` 0x006942E0, `GameModeCutscene::SetLodBandEdges` 0x00691E70): the float 10.0 at
+/// 0x00AE72F8 for bands 0 and 2, 0 for band 1 (`FLDZ` at 0x006942FC and 0x00691E92). Band 3 has none (0x00618528).
 const BAND_CAP: [f32; 3] = [10.0, 0.0, 10.0];
 
-/// The outermost band, which has no cap: the band `UpdateObjectBand` (0x00618A90) puts an object beyond band 2's outer edge
-/// in (`PutInBand(.., 3, ..)`), and the one `PutInBand` (0x006184E0) takes any object in (`CMP EBX, 0x3` at 0x00618528).
+/// The outermost band, which has no cap: the band `UpdateObjectBand` (0x00618A90) puts an object beyond band 2's outer
+/// edge in (`PutInBand(.., 3, ..)`), and the one `PutInBand` (0x006184E0) takes any object in (`CMP EBX, 0x3` at
+/// 0x00618528).
 const FAR_BAND: i32 = 3;
 
 /// What a band pass needs of the frame.
@@ -834,9 +856,9 @@ pub struct PassContext {
     pub game_dt: f32,
 }
 
-/// One object of the band pass as `RebuildBands` 0x00618DC0 meets it: its `BandDistance` ([`band_distance`]) and its LOD
-/// class (`CCObject` +0x240: 0 a party member, 2 as constructed, 1 once removed from the party or given an appearance:
-/// `CCObject::CCObject` 0x00699AB2, `CCParty::Add` 0x00637760, `CCParty::Remove` 0x0063791A,
+/// One object of the band pass as `RebuildBands` 0x00618DC0 meets it: its `BandDistance` ([`band_distance`]) and its
+/// LOD class (`CCObject` +0x240: 0 a party member, 2 as constructed, 1 once removed from the party or given an
+/// appearance: `CCObject::CCObject` 0x00699AB2, `CCParty::Add` 0x00637760, `CCParty::Remove` 0x0063791A,
 /// `CCCreature::SetAppearance` 0x006C1551).
 #[derive(Clone, Copy, Debug)]
 pub struct Candidate {
@@ -845,13 +867,14 @@ pub struct Candidate {
     pub class: usize,
 }
 
-/// The LodManager (`g_lodManager` 0x00C33B20) as the band pass uses it: the countdown, and the three queues (`+0x2C`, 16 bytes
-/// apart, one per LOD class) of (object, distance) that `UpdateObjectBand` fills and `ClassifyDistancesTimed` empties.
-/// The enable byte at +0x28 gates the rebuild; the constructor sets it (0x00618D1F) and nothing else in the exe writes it
-/// (no reference to 0x00C33B48, none in the class's code), so it is always on and is not modelled. Each band's tally of the
-/// objects put in it this pass (`LodBand` +0xC) holds it to its cap ([`LodManager::put_in_band`]). The bands' maps of
-/// acquired objects (`LodBand` +0x1C, their cost +0x10, `LodBand::Add` 0x00618950), which `RebuildBands`' first loop
-/// measures again and `LodBand::EvictOverBudget` 0x00618370 trims, are the model loader's and are not modelled.
+/// The LodManager (`g_lodManager` 0x00C33B20) as the band pass uses it: the countdown, and the three queues (`+0x2C`,
+/// 16 bytes apart, one per LOD class) of (object, distance) that `UpdateObjectBand` fills and `ClassifyDistancesTimed`
+/// empties. The enable byte at +0x28 gates the rebuild; the constructor sets it (0x00618D1F) and nothing else in the
+/// exe writes it (no reference to 0x00C33B48, none in the class's code), so it is always on and is not modelled. Each
+/// band's tally of the objects put in it this pass (`LodBand` +0xC) holds it to its cap ([`LodManager::put_in_band`]).
+/// The bands' maps of acquired objects (`LodBand` +0x1C, their cost +0x10, `LodBand::Add` 0x00618950), which
+/// `RebuildBands`' first loop measures again and `LodBand::EvictOverBudget` 0x00618370 trims, are the model loader's
+/// and are not modelled.
 #[derive(Debug, Clone, Default)]
 pub struct LodManager {
     countdown: BandCountdown,
@@ -924,13 +947,14 @@ impl LodManager {
         self.countdown.ask();
     }
 
-    /// `LodManager::Update` 0x00619060 with `dt` seconds. When the countdown is due it reloads, and if `candidates` (the host's
-    /// `UpdateOrigin` 0x006170B0 and `BandDistance` over the list of scene-controlled objects; `None` when the controlled
-    /// creature has no area layout) gives them, rebuilds the queues from them; then `ClassifyDistancesTimed` runs either way.
-    /// `budget_ms` is its time cap (+0x160, 0 for none) read against `clock`, real milliseconds (`GetTickCount`). Returns
-    /// whether the pass was due. What the exe's not-due path adds (a 10 ms slice over each object's slot 0x14c, the
-    /// model's LOD loading, and the pending byte +0x15c it sets while a model's LOD slot is loading) is the model loader's
-    /// pump and has no counterpart here: Paragon's figures have every level built, so the byte stays 0.
+    /// `LodManager::Update` 0x00619060 with `dt` seconds. When the countdown is due it reloads, and if `candidates`
+    /// (the host's `UpdateOrigin` 0x006170B0 and `BandDistance` over the list of scene-controlled objects; `None` when
+    /// the controlled creature has no area layout) gives them, rebuilds the queues from them; then
+    /// `ClassifyDistancesTimed` runs either way. `budget_ms` is its time cap (+0x160, 0 for none) read against `clock`,
+    /// real milliseconds (`GetTickCount`). Returns whether the pass was due. What the exe's not-due path adds (a 10 ms
+    /// slice over each object's slot 0x14c, the model's LOD loading, and the pending byte +0x15c it sets while a
+    /// model's LOD slot is loading) is the model loader's pump and has no counterpart here: Paragon's figures have
+    /// every level built, so the byte stays 0.
     pub fn update(
         &mut self,
         game: &mut crate::game::Game<'_>,
@@ -949,8 +973,8 @@ impl LodManager {
     }
 
     /// `RebuildBands` 0x00618DC0 after its per-band tally: the queues cleared, each object through `UpdateObjectBand`
-    /// 0x00618A90, and each queue sorted by distance ascending (`LodLess`: `a.second < b.second`; ties keep the list's order
-    /// here, which the exe's introsort leaves unspecified).
+    /// 0x00618A90, and each queue sorted by distance ascending (`LodLess`: `a.second < b.second`; ties keep the list's
+    /// order here, which the exe's introsort leaves unspecified).
     fn rebuild_bands(&mut self, game: &mut crate::game::Game<'_>, list: &[Candidate], cx: PassContext) {
         // Each of the four bands' tally (and count) zeroed first (0x00616F80 on each band, CALL at 0x00618DD9).
         self.tallies = [0.0; 4];
@@ -975,10 +999,10 @@ impl LodManager {
         }
     }
 
-    /// `ClassifyDistancesTimed` 0x00618F80: each queue in turn, each entry through `BandOfDistance` 0x00618B60 (the band by its
-    /// distance and the model's band, then `PutInBand`), the processed ones removed; with a budget the tick count is read
-    /// after each entry and the work stops, there and in the queues after it, once more than `budget_ms` have passed since
-    /// the call began. What is left waits for the next update.
+    /// `ClassifyDistancesTimed` 0x00618F80: each queue in turn, each entry through `BandOfDistance` 0x00618B60 (the
+    /// band by its distance and the model's band, then `PutInBand`), the processed ones removed; with a budget the tick
+    /// count is read after each entry and the work stops, there and in the queues after it, once more than `budget_ms`
+    /// have passed since the call began. What is left waits for the next update.
     fn classify_distances_timed(
         &mut self,
         game: &mut crate::game::Game<'_>,
@@ -1015,18 +1039,18 @@ impl LodManager {
         }
     }
 
-    /// `LodManager::PutInBand` 0x006184E0 for one object, given its `BandDistance` and the band chosen. The object's cost
-    /// ([`OBJECT_BAND_COST`]) is added to the band's tally; band 3 takes it whatever its tally, and a band of 0 to 2 takes
-    /// it while the tally is at most its cap ([`BAND_CAP`], 0x0061856D), else the tally is put back and the next band is
-    /// tried (0x00618572-0x00618587). So a pass puts at most 10 objects in band 0, none in band 1 and 10 in band 2, the
-    /// rest further out. (Before the test, a tally over the cap less the acquired objects' cost trims those
-    /// (`LodBand::EvictOverBudget` 0x00618370), which is the model loader's and changes no tally.)
+    /// `LodManager::PutInBand` 0x006184E0 for one object, given its `BandDistance` and the band chosen. The object's
+    /// cost ([`OBJECT_BAND_COST`]) is added to the band's tally; band 3 takes it whatever its tally, and a band of 0 to
+    /// 2 takes it while the tally is at most its cap ([`BAND_CAP`], 0x0061856D), else the tally is put back and the
+    /// next band is tried (0x00618572-0x00618587). So a pass puts at most 10 objects in band 0, none in band 1 and 10
+    /// in band 2, the rest further out. (Before the test, a tally over the cap less the acquired objects' cost trims
+    /// those (`LodBand::EvictOverBudget` 0x00618370), which is the model loader's and changes no tally.)
     ///
-    /// Then a creature has the band stored (slot 0x144, [`crate::rendering::lod_band::set_band`]), and the object is shown or hidden by
-    /// the distance, unless it is bound to the dialogue or cutscene running (`IsObjectInDialogOrCutscene`): a hidden one
-    /// fades out of the scene and raises no animation event ([`crate::world::objects::scene::set_visible`], a shown one's
-    /// effects applied again inside the call with the game's tables). `cx.dt` is the frame's real seconds, `cx.game_dt` its
-    /// game seconds.
+    /// Then a creature has the band stored (slot 0x144, [`crate::rendering::lod_band::set_band`]), and the object is
+    /// shown or hidden by the distance, unless it is bound to the dialogue or cutscene running
+    /// (`IsObjectInDialogOrCutscene`): a hidden one fades out of the scene and raises no animation event
+    /// ([`crate::world::objects::scene::set_visible`], a shown one's effects applied again inside the call with the
+    /// game's tables). `cx.dt` is the frame's real seconds, `cx.game_dt` its game seconds.
     pub fn put_in_band(
         &mut self,
         game: &mut crate::game::Game<'_>,
@@ -1065,18 +1089,19 @@ impl LodManager {
     }
 }
 
-/// Whether `SetCombatTrees` plays the current animation again after reordering (0x006A82DA): the name of the tree its clip is
-/// found in (`AnimBase::GetClipRootTreeName` 0x00A5F440, none read as empty) differs, without case, from before.
+/// Whether `SetCombatTrees` plays the current animation again after reordering (0x006A82DA): the name of the tree its
+/// clip is found in (`AnimBase::GetClipRootTreeName` 0x00A5F440, none read as empty) differs, without case, from
+/// before.
 pub fn combat_trees_replay(before: Option<&str>, after: Option<&str>) -> bool {
     !before.unwrap_or("").eq_ignore_ascii_case(after.unwrap_or(""))
 }
 
-/// The blend rate `SetCombatTrees` replays the current animation at (`Play(anim, 1.0, 2.5, 1)`: the float at 0x00B03B08 loaded at
-/// 0x006A82DC, the call at 0x006A8301).
+/// The blend rate `SetCombatTrees` replays the current animation at (`Play(anim, 1.0, 2.5, 1)`: the float at 0x00B03B08
+/// loaded at 0x006A82DC, the call at 0x006A8301).
 pub const COMBAT_TREES_REPLAY_BLEND: f32 = 2.5;
 
-/// What `SetWeaponState` (0x007A4F90) is asked: a mode of 0 does nothing (0x007A4FBD), 2 sheathes and any other draws (0x007A4FC8).
-/// The weapons wanted drawn, or none for the mode that does nothing.
+/// What `SetWeaponState` (0x007A4F90) is asked: a mode of 0 does nothing (0x007A4FBD), 2 sheathes and any other draws
+/// (0x007A4FC8). The weapons wanted drawn, or none for the mode that does nothing.
 pub fn weapon_state_wanted(mode: i32) -> Option<bool> {
     // `SetWeaponState` (0x007A4F90): the mode is tested for 0 (0x007A4FBD) and compared with 2 (0x007A4FC3).
     (mode != 0).then_some(mode != 2)
@@ -1089,26 +1114,27 @@ pub fn as_asked_trees(combat_flag: bool, wanted: bool, has_weapon_set: bool) -> 
     (combat_flag != wanted && !has_weapon_set).then_some(wanted)
 }
 
-/// What `SetWeaponState`'s overlay path (0x007A4F90 with its overlay set, weapons not as asked) leaves the combat trees:
-/// the argument of the last `SetCombatTrees` it makes, none if it makes none. With no animation for the draw or sheathe row
-/// (`HasAnimation` false, 0x007A5002) the trees follow `wanted`; whether the overlay clip played or was declined inside
-/// `PlayOverlayAnimation` changes nothing here. Then, unless in combat (`IsInCombat`, 0x007A502E) or sheathing (0x007A5036),
-/// `SetCombatTrees(1)`.
+/// What `SetWeaponState`'s overlay path (0x007A4F90 with its overlay set, weapons not as asked) leaves the combat
+/// trees: the argument of the last `SetCombatTrees` it makes, none if it makes none. With no animation for the draw or
+/// sheathe row (`HasAnimation` false, 0x007A5002) the trees follow `wanted`; whether the overlay clip played or was
+/// declined inside `PlayOverlayAnimation` changes nothing here. Then, unless in combat (`IsInCombat`, 0x007A502E) or
+/// sheathing (0x007A5036), `SetCombatTrees(1)`.
 pub fn overlay_path_trees(has_clip: bool, in_combat: bool, wanted: bool) -> Option<bool> {
     let after_clip = (!has_clip).then_some(wanted);
     if !in_combat && wanted { Some(true) } else { after_clip }
 }
 
-/// Which tree a row's clip comes from: the creature's own set's (one list, [`TreeSet`]), or the effect creator's lent override tree.
+/// Which tree a row's clip comes from: the creature's own set's (one list, [`TreeSet`]), or the effect creator's lent
+/// override tree.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tree {
     Own,
     Lent,
 }
 
-/// The rows a creature about to begin a command must have clips for, first of each chain the exe's sub-action follows (a
-/// PlayAnimation's row; an ability's conjure and cast rows, its CastAnim, the talents' `sw_tal_*` among them, which the
-/// creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
+/// The rows a creature about to begin a command must have clips for, first of each chain the exe's sub-action follows
+/// (a PlayAnimation's row; an ability's conjure and cast rows, its CastAnim, the talents' `sw_tal_*` among them, which
+/// the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
 pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32> {
     if play_animation {
         vec![first]
@@ -1119,9 +1145,9 @@ pub fn start_rows(data: &dyn Data, play_animation: bool, first: i32) -> Vec<i32>
     }
 }
 
-/// The lengths in milliseconds of the clips of a death's row and what its `TransitionTo`s lead on to (up to six rows), for
-/// `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4): `seconds` is a row's clip length, none for a row the
-/// creature has no clip for.
+/// The lengths in milliseconds of the clips of a death's row and what its `TransitionTo`s lead on to (up to six rows),
+/// for `AnimationStepLength` (0x006957A0, the sub-action's timer at 0x007AB1D4): `seconds` is a row's clip length, none
+/// for a row the creature has no clip for.
 pub fn death_chain_lengths(
     data: &dyn Data,
     shown: i32,
@@ -1141,10 +1167,11 @@ pub fn death_chain_lengths(
     lengths
 }
 
-/// A death clip's hand-over: its row's TransitionTo, the dead loop (3) where there is none. Not Done's own: a death row is State 1,
-/// which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0, 0x00694E90: weight 0, the clip stopped, nothing played). The dead
-/// loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib COMBAT.md).
-/// INFERRED: the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead (0x007A47D3), the lead set at runtime.
+/// A death clip's hand-over: its row's TransitionTo, the dead loop (3) where there is none. Not Done's own: a death row
+/// is State 1, which 0x00696C50 sends to FadeOutFinishedAnimation (0x006AA8F0, 0x00694E90: weight 0, the clip stopped,
+/// nothing played). The dead loop comes from the ExecuteEffect sub-action (`(3, 1.0, -2.0, loop)` at 0x007AB368, DAOLib
+/// COMBAT.md). INFERRED: the hand over's blend is 3.0 (1/3 s) as Done's; the sub-action's own is 1000 / lead
+/// (0x007A47D3), the lead set at runtime.
 pub fn death_transition(data: &dyn Data, row: i32) -> i32 {
     match row_transition(data, row) {
         0 => DEAD,
@@ -1152,15 +1179,15 @@ pub fn death_transition(data: &dyn Data, row: i32) -> i32 {
     }
 }
 
-/// Whether an object's model fade must be written to its materials: it is at an alpha other than the one last written, and not
-/// the plain 1 that was never faded (`CCObject::UpdateFade` 0x00695A90 gives `ApplyFade` 0x00695060 the alpha).
+/// Whether an object's model fade must be written to its materials: it is at an alpha other than the one last written,
+/// and not the plain 1 that was never faded (`CCObject::UpdateFade` 0x00695A90 gives `ApplyFade` 0x00695060 the alpha).
 pub fn scene_fade_needs_write(alpha: f32, last: Option<f32>) -> bool {
     !(alpha >= 1.0 && last.is_none() || last == Some(alpha))
 }
 
-/// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2, the
-/// `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A mode's tree put on
-/// or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
+/// The blend trees a creature's switched-off modes are to lose at once (`BlendTreeChange`), as `(tree, kind)`: kind 2,
+/// the `ApplyAnimationTree(creature, 2, tree, 0)` of the switch-off of a creature under a command (0x006B9970). A
+/// mode's tree put on or off through the queue is a play-animation command instead (`queue_blend_tree`, 0x0073D150).
 pub fn due_blend_tree_changes(c: &mut crate::game::combat::CreatureData) -> Vec<(String, i32)> {
     std::mem::take(&mut c.blend_tree_changes)
         .into_iter()
@@ -1168,18 +1195,19 @@ pub fn due_blend_tree_changes(c: &mut crate::game::combat::CreatureData) -> Vec<
         .collect()
 }
 
-/// What the release of an effect's lent tree plays again (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, `ApplyAnimationTree` kind 2,
-/// 0x006B5C3F to 0x006B5C77): where the clip playing is of that tree, its row if it loops, else the pause, at blend -2.0, none
-/// where it is not.
+/// What the release of an effect's lent tree plays again (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330,
+/// `ApplyAnimationTree` kind 2, 0x006B5C3F to 0x006B5C77): where the clip playing is of that tree, its row if it loops,
+/// else the pause, at blend -2.0, none where it is not.
 pub fn lent_tree_replay(playing: Option<i32>, from_lent_tree: bool, loops: impl Fn(i32) -> bool) -> Option<i32> {
     from_lent_tree.then(|| playing.filter(|&row| loops(row)).unwrap_or(PAUSE_ROW))
 }
 
-/// The tree change a PlayAnimation command carries (`Commands::PlayAnimationStart` 0x00744870): where its data has a tree name (string
-/// 0 not empty) and the kind (int 1, [`crate::game::combat::modal::TREE_KIND_INT`] here) is 0,
-/// 1 or 2, sub-action 5 (0x007A2110, `ApplyAnimationTree(kind, name)`) is added, at the front of the sub-actions for kind 0 and 1
-/// (the clip then plays with the tree on) and at the back for kind 2 (the tree comes off when the clip is done); any other kind
-/// adds none. The order, and whether it is carried out as the command starts (else when its animation is done).
+/// The tree change a PlayAnimation command carries (`Commands::PlayAnimationStart` 0x00744870): where its data has a
+/// tree name (string 0 not empty) and the kind (int 1, [`crate::game::combat::modal::TREE_KIND_INT`] here) is 0, 1 or
+/// 2, sub-action 5 (0x007A2110, `ApplyAnimationTree(kind, name)`) is added, at the front of the sub-actions for kind 0
+/// and 1 (the clip then plays with the tree on) and at the back for kind 2 (the tree comes off when the clip is done);
+/// any other kind adds none. The order, and whether it is carried out as the command starts (else when its animation is
+/// done).
 pub fn animation_tree_order(
     command: &crate::game::commands::CommandData,
 ) -> Option<(crate::world::properties::TreeOrder, bool)> {
@@ -1201,10 +1229,10 @@ pub fn animation_tree_order(
         })
 }
 
-/// The animation trees a creature's abilities asked for (`CreatureData::tree_orders`: `ApplyAnimationTree(kind, name, 0)` 0x006B5B30 from
-/// `AddAbility` 0x0071EAC0 and `RemoveAbility` 0x0071EF00), taken in order for the host to apply. `ApplyAnimationTree` does nothing for an
-/// empty name (0x006B5B3E), so those are dropped here: every guitypes row of the install has an empty `BlendTree`, which makes an
-/// ability's order empty unless an add-in gives one.
+/// The animation trees a creature's abilities asked for (`CreatureData::tree_orders`: `ApplyAnimationTree(kind, name,
+/// 0)` 0x006B5B30 from `AddAbility` 0x0071EAC0 and `RemoveAbility` 0x0071EF00), taken in order for the host to apply.
+/// `ApplyAnimationTree` does nothing for an empty name (0x006B5B3E), so those are dropped here: every guitypes row of
+/// the install has an empty `BlendTree`, which makes an ability's order empty unless an add-in gives one.
 pub fn due_tree_orders(c: &mut crate::game::combat::CreatureData) -> Vec<crate::world::properties::TreeOrder> {
     let mut orders = std::mem::take(&mut c.tree_orders);
     orders.retain(|t| !matches!(t, crate::world::properties::TreeOrder::Apply { name, .. } if name.is_empty()));
@@ -1218,8 +1246,9 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
             && let Some(o) = world.creature_mut(id)
         {
             o.blend_tree_changes.clear();
-            // What a figure made later is built by, its ability trees and wield trees included ([`crate::animation::trees::built_trees`]), is not kept:
-            // but the last move of the trees at a draw or a sheathe is, as the arrangement the list is left in.
+            // What a figure made later is built by, its ability trees and wield trees included
+            // ([`crate::animation::trees::built_trees`]), is not kept: but the last move of the trees at a draw or a
+            // sheathe is, as the arrangement the list is left in.
             let last = o
                 .tree_orders
                 .iter()
@@ -1231,10 +1260,10 @@ pub fn drop_undrawn_blend_trees(world: &mut World, drawn: &HashSet<u32>) {
     }
 }
 
-/// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the animation playing in the
-/// main node, or the draw or sheathe overlay that has run any time (it rises from 0, as `performing::overlay_blocked` has it). The row 0
-/// is never active: `GetWeightById` gives 0 for it without looking (0x00A5F817), though the movement controller records 0 as playing
-/// while it walks.
+/// `CCObject::IsAnimationActive` (0x00694E20): the row's clip has weight (`AnimBase::GetWeightById` above 0): the
+/// animation playing in the main node, or the draw or sheathe overlay that has run any time (it rises from 0, as
+/// `performing::overlay_blocked` has it). The row 0 is never active: `GetWeightById` gives 0 for it without looking
+/// (0x00A5F817), though the movement controller records 0 as playing while it walks.
 pub fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usize)>, row: i32, now: f32) -> bool {
     row != 0 && (playing == Some(row) || drawing.is_some_and(|(began, r, _)| r == row && now > began))
 }
@@ -1244,17 +1273,17 @@ pub fn is_animation_active(playing: Option<i32>, drawing: Option<(f32, i32, usiz
 /// (249) and `Fire` (243).
 pub const CASTS: [i32; 12] = [244, 264, 246, 245, 265, 247, 290, 291, AIM, AIM_LOOP, FIRE, WITHDRAW];
 
-/// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have
-/// no clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A
-/// clip of a cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's
-/// (rows 181 and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
-/// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings short.
+/// An ability's clip as the creature's own: core's lookup falls back to the creature's pause where its trees have no
+/// clip for an animation (the rat's and the stone golem's have no cast), and the engine plays nothing then. A clip of a
+/// cast row (`CASTS`) that is the pause itself is therefore none; any other row's is kept. So is an evade's (rows 181
+/// and 176): the wolf's and the ogre's trees have none, a target without the row never evades (HasAnimation(181),
+/// 0x006AAE20 gate 2, DAOLib dev/ANIMATION.md "Evade / miss"), and its pause played as the evade cut its own swings
+/// short.
 pub fn own_clip(row: i32, file: Option<String>, pause: Option<&str>) -> Option<String> {
     let own = !CASTS.contains(&row) && row != EVADE_V1 && row != EVADE_V2;
     file.filter(|f| own || Some(f.as_str()) != pause)
 }
 
-/// #277: which walks run (`run_flag`, `runs`, `is_long_path`: the move update and 0x00A62E00).
 #[cfg(test)]
 mod tests {
     use super::*;

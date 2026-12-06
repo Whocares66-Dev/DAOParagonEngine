@@ -4,19 +4,21 @@
 //!
 //! The function's shape, read in the exe: nothing at all unless the creature is active (+0x2C5) and, in the dialogue
 //! mode, not a participant of the conversation. `World_Update` (0x0064B010) runs it only for the objects of the AI
-//! level lists, so a creature at level -1 is not updated ([`crate::ai::ai_level::updated`]). Then, in order: the idle-twitch
-//! and ambient timers; the effects' ageing; corpse decay; **if `Combatant` (+0xBD4) is 0**: `UpdatePerception`, and
-//! **if the statue byte (+0xC94) is 0**: the threat table, the approach timer, `CheckRoamDistance`, regeneration, the
-//! melee rings and the party's update; then, outside both, the heartbeat; then the commands' step.
+//! level lists, so a creature at level -1 is not updated ([`crate::ai::ai_level::updated`]). Then, in order: the
+//! idle-twitch and ambient timers; the effects' ageing; corpse decay; **if `Combatant` (+0xBD4) is 0**:
+//! `UpdatePerception`, and **if the statue byte (+0xC94) is 0**: the threat table, the approach timer,
+//! `CheckRoamDistance`, regeneration, the melee rings and the party's update; then, outside both, the heartbeat; then
+//! the commands' step.
 //!
 //! The creature's other per-frame function, vtable slot 0x160 (`CCCreature` 0x006BD4D0, which the address library names
-//! `RefreshIsInParty`), runs in the same frames: the throttle, then (outside the Combatant block) the in-party attribute
-//! (+0x4F8, from `CCParty::IsInParty`: [`crate::game::party::membership::in_party`]), the movement-sound state ([`movement_sound_gait`]),
-//! the animation events, the body tilt and look-at ([`crate::animation::tilt`], [`crate::animation::look_at`]), the corpse decay
-//! ([`crate::game::combat::decay`]), the melee rings' centres ([`crate::game::combat::melee_ring`]), and, for a Combatant of 0, the combat
-//! attribute (+0x508), the target (+0x518), the stats' cooldowns (`TickCooldowns`, properties.rs), the quickbar, the selection
-//! ring, the pool member's state ([`refresh_input_effect_groups`] is its controlled-creature part) and the hand items' stealth; and
-//! last the fade and the controller's extents. The attribute reads are the world's own state here; the rest are the host's.
+//! `RefreshIsInParty`), runs in the same frames: the throttle, then (outside the Combatant block) the in-party
+//! attribute (+0x4F8, from `CCParty::IsInParty`: [`crate::game::party::membership::in_party`]), the movement-sound
+//! state ([`movement_sound_gait`]), the animation events, the body tilt and look-at ([`crate::animation::tilt`],
+//! [`crate::animation::look_at`]), the corpse decay ([`crate::game::combat::decay`]), the melee rings' centres
+//! ([`crate::game::combat::melee_ring`]), and, for a Combatant of 0, the combat attribute (+0x508), the target
+//! (+0x518), the stats' cooldowns (`TickCooldowns`, properties.rs), the quickbar, the selection ring, the pool member's
+//! state ([`refresh_input_effect_groups`] is its controlled-creature part) and the hand items' stealth; and last the
+//! fade and the controller's extents. The attribute reads are the world's own state here; the rest are the host's.
 
 use crate::game::commands::Location;
 use crate::math::Vec3;
@@ -44,10 +46,11 @@ pub struct UpdateTimers {
     pub ambient_ms: f32,
     /// The party byte (+0xC95, [`party_byte`]), as the statue block last made it.
     pub party_byte: bool,
-    /// The hand items' stealth refresh is due (+0x7F8): set by `SetStealthEnabled`, cleared by [`refresh_hand_item_stealth`].
+    /// The hand items' stealth refresh is due (+0x7F8): set by `SetStealthEnabled`, cleared by
+    /// [`refresh_hand_item_stealth`].
     pub stealth_dirty: bool,
-    /// The effects-dirty byte (+0xC3D): set by `MarkEffectsDirty` (0x0069EB30) as the effect list changes and by `InitMembers` (so
-    /// a new creature starts with it set), cleared by [`refresh_pool_member_state`].
+    /// The effects-dirty byte (+0xC3D): set by `MarkEffectsDirty` (0x0069EB30) as the effect list changes and by
+    /// `InitMembers` (so a new creature starts with it set), cleared by [`refresh_pool_member_state`].
     pub effects_dirty: bool,
 }
 
@@ -65,8 +68,9 @@ impl Default for UpdateTimers {
     }
 }
 
-/// `CCCreature::MarkEffectsDirty` (0x0069EB30, the holder's slot 0x34): the creature's effects-dirty byte set, for the next
-/// [`refresh_pool_member_state`]. Nothing for an object that is no creature (a placeable's holder has no such byte here).
+/// `CCCreature::MarkEffectsDirty` (0x0069EB30, the holder's slot 0x34): the creature's effects-dirty byte set, for the
+/// next [`refresh_pool_member_state`]. Nothing for an object that is no creature (a placeable's holder has no such byte
+/// here).
 pub(crate) fn mark_effects_dirty(world: &mut World, holder: u32) {
     if let Some(o) = world.creature_mut(holder) {
         o.timers.effects_dirty = true;
@@ -78,8 +82,8 @@ const FLAG_QUICKBAR_LOCK_SHIFT: u32 = 8;
 /// The effects' flag bit it reads for the equipment lock (`SHR EAX, 0x9` at 0x006BBD84).
 const FLAG_EQUIPMENT_LOCK_SHIFT: u32 = 9;
 
-/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL at
-/// 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block
+/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), as the client update runs it (`RefreshIsInParty` 0x006BD4D0, CALL
+/// at 0x006BD6DC, in the Combatant block): [`refresh_pool_member_state`] for a creature that gets into that block
 /// ([`client_update_combatant_block`]).
 pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
     if client_update_combatant_block(world, id) {
@@ -87,17 +91,19 @@ pub fn refresh_pool_member_state_in_update(world: &mut World, data: Option<&dyn 
     }
 }
 
-/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), called by the client update ([`refresh_pool_member_state_in_update`])
-/// and, for each member, by the party's GUI pass (`CCParty::UpdateMemberGuiStats` 0x0062FD60, CALL at 0x0062FE2A, with no
-/// test of the creature's update): nothing unless the dirty byte (+0xC3D, tested at 0x006BBCE0) is set, which it clears (0x006BBCE6), a party
-/// exists (0x006BBD00) and the creature is in the party's pool (`IsInPartyPool` 0x006316F0, CALL 0x006BBD13). Then the quickbar lock of its stats is the effects' flag 8
-/// (`SetQuickbarLocked`, CALL 0x006BBD78), the creature's `CanChangeEquipment` (+0x5F4) is NOT flag 9 (`NOT AL` 0x006BBD87, the store
-/// at 0x006BBDA3), and the summon-link pair is set from a lone effect of type 0x3F1 (the count at 0x006BBE47 and 0x006BBE55, the stores
-/// to 0x006BBED3): with exactly one, `IsSummonedCreature` is 1 and the
-/// `SummonedCreatureID` -1 where its object 0 is not the creature, else 0 and its object 1; with none or several, 0 and -1.
-/// The paralysis and poison marks (+0x5D4, +0x5E4, `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar`
-/// are read from the effects where they are used, not kept; the controlled creature's input groups
-/// ([`refresh_input_effect_groups`]) are asked of the host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
+/// `CCCreature::RefreshPoolMemberState` (0x006BBCB0), called by the client update
+/// ([`refresh_pool_member_state_in_update`]) and, for each member, by the party's GUI pass
+/// (`CCParty::UpdateMemberGuiStats` 0x0062FD60, CALL at 0x0062FE2A, with no test of the creature's update): nothing
+/// unless the dirty byte (+0xC3D, tested at 0x006BBCE0) is set, which it clears (0x006BBCE6), a party exists
+/// (0x006BBD00) and the creature is in the party's pool (`IsInPartyPool` 0x006316F0, CALL 0x006BBD13). Then the
+/// quickbar lock of its stats is the effects' flag 8 (`SetQuickbarLocked`, CALL 0x006BBD78), the creature's
+/// `CanChangeEquipment` (+0x5F4) is NOT flag 9 (`NOT AL` 0x006BBD87, the store at 0x006BBDA3), and the summon-link pair
+/// is set from a lone effect of type 0x3F1 (the count at 0x006BBE47 and 0x006BBE55, the stores to 0x006BBED3): with
+/// exactly one, `IsSummonedCreature` is 1 and the `SummonedCreatureID` -1 where its object 0 is not the creature, else
+/// 0 and its object 1; with none or several, 0 and -1. The paralysis and poison marks (+0x5D4, +0x5E4,
+/// `HasParalyzeEffect`, `HasPoisonEffect`), the effect list's refresh and `RebuildBar` are read from the effects where
+/// they are used, not kept; the controlled creature's input groups ([`refresh_input_effect_groups`]) are asked of the
+/// host by [`crate::game::party::selection::take_input_group_refreshes`]. The flags are those of the effects alone
 /// (`GetEffectsFlags` 0x00A64740 adds the appearance's default word, bits 0 and 1).
 pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::world::game::Data>, id: u32) {
     let Some(o) = world.creature_mut(id) else { return };
@@ -110,7 +116,8 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
     // `GetEffectsFlags` (0x00A64740) starts from the holder's base flags, slot 0xC at 0x00A64749 (the appearance's
     // DefaultEffectFlags, read from the data), whatever its caller.
     let flags = crate::game::effects::queries::effects_flags(world, data, id);
-    // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with none) is this one.
+    // `RefreshInputEffectGroups` (0x0069F200), called at 0x006BBDCB..0x006BBDD0 where the controlled creature (-1 with
+    // none) is this one.
     if crate::game::party::selection::controlled(world.party_state()) == id {
         world.party_state_mut().selection.ask_input_group_refresh(id);
     }
@@ -118,7 +125,8 @@ pub fn refresh_pool_member_state(world: &mut World, data: Option<&dyn crate::wor
         bar.locked = flags >> FLAG_QUICKBAR_LOCK_SHIFT & 1 != 0;
     }
     let Some(effects) = world.effects(id) else { return };
-    // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no validity asked.
+    // The summon link is collected by its type alone (`CollectEffectsMatchingPattern` 0x00A64A80 with `TypeIs`): no
+    // validity asked.
     let summoned = crate::game::effects::holder::is_summoned_creature(effects.with_invalid(), id);
     let summoned_id = crate::game::effects::holder::summoned_creature_id(effects.with_invalid(), id);
     let Some(c) = world.creature_mut(id) else { return };
@@ -136,9 +144,10 @@ pub(crate) fn updates(world: &World, id: u32) -> bool {
         && !world.update_skipped(id)
 }
 
-/// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's, an item's or
-/// an area of effect's (`CCPlaceable::Update` 0x0074DA40, `CCTrigger::Update` 0x00798DB0, `CCItem::Update` 0x00752B40,
-/// `CCAreaOfEffectObject::Update` 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5 clear) and the pass has taken it (or none is made).
+/// Whether an object's update runs at all this frame: a creature's as [`updates`] says; a placeable's, a trigger's, an
+/// item's or an area of effect's (`CCPlaceable::Update` 0x0074DA40, `CCTrigger::Update` 0x00798DB0, `CCItem::Update`
+/// 0x00752B40, `CCAreaOfEffectObject::Update` 0x007E4AF0) when it is active (`World_Update` 0x0064B010 skips +0x2C5
+/// clear) and the pass has taken it (or none is made).
 pub(crate) fn object_updates(world: &World, id: u32) -> bool {
     match world.get(id) {
         Some(o) if o.kind == ObjectType::Creature => updates(world, id),
@@ -147,11 +156,12 @@ pub(crate) fn object_updates(world: &World, id: u32) -> bool {
     }
 }
 
-/// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into its
-/// `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes, the
-/// cooldowns, the quickbar, the selection ring, the pool member's state and the hand items' stealth. That is the creature's
-/// Combatant alone: the client pass is `ClientAIMaster`'s, over its id list ([`crate::world::objects::scene::client_listed`]), not
-/// `CCCreature::Update`'s, so none of [`updates`]' tests (the AI level list, active, the slice's budget, a hold) applies.
+/// Whether the client update (slot 0x160, `CCCreature::RefreshIsInParty` 0x006BD4D0), once past its throttle, gets into
+/// its `Combatant` (+0xBD4) = 0 block (`CMP [ESI+0xBD4], 0` / `JNZ` at 0x006BD600): the combat and target attributes,
+/// the cooldowns, the quickbar, the selection ring, the pool member's state and the hand items' stealth. That is the
+/// creature's Combatant alone: the client pass is `ClientAIMaster`'s, over its id list
+/// ([`crate::world::objects::scene::client_listed`]), not `CCCreature::Update`'s, so none of [`updates`]' tests (the AI
+/// level list, active, the slice's budget, a hold) applies.
 pub fn client_update_combatant_block(world: &World, id: u32) -> bool {
     world.creature(id).is_some_and(|o| o.profile.combatant == 0)
 }
@@ -162,18 +172,18 @@ pub(crate) fn raise(world: &mut World, creature: u32, event: EventData) {
     world.add_event_delta_time_by(creature, creature, 0, 0, event, None);
 }
 
-/// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its update
-/// (0x006BE7BF-0x006BE7E8) to its in-party attribute (+0x4F8, `CCParty::IsInParty`) or `CCParty::IsNonPartyFollower`
-/// (0x00631870), and kept between: a statue, a non-combatant or a creature whose update has not run keeps the last.
-/// Its readers are the push aside (`CanBePushedAside` 0x006A8D10), a UseAbility's end (0x00746BA0) and the property
-/// visual's stealth test (`CCItem::ApplyPropertyVfx` 0x00758FD0), among others.
+/// The creature's byte +0xC95 (`CCCreature::GetPartyFlag`, `InPartyByte` 0x0069F140): set in the statue block of its
+/// update (0x006BE7BF-0x006BE7E8) to its in-party attribute (+0x4F8, `CCParty::IsInParty`) or
+/// `CCParty::IsNonPartyFollower` (0x00631870), and kept between: a statue, a non-combatant or a creature whose update
+/// has not run keeps the last. Its readers are the push aside (`CanBePushedAside` 0x006A8D10), a UseAbility's end
+/// (0x00746BA0) and the property visual's stealth test (`CCItem::ApplyPropertyVfx` 0x00758FD0), among others.
 pub fn party_byte(world: &World, id: u32) -> bool {
     world.creature(id).is_some_and(|o| o.timers.party_byte)
 }
 
 /// The head of the statue block for one creature, at its turn (`CCCreature::Update` 0x006BE4B0), which its
-/// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute) `JNZ`
-/// or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
+/// `crate::world_update::Turn` runs: the party byte refreshed ([`party_byte`]). 0x006BE7BC (the in-party attribute)
+/// `JNZ` or 0x006BE7D4 `CALL CCParty::IsNonPartyFollower` set 0x006BE7E8 `MOV byte [ESI+0xC95], AL`.
 pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     let on = crate::game::party::membership::in_party(world, id)
         || crate::game::party::membership::is_non_party_follower(world, id);
@@ -182,11 +192,11 @@ pub(crate) fn refresh_party_byte(world: &mut World, id: u32) {
     }
 }
 
-/// `CheckRoamDistance` (0x006A2D30, in the statue block after the threat table and the approach timer) for one creature at
-/// its turn: with a radius (+0xCE0) other than 0, its timer counts the update's milliseconds; once past 2,000 ms the 3-D
-/// distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears, beyond it
-/// and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before it counts the
-/// update. `ms` is the frame's, which a world with no pass gives. Run where the turn's statue block runs.
+/// `CheckRoamDistance` (0x006A2D30, in the statue block after the threat table and the approach timer) for one creature
+/// at its turn: with a radius (+0xCE0) other than 0, its timer counts the update's milliseconds; once past 2,000 ms the
+/// 3-D distance from the roam centre (+0xCD0) to the creature is compared with the radius, within it the flag clears,
+/// beyond it and with the flag clear ROAM_DIST_EXCEEDED (97) is queued and the flag set, and the timer is zeroed before
+/// it counts the update. `ms` is the frame's, which a world with no pass gives. Run where the turn's statue block runs.
 pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     // The creature's own update time (`ObjectTimer` +8): all the frames since its last update.
     let ms = world.update_ms(id, ms);
@@ -205,8 +215,8 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     let mut out = false;
     if t.roam_ms > ROAM_CHECK_MS {
         let d = centre.distance(at);
-        // Only a radius below the distance is beyond it (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`): an unordered compare
-        // (a NaN radius or distance) clears the flag as within does.
+        // Only a radius below the distance is beyond it (0x006A2DAE `FCOMPP` / `TEST AH,0x5` / `JP`): an unordered
+        // compare (a NaN radius or distance) clears the flag as within does.
         if radius.partial_cmp(&d) != Some(std::cmp::Ordering::Less) {
             t.roam_out = false;
         } else if !t.roam_out {
@@ -225,9 +235,9 @@ pub(crate) fn check_roam_distance(world: &mut World, id: u32, ms: f32) {
     }
 }
 
-/// The heartbeat of one creature's update (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the update's
-/// seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum as its float 0
-/// and the sum reset to 0. Run for every creature whose update runs (`crate::world_update::turn_of`).
+/// The heartbeat of one creature's update (outside both blocks, 0x006BE889): with an interval (+0xC98) above 0, the
+/// update's seconds are added to +0xC9C and, once strictly past the interval, HEARTBEAT2 (81) is queued with that sum
+/// as its float 0 and the sum reset to 0. Run for every creature whose update runs (`crate::world_update::turn_of`).
 pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     let ms = world.update_ms(id, ms);
     let Some(o) = world.creature_mut(id) else { return };
@@ -244,8 +254,8 @@ pub(crate) fn heartbeat(world: &mut World, id: u32, ms: f32) {
     }
 }
 
-/// The statue block's head and the heartbeat for every creature, in the pass's order so far (or by id with no pass): what a
-/// test of those two parts alone runs in place of the whole loop ([`crate::world_update`]).
+/// The statue block's head and the heartbeat for every creature, in the pass's order so far (or by id with no pass):
+/// what a test of those two parts alone runs in place of the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn raise_update_events(world: &mut World, ms: f32) {
     let order = if world.slice().has_pass() {
@@ -278,9 +288,10 @@ const AMBIENT_PERIOD_MS: f32 = 3000.0;
 /// 0x006BE647), 50 m.
 const AMBIENT_RANGE_SQUARED: f32 = 2500.0;
 
-/// `CCParty::FindMemberWithinRange2D` (0x00630120): the first creature of the active party, in its order (+0x234, the order
-/// they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or dead. A member
-/// id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is passed over.
+/// `CCParty::FindMemberWithinRange2D` (0x00630120): the first creature of the active party, in its order (+0x234, the
+/// order they joined), whose flat squared distance from `at` is strictly below `range_squared`; any area, alive or
+/// dead. A member id that is no creature (`CClientExoApp::GetCreatureById` 0x005D58C0 answers null, 0x0063018E) is
+/// passed over.
 pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Option<u32> {
     crate::game::party::membership::members(world).into_iter().find(|&m| {
         world.get(m).zip(world.place(m)).is_some_and(|(m, m_place)| {
@@ -295,9 +306,9 @@ pub fn member_within_range_2d(world: &World, at: Vec3, range_squared: f32) -> Op
     })
 }
 
-/// Whether the creature's update takes the ambient branch (0x006BE5A0-0x006BE6D7): not in the party (`CCParty::IsInParty`
-/// == 1) and its AMBIENT_SYSTEM_STATE local with ENABLED (0x01). Such a creature twitches from there, whatever its
-/// Combatant and statue bytes, and not from the statue block.
+/// Whether the creature's update takes the ambient branch (0x006BE5A0-0x006BE6D7): not in the party
+/// (`CCParty::IsInParty` == 1) and its AMBIENT_SYSTEM_STATE local with ENABLED (0x01). Such a creature twitches from
+/// there, whatever its Combatant and statue bytes, and not from the statue block.
 pub fn ambient_branch(world: &World, id: u32) -> bool {
     !crate::game::party::membership::in_party(world, id)
         && world
@@ -306,13 +317,14 @@ pub fn ambient_branch(world: &World, id: u32) -> bool {
             .is_some_and(|s| s & AMBIENT_ENABLED != 0)
 }
 
-/// The ambient branch of one creature's update (`CCCreature::Update` 0x006BE4B0, 0x006BE5A0-0x006BE6D7), at its turn: for a
-/// creature whose update runs and that takes the branch ([`ambient_branch`]), the update's milliseconds (`ObjectTimer` +8)
-/// are added to its clock (+0xC84); strictly past 3000 the clock is zeroed and, unless the state has RUNNING (0x40), the
-/// first member of the active party in its order within 50 m in x and y, strictly (`CCParty::FindMemberWithinRange2D`
-/// 0x00630120: any area, alive or dead), is looked for. With one, EVENT_TYPE_AMBIENT_CONTINUE (1026), creator and target the
-/// creature and object 0 that member, is run at once on the creature's script (`RunEventScript` 0x00698960), so the
-/// creatures after it in the pass see what it did. A creature that does not take the branch keeps its clock.
+/// The ambient branch of one creature's update (`CCCreature::Update` 0x006BE4B0, 0x006BE5A0-0x006BE6D7), at its turn:
+/// for a creature whose update runs and that takes the branch ([`ambient_branch`]), the update's milliseconds
+/// (`ObjectTimer` +8) are added to its clock (+0xC84); strictly past 3000 the clock is zeroed and, unless the state has
+/// RUNNING (0x40), the first member of the active party in its order within 50 m in x and y, strictly
+/// (`CCParty::FindMemberWithinRange2D` 0x00630120: any area, alive or dead), is looked for. With one,
+/// EVENT_TYPE_AMBIENT_CONTINUE (1026), creator and target the creature and object 0 that member, is run at once on the
+/// creature's script (`RunEventScript` 0x00698960), so the creatures after it in the pass see what it did. A creature
+/// that does not take the branch keeps its clock.
 pub fn ambient(
     world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,
@@ -321,8 +333,8 @@ pub fn ambient(
     frame_ms: f32,
     done: &mut crate::scripting::events::Dispatched,
 ) {
-    // Run where the turn's ambient flag is set ([`crate::world_update::Turn::ambient`]: 0x006BE5C2 `JNZ 0x006BE6D7`, in the
-    // party; 0x006BE5EC `TEST CL, 0x1; SETG AL` ... `JZ 0x006BE6D7`, the state's ENABLED bit).
+    // Run where the turn's ambient flag is set ([`crate::world_update::Turn::ambient`]: 0x006BE5C2 `JNZ 0x006BE6D7`, in
+    // the party; 0x006BE5EC `TEST CL, 0x1; SETG AL` ... `JZ 0x006BE6D7`, the state's ENABLED bit).
     let ms = world.update_ms(id, frame_ms);
     let Some(at) = world.place(id).map(|p| p.position) else {
         return;
@@ -331,7 +343,8 @@ pub fn ambient(
     let state = s.locals.ints.get("AMBIENT_SYSTEM_STATE").copied().unwrap_or(0);
     let Some(c) = world.creature_mut(id) else { return };
     // 0x006BE5FE-0x006BE610: +0xC84 += the ObjectTimer ms; 0x006BE616 `FCOMP [0x00B106AC]; TEST AH, 0x41; JNZ` past it
-    // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends none).
+    // only strictly; 0x006BE62A-0x006BE62C zeroed; 0x006BE627 `TEST CL, 0x40` ... 0x006BE632 `JNZ` (RUNNING sends
+    // none).
     c.timers.ambient_ms += ms;
     if c.timers.ambient_ms <= AMBIENT_PERIOD_MS {
         return;
@@ -350,14 +363,16 @@ pub fn ambient(
     crate::scripting::events::run_event_now(world, scripts, data, done, id, event);
 }
 
-/// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures [`crate::game::party::selection::take_input_group_refreshes`] gives
-/// (`RefreshPoolMemberState` 0x006BBCB0 for the controlled creature whose effects changed, `CCParty::SetSelection`
-/// 0x006368F0 for the creature selected): `Effect_DisableInput` and `Effect_DisableMovement` are popped from the input
-/// modes (`Pop` 0x0088F8B0 at 0x0069F24A and 0x0069F281), whatever the creature, then, by the creature's effects' flags
-/// (`GetEffectsFlags` 0x00A64740 at 0x0069F296, [`crate::game::effects::queries::effects_flags`]), `Effect_DisableInput` is pushed for
-/// [`crate::game::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push` 0x00890D40 at
-/// 0x0069F2C3) and `Effect_DisableMovement` for [`crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at
-/// 0x0069F2D5, the push at 0x0069F2FC). The host's modes are handed in.
+/// `CCCreature::RefreshInputEffectGroups` (0x0069F200), run on the creatures
+/// [`crate::game::party::selection::take_input_group_refreshes`] gives (`RefreshPoolMemberState` 0x006BBCB0 for the
+/// controlled creature whose effects changed, `CCParty::SetSelection` 0x006368F0 for the creature selected):
+/// `Effect_DisableInput` and `Effect_DisableMovement` are popped from the input modes (`Pop` 0x0088F8B0 at 0x0069F24A
+/// and 0x0069F281), whatever the creature, then, by the creature's effects' flags (`GetEffectsFlags` 0x00A64740 at
+/// 0x0069F296, [`crate::game::effects::queries::effects_flags`]), `Effect_DisableInput` is pushed for
+/// [`crate::game::effects::FLAG_DISABLE_INPUT`] (the low byte's sign bit, `TEST BL, BL; JNS` at 0x0069F29D; `Push`
+/// 0x00890D40 at 0x0069F2C3) and `Effect_DisableMovement` for
+/// [`crate::game::combat::attack::swing::FLAG_MOVEMENT_DISABLED`] (`TEST BL, 0x1` at 0x0069F2D5, the push at
+/// 0x0069F2FC). The host's modes are handed in.
 pub fn refresh_input_effect_groups(
     world: &World,
     data: Option<&dyn crate::world::game::Data>,
@@ -383,9 +398,9 @@ const RUSTLE_STEP: f64 = 0.004;
 /// The double 0.8 at 0x00B0F830 added to it (`FADD` at 0x006A567C).
 const RUSTLE_BASE: f64 = 0.8;
 
-/// A creature's vegetation rustle state (`CCCreature::UpdateVegetationSound` 0x006A5510): where it last rustled (+0x9F0) and the
-/// squared distance past which it rustles again (+0xA00). The creature's member initialiser begins them at
-/// the origin and 1.0, so the first step in vegetation far from the origin rustles.
+/// A creature's vegetation rustle state (`CCCreature::UpdateVegetationSound` 0x006A5510): where it last rustled
+/// (+0x9F0) and the squared distance past which it rustles again (+0xA00). The creature's member initialiser begins
+/// them at the origin and 1.0, so the first step in vegetation far from the origin rustles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rustle {
     pub last: Vec3,
@@ -402,33 +417,34 @@ impl Default for Rustle {
 }
 
 impl Rustle {
-    /// Whether a call of 0x006A5510 for a creature at `position` over ground whose vegetation row is `row` (the high nibble of the
-    /// ground's byte, +0xB6C) goes on to look a sound up (and, once `Audio::ShouldPlayMovementSound` (0x006A5557) lets it, to
-    /// [`Self::rustled`]).
-    /// - The squared 3-D distance from the last rustle (0x006A55C9) must be above the threshold: not the path walked, nor
-    ///   the horizontal distance alone, so a climb counts and a creature going to and fro rustles nowhere.
-    /// - A row of 0 or less (0x006A55DA) ends the call with the place and the threshold as they were: on bare ground the
-    ///   next step asks again, and the first one in vegetation rustles.
+    /// Whether a call of 0x006A5510 for a creature at `position` over ground whose vegetation row is `row` (the high
+    /// nibble of the ground's byte, +0xB6C) goes on to look a sound up (and, once `Audio::ShouldPlayMovementSound`
+    /// (0x006A5557) lets it, to [`Self::rustled`]).
+    /// - The squared 3-D distance from the last rustle (0x006A55C9) must be above the threshold: not the path walked,
+    ///   nor the horizontal distance alone, so a climb counts and a creature going to and fro rustles nowhere.
+    /// - A row of 0 or less (0x006A55DA) ends the call with the place and the threshold as they were: on bare ground
+    ///   the next step asks again, and the first one in vegetation rustles.
     pub fn due(&self, position: Vec3, row: i32) -> bool {
         let squared = position.distance_squared(self.last); // 0x006A55C9
         squared > self.threshold && row > 0
     }
 
-    /// The end of a call that went on (0x006A5655), whether the table had a sound for the row or not: the place stored and the
-    /// threshold drawn from the C runtime's `rand() % 100` (`draw`, the CRT stream, `crt_rand`) as `0.8 + 0.004 * n`.
+    /// The end of a call that went on (0x006A5655), whether the table had a sound for the row or not: the place stored
+    /// and the threshold drawn from the C runtime's `rand() % 100` (`draw`, the CRT stream, `crt_rand`) as `0.8 +
+    /// 0.004 * n`.
     pub fn rustled(&mut self, position: Vec3, draw: u32) {
         self.last = position;
         self.threshold = (f64::from(draw % RUSTLE_DRAWS) * RUSTLE_STEP + RUSTLE_BASE) as f32;
     }
 }
 
-/// `CCCreature::UpdateVegetationSound` (0x006A5510) for a creature at `position` (its own place: both callers pass none,
-/// 0x006A557D) over ground whose vegetation row is `row` (`GetVegetationSoundRow` 0x006A05A0, the high nibble of +0xB6C).
-/// It needs `Audio::ShouldPlayMovementSound` (0x006A554D, `allowed`), then the squared distance past the threshold and a
-/// row above 0 ([`Rustle::due`]). Then it looks the row up in
-/// sound_vegetation_type under the creature's sound size (`sound`, the table's slot 0x20 at 0x006A5629) and renews the place
-/// and the threshold whether or not a sound was found (0x006A5649, one `rand()` of `random`'s C runtime stream). The answer is
-/// the event to play at `position` (`ForScript_PlaySound(name, &position, 0, 0)` 0x006A5644), none for no sound.
+/// `CCCreature::UpdateVegetationSound` (0x006A5510) for a creature at `position` (its own place: both callers pass
+/// none, 0x006A557D) over ground whose vegetation row is `row` (`GetVegetationSoundRow` 0x006A05A0, the high nibble
+/// of +0xB6C). It needs `Audio::ShouldPlayMovementSound` (0x006A554D, `allowed`), then the squared distance past the
+/// threshold and a row above 0 ([`Rustle::due`]). Then it looks the row up in sound_vegetation_type under the
+/// creature's sound size (`sound`, the table's slot 0x20 at 0x006A5629) and renews the place and the threshold whether
+/// or not a sound was found (0x006A5649, one `rand()` of `random`'s C runtime stream). The answer is the event to play
+/// at `position` (`ForScript_PlaySound(name, &position, 0, 0)` 0x006A5644), none for no sound.
 pub fn update_vegetation_sound(
     rustle: &mut Rustle,
     position: Vec3,
@@ -445,20 +461,21 @@ pub fn update_vegetation_sound(
     path
 }
 
-/// The model level `Audio::ShouldPlayMovementSound` (0x007C4A80) quiets a medium or small creature at (`CMP EAX, 0x3` at
-/// 0x007C4AA3): the farthest of the four.
+/// The model level `Audio::ShouldPlayMovementSound` (0x007C4A80) quiets a medium or small creature at (`CMP EAX, 0x3`
+/// at 0x007C4AA3): the farthest of the four.
 pub const MOVEMENT_SOUND_QUIET_LEVEL: i32 = 3;
 
-/// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80, called by
-/// `BuildMovementSoundKey` 0x0069E818, `UpdateVegetationSound` 0x006A554D and `BuildFootDownSoundKey` 0x006AAADD): never
-/// refused for a creature whose `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes 0x0D0ED12A and 0xCE0A5368,
-/// DAOLib dev/AUDIO.md 8.3), nor for one whose `model_level` is not [`MOVEMENT_SOUND_QUIET_LEVEL`]: what its slot 0x64 on its
-/// +0x70 interface answers (`CCObject::GetModelLodLevel` 0x00695DE0, [`crate::world::World::get_model_lod_level`]: the model's +0x150,
-/// -1 for no model). At that level such a creature is heard only in a conversation or a cutscene (`GetGameMode` 0x005D5E70
-/// answering 4 or 5; its -1 for no mode object is neither): the party's own footsteps are not played from the far lod of an
-/// explore frame.
+/// Whether a creature's footsteps, foley and vegetation sounds play (`Audio::ShouldPlayMovementSound` 0x007C4A80,
+/// called by `BuildMovementSoundKey` 0x0069E818, `UpdateVegetationSound` 0x006A554D and `BuildFootDownSoundKey`
+/// 0x006AAADD): never refused for a creature whose `Sound_Monster_Size` (+0x934) is not Medium or Small (the hashes
+/// 0x0D0ED12A and 0xCE0A5368, DAOLib dev/AUDIO.md 8.3), nor for one whose `model_level` is not
+/// [`MOVEMENT_SOUND_QUIET_LEVEL`]: what its slot 0x64 on its +0x70 interface answers (`CCObject::GetModelLodLevel`
+/// 0x00695DE0, [`crate::world::World::get_model_lod_level`]: the model's +0x150, -1 for no model). At that level such a
+/// creature is heard only in a conversation or a cutscene (`GetGameMode` 0x005D5E70 answering 4 or 5; its -1 for no
+/// mode object is neither): the party's own footsteps are not played from the far lod of an explore frame.
 ///
-/// Left: the null `g_clientExoApp` (0x00C327EC, `JZ` at 0x007C4AB0), which answers false; the app exists for the whole of play.
+/// Left: the null `g_clientExoApp` (0x00C327EC, `JZ` at 0x007C4AB0), which answers false; the app exists for the whole
+/// of play.
 pub fn should_play_movement_sound(size: &str, model_level: i32, mode: crate::gui::GameMode) -> bool {
     let medium_or_small = size.eq_ignore_ascii_case("Medium") || size.eq_ignore_ascii_case("Small");
     if medium_or_small && model_level == MOVEMENT_SOUND_QUIET_LEVEL {
@@ -467,25 +484,27 @@ pub fn should_play_movement_sound(size: &str, model_level: i32, mode: crate::gui
     true
 }
 
-/// The appearance (apr_base row, the word at [+0x7B0]+0x58) whose controlled creature `BuildFootDownSoundKey` (0x006AAAA0)
-/// gives no footstep while its movement-sound gait is above 0 (`CMP AX, 0xC` at 0x006AAB02).
+/// The appearance (apr_base row, the word at [+0x7B0]+0x58) whose controlled creature `BuildFootDownSoundKey`
+/// (0x006AAAA0) gives no footstep while its movement-sound gait is above 0 (`CMP AX, 0xC` at 0x006AAB02).
 pub const FOOT_DOWN_SILENT_APPEARANCE: i32 = 12;
 
-/// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0), after `ShouldPlayMovementSound` agreed: whether it builds the footstep key: it does not for the controlled creature (`IsControlled` 0x006A7D30, `JZ` 0x006AAAF6) of appearance 12 (`JNZ`
-/// 0x006AAB06) whose gait (+0x954) is above 0 (`JNP` 0x006AAB15, taken for 0 < gait; a NaN gait builds the key).
+/// `CCCreature::BuildFootDownSoundKey` (0x006AAAA0), after `ShouldPlayMovementSound` agreed: whether it builds the
+/// footstep key: it does not for the controlled creature (`IsControlled` 0x006A7D30, `JZ` 0x006AAAF6) of appearance 12
+/// (`JNZ` 0x006AAB06) whose gait (+0x954) is above 0 (`JNP` 0x006AAB15, taken for 0 < gait; a NaN gait builds the key).
 pub fn build_foot_down_sound_key(controlled: bool, appearance: i32, gait: f32) -> bool {
     !(controlled && appearance == FOOT_DOWN_SILENT_APPEARANCE && gait > 0.0)
 }
 
-/// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after `UpdateSoundEmitters`): by the
-/// mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down by the frame's seconds to 0 for states
-/// 1 and 4, and builds up by them to 1 for state 2; any other state leaves it. The footstep key (`BuildFootDownSoundKey`
-/// 0x006AAAA0) plays none for the controlled creature of appearance 12 while it is above 0. The states are `MovementController::SetState`'s
-/// (0x00A63800): 0 idle, 1 walk, 2 run, 3 stopping, 4 turning in place; `SetMoving` 0x00A639C0 takes its argument as the run
-/// flag, nonzero to state 2 and zero to state 1 (its callers 0x007A8C20 and 0x007A9130 pass the command's flag).
-/// The bounds are the exe's compares, not a clamp: the run-down takes 0 only for `sum < 0` and keeps the sum otherwise, a NaN
-/// too (`TEST AH, 0x41` / `JNZ` at 0x006AD93B, taken for C0 or C3, which an unordered compare sets); the build-up takes 1
-/// only for `1 < sum` and keeps the sum otherwise, a NaN too (`TEST AH, 0x5` / `JNP` at 0x006AD976, taken for C0 alone).
+/// The movement-sound state's gait, +0x954 (`CCCreature::UpdateMovementSoundState` 0x006AD8F0, after
+/// `UpdateSoundEmitters`): by the mover's state byte (+0xB20, copied to +0x958) it is 0 for states 0 and 3, runs down
+/// by the frame's seconds to 0 for states 1 and 4, and builds up by them to 1 for state 2; any other state leaves it.
+/// The footstep key (`BuildFootDownSoundKey` 0x006AAAA0) plays none for the controlled creature of appearance 12 while
+/// it is above 0. The states are `MovementController::SetState`'s (0x00A63800): 0 idle, 1 walk, 2 run, 3 stopping, 4
+/// turning in place; `SetMoving` 0x00A639C0 takes its argument as the run flag, nonzero to state 2 and zero to state 1
+/// (its callers 0x007A8C20 and 0x007A9130 pass the command's flag). The bounds are the exe's compares, not a clamp: the
+/// run-down takes 0 only for `sum < 0` and keeps the sum otherwise, a NaN too (`TEST AH, 0x41` / `JNZ` at 0x006AD93B,
+/// taken for C0 or C3, which an unordered compare sets); the build-up takes 1 only for `1 < sum` and keeps the sum
+/// otherwise, a NaN too (`TEST AH, 0x5` / `JNP` at 0x006AD976, taken for C0 alone).
 pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
     match state {
         0 | 3 => 0.0,
@@ -504,13 +523,13 @@ pub fn movement_sound_gait(state: u8, gait: f32, dt: f32) -> f32 {
 /// ambient_anim_patterns' number among the m2da tables (`PUSH 0xAA` at 0x006A2748).
 const TABLE_AMBIENT: i32 = 170;
 
-/// `CCCreature::ChooseAmbientIdle` (0x006A26D0), run at the end of a creature's instance being read (`ReadFields` 0x006C06F0, at
-/// 0x006C0BB1, after `ApplySpawnDead` and only for the template's own pass, flag 2): a creature whose AMBIENT_SYSTEM_STATE
-/// local has both ENABLED and SPAWNSTART stands in the first pose of its AMBIENT_ANIM_PATTERN, the row
-/// ambient_anim_patterns (table 170) gives as `Action0`, as its idle: the row (truncated to an int, 0 or more) followed along
-/// TransitionTo to the first looping row, five steps at most, as `CCObject::SetNextAnimation` is then given it, unless that is 0.
-/// The pattern must be above 0. Answers the row to set, none where the creature does not. `loops` is
-/// `CCObject::IsAnimationLooping` for the creature; `transition_to` is anim_base's TransitionTo.
+/// `CCCreature::ChooseAmbientIdle` (0x006A26D0), run at the end of a creature's instance being read (`ReadFields`
+/// 0x006C06F0, at 0x006C0BB1, after `ApplySpawnDead` and only for the template's own pass, flag 2): a creature whose
+/// AMBIENT_SYSTEM_STATE local has both ENABLED and SPAWNSTART stands in the first pose of its AMBIENT_ANIM_PATTERN, the
+/// row ambient_anim_patterns (table 170) gives as `Action0`, as its idle: the row (truncated to an int, 0 or more)
+/// followed along TransitionTo to the first looping row, five steps at most, as `CCObject::SetNextAnimation` is then
+/// given it, unless that is 0. The pattern must be above 0. Answers the row to set, none where the creature does not.
+/// `loops` is `CCObject::IsAnimationLooping` for the creature; `transition_to` is anim_base's TransitionTo.
 pub fn ambient_idle_row(
     world: &World,
     data: &dyn crate::world::game::Data,
@@ -542,28 +561,28 @@ pub fn ambient_idle_row(
 }
 
 /// `CCCreature::RefreshHandItemStealth` (0x006BC420) for one creature, as the client update runs it (`RefreshIsInParty`
-/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute, [`client_update_combatant_block`]):
-/// see `crate::game::effects::refresh_hand_item_stealth`.
+/// 0x006BD4D0, the CALL at 0x006BD6E3, in the Combatant block after the in-party attribute,
+/// [`client_update_combatant_block`]): see `crate::game::effects::refresh_hand_item_stealth`.
 pub fn refresh_hand_item_stealth(world: &mut World, id: u32) {
     if client_update_combatant_block(world, id) {
         world.with_installed_tables(|f| crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, id));
     }
 }
 
-/// Property 15, the level: element 15 of the interface's attributes, which `GetLevel` (0x00630460) and the party's tracking
-/// read.
+/// Property 15, the level: element 15 of the interface's attributes, which `GetLevel` (0x00630460) and the party's
+/// tracking read.
 pub const LEVEL: i32 = 15;
 
 /// The rest of a creature's per-frame update once its throttle lets it run and it has moved (`CCCreature::AIUpdate`
 /// 0x006BD4D0, from 0x006BD591), in the exe's order: its shown-in-room flag made again from its room's darkness
-/// (0x006BD591-0x006BD5D0; the host gives `darkness`, none for a creature in no room); its melee rings' centres made again
-/// from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5F4); and, for a combatant (+0xBD4 = 0), the
-/// interface's copy of its level ([`refresh_shown_level`], `RefreshCreatureAttributes` at 0x006BD6D5), its pool member's
-/// state (0x006BD6DC) and its hand items' stealth (0x006BD6E3). The combatant block's other parts are the interface's (its
-/// IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass (the cooldowns' tick).
-/// Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents` 0x006B11D0 at 0x006BD6F3,
-/// [`crate::world::placement::update_controller_extents`]; the fade before it, `ApplyFade`, is the host's).
-/// Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
+/// (0x006BD591-0x006BD5D0; the host gives `darkness`, none for a creature in no room); its melee rings' centres made
+/// again from where it stands (`UpdateMeleeRingCentre` over every ring, 0x006BD5F4); and, for a combatant (+0xBD4 = 0),
+/// the interface's copy of its level ([`refresh_shown_level`], `RefreshCreatureAttributes` at 0x006BD6D5), its pool
+/// member's state (0x006BD6DC) and its hand items' stealth (0x006BD6E3). The combatant block's other parts are the
+/// interface's (its IsDead and CombatTarget attributes, the quickbar, the selection ring) or run in their own pass (the
+/// cooldowns' tick). Last, its controller's capsule is grown toward its own extents (`UpdateControllerExtents`
+/// 0x006B11D0 at 0x006BD6F3, [`crate::world::placement::update_controller_extents`]; the fade before it, `ApplyFade`,
+/// is the host's). Whether its shown-in-room flag turned on, which wakes its throttle (`SetShownInRoom` 0x006A0EA0).
 pub fn client_update(
     world: &mut World,
     data: Option<&dyn crate::world::game::Data>,
@@ -585,8 +604,9 @@ pub fn client_update(
     woke
 }
 
-/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for the one element a rule reads: the level's Total (element
-/// 15, its +0x78) made property 15's total. The interface's other copies are read from the properties themselves.
+/// `CCCreatureStats::RefreshCreatureAttributes` (0x0071E300) for the one element a rule reads: the level's Total
+/// (element 15, its +0x78) made property 15's total. The interface's other copies are read from the properties
+/// themselves.
 pub fn refresh_shown_level(world: &mut World, id: u32) {
     let level = world.property(id, LEVEL, crate::world::properties::TOTAL);
     if let Some(o) = world.creature_mut(id) {
