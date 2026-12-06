@@ -180,7 +180,7 @@ fn main() -> AppExit {
 
 /// The game's app: the start's files read (a save asked for, the install, the area, the materials, the talk tables,
 /// the script world), then the engine's plugins and the game's, the level's resources and the start's own, in that
-/// order. An error is what the start could not read.
+/// order. An error names what the start failed on.
 fn build_app() -> Result<App, String> {
     let start = Start::from_env();
     // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
@@ -282,7 +282,7 @@ fn build_app() -> Result<App, String> {
 /// PARAGON_GUI).
 struct Start {
     /// PARAGON_GUI: the interface's movies named, where it is set.
-    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    #[cfg(feature = "gui")]
     gui_named: Option<String>,
     /// The game starts at its start menu.
     start_menu: bool,
@@ -307,6 +307,7 @@ impl Start {
                 .as_deref()
                 .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
         Self {
+            #[cfg(feature = "gui")]
             gui_named,
             start_menu,
             front_end,

@@ -2135,7 +2135,7 @@ fn creature_get_height_0x006a1a30_one_or_no_appearance_answers_the_head() {
 #[test]
 fn update_target_height_0x007eea70_asks_the_appearance_off_the_follow_list_else_the_head() {
     let no_head = || -> Option<f32> { panic!("the head is not looked at") };
-    let no_row = || -> f32 { panic!("the row is not read") };
+    let no_row = || -> f32 { panic!("GetHeight answers here without the row") };
     assert_eq!(followed_height(false, 4, Some(1.55), no_row, no_head), 1.55, "sized");
     assert_eq!(followed_height(false, 4, None, || 2.1, no_head), 2.1, "never sized");
     for (case, on_list, appearance) in [("on the list", true, 4), ("no appearance", false, 0)] {
