@@ -190,6 +190,13 @@ pub enum CameraTarget {
     /// camera's 0x0076D4A0; [`paragon_core::gui::mode_effects::enter_clears_pull_in`]): the pull-in cleared, whether or
     /// not a creature is followed.
     ClearPullIn,
+    /// `GameModeController::RequestCameraReset` (0x006949C0), from the movie mode's leave (0x006DBE20) and the cutscene
+    /// mode's: the explore controller's reset byte set and nothing else, whatever the mode and whether or not a creature
+    /// is followed; its next update in explore or combat resets the view behind the creature (`ResetBehind`
+    /// 0x00770FF0). The rig is left as it is, where [`Self::Entered`]'s placing starts the orbit and the look-at on it at
+    /// once: in a mode that places the rig itself (character creation's stage, #585) those turned the camera to the
+    /// hero every frame.
+    Reset,
 }
 
 /// A test of the roof cutoff the explore controller's update made (`UpdateRoofFade` 0x0076F5A0), sent in the order the

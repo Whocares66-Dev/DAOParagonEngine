@@ -61,8 +61,9 @@ pub struct ModeContext {
 
 /// What a mode change does outside the gate (the gate's own share is the switch's, in core), for each switch as it is
 /// published (crate::modes; the game's start is a switch from no mode): the fly camera's Enter (0x0076D4A0) and Leave
-/// (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene resets the explore camera
-/// (`RequestCameraReset` 0x006DBE46); the enters of the loading mode, character creation, the dialogue, the cutscene,
+/// (0x0076D560) set the scene camera's clip planes; leaving a movie or a cutscene asks the explore camera to reset
+/// (`RequestCameraReset` 0x006949C0, from 0x006DBE20 and the cutscene's leave: the controller's reset byte alone,
+/// [`crate::camera::CameraTarget::Reset`]); the enters of the loading mode, character creation, the dialogue, the cutscene,
 /// the death mode and the fly camera clear the camera's pull-in (`SetCollisionMode(0, true)` 0x006C2890, core's
 /// `enter_clears_pull_in`); a load of kind 3 entered from a dialogue or a cutscene re-targets the camera (0x006C59BB).
 /// Run in `StateTransition`, after the mode's enter hooks.
@@ -81,7 +82,7 @@ pub fn mode_changed(
             *clip = crate::camera::projection::SceneClip { near, far };
         }
         if previous.is_some_and(paragon_core::gui::mode_effects::leave_resets_camera) {
-            camera.write(crate::camera::CameraTarget::Entered);
+            camera.write(crate::camera::CameraTarget::Reset);
         }
         if enter_clears_pull_in(mode) {
             camera.write(crate::camera::CameraTarget::ClearPullIn);
@@ -224,10 +225,10 @@ mod tests {
         assert_eq!(switch(GameMode::Cutscene).1, [CameraTarget::ClearPullIn]);
         assert_eq!(
             switch(GameMode::Cutscene).1,
-            [CameraTarget::Entered, CameraTarget::ClearPullIn],
+            [CameraTarget::Reset, CameraTarget::ClearPullIn],
             "a forced re-entry leaves it and enters it again"
         );
-        assert_eq!(switch(GameMode::Explore).1, [CameraTarget::Entered]);
+        assert_eq!(switch(GameMode::Explore).1, [CameraTarget::Reset]);
     }
 
     /// Fixture: a training session's number.

@@ -132,11 +132,12 @@ pub(super) fn update_camera(
     mut waiting: Local<Vec<CameraTarget>>,
 ) {
     // What happened to the target waits for a creature to be followed; the pull-in's clear is the rig's alone
-    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and is made as
-    // it is read.
+    // (`CameraRig::SetCollisionMode(0, true)` 0x006C2890 from a mode's enter, which asks for no target) and the reset's
+    // request the controller's alone (`RequestCameraReset` 0x006949C0), each made as it is read.
     for &message in targets.read() {
         match message {
             CameraTarget::ClearPullIn => game.rig.set_collision_mode(CollisionMode::Off, true),
+            CameraTarget::Reset => game.controller.request_reset(),
             _ => waiting.push(message),
         }
     }
@@ -303,8 +304,8 @@ pub(super) fn update_camera(
                 CameraTarget::Switched { from } => game.controller.target_changed(target, Some(from.core())),
                 // `SnapToTarget` (0x0076FCE0), the centring messages'.
                 CameraTarget::Snap => game.controller.snap_to_target(target.place),
-                // Made as it was read, above: it never waits.
-                CameraTarget::ClearPullIn => {}
+                // Made as they were read, above: they never wait.
+                CameraTarget::ClearPullIn | CameraTarget::Reset => {}
                 // A creature is followed that none was (an area entered, a load): the load-time placing behind it
                 // (`GameModeLoading::Enter` 0x006C5950, `BeginFade` 0x006C60F0, `CCArea::ReadFromSave` 0x006882C0).
                 CameraTarget::Entered => {
@@ -534,6 +535,47 @@ mod tests {
         let rig = &app.world().resource::<GameCamera>().rig;
         assert_eq!(rig.collision_mode(), CollisionMode::Off);
         assert_eq!(rig.pull_in(), 0.0);
+    }
+
+    /// Leaving a cutscene or a movie only asks the explore controller for a reset (`RequestCameraReset` 0x006949C0 sets
+    /// the controller's reset byte and calls nothing on the rig): read in character creation's mode with a creature
+    /// followed, the rig shall keep the place and the orientation creation's stage gave it and shall gain neither an
+    /// orbit nor a look-at; the reset shall be made by the controller's first update back in explore (`ResetBehind`
+    /// 0x00770FF0, whose roof test is a reset's). [#585: the cut's leave placed the camera behind the hero instead,
+    /// and the look-at it started turned creation's camera to the hero every frame]
+    #[test]
+    fn request_camera_reset_0x006949c0_leaves_the_rig_alone_until_explore() {
+        let mut app = paused_app();
+        app.update();
+        app.world_mut()
+            .spawn((crate::movement::follow::Controlled, Transform::from_xyz(1.0, 2.0, 0.0)));
+        crate::modes::enter_for_test(app.world_mut(), GameMode::CharGen);
+        app.update();
+        // Creation's preset 0 as vanilla's rig holds it on the first page.
+        let (place, way) = (Vec3::new(-3.0638, -0.1690, 2.2891), Vec3::new(0.0, -0.9848, -0.1736));
+        app.world_mut().resource_mut::<GameCamera>().show_looking(
+            place.core(),
+            way.core(),
+            paragon_core::gui::paperdoll::FOV,
+        );
+        let shown = app.world().resource::<GameCamera>().rig.orientation;
+        app.world_mut().write_message(CameraTarget::Reset);
+        app.update();
+        let rig = &app.world().resource::<GameCamera>().rig;
+        assert!(!rig.has_orbit(), "the reset started an orbit");
+        assert!(!rig.has_look_at(), "the reset started a look-at");
+        assert_eq!(rig.orientation, shown);
+        assert_eq!(rig.place, [place.x, place.y, place.z, 0.0]);
+        app.world_mut().resource_mut::<Messages<RoofTest>>().clear();
+        crate::modes::enter_for_test(app.world_mut(), GameMode::Explore);
+        app.update();
+        assert!(
+            app.world_mut()
+                .resource_mut::<Messages<RoofTest>>()
+                .drain()
+                .any(|test| test.reset),
+            "the explore controller's update made no reset"
+        );
     }
 
     /// When a switch into a mode is published, the camera shall clear the rig's behaviours in that frame, a forced re-entry
