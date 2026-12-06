@@ -89,7 +89,7 @@ pub(crate) fn hooks(world: &mut World, mut was: Local<[bool; SCREENS.len()]>) {
         return;
     };
     let now: Vec<bool> = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         SCREENS.iter().map(|s| t.up(*s)).collect()
     };
     let (gone, came) = edges(&mut *was, &now);

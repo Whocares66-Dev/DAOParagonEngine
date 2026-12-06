@@ -77,7 +77,7 @@ pub(crate) fn pregame(
     mut music: MessageWriter<MusicCommand>,
     mut in_menu: Local<bool>,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let i = &*interface;
     if t.front_end == 2 && controller.mode() == GameMode::Pregame && !t.to_start_menu {
         info!(
@@ -134,7 +134,7 @@ pub(crate) fn show(
     mut music: MessageWriter<MusicCommand>,
     mut was_up: Local<bool>,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let up = t.up(Screen::Credits);
     if up == std::mem::replace(&mut *was_up, up) {
         return;
@@ -185,7 +185,7 @@ fn credit_message(
     tree: &SharedTree,
     entries: impl FnOnce() -> Vec<paragon_core::gui::mode_effects::CreditEntry>,
 ) -> bool {
-    tree.0.lock().unwrap().credit_message(message, entries)
+    tree.lock().credit_message(message, entries)
 }
 
 #[cfg(test)]
@@ -229,7 +229,7 @@ mod tests {
             fixture_entries
         ));
         {
-            let t = tree.0.lock().unwrap();
+            let t = tree.lock();
             assert_eq!(t.count("GameModePregame.CreditEntryNames"), FIXTURE_ENTRY_COUNT);
             assert_eq!(
                 t.get("GameModePregame.CreditEntryNames.1").as_deref(),
@@ -237,7 +237,7 @@ mod tests {
             );
         }
         assert!(credit_message("GameModePregame.ShowCredits 1", &tree, Vec::new));
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         assert_eq!(t.credits_name, FIXTURE_ADDIN_FILE);
         assert!(t.credits_chargen);
         assert!(t.up(Screen::Credits));
@@ -249,14 +249,14 @@ mod tests {
     fn show_credits_zero_names_the_base_file_and_an_unlisted_entry_shows_nothing() {
         let tree = SharedTree::default();
         assert!(credit_message("GameModePregame.ShowCredits 0", &tree, Vec::new));
-        assert!(!tree.0.lock().unwrap().up(Screen::Credits), "no list yet");
+        assert!(!tree.lock().up(Screen::Credits), "no list yet");
         credit_message("GameModePregame.RefreshCreditEntries", &tree, || {
             fixture_entries().into_iter().take(1).collect()
         });
         credit_message("GameModePregame.ShowCredits 1", &tree, Vec::new);
-        assert!(!tree.0.lock().unwrap().up(Screen::Credits), "entry 1 is not listed");
+        assert!(!tree.lock().up(Screen::Credits), "entry 1 is not listed");
         credit_message("GameModePregame.ShowCredits 0", &tree, Vec::new);
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         assert_eq!(t.credits_name, FIXTURE_BASE_FILE);
         assert!(!t.credits_chargen);
         assert!(t.up(Screen::Credits));

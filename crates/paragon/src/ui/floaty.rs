@@ -324,7 +324,7 @@ fn update(
     mut names: Local<Names>,
 ) {
     let (ready, stage, options, scene_up) = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         let on = |key: &str| t.options.get(&["GameOptions", key]).as_deref() != Some("0");
         let options = Choices {
             party_numbers: on("ShowPartyDamageNumbers"),
@@ -433,7 +433,7 @@ fn update(
     }
     let batch = layer.pass(time.delta_secs(), &FrameScene(&frame));
     if !batch.is_empty() {
-        tree.0.lock().unwrap().floaty.append(batch);
+        tree.lock().floaty.append(batch);
     }
 }
 

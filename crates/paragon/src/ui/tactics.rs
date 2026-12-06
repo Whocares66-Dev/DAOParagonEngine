@@ -41,7 +41,7 @@ pub(crate) fn message(
         return false;
     }
     let Some(creature) = ({
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         t.members.get(t.selected).map(|m| m.id)
     }) else {
         return false;
@@ -51,7 +51,7 @@ pub(crate) fn message(
         screen::message(f, creature, message, &mut display)
     });
     if handled {
-        refresh_view(&mut tree.0.lock().unwrap(), &*world);
+        refresh_view(&mut tree.lock(), &*world);
     }
     handled
 }

@@ -41,7 +41,7 @@ pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
 
 /// The store screen's show (`GUIStore::OnShow` 0x007296B0): its views made anew (core's `Tree::show_panel`).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().show_panel(cx.world, Screen::Store);
+    cx.tree.lock().show_panel(cx.world, Screen::Store);
     info!("gui: store {:?} opened", cx.world.interface().store);
 }
 
@@ -88,14 +88,14 @@ pub(crate) fn message(
             });
             // The purse as the movie reads it, before the send returns.
             let party = world.party();
-            tree.0.lock().unwrap().money = world.money(party);
+            tree.lock().money = world.money(party);
             match done {
                 Ok(copper) => info!("gui: {name} {item} x{count}: {copper} copper"),
                 Err(why) => {
                     info!("gui: {name} {item} x{count} refused: {why:?}");
                     // A purchase the backpack refused flashes the store's full overlay (`Store::BuyItem` 0x007ECF00).
                     if why == paragon_core::game::store::Refused::NoRoom && name == "Store.BuyItem" {
-                        tree.0.lock().unwrap().invokes.push(flash_full_overlay());
+                        tree.lock().invokes.push(flash_full_overlay());
                     }
                 }
             }
@@ -104,16 +104,16 @@ pub(crate) fn message(
         // tab's key as their filter (`FilteredGroupedItemView::SetFilterByKey`); the tree's one category stands for both.
         "GUIStore.SetItemListFilter" => {
             let key = n.first().copied().unwrap_or(0) as i32;
-            return handle_message_set_item_list_filter_message(&mut tree.0.lock().unwrap(), key);
+            return handle_message_set_item_list_filter_message(&mut tree.lock(), key);
         }
         // GUIStore's `SetBackpackSortMessage` handler (0x00729A70): the party's sort (`CCParty::SetBackpackSort` 0x00630380).
         "GUIStore.SetBackpackSort" | "GUIStore.SetSort" => {
             let sort = n.first().copied().unwrap_or(0) as i32;
-            return handle_message_set_backpack_sort_message(&mut tree.0.lock().unwrap(), world, sort);
+            return handle_message_set_backpack_sort_message(&mut tree.lock(), world, sort);
         }
         // The item split's box (the store's how-many, a stack's split): written under GUIPopupLayer by the movie that asked.
         "GUI.ShowItemSplitDialog" => {
-            return handle_message_show_item_split_dialog_message(&mut tree.0.lock().unwrap());
+            return handle_message_show_item_split_dialog_message(&mut tree.lock());
         }
         _ => return false,
     }

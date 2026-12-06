@@ -54,7 +54,7 @@ pub(crate) fn message(
     };
     // The item the token names, from the copy the movie read it in (its id there is the world's).
     let item = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         let parts: Vec<&str> = token.split('.').collect();
         item_at(&t, &parts)
             .filter(|(_, used)| *used == parts.len())
@@ -84,7 +84,7 @@ pub(crate) fn message(
         if done { "done" } else { "refused" }
     );
     if done {
-        view_changed(&mut tree.0.lock().unwrap(), message);
+        view_changed(&mut tree.lock(), message);
     }
     true
 }

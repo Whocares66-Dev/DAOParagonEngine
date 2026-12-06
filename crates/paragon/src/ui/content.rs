@@ -34,5 +34,5 @@ pub(crate) fn start(
         return;
     };
     info!("content manager: {} add-ins installed", records.len());
-    tree.0.lock().unwrap().content.update_installed_content_list(&records);
+    tree.lock().content.update_installed_content_list(&records);
 }

@@ -17,19 +17,19 @@ const CONTROLS_GROUP: i32 = 2;
 /// where the message is none of them.
 pub fn message(message: &str, tree: &SharedTree) -> bool {
     if let Some(remap) = paragon_core::input::bindings::RemapMessage::parse(message) {
-        tree.0.lock().unwrap().remap_messages.push(remap);
+        tree.lock().remap_messages.push(remap);
         return true;
     }
     let (name, args) = message.split_once(' ').unwrap_or((message, ""));
     match name {
         "ClientOptions.SetClientOptionMessage" => {
             if let Some((option, value)) = args.split_once(' ') {
-                tree.0.lock().unwrap().options.set(option, value);
+                tree.lock().options.set(option, value);
             }
             true
         }
         "ClientOptions.CommitOptions" => {
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             crate::ui::options::commit_options_message(&mut t.options);
             // `SaveToDragonAgeIni` saves each group (0x005E6B90), the Controls tab's with `SaveKeyBindings`.
             t.key_file_asks.push(paragon_core::gui::tree::KeyFileAsk::Save);
@@ -37,7 +37,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
         }
         "ClientOptions.RestoreDefaults" => {
             let group = args.trim().parse().unwrap_or(-1);
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             t.options.restore(group);
             // `RestoreTabDefaults` (0x005E5F40): the tab copied from the defaults (`CopyTabFrom`, which reads the key
             // bindings again for the Controls tab), then `ResetKeys` for it.
@@ -53,7 +53,7 @@ pub fn message(message: &str, tree: &SharedTree) -> bool {
 
 /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values taken as the backup that a close puts back.
 pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().options.backup();
+    cx.tree.lock().options.backup();
 }
 
 /// Every close (`Close` 0x0072EC00), however the screen went (its own Cancel and OK, where OK has committed and so changes nothing,
@@ -61,7 +61,7 @@ pub(crate) fn show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// takes effect with the next. (The exe re-applies the controls, audio and video groups at the close; Paragon acts on the volumes
 /// and the difficulty only.)
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    let mut t = cx.tree.0.lock().unwrap();
+    let mut t = cx.tree.lock();
     let changed = t.options.revert();
     // `RevertAll` (0x005E5F60) copies every group back (`CopyTabFrom` 0x005E49C0), the Controls tab's with
     // `LoadKeyBindings`: the keys as the file has them, so a remap not kept by OK is undone.
@@ -146,7 +146,7 @@ fn apply_options(frame: ApplyFrame) -> OptionsTold {
         mut windows,
         monitors,
     } = frame;
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if !t.options.loaded() {
         t.options = crate::ui::options::load();
     }
@@ -263,7 +263,7 @@ fn apply_display_change(window: &mut Window, change: DisplayChange, vsync: bool,
 /// (core's `Options::toggle_full_screen`, then `CommitOptionsMessage` sent at once, 0x00414ECD).
 pub fn alt_enter(keys: Res<ButtonInput<KeyCode>>, tree: Res<SharedTree>) {
     if alt_enter_released(&keys) {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         t.options.toggle_full_screen();
         info!(
             "Alt+Enter: full screen {}",
@@ -309,7 +309,7 @@ pub fn key_remap(
 ) {
     use paragon_core::gui::tree::KeyFileAsk;
     use paragon_core::input::tables::Action;
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     for message in std::mem::take(&mut t.remap_messages) {
         remap.handle(message);
     }

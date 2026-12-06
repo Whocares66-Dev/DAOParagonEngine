@@ -34,7 +34,7 @@ pub(crate) fn refresh(
     mut world_map: ResMut<paragon_core::world::worldmap::WorldMap>,
     talks: Res<crate::conversation::dialogue::talks::Talks>,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if !t.up(Screen::FadeMap) {
         t.fademap = None;
         return;

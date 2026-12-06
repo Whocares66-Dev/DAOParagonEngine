@@ -407,7 +407,7 @@ pub fn refresh(
     talks: &Talks,
     choose: Choose,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     t.saves.heroes = heroes(install, talks, None); // RefreshHeroes(0), CALL 0x006D074B in ResetForPregame
     match choose {
         Choose::Keep => {}
@@ -427,7 +427,7 @@ pub fn choose_hero_and_refresh_saves(
     install: &daolib_sys::Index,
     talks: &Talks,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let t = &mut *t;
     let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
     t.saves.choose_hero_and_refresh_saves(hero, |saves| {
@@ -465,7 +465,7 @@ fn handle_message_refresh_heroes_message(
     talks: &Talks,
 ) -> bool {
     let heroes = heroes(install, talks, None);
-    tree.0.lock().unwrap().handle_message_refresh_heroes_message(heroes)
+    tree.lock().handle_message_refresh_heroes_message(heroes)
 }
 
 /// `SaveLoadProxy::HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): the hero list made again for the import
@@ -479,7 +479,7 @@ fn handle_message_refresh_heroes_for_import_message(
     talks: &Talks,
 ) {
     let heroes = heroes(install, talks, Some(&world.module_lists().module_name));
-    heroes_for_import(&mut tree.0.lock().unwrap(), heroes);
+    heroes_for_import(&mut tree.lock(), heroes);
 }
 
 /// The tree after 0x006D08A0's `RefreshHeroes(1)`: the hero list replaced by `heroes`, ImportEnabled set to 0 where it is
@@ -556,7 +556,7 @@ pub fn message(
             let mode = n.first().copied().unwrap_or(0);
             // SetMode (0x006D1A50, `SaveView::set_mode`): modes 1 and 2 choose the hero and list again, mode 0 empties
             // the list, another does nothing.
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             let t = &mut *t;
             let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
             return t.saves.handle_message_set_save_load_mode_message(mode, hero, |saves| {
@@ -570,7 +570,7 @@ pub fn message(
             handle_message_refresh_heroes_for_import_message(tree, world, install, talks)
         }
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
-        "SaveLoad.SaveKeyFrame" => tree.0.lock().unwrap().saving_key_frame = true,
+        "SaveLoad.SaveKeyFrame" => tree.lock().saving_key_frame = true,
         // 0x006D1790: the hero chosen, then its saves listed again (the hero list is not made again).
         "SaveLoad.SelectHero" => {
             tree.0
@@ -586,7 +586,7 @@ pub fn message(
         // to `HandleMessage_ResumeGameMessage` 0x006D15E0), the latest save, not the quicksave slot.
         "SaveLoad.LoadGame" | "LoadGameMessage" => {
             let (slot, kind) = (n.first().copied().unwrap_or(-1), n.get(1).copied().unwrap_or(0));
-            let mode = tree.0.lock().unwrap().saves.mode;
+            let mode = tree.lock().saves.mode;
             let ask = paragon_core::save::ask::load_game_message(world, mode, slot, kind);
             job.click |= ask.click;
             if ask.choose_hero {
@@ -617,7 +617,7 @@ pub fn message(
         // handler's rules (0x006D1C60) are `saving::ask`'s.
         "SaveLoad.SaveGame" => {
             let slot = n.first().copied().unwrap_or(-1);
-            let t = tree.0.lock().unwrap();
+            let t = tree.lock();
             let text = t
                 .written
                 .get(paragon_core::gui::tree::Tree::SAVE_NAME)
@@ -650,7 +650,7 @@ pub fn message(
         // rule is `paragon_core::save::ask::resume_game`, given here the party's hero, the install's
         // listing of the chosen hero's saves (`RefreshSaves` 0x006D1160), the last game played and the file test.
         "SaveLoad.ResumeGame" => {
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             let t = &mut *t;
             let (class_id, hero) = (hero_class_id(t), playing_hero(t, world));
             let load = paragon_core::save::ask::resume_game(
@@ -740,7 +740,7 @@ pub fn run_jobs(world: &mut World) {
         close_screens(world);
         match crate::save::savegame::loading::start_over(world) {
             Ok(()) => {
-                let mut t = world.resource::<crate::ui::gui::SharedTree>().0.lock().unwrap();
+                let mut t = world.resource::<crate::ui::gui::SharedTree>().lock();
                 t.front_end = 0;
                 t.saves.hero.clear();
                 t.saves.hero_name = None;
@@ -883,7 +883,7 @@ pub fn into_game(world: &mut World) {
     close_screens(world);
     // Without the interface (PARAGON_GUI=off) there are no screens.
     if let Some(tree) = world.get_resource::<crate::ui::gui::SharedTree>() {
-        tree.0.lock().unwrap().front_end = 2;
+        tree.lock().front_end = 2;
     }
 }
 
@@ -893,7 +893,7 @@ pub fn into_game(world: &mut World) {
 /// and the open slot to -1 and empties the save list ([`paragon_core::gui::views::SaveView::gui_save_load_close`]). The proxy
 /// the exe reaches through its global (0x0072DFB5) is the tree's `saves`.
 pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().saves.gui_save_load_close();
+    cx.tree.lock().saves.gui_save_load_close();
 }
 
 /// The inventory's show (`GUIInventory::OnShow` 0x00731280): its backpack view made anew, so unfiltered (core's
@@ -913,7 +913,7 @@ pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         paragon_core::game::items::move_lone_off_hands(&mut f.game)
     });
-    inventory_let_go(&mut cx.tree.0.lock().unwrap(), cx.world);
+    inventory_let_go(&mut cx.tree.lock(), cx.world);
 }
 
 /// The end of the inventory's close (`GUIInventory::Close` 0x007318A4-0x007318ED): the screen's tab goes back to 0 (+0x1F4,
@@ -931,7 +931,7 @@ fn close_screens(world: &mut World) {
     if !rules::has_rules(world) {
         return;
     }
-    tree.0.lock().unwrap().close_screens(rules::rules_mut(world));
+    tree.lock().close_screens(rules::rules_mut(world));
 }
 
 /// An uncompressed 32-bit DDS of a picture, 320 wide (the size the screens show it at is about that).

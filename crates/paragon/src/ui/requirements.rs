@@ -54,7 +54,7 @@ pub(crate) fn ask_item_property_conditions(world: &mut World) {
         return;
     };
     let wanted: Vec<(u32, u32, i32)> = {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         if !t.any_screen() && t.container.is_none() {
             t.item_conditions.clear();
             return;

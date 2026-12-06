@@ -103,7 +103,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
     let made = crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
         recipes(f, cx.install, cx.talks)
     });
-    let mut t = cx.tree.0.lock().unwrap();
+    let mut t = cx.tree.lock();
     info!(
         "gui: crafting {} opened: {:?}",
         t.crafting.skill,
@@ -114,7 +114,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 
 /// The crafting screen's close (`GUICrafting::Close` 0x00727BF0): its recipes emptied, its Skill kept.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().close_panel(Screen::Crafting);
+    cx.tree.lock().close_panel(Screen::Crafting);
     info!("gui: crafting closed");
 }
 
@@ -143,7 +143,7 @@ pub(crate) fn message(
         "gui: craft {recipe} by {character}: {}",
         if made { "made" } else { "refused" }
     );
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if t.up(Screen::Crafting) {
         t.crafting.recipes = listed;
     }

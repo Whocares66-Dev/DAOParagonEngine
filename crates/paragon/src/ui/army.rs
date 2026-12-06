@@ -37,7 +37,7 @@ pub(crate) fn sync(
         let data = crate::scripting::install_data::InstallData::new(&install.0, None);
         plots.actions.load_army_infos_from_gda(&data);
     }
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     // What the movie wrote: NewActionSet once its intro has played, an action's Updated at a rollover.
     take_movie_writes(&mut t, &mut plots.actions);
     let view = ArmyView::of(&plots.actions);

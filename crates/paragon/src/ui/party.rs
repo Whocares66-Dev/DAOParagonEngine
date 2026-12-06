@@ -49,11 +49,11 @@ use paragon_core::gui::panels::party::PickerView;
 /// screen put up over the party as it stands by [`open_step`].
 pub(crate) fn open(tree: Res<SharedTree>, left: Option<Res<PreviousState<GameMode>>>) {
     if left.is_some_and(|left| *left.get() == GameMode::Gui) {
-        tree.0.lock().unwrap().pop_full_screens();
+        tree.lock().pop_full_screens();
     }
     // `GameModePartyPicker::Enter` (0x0076CF40): the cover scene 0x22 shown (`ShowScene`, slot 0x34, CALL at 0x0076D156) and the
     // mode opening (+0xA0 set); the entries are built when the update's wait for the cover ends ([`open_step`]).
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     paragon_core::gui::panels::party::gui_fade_to_black_loading_on_show(&mut t);
     t.picker_phase = paragon_core::gui::mode_effects::PartyPickerPhase::entered();
 }
@@ -73,7 +73,7 @@ pub(crate) fn open_step(world: &mut World) {
         return;
     };
     let delta = world.resource::<Time<Real>>().delta_secs();
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if !t.picker_phase.opening {
         return;
     }
@@ -110,7 +110,7 @@ pub(crate) fn open_step(world: &mut World) {
         built.entries.iter().map(|e| e.creature).collect::<Vec<_>>(),
         paragon_core::game_modes::screens::picker_offered(w, &order)
     );
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     t.full_screens.show_only(Screen::PartyPicker);
     t.picker = Some(PickerView {
         chosen: built.chosen,
@@ -201,7 +201,7 @@ pub(crate) fn pointer(
     let over_gui = gui.0 && !remote_click;
     gui.0 = true;
     if mouse.just_pressed(MouseButton::Left) || remote_click {
-        let mut t = tree.0.lock().unwrap();
+        let mut t = tree.lock();
         let status = t.picker_status;
         let phase = t.picker_phase;
         let picker = t.picker.as_mut().unwrap();
@@ -262,7 +262,7 @@ fn pointer_over(
         shapes,
         globals,
     } = read;
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     t.picker_status = w.interface().party_picker;
     // The update picks only while the picker is open (0x0076C720, core's `runs`): a closing one keeps the entry it had.
     let runs = t.picker_phase.runs();
@@ -376,7 +376,7 @@ pub(crate) mod scene {
 /// The picker's messages (paragon-core's `panels::party::message`). True where it was one.
 pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut paragon_core::world::World) -> bool {
     let mut log = Vec::new();
-    let taken = paragon_core::gui::panels::party::message(message, &mut tree.0.lock().unwrap(), world, &mut log);
+    let taken = paragon_core::gui::panels::party::message(message, &mut tree.lock(), world, &mut log);
     for line in log {
         info!("{line}");
     }
@@ -385,7 +385,7 @@ pub(crate) fn message(message: &str, tree: &SharedTree, world: &mut paragon_core
 
 /// The cover's message (paragon-core's `panels::party::fade_message`). True where it was one.
 pub(crate) fn fade_message(message: &str, tree: &SharedTree) -> bool {
-    paragon_core::gui::panels::party::fade_message(message, &mut tree.0.lock().unwrap())
+    paragon_core::gui::panels::party::fade_message(message, &mut tree.lock())
 }
 
 /// The update's closing step (`GameModePartyPicker::Update` 0x0076C720, [`paragon_core::gui::mode_effects::PartyPickerPhase::update`]): the mode
@@ -400,7 +400,7 @@ pub(crate) fn close_step(world: &mut World) {
         return;
     };
     let delta = world.resource::<Time<Real>>().delta_secs();
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if t.picker.is_none() || !t.picker_phase.closing {
         return;
     }
@@ -435,7 +435,7 @@ fn close(w: &mut paragon_core::world::World) {
 /// have no such gate, so the virtual clock is held for them while the picker is up (the ledger's row for 0x005C5E80). It is
 /// no pause of the game's: the exe's picker calls no `SetPaused`, so the world's flag is left as it is.
 pub(crate) fn hold(tree: Res<SharedTree>, holds: Option<ResMut<crate::frame::ClockHolds>>) {
-    let up = tree.0.lock().unwrap().picker.is_some();
+    let up = tree.lock().picker.is_some();
     if let Some(mut holds) = holds
         && holds.picker != up
     {
@@ -455,7 +455,7 @@ pub(crate) fn keys(world: &mut World) {
     ) else {
         return;
     };
-    if keys.just_pressed(KeyCode::Escape) && tree.0.lock().unwrap().picker.is_some() {
+    if keys.just_pressed(KeyCode::Escape) && tree.lock().picker.is_some() {
         message("ExitPartyPickerMessage", &tree, rules::rules_mut(world));
     }
 }
@@ -517,9 +517,9 @@ mod scene_tests {
             crate::ui::gui::add_mode_hooks(&mut app);
             app.update();
             let tree = app.world().resource::<SharedTree>().clone();
-            tree.0.lock().unwrap().full_screens.show_only(Screen::Inventory);
+            tree.lock().full_screens.show_only(Screen::Inventory);
             crate::modes::enter_for_test(app.world_mut(), GameMode::PartyPicker);
-            let t = tree.0.lock().unwrap();
+            let t = tree.lock();
             assert_eq!(!t.up(Screen::Inventory), popped, "from {from:?}");
             assert!(t.picker_phase.opening, "from {from:?}: the enter ran");
         }

@@ -26,7 +26,7 @@ use paragon_core::gui::full_screen::Screen;
 
 /// The board screen's show: the journal's board, as ShowChantersGUI built it (core's `Tree::show_panel`).
 pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().show_panel(cx.world, Screen::Chanters);
+    cx.tree.lock().show_panel(cx.world, Screen::Chanters);
     if let Some(board) = cx.world.chanter_board() {
         info!(
             "gui: chanter's board {} opened: {:?}",
@@ -43,7 +43,7 @@ pub(crate) fn on_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// The board screen's close: the board let go (the movie's FinishScene has asked for it already, unless the movie is not
 /// played).
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().close_panel(Screen::Chanters);
+    cx.tree.lock().close_panel(Screen::Chanters);
     paragon_core::scripting::delivery::functions(cx.world).clear_chanter_board();
     info!("gui: chanter's board closed");
 }
@@ -72,11 +72,11 @@ pub(crate) fn message(
                 .and_then(|b| b.entries.get(index))
                 .map(|e| (e.plot_res_ref.clone(), e.accepted_flag));
             info!("gui: chanter's board: accept {index} {entry:?}: {done}");
-            tree.0.lock().unwrap().chanters.clone_from(world.chanter_board());
+            tree.lock().chanters.clone_from(world.chanter_board());
         }
         "Journal.ClearChanterBoard" | "ClearChanterBoardMessage" => {
             paragon_core::scripting::delivery::functions(world).clear_chanter_board();
-            tree.0.lock().unwrap().chanters = None;
+            tree.lock().chanters = None;
         }
         _ => return false,
     }

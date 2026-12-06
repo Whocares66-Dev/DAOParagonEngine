@@ -37,7 +37,7 @@ pub fn refresh(interface: Res<paragon_core::gui::Interface>, tree: Res<SharedTre
             .collect(),
         training_step: control.training_step(),
     };
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if t.tutorials != view {
         t.tutorials = view;
     }

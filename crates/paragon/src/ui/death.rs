@@ -36,7 +36,7 @@ pub(crate) fn tell(
     mut was: Local<bool>,
 ) -> bool {
     let world = rules::rules(world);
-    let dead = world.game_mode_controller().mode() == GameMode::Dead && tree.0.lock().unwrap().front_end == 2;
+    let dead = world.game_mode_controller().mode() == GameMode::Dead && tree.lock().front_end == 2;
     if dead && !*was {
         // SetDeathHint's row was resolved when it was called (core): the text of the StrRef kept.
         let hint = world
@@ -45,12 +45,12 @@ pub(crate) fn tell(
             .and_then(|strref| talks.string(strref))
             .unwrap_or_default();
         {
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             t.death_hint = hint;
             t.saves.mode = 2;
         }
         crate::ui::saves::choose_hero_and_refresh_saves(&tree, world, &install.0, &talks); // CALL 0x006D15D0 at 0x0076E239
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         info!(
             "death screen: up ({}captured), hint {:?}, {} saves",
             if world.interface().captured_on_death {
@@ -71,9 +71,9 @@ pub(crate) fn tell(
 /// emptied, the full-screen screens popped; then whether the death was captured kept in the tree.
 pub(crate) fn leave(In(left): In<bool>, tree: Res<SharedTree>, mut interface: ResMut<paragon_core::gui::Interface>) {
     if left {
-        paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.0.lock().unwrap());
+        paragon_core::game_modes::screens::game_mode_dead_leave(&mut interface, &mut tree.lock());
     }
-    tree.0.lock().unwrap().captured = interface.captured_on_death;
+    tree.lock().captured = interface.captured_on_death;
 }
 
 /// Captured's OK: the module told to raise the party (its handler sets explore again).

@@ -61,7 +61,7 @@ pub(crate) fn show(
     install: Res<Install>,
     talks: Res<Talks>,
 ) {
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     let mode = controller.mode();
     // With none waiting, the interface is not borrowed to write.
     if interface.popup_pending.is_none() || t.front_end != 2 || !shows_pending(mode) {
@@ -138,7 +138,7 @@ pub(crate) fn message(
 ) -> bool {
     if let Some(answer) = gui_dialog_result(message) {
         // `HandleMessage_GUIDialogResultMessage` (0x005DAA30): an add-in prompt's answer is one Paragon raises no box for.
-        if handle_message_gui_dialog_result_message(&mut tree.0.lock().unwrap(), world, answer) {
+        if handle_message_gui_dialog_result_message(&mut tree.lock(), world, answer) {
             warn!("gui: the add-in prompt's answer {answer}: Paragon raises no add-in prompt");
         }
         return true;
@@ -148,7 +148,7 @@ pub(crate) fn message(
     };
     let (Some(&kind), Some(&button)) = (n.first(), n.get(1)) else {
         warn!("gui: popup result without its row and button: {message}");
-        tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world);
+        tree.lock().handle_message_dialog_box_closed_message(world);
         return true;
     };
     handle_message_script_dialog_result_message(
@@ -203,7 +203,7 @@ pub(crate) fn handle_message_script_dialog_result_message(
     // The event runs before the close clears the box up (+0x1FA): with it up, a box the event's scripts ask for is
     // refused (`ShowPopup` 0x00606BD0's JNZ at 0x00606BE4).
     deliver_now(world, module, e);
-    tree.0.lock().unwrap().handle_message_dialog_box_closed_message(world);
+    tree.lock().handle_message_dialog_box_closed_message(world);
     true
 }
 
@@ -227,7 +227,7 @@ mod tests {
     fn boxed(input: &str) -> (SharedTree, World, u32) {
         let tree = SharedTree::default();
         {
-            let mut t = tree.0.lock().unwrap();
+            let mut t = tree.lock();
             t.popup = true;
             t.show_popup_layer_alone();
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
@@ -253,7 +253,7 @@ mod tests {
     fn press(tree: &SharedTree, world: &mut World, kind: i64, button: i64, owner: Option<i64>) -> Delivered {
         let mut delivered = Vec::new();
         handle_message_script_dialog_result_message(tree, world, kind, button, owner, |_, to, e| {
-            let up = tree.0.lock().unwrap().popup;
+            let up = tree.lock().popup;
             delivered.push((to, e, up));
         });
         delivered
@@ -313,7 +313,7 @@ mod tests {
         let (tree, mut world, _) = boxed("");
         let d = press(&tree, &mut world, 1, 1, None);
         assert!(d[0].2, "up during the delivery");
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         assert!(!t.popup && !t.any_screen());
     }
 
@@ -332,7 +332,7 @@ mod tests {
         });
         assert_eq!(world.interface().popup_pending, None);
         assert!(!world.interface().popup_up, "the box closes");
-        assert!(!tree.0.lock().unwrap().popup, "the box closes");
+        assert!(!tree.lock().popup, "the box closes");
     }
 
     /// 0x00606BDE reads the byte +0x1FA itself: a result that comes with no box up refuses nothing for it, so the first box
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn a_box_asked_for_by_a_result_with_no_box_up_waits() {
         let (tree, mut world, _) = boxed("");
-        tree.0.lock().unwrap().popup = false;
+        tree.lock().popup = false;
         world.interface_mut().popup_up = false;
         handle_message_script_dialog_result_message(&tree, &mut world, 1, 1, None, |world, _, _| {
             world.interface_mut().load_game_from_slot_unreadable(any_string);
@@ -374,7 +374,7 @@ mod tests {
         world.destroy(module);
         let d = press(&tree, &mut world, 1, 1, None);
         assert!(d.is_empty());
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         assert!(t.popup && t.up(paragon_core::gui::full_screen::Screen::PopupLayer));
     }
 

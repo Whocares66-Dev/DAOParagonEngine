@@ -103,7 +103,7 @@ pub fn refresh(
                 .unwrap_or_default(),
         })
         .collect();
-    let mut tree = tree.0.lock().unwrap();
+    let mut tree = tree.lock();
     // Before the notices are taken in: they were raised on the party the world has now, whose container a new party's
     // constructor built empty (`Tree::set_party`).
     tree.set_party(w.party());
@@ -223,7 +223,7 @@ mod tests {
             follower
         };
         let shown = |app: &App| -> Vec<i32> {
-            let tree = app.world().resource::<SharedTree>().0.lock().unwrap();
+            let tree = app.world().resource::<SharedTree>().lock();
             tree.alerts
                 .list
                 .iter()

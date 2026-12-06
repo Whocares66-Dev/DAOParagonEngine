@@ -197,7 +197,7 @@ pub fn map_view(
     let world = rules::rules(world);
     let mut told = MapViewTold::default();
     let (screens_up, map_up, front_end, plot_assist, plot_assist_level) = {
-        let t = tree.0.lock().unwrap();
+        let t = tree.lock();
         let plot_assist = t.options.get(&["GameOptions", "PlotAssist"]);
         (
             t.up(Screen::Map) || t.up(Screen::WorldMap),
@@ -355,7 +355,7 @@ pub fn map_view(
     // 0x00633E10) and for the full map when it is shown (`GUIMap::OnShow` 0x0072F410, with -1 s), on the one accumulator.
     let shown_now = map_up && !batch.map_was_up;
     batch.map_was_up = map_up;
-    let scale = tree.0.lock().unwrap().minimap_scale;
+    let scale = tree.lock().minimap_scale;
     for (minimap, dt) in [(true, time.delta_secs()), (false, MAP_ON_SHOW_DT)] {
         if !minimap && !shown_now {
             continue;
@@ -397,7 +397,7 @@ pub fn map_view(
         notes,
         fogged: fog.fogged,
     };
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if t.mapview != view {
         t.mapview = view;
     }
@@ -448,7 +448,7 @@ pub fn world_map_view(
     if !told.screens_up {
         return;
     }
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     // The primary map the scripts set (`SetWorldMapPrimary`), its pins as the script world keeps them; its picture the
     // `Map` text of its row of worldmaps (`MapObject::LoadFromResource`, CALL 0x00701B2A).
     let text = |id: u32| talks.string(id).unwrap_or_default();
@@ -694,7 +694,7 @@ pub fn travel(world: &mut World, mut poll: Local<TravelPoll>) {
     };
     let mut log = Vec::new();
     rules::with_game(world, |f| {
-        paragon_core::gui::panels::world_map::travel_with(&mut tree.0.lock().unwrap(), f, &mut poll, &mut log);
+        paragon_core::gui::panels::world_map::travel_with(&mut tree.lock(), f, &mut poll, &mut log);
     });
     for line in log {
         info!("{line}");
@@ -714,7 +714,7 @@ pub fn message(
 ) -> bool {
     let mut log = Vec::new();
     let taken = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        paragon_core::gui::panels::map::message_with(message, &mut tree.0.lock().unwrap(), f, &mut log)
+        paragon_core::gui::panels::map::message_with(message, &mut tree.lock(), f, &mut log)
     });
     for line in log {
         info!("{line}");
@@ -735,7 +735,7 @@ pub fn label_keys(
             && *mode.get() == paragon_core::gui::GameMode::Gui
         {
             let call = paragon_core::gui::panels::map::show_all_labels(show);
-            tree.0.lock().unwrap().invokes.push(call);
+            tree.lock().invokes.push(call);
         }
     }
 }
@@ -753,7 +753,7 @@ pub fn script_open(
     if want == *last {
         return;
     }
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if want {
         if t.front_end != 2 || t.picker.is_some() {
             return;

@@ -27,7 +27,7 @@ use paragon_core::gui::tree::{CodexGroupView, CodexView, GroupView, QuestView};
 /// its show runs on it (0x00708280, the journal being the world's).
 pub(crate) fn on_show(tree: &SharedTree, journal: &paragon_core::world::plots::journal::Journal, talks: &Talks) {
     let view = view_of(journal, talks);
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     t.journal_scene.on_show(journal, &view.codex);
     t.journal = view;
 }
@@ -53,7 +53,7 @@ fn quest(talks: &Talks, e: &paragon_core::world::plots::journal::JournalEntry) -
 
 /// The journal's close (0x00707CB0): the codex, quest and content id notices cleared and the selection kept.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
-    cx.tree.0.lock().unwrap().journal_scene.close();
+    cx.tree.lock().journal_scene.close();
 }
 
 /// While the journal is up its view is kept, looked at twice a second.
@@ -64,17 +64,17 @@ pub fn journal_view(
     time: Res<Time<Real>>,
     mut next: Local<f32>,
 ) {
-    if !tree.0.lock().unwrap().up(Screen::Journal) {
+    if !tree.lock().up(Screen::Journal) {
         return;
     }
     // What the movie wrote of the groups (core's `take_group_writes`).
-    take_group_writes(&mut tree.0.lock().unwrap(), &mut plots.journal);
+    take_group_writes(&mut tree.lock(), &mut plots.journal);
     if time.elapsed_secs() < *next {
         return;
     }
     *next = time.elapsed_secs() + 0.5;
     let view = view_of(&plots.journal, &talks);
-    let mut t = tree.0.lock().unwrap();
+    let mut t = tree.lock();
     if t.journal != view {
         t.journal = view;
     }
