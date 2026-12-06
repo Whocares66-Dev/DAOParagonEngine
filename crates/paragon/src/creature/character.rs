@@ -198,7 +198,12 @@ fn set_slot_from_item(install: &Index, look: &Look) -> Look {
         .filter_map(|item| {
             let bytes = install.read(&format!("{}.uti", item.template)).ok()?;
             let item = Template::parse(&bytes).ok()?.item();
-            Some((item.body_tint()?, item.body_tint_mask()?))
+            // Each field read alone, a missing one keeping the item's own (`CCItem::ReadFields` 0x007572D0 reads each with
+            // the item's value for its default), which `CCItem::InitDefaults` (0x00752E90) makes 0.
+            Some((
+                item.body_tint().unwrap_or_default(),
+                item.body_tint_mask().unwrap_or_default(),
+            ))
         });
     let (body_tint, body_tint_mask) =
         paragon_core::animation::character::body_tint_with_items((look.body_tint, look.body_tint_mask), tints);
