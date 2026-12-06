@@ -1168,37 +1168,6 @@ mod hard_stop_tests {
         c
     }
 
-    /// 0x00A6BE1D: `SetMode(1, 0)` from the motion mode runs `EnterIdle` (0x00A6ABF0), whose call at 0x00A6AC1D resets the
-    /// lean controller (`LeanController::Reset` 0x00A6E200).
-    #[test]
-    fn hard_stop_0x00a63af0_resets_the_lean() {
-        let mut c = running();
-        c.anim.lean.update(100, Vec2::X);
-        c.anim.lean.update(100, Vec2::Y);
-        assert_ne!(c.anim.lean, Lean::default());
-        c.hard_stop();
-        assert_eq!(c.anim.lean, Lean::default());
-    }
-
-    /// 0x00A6BE1D: `SetMode(1, 0)` enters idle, whose `ClearTransition` (0x00A6A2B0) lets the held clip go, whatever its kind.
-    #[test]
-    fn hard_stop_0x00a63af0_lets_the_held_clip_go() {
-        for kind in [Kind::Start, Kind::Stop, Kind::Turn] {
-            let mut c = running();
-            c.anim.set_mode(Mode::Transition(Held { kind, row: 3, node: () }));
-            c.hard_stop();
-            assert_eq!(c.anim.held(), None, "{kind:?}");
-        }
-    }
-
-    /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) zeroes the movement tree's weights.
-    #[test]
-    fn hard_stop_0x00a63af0_zeroes_the_tree_weights() {
-        let mut c = running();
-        c.hard_stop();
-        assert!(c.anim.weights.is_none());
-    }
-
     /// Neither `SetState`, `EnterIdle`, `ClearTransition`, `ZeroTreeWeights` nor `StopLeafClips` writes the stop row named
     /// (+0x60), the start's lock (+0x6E) or the desired facing (+0x8C).
     #[test]
@@ -1214,23 +1183,27 @@ mod hard_stop_tests {
     }
 
     /// 0x00A6BE13..0x00A6BE1D: from any mode the animation controller ends idle (mode 1) with no transition clip held:
-    /// from a start, a stop or a turn, `SetMode(1, 0)` -> `OnEnterIdleMode` -> `ClearTransition` (0x00A6B6ED) zeroes +0x5C.
+    /// from the loops, a start, a stop or a turn, `SetMode(1, 0)` -> `OnEnterIdleMode` (0x00A6B6C0) ->
+    /// `ClearTransition` (0x00A6A2B0, at 0x00A6B6ED, whatever mode is left; from the loops nothing is held, 0x00A6A2B8)
+    /// zeroes +0x5C (0x00A6A2F4).
     #[test]
     fn hard_stop_0x00a6be10_ends_idle_with_no_clip_from_any_mode() {
-        for (motion, kind) in [
-            (Motion::Moving, Kind::Start),
-            (Motion::Stopping, Kind::Stop),
-            (Motion::Turning, Kind::Turn),
-            (Motion::Idle, Kind::Turn),
+        let held = |kind| Mode::Transition(Held { kind, row: 3, node: () });
+        for (motion, mode) in [
+            (Motion::Moving, Mode::Motion),
+            (Motion::Moving, held(Kind::Start)),
+            (Motion::Stopping, held(Kind::Stop)),
+            (Motion::Turning, held(Kind::Turn)),
+            (Motion::Idle, held(Kind::Turn)),
         ] {
             let mut c = MovementController::<()> {
                 motion,
                 ..Default::default()
             };
-            c.anim.set_mode(Mode::Transition(Held { kind, row: 3, node: () }));
+            c.anim.set_mode(mode);
             c.hard_stop();
             assert_eq!(c.motion, Motion::Idle, "{motion:?}");
-            assert_eq!(c.anim.held(), None, "{motion:?} {kind:?}");
+            assert_eq!(c.anim.held(), None, "{motion:?} {mode:?}");
         }
     }
 
@@ -1248,19 +1221,17 @@ mod hard_stop_tests {
         assert_eq!(c.anim.lean, Lean::default());
     }
 
-    /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) runs whatever the mode, after the `JZ` at 0x00A6BE17 joins: an idle
-    /// controller whose tree still stands has its weights zeroed too.
+    /// 0x00A6BE24: `ZeroTreeWeights` (0x00A69CF0) zeroes the movement tree's weights whatever the mode, after the `JZ`
+    /// at 0x00A6BE17 joins: an idle controller whose tree still stands has its weights zeroed too.
     #[test]
-    fn hard_stop_0x00a6be10_zeroes_the_weights_even_from_idle() {
-        let mut c = MovementController::<()>::default();
-        c.anim.weights = Some(MoveTweens::at(MoveWeights {
-            run: 1.0,
-            straight: 1.0,
-            left: 0.0,
-            right: 0.0,
-        }));
-        c.hard_stop();
-        assert!(c.anim.weights.is_none());
+    fn hard_stop_0x00a6be10_zeroes_the_weights_from_any_mode() {
+        let mut idle = MovementController::<()>::default();
+        idle.anim.weights = running().anim.weights;
+        for mut c in [running(), idle] {
+            assert!(c.anim.weights.is_some());
+            c.hard_stop();
+            assert!(c.anim.weights.is_none());
+        }
     }
 
     /// 0x00A6BE2C: `StopLeafClips` (0x00A69AA0) stops the walk and run loops whatever the mode. The app plays them only while
@@ -1330,8 +1301,9 @@ mod on_enter_idle_mode_tests {
     /// The modes the idle is entered from (motion 2 with nothing held, start 4, stop 8, turn 0x10).
     const LEFT_MODES: [Option<Kind>; 4] = [None, Some(Kind::Start), Some(Kind::Stop), Some(Kind::Turn)];
 
-    /// 0x00A6B6CF, 0x00A6B6E6: from the modes 2, 4, 8 and 0x10 (the byte table at 0x00A6B700) `EnterIdle` (0x00A6ABF0) runs,
-    /// whose call at 0x00A6AC1D resets the lean controller (`LeanController::Reset` 0x00A6E200).
+    /// 0x00A6B6CF, 0x00A6B6E6: from the modes 2, 4, 8 and 0x10 (the byte table at 0x00A6B700) `EnterIdle` (0x00A6ABF0)
+    /// runs (`HardStop`'s `SetMode(1, 0)` at 0x00A6BE1D among its callers), whose call at 0x00A6AC1D resets the lean
+    /// controller (`LeanController::Reset` 0x00A6E200).
     #[test]
     fn on_enter_idle_mode_0x00a6b6c0_from_each_moving_mode_resets_the_lean() {
         for kind in LEFT_MODES {
@@ -1339,29 +1311,6 @@ mod on_enter_idle_mode_tests {
             c.hard_stop();
             assert_eq!(c.anim.lean, Lean::default(), "{kind:?}");
         }
-    }
-
-    /// 0x00A6B6ED: `ClearTransition` (0x00A6A2B0) runs whatever mode is left, and lets the held start, stop or turn clip go
-    /// (+0x5C zeroed at 0x00A6A2F4).
-    #[test]
-    fn on_enter_idle_mode_0x00a6b6c0_lets_the_held_clip_of_any_mode_go() {
-        for kind in LEFT_MODES {
-            let mut c = holding(kind);
-            c.hard_stop();
-            assert_eq!(c.anim.held(), None, "{kind:?}");
-            assert_eq!(c.motion, Motion::Idle, "{kind:?}");
-        }
-    }
-
-    /// 0x00A6A2B8: from the motion mode nothing is held, and `ClearTransition` leaves nothing held; the stop row named (+0x60),
-    /// which `ClearTransition` does not write, is kept.
-    #[test]
-    fn on_enter_idle_mode_0x00a6b6c0_with_nothing_held_clears_nothing_more() {
-        let mut c = holding(None);
-        c.anim.stop_row = 74;
-        c.hard_stop();
-        assert_eq!(c.anim.held(), None);
-        assert_eq!(c.anim.stop_row, 74);
     }
 }
 
@@ -1473,21 +1422,37 @@ mod on_anim_event {
         c
     }
 
-    /// 0x00A6C239..0x00A6C262: a run loop's event in mode 2 with its run dominant stores the named row.
+    /// Event 25 of a loop in mode 2 case by case: the tree's run (paramWalk the rest of it, `UpdateMotionWeights`
+    /// 0x00A6B7A0 setting 1 - run), the backward bit, the stop row named before, the loop's row and the row named, and
+    /// the stop row kept.
     #[test]
-    fn on_anim_event_0x00a6bfa0_a_run_loop_stores_the_named_row() {
-        let mut c = moving(0.8, false);
-        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 75);
-    }
-
-    /// 0x00A6C143: the walk above the run keeps the row named before.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_run_loop_walking_keeps_the_row_before() {
-        let mut c = moving(0.2, false);
-        c.anim.stop_row = 74;
-        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 74);
+    fn on_anim_event_0x00a6bfa0_a_loop_in_mode_2() {
+        let (run, walk) = (RUN_LOOP_ROWS[0], WALK_LOOP_ROWS[0]);
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A6C239..0x00A6C262: a run loop's event with its run dominant stores the named row.
+            ("a run loop running", (0.8, false), 0, (run, 75), 75),
+            // 0x00A6C143: the walk above the run keeps the row named before.
+            ("a run loop walking", (0.2, false), 74, (run, 75), 74),
+            // 0x00A6C256..0x00A6C262: a text naming no row stores 0, forgetting the stop named before.
+            ("a name of no row", (0.8, false), 74, (run, 0), 0),
+            // 0x00A6C15B..0x00A6C1C1: a walk loop's event stores walking forward, not walking backward
+            // (paramWalkBackward 1 and paramWalkForward 0 by the backward bit, 0x00A6B930..0x00A6B99C), nor running.
+            ("a walk loop walking forward", (0.2, false), 0, (walk, 75), 75),
+            ("a walk loop walking backward", (0.2, true), 0, (walk, 75), 0),
+            ("a walk loop running", (0.8, false), 0, (walk, 75), 0),
+            // A run of a half ties, and stores for both loops.
+            ("a run loop at a half", (0.5, false), 0, (run, 75), 75),
+            ("a walk loop at a half", (0.5, false), 0, (walk, 74), 74),
+        ];
+        for (case, (tree_run, backward), before, (raising, named), stored) in cases {
+            let mut c = moving(tree_run, backward);
+            c.anim.stop_row = before;
+            c.anim.on_set_transition(raising, named);
+            assert_eq!(c.anim.stop_row, stored, "{case}");
+        }
+        let w = moving(0.5, false).anim.loop_weights();
+        assert_eq!((w.run, w.walk, w.forward, w.backward), (0.5, 0.5, 1.0, 0.0));
     }
 
     /// 0x00A6C10C: with a transition clip held the anim controller is not in mode 2, and a loop's event stores nothing; nor
@@ -1523,15 +1488,6 @@ mod on_anim_event {
         assert_eq!(c.anim.stop_row, 97);
     }
 
-    /// 0x00A6C256..0x00A6C262: a text naming no row stores 0, forgetting the stop named before.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_name_of_no_row_clears_the_stop() {
-        let mut c = moving(0.8, false);
-        c.anim.stop_row = 74;
-        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 0);
-        assert_eq!(c.anim.stop_row, 0);
-    }
-
     /// `GetWeight` (0x00A5EFA0) of a zeroed tree is 0 for every name: the compares tie, so a loop in mode 2 still stores.
     #[test]
     fn on_anim_event_0x00a6bfa0_a_zeroed_tree_ties_and_stores() {
@@ -1541,35 +1497,6 @@ mod on_anim_event {
             c.anim.loop_weights(),
             crate::ai::movement::transition::LoopWeights::default()
         );
-        c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 75);
-        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 74);
-        assert_eq!(c.anim.stop_row, 74);
-    }
-
-    /// 0x00A6C15B..0x00A6C1C1: a walk loop's event stores walking forward, not walking backward (paramWalkBackward 1 and
-    /// paramWalkForward 0 by the backward bit, `UpdateMotionWeights` 0x00A6B930..0x00A6B99C), nor running.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_walk_loop_stores_only_walking_forward() {
-        let mut c = moving(0.2, false);
-        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 75);
-        let mut c = moving(0.2, true);
-        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 0);
-        let mut c = moving(0.8, false);
-        c.anim.on_set_transition(WALK_LOOP_ROWS[0], 75);
-        assert_eq!(c.anim.stop_row, 0);
-    }
-
-    /// paramWalk is the rest of paramRun (`UpdateMotionWeights` 0x00A6B7A0 sets 1 - run): a run of a half ties and stores
-    /// for both loops.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_paramwalk_is_the_rest_of_paramrun() {
-        let c = moving(0.5, false);
-        let w = c.anim.loop_weights();
-        assert_eq!((w.run, w.walk, w.forward, w.backward), (0.5, 0.5, 1.0, 0.0));
-        let mut c = moving(0.5, false);
         c.anim.on_set_transition(RUN_LOOP_ROWS[0], 75);
         assert_eq!(c.anim.stop_row, 75);
         c.anim.on_set_transition(WALK_LOOP_ROWS[0], 74);

@@ -659,19 +659,6 @@ mod tests {
         assert!(!motion.is_root_motion_clip_held(), "reset at the end (0x00A65CF0)");
     }
 
-    /// `RootMotion::Start` (0x00A65BD0, +0x3C = 0 at 0x00A65BE2): the clip's clock starts at 0, so the first update's pose
-    /// is the clip at that update's milliseconds.
-    #[test]
-    fn root_motion_start_0x00a65bd0_starts_the_clock_at_zero() {
-        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
-        let pose = motion.update(FRAME_MS).expect("a step");
-        let walked = ms_seconds(FRAME_MS);
-        assert!(
-            near(pose.place.expect("a place"), Vec3::new(0.0, walked, 0.0)),
-            "{pose:?}"
-        );
-    }
-
     /// `RootMotion::Start` (0x00A65BD0, +0x40 = the clip at 0x00A65BF6): a clip with a gob track is held, and the root
     /// motion runs.
     #[test]
@@ -681,18 +668,31 @@ mod tests {
         assert!(motion.runs());
     }
 
-    /// `RootMotion::Start` (0x00A65BD0, +0x0 from the position at 0x00A65C0A-0x00A65C14): the clip's translation is measured
-    /// from the place given.
+    /// `RootMotion::Start` (0x00A65BD0) case by case: where it starts, the orientation and the play rate given, and the
+    /// first update's place for a clip walking its +y.
     #[test]
-    fn root_motion_start_0x00a65bd0_places_the_clip_from_the_position_given() {
-        let from = Vec3::new(10.0, -4.0, 2.0);
-        let mut motion = RootMotion::start(walking(), from, Vec3::Y, 1.0, 1.0, 1.0);
-        let pose = motion.update(FRAME_MS).expect("a step");
+    fn root_motion_start_0x00a65bd0_places_the_first_update() {
         let walked = ms_seconds(FRAME_MS);
-        assert!(
-            near(pose.place.expect("a place"), from + Vec3::new(0.0, walked, 0.0)),
-            "{pose:?}"
-        );
+        let from = Vec3::new(10.0, -4.0, 2.0);
+        #[rustfmt::skip]
+        let cases = [
+            // +0x3C = 0 at 0x00A65BE2: the clip's clock starts at 0, so the first update's pose is the clip at that
+            // update's milliseconds.
+            ("the clock starts at 0", (Vec3::ZERO, Vec3::Y, 1.0), Vec3::new(0.0, walked, 0.0)),
+            // +0x0 from the position at 0x00A65C0A-0x00A65C14: the clip's translation is measured from the place given.
+            ("from the place given", (from, Vec3::Y, 1.0), from + Vec3::new(0.0, walked, 0.0)),
+            // +0x20 = +0x10 at 0x00A65C48-0x00A65C5D: the frame is the base, so a clip walking its +y, begun facing +x
+            // (a bearing of -90), carries the creature along +x.
+            ("framed by the start's yaw", (Vec3::ZERO, Vec3::X, 1.0), Vec3::new(walked, 0.0, 0.0)),
+            // +0x30 = the rate at 0x00A65C60: the clock goes on by `ftol(ms x rate)`; at a rate of 2 a frame's update
+            // plays twice its milliseconds of the clip.
+            ("at the play rate", (Vec3::ZERO, Vec3::Y, 2.0), Vec3::new(0.0, ms_seconds(2 * FRAME_MS), 0.0)),
+        ];
+        for (case, (at, orientation, rate), place) in cases {
+            let mut motion = RootMotion::start(walking(), at, orientation, 1.0, 1.0, rate);
+            let pose = motion.update(FRAME_MS).expect("a step");
+            assert!(near(pose.place.expect("a place"), place), "{case}: {pose:?}");
+        }
     }
 
     /// `RootMotion::Start` (0x00A65BD0, `Quaternion::Yaw` 0x004EE310 then `FromYawPitchRoll(yaw, 0, 0)` 0x004EE200): the base
@@ -704,32 +704,6 @@ mod tests {
         let mut motion = RootMotion::start(walking(), Vec3::ZERO, tipped, 1.0, 1.0, 1.0);
         let pose = motion.update(FRAME_MS).expect("a step");
         assert!(near(pose.orientation.expect("a turn"), -Vec3::X), "{pose:?}");
-    }
-
-    /// `RootMotion::Start` (0x00A65BD0, +0x20 = +0x10 at 0x00A65C48-0x00A65C5D): the frame is the base, so a clip walking its
-    /// +y, begun facing +x (a bearing of -90), carries the creature along +x.
-    #[test]
-    fn root_motion_start_0x00a65bd0_frames_the_translation_by_the_start_yaw() {
-        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::X, 1.0, 1.0, 1.0);
-        let pose = motion.update(FRAME_MS).expect("a step");
-        let walked = ms_seconds(FRAME_MS);
-        assert!(
-            near(pose.place.expect("a place"), Vec3::new(walked, 0.0, 0.0)),
-            "{pose:?}"
-        );
-    }
-
-    /// `RootMotion::Start` (0x00A65BD0, +0x30 = the rate at 0x00A65C60): the clock goes on by `ftol(ms x rate)`; at a rate
-    /// of 2 a frame's update plays twice its milliseconds of the clip.
-    #[test]
-    fn root_motion_start_0x00a65bd0_keeps_the_play_rate() {
-        let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 2.0);
-        let pose = motion.update(FRAME_MS).expect("a step");
-        let walked = ms_seconds(2 * FRAME_MS);
-        assert!(
-            near(pose.place.expect("a place"), Vec3::new(0.0, walked, 0.0)),
-            "{pose:?}"
-        );
     }
 
     /// `RootMotion::Start` (0x00A65BD0, +0x34 and +0x38 = 1.0 at 0x00A65C66-0x00A65C6B): with the scales left at 1 the clip's
@@ -1013,29 +987,16 @@ mod tests {
         }
     }
 
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670): with no animation (`GetAnimation` answering null, the `JZ` at
-    /// 0x0069567D) no clip is held; the callers ask through the creature's optional root motion.
+    /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation's +0xC0 set (`SETNZ` at 0x00695687) is a clip held;
+    /// a clip started is held until `Reset` (0x00A65CF0) clears it, and a lunge's root motion runs with no clip at
+    /// +0xC0, so none is held even while it runs. (With no animation, the `JZ` at 0x0069567D, none is held: the callers
+    /// ask through the creature's optional root motion.)
     #[test]
-    fn is_root_motion_clip_held_0x00695670_is_false_without_an_animation() {
-        let none: Option<&RootMotion<Straight>> = None;
-        assert!(!none.is_some_and(RootMotion::is_root_motion_clip_held));
-    }
-
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670): the animation's +0xC0 set (`SETNZ` at 0x00695687) is a clip held; a
-    /// clip started is held until `Reset` (0x00A65CF0) clears it.
-    #[test]
-    fn is_root_motion_clip_held_0x00695670_is_true_with_a_clip() {
+    fn is_root_motion_clip_held_0x00695670() {
         let mut motion = RootMotion::start(walking(), Vec3::ZERO, Vec3::Y, 1.0, 1.0, 1.0);
         assert!(motion.is_root_motion_clip_held());
-        assert!(Some(&motion).is_some_and(RootMotion::is_root_motion_clip_held));
         motion.reset();
         assert!(!motion.is_root_motion_clip_held());
-    }
-
-    /// `CCObject::IsRootMotionClipHeld` (0x00695670): a lunge's root motion runs with no clip at +0xC0, so none is held, even
-    /// while it runs.
-    #[test]
-    fn is_root_motion_clip_held_0x00695670_is_false_for_a_lunge() {
         let lunge: RootMotion<Straight> = RootMotion::lunge(Vec3::ZERO, Vec3::Y, Vec3::X, 100, 1.0);
         assert!(lunge.runs());
         assert!(!lunge.is_root_motion_clip_held());

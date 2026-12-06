@@ -232,55 +232,34 @@ pub fn slope_factor(normal: Vec3, heading: Vec3) -> f32 {
 mod tests {
     use super::*;
 
-    /// `IsRunSpeed` (0x00A69C79-0x00A69C88): a speed above the run speed less [`RUN_SPEED_EPSILON`] is a run, so the run
-    /// speed itself and a speed within the epsilon under it count.
+    /// `IsRunSpeed` (0x00A69C70) case by case: the speed, the run speed (+0x34) and whether it is a run. It reads the
+    /// two and stores nothing, so the same speed is a run or not by the run speed alone (0x00A69C70-0x00A69C8C).
     #[test]
-    fn is_run_speed_0x00a69c70_is_true_above_the_run_speed_less_the_epsilon() {
-        assert!(is_run_speed(3.5, 3.5));
-        assert!(is_run_speed(4.0, 3.5));
-        assert!(
-            is_run_speed(1.0 - 2e-7, 1.0),
-            "within the epsilon under the run speed it is a run"
-        );
-    }
-
-    /// `IsRunSpeed` (0x00A69C85-0x00A69C8A): at or under the run speed less [`RUN_SPEED_EPSILON`] is not a run, so the
-    /// slope's cut speed is not a run's.
-    #[test]
-    fn is_run_speed_0x00a69c70_is_false_at_or_under_the_run_speed_less_the_epsilon() {
-        assert!(!is_run_speed(1.0 - 2e-6, 1.0));
-        assert!(!is_run_speed(0.0, 1.0));
-        assert!(!is_run_speed(1.0, 2.0));
-        assert!(!is_run_speed(3.4, 3.5));
-        assert!(!is_run_speed(3.5 * 0.675, 3.5));
-    }
-
-    /// `IsRunSpeed` (0x00A69C70-0x00A69C8C) reads the speed passed and the run speed (+0x34) and stores nothing: the same
-    /// speed is a run or not by the run speed alone, and asking again answers the same.
-    #[test]
-    fn is_run_speed_0x00a69c70_answers_from_the_speed_and_the_run_speed_alone() {
-        assert!(is_run_speed(3.0, 2.5));
-        assert!(!is_run_speed(3.0, 3.5));
-        assert!(is_run_speed(3.0, 2.5));
-        assert!(!is_run_speed(2.0, 2.5));
-    }
-
-    /// `IsRunSpeed` (0x00A69C88): an unordered compare sets C0 and C2, so a NaN on either side is not a run.
-    #[test]
-    fn is_run_speed_0x00a69c70_is_false_for_a_nan() {
-        assert!(!is_run_speed(f32::NAN, 3.5));
-        assert!(!is_run_speed(3.5, f32::NAN));
-        assert!(!is_run_speed(f32::NAN, f32::NAN));
-    }
-
-    /// The walk and run cycles' rate: below, between and above the two speeds.
-    #[test]
-    fn the_move_rate_follows_the_cycles() {
-        let (walk, run) = ((1.5, 1.5), (3.5, 3.0));
-        assert!((move_rate(0.75, walk, run) - 0.5).abs() < 1e-6);
-        assert!((move_rate(1.5, walk, run) - 1.0).abs() < 1e-6);
-        assert!((move_rate(3.5, walk, run) - 3.5 / 3.0).abs() < 1e-6);
-        assert!((move_rate(7.0, walk, run) - 7.0 / 3.0).abs() < 1e-6);
+    fn is_run_speed_0x00a69c70() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A69C79-0x00A69C88: above the run speed less [`RUN_SPEED_EPSILON`] is a run, so the run speed itself
+            // and a speed within the epsilon under it count.
+            ("the run speed", 3.5, 3.5, true),
+            ("over it", 4.0, 3.5, true),
+            ("within the epsilon under it", 1.0 - 2e-7, 1.0, true),
+            ("over a slower run", 3.0, 2.5, true),
+            // 0x00A69C85-0x00A69C8A: at or under the run speed less the epsilon is not, so the slope's cut speed is
+            // not.
+            ("past the epsilon under it", 1.0 - 2e-6, 1.0, false),
+            ("standing", 0.0, 1.0, false),
+            ("half the run speed", 1.0, 2.0, false),
+            ("under it", 3.4, 3.5, false),
+            ("the slope's cut run", 3.5 * 0.675, 3.5, false),
+            ("under a faster run", 3.0, 3.5, false),
+            // 0x00A69C88: an unordered compare sets C0 and C2, so a NaN on either side is not a run.
+            ("a NaN speed", f32::NAN, 3.5, false),
+            ("a NaN run speed", 3.5, f32::NAN, false),
+            ("both NaN", f32::NAN, f32::NAN, false),
+        ];
+        for (case, speed, run_speed, run) in cases {
+            assert_eq!(is_run_speed(speed, run_speed), run, "{case}");
+        }
     }
 
     /// `ComputePlayRate` 0x00A6AA70 from `UpdatePlayRate` 0x00A6B5D0, 0x00A6AB07..0x00A6AB1A: above the run speed less the

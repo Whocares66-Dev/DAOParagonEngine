@@ -287,50 +287,37 @@ impl Lean {
 mod tests {
     use super::*;
 
-    /// 0x00A69B56..0x00A69B5D: the backward bit answers 0 before combat or the speed are read.
+    /// `ComputeRunBlend` (0x00A69B50) case by case: (speed, walk speed, run speed, combat, backward) and the blend.
     #[test]
-    fn run_blend_backward_is_zero_even_in_combat_and_past_the_walk_speed() {
-        assert_eq!(run_blend(3.0, 1.5, 4.0, false, true), 0.0);
-        assert_eq!(run_blend(3.0, 1.5, 4.0, true, true), 0.0);
-        assert_eq!(run_blend(0.0, 1.5, 4.0, true, true), 0.0);
-    }
-
-    /// 0x00A69B5F..0x00A69B6E: combat (+0x6C) answers 1 whatever the speed.
-    #[test]
-    fn run_blend_in_combat_is_one_whatever_the_speed() {
-        for speed in [0.0, 1.0, 1.5, 3.0, 8.0] {
-            assert_eq!(run_blend(speed, 1.5, 4.0, true, false), 1.0);
+    fn run_blend_0x00a69b50() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A69B56..0x00A69B5D: the backward bit answers 0 before combat or the speed are read.
+            ("backward", (3.0, 1.5, 4.0, false, true), 0.0),
+            ("backward in combat", (3.0, 1.5, 4.0, true, true), 0.0),
+            ("backward in combat standing", (0.0, 1.5, 4.0, true, true), 0.0),
+            // 0x00A69B5F..0x00A69B6E: combat (+0x6C) answers 1 whatever the speed.
+            ("combat standing", (0.0, 1.5, 4.0, true, false), 1.0),
+            ("combat at the walk speed", (1.5, 1.5, 4.0, true, false), 1.0),
+            ("combat past the run speed", (8.0, 1.5, 4.0, true, false), 1.0),
+            // 0x00A69B71..0x00A69B8B: past the walk speed, the speed over the run speed, not clamped.
+            ("past the walk speed", (2.0, 1.5, 4.0, false, false), 0.5),
+            ("at the run speed", (4.0, 1.5, 4.0, false, false), 1.0),
+            ("past the run speed", (6.0, 1.5, 4.0, false, false), 1.5),
+            // 0x00A69B7C..0x00A69B7F: equal to the walk speed or below it answers 0.
+            ("at the walk speed", (1.5, 1.5, 4.0, false, false), 0.0),
+            ("under the walk speed", (1.0, 1.5, 4.0, false, false), 0.0),
+            ("standing", (0.0, 1.5, 4.0, false, false), 0.0),
+            // 0x00A69B7C..0x00A69B8E: an unordered compare (a NaN speed) answers 0.
+            ("a NaN speed", (f32::NAN, 1.5, 4.0, false, false), 0.0),
+            ("a NaN walk speed", (2.0, f32::NAN, 4.0, false, false), 0.0),
+            // 0x00A69B81: the run speed divides as it is, with no floor.
+            ("a run speed of 0", (2.0, 1.5, 0.0, false, false), f32::INFINITY),
+            ("a tiny run speed", (2.0, 1.5, 0.004, false, false), 2.0 / 0.004),
+        ];
+        for (case, (speed, walk, run, combat, backward), blend) in cases {
+            assert_eq!(run_blend(speed, walk, run, combat, backward), blend, "{case}");
         }
-    }
-
-    /// 0x00A69B71..0x00A69B8B: past the walk speed, the speed over the run speed, not clamped.
-    #[test]
-    fn run_blend_past_the_walk_speed_is_the_speed_over_the_run_speed_unclamped() {
-        assert_eq!(run_blend(2.0, 1.5, 4.0, false, false), 0.5);
-        assert_eq!(run_blend(4.0, 1.5, 4.0, false, false), 1.0);
-        assert_eq!(run_blend(6.0, 1.5, 4.0, false, false), 1.5);
-    }
-
-    /// 0x00A69B7C..0x00A69B7F: equal to the walk speed or below it answers 0.
-    #[test]
-    fn run_blend_at_or_below_the_walk_speed_is_zero() {
-        assert_eq!(run_blend(1.5, 1.5, 4.0, false, false), 0.0);
-        assert_eq!(run_blend(1.0, 1.5, 4.0, false, false), 0.0);
-        assert_eq!(run_blend(0.0, 1.5, 4.0, false, false), 0.0);
-    }
-
-    /// 0x00A69B7C..0x00A69B8E: an unordered compare (a NaN speed) answers 0.
-    #[test]
-    fn run_blend_of_a_nan_speed_is_zero() {
-        assert_eq!(run_blend(f32::NAN, 1.5, 4.0, false, false), 0.0);
-        assert_eq!(run_blend(2.0, f32::NAN, 4.0, false, false), 0.0);
-    }
-
-    /// 0x00A69B81: the run speed divides as it is, with no floor.
-    #[test]
-    fn run_blend_divides_by_the_run_speed_with_no_floor() {
-        assert_eq!(run_blend(2.0, 1.5, 0.0, false, false), f32::INFINITY);
-        assert_eq!(run_blend(2.0, 1.5, 0.004, false, false), 2.0 / 0.004);
     }
 
     use crate::ai::movement::MoveFlags;
@@ -407,46 +394,33 @@ mod tests {
         })
     }
 
-    /// 0x00A69BDC..0x00A69C13: neither turn bit resets the lean controller and sets both sides 0.
+    /// `SetRunLeanWeights` (0x00A69BD0) case by case: (turn left, turn right, lean), the sides and whether the
+    /// controller is reset.
     #[test]
-    fn set_run_lean_weights_without_a_turn_bit_resets_and_zeroes_both_sides() {
-        let w = set_run_lean_weights(false, false, 0.5);
-        assert_eq!(w.run_lean, Some((0.0, 0.0)));
-        assert!(w.reset_lean);
-    }
-
-    /// 0x00A69BEE..0x00A69BF5: a positive lean is `runleanr`'s, `runleanl` 0, no reset.
-    #[test]
-    fn set_run_lean_weights_positive_lean_is_the_right_side() {
-        let w = set_run_lean_weights(false, true, 0.5);
-        assert_eq!(w.run_lean, Some((0.0, 0.5)));
-        assert!(!w.reset_lean);
-    }
-
-    /// 0x00A69BFB..0x00A69C08: a negative lean's size is `runleanl`'s, `runleanr` 0, no reset.
-    #[test]
-    fn set_run_lean_weights_negative_lean_is_the_left_side() {
-        let w = set_run_lean_weights(true, false, -0.5);
-        assert_eq!(w.run_lean, Some((0.5, 0.0)));
-        assert!(!w.reset_lean);
-    }
-
-    /// 0x00A69C04: a lean of 0 or NaN (equal or unordered) leaves both sides 0, with no reset.
-    #[test]
-    fn set_run_lean_weights_zero_or_nan_lean_is_neither_side() {
-        for lean in [0.0, -0.0, f32::NAN] {
-            let w = set_run_lean_weights(true, false, lean);
-            assert_eq!(w.run_lean, Some((0.0, 0.0)));
-            assert!(!w.reset_lean);
+    fn set_run_lean_weights_0x00a69bd0() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A69BDC..0x00A69C13: neither turn bit resets the lean controller and sets both sides 0.
+            ("no turn bit", (false, false, 0.5), (0.0, 0.0), true),
+            // 0x00A69BEE..0x00A69BF5: a positive lean is `runleanr`'s, `runleanl` 0, no reset.
+            ("a positive lean", (false, true, 0.5), (0.0, 0.5), false),
+            // 0x00A69BFB..0x00A69C08: a negative lean's size is `runleanl`'s, `runleanr` 0, no reset.
+            ("a negative lean", (true, false, -0.5), (0.5, 0.0), false),
+            // 0x00A69C04: a lean of 0 or NaN (equal or unordered) leaves both sides 0, with no reset.
+            ("a lean of 0", (true, false, 0.0), (0.0, 0.0), false),
+            ("a lean of -0", (true, false, -0.0), (0.0, 0.0), false),
+            ("a NaN lean", (true, false, f32::NAN), (0.0, 0.0), false),
+            // 0x00A69BDC (`TEST [+0x40], 0xC`): either turn bit lets the lean through; the side is the lean's sign, not
+            // the bit's.
+            ("a positive lean on the left bit", (true, false, 0.5), (0.0, 0.5), false),
+            ("a negative lean on the right bit", (false, true, -0.5), (0.5, 0.0), false),
+            ("both bits", (true, true, 0.25), (0.0, 0.25), false),
+        ];
+        for (case, (left, right, lean), sides, reset) in cases {
+            let w = set_run_lean_weights(left, right, lean);
+            assert_eq!(w.run_lean, Some(sides), "{case}");
+            assert_eq!(w.reset_lean, reset, "{case}");
         }
-    }
-
-    /// 0x00A69BDC (`TEST [+0x40], 0xC`): either turn bit lets the lean through; the side is the lean's sign, not the bit's.
-    #[test]
-    fn set_run_lean_weights_side_follows_the_sign_not_the_bit() {
-        assert_eq!(set_run_lean_weights(true, false, 0.5).run_lean, Some((0.0, 0.5)));
-        assert_eq!(set_run_lean_weights(false, true, -0.5).run_lean, Some((0.5, 0.0)));
-        assert_eq!(set_run_lean_weights(true, true, 0.25).run_lean, Some((0.0, 0.25)));
     }
 
     /// 0x00A69C40, 0x00A69C66: each side is `SetNodeWeight(name, weight, blend, 0)` at the controller's blend
@@ -540,49 +514,35 @@ mod tests {
         assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.5)), 0.0);
     }
 
-    /// 0x00A6A9B4: in combat 0, the controller untouched.
+    /// `ComputeRunLean`'s gates: in combat (0x00A6A9B4), without both lean clips (0x00A6A9CA, 0x00A6A9E3), below the
+    /// run speed or at a NaN one (0x00A6A9F6), or with either strafe bit (0x00A6AA04, 0x00A6AA0C), the lean is 0 and
+    /// the controller untouched.
     #[test]
-    fn compute_run_lean_in_combat_is_zero_and_leaves_the_controller() {
-        let mut lean = leaning();
-        let before = lean;
-        let f = flags(true, false, true, false);
-        assert_eq!(run_lean(&mut lean, &f, true, true, LEAN_RUN, heading_at(0.03)), 0.0);
-        assert_eq!(lean, before);
-    }
-
-    /// 0x00A6A9CA, 0x00A6A9E3: without both lean clips 0, the controller untouched.
-    #[test]
-    fn compute_run_lean_without_the_lean_clips_is_zero_and_leaves_the_controller() {
-        let mut lean = leaning();
-        let before = lean;
-        let f = flags(true, false, true, false);
-        assert_eq!(run_lean(&mut lean, &f, false, false, LEAN_RUN, heading_at(0.03)), 0.0);
-        assert_eq!(lean, before);
-    }
-
-    /// 0x00A6A9F6: below the run speed (and a NaN speed) 0, the controller untouched.
-    #[test]
-    fn compute_run_lean_below_the_run_speed_is_zero_and_leaves_the_controller() {
-        let f = flags(true, false, true, false);
-        for speed in [2.0, f32::NAN] {
+    fn compute_run_lean_0x00a6a9a0_gates_answer_zero_and_leave_the_controller() {
+        let turning = flags(true, false, true, false);
+        let strafing = |left: bool, right: bool| MoveFlags {
+            strafe_left: left,
+            strafe_right: right,
+            ..turning
+        };
+        #[rustfmt::skip]
+        let cases = [
+            ("in combat", turning, true, true, LEAN_RUN),
+            ("without the lean clips", turning, false, false, LEAN_RUN),
+            ("below the run speed", turning, false, true, 2.0),
+            ("a NaN speed", turning, false, true, f32::NAN),
+            ("strafing left", strafing(true, false), false, true, LEAN_RUN),
+            ("strafing right", strafing(false, true), false, true, LEAN_RUN),
+        ];
+        for (case, f, combat, clips, speed) in cases {
             let mut lean = leaning();
             let before = lean;
-            assert_eq!(run_lean(&mut lean, &f, false, true, speed, heading_at(0.03)), 0.0);
-            assert_eq!(lean, before);
-        }
-    }
-
-    /// 0x00A6AA04, 0x00A6AA0C: either strafe bit 0, the controller untouched.
-    #[test]
-    fn compute_run_lean_with_a_strafe_bit_is_zero_and_leaves_the_controller() {
-        for (left, right) in [(true, false), (false, true)] {
-            let mut f = flags(true, false, true, false);
-            f.strafe_left = left;
-            f.strafe_right = right;
-            let mut lean = leaning();
-            let before = lean;
-            assert_eq!(run_lean(&mut lean, &f, false, true, LEAN_RUN, heading_at(0.03)), 0.0);
-            assert_eq!(lean, before);
+            assert_eq!(
+                run_lean(&mut lean, &f, combat, clips, speed, heading_at(0.03)),
+                0.0,
+                "{case}"
+            );
+            assert_eq!(lean, before, "{case}");
         }
     }
 
@@ -799,28 +759,22 @@ mod tests {
         assert_eq!(nine.rate.to_bits(), 0.45f32.to_bits() + 1, "an ulp above 0.45");
     }
 
-    /// 0x00A6DE58..0x00A6DE6B: a positive lean drops by the step and stops at 0.
+    /// 0x00A6DE32..0x00A6DE6B: a lean moves toward 0 by the step (grown by half) and stops at 0, a positive zero where
+    /// the step is the lean's own size.
     #[test]
-    fn decay_of_a_positive_lean_drops_and_stops_at_zero() {
-        let mut lean = lean_of(0.5, 0.04);
-        assert_eq!(lean.decay(20), 0.5 - 0.04 * GROWTH);
-        let mut small = lean_of(0.03, 0.04);
-        assert_eq!(small.decay(20).to_bits(), 0.0f32.to_bits());
-        // The step the lean's own size: 0.
-        let mut exact = lean_of(0.75, 0.5);
-        assert_eq!(exact.decay(20).to_bits(), 0.0f32.to_bits());
-    }
-
-    /// 0x00A6DE32..0x00A6DE6B: a negative lean rises by the step and stops at 0.
-    #[test]
-    fn decay_of_a_negative_lean_rises_and_stops_at_zero() {
-        let mut lean = lean_of(-0.5, 0.04);
-        assert_eq!(lean.decay(20), -0.5 + 0.04 * GROWTH);
-        let mut small = lean_of(-0.03, 0.04);
-        assert_eq!(small.decay(20).to_bits(), 0.0f32.to_bits());
-        // The step the lean's own size: 0, the sum's positive zero.
-        let mut exact = lean_of(-0.75, 0.5);
-        assert_eq!(exact.decay(20).to_bits(), 0.0f32.to_bits());
+    fn decay_moves_a_lean_toward_zero_and_stops_there() {
+        #[rustfmt::skip]
+        let cases = [
+            ("a positive lean drops", (0.5, 0.04), 0.5 - 0.04 * GROWTH),
+            ("a small positive lean stops at 0", (0.03, 0.04), 0.0),
+            ("a positive lean the step's size", (0.75, 0.5), 0.0),
+            ("a negative lean rises", (-0.5, 0.04), -0.5 + 0.04 * GROWTH),
+            ("a small negative lean stops at 0", (-0.03, 0.04), 0.0),
+            ("a negative lean the step's size", (-0.75, 0.5), 0.0),
+        ];
+        for (case, (value, rate), decayed) in cases {
+            assert_eq!(lean_of(value, rate).decay(20).to_bits(), decayed.to_bits(), "{case}");
+        }
     }
 
     /// 0x00A6DE48, 0x00A6DE6E: the answer is the lean stored; frame on frame it reaches 0, the step held under the cap.
@@ -943,11 +897,13 @@ mod tests {
         assert_eq!(fast.update(500, heading_at(1.0)), -1.0);
     }
 
-    /// 0x00A6E0B2..0x00A6E0E6: a left turn (old x new above 0) leans negative, a right one positive.
+    /// 0x00A6E0B2..0x00A6E0E6: a left turn (old x new above 0) leans negative, a right one positive;
+    /// 0x00A6E101..0x00A6E114: a step of 0 becomes the frame's seconds.
     #[test]
     fn update_left_turn_leans_negative_and_right_turn_positive() {
         let mut left = lean_from(0.0, 0.0);
         assert_eq!(left.update(20, heading_at(0.01)), -frame_seconds(20));
+        assert_eq!(left.rate.to_bits(), 0.02f32.to_bits());
         let mut right = lean_from(0.0, 0.0);
         assert_eq!(right.update(20, heading_at(-0.01)), frame_seconds(20));
     }
@@ -969,15 +925,6 @@ mod tests {
         let mut lean = lean_from(-1.0, 0.3);
         assert_eq!(lean.update(20, heading_at(1.0)), -1.0);
         assert_eq!(lean.rate, 0.0);
-    }
-
-    /// 0x00A6E101..0x00A6E114: a step of 0 becomes the frame's seconds.
-    #[test]
-    fn update_first_step_is_the_frames_seconds() {
-        let mut lean = lean_from(0.0, 0.0);
-        lean.update(20, heading_at(0.01));
-        assert_eq!(lean.rate.to_bits(), 0.02f32.to_bits());
-        assert_eq!(lean.value, -0.02);
     }
 
     /// 0x00A6E11A..0x00A6E13E, 0x00A6E144..0x00A6E180: on a reversal the step is the larger of 1.5 x step and 0.05 x ms.
@@ -1034,14 +981,6 @@ mod tests {
         let got = onto.update(1000, heading_at(-0.002));
         assert!(got > 0.0 && got < 0.0013, "{got}");
         assert_eq!(got, onto.value);
-    }
-
-    /// 0x00A6E21E, 0x00A6E221: reset zeroes the lean and the step.
-    #[test]
-    fn reset_zeroes_the_lean_and_the_step() {
-        let mut lean = lean_from(-0.4, 0.03);
-        lean.reset();
-        assert_eq!((lean.value, lean.rate), (0.0, 0.0));
     }
 
     /// 0x00A6E209..0x00A6E224 with Update 0x00A6DEEE..0x00A6DF23: reset clears the heading, so the next update takes

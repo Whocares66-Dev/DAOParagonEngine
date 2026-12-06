@@ -490,39 +490,27 @@ pub fn stop_clip_travel_left(has_anim: bool, speed: f32, clip: Option<(Vec3, Opt
 mod tests {
     use super::*;
 
-    /// `StopTriggerGuard` (0x00A6ACF0): no node for the clip named (0x00A6AD09) leaves the 0 loaded at 0x00A6ACF1.
+    /// `StopTriggerGuard` (0x00A6ACF0) case by case: the clip's end translation and the guard.
     #[test]
-    fn stop_trigger_guard_0x00a6acf0_is_zero_with_no_clip() {
-        assert_eq!(stop_trigger_guard(None), 0.0);
-    }
-
-    /// A quarter (0x00AE7FE8) of the end translation's length.
-    #[test]
-    fn stop_trigger_guard_0x00a6acf0_is_a_quarter_of_the_travel() {
-        assert_eq!(
-            stop_trigger_guard(Some(Vec3::new(0.0, 0.4, 0.0))),
-            STOP_TRAVEL_FLOOR * 0.4
-        );
-        assert_eq!(stop_trigger_guard(Some(Vec3::new(0.0, 0.4, 0.0))), 0.1);
-        assert_eq!(stop_trigger_guard(Some(Vec3::ZERO)), 0.0);
-    }
-
-    /// The length counts +0x28 (z) as well as x and y (0x00A6AD11, 0x00A6AD20).
-    #[test]
-    fn stop_trigger_guard_0x00a6acf0_counts_all_three_components() {
-        assert_eq!(stop_trigger_guard(Some(Vec3::new(3.0, 0.0, 4.0))), 1.25);
-        assert_eq!(stop_trigger_guard(Some(Vec3::new(0.0, 0.0, 2.0))), 0.5);
-        assert_eq!(stop_trigger_guard(Some(Vec3::new(2.0, 3.0, 6.0))), 1.75);
-    }
-
-    /// Squared components: the sign of the travel does not matter, and the guard is never negative.
-    #[test]
-    fn stop_trigger_guard_0x00a6acf0_ignores_the_travels_sign() {
-        assert_eq!(stop_trigger_guard(Some(Vec3::new(-3.0, -4.0, 0.0))), 1.25);
-        assert_eq!(
-            stop_trigger_guard(Some(Vec3::new(-3.0, -4.0, 0.0))),
-            stop_trigger_guard(Some(Vec3::new(3.0, 4.0, 0.0)))
-        );
+    fn stop_trigger_guard_0x00a6acf0() {
+        #[rustfmt::skip]
+        let cases = [
+            // No node for the clip named (0x00A6AD09) leaves the 0 loaded at 0x00A6ACF1.
+            ("no clip", None, 0.0),
+            // A quarter ([`STOP_TRAVEL_FLOOR`], 0x00AE7FE8) of the end translation's length.
+            ("a quarter of the travel", Some(Vec3::new(0.0, 0.4, 0.0)), 0.1),
+            ("no travel", Some(Vec3::ZERO), 0.0),
+            // The length counts +0x28 (z) as well as x and y (0x00A6AD11, 0x00A6AD20).
+            ("x and z", Some(Vec3::new(3.0, 0.0, 4.0)), 1.25),
+            ("z alone", Some(Vec3::new(0.0, 0.0, 2.0)), 0.5),
+            ("all three", Some(Vec3::new(2.0, 3.0, 6.0)), 1.75),
+            // Squared components: the sign of the travel does not matter.
+            ("a travel backward", Some(Vec3::new(-3.0, -4.0, 0.0)), 1.25),
+        ];
+        for (case, end, guard) in cases {
+            assert_eq!(stop_trigger_guard(end), guard, "{case}");
+        }
+        assert_eq!(STOP_TRAVEL_FLOOR * 0.4, 0.1);
         assert!(stop_trigger_guard(Some(Vec3::new(-0.1, -0.2, -0.3))) > 0.0);
     }
 
@@ -550,55 +538,39 @@ mod tests {
         assert_eq!(guard(0, 0, PAUSE_CLIP_ID), 0.0);
     }
 
+    /// `EnterStart` 0x00A6AE30 case by case: (angle, left turn bit, running) and the row and yaw scale it plays.
     #[test]
-    fn the_start_clip_goes_by_the_angle() {
-        assert_eq!(start_row(0.0, false, true), (84, 1.0));
-        assert_eq!(start_row(44.9, true, true).0, 84);
-        assert_eq!(start_row(10.0, false, false).0, 85);
-        assert_eq!(start_row(45.0, false, true), (91, 0.5));
-        assert_eq!(start_row(90.0, true, true), (92, 1.0));
-        assert_eq!(start_row(90.0, false, false).0, 93);
-        assert_eq!(start_row(90.0, true, false).0, 94);
-        assert_eq!(start_row(157.4, false, true).0, 91);
-        assert_eq!(start_row(157.5, false, true).0, 87);
-        assert_eq!(start_row(180.0, true, true), (88, 1.0));
-        assert_eq!(start_row(170.0, true, false).0, 90);
-        assert!((start_row(135.0, false, true).1 - 1.5).abs() < 1e-6);
-    }
-
-    /// `EnterStart` 0x00A6AE30, 0x00A6AEBE: under 45 degrees (float 0x00B59A6C) the straight start, 84 at a run speed
-    /// (`NEG`/`SBB` of `IsRunSpeed`, 0x00A6AEC0..0x00A6AEC6), 85 at a walk, either side, the yaw scale kept at 1.
-    #[test]
-    fn enter_start_0x00a6ae30_under_45_degrees_plays_the_straight_start() {
-        for left in [false, true] {
-            assert_eq!(start_row(0.0, left, true), (84, 1.0));
-            assert_eq!(start_row(30.0, left, true), (84, 1.0));
-            assert_eq!(start_row(44.99, left, false), (85, 1.0));
+    fn enter_start_0x00a6ae30_plays_the_start_of_its_angle() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A6AEBE: under 45 degrees (float 0x00B59A6C) the straight start, 84 at a run speed (`NEG`/`SBB` of
+            // `IsRunSpeed`, 0x00A6AEC0..0x00A6AEC6), 85 at a walk, either side, the yaw scale kept at 1.
+            ("straight ahead", (0.0, false, true), (84, 1.0)),
+            ("straight, left", (0.0, true, true), (84, 1.0)),
+            ("30 degrees", (30.0, false, true), (84, 1.0)),
+            ("30 degrees, left", (30.0, true, true), (84, 1.0)),
+            ("just under 45, walking", (44.99, false, false), (85, 1.0)),
+            ("just under 45, left, walking", (44.99, true, false), (85, 1.0)),
+            // 0x00A6AECD..0x00A6AF04: from 45 to under 157.5 (float 0x00B59A70) the 90-degree starts, 0x5B + left + 2
+            // for a walk, the yaw scale angle / 90 (0x00A6AEDE).
+            ("45 degrees", (45.0, false, true), (91, 0.5)),
+            ("45 degrees, left", (45.0, true, true), (92, 0.5)),
+            ("45 degrees, walking", (45.0, false, false), (93, 0.5)),
+            ("45 degrees, left, walking", (45.0, true, false), (94, 0.5)),
+            ("90 degrees, left", (90.0, true, true), (92, 1.0)),
+            ("157.4 degrees, walking", (157.4, false, false), (93, 157.4 / 90.0)),
+            // 0x00A6AF06..0x00A6AF2E: at 157.5 and over the 180-degree starts, 0x57 + left + 2 for a walk, the yaw
+            // scale angle / 180 (0x00A6AF08).
+            ("157.5 degrees", (157.5, false, true), (87, 157.5 / 180.0)),
+            ("180 degrees, left", (180.0, true, true), (88, 1.0)),
+            ("180 degrees, walking", (180.0, false, false), (89, 1.0)),
+            ("180 degrees, left, walking", (180.0, true, false), (90, 1.0)),
+        ];
+        for (case, (angle, left, running), (row, yaw)) in cases {
+            let (got_row, got_yaw) = start_row(angle, left, running);
+            assert_eq!(got_row, row, "{case}");
+            assert!((got_yaw - yaw).abs() < 1e-6, "{case}: {got_yaw}");
         }
-    }
-
-    /// 0x00A6AECD..0x00A6AF04: from 45 to under 157.5 (float 0x00B59A70) the 90-degree starts, 0x5B + left + 2 for a walk,
-    /// the yaw scale angle / 90 (0x00A6AEDE).
-    #[test]
-    fn enter_start_0x00a6ae30_to_157_5_degrees_plays_a_90_degree_start() {
-        assert_eq!(start_row(45.0, false, true), (91, 0.5));
-        assert_eq!(start_row(45.0, true, true), (92, 0.5));
-        assert_eq!(start_row(45.0, false, false), (93, 0.5));
-        assert_eq!(start_row(45.0, true, false), (94, 0.5));
-        assert_eq!(start_row(90.0, true, true), (92, 1.0));
-        let (row, yaw) = start_row(157.4, false, false);
-        assert_eq!(row, 93);
-        assert!((yaw - 157.4 / 90.0).abs() < 1e-6, "{yaw}");
-    }
-
-    /// 0x00A6AF06..0x00A6AF2E: at 157.5 and over the 180-degree starts, 0x57 + left + 2 for a walk, the yaw scale angle / 180
-    /// (0x00A6AF08).
-    #[test]
-    fn enter_start_0x00a6ae30_from_157_5_degrees_plays_a_180_degree_start() {
-        assert_eq!(start_row(157.5, false, true), (87, 157.5 / 180.0));
-        assert_eq!(start_row(180.0, true, true), (88, 1.0));
-        assert_eq!(start_row(180.0, false, false), (89, 1.0));
-        assert_eq!(start_row(180.0, true, false), (90, 1.0));
     }
 
     /// 0x00A6AEBE (`TEST AH, 5` / `JP`) and 0x00A6AEDA (`TEST AH, 0x41` / `JNZ`): a NaN angle is neither under 45 nor under
@@ -657,54 +629,43 @@ mod tests {
         assert_eq!(start_translation_scale(3.0, 2.0), 1.0);
     }
 
-    /// `EnterStop` 0x00A6AD50 at 0x00A6AD90: exactly nothing left is scaled too, to the floor; only less than nothing keeps 1.
-    #[test]
-    fn enter_stop_scales_with_nothing_left() {
-        assert_eq!(stop_translation_scale(0.0, FIXTURE_TRAVEL), STOP_TRAVEL_FLOOR);
-        assert_eq!(stop_translation_scale(FIXTURE_BEHIND, FIXTURE_TRAVEL), 1.0);
-    }
-
-    /// 0x00A6ADD3: with distance left the scale is that distance over the clip's travel, with no upper bound.
+    /// `EnterStop` 0x00A6AD50 case by case: (distance left, the clip's travel) and the translation scale.
     #[test]
     fn enter_stop_0x00a6ad50_scales_the_travel_to_the_distance_left() {
-        assert_eq!(stop_translation_scale(1.5, 2.0), 0.75);
-        assert_eq!(stop_translation_scale(2.0, 2.0), 1.0);
-        assert_eq!(stop_translation_scale(10.0, 2.0), 5.0);
-        assert_eq!(stop_translation_scale(1000.0, 0.5), 2000.0);
-    }
-
-    /// 0x00A6ADD7..0x00A6ADEC: a ratio under the floor (double 0x00AE7FE8) is raised to it; one at it or over it, or a NaN
-    /// ratio (the unordered compare jumps to keep it), is kept.
-    #[test]
-    fn enter_stop_0x00a6ad50_raises_a_short_ratio_to_the_floor() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A6AD90: exactly nothing left is scaled too, to the floor.
+            ("nothing left", (0.0, FIXTURE_TRAVEL), STOP_TRAVEL_FLOOR),
+            // 0x00A6ADD3: with distance left the scale is that distance over the clip's travel, with no upper bound.
+            ("short of the travel", (1.5, 2.0), 0.75),
+            ("the travel", (2.0, 2.0), 1.0),
+            ("past the travel", (10.0, 2.0), 5.0),
+            ("far past it", (1000.0, 0.5), 2000.0),
+            // 0x00A6ADD7..0x00A6ADEC: a ratio under the floor (double 0x00AE7FE8) is raised to it; one at it or over it
+            // is kept.
+            ("a ratio under the floor", (0.1, 2.0), STOP_TRAVEL_FLOOR),
+            ("a ratio at the floor", (0.5, 2.0), STOP_TRAVEL_FLOOR),
+            ("a ratio over the floor", (0.6, 2.0), 0.3),
+            // 0x00A6AD83..0x00A6AD90: with less than 0 left (the -1 of a stop asked from outside) or a NaN distance,
+            // the scale stays 1 (0x00A6AD7D): the jump at 0x00A6AD90 goes past the clip's lookup and the division to
+            // `PlayTransition` (0x00A6ADF0).
+            ("behind", (FIXTURE_BEHIND, FIXTURE_TRAVEL), 1.0),
+            ("a stop asked from outside", (-1.0, 2.0), 1.0),
+            ("just behind", (-0.0001, 2.0), 1.0),
+            ("a NaN distance", (f32::NAN, 2.0), 1.0),
+            ("behind, no travel", (-1.0, 0.0), 1.0),
+        ];
+        for (case, (remaining, travel), scale) in cases {
+            assert_eq!(stop_translation_scale(remaining, travel), scale, "{case}");
+        }
         assert_eq!(STOP_TRAVEL_FLOOR, 0.25);
-        assert_eq!(stop_translation_scale(0.1, 2.0), STOP_TRAVEL_FLOOR);
-        assert_eq!(stop_translation_scale(0.5, 2.0), STOP_TRAVEL_FLOOR);
-        assert_eq!(stop_translation_scale(0.6, 2.0), 0.3);
+        // A NaN ratio (the unordered compare jumps to keep it) is kept.
         assert!(stop_translation_scale(f32::INFINITY, f32::INFINITY).is_nan());
     }
 
-    /// 0x00A6AD83..0x00A6AD90: with less than 0 left (the -1 of a stop asked from outside) or a NaN distance, the scale stays
-    /// 1 (0x00A6AD7D): the jump at 0x00A6AD90 goes past the clip's lookup and the division to `PlayTransition` (0x00A6ADF0).
+    /// The chooser (`GetTransitionClipId` 0x00A69BA0 with argument 1): the pause and no clip are none.
     #[test]
-    fn enter_stop_0x00a6ad50_keeps_1_with_less_than_nothing_left() {
-        assert_eq!(stop_translation_scale(-1.0, 2.0), 1.0);
-        assert_eq!(stop_translation_scale(-0.0001, 2.0), 1.0);
-        assert_eq!(stop_translation_scale(f32::NAN, 2.0), 1.0);
-        assert_eq!(stop_translation_scale(-1.0, 0.0), 1.0);
-    }
-
-    #[test]
-    fn the_scales() {
-        // The start's travel shortened, never lengthened.
-        assert_eq!(start_translation_scale(0.186, 0.372), 0.5);
-        assert_eq!(start_translation_scale(5.0, 0.372), 1.0);
-        assert_eq!(start_translation_scale(0.0, 0.372), 1.0);
-        // The stop's made the distance left, at least a quarter, no upper bound.
-        assert!((stop_translation_scale(0.0479, 0.0958) - 0.5).abs() < 1e-6);
-        assert_eq!(stop_translation_scale(0.01, 0.0958), 0.25);
-        assert!((stop_translation_scale(0.1916, 0.0958) - 2.0).abs() < 1e-5);
-        // The chooser: the pause is none.
+    fn stop_row_answers_the_pause_as_none() {
         assert_eq!(stop_row(1), None);
         assert_eq!(stop_row(0), None);
         assert_eq!(stop_row(74), Some(74));
@@ -735,22 +696,24 @@ mod tests {
         }
     }
 
-    /// 0x00A6B016..0x00A6B021: `angle > 30.0` or the transition ends; 30 itself and a NaN play no clip.
+    /// `EnterTurnInPlace` 0x00A6AFF0's row: 0x00A6B016..0x00A6B021, `angle > 30.0` or the transition ends, so 30 itself
+    /// and a NaN play no clip; 0x00A6B027..0x00A6B046, the left bit (4) takes 0x3D, the right (8) 0x3B, whatever the
+    /// angle over 30.
     #[test]
-    fn enter_turn_in_place_0x00a6aff0_no_clip_at_30_degrees_or_under() {
-        assert_eq!(turn_row(TURN_CLIP_ANGLE, true), None);
-        assert_eq!(turn_row(TURN_CLIP_ANGLE, false), None);
-        assert_eq!(turn_row(10.0, true), None);
-        assert_eq!(turn_row(f32::NAN, true), None);
-        assert!(turn_row(30.01, true).is_some());
-    }
-
-    /// 0x00A6B027..0x00A6B046: the left bit (4) takes 0x3D, the right (8) 0x3B, whatever the angle over 30.
-    #[test]
-    fn enter_turn_in_place_0x00a6aff0_left_is_row_61_right_row_59() {
-        for angle in [31.0, 90.0, 179.0] {
-            assert_eq!(turn_row(angle, true), Some(0x3D));
-            assert_eq!(turn_row(angle, false), Some(0x3B));
+    fn enter_turn_in_place_0x00a6aff0_row() {
+        #[rustfmt::skip]
+        let cases = [
+            ("30 degrees", TURN_CLIP_ANGLE, None, None),
+            ("10 degrees", 10.0, None, None),
+            ("a NaN angle", f32::NAN, None, None),
+            ("just over 30", 30.01, Some(0x3D), Some(0x3B)),
+            ("31 degrees", 31.0, Some(0x3D), Some(0x3B)),
+            ("90 degrees", 90.0, Some(0x3D), Some(0x3B)),
+            ("179 degrees", 179.0, Some(0x3D), Some(0x3B)),
+        ];
+        for (case, angle, row_left, row_right) in cases {
+            assert_eq!(turn_row(angle, true), row_left, "{case}, left");
+            assert_eq!(turn_row(angle, false), row_right, "{case}, right");
         }
     }
 
@@ -939,14 +902,6 @@ mod tests {
         assert!(fast_turn(Vec3::Y, target, 0).to_angle().abs() < 1e-6);
     }
 
-    /// 0x00A6A0BD..0x00A6A127: bit 4 (left) for a positive cross z, bit 8 otherwise, straight behind included.
-    #[test]
-    fn compute_move_flags_0x00a6a0b0_turns_left_for_a_positive_cross() {
-        assert!(turns_left(Vec3::Y, Vec3::from_angle(30.0)));
-        assert!(!turns_left(Vec3::Y, Vec3::from_angle(-30.0)));
-        assert!(!turns_left(Vec3::Y, -Vec3::Y));
-    }
-
     /// `UpdateMotion` 0x00A6BD80: the start is begun again only under 250 ms played (`JGE` at 0x00A6BDC7: 250 itself is past
     /// it), only from a target that is not a run's (0x00A6BDDC) to one that is (0x00A6BDEF).
     #[test]
@@ -1054,18 +1009,12 @@ mod tests {
     }
 
     /// `EnterIdle` (0x00A6ABF0) over the movement tree (+0x13C 0, 0x00A6AC25) plays row 1, the pause (the `PUSH 0x1` at
-    /// 0x00A6AC7F into `SetCurrentAnimation` at 0x00A6AC81).
+    /// 0x00A6AC7F into `SetCurrentAnimation` at 0x00A6AC81), and stores it as the next animation (+0x140, 0x00A6ACA8).
     #[test]
     fn enter_idle_0x00a6abf0_plays_the_pause_over_the_movement_tree() {
         let idle = enter_idle(MOVEMENT_ANIMATION).expect("the pause is played over the movement tree");
-        assert_eq!(idle.row, 1);
         assert_eq!(idle.row, crate::game::performing::PAUSE_ROW);
-    }
-
-    /// 0x00A6ACA8: after the play the next animation (+0x140) is stored as 1, the pause.
-    #[test]
-    fn enter_idle_0x00a6abf0_makes_the_pause_the_next_animation() {
-        assert_eq!(enter_idle(MOVEMENT_ANIMATION).map(|idle| idle.next), Some(1));
+        assert_eq!((idle.row, idle.next), (1, 1));
     }
 
     /// 0x00A6AC2C: with any current animation but row 0 (the pause itself, a scripted one-shot, a row below 0) the `JNZ`
@@ -1099,30 +1048,14 @@ mod tests {
         assert_eq!(play_transition(0, 0, 0.0).records, 1);
     }
 
-    /// The blend handed to `SetCurrentAnimation` is the float at 0x00B03B08, 2.5, and the weight tested the float 0.999999.
+    /// `EndTransition` 0x00A6BF70: mode 4 (0x00A6BF76) pushes 2 to `SetMode` (0x00A6BF8E), so a start goes on to the
+    /// loops; mode 8 (0x00A6BF7B) pushes 1 (0x00A6BF84), so a stop goes to the pause; mode 0x10 (0x00A6BF7D, not
+    /// jumping at 0x00A6BF80) takes the stop's path, so a turn goes to the pause, not to the loops.
     #[test]
-    fn play_transition_0x00a6a300_constants() {
-        assert_eq!(LEFT_ANIMATION_RATE, 2.5);
-        assert_eq!(FULL_WEIGHT, 0.999_999);
-    }
-
-    /// `EndTransition` 0x00A6BF70: mode 4 (0x00A6BF76) pushes 2 to `SetMode` (0x00A6BF8E): a start goes on to the loops.
-    #[test]
-    fn end_transition_0x00a6bf70_a_start_ends_into_the_loops() {
+    fn end_transition_0x00a6bf70() {
         assert_eq!(end_transition(Kind::Start), EndsIn::Motion);
-    }
-
-    /// Mode 8 (0x00A6BF7B) pushes 1 to `SetMode` (0x00A6BF84): a stop goes to the pause.
-    #[test]
-    fn end_transition_0x00a6bf70_a_stop_ends_into_the_pause() {
         assert_eq!(end_transition(Kind::Stop), EndsIn::Idle);
-    }
-
-    /// Mode 0x10 (0x00A6BF7D, not jumping at 0x00A6BF80) takes the stop's path: a turn goes to the pause, not to the loops.
-    #[test]
-    fn end_transition_0x00a6bf70_a_turn_ends_into_the_pause() {
         assert_eq!(end_transition(Kind::Turn), EndsIn::Idle);
-        assert_ne!(end_transition(Kind::Turn), end_transition(Kind::Start));
     }
 
     /// The tree's weights for `OnAnimEvent`'s event 25 test.
@@ -1135,69 +1068,40 @@ mod tests {
         }
     }
 
-    /// 0x00A6C108..0x00A6C13D: a run loop's event 25 is taken in mode 2 with paramWalk not above paramRun.
+    /// `OnAnimEvent` 0x00A6BFA0's event 25 case by case: the loop rows, whether the controller is in mode 2, the tree's
+    /// weights (run, walk, forward, backward) and whether the stop row is taken.
     #[test]
-    fn on_anim_event_0x00a6bfa0_a_run_loop_names_the_stop_with_its_run_dominant() {
-        for row in RUN_LOOP_ROWS {
-            assert!(takes_set_transition(row, true, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
-        }
-    }
-
-    /// 0x00A6C10C, 0x00A6C143: a run loop's is dropped out of mode 2 (a transition held) or with its walk above its run.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_run_loop_names_nothing_walk_dominant_or_out_of_mode_2() {
-        for row in RUN_LOOP_ROWS {
-            assert!(!takes_set_transition(row, true, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
-            assert!(!takes_set_transition(row, false, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
-        }
-    }
-
-    /// FCOMP / TEST AH, 0x41 (0x00A6C134..0x00A6C13D): equal weights store, and so does an unordered compare.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_tie_of_run_and_walk_names_the_stop() {
-        assert!(takes_set_transition(
-            RUN_LOOP_ROWS[0],
-            true,
-            weights(0.5, 0.5, 1.0, 0.0)
-        ));
-        assert!(takes_set_transition(
-            RUN_LOOP_ROWS[0],
-            true,
-            weights(f32::NAN, 0.5, 1.0, 0.0)
-        ));
-        assert!(takes_set_transition(
-            WALK_LOOP_ROWS[0],
-            true,
-            weights(0.5, 0.5, 0.5, 0.5)
-        ));
-    }
-
-    /// 0x00A6C15B..0x00A6C1C1: a walk loop's is taken in mode 2 with its walk not under its run and its forward walk not
-    /// under its backward one.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_walk_loop_names_the_stop_walking_forward() {
-        for row in WALK_LOOP_ROWS {
-            assert!(takes_set_transition(row, true, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
-        }
-    }
-
-    /// 0x00A6C15F, 0x00A6C190, 0x00A6C1C3: a walk loop's is dropped out of mode 2, with the run above the walk, or with the
-    /// backward walk above the forward one.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_a_walk_loop_names_nothing_running_backing_or_out_of_mode_2() {
-        for row in WALK_LOOP_ROWS {
-            assert!(!takes_set_transition(row, false, weights(0.2, 0.8, 1.0, 0.0)), "{row}");
-            assert!(!takes_set_transition(row, true, weights(0.8, 0.2, 1.0, 0.0)), "{row}");
-            assert!(!takes_set_transition(row, true, weights(0.2, 0.8, 0.0, 1.0)), "{row}");
-        }
-    }
-
-    /// 0x00A6C1CB: any other clip's (a start's, a stop's, a clip of no row) is taken at once, whatever the mode and weights.
-    #[test]
-    fn on_anim_event_0x00a6bfa0_any_other_clip_names_the_stop_at_once() {
-        for row in [0, 84, 74, 1] {
-            assert!(takes_set_transition(row, false, weights(0.0, 1.0, 0.0, 1.0)), "{row}");
-            assert!(takes_set_transition(row, true, weights(1.0, 0.0, 1.0, 0.0)), "{row}");
+    fn on_anim_event_0x00a6bfa0_event_25() {
+        // The rows bound here, so the table's borrows of them outlive it.
+        let (run_rows, walk_rows, other_rows) = (RUN_LOOP_ROWS, WALK_LOOP_ROWS, [0, 84, 74, 1]);
+        #[rustfmt::skip]
+        let cases = [
+            // 0x00A6C108..0x00A6C13D: a run loop's is taken in mode 2 with paramWalk not above paramRun.
+            ("a run loop, run dominant", &run_rows[..], true, weights(0.8, 0.2, 1.0, 0.0), true),
+            // 0x00A6C10C, 0x00A6C143: dropped out of mode 2 (a transition held) or with its walk above its run.
+            ("a run loop, walk dominant", &run_rows[..], true, weights(0.2, 0.8, 1.0, 0.0), false),
+            ("a run loop out of mode 2", &run_rows[..], false, weights(0.8, 0.2, 1.0, 0.0), false),
+            // FCOMP / TEST AH, 0x41 (0x00A6C134..0x00A6C13D): equal weights store, and so does an unordered compare.
+            ("a run loop, a tie", &run_rows[..1], true, weights(0.5, 0.5, 1.0, 0.0), true),
+            ("a run loop, a NaN run", &run_rows[..1], true, weights(f32::NAN, 0.5, 1.0, 0.0), true),
+            ("a walk loop, ties", &walk_rows[..1], true, weights(0.5, 0.5, 0.5, 0.5), true),
+            // 0x00A6C15B..0x00A6C1C1: a walk loop's is taken in mode 2 with its walk not under its run and its forward
+            // walk not under its backward one.
+            ("a walk loop forward", &walk_rows[..], true, weights(0.2, 0.8, 1.0, 0.0), true),
+            // 0x00A6C15F, 0x00A6C190, 0x00A6C1C3: dropped out of mode 2, with the run above the walk, or with the
+            // backward walk above the forward one.
+            ("a walk loop out of mode 2", &walk_rows[..], false, weights(0.2, 0.8, 1.0, 0.0), false),
+            ("a walk loop, run dominant", &walk_rows[..], true, weights(0.8, 0.2, 1.0, 0.0), false),
+            ("a walk loop backing", &walk_rows[..], true, weights(0.2, 0.8, 0.0, 1.0), false),
+            // 0x00A6C1CB: any other clip's (a start's, a stop's, a clip of no row) is taken at once, whatever the mode
+            // and weights.
+            ("another clip out of mode 2", &other_rows[..], false, weights(0.0, 1.0, 0.0, 1.0), true),
+            ("another clip in mode 2", &other_rows[..], true, weights(1.0, 0.0, 1.0, 0.0), true),
+        ];
+        for (case, rows, mode_2, w, taken) in cases {
+            for &row in rows {
+                assert_eq!(takes_set_transition(row, mode_2, w), taken, "{case}: {row}");
+            }
         }
     }
 

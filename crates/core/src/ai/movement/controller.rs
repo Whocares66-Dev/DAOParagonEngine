@@ -390,15 +390,47 @@ pub fn obstacles(
 
 #[cfg(test)]
 mod tests {
-    use crate::ai::movement::{
-        apply_controller_interaction, controller_included, disable_controller_collision, enable_controller_collision,
-        obstacles, plain_placed, refresh_controller_interaction, set_controller_interaction_count,
-    };
-    use crate::math::Vec2;
-    use crate::math::Vec3;
+    use super::*;
     use crate::test_support::{GROUNDED, creature, snapped, world};
-    use crate::world::state::object::ObjectType;
-    use std::collections::HashMap;
+
+    /// Where the creatures `walker`'s step toward (1, 0) meets stand.
+    fn met(w: &mut World, walker: u32) -> Vec<Vec3> {
+        let f = crate::scripting::delivery::functions(w);
+        obstacles(
+            f.game.world,
+            f.game.tables(),
+            walker,
+            &HashMap::new(),
+            Vec2::new(1.0, 0.0),
+        )
+        .iter()
+        .map(|(at, _)| *at)
+        .collect()
+    }
+
+    /// Whether `walker`'s step meets `other` where it stands.
+    fn meets(w: &mut World, walker: u32, other: u32) -> bool {
+        let at = w.place(other).unwrap().position;
+        met(w, walker).contains(&at)
+    }
+
+    /// The frame's rebuild of the area's creature trees, every creature in every room.
+    fn rebuild(w: &mut World) {
+        crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
+            crate::world::rooms::RoomMask::ALL
+        });
+    }
+
+    /// `CCCreature::SetVisible` (0x006AA890) at once.
+    fn set_visible(w: &mut World, c: u32, shown: bool) {
+        crate::world::objects::scene::set_visible(
+            &mut crate::scripting::delivery::functions(w).game,
+            c,
+            shown,
+            0.0,
+            0.0,
+        );
+    }
 
     /// `Controller::move` (0x10005FC0) meets the controllers of the mover's own scene: the area's creatures (`SceneCreatures`,
     /// kept by the frame's rebuild and joined by a creature made since), and no other object of the world.
@@ -406,36 +438,15 @@ mod tests {
     fn obstacles_are_the_scenes_creatures() {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
-        let met = |w: &mut crate::world::World| {
-            let f = crate::scripting::delivery::functions(w);
-            obstacles(
-                f.game.world,
-                f.game.tables(),
-                walker,
-                &HashMap::new(),
-                Vec2::new(1.0, 0.0),
-            )
-            .iter()
-            .map(|(at, _)| *at)
-            .collect::<Vec<_>>()
-        };
         // A creature made in the area is in its scene at once, before any rebuild.
         creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        assert!(met(&mut w).contains(&Vec3::new(1.0, 0.0, 0.0)));
+        assert!(met(&mut w, walker).contains(&Vec3::new(1.0, 0.0, 0.0)));
         // A placeable beside it is no creature of the scene.
         /// Fixture: where the placeable stands, within the walker's reach.
         const PLACEABLE_AT: Vec3 = Vec3::new(1.5, 0.0, 0.0);
-        w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            PLACEABLE_AT,
-        );
-        crate::world::area::creature_tree::rebuild_creature_trees(&mut w, &|_, _, _| true, &|_, _| {
-            crate::world::rooms::RoomMask::ALL
-        });
-        let after = met(&mut w);
+        w.add(ObjectType::Placeable, "p", "p", area, PLACEABLE_AT);
+        rebuild(&mut w);
+        let after = met(&mut w, walker);
         assert!(after.contains(&Vec3::new(1.0, 0.0, 0.0)));
         assert!(!after.contains(&PLACEABLE_AT));
     }
@@ -447,33 +458,16 @@ mod tests {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let blocking = |w: &mut crate::world::World| {
-            crate::world::area::creature_tree::rebuild_creature_trees(w, &|_, _, _| true, &|_, _| {
-                crate::world::rooms::RoomMask::ALL
-            });
-            let f = crate::scripting::delivery::functions(w);
-            obstacles(
-                f.game.world,
-                f.game.tables(),
-                walker,
-                &HashMap::new(),
-                Vec2::new(1.0, 0.0),
-            )
-            .len()
-        };
         crate::test_support::set_health(&mut w, other, 10.0);
         // The world's own hero is not active here, so it has no controller: the other creature alone is met.
-        let before = blocking(&mut w);
-        assert_eq!(before, 1);
+        rebuild(&mut w);
+        assert_eq!(met(&mut w, walker).len(), 1);
         assert!(!w.place(other).unwrap().placement.manual);
         disable_controller_collision(&mut w, other);
         assert_eq!(w.creature_data(other).controller.interaction_count, 0);
-        assert_eq!(i32::from(w.place(other).unwrap().placement.manual), 1);
-        assert_eq!(blocking(&mut w), before - 1);
-        // A placeable has no controller: nothing is set.
-        let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
-        disable_controller_collision(&mut w, door);
-        assert!(!w.place(door).unwrap().placement.manual);
+        assert!(w.place(other).unwrap().placement.manual);
+        rebuild(&mut w);
+        assert_eq!(met(&mut w, walker).len(), 0);
     }
 
     /// The function is a CCCreature's (its callers, `OnAnimationEvent` 0x006C0BF0 and `Fly` 0x007A2B60, pass one): an object
@@ -483,29 +477,22 @@ mod tests {
         let (mut w, area) = world();
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         disable_controller_collision(&mut w, door);
-        let place = w.place(door).unwrap();
         assert!(w.creature(door).is_none());
-        assert!(!place.placement.manual);
+        assert!(!w.place(door).unwrap().placement.manual);
     }
 
-    /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads, set to 1.
+    /// 0x006A0DFB: the animation base's +0xEA, the root motion's no-clip byte `IsRootMotionLunging` (0x006A3CB0) reads,
+    /// set to 1; 0x006A0E07: the manual placement byte (+0x420) set to 1, so `ApplyRootMotion` places the creature
+    /// plainly.
     #[test]
-    fn disable_controller_collision_0x006a0df0_sets_the_root_motions_no_clip_byte() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        assert!(!w.creature_data(c).root_motion.is_lunging());
-        disable_controller_collision(&mut w, c);
-        assert!(w.creature_data(c).root_motion.is_lunging());
-    }
-
-    /// 0x006A0E07: the manual placement byte (+0x420) set to 1, so `ApplyRootMotion` places the creature plainly.
-    #[test]
-    fn disable_controller_collision_0x006a0df0_sets_manual_placement() {
+    fn disable_controller_collision_0x006a0df0_sets_the_no_clip_byte_and_manual_placement() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         crate::test_support::set_health(&mut w, c, 10.0);
+        assert!(!w.creature_data(c).root_motion.is_lunging());
         disable_controller_collision(&mut w, c);
-        assert_eq!(i32::from(w.place(c).unwrap().placement.manual), 1);
+        assert!(w.creature_data(c).root_motion.is_lunging());
+        assert!(w.place(c).unwrap().placement.manual);
         assert!(
             plain_placed(&w, &crate::game::NoTables, c),
             "+0x420 alone places it plainly, alive or not"
@@ -516,8 +503,7 @@ mod tests {
     /// controller is EXCLUDEd.
     #[test]
     fn disable_controller_collision_0x006a0df0_sets_the_count_to_zero_whatever_it_was() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (mut w, c) = shown_creature();
         set_controller_interaction_count(&mut w, c, 2);
         assert!(controller_included(&w, c));
         disable_controller_collision(&mut w, c);
@@ -530,8 +516,7 @@ mod tests {
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_sets_the_count_to_one_whatever_it_was() {
         for before in [0, 2] {
-            let (mut w, area) = world();
-            let c = creature(&mut w, area, 0, Vec3::ZERO);
+            let (mut w, c) = shown_creature();
             set_controller_interaction_count(&mut w, c, before);
             enable_controller_collision(&mut w, &crate::game::NoTables, c);
             assert_eq!(w.creature_data(c).controller.interaction_count, 1, "{before}");
@@ -544,10 +529,9 @@ mod tests {
     /// 0x006B1790, called by 0x006BA870 itself).
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_ends_the_manual_placement_of_case_0x23() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (mut w, c) = shown_creature();
         disable_controller_collision(&mut w, c);
-        assert_eq!(i32::from(w.place(c).unwrap().placement.manual), 1);
+        assert!(w.place(c).unwrap().placement.manual);
         enable_controller_collision(&mut w, &GROUNDED, c);
         assert!(!w.place(c).unwrap().placement.manual);
         assert_eq!(w.creature_data(c).controller.interaction_count, 1);
@@ -562,8 +546,7 @@ mod tests {
     /// acts only where +0x420 is set, snaps nothing.
     #[test]
     fn on_animation_event_0x006c0bf0_case_0x24_snaps_nothing_without_a_manual_placement() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        let (mut w, c) = shown_creature();
         set_controller_interaction_count(&mut w, c, 0);
         enable_controller_collision(&mut w, &GROUNDED, c);
         assert_eq!(w.creature_data(c).controller.interaction_count, 1);
@@ -578,9 +561,8 @@ mod tests {
         let door = w.add(ObjectType::Placeable, "d", "d", area, Vec3::new(2.0, 0.0, 0.0));
         w.place_mut(door).unwrap().placement.manual = true;
         enable_controller_collision(&mut w, &GROUNDED, door);
-        let place = w.place(door).unwrap();
         assert!(w.creature(door).is_none());
-        assert!(place.placement.manual);
+        assert!(w.place(door).unwrap().placement.manual);
         assert!(!snapped(&w, door));
     }
 
@@ -596,41 +578,16 @@ mod tests {
         let (mut w, area) = world();
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
-        let meets_other = |w: &mut crate::world::World| {
-            let f = crate::scripting::delivery::functions(w);
-            let at = f.game.world.place(other).unwrap().position;
-            obstacles(
-                f.game.world,
-                f.game.tables(),
-                walker,
-                &HashMap::new(),
-                Vec2::new(1.0, 0.0),
-            )
-            .iter()
-            .any(|(feet, _)| *feet == at)
-        };
-        assert!(meets_other(&mut w));
+        assert!(meets(&mut w, walker, other));
         set_controller_interaction_count(&mut w, other, LOW_BYTE_ZERO);
-        assert!(!meets_other(&mut w));
+        assert!(!meets(&mut w, walker, other));
         set_controller_interaction_count(&mut w, other, NEGATIVE);
-        assert!(meets_other(&mut w));
+        assert!(meets(&mut w, walker, other));
         // Hidden through SetVisible, the flag is applied again: EXCLUDE; shown again, INCLUDE.
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            other,
-            false,
-            0.0,
-            0.0,
-        );
-        assert!(!meets_other(&mut w));
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            other,
-            true,
-            0.0,
-            0.0,
-        );
-        assert!(meets_other(&mut w));
+        set_visible(&mut w, other, false);
+        assert!(!meets(&mut w, walker, other));
+        set_visible(&mut w, other, true);
+        assert!(meets(&mut w, walker, other));
     }
 
     /// While a creature has no physics controller (a ghost, an inactive creature, a corpse whose DEATH was raised), another
@@ -643,29 +600,16 @@ mod tests {
         let walker = creature(&mut w, area, 0, Vec3::ZERO);
         let other = creature(&mut w, area, 0, Vec3::new(1.0, 0.0, 0.0));
         crate::test_support::set_health(&mut w, other, 10.0);
-        let meets_other = |w: &mut crate::world::World| {
-            let f = crate::scripting::delivery::functions(w);
-            let at = f.game.world.place(other).unwrap().position;
-            obstacles(
-                f.game.world,
-                f.game.tables(),
-                walker,
-                &HashMap::new(),
-                Vec2::new(1.0, 0.0),
-            )
-            .iter()
-            .any(|(feet, _)| *feet == at)
-        };
-        assert!(meets_other(&mut w));
+        assert!(meets(&mut w, walker, other));
         // A ghost.
         w.creature_data_mut(other).controller.ghost = 1;
-        assert!(!meets_other(&mut w));
+        assert!(!meets(&mut w, walker, other));
         w.creature_data_mut(other).controller.ghost = 0;
         // An inactive creature.
         w.activity_mut(other).unwrap().active = false;
-        assert!(!meets_other(&mut w));
+        assert!(!meets(&mut w, walker, other));
         w.activity_mut(other).unwrap().active = true;
-        assert!(meets_other(&mut w));
+        assert!(meets(&mut w, walker, other));
         // Dying, its DEATH not yet raised: the controller it had still stands.
         crate::test_support::set_health(&mut w, other, 0.0);
         w.deaths_mut().dying.push(crate::world::state::death_effect::Dying {
@@ -673,99 +617,45 @@ mod tests {
             killer: walker,
             due: None,
         });
-        assert!(meets_other(&mut w));
+        assert!(meets(&mut w, walker, other));
         // Its DEATH raised (the entry gone): a corpse, with no controller.
         w.deaths_mut().dying.clear();
-        assert!(!meets_other(&mut w));
+        assert!(!meets(&mut w, walker, other));
     }
 
     /// A shown creature (with its controller flag as applied, as each test below reads it).
-    fn shown_creature() -> (crate::world::World, u32) {
+    fn shown_creature() -> (World, u32) {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
         assert!(w.model_state(c).unwrap().scene.shown());
         (w, c)
     }
 
-    fn included(w: &crate::world::World, c: u32) -> bool {
-        crate::ai::movement::controller_included(w, c)
-    }
-
-    /// 0x0069EB70/0x0069EB84: a non-zero argument and the visible byte set call slot +0x2c with 0, INCLUDE.
+    /// `ApplyControllerInteraction` (0x0069EB60) case by case: the creature hidden or not, the bytes applied in turn,
+    /// and the flag the last leaves.
     #[test]
-    fn apply_controller_interaction_0x0069eb60_includes_a_shown_creature_given_a_non_zero_byte() {
-        let (mut w, c) = shown_creature();
-        apply_controller_interaction(&mut w, c, 0);
-        apply_controller_interaction(&mut w, c, 1);
-        assert!(included(&w, c));
-        apply_controller_interaction(&mut w, c, 0);
-        apply_controller_interaction(&mut w, c, 0xFF);
-        assert!(included(&w, c));
-    }
-
-    /// The JZ at 0x0069EB6E: a zero argument goes to the call with 1 (0x0069EB99), EXCLUDE, the creature shown or not.
-    #[test]
-    fn apply_controller_interaction_0x0069eb60_excludes_on_a_zero_byte_though_shown() {
-        let (mut w, c) = shown_creature();
-        apply_controller_interaction(&mut w, c, 1);
-        apply_controller_interaction(&mut w, c, 0);
-        assert!(!included(&w, c));
-    }
-
-    /// The JZ at 0x0069EB77: the visible byte (+0x1AC) clear goes to the call with 1, EXCLUDE, whatever the argument.
-    #[test]
-    fn apply_controller_interaction_0x0069eb60_excludes_a_hidden_creature_whatever_the_byte() {
-        let (mut w, c) = shown_creature();
-        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
-        apply_controller_interaction(&mut w, c, 1);
-        assert!(!included(&w, c));
-    }
-
-    /// `SetControllerInteractionCount` (0x0069EBB0) stores and passes the count's low byte (`MOVZX` at 0x0069EBB4), and the
-    /// test at 0x0069EB69 reads that byte alone: a count of 256 is 0, EXCLUDE; -1 is 255, INCLUDE.
-    #[test]
-    fn set_controller_interaction_count_0x0069ebb0_applies_and_keeps_only_the_counts_low_byte() {
-        let (mut w, c) = shown_creature();
-        set_controller_interaction_count(&mut w, c, 256);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 0);
-        assert!(!included(&w, c));
-        set_controller_interaction_count(&mut w, c, -1);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 255);
-        assert!(included(&w, c));
-    }
-
-    /// `SetControllerInteractionCount` (0x0069EBB0) ends in `ApplyControllerInteraction` (JMP at 0x0069EBC1): the flag is applied by
-    /// the set itself, from the byte just stored.
-    #[test]
-    fn set_controller_interaction_count_0x0069ebb0_applies_the_flag_from_the_byte_it_stores() {
-        let (mut w, c) = shown_creature();
-        apply_controller_interaction(&mut w, c, 0);
-        set_controller_interaction_count(&mut w, c, 2);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 2);
-        assert!(included(&w, c));
-    }
-
-    /// A count of 0 switches the controller off (EXCLUDE) and 1 switches it on again (INCLUDE), as sub-action 53 and the
-    /// interact end handler (0x007472E0) use it.
-    #[test]
-    fn set_controller_interaction_count_0x0069ebb0_zero_excludes_and_one_includes_again() {
-        let (mut w, c) = shown_creature();
-        set_controller_interaction_count(&mut w, c, 0);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 0);
-        assert!(!included(&w, c));
-        set_controller_interaction_count(&mut w, c, 1);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 1);
-        assert!(included(&w, c));
-    }
-
-    /// A hidden creature (+0x1AC clear, 0x0069EB77) is EXCLUDEd by a count of 1, which is stored all the same.
-    #[test]
-    fn set_controller_interaction_count_0x0069ebb0_stores_but_excludes_a_hidden_creature() {
-        let (mut w, c) = shown_creature();
-        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
-        set_controller_interaction_count(&mut w, c, 1);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 1);
-        assert!(!included(&w, c));
+    fn apply_controller_interaction_0x0069eb60() {
+        #[rustfmt::skip]
+        let cases = [
+            // 0x0069EB70/0x0069EB84: a non-zero argument and the visible byte set call slot +0x2c with 0, INCLUDE.
+            ("a shown creature given 1", false, &[0, 1], true),
+            ("a shown creature given 0xFF", false, &[0, 0xFF], true),
+            // The JZ at 0x0069EB6E: a zero argument goes to the call with 1 (0x0069EB99), EXCLUDE, though shown.
+            ("a zero byte", false, &[1, 0], false),
+            // The JZ at 0x0069EB77: the visible byte (+0x1AC) clear goes to the call with 1, EXCLUDE, whatever the
+            // argument.
+            ("a hidden creature", true, &[1, 1], false),
+        ];
+        for (case, hidden, bytes, included) in cases {
+            let (mut w, c) = shown_creature();
+            if hidden {
+                crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            }
+            for &byte in bytes {
+                apply_controller_interaction(&mut w, c, byte);
+            }
+            assert_eq!(controller_included(&w, c), included, "{case}");
+        }
     }
 
     /// The flag is written only when the function runs: a later hide leaves it INCLUDE until the next call.
@@ -774,69 +664,75 @@ mod tests {
         let (mut w, c) = shown_creature();
         apply_controller_interaction(&mut w, c, 1);
         crate::world::objects::scene::set_visibility_target(&mut w, c, false);
-        assert!(included(&w, c));
+        assert!(controller_included(&w, c));
         apply_controller_interaction(&mut w, c, 1);
-        assert!(!included(&w, c));
+        assert!(!controller_included(&w, c));
     }
 
-    /// `RefreshControllerInteraction` (0x0069EBD0) passes whether the whole count is above 0 (`SETG` at 0x0069EBD7), not its low
-    /// byte: a count of -1 (written whole by `AdjustControllerInteractionCount`, 0x006A0E4D) is EXCLUDE.
+    /// `SetControllerInteractionCount` (0x0069EBB0) case by case: the flag applied before it, the creature hidden or
+    /// not, the count set, and the count stored and the flag it applies.
     #[test]
-    fn refresh_controller_interaction_0x0069ebd0_passes_the_count_above_zero() {
-        let (mut w, c) = shown_creature();
-        w.creature_data_mut(c).controller.interaction_count = -1;
-        apply_controller_interaction(&mut w, c, 1);
-        refresh_controller_interaction(&mut w, c);
-        assert!(!included(&w, c));
-        w.creature_data_mut(c).controller.interaction_count = 2;
-        refresh_controller_interaction(&mut w, c);
-        assert!(included(&w, c));
+    fn set_controller_interaction_count_0x0069ebb0() {
+        #[rustfmt::skip]
+        let cases = [
+            // It stores and passes the count's low byte (`MOVZX` at 0x0069EBB4), and the test at 0x0069EB69 reads that
+            // byte alone: a count of 256 is 0, EXCLUDE; -1 is 255, INCLUDE.
+            ("256", 1, false, 256, 0, false),
+            ("-1", 0, false, -1, 255, true),
+            // It ends in `ApplyControllerInteraction` (JMP at 0x0069EBC1): the flag is applied by the set itself, from
+            // the byte just stored.
+            ("2 over an EXCLUDE", 0, false, 2, 2, true),
+            // A count of 0 switches the controller off (EXCLUDE) and 1 switches it on again (INCLUDE), as sub-action 53
+            // and the interact end handler (0x007472E0) use it.
+            ("0", 1, false, 0, 0, false),
+            ("1", 0, false, 1, 1, true),
+            // A hidden creature (+0x1AC clear, 0x0069EB77) is EXCLUDEd by a count of 1, which is stored all the same.
+            ("1, hidden", 1, true, 1, 1, false),
+        ];
+        for (case, before, hidden, count, stored, included) in cases {
+            let (mut w, c) = shown_creature();
+            apply_controller_interaction(&mut w, c, before);
+            if hidden {
+                crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            }
+            set_controller_interaction_count(&mut w, c, count);
+            assert_eq!(w.creature_data(c).controller.interaction_count, stored, "{case}");
+            assert_eq!(controller_included(&w, c), included, "{case}");
+        }
     }
 
-    /// A count above 0 on a shown creature: `SETG` (0x0069EBD7) gives 1, INCLUDE.
+    /// `RefreshControllerInteraction` (0x0069EBD0) case by case: the count, the flag applied before it, the creature
+    /// hidden or not, and the flag it applies; the count is read, never written (0x0069EBD0 only CMPs it).
     #[test]
-    fn refresh_controller_interaction_0x0069ebd0_includes_a_shown_creature_with_a_count_above_zero() {
-        let (mut w, c) = shown_creature();
-        w.creature_data_mut(c).controller.interaction_count = 1;
-        apply_controller_interaction(&mut w, c, 0);
-        refresh_controller_interaction(&mut w, c);
-        assert!(included(&w, c));
-    }
-
-    /// The whole dword is compared (CMP dword at 0x0069EBD0): a count of 256, whose low byte is 0, is INCLUDE; 0 is EXCLUDE.
-    #[test]
-    fn refresh_controller_interaction_0x0069ebd0_compares_the_whole_count_not_its_low_byte() {
-        let (mut w, c) = shown_creature();
-        w.creature_data_mut(c).controller.interaction_count = 256;
-        apply_controller_interaction(&mut w, c, 0);
-        refresh_controller_interaction(&mut w, c);
-        assert!(included(&w, c));
-        w.creature_data_mut(c).controller.interaction_count = 0;
-        refresh_controller_interaction(&mut w, c);
-        assert!(!included(&w, c));
-    }
-
-    /// A hidden creature (+0x1AC clear, 0x0069EB77 inside the call) is EXCLUDE whatever its count.
-    #[test]
-    fn refresh_controller_interaction_0x0069ebd0_excludes_a_hidden_creature() {
-        let (mut w, c) = shown_creature();
-        w.creature_data_mut(c).controller.interaction_count = 3;
-        apply_controller_interaction(&mut w, c, 1);
-        crate::world::objects::scene::set_visibility_target(&mut w, c, false);
-        refresh_controller_interaction(&mut w, c);
-        assert!(!included(&w, c));
-    }
-
-    /// The count is read, never written (0x0069EBD0 only CMPs it).
-    #[test]
-    fn refresh_controller_interaction_0x0069ebd0_leaves_the_count_as_it_is() {
-        let (mut w, c) = shown_creature();
-        w.creature_data_mut(c).controller.interaction_count = -3;
-        refresh_controller_interaction(&mut w, c);
-        assert_eq!(w.creature_data(c).controller.interaction_count, -3);
-        w.creature_data_mut(c).controller.interaction_count = 300;
-        refresh_controller_interaction(&mut w, c);
-        assert_eq!(w.creature_data(c).controller.interaction_count, 300);
+    fn refresh_controller_interaction_0x0069ebd0() {
+        #[rustfmt::skip]
+        let cases = [
+            // It passes whether the whole count is above 0 (`SETG` at 0x0069EBD7), not its low byte: a count of -1
+            // (written whole by `AdjustControllerInteractionCount`, 0x006A0E4D) is EXCLUDE.
+            ("-1", -1, 1, false, false),
+            ("2", 2, 0, false, true),
+            // A count above 0 on a shown creature: `SETG` (0x0069EBD7) gives 1, INCLUDE.
+            ("1", 1, 0, false, true),
+            // The whole dword is compared (CMP dword at 0x0069EBD0): a count of 256, whose low byte is 0, is INCLUDE; 0
+            // is EXCLUDE.
+            ("256", 256, 0, false, true),
+            ("0", 0, 1, false, false),
+            // A hidden creature (+0x1AC clear, 0x0069EB77 inside the call) is EXCLUDE whatever its count.
+            ("3, hidden", 3, 1, true, false),
+            ("-3", -3, 1, false, false),
+            ("300", 300, 0, false, true),
+        ];
+        for (case, count, before, hidden, included) in cases {
+            let (mut w, c) = shown_creature();
+            w.creature_data_mut(c).controller.interaction_count = count;
+            apply_controller_interaction(&mut w, c, before);
+            if hidden {
+                crate::world::objects::scene::set_visibility_target(&mut w, c, false);
+            }
+            refresh_controller_interaction(&mut w, c);
+            assert_eq!(controller_included(&w, c), included, "{case}");
+            assert_eq!(w.creature_data(c).controller.interaction_count, count, "{case}");
+        }
     }
 
     /// `SetVisible` (0x006AA890) refreshes through it (CALL at 0x006AA8DD): a hide is EXCLUDE; a show is INCLUDE for a count above
@@ -845,38 +741,14 @@ mod tests {
     fn set_visible_refreshes_controller_interaction_0x0069ebd0_from_the_count_as_it_stands() {
         let (mut w, c) = shown_creature();
         w.creature_data_mut(c).controller.interaction_count = 1;
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            false,
-            0.0,
-            0.0,
-        );
-        assert!(!included(&w, c));
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            true,
-            0.0,
-            0.0,
-        );
-        assert!(included(&w, c));
+        set_visible(&mut w, c, false);
+        assert!(!controller_included(&w, c));
+        set_visible(&mut w, c, true);
+        assert!(controller_included(&w, c));
         w.creature_data_mut(c).controller.interaction_count = -1;
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            false,
-            0.0,
-            0.0,
-        );
-        crate::world::objects::scene::set_visible(
-            &mut crate::scripting::delivery::functions(&mut w).game,
-            c,
-            true,
-            0.0,
-            0.0,
-        );
-        assert!(!included(&w, c));
+        set_visible(&mut w, c, false);
+        set_visible(&mut w, c, true);
+        assert!(!controller_included(&w, c));
     }
 
     /// `AdjustControllerInteractionCount` (0x006A0E30) writes the count whole and applies whether it is above 0, only where that
@@ -888,20 +760,20 @@ mod tests {
         let (mut w, c) = shown_creature();
         adjust_controller_interaction_count(&mut w, c, false);
         assert_eq!(w.creature_data(c).controller.interaction_count, 0);
-        assert!(!included(&w, c));
+        assert!(!controller_included(&w, c));
         // A flag forced to INCLUDE shows whether the next adjust applies.
         apply_controller_interaction(&mut w, c, 1);
         adjust_controller_interaction_count(&mut w, c, false);
         assert_eq!(w.creature_data(c).controller.interaction_count, -1);
-        assert!(included(&w, c), "0 to -1 does not cross: nothing applied");
+        assert!(controller_included(&w, c), "0 to -1 does not cross: nothing applied");
         apply_controller_interaction(&mut w, c, 0);
         adjust_controller_interaction_count(&mut w, c, true);
         adjust_controller_interaction_count(&mut w, c, true);
         assert_eq!(w.creature_data(c).controller.interaction_count, 1);
-        assert!(included(&w, c));
+        assert!(controller_included(&w, c));
         apply_controller_interaction(&mut w, c, 0);
         adjust_controller_interaction_count(&mut w, c, true);
-        assert!(!included(&w, c), "1 to 2 does not cross: nothing applied");
+        assert!(!controller_included(&w, c), "1 to 2 does not cross: nothing applied");
     }
 
     /// apr_base rows for the decay behaviour of an appearance: 2 for appearance 2, else 0.
@@ -936,14 +808,11 @@ mod tests {
         }
         w.model_state_mut(kept).unwrap().appearance = 2;
         let d = Decay;
-        assert!(crate::ai::movement::plain_placed(&w, &d, corpse));
-        assert!(
-            !crate::ai::movement::plain_placed(&w, &d, kept),
-            "decay 2: the capsule stays"
-        );
-        assert!(!crate::ai::movement::plain_placed(&w, &d, alive));
+        assert!(plain_placed(&w, &d, corpse));
+        assert!(!plain_placed(&w, &d, kept), "decay 2: the capsule stays");
+        assert!(!plain_placed(&w, &d, alive));
         disable_controller_collision(&mut w, kept);
-        assert!(crate::ai::movement::plain_placed(&w, &d, kept), "+0x420 set");
+        assert!(plain_placed(&w, &d, kept), "+0x420 set");
     }
 
     /// A scene whose walk line answers `clear`, writing down each line's ends, width, lift and climb, and whose ground is
@@ -1007,9 +876,7 @@ mod tests {
         for alive in [c, mover] {
             crate::test_support::set_health(&mut w, alive, 10.0);
         }
-        let move_ = |w: &mut crate::world::World, c: u32, scene: &Line| {
-            crate::ai::movement::no_capsule_move(w, &NoTables, scene, c, TARGET)
-        };
+        let move_ = |w: &mut crate::world::World, c: u32, scene: &Line| no_capsule_move(w, &NoTables, scene, c, TARGET);
         let scene = Line::new(true);
         assert_eq!(move_(&mut w, mover, &scene), None, "a creature with its controller");
         assert!(scene.lines.borrow().is_empty());
