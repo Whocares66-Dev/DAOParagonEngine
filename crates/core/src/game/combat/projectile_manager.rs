@@ -16,6 +16,28 @@ pub struct StuckRemoval {
     pub target: u32,
 }
 
+/// Every projectile gone at once, told to the host ([`crate::world::World::tell`]) by [`clear_projectiles`]: each drawing of a
+/// projectile goes with no fade, a stuck or ceasing one too (states 3 and 4 are still the manager's projectiles).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct ProjectilesCleared;
+
+/// `CProjectileManager::ClearProjectiles` (0x00442940), which is `RemoveAllProjectiles` (0x006799A0): every active id handed
+/// to `RemoveProjectile` (0x00679B90), which deletes it with no impact, held, flying, stuck or ceasing alike. Its callers: a
+/// cut's start (`CutscenePlayer::Update` 0x007E3D30, state 2 with the flags' bit 2 clear), the light loading's reset
+/// (`GameModeLoading::ResetWorldForLoad` 0x006C5E40, [`crate::game_modes::game_mode_loading::reset_world_for_load`]) and an
+/// area's destruction (`CCArea::DestroyContents` 0x00684760, [`crate::world::transition::drop_area_list`]). The world objects
+/// go here (a projectile is on no area's list, so nothing else takes them); the arrived ones, whose stay is the host's
+/// drawing, go with the [`ProjectilesCleared`] told.
+pub fn clear_projectiles(world: &mut crate::world::World) {
+    let ids: Vec<u32> = world
+        .ids()
+        .into_iter()
+        .filter(|&id| world.projectile(id).is_some())
+        .collect();
+    world.unload(&ids);
+    world.tell(ProjectilesCleared);
+}
+
 /// `CProjectileManager::Update` (0x00679D20): each projectile's update (its slot 0x1C4, `CProjectile::Update` 0x007E9630,
 /// [`crate::game::effects::projectiles::update_projectile`]), in the order of their ids, over the host's level. The host
 /// runs it in each frame [`crate::world::World::projectile_update_secs`] gives time to, before the world's events are taken.

@@ -7400,7 +7400,6 @@ gog,decision,note
 0x006796e0,not-needed,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
 0x006796f0,not-needed,Constructor of the projectile's load task (a worker-thread job).
 0x00679720,replaced,"The model load on a worker thread, then an init task on the main one; the host loads the arrow's model when it spawns it (render/arrows.rs), StartProjectile's rules are projectile_manager::start_hook."
-0x006799a0,not-needed,"Called only from the manager's destructor and its vtable slot, at shutdown; the world drops its projectile objects."
 0x00679a90,not-needed,CProjectileManager destructor.
 0x00679be0,replaced,"ProjectileInitTask::Execute: the main-thread end of a load, its rule is projectile_manager::start_hook (cited there); the thread hand-off is not Paragon's."
 0x00679c60,not-needed,Scalar deleting destructor.

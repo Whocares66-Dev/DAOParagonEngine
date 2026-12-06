@@ -19,7 +19,7 @@ use crate::vector::{ToCore, ToGlam};
 use crate::world::level::{Install, LevelRoot, ShownArea, drawing::DrawModel};
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use paragon_core::game::combat::projectile_manager::StuckRemoval;
+use paragon_core::game::combat::projectile_manager::{ProjectilesCleared, StuckRemoval};
 use paragon_data::tables::Tables;
 
 /// m2da_base's Projectiles, prj_base.
@@ -76,6 +76,7 @@ impl Plugin for ArrowsPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<ArrowSeen>()
             .add_message::<StuckRemoval>()
+            .add_message::<ProjectilesCleared>()
             .add_systems(
                 Update,
                 (
@@ -85,7 +86,8 @@ impl Plugin for ArrowsPlugin {
                         .in_set(DrawFiredSet)
                         .after(crate::scripting::world_pass::world_frame),
                     unstick_arrows.after(draw_arrows),
-                    remove_projectiles.after(draw_arrows),
+                    clear_drawings.after(draw_arrows).after(DrawFiredSet),
+                    remove_projectiles.after(clear_drawings),
                     crate::world::level::drawing::draw_models
                         .after(draw_arrows)
                         .after(DrawFiredSet),
@@ -613,6 +615,22 @@ fn unstick_arrows(mut commands: Commands, mut removals: MessageReader<StuckRemov
         if d.stuck_in.is_some_and(|target| targets.contains(&target)) {
             commands.entity(entity).despawn();
         }
+    }
+}
+
+/// Every projectile's drawing gone at once, with no fade, as core clears the projectiles (`RemoveAllProjectiles` 0x006799A0,
+/// [`ProjectilesCleared`]): each id goes to `RemoveProjectile` (0x00679B90), which deletes it whatever its state, so an arrow
+/// stuck in its target or fading (states 3 and 4) goes with one held or in flight.
+fn clear_drawings(
+    mut commands: Commands,
+    mut cleared: MessageReader<ProjectilesCleared>,
+    drawn: Query<Entity, Or<(With<Drawn>, With<Fired>)>>,
+) {
+    if cleared.read().count() == 0 {
+        return;
+    }
+    for entity in &drawn {
+        commands.entity(entity).try_despawn();
     }
 }
 

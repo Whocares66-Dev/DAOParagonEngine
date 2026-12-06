@@ -254,6 +254,24 @@ fn a_lists_load_builds_every_area_and_its_placeables_then_creatures_enter_after_
     assert!(spawns(&mut w).is_empty(), "restored from a save: no SPAWN");
 }
 
+/// When an area list is left for another, the area list shall remove every projectile with no impact, one held by a
+/// travelling member too, as each area's destruction clears the projectile manager. [`CCArea::DestroyContents` 0x00684760:
+/// `ClearProjectiles` 0x00442940 before `DeleteListedObjects`]
+#[test]
+fn a_list_left_takes_every_projectile() {
+    let (mut w, hero, a, _) = two_areas();
+    let arrow = w.add(ObjectType::Projectile, "", "", a, Vec3::ZERO);
+    w.insert_part(
+        arrow,
+        crate::game::effects::projectiles::Projectile {
+            owner: hero,
+            ..Default::default()
+        },
+    );
+    crate::world::transition::drop_area_list(&mut w, &[a]);
+    assert!(!exists(&w, arrow));
+}
+
 /// When an area list is left for another, the area list shall destroy its areas' objects but the travelling party with
 /// no event, keeping the events queued for their ids. [`CCModule::DropAreaList` 0x005FE140, `CSAreaList::~CSAreaList`
 /// 0x006FBEE0, `CCArea:: DestroyContents` 0x00684760, `CSAreaList::LoadAreas` 0x006FABB0 with the save tree's id

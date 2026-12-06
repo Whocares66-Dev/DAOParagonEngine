@@ -6530,7 +6530,7 @@ Game,0x006796f0,13536,ProjectileLoadTask::ProjectileLoadTask,not-needed,,yes,Con
 Game,0x00679720,13537,ProjectileLoadTask::Execute,replaced,crates/core/src/game/combat/projectile_manager.rs,yes,"The model load on a worker thread, then an init task on the main one; the host loads the arrow's model when it spawns it (render/arrows.rs), StartProjectile's rules are projectile_manager::start_hook."
 Game,0x006797d0,13538,CProjectileManager::PickTargetHook,ported,crates/core/src/game/combat/projectile_manager.rs,yes,
 Game,0x00679840,13539,CProjectileManager::InitTargetHookTables,ported,crates/core/src/game/combat/projectile_manager.rs,yes,
-Game,0x006799a0,13540,CProjectileManager::RemoveAllProjectiles,not-needed,,yes,"Called only from the manager's destructor and its vtable slot, at shutdown; the world drops its projectile objects."
+Game,0x006799a0,13540,CProjectileManager::RemoveAllProjectiles,ported,crates/core/src/game/combat/projectile_manager.rs,yes,
 Game,0x00679a00,13541,CProjectileManager::RemoveProjectilesStuckInTarget,ported,crates/core/src/world.rs,yes,
 Game,0x00679a90,13542,CProjectileManager::~CProjectileManager,not-needed,,yes,CProjectileManager destructor.
 Game,0x00679b10,13543,CProjectileManager::StartProjectile,ported,crates/core/src/game/cast/use_ability.rs,yes,

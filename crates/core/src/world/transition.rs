@@ -254,11 +254,16 @@ pub fn areas_in_list_order(world: &World) -> Vec<u32> {
 
 /// The list left dropped (`UpdateAreaListSwap` 0x006C8800 step 5, `CCModule::DropAreaList` 0x005FE140): its destructor
 /// (`CSAreaList::~CSAreaList` 0x006FBEE0) destroys each area of it with its contents (`CCArea::DestroyContents` 0x00684760),
-/// with no event raised to any of them: every object in those areas but the party's travelling members, then the areas.
+/// with no event raised to any of them: every projectile (`ClearProjectiles` 0x00442940 in each area's destruction, before its
+/// listed objects go: [`crate::game::combat::projectile_manager::clear_projectiles`]), every object in those areas but the
+/// party's travelling members, then the areas.
 /// The areas were written into the save tree before (step 4); events still queued for the objects' ids stay queued, to
 /// reach them when the list is built again under the same ids. Answers the objects let go, the areas excluded, in id order.
 pub fn drop_area_list(world: &mut World, areas: &[u32]) -> Vec<u32> {
     use crate::world::state::object::ObjectType;
+    if !areas.is_empty() {
+        crate::game::combat::projectile_manager::clear_projectiles(world);
+    }
     let travelling = membership::travelling(world);
     let mut gone: Vec<u32> = world
         .ids()

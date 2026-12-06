@@ -894,6 +894,25 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
     }
 }
 
+/// When the projectiles are cleared (a cut's start, the light loading's reset, an area's destruction), the projectile
+/// manager shall remove every projectile, held or flying, with no impact then or at any later update, and tell the host to
+/// drop every drawing of one. [`ClearProjectiles` 0x00442940 = `RemoveAllProjectiles` 0x006799A0: `RemoveProjectile`
+/// 0x00679B90 on each active id; called from `CutscenePlayer::Update` 0x007E3D30, `ResetWorldForLoad` 0x006C5E40 and
+/// `CCArea::DestroyContents` 0x00684760]
+#[test]
+fn cleared_projectiles_go_with_no_impact() {
+    use crate::game::combat::projectile_manager::{ProjectilesCleared, clear_projectiles};
+    let (mut w, flying, _) = straight(Vec3::new(0.6, 0.0, 0.0), true);
+    let area = w.place(flying).unwrap().area;
+    let held = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
+    w.insert_part(held, Projectile::default());
+    clear_projectiles(&mut w);
+    assert!(w.get(flying).is_none() && w.get(held).is_none(), "held and flying go");
+    assert_eq!(w.told::<ProjectilesCleared>(), [ProjectilesCleared]);
+    clear_frame(&mut w);
+    assert!(impacts(&mut w).is_empty(), "no impact lands");
+}
+
 /// When a script fires a straight projectile 20 m at 10 m/s, the projectile manager shall raise its ATTACK_IMPACT (29)
 /// at the 41st update of 50 ms: the launch's update moves nothing, and forty steps of 0.5 m bring it the 20 m. [the
 /// launch 0x007E80E0 moves nothing; Arrive 0x007E90B0]

@@ -506,8 +506,9 @@ pub(super) fn release(
 
 /// `CutscenePlayer::Update` state 2 (0x007E3F4A-0x007E4017): with the flags byte +0x99's bit 1 set, as `Start` 0x007CD0D0 sets it,
 /// the area suspended with `emit` 1 (0x007E3F76, `CCArea::SuspendForCutscene` 0x0067C980: [`paragon_core::world::creature::room_visibility::suspend_for_cutscene`];
-/// its rooms are world/rooms.rs'), then, with bit 2 clear, each object the player bound shown (slot 0x134 with 1,
-/// 0x007E4089-0x007E409F). Bit 2 is zero from the constructor (`CutscenePlayer::CutscenePlayer` stores 0 at +0x99) and no method sets it (the setters read
+/// its rooms are world/rooms.rs'), then, with bit 2 clear, every projectile cleared with no impact (`ClearProjectiles`
+/// 0x00442940: [`paragon_core::game::combat::projectile_manager::clear_projectiles`]) and each object the player bound shown
+/// (slot 0x134 with 1, 0x007E4089-0x007E409F). Bit 2 is zero from the constructor (`CutscenePlayer::CutscenePlayer` stores 0 at +0x99) and no method sets it (the setters read
 /// are 0x007CD010 for bit 0 and `Start` for bit 1), so the branch is always this one. The area is the player's own (+0x0), which
 /// `CutscenePlayer::Load` (0x007E1A00-0x007E1A5E) takes from `CCModule::CurrentArea` (0x005FE470, [`paragon_core::game::party::selection::current_area`])
 /// when the cut is made; the same area stands when it starts.
@@ -515,6 +516,7 @@ fn suspend_area(world: &mut paragon_core::world::World, playing: &Playing) {
     if let Some(area) = paragon_core::game::party::selection::current_area(world) {
         paragon_core::world::creature::room_visibility::suspend_for_cutscene(world, area, true);
     }
+    paragon_core::game::combat::projectile_manager::clear_projectiles(world);
     for object in playing.bound_objects() {
         paragon_core::world::creature::room_visibility::set_shown_in_room(world, object, true);
     }

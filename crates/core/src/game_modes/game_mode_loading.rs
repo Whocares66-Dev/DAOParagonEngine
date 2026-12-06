@@ -449,8 +449,10 @@ impl World {
 ///   0x006C5E61): the audio host's, as it lets the area's sounds go;
 /// - the area's own effects removed, the remove handlers run and the effects kept listed (its holder's slot 6,
 ///   `SEffectsHolder::RemoveAllEffects` 0x007A1710, CALL 0x006C5E75);
-/// - every visual effect destroyed (`VfxManager::DestroyAllEffects` 0x0079E0B0) and every projectile cleared
-///   (0x00442940): the host's, whose drawings of both go with the area's root;
+/// - every visual effect destroyed (`VfxManager::DestroyAllEffects` 0x0079E0B0): the host's, whose drawings go with the
+///   area's root;
+/// - every projectile cleared with no impact (`ClearProjectiles` 0x00442940, after the effects,
+///   [`crate::game::combat::projectile_manager::clear_projectiles`]): one in flight lands nothing in the area arrived at;
 /// - every running bark ended, each with its conversation's end action (`CAmbientDialogManager::Clear(-1, 1, 1)`, the
 ///   pushes at 0x006C5E94 to 0x006C5E98): asked of the bark manager through [`crate::world::WorldState::bark_clears`];
 /// - the GUI told (its slot +0x12C): no rule of the world's.
@@ -461,6 +463,7 @@ pub fn reset_world_for_load(game: &mut crate::game::Game<'_>) {
     if let Some(area) = crate::game::party::selection::current_area(game.world) {
         crate::game::effects::suspend::remove_all_effects_keep(game, area);
     }
+    crate::game::combat::projectile_manager::clear_projectiles(game.world);
     let every_bark = crate::conversation::ambient::BarkClear {
         of: None,
         cancel_fade: true,
@@ -512,5 +515,20 @@ mod reset_world_for_load_tests {
             every_bark.takes(12345, &[]),
             "a bark between two others than the party is ended too"
         );
+    }
+
+    /// When the party goes to another area of the list in memory, the load shall remove every projectile with no impact,
+    /// so none in flight lands in the area arrived at. [GameModeLoading::ResetWorldForLoad 0x006C5E40: `ClearProjectiles`
+    /// 0x00442940 after `VfxManager::DestroyAllEffects`]
+    #[test]
+    fn a_transition_within_the_list_clears_the_projectiles() {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "here", "here", w.module(), Vec3::ZERO);
+        let hero = w.add(ObjectType::Creature, "hero", "hero", area, Vec3::ZERO);
+        crate::game::party::selection::select(&mut crate::scripting::delivery::functions(&mut w).game, hero, false);
+        let arrow = w.add(ObjectType::Projectile, "", "", area, Vec3::ZERO);
+        w.insert_part(arrow, crate::game::effects::projectiles::Projectile::default());
+        super::reset_world_for_load(&mut crate::scripting::delivery::functions(&mut w).game);
+        assert!(w.get(arrow).is_none());
     }
 }

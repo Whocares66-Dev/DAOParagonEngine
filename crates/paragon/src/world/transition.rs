@@ -172,8 +172,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         return;
     }
     // The light loading's first step resets the world it leaves (`ResetWorldForLoad` 0x006C5E40, core's
-    // `reset_world_for_load`): the area's own effects removed and every bark ended with its end action. The area's
-    // sounds, visual effects and projectiles go with its root below. The list swap has no such step.
+    // `reset_world_for_load`): the area's own effects removed, every projectile cleared and every bark ended with its end
+    // action. The area's sounds and visual effects go with its root below. The list swap has no such step.
     if same_list {
         rules::rules_mut(world)
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
