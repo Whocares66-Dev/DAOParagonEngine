@@ -222,8 +222,8 @@ impl Scalar {
     }
 }
 
-/// What a value appended to the data starts on: a word, as every value of the engine's own saves does (a string's
-/// units run to the next word's start in bytes of [`FILL`]).
+/// What a value appended to the data starts on: a word, as the values of the story in the engine's own saves do (a
+/// string's units are followed by bytes of [`FILL`] to the next word).
 const WORD: usize = 4;
 /// What a byte of a fresh struct or of the padding after a value is: the engine's writer fills both with 0xFF, so a
 /// field no setter reaches reads unset (`IsFieldUnset` 0x004DB240), as the struct's padding in its saves does.
