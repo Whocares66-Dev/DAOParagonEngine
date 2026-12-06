@@ -605,8 +605,8 @@ fn update_with(
 /// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
 ///
 /// The system runs at the three places of the frame that make releases (the plugin's registrations), and each release is
-/// played once, at the first of them after it is made: the releases told are taken from their buffer, not read by a
-/// reader of each place's own, which would play each at every place.
+/// played once, at the first of them after it is made: the releases told are drained from their buffer, since a
+/// `MessageReader` at each place would have a cursor of its own and play each release at every place.
 pub(crate) fn settle(
     mut commands: Commands,
     install: Res<crate::world::level::Install>,
