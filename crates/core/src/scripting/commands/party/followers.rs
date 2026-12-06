@@ -736,7 +736,7 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(run(&mut w, IS_PARTY_AI_ENABLED, 1, &[O(f), I(5)]).stack, [I(5), I(0)]);
         }
-        assert!(!PartyTactics::of(&w, f).is_some_and(|t| t.party_ai()));
+        assert!(!PartyTactics::of(&w, f).is_some_and(PartyTactics::party_ai));
         assert_eq!(follower_state(&w, f), state);
         assert!(in_pool(&w, f));
     }

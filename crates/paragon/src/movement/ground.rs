@@ -231,7 +231,7 @@ impl Plugin for PhysicsClockPlugin {
 /// here, 1 s in `Simulate`), which changes the fraction carried and not the one substep taken. Exclusive: the clocks'
 /// state is the rules' world's.
 fn simulate_physics(world: &mut World) {
-    let elapsed = world.get_resource::<Time>().map_or(0.0, |t| t.delta_secs());
+    let elapsed = world.get_resource::<Time>().map_or(0.0, Time::delta_secs);
     let stopped =
         crate::scripting::rules::has_rules(world) && crate::scripting::rules::rules(world).world_clocks_stopped();
     let mut step = world.resource_mut::<PhysicsStep>();

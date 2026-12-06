@@ -33,7 +33,7 @@ use paragon_core::gui::full_screen::Screen;
 /// The store screen's close (`GUIStore::Close` 0x00729820): core's end of the visit, the store let go.
 pub(crate) fn close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        paragon_core::game::store::visit::close(&mut f.game)
+        paragon_core::game::store::visit::close(&mut f.game);
     });
     info!("gui: store closed");
 }

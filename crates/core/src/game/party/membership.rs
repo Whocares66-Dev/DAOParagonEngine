@@ -273,7 +273,9 @@ pub fn add_non_party_follower(game: &mut Game<'_>, o: u32) -> bool {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY; // 0x00634352
     }
     update_ai_level(world, o); // 0x00634347
-    let active = world.activity(o).is_some_and(|c| c.is_active()); // IsActive, 0x00634360
+    let active = world
+        .activity(o)
+        .is_some_and(crate::world::state::activity::Activity::is_active); // IsActive, 0x00634360
     if !active {
         crate::world::objects::script_commands::set_active(game, o, true);
     }
@@ -520,7 +522,11 @@ fn add(game: &mut Game<'_>, o: u32) {
     if let Some(c) = game.world.model_state_mut(o) {
         c.lod_class = crate::rendering::model_lod_level::LOD_CLASS_PARTY;
     }
-    if !game.world.activity(o).is_some_and(|c| c.is_active()) {
+    if !game
+        .world
+        .activity(o)
+        .is_some_and(crate::world::state::activity::Activity::is_active)
+    {
         through_functions(game, |f| script_commands::set_active(&mut f.game, o, true));
     }
     game.world.tell(crate::game::performing::BandPassAsked);

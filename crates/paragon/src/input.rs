@@ -132,7 +132,7 @@ mod game_mode_explore {
         let pausing = paragon_core::input::target_mode_down(|input| inputs.is_down(input));
         // With no install the aim's check and the filter's time wait, as no rule can read the tables.
         rules::with_game(world, |f| {
-            paragon_core::input::explore::update_explore_input(f, seconds)
+            paragon_core::input::explore::update_explore_input(f, seconds);
         });
         // `UpdateSelectedTargetMarker` (0x00712700, called at 0x007130B5): the party's common attack target marked.
         let install = crate::world::level::Install::of(world);

@@ -472,7 +472,7 @@ mod tests {
                 &mut paragon_core::scripting::delivery::functions(world).game,
                 p,
                 &paragon_data::fields::InstanceFields(&fields),
-            )
+            );
         };
         read(
             &mut world,
@@ -551,7 +551,7 @@ mod tests {
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
             let d = f.game.tables();
             assert!(d.with_template_fields("genip_door_tev_lrg_r.utp", &mut |s| {
-                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, p, s)
+                paragon_core::world::objects::placeable::saved::read_fields(&mut f.game, p, s);
             }));
         });
         assert_eq!(pick_lock(&world), 1);

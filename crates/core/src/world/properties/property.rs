@@ -269,7 +269,7 @@ impl Property {
         match &mut self.values {
             Values::Derived => return,
             Values::Simple { base } | Values::Attribute { base, .. } | Values::Depletable { base, .. } => {
-                base.now = value
+                base.now = value;
             }
         }
         self.hold_current(share);
@@ -324,7 +324,7 @@ impl Property {
                 PropertyValue::Base,
             ) => base.now = to,
             (Values::Attribute { modifier, .. } | Values::Depletable { modifier, .. }, PropertyValue::Modifier) => {
-                modifier.now = to
+                modifier.now = to;
             }
             (Values::Depletable { depletion, .. }, PropertyValue::Current) => depletion.current.now = to,
             _ => {}

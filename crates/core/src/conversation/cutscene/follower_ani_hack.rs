@@ -360,7 +360,7 @@ mod tests {
             lists
                 .iter()
                 .find(|(n, _)| *n == name)
-                .map(|(_, a)| a.iter().map(|s| s.to_string()).collect())
+                .map(|(_, a)| a.iter().map(ToString::to_string).collect())
                 .unwrap_or_default()
         })
     }

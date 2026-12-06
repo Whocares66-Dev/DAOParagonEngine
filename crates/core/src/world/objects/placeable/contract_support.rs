@@ -357,17 +357,17 @@ pub(crate) fn standing(w: &mut World, appearance: i32, state: i32) -> u32 {
 
 /// What `o` holds of a placeable's state (0 for what holds none).
 pub(crate) fn stored(w: &World, o: u32) -> i32 {
-    w.placeable(o).map_or(0, |p| p.state())
+    w.placeable(o).map_or(0, super::Placeable::state)
 }
 
 /// The action in use `o` holds (0 for what holds none).
 pub(crate) fn in_use(w: &World, o: u32) -> i32 {
-    w.placeable(o).map_or(0, |p| p.action_in_use())
+    w.placeable(o).map_or(0, super::Placeable::action_in_use)
 }
 
 /// Whether `o`'s non-looping transition is playing (+0x6CC).
 pub(crate) fn transition_playing(w: &World, o: u32) -> bool {
-    w.placeable(o).is_some_and(|p| p.transition_playing())
+    w.placeable(o).is_some_and(super::Placeable::transition_playing)
 }
 
 /// What `IsUsableNow` (0x00750F90) answers of `p`.

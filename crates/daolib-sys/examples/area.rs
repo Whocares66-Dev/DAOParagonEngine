@@ -20,7 +20,7 @@ fn main() {
             o.at[1],
             o.at[2],
             if o.active { "" } else { "inactive" }
-        )
+        );
     };
     area.creatures.iter().for_each(|o| line("creature", o));
     area.placeables.iter().for_each(|o| line("placeable", o));

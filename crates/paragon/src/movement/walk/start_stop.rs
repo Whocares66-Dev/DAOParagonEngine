@@ -157,7 +157,7 @@ pub(super) fn enter_stop(
 /// How far a clip has played, seconds (`AnimBase::GetAnimationTime` 0x00A5F1E0 asks the animation for it): none for a
 /// clip the player is not playing.
 pub(super) fn played_seconds(player: Option<&AnimationPlayer>, node: AnimationNodeIndex) -> Option<f32> {
-    player?.animation(node).map(|a| a.seek_time())
+    player?.animation(node).map(bevy::animation::ActiveAnimation::seek_time)
 }
 
 /// The start entered (`EnterStart` 0x00A6AE30, mode 4): the clip core's `start_clip` chooses by the move direction this

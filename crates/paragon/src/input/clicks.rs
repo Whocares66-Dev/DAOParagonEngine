@@ -104,7 +104,7 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
                 if let Some(target) = object {
                     let talkers = paragon_core::conversation::asking::with_conversation(rules::rules(world));
                     rules::with_scripts(world, |rules, install, cache, talks| {
-                        crate::input::controls::act_on(rules, install, cache, talks, target, talkers)
+                        crate::input::controls::act_on(rules, install, cache, talks, target, talkers);
                     });
                 }
             }
@@ -123,8 +123,8 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
                     rules::with_scripts(world, |rules, install, cache, talks| {
                         let host = crate::input::controls::ClickHost::new(install, Vec::new());
                         crate::scripting::with_world_functions(rules, install, cache, talks, |f| {
-                            paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, target)
-                        })
+                            paragon_core::gui::explore_actions::select_hostile_under_cursor(f, &host, target);
+                        });
                     });
                     if let Some(mut selected) = world.get_resource_mut::<crate::ui::hud::Selected>() {
                         selected.0 = Some(target);
@@ -139,7 +139,7 @@ pub(crate) fn handle(world: &mut World, frame: &mut SystemState<ClickFrame>) {
             }
             KeyMessage::PerformAbilityOnTargetUnderCursor => {
                 rules::with_scripts(world, |rules, install, cache, talks| {
-                    crate::input::aim::perform_on_target_under_cursor(rules, install, cache, talks, &under, portrait)
+                    crate::input::aim::perform_on_target_under_cursor(rules, install, cache, talks, &under, portrait);
                 });
             }
             _ => {}

@@ -29,7 +29,9 @@ pub fn begin_conversation_initiator(world: &World, initiator: u32, target: u32) 
     // `GetObjectById` (0x005D5BE0, called at 0x0065DAB9) answers its slot 0x18, null for an area, the module or the
     // party: `World::object`.
     world.object(target)?;
-    let active = world.activity(target).is_some_and(|a| a.is_active());
+    let active = world
+        .activity(target)
+        .is_some_and(crate::world::state::activity::Activity::is_active);
     (active && !world.is_dead(target)).then_some(initiator)
 }
 

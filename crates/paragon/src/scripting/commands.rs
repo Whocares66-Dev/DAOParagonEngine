@@ -908,7 +908,7 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
             retry,
             probe,
         )
-        .map(|spot| spot.core())
+        .map(ToCore::core)
     }
 
     fn jump_spot(

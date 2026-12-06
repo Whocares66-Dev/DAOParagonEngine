@@ -105,12 +105,7 @@ impl CreatureTree {
     /// tail's coordinate, and the other list is partitioned at that split with the left count as its limit
     /// ([`partition_at`], 0x00685D95), which gives the same two sets except where members tie on the split. The
     /// branch's mask takes the rooms of both children's ([`CreatureTree::rooms`], ORed in at 0x0067F99D-0x0067F9D2).
-    fn node(
-        ylist: Vec<Member>,
-        xlist: Vec<Member>,
-        axis: usize,
-        room: &dyn Fn(u32) -> RoomMask,
-    ) -> Option<Self> {
+    fn node(ylist: Vec<Member>, xlist: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<Self> {
         let work = if axis == X { &xlist } else { &ylist };
         match work.len() {
             0 => None,

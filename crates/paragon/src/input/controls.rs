@@ -432,14 +432,14 @@ impl Pointer<'_, '_> {
     /// The pointer in the window's physical pixels, the integers the cursor axes answer (`Input::AxisPair` 0x00892670).
     /// A physical pixel as the window's logical position the camera's projection takes.
     pub fn logical(&self, x: i32, y: i32) -> Vec2 {
-        let scale = self.window.single().map_or(1.0, |w| w.scale_factor());
+        let scale = self.window.single().map_or(1.0, Window::scale_factor);
         Vec2::new(x as f32, y as f32) / scale
     }
 
     /// A logical position's whole physical pixel, each axis truncated toward zero as `ProjectToScreenInt` (0x00465700)
     /// makes the projection's (`_ftol2_sse` 0x008E34F0): the inverse of [`Self::logical`].
     pub fn pixel(&self, logical: Vec2) -> Vec2 {
-        let scale = self.window.single().map_or(1.0, |w| w.scale_factor());
+        let scale = self.window.single().map_or(1.0, Window::scale_factor);
         (logical * scale).trunc()
     }
 
@@ -449,7 +449,7 @@ impl Pointer<'_, '_> {
         if let Some((x, y)) = self.remote.as_ref().and_then(|r| r.cursor) {
             return Some(IVec2::new(x as i32, y as i32));
         }
-        window.physical_cursor_position().map(|p| p.as_ivec2())
+        window.physical_cursor_position().map(Vec2::as_ivec2)
     }
 }
 
@@ -887,7 +887,7 @@ pub(crate) fn act_on(
         world.get(target).map_or("?", |o| o.tag.as_str())
     );
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        paragon_core::gui::explore_actions::perform_action_on_target(f, target, kind, false)
+        paragon_core::gui::explore_actions::perform_action_on_target(f, target, kind, false);
     });
 }
 

@@ -403,7 +403,7 @@ fn update_with(
         }
         for visible in std::mem::take(&mut playing.actors[i].set_visible_calls) {
             seam::with_tables(world, |game| {
-                set_visible(game, &playing.cut.actors, i, &mut playing.actors[i], visible)
+                set_visible(game, &playing.cut.actors, i, &mut playing.actors[i], visible);
             });
         }
     }
@@ -486,7 +486,7 @@ fn update_with(
             // A set without the animation still stops the face (PlayAnimation runs, its PlayAnim fails): not begun.
             let played = face.is_some();
             f.commands.entity(entity).queue_silenced(move |mut e: EntityWorldMut| {
-                crate::creature::face::play_animation(&mut e, face, level)
+                crate::creature::face::play_animation(&mut e, face, level);
             });
             if played {
                 faces_played.push((i, n));

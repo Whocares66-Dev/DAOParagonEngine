@@ -206,7 +206,11 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
 /// host's drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
 /// (`DecayCorpse` 0x006B98E0) never passes: the bag is made in its creature's area (`spawn_body_bag`).
 fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
-    let Some(facing) = game.world.place(creature).map(|o| o.facing()) else {
+    let Some(facing) = game
+        .world
+        .place(creature)
+        .map(crate::world::state::object::place::Place::facing)
+    else {
         return;
     };
     // The body bag's flag (+0x600, 0x0075272B).
@@ -232,7 +236,7 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
         let mut p = b.position;
         p.z = z;
         through_functions(game, |f| {
-            placement::set_position(f.game.world, f.game.tables(), bag, p, false)
+            placement::set_position(f.game.world, f.game.tables(), bag, p, false);
         });
     }
 }

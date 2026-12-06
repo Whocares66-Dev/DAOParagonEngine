@@ -78,7 +78,7 @@ pub(super) fn command(In(params): In<Option<Value>>, world: &mut World) -> BrpRe
                 Vec3::new(to[0], to[1], z).core(),
                 run,
                 Some(&ground),
-            )
+            );
         })?;
         return Ok(json!({ "object": object }));
     }
@@ -346,7 +346,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 &mut f.game,
                 Vec3::new(point[0], point[1], z).core(),
                 Some(&ground),
-            )
+            );
         })?;
     }
     if let Some(target) = attack {
@@ -357,7 +357,7 @@ pub(super) fn party(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
                 target,
                 paragon_core::gui::explore_actions::KIND_ATTACK,
                 false,
-            )
+            );
         })?;
     }
     let script = rules::rules_mut(world);

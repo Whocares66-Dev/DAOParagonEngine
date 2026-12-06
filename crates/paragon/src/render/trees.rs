@@ -902,7 +902,7 @@ pub fn wind_table(install: &Index, game: &Path, layout: &LevelLayout) -> Image {
                 .arg("--wind")
                 .arg(&dll)
                 .arg(&path)
-                .args(values.iter().map(|v| v.to_string()))
+                .args(values.iter().map(ToString::to_string))
                 .output()
                 .map_err(|e| warn!("wind baker: {e}"))
                 .ok()?;

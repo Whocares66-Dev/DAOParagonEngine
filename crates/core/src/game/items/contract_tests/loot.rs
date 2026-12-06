@@ -916,12 +916,10 @@ fn an_emptied_body_bags_creature_is_made_not_interactive() {
         let hero = s.hero;
         match how {
             How::Emptied => {
-                s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag))
-                    .0
+                s.b.with_printed(|f| crate::game::items::loot::emptied(&mut f.game, bag));
             }
             How::Closed => {
-                s.b.with_printed(|f| crate::game::items::loot::close_container(&mut f.game, bag))
-                    .0
+                s.b.with_printed(|f| crate::game::items::loot::close_container(&mut f.game, bag));
             }
             How::TakeAll => {
                 s.b.give(bag, "sword", 1);

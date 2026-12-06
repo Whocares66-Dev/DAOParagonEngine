@@ -121,7 +121,7 @@ fn hands(w: &mut World, c: u32, main: i32, off: i32) {
         }
     }
     rule_with(w, &passive_rows(), |f| {
-        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c)
+        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c);
     });
 }
 
@@ -585,7 +585,7 @@ fn a_lootable_corpses_unequip_still_moves_the_passives() {
     w.set_dead_for_test(cr, true);
     w.creature_data_mut(cr).corpse.body_bag = Some(bag);
     rule(&mut w, |f| {
-        crate::game::items::inventory::put_in(&mut f.game, bag, loot)
+        crate::game::items::inventory::put_in(&mut f.game, bag, loot);
     });
     let bag_usable = BagUsable(rows);
     assert!(

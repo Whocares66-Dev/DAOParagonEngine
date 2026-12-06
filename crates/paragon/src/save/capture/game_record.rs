@@ -728,7 +728,7 @@ mod tests {
     #[test]
     fn save_to_struct_0x00697ee0_writes_the_position_as_it_stands() {
         let saved = captured_placed(|w, door| {
-            w.place_mut(door).unwrap().position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0)
+            w.place_mut(door).unwrap().position = paragon_core::math::Vec3::new(4.0, -5.0, 6.0);
         });
         assert_eq!(saved.position, [4.0, -5.0, 6.0]);
     }

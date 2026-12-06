@@ -193,7 +193,7 @@ fn set_trap_detected_gives_the_value_to_the_placeable_named() {
     let (mut w, trap) = made();
     let area = w.place(trap).unwrap().area;
     let other = made_in(&mut w, area);
-    let detected = |w: &World, o: u32| w.placeable(o).map_or(0, |p| p.trap_detected());
+    let detected = |w: &World, o: u32| w.placeable(o).map_or(0, super::super::Placeable::trap_detected);
     let set = |w: &mut World, o: u32, v: i32| {
         call_with(
             w,

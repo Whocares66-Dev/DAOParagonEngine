@@ -31,7 +31,9 @@ pub fn find_nearest_by_tag(world: &World, reference: u32, tag: &str, include_ina
         .into_iter()
         .filter_map(|id| world.get(id).zip(world.place(id)))
     {
-        let active = world.activity(o.id).is_some_and(|a| a.is_active());
+        let active = world
+            .activity(o.id)
+            .is_some_and(crate::world::state::activity::Activity::is_active);
         if o.tag != filtered || !(active || include_inactive) {
             continue;
         }

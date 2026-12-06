@@ -537,7 +537,7 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     if rules::rules(world).world_held() {
         return;
     }
-    let Some(frame_dt) = world.get_resource::<Time>().map(|t| t.delta_secs()) else {
+    let Some(frame_dt) = world.get_resource::<Time>().map(Time::delta_secs) else {
         return;
     };
     let ground = Ground::walk_of(world).cloned();
@@ -685,7 +685,7 @@ fn walk_one(
         // The byte +0x74 (`CCCreature::SetVisible`) the controller's update tests for its anim controller.
         let drawn = object.is_some_and(|o| paragon_core::world::objects::scene::controller_drawn(w, o));
         // The combat flag (+0xF9, set with the combat trees): with a move target the strafe leaves play.
-        let in_combat = performer.is_some_and(|p| p.in_combat());
+        let in_combat = performer.is_some_and(crate::scripting::performer::Performer::in_combat);
         let strafe = walker.strafe.filter(|_| in_combat && walker.move_target.is_some());
         // The speed wanted (`GetSpeed` 0x00A63120), core's: the apr_base column of the controller's flags, the follow's
         // catch-up and the movement rate effects. A walker with no script object has neither: its appearance's table
@@ -817,7 +817,7 @@ fn walk_one(
                 paragon_core::math::angle::HALF_TURN,
             );
             crate::creature::root_motion::with_record(&mut Commands::new(queue, world), entity, move |r| {
-                r.turn_by(degrees)
+                r.turn_by(degrees);
             });
         } else {
             // None held (none, or a lunge's): the frame's facing is the creature's orientation (`SetOrientation`
@@ -896,7 +896,7 @@ pub(crate) fn leave(
     orientation: Option<CoreVec3>,
 ) {
     if let Some(o) = object {
-        rules::rules_mut(world).move_place(o, translation.map(|t| t.core()), orientation);
+        rules::rules_mut(world).move_place(o, translation.map(ToCore::core), orientation);
         return;
     }
     if let Some(mut drawn) = world.get_mut::<Transform>(entity) {

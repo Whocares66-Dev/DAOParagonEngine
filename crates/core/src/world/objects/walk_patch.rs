@@ -107,7 +107,7 @@ impl World {
 
     /// The patch of the state the placeable is in now, applied: what its entry, its activation and its removal write.
     pub(crate) fn apply_current_walk_patch(&mut self, placeable: u32, write: PatchWrite) {
-        let Some(state) = self.placeable(placeable).map(|p| p.state()) else {
+        let Some(state) = self.placeable(placeable).map(Placeable::state) else {
             return;
         };
         self.apply_walk_patch(placeable, state, write);
@@ -122,7 +122,10 @@ impl World {
     /// `CCPlaceable::SetLocation` (0x00750B10) after `CCObject::SetLocation`: an active placeable stamps its state's patch
     /// on the grid of the area it is now in.
     pub(crate) fn placeable_entered(&mut self, placeable: u32) {
-        if self.activity(placeable).is_some_and(|o| o.is_active()) {
+        if self
+            .activity(placeable)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
+        {
             self.apply_current_walk_patch(placeable, PatchWrite::Stamp);
         }
     }
@@ -185,7 +188,7 @@ impl World {
         });
         for id in placeables {
             self.placeable_entered(id);
-            let detected = self.placeable(id).map_or(0, |p| p.trap_detected());
+            let detected = self.placeable(id).map_or(0, Placeable::trap_detected);
             self.for_script_set_trap_detected(id, detected, true);
         }
     }

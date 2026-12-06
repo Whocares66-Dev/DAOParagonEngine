@@ -745,7 +745,7 @@ impl Stage {
             move_drawn(&mut f, bodies, &mut self.clips, ms);
         }
         crate::frame::update_creatures(&mut f, ms, false, &crate::frame::OpenHost, &mut |f, id| {
-            step_body(f, bodies, fighters, id, now, ms)
+            step_body(f, bodies, fighters, id, now, ms);
         });
         self.move_playheads(ms / 1000.0);
     }

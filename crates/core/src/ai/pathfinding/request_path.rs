@@ -82,7 +82,7 @@ impl WalkGrid {
         // command's; these are on the grid (x and y), so each is asked at the grid's height there.
         let nearest = |p: Vec2, dir: Vec2, reach: f32| {
             self.nearest_free(scene, p.extend(self.cell_height(p)), dir, reach, probe)
-                .map(|found| found.xy())
+                .map(Vec3::xy)
         };
         if !self.is_free(goal, m.stamp_radius()) {
             // The result of NearestFree is ignored by RequestPath when it finds nothing.

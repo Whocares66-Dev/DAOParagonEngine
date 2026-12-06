@@ -3832,7 +3832,7 @@ mod tests {
         use std::sync::OnceLock;
         static LISTS: OnceLock<Vec<(&'static str, Vec<String>)>> = OnceLock::new();
         let lists = LISTS.get_or_init(|| {
-            let of = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+            let of = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
             vec![
                 ("beards", of(&["", "beard_a"])),
                 ("blush_makeup_colors", of(&["blush_0", "blush_1"])),

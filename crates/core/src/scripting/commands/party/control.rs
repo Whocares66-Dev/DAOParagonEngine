@@ -303,7 +303,7 @@ mod tests {
         let set_party_ai = |w: &mut World, on| {
             crate::ai::tactics::party_tactics::PartyTactics::of_mut(w, f)
                 .unwrap()
-                .set_party_ai(on)
+                .set_party_ai(on);
         };
         set_party_ai(&mut w, false);
         assert_eq!(call(&mut w, hero, IS_PARTY_AI_ENABLED, &[O(f)]), [I(0)]);

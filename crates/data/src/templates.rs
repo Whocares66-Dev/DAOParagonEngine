@@ -110,7 +110,7 @@ fn declared(
             Variable::Object => {
                 _ = locals
                     .objects
-                    .declare(name, paragon_core::scripting::value::OBJECT_INVALID)
+                    .declare(name, paragon_core::scripting::value::OBJECT_INVALID);
             }
             // A resource is GetLocalResource's, not GetLocalString's: a talk trigger's
             // TRIG_TALK_DIALOG_OVERRIDE (sf-creatures, the basement's first door).
@@ -152,7 +152,13 @@ fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
         // Health and MaxHealth are not a creature's state: `CCCreature::ReadFields` (0x006C06F0) gives them to its Health
         // property, whose template read is the properties' to port; as keys here they were written and read by nothing.
         ("creature.profile.combatant", file.combatant()),
-        ("creature.identity.gender", byte(look.as_ref().and_then(|l| l.gender()))),
+        (
+            "creature.identity.gender",
+            byte(
+                look.as_ref()
+                    .and_then(paragon_formats::template::AppearanceData::gender),
+            ),
+        ),
         ("creature.identity.race", file.race()),
         ("creature.profile.package", file.package()),
         ("creature.profile.package_ai", file.package_ai()),

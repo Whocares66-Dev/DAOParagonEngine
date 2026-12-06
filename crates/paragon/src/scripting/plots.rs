@@ -65,6 +65,6 @@ pub fn set_plot_flag(
     owner: u32,
 ) {
     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-        f.set_plot_flag(plot, flag, value, owner, true)
+        f.set_plot_flag(plot, flag, value, owner, true);
     });
 }

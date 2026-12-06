@@ -62,9 +62,14 @@ pub fn stop_clip_travel_left(
     let clip = match (travel_query_row(walker), walker.anim.held().copied(), in_combat) {
         (_, _, true) => None,
         (Some(row), _, _) => gad_of(row).map(|gad| (gad, 0.0)),
-        (None, Some(held), _) if walker.motion == Motion::Stopping => {
-            gad_of(held.row).map(|gad| (gad, player.animation(held.node).map_or(0.0, |a| a.seek_time())))
-        }
+        (None, Some(held), _) if walker.motion == Motion::Stopping => gad_of(held.row).map(|gad| {
+            (
+                gad,
+                player
+                    .animation(held.node)
+                    .map_or(0.0, bevy::animation::ActiveAnimation::seek_time),
+            )
+        }),
         _ => None,
     };
     crate::creature::root_motion::stop_clip_travel_left(

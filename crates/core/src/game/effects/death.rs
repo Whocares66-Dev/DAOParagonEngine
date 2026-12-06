@@ -518,7 +518,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
                     crate::game::combat::HEALTH,
                     crate::world::properties::CURRENT,
                     0.0,
-                )
+                );
             });
         }
         2 => {
@@ -537,7 +537,7 @@ pub fn spawn_dead(game: &mut Game<'_>, o: u32) -> bool {
         }
         -1 => {
             through_functions(game, |f| {
-                crate::world::creature::life::remove_death_effects(&mut f.game, o)
+                crate::world::creature::life::remove_death_effects(&mut f.game, o);
             }); // slot 0x54, CALL at 0x006BF83A
             let filter = EffectFilter::default().require(Test::Type(TYPE_SIMULATE_DEATH));
             super::life::remove_matching_effects(game, o, filter, true); // CALL 0x007A0C90 at 0x006BF85D
@@ -656,6 +656,6 @@ pub(crate) fn drop_dying_health(game: &mut Game<'_>, creature: u32) {
         o.store(crate::game::combat::HEALTH, crate::world::properties::CURRENT, 0.0);
     }
     through_functions(game, |f| {
-        crate::world::creature::life::health_changed(&mut f.game, creature, false, false)
+        crate::world::creature::life::health_changed(&mut f.game, creature, false, false);
     });
 }

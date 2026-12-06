@@ -330,7 +330,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             world
                 .resource_mut::<SyncRootMotionOut>()
                 .0
-                .insert(object, (pose.place.map(|p| p.glam()), pose.orientation));
+                .insert(object, (pose.place.map(ToGlam::glam), pose.orientation));
             continue;
         }
         // The creature takes the root motion's orientation vector (`ApplyRootMotion` 0x006A3150, `SetOrientation`); one
@@ -340,7 +340,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                 .or(walker)
                 .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation)),
         );
-        let Some(place) = pose.place.map(|p| p.glam()) else {
+        let Some(place) = pose.place.map(ToGlam::glam) else {
             turn_walker(world, entity, object, walker, orientation);
             place_creature(world, object, None, orientation);
             continue;
@@ -402,7 +402,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                         .map_or(here.z, |g| g.walk_height(here.to_array(), [here.x, here.y]));
                     plain_placement(place.core(), z).glam()
                 },
-                |p| p.glam(),
+                ToGlam::glam,
             );
             positions.insert(object, placed.core());
             placed
@@ -633,7 +633,7 @@ fn turn_walker(world: &mut World, entity: Entity, object: u32, walker: Option<Co
 /// [`paragon_core::world::World::move_place`]), which its drawing follows (scripting/performer/places.rs
 /// `draw_places`).
 fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: CoreVec3) {
-    rules::rules_mut(world).move_place(object, place.map(|p| p.core()), Some(orientation));
+    rules::rules_mut(world).move_place(object, place.map(ToCore::core), Some(orientation));
 }
 
 #[cfg(test)]

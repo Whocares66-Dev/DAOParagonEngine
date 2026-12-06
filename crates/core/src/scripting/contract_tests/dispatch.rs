@@ -253,7 +253,7 @@ fn failing(holds: impl Fn(&Contract) -> Result<(), String>) -> Vec<String> {
 
 /// What a full run of the handler leaves: the caller's cell and the handler's push.
 fn ran_whole(c: &Contract, ran: &Ran) -> Result<(), String> {
-    ran.result.as_ref().map_err(|e| e.to_string())?;
+    ran.result.as_ref().map_err(ToString::to_string)?;
     if ran.stack.len() == 1 + c.pushes && ran.stack[0] == I(BELOW) {
         Ok(())
     } else {
@@ -417,7 +417,7 @@ fn a_handler_that_tests_the_count_leaves_its_last_cell_at_a_shorter_count() {
         }
         ran_whole(c, &over_below(c.command, cells(c), c.pops.len() as u8))?;
         let ran = over_below(c.command, cells(c), c.pops.len() as u8 - 1);
-        ran.result.as_ref().map_err(|e| e.to_string())?;
+        ran.result.as_ref().map_err(ToString::to_string)?;
         let last = c.pops.last().unwrap().value();
         if ran.stack.len() == 2 + c.pushes && ran.stack[0] == I(BELOW) && ran.stack[1] == last {
             Ok(())

@@ -343,7 +343,7 @@ pub fn rest_mesh(cloth: &Cloth) -> Mesh {
         .iter()
         .map(|n| n.any_orthonormal_vector().extend(1.0).to_array())
         .collect();
-    let normals: Vec<[f32; 3]> = normals.iter().map(|n| n.to_array()).collect();
+    let normals: Vec<[f32; 3]> = normals.iter().map(bevy::math::Vec3::to_array).collect();
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
         .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, cloth.positions.clone())
         .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
@@ -694,7 +694,7 @@ mod tests {
             solver_iterations: 5,
             external_acceleration: [0.0; 3],
             flags: Cloth::GRAVITY,
-            positions: places.iter().map(|p| p.to_array()).collect(),
+            positions: places.iter().map(bevy::math::Vec3::to_array).collect(),
             uvs: vec![[0.0, 0.0]; places.len()],
             indices,
             attachments: read_to_object(),

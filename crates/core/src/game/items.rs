@@ -723,7 +723,7 @@ pub fn make_ammo(game: &mut Game<'_>, creature: u32) {
 /// its INVENTORY_REMOVED and UNEQUIP are delivered at once. The store's sale and purchase destroy an item the same way.
 pub fn destroy_item(game: &mut Game<'_>, item: u32) {
     crate::game::items::inventory::with_flags(game, DELIVER_NOW, |game| {
-        crate::game::items::inventory::remove_and_destroy(game, item)
+        crate::game::items::inventory::remove_and_destroy(game, item);
     });
 }
 

@@ -1258,9 +1258,16 @@ impl Casting {
     ) -> (Answer, Option<Launched>) {
         let now = host.now();
         let combat = game.world.creature(object).map(|o| &o.combat);
-        let wait = movement::ms_seconds(combat.map_or(0, |c| c.aim_loop_ms()).max(0));
+        let wait = movement::ms_seconds(
+            combat
+                .map_or(0, crate::game::combat::combat_data::CombatData::aim_loop_ms)
+                .max(0),
+        );
         // The Aim step's float 3 (0x007A4E7C..0x007A4EA6) from the combat data's attack time, +0x64.
-        let (aim_seconds, aim_speed) = swing::aim_step(aim_length, combat.map_or(0, |c| c.attack_duration_ms()));
+        let (aim_seconds, aim_speed) = swing::aim_step(
+            aim_length,
+            combat.map_or(0, crate::game::combat::combat_data::CombatData::attack_duration_ms),
+        );
         let fire = host.clip(FIRE);
         let fire_length = fire.unwrap_or(0.0);
         let withdraw = host.clip(WITHDRAW).filter(|_| fire.is_some());

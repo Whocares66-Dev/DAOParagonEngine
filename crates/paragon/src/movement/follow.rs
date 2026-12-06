@@ -235,7 +235,7 @@ fn party_after_talk(world: &mut World, mut talking: Local<bool>) {
     }
     let Some(playing) = world
         .get_resource::<crate::conversation::dialogue::open_conversation::Dialogue>()
-        .map(|d| d.is_playing())
+        .map(crate::conversation::dialogue::open_conversation::Dialogue::is_playing)
     else {
         return;
     };

@@ -753,7 +753,7 @@ mod tests {
                 "a head-morph name of exactly \"Head_Morph\" is not written (0x00748FF2 to 0x00748FF9), so the field is the empty one the save was made with",
                 |w, c| {
                     w.creature_mut(c).unwrap().morph_name =
-                        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned()
+                        paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned();
                 },
                 |s| s.morph_name.is_empty(),
             ),
@@ -1358,7 +1358,7 @@ mod tests {
         let placeable = saved_placeable(&world, chest);
 
         let (fresh, chest) = loaded_placeable(chest, "chest", &placeable, |w, id| {
-            w.placeable_mut(id).unwrap().lock.pick_lock = 10_000
+            w.placeable_mut(id).unwrap().lock.pick_lock = 10_000;
         });
         for (key, value) in KEPT {
             assert_eq!(

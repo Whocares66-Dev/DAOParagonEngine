@@ -128,7 +128,7 @@ pub(crate) fn build_chunk(file: &daolib_sys::Mesh, chunk: u32, colours: bool) ->
     match &normals {
         Some(normals) => mesh.insert_attribute(
             Mesh::ATTRIBUTE_NORMAL,
-            normals.iter().map(|n| n.to_array()).collect::<Vec<_>>(),
+            normals.iter().map(bevy::math::Vec3::to_array).collect::<Vec<_>>(),
         ),
         None => mesh.compute_smooth_normals(),
     }

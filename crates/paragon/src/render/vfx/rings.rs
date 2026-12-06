@@ -226,7 +226,9 @@ pub(crate) fn ring_creatures(
         let inputs = selection_ring::RingInputs {
             mode_shows: shown,
             dead: w.is_dead(id),
-            active: w.activity(id).is_some_and(|a| a.is_active()),
+            active: w
+                .activity(id)
+                .is_some_and(paragon_core::world::state::activity::Activity::is_active),
             party: members.contains(&id),
             selected: selection.contains(&id),
             seen: c.seen_by_party,

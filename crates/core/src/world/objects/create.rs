@@ -163,11 +163,11 @@ fn make_object(game: &mut Game<'_>, kind: i32, template: &str, l: Location, scri
             let file = format!("{name}.{extension}");
             if k == ObjectType::Placeable {
                 d.with_template_fields(&file, &mut |s| {
-                    crate::world::objects::placeable::saved::read_fields(game, id, s)
+                    crate::world::objects::placeable::saved::read_fields(game, id, s);
                 });
             } else {
                 d.with_template_fields(&file, &mut |s| {
-                    crate::world::state::object::saved::read_fields(game.world, id, s)
+                    crate::world::state::object::saved::read_fields(game.world, id, s);
                 });
             }
             // The template's GroupId goes through `SetGroupId` (`CCCreature::ReadFields` 0x006C0833), which caches the

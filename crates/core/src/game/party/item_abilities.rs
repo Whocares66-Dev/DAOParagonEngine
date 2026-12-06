@@ -143,7 +143,7 @@ fn add_ability(world: &mut World, creature: u32, ability: i32, item: u32) {
 fn remove_ability(world: &mut World, creature: u32, ability: i32, tag: &str, how: Removal) {
     let kind = crate::game::abilities::held::AbilityType::Item;
     world.with_script_host(|f| {
-        crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how)
+        crate::game::abilities::giving::remove_ability(&mut f.game, creature, ability, kind, tag, how);
     });
 }
 

@@ -249,12 +249,12 @@ pub(crate) fn click_route(world: &mut World, scene: &mut SystemState<ClickScene>
             let point = Vec3::new(hit.x, hit.y, height.unwrap_or(place.z)).core();
             if world.contains_resource::<Install>() {
                 rules::with_game(world, |f| {
-                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground))
+                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground));
                 });
             } else {
                 // A level shown with no install's scripts: the move alone, its events left to the dispatcher.
                 rules::rules_mut(world).with_installed_tables(|f| {
-                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground))
+                    paragon_core::game::party::follow::move_click(&mut f.game, point, Some(&ground));
                 });
             }
             world.resource_mut::<Route>().start = None;

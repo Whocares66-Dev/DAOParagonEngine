@@ -56,7 +56,7 @@ impl rules::Scripts for Installed<'_> {
         event: paragon_core::scripting::events::EventData,
     ) {
         crate::scripting::with_world_functions(world, self.install, self.cache, self.talks, |f| {
-            f.run_event_script(receiver, event) // DeliverNow's ProcessEvent, 0x0064ADD0
+            f.run_event_script(receiver, event); // DeliverNow's ProcessEvent, 0x0064ADD0
         });
     }
 

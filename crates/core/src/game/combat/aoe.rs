@@ -325,7 +325,9 @@ fn regions_among(world: &World, creature: u32, candidates: &[u32]) -> Vec<u32> {
         return Vec::new();
     };
     if world.get(c_place.area).is_none()
-        || !world.activity(creature).is_some_and(|a| a.is_active())
+        || !world
+            .activity(creature)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
         || world.creature_dead(creature)
     {
         return Vec::new();
@@ -623,10 +625,7 @@ pub(crate) enum AreaOfEffectApplied {
 impl AreaOfEffectApplied {
     /// Whether the apply refuses the effect (the exe's answer 1).
     pub(crate) fn refuses(self) -> bool {
-        matches!(
-            self,
-            Self::NoArea(Notify::Told) | Self::NoHolder
-        )
+        matches!(self, Self::NoArea(Notify::Told) | Self::NoHolder)
     }
 }
 
@@ -938,7 +937,11 @@ pub(crate) fn scan_area_of_effect(world: &mut World, aoe: u32, from: Option<Vec3
         let Some(o) = world.get(id).filter(|o| o.kind.is_object()) else {
             continue;
         };
-        if !world.activity(id).is_some_and(|a| a.is_active()) || world.is_dead(id) {
+        if !world
+            .activity(id)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
+            || world.is_dead(id)
+        {
             continue;
         }
         let creature = o.kind == ObjectType::Creature;
@@ -1114,7 +1117,10 @@ fn join_area(game: &mut Game<'_>, aoe: u32, area: u32, at: Vec3) {
     }
     game.world
         .add_object(aoe, area, crate::world::area_objects::Entry::Arrival);
-    let facing = game.world.place(aoe).map_or(0.0, |o| o.facing());
+    let facing = game
+        .world
+        .place(aoe)
+        .map_or(0.0, crate::world::state::object::place::Place::facing);
     if let Some(a) = game.world.aoe_mut(aoe) {
         a.place_corners(at, facing);
     }

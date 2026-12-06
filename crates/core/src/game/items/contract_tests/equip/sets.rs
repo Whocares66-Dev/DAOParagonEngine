@@ -563,7 +563,7 @@ fn a_template_wears_each_entry_its_slot_takes_and_packs_the_rest() {
             backpack: r.backpack.iter().map(|&resref| entry(resref, CHOOSE, ACTIVE)).collect(),
         };
         b.with(|f| {
-            crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, r.load == Load::Replacing)
+            crate::game::items::inventory::load_equip_item_list(&mut f.game, c, &list, r.load == Load::Replacing);
         });
         let mut slots: Vec<i32> = b.w.holdings(c).unwrap().equipped.keys().copied().collect();
         slots.sort_unstable();

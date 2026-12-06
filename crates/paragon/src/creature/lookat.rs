@@ -565,7 +565,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
             .cutscenes
             .as_ref()
             .and_then(|c| c.playing.as_ref())
-            .map(|p| p.headtracks())
+            .map(crate::conversation::cutscene::Playing::headtracks)
             .unwrap_or_default()
             .into_iter()
             .map(|(entity, track, target)| {
@@ -630,7 +630,7 @@ pub(crate) fn update_look_at(world: &mut World, frame: &mut SystemState<LookFram
                 continue;
             };
             let mut look = look.look.clone();
-            let level = object.map(|_| lods.map_or(-1, |l| l.level()));
+            let level = object.map(|_| lods.map_or(-1, crate::creature::model_lod::ModelLods::level));
             let w = rules::rules(world);
             // `UpdateLookAt` (0x0069EAF0) is the client update's (slot 0x160), which `ClientAIMaster::Update`
             // (0x0064A2D0) runs only for the objects on its list: a creature out of the scene keeps its look where it

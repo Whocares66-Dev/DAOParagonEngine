@@ -409,7 +409,8 @@ fn choose(world: &mut World, frame: &mut SystemState<ChooseFrame>) {
 /// tactical camera (slot 0x44), and whether its grab is under way (slot 0x48); none when the pan's branch is not taken.
 pub(crate) fn panning(inputs: &crate::input::Inputs, camera: Option<&crate::camera::GameCamera>) -> Option<bool> {
     let down = inputs.is_down(paragon_core::input::tables::NumberedInput::CameraPanMode);
-    (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view())).then(|| camera.is_some_and(|c| c.grabbing()))
+    (down && camera.is_some_and(|c| c.is_on() && c.is_tactical_view()))
+        .then(|| camera.is_some_and(crate::camera::GameCamera::grabbing))
 }
 
 #[cfg(test)]

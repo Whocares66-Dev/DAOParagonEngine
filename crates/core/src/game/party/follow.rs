@@ -993,7 +993,7 @@ pub fn move_click(game: &mut Game<'_>, point: Vec3, ground: Option<Ground>) {
     }
     group_move(game, point, true, ground); // CALL 0x006389F0 at 0x0076412C, run 1 pushed at 0x00764122
     through_functions(game, |f| {
-        explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID)
+        explore_actions::order_received(f, leader, crate::scripting::value::OBJECT_INVALID);
     });
     through_functions(game, |f| f.send_training_event(TRAINING_MOVE, None));
 }

@@ -988,7 +988,7 @@ fn set_event_resource_stores_the_name_at_the_index() {
 /// An event of a script's own type, its creator `creator`, held for a script, with `names` as its resources.
 fn event_value(w: &mut World, creator: u32, names: &[&str]) -> Value {
     let mut e = event(SCRIPTS_OWN, creator, OBJECT_INVALID);
-    e.resources = names.iter().map(|n| n.to_string()).collect();
+    e.resources = names.iter().map(ToString::to_string).collect();
     kept_event(w, e)
 }
 

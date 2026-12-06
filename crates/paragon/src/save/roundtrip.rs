@@ -154,7 +154,7 @@ fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -
         }
         // With the install's tables, as the area's load restores one (area_contents.rs): the marker its state shows.
         crate::scripting::install_data::with_install_data(world, install, |f| {
-            savegame::saved_objects::apply_placeable(f, id, p)
+            savegame::saved_objects::apply_placeable(f, id, p);
         });
     }
     for s in &saved.stores {

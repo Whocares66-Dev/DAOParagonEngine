@@ -112,6 +112,10 @@ impl SavedParty {
             approval_desc: approvals
                 .iter()
                 .filter_map(|a| {
+                    #[expect(
+                        clippy::redundant_closure_for_method_calls,
+                        reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
+                    )]
                     let desc = fields::unset_aware(a, l::APPROVAL_DESC, |a, label| a.tlk(label))?;
                     Some((fields::int(a, l::APPROVAL_ID).unwrap_or(0), desc.strref))
                 })

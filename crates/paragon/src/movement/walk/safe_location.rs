@@ -42,7 +42,7 @@ pub fn safe_spot(
             }
         }
     };
-    spot.map(|s| s.to_array())
+    spot.map(paragon_core::math::Vec3::to_array)
 }
 
 /// `CCArea::GetSafeLocation` (0x0073E370, core's `WalkGrid::get_safe_location`) over the area's scene, as asked.

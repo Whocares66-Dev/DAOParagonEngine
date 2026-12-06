@@ -78,7 +78,7 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     // `CCCreature::ReadFields` 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name
     // (default_player's LocName), which character creation's SetName and a save's name replace.
     paragon_data::fields::with_template_fields(install, &format!("{template}.utc"), &mut |s| {
-        paragon_core::world::state::object::saved::read_fields(world, hero, s)
+        paragon_core::world::state::object::saved::read_fields(world, hero, s);
     });
     // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), and its
     // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520): default_player's class 12.
@@ -191,7 +191,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                 lists_read.push(&a.list);
                 match area_list_elements(install, &a.list) {
                     Some(elements) => {
-                        entries.extend(paragon_core::world::transition::read_areas(&a.list, &elements, tag_of))
+                        entries.extend(paragon_core::world::transition::read_areas(&a.list, &elements, tag_of));
                     }
                     None => entries.extend(campaign.areas.iter().filter(|b| b.list == a.list).map(|b| {
                         let name = if b.tag.is_empty() { &b.resref } else { &b.tag };
@@ -227,7 +227,7 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     seed_achievements(&mut world, install);
     // The property definitions (CreatureProperties::LoadDefinitions 0x007964F0) are read when the engine starts.
     with_world_functions(&mut world, install, &mut ScriptCache::default(), None, |f| {
-        paragon_core::world::properties::read_property_tables(f.game.world, f.game.tables())
+        paragon_core::world::properties::read_property_tables(f.game.world, f.game.tables());
     });
     // The module's journal and the party's plot manager (`CCModule::CCModule` 0x00604410, `CCParty::EnsurePlotManager`
     // 0x0062EBC0 -> `PlotManager::LoadPlotResources` 0x0075DB80): every plot entered, the codex and the quest headings.

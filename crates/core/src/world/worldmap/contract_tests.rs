@@ -36,7 +36,7 @@ fn route(w: &World) -> (Vec<(f32, f32)>, Vec<(f32, f32)>) {
 
 /// The player pin of a map.
 fn player(w: &World, map: u32) -> Option<u32> {
-    w.world_map().map(map).and_then(|m| m.player())
+    w.world_map().map(map).and_then(super::Map::player)
 }
 
 /// Property 1: given the module is loaded, every `.map` resource is a map object a script finds by its tag, and each of
@@ -74,7 +74,7 @@ fn an_add_ins_map_puts_its_pins_after_its_parents_and_is_no_map() {
         ["wml_wow_camp", "wml_wow_lothering", "wml_wow_redcliffe", "wml_wow_base"]
     );
     let base = w.by_tag("wml_wow_base", 0).expect("the child's pin is an object");
-    assert_eq!(w.world_map().pin(base).map(|p| p.map()), Some(parent));
+    assert_eq!(w.world_map().pin(base).map(super::Pin::map), Some(parent));
     // The child's trail is the parent's: a route from the base reaches the camp along it.
     travel_on(&mut w, "wm_wow", Some("wml_wow_base"));
     assert!(w.world_map_travel("gwb100ar_base", CAMP));

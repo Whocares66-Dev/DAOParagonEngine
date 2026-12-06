@@ -80,7 +80,7 @@ fn used_tactics() -> crate::ai::tactics::saved::TacticsRecord {
 
 /// A creature's tactics as a save would write them, none where it has none.
 fn tactics_of(w: &World, o: u32) -> Option<crate::ai::tactics::saved::TacticsRecord> {
-    PartyTactics::of(w, o).map(|t| t.record())
+    PartyTactics::of(w, o).map(PartyTactics::record)
 }
 
 // Joining.

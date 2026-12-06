@@ -2489,7 +2489,7 @@ mod tests {
             let mut v = open_save_load(MODE_NONE);
             let mut seen = Vec::new();
             v.handle_message_set_save_load_mode_message(mode, Some(party("Aeducan")), |s| {
-                seen.push((s.mode, s.hero.clone()))
+                seen.push((s.mode, s.hero.clone()));
             });
             assert_eq!(seen, [(mode, "Aeducan".to_owned())]);
             assert_eq!(v.hero, "Aeducan");
@@ -2736,7 +2736,7 @@ mod tests {
                     Vec::new()
                 },
                 new_save,
-            )
+            );
         });
         assert_eq!(folder, "Tabris");
         assert_eq!(v.heroes.len(), 2);

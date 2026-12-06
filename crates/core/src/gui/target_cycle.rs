@@ -404,9 +404,7 @@ mod tests {
             name: impl FnOnce(&Object) -> String,
         ) -> Option<Option<String>> {
             match self {
-                Self::NextCreature => {
-                    handle_message_select_next_creature_target_message(w, candidates, selected, name)
-                }
+                Self::NextCreature => handle_message_select_next_creature_target_message(w, candidates, selected, name),
                 Self::PreviousCreature => {
                     handle_message_select_previous_creature_target_message(w, candidates, selected, name)
                 }

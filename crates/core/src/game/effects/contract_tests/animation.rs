@@ -486,7 +486,7 @@ fn a_temporary_animated_effect_is_lengthened_by_a_clip_that_plays_once() {
     *w.effects_mut(c).unwrap() = vec![knock].into();
     w.clock_mut().now = 4.0;
     rule(&mut w, Some(&clips), |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet)
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, c, Notify::Quiet);
     });
     let e = &list_of(&w, c)[0];
     assert_eq!((e.duration_ms, e.elapsed_ms), (2500, 300), "applied again");
@@ -1691,7 +1691,7 @@ fn placed_by_root_motion(w: &World, creature: u32) -> bool {
 /// The sync pairs' start of `e` on `holder`, with the pair's tables.
 fn start_half(w: &mut World, holder: u32, e: &mut EffectData, notify: Notify) {
     rule(w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, e, notify)
+        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, e, notify);
     });
 }
 
@@ -1867,7 +1867,7 @@ fn hand_over(held: Held, apart: f32, to_victim: bool) -> HandedOver {
     };
     let id = handed.id;
     let told = events_told(&mut w, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, holder, handed)
+        crate::game::effects::life::hold_effect(&mut f.game, holder, handed);
     });
     HandedOver {
         stands: holds(&w, holder, id),
@@ -1895,7 +1895,7 @@ fn applied_again_outranking_itself() -> (World, u32, u32, Vec<String>) {
         ..held(TYPE_OVERWHELMED, DURATION_PERMANENT, OVERWHELM, spider, 1)
     });
     let log = rule(&mut w, Some(&SYNC_ROWS), |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, prey, Notify::Told)
+        crate::game::effects::suspend::apply_all_effects(&mut f.game, prey, Notify::Told);
     })
     .1;
     (w, spider, prey, log)
@@ -1944,7 +1944,7 @@ fn a_sync_half_outranked_or_too_far_is_refused() {
         let id = handed.id;
         *w.effects_mut(victim).unwrap() = Vec::new().into();
         events_told(&mut w, |f| {
-            crate::game::effects::life::hold_effect(&mut f.game, victim, handed)
+            crate::game::effects::life::hold_effect(&mut f.game, victim, handed);
         });
         assert!(holds(&w, victim, id), "never too far: {case}");
     }
@@ -2616,7 +2616,7 @@ fn a_holder_moved_elsewhere_loses_its_sync_effects() {
         let c = pair_creature(&mut w, Vec3::ZERO);
         *w.effects_mut(c).unwrap() = effects.into();
         rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, c)
+            crate::game::effects::sync_pair::remove_sync_effects(&mut f.game, c);
         });
         let valid: Vec<i32> = list_of(&w, c).valid().map(|e| e.id).collect();
         assert_eq!(valid, kept, "{case}");
@@ -2774,6 +2774,6 @@ fn execute_effect_command() -> CommandData {
 /// The holder's slot 0x1C (`QueueEffectAnimation` 0x006977C0) for `e` on `object`.
 fn queue_effect_animation(world: &mut World, object: u32, e: &EffectData) {
     rule(world, None, |f| {
-        crate::game::effects::animation::execute_effect(&mut f.game, object, e)
+        crate::game::effects::animation::execute_effect(&mut f.game, object, e);
     });
 }

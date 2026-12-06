@@ -190,7 +190,12 @@ pub(super) fn object_json(world: &World, id: u32) -> Value {
         .into_iter()
         .chain(place.records())
         .chain(model.records())
-        .chain(script.activity(id).map(|a| a.records()).unwrap_or_default())
+        .chain(
+            script
+                .activity(id)
+                .map(paragon_core::world::state::activity::Activity::records)
+                .unwrap_or_default(),
+        )
         .chain(held.records())
         .collect();
     json!({
@@ -369,7 +374,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
         let effects: Vec<Value> = script
             .effects(o.id)
             .into_iter()
-            .flat_map(|listed| listed.valid())
+            .flat_map(paragon_core::game::effects::EffectList::valid)
             .map(|e| {
                 json!({
                     "type": daolib_sys::effect_type_name(e.kind).map_or_else(|| json!(e.kind), |n| json!(n)),
@@ -394,7 +399,7 @@ pub(super) fn snapshot(In(params): In<Option<Value>>, world: &mut World) -> BrpR
                 "health": depletable(o.id, 7),
                 "stamina": depletable(o.id, 8),
                 "dead": script.is_dead(o.id),
-                "active": script.activity(o.id).is_some_and(|a| a.is_active()),
+                "active": script.activity(o.id).is_some_and(paragon_core::world::state::activity::Activity::is_active),
                 "group": script.standing(o.id).map(|s| s.allegiance.group),
                 "combatState": c.combat.state().script_value(),
                 "attackTarget": c.combat.attack_target().map_or(Value::Null, key_of),

@@ -233,7 +233,7 @@ fn a_long_move_is_snapped_to_the_ground() {
                 .set_mode_for_test(crate::gui::GameMode::Loading);
         }
         on_game(&mut w, Some(&GROUND), |g| {
-            set_position(g.game.world, g.game.tables(), c, m.to, m.force)
+            set_position(g.game.world, g.game.tables(), c, m.to, m.force);
         });
         assert_eq!(position_of(&w, c), m.ends, "{}", m.name);
     }

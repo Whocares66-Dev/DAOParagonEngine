@@ -116,7 +116,7 @@ pub fn get_geodesic_sphere() -> &'static GeodesicSphere {
 /// A random unit vector from the game's table and the one seed all its draws share (0x00C4BF74; 0 at the start).
 pub fn random_direction() -> Vec3 {
     static SEED: Mutex<u32> = Mutex::new(0);
-    let mut seed = SEED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut seed = SEED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     get_geodesic_sphere().random_vertex(&mut seed)
 }
 

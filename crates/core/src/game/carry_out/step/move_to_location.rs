@@ -447,7 +447,7 @@ fn step_undrawn<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, updat
             world.insert_move_direction(object, stepped);
         }
         delivery::through_functions(cx.game, |f| {
-            placement::set_position(f.game.world, f.game.tables(), object, to, false)
+            placement::set_position(f.game.world, f.game.tables(), object, to, false);
         });
     }
     if let Some(o) = cx.game.world.place_mut(object) {

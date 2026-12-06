@@ -19,7 +19,11 @@ impl Functions<'_> {
         let (object, _, _) = Self::pop_object_property(m, args)?;
         m.push(Value::Int(
             (self.game.world.object(object).is_some()
-                && self.game.world.activity(object).is_some_and(|a| a.is_active()))
+                && self
+                    .game
+                    .world
+                    .activity(object)
+                    .is_some_and(crate::world::state::activity::Activity::is_active))
             .into(),
         ));
         Ok(())

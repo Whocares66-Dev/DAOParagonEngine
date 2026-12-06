@@ -523,7 +523,9 @@ pub fn safe_probe(world: &World, tables: &dyn Data, object: u32, creature_check:
                     && world.path_target(object) != Some(id)
                     && o.kind == ObjectType::Creature
                     && place.area == area
-                    && world.activity(id).is_some_and(|a| a.is_active())
+                    && world
+                        .activity(id)
+                        .is_some_and(crate::world::state::activity::Activity::is_active)
                     && !world.creature_dead(id)
                     && room_visibility::shown_in_room(world, id))
                 .then(|| Disc {
@@ -648,7 +650,9 @@ fn has_controller_but_for_death(world: &World, object: u32) -> bool {
     };
     if o.kind != ObjectType::Creature
         || !world.movement_enabled(object)
-        || !world.activity(object).is_some_and(|a| a.is_active())
+        || !world
+            .activity(object)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
         || world.effects(object).is_some_and(death::has_simulate_death)
     {
         return false;

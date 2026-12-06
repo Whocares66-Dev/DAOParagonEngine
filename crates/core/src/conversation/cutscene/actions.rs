@@ -413,7 +413,11 @@ pub fn action_change_visibility_reset(world: &crate::world::World, object: Optio
                 .get(object)
                 .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Creature)
         })
-        .is_none_or(|object| world.activity(object).is_some_and(|a| a.is_active()))
+        .is_none_or(|object| {
+            world
+                .activity(object)
+                .is_some_and(crate::world::state::activity::Activity::is_active)
+        })
 }
 
 /// What a SetGore action's level is put on ([`action_set_gore_update`]).

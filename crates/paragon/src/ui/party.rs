@@ -280,8 +280,8 @@ fn pointer_over(
     // The pointer: the window's, or the remote control's.
     let cursor = remote_cursor
         .map(|(x, y)| Vec2::new(x as f32, y as f32))
-        .or_else(|| window.single().ok().and_then(|w| w.physical_cursor_position()));
-    let scale = window.single().map_or(1.0, |w| w.scale_factor());
+        .or_else(|| window.single().ok().and_then(Window::physical_cursor_position));
+    let scale = window.single().map_or(1.0, Window::scale_factor);
     let ray = cursor.and_then(|c| {
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
         camera.viewport_to_world(eye, c / scale).ok()

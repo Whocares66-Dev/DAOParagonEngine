@@ -23,7 +23,7 @@ fn main() {
             starts.push(set.anim_start(0));
         }
     }
-    starts.sort_by(|a, b| a.total_cmp(b));
+    starts.sort_by(f32::total_cmp);
     println!("{} faces", starts.len());
     if !starts.is_empty() {
         let q = |f: f32| starts[((starts.len() - 1) as f32 * f) as usize];

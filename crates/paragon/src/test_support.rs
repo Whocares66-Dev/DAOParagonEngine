@@ -40,7 +40,7 @@ pub fn shared_ground(level: &str) -> Option<Ground> {
     let mut grounds = GROUNDS
         .get_or_init(Mutex::default)
         .lock()
-        .unwrap_or_else(|e| e.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(ground) = grounds.get(level) {
         return Some(ground.clone());
     }

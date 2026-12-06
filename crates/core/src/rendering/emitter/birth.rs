@@ -670,7 +670,7 @@ mod tests {
             assert!(
                 crate::random::SIGNED_UNIT_SCALE < 2.0 / 32767.0,
                 "under the double 2/32767"
-            )
+            );
         };
         let v = cylinder([0.0, 0.0, 1.0], false, true, false);
         let (p, _) = sample_volume(&v, &mut rewound(0x0000_1234, 1));

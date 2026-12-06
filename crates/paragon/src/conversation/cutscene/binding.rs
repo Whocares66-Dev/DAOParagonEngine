@@ -355,7 +355,7 @@ pub(super) fn release(
                 playing.actors[i].object,
             );
             world.with_installed_tables(|f| {
-                set_visible(&mut f.game, &playing.cut.actors, i, &mut playing.actors[i], active)
+                set_visible(&mut f.game, &playing.cut.actors, i, &mut playing.actors[i], active);
             });
         }
     }
@@ -430,7 +430,7 @@ pub(super) fn release(
             on_entity(queue, entity, move |mut e| {
                 let next_lines = line
                     && e.get::<crate::creature::face::FacePlay>()
-                        .is_some_and(|f| f.is_conversation_voice());
+                        .is_some_and(crate::creature::face::FacePlay::is_conversation_voice);
                 if !next_lines {
                     crate::creature::face::stop_animation(&mut e, stop.rest, stop.stop_voice, stop.cancel_fade);
                 }

@@ -132,7 +132,7 @@ fn play_queued<T: Asset + Decodable>(
         let looping = matches!(settings.mode, PlaybackMode::Loop);
         match (settings.start_position, settings.duration, looping) {
             (Some(from), Some(len), true) => {
-                sink.append(decoder.skip_duration(from).take_duration(len).repeat_infinite())
+                sink.append(decoder.skip_duration(from).take_duration(len).repeat_infinite());
             }
             (Some(from), None, true) => sink.append(decoder.skip_duration(from).repeat_infinite()),
             (None, Some(len), true) => sink.append(decoder.take_duration(len).repeat_infinite()),

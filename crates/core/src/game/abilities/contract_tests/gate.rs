@@ -85,7 +85,7 @@ fn an_effect_disabling_the_type_or_all_input_refuses_the_ability() {
                     (Some(REASON_DISABLED), DISABLED),
                     "{}",
                     row.case
-                )
+                );
             }
             other => assert_eq!(other.map_err(|r| r.reason), Ok(None), "{}", row.case),
         }

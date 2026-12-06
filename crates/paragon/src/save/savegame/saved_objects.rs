@@ -1855,7 +1855,7 @@ mod tests {
             paragon_core::math::Vec3::from_array(save.hero.position),
         );
         crate::scripting::install_data::with_install_data(&mut world, &install, |f| {
-            apply_creature(f, hero, &save.hero)
+            apply_creature(f, hero, &save.hero);
         });
         let (attack, defense) = (
             world.property(hero, 9, paragon_core::world::properties::PropertyValue::Total),

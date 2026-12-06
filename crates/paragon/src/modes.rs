@@ -124,7 +124,7 @@ mod tests {
             .init_schedule(CreatureStatue)
             .init_schedule(CreatureStep)
             .add_systems(OnEnter(GameMode::PartyPicker), |mut seen: ResMut<Seen>| {
-                seen.enters += 1
+                seen.enters += 1;
             })
             .add_systems(
                 ClientPass,
@@ -201,16 +201,16 @@ mod tests {
         app.add_plugins(ModesPlugin)
             .init_resource::<Hooks>()
             .add_systems(OnExit(ExploreOrCombat), |mut h: ResMut<Hooks>| {
-                h.0.push("leave explore or combat")
+                h.0.push("leave explore or combat");
             })
             .add_systems(OnExit(GameMode::Explore), |mut h: ResMut<Hooks>| {
-                h.0.push("leave explore")
+                h.0.push("leave explore");
             })
             .add_systems(OnEnter(GameMode::Explore), |mut h: ResMut<Hooks>| {
-                h.0.push("enter explore")
+                h.0.push("enter explore");
             })
             .add_systems(OnEnter(ExploreOrCombat), |mut h: ResMut<Hooks>| {
-                h.0.push("enter explore or combat")
+                h.0.push("enter explore or combat");
             });
         app.update();
         app.world_mut().resource_mut::<Hooks>().0.clear();
@@ -353,7 +353,11 @@ mod tests {
             });
         };
         assert_eq!(frame(&mut app, &mut host, |_| {}), Explore, "nothing asked");
-        assert_eq!(frame(&mut app, &mut host, |w| w.ask_gui_mode()), Gui, "queued");
+        assert_eq!(
+            frame(&mut app, &mut host, paragon_core::world::World::ask_gui_mode),
+            Gui,
+            "queued"
+        );
         assert_eq!(
             frame(&mut app, &mut host, |w| assert!(w.finish_gui_mode())),
             Explore,

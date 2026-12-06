@@ -352,7 +352,11 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         let tree_in = |set: &paragon_core::animation::trees::TreeSet, id: i32| {
             crate::scripting::performer::clips::tree_clip(&install.0, set, id)
         };
-        let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
+        let stamps: Vec<u64> = built
+            .arrangements
+            .iter()
+            .map(paragon_core::animation::trees::TreeSet::stamp)
+            .collect();
         let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
         let mut cast_events = HashMap::default();
         if built.appearance.is_some() {

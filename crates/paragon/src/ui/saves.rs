@@ -568,7 +568,7 @@ pub fn message(
             handle_message_refresh_heroes_message(tree, install, talks);
         }
         "SaveLoad.RefreshHeroesForImport" => {
-            handle_message_refresh_heroes_for_import_message(tree, world, install, talks)
+            handle_message_refresh_heroes_for_import_message(tree, world, install, talks);
         }
         // The Saving scene's frame 12 (savescreen.gfx): the proxy's wait starts again (0x006CB370; saving.rs).
         "SaveLoad.SaveKeyFrame" => tree.lock().saving_key_frame = true,
@@ -912,7 +912,7 @@ pub(crate) fn inventory_show(cx: &mut crate::ui::gui::dispatch::Cx) {
 /// the same scene, so its close does it too. Then [`inventory_let_go`].
 pub(crate) fn inventory_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     crate::scripting::with_world_functions(cx.world, cx.install, cx.cache, Some(cx.talks), |f| {
-        paragon_core::game::items::move_lone_off_hands(&mut f.game)
+        paragon_core::game::items::move_lone_off_hands(&mut f.game);
     });
     inventory_let_go(&mut cx.tree.lock(), cx.world);
 }

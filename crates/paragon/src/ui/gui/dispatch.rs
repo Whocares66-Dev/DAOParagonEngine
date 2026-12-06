@@ -138,7 +138,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         // The panel closed runs the container's emptied check (an empty body bag is no more interactive).
         if let Some(container) = world.interface_mut().open_container.take() {
             crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-                paragon_core::game::items::loot::close_container(&mut f.game, container)
+                paragon_core::game::items::loot::close_container(&mut f.game, container);
             });
         }
         let mut tree = tree.lock();
@@ -290,8 +290,8 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
                 // that is not in the world is `UseObject`'s own to refuse (-1) or to order on, the user's creature test being its.
                 rules::with_scripts(world, |world, install, cache, talks| {
                     crate::scripting::with_world_functions(world, install, cache, talks, |f| {
-                        paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32)
-                    })
+                        paragon_core::gui::explore_actions::perform_use_object(f, user, object, action as i32);
+                    });
                 });
             }
         } else if let Some(id) = message
@@ -301,7 +301,7 @@ pub(super) fn actions(world: &mut World, frame: &mut SystemState<ActionFrame>) {
         {
             // `PerformAbilityOnPlayerMessage` (0x00711940): the aim picks the party member (a portrait's click).
             rules::with_scripts(world, |world, install, cache, talks| {
-                crate::input::aim::perform_on_object(world, install, cache, talks, id as u32)
+                crate::input::aim::perform_on_object(world, install, cache, talks, id as u32);
             });
         } else if let Some(id) = message
             .strip_prefix("GameModeController.CenterOnObject ")

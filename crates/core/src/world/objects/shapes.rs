@@ -76,7 +76,9 @@ fn facing_along(x: f32, y: f32) -> f32 {
 /// Answers whether the object's orientation was written here, which the host is told as a placing; an active creature's is
 /// not (its controller turns it).
 pub(crate) fn apply_facing(world: &mut World, tables: &dyn Data, id: u32, d: Vec3) -> bool {
-    let active = world.activity(id).is_some_and(|a| a.is_active());
+    let active = world
+        .activity(id)
+        .is_some_and(crate::world::state::activity::Activity::is_active);
     let Some(o) = world.get_mut(id) else { return false };
     if !active {
         if let Some(at) = world.place_mut(id) {
@@ -228,7 +230,9 @@ pub(crate) fn filter_or_get_objects_in_shape(
     });
     ids.retain(|&id| {
         world.get(id).zip(world.place(id)).is_some_and(|(o, place)| {
-            world.activity(id).is_some_and(|a| a.is_active())
+            world
+                .activity(id)
+                .is_some_and(crate::world::state::activity::Activity::is_active)
                 && o.kind.bit() & kind != 0
                 && !(exclude_dead && world.is_dead(id))
                 && in_shape(

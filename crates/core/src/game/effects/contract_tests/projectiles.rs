@@ -273,7 +273,7 @@ fn impacting(base_item: i32) -> (World, u32, u32, u32) {
 fn land(w: &mut World, id: u32) -> Vec<(u32, i64, EventData)> {
     let p = w.projectile(id).cloned().unwrap();
     rule(w, None, |f| {
-        crate::game::effects::projectiles::arrive(&mut f.game, &mut NoLevel, id, p)
+        crate::game::effects::projectiles::arrive(&mut f.game, &mut NoLevel, id, p);
     });
     assert!(w.get(id).is_none(), "the object goes at its arrival");
     due(w)

@@ -794,7 +794,7 @@ impl Owner {
 }
 
 const OWNERS: [Owner; 2] = [
-    Owner::new("a creature", |g| g.stranger()),
+    Owner::new("a creature", super::super::Bench::stranger),
     Owner::new("the party", |g| g.w.party()),
 ];
 

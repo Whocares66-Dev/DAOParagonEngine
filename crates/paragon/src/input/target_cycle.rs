@@ -138,7 +138,7 @@ pub fn cycle(
             // Slot 0x6C of the +0x70 holder (0x0070BFCD, 0x0070EF54, 0x0070EFDA): `CCObject::IsActive` (0x00699FA0).
             selectable: world
                 .get::<paragon_core::world::state::activity::Activity>(drawn.0)
-                .is_some_and(|a| a.is_active()),
+                .is_some_and(paragon_core::world::state::activity::Activity::is_active),
             distance_to_camera: eye.translation().distance(position),
             on_screen,
         });

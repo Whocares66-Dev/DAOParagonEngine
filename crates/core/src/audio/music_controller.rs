@@ -230,7 +230,7 @@ mod tests {
         for _ in 0..100 {
             music.update(GameMode::Explore, 0.1, &mut host);
         }
-        assert_eq!(music.theme().map(|t| t.current_track()), Some(MAIN));
+        assert_eq!(music.theme().map(Theme::current_track), Some(MAIN));
     }
 
     // ReturnToMainIfFlagged 0x005B73F0 (from a cut's skip with no marker left): only the playing track's hand-back
@@ -241,7 +241,7 @@ mod tests {
         let mut music = playing_main(&mut host);
         music.return_to_main_if_flagged();
         assert_eq!(
-            music.theme().map(|t| t.pending_track()),
+            music.theme().map(Theme::pending_track),
             Some(""),
             "main hands nothing back"
         );
@@ -254,7 +254,7 @@ mod tests {
             host.tick(100);
             music.update(GameMode::Explore, 0.1, &mut host);
         }
-        assert_eq!(music.theme().map(|t| t.returns_to_main()), Some(true));
+        assert_eq!(music.theme().map(Theme::returns_to_main), Some(true));
         music.return_to_main_if_flagged();
         let theme = music.theme().expect("a theme");
         assert_eq!((theme.pending_track(), theme.returns_to_main()), (MAIN, false));

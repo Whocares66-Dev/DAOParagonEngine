@@ -486,7 +486,9 @@ pub(crate) fn deactivate_hostiles(game: &mut Game<'_>) {
         let hostile = world.get(id).is_some_and(|_| {
             world.creature(id).is_some_and(|c| c.hostility.is_hostile)
                 && !world.creature_dead(id)
-                && world.activity(id).is_some_and(|a| a.is_active())
+                && world
+                    .activity(id)
+                    .is_some_and(crate::world::state::activity::Activity::is_active)
         });
         if hostile {
             set_active(game, id, false);

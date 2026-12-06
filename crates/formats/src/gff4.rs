@@ -1192,7 +1192,7 @@ mod tests {
         assert_eq!(values(2), [Some(100), Some(101)]);
         assert_eq!(s.list(2).map(|l| (l.len(), l.stride())), Some((3, 4)));
         let generic = s.structs(3);
-        assert_eq!(generic.iter().map(|c| c.label()).collect::<Vec<_>>(), ["ONE", "TWO"]);
+        assert_eq!(generic.iter().map(Struct::label).collect::<Vec<_>>(), ["ONE", "TWO"]);
         assert_eq!((generic[0].u32(5), generic[1].u32(6)), (Some(100), Some(101)));
         assert!(s.has_list(1) && !s.has_list(9));
     }

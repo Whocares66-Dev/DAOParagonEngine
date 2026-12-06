@@ -179,11 +179,9 @@ impl ClipSet {
         let drawing = context.entity;
         let holder = rows_holder(drawing, world.get::<Draws>(drawing));
         let drawn_on = holder != drawing
-            && world.get::<Drawings>(holder).is_some_and(|drawings| {
-                drawings
-                    .iter()
-                    .any(|d| d != drawing && world.get::<Self>(d).is_some())
-            });
+            && world
+                .get::<Drawings>(holder)
+                .is_some_and(|drawings| drawings.iter().any(|d| d != drawing && world.get::<Self>(d).is_some()));
         if !drawn_on {
             world.commands().entity(holder).try_remove::<PlayingRows>();
         }
@@ -482,7 +480,7 @@ impl ClipSet {
     /// test).
     pub fn done(&self, player: &AnimationPlayer) -> bool {
         self.main
-            .is_some_and(|m| self.ended_early || player.animation(m).is_none_or(|a| a.is_finished()))
+            .is_some_and(|m| self.ended_early || player.animation(m).is_none_or(ActiveAnimation::is_finished))
     }
 
     /// Asks the main clip to hand on through the TransitionTo of `from` to the first loop, as Done does clip by clip
@@ -1929,7 +1927,7 @@ mod tests {
             .add_systems(Last, move |world: &mut World| {
                 let finished = world
                     .get::<AnimationPlayer>(creature)
-                    .is_some_and(|p| p.animation(node).is_some_and(|a| a.is_finished()));
+                    .is_some_and(|p| p.animation(node).is_some_and(ActiveAnimation::is_finished));
                 let applied = done(rules::rules(world));
                 let mut frames = world.resource_mut::<DoneFrames>();
                 if frames.ended.is_none() && finished {

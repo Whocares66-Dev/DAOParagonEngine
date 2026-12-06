@@ -105,7 +105,7 @@ impl<'a> Offers<'a> {
     fn creature_abilities(&self, creature: u32) -> Vec<i32> {
         self.world
             .abilities(creature)
-            .map_or_else(Vec::new, |c| c.talents_spells_skills())
+            .map_or_else(Vec::new, crate::game::abilities::held::Abilities::talents_spells_skills)
     }
 
     /// `PartyTactics::ListItems` (0x007AF6C0): the party inventory's items, in its order, whose ability (none passes

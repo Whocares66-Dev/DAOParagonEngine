@@ -227,14 +227,12 @@ impl ParticleScene for crate::movement::ground::Ground {
         to: paragon_core::math::Vec3,
         radius: f32,
     ) -> Option<(paragon_core::math::Vec3, paragon_core::math::Vec3)> {
-        Self::particle_sweep(self, from.to_array(), to.to_array(), radius).map(
-            |(centre, normal)| {
-                (
-                    paragon_core::math::Vec3::from_array(centre),
-                    paragon_core::math::Vec3::from_array(normal),
-                )
-            },
-        )
+        Self::particle_sweep(self, from.to_array(), to.to_array(), radius).map(|(centre, normal)| {
+            (
+                paragon_core::math::Vec3::from_array(centre),
+                paragon_core::math::Vec3::from_array(normal),
+            )
+        })
     }
 
     fn particle_touches(&self, at: paragon_core::math::Vec3, radius: f32) -> bool {

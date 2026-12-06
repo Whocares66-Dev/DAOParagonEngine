@@ -253,7 +253,11 @@ impl Drawing<'_, '_, '_, '_> {
             crate::scripting::performer::clips::tree_clip(install, set, id)
         };
         // The stamps of the arrangements the list can be in, for the clips made for each.
-        let stamps: Vec<u64> = built.arrangements.iter().map(|s| s.stamp()).collect();
+        let stamps: Vec<u64> = built
+            .arrangements
+            .iter()
+            .map(paragon_core::animation::trees::TreeSet::stamp)
+            .collect();
         // The first is the built list; the second the combat trees on with the weapons drawn.
         let (base, fighting) = (&built.arrangements[0], &built.arrangements[1]);
         let combat_pause = tree_in(fighting, 1)
@@ -764,7 +768,7 @@ pub fn draw_made(
     draw.apply(world);
     for id in modelled {
         crate::scripting::install_data::with_install_data(crate::scripting::rules::rules_mut(world), &install, |f| {
-            f.on_model_ready(id, false)
+            f.on_model_ready(id, false);
         });
     }
 }

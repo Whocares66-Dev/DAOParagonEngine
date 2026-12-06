@@ -211,7 +211,7 @@ impl Meter {
         }))
     }
     fn take_parts(&self) -> std::collections::HashMap<(u32, &'static str), i64> {
-        std::mem::take(&mut *self.0.parts.lock().unwrap_or_else(|e| e.into_inner()))
+        std::mem::take(&mut *self.0.parts.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
     }
     fn profiling(&self) -> bool {
         self.0.profiling.load(std::sync::atomic::Ordering::Relaxed)
@@ -246,7 +246,7 @@ impl Drop for TimedPart {
             .0
             .parts
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(self.key)
             .or_insert(0) += spent;
     }

@@ -205,7 +205,7 @@ pub(super) fn keep_through_redress(
                 world,
                 entity,
                 paragon_core::ai::movement::root_motion::Record::reset,
-            )
+            );
         });
     }
     let mut player = AnimationPlayer::default();

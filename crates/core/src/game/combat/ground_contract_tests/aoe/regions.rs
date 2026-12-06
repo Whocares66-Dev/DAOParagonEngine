@@ -701,7 +701,7 @@ fn a_creature_put_in_another_area_takes_its_area_effects_out_of_the_old() {
     drain(&mut w);
     let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let ran = with_scripts(&mut w, |f| {
-        crate::game::commands::script_commands::set_location(&mut f.game, owner, elsewhere, Vec3::ZERO, None)
+        crate::game::commands::script_commands::set_location(&mut f.game, owner, elsewhere, Vec3::ZERO, None);
     });
     assert!(!listed(&w, inside, aoe));
     let exits: Vec<Vec<String>> = ran.chunks(6).map(<[String]>::to_vec).collect();

@@ -83,7 +83,9 @@ impl Dialogue {
 
     /// The conversation's dialogue mode begun (+0x34, `BeginConversation` 0x006913E0 run).
     pub fn begun(&self) -> bool {
-        self.mode.conversation().is_some_and(|c| c.begun())
+        self.mode
+            .conversation()
+            .is_some_and(paragon_core::conversation::walk::Conversation::begun)
     }
 
     /// The slideshow's picture for the line shown (`Conversation.Picture`, 12218), empty for none.
@@ -103,7 +105,9 @@ impl Dialogue {
 
     /// The conversation's owner.
     pub fn owner(&self) -> Option<u32> {
-        self.mode.conversation().map(|c| c.owner())
+        self.mode
+            .conversation()
+            .map(paragon_core::conversation::walk::Conversation::owner)
     }
 
     /// A Skip while a line's cut plays (cutscene.rs, whose player `seek` asks for its next skip marker; core's
@@ -181,7 +185,9 @@ impl Dialogue {
 
     /// The participants its line cuts bind and let go (cutscene.rs).
     pub fn participants_mut(&mut self) -> Option<&mut Participants> {
-        self.mode.conversation_mut().map(|c| c.participants_mut())
+        self.mode
+            .conversation_mut()
+            .map(paragon_core::conversation::walk::Conversation::participants_mut)
     }
 
     /// The NPC line shown: the conversation's file, the line's index, the line as the install read it, and the owner.

@@ -28,11 +28,7 @@ pub enum Domain {
 impl Domain {
     /// The domain a node's `MMHNodeLightAffectDomain` names: 1 is the figures', any other the level's.
     pub fn of(affect_domain: u32) -> Self {
-        if affect_domain == 1 {
-            Self::Figures
-        } else {
-            Self::Level
-        }
+        if affect_domain == 1 { Self::Figures } else { Self::Level }
     }
 }
 

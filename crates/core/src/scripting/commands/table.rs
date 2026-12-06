@@ -36,6 +36,10 @@ pub(crate) const NULL_SLOTS: [u16; 5] = [
 ];
 
 /// The table, indexed by the command's number.
+#[expect(
+    clippy::redundant_closure_for_method_calls,
+    reason = "a handler's method path fixes the functions' world lifetime, and Handler takes any: the closure is what coerces"
+)]
 pub(crate) static HANDLERS: [Option<Handler>; COMMANDS] = {
     let mut t: [Option<Handler>; COMMANDS] = [None; COMMANDS];
     t[n::PRINT_INTEGER as usize] = Some(|f, m, _, _| f.print_integer(m));

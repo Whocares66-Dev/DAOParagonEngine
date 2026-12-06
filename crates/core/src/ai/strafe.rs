@@ -63,7 +63,10 @@ pub fn within_approach_range(
     let here = o.position;
     // Slot 0x6C of the target's +0x70 (0x006A83D9) is `CCObject::IsActive` (0x00699FA0): active, no deactivation
     // pending.
-    if !world.activity(target).is_some_and(|a| a.is_active()) {
+    if !world
+        .activity(target)
+        .is_some_and(crate::world::state::activity::Activity::is_active)
+    {
         return None;
     }
     // The target's place and radius: its position and slot 39 (0x006A840B: a creature's `PersonalSpace`, any other

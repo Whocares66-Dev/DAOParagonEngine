@@ -95,15 +95,15 @@ fn choose_with(
     // (#436).
     if f.held.0 {
         talk(world, |talk| {
-            mode.update(talk, ambient, dt, now, VoiceNow::default(), true)
+            mode.update(talk, ambient, dt, now, VoiceNow::default(), true);
         });
         return;
     }
     let given = f.input.0.take();
     let playing_cut = f.cutscenes.as_ref().and_then(|c| c.playing.as_ref());
     let (runs_on, line_cut) = (
-        playing_cut.is_some_and(|p| p.runs_on_past_voice()),
-        playing_cut.is_some_and(|p| p.is_line_cut()),
+        playing_cut.is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice),
+        playing_cut.is_some_and(crate::conversation::cutscene::Playing::is_line_cut),
     );
     #[cfg(feature = "gui")]
     let tree = f.tree.as_ref().map(|t| t.0.clone());
@@ -128,7 +128,7 @@ fn choose_with(
     let face_playing = face.get(world).is_ok_and(|f| {
         mode.speaker()
             .and_then(|s| f.faces.get(f.objects.entity(s)?).ok())
-            .is_some_and(|p| p.plays_conversation_voice())
+            .is_some_and(crate::creature::face::FacePlay::plays_conversation_voice)
     });
     let voice = VoiceNow {
         face_playing,
@@ -188,7 +188,7 @@ pub(super) fn voice_line(world: &mut World, scene: &mut SystemState<VoiceScene>)
         if let Some(v) = voiced {
             let mode = &mut dialogue.mode;
             talk(world, |talk| {
-                mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt)
+                mode.line_voiced(talk, Some(v.speaker), v.has_voice, v.length, v.by_cut, v.dt);
             });
         }
         for row in out.rows {

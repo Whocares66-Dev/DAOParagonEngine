@@ -337,7 +337,7 @@ mod tests {
     }
 
     fn list(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
+        names.iter().map(ToString::to_string).collect()
     }
 
     /// The groups with the presets `a`, `b`, `c` configured.

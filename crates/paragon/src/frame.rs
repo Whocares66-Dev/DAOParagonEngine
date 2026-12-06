@@ -499,7 +499,7 @@ mod tests {
                     .in_set(ModeUpdateSet),
             )
             .add_systems(PostUpdate, |clock: Res<Time<Frame>>, mut seen: ResMut<Seen>| {
-                seen.0.push(("clips", clock.delta_secs()))
+                seen.0.push(("clips", clock.delta_secs()));
             });
         for ms in [0, 20, 520] {
             app.world_mut().resource_mut::<Time<Frame>>().context_mut().next = Some(start + Duration::from_millis(ms));
@@ -829,13 +829,13 @@ mod tests {
         // The world frame's host parts run as their own schedules.
         app.world_mut()
             .schedule_scope(crate::scripting::world_pass::ClientPass, |world, schedule| {
-                check(schedule, world)
+                check(schedule, world);
             });
         // (The switch's host part has systems only where the conversations' and the party's plugins are added.)
         let _ = app
             .world_mut()
             .try_schedule_scope(crate::scripting::world_pass::FrameSwitched, |world, schedule| {
-                check(schedule, world)
+                check(schedule, world);
             });
     }
 }

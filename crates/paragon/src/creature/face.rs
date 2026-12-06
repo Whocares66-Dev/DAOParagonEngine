@@ -412,7 +412,7 @@ fn begin(
         let cancel_fade = p.slot.is_some_and(|slot| cancelled.contains(&slot));
         // The stop's voice argument is set, but the voice is the one this Hush already stops.
         commands.entity(e).queue_silenced(move |mut creature: EntityWorldMut| {
-            stop_animation(&mut creature, false, false, cancel_fade)
+            stop_animation(&mut creature, false, false, cancel_fade);
         });
     };
     for Hush(slot) in hushes.read() {
@@ -443,7 +443,7 @@ fn begin(
                     // The set loaded (slot 0x20 at 0x00A5DCA0), so the player's `PlayAnimation` runs (0x00A5DCD4): it
                     // stops the face the player has, then its `PlayAnim` fails and the voice starts at once.
                     commands.entity(entity).queue_silenced(|mut creature: EntityWorldMut| {
-                        play_animation(&mut creature, None, VOICE_LEVEL)
+                        play_animation(&mut creature, None, VOICE_LEVEL);
                     });
                     return None;
                 };

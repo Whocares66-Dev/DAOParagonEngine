@@ -133,7 +133,7 @@ fn a_creature_read_from_a_save_holds_the_saved_lists_and_modes() {
     let (mut w, c) = scene();
     in_modes(&mut w, c, &[BLOOD_MAGIC]);
     rule(&mut w, |f| {
-        load_from_struct(&mut f.game, c, &talents, &spells, &skills, &[MODE])
+        load_from_struct(&mut f.game, c, &talents, &spells, &skills, &[MODE]);
     });
     assert_eq!(held(&w, c, AbilityType::Talent), [DUAL_FINESSE, TOUGH]);
     assert_eq!(held(&w, c, AbilityType::Spell), [SPELL]);

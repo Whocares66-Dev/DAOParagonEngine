@@ -357,19 +357,26 @@ fn the_game_mode_asks_for_its_track() {
     for _ in 0..((COMBAT_AFTER_SCENE_S / 0.1) as usize - 2) {
         music.update(GameMode::Combat, 0.1, &mut host);
     }
-    assert_eq!(music.theme().map(|t| t.current_track()), Some(MAIN), "not yet");
+    assert_eq!(
+        music.theme().map(super::music_theme::Theme::current_track),
+        Some(MAIN),
+        "not yet"
+    );
     for _ in 0..80 {
         host.tick(100);
         music.update(GameMode::Combat, 0.1, &mut host);
     }
-    assert_eq!(music.theme().map(|t| t.current_track()), Some(COMBAT));
+    assert_eq!(
+        music.theme().map(super::music_theme::Theme::current_track),
+        Some(COMBAT)
+    );
     settle(&mut music, &mut host, GameMode::Dialog);
     music.update(GameMode::Combat, 0.1, &mut host);
     for _ in 0..100 {
         music.update(GameMode::Gui, 0.1, &mut host);
     }
     assert_eq!(
-        music.theme().map(|t| t.current_track()),
+        music.theme().map(super::music_theme::Theme::current_track),
         Some(MAIN),
         "the wait cancelled"
     );
@@ -386,13 +393,19 @@ fn the_game_mode_asks_for_its_track() {
     music.play_track(&order);
     music.update(GameMode::Gui, 0.4, &mut host);
     assert_eq!(
-        music.theme().map(|t| t.pending_track()),
+        music.theme().map(super::music_theme::Theme::pending_track),
         Some(""),
         "not before its delay"
     );
     settle(&mut music, &mut host, GameMode::Gui);
-    assert_eq!(music.theme().map(|t| t.current_track()), Some("bhm_mage_end"));
-    assert_eq!(music.theme().map(|t| t.returns_to_main()), Some(true));
+    assert_eq!(
+        music.theme().map(super::music_theme::Theme::current_track),
+        Some("bhm_mage_end")
+    );
+    assert_eq!(
+        music.theme().map(super::music_theme::Theme::returns_to_main),
+        Some(true)
+    );
     // With no theme, a track asked for is refused.
     let mut none = MusicController::default();
     none.play_track(&order);

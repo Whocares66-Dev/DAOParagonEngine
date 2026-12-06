@@ -85,7 +85,7 @@ impl Functions<'_> {
                         .room_views(self.game.world, a, b)
                         .unwrap_or(true)
                     && !self.game.world.creature_dead(a)
-                    && self.game.world.activity(b).is_some_and(|a| a.is_active())
+                    && self.game.world.activity(b).is_some_and(crate::world::state::activity::Activity::is_active)
                     && !self.game.world.creature_dead(b)
                     && d < VISUAL_RADIUS
             }

@@ -312,7 +312,7 @@ fn our_cloth(cloth: &model::Cloth) -> Option<String> {
             attachments
                 .iter()
                 .map(|a| format!("{a:?}"))
-                .flat_map(|t| t.into_bytes())
+                .flat_map(String::into_bytes)
                 .map(u32::from)
         ),
         attachments.len()
@@ -354,7 +354,7 @@ fn their_cloth(cloth: &daolib_sys::Cloth) -> String {
             attachments
                 .iter()
                 .map(|a| format!("{a:?}"))
-                .flat_map(|t| t.into_bytes())
+                .flat_map(String::into_bytes)
                 .map(u32::from)
         ),
         attachments.len()

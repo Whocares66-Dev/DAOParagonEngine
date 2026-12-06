@@ -117,7 +117,9 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             && shown.asked == asked
         {
             if let (Some(transition), Some(idle)) = (shown.transition, shown.idle)
-                && player.animation(transition).is_none_or(|a| a.is_finished())
+                && player
+                    .animation(transition)
+                    .is_none_or(bevy::animation::ActiveAnimation::is_finished)
             {
                 player.stop(transition);
                 player.play(idle).repeat();
@@ -250,7 +252,9 @@ pub fn use_spot(
         circle: paragon_core::world::doors::use_circle_radius(Some(&data), world.placeable(target), personal_space),
     };
     let facing = facing_direction(target_place.facing());
-    let state = world.placeable(target).map_or(0, |p| p.state());
+    let state = world
+        .placeable(target)
+        .map_or(0, paragon_core::world::objects::placeable::Placeable::state);
     // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the
     // spot's ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)`
     // (`eye`, the head node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6,
@@ -309,7 +313,7 @@ pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>)
         return;
     }
     crate::scripting::install_data::with_install_data(rules::rules_mut(world), &install, |f| {
-        f.show_doors_for_scene(!now)
+        f.show_doors_for_scene(!now);
     });
 }
 
@@ -1158,7 +1162,7 @@ mod tests {
         assert_eq!(barriers.len(), 2);
         for id in barriers {
             rules::with_tables(app.world_mut(), |game| {
-                paragon_core::world::objects::script_commands::set_active(game, id, false)
+                paragon_core::world::objects::script_commands::set_active(game, id, false);
             });
         }
         let reached = end(&app);

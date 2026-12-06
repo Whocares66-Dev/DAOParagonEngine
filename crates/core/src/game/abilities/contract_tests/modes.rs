@@ -193,14 +193,20 @@ fn ask(auto_cancel: bool, ability: i32, shapechange: bool) -> Ask {
 /// `ability` switched on or off for `c` by the scripts (not a save's quiet switch), with `rows`.
 fn switch(w: &mut World, rows: &TableRows, c: u32, ability: i32, on: bool) {
     rule_with(w, rows, |f| {
-        crate::game::combat::modal::set_modal_ability(&mut f.game, c, ability, on, false)
+        crate::game::combat::modal::set_modal_ability(&mut f.game, c, ability, on, false);
     });
 }
 
 /// The engine's check of `c`'s modes, as `ask` says.
 fn check(w: &mut World, rows: &TableRows, scripts: &mut Scripts, c: u32, ask: Ask) {
     rule_in(w, rows, Some(scripts), |f| {
-        crate::game::combat::modal::check_modal_abilities(&mut f.game, c, ask.auto_cancel, ask.ability, ask.shapechange)
+        crate::game::combat::modal::check_modal_abilities(
+            &mut f.game,
+            c,
+            ask.auto_cancel,
+            ask.ability,
+            ask.shapechange,
+        );
     });
 }
 
@@ -258,7 +264,7 @@ fn a_mode_switched_on_is_listed_last_and_one_switched_off_alone_leaves() {
     let (mut w, c) = scene();
     let no_object = c + 1000;
     rule(&mut w, |f| {
-        crate::game::combat::modal::set_modal_ability(&mut f.game, no_object, BEAR, true, false)
+        crate::game::combat::modal::set_modal_ability(&mut f.game, no_object, BEAR, true, false);
     });
     assert!(
         modes(&w, c).is_empty() && queued(&w, c).is_empty(),
@@ -312,7 +318,7 @@ fn a_change_queues_the_modes_tree_at_the_front_of_the_queue() {
         in_modes(&mut w, c, row.before);
         queue_wait(&mut w, c);
         rule_with(&mut w, &mode_rows, |f| {
-            crate::game::combat::modal::set_modal_ability(&mut f.game, c, BEAR, row.on, row.quiet)
+            crate::game::combat::modal::set_modal_ability(&mut f.game, c, BEAR, row.on, row.quiet);
         });
         let expected = TreeCommand {
             row: row.row,
@@ -875,7 +881,7 @@ fn a_queued_use_asks_off_the_modes_of_its_group_inside_the_queueing() {
 fn setting_off_to_move_asks_off_the_auto_cancel_modes() {
     let (mut w, mut scripts, c) = moded(&[PLAIN, OTHER], switches_off());
     rule_in(&mut w, &mode_rows(), Some(&mut scripts), |f| {
-        crate::game::combat::modal::cancel_auto_modals(&mut f.game, c)
+        crate::game::combat::modal::cancel_auto_modals(&mut f.game, c);
     });
     assert_eq!(modes(&w, c), [OTHER]);
 }

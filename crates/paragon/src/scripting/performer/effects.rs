@@ -90,7 +90,7 @@ pub(in crate::scripting) fn start_motion(
             if let Some(p) = placed {
                 record.place_toward(p.position, p.facing, end);
             }
-        })
+        });
     }
 }
 

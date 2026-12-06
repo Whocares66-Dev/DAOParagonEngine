@@ -836,7 +836,7 @@ pub fn object_update(f: &mut Functions<'_>, frame: &Frame, id: u32, done: &mut D
                 id,
                 (f64::from(frame.frame_ms) * crate::ai::ai_slice::SECONDS_PER_MS) as f32,
             );
-            crate::game::effects::age::age_effects(&mut f.game, id)
+            crate::game::effects::age::age_effects(&mut f.game, id);
         }
         // Its effects holder (+0x70 slot +0x10, 0x007E4C43), the placeable's call, after the duration's countdown; an area of
         // effect whose duration is used up has destroyed itself and returned before it and the step.
@@ -972,7 +972,7 @@ mod tests {
         w.module_lists_mut().area_cursor = CURSOR_OFF_START;
         let mut during = Vec::new();
         run(&mut w, 16.0, &mut |f, id| {
-            during.push((id, f.game.world.module_lists().area_cursor))
+            during.push((id, f.game.world.module_lists().area_cursor));
         });
         assert!(during.contains(&(c, CURSOR_OFF_START)), "{during:?}");
         assert!(during.iter().all(|(_, cursor)| *cursor == CURSOR_OFF_START));
@@ -1103,7 +1103,7 @@ mod tests {
         );
         let mut stepped = Vec::new();
         run(&mut w, 16.0, &mut |f, id| {
-            stepped.push((id, f.game.world.update_ms(id, 0.0)))
+            stepped.push((id, f.game.world.update_ms(id, 0.0)));
         });
         assert_eq!(stepped.first(), Some(&(c, 80.0)), "first, with the five frames held");
         let own: Vec<f32> = stepped.iter().filter(|(id, _)| *id == c).map(|(_, ms)| *ms).collect();

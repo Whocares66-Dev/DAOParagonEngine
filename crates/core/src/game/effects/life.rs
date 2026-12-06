@@ -108,9 +108,7 @@ impl EngineType {
             TYPE_CAMERA_SHAKE => Some(Self::CameraShake),
             super::TYPE_DEATH => Some(Self::Death),
             super::animation::TYPE_PARALYZE => Some(Self::Paralysis),
-            totals::TYPE_MOVEMENT_RATE | totals::TYPE_ALPHA | totals::TYPE_MOVEMENT_RATE_DEBUFF => {
-                Some(Self::Total)
-            }
+            totals::TYPE_MOVEMENT_RATE | totals::TYPE_ALPHA | totals::TYPE_MOVEMENT_RATE_DEBUFF => Some(Self::Total),
             _ => None,
         }
     }
@@ -261,7 +259,9 @@ fn follow_with_camera(world: &mut World, tables: Option<&dyn Data>, holder: u32,
 /// for an area, `Stub::ReturnTrue` 0x004137C0). False for an id naming no object.
 fn runs_engine_effects(world: &crate::world::World, holder: u32) -> bool {
     world.get(holder).is_some_and(|o| o.kind == ObjectType::Area)
-        || world.activity(holder).is_some_and(|a| a.is_active())
+        || world
+            .activity(holder)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
 }
 
 /// The engine's own step for an effect of one of its types, whose answer is the apply's (the call through the

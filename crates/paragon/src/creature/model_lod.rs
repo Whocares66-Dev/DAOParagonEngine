@@ -197,7 +197,7 @@ fn show_lod(world: &mut World, frame: &mut SystemState<LodFrame>, writes: &mut S
                 &mut f.game,
                 object,
                 paragon_core::world::creature::model_loaded::MODEL_LEVEL_SWAPPED,
-            )
+            );
         }); // CALL [+0x160] at 0x00A5D6A7
     }
 }

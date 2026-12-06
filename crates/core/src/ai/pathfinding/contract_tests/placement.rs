@@ -81,7 +81,7 @@ fn found_xy(search: SafeSearch) -> Option<Vec2> {
 /// NearestFree about `at` (on the ground at 0) over `scene` for the default mover, in x and y.
 fn nearest(g: &WalkGrid, scene: Option<&dyn Scene>, at: Vec2, dir: Vec2, reach: f32) -> Option<Vec2> {
     g.nearest_free(scene, at.extend(0.0), dir, reach, &mover_probe())
-        .map(|p| p.xy())
+        .map(crate::math::Vec3::xy)
 }
 
 /// When the grid's height is asked at a point, the area shall immediately answer the cell's height, the first row's and

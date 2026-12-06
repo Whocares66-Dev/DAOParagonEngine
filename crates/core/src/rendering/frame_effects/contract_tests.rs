@@ -302,7 +302,7 @@ fn scripts_reach_the_current_areas_effects_only() {
     e.set_effect_enabled("da_dof", false);
     e.set_effect_enabled("da_distortion", false);
     assert!(
-        e.dialogue_dof().is_some_and(|d| d.enabled()),
+        e.dialogue_dof().is_some_and(super::effect::Effect::enabled),
         "the screen's effects cannot be named"
     );
     assert!(e.running_names().contains(&"da_distortion"), "nor the loaded list's");

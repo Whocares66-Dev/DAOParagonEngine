@@ -222,7 +222,7 @@ fn read_hero(
     world.rekey(hero, save.hero.id);
     let hero = world.hero();
     crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
-        restore_hero(f, hero, &save.hero)
+        restore_hero(f, hero, &save.hero);
     });
     restore_map_settings(world, save);
 }
@@ -261,7 +261,7 @@ fn read_party(
             // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, from `CCCreature::ReadFields`
             // 0x006C06F0 in the template's load before the save's struct): GroupId, TeamId, Plot, Immortal, the name.
             paragon_data::fields::with_template_fields(install, &utc, &mut |s| {
-                paragon_core::world::state::object::saved::read_fields(f.game.world, id, s)
+                paragon_core::world::state::object::saved::read_fields(f.game.world, id, s);
             });
             // The template load's sound set (0x006C06F0), the save's laid over it by `apply_creature`.
             if let Some(template) = &template {
@@ -419,7 +419,7 @@ pub fn import_hero(
             return false;
         }
         crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {
-            restore_hero(f, hero, &save.hero)
+            restore_hero(f, hero, &save.hero);
         });
         true
     };
@@ -427,7 +427,7 @@ pub fn import_hero(
     let saved_plots: Vec<_> = save.party.plots.iter().map(|p| (p.guid.clone(), p.words)).collect();
     let load_party = |w: &mut World| {
         crate::scripting::install_data::with_install_data(w, install, |f| {
-            f.load_plots_from_save(&saved_plots, &save.party.unread_codex)
+            f.load_plots_from_save(&saved_plots, &save.party.unread_codex);
         });
         let party = w.party();
         crate::scripting::with_world_functions(w, install, &mut cache, Some(talks), |f| {

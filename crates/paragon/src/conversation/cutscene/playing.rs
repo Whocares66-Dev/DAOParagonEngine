@@ -803,7 +803,7 @@ impl Playing {
                 (
                     actor.name.clone(),
                     acted.object,
-                    acted.position.map(|p| p.to_array()),
+                    acted.position.map(paragon_core::math::Vec3::to_array),
                     yaw,
                 )
             })

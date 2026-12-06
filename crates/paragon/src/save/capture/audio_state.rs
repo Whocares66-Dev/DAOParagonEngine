@@ -162,7 +162,7 @@ impl AudioNow {
                     turn: t.placed.turn.to_array(),
                     active: t.placed.active,
                     geometry: t.geometry.clone(),
-                    saved_id: t.placed.saved.as_ref().map(|s| s.id()),
+                    saved_id: t.placed.saved.as_ref().map(crate::save::savegame::SavedObject::id),
                     reverb: t.reverb.clone(),
                     sounds,
                     music,
@@ -184,7 +184,7 @@ impl AudioNow {
         let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
         let music = world
             .get_resource::<crate::audio::music::Music>()
-            .map(|m| m.saved_regions())
+            .map(crate::audio::music::Music::saved_regions)
             .unwrap_or_default();
         // Its own sound objects, the ones its load made (the area object shown, while it is this area).
         let objects = world

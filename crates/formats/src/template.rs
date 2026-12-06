@@ -929,7 +929,10 @@ mod tests {
             [(1, Some("gen_im_arm_cht_lgt_rlr".to_owned()), Some(0), Some(1), None)]
         );
         assert_eq!(
-            c.item_list().iter().map(|e| e.stack_size()).collect::<Vec<_>>(),
+            c.item_list()
+                .iter()
+                .map(super::InventoryEntry::stack_size)
+                .collect::<Vec<_>>(),
             [Some(3)]
         );
         assert_eq!(c.abilities(AbilityList::Talents), [Some(3000)]);

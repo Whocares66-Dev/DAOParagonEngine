@@ -222,7 +222,7 @@ fn perform_on_selected(
     let selected = rules::rules(world).input().explore.selected_target;
     if let (true, Some(id)) = (asked, selected) {
         rules::with_scripts(world, |rules, install, cache, talks| {
-            perform_on_object(rules, install, cache, talks, id)
+            perform_on_object(rules, install, cache, talks, id);
         });
     }
 }
@@ -279,7 +279,7 @@ pub fn perform_on_target_under_cursor(
         aim.reach,
         portrait,
         under.object(),
-        pick_point(under, w).map(|p| p.core()),
+        pick_point(under, w).map(ToCore::core),
     );
     let (target, point) = match picked {
         Some(CursorPick::Object(id)) => (id, None),

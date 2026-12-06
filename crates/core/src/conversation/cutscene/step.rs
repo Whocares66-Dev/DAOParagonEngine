@@ -3905,7 +3905,7 @@ mod tests {
     fn blend_step(host: &Travel, stage: Quat, state: &mut ActorState) {
         let actors = [actor(7, vec![gad_clip(0.0, 2.0, true, true, false)])];
         with_ctx(&actors, host, (Vec3::ZERO, stage), None, |ctx| {
-            gad_update(ctx, 0, 0, 1.0, state)
+            gad_update(ctx, 0, 0, 1.0, state);
         });
     }
 
@@ -3923,7 +3923,7 @@ mod tests {
             ..Default::default()
         };
         with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
-            cross_twenty(ctx, 0, &mut state)
+            cross_twenty(ctx, 0, &mut state);
         });
         assert_at(state.position, Vec3::new(5.0, 5.0, 6.0));
         assert_turned(state.orientation, q * bound.1);
@@ -3933,7 +3933,7 @@ mod tests {
             ..Default::default()
         };
         with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
-            cross_twenty(ctx, 0, &mut state)
+            cross_twenty(ctx, 0, &mut state);
         });
         assert_eq!(state.position, None);
         assert_eq!(state.orientation, None);
@@ -3952,7 +3952,7 @@ mod tests {
         for _ in 0..2 {
             state.blend = vec![(1.0, Vec3::new(1.0, 0.0, 0.0), q)];
             with_ctx(&actors, &host, UNTURNED, Some(bound), |ctx| {
-                cross_twenty(ctx, 0, &mut state)
+                cross_twenty(ctx, 0, &mut state);
             });
         }
         assert_at(state.position, Vec3::new(6.0, 5.0, 6.0));
@@ -4855,7 +4855,7 @@ mod tests {
                 ..Default::default()
             };
             with_ctx(&actors, &Clock, UNTURNED, None, |ctx| {
-                gad_update(ctx, 0, 0, time, &mut state)
+                gad_update(ctx, 0, 0, time, &mut state);
             });
             assert_at(state.position, Vec3::new(time, 0.0, 0.0));
             assert!(

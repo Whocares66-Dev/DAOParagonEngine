@@ -267,10 +267,10 @@ fn a_placeables_getters_answer_its_fields_and_nothing_else_has_them() {
         for o in [p, c, area] {
             match (field, &set) {
                 (Int(key), Value::Int(v)) => {
-                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Int(*v))
+                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Int(*v));
                 }
                 (Text(key), Value::String(v)) => {
-                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Text(v.to_string()))
+                    _ = w.set_object_field(o, key, crate::world::state::record::Value::Text(v.to_string()));
                 }
                 _ => unreachable!(),
             }

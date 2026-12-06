@@ -167,6 +167,10 @@ pub struct SavedWaypoint {
 
 impl SavedWaypoint {
     fn read(s: &Struct<'_>) -> Self {
+        #[expect(
+            clippy::redundant_closure_for_method_calls,
+            reason = "Struct::tlk's path fixes the struct's lifetime, and unset_aware's reader takes any"
+        )]
         let map_note = (fields::byte(s, l::WP_MAP_NOTE).unwrap_or(0) != 0).then(|| SavedMapNote {
             enabled: fields::flag(s, l::WP_ENABLED).unwrap_or(false),
             kind: fields::dword(s, l::WP_TYPE).unwrap_or(0),

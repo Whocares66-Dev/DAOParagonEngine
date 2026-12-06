@@ -36,7 +36,7 @@ pub(crate) fn modify_properties(game: &mut Game<'_>, object: u32, e: &EffectData
                     crate::world::properties::MODIFIER,
                     change,
                     true,
-                )
+                );
             });
         }
     }

@@ -16,7 +16,7 @@ const SECONDS: f32 = 0.05;
 fn walk(w: &mut World, at: &mut dyn FnMut(&World, HostPart)) -> Dispatched {
     let mut f = crate::scripting::delivery::functions(w);
     walk_frame(&mut f, &mut NoHost, ELAPSED, SECONDS, &OpenHost, &mut |f, part| {
-        at(f.game.world, part)
+        at(f.game.world, part);
     })
 }
 
@@ -30,7 +30,7 @@ fn the_host_parts_run_under_the_mode_the_switch_entered_and_the_frames_clock() {
     w.set_game_mode(GameMode::PartyPicker, false);
     let mut seen = Vec::new();
     walk(&mut w, &mut |w, part| {
-        seen.push((part, w.game_mode_controller().mode(), w.clock().now))
+        seen.push((part, w.game_mode_controller().mode(), w.clock().now));
     });
     assert_eq!(
         seen[..2],

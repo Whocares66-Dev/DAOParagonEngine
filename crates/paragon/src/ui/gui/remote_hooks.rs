@@ -78,7 +78,7 @@ pub(super) fn release_remote_pointer(windows: Query<&Window, With<PrimaryWindow>
     let real = windows
         .single()
         .ok()
-        .and_then(|w| w.physical_cursor_position())
+        .and_then(Window::physical_cursor_position)
         .map(|c| (f64::from(c.x), f64::from(c.y)));
     match remote.real_at {
         None => remote.real_at = Some(real),

@@ -12,14 +12,14 @@ use crate::game::effects::hand_items::{GHOST_ABILITY, GHOST_VFX, STEALTH_ABILITY
 fn a_ghosts_hand_items_wear_the_ghost_visual_until_it_stops_being_one() {
     let (mut w, creature, item) = armed();
     rule(&mut w, None, |f| {
-        crate::game::effects::hand_items::ghost_changed(&mut f.game, creature, true)
+        crate::game::effects::hand_items::ghost_changed(&mut f.game, creature, true);
     });
     assert_eq!(marks(&w, item), [GHOST_ABILITY]);
     let e = &list_of(&w, item)[0];
     let mark = (e.kind, e.duration_type, e.script.ints().first().copied());
     assert_eq!(mark, (TYPE_VISUAL_EFFECT, DURATION_EQUIPPED, Some(GHOST_VFX)));
     rule(&mut w, None, |f| {
-        crate::game::effects::hand_items::ghost_changed(&mut f.game, creature, false)
+        crate::game::effects::hand_items::ghost_changed(&mut f.game, creature, false);
     });
     assert!(marks(&w, item).is_empty());
     // Each mark a fresh, nonzero id (`CGameEffect` 0x00A652A0 for a nonzero type).
@@ -64,7 +64,7 @@ fn a_stealthed_party_creatures_hand_items_wear_the_stealth_mark_once() {
         set_stealth_enabled(&mut w, creature);
         assert_eq!(marks(&w, item), before, "{case}: not before the update");
         rule(&mut w, None, |f| {
-            crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, creature)
+            crate::game::effects::hand_items::refresh_hand_item_stealth(&mut f.game, creature);
         });
         assert_eq!(marks(&w, item), after, "{case}");
     }

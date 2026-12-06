@@ -377,14 +377,14 @@ fn a_templates_lists_are_given_spells_talents_skills() {
     assert_eq!(order, [SPELL, SPELL_B, TOUGH, PLAIN_TALENT, TOUGH, SKILL]);
     let (mut w, c) = scene();
     rule_with(&mut w, &list_rows(), |f| {
-        give_template_abilities(&mut f.game, c, &order, Acquisition::Live)
+        give_template_abilities(&mut f.game, c, &order, Acquisition::Live);
     });
     assert_eq!(held(&w, c, AbilityType::Spell), [SPELL, SPELL_B]);
     assert_eq!(held(&w, c, AbilityType::Talent), [TOUGH, PLAIN_TALENT]);
     assert_eq!(modifier(&w, c, ARMOUR), 11.0, "both passives, once each");
     let (mut w, c) = scene();
     rule_with(&mut w, &list_rows(), |f| {
-        give_template_abilities(&mut f.game, c, &order, Acquisition::FromSave)
+        give_template_abilities(&mut f.game, c, &order, Acquisition::FromSave);
     });
     assert!(has(&mut w, c, TOUGH));
     assert_eq!(modifier(&w, c, ARMOUR), 0.0, "read from a save: no passive");

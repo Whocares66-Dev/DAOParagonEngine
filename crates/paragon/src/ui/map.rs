@@ -46,7 +46,7 @@ fn area_map(install: &daolib_sys::Index, layout: &str, resref: &str) -> Option<A
         .read(&format!("{layout}_mmi.gff"))
         .ok()
         .and_then(|b| Gff4::parse(&b).ok());
-    let root = mmi.as_ref().and_then(|f| f.root());
+    let root = mmi.as_ref().and_then(Gff4::root);
     let fields = root.as_ref().map(|r| {
         (
             r.floats(MMI_TEXTURE_COORDS),
@@ -279,7 +279,7 @@ pub fn map_view(
             Some(image) => {
                 debug!(
                     "map mask painted for {tag}: {} cells",
-                    fog.grid.as_ref().map_or(0, |g| g.count())
+                    fog.grid.as_ref().map_or(0, Grid::count)
                 );
                 if let Some(path) = std::env::var_os("PARAGON_MASK_DUMP") {
                     let _ = std::fs::write(path, image.png());

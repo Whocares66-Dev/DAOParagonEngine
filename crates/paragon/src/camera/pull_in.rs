@@ -6,8 +6,7 @@ use paragon_core::math::Vec3;
 
 impl Sweeps for crate::movement::ground::Ground {
     fn camera_sweep(&self, from: Vec3, to: Vec3, radius: f32, mask: u32) -> Option<Vec3> {
-        Self::camera_sweep(self, from.to_array(), to.to_array(), radius, mask)
-            .map(Vec3::from_array)
+        Self::camera_sweep(self, from.to_array(), to.to_array(), radius, mask).map(Vec3::from_array)
     }
 
     fn ray_clear(&self, from: Vec3, to: Vec3, mask: u32) -> bool {

@@ -238,7 +238,10 @@ pub fn rebuild_plot_destinations(
         let root = |guid: &str| w.plots().manager.root_plot(guid);
         let (tooltip, active) = destination_tip(guids, &w.plots().journal.active_quest, &root, text);
         for id in w.tagged(tag) {
-            if w.place(id).is_some_and(|place| place.area == area) && w.activity(id).is_some_and(|a| a.is_active()) {
+            if w.place(id).is_some_and(|place| place.area == area)
+                && w.activity(id)
+                    .is_some_and(crate::world::state::activity::Activity::is_active)
+            {
                 pins.push((id, tooltip.clone(), active));
             }
         }
@@ -310,7 +313,8 @@ pub fn pins(
             };
             if matches!(o.kind, ObjectType::Creature | ObjectType::Placeable)
                 && place.area == plot_area
-                && w.activity(id).is_some_and(|a| a.is_active())
+                && w.activity(id)
+                    .is_some_and(crate::world::state::activity::Activity::is_active)
                 && w.standing(id).is_some_and(|s| s.map_marker.plot_giver)
             {
                 givers.extend(object(id));

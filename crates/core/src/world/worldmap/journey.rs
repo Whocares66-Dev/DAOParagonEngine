@@ -186,7 +186,7 @@ impl World {
             destination.waypoint().to_owned(),
         ]);
         event.data.set_ints(vec![
-            from_pin.map_or(0, |p| p.terrain()),
+            from_pin.map_or(0, crate::world::worldmap::Pin::terrain),
             destination.terrain(),
             wm.map(destination.map()).map_or(0, |m| m.kind),
         ]);

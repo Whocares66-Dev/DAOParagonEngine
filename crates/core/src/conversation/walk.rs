@@ -649,7 +649,7 @@ pub fn start_line_of_text(texts: impl IntoIterator<Item = Option<u32>>, strref: 
 pub fn abort_conversation(world: &mut World, scripts: &mut dyn Scripts, owner: u32) {
     if is_creature(world, owner) {
         scripts.with_game(world, &mut |game| {
-            crate::game::effects::suspend::resume_effects(game, owner)
+            crate::game::effects::suspend::resume_effects(game, owner);
         });
     }
 }

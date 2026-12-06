@@ -1842,7 +1842,7 @@ pub fn slot_folder(characters: &Path, character: &str, slot: &str) -> std::path:
 pub fn slot_file(folder: &Path) -> Option<std::path::PathBuf> {
     let mut entries: Vec<_> = std::fs::read_dir(folder)
         .ok()?
-        .filter_map(|e| e.ok())
+        .filter_map(Result::ok)
         .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("das")))
         .filter_map(|e| {
             let m = e.metadata().ok()?;

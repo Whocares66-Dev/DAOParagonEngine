@@ -128,7 +128,7 @@ fn appearance_sliders(
         }
     }
     let preset = loaded.as_ref().and_then(|p| p.compose(install).ok());
-    let models = loaded.as_mut().map(|p| p.models()).unwrap_or_default();
+    let models = loaded.as_mut().map(daolib_sys::HeadPreset::models).unwrap_or_default();
     let name = |id: u32| talks.string(id).unwrap_or_default();
     tree.appearance = paragon_core::gui::panels::appearance::AppearanceView {
         groups: paragon_core::gui::panels::appearance::groups(&name),
@@ -734,16 +734,16 @@ pub(super) fn chargen_message(
                 let mut tree = shared.lock();
                 match step {
                     paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::SetGameModeLoading => {
-                        tree.front_end = FRONT_END_GAME
+                        tree.front_end = FRONT_END_GAME;
                     }
                     paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::UpdateCharacterPortrait => {
-                        portrait_due = true
+                        portrait_due = true;
                     }
                     paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::WriteHeroStatsXml => {
-                        stats_due = true
+                        stats_due = true;
                     }
                     paragon_core::game_modes::chargen::gui_char_gen_base::CharGenEndStep::ClearCharGenCreature => {
-                        tree.chargen_creature = None
+                        tree.chargen_creature = None;
                     }
                     _ => {}
                 }
@@ -760,7 +760,7 @@ pub(super) fn chargen_message(
                     info!(
                         "front end: the hero made (race {}, class {class}, background {}, exit {})",
                         looks.race, looks.background, end.exit
-                    )
+                    );
                 }
                 Err(e) => warn!("front end: {e}"),
             }

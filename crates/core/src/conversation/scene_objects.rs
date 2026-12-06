@@ -164,7 +164,7 @@ pub fn release_look_at(game: &mut Game<'_>, creature: u32, current: Option<i32>)
         };
         if let Some(to) = to {
             through_functions(game, |f| {
-                placement::set_position(f.game.world, f.game.tables(), creature, to, false)
+                placement::set_position(f.game.world, f.game.tables(), creature, to, false);
             });
         }
     }

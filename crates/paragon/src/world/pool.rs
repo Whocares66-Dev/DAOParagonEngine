@@ -18,7 +18,9 @@ fn pool() -> &'static Pool {
     POOL.get_or_init(|| {
         let (jobs, queue) = channel::<Job>();
         let queue = std::sync::Arc::new(Mutex::new(queue));
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(2, 32);
+        let threads = std::thread::available_parallelism()
+            .map_or(4, std::num::NonZero::get)
+            .clamp(2, 32);
         for n in 0..threads {
             let queue = queue.clone();
             let spawned = std::thread::Builder::new()

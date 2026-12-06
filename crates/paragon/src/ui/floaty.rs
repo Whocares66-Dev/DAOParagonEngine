@@ -120,7 +120,7 @@ impl View {
         let from = self
             .pivot
             .map_or(self.eye.translation() + *self.eye.forward(), |p| self.bevy(p));
-        let point = edge_crossing(from.core(), at.core(), &self.planes).map_or(at, |p| p.glam());
+        let point = edge_crossing(from.core(), at.core(), &self.planes).map_or(at, ToGlam::glam);
         self.pixel(point).map_or((0, 0), |(p, _)| (p.x as i32, p.y as i32))
     }
 }
@@ -348,7 +348,9 @@ fn update(
     let back_buffer = windows.single().map_or(size, |w| {
         Vec2::new(w.physical_width() as f32, w.physical_height() as f32)
     });
-    let level = roots.single().map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine());
+    let level = roots
+        .single()
+        .map_or(bevy::math::Affine3A::IDENTITY, GlobalTransform::affine);
     // The view's four sides: through the eye and the picture's corners (0x006961D6-0x006963F7).
     let corners: Vec<Vec3> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .iter()

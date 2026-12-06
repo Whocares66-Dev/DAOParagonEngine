@@ -957,7 +957,7 @@ fn clip_sounds(
                     // 0x0074C6A9: `ForScript_PlaySound(event, position, 0, 0)` (0x005BC7F0): no volume, pitch or
                     // parameter block, the 3-D position set (`Set3DPosition`), so the event's own rolloff applies:
                     // `attenuated` follows its 3-D mode.
-                    play_event(&mut mixer, &listener, &path, at, true, &[], "placeable")
+                    play_event(&mut mixer, &listener, &path, at, true, &[], "placeable");
                 }
                 None => debug!("sound: placeable {} has no {:?}", read.object, ev.text),
             }

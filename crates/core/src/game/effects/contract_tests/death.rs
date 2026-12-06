@@ -283,7 +283,7 @@ fn set_health(w: &mut World, c: u32, value: f32) {
     use crate::game::combat::HEALTH;
     use crate::world::properties::CURRENT;
     rule(w, None, |f| {
-        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value)
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value);
     });
 }
 
@@ -365,7 +365,7 @@ fn an_applied_death_is_of_the_death_duration_and_priority_999() {
     // (case, how the death is given)
     const CASES: [(&str, fn(&mut World, u32)); 2] = [
         ("a script's permanent death of priority 5", |w, c| {
-            _ = give_death(w, c, vec![3, 1])
+            _ = give_death(w, c, vec![3, 1]);
         }),
         ("the creature's own at health 0", |w, c| _ = own_death(w, c)),
     ];
@@ -465,7 +465,7 @@ fn a_deaths_show_is_its_animation_and_whether_it_is_sync() {
 /// A deathblow's kill with the death tables at hand.
 fn deathblow(w: &mut World, attacker: u32, target: u32, row: i32, placement: i32) {
     rule(w, Some(&DEATH_ROWS), |f| {
-        crate::game::effects::death::deathblow_death(&mut f.game, attacker, target, row, placement)
+        crate::game::effects::death::deathblow_death(&mut f.game, attacker, target, row, placement);
     });
 }
 
@@ -529,7 +529,7 @@ fn a_deathblow_applies_a_death_created_by_the_attacker() {
         let attacker = drawn(&mut w, "");
         let target = drawn(&mut w, "keeper");
         let log = rule(&mut w, Some(&DEATH_ROWS), |f| {
-            crate::game::effects::death::deathblow_death(&mut f.game, attacker, target, row, 0)
+            crate::game::effects::death::deathblow_death(&mut f.game, attacker, target, row, 0);
         })
         .1;
         assert_eq!(
@@ -619,7 +619,7 @@ fn hold(w: &mut World, c: u32, kind: i32, duration_type: i32) -> Vec<String> {
 fn blow(w: &mut World, c: u32) -> Vec<String> {
     let attacker = drawn(w, "");
     rule(w, None, |f| {
-        crate::game::effects::death::deathblow_death(&mut f.game, attacker, c, 3, 0)
+        crate::game::effects::death::deathblow_death(&mut f.game, attacker, c, 3, 0);
     })
     .1
 }
@@ -656,10 +656,10 @@ fn a_death_makes_an_immortal_creature_mortal() {
     // (case, how the creature is made immortal)
     const CASES: [(&str, fn(&mut World, u32)); 2] = [
         ("by SetImmortal", |w, c| {
-            crate::world::creature::immortal::set_immortal(w, c, 1)
+            crate::world::creature::immortal::set_immortal(w, c, 1);
         }),
         ("by its immortal word", |w, c| {
-            w.standing_mut(c).unwrap().protection.immortal = 1
+            w.standing_mut(c).unwrap().protection.immortal = 1;
         }),
     ];
     for (case, immortal) in CASES {
@@ -803,7 +803,7 @@ fn scripted_death(w: &mut World, killer: u32, v: u32) -> u32 {
 
 fn deathblow_on(w: &mut World, killer: u32, v: u32) -> u32 {
     rule(w, None, |f| {
-        crate::game::effects::death::deathblow_death(&mut f.game, killer, v, 0, 0)
+        crate::game::effects::death::deathblow_death(&mut f.game, killer, v, 0, 0);
     });
     v
 }
@@ -811,7 +811,7 @@ fn deathblow_on(w: &mut World, killer: u32, v: u32) -> u32 {
 /// The creature's own death at health 0 (`SEffectsHolder::ApplyDeathEffect` 0x007A1A40): the creature.
 fn own_death(w: &mut World, v: u32) -> u32 {
     rule(w, None, |f| {
-        crate::game::effects::death::apply_death_effect(&mut f.game, v)
+        crate::game::effects::death::apply_death_effect(&mut f.game, v);
     });
     v
 }
@@ -1378,7 +1378,7 @@ fn a_revive_removes_the_innate_interactive_markers() {
                 crate::game::combat::HEALTH,
                 crate::world::properties::CURRENT,
                 1.0,
-            )
+            );
         });
         let valid: Vec<_> = effect_on(&w, c).iter().map(|e| e.id).collect();
         assert_eq!(valid, ids, "{case}");
@@ -1497,15 +1497,13 @@ fn a_deaths_removal_makes_the_innate_visuals_again() {
     const REMOVALS: [(&str, fn(&mut World, u32)); 2] = [
         ("its removal", |w, c| {
             rule(w, None, |f| {
-                crate::game::effects::life::remove_effect(&mut f.game, c, DEATH_ID)
-            })
-            .0
+                crate::game::effects::life::remove_effect(&mut f.game, c, DEATH_ID);
+            });
         }),
         ("a quiet removal", |w, c| {
             rule(w, None, |f| {
-                crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
-            })
-            .0
+                crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c);
+            });
         }),
     ];
     for (removal, remove) in REMOVALS {
@@ -1533,7 +1531,7 @@ fn a_quiet_removal_of_a_death_runs_no_event() {
     let crust = unmade_visual(TYPE_VISUAL_EFFECT, DURATION_INNATE, c, 1);
     *w.effects_mut(c).unwrap() = vec![held(TYPE_DEATH, DURATION_DEATH, 0, c, 4), crust].into();
     let log = rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
+        crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c);
     })
     .1;
     assert!(log.is_empty(), "no event: {log:?}");
@@ -1835,7 +1833,7 @@ fn a_decapitation_places_the_blood_on_a_creature_that_bleeds() {
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
         w.model_state_mut(c).unwrap().appearance = appearance;
         rule(&mut w, Some(&BLEEDING), |f| {
-            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, c)
+            crate::game::effects::engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, c);
         });
         let places = if placed {
             vec![VfxPlace {
@@ -1912,7 +1910,7 @@ fn a_deathblows_blood_is_an_instant_visual_of_the_creatures_own() {
         let other = w.add(ObjectType::Creature, "o", "o", w.module(), Vec3::ZERO);
         w.model_state_mut(c).unwrap().appearance = appearance;
         rule(&mut w, Some(&BLEEDING), |f| {
-            crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, c, text)
+            crate::game::effects::engine_adds::on_anim_event_deathblow_damage(&mut f.game, c, text);
         });
         let played: Vec<_> = w
             .visuals()

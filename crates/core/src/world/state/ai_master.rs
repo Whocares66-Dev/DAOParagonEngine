@@ -208,7 +208,7 @@ impl World {
                 area,
                 place,
                 crate::game::commands::script_commands::SET_LOCATION_MODE_MOVE,
-            )
+            );
         });
     }
 
@@ -606,7 +606,7 @@ impl World {
                 Due::Handled => {}
                 Due::AreaOfEffectDestroy(aoe) => {
                     self.with_installed_tables(|f| {
-                        crate::game::combat::aoe::area_of_effect_destroy_event(&mut f.game, aoe)
+                        crate::game::combat::aoe::area_of_effect_destroy_event(&mut f.game, aoe);
                     });
                 }
                 Due::Script(to, queued) => return Some((to, *queued)),

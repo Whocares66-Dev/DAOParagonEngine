@@ -444,7 +444,7 @@ fn warm_up(index: Arc<Index>) -> std::thread::JoinHandle<()> {
             let _phase = daolib_sys::profile::phase("warm-up");
             let _ = creature::character::assemble(&index, "gen00fl_alistair");
             let _ = index.anim_clip(1, 1, 1);
-        })
+        });
     })
 }
 
@@ -714,10 +714,10 @@ fn add_start_marks(app: &mut App) {
     stage_marks(app);
     let at = || PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
     app.add_systems(PreStartup, move || {
-        info!("start-up schedules begin {:.2} s after the index began", at())
+        info!("start-up schedules begin {:.2} s after the index began", at());
     });
     app.add_systems(PostStartup, move || {
-        info!("start-up schedules end {:.2} s after the index began", at())
+        info!("start-up schedules end {:.2} s after the index began", at());
     });
     info!("the app's plugins built {:.2} s after the index began", at());
 }

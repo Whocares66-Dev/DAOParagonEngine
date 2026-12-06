@@ -107,7 +107,11 @@ pub fn interactive(standing: &Standing) -> bool {
 /// [`crate::world::rooms::placeable_room_in_view`]) besides, so only the pad's pending target (0x0070C7D0) can tell the
 /// two apart.
 pub fn can_glow(world: &World, id: u32, shown_in_room: bool) -> bool {
-    shown_in_room && world.activity(id).is_some_and(|a| a.is_active()) && world.standing(id).is_some_and(interactive)
+    shown_in_room
+        && world
+            .activity(id)
+            .is_some_and(crate::world::state::activity::Activity::is_active)
+        && world.standing(id).is_some_and(interactive)
 }
 
 /// `CCCreature::CanGlow` (0x006AD200), a creature's slot 0x19C: [`can_glow`] (0x00695640) of its own shown-in-room byte
@@ -181,7 +185,9 @@ pub fn update_hover_object(
     }
     match o.kind {
         ObjectType::Creature => (shown_in_room
-            && world.activity(id).is_some_and(|a| a.is_active())
+            && world
+                .activity(id)
+                .is_some_and(crate::world::state::activity::Activity::is_active)
             && (!world.creature_dead(id)
                 || crate::game::items::loot::lootable_body_bag(world, data.unwrap_or(&crate::game::NoTables), id)
                     .is_some()))

@@ -811,7 +811,9 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
             game.print(format!("PROJECTILE_LAUNCHED (ability {ability}) of {caster}: {error}"));
         }
     }
-    game.world.loaded_shots_mut(caster).and_then(|o| o.launched())
+    game.world
+        .loaded_shots_mut(caster)
+        .and_then(crate::game::end_shared::LoadedShots::launched)
 }
 
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at

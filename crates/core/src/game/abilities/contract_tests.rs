@@ -239,7 +239,7 @@ pub(super) fn mana(w: &mut World, c: u32, max: f32, current: f32) {
 /// `amount` added to property `p`'s modifier, as an effect's apply adds it (`AddModifier` 0x0071B2D0).
 pub(super) fn add_modifier(w: &mut World, c: u32, p: i32, amount: f32) {
     rule(w, |f| {
-        crate::world::creature::life::update_property(&mut f.game, c, p, MODIFIER, amount)
+        crate::world::creature::life::update_property(&mut f.game, c, p, MODIFIER, amount);
     });
 }
 
@@ -248,7 +248,7 @@ pub(super) fn add_modifier(w: &mut World, c: u32, p: i32, amount: f32) {
 pub(super) fn wield(w: &mut World, c: u32, slot: i32, base: i32) {
     in_hand(w, c, slot, base);
     rule(w, |f| {
-        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c)
+        crate::game::abilities::passives::reapply_passives_for_weapons(&mut f.game, c);
     });
 }
 
@@ -777,7 +777,7 @@ pub(super) fn fraction(w: &World, c: u32, ability: i32, tag: &str) -> f32 {
         .entries()
         .iter()
         .find(|e| e.ability() == ability && e.tag().eq_ignore_ascii_case(tag));
-    entry.map_or(0.0, |e| e.fraction())
+    entry.map_or(0.0, super::cooldowns::CooldownEntry::fraction)
 }
 
 /// How many timers `c` keeps, idle, running or orphaned.

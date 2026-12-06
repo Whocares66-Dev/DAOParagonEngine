@@ -226,7 +226,7 @@ fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     hold_visual(&mut w, spare, 3);
     hold_visual(&mut w, c, 4);
     rule(&mut w, None, |f| {
-        crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, c, false)
+        crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, c, false);
     });
     assert!(stopped(&w, a) && stopped(&w, b), "suspended");
     assert_eq!(valid_ids(&w, a).len() + valid_ids(&w, b).len(), 2, "kept");
@@ -236,7 +236,7 @@ fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     );
     w.visuals_mut().forget_shown();
     rule(&mut w, None, |f| {
-        crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, c, true)
+        crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, c, true);
     });
     assert_eq!(
         w.visuals().shown(),
@@ -249,7 +249,7 @@ fn a_creatures_equipped_items_effects_follow_its_moves_between_areas() {
     w.visuals_mut().forget_shown();
     for active in [false, true] {
         rule(&mut w, None, |f| {
-            crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, bare, active)
+            crate::game::effects::suspend::set_equipped_items_effects_active(&mut f.game, bare, active);
         });
     }
     assert!(w.visuals().shown().is_empty() && !stopped(&w, bare));
@@ -295,7 +295,7 @@ fn a_suspensions_stops_are_at_once() {
     let c = drawn(&mut w, "");
     hold_started_visual(&mut w, c, SCRIPTED_TYPE, FIRST_ID);
     rule(&mut w, None, |functions| {
-        crate::game::effects::suspend::keeping(&mut functions.game, c, |f| stop_all_effect_visuals(f.game.world, c))
+        crate::game::effects::suspend::keeping(&mut functions.game, c, |f| stop_all_effect_visuals(f.game.world, c));
     });
     assert_eq!(w.visuals().stops(), [(c, FIRST_ID, true)], "the immediate byte held");
 }

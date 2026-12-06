@@ -154,7 +154,7 @@ pub fn switch(world: &mut World, scripts: &mut dyn Scripts, owner: u32, l: &File
         let found = tags::resolve_object_tag(world, tag, owner, true);
         if let Some(id) = found.filter(|&id| crate::game::combat::is_creature(world, id)) {
             scripts.with_game(world, &mut |game| {
-                crate::world::objects::script_commands::set_active(game, id, switch.activate)
+                crate::world::objects::script_commands::set_active(game, id, switch.activate);
             });
         }
     }

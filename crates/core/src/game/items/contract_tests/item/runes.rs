@@ -614,7 +614,7 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
                 _ = b
                     .data
                     .floats
-                    .insert((materialrules::ID, "costmultiplier".into(), 1), 3.0)
+                    .insert((materialrules::ID, "costmultiplier".into(), 1), 3.0);
             }
             Rules::NoMultiplier => _ = b.data.ints.insert((MATERIAL_TYPES, "material".into(), COSTED), 5),
         }

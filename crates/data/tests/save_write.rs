@@ -101,7 +101,7 @@ fn the_save_carries_commands_tactics_and_the_clock() {
     }
     let party: Vec<_> = std::iter::once(&save.hero).chain(&save.party.pool).collect();
     let with_tactics: Vec<_> = party.iter().filter_map(|c| c.tactics.as_ref()).collect();
-    if save.party.pool.iter().any(|m| m.in_party()) {
+    if save.party.pool.iter().any(daolib_sys::save::SavedCreature::in_party) {
         assert!(!with_tactics.is_empty(), "a party member has a tactics table");
     }
     assert!(with_tactics.iter().all(|t| !t.entries.is_empty()));
@@ -266,7 +266,7 @@ fn model_diff(
                 ["id", "name", "tag", "guid", "resref"]
                     .iter()
                     .find_map(|k| o.get(*k).filter(|v| !v.is_null() && v.as_u64() != Some(0)))
-                    .map(|v| v.to_string())
+                    .map(ToString::to_string)
             };
             let keys: Vec<Option<String>> = x.iter().map(key).collect();
             let unique = keys.iter().all(Option::is_some) && {

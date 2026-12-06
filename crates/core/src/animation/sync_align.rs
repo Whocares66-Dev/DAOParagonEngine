@@ -597,7 +597,7 @@ impl crate::world::World {
         ground_z: f32,
         orientation: Vec3,
     ) {
-        if !self.sync_align(owner).is_some_and(|s| s.is_rate_negative()) {
+        if !self.sync_align(owner).is_some_and(SyncAlign::is_rate_negative) {
             return;
         }
         let to = (

@@ -190,7 +190,7 @@ fn floor_at_zero(v: f32) -> f32 {
 /// one test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     through_functions(game, |f| {
-        crate::world::properties::read_property_tables(f.game.world, f.game.tables())
+        crate::world::properties::read_property_tables(f.game.world, f.game.tables());
     });
     let world = &mut *game.world;
     let ms = world.update_ms(id, ms);

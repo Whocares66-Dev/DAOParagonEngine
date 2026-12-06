@@ -42,7 +42,7 @@ pub fn read_from_list_field_17000(locals: &mut Locals, table: &[(String, Campaig
             CampaignVar::Player(v) => {
                 _ = locals
                     .players
-                    .insert(name, Value::Engine(Engine::player(u64::from(*v))))
+                    .insert(name, Value::Engine(Engine::player(u64::from(*v))));
             }
             CampaignVar::Resource(v) => _ = locals.resources.declare(name, v.clone()),
         }

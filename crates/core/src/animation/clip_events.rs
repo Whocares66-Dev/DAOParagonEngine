@@ -343,7 +343,7 @@ fn creature_reader(f: &mut Functions<'_>, body: &mut dyn ClipEventBody, event: &
         }
         // The effects' readers (`OnAnimEventDecapitateVFX` 0x006A5C10, `OnAnimEventDeathblowDamage` 0x006A62F0).
         ClipEventKind::DecapitateBlood => {
-            engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature)
+            engine_adds::on_anim_event_decapitate_vfx(f.game.world, f.game.tables, creature);
         }
         ClipEventKind::DeathblowDamage => engine_adds::on_anim_event_deathblow_damage(&mut f.game, creature, text),
         ClipEventKind::WeaponBlocked => engine_adds::on_anim_event_weapon_blocked(f.game.world, creature),

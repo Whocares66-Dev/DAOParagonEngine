@@ -142,7 +142,7 @@ impl Screen {
 pub(super) fn begin_conversation(screen: &mut Screen, talk: &mut Talk<'_>, conversation: &Conversation) {
     talk.world.plots_mut().journal.begin_conversation();
     talk.scripts.with_game(talk.world, &mut |game| {
-        crate::world::objects::script_commands::deactivate_hostiles(game)
+        crate::world::objects::script_commands::deactivate_hostiles(game);
     });
     {
         use crate::input::{modes::Slot, tables::Group};

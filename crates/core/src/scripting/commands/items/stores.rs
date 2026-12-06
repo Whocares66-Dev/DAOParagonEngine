@@ -21,7 +21,10 @@ impl Functions<'_> {
     pub(crate) fn get_store_money(&mut self, m: &mut Machine) -> Result<(), String> {
         let store = m.pop_object()?;
         m.push(Value::Int(
-            self.game.world.store(store).map_or(NO_STORE_COPPER, |s| s.money()),
+            self.game
+                .world
+                .store(store)
+                .map_or(NO_STORE_COPPER, crate::game::store::Store::money),
         ));
         Ok(())
     }
@@ -34,7 +37,7 @@ impl Functions<'_> {
             self.game
                 .world
                 .store(store)
-                .map_or(NO_STORE_COPPER, |s| s.max_buy_price()),
+                .map_or(NO_STORE_COPPER, crate::game::store::Store::max_buy_price),
         ));
         Ok(())
     }
@@ -49,7 +52,7 @@ impl Functions<'_> {
             self.game
                 .world
                 .store(store)
-                .map_or(NO_STORE_PERCENT, |s| s.max_buy_price()),
+                .map_or(NO_STORE_PERCENT, crate::game::store::Store::max_buy_price),
         ));
         Ok(())
     }

@@ -57,7 +57,8 @@ pub(crate) fn look_at_switches(w: &World, o: u32) -> Vec<bool> {
 
 /// How many resumes were asked of `o`'s look-at since its last update.
 pub(crate) fn look_at_resumes(w: &World, o: u32) -> u32 {
-    w.look_at_written(o).map_or(0, |l| l.resumes())
+    w.look_at_written(o)
+        .map_or(0, crate::animation::looking::LookAtWrites::resumes)
 }
 
 /// One kind of what every look-at was written since its last update (`of` a record's writes of that kind), creature by

@@ -1233,24 +1233,21 @@ type Followed = fn(u32, u32, u32) -> Vec<u32>;
 fn an_effect_with_flag_3_takes_its_holder_off_the_follow_list_at_its_removal() {
     let by_id: Remove = |w, c| {
         rule(w, None, |f| {
-            crate::game::effects::life::remove_effect(&mut f.game, c, 1)
-        })
-        .0
+            crate::game::effects::life::remove_effect(&mut f.game, c, 1);
+        });
     };
     let by_script: Remove = |w, c| {
         remove_kind(w, c, TYPE_DAMAGE);
     };
     let kept: Remove = |w, c| {
         rule(w, None, |f| {
-            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c)
-        })
-        .0
+            crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, c);
+        });
     };
     let any: Remove = |w, c| {
         rule(w, None, |f| {
-            crate::game::effects::life::remove_effects_where(&mut f.game, c, |_| true)
-        })
-        .0
+            crate::game::effects::life::remove_effects_where(&mut f.game, c, |_| true);
+        });
     };
     struct Case {
         case: &'static str,
@@ -1863,7 +1860,7 @@ fn a_removal_by_id_ends_the_valid_effect_of_that_id() {
         let (mut w, c) = holder("keeper");
         *w.effects_mut(c).unwrap() = held_effects.into();
         let log = rule(&mut w, None, |f| {
-            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ASKED)
+            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ASKED);
         })
         .1;
         assert_eq!(ids_valid(&w, c), after, "{name}");
@@ -1905,7 +1902,7 @@ fn a_removal_by_id_ends_each_copy_of_the_id_on_its_own() {
             .collect();
         *w.effects_mut(c).unwrap() = copies.into();
         rule(&mut w, None, |f| {
-            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ID)
+            crate::game::effects::life::remove_effect_by_id(&mut f.game, c, ID);
         });
         let got: Vec<(bool, bool)> = w
             .effects(c)
@@ -1937,7 +1934,7 @@ fn a_kept_removal_stops_the_visual_of_each_copy() {
             &EffectFilter::default(),
             Callback::RemoveKeep,
             Notify::Told,
-        )
+        );
     });
     let got: Vec<(bool, bool)> = w
         .effects(c)
@@ -2003,7 +2000,7 @@ fn a_filtered_removal_ends_each_valid_effect_every_test_passes() {
         let list: Vec<EffectData> = held_effects.iter().map(|&(id, kind, dt)| fx(id, kind, dt)).collect();
         *w.effects_mut(c).unwrap() = list.into();
         rule(&mut w, None, |f| {
-            crate::game::effects::life::remove_matching_effects(&mut f.game, c, filter(), include_protected)
+            crate::game::effects::life::remove_matching_effects(&mut f.game, c, filter(), include_protected);
         });
         let after: Vec<(i32, bool)> = held_effects
             .iter()
@@ -2062,7 +2059,7 @@ fn the_walk_drops_each_match_its_step_is_done_with() {
     {
         let (mut w, c) = alphas(validity);
         rule(&mut w, None, |f| {
-            crate::game::effects::manager::for_each_matching_effect(&mut f.game, c, &filter(), step, Notify::Told)
+            crate::game::effects::manager::for_each_matching_effect(&mut f.game, c, &filter(), step, Notify::Told);
         });
         assert_eq!(ids_valid(&w, c), after, "{case}");
         assert_eq!(w.model_state(c).unwrap().fade_scale, fade, "{case}: the fade");
@@ -2109,7 +2106,7 @@ fn the_walk_tests_each_effect_when_it_reaches_it() {
             &filter,
             Callback::RemoveAndDrop,
             Notify::Quiet,
-        )
+        );
     });
     assert_eq!(
         w.visuals().shown(),
@@ -2141,7 +2138,7 @@ fn a_quiet_drop_empties_the_holder() {
             e.duration_type = dt;
         }
         rule(&mut w, None, |f| {
-            crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
+            crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c);
         });
         assert!(ids_valid(&w, c).is_empty(), "{case}");
         assert_eq!(fade_of(&w, c), fade, "{case}");
@@ -2150,7 +2147,7 @@ fn a_quiet_drop_empties_the_holder() {
     apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
     apply_visual(&mut w, c, VISUAL, DURATION_INNATE);
     let log = rule(&mut w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c)
+        crate::game::effects::suspend::remove_all_effects_and_drop_quiet(&mut f.game, c);
     })
     .1;
     assert!(log.is_empty(), "no REMOVE_EFFECT: {log:?}");

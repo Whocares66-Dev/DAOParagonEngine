@@ -349,7 +349,7 @@ fn an_item_abilitys_impact_carries_its_item() {
         },
     );
     rule_with(&mut w, &TableRows::default().with(&ITEM_ROWS), |f| {
-        cast_impact(&mut f.game, hero)
+        cast_impact(&mut f.game, hero);
     });
     let queued = due(&mut w);
     assert_eq!(

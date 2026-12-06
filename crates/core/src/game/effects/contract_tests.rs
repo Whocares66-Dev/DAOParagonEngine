@@ -507,7 +507,7 @@ fn rule_with<R>(
 /// given: what the scripts printed.
 fn hand(w: &mut World, data: Option<&dyn Data>, holder: u32, e: EffectData) -> Vec<String> {
     rule(w, data, |f| {
-        crate::game::effects::life::hold_effect(&mut f.game, holder, e)
+        crate::game::effects::life::hold_effect(&mut f.game, holder, e);
     })
     .1
 }
@@ -515,7 +515,7 @@ fn hand(w: &mut World, data: Option<&dyn Data>, holder: u32, e: EffectData) -> V
 /// The holder's valid effect of the id ended as a script's RemoveEffect ends it: what the scripts printed.
 fn removed(w: &mut World, holder: u32, id: i32) -> Vec<String> {
     rule(w, None, |f| {
-        crate::game::effects::life::remove_effect(&mut f.game, holder, id)
+        crate::game::effects::life::remove_effect(&mut f.game, holder, id);
     })
     .1
 }
@@ -524,7 +524,7 @@ fn removed(w: &mut World, holder: u32, id: i32) -> Vec<String> {
 /// scripts printed.
 fn suspended(w: &mut World, holder: u32) -> Vec<String> {
     rule(w, None, |f| {
-        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder)
+        crate::game::effects::suspend::remove_all_effects_keep(&mut f.game, holder);
     })
     .1
 }
@@ -533,7 +533,11 @@ fn suspended(w: &mut World, holder: u32) -> Vec<String> {
 /// handed the game: what the scripts printed.
 fn applied_again(w: &mut World, holder: u32) -> Vec<String> {
     rule(w, None, |f| {
-        crate::game::effects::suspend::apply_all_effects(&mut f.game, holder, crate::game::effects::life::Notify::Quiet)
+        crate::game::effects::suspend::apply_all_effects(
+            &mut f.game,
+            holder,
+            crate::game::effects::life::Notify::Quiet,
+        );
     })
     .1
 }
@@ -542,7 +546,7 @@ fn applied_again(w: &mut World, holder: u32) -> Vec<String> {
 /// inside the call: what the scripts printed.
 fn activate(w: &mut World, data: Option<&dyn Data>, o: u32, active: bool) -> Vec<String> {
     rule(w, data, |f| {
-        crate::world::objects::script_commands::set_active(&mut f.game, o, active)
+        crate::world::objects::script_commands::set_active(&mut f.game, o, active);
     })
     .1
 }
@@ -560,7 +564,7 @@ fn write_health(w: &mut World, c: u32, value: f32) -> Vec<String> {
     let old = w.properties(c).map_or(0.0, |o| o.value(HEALTH, CURRENT));
     w.properties_mut(c).unwrap().store(HEALTH, CURRENT, value);
     rule(w, None, |f| {
-        crate::world::creature::life::notify_property_changed(&mut f.game, c, HEALTH, old, true)
+        crate::world::creature::life::notify_property_changed(&mut f.game, c, HEALTH, old, true);
     })
     .1
 }

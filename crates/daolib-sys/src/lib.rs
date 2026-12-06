@@ -5265,7 +5265,7 @@ fn xml_unescape(raw: &str) -> String {
                 .or_else(|| entity.strip_prefix("#X"))
                 .map(|h| u32::from_str_radix(h, XML_HEX_RADIX))
                 .or_else(|| entity.strip_prefix('#').map(str::parse::<u32>))
-                .and_then(|n| n.ok())
+                .and_then(std::result::Result::ok)
                 .and_then(char::from_u32),
         };
         match c {
@@ -6221,7 +6221,7 @@ mod texture_quality_tests {
     /// `BuildTextureFolders` (0x005FB800): quality 2 reads the "high" folder (0x005FB85A's JZ to L"high", 0xADE3A8).
     #[test]
     fn quality_two_reads_the_high_folder() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         super::set_texture_quality(2);
         assert_eq!(super::texture_folder(), "high");
     }
@@ -6230,7 +6230,7 @@ mod texture_quality_tests {
     /// 2 as well: the exe asks only whether it is 2.
     #[test]
     fn every_other_quality_reads_the_medium_folder() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for quality in [0, 1, 3, -1] {
             super::set_texture_quality(quality);
             assert_eq!(super::texture_folder(), "medium", "quality {quality}");
@@ -6242,7 +6242,7 @@ mod texture_quality_tests {
     /// stored at +0xAC; the loaders drop that less one: one mip.
     #[test]
     fn quality_zero_drops_one_mip() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         super::set_texture_quality(0);
         assert_eq!(super::mip_skip(), 1);
         super::set_texture_quality(2);
@@ -6251,7 +6251,7 @@ mod texture_quality_tests {
     /// `SetTextureQuality` (0x00459060) hands `SetMipSkip` (0x00844F70) 1 at qualities 1 and 2: no mip dropped.
     #[test]
     fn qualities_one_and_two_drop_no_mip() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for quality in [1, 2] {
             super::set_texture_quality(quality);
             assert_eq!(super::mip_skip(), 0, "quality {quality}");
@@ -6262,7 +6262,7 @@ mod texture_quality_tests {
     /// `SetMipSkip` (0x00844F70) stores over the old value (0x00844F7C): the last quality set rules the skip.
     #[test]
     fn the_last_quality_set_rules_the_mip_skip() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         super::set_texture_quality(0);
         super::set_texture_quality(2);
         assert_eq!(super::mip_skip(), 0, "0 then 2");
@@ -6275,7 +6275,7 @@ mod texture_quality_tests {
     /// `SetMipSkip` (0x00844F70) leaves +0xAC as it is when handed the value it holds (the JZ at 0x00844F7A).
     #[test]
     fn setting_the_held_quality_again_keeps_the_mip_skip() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for (quality, skip) in [(0, 1), (2, 0)] {
             super::set_texture_quality(quality);
             super::set_texture_quality(quality);
@@ -6288,7 +6288,7 @@ mod texture_quality_tests {
     /// 2 hands `SetMipSkip` 1, so no mip is dropped.
     #[test]
     fn a_quality_outside_the_range_drops_no_mip() {
-        let _turn = QUALITY.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = QUALITY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for quality in [-1, 3] {
             super::set_texture_quality(quality);
             assert_eq!(super::mip_skip(), 0, "quality {quality}");

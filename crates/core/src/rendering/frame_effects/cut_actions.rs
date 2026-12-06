@@ -316,14 +316,14 @@ mod tests {
         };
         e.update_cut_actions(std::slice::from_ref(&timed), &mut Cut);
         e.begin_frame(0.5, false);
-        assert_eq!(e.screen_effect("da_timed").map(|c| c.time()), Some(1.25));
+        assert_eq!(e.screen_effect("da_timed").map(Effect::time), Some(1.25));
         e.update_cut_actions(&[CutEffect { time: 2.0, ..timed }], &mut Cut);
-        assert_eq!(e.screen_effect("da_timed").map(|c| c.time()), Some(2.0));
+        assert_eq!(e.screen_effect("da_timed").map(Effect::time), Some(2.0));
         let mut plain = FrameEffects::default();
         plain.update_cut_actions(&[cut(Vec::new(), Vec::new(), 1.25)], &mut Cut);
         plain.begin_frame(0.5, false);
         assert_eq!(
-            plain.screen_effect("da_cut").map(|c| c.time()),
+            plain.screen_effect("da_cut").map(Effect::time),
             Some(0.5),
             "a float Time holds nothing"
         );

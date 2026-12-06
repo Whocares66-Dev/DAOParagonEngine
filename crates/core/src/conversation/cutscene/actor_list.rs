@@ -631,7 +631,7 @@ mod tests {
 
     /// Builds the tag list `move_henchman_actors_to_end` takes.
     fn tags(list: &[&str]) -> Vec<String> {
-        list.iter().map(|t| t.to_string()).collect()
+        list.iter().map(ToString::to_string).collect()
     }
 
     /// `MoveHenchmanActorsToEnd` (0x007D7E00): each actor whose tag starts `HENCHMAN ` is pushed to the end
@@ -932,7 +932,7 @@ mod tests {
     fn cutscene_player_update_orders_the_actors_before_any_step() {
         let tags: Vec<String> = ["a", "HENCHMAN 2", "HENCHMAN 1", "c", "m"]
             .iter()
-            .map(|t| t.to_string())
+            .map(ToString::to_string)
             .collect();
         let bind = bind_order(&tags, &[false, false, false, true, false]);
         assert_eq!(
@@ -968,7 +968,7 @@ mod tests {
     fn actors_that_wait_for_nothing_step_in_the_order_they_were_made() {
         let tags: Vec<String> = ["HENCHMAN 1", "a", "crust", "b"]
             .iter()
-            .map(|t| t.to_string())
+            .map(ToString::to_string)
             .collect();
         let bind = bind_order(&tags, &[false, false, true, false]);
         assert_eq!(bind, [1, 3, 0, 2], "bound with the henchman and the crust actor last");

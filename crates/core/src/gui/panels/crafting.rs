@@ -730,7 +730,7 @@ mod tests {
             &[],
         ]);
         handle_message_count_ingredients_message(&f, &mut r);
-        let all: Vec<bool> = r.iter().map(|r| r.have_all()).collect();
+        let all: Vec<bool> = r.iter().map(RecipeView::have_all).collect();
         assert_eq!(all, [true, false, false, true]);
     }
 

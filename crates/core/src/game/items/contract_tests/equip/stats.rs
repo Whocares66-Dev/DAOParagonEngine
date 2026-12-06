@@ -540,13 +540,13 @@ impl Differs {
                 _ = b
                     .data
                     .ints
-                    .insert((ts_material::ID, "material1".into(), BOOTS_PROGRESS), 0)
+                    .insert((ts_material::ID, "material1".into(), BOOTS_PROGRESS), 0);
             }
             Self::UnreadCell => {
                 _ = b
                     .data
                     .ints
-                    .remove(&(ts_material::ID, "material1".into(), BOOTS_PROGRESS))
+                    .remove(&(ts_material::ID, "material1".into(), BOOTS_PROGRESS));
             }
         }
     }

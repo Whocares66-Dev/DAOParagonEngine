@@ -21,7 +21,7 @@ pub(super) fn gift(In(params): In<Option<Value>>, world: &mut World) -> BrpResul
     let before = paragon_core::game::party::approval::for_script_get_follower_approval(script, follower); // 0x006341C0
     // GiftItemMessage's handler (0x00718210), as the screen's message runs it; its DeliverNow CALL is 0x007182A6.
     game(world, |f| {
-        paragon_core::gui::gift::gift_item(f, follower, item) // the handler's work, 0x007182A6
+        paragon_core::gui::gift::gift_item(f, follower, item); // the handler's work, 0x007182A6
     })?;
     Ok(json!({ "follower": follower, "item": item, "approval_before": before }))
 }

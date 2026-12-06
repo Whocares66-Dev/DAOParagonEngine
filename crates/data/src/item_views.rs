@@ -70,7 +70,7 @@ impl ItemCache {
                 name: item.as_ref().and_then(|g| talks.text_of(g.localized_name())),
                 icon: item
                     .as_ref()
-                    .and_then(|g| g.icon())
+                    .and_then(paragon_formats::template::Item::icon)
                     .filter(|i| !i.is_empty())
                     .map(|i| icon_stem(&i).to_owned()),
                 description: item.as_ref().and_then(|g| talks.text_of(g.description())),

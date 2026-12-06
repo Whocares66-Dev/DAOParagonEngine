@@ -750,7 +750,7 @@ pub(super) fn abilities_frame(
     // The conjure effects of the uses that ended other than in success, taken off
     // (`paragon_core::game::cast::use_ability::take_failed_uses`).
     rules::with_game(world, |f| {
-        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game)
+        paragon_core::game::cast::use_ability::take_failed_uses(&mut f.game);
     }); // 0x007421C1
     // The projectile manager's update is `ClientAIMaster::Update`'s last step and only in a frame with game time
     // (0x0064A4DB): paused, in a mode that does not run the world, or with no time passed, no projectile flies, lands
@@ -787,7 +787,7 @@ pub(super) fn abilities_frame(
         arrived: Vec::new(),
     };
     rules::with_game(world, |f| {
-        paragon_core::game::combat::projectile_manager::update_projectiles(&mut f.game, &mut frame)
+        paragon_core::game::combat::projectile_manager::update_projectiles(&mut f.game, &mut frame);
     });
     let ProjectileFrame { sounds, arrived, .. } = frame;
     world.write_message_batch(sounds);

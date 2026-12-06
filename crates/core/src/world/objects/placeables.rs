@@ -80,7 +80,12 @@ impl Functions<'_> {
         // 0x00752071 `PUSH 0x1`: at once.
         self.for_script_set_placeable_state(o, state, true);
         self.collect_node_points(o); // 0x0075207D
-        if let Some(active) = self.game.world.activity(o).map(|p| p.is_active()) {
+        if let Some(active) = self
+            .game
+            .world
+            .activity(o)
+            .map(crate::world::state::activity::Activity::is_active)
+        {
             // 0x00752096: the whole `SetActive`, not the byte alone.
             script_commands::set_active(&mut self.game, o, active);
         }
@@ -354,7 +359,9 @@ const TURN_DONE: f32 = 1e-6;
 /// than the angle left (0x0074CEFB), the way of its sign (0x0074CF1D). The facing is set (`SetOrientation`) on every update that
 /// is turning.
 pub fn placeable_update_turn(world: &mut World, data: Option<&dyn Data>, o: u32, dt: f32) {
-    let facing = world.place(o).map_or(0.0, |at| at.facing());
+    let facing = world
+        .place(o)
+        .map_or(0.0, crate::world::state::object::place::Place::facing);
     let appearance = world.model_state(o).map_or(0, |m| m.appearance);
     if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
         return;

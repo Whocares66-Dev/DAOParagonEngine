@@ -41,7 +41,7 @@ pub(super) fn stop_left(
     crate::movement::transition::stop_clip_travel_left(
         install,
         tree.as_ref(),
-        performer.is_some_and(|p| p.in_combat()),
+        performer.is_some_and(crate::scripting::performer::Performer::in_combat),
         walker,
         player,
     )

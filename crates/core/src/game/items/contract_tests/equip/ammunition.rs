@@ -315,8 +315,8 @@ fn made_ammunition_is_destroyed_with_nothing_told() {
         b.heard();
         b.with(|f| {
             crate::game::items::inventory::with_flags(&mut f.game, flags, |f| {
-                crate::game::items::equipment::destroy_made_ammo(f, c, set)
-            })
+                crate::game::items::equipment::destroy_made_ammo(f, c, set);
+            });
         });
         assert_eq!(!b.gone(active), set0_left || flags == NO_AMMO, "{case}");
         assert_eq!(!b.gone(stowed), set1_left || flags == NO_AMMO, "{case}");
@@ -414,7 +414,7 @@ fn a_launcher_leaving_takes_its_sets_made_ammunition_with_it() {
                     crate::game::items::inventory::remove_item(f, launcher, 1);
                 }
                 Destroyed => {}
-            })
+            });
         });
         assert_eq!(!b.gone(own), left, "{case}");
         if matches!(how, SplitOffPart) {

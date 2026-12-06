@@ -147,7 +147,7 @@ fn plan_checked(f: &mut Functions<'_>, creature: u32, spend: &Spending) -> Resul
             .world
             .properties(creature)
             .and_then(|o| o.property(attribute))
-            .map_or(f32::MAX, |p| p.maximum());
+            .map_or(f32::MAX, crate::world::properties::property::Property::maximum);
         let base = crate::world::creature::life::property(f.game.world, f.game.tables(), creature, attribute, BASE)
             .unwrap_or(0.0);
         if base + n as f32 > max {

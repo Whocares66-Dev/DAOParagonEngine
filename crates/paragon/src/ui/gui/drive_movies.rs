@@ -353,7 +353,7 @@ fn drive_movies(
             .0
             .iter()
             .enumerate()
-            .map(|(i, m)| active[i] && m.gui.as_ref().is_some_and(|g| g.is_ready()))
+            .map(|(i, m)| active[i] && m.gui.as_ref().is_some_and(Gui::is_ready))
             .collect();
         // The view's HitTest (CALL at 0x00515621): the bridge's `daoHit` is the visible-shapes kind.
         paragon_core::gui::system::movies_under_point(at, &with_view, &mut under, |i, (x, y), _kind| {

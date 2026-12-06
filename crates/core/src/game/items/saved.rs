@@ -135,7 +135,7 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     if !no_template {
         let d = game.tables();
         d.with_template_fields(&format!("{resref}.uti"), &mut |s| {
-            inventory::read_fields(game.world, id, s)
+            inventory::read_fields(game.world, id, s);
         });
     }
     let mut data = ItemData::of(&t);

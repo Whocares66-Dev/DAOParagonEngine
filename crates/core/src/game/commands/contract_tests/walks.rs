@@ -70,7 +70,7 @@ const EVENT_TYPE_USE: i32 = 14;
 
 /// The owner's command step at `now` (seconds) over a bare body, told the time since its last step as its timer is.
 fn step(w: &mut World, host: &mut Bare, c: u32, now: f32) {
-    step_with_tables(w, host, c, now, None)
+    step_with_tables(w, host, c, now, None);
 }
 
 /// The owner's command step at `now` with an update of [`BENCH_MS`], over `grid` where given and with the install's
@@ -98,7 +98,7 @@ fn step_with(
             frame_ms: BENCH_MS,
             update_ms: BENCH_MS,
         };
-        step_commands(&mut cx, host)
+        step_commands(&mut cx, host);
     };
     match grid {
         Some(grid) => crate::test_support::on_walk_grid(w, c, grid, run),
@@ -108,7 +108,7 @@ fn step_with(
 
 /// [`step_with`] over `grid`, no tables.
 fn step_on(w: &mut World, host: &mut Bare, c: u32, now: f32, grid: &mut WalkGrid) {
-    step_with(w, host, c, now, Some(grid), None)
+    step_with(w, host, c, now, Some(grid), None);
 }
 
 /// The COMMAND_COMPLETEs of `c` once the owner's next step's head has ended a finished command.
@@ -514,7 +514,7 @@ fn fly_body() -> Bare {
 
 /// [`step`] with the flight's clips named.
 fn fly_step(w: &mut World, host: &mut Bare, c: u32, now: f32) {
-    step_with_tables(w, host, c, now, Some(&FLY_ROWS))
+    step_with_tables(w, host, c, now, Some(&FLY_ROWS));
 }
 
 /// A live creature at the origin facing +y with `command` queued.

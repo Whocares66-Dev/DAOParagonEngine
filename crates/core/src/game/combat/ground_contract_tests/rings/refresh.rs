@@ -343,7 +343,7 @@ fn a_place_a_wall_cuts_off_is_near_only() {
             }
             Ground::ClearRing => walled(&mut world, owner, &|_, _| true, &|_| false),
             Ground::NoGrid => {
-                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid)
+                crate::game::combat::melee_ring::refresh_melee_ring(&mut world, &Book, owner, Walls::WalkGrid);
             }
             Ground::OpenGrid => {
                 let area = world.place(owner).unwrap().area;

@@ -93,7 +93,10 @@ pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
         let entity_of = |owner: u32| s.shown.iter().find(|(_, b)| b.owner == owner).map(|(e, _)| e);
         let voice_done = |owner: u32| {
             let entity = entity_of(owner)?;
-            let voiced = barks.0.entry(owner).is_some_and(|e| e.voiced());
+            let voiced = barks
+                .0
+                .entry(owner)
+                .is_some_and(paragon_core::conversation::ambient::BarkEntry::voiced);
             voiced.then(|| !s.speaking.iter().any(|sp| sp.0 == VoiceSlot::Bark(entity)))
         };
         let done: Vec<(u32, Option<bool>)> = barks
@@ -285,7 +288,7 @@ pub(super) fn restore_barks(
     mut barks: ResMut<Barks>,
     shown: Query<Entity, With<Bark>>,
 ) {
-    let Some(loaded) = loaded.filter(|l| l.is_changed()) else {
+    let Some(loaded) = loaded.filter(DetectChanges::is_changed) else {
         return;
     };
     let saved: Vec<BarkSave> = loaded

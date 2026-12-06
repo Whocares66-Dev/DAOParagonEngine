@@ -98,7 +98,7 @@ fn next_slot(saves: &Path) -> String {
         std::fs::read_dir(saves)
             .into_iter()
             .flatten()
-            .filter_map(|e| e.ok())
+            .filter_map(Result::ok)
             .map(|e| e.file_name().to_string_lossy().into_owned()),
     )
 }
@@ -149,7 +149,7 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
                 || std::fs::read_dir(&folder)
                     .into_iter()
                     .flatten()
-                    .filter_map(|e| e.ok())
+                    .filter_map(Result::ok)
                     .any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("gff"))))
     };
     paragon_core::gui::panels::saves::make_new_hero_folder_name(hero_name, taken)
@@ -284,7 +284,7 @@ pub fn write_slot(
         if let (Some(base_folder), None) = (base_folder, target.characters) {
             for e in std::fs::read_dir(base_folder)
                 .map_err(|e| e.to_string())?
-                .filter_map(|e| e.ok())
+                .filter_map(Result::ok)
             {
                 let name = e.file_name().to_string_lossy().to_ascii_lowercase();
                 if name == "screen.dds" || name.ends_with(".jpg") {

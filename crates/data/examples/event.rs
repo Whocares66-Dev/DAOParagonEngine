@@ -104,15 +104,23 @@ fn main() {
         paragon_core::math::Vec3::ZERO,
     );
     {
-        world.model_state_mut(creature).unwrap().appearance =
-            look.as_ref().and_then(|l| l.appearance_type()).unwrap_or(0);
+        world.model_state_mut(creature).unwrap().appearance = look
+            .as_ref()
+            .and_then(paragon_formats::template::AppearanceData::appearance_type)
+            .unwrap_or(0);
         let byte = |v: Option<u8>| v.map(i32::from);
         for (key, value) in [
             ("allegiance.group", utc.group_id().map(|v| v as i32)),
             ("allegiance.team", utc.team_id()),
             ("creature.profile.rank", utc.rank()),
             ("protection.plot", byte(utc.plot())),
-            ("creature.identity.gender", byte(look.as_ref().and_then(|l| l.gender()))),
+            (
+                "creature.identity.gender",
+                byte(
+                    look.as_ref()
+                        .and_then(paragon_formats::template::AppearanceData::gender),
+                ),
+            ),
             ("creature.identity.race", utc.race()),
             ("creature.profile.package", utc.package()),
             ("creature.profile.package_ai", utc.package_ai()),
@@ -134,7 +142,7 @@ fn main() {
                     _ = s
                         .locals
                         .objects
-                        .declare(name, paragon_core::scripting::value::OBJECT_INVALID)
+                        .declare(name, paragon_core::scripting::value::OBJECT_INVALID);
                 }
                 Variable::Other(_) => {}
             }

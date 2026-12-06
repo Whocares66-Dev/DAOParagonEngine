@@ -136,7 +136,7 @@ fn a_conjures_first_run_answers_in_order() {
         }
     }
     let (left, host, _, _) = first_conjure(CONJURE_ANIM, 0.5, 1.0, |w, c, _| {
-        flagged(w, c, FLAG_DISABLE_SPELLS, false)
+        flagged(w, c, FLAG_DISABLE_SPELLS, false);
     });
     assert!(
         left.is_none() && ended_with(&host, DISABLED),

@@ -692,10 +692,10 @@ impl Machine {
                 let same = self.same(*pair)?;
                 self.stack.push(Value::Int(i32::from(!same)));
             }
-            Op::Geq(pair) => self.compare(*pair, |o| o.is_ge())?,
-            Op::Gt(pair) => self.compare(*pair, |o| o.is_gt())?,
-            Op::Lt(pair) => self.compare(*pair, |o| o.is_lt())?,
-            Op::Leq(pair) => self.compare(*pair, |o| o.is_le())?,
+            Op::Geq(pair) => self.compare(*pair, std::cmp::Ordering::is_ge)?,
+            Op::Gt(pair) => self.compare(*pair, std::cmp::Ordering::is_gt)?,
+            Op::Lt(pair) => self.compare(*pair, std::cmp::Ordering::is_lt)?,
+            Op::Leq(pair) => self.compare(*pair, std::cmp::Ordering::is_le)?,
             Op::ShLeft => self.ints(|a, b| a.wrapping_shl(b as u32))?,
             Op::ShRight => self.ints(shift_right)?,
             // USHRIGHTII is not unsigned in the exe: `SAR EDX, CL` at 0x00A3131C, the sign kept.

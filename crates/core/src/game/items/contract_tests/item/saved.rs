@@ -649,7 +649,7 @@ fn a_loaded_item_holds_its_saved_runes_in_their_slots_after_its_material_sized_t
     let c = b.stranger();
     let item = |material, subitems: &[&str]| SavedItem {
         material: Some(material),
-        subitems: subitems.iter().map(|s| s.to_string()).collect(),
+        subitems: subitems.iter().map(ToString::to_string).collect(),
         ..saved("blade")
     };
     let id = restored(&mut b, c, &item(LEATHER, &["gem"]));

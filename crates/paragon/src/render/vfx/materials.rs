@@ -175,7 +175,7 @@ impl EffectLibrary {
                 .or_else(|| {
                     parameter("mml_vContactSheetParams")
                         .and_then(|v| crate::render::material::vector(&v))
-                        .map(|v| v.truncate())
+                        .map(bevy::math::Vec4::truncate)
                 })
                 .unwrap_or(Vec3::ONE);
             if pixel == "distortiongeom.psh" {

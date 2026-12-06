@@ -253,7 +253,7 @@ pub(super) fn update_camera(
     let pointer = &input.pointer;
     let under = |pixel: [i32; 2], z: f32| {
         let (camera, eye) = cameras.iter().find(|(c, _)| c.is_active)?;
-        ground_under(camera, eye, pointer.logical(pixel[0], pixel[1]), z).map(|g| g.core())
+        ground_under(camera, eye, pointer.logical(pixel[0], pixel[1]), z).map(ToCore::core)
     };
     let frame = Frame {
         input: Input {

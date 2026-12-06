@@ -733,7 +733,7 @@ pub(crate) mod tests {
             frame_ms: FRAME_MS,
             update_ms,
         };
-        step_commands(&mut cx, host)
+        step_commands(&mut cx, host);
     }
 
     /// The harness's frame, milliseconds: a creature's first step is told it.

@@ -1070,7 +1070,9 @@ impl FloatyLayer {
                             target: w.creature(id).is_some_and(|c| c.cursor_targeted),
                             hover: model.highlighted, // +0x42D, 0x006A52D3
                             force: highlight_key, // the highlight key's `IsDown`, the call's argument (0x0070D340), 0x006A52DA
-                            active: w.activity(id).is_some_and(|a| a.is_active()), // slot 0x6C and +0x421, 0x006A52EE
+                            active: w
+                                .activity(id)
+                                .is_some_and(crate::world::state::activity::Activity::is_active), // slot 0x6C and +0x421, 0x006A52EE
                             alive: !w.creature_dead(id), // slot 0x1D0, 0x006A530D
                             interactive,
                             stealthed: w.creature(id).is_some_and(|c| c.concealment.stealth_mode != 0), // +0x7F0 of 0x006BA810
@@ -1089,7 +1091,7 @@ impl FloatyLayer {
                             && interactive
                             // BaseType (+0x638) is not 1, a door (0x0074CAB6).
                             && !crate::world::objects::door::is_door(w, None, id)
-                            && w.activity(id).is_some_and(|a| a.is_active())
+                            && w.activity(id).is_some_and(crate::world::state::activity::Activity::is_active)
                             && in_world
                             && to_camera <= CAMERA_RANGE
                             && to_camera <= PLACEABLE_RANGE
@@ -4041,7 +4043,7 @@ mod tests {
             }),
             ("inactive", false, |h, p| h.w.activity_mut(p).unwrap().active = false),
             ("deactivating", false, |h, p| {
-                h.w.activity_mut(p).unwrap().deactivating = true
+                h.w.activity_mut(p).unwrap().deactivating = true;
             }),
             ("not shown", false, |h, p| show(&mut h.w, p, false)),
         ];

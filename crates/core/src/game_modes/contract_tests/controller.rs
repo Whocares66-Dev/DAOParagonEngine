@@ -74,7 +74,7 @@ fn a_mode_asked_for_or_given_way_to_is_entered_at_the_next_update() {
 fn a_load_over_gives_way_to_explore_at_the_next_update() {
     let mut w = world_in(GameMode::Loading);
     w.set_game_mode(GameMode::Explore, true);
-    let trace = timeline(&mut w, |w| w.mark_loading_finished(), 1);
+    let trace = timeline(&mut w, crate::world::World::mark_loading_finished, 1);
     trace.at_next_update(&Shown::Mode(GameMode::Explore));
 }
 

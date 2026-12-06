@@ -45,7 +45,10 @@ pub fn background_defaults_index(world: &World, o: u32) -> i32 {
 pub fn set_hero(world: &mut World, tables: &dyn Data, hero: u32) {
     let Some(h) = world.get(hero) else { return };
     let first = h.name.text.clone().unwrap_or_default();
-    let row = if world.properties(hero).is_none_or(|p| p.is_empty()) {
+    let row = if world
+        .properties(hero)
+        .is_none_or(crate::world::properties::set::CreatureProperties::is_empty)
+    {
         0
     } else {
         background_defaults_index(world, hero)

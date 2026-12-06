@@ -221,7 +221,7 @@ pub(super) fn set_stage_by_tag(
         at_speaker,
         &entries,
         hero.core(),
-        speaker.map(|s| s.core()),
+        speaker.map(ToCore::core),
     );
     if stage.is_none() && !stage_res_ref.is_empty() && !stage_name.is_empty() && !at_speaker {
         warn!("line cut: no stage {stage_name} in the area");

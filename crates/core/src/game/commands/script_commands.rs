@@ -59,7 +59,7 @@ pub fn set_location(game: &mut Game<'_>, object: u32, area: u32, position: Vec3,
         class_set_location(game, object, area, position, SET_LOCATION_MODE_MOVE);
     }
     delivery::through_functions(game, |f| {
-        placement::set_position(f.game.world, f.game.tables(), object, position, false)
+        placement::set_position(f.game.world, f.game.tables(), object, position, false);
     });
     if let (Some(orientation), Some(o)) = (orientation, game.world.place_mut(object)) {
         o.orientation = orientation;
@@ -220,7 +220,7 @@ pub(crate) fn class_set_location(game: &mut Game<'_>, object: u32, area: u32, po
         // `AttachToObject` 0x007E64D0 fills).
         if !removed {
             delivery::through_functions(game, |f| {
-                placement::set_position(f.game.world, f.game.tables(), object, position, true)
+                placement::set_position(f.game.world, f.game.tables(), object, position, true);
             });
         } else if let Some(o) = game.world.place_mut(object) {
             o.position = position;

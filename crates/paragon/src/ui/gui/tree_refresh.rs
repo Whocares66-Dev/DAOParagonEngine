@@ -148,7 +148,10 @@ pub(super) fn refresh_tree(
     if !load_screen.up {
         tree.loading_closed = false;
     }
-    let cut_runs_on = cutscenes.playing.as_ref().is_some_and(|p| p.runs_on_past_voice());
+    let cut_runs_on = cutscenes
+        .playing
+        .as_ref()
+        .is_some_and(crate::conversation::cutscene::Playing::runs_on_past_voice);
     tree.conversation = dialogue.shown(&talks, held.0, cut_runs_on, time.elapsed_secs());
     if let Some(c) = &tree.conversation
         && c.responses.iter().any(|(_, icon)| *icon != 0)
@@ -518,7 +521,7 @@ pub(super) fn refresh_tree(
         for e in rows {
             for id in [e.target_follower(), e.condition_follower()]
                 .into_iter()
-                .filter_map(|f| f.follower())
+                .filter_map(paragon_core::ai::tactics::row::NamedFollower::follower)
             {
                 if !tree.object_names.iter().any(|(n, _)| *n == id)
                     && let Some(o) = w.get(id)
@@ -581,7 +584,7 @@ pub(super) fn refresh_tree(
                 .entries()
                 .iter()
                 .find(|c| c.ability() == ability && c.tag().eq_ignore_ascii_case(tag))
-                .map_or(0.0, |c| c.fraction())
+                .map_or(0.0, paragon_core::game::abilities::cooldowns::CooldownEntry::fraction)
         })
     };
     // The instance's PendingActivation (+0x168) as the party's GUI pass last set it
