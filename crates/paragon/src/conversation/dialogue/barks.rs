@@ -1,5 +1,6 @@
-//! Barks as the app plays them: core's bark manager (`paragon_core::conversation::ambient::AmbientDialogs`) run each frame,
-//! and what it tells the host played: each line's voice, its text over the speaker, its gesture; each entry's end.
+//! Barks as the app plays them: core's bark manager (`paragon_core::conversation::ambient::AmbientDialogs`) run each
+//! frame, and what it tells the host played: each line's voice, its text over the speaker, its gesture; each entry's
+//! end.
 
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::rules_host::{talk, talk_parts};
@@ -76,11 +77,11 @@ impl BarkOut {
     }
 }
 
-/// The bark manager's frame (`CAmbientDialogManager::Update` 0x006FF570, from the mode's base update, after the dialogue's
-/// own): the clears the world asked for, then the entries run; and what it told the host, played. Its seconds are the
-/// mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager), the frame clock's and
-/// not the world timer's: a line's 7 seconds do not stretch with the game's time scale. Exclusive: the entries run the
-/// conversation's rules over the whole world.
+/// The bark manager's frame (`CAmbientDialogManager::Update` 0x006FF570, from the mode's base update, after the
+/// dialogue's own): the clears the world asked for, then the entries run; and what it told the host, played. Its
+/// seconds are the mode's (`GameMode::Update` 0x00694640 hands its own `dt` on at 0x00694640's call of the manager),
+/// the frame clock's and not the world timer's: a line's 7 seconds do not stretch with the game's time scale.
+/// Exclusive: the entries run the conversation's rules over the whole world.
 pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
     if !talk_parts(world) {
         return;
@@ -137,9 +138,9 @@ pub(super) fn bark_on(world: &mut World, scene: &mut SystemState<BarkScene>) {
     });
 }
 
-/// What the manager told the host, in order: a line played (its entity made where the entry has none, its voice asked for,
-/// the manager told whether it started, its gesture played); a line over (its text gone, the speaker's revert); an entry
-/// ended (its voice stopped, its face at rest at once with the end's flag, its entity gone).
+/// What the manager told the host, in order: a line played (its entity made where the entry has none, its voice asked
+/// for, the manager told whether it started, its gesture played); a line over (its text gone, the speaker's revert); an
+/// entry ended (its voice stopped, its face at rest at once with the end's flag, its entity gone).
 pub(super) fn play_events(
     commands: &mut Commands,
     world: &paragon_core::world::World,
@@ -167,8 +168,8 @@ pub(super) fn play_events(
         };
         match event {
             BarkEvent::Play(play) => {
-                // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a speaker
-                // of another kind plays the gesture alone.
+                // The voice and the floating text are a creature's (`GetCreatureById` in `PlayLine` 0x006FE4A0); a
+                // speaker of another kind plays the gesture alone.
                 let text = if play.speaks {
                     paragon_core::conversation::text::plain_line(tags, world, &talks.text(play.text))
                 } else {
@@ -276,8 +277,8 @@ pub(crate) fn saved_barks(world: &bevy::ecs::world::World) -> Vec<daolib_sys::sa
         .collect()
 }
 
-/// A save loaded: its barks queued to be made again by the manager's next running update (`ReadFromSave` 0x006FED90), the
-/// barks under way let go with the world they ran in.
+/// A save loaded: its barks queued to be made again by the manager's next running update (`ReadFromSave` 0x006FED90),
+/// the barks under way let go with the world they ran in.
 pub(super) fn restore_barks(
     mut commands: Commands,
     loaded: Option<Res<crate::save::savegame::LoadedGame>>,

@@ -1,8 +1,8 @@
 //! The modes' parts the app holds, handed to the controller's update at the head of the world's frame
-//! (`GameModeController::Update` 0x00641F90, [`crate::scripting::world_pass::world_frame`]): the dialogue mode's conversation (its
-//! acceptance, its start line, its deletion, core's `DialogueHost`) and the cutscene mode's player (its teardown and
-//! end script, [`CutsceneEnd`]). A cut a conversation's end action or a cut's end script loads is read inside the leave,
-//! so its request is on the queue for the switch's second take.
+//! (`GameModeController::Update` 0x00641F90, [`crate::scripting::world_pass::world_frame`]): the dialogue mode's
+//! conversation (its acceptance, its start line, its deletion, core's `DialogueHost`) and the cutscene mode's player
+//! (its teardown and end script, [`CutsceneEnd`]). A cut a conversation's end action or a cut's end script loads is
+//! read inside the leave, so its request is on the queue for the switch's second take.
 
 use crate::conversation::cutscene::Cutscenes;
 use crate::conversation::cutscene::loading::{CutsceneEnd, take_asked};
@@ -133,8 +133,8 @@ impl FrameHost for ModeHost<'_> {
     }
 
     fn end_cutscene(&mut self, world: &mut World) {
-        // The teardown's writes to the app, queued beside the rule and handed to the head's queue after it, in the order
-        // made.
+        // The teardown's writes to the app, queued beside the rule and handed to the head's queue after it, in the
+        // order made.
         let mut queue = CommandQueue::default();
         CutsceneEnd {
             queue: &mut queue,

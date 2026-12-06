@@ -166,8 +166,8 @@ pub(super) fn vertex(time: f32, value: f32, transition: u8) -> Key {
     }
 }
 
-/// Fixture: a curve of a base and keys, each key's transition the one from it to the next (the last's kept too, as a file
-/// may hold one for each vertex).
+/// Fixture: a curve of a base and keys, each key's transition the one from it to the next (the last's kept too, as a
+/// file may hold one for each vertex).
 pub(super) fn curve(base: f32, keys: Vec<Key>) -> Curve {
     Curve {
         base,
@@ -203,8 +203,8 @@ pub(super) fn base(base: f32) -> Curve {
     }
 }
 
-/// Fixture: a cut with nothing in it: no actors, every number 0, every flag clear, every name empty, its LOD frame's turn
-/// all 0, and its clips' events fired (the reader's default).
+/// Fixture: a cut with nothing in it: no actors, every number 0, every flag clear, every name empty, its LOD frame's
+/// turn all 0, and its clips' events fired (the reader's default).
 pub(super) fn blank_cut() -> Cutscene {
     Cutscene {
         area: String::new(),
@@ -230,8 +230,8 @@ pub(super) fn blank_cut() -> Cutscene {
     }
 }
 
-/// Fixture: an actor of id 0 with nothing set: no actions, no pose, no mapping, every number 0 (its scale and its pose's
-/// speed too), every turn all 0, every flag clear.
+/// Fixture: an actor of id 0 with nothing set: no actions, no pose, no mapping, every number 0 (its scale and its
+/// pose's speed too), every turn all 0, every flag clear.
 pub(super) fn blank_actor() -> Actor {
     Actor {
         name: String::new(),
@@ -304,7 +304,8 @@ pub(super) fn look_at(target: i32) -> Headtracking {
     }
 }
 
-/// Fixture: a stage camera jump to a tag with its two flags: the place's default camera (5570) and the henchman's (5571).
+/// Fixture: a stage camera jump to a tag with its two flags: the place's default camera (5570) and the henchman's
+/// (5571).
 pub(super) fn camera_jump(tag: &str, place_default: bool, henchman: bool) -> JumpToCamera {
     JumpToCamera {
         tag: tag.into(),

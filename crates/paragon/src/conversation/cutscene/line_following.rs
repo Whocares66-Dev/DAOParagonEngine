@@ -35,10 +35,10 @@ struct LineCut {
     drawn: bevy::platform::collections::HashMap<u32, (Entity, Transform)>,
 }
 
-/// A conversation line's cut: started as its line is shown, let go as the conversation goes on to
-/// another line or ends; the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is
-/// finished). Exclusive: the release, the bind and the participants' changes are rules over the whole world (they run
-/// scripts); the app's writes are queued beside them and applied after, in the order made.
+/// A conversation line's cut: started as its line is shown, let go as the conversation goes on to another line or ends;
+/// the replies held until its timer (`GameModeDialog::Update` 0x0068DDD0 offers them once the cut is finished).
+/// Exclusive: the release, the bind and the participants' changes are rules over the whole world (they run scripts);
+/// the app's writes are queued beside them and applied after, in the order made.
 pub(super) fn follow_dialogue(world: &mut World, frame: &mut SystemState<LineFrame>) {
     if !seam::has_rules(world)
         || !world.contains_resource::<crate::world::level::Install>()
@@ -86,8 +86,8 @@ fn follow_with(
     }
     let new_line = key.is_some() && *f.shown_line != key;
     *f.shown_line = key.clone();
-    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage anything, cut
-    // or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
+    // A Skip line's cut never plays (PlayLine passes it over first, 0x007F20E5), nor does a slideshow's line stage
+    // anything, cut or none (`ShowLine` 0x0068E476, core's `Playing::stages_line`).
     let staged = dialogue.stages_line();
     let mut line_cut = None;
     if let Some((ref file, at, ref line, owner)) = current
@@ -118,8 +118,8 @@ fn follow_with(
         match cut {
             Ok(cut) => {
                 let place = |id: u32| rules.place(id).map(|o| o.position.glam());
-                // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the speaker's place faces it
-                // (SetStageByTag 0x007D2AA0).
+                // The party leader (+0x1E8): the stage's nearest entry is measured from it, and a stage at the
+                // speaker's place faces it (SetStageByTag 0x007D2AA0).
                 let hero =
                     place(paragon_core::game::party::membership::leader(rules.party_state())).unwrap_or(Vec3::ZERO);
                 let speaker = place(paragon_core::conversation::tags::speaker_of(rules, owner, speaker_tag));
@@ -146,8 +146,8 @@ fn follow_with(
                 if !playing.has_voice_action() {
                     dialogue.cut_is_silent(file, at, f.time.elapsed_secs());
                 }
-                // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to +0xC0 after
-                // the success path's SetStage); each of its false returns leaves +0xC0 null.
+                // The cut's .stg is bound only where SetStageByTag succeeded (0x007D2BBC, the find and the store to
+                // +0xC0 after the success path's SetStage); each of its false returns leaves +0xC0 null.
                 if set_stage.is_some() {
                     let file = playing.cut.stage.to_ascii_lowercase();
                     let file = file.strip_suffix(".stg").unwrap_or(&file);
@@ -228,8 +228,8 @@ fn follow_with(
         cutscenes.playing = Some(playing);
     }
     // A line with no cut (or one that would not load, which MakeLineCutscene answers as none): ShowLine's other branch
-    // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the marked
-    // participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
+    // (0x0068E250) adds the line's speaker and the camera partner (GetCameraPartner 0x0068D270), then removes the
+    // marked participants and releases all the rest (0x007F12E0, 0x007F0870). The ones it adds are frozen from then.
     if new_line
         && staged
         && cutscenes.playing.is_none()
@@ -244,8 +244,8 @@ fn follow_with(
             state.hero(),
             paragon_core::scripting::value::OBJECT_INVALID,
         );
-        // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine` 0x0068E250,
-        // 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
+        // The box walkers are kept out of: the speaker's place and the camera partner's, widened by a metre (`ShowLine`
+        // 0x0068E250, 0x0068E9C0-0x0068EA77: set where the speaker is there, and the partner).
         if let (Some(speaker), Some(partner)) = (state.place(speaker), state.place(partner)) {
             let (speaker, partner) = (speaker.position, partner.position);
             seam::rules_mut(world)
@@ -267,11 +267,11 @@ fn follow_with(
     }
 }
 
-/// A line's cut once it has finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no line
-/// still speaking): `GameModeDialog::Update` (0x0068DDD0) offers the replies at once where the line's timer has not (0x0068DE8E)
-/// and takes a lone empty continue by itself when no "(Continue.)" is shown (0x0068DED1) (`Dialogue::cut_finished`). Then the
-/// conversation's replies are held while the line's cut has them not yet offered. Exclusive: the offer runs the
-/// conversation's rules (each reply's conditions) over the whole world.
+/// A line's cut once it has finished (`CutscenePlayer::IsFinished` 0x007CD290: ended, and for a PlayUntilVo cut with no
+/// line still speaking): `GameModeDialog::Update` (0x0068DDD0) offers the replies at once where the line's timer has
+/// not (0x0068DE8E) and takes a lone empty continue by itself when no "(Continue.)" is shown (0x0068DED1)
+/// (`Dialogue::cut_finished`). Then the conversation's replies are held while the line's cut has them not yet offered.
+/// Exclusive: the offer runs the conversation's rules (each reply's conditions) over the whole world.
 pub(crate) fn hold_replies(world: &mut World) {
     let Some(now) = world.get_resource::<Time>().map(Time::elapsed_secs) else {
         return;

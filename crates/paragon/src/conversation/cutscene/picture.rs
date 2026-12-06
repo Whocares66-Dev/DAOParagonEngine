@@ -7,9 +7,9 @@ use bevy::prelude::*;
 use paragon_core::conversation::cutscene as rules;
 use paragon_core::conversation::cutscene::letterbox;
 
-/// The fog the cut has on the atmosphere (the latest SetFog's, none once it is gone), given to the renderer as the call it
-/// is in the exe: `ActionSetFog::Update` calls `Graphics::SetFogOverride` (0x005389B0) with its record and
-/// `Reset` with none. The cut keeps the latest as its own state, so the call is made where that changes.
+/// The fog the cut has on the atmosphere (the latest SetFog's, none once it is gone), given to the renderer as the call
+/// it is in the exe: `ActionSetFog::Update` calls `Graphics::SetFogOverride` (0x005389B0) with its record and `Reset`
+/// with none. The cut keeps the latest as its own state, so the call is made where that changes.
 pub(super) fn set_fog_override(
     cutscenes: Res<Cutscenes>,
     mut sent: Local<Option<crate::render::render_path::FogRecord>>,
@@ -156,11 +156,11 @@ pub(super) fn show_subtitle(
     text.0 = line;
 }
 
-/// The cut's camera on the rig: its place, its orientation (a camera looking along its +y with +z up, as the rig's) and its
-/// field of view, the cut's over the camera's aspect (render/pillarbox.rs) as the vertical one, unsmoothed, as
+/// The cut's camera on the rig: its place, its orientation (a camera looking along its +y with +z up, as the rig's) and
+/// its field of view, the cut's over the camera's aspect (render/pillarbox.rs) as the vertical one, unsmoothed, as
 /// `CameraRig::UpdateCutsceneCamera` (0x006C27B0) writes the player's view. The camera and field of view it found are
-/// given back at once after (0x00692450, DAOLib dev/CAMERA.md; camera/rig.rs). It writes the rig when the cut drives the
-/// camera.
+/// given back at once after (0x00692450, DAOLib dev/CAMERA.md; camera/rig.rs). It writes the rig when the cut drives
+/// the camera.
 pub(super) fn drive_camera(
     cutscenes: Res<Cutscenes>,
     pillarbox: Res<crate::render::pillarbox::Pillarbox>,
@@ -179,11 +179,12 @@ pub(super) fn drive_camera(
     game.show(eye, turn, fov);
 }
 
-/// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow range override
-/// (0x00BF2094) for the player and, from `CutsceneShadowRadius` (field 5020, 0x139C), squares a range above 0 into it (0x007E21A0), and
-/// stores `CutsceneEnableLevelFBEs` (field 5013, 0x1395) in the area's frame effects' switch (0x007E214E); the cut player's teardown
-/// (`CutscenePlayer::Teardown` 0x007E10A0) puts the override back (0x007E17D1) and the switch to 1 (0x007E17C4). A cut replaced is torn down before the next one's load.
-/// `kept` holds the override the cut now loaded kept.
+/// What a cut's load and teardown put in the renderer's globals. `CutscenePlayer::Load` (0x007E1910) keeps the shadow
+/// range override (0x00BF2094) for the player and, from `CutsceneShadowRadius` (field 5020, 0x139C), squares a range
+/// above 0 into it (0x007E21A0), and stores `CutsceneEnableLevelFBEs` (field 5013, 0x1395) in the area's frame effects'
+/// switch (0x007E214E); the cut player's teardown (`CutscenePlayer::Teardown` 0x007E10A0) puts the override back
+/// (0x007E17D1) and the switch to 1 (0x007E17C4). A cut replaced is torn down before the next one's load. `kept` holds
+/// the override the cut now loaded kept.
 pub(super) fn drive_render_state(
     mut cutscenes: ResMut<Cutscenes>,
     mut reach: ResMut<crate::render::shadow::Reach>,
@@ -197,8 +198,8 @@ pub(super) fn drive_render_state(
     {
         reach.0.end_cut(old);
         effects.set_level_effects(true);
-        // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout (`CutscenePlayer::Teardown`,
-        // CALL 0x00461F60 at 0x007E1759).
+        // The teardown sets the light-subset switch back on (0x007E1752) and changes the light layout
+        // (`CutscenePlayer::Teardown`, CALL 0x00461F60 at 0x007E1759).
         if let Some(lights) = lights.as_mut() {
             lights.scene.manager.end_cut();
         }
@@ -207,9 +208,9 @@ pub(super) fn drive_render_state(
         playing.render_loaded = true;
         *kept = Some(reach.0.begin_cut(playing.cut.shadow_radius));
         effects.set_level_effects(playing.cut.enable_level_fbes);
-        // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's +0x28 from
-        // field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout (`CutscenePlayer::Update`, CALL 0x00461F60 at
-        // 0x007E429C).
+        // The cut's start of play sets the light-subset switch to its CutsceneLightOcclusion (0x007E4294, the player's
+        // +0x28 from field 5021, `CutscenePlayer::Load` 0x007E21DC) and changes the light layout
+        // (`CutscenePlayer::Update`, CALL 0x00461F60 at 0x007E429C).
         if let Some(lights) = lights.as_mut() {
             lights.scene.manager.begin_cut(playing.cut.light_occlusion);
         }
@@ -258,8 +259,9 @@ mod tests {
         world
     }
 
-    /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects' byte stored) and
-    /// the teardown (the override back, the byte a 1) as a cut starts and ends, each a light layout change (0x007E429C, 0x007E1759).
+    /// `CutscenePlayer::Load` (0x007E219C: the range squared into the override; 0x007E2117: the level frame effects'
+    /// byte stored) and the teardown (the override back, the byte a 1) as a cut starts and ends, each a light layout
+    /// change (0x007E429C, 0x007E1759).
     #[test]
     fn a_cuts_load_and_teardown_set_the_shadow_range_and_the_level_effects() {
         /// Fixture: a cut's CutsceneShadowRadius.
@@ -308,8 +310,9 @@ mod tests {
         assert!(seam::rules(app.world()).frame_effects().level_effects_on());
     }
 
-    /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog override a
-    /// SetFog put on the atmosphere is cleared (`SetFogOverride` with null, 0x005389B0), so the area's own fog shows again.
+    /// `ActionSetFog::Reset` (0x007CD3F0), run at the teardown by `Actor::Reset` (slot +0x8, 0x007D8A91): the fog
+    /// override a SetFog put on the atmosphere is cleared (`SetFogOverride` with null, 0x005389B0), so the area's own
+    /// fog shows again.
     #[test]
     fn set_fog_reset_clears_the_override_as_the_cut_is_let_go() {
         use crate::render::render_path::SetFogOverride;

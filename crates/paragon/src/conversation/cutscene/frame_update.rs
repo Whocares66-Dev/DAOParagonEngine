@@ -67,9 +67,10 @@ fn skip_with(
         return;
     }
     let pressed = if line { dialog } else { cut };
-    // A line's cut plays (state 3) from its start to the next line, holding its last frame: the conversation's Skip asks it
-    // for its next marker all that while, after the replies are offered too (0x0068DC9F). The remote control's skip (a given
-    // 0) is the key's; while the cut holds the replies any choice given skips, as there is none to choose.
+    // A line's cut plays (state 3) from its start to the next line, holding its last frame: the conversation's Skip
+    // asks it for its next marker all that while, after the replies are offered too (0x0068DC9F). The remote control's
+    // skip (a given 0) is the key's; while the cut holds the replies any choice given skips, as there is none to
+    // choose.
     let given = line
         && match f.input.0 {
             Some(0) => true,
@@ -83,9 +84,9 @@ fn skip_with(
         return;
     }
     let sought = match dialogue.as_mut().filter(|_| line) {
-        // `HandleMessage_SkipDialogMessage` 0x0068DC10 (core's `Playing::handle_message_skip_dialog_message`): ignored within
-        // the lockout, the cut never asked; a cut with no marker left has its player's +0x1B4 set (0x0068DCCE), the byte a
-        // script cutscene's skip to its end sets too.
+        // `HandleMessage_SkipDialogMessage` 0x0068DC10 (core's `Playing::handle_message_skip_dialog_message`): ignored
+        // within the lockout, the cut never asked; a cut with no marker left has its player's +0x1B4 set (0x0068DCCE),
+        // the byte a script cutscene's skip to its end sets too.
         Some(dialogue) => {
             use paragon_core::conversation::dialogue_mode::SkipDialog;
             let skip = dialogue.cut_skipped(world, &mut || playing.player.seek_to_next_skip_marker());
@@ -100,8 +101,8 @@ fn skip_with(
                 }
             }
         }
-        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): with no
-        // marker left it also sets the player's +0x1B4 and skips it to its end, over at its next update.
+        // A script cutscene's skip is `HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`):
+        // with no marker left it also sets the player's +0x1B4 and skips it to its end, over at its next update.
         None => playing.skip_cutscene(),
     };
     if sought {
@@ -112,11 +113,12 @@ fn skip_with(
     // No marker left: the music hands back to `main` (SeekToNextSkipMarker 0x007CF2E0), from either skip (0x0068DCA8,
     // 0x00691E23).
     world.write_message(crate::audio::music::MusicCommand::ReturnToMain);
-    // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`, above).
+    // A line's Skip with no marker left offers the replies and takes a first empty one (`Dialogue::cut_skipped`,
+    // above).
     if !line {
-        // A seek to a marker stops the cut's movie in its own step (`Playing::stop_movies`, ActionPlayMovie::Stop 0x007CE880);
-        // a skip to the end, the cut let go at once, stops it here.
-        // SeekToNextSkipMarker with none left, CALL 0x00691E23.
+        // A seek to a marker stops the cut's movie in its own step (`Playing::stop_movies`, ActionPlayMovie::Stop
+        // 0x007CE880); a skip to the end, the cut let go at once, stops it here. SeekToNextSkipMarker with none left,
+        // CALL 0x00691E23.
         world.resource_mut::<crate::ui::video::Movies>().skip_cut();
         // Ended, the cut is let go as at its last frame, its sounds stopped by the +0x1B4 the skip set (`release`).
         info!("cutscene {} skipped to its end", playing.name);
@@ -194,18 +196,19 @@ fn update_with(
     let Some(playing) = cutscenes.playing.as_mut() else {
         return;
     };
-    // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from its next
-    // update on the player answers false (state 7, 0x007E458F), which finishes a script's cutscene (`MarkFinished` 0x00691F40)
-    // and which the dialogue mode ignores (0x0068DF79). A skip to the end makes the next update answer false, with no step.
+    // A cut with a movie of its own plays the movie in its place with no step (state 2, 0x007E421A-0x007E427E); from
+    // its next update on the player answers false (state 7, 0x007E458F), which finishes a script's cutscene
+    // (`MarkFinished` 0x00691F40) and which the dialogue mode ignores (0x0068DF79). A skip to the end makes the next
+    // update answer false, with no step.
     let was_ended = playing.player.clock().has_ended();
     let update = playing.update(dt, seam::rules_mut(world));
     let over = match &update {
         PlayerUpdate::Step { step, over } => {
             if step.jumped {
                 // The clock jumped to a skip marker: every actor's `StopActions` ran and the speaking count (+0xE8) was
-                // cleared first (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with it:
-                // ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie (ActionPlayMovie::Stop
-                // 0x007CE880, `Playing::stop_movies`).
+                // cleared first (0x007E4306 not taken, 0x007E4337, 0x007E4377), cutting short a voice (its face with
+                // it: ActionSpeakLine::Stop 0x007CE660), a sound (ActionSound::Stop 0x007CD2D0) and a movie
+                // (ActionPlayMovie::Stop 0x007CE880, `Playing::stop_movies`).
                 world.write_message(crate::audio::Hush(if playing.line.is_some() {
                     crate::audio::VoiceSlot::Conversation
                 } else {
@@ -235,9 +238,9 @@ fn update_with(
         }
         return;
     }
-    // A movie action's Stop ran (0x007CE880: at its length, ActionPlayMovie::Update 0x007CE867, or by a seek's ResetActions):
-    // the player is stopped (its slot +0x18, 0x007CE8CF) before what the step started after it is queued, and the OnMovie
-    // ducking's stops go to the sounds.
+    // A movie action's Stop ran (0x007CE880: at its length, ActionPlayMovie::Update 0x007CE867, or by a seek's
+    // ResetActions): the player is stopped (its slot +0x18, 0x007CE8CF) before what the step started after it is
+    // queued, and the OnMovie ducking's stops go to the sounds.
     let movie_stopped = !playing.movie_stops.is_empty();
     if movie_stopped {
         let rules = seam::rules_mut(world);
@@ -378,8 +381,9 @@ fn update_with(
         }
     }
     // The face actions whose first run fell in this frame's runs (`ActionAnimateFace::Update` 0x007CE9A0, asked for by
-    // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays below:
-    // one that cannot play (no player or no animation, 0x007CEA1E and 0x007CEA3C) is asked again while its window holds.
+    // `start_actions`), by actor: the latest of each. Each is marked begun (+0x60, 0x007CEA3E) only once its face plays
+    // below: one that cannot play (no player or no animation, 0x007CEA1E and 0x007CEA3C) is asked again while its
+    // window holds.
     let mut faces_begun: Vec<(usize, usize, u32, f32, bool)> = Vec::new();
     for &(i, n) in &playing.face_requests {
         let x = &playing.cut.actors[i].actions[n];
@@ -413,7 +417,8 @@ fn update_with(
                 .entity(entity)
                 .try_insert(crate::render::lights::HeldSubset(held));
         }
-        // The room `Actor::UpdateRoom` (0x007D06C0) gave the model of a figure of the cut's own, which nothing else gives one.
+        // The room `Actor::UpdateRoom` (0x007D06C0) gave the model of a figure of the cut's own, which nothing else
+        // gives one.
         let own = acted.figure || acted.object.is_none();
         if let (Some(entity), Some(room), true) = (acted.entity, acted.room, own) {
             f.commands
@@ -422,16 +427,17 @@ fn update_with(
         }
     }
     let live: Vec<Vec<(usize, f32, f32)>> = (0..playing.actors.len()).map(|i| playing.weights(i)).collect();
-    // Whether the cut's clips' events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field 5012 as
-    // the reader takes it, on for any byte but 0 and where the file has none.
+    // Whether the cut's clips' events fire (the player's +0x11B, `CutscenePlayer::Load` 0x007E1910): the file's field
+    // 5012 as the reader takes it, on for any byte but 0 and where the file has none.
     let fires = playing.cut.clip_events;
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         let Some(entity) = acted.entity.filter(|_| acted.prepared) else {
             continue;
         };
         if sought {
-            // Inferred (#169): the seek's `ResetActions` (0x007D0B20) runs each action's slot 0xC, ActionPlayAnimation's
-            // unread; taken as starting its clips again, so that the jump's span fires none of their events.
+            // Inferred (#169): the seek's `ResetActions` (0x007D0B20) runs each action's slot 0xC,
+            // ActionPlayAnimation's unread; taken as starting its clips again, so that the jump's span fires none of
+            // their events.
             acted.heard.clear();
         }
         let Ok((mut at, player)) = f.actors.get_mut(entity) else {
@@ -471,8 +477,8 @@ fn update_with(
                 at.rotation = q.glam();
             }
         }
-        // A line's face the cut begins (ActionAnimateFace's first run, `Play(name, anim, 0, level, 0)` through the player's slot
-        // 6): `PlayAnimation` stops whatever face it had first, whose pose eases out under the new one.
+        // A line's face the cut begins (ActionAnimateFace's first run, `Play(name, anim, 0, level, 0)` through the
+        // player's slot 6): `PlayAnimation` stops whatever face it had first, whose pose eases out under the new one.
         if let Some(&(_, n, text, _, head_move)) = faces_begun.iter().find(|b| b.0 == i)
             && let Some(face) = crate::creature::face::named(&install, &format!("{text}_m"))
         {
@@ -486,15 +492,16 @@ fn update_with(
                 faces_played.push((i, n));
             }
         }
-        // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9) acts only
-        // in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with the +0x99 bit 4,
-        // set by none of the player's writers (the constructor, `Start`, `Skip`, `SetBlockingLoad`).
+        // A seek leaves the face where it is: the action's seek path (`SeekAnimation` 0x00850BB0, called at 0x007CEAA9)
+        // acts only in the player's state 5 (0x007CEA56), which `CutscenePlayer::Update` (0x007E3D30) enters only with
+        // the +0x99 bit 4, set by none of the player's writers (the constructor, `Start`, `Skip`, `SetBlockingLoad`).
         let Some(mut player) = player else { continue };
         if acted.clips.is_empty() && acted.pose.is_none() && acted.entering.is_none() && acted.transition.is_none() {
             continue;
         }
-        // The pose machinery takes what the weights leave, overlays not counted (+0x4E4, 0x007D62A3). Each clip is played at the
-        // weight Bevy takes for its list's (an override clip's share of the pose: `Sampling::layer_weight`).
+        // The pose machinery takes what the weights leave, overlays not counted (+0x4E4, 0x007D62A3). Each clip is
+        // played at the weight Bevy takes for its list's (an override clip's share of the pose:
+        // `Sampling::layer_weight`).
         let mut playing_now: Vec<(AnimationNodeIndex, f32, f32, f32)> = Vec::new();
         let mut total = 0.0;
         for &(n, weight, clip_time) in &live[i] {
@@ -505,9 +512,11 @@ fn update_with(
                 playing_now.push((clip.node, clip.sampling.layer_weight(weight), clip_time, clip.length));
             }
         }
-        // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450): the entering clip, the transition clip and
-        // the loop as core's step says ([`paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step`]); a clip of no weight is left unplayed. The loop's time
-        // goes to the creature's participant record (+0xC, 0x007D6601), where the next line's actor takes it up.
+        // `UpdateFollowerAniHack` (0x007D6140) for an actor with a pose (+0x450): the entering clip, the transition
+        // clip and the loop as core's step says
+        // ([`paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step`]); a clip of no weight is
+        // left unplayed. The loop's time goes to the creature's participant record (+0xC, 0x007D6601), where the next
+        // line's actor takes it up.
         if playing.cut.actors[i].pose.is_some() {
             let step = paragon_core::conversation::cutscene::follower_ani_hack::follower_pose_step(
                 playing.player.time(),
@@ -550,8 +559,8 @@ fn update_with(
             .collect();
         for node in stale {
             // A clip of the cut's no longer covering the time is removed (`RemoveAnimationsNotCovering` 0x007D6080 ->
-            // `RemoveAnimation` 0x007CE290): stopped through the creature's animation set ([`stop_clip`]); any other node
-            // the player has is only stopped.
+            // `RemoveAnimation` 0x007CE290): stopped through the creature's animation set ([`stop_clip`]); any other
+            // node the player has is only stopped.
             match acted.stop_names.get(&node) {
                 Some(name) => f.commands.queue(stop_clip(entity, name, node)),
                 None => {
@@ -594,15 +603,15 @@ fn update_with(
     }
 }
 
-/// A creature let go has its walker turned as it was left, and its animation back: a line cut's actor its pause; a creature
-/// released (a [`ReleasePlay`](paragon_core::conversation::scene_objects::ReleasePlay) told, each release made inside the
-/// call that let it go: a script cut's end, a conversation's participants) what its release asked ([`release_rows`]): its
-/// current row applied again at once
-/// (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0: `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set
-/// at once; looping, its last argument 1), then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
+/// A creature let go has its walker turned as it was left, and its animation back: a line cut's actor its pause; a
+/// creature released (a [`ReleasePlay`](paragon_core::conversation::scene_objects::ReleasePlay) told, each release made
+/// inside the call that let it go: a script cut's end, a conversation's participants) what its release asked
+/// ([`release_rows`]): its current row applied again at once (`AnimBase::ReapplyCurrentAnimation` 0x00A5FDA0:
+/// `SetCurrentAnimation(0, 1.0, 2.5, …)` then the row at -1.0, the weight set at once; looping, its last argument 1),
+/// then the row `ReplayEffectAnimation` (0x006964D0) asks, at once (-1.0).
 ///
-/// The system runs at the three places of the frame that make releases (the plugin's registrations), and each release is
-/// played once, at the first of them after it is made: the releases told are drained from their buffer, since a
+/// The system runs at the three places of the frame that make releases (the plugin's registrations), and each release
+/// is played once, at the first of them after it is made: the releases told are drained from their buffer, since a
 /// `MessageReader` at each place would have a cursor of its own and play each release at every place.
 pub(crate) fn settle(
     mut commands: Commands,
@@ -699,9 +708,9 @@ mod tests {
     use paragon_core::world::state::object::ObjectType;
     use paragon_formats::cutscene::{Actor, Cutscene};
 
-    /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the transition clip's
-    /// length is 0 until the actor's first update, so its end is no step time before it and start + length after. The
-    /// transition is the bind's (`UpdatePoseTransition` 0x007CE490): another pose before names it.
+    /// `Actor::UpdateFollowerAniHack` (0x007D6140, from `UpdateBetweenCategories` 0x007D8610 at 0x007D863B): the
+    /// transition clip's length is 0 until the actor's first update, so its end is no step time before it and start +
+    /// length after. The transition is the bind's (`UpdatePoseTransition` 0x007CE490): another pose before names it.
     #[test]
     fn update_follower_ani_hack_0x007d6140_sets_the_pose_length_the_step_times_use() {
         let actor = Actor {
@@ -732,8 +741,8 @@ mod tests {
         assert_eq!(after, [ACTION_START, ACTION_STOP, POSE_START + POSE_LENGTH, STEP_END]);
     }
 
-    /// A skip to a marker cuts short what plays (StopActions over every actor, 0x007E3D30): the voice (its face with it) and
-    /// the sounds, the clock jumped; past the last marker the cut ends instead.
+    /// A skip to a marker cuts short what plays (StopActions over every actor, 0x007E3D30): the voice (its face with
+    /// it) and the sounds, the clock jumped; past the last marker the cut ends instead.
     #[test]
     fn a_skip_to_a_marker_stops_the_voice_and_sounds() {
         /// Fixture: the skip marker's start.
@@ -771,8 +780,8 @@ mod tests {
         };
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
-        // The skip only sets the clock's target (SeekToNextSkipMarker 0x007CF2E0); the stops are the update that goes there
-        // (0x007E4306): not the first, which steps by none (0x007E43CC).
+        // The skip only sets the clock's target (SeekToNextSkipMarker 0x007CF2E0); the stops are the update that goes
+        // there (0x007E4306): not the first, which steps by none (0x007E43CC).
         assert_eq!(stops(&mut app), (vec![], 0));
         let mut cuts = app.world_mut().resource_mut::<Cutscenes>();
         let playing = cuts.playing.as_mut().unwrap();
@@ -783,8 +792,8 @@ mod tests {
         );
         assert!(playing.player.time() >= SEEK_MARKER && !playing.player.clock().has_ended());
         assert!(!playing.shows_continue(), "a seek leaves +0x1B4 clear");
-        // No marker left: the cut ends, and no stop of its own: its sounds are stopped as it is let go (each ActionSound's
-        // destructor, 0x007D91A0, by the player's +0x1B4, which the skip set at 0x00691E32).
+        // No marker left: the cut ends, and no stop of its own: its sounds are stopped as it is let go (each
+        // ActionSound's destructor, 0x007D91A0, by the player's +0x1B4, which the skip set at 0x00691E32).
         app.world_mut().resource_mut::<Cutscenes>().skip = true;
         app.update();
         let cuts = app.world().resource::<Cutscenes>();
@@ -807,9 +816,9 @@ mod tests {
         app
     }
 
-    /// 0x00691E32 then `CutscenePlayer::Skip` (0x00691E3F): a script cut with no marker skipped ends, and its +0x1B4 is set,
-    /// so the release stops its sounds and cancels its faces' fades (0x007D9209, 0x007D9944), where a script cut's byte is
-    /// otherwise clear; and the music hands back to `main`.
+    /// 0x00691E32 then `CutscenePlayer::Skip` (0x00691E3F): a script cut with no marker skipped ends, and its +0x1B4 is
+    /// set, so the release stops its sounds and cancels its faces' fades (0x007D9209, 0x007D9944), where a script cut's
+    /// byte is otherwise clear; and the music hands back to `main`.
     #[test]
     fn a_script_cut_skipped_to_its_end_stops_its_sounds_as_it_is_let_go() {
         let mut app = skipping(Some(cut_of(10.0, vec![])));
@@ -858,10 +867,10 @@ mod tests {
     #[derive(Resource, Default)]
     struct Speeds(Vec<f32>);
 
-    /// When a creature is released from a scene in a frame, the frame's first settle after the release shall give it back
-    /// its walker in that frame, and the release shall be carried out once: a later settle of the frame, or the next frame's,
-    /// finds nothing more of it. [`ReleaseLookAt` 0x007F2800, its clip played inside the call; `GameModeController::Update`
-    /// 0x00641F90 makes releases at three places of the frame]
+    /// When a creature is released from a scene in a frame, the frame's first settle after the release shall give it
+    /// back its walker in that frame, and the release shall be carried out once: a later settle of the frame, or the
+    /// next frame's, finds nothing more of it. [`ReleaseLookAt` 0x007F2800, its clip played inside the call;
+    /// `GameModeController::Update` 0x00641F90 makes releases at three places of the frame]
     #[test]
     fn a_release_is_settled_in_the_frame_it_is_made_and_once() {
         use crate::world::level::Walker;

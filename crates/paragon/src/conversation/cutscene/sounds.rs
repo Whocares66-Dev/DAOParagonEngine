@@ -44,16 +44,17 @@ pub(super) fn with_sounds(
 }
 
 /// The sound events an actor's clips passed in this update, as the cut's `ActionPlayAnimation::Update` (0x007DB400) has
-/// them heard: each clip's time set (`SetAnimationTime` 0x007CE1B0) fires the events between its last time and its new one
-/// into the animation manager's list, and the update then dispatches that list's sounds alone for a mapped creature
-/// (`DispatchMappedCreatureAnimationSounds` 0x007CE560 into `CCObject::DispatchAnimationEvents(soundOnly)` 0x0069A600, whose
-/// `CCCreature::OnAnimationEvent` 0x006C0BF0 plays `PlayAnimationEventSound` and returns: core's
-/// `cutscene::dispatch_mapped_sounds`). An update with no animation action live dispatches nothing, and the frame's events
-/// not taken are dropped (`ClientAIMaster::Update` 0x0064A2D0's `ClearEvents`). `mapped` is whether the actor drives an
-/// area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the cut's file sets it,
-/// field 5012 as paragon-formats reads it), `sounds` its clips' sound events, `playing` each clip set now: its node, its
-/// weight and its time within the clip; `heard` is updated to those times, a clip not set now dropped. A clip of no weight
-/// passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an entry with `currentWeight > 0`).
+/// them heard: each clip's time set (`SetAnimationTime` 0x007CE1B0) fires the events between its last time and its new
+/// one into the animation manager's list, and the update then dispatches that list's sounds alone for a mapped creature
+/// (`DispatchMappedCreatureAnimationSounds` 0x007CE560 into `CCObject::DispatchAnimationEvents(soundOnly)` 0x0069A600,
+/// whose `CCCreature::OnAnimationEvent` 0x006C0BF0 plays `PlayAnimationEventSound` and returns: core's
+/// `cutscene::dispatch_mapped_sounds`). An update with no animation action live dispatches nothing, and the frame's
+/// events not taken are dropped (`ClientAIMaster::Update` 0x0064A2D0's `ClearEvents`). `mapped` is whether the actor
+/// drives an area's creature, `fires` the player's +0x11B (`SetAnimationTime` 0x007CE1B0 passes it to the seek; the
+/// cut's file sets it, field 5012 as paragon-formats reads it), `sounds` its clips' sound events, `playing` each clip
+/// set now: its node, its weight and its time within the clip; `heard` is updated to those times, a clip not set now
+/// dropped. A clip of no weight passes its events unheard (`ModelAnimationTree::Seek` 0x00813B00 fires only for an entry
+/// with `currentWeight > 0`).
 pub(super) fn hear_clips(
     entity: Entity,
     mapped: bool,
@@ -88,10 +89,10 @@ mod tests {
 
     use super::*;
 
-    /// A cut's clip sounds are heard as `ActionPlayAnimation::Update` (0x007DB400) has them: only for an actor that drives an
-    /// area's creature (`DispatchMappedCreatureAnimationSounds` 0x007CE560), only from an update with an animation action live,
-    /// never on a clip's first update (`AddAnimation` 0x007CDF30 fires none; the later `SetAnimationTime` 0x007CE1B0 does), and
-    /// a clip not set in an update starts again.
+    /// A cut's clip sounds are heard as `ActionPlayAnimation::Update` (0x007DB400) has them: only for an actor that
+    /// drives an area's creature (`DispatchMappedCreatureAnimationSounds` 0x007CE560), only from an update with an
+    /// animation action live, never on a clip's first update (`AddAnimation` 0x007CDF30 fires none; the later
+    /// `SetAnimationTime` 0x007CE1B0 does), and a clip not set in an update starts again.
     #[test]
     fn a_mapped_creatures_clips_sound_from_their_second_update_while_an_animation_plays() {
         use crate::audio::creature_sound::ClipSounds;
@@ -151,9 +152,9 @@ mod tests {
     }
 
     /// `CutscenePlayer::Load` (0x007E1910) stores the cut's field 5012 in the player's +0x11B (0x007E20E1), which
-    /// `SetAnimationTime` (0x007CE1B0) passes to the seek: a cut whose file writes 0 there has a mapped creature's clip pass
-    /// its events unheard, its time still moved on; one without the field (the reader's flag set, as the blank cut has it)
-    /// hears them.
+    /// `SetAnimationTime` (0x007CE1B0) passes to the seek: a cut whose file writes 0 there has a mapped creature's clip
+    /// pass its events unheard, its time still moved on; one without the field (the reader's flag set, as the blank cut
+    /// has it) hears them.
     #[test]
     fn load_0x007e1910_a_cut_whose_file_stops_clip_events_hears_none() {
         use crate::audio::creature_sound::ClipSounds;

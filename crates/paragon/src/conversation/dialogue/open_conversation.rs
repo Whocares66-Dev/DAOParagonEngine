@@ -1,5 +1,5 @@
-//! The dialogue mode as the app holds it: core's mode (`paragon_core::conversation::dialogue_mode::DialogueMode`), and the
-//! install's own reading of its file, whose lines' cuts and pictures the cutscene and the movie read.
+//! The dialogue mode as the app holds it: core's mode (`paragon_core::conversation::dialogue_mode::DialogueMode`), and
+//! the install's own reading of its file, whose lines' cuts and pictures the cutscene and the movie read.
 
 use crate::conversation::dialogue::StartConversation;
 use crate::conversation::dialogue::rules_host::{InstallFiles, Installed, talk};
@@ -54,7 +54,8 @@ impl Dialogue {
     }
 
     /// Ends the conversation playing without its end (an area transition takes the party away, a load or the start menu
-    /// replaces the world): its participants given back, the mode left, no end action run (core's `DialogueMode::stop`).
+    /// replaces the world): its participants given back, the mode left, no end action run (core's
+    /// `DialogueMode::stop`).
     pub fn stop(&mut self, world: &mut World) {
         if !self.mode.holds_conversation() {
             return;
@@ -170,8 +171,8 @@ impl Dialogue {
             .map_or_else(Vec::new, |c| c.participants().bound_ids())
     }
 
-    /// `Conversation::MakeLineCutscene`'s release for a line's cut that was built (0x007F0960); no one where no conversation
-    /// plays.
+    /// `Conversation::MakeLineCutscene`'s release for a line's cut that was built (0x007F0960); no one where no
+    /// conversation plays.
     pub fn make_line_cutscene(&mut self, stage_at_current_location: bool, speaker: u32) -> Vec<Released> {
         self.mode
             .conversation_mut()
@@ -201,9 +202,10 @@ impl Dialogue {
         self.mode.sets_look_ats()
     }
 
-    /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with their
-    /// icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that does not wait
-    /// on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses 0x00690B70 clears +0x1B4).
+    /// What the conversation movie shows (`gui::tree::ConversationView`): the NPC line's text, the replies offered with
+    /// their icons once they are offered (not while the line's cut holds them back). `cut_runs_on` is a line cut that
+    /// does not wait on its voice (PlayUntilVo 0): it takes away an empty reply's "(Continue.)" (ShowResponses
+    /// 0x00690B70 clears +0x1B4).
     #[cfg(feature = "gui")]
     pub fn shown(
         &self,
@@ -281,21 +283,21 @@ impl Dialogue {
     }
 }
 
-/// Whether a line's cut holds the replies back (cutscene.rs): until its timer, the line's cut's run time less 0.3 s, or until
-/// it is skipped past its last marker (0x0068DC10).
+/// Whether a line's cut holds the replies back (cutscene.rs): until its timer, the line's cut's run time less 0.3 s, or
+/// until it is skipped past its last marker (0x0068DC10).
 #[derive(Resource, Default)]
 pub struct RepliesHeld(pub bool);
 
-/// A line the next conversation opened opens at, its conditions not asked (the remote control's `talk` with a `line`: for
-/// trying a line deep in a conversation, a line's cut).
+/// A line the next conversation opened opens at, its conditions not asked (the remote control's `talk` with a `line`:
+/// for trying a line deep in a conversation, a line's cut).
 #[derive(Resource, Default)]
 pub struct OpenAt(pub Option<u32>);
 
 /// The conversations asked and not yet started (waiting on the game-mode controller's stack with the cuts', DAOLib
-/// CUTSCENES.md "Who takes it"), let go with the world they were asked in (a load, the start menu: #245), or a request asked
-/// in the world left (Jowan's wake-up, asked in the mage origin's tower while the opening cutscene played) is taken in the
-/// world loaded, its owner's id another object's there. That the engine's load drops the controller's waiting requests is
-/// inferred (#169): a request's owner is an object of the module the load replaces.
+/// CUTSCENES.md "Who takes it"), let go with the world they were asked in (a load, the start menu: #245), or a request
+/// asked in the world left (Jowan's wake-up, asked in the mage origin's tower while the opening cutscene played) is
+/// taken in the world loaded, its owner's id another object's there. That the engine's load drops the controller's
+/// waiting requests is inferred (#169): a request's owner is an object of the module the load replaces.
 pub fn let_go_requests(world: &mut World) {
     seam::rules_mut(world).drop_conversations();
     world.resource_mut::<Messages<StartConversation>>().clear();

@@ -8,18 +8,20 @@ use bevy::ecs::system::SystemState;
 use bevy::prelude::*;
 use paragon_core::conversation as rules;
 
-/// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0, `paragon_core::game_modes::staging::entry_steps`):
-/// the creature's movement controller and its animation.
+/// A step of the dialogue mode's entry the world cannot take itself (`BeginConversation` 0x006913E0,
+/// `paragon_core::game_modes::staging::entry_steps`): the creature's movement controller and its animation.
 #[derive(Message)]
 pub(super) struct EntryAct {
     pub(super) object: u32,
     pub(super) step: paragon_core::game_modes::staging::EntryStep,
 }
 
-/// The entry's steps done, in the order they came: the controlled creature's controller to state 0 (`MovementController::SetState(0)`
-/// 0x00A63800, whose animation controller plays its own stop, `Walker::drop_walk`), the owner idle at once (`MovementController::
-/// HardStop` 0x00A63AF0, [`hard_stop`](crate::scripting::performer::hard_stop), which also cuts the clips), the owner in its pause with the weight jumping (blend -1.0), then turned on its feet toward the
-/// partner (`SetDesiredFacing` 0x00A638B0: the standing turn, no snap, walk.rs plays it).
+/// The entry's steps done, in the order they came: the controlled creature's controller to state 0
+/// (`MovementController::SetState(0)` 0x00A63800, whose animation controller plays its own stop, `Walker::drop_walk`),
+/// the owner idle at once (`MovementController:: HardStop` 0x00A63AF0,
+/// [`hard_stop`](crate::scripting::performer::hard_stop), which also cuts the clips), the owner in its pause with the
+/// weight jumping (blend -1.0), then turned on its feet toward the partner (`SetDesiredFacing` 0x00A638B0: the standing
+/// turn, no snap, walk.rs plays it).
 pub(super) fn entry_acts(
     mut commands: Commands,
     mut acts: MessageReader<EntryAct>,
@@ -47,8 +49,9 @@ pub(super) fn entry_acts(
                 };
                 match act.step {
                     EntryStep::Face(way) => walker.turning = Some(way),
-                    // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target and speed
-                    // zeroed, and the animation controller told, which plays its own stop; no clip is cut (`Walker::drop_walk`).
+                    // `MovementController::SetState(0)` alone (0x006913E0, step 5): the controller idle with its target
+                    // and speed zeroed, and the animation controller told, which plays its own stop; no clip is cut
+                    // (`Walker::drop_walk`).
                     EntryStep::StopControlled => {
                         crate::scripting::performer::stops::state_zero(&mut walker);
                     }
@@ -61,10 +64,10 @@ pub(super) fn entry_acts(
     }
 }
 
-/// The dialogue mode's entry: the conversations asked for this frame filed with the game mode controller (`SetGameMode(4,
-/// 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for the controller's
-/// next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under mode 4:
-/// [`crate::conversation::mode_host::ModeHost`]). Exclusive: the asks are core's over the whole world.
+/// The dialogue mode's entry: the conversations asked for this frame filed with the game mode controller
+/// (`SetGameMode(4, 1, data)`, `World::ask_conversation`), a script's slideshow with them (`World::ask_slideshow`), for
+/// the controller's next update to take (`AcceptData` 0x0068FDA0 and `Enter` 0x0068FE40, the start line played under
+/// mode 4: [`crate::conversation::mode_host::ModeHost`]). Exclusive: the asks are core's over the whole world.
 pub(super) fn start(world: &mut World, starts: &mut SystemState<MessageReader<'static, 'static, StartConversation>>) {
     if !talk_parts(world) {
         return;
@@ -90,8 +93,9 @@ pub(super) fn start(world: &mut World, starts: &mut SystemState<MessageReader<'s
 }
 
 /// The steps of `BeginConversation` (0x006913E0) that move creatures, which the switch's enter has just made
-/// (`GameModeDialog::Enter` 0x0068FE40, inside `SwitchMode` at 0x00641F9A), passed on in the same frame, before the client
-/// pass moves anyone (`ClientAIMaster::Update` at 0x00641FC0): the owner's `HardStop` and turn come before its walker steps.
+/// (`GameModeDialog::Enter` 0x0068FE40, inside `SwitchMode` at 0x00641F9A), passed on in the same frame, before the
+/// client pass moves anyone (`ClientAIMaster::Update` at 0x00641FC0): the owner's `HardStop` and turn come before its
+/// walker steps.
 pub(super) fn pass_on_entry_acts(mut dialogue: ResMut<Dialogue>, mut entry: MessageWriter<EntryAct>) {
     for (object, step) in dialogue.mode.take_entry_acts() {
         entry.write(EntryAct { object, step });
@@ -183,8 +187,8 @@ mod tests {
     #[cfg(feature = "gui")]
     use crate::conversation::dialogue::talks::Talks;
 
-    /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon 3,
-    /// toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
+    /// #355: a reply's text as AddResponse (0x00690810) gives it, against the install's tables: a Persuade reply (icon
+    /// 3, toolset_dlgicons) prefixed "(Persuade) ", an empty one "(Continue.)" after a line with no voice in game, else
     /// nothing, its icon 0 either way.
     #[cfg(feature = "gui")]
     #[test]
@@ -205,9 +209,10 @@ mod tests {
         assert_eq!(talks.reply(empty_text, empty_icon, false), (String::new(), 0));
     }
 
-    /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`, which leaves the
-    /// stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which zeroes the movement tree's weights
-    /// (`ZeroTreeWeights` 0x00A69CF0) and leaves the stop row named (+0x60) as `SetState` does.
+    /// #6 (`BeginConversation` 0x006913E0): the controlled creature's entry step is `MovementController::SetState(0)`,
+    /// which leaves the stop clip to the animation controller; the owner's is a `HardStop` (0x00A63AF0), which zeroes
+    /// the movement tree's weights (`ZeroTreeWeights` 0x00A69CF0) and leaves the stop row named (+0x60) as `SetState`
+    /// does.
     #[test]
     fn the_controlled_creature_is_set_to_state_zero_and_the_owner_hard_stopped() {
         use crate::scripting::performer::{Performer, play_rows::PlayRowNow};

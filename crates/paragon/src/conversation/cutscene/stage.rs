@@ -39,8 +39,8 @@ fn place_tag(x: &Action) -> &str {
     }
 }
 
-/// What a stage camera's look-at reads of the cut (`ActionJumpToCamera::PlaceStageCamera` 0x007DEAF0): the stage, the cut's actors
-/// in the player's list order (+0x1CC, [`Playing::step_order`]), their heights by actor, and the ground.
+/// What a stage camera's look-at reads of the cut (`ActionJumpToCamera::PlaceStageCamera` 0x007DEAF0): the stage, the
+/// cut's actors in the player's list order (+0x1CC, [`Playing::step_order`]), their heights by actor, and the ground.
 pub(super) struct StageView<'a> {
     pub(super) stage: (Vec3, Quat),
     pub(super) file: Option<&'a Stage>,
@@ -51,9 +51,10 @@ pub(super) struct StageView<'a> {
 }
 
 impl StageView<'_> {
-    /// Over the actors in the player's list order, core's port of `CutscenePlayer::FindActorJumpedToPlaceAt` (0x007D0360,
-    /// [`paragon_core::conversation::cutscene::actor_list::find_actor_jumped_to_place_at`]): the actor with a JumpToPlace (25) action of this tag begun by `time` that
-    /// stops the latest. This only gathers the stage's actors for it.
+    /// Over the actors in the player's list order, core's port of `CutscenePlayer::FindActorJumpedToPlaceAt`
+    /// (0x007D0360, [`paragon_core::conversation::cutscene::actor_list::find_actor_jumped_to_place_at`]): the actor
+    /// with a JumpToPlace (25) action of this tag begun by `time` that stops the latest. This only gathers the stage's
+    /// actors for it.
     fn jumped_to(&self, tag: &str, time: f32) -> Option<usize> {
         // `ApplyLookAtHeight` takes each place's actor so (the call at 0x007DE095).
         let jumps: Vec<Vec<(&str, f32, f32)>> = self
@@ -72,9 +73,10 @@ impl StageView<'_> {
             .map(|k| self.order[k])
     }
 
-    /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and place
-    /// (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is at its origin
-    /// (the out vector is zeroed first). The sum is core's [`paragon_core::conversation::cutscene::actor::set_stage_place`], as `ApplyLookAtPitch` makes it
+    /// `Actor::GetStagePlacePosition` (0x007D3600) of a tag in the world: the stage's place put by the stage's turn and
+    /// place (`RotateVector` of the stage's orientation, plus its position: 0x007DC8B4..); a place the stage lacks is
+    /// at its origin (the out vector is zeroed first). The sum is core's
+    /// [`paragon_core::conversation::cutscene::actor::set_stage_place`], as `ApplyLookAtPitch` makes it
     /// (0x007DE2E3..0x007DE329).
     fn get_stage_place_position(&self, tag: &str) -> paragon_core::math::Vec3 {
         paragon_core::conversation::cutscene::actor::set_stage_place(
@@ -91,7 +93,8 @@ impl StageView<'_> {
             .map_or(Vec3::ZERO, |p| Vec3::from_array(p.position))
     }
 
-    /// `Action::GetGroundDelta` (0x007DC890), core's [`step::get_ground_delta`] over the area's ground (none meets nothing).
+    /// `Action::GetGroundDelta` (0x007DC890), core's [`step::get_ground_delta`] over the area's ground (none meets
+    /// nothing).
     fn get_ground_delta(&self, tag: &str) -> f32 {
         let stage = (self.stage.0.core(), self.stage.1.core());
         step::get_ground_delta(self.stage_local_place(tag).core(), stage, |p, range| {
@@ -99,12 +102,15 @@ impl StageView<'_> {
         })
     }
 
-    /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at 0x007DEC25): type 2 pitches toward the place it looks at
-    /// (`ApplyLookAtPitch` 0x007DE220, [`paragon_core::conversation::cutscene::actions::apply_look_at_pitch`], with LookingFrom as A and LookingAt as B, 0x007DEAF0's two
-    /// strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060, [`paragon_core::conversation::cutscene::actions::apply_look_at_height`], an actor's height less 1.75 at 0x007DE0BE: the primary place, then
-    /// each secondary, the text cut at spaces ([`paragon_core::conversation::cutscene::actions::look_at_seconds`])), anything
-    /// else nothing. `time` is the action's start (+0x4), at which the actors are looked for. The pose is what the stage put:
-    /// its position and orientation.
+    /// `PlaceStageCamera`'s follow-up for the camera's LookingAtType (0x007DEC12; `ApplyLookAtPitch`'s call at
+    /// 0x007DEC25): type 2 pitches toward the place it looks at (`ApplyLookAtPitch` 0x007DE220,
+    /// [`paragon_core::conversation::cutscene::actions::apply_look_at_pitch`], with LookingFrom as A and LookingAt as
+    /// B, 0x007DEAF0's two strings), type 1 and 3 lift its height (`ApplyLookAtHeight` 0x007DE060,
+    /// [`paragon_core::conversation::cutscene::actions::apply_look_at_height`], an actor's height less 1.75 at
+    /// 0x007DE0BE: the primary place, then each secondary, the text cut at spaces
+    /// ([`paragon_core::conversation::cutscene::actions::look_at_seconds`])), anything else nothing. `time` is the
+    /// action's start (+0x4), at which the actors are looked for. The pose is what the stage put: its position and
+    /// orientation.
     pub(super) fn place_stage_camera(
         &self,
         camera: &paragon_formats::stage::Camera,
@@ -167,15 +173,16 @@ impl StageView<'_> {
 /// ConversationStageName (exact name) nearest the hero, its heading's yaw alone (0x007D2AA0); else none.
 /// An empty ConversationStageName is none either way.
 ///
-/// A stage the area does not have is none as well, and `None` is the exe's false: 0x007D2AA0 (ID 20798) returns 0 before it sets the stage, which
-/// keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898 (0x0068E584) does not test
-/// the result and plays the cut all the same, so its actors and camera are put in the world's own frame (DAOLib
-/// dev/CUTSCENES.md, "The stage"). The exterior's `pre210_flemeth` opened inside Flemeth's hut is such a cut: its
-/// stage `pre210st_flemeth` is the exterior's, and the scene plays at the world's origin, some 58 m from the hut's
-/// level, in the cleared black frame (#199). Checked in the running game (#292): Wynne's `1p_200_noparty_wynne` lines 259
-/// to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the black frame and end with the party
-/// at the origin (room -3) there too; the stage is the party camp's (`cam100ar_camp_plains`' StageList), and the line is
-/// reached only while the camp's flag is set, which the hero's leaving the camp clears (`paragon_core::scripting::events::controlled_exits_area`).
+/// A stage the area does not have is none as well, and `None` is the exe's false: 0x007D2AA0 (ID 20798) returns 0
+/// before it sets the stage, which keeps the player's constructor's identity (0x007E27A7), and its caller in ID 13898
+/// (0x0068E584) does not test the result and plays the cut all the same, so its actors and camera are put in the
+/// world's own frame (DAOLib dev/CUTSCENES.md, "The stage"). The exterior's `pre210_flemeth` opened inside Flemeth's
+/// hut is such a cut: its stage `pre210st_flemeth` is the exterior's, and the scene plays at the world's origin, some
+/// 58 m from the hut's level, in the cleared black frame (#199). Checked in the running game (#292): Wynne's
+/// `1p_200_noparty_wynne` lines 259 to 265, forced in the Brecilian forest with the party-at-camp flag set, play in the
+/// black frame and end with the party at the origin (room -3) there too; the stage is the party camp's
+/// (`cam100ar_camp_plains`' StageList), and the line is reached only while the camp's flag is set, which the hero's
+/// leaving the camp clears (`paragon_core::scripting::events::controlled_exits_area`).
 ///
 /// `stage_res_ref` is the cut's own CutsceneStageResRef (5017), `stage_name` the line's ConversationStageName and
 /// `at_speaker` its ConversationStageAtCurrentLocation. A cut that names no stage of its own is never staged
@@ -183,9 +190,9 @@ impl StageView<'_> {
 /// origin's `jowan_attacks`, the Landsmeet's `den600cs_loghain_execution`, the Proving's `bdc140cs_everd_victory`), and
 /// those play in the world's frame their tracks were made in.
 ///
-/// `CutscenePlayer::SetStageByTag` (0x007D2AA0): `None` is its false, after which the cut's stage resource (.stg) is not bound
-/// (the find of the type 3 resource, 0x007D2C16, and the store to +0xC0 are on the success path alone, 0x007D2BBC) and the cut's places and
-/// cameras have no file to resolve against.
+/// `CutscenePlayer::SetStageByTag` (0x007D2AA0): `None` is its false, after which the cut's stage resource (.stg) is
+/// not bound (the find of the type 3 resource, 0x007D2C16, and the store to +0xC0 are on the success path alone,
+/// 0x007D2BBC) and the cut's places and cameras have no file to resolve against.
 pub(super) fn set_stage_by_tag(
     stage_res_ref: &str,
     stage_name: &str,
@@ -194,7 +201,8 @@ pub(super) fn set_stage_by_tag(
     hero: Vec3,
     speaker: Option<Vec3>,
 ) -> Option<(Vec3, Quat)> {
-    // The area's StageList as `ReadAreaFields` keeps it: each entry's facing is its orientation's `GetYAxis` (0x00682A70).
+    // The area's StageList as `ReadAreaFields` keeps it: each entry's facing is its orientation's `GetYAxis`
+    // (0x00682A70).
     let entries: Vec<paragon_core::game_modes::staging::StageEntry> = area
         .map(|a| {
             a.stages
@@ -221,11 +229,13 @@ pub(super) fn set_stage_by_tag(
     stage.map(|(at, turn)| (at.glam(), Quat::from_xyzw(turn.x, turn.y, turn.z, turn.w)))
 }
 
-/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the henchman's actor is first
-/// bound), whole, as core's [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions after the first removed, the
-/// cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the head-tracking actions aimed at
-/// [`paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET`] (0x007DF2B1) removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor.
-/// A head tracking's target is the exe's signed id in the file's reading, so the rule works on the actions themselves.
+/// `CutscenePlayer::ApplyHenchmanActions` (0x007DF120, called from `BindObjectToActor` at 0x007E31CF when the
+/// henchman's actor is first bound), whole, as core's
+/// [`paragon_core::conversation::cutscene::actor_list::apply_henchman_actions`]: the henchman actor's animation actions
+/// after the first removed, the cut's own henchman list (CutsceneHenchmanActions, +0x230) added to it, and the
+/// head-tracking actions aimed at [`paragon_core::conversation::cutscene::actor_list::HENCHMAN_TARGET`] (0x007DF2B1)
+/// removed from the henchman's list and aimed at its id (`Actor+0x1C`) on every other actor. A head tracking's target
+/// is the exe's signed id in the file's reading, so the rule works on the actions themselves.
 pub(super) fn apply_henchman_actions(cut: &mut Cutscene, henchman: usize) {
     let id = i32::try_from(cut.actors[henchman].id).unwrap_or(-1);
     let mut lists: Vec<Vec<Action>> = cut.actors.iter_mut().map(|a| std::mem::take(&mut a.actions)).collect();
@@ -265,9 +275,10 @@ mod tests {
         }
     }
 
-    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go (0x007DF193), the
-    /// cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from
-    /// the henchman's list and aimed at its id on the others (0x007DF2BB).
+    /// `CutscenePlayer::ApplyHenchmanActions` 0x007DF120 on a cut's actors: the henchman's later animations go
+    /// (0x007DF193), the cut's own list is added (`Actor::AddAction`), and the head-tracking aimed at
+    /// [`HENCHMAN_TARGET`] (0x007DF2B1) is dropped from the henchman's list and aimed at its id on the others
+    /// (0x007DF2BB).
     #[test]
     fn apply_henchman_actions_changes_the_henchman_and_the_head_tracking() {
         /// Fixture: the henchman actor's id.
@@ -308,8 +319,8 @@ mod tests {
         };
         apply_henchman_actions(&mut cut, 0);
         let own = &cut.actors[0].actions;
-        // The first animation stays, the second goes, the template's animation is added after them, and its head-tracking action aimed
-        // at the henchman target is removed with the other (the walk follows the adding).
+        // The first animation stays, the second goes, the template's animation is added after them, and its
+        // head-tracking action aimed at the henchman target is removed with the other (the walk follows the adding).
         assert_eq!(
             own.iter().map(|x| (x.kind.number(), x.start)).collect::<Vec<_>>(),
             [(ANIMATION, FIRST), (HEADTRACKING, 0.0), (ANIMATION, TEMPLATE)]
@@ -365,8 +376,8 @@ mod tests {
     }
 
     /// The default camera of the place a StageCameraDefault JumpToCamera's tag names, as `Stage::GetPlaceDefaultCamera`
-    /// (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0): a row a rule, the stage's places as (tag, default
-    /// camera), the tag asked and the camera given.
+    /// (0x007D1E10) gives it through `Stage::FindPlaceByTag` (0x007D19A0): a row a rule, the stage's places as (tag,
+    /// default camera), the tag asked and the camera given.
     #[test]
     fn get_place_default_camera_by_its_rules() {
         type Row = (
@@ -420,8 +431,9 @@ mod tests {
         }
     }
 
-    /// `CutscenePlayer::SetStageByTag` (0x007D2AA0) answers false, and so binds no stage resource (0x007D2BBC), for an empty tag
-    /// (0x007D2AED), a missing speaker with StageAtCurrentLocation (0x007D2B43) and an area with no entry of the name (0x007D2B90).
+    /// `CutscenePlayer::SetStageByTag` (0x007D2AA0) answers false, and so binds no stage resource (0x007D2BBC), for an
+    /// empty tag (0x007D2AED), a missing speaker with StageAtCurrentLocation (0x007D2B43) and an area with no entry of
+    /// the name (0x007D2B90).
     #[test]
     fn set_stage_by_tag_fails_for_an_empty_tag_a_missing_speaker_and_an_unknown_stage() {
         assert!(set_stage_by_tag("st.stg", "", false, None, Vec3::ZERO, Some(Vec3::X)).is_none());
@@ -463,8 +475,8 @@ mod tests {
         let (at, turn) =
             set_stage_by_tag("st.stg", "st", true, None, hero, Some(Vec3::ZERO)).expect("the second speaker");
         assert_eq!(at, Vec3::ZERO);
-        // Facing straight from the second speaker to the hero (+Y): the identity, nothing of the first speaker's heading.
-        // By component, not `angle_between`, whose arccosine near a dot of 1 is coarser than this bound.
+        // Facing straight from the second speaker to the hero (+Y): the identity, nothing of the first speaker's
+        // heading. By component, not `angle_between`, whose arccosine near a dot of 1 is coarser than this bound.
         assert!(
             turn.abs_diff_eq(Quat::IDENTITY, 1e-5) || turn.abs_diff_eq(-Quat::IDENTITY, 1e-5),
             "{turn:?}"
@@ -498,8 +510,9 @@ mod tests {
             looking_at_type: kind,
             ..stage_camera("cam")
         };
-        // SnapToWalkmesh's z (0x007DA4F0: TraceGroundHeight's highest accepted hit, 0x007D8EB0), 0 where it meets nothing: what
-        // GetGroundDelta (0x007DC890) lifts by. The old oracle, GroundHeight (0x00685430), is another query.
+        // SnapToWalkmesh's z (0x007DA4F0: TraceGroundHeight's highest accepted hit, 0x007D8EB0), 0 where it meets
+        // nothing: what GetGroundDelta (0x007DC890) lifts by. The old oracle, GroundHeight (0x00685430), is another
+        // query.
         let under = |x: f32| {
             snap_to_walkmesh(Vec3::new(648.0 + x, 278.0, 0.0), |p, range| {
                 ground.trace_ground_height(p, range)

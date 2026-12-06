@@ -32,9 +32,9 @@ pub(super) fn read_cut(install: &daolib_sys::Index, stem: &str) -> Result<Cutsce
     Cutscene::parse(&bytes?).map_err(|e| e.to_string())
 }
 
-/// The cut a conversation's line holds in its own file (`Conversation::GetLineCut` 0x007EFCC0 of the line of that index,
-/// `Conversation::GetLine` 0x0068D840), read as a `.cut`'s top struct is, from the conversation's bytes; an error for a
-/// file that is no GFF4 and for a line that holds no `CUT`.
+/// The cut a conversation's line holds in its own file (`Conversation::GetLineCut` 0x007EFCC0 of the line of that
+/// index, `Conversation::GetLine` 0x0068D840), read as a `.cut`'s top struct is, from the conversation's bytes; an
+/// error for a file that is no GFF4 and for a line that holds no `CUT`.
 pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, String> {
     let file = paragon_formats::gff4::File::parse(conversation).map_err(|e| e.to_string())?;
     usize::try_from(line)
@@ -44,15 +44,15 @@ pub(super) fn read_line_cut(conversation: &[u8], line: u32) -> Result<Cutscene, 
 }
 
 /// A script's LoadCutscene asks (`World::ask_cutscene`): the player is built before the mode is requested
-/// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current, asks for
-/// none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5 (`World::load_cutscene`), taken by
-/// the controller's next update, or on the stack behind the mode playing.
+/// (`GameModeCutsceneData::Create` 0x00692150), so a cut that fails to load, or needs an area when none is current,
+/// asks for none and nothing happens (no event 60, #367 review 3.4); one that loads asks for mode 5
+/// (`World::load_cutscene`), taken by the controller's next update, or on the stack behind the mode playing.
 pub(crate) fn take_asked(world: &mut paragon_core::world::World, install: &daolib_sys::Index, area_shown: bool) {
     for (name, pairs) in std::mem::take(world.cutscenes_asked_mut()) {
         let stem = name.strip_suffix(".cut").unwrap_or(&name);
         let bytes = install.read(&format!("{stem}.cut")).ok();
-        // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot read
-        // loads nothing.
+        // `Load` reads the file's area-required byte (field 5019, 1 where unwritten); a file Paragon's reader cannot
+        // read loads nothing.
         let parsed = bytes.as_deref().map(Cutscene::parse);
         let area_required = || {
             parsed
@@ -121,8 +121,8 @@ fn load_with(
         return;
     };
     let stem = request.name.strip_suffix(".cut").unwrap_or(&request.name).to_owned();
-    // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing here:
-    // the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
+    // A line's cut still held by a conversation that has just ended is let go first. A script's cut is never playing
+    // here: the take hands a cut over only once the one playing has finished (`World::takes_request_now`).
     if let Some(old) = cutscenes.playing.take() {
         release(later, old, seam::rules_mut(world), None, None);
     }
@@ -146,10 +146,10 @@ fn load_with(
             &cut.end_script
         }
     );
-    // `GameModeCutscene::Enter` (0x00692980) stops the controlled creature's movement controller (`MovementController::HardStop`
-    // 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero walking when the cut began stands
-    // through it. HardStop stops the controller alone: its move command stays current (the world held through the cut,
-    // its sub-action next runs at the creature's first update after it).
+    // `GameModeCutscene::Enter` (0x00692980) stops the controlled creature's movement controller
+    // (`MovementController::HardStop` 0x00A63AF0 on its +0xA30) before the player starts and binds its actors: a hero
+    // walking when the cut began stands through it. HardStop stops the controller alone: its move command stays current
+    // (the world held through the cut, its sub-action next runs at the creature's first update after it).
     let hero = paragon_core::game::party::selection::controlled(seam::rules(world).party_state());
     let drawn = {
         let Ok(mut f) = frame.get_mut(world) else {
@@ -163,8 +163,9 @@ fn load_with(
         f.drawings.places()
     };
     let mut playing = Playing::new(stem.clone(), cut, (Vec3::ZERO, Quat::IDENTITY), None);
-    // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL at
-    // 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and 0x007E2A70).
+    // LoadCutscene's pairs, each bound to the actor named by its tag (`BindObjectIdToActorByTag` 0x007E3390, the CALL
+    // at 0x0066D4CC) once the player is built; a script's cut has no owner (-1, the constructors 0x007E26E0 and
+    // 0x007E2A70).
     let names: Vec<&str> = playing.cut.actors.iter().map(|a| a.name.as_str()).collect();
     let mut paired = vec![rules::player::Paired::default(); names.len()];
     for (tag, object) in &request.pairs {
@@ -180,9 +181,9 @@ fn load_with(
 }
 
 /// A script's cut at its end (`GameModeCutscene::Update` 0x00692C60 answering false): the mode marked finished
-/// (`MarkFinished` 0x00691F40) and the player held in `finished` until the controller's next update leaves the mode, whose
-/// leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there is no
-/// leave to come, and the cut is ended now.
+/// (`MarkFinished` 0x00691F40) and the player held in `finished` until the controller's next update leaves the mode,
+/// whose leave runs [`CutsceneEnd`] ([`crate::conversation::mode_host::ModeHost`]). Where the mode is no longer 5 there
+/// is no leave to come, and the cut is ended now.
 pub(super) fn finish(
     queue: &mut CommandQueue,
     playing: Playing,
@@ -321,9 +322,9 @@ pub(super) fn prepare(
     }
     for (i, acted) in playing.actors.iter_mut().enumerate() {
         if acted.prepared {
-            // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the figure is
-            // drawn again): an actor that has lost the mark is prepared again, its old nodes naming other clips on a new graph
-            // (a seek past their ends panicked bevy_animation's event step).
+            // Its clips are nodes of the graph they were added to (`CutPrepared`, which goes with that graph when the
+            // figure is drawn again): an actor that has lost the mark is prepared again, its old nodes naming other
+            // clips on a new graph (a seek past their ends panicked bevy_animation's event step).
             let lost = acted.on_graph && acted.entity.and_then(|e| actors.get(e).ok()).is_some_and(|a| !a.7);
             if !lost {
                 continue;
@@ -379,8 +380,8 @@ pub(super) fn prepare(
             }),
         );
         if applied.is_some() && !acted.state.pose.stripped {
-            // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition` (0x007E3CF4):
-            // the transition is made again from the record as the bind found it, with +0x4DF set.
+            // `ApplyFollowerAniHack` (0x007E33C0, at 0x007E3CED) runs before the bind's `UpdatePoseTransition`
+            // (0x007E3CF4): the transition is made again from the record as the bind found it, with +0x4DF set.
             let mut found = acted.record_found;
             acted.state.pose.strip();
             acted.state.pose.update_pose_transition(found.as_mut());
@@ -418,9 +419,9 @@ pub(super) fn prepare(
                 let clip = paragon_data::animation_clips::read_clip(&install.0, &file);
                 match clip {
                     Ok(clip) => {
-                        // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments` 0x00A603C0); its
-                        // marks are the cut's own seeks' (`ClipSounds`), not Bevy's player's. The one another actor of the
-                        // same rest and scale made is shared (the area's cache).
+                        // Named, so a stop lets go the sounds it kept by its name (`ReleaseClipAttachments`
+                        // 0x00A603C0); its marks are the cut's own seeks' (`ClipSounds`), not Bevy's player's. The one
+                        // another actor of the same rest and scale made is shared (the area's cache).
                         let handle = crate::creature::anim::figure_clip(
                             &mut clip_assets,
                             &install.0,
@@ -430,11 +431,11 @@ pub(super) fn prepare(
                             rest.1,
                             crate::creature::anim::Marks::Left,
                         );
-                        // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas (an
-                        // eye's jitter is a few degrees about the rest, its first key the identity), put on over what the
-                        // rest plays, not the pose they would be read as (the eyes rolled white); an override clip (a
-                        // face's `cs_f.*`, `mh_o.rct_odmg_v1`) replaces the pose where it keys by its weight. The rest is
-                        // blended in the normal layer, as it was under the root.
+                        // Each clip on its flags' layer (creature::anim::Layers): an additive clip's keys are deltas
+                        // (an eye's jitter is a few degrees about the rest, its first key the identity), put on over
+                        // what the rest plays, not the pose they would be read as (the eyes rolled white); an override
+                        // clip (a face's `cs_f.*`, `mh_o.rct_odmg_v1`) replaces the pose where it keys by its weight.
+                        // The rest is blended in the normal layer, as it was under the root.
                         let sampling = Sampling::of(clip.additive, clip.is_override);
                         let parent = layers.get_or_insert_with(|| Layers::new(graph)).parent(sampling);
                         Some(Clip {
@@ -500,7 +501,8 @@ pub(super) fn prepare(
                 None => debug!("cutscene {}: {tree_name} has no pose_{pose}", playing.name),
             }
         }
-        // The entering and transition clips the bind named (`UpdatePoseTransition` 0x007CE490), from the cut's tree as the pose's.
+        // The entering and transition clips the bind named (`UpdatePoseTransition` 0x007CE490), from the cut's tree as
+        // the pose's.
         acted.entering = None;
         acted.transition = None;
         let named = [acted.state.pose.entering_clip(), acted.state.pose.transition_clip()];

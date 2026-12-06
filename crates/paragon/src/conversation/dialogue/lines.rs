@@ -1,5 +1,5 @@
-//! The dialogue's frame as the app runs it: the keys and the remote control read into the mode's two messages, the mode's
-//! update (core's `DialogueMode::update`), and the line shown voiced.
+//! The dialogue's frame as the app runs it: the keys and the remote control read into the mode's two messages, the
+//! mode's update (core's `DialogueMode::update`), and the line shown voiced.
 
 use crate::audio::{Hush, Speak, VoiceSlot, Voices};
 use crate::conversation::dialogue::DialogueInput;
@@ -18,8 +18,8 @@ type InterfaceTree<'w> = Option<Res<'w, crate::ui::gui::SharedTree>>;
 #[cfg(not(feature = "gui"))]
 type InterfaceTree<'w> = std::marker::PhantomData<&'w ()>;
 
-/// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice ends
-/// its length after.
+/// A conversation's voice began to sound (its speaker's face started it, 0x00850FB0, or no face did): the line's voice
+/// ends its length after.
 pub(super) fn voice_began(
     mut began: MessageReader<crate::audio::VoiceBegan>,
     mut dialogue: ResMut<Dialogue>,
@@ -90,8 +90,9 @@ fn choose_with(
     }
     let (dt, now) = (f.time.delta_secs(), f.time.elapsed_secs());
     let (mode, ambient) = (&mut dialogue.mode, &mut barks.0);
-    // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs, and its
-    // finish offers them); the lockout and the line's timer run down as the update has them on the cut's path (#436).
+    // A line's cut holding its replies: nothing is chosen until they are offered (its skip is the cut's, cutscene.rs,
+    // and its finish offers them); the lockout and the line's timer run down as the update has them on the cut's path
+    // (#436).
     if f.held.0 {
         talk(world, |talk| {
             mode.update(talk, ambient, dt, now, VoiceNow::default(), true)
@@ -257,9 +258,9 @@ fn voice_of_line(
     let voice = (by_cut || speaks)
         .then(|| voice_of(&s.voices, world, &bank, l.text, l.no_vo_in_game))
         .flatten();
-    // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update` 0x00850FB0),
-    // a head with no face starting it at once; the line's length is the face's duration while the face plays, else the
-    // sound's (`GetVoiceLength` 0x00A5D4D0).
+    // The speaker's face player starts the voice when its face's time passes 0 (`FacialAnimationPlayer::Update`
+    // 0x00850FB0), a head with no face starting it at once; the line's length is the face's duration while the face
+    // plays, else the sound's (`GetVoiceLength` 0x00A5D4D0).
     let timing = voice
         .as_ref()
         .filter(|_| !by_cut)
@@ -301,11 +302,12 @@ mod tests {
     use crate::conversation::dialogue::starting::{entry_acts, start};
     use crate::conversation::schedule_order::{id_of, order_of};
 
-    /// `GameModeController::Update` (0x00641F90) switches modes (0x00641F9A), then runs the client pass and `World_Update`,
-    /// then the mode's update (0x00641FEA): the dialogue's request is filed before the world's frame, whose switch takes it,
-    /// and the entry's acts and a release's clip are the switch's host part (`FrameSwitched`), in that order; the dialogue's
-    /// update follows the frame, the cutscenes' before it; a release's clip is played after each of the two places in
-    /// `Update` that make one (the creatures' updates and the mode's update); and each schedule builds with no cycle.
+    /// `GameModeController::Update` (0x00641F90) switches modes (0x00641F9A), then runs the client pass and
+    /// `World_Update`, then the mode's update (0x00641FEA): the dialogue's request is filed before the world's frame,
+    /// whose switch takes it, and the entry's acts and a release's clip are the switch's host part (`FrameSwitched`),
+    /// in that order; the dialogue's update follows the frame, the cutscenes' before it; a release's clip is played
+    /// after each of the two places in `Update` that make one (the creatures' updates and the mode's update); and each
+    /// schedule builds with no cycle.
     #[test]
     fn the_dialogue_entry_precedes_the_creature_step_and_its_update_follows_it() {
         let mut app = App::new();

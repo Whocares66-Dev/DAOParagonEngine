@@ -77,8 +77,8 @@ const NO_ACTOR: i32 = -1;
 /// The node of an action that is no link: none, the -1 the step's link takes for the target's default node.
 const NO_NODE: i32 = -1;
 
-/// A curve's vertices each with the transition from it to the next, as the sampler and the step take them: (time, value,
-/// type, control 1, control 2), none after the last (a Bezier of zero controls, which neither reads).
+/// A curve's vertices each with the transition from it to the next, as the sampler and the step take them: (time,
+/// value, type, control 1, control 2), none after the last (a Bezier of zero controls, which neither reads).
 fn keyed(curve: &Curve) -> impl Iterator<Item = (f32, f32, u8, [f32; 2], [f32; 2])> + '_ {
     let none = Transition::default();
     curve.vertices.iter().enumerate().map(move |(k, v)| {
@@ -113,10 +113,10 @@ fn sample(action: &Action, curve: usize, time: f32) -> f32 {
     action.curves.get(curve).map_or(0.0, |c| value_at(c, time))
 }
 
-/// How far an animation's travel (its cut's own GAD keys) has taken its actor at a time on the cut's clock: the keys sampled
-/// at the time since the action's start (`ApplyGadStep` 0x007D92E0) by DAOLib's samplers through the shim (core's
-/// `gad::PositionAt` and `OrientationAt`, the engine's 0x00A38DE0 and 0x00A38D20): the first key before the first, the last
-/// after the last. None for no keys, and for an action of another type.
+/// How far an animation's travel (its cut's own GAD keys) has taken its actor at a time on the cut's clock: the keys
+/// sampled at the time since the action's start (`ApplyGadStep` 0x007D92E0) by DAOLib's samplers through the shim
+/// (core's `gad::PositionAt` and `OrientationAt`, the engine's 0x00A38DE0 and 0x00A38D20): the first key before the
+/// first, the last after the last. None for no keys, and for an action of another type.
 pub(super) fn travel_at(x: &Action, time: f32) -> (Option<[f32; 3]>, Option<[f32; 4]>) {
     let Kind::PlayAnimation(animation) = &x.kind else {
         return (None, None);
@@ -155,8 +155,8 @@ pub(super) fn line_text(x: &Action) -> u32 {
     text.map_or(NULL, |t| t.strref)
 }
 
-/// Whether a face's player moves the head (CutsceneActionSpeakLineFaHeadMove, 5564: its level, on for any byte but 0); clear
-/// for an action of another type.
+/// Whether a face's player moves the head (CutsceneActionSpeakLineFaHeadMove, 5564: its level, on for any byte but 0);
+/// clear for an action of another type.
 pub(super) fn face_moves_head(x: &Action) -> bool {
     match &x.kind {
         Kind::SpeakLine(line) => line.face_level != 0,
@@ -165,8 +165,8 @@ pub(super) fn face_moves_head(x: &Action) -> bool {
     }
 }
 
-/// A spoken line's voice as `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) reads it: its line's string id ([`NULL`] for
-/// none), its bank and its NoVOIngame (5565); none for an action of another type.
+/// A spoken line's voice as `ActionSpeakLine::ActionSpeakLine` (0x007DC0D0) reads it: its line's string id ([`NULL`]
+/// for none), its bank and its NoVOIngame (5565); none for an action of another type.
 fn spoken(x: &Action) -> Option<(u32, &str, bool)> {
     match &x.kind {
         Kind::SpeakLine(line) => Some((line_text(x), line.vo_bank.as_str(), line.no_vo_in_game)),
@@ -179,9 +179,9 @@ fn actor_id(id: Option<u32>) -> i32 {
     id.map_or(NO_ACTOR, u32::cast_signed)
 }
 
-/// An action as the step reads it (core's `step::Action`): its type (`kind_type`, the follower pose rule's `STRIPPED` where
-/// it took the action off), its times, category and curves, and the fields its type's update uses, those of another type
-/// none: an empty tag, no line, [`NO_ACTOR`] and [`NO_NODE`], every flag clear.
+/// An action as the step reads it (core's `step::Action`): its type (`kind_type`, the follower pose rule's `STRIPPED`
+/// where it took the action off), its times, category and curves, and the fields its type's update uses, those of
+/// another type none: an empty tag, no line, [`NO_ACTOR`] and [`NO_NODE`], every flag clear.
 fn plain_action(x: &Action, kind_type: u8) -> step::Action {
     let animation = match &x.kind {
         Kind::PlayAnimation(a) => Some(a),
@@ -270,12 +270,14 @@ pub(super) fn quat(q: [f32; 4]) -> Quat {
     }
 }
 
-/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0, `paragon_core::conversation::cutscene::actor_list::step_times`):
-/// every action's start and stop in [before, t], ascending, once each, and t where none is within 1e-4 below it. `before` is the
-/// time less the step's seconds (0x007DA145..0x007DA154): the cut's first step is by none, so its window is its time alone.
-/// Each follower pose's end is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0 at 0x007D8D0B, once per
-/// action the actor has, so only an actor with one): the transition's start as the bind left it plus the transition clip's
-/// length once the actor's update has taken it ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]), `acted` being the actors as played, in the cut's order.
+/// The times a step advances through (`CutscenePlayer::CollectStepTimes` 0x007DA0F0,
+/// `paragon_core::conversation::cutscene::actor_list::step_times`): every action's start and stop in [before, t],
+/// ascending, once each, and t where none is within 1e-4 below it. `before` is the time less the step's seconds
+/// (0x007DA145..0x007DA154): the cut's first step is by none, so its window is its time alone. Each follower pose's end
+/// is among them (`Actor::CollectStepTimes` 0x007D8B00 adds +0x4D8 + +0x4D0 at 0x007D8D0B, once per action the actor
+/// has, so only an actor with one): the transition's start as the bind left it plus the transition clip's length once
+/// the actor's update has taken it ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]), `acted`
+/// being the actors as played, in the cut's order.
 pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], before: f32, t: f32) -> Vec<f32> {
     let intervals = cut.actors.iter().flat_map(|a| &a.actions).map(|x| (x.start, x.stop));
     let pose_ends = cut.actors.iter().zip(acted).filter_map(|(actor, acted)| {
@@ -290,9 +292,9 @@ pub(super) fn step_times(cut: &Cutscene, acted: &[Acted], before: f32, t: f32) -
 }
 
 /// The cut as the step reads it (core's `cutscene::step`): each actor's origin, pose and actions with the fields their
-/// updates use ([`plain_action`]), made from the file's where the cut is loaded and again where its actions are changed.
-/// `acted` is the actors as played, in the cut's order, whose follower pose rule may have stripped actions (none for an actor
-/// it does not reach).
+/// updates use ([`plain_action`]), made from the file's where the cut is loaded and again where its actions are
+/// changed. `acted` is the actors as played, in the cut's order, whose follower pose rule may have stripped actions
+/// (none for an actor it does not reach).
 fn plain_actors(cut: &Cutscene, acted: &[Acted]) -> Vec<step::Actor> {
     cut.actors
         .iter()
@@ -467,9 +469,9 @@ impl Playing {
         (at.glam(), turn.glam())
     }
 
-    /// A cut loaded to play: its player made and started (`CutscenePlayer::CutscenePlayer` 0x007E26E0, `Load` 0x007E1910,
-    /// `Start` 0x007CD0D0: the host binds its actors in the same frame, before any update), its actors as the player lists
-    /// them. `stage_at_speaker` is a line's `ConversationStageAtCurrentLocation`.
+    /// A cut loaded to play: its player made and started (`CutscenePlayer::CutscenePlayer` 0x007E26E0, `Load`
+    /// 0x007E1910, `Start` 0x007CD0D0: the host binds its actors in the same frame, before any update), its actors as
+    /// the player lists them. `stage_at_speaker` is a line's `ConversationStageAtCurrentLocation`.
     pub(super) fn new(name: String, cut: Cutscene, stage: (Vec3, Quat), line: Option<LineKey>) -> Self {
         Self::of_line(name, cut, stage, line, false)
     }
@@ -484,15 +486,15 @@ impl Playing {
         // `CutscenePlayer::AddActor` (0x007E0D20): an actor of id -1 is dropped at once.
         cut.actors
             .retain(|a| paragon_core::conversation::cutscene::actor_list::actor_kept(a.id as i32));
-        // An actor's list holds only what `CreateAction` (0x007DDAA0) makes (core's `keep_created_actions`); the henchman list
-        // is taken so as it is added (core's `apply_henchman_actions`).
+        // An actor's list holds only what `CreateAction` (0x007DDAA0) makes (core's `keep_created_actions`); the
+        // henchman list is taken so as it is added (core's `apply_henchman_actions`).
         for actor in &mut cut.actors {
             paragon_core::conversation::cutscene::actor_list::keep_created_actions(&mut actor.actions, |x| {
                 x.kind.number()
             });
         }
-        // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0), and
-        // so is a face's (0x007DD1B0).
+        // Each action as `CreateAction` (0x007DDAA0) makes it: a spoken line's stop is its constructor's (0x007DC0D0),
+        // and so is a face's (0x007DD1B0).
         for x in cut
             .actors
             .iter_mut()
@@ -501,8 +503,8 @@ impl Playing {
         {
             x.stop = rules::actions::made_stop(x.kind.number(), x.stop);
         }
-        // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60): the
-        // player keeps or drops each (`cutscene_player::keeps_skip_marker`).
+        // A skip marker's constructor puts its start among the player's where it is before the run time (0x007DCC60):
+        // the player keeps or drops each (`cutscene_player::keeps_skip_marker`).
         let markers: Vec<f32> = cut
             .actors
             .iter()
@@ -541,8 +543,8 @@ impl Playing {
                 ..Default::default()
             })
             .collect();
-        // The player's list order (0x007E3DD8, 0x007E3F45): the henchmen, then the actors with a crust parent (field 5640,
-        // read into +0x508 at 0x007E03C3; not -1), moved to its end.
+        // The player's list order (0x007E3DD8, 0x007E3F45): the henchmen, then the actors with a crust parent (field
+        // 5640, read into +0x508 at 0x007E03C3; not -1), moved to its end.
         let tags: Vec<String> = cut.actors.iter().map(|a| a.mapping_tag.clone()).collect();
         let crusts: Vec<bool> = cut.actors.iter().map(|a| a.crust_target.is_some()).collect();
         let bind_order = paragon_core::conversation::cutscene::actor_list::bind_order(&tags, &crusts);
@@ -606,29 +608,32 @@ impl Playing {
         self.actors.iter().filter_map(|a| a.object).collect()
     }
 
-    /// The player's LOD position as of the time shown (SampleLodPosition 0x007D2CF0, core's `player::sample_lod_position`;
-    /// +0x570 has it a second on, for the streaming Paragon doesn't do): the file's three curves and its origin, the stage's
-    /// place where it hasn't three.
+    /// The player's LOD position as of the time shown (SampleLodPosition 0x007D2CF0, core's
+    /// `player::sample_lod_position`; +0x570 has it a second on, for the streaming Paragon doesn't do): the file's
+    /// three curves and its origin, the stage's place where it hasn't three.
     pub fn lod_position(&self) -> Vec3 {
         let t = self.player.time();
         let curves: Vec<f32> = self.cut.lod_curves.iter().map(|c| value_at(c, t)).collect();
         let origin = paragon_core::math::Vec3::from_array(self.cut.lod_origin_position);
-        // A file with no orientation is read as the identity (the exe's default); one of zeros is taken as it ([`quat`]).
+        // A file with no orientation is read as the identity (the exe's default); one of zeros is taken as it
+        // ([`quat`]).
         let turn = quat(self.cut.lod_origin_orientation);
         rules::player::sample_lod_position(self.player.stage(), (origin, turn.core()), &curves).glam()
     }
 
     /// The movies, spoken lines, sounds and faces whose start the time shown has reached, once each (core's
-    /// `player::starts`, which has the rules), asked of the host's players here: a movie by its name, ".bik" appended to one
-    /// with no "." (0x007DCF20), with its ducking event; a sound by its event's path, from its beginning; a line's voice by its
-    /// bank and string reference, for the actor's bound creature, whose face moves with the line (face.rs).
+    /// `player::starts`, which has the rules), asked of the host's players here: a movie by its name, ".bik" appended
+    /// to one with no "." (0x007DCF20), with its ducking event; a sound by its event's path, from its beginning; a
+    /// line's voice by its bank and string reference, for the actor's bound creature, whose face moves with the line
+    /// (face.rs).
     ///
-    /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30, the
-    /// project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
-    /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A script cutscene's skip to its end sets
-    /// that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters ((value + 100) / 100, clamped to the range,
-    /// 0x007D31E8) are not ported: the mixer sets an event's parameters only as it starts. `play_all` is the step's
-    /// (`Step`'s `playAll`): clear, a seek's step or the cut's first, no sound starts (core's `player::starts`).
+    /// A sound lives with its action, to the cut's end, where the destructor (0x007D91A0) lets it play out (0x005BAF30,
+    /// the project pinned until it ends) unless the player's +0x1B4 byte is set (0x007D9209), the "(Continue.)" flag
+    /// [`Playing::shows_continue`] reads, which stops it ([`CutsceneSound::Release`]). A script cutscene's skip to its
+    /// end sets that byte (0x00691E32), so its sounds stop as it is let go. Its curves on the event's parameters
+    /// ((value + 100) / 100, clamped to the range, 0x007D31E8) are not ported: the mixer sets an event's parameters
+    /// only as it starts. `play_all` is the step's (`Step`'s `playAll`): clear, a seek's step or the cut's first, no
+    /// sound starts (core's `player::starts`).
     pub(super) fn start_actions(&mut self, play_all: bool, before: f32, t: f32) {
         let times = step_times(&self.cut, &self.actors, before, t);
         if self.plain.is_none() {
@@ -668,8 +673,8 @@ impl Playing {
                 }
                 Started::Line(a, n) => {
                     let (text, bank, no_vo) = spoken(&self.cut.actors[a].actions[n]).unwrap_or((NULL, "", false));
-                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips the
-                    // project load, the event and the face.
+                    // An action with CutsceneActionSpeakLineNoVOIngame (5565, read into the action at 0x007DC2A7) skips
+                    // the project load, the event and the face.
                     let voice =
                         paragon_core::conversation::cutscene::actions::action_speak_line_voice(text, bank, no_vo)
                             .then(|| (bank.to_owned(), text, self.actors[a].object));
@@ -684,9 +689,9 @@ impl Playing {
         }
     }
 
-    /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is clear or
-    /// before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`super::picture::set_fog_override`] gives each
-    /// change to the renderer.
+    /// The fog the latest SetFog (46) put on the atmosphere's global override (0x005389B0), none where its flag is
+    /// clear or before one; gone with the cut (its Reset passes none, 0x007CD3F0). [`super::picture::set_fog_override`]
+    /// gives each change to the renderer.
     pub(super) fn fog(&self) -> Option<&paragon_formats::cutscene::Fog> {
         let (a, n) = self.fog_action?;
         match &self.cut.actors[a].actions[n].kind {
@@ -738,7 +743,8 @@ impl Playing {
             .collect()
     }
 
-    /// Whether the crossing reset the look-at of the entity an actor binds to neutral since it was last asked (0x007D8692, 0x007D86A0).
+    /// Whether the crossing reset the look-at of the entity an actor binds to neutral since it was last asked
+    /// (0x007D8692, 0x007D86A0).
     pub fn take_reset_to_neutral(&mut self, entity: Entity) -> bool {
         self.actors
             .iter_mut()
@@ -746,8 +752,9 @@ impl Playing {
             .is_some_and(|a| std::mem::take(&mut a.reset_to_neutral_due))
     }
 
-    /// The look steps a head tracking of the actor the entity draws took since last asked (`LookAt::Apply` CALL 0x007D0E9A in
-    /// `ActionHeadtracking::Update` 0x007D0D00, core's `ActorState::head_steps`), in order: the seconds each is applied for.
+    /// The look steps a head tracking of the actor the entity draws took since last asked (`LookAt::Apply` CALL
+    /// 0x007D0E9A in `ActionHeadtracking::Update` 0x007D0D00, core's `ActorState::head_steps`), in order: the seconds
+    /// each is applied for.
     pub fn take_head_steps(&mut self, entity: Entity) -> Vec<f32> {
         self.actors
             .iter_mut()
@@ -756,9 +763,10 @@ impl Playing {
             .unwrap_or_default()
     }
 
-    /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an actor with a
-    /// head-tracking action, live or not: `HasHeadtrackingAction` 0x007D09C0): its flags, and whether the step made the call, which
-    /// the look-at's system answers with the placement, taking the call as made. None for an entity that is no such actor.
+    /// What `RealignOrientation` (0x007D0850) asks of the look-at of the entity that is a head-tracking actor's (an
+    /// actor with a head-tracking action, live or not: `HasHeadtrackingAction` 0x007D09C0): its flags, and whether the
+    /// step made the call, which the look-at's system answers with the placement, taking the call as made. None for an
+    /// entity that is no such actor.
     pub fn take_realign(
         &mut self,
         entity: Entity,
@@ -809,8 +817,8 @@ impl Playing {
         (places, camera)
     }
 
-    /// A line cut's length for the line's timer (ShowLine 0x0068E250, 0x0068E5BE-0x0068E5FF): its run time, or 1.0 where it
-    /// waits on its voice (PlayUntilVo) and the line is NoVOIngame (core's `staging::cut_line_length`).
+    /// A line cut's length for the line's timer (ShowLine 0x0068E250, 0x0068E5BE-0x0068E5FF): its run time, or 1.0
+    /// where it waits on its voice (PlayUntilVo) and the line is NoVOIngame (core's `staging::cut_line_length`).
     pub(super) fn line_length(&self) -> f32 {
         paragon_core::game_modes::staging::cut_line_length(
             self.cut.run_time,
@@ -819,28 +827,29 @@ impl Playing {
         )
     }
 
-    /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's NoVOIngame and
-    /// ShowResponses clears for a cut that does not wait on its voice; a skip to the end sets it, 0x00691E32).
+    /// Whether the offer shows "(Continue.)" for an empty reply (+0x1B4, which OfferReplies sets to the line's
+    /// NoVOIngame and ShowResponses clears for a cut that does not wait on its voice; a skip to the end sets it,
+    /// 0x00691E32).
     pub(super) fn shows_continue(&self) -> bool {
         self.player.skipped_to_end() || rules::player::shows_continue(self.no_voice, self.cut.play_until_vo_completes)
     }
 
-    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true where the next
-    /// update jumps to a skip marker, false where the cut was skipped to its end.
+    /// `GameModeCutscene::HandleMessage_SkipCutsceneMessage` (0x00691D60, core's `CutsceneMode::skip`): true where the
+    /// next update jumps to a skip marker, false where the cut was skipped to its end.
     pub(super) fn skip_cutscene(&mut self) -> bool {
         CutsceneMode::skip(&mut self.player) == CutsceneSkip::ToMarker
     }
 
-    /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C), with no
-    /// line still speaking (+0xE8).
+    /// `CutscenePlayer::IsFinished` (0x007CD290): ended, and for a cut that plays until its voice completes (+0x11C),
+    /// with no line still speaking (+0xE8).
     pub(super) fn finished(&self, speaking: bool) -> bool {
         self.player.is_finished(speaking)
     }
 
-    /// The player's update by a frame's seconds (`CutscenePlayer::Update` 0x007E3D30, core's `CutscenePlayer::update`) and,
-    /// where its clock moved, the step through the actors at the time shown: a jump to a skip marker first cuts short what
-    /// sounds (every actor's `StopActions`, 0x007E4354 and 0x007E4365), then the step with its `playAll`, then the sounding
-    /// actions its times started ([`Playing::start_actions`]).
+    /// The player's update by a frame's seconds (`CutscenePlayer::Update` 0x007E3D30, core's `CutscenePlayer::update`)
+    /// and, where its clock moved, the step through the actors at the time shown: a jump to a skip marker first cuts
+    /// short what sounds (every actor's `StopActions`, 0x007E4354 and 0x007E4365), then the step with its `playAll`,
+    /// then the sounding actions its times started ([`Playing::start_actions`]).
     pub(super) fn update(&mut self, dt: f32, world: &mut paragon_core::world::World) -> PlayerUpdate {
         let update = self.player.update(dt, world);
         if let PlayerUpdate::Step { step, .. } = &update {
@@ -867,9 +876,10 @@ impl Playing {
         matches!(self.update(dt, &mut world), PlayerUpdate::Step { step, .. } if step.jumped)
     }
 
-    /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's `ResetActions`
-    /// (0x007D0B20, slot +0xC) and the teardown's `Actor::Reset` (0x007D8920, slot +0x8: `ActionPlayMovie::Reset` 0x007CE920)
-    /// run it: [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`] for each.
+    /// `ActionPlayMovie::Stop` (0x007CE880) on every movie action of the cut, started or not, as a seek's
+    /// `ResetActions` (0x007D0B20, slot +0xC) and the teardown's `Actor::Reset` (0x007D8920, slot +0x8:
+    /// `ActionPlayMovie::Reset` 0x007CE920) run it:
+    /// [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`] for each.
     pub(super) fn stop_movies(&mut self) {
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, _) in actor
@@ -887,9 +897,9 @@ impl Playing {
         }
     }
 
-    /// `ActionSound::Stop` (0x007CD2D0) on every sound action of the cut, as a seek's `ResetActions` (0x007D0B20, slot +0xC)
-    /// runs it: [`paragon_core::conversation::cutscene::actions::action_sound_stop`] for each; the instances themselves are stopped by the caller's
-    /// [`CutsceneSound::StopAll`].
+    /// `ActionSound::Stop` (0x007CD2D0) on every sound action of the cut, as a seek's `ResetActions` (0x007D0B20, slot
+    /// +0xC) runs it: [`paragon_core::conversation::cutscene::actions::action_sound_stop`] for each; the instances
+    /// themselves are stopped by the caller's [`CutsceneSound::StopAll`].
     fn stop_sounds(&mut self) {
         for (a, actor) in self.cut.actors.iter().enumerate() {
             for (n, _) in actor
@@ -903,26 +913,28 @@ impl Playing {
         }
     }
 
-    /// The step (`0x007DD4C0`): every action's start and stop in [the time before, t] and t itself, each time in turn, each
-    /// actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and the frame
-    /// effects live at t. An actor's state carries from one step to the next: its place and turn are what the actions last set.
-    /// At its end each actor's room is found again where it has none or the step moved it (0x007DD770, core's
-    /// `step::step_update_room`); a figure of the cut's own is lit by that room (`render::lights::HeldRoom`, set in `update`).
+    /// The step (`0x007DD4C0`): every action's start and stop in [the time before, t] and t itself, each time in turn,
+    /// each actor advanced through it (`Actor::Advance` 0x007DA1E0); then what the whole of it shows: the camera, and
+    /// the frame effects live at t. An actor's state carries from one step to the next: its place and turn are what the
+    /// actions last set. At its end each actor's room is found again where it has none or the step moved it
+    /// (0x007DD770, core's `step::step_update_room`); a figure of the cut's own is lit by that room
+    /// (`render::lights::HeldRoom`, set in `update`).
     ///
     /// Left:
     /// - The time since the time before that `Step` hands `Advance` with each time (`*it - previous`, 0x007DD673, the
-    ///   first previous being the clock's time less the step's own `dt`, 0x007DD5D2): core's `step::advance` takes none,
-    ///   and what reads it is `Advance`'s (0x007DA481).
-    /// - `SoundManager::FlushListenerPosition` (0x005B6440) and `SoundManager::Update(5, dt)` (0x005BD880) in cutscene mode
-    ///   (0x007DD739): the host's mixer places its listener from the cut's camera and updates every frame
+    ///   first previous being the clock's time less the step's own `dt`, 0x007DD5D2): core's `step::advance` takes
+    ///   none, and what reads it is `Advance`'s (0x007DA481).
+    /// - `SoundManager::FlushListenerPosition` (0x005B6440) and `SoundManager::Update(5, dt)` (0x005BD880) in cutscene
+    ///   mode (0x007DD739): the host's mixer places its listener from the cut's camera and updates every frame
     ///   (audio/mixer.rs `place_listener`).
     /// - The room of an actor that drives an area's creature: its model's room is also its creature's own
-    ///   (`CCObject::UpdateRoom` 0x00695D70), which the host works out from the creature's place (`Ground::room_of`); the
-    ///   cut's is kept in the actor's state and not put over it.
+    ///   (`CCObject::UpdateRoom` 0x00695D70), which the host works out from the creature's place (`Ground::room_of`);
+    ///   the cut's is kept in the actor's state and not put over it.
     ///
     /// `play_all` is `Step`'s flag (0x007DD4C0's second argument, `playAll`): set for a frame's step, clear for a
-    /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]).
-    /// `dt` is `Step`'s seconds (the clock's step): the window starts at `t - dt` (0x007DA0F0, 0x007DA145..0x007DA154).
+    /// jump's (`seek_marker`) and the cut's first, which leave out the actions that skip when seeking
+    /// ([`paragon_core::conversation::cutscene::actor::skips_when_seeking`]). `dt` is `Step`'s seconds (the clock's
+    /// step): the window starts at `t - dt` (0x007DA0F0, 0x007DA145..0x007DA154).
     fn step_to(&mut self, t: f32, dt: f32, play_all: bool, random: &std::cell::Cell<paragon_core::random::Randoms>) {
         self.stepped = t;
         let before = t - dt;
@@ -938,12 +950,13 @@ impl Playing {
             let before: Vec<paragon_core::math::Vec3> = (0..actors.len())
                 .map(|a| step::get_position(ctx, a, &actors[a].state))
                 .collect();
-            // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the head of the function).
+            // `Step` clears each actor's applied-look flag before its times (0x007DD4C0, the store of +0x162 at the
+            // head of the function).
             for acted in actors.iter_mut() {
                 acted.realign.step();
             }
-            // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45): the later
-            // one's camera, subtitle and fog stand.
+            // Each time, the actors in the player's sorted list (`Step` 0x007DD4C0 over +0x1CC, sorted at 0x007E3F45):
+            // the later one's camera, subtitle and fog stand.
             for time in times {
                 for &a in host.order {
                     let positions: Vec<Option<paragon_core::math::Vec3>> = actors.iter().map(|x| x.position).collect();
@@ -963,9 +976,9 @@ impl Playing {
         self.derive(t);
     }
 
-    /// `f` over the cut as core's step reads it (`step::Ctx`, over the app's [`StepHost`]: the stage, its file, the ground,
-    /// the actors' heights and clips, the world's random streams `random`) and the actors' state, which it may change: the
-    /// step's and the bind's.
+    /// `f` over the cut as core's step reads it (`step::Ctx`, over the app's [`StepHost`]: the stage, its file, the
+    /// ground, the actors' heights and clips, the world's random streams `random`) and the actors' state, which it may
+    /// change: the step's and the bind's.
     pub(super) fn with_step_ctx<R>(
         &mut self,
         random: &std::cell::Cell<paragon_core::random::Randoms>,
@@ -1174,7 +1187,8 @@ mod tests {
         step::heading_turn(velocity.core(), core_stage(stage)).glam()
     }
 
-    /// Fixture: a stage camera tagged "cam" at `position` turned `orientation`, its field of view 35, looking at nothing.
+    /// Fixture: a stage camera tagged "cam" at `position` turned `orientation`, its field of view 35, looking at
+    /// nothing.
     fn stage_cam(position: [f32; 3], orientation: Quat) -> Camera {
         Camera {
             position,
@@ -1187,8 +1201,9 @@ mod tests {
     const PLACE_A: [f32; 3] = [0.0, 4.0, 0.0];
     const PLACE_B: [f32; 3] = [2.0, 4.0, 0.0];
 
-    /// The pose `ActionJumpToCamera::PlaceStageCamera` (0x007DEAF0) gives actor 0's JumpToCamera action (tag "cam", from 0 s),
-    /// through the host's public `stage_camera`. `jumps` are the other actors' JumpToPlace (tag, start); `heights` by actor.
+    /// The pose `ActionJumpToCamera::PlaceStageCamera` (0x007DEAF0) gives actor 0's JumpToCamera action (tag "cam",
+    /// from 0 s), through the host's public `stage_camera`. `jumps` are the other actors' JumpToPlace (tag, start);
+    /// `heights` by actor.
     fn place_stage_camera_pose(
         stage: (Vec3, Quat),
         camera: Camera,
@@ -1237,8 +1252,8 @@ mod tests {
         )
     }
 
-    /// Fixture: a stage camera 4 m behind the stage's origin and 1.5 m up, its LookingAtType 2 (a pitch), LookingFrom the
-    /// place A, LookingAt the place B.
+    /// Fixture: a stage camera 4 m behind the stage's origin and 1.5 m up, its LookingAtType 2 (a pitch), LookingFrom
+    /// the place A, LookingAt the place B.
     fn pitching_cam() -> Camera {
         Camera {
             looking_at_type: 2,
@@ -1301,8 +1316,8 @@ mod tests {
         assert_eq!(pose.fov, Some(35.0));
     }
 
-    /// 0x007DEC0C..0x007DEC25: LookingAtType 2 pitches the stage-placed pose (`ApplyLookAtPitch` 0x007DE220), LookingFrom
-    /// the place A, LookingAt the place B.
+    /// 0x007DEC0C..0x007DEC25: LookingAtType 2 pitches the stage-placed pose (`ApplyLookAtPitch` 0x007DE220),
+    /// LookingFrom the place A, LookingAt the place B.
     #[test]
     fn place_stage_camera_0x007deaf0_pitches_the_stage_placed_pose_from_looking_from_to_looking_at() {
         let stage = turned_stage();
@@ -1337,8 +1352,8 @@ mod tests {
         assert!(!got.abs_diff_eq(turn, 1e-3) && !got.abs_diff_eq(-turn, 1e-3), "pitched");
     }
 
-    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE26C, 0x007DE274): with no actor jumped to either place, A or B, it does nothing and the
-    /// pose stays the stage-placed one.
+    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE26C, 0x007DE274): with no actor jumped to either place, A or B, it does
+    /// nothing and the pose stays the stage-placed one.
     #[test]
     fn apply_look_at_pitch_0x007de220_without_an_actor_at_either_place_leaves_the_pose() {
         let stage = turned_stage();
@@ -1360,10 +1375,10 @@ mod tests {
         }
     }
 
-    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE2E3..0x007DE329): each place is taken in the world, the stage's position plus
-    /// the stage-local place turned by the stage's orientation. Place A (0, 4, 0) of a stage at z 3 is at z 3, so a camera
-    /// at z 4.5 is 1.5 over it, and an actor of twice 1.75 lifts it by 1.5 to 6; over the local z of 0 it would come to 9.
-    /// The pose is the one core's rule gives for the two places put by `set_stage_place`.
+    /// `ApplyLookAtPitch` 0x007DE220 (0x007DE2E3..0x007DE329): each place is taken in the world, the stage's position
+    /// plus the stage-local place turned by the stage's orientation. Place A (0, 4, 0) of a stage at z 3 is at z 3, so
+    /// a camera at z 4.5 is 1.5 over it, and an actor of twice 1.75 lifts it by 1.5 to 6; over the local z of 0 it
+    /// would come to 9. The pose is the one core's rule gives for the two places put by `set_stage_place`.
     #[test]
     fn apply_look_at_pitch_0x007de220_takes_each_place_in_the_world_by_the_stages_pose() {
         let stage = turned_stage();
@@ -1409,8 +1424,8 @@ mod tests {
         );
     }
 
-    /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060), the
-    /// primary LookingAt then the secondaries; the orientation stays the stage's.
+    /// 0x007DEC2C..0x007DEC47: LookingAtType 1 and 3 lift the stage-placed pose by `ApplyLookAtHeight` (0x007DE060),
+    /// the primary LookingAt then the secondaries; the orientation stays the stage's.
     #[test]
     fn place_stage_camera_0x007deaf0_lifts_types_1_and_3_from_the_stage_placed_pose() {
         let stage = turned_stage();
@@ -1478,8 +1493,8 @@ mod tests {
         }
     }
 
-    /// The look-at's actors are found at the camera action's start (`ApplyLookAtHeight`'s `FindActorJumpedToPlaceAt` with
-    /// the action's +0x4): an actor whose jump begins later counts for nothing.
+    /// The look-at's actors are found at the camera action's start (`ApplyLookAtHeight`'s `FindActorJumpedToPlaceAt`
+    /// with the action's +0x4): an actor whose jump begins later counts for nothing.
     #[test]
     fn place_stage_camera_0x007deaf0_looks_for_the_actors_at_the_camera_actions_start() {
         let stage = turned_stage();
@@ -1496,9 +1511,9 @@ mod tests {
     }
 
     /// The field of view of the stage camera `ActionJumpToCamera::Update` (0x007DF2F0) finds for actor 0's JumpToCamera
-    /// `action`, through the host's public `stage_camera`; none where none is found. The stage's cameras are "own" (fov 10),
-    /// "cam_a" (20) and "cam_b" (30); its place "a" defaults to cam_a, "b" to cam_b, "bare" to none. `henchman` is actor 1's
-    /// actions, the cut's henchman actor, where given; `file` false gives the cut no stage file.
+    /// `action`, through the host's public `stage_camera`; none where none is found. The stage's cameras are "own" (fov
+    /// 10), "cam_a" (20) and "cam_b" (30); its place "a" defaults to cam_a, "b" to cam_b, "bare" to none. `henchman` is
+    /// actor 1's actions, the cut's henchman actor, where given; `file` false gives the cut no stage file.
     fn jump_to_camera_fov(action: Action, henchman: Option<Vec<Action>>, file: bool) -> Option<f32> {
         let mut actors = vec![Actor {
             id: 1,
@@ -1543,9 +1558,10 @@ mod tests {
         step::Host::stage_camera(&host, 0, 0).and_then(|pose| pose.fov)
     }
 
-    /// `ActionJumpToCamera::Update` (0x007DF2F0) finding its stage camera, a row a rule: the action's tag, its StageCameraDefault
-    /// (+0x44) and henchman (+0x45) flags, the henchman actor's JumpToPlace tags (none for no henchman actor), whether the
-    /// cut has a stage file, and the field of view of the camera found ([`jump_to_camera_fov`]).
+    /// `ActionJumpToCamera::Update` (0x007DF2F0) finding its stage camera, a row a rule: the action's tag, its
+    /// StageCameraDefault (+0x44) and henchman (+0x45) flags, the henchman actor's JumpToPlace tags (none for no
+    /// henchman actor), whether the cut has a stage file, and the field of view of the camera found
+    /// ([`jump_to_camera_fov`]).
     #[test]
     fn action_jump_to_camera_update_0x007df2f0_finds_its_camera_by_its_flags() {
         type Row = (
@@ -1562,10 +1578,11 @@ mod tests {
             ("no stage file", ("own", false, false, None, false, None)),
             // `PlaceStageCamera` (0x007DEAF0) places nothing where the stage has no camera of the tag.
             ("a camera the stage lacks", ("nowhere", false, false, None, true, None)),
-            // 0x007DF415..0x007DF419: with neither flag the camera is the action's own tag, even one that names a place.
+            // 0x007DF415..0x007DF419: with neither flag the camera is the action's own tag, even one that names a
+            // place.
             ("neither flag, a place's tag", ("a", false, false, None, true, None)),
-            // 0x007DF430: StageCameraDefault takes the default camera of the place its tag names (`GetPlaceDefaultCamera`
-            // 0x007D1E10), "" where no place has the tag or the place names none.
+            // 0x007DF430: StageCameraDefault takes the default camera of the place its tag names
+            // (`GetPlaceDefaultCamera` 0x007D1E10), "" where no place has the tag or the place names none.
             ("the default flag, place a", ("a", true, false, None, true, Some(20.0))),
             ("the default flag, place b", ("b", true, false, None, true, Some(30.0))),
             ("the default flag, no place", ("own", true, false, None, true, None)),
@@ -1573,8 +1590,8 @@ mod tests {
                 "the default flag, a place naming none",
                 ("bare", true, false, None, true, None),
             ),
-            // 0x007DF3B1, 0x007DF3EA: the henchman flag takes the default camera of the place the henchman actor's first
-            // JumpToPlace names, not a later one's, and not the action's own tag.
+            // 0x007DF3B1, 0x007DF3EA: the henchman flag takes the default camera of the place the henchman actor's
+            // first JumpToPlace names, not a later one's, and not the action's own tag.
             (
                 "the henchman's first place",
                 ("own", false, true, Some(&["b", "a"]), true, Some(30.0)),
@@ -1584,8 +1601,8 @@ mod tests {
                 "a henchman with no place",
                 ("own", false, true, Some(&[]), true, Some(10.0)),
             ),
-            // 0x007DF406: the henchman flag with no henchman actor (+0x22C null) is the empty tag, no camera; the henchman
-            // flag is read before the default flag, so it wins where both are set.
+            // 0x007DF406: the henchman flag with no henchman actor (+0x22C null) is the empty tag, no camera; the
+            // henchman flag is read before the default flag, so it wins where both are set.
             ("the henchman flag, no henchman", ("own", false, true, None, true, None)),
             ("both flags, no henchman", ("a", true, true, None, true, None)),
             (
@@ -1607,8 +1624,8 @@ mod tests {
     /// Fixture: an actor with no transition delay written.
     const NO_DELAY: f32 = 0.0;
 
-    /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, the transition's start plus its length, is a
-    /// step time; an actor whose start is 0 gives its length alone.
+    /// `Actor::CollectStepTimes` (0x007D8B00, 0x007D8D0B): a follower pose's end, the transition's start plus its
+    /// length, is a step time; an actor whose start is 0 gives its length alone.
     #[test]
     fn collect_step_times_0x007d8b00_adds_the_follower_pose_end() {
         let acted = |start: f32| {
@@ -1717,10 +1734,10 @@ mod tests {
         }
     }
 
-    /// The step's times (0x007DD4C0) and the order an actor's actions run in (0x007DA1E0): the action vector's own order, which
-    /// the exe never sorts (the file lists them by category, so the track, category 0, precedes the jump, category 10), and a
-    /// jump that stops after its track has stopped keeps its own pose, where a replay of every action would fall back to the
-    /// track's.
+    /// The step's times (0x007DD4C0) and the order an actor's actions run in (0x007DA1E0): the action vector's own
+    /// order, which the exe never sorts (the file lists them by category, so the track, category 0, precedes the jump,
+    /// category 10), and a jump that stops after its track has stopped keeps its own pose, where a replay of every
+    /// action would fall back to the track's.
     #[test]
     fn a_step_runs_the_live_actions_through_each_start_and_stop_by_category() {
         /// Fixture: the track's start.
@@ -1765,8 +1782,8 @@ mod tests {
             [JUMP_STARTS, TRACK_STOPS, JUMP_STOPS]
         );
         let mut playing = play(cut);
-        // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the constructor's
-        // origin stands, 0x007DC580).
+        // The jump's place is the stage file's (`ActionJumpToPlace::Update` 0x007DC720: without a file the
+        // constructor's origin stands, 0x007DC580).
         /// Fixture: the stage place `spot`'s position.
         const SPOT: [f32; 3] = [7.0, 8.0, 9.0];
         playing.stage_file = Some(Stage {
@@ -1809,8 +1826,8 @@ mod tests {
         assert!((q * Vec3::Y - Vec3::new(-1.0, 0.0, 0.0)).length() < 1e-5);
     }
 
-    /// `Actor::CollectStepTimes` (0x007D8B00, `CMP [EAX + 0x94], 0x5` / `JNZ` at 0x007D8D57): the 1/30 s grid is added only
-    /// in the player's state 5, which no caller enters: a step over a head tracking adds none.
+    /// `Actor::CollectStepTimes` (0x007D8B00, `CMP [EAX + 0x94], 0x5` / `JNZ` at 0x007D8D57): the 1/30 s grid is added
+    /// only in the player's state 5, which no caller enters: a step over a head tracking adds none.
     #[test]
     fn a_step_over_a_head_tracking_adds_no_substeps() {
         let cut = cut_of(

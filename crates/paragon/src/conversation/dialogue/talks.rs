@@ -46,9 +46,9 @@ impl Talks {
         warn_unread(self.0.set_female(female));
     }
 
-    /// A reply icon's label (`GameModeDialog::GetReplyIconLabel` 0x0068CD80, core's `text::reply_icon_label`), its row of
-    /// table 202 `toolset_dlgicons` read here: the StrRef and the Name, none without the table. Every row of the shipped
-    /// table has a StrRef: "Persuade" for 3.
+    /// A reply icon's label (`GameModeDialog::GetReplyIconLabel` 0x0068CD80, core's `text::reply_icon_label`), its row
+    /// of table 202 `toolset_dlgicons` read here: the StrRef and the Name, none without the table. Every row of the
+    /// shipped table has a StrRef: "Persuade" for 3.
     #[cfg(feature = "gui")]
     fn icon_label(&self, icon: i32) -> Option<String> {
         const TABLE: &str = "toolset_dlgicons.gda";
@@ -72,8 +72,8 @@ impl Talks {
         (shown, 0)
     }
 
-    /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810, core's `text::reply_text`) gives them to the
-    /// movie, "(Continue.)" being string 181162 when `continue_text` (dialog +0x1B4).
+    /// A reply's text and icon as `GameModeDialog::AddResponse` (0x00690810, core's `text::reply_text`) gives them to
+    /// the movie, "(Continue.)" being string 181162 when `continue_text` (dialog +0x1B4).
     #[cfg(feature = "gui")]
     pub(super) fn reply(&self, text: u32, icon: i32, continue_text: bool) -> (String, i32) {
         rules::text::reply_text(
@@ -111,8 +111,9 @@ pub fn dialog_tags(install: &daolib_sys::Index) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A line's voice (`ShowLine` 0x0068E89C, `CAmbientDialogManager::PlayLine` 0x006FE4A0: `BuildVoiceOverName` of the bank and
-/// the text, the female variant first for a female party leader), none for a line marked to play without one in the game.
+/// A line's voice (`ShowLine` 0x0068E89C, `CAmbientDialogManager::PlayLine` 0x006FE4A0: `BuildVoiceOverName` of the
+/// bank and the text, the female variant first for a female party leader), none for a line marked to play without one
+/// in the game.
 pub(super) fn voice_of(
     voices: &Voices,
     world: &paragon_core::world::World,
@@ -127,7 +128,8 @@ pub(super) fn voice_of(
     voices.voice(bank, text, female)
 }
 
-/// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader` (`Talks::set_female`).
+/// The talk tables' order follows the gender last set: the hero's, or the party leader's after `SetPartyLeader`
+/// (`Talks::set_female`).
 pub(super) fn talk_tables_follow_hero(world: &World, talks: Res<Talks>) {
     if seam::has_rules(world) {
         let world = seam::rules(world);

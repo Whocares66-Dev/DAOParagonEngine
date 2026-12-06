@@ -13,8 +13,8 @@ use paragon_core::conversation::cutscene::player::{
 use paragon_core::math::Quat as CoreQuat;
 use paragon_data::tables::Tables;
 
-/// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level): a
-/// mapped creature's appearance through its setter (`World::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
+/// SetGore (45; `ActionSetGore::Update` 0x007CFCA0, core's `action_set_gore_update`, which says what takes the level):
+/// a mapped creature's appearance through its setter (`World::set_gore`, `CAppearance::SetGore` 0x00747C40, called at
 /// 0x007CFCC3: within 0 and 1), the creature's own level being what its model then draws (`CCCreature::ApplyGoreLevel`
 /// 0x006B73C0, `creature/gore.rs`); or, for an actor with no creature, the figure assembled from its creature template
 /// (the model `Actor::GetEntity` 0x007CF410 gives), its meshes straight (`SetModelGoreThreshold` 0x006B1BC0 at
@@ -98,12 +98,12 @@ pub(super) struct GoreScene<'w, 's> {
     paths: Query<'w, 's, &'static crate::render::render_path::PathMaterials>,
 }
 
-/// TogglePhysics (36; `ActionTogglePhysics::Update` 0x007CFC90, core's `action_toggle_physics_update`): the switch the cut's
-/// latest live update gave the actor put on its model's cloth, `Actor::SetClothPhysics` (0x007CF800): on the model
-/// `Actor::GetEntity` (0x007CF410) gives (a mapped actor's bound creature's, or the figure of its creature template), else
-/// on the plain model its model's name made (the actor's +0x154, at 0x007CF816). Both are what the actor draws here, its
-/// creature or its figure ([`crate::render::cloth::set_cloth_simulation_in_tree`]); an actor that draws nothing has neither
-/// in the exe (the JZ at 0x007CF81D). Nothing switches it back at the cut's end.
+/// TogglePhysics (36; `ActionTogglePhysics::Update` 0x007CFC90, core's `action_toggle_physics_update`): the switch the
+/// cut's latest live update gave the actor put on its model's cloth, `Actor::SetClothPhysics` (0x007CF800): on the
+/// model `Actor::GetEntity` (0x007CF410) gives (a mapped actor's bound creature's, or the figure of its creature
+/// template), else on the plain model its model's name made (the actor's +0x154, at 0x007CF816). Both are what the
+/// actor draws here, its creature or its figure ([`crate::render::cloth::set_cloth_simulation_in_tree`]); an actor that
+/// draws nothing has neither in the exe (the JZ at 0x007CF81D). Nothing switches it back at the cut's end.
 pub(super) fn drive_cloth_physics(
     cutscenes: Res<Cutscenes>,
     children: Query<&Children>,
@@ -119,28 +119,31 @@ pub(super) fn drive_cloth_physics(
     }
 }
 
-/// `weaponparts.gda` (table 91): its `AttachNode` column names the node of the target's skeleton an ActionLinkToActor row hangs on.
+/// `weaponparts.gda` (table 91): its `AttachNode` column names the node of the target's skeleton an ActionLinkToActor
+/// row hangs on.
 const WEAPON_PARTS: i32 = 91;
 
-/// ActionLinkToActor (0x007D3CF0 Update, 0x007D1150 Unlink): the linked actor's model is attached to a node of the target actor's,
-/// `Object::AttachToObjectNode` (0x0054D860, the model's virtual 0xF0) making an `ObjectAttachDependency` that, each frame,
-/// puts the model at the node's place plus the node's turn of the offset translation, turned by the node's orientation times the
-/// offset rotation (0x00568DB0): a Bevy child of the node's entity with the offset as its local transform. The node is the target's
-/// default node (its own entity) when the name is empty (`NodeID` -1, or a table cell left empty), the first crust hook of the id
-/// on the target's model when `IsTargetCrust` (`CrustHookMap::FindSlot`, the hook node's name), else the bone `weaponparts.gda`'s
-/// `AttachNode` names for the row (0x007D3D2F: table 0x5B, column 0x90028895). A target without the node attaches nothing. Unlink
+/// ActionLinkToActor (0x007D3CF0 Update, 0x007D1150 Unlink): the linked actor's model is attached to a node of the
+/// target actor's, `Object::AttachToObjectNode` (0x0054D860, the model's virtual 0xF0) making an
+/// `ObjectAttachDependency` that, each frame, puts the model at the node's place plus the node's turn of the offset
+/// translation, turned by the node's orientation times the offset rotation (0x00568DB0): a Bevy child of the node's
+/// entity with the offset as its local transform. The node is the target's default node (its own entity) when the name
+/// is empty (`NodeID` -1, or a table cell left empty), the first crust hook of the id on the target's model when
+/// `IsTargetCrust` (`CrustHookMap::FindSlot`, the hook node's name), else the bone `weaponparts.gda`'s `AttachNode`
+/// names for the row (0x007D3D2F: table 0x5B, column 0x90028895). A target without the node attaches nothing. Unlink
 /// (also Reset and the end of the action) detaches it: the model goes back under the parent it had.
 ///
-/// `AttachToObjectNode` keeps the model's dependency on the same node of the same target (0x0054D950) and only then leaves its
-/// emitters be; a new attachment, or one moved to another node of the target (the old dependency detached and deleted,
-/// 0x0054D928), has every emitter's motion frames reset once the model is in place (`UpdateMotionFrames(1)`, 0x0054DA2C), so
-/// no particle is born along the jump to the node: a [`crate::render::vfx::PlaceTeleport`] of the model. The offset is written
-/// only where the link gives one (0x0054D9D1, 0x0054D9F2; a link without UseOffset gives none): a kept dependency then keeps
-/// the offset it had, and a new one has its constructor's (0x00542DD0: no translation, no turn), the model on its node.
+/// `AttachToObjectNode` keeps the model's dependency on the same node of the same target (0x0054D950) and only then
+/// leaves its emitters be; a new attachment, or one moved to another node of the target (the old dependency detached
+/// and deleted, 0x0054D928), has every emitter's motion frames reset once the model is in place
+/// (`UpdateMotionFrames(1)`, 0x0054DA2C), so no particle is born along the jump to the node: a
+/// [`crate::render::vfx::PlaceTeleport`] of the model. The offset is written only where the link gives one (0x0054D9D1,
+/// 0x0054D9F2; a link without UseOffset gives none): a kept dependency then keeps the offset it had, and a new one has
+/// its constructor's (0x00542DD0: no translation, no turn), the model on its node.
 ///
-/// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation (0x007D3EAA..0x007D3F90,
-/// its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4 (0x007E3FA3), which none of its
-/// writers sets.
+/// The engine's state-5 branch, which writes the node's pose into the actor's own place and orientation
+/// (0x007D3EAA..0x007D3F90, its test at 0x007D3EEF), never runs: the player enters state 5 only behind +0x99 bit 4
+/// (0x007E3FA3), which none of its writers sets.
 pub(super) fn drive_links(
     cutscenes: Res<Cutscenes>,
     install: Res<crate::world::level::Install>,
@@ -216,13 +219,14 @@ pub(super) fn drive_links(
     }
 }
 
-/// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their sheathed
-/// nodes (BindLookAt's equip events 5 and 6, 0x007F2460); an ActionDrawWeapon (41, update 0x007D1210) then attaches each hand's
-/// to its drawn node or back to its sheathed one, every live update, so here whenever the ask changes. The cut's teardown
-/// sheathes them again (`ActionDrawWeapon::Reset` 0x007D1260, [`rules::player::action_draw_weapon_reset`]), so a creature the
-/// conversation keeps bound between two line cuts holds them sheathed. The release does not
-/// re-attach them (0x007F2800): the creature's own drawn state hangs them again once the cut lets go (inferred, #169: what
-/// RebuildAppearanceFromEquipment, 0x006C1BF0, does to them was not read). `stance` leaves them be while a creature acts.
+/// The weapons of the creatures a cut has bound, hung where the cut says. A bound creature's weapons go to their
+/// sheathed nodes (BindLookAt's equip events 5 and 6, 0x007F2460); an ActionDrawWeapon (41, update 0x007D1210) then
+/// attaches each hand's to its drawn node or back to its sheathed one, every live update, so here whenever the ask
+/// changes. The cut's teardown sheathes them again (`ActionDrawWeapon::Reset` 0x007D1260,
+/// [`rules::player::action_draw_weapon_reset`]), so a creature the conversation keeps bound between two line cuts holds
+/// them sheathed. The release does not re-attach them (0x007F2800): the creature's own drawn state hangs them again
+/// once the cut lets go (inferred, #169: what RebuildAppearanceFromEquipment, 0x006C1BF0, does to them was not read).
+/// `stance` leaves them be while a creature acts.
 pub(super) fn drive_weapons(
     cutscenes: Res<Cutscenes>,
     dialogue: Res<crate::conversation::dialogue::open_conversation::Dialogue>,
@@ -273,7 +277,8 @@ pub(super) fn drive_weapons(
         }
         for w in weapons.of(entity).iter().flat_map(|w| &w.0) {
             // The hand is the appearance slot's: slot 3 takes the first ask (+0x28, PUSH 0x3 at 0x007D1225), slot 4 the
-            // second (+0x29, PUSH 0x4 at 0x007D1239), whichever hand the drawn node is in (a bow in slot 3 is held left).
+            // second (+0x29, PUSH 0x4 at 0x007D1239), whichever hand the drawn node is in (a bow in slot 3 is held
+            // left).
             attach_slot(&mut commands, w, w.of_hands(ask));
         }
         driven.insert(object, (entity, ask));
@@ -281,8 +286,8 @@ pub(super) fn drive_weapons(
 }
 
 /// A weapon as `ActionDrawWeapon` attaches it (`AttachSlot` 0x007CFDB0, the node from table 6's column
-/// `paragon_core::conversation::cutscene::weapon_node_column`): on its drawn node, or its sheathed one; a weapon whose base item has no drawn
-/// node is left where it hangs.
+/// `paragon_core::conversation::cutscene::weapon_node_column`): on its drawn node, or its sheathed one; a weapon whose
+/// base item has no drawn node is left where it hangs.
 fn attach_slot(commands: &mut Commands, w: &crate::world::level::Wielded, drawn: bool) {
     let node = if drawn { w.drawn } else { Some(w.sheathed) };
     if let Some((node, at)) = node {
@@ -316,8 +321,8 @@ mod tests {
         world.get::<ChildOf>(entity).map(ChildOf::parent)
     }
 
-    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0): a base item whose row has no cell in the column (GetInt false, the JZ at
-    /// 0x007CFE30) attaches nothing: a weapon with no drawn node, asked drawn, stays on the node it hangs from.
+    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0): a base item whose row has no cell in the column (GetInt false, the
+    /// JZ at 0x007CFE30) attaches nothing: a weapon with no drawn node, asked drawn, stays on the node it hangs from.
     #[test]
     fn action_draw_weapon_attach_slot_0x007cfdb0_leaves_a_weapon_with_no_cell_where_it_hangs() {
         let (mut world, w) = wielded_world(3, false);
@@ -338,9 +343,9 @@ mod tests {
         assert_eq!(world.get::<Transform>(w.holder), w.drawn.map(|(_, at)| at).as_ref());
     }
 
-    /// `ActionSetGore::Update` (0x007CFCA0) gives the bound creature its gore through `CAppearance::SetGore` (the CALL at
-    /// 0x007CFCC8, within 0 and 1), and at the cut's end every SetGore action's `Reset` (0x007CFD00, at 0x007CFD10) sets it to 0,
-    /// the creature of an actor whose action never ran included.
+    /// `ActionSetGore::Update` (0x007CFCA0) gives the bound creature its gore through `CAppearance::SetGore` (the CALL
+    /// at 0x007CFCC8, within 0 and 1), and at the cut's end every SetGore action's `Reset` (0x007CFD00, at 0x007CFD10)
+    /// sets it to 0, the creature of an actor whose action never ran included.
     #[test]
     fn action_set_gore_0x007cfd00_resets_every_actor_with_the_action_at_the_cuts_end() {
         /// Fixture: a gore past the top, which the setter takes as 1.
@@ -436,8 +441,8 @@ mod tests {
         seam::rules(app.world()).model_state(o).unwrap().gore
     }
 
-    /// 0x007CFCA0 hands the action's level to `CAppearance::SetGore` (0x00747C40): one within 0 and 1 is stored as given,
-    /// one below 0 as 0.
+    /// 0x007CFCA0 hands the action's level to `CAppearance::SetGore` (0x00747C40): one within 0 and 1 is stored as
+    /// given, one below 0 as 0.
     #[test]
     fn action_set_gore_update_0x007cfca0_stores_a_level_within_the_range_as_given_and_one_below_as_zero() {
         let (world, ids) = creatures(1);
@@ -499,9 +504,9 @@ mod tests {
         assert!(app.world().get::<bevy::mesh::MeshTag>(mesh).is_none());
     }
 
-    /// An actor with no mapped creature has its own model (`GetEntity` 0x007CF410: the figure of its creature template) take
-    /// the level through `SetModelGoreThreshold` (0x006B1BC0, at 0x007CFCEF): no appearance's getter is asked, so the
-    /// `ShowGore` option off does not hide it, and only the character meshes of its tree carry it.
+    /// An actor with no mapped creature has its own model (`GetEntity` 0x007CF410: the figure of its creature template)
+    /// take the level through `SetModelGoreThreshold` (0x006B1BC0, at 0x007CFCEF): no appearance's getter is asked, so
+    /// the `ShowGore` option off does not hide it, and only the character meshes of its tree carry it.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actors_model_takes_the_level_straight() {
         use crate::render::render_path::{PathMaterials, Vanilla};
@@ -548,8 +553,8 @@ mod tests {
         );
     }
 
-    /// An unmapped actor with no model (`GetEntity` null, the JZ at 0x007CFCE5) changes nothing; nor does one whose action
-    /// has not updated.
+    /// An unmapped actor with no model (`GetEntity` null, the JZ at 0x007CFCE5) changes nothing; nor does one whose
+    /// action has not updated.
     #[test]
     fn action_set_gore_update_0x007cfca0_an_unmapped_actor_without_a_model_or_a_level_changes_nothing() {
         use crate::render::render_path::{PathMaterials, Vanilla};

@@ -1,25 +1,26 @@
 //! A conversation's line without a cut, as the dialogue camera shows it: the close-up of the speaker (the shot's sums,
-//! `paragon_core::game_modes::staging::dialogue_shot`, and the speaker's eyes), snapped every frame, the other party hidden meanwhile. It writes the camera's
-//! pose (camera/rig.rs) when the line's rig holds the camera.
+//! `paragon_core::game_modes::staging::dialogue_shot`, and the speaker's eyes), snapped every frame, the other party
+//! hidden meanwhile. It writes the camera's pose (camera/rig.rs) when the line's rig holds the camera.
 
 use crate::vector::{ToCore, ToGlam};
 use bevy::prelude::*;
 
-/// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0, `paragon_core::game_modes::staging::eyes_local`): the bind places
-/// of its eye nodes, not the bones' places as animated. `dialogue_shot` turns them by the facing.
+/// A creature's eyes in its model (`CCCreature::EyesLocal` 0x006A1BF0,
+/// `paragon_core::game_modes::staging::eyes_local`): the bind places of its eye nodes, not the bones' places as
+/// animated. `dialogue_shot` turns them by the facing.
 fn eyes_from(bind: &crate::world::level::EyeBind) -> paragon_core::math::Vec3 {
     paragon_core::game_modes::staging::eyes_local(|name| bind.0.get(name).map(|p| p.core()))
 }
 
-/// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the game's space, kept
-/// with the line it was placed for (`PlaceDialogueCamera` 0x0068D4B0 writes the camera's position to the area's camera object, +0x550,
-/// which `LodManager::UpdateOrigin` 0x006170B0 reads; `ShowLine` 0x0068E250 then runs the pass to the end,
-/// `do LodManager::Update(1000) while updatePending`). None while no such line is shown.
+/// The level-of-detail origin a line with no cut puts the area's models at: the dialogue camera's position in the
+/// game's space, kept with the line it was placed for (`PlaceDialogueCamera` 0x0068D4B0 writes the camera's position to
+/// the area's camera object, +0x550, which `LodManager::UpdateOrigin` 0x006170B0 reads; `ShowLine` 0x0068E250 then runs
+/// the pass to the end, `do LodManager::Update(1000) while updatePending`). None while no such line is shown.
 #[derive(Resource, Default)]
 pub struct LodOrigin(pub Option<(String, u32, Vec3)>);
 
-/// The party member a line with no cut is shot past, kept undrawn: `show_active` writes every creature's visibility back from
-/// the script world, so a `Visibility` set here alone would not hold.
+/// The party member a line with no cut is shot past, kept undrawn: `show_active` writes every creature's visibility
+/// back from the script world, so a `Visibility` set here alone would not hold.
 #[derive(Component)]
 pub struct ShotHidden;
 
@@ -51,12 +52,12 @@ pub(crate) fn shot_parties(
     Some((partner, creature))
 }
 
-/// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2,
-/// 2026-10-18; DAOLib dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
-/// `paragon_core::game_modes::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2)
-/// meanwhile. That party is the controlled creature, or the hero when the controlled creature owns the conversation
-/// (GetCameraPartner 0x0068D270, GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the
-/// cast, slot 4).
+/// A conversation's line without a cut, as the dialogue camera shows it (0x0068D4B0: lib-agent-2, 2026-10-18; DAOLib
+/// dev/CUTSCENES.md): a close-up of the speaker, snapped every frame (a new speaker a hard cut),
+/// `paragon_core::game_modes::staging::dialogue_shot` (with no partner, 0.9 m along the speaker's facing), its vertical
+/// field of view 40 degrees over the aspect; the other party hidden (alpha 0, 0x0068E0C2) meanwhile. That party is the
+/// controlled creature, or the hero when the controlled creature owns the conversation (GetCameraPartner 0x0068D270,
+/// GetHeroCreature 0x0068CFA0). A placeable speaker's eyes are 1 m up (not a creature: the cast, slot 4).
 pub(crate) fn dialogue_view(
     In(parties): In<Option<(u32, bool)>>,
     mut commands: Commands,
@@ -87,9 +88,10 @@ pub(crate) fn dialogue_view(
         .and_then(place);
     // No partner (none drawn): the close-up is 0.9 m along the speaker's facing (0x0068D4B0).
     let partner = partner_place(partner_id);
-    // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at 0x0068E0C2),
-    // whether or not the speaker is there to be shot: a speaker missing ("Missing - tag", ShowLine) leaves the camera where it was
-    // and the partner still gone. The party goes back as a line with a cut gives it 1.0 (0x0068DE58), or as the partner changes.
+    // The partner is faded to 0 every frame of a line with no cut, before the camera is placed (`Update` 0x0068DDD0 at
+    // 0x0068E0C2), whether or not the speaker is there to be shot: a speaker missing ("Missing - tag", ShowLine) leaves
+    // the camera where it was and the partner still gone. The party goes back as a line with a cut gives it 1.0
+    // (0x0068DE58), or as the partner changes.
     let no_cut_line = cutscenes.playing.is_none() && dialogue.is_playing();
     if let Some(entity) = *hidden
         && (!no_cut_line || partner.is_none_or(|(p, _)| p != entity))

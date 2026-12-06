@@ -1,7 +1,8 @@
-//! Conversations as the app plays them: the rules are core's (`paragon_core::conversation`: the walk, the dialogue mode,
-//! the barks), and this folder is their host. It reads the keys and the remote control into the dialogue's two messages,
-//! runs the mode's entry and update and the bark manager's update in the game mode controller's order, and plays what they
-//! ask: a line's voice, its gesture, the camera's pose, the text on screen, a bark's text over its speaker.
+//! Conversations as the app plays them: the rules are core's (`paragon_core::conversation`: the walk, the dialogue
+//! mode, the barks), and this folder is their host. It reads the keys and the remote control into the dialogue's two
+//! messages, runs the mode's entry and update and the bark manager's update in the game mode controller's order, and
+//! plays what they ask: a line's voice, its gesture, the camera's pose, the text on screen, a bark's text over its
+//! speaker.
 //!
 //! - `starting.rs`: the mode's entry (the requests taken, `BeginConversation`'s movements), T and PARAGON_TALK;
 //! - `lines.rs`: the mode's frame (select, skip, the update) and the line shown voiced;
@@ -10,8 +11,8 @@
 //! - `rules_host.rs`: the scripts and the install's files as core's rules take them;
 //! - `talks.rs`, `text.rs`: the talk tables, a reply's text, Paragon's own text where the interface is not played.
 //!
-//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on past a
-//! line with none; PARAGON_TALK="tag" opens one at the start.
+//! T talks to the nearest creature with a conversation within 4 m of the camera; 1 to 9 choose a reply, Space goes on
+//! past a line with none; PARAGON_TALK="tag" opens one at the start.
 
 use crate::conversation::dialogue::barks::{Barks, bark_on, bark_place, barks_near, restore_barks};
 use crate::conversation::dialogue::lines::{choose, voice_began, voice_line};
@@ -38,16 +39,16 @@ pub(crate) use open_conversation::Dialogue;
 pub struct DialogueSystems;
 
 /// The dialogue mode's entry: the request filed before the frame's switch takes it, and in the switch's host part
-/// (`crate::scripting::world_pass::FrameSwitched`) `BeginConversation`'s steps the enter made (the controlled creature's
-/// `SetState(0)`, the owner's `HardStop` and standing turn). `GameModeController::Update` (0x00641F90) runs `SwitchMode`
-/// (the modes' `Leave` and `Enter`, 0x00641F9A) first, then `ClientAIMaster::Update` (0x00641FC0) and `World_Update`, so
-/// the steps are done before the client pass moves anyone.
+/// (`crate::scripting::world_pass::FrameSwitched`) `BeginConversation`'s steps the enter made (the controlled
+/// creature's `SetState(0)`, the owner's `HardStop` and standing turn). `GameModeController::Update` (0x00641F90) runs
+/// `SwitchMode` (the modes' `Leave` and `Enter`, 0x00641F9A) first, then `ClientAIMaster::Update` (0x00641FC0) and
+/// `World_Update`, so the steps are done before the client pass moves anyone.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueEntry;
 
 /// The dialogue mode's update (`GameModeDialog::Update` 0x0068DDD0), the mode's slot 0x20 after `World_Update` in
-/// `GameModeController::Update` (0x00641F90): the replies taken, the voice's end, the offer timer. The cutscenes' run before it
-/// (`hold_replies` gives it the line cut's hold).
+/// `GameModeController::Update` (0x00641F90): the replies taken, the voice's end, the offer timer. The cutscenes' run
+/// before it (`hold_replies` gives it the line cut's hold).
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DialogueUpdate;
 
@@ -60,8 +61,8 @@ pub struct DialogueInput(pub Option<usize>);
 #[derive(Message)]
 pub struct StartConversation {
     pub owner: u32,
-    /// Its other party (`Conversation::Open`'s second id, +0x2C: core's `Playing::other`): BeginConversation's initiator,
-    /// none for a slideshow's and for a start that is Paragon's own.
+    /// Its other party (`Conversation::Open`'s second id, +0x2C: core's `Playing::other`): BeginConversation's
+    /// initiator, none for a slideshow's and for a start that is Paragon's own.
     pub other: u32,
     pub tag: String,
     pub file: String,

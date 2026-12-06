@@ -6,23 +6,23 @@
 //! line's cut plays in dialogue mode (4), for the line shown (dialogue.rs). Both are the same player:
 //!
 //! - The player is core's (`cutscene_player::CutscenePlayer`): made, started, updated by the frame clock's seconds (the
-//!   mode's, `Time<crate::frame::Frame>`, which the game's pause and the world's hold do not stop: 0x00692C60), skipped, and at its end
-//!   where each bound object is left. Its clock (0x007E3D30, core's `clock::Clock`) shows the nearest of the cut's frames
-//!   from the third update on; at the last frame a script's cut is over, a line's holds and runs on past it.
-//! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and stepped
-//!   in that list sorted by what each depends on (core's `cutscene::bind_order` and `step_order`).
-//! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start
-//!   and stop in [prev, t] is stepped through in turn (0x007DD4C0): so an action that has stopped
-//!   was last updated at its stop, and an instant one (a camera cut, a line) holds from its start
-//!   until the next of its kind. Each actor carries its state from step to step (`Playing::step_to`, `step_times`,
-//!   core's `cutscene::step::advance`): at each of those times its live actions run by category, in file order within it
-//!   (0x007DA1E0), so what a stopped action last set stays, and one that adds to the place (AutoAdjustHeight) adds at each update.
-//! - A curve is sampled at the cut's own time (0x007D2440) by DAOLib's cutscene::ValueAt through the
-//!   shim (`daolib_sys::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first and
-//!   after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear,
-//!   2 step, 0 a 2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0).
-//!   Paragon's own sampler gave the same values over 2,605 curves of 40 cutscenes (323,733 samples,
-//!   no difference) and was removed (#252).
+//!   mode's, `Time<crate::frame::Frame>`, which the game's pause and the world's hold do not stop: 0x00692C60),
+//!   skipped, and at its end where each bound object is left. Its clock (0x007E3D30, core's `clock::Clock`) shows the
+//!   nearest of the cut's frames from the third update on; at the last frame a script's cut is over, a line's holds and
+//!   runs on past it.
+//! - The actors are bound in the player's list order after the henchmen and the crust actors were moved to its end, and
+//!   stepped in that list sorted by what each depends on (core's `cutscene::bind_order` and `step_order`).
+//! - An action is live within 1e-4 s of its interval, its local time t - start. Every action's start and stop in [prev,
+//!   t] is stepped through in turn (0x007DD4C0): so an action that has stopped was last updated at its stop, and an
+//!   instant one (a camera cut, a line) holds from its start until the next of its kind. Each actor carries its state
+//!   from step to step (`Playing::step_to`, `step_times`, core's `cutscene::step::advance`): at each of those times its
+//!   live actions run by category, in file order within it (0x007DA1E0), so what a stopped action last set stays, and
+//!   one that adds to the place (AutoAdjustHeight) adds at each update.
+//! - A curve is sampled at the cut's own time (0x007D2440) by DAOLib's cutscene::ValueAt through the shim
+//!   (`daolib_sys::curve_value_at`, DAOLib #184; `playing::value_at`): no vertices its base, clamped before the first
+//!   and after the last, a vertex's own value within 1e-4 of it; between, the transition's type 1 linear, 2 step, 0 a
+//!   2-D cubic Bezier through absolute (time, value) controls (0x007CCDF0, 0x007CCEF0). Paragon's own sampler gave the
+//!   same values over 2,605 curves of 40 cutscenes (323,733 samples, no difference) and was removed (#252).
 //! - A position track (17) puts its actor at S.p + R(S.q)(O.p + R(O.q) c), an orientation track
 //!   (18) turns it S.q O.q Rz(c0) Rx(c1) Ry(c2), in degrees; S the stage, O the actor's origin. A
 //!   script's cutscene has no stage (identity: the world's frame); a line's is the area's StageList
@@ -43,14 +43,14 @@
 //!   and pitch, its roll kept). Its CameraFOV (13) over the screen's aspect is the vertical field
 //!   (0x007CDC90).
 //! - A movie (APBM, 42) goes to the video player at its start (video.rs, #94), the cut's clock going on under it; a
-//!   script cutscene's spoken line (23) plays its voice (audio.rs's Cutscene slot, its face from creature/face.rs); its subtitle
-//!   shows from its start until the next line or the end, for there is no duration without the
-//!   voice. The clock never waits for a voice.
-//! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip
-//!   marker (47) first and only then to its end (0x00691D60, core's `CutsceneMode::skip`). Its mode is then left in the
-//!   controller's switch (core's `World::finish_cutscene`): inside the leave each creature goes back to where it was bound
-//!   and is released (ReleaseObjectFromScene 0x007F2800), one after another, and its end script (CutsceneEndScript) runs on no
-//!   object with the world still held and the mode still 5 (0x006925E9; `finish`).
+//!   script cutscene's spoken line (23) plays its voice (audio.rs's Cutscene slot, its face from creature/face.rs); its
+//!   subtitle shows from its start until the next line or the end, for there is no duration without the voice. The
+//!   clock never waits for a voice.
+//! - A script's cutscene ends at its last frame, or skipped (Space or Escape) to its next skip marker (47) first and
+//!   only then to its end (0x00691D60, core's `CutsceneMode::skip`). Its mode is then left in the controller's switch
+//!   (core's `World::finish_cutscene`): inside the leave each creature goes back to where it was bound and is released
+//!   (ReleaseObjectFromScene 0x007F2800), one after another, and its end script (CutsceneEndScript) runs on no object
+//!   with the world still held and the mode still 5 (0x006925E9; `finish`).
 //! - A line's cut holds its last frame until the conversation's next line; the replies wait for
 //!   the line's timer (RunTime - 0.3 s; dialogue.rs's `RepliesHeld`), and Space seeks to its next
 //!   skip marker, else offers them at once (0x0068DC10). Its end script never runs. As it is let
@@ -62,22 +62,23 @@
 //!   camera's turn and field of view. The .stg is core's stage::StageOf, read when a line's cut
 //!   names one (CutsceneStageResRef); without it FinalPos and FinalOri stand for a place.
 //!
-//! - While it lasts the area is suspended (world/rooms.rs, render/vfx/emitter.rs: 0x0067C980), its LOD origin is the cut's own
-//!   ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its mode's Enter also
-//!   clears type-2 effects' visuals in the area (0x007F2FF0, core's `World::switch_mode`): type 2 is the engine's own
-//!   interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), whose visual each age of its holder
-//!   makes again once the mode is neither (`AgeEffect` 0x007A0B10, core's `shimmer::show_or_hide`).
+//! - While it lasts the area is suspended (world/rooms.rs, render/vfx/emitter.rs: 0x0067C980), its LOD origin is the
+//!   cut's own ([`Playing::lod_position`]), and a follower's animations are cut down by table 289 (0x007E33C0). Its
+//!   mode's Enter also clears type-2 effects' visuals in the area (0x007F2FF0, core's `World::switch_mode`): type 2 is
+//!   the engine's own interactive shimmer (`CCObject::AddInteractiveEffect` 0x0069B900 adds it, innate), whose visual
+//!   each age of its holder makes again once the mode is neither (`AgeEffect` 0x007A0B10, core's
+//!   `shimmer::show_or_hide`).
 //!
-//! - A clip's events are its sounds alone, and only a mapped creature's: each update of a live animation action sets its
-//!   clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400 into
-//!   0x007CE560; [`hear_clips`]). A figure's, and every other kind of event, are dropped with the frame's list.
+//! - A clip's events are its sounds alone, and only a mapped creature's: each update of a live animation action sets
+//!   its clips' times, firing the events they passed, and dispatches the sounds among them to the creature (0x007DB400
+//!   into 0x007CE560; [`hear_clips`]). A figure's, and every other kind of event, are dropped with the frame's list.
 //!
 //! Not yet: effects' models (fxm_, fxa_: #28).
 //!
-//! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line, which
-//! observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows scene 4
-//! (the GUI's slot 0x88, 0x00610860) and its leave closes it (slot 0x8C, 0x00610870, `CloseScene(4)`); seen in play. gui.rs plays it in
-//! modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
+//! The screen over a script's cutscene is the Conversation scene (conversation.gfx: its two bars and its NPC line,
+//! which observes `Cutscene.SubtitleText`), not the Cutscene scene (0x05, cutscene.gfx): GameModeCutscene's enter shows
+//! scene 4 (the GUI's slot 0x88, 0x00610860) and its leave closes it (slot 0x8C, 0x00610870, `CloseScene(4)`); seen in
+//! play. gui.rs plays it in modes 4 and 5; without that movie, bars and a text of Paragon's own stand in for it here.
 
 use crate::conversation::cutscene::actor_drives::{drive_cloth_physics, drive_gore, drive_links, drive_weapons};
 use crate::conversation::cutscene::frame_update::{settle, skip, update};
@@ -128,32 +129,35 @@ const SPEAK_LINE: u8 = ActionKind::SpeakLine as u8;
 const JUMP_TO_PLACE: u8 = ActionKind::JumpToPlace as u8;
 const SKIP_MARKER: u8 = ActionKind::SkipMarker as u8;
 const PLAY_MOVIE: u8 = ActionKind::PlayMovie as u8;
-/// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL 0x007CE7F3).
+/// The ducking event a cut's movie plays as it starts: the string built at 0x007CE7D0 for `ForScript_PlaySound` (CALL
+/// 0x007CE7F3).
 const ON_MOVIE_DUCKING: &str = "audio_categories/ducking/OnMovie";
-/// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its path.
+/// ActionSound (`ACSP`, vtable 0x00B231F0; ctor 0x007DA670, update 0x007D3100, dtor 0x007D91A0): an FMOD event by its
+/// path.
 const SOUND: u8 = ActionKind::Sound as u8;
 /// ActionHeadtracking (`ACHT`, ctor 0x007DA820, update 0x007D0D00): the actor's look-at turned toward another actor.
 #[cfg(test)]
 const HEADTRACKING: u8 = ActionKind::Headtracking as u8;
-/// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up by
-/// the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track, which
-/// sets the place afresh each step, it is that lift once; with no track under it, it climbs each update, as the engine's does.
+/// ActionAutoAdjustHeight (constructor 0x007DD0D0, update 0x007D1280): each update while live its actor's place goes up
+/// by the party leader's height less 1.75, read once at the cut's start, from wherever it stands then. So over a track,
+/// which sets the place afresh each step, it is that lift once; with no track under it, it climbs each update, as the
+/// engine's does.
 #[cfg(test)]
 const AUTO_ADJUST_HEIGHT: u8 = ActionKind::AutoAdjustHeight as u8;
-/// ActionChangeVisibility (update 0x007D44C0, Reset 0x007D44D0): every live update `Actor::SetVisible(visible)` (0x007D4220),
-/// field 5680 (core's `visible`); nothing restores it until the action is reset or the cut let go.
+/// ActionChangeVisibility (update 0x007D44C0, Reset 0x007D44D0): every live update `Actor::SetVisible(visible)`
+/// (0x007D4220), field 5680 (core's `visible`); nothing restores it until the action is reset or the cut let go.
 const CHANGE_VISIBILITY: u8 = ActionKind::ChangeVisibility as u8;
-// Read by their kind, with no number named here: ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the main
-// hand) and slot 4 (the off hand) each attached to its drawn node (WearR/WearL when sheathed) by the base item's column
-// (table 6), every live update; fields 5730 and 5731. ActionShake (`ASHK`, constructor 0x007DA990, update 0x007D0ED0),
-// ActionSnapToWalkmesh (update 0x007CCD50) and ActionSetFog (update 0x007CE6F0). LinkToActor (27, 0x007D3CF0) is
-// `drive_links`; TogglePhysics (36, 0x007CFC90) is `drive_cloth_physics`. ActionLinkToActor (`ALNK`, update 0x007D3CF0,
-// Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
+// Read by their kind, with no number named here: ActionDrawWeapon (update 0x007D1210, Reset 0x007D1260): slot 3 (the
+// main hand) and slot 4 (the off hand) each attached to its drawn node (WearR/WearL when sheathed) by the base item's
+// column (table 6), every live update; fields 5730 and 5731. ActionShake (`ASHK`, constructor 0x007DA990, update
+// 0x007D0ED0), ActionSnapToWalkmesh (update 0x007CCD50) and ActionSetFog (update 0x007CE6F0). LinkToActor (27,
+// 0x007D3CF0) is `drive_links`; TogglePhysics (36, 0x007CFC90) is `drive_cloth_physics`. ActionLinkToActor (`ALNK`,
+// update 0x007D3CF0, Unlink 0x007D1150, Reset 0x007D35F0): the actor's model on another actor's node.
 /// ActionSetGore (update 0x007CFCA0): `drive_gore`.
 const SET_GORE: u8 = ActionKind::SetGore as u8;
-/// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position track
-/// (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the stage
-/// (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
+/// ActionOrientationFollowsCurve (update 0x007CFD60): the actor turned to the heading of the velocity its position
+/// track (MoveSpline, 0x007D32F0) last stored, FromYawPitchRoll(ToAngle(v), 0, 0) kept as its base orientation in the
+/// stage (SetOrientationInStage, storeBase 1; DAOLib dev/CUTSCENES.md, "The curve's slope").
 #[cfg(test)]
 const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 /// An animation action `ApplyFollowerAniHack` took off its actor's list (0x004A62E0 at 0x007E35E6), kept in its place
@@ -161,7 +165,8 @@ const ORIENTATION_FOLLOWS_CURVE: u8 = ActionKind::OrientationFollowsCurve as u8;
 const STRIPPED: u8 = u8::MAX;
 
 /// An action's type as the app and the step go by it: the file's (`Kind::number`), or [`STRIPPED`] for an animation the
-/// follower pose rule (`UpdateFollowerAniHack` 0x007D6140) took off its actor's list ([`Acted::stripped`], none for an actor not yet prepared).
+/// follower pose rule (`UpdateFollowerAniHack` 0x007D6140) took off its actor's list ([`Acted::stripped`], none for an
+/// actor not yet prepared).
 fn kind_number(x: &paragon_formats::cutscene::Action, acted: Option<&Acted>, n: usize) -> u8 {
     if acted.is_some_and(|a| a.stripped.get(n).copied().unwrap_or(false)) {
         STRIPPED
@@ -198,17 +203,17 @@ impl Plugin for CutscenePlugin {
                     set_fog_override,
                 )
                     .chain()
-                    // The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs the
-                    // mode's update at 0x00641FEA, after the world's frame): the cut takes the world's random streams
-                    // after the pass has drawn from them.
+                    // The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs
+                    // the mode's update at 0x00641FEA, after the world's frame): the cut takes the world's random
+                    // streams after the pass has drawn from them.
                     .after(crate::frame::WorldPassSet)
                     .before(crate::conversation::dialogue::DialogueUpdate),
             )
             // A release plays its clip inside `ReleaseLookAt` (0x007F2800), in the call that makes it, and
-            // `GameModeController::Update` (0x00641F90) makes them in three places: `SwitchMode` (the dialogue's `Leave` and
-            // `Enter`, 0x006910D0, 0x0068FE40) first, `World_Update`'s commands (a script's participant removed), then the
-            // mode's own update (`ShowLine`, an abort, the end: 0x0068DDD0). So the clips are played at the end of each of
-            // the three places, the first before the client pass.
+            // `GameModeController::Update` (0x00641F90) makes them in three places: `SwitchMode` (the dialogue's
+            // `Leave` and `Enter`, 0x006910D0, 0x0068FE40) first, `World_Update`'s commands (a script's participant
+            // removed), then the mode's own update (`ShowLine`, an abort, the end: 0x0068DDD0). So the clips are played
+            // at the end of each of the three places, the first before the client pass.
             .add_systems(
                 Update,
                 (
@@ -230,21 +235,23 @@ impl Plugin for CutscenePlugin {
     }
 }
 
-/// A cutscene's sound action (ACSP) started, the cut's sounds stopped by a seek's reset, or the cut let go (gamesound.rs plays
-/// them).
+/// A cutscene's sound action (ACSP) started, the cut's sounds stopped by a seek's reset, or the cut let go
+/// (gamesound.rs plays them).
 #[derive(Message, Clone, Debug)]
 pub enum CutsceneSound {
-    /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is attached to
-    /// (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1); it starts at the event's beginning
-    /// (`ActionSound::Update` 0x007D3100 sets a position only in the player's state 5, never entered).
+    /// The event's path and the index of its actor, whose emitter (`Playing::emitter_position`) the instance is
+    /// attached to (`ActionSound::ActionSound` 0x007DA670 calls `AttachInstance` at 0x007DA7C1); it starts at the
+    /// event's beginning (`ActionSound::Update` 0x007D3100 sets a position only in the player's state 5, never
+    /// entered).
     Play { path: String, actor: usize },
     /// A seek's `ResetActions` (each `ActionSound::Stop` 0x007CD2D0): every sound of the cut cut short.
     StopAll,
-    /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is set
-    /// (0x007D9209 taken: `~SoundEventInstance` 0x005BA350), and otherwise pins its project so it plays out (0x005BAF30).
+    /// The cut let go: each sound action's destructor (0x007D91A0) stops its instance where the player's +0x1B4 byte is
+    /// set (0x007D9209 taken: `~SoundEventInstance` 0x005BA350), and otherwise pins its project so it plays out
+    /// (0x005BAF30).
     Release { stop: bool },
-    /// An engine event an action plays as a script's sound is played (`ForScript_PlaySound(path, 0, 0, 0)` 0x005BC7F0): no
-    /// place, no owner, played to its end; its `#duck:` orders duck as it plays.
+    /// An engine event an action plays as a script's sound is played (`ForScript_PlaySound(path, 0, 0, 0)` 0x005BC7F0):
+    /// no place, no owner, played to its end; its `#duck:` orders duck as it plays.
     Engine { path: &'static str },
 }
 
@@ -252,8 +259,9 @@ pub enum CutsceneSound {
 #[derive(Resource, Default)]
 pub struct Cutscenes {
     pub playing: Option<Playing>,
-    /// A script's cut at its end, held until the controller's next update leaves the cutscene mode, whose leave tears it
-    /// down and runs its end script (`GameModeCutscene::Leave` 0x00692450: [`crate::conversation::mode_host::ModeHost`]).
+    /// A script's cut at its end, held until the controller's next update leaves the cutscene mode, whose leave tears
+    /// it down and runs its end script (`GameModeCutscene::Leave` 0x00692450:
+    /// [`crate::conversation::mode_host::ModeHost`]).
     pub(crate) finished: Option<Playing>,
     pub skip: bool,
 }
@@ -275,7 +283,8 @@ pub struct Playing {
     /// The player: its state, clock, skip markers, stage and bind records (core's `CutscenePlayer`).
     pub player: CutscenePlayer,
     cut: Cutscene,
-    /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`, `step_order`).
+    /// The actors' indices in the order they are bound and the order they are stepped (core's `bind_order`,
+    /// `step_order`).
     bind_order: Vec<usize>,
     step_order: Vec<usize>,
     /// The cut's stage file (CutsceneStageResRef's .stg): the places and cameras its JumpToPlace
@@ -293,26 +302,29 @@ pub struct Playing {
     henchman: Option<usize>,
     /// The party's members its `HENCHMAN` actors took, and the objects its tags resolved to ([`bound_object`]).
     henchmen: rules::player::Henchmen,
-    /// What LoadCutscene's pairs left on each actor as the cut loaded ([`rules::player::bind_object_id_to_actor_by_tag`]),
-    /// by the actor's place in the cut; empty for a line's cut, which has no pairs.
+    /// What LoadCutscene's pairs left on each actor as the cut loaded
+    /// ([`rules::player::bind_object_id_to_actor_by_tag`]), by the actor's place in the cut; empty for a line's cut,
+    /// which has no pairs.
     paired: Vec<rules::player::Paired>,
     /// The camera as of t: where, turned how (the game's frame), and its field of view in degrees
     /// as the cut gives it.
     pub(crate) camera: Option<(Vec3, Quat, f32)>,
-    /// The cut's load has been given to the renderer's state (its shadow range and level frame effects; [`drive_render_state`]).
+    /// The cut's load has been given to the renderer's state (its shadow range and level frame effects;
+    /// [`drive_render_state`]).
     render_loaded: bool,
     /// The AFBE actions live at t, their parameters sampled (0x007D4500): every one its own instance of its effect.
     frame_effects: Vec<paragon_core::rendering::frame_effects::cut_actions::CutEffect>,
-    /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from it,
-    /// 0x007F0B19), and as it stands: handed back to the conversation when the cut is let go. Zero for a script's cut.
+    /// The conversation's offset (+0x80) the cut began with (the player's +0x180, which `MakeLineCutscene` copies from
+    /// it, 0x007F0B19), and as it stands: handed back to the conversation when the cut is let go. Zero for a script's
+    /// cut.
     incoming: Vec3,
     offset: Vec3,
     /// The time the actions were last stepped to; none before the first step.
     stepped: f32,
     /// The actor the last MakeActiveCamera named (the player's +0x1D8).
     camera_id: Option<u32>,
-    /// The SetFog action (actor, action) whose fog the latest SetFog (46) put on the atmosphere's global override, as the
-    /// step keeps it ([`Playing::fog`]).
+    /// The SetFog action (actor, action) whose fog the latest SetFog (46) put on the atmosphere's global override, as
+    /// the step keeps it ([`Playing::fog`]).
     fog_action: Option<(usize, usize)>,
     /// The cut as the step reads it ([`plain_actors`]); none until the first step and after its actions are changed.
     plain: Option<Vec<step::Actor>>,
@@ -320,18 +332,20 @@ pub struct Playing {
     /// host took them: a movie's request, a line's voice bank and string reference.
     started: std::collections::HashSet<(usize, usize)>,
     movie_requests: Vec<crate::ui::video::Request>,
-    /// What the movie actions' Stop (`ActionPlayMovie::Stop` 0x007CE880, [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`]) asked of the
-    /// sounds since the host looked, one for each Stop run: with any here the host stops its movie player and hands them on.
+    /// What the movie actions' Stop (`ActionPlayMovie::Stop` 0x007CE880,
+    /// [`paragon_core::conversation::cutscene::actions::action_play_movie_stop`]) asked of the sounds since the host
+    /// looked, one for each Stop run: with any here the host stops its movie player and hands them on.
     movie_stops: Vec<paragon_core::gui::sound::SoundRequest>,
-    /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking, 0x007CE7F3).
+    /// The engine's own sound events the actions played since the host looked (the movie's OnMovie ducking,
+    /// 0x007CE7F3).
     engine_sounds: Vec<&'static str>,
     /// The spoken lines started since the host took them.
     line_starts: Vec<LineStart>,
-    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's own, read in 0x007DC0D0 at 0x007DC2A7,
-    /// is `Action::no_vo_in_game`, honoured when the voice is asked for).
+    /// A line cut of a line with no voice in game: its spoken lines are not heard (the line's NoVOIngame; each action's
+    /// own, read in 0x007DC0D0 at 0x007DC2A7, is `Action::no_vo_in_game`, honoured when the voice is asked for).
     no_voice: bool,
-    /// The line (a string reference) whose voice was found and started last, and that voice seen sounding (its `Speaking`
-    /// entity, spawned the frame after the request): its end clears the line's subtitle.
+    /// The line (a string reference) whose voice was found and started last, and that voice seen sounding (its
+    /// `Speaking` entity, spawned the frame after the request): its end clears the line's subtitle.
     voiced: Option<u32>,
     voice_heard: bool,
     /// The sound actions (ACSP) started since the host took them: the event's path and its actor's index, whose sound
@@ -340,7 +354,8 @@ pub struct Playing {
     /// The face actions (actor, action) whose first run fell in this frame's runs and that have not yet begun
     /// (`ActionAnimateFace::Update` 0x007CE9A0's first-run window); the drive begins the latest of each actor.
     face_requests: Vec<(usize, usize)>,
-    /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no leader.
+    /// The party leader's height less 1.75 (slot 0x1B0 with 0, read at 0x007DD14B), for AutoAdjustHeight; 0 with no
+    /// leader.
     auto_lift: Option<f32>,
 }
 
@@ -356,48 +371,50 @@ struct Acted {
     bound_at: Option<Transform>,
     /// What the step keeps of it (core's `cutscene::step`): its place and turn, the marks its actions leave.
     state: step::ActorState,
-    /// Its model taken out of the scene by `Actor::SetVisible` (0x007D4220), whose creature's effects were taken off with it
-    /// ([`set_visible`]).
+    /// Its model taken out of the scene by `Actor::SetVisible` (0x007D4220), whose creature's effects were taken off
+    /// with it ([`set_visible`]).
     out_of_scene: bool,
-    /// Its height (GetHeight 0x007CE5E0 of GetAppearanceRecord 0x007CE5A0): its creature's or its own figure's appearance's,
-    /// once it is prepared; [`DEFAULT_HEIGHT`] with none.
+    /// Its height (GetHeight 0x007CE5E0 of GetAppearanceRecord 0x007CE5A0): its creature's or its own figure's
+    /// appearance's, once it is prepared; [`DEFAULT_HEIGHT`] with none.
     height: Option<f32>,
     /// Its animations' clips by action, and its pose clip, each with its length and whether it
     /// is an overlay (additive, or of an overlay tree: mh_o.eyelids), which the pose's share leaves
     /// out.
     clips: HashMap<usize, Clip>,
     pose: Option<Clip>,
-    /// The entering clip (`pose_<previous>`, +0x494) and the transition clip (`transition_<previous>_<pose>`, +0x4B0) where its
-    /// bind names them ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]) and the cut's tree has them.
+    /// The entering clip (`pose_<previous>`, +0x494) and the transition clip (`transition_<previous>_<pose>`, +0x4B0)
+    /// where its bind names them ([`paragon_core::conversation::cutscene::follower_ani_hack::PoseTimer`]) and the cut's
+    /// tree has them.
     entering: Option<Clip>,
     transition: Option<Clip>,
-    /// Its creature's participant record as its bind found it (`UpdatePoseTransition` 0x007CE490 reads it before it writes it),
-    /// for a follower `ApplyFollowerAniHack` strips once its tree is known ([`prepare`]): the bind is made again from it.
+    /// Its creature's participant record as its bind found it (`UpdatePoseTransition` 0x007CE490 reads it before it
+    /// writes it), for a follower `ApplyFollowerAniHack` strips once its tree is known ([`prepare`]): the bind is made
+    /// again from it.
     record_found: Option<paragon_core::conversation::cutscene::follower_ani_hack::PoseRecord>,
     /// Its bind's pose transition made (`UpdatePoseTransition` runs once, at the end of `Actor::Bind`).
     pose_bound: bool,
-    /// The sound events of its clips by node, read for an actor that drives an area's creature, whose clips' sounds the cut
-    /// dispatches ([`hear_clips`]).
+    /// The sound events of its clips by node, read for an actor that drives an area's creature, whose clips' sounds the
+    /// cut dispatches ([`hear_clips`]).
     sounds: HashMap<AnimationNodeIndex, crate::audio::creature_sound::ClipSounds>,
-    /// Each clip's time as the last update set it, by node: where its next update's events are swept from. A clip not set
-    /// last update has none, for a clip is added at its time with no events fired (`ActionPlayAnimation::Update` 0x007DB400
-    /// calls `AddAnimation` 0x007CDF30, which seeks nothing; only a later update's `SetAnimationTime` 0x007CE1B0 fires them).
+    /// Each clip's time as the last update set it, by node: where its next update's events are swept from. A clip not
+    /// set last update has none, for a clip is added at its time with no events fired (`ActionPlayAnimation::Update`
+    /// 0x007DB400 calls `AddAnimation` 0x007CDF30, which seeks nothing; only a later update's `SetAnimationTime`
+    /// 0x007CE1B0 fires them).
     heard: HashMap<AnimationNodeIndex, f32>,
-    /// Each clip's name as the cut stops it, by node: the animation tree node its action names, or the pose's (the follower's
-    /// idle that 0x007D6140 plays, or `pose_<n>`). `RemoveAnimation` (0x007CE290) hands that name to the creature's
-    /// `AnimBase::StopAnimation`
-    /// (0x00A606B0) when the cut drops the clip ([`stop_clip`]).
+    /// Each clip's name as the cut stops it, by node: the animation tree node its action names, or the pose's (the
+    /// follower's idle that 0x007D6140 plays, or `pose_<n>`). `RemoveAnimation` (0x007CE290) hands that name to the
+    /// creature's `AnimBase::StopAnimation` (0x00A606B0) when the cut drops the clip ([`stop_clip`]).
     stop_names: HashMap<AnimationNodeIndex, String>,
     prepared: bool,
     /// Whether its clips were added to a graph (and the actor marked `CutPrepared`).
     on_graph: bool,
-    /// The animation actions `ApplyFollowerAniHack` took off its list (0x004A62E0 at 0x007E35E6), by the action's place:
-    /// kept in the cut so the others' places stand, of [`STRIPPED`]'s type to the step ([`kind_number`]).
+    /// The animation actions `ApplyFollowerAniHack` took off its list (0x004A62E0 at 0x007E35E6), by the action's
+    /// place: kept in the cut so the others' places stand, of [`STRIPPED`]'s type to the step ([`kind_number`]).
     stripped: Vec<bool>,
-    /// Its creature's current animation row as the cut took it over: the AnimBase's current one, which a release applies again
-    /// (`ReapplyCurrentAnimation` 0x00A5FDA0). The cut's own animation actions leave that row as it was: no function of the
-    /// cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are 0x00695932, 0x00699045, AnimBase's
-    /// own and the movement controller's).
+    /// Its creature's current animation row as the cut took it over: the AnimBase's current one, which a release
+    /// applies again (`ReapplyCurrentAnimation` 0x00A5FDA0). The cut's own animation actions leave that row as it was:
+    /// no function of the cutscene player calls `AnimBase::SetCurrentAnimation` (0x00A5FCC0, whose callers are
+    /// 0x00695932, 0x00699045, AnimBase's own and the movement controller's).
     row_before: Option<i32>,
 }
 
@@ -424,9 +441,9 @@ struct Clip {
 
 impl Clip {
     /// Whether it is an overlay, whose weight the pose's share leaves out: a clip flagged override or additive
-    /// (`ActionPlayAnimation::ActionPlayAnimation` 0x007DAD20 asks `AnimationManager::IsOverride`, slot 19, then `IsAdditive`,
-    /// slot 18, and keeps either as the action's +0x50; `ActionPlayAnimation::Update` 0x007DB400 adds the action's weight to
-    /// the actor's sum, +0x4E4, only where +0x50 is clear).
+    /// (`ActionPlayAnimation::ActionPlayAnimation` 0x007DAD20 asks `AnimationManager::IsOverride`, slot 19, then
+    /// `IsAdditive`, slot 18, and keeps either as the action's +0x50; `ActionPlayAnimation::Update` 0x007DB400 adds the
+    /// action's weight to the actor's sum, +0x4E4, only where +0x50 is clear).
     fn overlay(&self) -> bool {
         self.sampling != Sampling::Normal
     }
@@ -442,10 +459,11 @@ pub struct Figure {
     pub drawn: bool,
     /// Its actor's CutsceneActorInventory: what it keeps on of its template's items (`level::draw_figures`).
     pub inventory: u8,
-    /// The model level its actor's bind forced on it (core's `model_node::force_model_level`), which `model_lod::show_lod`
-    /// draws; none for a bare model, which has no levels.
+    /// The model level its actor's bind forced on it (core's `model_node::force_model_level`), which
+    /// `model_lod::show_lod` draws; none for a bare model, which has no levels.
     pub level: Option<usize>,
-    /// The scale its actor's bind gives its model (core's `cutscene::player::bind_model_scale`); none leaves it as drawn.
+    /// The scale its actor's bind gives its model (core's `cutscene::player::bind_model_scale`); none leaves it as
+    /// drawn.
     pub scale: Option<f32>,
 }
 
@@ -455,7 +473,8 @@ pub struct Figure {
 pub struct Acting;
 
 /// A creature a cut's ChangeVisibility (32) has hidden: `show_active` leaves it undrawn while this stays, and the cut's
-/// release takes it off (`Action::Reset` 0x007D44D0 restores the actor's own visibility; the destructor 0x007DBAE0 calls it).
+/// release takes it off (`Action::Reset` 0x007D44D0 restores the actor's own visibility; the destructor 0x007DBAE0
+/// calls it).
 #[derive(Component)]
 pub struct CutHidden;
 
@@ -463,9 +482,9 @@ pub struct CutHidden;
 #[derive(Component)]
 pub(crate) struct Released;
 
-/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start and the look-at
-/// multiplier it sets on its first frame (5621). Its realign flags (5628, 5629) change only the look-at's offset (+0x110,
-/// 0x007D0850), taken as no turn (lookat.rs).
+/// A cut's head tracking live for an actor (ACHT; DAOLib dev/CUTSCENES.md, "ActionHeadtracking"): its start and the
+/// look-at multiplier it sets on its first frame (5621). Its realign flags (5628, 5629) change only the look-at's
+/// offset (+0x110, 0x007D0850), taken as no turn (lookat.rs).
 #[derive(Clone, Copy, Debug)]
 pub struct Headtrack {
     pub start: f32,
@@ -492,11 +511,11 @@ mod tests {
     use crate::conversation::schedule_order::{id_of, order_of};
     use paragon_core::math::Quat as CoreQuat;
 
-    /// The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs the mode's update at
-    /// 0x00641FEA, after the world's frame): when a frame runs, the cut's enter (`load`), its line binds
-    /// (`follow_dialogue`) and its update shall come after the world pass; and a creature a cut binds shall be stopped in
-    /// the frame it is bound, before the cut's first update (`bound_to_cut`, as `BindLookAt` 0x007F2460 stops it inside
-    /// the bind), its sounds stopped in that frame too (`StopAllSounds` 0x0069E590).
+    /// The cutscene mode's update follows `World_Update` (`GameModeController::Update` 0x00641F90 runs the mode's
+    /// update at 0x00641FEA, after the world's frame): when a frame runs, the cut's enter (`load`), its line binds
+    /// (`follow_dialogue`) and its update shall come after the world pass; and a creature a cut binds shall be stopped
+    /// in the frame it is bound, before the cut's first update (`bound_to_cut`, as `BindLookAt` 0x007F2460 stops it
+    /// inside the bind), its sounds stopped in that frame too (`StopAllSounds` 0x0069E590).
     #[test]
     fn a_cut_binds_its_actors_in_the_frame_it_starts_after_the_world_pass() {
         use crate::scripting::performer::combat_moves::bound_to_cut;
@@ -535,8 +554,8 @@ mod tests {
         );
     }
 
-    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) is handed the appearance slot (MOVZX EDX, BL at 0x007CFE56), not a hand:
-    /// slot 3's weapon follows the main hand's ask and slot 4's the off hand's.
+    /// `ActionDrawWeapon::AttachSlot` (0x007CFDB0) is handed the appearance slot (MOVZX EDX, BL at 0x007CFE56), not a
+    /// hand: slot 3's weapon follows the main hand's ask and slot 4's the off hand's.
     #[test]
     fn action_draw_weapon_attach_slot_0x007cfdb0_takes_the_ask_of_the_weapons_slot() {
         let (_, main) = wielded_world(crate::world::level::MAIN_HAND_SLOT, true);
@@ -547,7 +566,8 @@ mod tests {
         }
     }
 
-    /// `step::jump_to_place_pose` over the shim's stage file and the app's vectors, for the tests of a jump with a file.
+    /// `step::jump_to_place_pose` over the shim's stage file and the app's vectors, for the tests of a jump with a
+    /// file.
     fn jump_to_place_pose(
         file: Option<&Stage>,
         tag: &str,
@@ -569,9 +589,9 @@ mod tests {
         (at.glam(), turn.glam())
     }
 
-    /// `ActionDrawWeapon::Update` (0x007D1210): the main-hand slot's weapon follows the first ask and the off hand's the second
-    /// (PUSH 0x3 at 0x007D1225, PUSH 0x4 at 0x007D1239), whatever hand its drawn node is in: a bow in slot 3 hangs from the
-    /// left hand's node and is drawn with the main hand.
+    /// `ActionDrawWeapon::Update` (0x007D1210): the main-hand slot's weapon follows the first ask and the off hand's
+    /// the second (PUSH 0x3 at 0x007D1225, PUSH 0x4 at 0x007D1239), whatever hand its drawn node is in: a bow in slot 3
+    /// hangs from the left hand's node and is drawn with the main hand.
     #[test]
     fn action_draw_weapon_update_0x007d1210_asks_by_appearance_slot() {
         use crate::world::level::{MAIN_HAND_SLOT, Wielded};
@@ -591,9 +611,10 @@ mod tests {
         assert!(!held(OFF_HAND_SLOT).of_hands(MAIN_ONLY));
     }
 
-    /// `ActionJumpToPlace::Update` (0x007DC720): a look-at place's yaw comes from the stage-local offset (0x007DC7E6) and is
-    /// turned by the stage like the place's own orientation; a missing place stands at the stage's origin, snapped (the jump
-    /// at 0x007DC78A); with no stage file the constructor's origin and identity stand, the orientation still turned.
+    /// `ActionJumpToPlace::Update` (0x007DC720): a look-at place's yaw comes from the stage-local offset (0x007DC7E6)
+    /// and is turned by the stage like the place's own orientation; a missing place stands at the stage's origin,
+    /// snapped (the jump at 0x007DC78A); with no stage file the constructor's origin and identity stand, the
+    /// orientation still turned.
     #[test]
     fn action_jump_to_place_0x007dc720_poses_from_the_stage() {
         /// Fixture: the place's stage-local position.
@@ -626,9 +647,10 @@ mod tests {
 
     #[test]
     fn a_stage_jump_that_has_stopped_leaves_its_actor_to_its_tracks() {
-        // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own tracks (here the base,
-        // the origin) for the rest of the line, as the game shows it. 122059's Irving: a JumpToPlace until 3.15 s, then his
-        // MoveSpline walks him (the place the stage file's `irving1`, as `ActionJumpToPlace::Update` 0x007DC720 finds it).
+        // bhm400_irving line 191: a JumpToCamera for the first second, then the camera actor's own tracks (here the
+        // base, the origin) for the rest of the line, as the game shows it. 122059's Irving: a JumpToPlace until 3.15
+        // s, then his MoveSpline walks him (the place the stage file's `irving1`, as `ActionJumpToPlace::Update`
+        // 0x007DC720 finds it).
         /// Fixture: where the stage's camera and place stand.
         const AT: [f32; 3] = [5.0, 0.0, 0.0];
         let camera = Stage {
@@ -681,9 +703,9 @@ mod tests {
         cut_of(0.0, actors)
     }
 
-    /// `ActionSound::Update` (0x007D3100): a sound started past its action's start begins at its event's beginning, as one
-    /// started at its start does (`SetPlaybackPositionMs` at 0x007D32B7 is only on the path of the player's state 5,
-    /// `CMP [ECX + 0x94], 5` at 0x007D325C, never entered).
+    /// `ActionSound::Update` (0x007D3100): a sound started past its action's start begins at its event's beginning, as
+    /// one started at its start does (`SetPlaybackPositionMs` at 0x007D32B7 is only on the path of the player's state
+    /// 5, `CMP [ECX + 0x94], 5` at 0x007D325C, never entered).
     #[test]
     fn action_sound_update_0x007d3100_starts_a_late_sound_at_its_beginning() {
         /// Fixture: how far past its start the cut is when the sound starts.
@@ -695,8 +717,8 @@ mod tests {
         }
     }
 
-    /// `ActionSound::ActionSound` (0x007DA670): an action whose event path (field 5670) is empty builds no instance (the
-    /// `JZ 0x007DA7D4` past `CMP [ESI+0x40], 0`), so its start sounds nothing.
+    /// `ActionSound::ActionSound` (0x007DA670): an action whose event path (field 5670) is empty builds no instance
+    /// (the `JZ 0x007DA7D4` past `CMP [ESI+0x40], 0`), so its start sounds nothing.
     #[test]
     fn action_sound_0x007da670_with_an_empty_path_plays_nothing() {
         let mut playing = play(sound_cut("", 0));
@@ -704,8 +726,8 @@ mod tests {
         assert!(playing.sound_requests.is_empty());
     }
 
-    /// `ActionSound::ActionSound` (0x007DA670): the instance is attached to its own actor's emitter (`AttachInstance` on the
-    /// actor's +0x3F0 at 0x007DA7C1): a sound action of the second actor names that actor, not the first.
+    /// `ActionSound::ActionSound` (0x007DA670): the instance is attached to its own actor's emitter (`AttachInstance`
+    /// on the actor's +0x3F0 at 0x007DA7C1): a sound action of the second actor names that actor, not the first.
     #[test]
     fn action_sound_0x007da670_attaches_to_its_own_actors_emitter() {
         let mut playing = play(sound_cut("fx/bell", 1));
@@ -715,8 +737,8 @@ mod tests {
         assert_eq!(playing.emitter_position(1), Vec3::ZERO);
     }
 
-    /// `ActionPlayMovie::Update` (0x007CE740): the step at the action's start starts the movie and plays the OnMovie ducking
-    /// event (0x007CE7F3); a step at its length stops it (0x007CE85E).
+    /// `ActionPlayMovie::Update` (0x007CE740): the step at the action's start starts the movie and plays the OnMovie
+    /// ducking event (0x007CE7F3); a step at its length stops it (0x007CE85E).
     #[test]
     fn a_cut_movie_starts_with_its_ducking_and_stops_at_its_length() {
         /// Fixture: the movie action's start.
@@ -766,8 +788,8 @@ mod tests {
             ),
             // 0x007D24C4..0x007D24DE: at or after the last vertex's time, the last vertex's value.
             ("at or after the last vertex", two(1), &[(3.0, 30.0), (9.0, 30.0)]),
-            // 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and its
-            // transition is the one stored on that start vertex; the end vertex's own type does not enter.
+            // 0x007D2551..0x007D25BE: the segment runs from the vertex before the first one later than the time, and
+            // its transition is the one stored on that start vertex; the end vertex's own type does not enter.
             (
                 "the segment's start vertex's transition",
                 curve(
@@ -804,8 +826,8 @@ mod tests {
         );
     }
 
-    /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own value,
-    /// on either side and whatever the transition into it; further off, the segment's transition.
+    /// 0x007D2514..0x007D256F: strictly within 1e-4 of an inner vertex (the double at 0x00B10B98), that vertex's own
+    /// value, on either side and whatever the transition into it; further off, the segment's transition.
     #[test]
     fn value_at_0x007d2440_within_a_ten_thousandth_of_a_vertex_is_its_value() {
         let around = |into| {
@@ -844,7 +866,8 @@ mod tests {
         assert!((value_at(&curve, 0.125) - 0.125).abs() > 0.1);
     }
 
-    /// Bezier::ValueAt (0x007CCEF0): u³V0 + 3u²sV1 + 3us²V2 + s³V3, the values taken in vertex, control 1, control 2, end order.
+    /// Bezier::ValueAt (0x007CCEF0): u³V0 + 3u²sV1 + 3us²V2 + s³V3, the values taken in vertex, control 1, control 2,
+    /// end order.
     #[test]
     fn a_bezier_value_is_the_bernstein_sum_of_its_four_values() {
         let even = [0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0];
@@ -894,8 +917,8 @@ mod tests {
         }
     }
 
-    /// `CutscenePlayer::Update` (0x007E3D30, state 0 at 0x007E3DDF, `MoveCrustActorsToEnd` 0x007D80A0): an actor that is a
-    /// crust of another (field 5640 read, not -1) is bound after the others, whatever its place in the file.
+    /// `CutscenePlayer::Update` (0x007E3D30, state 0 at 0x007E3DDF, `MoveCrustActorsToEnd` 0x007D80A0): an actor that
+    /// is a crust of another (field 5640 read, not -1) is bound after the others, whatever its place in the file.
     #[test]
     fn a_crust_actor_is_bound_after_the_others() {
         let actor = |id: u32, crust_target: Option<u32>| Actor {
@@ -907,10 +930,11 @@ mod tests {
         assert_eq!(playing.bind_order, [0, 2, 1]);
     }
 
-    /// `Actor::Advance` (0x007DA1E0), `UpdateBetweenCategories` (0x007D8610) and `ActionHeadtracking::Update` (0x007D0D00): an
-    /// actor with a look-at and a head tracking realigns with the offset at the cut's start (0x007D86E3, 0x007D86E9) and, with the
-    /// action's RealignStart, at its first update (0x007D0D84); at the steps after, `Advance` has cleared the flags (0x007DA24E), so
-    /// the call to `RealignOrientation` is made (0x007D871F) with no offset asked for.
+    /// `Actor::Advance` (0x007DA1E0), `UpdateBetweenCategories` (0x007D8610) and `ActionHeadtracking::Update`
+    /// (0x007D0D00): an actor with a look-at and a head tracking realigns with the offset at the cut's start
+    /// (0x007D86E3, 0x007D86E9) and, with the action's RealignStart, at its first update (0x007D0D84); at the steps
+    /// after, `Advance` has cleared the flags (0x007DA24E), so the call to `RealignOrientation` is made (0x007D871F)
+    /// with no offset asked for.
     #[test]
     fn head_tracking_realigns_at_the_start_and_then_asks_for_no_offset() {
         /// Fixture: a head tracking's start.
@@ -952,8 +976,8 @@ mod tests {
         assert!(playing.take_realign(entity).is_some_and(|(_, due)| !due), "taken once");
     }
 
-    /// A cut of two actors, ids 7 and 8, the first with a head tracking from 0.5 to 3 looking at `target` at speed 2, at 4
-    /// frames a second, each actor drawn by its own entity.
+    /// A cut of two actors, ids 7 and 8, the first with a head tracking from 0.5 to 3 looking at `target` at speed 2,
+    /// at 4 frames a second, each actor drawn by its own entity.
     fn head_tracking_cut(target: i32) -> (Playing, Entity, Entity) {
         let tracking = timed(
             Kind::Headtracking(Headtracking {
@@ -984,8 +1008,9 @@ mod tests {
         (playing, a, b)
     }
 
-    /// `ActionHeadtracking::Update` (0x007D0D00): the target is the actor the action names (`FindActorById` 0x007D0470, CALL at
-    /// 0x007D0D2D); naming the actor itself or no actor of the cut is no target (0x007D0D34-0x007D0D39), toward neutral.
+    /// `ActionHeadtracking::Update` (0x007D0D00): the target is the actor the action names (`FindActorById` 0x007D0470,
+    /// CALL at 0x007D0D2D); naming the actor itself or no actor of the cut is no target (0x007D0D34-0x007D0D39), toward
+    /// neutral.
     #[test]
     fn action_headtracking_0x007d0d00_target_is_the_named_other_actor() {
         let (mut playing, a, b) = head_tracking_cut(8);
@@ -1011,8 +1036,8 @@ mod tests {
         assert_eq!(tracks[0].1.start, 0.5);
     }
 
-    /// `LookAt::Apply` (CALL 0x007D0E9A) is handed the cut's frames: the steps the step took reach the look-at once each, in
-    /// order, and a step with no new frame due hands it none, so the head does not turn.
+    /// `LookAt::Apply` (CALL 0x007D0E9A) is handed the cut's frames: the steps the step took reach the look-at once
+    /// each, in order, and a step with no new frame due hands it none, so the head does not turn.
     #[test]
     fn action_headtracking_0x007d0d00_steps_reach_the_look_at_once() {
         let (mut playing, a, b) = head_tracking_cut(8);
@@ -1027,15 +1052,17 @@ mod tests {
         assert!(playing.take_head_steps(b).is_empty(), "the other actor tracks nothing");
     }
 
-    /// Fixture: an [`unturned`] actor of `actions` alone in a script's cut of `run_time`, run to `at`: the actor as it stands.
+    /// Fixture: an [`unturned`] actor of `actions` alone in a script's cut of `run_time`, run to `at`: the actor as it
+    /// stands.
     fn run_one(run_time: f32, actions: Vec<Action>, at: f32) -> Acted {
         let mut playing = play(cut_of(run_time, vec![unturned(actions)]));
         playing.run_to(at);
         playing.actors.swap_remove(0)
     }
 
-    /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after it, the
-    /// delta turned by the extended clips' orientations, over a track that sets the place absolutely at each step.
+    /// A clip's travel (0x007D92E0): added on the track's place while it is live, its last key left by ExtendGad after
+    /// it, the delta turned by the extended clips' orientations, over a track that sets the place absolutely at each
+    /// step.
     #[test]
     fn a_clips_travel_is_added_to_the_tracks_place_and_its_last_key_stays() {
         let track = Action {
@@ -1083,9 +1110,9 @@ mod tests {
         assert!((playing.actors[0].position.glam().unwrap() - Vec3::new(1.0 - 2.0, 4.0, 0.0)).length() < 1e-4);
     }
 
-    /// `RemoveAnimationsNotCovering` (0x007D6080) from a later clip's update (CALL 0x007DB4A7) takes back the last direct step of
-    /// a clip whose window it no longer covers (`UndoAppliedGad` 0x007D10B0): at the first clip's stop, the second clip's update
-    /// in the same step subtracts the travel the first just added.
+    /// `RemoveAnimationsNotCovering` (0x007D6080) from a later clip's update (CALL 0x007DB4A7) takes back the last
+    /// direct step of a clip whose window it no longer covers (`UndoAppliedGad` 0x007D10B0): at the first clip's stop,
+    /// the second clip's update in the same step subtracts the travel the first just added.
     #[test]
     fn remove_animations_not_covering_0x007d6080_undoes_the_last_direct_step() {
         /// Fixture: the clips' category, the usual one of an animation (the crossing of 20 follows them).
@@ -1135,8 +1162,8 @@ mod tests {
         );
     }
 
-    /// The three multiplication orders (0x007D93D1, 0x007D85B9, 0x007D8469): a live clip is `cur x gad`, an ended direct clip
-    /// `ext x cur`, a blend `slerp x cur`.
+    /// The three multiplication orders (0x007D93D1, 0x007D85B9, 0x007D8469): a live clip is `cur x gad`, an ended
+    /// direct clip `ext x cur`, a blend `slerp x cur`.
     #[test]
     fn a_clips_turn_multiplies_on_the_side_the_engine_does() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
@@ -1177,8 +1204,8 @@ mod tests {
         assert!(same(facing(clip(false, true, 0.0), 1.0), yaw));
     }
 
-    /// The blend list (0x007D8240): weights normalised by their sum, a lone clip whole, a clip of weight 0 nothing; a clip with
-    /// ExtendGad and BlendGad left at its end keeps the weight it had at its stop.
+    /// The blend list (0x007D8240): weights normalised by their sum, a lone clip whole, a clip of weight 0 nothing; a
+    /// clip with ExtendGad and BlendGad left at its end keeps the weight it had at its stop.
     #[test]
     fn blend_clips_share_the_place_by_their_weights() {
         let track = timed(blank_kind(POSITION), 0.0, 20.0);
@@ -1227,7 +1254,8 @@ mod tests {
         ));
     }
 
-    /// A turn clip that does not set ApplyFutureGads turns the actor but not the next clip's travel (OWNER's `mh.dg_tn_90_r`).
+    /// A turn clip that does not set ApplyFutureGads turns the actor but not the next clip's travel (OWNER's
+    /// `mh.dg_tn_90_r`).
     #[test]
     fn a_turn_without_apply_future_gads_does_not_turn_the_next_clip() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
@@ -1267,10 +1295,11 @@ mod tests {
         assert!(close(facing, Vec3::X));
     }
 
-    /// jowan_attacks' OWNER (the shapes of #367's check): a turn clip ended with ExtendGad (-90 degrees), then a lone blend clip
-    /// whose keys walk and then jump far away and sink (the animation's own root motion, cs_duncan.hn_frwll01.gad, has the same
-    /// jump at 27.52 s of it). The clip applies whole, its keys turned by the extended turn: the place is the track's plus the key
-    /// rotated by -90 degrees (the turn clip sets ApplyFutureGads, 0x007D3B65: without it the blend clip is not turned).
+    /// jowan_attacks' OWNER (the shapes of #367's check): a turn clip ended with ExtendGad (-90 degrees), then a lone
+    /// blend clip whose keys walk and then jump far away and sink (the animation's own root motion,
+    /// cs_duncan.hn_frwll01.gad, has the same jump at 27.52 s of it). The clip applies whole, its keys turned by the
+    /// extended turn: the place is the track's plus the key rotated by -90 degrees (the turn clip sets ApplyFutureGads,
+    /// 0x007D3B65: without it the blend clip is not turned).
     #[test]
     fn a_blend_clips_jump_is_the_clips_own_and_turned_by_the_extended_turn() {
         let s = std::f32::consts::FRAC_1_SQRT_2;
@@ -1288,7 +1317,8 @@ mod tests {
                 ..blank_animation()
             }))
         };
-        // Keys (time, x, y, z): a walk to (5, 3, 0) at 2.25 s, then (78.7, -30, -2.2) from 2.28 s, sinking to -3 by 3.2 s.
+        // Keys (time, x, y, z): a walk to (5, 3, 0) at 2.25 s, then (78.7, -30, -2.2) from 2.28 s, sinking to -3 by 3.2
+        // s.
         let keys = vec![
             0.0, 0.0, 0.0, 0.0, 2.25, 5.0, 3.0, 0.0, 2.28, 78.7, -30.0, -2.19, 3.2, 78.7, -30.0, -3.0, 6.0, 78.7,
             -30.0, -3.0,
@@ -1328,8 +1358,8 @@ mod tests {
         ));
     }
 
-    /// The conversation's camera offset (0x007D8816..0x007D8904): the active camera actor of a line's cut is turned by the
-    /// offset the cut began with, fading over 3 s, and a shake of kind 1 adds to it only from category 50.
+    /// The conversation's camera offset (0x007D8816..0x007D8904): the active camera actor of a line's cut is turned by
+    /// the offset the cut began with, fading over 3 s, and a shake of kind 1 adds to it only from category 50.
     #[test]
     fn a_line_cuts_camera_is_turned_by_the_offset_it_began_with() {
         let shake = |category: u8| Action {
@@ -1424,7 +1454,8 @@ mod tests {
                 playing.actors[0].orientation.glam().unwrap(),
             )
         };
-        // At 0.25 s: the sample 25, moved in the stage's frame (the track puts it at (0, 10, 0); x of the noise goes along +y).
+        // At 0.25 s: the sample 25, moved in the stage's frame (the track puts it at (0, 10, 0); x of the noise goes
+        // along +y).
         let (p, _) = run(action.clone(), 0.25);
         assert!(p.x.abs() < 1e-4 && (p.y - 10.0 - table[25]).abs() < 1e-4, "{p:?}");
         // Past its stop it does nothing but the track.
@@ -1473,8 +1504,8 @@ mod tests {
         assert!(off.fog().is_none());
     }
 
-    /// A seek's `ResetActions` (0x007D0B20) calls each action's slot +0xC, not `ActionSetFog::Reset` (slot +0x8, 0x007CD3F0):
-    /// a skip to a marker leaves the SetFog's fog on the override.
+    /// A seek's `ResetActions` (0x007D0B20) calls each action's slot +0xC, not `ActionSetFog::Reset` (slot +0x8,
+    /// 0x007CD3F0): a skip to a marker leaves the SetFog's fog on the override.
     #[test]
     fn a_seek_does_not_clear_the_set_fog() {
         let mut playing = play(fog_cut());
@@ -1514,10 +1545,10 @@ mod tests {
         }
     }
 
-    /// A seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365 in the player's state 3) calls each action's
-    /// slot +0xC, a movie's `ActionPlayMovie::Stop` (0x007CE880): the movie player and the OnMovie ducking are stopped once
-    /// for each movie action, started or not, and the started byte cleared; the movie the seek landed inside is not begun
-    /// again (its start window is passed).
+    /// A seek's `ResetActions` (0x007D0B20, CALLs at 0x007E4354 and 0x007E4365 in the player's state 3) calls each
+    /// action's slot +0xC, a movie's `ActionPlayMovie::Stop` (0x007CE880): the movie player and the OnMovie ducking are
+    /// stopped once for each movie action, started or not, and the started byte cleared; the movie the seek landed
+    /// inside is not begun again (its start window is passed).
     #[test]
     fn a_seek_to_a_marker_stops_the_cuts_movies() {
         let mut playing = play(movie_cut());
@@ -1530,8 +1561,9 @@ mod tests {
         assert!(playing.movie_requests.is_empty(), "not started again at the marker");
     }
 
-    /// The teardown's `Actor::Reset` (0x007D8920) runs `ActionPlayMovie::Reset` (0x007CE920) and so its Stop (0x007CE880)
-    /// on every movie action, whether its movie started or not: one ducking stop for each, their started bytes cleared.
+    /// The teardown's `Actor::Reset` (0x007D8920) runs `ActionPlayMovie::Reset` (0x007CE920) and so its Stop
+    /// (0x007CE880) on every movie action, whether its movie started or not: one ducking stop for each, their started
+    /// bytes cleared.
     #[test]
     fn every_movie_action_is_stopped_started_or_not() {
         let mut playing = play(movie_cut());
@@ -1598,8 +1630,8 @@ mod tests {
         play(cut_of(0.0, vec![actor]))
     }
 
-    /// `ActionSpeakLine::Update` (0x007CF840): a line's first run hands its text on as the step reaches it, and a line whose
-    /// first run the steps passed over hands nothing; a line with no string reference hands the empty text.
+    /// `ActionSpeakLine::Update` (0x007CF840): a line's first run hands its text on as the step reaches it, and a line
+    /// whose first run the steps passed over hands nothing; a line with no string reference hands the empty text.
     #[test]
     fn a_lines_first_run_hands_its_text_on() {
         let mut playing = cut_of_lines(&[(1.0, 7), (5.0, 8), (9.0, u32::MAX)]);
@@ -1612,7 +1644,8 @@ mod tests {
         assert_eq!(texts(&mut playing), [None]);
     }
 
-    /// ActionDrawWeapon (0x007D1210): each live update asks for the hands' weapons drawn or sheathed, and the last stands.
+    /// ActionDrawWeapon (0x007D1210): each live update asks for the hands' weapons drawn or sheathed, and the last
+    /// stands.
     #[test]
     fn a_draw_weapon_action_holds_its_hands_until_the_next() {
         let draw = |start: f32, stop: f32, main: bool, off: bool| timed(Kind::DrawWeapon { main, off }, start, stop);
@@ -1631,7 +1664,8 @@ mod tests {
         }
     }
 
-    /// ActionLinkToActor holds its link on the steps before its length and lets go at it (0x007D3CF0, detach 0x007D4015).
+    /// ActionLinkToActor holds its link on the steps before its length and lets go at it (0x007D3CF0, detach
+    /// 0x007D4015).
     #[test]
     fn a_link_holds_until_its_length() {
         let link = timed(
@@ -1681,9 +1715,9 @@ mod tests {
         assert!((playing.actors[1].position.glam().unwrap().z - 0.7).abs() < 1e-5);
     }
 
-    /// `ActionAutoAdjustHeight::Update` (0x007D1280): an actor no track or place has set yet is lifted from where it stands
-    /// (`GetStageLocalPosition`, the CALL at 0x007D1294): a bound creature from where it was bound, one with nothing bound from
-    /// its origin on the stage.
+    /// `ActionAutoAdjustHeight::Update` (0x007D1280): an actor no track or place has set yet is lifted from where it
+    /// stands (`GetStageLocalPosition`, the CALL at 0x007D1294): a bound creature from where it was bound, one with
+    /// nothing bound from its origin on the stage.
     #[test]
     fn action_auto_adjust_height_update_0x007d1280_lifts_an_unplaced_actor_from_where_it_stands() {
         /// Fixture: the lift (the leader's height less 1.75).
@@ -1717,9 +1751,10 @@ mod tests {
         );
     }
 
-    /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for only at a run in its first-run window (0x007CE9B3 to
-    /// 0x007CE9DA) and is not marked begun (+0x60) by the asking: the drive marks it once the face plays (0x007CEA3E), so one
-    /// that cannot play is asked again while the window holds, and a face first run late is never asked for.
+    /// `ActionAnimateFace::Update` (0x007CE9A0): the face is asked for only at a run in its first-run window
+    /// (0x007CE9B3 to 0x007CE9DA) and is not marked begun (+0x60) by the asking: the drive marks it once the face plays
+    /// (0x007CEA3E), so one that cannot play is asked again while the window holds, and a face first run late is never
+    /// asked for.
     #[test]
     fn action_animate_face_update_0x007ce9a0_asks_for_the_face_in_its_first_run_window() {
         /// Fixture: the line the face is named for.
@@ -1756,9 +1791,9 @@ mod tests {
         );
     }
 
-    /// A script cut with no marker skipped early (Skip 0x007CD0F0 at 0x00691E3F, the time shown short of the run time) leaves
-    /// its skipped byte (+0x119) clear, so the release's face stop stops a voice still playing (0x007D992A); the +0x1B4 the
-    /// skip set still cancels the fade.
+    /// A script cut with no marker skipped early (Skip 0x007CD0F0 at 0x00691E3F, the time shown short of the run time)
+    /// leaves its skipped byte (+0x119) clear, so the release's face stop stops a voice still playing (0x007D992A); the
+    /// +0x1B4 the skip set still cancels the fade.
     #[test]
     fn a_script_cut_skipped_early_leaves_its_skipped_byte_clear() {
         let mut playing = play(cut_of(10.0, vec![]));
@@ -1772,8 +1807,8 @@ mod tests {
         assert!(stop.stop_voice && stop.cancel_fade);
     }
 
-    /// A script cut run to its end is skipped by its Update (+0x18 set, +0x110 clear: 0x007E441C), where the time shown is
-    /// the last frame's: its skipped byte set where that time has reached the run time, so a face's voice plays on.
+    /// A script cut run to its end is skipped by its Update (+0x18 set, +0x110 clear: 0x007E441C), where the time shown
+    /// is the last frame's: its skipped byte set where that time has reached the run time, so a face's voice plays on.
     #[test]
     fn a_script_cut_run_to_its_end_is_skipped_by_its_update() {
         let mut playing = play(cut_of(1.0, vec![]));
@@ -1794,8 +1829,8 @@ mod tests {
         );
     }
 
-    /// A line's cut is held at its end (+0x110): its Update never skips it (0x007E4418), so +0x119 stays as Start left it,
-    /// clear, and the release's face stop stops a voice still playing.
+    /// A line's cut is held at its end (+0x110): its Update never skips it (0x007E4418), so +0x119 stays as Start left
+    /// it, clear, and the release's face stop stops a voice still playing.
     #[test]
     fn a_line_cut_run_to_its_end_leaves_its_skipped_byte_clear() {
         let mut playing = play_line(cut_of(1.0, vec![]));
