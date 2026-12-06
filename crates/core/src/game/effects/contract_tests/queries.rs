@@ -101,11 +101,7 @@ fn get_effects_answers_the_valid_effects_every_filter_passes_in_list_order() {
 /// 0x00A64950]
 #[test]
 fn the_effects_by_creator_are_the_creators_valid_ones_in_its_area() {
-    let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
+    let (mut w, _, c, far) = apart();
     let mut gone = held(PLAIN, DURATION_PERMANENT, 0, c, 9);
     gone.invalid = true;
     *w.effects_mut(c).unwrap() = vec![

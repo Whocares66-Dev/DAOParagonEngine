@@ -206,6 +206,16 @@ fn holder(script: &str) -> (World, u32) {
     (w, c)
 }
 
+/// A world with two areas and a creature in each: the world, the first area, its creature and the other's.
+fn apart() -> (World, u32, u32, u32) {
+    let mut w = World::default();
+    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
+    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
+    (w, area, c, far)
+}
+
 /// A creature added to `world` whose event script is `script`, the hero beside it in the module and active, so the
 /// frame's pass reaches it (it stands at an AI level: [`frame`]).
 fn drawn(world: &mut World, script: &str) -> u32 {

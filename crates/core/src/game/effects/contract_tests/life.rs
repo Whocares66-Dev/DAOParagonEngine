@@ -922,11 +922,7 @@ fn an_effect_on_an_object_is_listed_on_a_creature_placeable_or_area_of_effect() 
 /// vector, 0x0065C9AF; the row: a creator in another area lists it nowhere]
 #[test]
 fn an_effect_at_a_location_is_listed_on_its_area() {
-    let mut w = World::default();
-    let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let elsewhere = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    let c = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let far = w.add(ObjectType::Creature, "f", "", elsewhere, Vec3::ZERO);
+    let (mut w, area, c, far) = apart();
     let e = cmd(&mut w, None, c, EFFECT, &[I(BARE)]).0.remove(0);
     let at = || {
         crate::game::commands::script_commands::location_value(crate::game::commands::Location {

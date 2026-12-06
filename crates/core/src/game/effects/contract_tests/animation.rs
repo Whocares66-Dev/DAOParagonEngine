@@ -1693,6 +1693,13 @@ fn placed_by_root_motion(w: &World, creature: u32) -> bool {
     w.place(creature).unwrap().placement.manual
 }
 
+/// The sync pairs' start of `e` on `holder`, with the pair's tables.
+fn start_half(w: &mut World, holder: u32, e: &mut EffectData, notify: Notify) {
+    rule(w, Some(&PAIR_ROWS), |f| {
+        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, e, notify)
+    });
+}
+
 /// What the effect's start took and has not given back, as (clip, tree, controller).
 fn taken(e: &EffectData) -> (bool, bool, bool) {
     (e.took(Taken::Clip), e.took(Taken::Tree), e.took(Taken::Controller))
@@ -2136,9 +2143,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
             e.priority = priority;
         }
         let notify = if told { Notify::Told } else { Notify::Quiet };
-        rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, notify)
-        });
+        start_half(&mut w, holder, &mut e, notify);
         assert_eq!(e.took(Taken::Clip), started, "{case}");
     }
     // A holder that is no creature: its slot 0x70 does nothing.
@@ -2147,9 +2152,7 @@ fn a_standing_sync_half_takes_its_holders_body_at_once() {
     w.model_state_mut(ogre).unwrap().appearance = TREE_APPEARANCE;
     let door = w.add(ObjectType::Placeable, "d", "", 0, Vec3::ZERO);
     let mut e = half(VICTIMS, TYPE_GRABBED, ogre, GRAB, door);
-    rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, door, &mut e, Notify::Told)
-    });
+    start_half(&mut w, door, &mut e, Notify::Told);
     assert_eq!(taken(&e), (false, false, false), "a placeable holder");
     assert!(w.sync_requests.is_empty(), "a placeable holder");
 }
@@ -2224,9 +2227,7 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
             }),
             ..half(VICTIMS, TYPE_GRABBED, creator, GRAB, other)
         };
-        rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, Notify::Told)
-        });
+        start_half(&mut w, holder, &mut e, Notify::Told);
         assert_eq!(taken(&e), marks, "{case}");
         if marks.2 {
             assert_eq!(controller_counts(&w, holder), Some(0), "{case}: no sweep meets it");
@@ -2235,7 +2236,11 @@ fn a_started_sync_half_marks_what_it_takes_of_its_holder() {
                 "{case}: placed by its root motion alone"
             );
         } else {
-            assert_eq!(w.object_records(holder).unwrap(), before, "{case}: left among the others");
+            assert_eq!(
+                w.object_records(holder).unwrap(),
+                before,
+                "{case}: left among the others"
+            );
         }
     }
 }
@@ -2251,9 +2256,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
     w.creature_data_mut(holder).root_motion.run_without_clip();
     w.creature_data_mut(other).root_motion.run_without_clip();
     let mut grabbed = half(1, TYPE_GRABBED, other, GRAB, holder);
-    rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut grabbed, Notify::Told)
-    });
+    start_half(&mut w, holder, &mut grabbed, Notify::Told);
     assert!(
         !w.creature_data(holder).root_motion.is_lunging(),
         "the holder's lunge is over"
@@ -2265,9 +2268,7 @@ fn a_started_sync_half_stops_its_holders_easing_before_the_clip() {
         "the host asked the same"
     );
     let mut grabbing = half(2, TYPE_GRABBING, other, GRAB, holder);
-    rule(&mut w, Some(&PAIR_ROWS), |f| {
-        crate::game::effects::sync_pair::start(f.game.world, f.game.tables, other, &mut grabbing, Notify::Told)
-    });
+    start_half(&mut w, other, &mut grabbing, Notify::Told);
     w.sync_requests.push(SyncRequest::RebaseRootMotion(holder));
     w.root_motion_replaced(holder);
     assert_eq!(
@@ -2324,9 +2325,7 @@ fn a_makers_unplaced_half_sets_its_dwarf_offset() {
             }),
             ..half(1, TYPE_GRABBING, maker, GRAB, other)
         };
-        rule(&mut w, Some(&PAIR_ROWS), |f| {
-            crate::game::effects::sync_pair::start(f.game.world, f.game.tables, holder, &mut e, Notify::Told)
-        });
+        start_half(&mut w, holder, &mut e, Notify::Told);
         let offset = w.sync_align(holder).and_then(|s| s.record()).map(|r| r.dwarf_offset);
         assert_eq!(offset, Some(after), "{case}");
     }

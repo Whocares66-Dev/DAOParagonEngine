@@ -290,7 +290,9 @@ fn revive(w: &mut World, c: u32) {
 /// The creature's health written to `value` by its stats' writer, which tells it.
 fn set_health(w: &mut World, c: u32, value: f32) {
     use crate::game::combat::{CURRENT, HEALTH};
-    rule(w, None, |f| crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value));
+    rule(w, None, |f| {
+        crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value)
+    });
 }
 
 /// The kinds of the events queued for `to`, in order.
@@ -373,12 +375,7 @@ fn an_applied_death_is_of_the_death_duration_and_priority_999() {
         ("a script's permanent death of priority 5", |w, c| {
             _ = give_death(w, c, vec![3, 1])
         }),
-        ("the creature's own at health 0", |w, c| {
-            rule(w, None, |f| {
-                crate::game::effects::death::apply_death_effect(&mut f.game, c)
-            })
-            .0
-        }),
+        ("the creature's own at health 0", |w, c| _ = own_death(w, c)),
     ];
     for (case, give) in CASES {
         let mut w = World::default();
@@ -432,7 +429,7 @@ fn an_unsync_death_is_marked_in_its_engine_int_3() {
     const CASES: [Case; 4] = [
         Case { case: "int 1 is 0", give: |w, c| _ = give_death(w, c, vec![3, 0]), int3: Some(1) },
         Case { case: "int 1 is missing", give: |w, c| _ = give_death(w, c, vec![3]), int3: Some(1) },
-        Case { case: "the creature's own, int 0 alone", give: |w, c| rule(w, None, |f| crate::game::effects::death::apply_death_effect(&mut f.game, c)).0, int3: Some(1) },
+        Case { case: "the creature's own, int 0 alone", give: |w, c| _ = own_death(w, c), int3: Some(1) },
         Case { case: "a sync death", give: |w, c| _ = give_death(w, c, vec![3, 1]), int3: None },
     ];
     for Case { case, give, int3 } in CASES {
@@ -819,6 +816,7 @@ fn deathblow_on(w: &mut World, killer: u32, v: u32) -> u32 {
     v
 }
 
+/// The creature's own death at health 0 (`SEffectsHolder::ApplyDeathEffect` 0x007A1A40): the creature.
 fn own_death(w: &mut World, v: u32) -> u32 {
     rule(w, None, |f| {
         crate::game::effects::death::apply_death_effect(&mut f.game, v)
@@ -946,9 +944,7 @@ fn a_dying_member_stays_selected_until_its_death_runs() {
         &[Value::Object(friend), Value::Int(ACTIVE)],
     );
     assert_eq!(selection(&w), [hero]);
-    rule(&mut w, None, |f| {
-        crate::game::effects::death::apply_death_effect(&mut f.game, hero)
-    });
+    own_death(&mut w, hero);
     play_death(&mut w, hero, 1.0);
     tick(&mut w, None);
     assert!(w.is_dead(hero));
@@ -987,9 +983,7 @@ fn death_releases_the_creatures_physics_body_unless_its_decay_keeps_it() {
     {
         let (mut w, _, v) = victim();
         w.model_state_mut(v).unwrap().appearance = appearance;
-        rule(&mut w, None, |f| {
-            crate::game::effects::death::apply_death_effect(&mut f.game, v)
-        });
+        own_death(&mut w, v);
         play_death(&mut w, v, 1.0);
         tick(&mut w, Some(&DecayRows));
         assert!(
@@ -1104,9 +1098,7 @@ fn a_held_first_tick_clears_the_flag_for_the_next() {
 /// A living creature with its own death applied, on top, and its ExecuteEffect (32) under way, shown.
 fn dying_shown() -> (World, u32) {
     let (mut w, c) = spawned(0);
-    rule(&mut w, None, |f| {
-        crate::game::effects::death::apply_death_effect(&mut f.game, c)
-    });
+    own_death(&mut w, c);
     w.start_next(c, &crate::game::NoTables);
     assert!(executing_effect(&w, c));
     (w, c)
