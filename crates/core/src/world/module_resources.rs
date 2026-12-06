@@ -22,68 +22,57 @@ impl World {
 mod tests {
     use super::*;
 
-    fn with_packages(list: &[&str]) -> World {
-        let mut w = World::default();
-        w.set_packages(list.iter().map(|p| (*p).to_owned()));
-        w
-    }
-
-    /// `IsPackageLoaded` (0x005FBC10): an empty list answers false (0x005FBC68 / 0x005FBC8B to 0x005FBD27).
+    /// `IsPackageLoaded` (0x005FBC10) over each case's list: whether the name is loaded.
     #[test]
-    fn is_package_loaded_0x005fbc10_empty_list_answers_false() {
-        let w = World::default();
-        assert!(!w.is_package_loaded("core_ep1"));
-        assert!(!w.is_package_loaded(""));
-    }
-
-    /// An exact match answers true (0x005FBD12).
-    #[test]
-    fn is_package_loaded_0x005fbc10_exact_name_answers_true() {
-        let w = with_packages(&["core_ep1"]);
-        assert!(w.is_package_loaded("core_ep1"));
-    }
-
-    /// Both sides are lowercased (0x005FBC4D, 0x005FBCCE) before the compare: any ASCII case matches.
-    #[test]
-    fn is_package_loaded_0x005fbc10_ignores_ascii_case_on_both_sides() {
-        let w = with_packages(&["Core_EP1"]);
-        assert!(w.is_package_loaded("core_ep1"));
-        assert!(w.is_package_loaded("CORE_ep1"));
-        assert!(w.is_package_loaded("Core_EP1"));
-    }
-
-    /// `String::ToLowerAscii` (0x004C3970) folds A to Z alone: other letters differing in case do not match.
-    #[test]
-    fn is_package_loaded_0x005fbc10_folds_ascii_letters_only() {
-        let w = with_packages(&["\u{c9}t\u{c9}"]);
-        assert!(!w.is_package_loaded("\u{e9}t\u{e9}"));
-        assert!(w.is_package_loaded("\u{c9}T\u{c9}"));
-    }
-
-    /// `operator==` (0x004C0DE0) compares the whole strings: no prefix, suffix or substring match.
-    #[test]
-    fn is_package_loaded_0x005fbc10_compares_whole_strings() {
-        let w = with_packages(&["core_ep1"]);
-        assert!(!w.is_package_loaded("core"));
-        assert!(!w.is_package_loaded("ep1"));
-        assert!(!w.is_package_loaded("core_ep1x"));
-        assert!(!w.is_package_loaded("core_ep1 "));
-        assert!(!w.is_package_loaded(""));
-    }
-
-    /// Every entry is tried in turn (0x005FBCF6 to 0x005FBCFC): a match at any place answers true.
-    #[test]
-    fn is_package_loaded_0x005fbc10_matches_any_entry() {
-        let w = with_packages(&["alpha", "beta", "Gamma"]);
-        assert!(w.is_package_loaded("alpha"));
-        assert!(w.is_package_loaded("beta"));
-        assert!(w.is_package_loaded("gamma"));
-    }
-
-    /// A name no entry equals answers false (0x005FBD27).
-    #[test]
-    fn is_package_loaded_0x005fbc10_no_match_answers_false() {
-        let w = with_packages(&["alpha", "beta"]);
-        assert!(!w.is_package_loaded("delta"));
+    fn is_package_loaded_0x005fbc10_compares_each_entry_whole_with_ascii_case_folded() {
+        // (case, the package list, the name, loaded)
+        let cases: [(&str, &[&str], &str, bool); 17] = [
+            (
+                "an empty list answers false (0x005FBC68 / 0x005FBC8B to 0x005FBD27)",
+                &[],
+                "core_ep1",
+                false,
+            ),
+            ("an empty list answers false for an empty name too", &[], "", false),
+            (
+                "an exact match answers true (0x005FBD12)",
+                &["core_ep1"],
+                "core_ep1",
+                true,
+            ),
+            // Both sides are lowercased (0x005FBC4D, 0x005FBCCE) before the compare: any ASCII case matches.
+            ("both sides lowercased", &["Core_EP1"], "core_ep1", true),
+            ("both sides lowercased, mixed", &["Core_EP1"], "CORE_ep1", true),
+            ("both sides lowercased, the same case", &["Core_EP1"], "Core_EP1", true),
+            // `String::ToLowerAscii` (0x004C3970) folds A to Z alone: other letters differing in case do not match.
+            (
+                "a letter past Z is not folded",
+                &["\u{c9}t\u{c9}"],
+                "\u{e9}t\u{e9}",
+                false,
+            ),
+            ("A to Z folded beside it", &["\u{c9}t\u{c9}"], "\u{c9}T\u{c9}", true),
+            // `operator==` (0x004C0DE0) compares the whole strings: no prefix, suffix or substring match.
+            ("no prefix", &["core_ep1"], "core", false),
+            ("no suffix", &["core_ep1"], "ep1", false),
+            ("no longer name", &["core_ep1"], "core_ep1x", false),
+            ("no trailing space", &["core_ep1"], "core_ep1 ", false),
+            ("no empty name", &["core_ep1"], "", false),
+            // Every entry is tried in turn (0x005FBCF6 to 0x005FBCFC): a match at any place answers true.
+            ("the first entry", &["alpha", "beta", "Gamma"], "alpha", true),
+            ("the second entry", &["alpha", "beta", "Gamma"], "beta", true),
+            ("the last entry, folded", &["alpha", "beta", "Gamma"], "gamma", true),
+            (
+                "a name no entry equals answers false (0x005FBD27)",
+                &["alpha", "beta"],
+                "delta",
+                false,
+            ),
+        ];
+        for (case, list, name, loaded) in cases {
+            let mut w = World::default();
+            w.set_packages(list.iter().map(|p| (*p).to_owned()));
+            assert_eq!(w.is_package_loaded(name), loaded, "{case}");
+        }
     }
 }

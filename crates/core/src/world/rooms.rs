@@ -726,80 +726,6 @@ pub fn gather_member_rooms(members: &[u32], room_of: impl Fn(u32) -> Option<i32>
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `IAreaLayout::Load` 0x005D1290 leaves EnvAreaCutoffHeight's dword at +0x78, 0 where the file has none
-    /// (0x005D15C1, 0x005D15E4), and `GetRoofCutoffHeight` 0x0076FD30 reads it unsigned: a level of rooms with no such
-    /// field takes the first height, 3 m; a negative one is past the table; a chunked level has the default.
-    #[test]
-    fn area_layout_load_cutoff_height_is_the_dword_the_roof_cutoff_reads() {
-        use crate::camera::{ROOF_CUTOFF_DEFAULT, ROOF_CUTOFF_HEIGHTS, get_roof_cutoff_height};
-        assert_eq!(area_layout_load_cutoff_height(None), 0);
-        assert_eq!(area_layout_load_cutoff_height(Some(1)), 1);
-        assert_eq!(area_layout_load_cutoff_height(Some(-1)), 0xFFFF_FFFF);
-        let height =
-            |rooms: bool, stored: Option<i32>| get_roof_cutoff_height(rooms, area_layout_load_cutoff_height(stored));
-        assert_eq!(height(true, None), 3.0);
-        assert_eq!(height(true, None), ROOF_CUTOFF_HEIGHTS[0]);
-        assert_eq!(height(true, Some(1)), 4.0);
-        assert_eq!(height(true, Some(-1)), ROOF_CUTOFF_DEFAULT);
-        assert_eq!(height(false, None), ROOF_CUTOFF_DEFAULT);
-    }
-
-    /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its room
-    /// number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number.
-    #[test]
-    fn area_layout_load_gives_a_room_its_place_in_the_list() {
-        let places = area_layout_load_room_places([7, 2, 40]);
-        assert_eq!(places.len(), 3);
-        assert_eq!(places[&7], 0);
-        assert_eq!(places[&2], 1);
-        assert_eq!(places[&40], 2);
-    }
-
-    /// A layout with no room list, or an empty one, maps no rooms (0x005D1A8B-0x005D1ABC).
-    #[test]
-    fn area_layout_load_maps_no_rooms_for_an_empty_list() {
-        assert!(area_layout_load_room_places([]).is_empty());
-    }
-
-    /// The cutoff system is on for a level of rooms and off for a chunked area (0x005D162D), unless the file has
-    /// EnvAreaCutoffSystemEnabled, which decides either way (0x005D163C-0x005D1673).
-    #[test]
-    fn area_layout_load_cutoff_is_on_for_rooms_unless_the_file_says() {
-        assert!(area_layout_load_cutoff_enabled(false, None));
-        assert!(!area_layout_load_cutoff_enabled(true, None));
-        assert!(!area_layout_load_cutoff_enabled(false, Some(false)));
-        assert!(area_layout_load_cutoff_enabled(true, Some(true)));
-        assert!(area_layout_load_cutoff_enabled(false, Some(true)));
-        assert!(!area_layout_load_cutoff_enabled(true, Some(false)));
-    }
-
-    /// The sun's colour on figures is the file's EnvAreaSunlightColorChar where it has the field, even a black one
-    /// (0x005D14F7-0x005D1542), else a copy of the sun's colour (0x005D154A-0x005D1574).
-    #[test]
-    fn area_layout_load_figures_take_the_suns_colour_where_the_file_gives_none() {
-        let sun = [0.9, 0.8, 0.7, 1.0];
-        assert_eq!(area_layout_load_sunlight_color_char(sun, None), sun);
-        let figures = [0.1, 0.2, 0.3, 0.5];
-        assert_eq!(area_layout_load_sunlight_color_char(sun, Some(figures)), figures);
-        assert_eq!(area_layout_load_sunlight_color_char(sun, Some([0.0; 4])), [0.0; 4]);
-    }
-
-    /// `LoadInteriorRooms` 0x005C8F90 reads each room from its name lowercased with `.rml` after it (0x005C9089).
-    #[test]
-    fn load_interior_rooms_reads_a_room_from_its_lowercased_name() {
-        assert_eq!(interior_room_file("ABC100d_1_2_0"), "abc100d_1_2_0.rml");
-        assert_eq!(
-            interior_room_file("abc100d_7"),
-            "abc100d_7.rml",
-            "a lowercase name is kept"
-        );
-    }
-}
-
 /// A set of up to 128 rooms (`RoomMask`: four u32, bit `index` of the whole). An area holds rooms numbered from 0; an
 /// index of -1 (no room) or 128 and over is no bit (`RoomMask::FromIndex` 0x0067A440).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -836,45 +762,116 @@ impl RoomMask {
 }
 
 #[cfg(test)]
-mod room_mask_tests {
+mod tests {
+    use super::*;
+
+    /// `IAreaLayout::Load` 0x005D1290 leaves EnvAreaCutoffHeight's dword at +0x78, 0 where the file has none
+    /// (0x005D15C1, 0x005D15E4), and `GetRoofCutoffHeight` 0x0076FD30 reads it unsigned: a level of rooms with no such
+    /// field takes the first height, 3 m; a negative one is past the table; a chunked level has the default.
+    #[test]
+    fn area_layout_load_cutoff_height_is_the_dword_the_roof_cutoff_reads() {
+        use crate::camera::{ROOF_CUTOFF_DEFAULT, ROOF_CUTOFF_HEIGHTS, get_roof_cutoff_height};
+        assert_eq!(area_layout_load_cutoff_height(None), 0);
+        assert_eq!(area_layout_load_cutoff_height(Some(1)), 1);
+        assert_eq!(area_layout_load_cutoff_height(Some(-1)), 0xFFFF_FFFF);
+        let height =
+            |rooms: bool, stored: Option<i32>| get_roof_cutoff_height(rooms, area_layout_load_cutoff_height(stored));
+        assert_eq!(height(true, None), 3.0);
+        assert_eq!(height(true, None), ROOF_CUTOFF_HEIGHTS[0]);
+        assert_eq!(height(true, Some(1)), 4.0);
+        assert_eq!(height(true, Some(-1)), ROOF_CUTOFF_DEFAULT);
+        assert_eq!(height(false, None), ROOF_CUTOFF_DEFAULT);
+    }
+
+    /// `IAreaLayout::Load` 0x005D1290 maps each element of the room list by its place, from 0 in file order, to its room
+    /// number (0x005D1AD0-0x005D1BEC): a room's index is its place, whatever its number. A layout with no room list, or
+    /// an empty one, maps no rooms (0x005D1A8B-0x005D1ABC).
+    #[test]
+    fn area_layout_load_gives_a_room_its_place_in_the_list() {
+        let places = area_layout_load_room_places([7, 2, 40]);
+        assert_eq!(places, HashMap::from([(7, 0), (2, 1), (40, 2)]));
+        assert!(area_layout_load_room_places([]).is_empty());
+    }
+
+    /// The cutoff system is on for a level of rooms and off for a chunked area (0x005D162D), unless the file has
+    /// EnvAreaCutoffSystemEnabled, which decides either way (0x005D163C-0x005D1673).
+    #[test]
+    fn area_layout_load_cutoff_is_on_for_rooms_unless_the_file_says() {
+        // (chunked, the file's field, on)
+        let cases = [
+            (false, None, true),
+            (true, None, false),
+            (false, Some(false), false),
+            (true, Some(true), true),
+            (false, Some(true), true),
+            (true, Some(false), false),
+        ];
+        for (chunked, stored, on) in cases {
+            assert_eq!(
+                area_layout_load_cutoff_enabled(chunked, stored),
+                on,
+                "{chunked} {stored:?}"
+            );
+        }
+    }
+
+    /// The sun's colour on figures is the file's EnvAreaSunlightColorChar where it has the field, even a black one
+    /// (0x005D14F7-0x005D1542), else a copy of the sun's colour (0x005D154A-0x005D1574).
+    #[test]
+    fn area_layout_load_figures_take_the_suns_colour_where_the_file_gives_none() {
+        let sun = [0.9, 0.8, 0.7, 1.0];
+        assert_eq!(area_layout_load_sunlight_color_char(sun, None), sun);
+        let figures = [0.1, 0.2, 0.3, 0.5];
+        assert_eq!(area_layout_load_sunlight_color_char(sun, Some(figures)), figures);
+        assert_eq!(area_layout_load_sunlight_color_char(sun, Some([0.0; 4])), [0.0; 4]);
+    }
+
+    /// `LoadInteriorRooms` 0x005C8F90 reads each room from its name lowercased with `.rml` after it (0x005C9089).
+    #[test]
+    fn load_interior_rooms_reads_a_room_from_its_lowercased_name() {
+        assert_eq!(interior_room_file("ABC100d_1_2_0"), "abc100d_1_2_0.rml");
+        assert_eq!(
+            interior_room_file("abc100d_7"),
+            "abc100d_7.rml",
+            "a lowercase name is kept"
+        );
+    }
 
     /// `CCArea::RoomAt` 0x0067B3C4: an area with no layout answers no room, and an object with no room has no room
     /// darkness to ask in an area with rooms hidden.
     #[test]
     fn room_at_0x0067b3a0_no_layout_is_no_room() {
-        let vis = super::RoomVisibility {
+        let vis = RoomVisibility {
             engaged: true,
             ..Default::default()
         };
         assert_eq!(vis.darkness_of_room(None), None);
     }
 
-    /// 0x0067B3BE, the layout's slot +8 (0x005D1E00): the first hit whose room the list holds, though a hit before it is
-    /// not one.
+    /// 0x0067B3BE, the layout's slot +8 (`IAreaLayout::RoomAt` 0x005D1E00): the first hit whose room the list holds
+    /// (`GetRoomById` 0x005CFAF0), though a hit before it is not one. A layout always answers a room: no hit, or none the
+    /// list holds, is the layout chunk (`GetLayoutChunk` 0x005CA100), not none.
     #[test]
-    fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds() {
+    fn room_at_0x0067b3a0_takes_the_first_hit_the_room_list_holds_else_the_layout_chunk() {
         let known = |room: i32| [4, 5].contains(&room);
-        assert_eq!(super::room_from_hits(&[8, 5, 4], &known), 5);
-        assert_eq!(super::room_from_hits(&[4, 5], &known), 4);
-    }
-
-    /// A layout always answers a room: no hit, or none the list holds, is the layout chunk, not none.
-    #[test]
-    fn room_at_0x0067b3a0_a_miss_is_the_layout_chunk() {
-        let known = |room: i32| room == 4;
-        assert_eq!(super::room_from_hits(&[], &known), super::LAYOUT_CHUNK);
-        assert_eq!(super::room_from_hits(&[8, 9], &known), super::LAYOUT_CHUNK);
+        // (the hits, the room)
+        let cases: [(&[i32], i32); 4] = [
+            (&[8, 5, 4], 5),
+            (&[4, 5], 4),
+            (&[], LAYOUT_CHUNK),
+            (&[8, 9], LAYOUT_CHUNK),
+        ];
+        for (hits, room) in cases {
+            assert_eq!(room_from_hits(hits, &known), room, "{hits:?}");
+        }
     }
 
     /// A level whose room list is empty (`GetRoomById` 0x005CFAF0 walks no room) has every point in the layout chunk,
     /// whatever its hits.
     #[test]
     fn room_at_0x0067b3a0_an_empty_room_list_is_the_layout_chunk() {
-        let rooms = super::build_room_masks(&[], |_| None, false);
-        assert_eq!(
-            super::room_from_hits(&[8, 9], &|room| rooms.contains_key(&room)),
-            super::LAYOUT_CHUNK
-        );
+        let rooms = build_room_masks(&[], |_| None, false);
+        assert_eq!(room_from_hits(&[8, 9], &|room| rooms.contains_key(&room)), LAYOUT_CHUNK);
     }
 
     /// `LoadExteriorChunks` 0x005C8E50: a chunked area's list makes a chunk of each number not negative,
@@ -882,37 +879,18 @@ mod room_mask_tests {
     /// every number, a negative one too, its own bit its place.
     #[test]
     fn the_layouts_list_makes_the_chunks_and_rooms_room_at_finds() {
-        use super::{RoomMask, RoomMasks, build_room_masks};
         let chunks = build_room_masks(&[65546, -2, 65547], |_| None, true);
-        assert_eq!(chunks.len(), 2);
-        assert_eq!(chunks[&65546], RoomMasks::ALL);
-        assert_eq!(chunks[&65547], RoomMasks::ALL);
-        assert!(!chunks.contains_key(&-2));
+        assert_eq!(
+            chunks,
+            HashMap::from([(65546, RoomMasks::ALL), (65547, RoomMasks::ALL)])
+        );
         let rooms = build_room_masks(&[1101, -2], |_| None, false);
         assert_eq!(rooms[&-2].own, RoomMask::from_index(1));
-        assert_eq!(RoomMasks::of(&rooms, super::LAYOUT_CHUNK), RoomMasks::ALL);
+        assert_eq!(RoomMasks::of(&rooms, LAYOUT_CHUNK), RoomMasks::ALL);
         assert_eq!(
             RoomMasks::of(&rooms, 1400),
             RoomMasks::default(),
             "a room the layout lacks"
-        );
-    }
-
-    /// `IAreaLayout::RoomAt` 0x005D1E00: the first hit the room list holds (`GetRoomById` 0x005CFAF0), else the layout chunk
-    /// (`GetLayoutChunk` 0x005CA100).
-    #[test]
-    fn area_layout_room_at_takes_the_first_known_hit_else_the_layout_chunk() {
-        let known = |room: i32| [7, 9].contains(&room);
-        assert_eq!(
-            super::room_from_hits(&[3, 9, 7], &known),
-            9,
-            "3 is not in the list: the next hit"
-        );
-        assert_eq!(super::room_from_hits(&[3], &known), super::LAYOUT_CHUNK);
-        assert_eq!(
-            super::room_from_hits(&[], &known),
-            super::LAYOUT_CHUNK,
-            "a miss answers the layout chunk, not none"
         );
     }
 }
