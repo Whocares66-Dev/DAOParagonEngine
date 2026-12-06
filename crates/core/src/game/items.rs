@@ -272,9 +272,6 @@ pub struct ItemData {
     /// 0x007589D0), not saved.
     pub sub_group: i32,
     pub ability: i32,
-    /// What its stats added to its wearer's property modifiers while equipped: (property,
-    /// amount), taken off as they were put on.
-    pub applied: Vec<(i32, f32)>,
     /// What a save keeps of the item beyond its template: kept as saved, not yet interpreted (issue #20).
     pub props: ItemProps,
     /// Its rune slots (the exe's +0x4BC, `RuneSlots` to the interface): each the id of the rune attached there, or
@@ -375,7 +372,6 @@ impl ItemData {
             } else {
                 t.ability
             },
-            applied: Vec::new(),
             props: ItemProps {
                 property_effects: vec![-1; properties.len()],
                 properties: properties.iter().map(|p| p.0).collect(),
@@ -403,12 +399,14 @@ pub(crate) fn remove_before_destroy(world: &mut World, item: u32) {
     }
 }
 
-/// An item destroyed leaves whoever held it: out of its slot or inventory, what its stats added
-/// to the wearer's modifiers taken off (World::destroy, which has no scripts to tell).
+/// An item destroyed leaves whoever held it: out of its slot or inventory, and where it was worn in the active set what
+/// its stats add taken off its wearer's modifiers, worked out again as `ApplyItemStats` (0x0071B3C0) at the scale -1
+/// works them out, with the installed tables (World::destroy, which has no scripts to tell).
 pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     let Some(owner) = world.holdings_mut(item.owner) else {
         return;
     };
+    let worn = owner.equipped.values().any(|i| *i == id);
     owner.equipped.retain(|_, i| *i != id);
     owner.weapon_sets.retain(|_, i| *i != id);
     let was_packed = owner.inventory.contains(&id);
@@ -416,11 +414,15 @@ pub(crate) fn release(world: &mut World, id: u32, tag: &str, item: &ItemData) {
     if was_packed && item.owner == world.party() {
         crate::game::party::item_abilities::remove_item_ability_from_members(world, id, item.ability, tag);
     }
+    if !worn {
+        return;
+    }
+    let stats = world.with_tables(|d| d.map_or_else(Vec::new, |d| stats_of(d, item.base_item, item.material)));
     let Some(owner) = world.properties_mut(item.owner) else {
         return;
     };
-    for (p, v) in &item.applied {
-        owner.add(*p, MODIFIER, -v);
+    for (p, v) in stats {
+        owner.add(p, MODIFIER, -v);
     }
 }
 
@@ -540,7 +542,7 @@ pub(crate) fn material_type_material(tables: &dyn Data, material_type: i32) -> i
 /// The rows are the table's own, by index (its count, slot +0x14 at 0x0071B474). The exe ends the call where any of the
 /// four tables is missing (0x0071B449..0x0071B467), which the install never is; a `Data` that answers no row count (not
 /// the install's) is asked for rows 0 to 12 instead, the shipped itemstatdefines' ids.
-fn stats_of(tables: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
+pub(crate) fn stats_of(tables: &dyn Data, base_item: i32, material_type: i32) -> Vec<(i32, f32)> {
     let ids = itemstatdefines::ids(tables).unwrap_or_else(|| (0..=12).collect());
     let material = material_type_material(tables, material_type);
     ids.into_iter()

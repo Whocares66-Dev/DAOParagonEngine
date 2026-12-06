@@ -1,6 +1,6 @@
 //! An item as a save keeps it (issue #20), and an item restored from a save.
 
-use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set, stats_of};
+use super::{ItemData, ItemProps, ItemTemplate, WEAPON_SLOTS, active_set};
 use crate::game::Game;
 use crate::game::crafting;
 use crate::game::effects::visuals;
@@ -213,7 +213,6 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
     for (k, v) in &saved.locals.objects {
         locals.objects.insert(k.clone(), *v);
     }
-    let (base, material) = (data.base_item, data.material);
     game.world.insert_part(id, data)?;
     let s = game.world.script_state_mut(id)?;
     s.script = t.script;
@@ -260,18 +259,12 @@ pub fn restore_item(game: &mut Game<'_>, owner: u32, saved: &SavedItem, holding:
             else {
                 return Some(id);
             };
-            let applied = if set == active || !WEAPON_SLOTS.contains(&slot) {
-                stats_of(game.tables(), base, material)
-            } else {
-                Default::default()
-            };
             if let Some(o) = game.world.place_mut(id) {
                 o.area = area;
                 o.position = position;
             }
             if let Some(i) = game.world.item_mut(id) {
                 i.owner = owner;
-                i.applied = applied;
             }
             // The style is not saved (the creature's writer 0x006B2470 writes none of the combat data, its restore
             // 0x006BE980 calls neither 0x006B8D40 nor 0x006BDC70; DAOLib dev/ITEMS.md, "When it is recomputed",

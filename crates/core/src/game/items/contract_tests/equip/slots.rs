@@ -90,8 +90,20 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     let mut b = Bench::new();
     let c = b.stranger();
     let sword = b.loose("sword");
+    let (base, material) = {
+        let i = b.data(sword);
+        (i.base_item, i.material)
+    };
+    let stats = crate::game::items::stats_of(&b.data, base, material);
+    let modifiers = |b: &Bench| -> Vec<f32> {
+        stats
+            .iter()
+            .map(|&(p, _)| b.w.property(c, p, crate::world::properties::MODIFIER))
+            .collect()
+    };
+    let before = modifiers(&b);
     assert!(b.equip(c, sword, MAIN, SET_1));
-    assert!(b.data(sword).applied.is_empty());
+    assert_eq!(modifiers(&b), before, "no stat put on");
     assert_eq!(b.w.holdings(c).unwrap().equipped.len(), 0);
     b.heard();
     b.with(|f| crate::game::items::inventory::take_item(&mut f.game, sword));

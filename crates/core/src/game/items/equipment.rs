@@ -519,29 +519,28 @@ pub(crate) fn item_stat(world: &World, tables: &dyn Data, item: u32, stat: i32) 
     inventory::item(world, item).map_or(0.0, |i| stat_of(tables, i.base_item, i.material, stat))
 }
 
-/// `CCCreatureStats::ApplyItemStats` (0x0071B3C0) with the scale 1: each of an equipped item's stats ([`stats_of`])
-/// added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with the flag 1 (`PUSH 0x1` at 0x0071B582), in
-/// itemstatdefines' order; what it added kept on the item.
-pub(super) fn add_stat_modifiers(game: &mut Game<'_>, creature: u32, item: u32) {
+/// `CCCreatureStats::ApplyItemStats` (0x0071B3C0): each of an equipped item's stats ([`stats_of`], worked out from the
+/// item as it is at the call) times `scale` added to its wearer's property modifier by `AddModifier` (0x0071B2D0) with
+/// the flag 1 (`PUSH 0x1` at 0x0071B582), in itemstatdefines' order. Nothing is kept of what was added: the scale -1 takes
+/// off what the scale 1 put on because the item's base and material are as they were, the material's change bracketing
+/// itself with the two ([`inventory::set_material`]).
+fn apply_item_stats(game: &mut Game<'_>, creature: u32, item: u32, scale: f32) {
     let Some(i) = inventory::item(game.world, item) else {
         return;
     };
-    let stats = stats_of(game.tables(), i.base_item, i.material);
-    for (p, v) in &stats {
-        life::update_property_flagged(game, creature, *p, MODIFIER, *v, true); // CALL 0x0071B5AC
-    }
-    if let Some(i) = inventory::item_mut(game.world, item) {
-        i.applied = stats;
+    for (p, v) in stats_of(game.tables(), i.base_item, i.material) {
+        life::update_property_flagged(game, creature, p, MODIFIER, v * scale, true); // CALL 0x0071B5AC
     }
 }
 
-/// `CCCreatureStats::ApplyItemStats` (0x0071B3C0) with the scale -1: takes off what [`add_stat_modifiers`] put on,
-/// each by `AddModifier` (0x0071B2D0) with the flag 1, in the same order.
+/// [`apply_item_stats`] at the scale 1: an item's stats put on its wearer.
+pub(super) fn add_stat_modifiers(game: &mut Game<'_>, creature: u32, item: u32) {
+    apply_item_stats(game, creature, item, 1.0);
+}
+
+/// [`apply_item_stats`] at the scale -1: an item's stats taken off its wearer.
 pub(super) fn remove_stat_modifiers(game: &mut Game<'_>, creature: u32, item: u32) {
-    let applied = inventory::item_mut(game.world, item).map(|i| std::mem::take(&mut i.applied));
-    for (p, v) in applied.unwrap_or_default() {
-        life::update_property_flagged(game, creature, p, MODIFIER, -v, true); // CALL 0x0071B5AC
-    }
+    apply_item_stats(game, creature, item, -1.0);
 }
 
 /// An equipped item's stats and its own properties' effects (item_props.rs) on its wearer.

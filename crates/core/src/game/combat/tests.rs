@@ -1386,7 +1386,6 @@ pub(crate) fn item(world: &mut World, holder: u32, droppable: bool) -> u32 {
             sub_group: 0,
             store_mark: crate::game::store::StoreMark::Unmarked,
             ability: 0,
-            applied: Vec::new(),
             props: Default::default(),
             runes: Vec::new(),
             reservations: Vec::new(),

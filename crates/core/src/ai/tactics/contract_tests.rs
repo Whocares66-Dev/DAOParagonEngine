@@ -559,7 +559,6 @@ pub(super) fn item_data(owner: u32, ability: i32) -> crate::game::items::ItemDat
         sub_group: 0,
         store_mark: crate::game::store::StoreMark::Unmarked,
         ability,
-        applied: Vec::new(),
         props: Default::default(),
         runes: Vec::new(),
         reservations: Vec::new(),

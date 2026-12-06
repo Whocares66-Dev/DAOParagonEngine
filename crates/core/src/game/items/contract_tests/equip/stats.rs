@@ -118,10 +118,18 @@ fn an_item_taken_off_takes_its_stats_back() {
 /// 0x0071B4D2]
 #[test]
 fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
+    // The stats as `ApplyItemStats` works them out for the boots worn, at the scale 1.
+    let stats_of = |b: &mut Bench, item: u32| {
+        let (base, material) = {
+            let i = b.data(item);
+            (i.base_item, i.material)
+        };
+        crate::game::items::stats_of(&b.data, base, material)
+    };
     let mut b = Bench::new();
     let (_, boots) = boots_worn(&mut b, LEATHER);
-    assert_eq!(b.data(boots).applied.len(), 2);
-    let applied = b.data(boots).applied.clone();
+    let applied = stats_of(&mut b, boots);
+    assert_eq!(applied.len(), 2);
     assert_eq!(applied[0].0, ARMOUR);
     assert!((applied[0].1 - LEATHER_BOOTS_ARMOUR).abs() < 1e-6);
     assert_eq!(
@@ -135,7 +143,7 @@ fn the_stats_are_applied_in_the_defines_order_skipping_only_property_0() {
     stat_define(&mut b.data, 5, -2, "Speed");
     b.data.floats.insert((itemstats::ID, "speed".into(), 1), 3.0);
     let (c, boots) = boots_worn(&mut b, LEATHER);
-    let applied = b.data(boots).applied.clone();
+    let applied = stats_of(&mut b, boots);
     assert!(
         applied.iter().any(|&(p, v)| p == -2 && v == 3.0) && applied.iter().all(|&(p, _)| p != 0),
         "{applied:?}"
