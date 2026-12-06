@@ -2004,6 +2004,7 @@ mod explore_mode_tests {
             assert_eq!(name, cursor, "{case}");
         }
     }
+
     /// 0x0070CF4F-0x0070CF57: with input 0x32 up `CanPerformPlaceableAction` runs, and it ends in `RefreshActionLabels` with
     /// its answer (0x006A88E2): the first label takes the enabled columns where the creature can and the disabled where not.
     #[test]
@@ -2120,6 +2121,7 @@ mod explore_mode_tests {
         w.creature_data_mut(someone).statue.is_statue = true;
         assert_eq!(creature_cursor_name(&w, None, someone, KIND_TALK), CURSOR_EXAMINE);
     }
+
     /// A creature and a placeable of the same area, the user and the object of a use.
     fn user_and_chest() -> (crate::world::World, u32, u32) {
         let (mut w, area) = world();
@@ -2571,6 +2573,7 @@ mod explore_mode_tests {
             );
         }
     }
+
     /// 0x00712B60 `PUSH 0x80`: a member whose effects bar orders is neither ordered nor given the attack target.
     #[test]
     fn perform_action_on_target_0x00712830_attack_skips_a_barred_member() {
@@ -2598,6 +2601,7 @@ mod explore_mode_tests {
         perform(&mut w, gda(), second, crate::gui::explore_actions::KIND_DESELECT, false);
         assert_eq!(w.party_state().selection.ids(), [hero]);
     }
+
     /// 0x00712C81..0x00712CD4: kind 8 on a placeable orders the first member to use it with its action for the third
     /// argument: Action0 with 0, Action1 with 1; the second member is not ordered.
     #[test]

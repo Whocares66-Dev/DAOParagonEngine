@@ -884,7 +884,10 @@ mod tests {
     }
 
     /// `BeginScriptTargeting` 0x0070BB70: the aim's size is the request's radius (0x00C35F78, FST at 0x0070BBEF) and its
-    /// length 0 (0x00C35F7C, FST at 0x0070BBF7), whatever the radius.
+    /// length 0 (0x00C35F7C, FST at 0x0070BBF7), whatever the radius. The shape is set to a circle (0x00C35F74 = 1 at
+    /// 0x0070BC06) where the radius does not compare equal to 0: the `JNP` at 0x0070BC04 skips the store on equal alone, so a
+    /// negative radius and a NaN are circles too; a radius equal to 0 (-0 too) leaves the shape unwritten, the creature's (0)
+    /// that `ResetAbilityTargeting` set at 0x0070AB9A.
     #[test]
     fn begin_script_targeting_0x0070bb70_sizes_by_the_radius_with_no_length() {
         for radius in [6.0, 0.5, 0.0] {
@@ -892,12 +895,6 @@ mod tests {
             assert_eq!(size, radius);
             assert_eq!(length, 0.0);
         }
-    }
-
-    /// 0x0070BB70: the shape is set to a circle (0x00C35F74 = 1 at 0x0070BC06) where the radius does not compare equal to
-    /// 0: the `JNP` at 0x0070BC04 skips the store on equal alone, so a negative radius and a NaN are circles too.
-    #[test]
-    fn begin_script_targeting_0x0070bb70_is_a_circle_for_a_radius_not_equal_to_0() {
         for radius in [6.0, -1.0, f32::NAN] {
             assert_eq!(
                 request_of(radius).begin_script_targeting().0,
@@ -905,14 +902,12 @@ mod tests {
                 "{radius}"
             );
         }
-    }
-
-    /// 0x0070BB70: a radius equal to 0 (-0 too) leaves the shape unwritten, the creature's (0) that `ResetAbilityTargeting`
-    /// set at 0x0070AB9A.
-    #[test]
-    fn begin_script_targeting_0x0070bb70_keeps_the_creatures_shape_for_a_radius_of_0() {
         for radius in [0.0, -0.0] {
-            assert_eq!(request_of(radius).begin_script_targeting().0, AimShape::Creature);
+            assert_eq!(
+                request_of(radius).begin_script_targeting().0,
+                AimShape::Creature,
+                "{radius}"
+            );
         }
     }
 
@@ -1033,6 +1028,7 @@ mod tests {
             "creator, not the caller"
         );
     }
+
     /// A world with `n` creatures made active members of the party, in that order.
     fn with_members(n: usize) -> (World, Vec<u32>) {
         let mut w = World::default();
@@ -1049,27 +1045,22 @@ mod tests {
     }
 
     /// 0x0070D7FA-0x0070D82C: a member is sent only with its can-level-up flag (+0xB84) set and its auto level-up not 0.
+    /// 0x0070D82A and 0x0071A1F8: any setting not 0 sends (2 as 1 does); a member with no setting reads 0 and is not sent.
     #[test]
     fn auto_level_up_party_0x0070d760_needs_both_the_flag_and_the_setting() {
-        let (mut w, m) = with_members(4);
+        let (mut w, m) = with_members(6);
         let (both, flag_only, setting_only, neither) = (m[0], m[1], m[2], m[3]);
-        w.interface_mut().can_level_up.extend([both, flag_only]);
+        let (setting_2, no_setting) = (m[4], m[5]);
+        w.interface_mut()
+            .can_level_up
+            .extend([both, flag_only, setting_2, no_setting]);
         w.interface_mut().auto_level_up.insert(both, 1);
         w.interface_mut().auto_level_up.insert(flag_only, 0);
         w.interface_mut().auto_level_up.insert(setting_only, 1);
+        w.interface_mut().auto_level_up.insert(setting_2, 2);
         assert!(!w.interface().can_level_up.contains(&neither));
-        assert_eq!(auto_level_up_party(&w), vec![both]);
-    }
-
-    /// 0x0070D82A and 0x0071A1F8: any setting not 0 sends (2 as 1 does); a member with no setting reads 0 and is not sent.
-    #[test]
-    fn auto_level_up_party_0x0070d760_any_nonzero_setting_sends_and_none_is_zero() {
-        let (mut w, m) = with_members(3);
-        w.interface_mut().can_level_up.extend(m.iter().copied());
-        w.interface_mut().auto_level_up.insert(m[0], 2);
-        w.interface_mut().auto_level_up.insert(m[1], 1);
-        assert!(!w.interface().auto_level_up.contains_key(&m[2]));
-        assert_eq!(auto_level_up_party(&w), vec![m[0], m[1]]);
+        assert!(!w.interface().auto_level_up.contains_key(&no_setting));
+        assert_eq!(auto_level_up_party(&w), vec![both, setting_2]);
     }
 
     /// 0x0070D7A4: only the party's active list is walked: a creature outside it is not sent with both flags set.
@@ -1359,7 +1350,8 @@ mod tests {
     const WALKABLE: Pointed = Pointed::Ground { walkable: true };
 
     /// 0x0070F04D-0x0070F054: walkable ground is good for an ability with the ground bit, alone or among others; only
-    /// bit 5 is read (0x0070F051), so every other bit set leaves it bad.
+    /// bit 5 is read (0x0070F051), so every other bit set leaves it bad. 0x0070F04B: ground the cursor may not walk to
+    /// (+0x18 clear) falls to the type-2 test and is bad, ground bit or not.
     #[test]
     fn aim_record_valid_walkable_ground_is_good_by_the_ground_bit_alone() {
         let w = World::default();
@@ -1368,13 +1360,6 @@ mod tests {
         assert!(aim_record_valid(&w, ground | TARGET_HOSTILE, WALKABLE, None));
         assert!(!aim_record_valid(&w, 0, WALKABLE, None));
         assert!(!aim_record_valid(&w, !ground, WALKABLE, None));
-    }
-
-    /// 0x0070F04B: ground the cursor may not walk to (+0x18 clear) falls to the type-2 test and is bad, ground bit or not.
-    #[test]
-    fn aim_record_valid_unwalkable_ground_is_never_good() {
-        let w = World::default();
-        let ground = crate::game::combat::ability::TARGET_GROUND;
         let unwalkable = Pointed::Ground { walkable: false };
         assert!(!aim_record_valid(&w, ground, unwalkable, None));
         assert!(!aim_record_valid(&w, -1, unwalkable, None));
@@ -1498,6 +1483,7 @@ mod tests {
             "the creature's shape"
         );
     }
+
     /// 0x00710BEC to 0x00710C1F: the aim is good by the cursor object (`AimObjectValid` 0x0070F090) alone, or by the pick's
     /// record (`AimRecordValid` 0x0070F030) alone, both with the aim's target type; neither, it is not.
     #[test]
@@ -1643,6 +1629,7 @@ mod tests {
         assert!(marked(&w, true, &circle(), all, 0.5).is_empty(), "not interactive");
         assert!(marked(&w, true, &at_me, all, 0.5).is_empty(), "the controlled creature");
     }
+
     /// GameModeExplore::UpdateAim 0x00710F80 (0x00710FFD to 0x007113C4): with no good aim there is no mark, whatever the shape.
     /// 0x00711422: EndTargeting runs `UpdateAim` after the reset, when no aim is up and so none is good: the mark is taken
     /// away, whatever shape the ended aim had. 0x00710FEE: the creature's shape has no mark, even with a good aim.
@@ -1669,6 +1656,7 @@ mod tests {
             "the creature's shape, good"
         );
     }
+
     /// GameModeExplore::EndTargeting 0x007113F0 (0x0071141B): `ResetAbilityTargeting` leaves no aim up, a script's request
     /// or any other the host keeps. 0x00711427 to 0x00711455: the cursor set is "standard" on every call, with no test of the
     /// aim: the same with one up and with none.
@@ -1687,6 +1675,7 @@ mod tests {
         );
         assert_eq!(end_targeting(&mut None::<ScriptTarget>), "standard");
     }
+
     /// 0x007110FF: a circle's mark is centred at the aimed point, its height kept, with no direction.
     #[test]
     fn game_mode_explore_update_aim_0x00710f80_a_circle_is_centred_at_the_point() {
@@ -2270,16 +2259,9 @@ mod tests {
         )));
     }
 
-    /// 0x00711D97: no selected target and AutoTarget 0 begins the aim, though the caster has a valid attack target.
-    #[test]
-    fn perform_ability_message_0x00711b50_no_auto_target_begins_the_aim() {
-        let (mut w, caster, friend, _) = order_world();
-        w.creature_data_mut(caster).combat.set_attack_target(Some(friend));
-        assert!(begun(&order(&mut w, (TARGET_FRIENDLY, 0, 0), caster, false, None)));
-    }
-
     /// 0x00711DB5-0x00711DD7: with AutoTarget and no selection, the caster's attack target is used on when ValidTarget takes
-    /// it; one not taken, or none, begins the aim.
+    /// it; one not taken, or none, begins the aim. 0x00711D97: no selected target and AutoTarget 0 begins the aim, though the
+    /// caster has a valid attack target.
     #[test]
     fn perform_ability_message_0x00711b50_auto_target_uses_a_valid_attack_target() {
         let (mut w, caster, friend, _) = order_world();
@@ -2290,6 +2272,10 @@ mod tests {
             Some(friend)
         );
         assert!(begun(&order(&mut w, (TARGET_HOSTILE, 0, 1), caster, false, None)));
+        assert!(
+            begun(&order(&mut w, (TARGET_FRIENDLY, 0, 0), caster, false, None)),
+            "no AutoTarget"
+        );
     }
 
     /// 0x00711DAA: with AutoTarget and no selection, a caster that is no creature has neither the use nor the aim.
@@ -2364,29 +2350,19 @@ mod tests {
             .running(ability, tag, 6.0, 6.0);
     }
 
-    /// 0x00711E8F: with no aim up nothing is done, no end and no cursor.
+    /// 0x00711E8F: with no aim up nothing is done, no end and no cursor. 0x00711E98: an aim with no ability (a script's
+    /// request) is left alone, though its caster is not controlled. 0x00711EC3, 0x00711F00: the controlled creature's aim of
+    /// an ability it can use is kept.
     #[test]
     fn check_targeting_0x00711e80_no_aim_does_nothing() {
-        let (mut w, _, _) = aimed_world();
+        let (mut w, area, me) = aimed_world();
         assert_eq!(check(&mut w, None), (None, None));
-    }
-
-    /// 0x00711E98: an aim with no ability (a script's request) is left alone, though its caster is not controlled.
-    #[test]
-    fn check_targeting_0x00711e80_an_aim_with_no_ability_is_left_alone() {
-        let (mut w, area, _) = aimed_world();
         let other = w.add(ObjectType::Creature, "o", "o", area, Vec3::ZERO);
         assert_eq!(check(&mut w, Some((other, 0))), (None, Some((other, 0))));
         assert_eq!(
             check(&mut w, Some((OBJECT_INVALID, 0))),
             (None, Some((OBJECT_INVALID, 0)))
         );
-    }
-
-    /// 0x00711EC3, 0x00711F00: the controlled creature's aim of an ability it can use is kept.
-    #[test]
-    fn check_targeting_0x00711e80_the_controlled_casters_usable_aim_is_kept() {
-        let (mut w, _, me) = aimed_world();
         assert_eq!(check(&mut w, Some((me, ABILITY))), (None, Some((me, ABILITY))));
     }
 
@@ -2488,25 +2464,23 @@ mod tests {
     }
 
     /// 0x0071819E-0x007181AD: the screens' character (`GUI.SelectedChar`) is selected as a click selects it
-    /// (`Select(id, 0)`): the sole selection, controlled, sent ON_SELECT with it the creator and the target.
+    /// (`Select(id, 0)`): the sole selection, controlled, sent ON_SELECT with it the creator and the target. With no
+    /// follower picked the attribute is the controlled creature (`OnSelectionChanged`, 0x00637432): Select of it narrows a
+    /// selection of several to it alone, with ON_SELECT.
     #[test]
     fn perform_ability_message_gui_0x00718110_selects_the_screens_character() {
-        let (mut w, _, friend) = gui_world();
-        gui_order(&mut w, true, Some(friend));
-        assert_eq!(crate::game::party::selection::selection(&w), [friend]);
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), friend);
-        assert_eq!(on_selects(&w), [(friend, friend)]);
-    }
-
-    /// With no follower picked the attribute is the controlled creature (`OnSelectionChanged`, 0x00637432): Select of it
-    /// narrows a selection of several to it alone, with ON_SELECT.
-    #[test]
-    fn perform_ability_message_gui_0x00718110_none_selects_the_controlled_creature_alone() {
-        let (mut w, caster, _) = gui_world();
-        gui_order(&mut w, true, None);
-        assert_eq!(crate::game::party::selection::selection(&w), [caster]);
-        assert_eq!(crate::game::party::selection::controlled(w.party_state()), caster);
-        assert_eq!(on_selects(&w), [(caster, caster)]);
+        for (case, picked_is_friend) in [("a character picked", true), ("none picked", false)] {
+            let (mut w, caster, friend) = gui_world();
+            let selected = if picked_is_friend { friend } else { caster };
+            gui_order(&mut w, true, picked_is_friend.then_some(friend));
+            assert_eq!(crate::game::party::selection::selection(&w), [selected], "{case}");
+            assert_eq!(
+                crate::game::party::selection::controlled(w.party_state()),
+                selected,
+                "{case}"
+            );
+            assert_eq!(on_selects(&w), [(selected, selected)], "{case}");
+        }
     }
 
     /// 0x00639F09 under 0x007181AD: the character already the sole selection is not selected again (no ON_SELECT), and the
