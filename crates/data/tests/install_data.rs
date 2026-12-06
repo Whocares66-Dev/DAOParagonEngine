@@ -146,3 +146,86 @@ fn is_animation_looping_0x00a5e940_takes_the_sets_node_before_the_table() {
         .expect("the dog's dialogue tree");
     assert_eq!(is_looping(comm), Some(false), "the dialogue tree's node plays once");
 }
+
+/// placeable_types row 224, `Area Transition, Tevinter, Double`: a door that leads to another area, whose StateController
+/// is StateCnt_AreaTransition and whose BlendTree is empty (bhm200ip_to_spider_cave's Appearance, #586).
+const AREA_TRANSITION_DOOR: i32 = 224;
+/// StateCnt_AreaTransition's row 0, Unlocked.
+const UNLOCKED: i32 = 0;
+/// StateCnt_AreaTransition's row 1, Locked.
+const LOCKED: i32 = 1;
+/// placeable_interactions' Unlock, the Locked row's Action0.
+const UNLOCK: i32 = 3;
+/// placeable_interactions' AreaTransition, the Unlocked row's Action0.
+const AREA_TRANSITION: i32 = 15;
+/// anim_placeables row 1076, at_active: every cell of StateCnt_AreaTransition, Type 1 (a loop by the table).
+const AT_ACTIVE: i32 = 1076;
+
+/// A placeable's state table is its type's StateController whatever its BlendTree (`CCPlaceable::ReadFields` 0x00750370
+/// acquires it from the StateController cell alone), and `ForScript_SetPlaceableState` (0x0074F9D0) changes nothing for a
+/// placeable without one. Over every type of the install: one that names a state controller has its table's row count
+/// and its first state's row, whether or not it names a blend tree (381 name none); one with no
+/// clip tree answers its transitions' loop by the table alone (`Some(None)`); the one that names neither (0, Invalid)
+/// has no state table, no rows and no transition, and stays as it was. A locked area transition, unlocked
+/// by its key (`placeable_h.nss`'s UNLOCK, then `SetPlaceableActionResult(self, UNLOCK, TRUE, bVariation)`), goes to
+/// Unlocked, whose action is the transition; the change asks at_active, which loops by the table (the type has no tree to
+/// hold it), so the placeable is usable again at once.
+#[test]
+fn an_area_transitions_state_table_is_its_controllers_with_no_blend_tree() {
+    use paragon_core::animation::is_animation_looping;
+    use paragon_core::world::objects::placeable::StateRow;
+    use paragon_data::tables::Tables;
+    let Some(index) = install() else { return };
+    let data = InstallData::new(&index, None);
+    let types = index.table_rows("placeable_types.gda").expect("placeable_types");
+    let (mut treeless, mut neither) = (0, 0);
+    for t in types {
+        let tree = paragon_data::placeable_types::blend_tree_of(&index, t);
+        let Some(controller) = paragon_data::placeable_types::state_controller_of(&index, t) else {
+            neither += 1;
+            assert!(tree.is_none(), "type {t}: a tree and no state controller");
+            assert_eq!(data.placeable_state_count(t), None, "type {t}");
+            assert_eq!(data.placeable_state(t, 0), None, "type {t}");
+            assert!(data.placeable_transition(t, 0, 0).is_none(), "type {t}");
+            continue;
+        };
+        let rows = index
+            .table_rows(&format!("{controller}.gda"))
+            .expect("the state controller's table");
+        let count = i32::try_from(rows.len()).expect("a row count");
+        assert_eq!(data.placeable_state_count(t), Some(count), "type {t}, {controller}");
+        assert!(
+            data.placeable_state(t, 0).is_some(),
+            "type {t}, {controller}: its first state's row"
+        );
+        if tree.is_none() {
+            treeless += 1;
+            for (from, to) in [(0, 0), (0, count - 1), (count - 1, 0)] {
+                if let Some(transition) = data.placeable_transition(t, from, to) {
+                    assert_eq!(transition.tree_loops, Some(None), "type {t}, [{from}][{to}]");
+                }
+            }
+        }
+    }
+    assert!(
+        treeless > 0 && neither == 1,
+        "{treeless} types with no tree, {neither} with neither"
+    );
+    assert_eq!(data.placeable_state_count(AREA_TRANSITION_DOOR), Some(2));
+    let row = |state| StateRow::from_cells(data.placeable_state(AREA_TRANSITION_DOOR, state).expect("a state row"));
+    assert_eq!(row(LOCKED).action(0), UNLOCK);
+    for variation in [false, true] {
+        assert_eq!(
+            row(LOCKED).result_of(UNLOCK, variation),
+            Some(UNLOCKED),
+            "variation {variation}"
+        );
+    }
+    assert_eq!(row(UNLOCKED).action(0), AREA_TRANSITION);
+    let transition = data
+        .placeable_transition(AREA_TRANSITION_DOOR, LOCKED, UNLOCKED)
+        .expect("the unlock's transition");
+    assert_eq!(transition.animation, AT_ACTIVE);
+    assert_eq!(transition.tree_loops, Some(None), "no tree holds the clip");
+    assert!(is_animation_looping(&data, transition.animation, transition.tree_loops));
+}

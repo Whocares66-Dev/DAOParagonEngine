@@ -273,9 +273,10 @@ impl paragon_core::world::game::Data for InstallData<'_> {
         ])
     }
 
-    /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no controller.
+    /// The state controller table's row count (`[table + 0x20]` of `PlaceableStateTable`), none for a type with no controller
+    /// ([`crate::placeable_types::state_controller_of`]: a type with no blend tree has its table all the same, #586).
     fn placeable_state_count(&self, appearance: i32) -> Option<i32> {
-        let (table, _) = crate::placeable_types::controller_of(self.install, appearance)?;
+        let table = crate::placeable_types::state_controller_of(self.install, appearance)?;
         let table = format!("{table}.gda");
         i32::try_from(self.install.table_rows(&table).ok()?.len()).ok()
     }
@@ -300,26 +301,31 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     /// The transition animation [from][to] of a placeable's state controller (`GetTransitionAnimation`, asked by
     /// `ForScript_SetPlaceableState` 0x0074F9D0) and whether its clip loops by the node's flag in the placeable's own blend tree
     /// (`~flags & 1`; a clip it has no node for, `Some(None)`); core's `animation::is_animation_looping` decides from it.
+    /// The animation is the state table's whatever the type's blend tree (`GetTransitionAnimation` 0x00A3BA80 asks only the
+    /// table); a type that names no blend tree has no tree to hold the clip, so `Some(None)`, and the table's Type bit
+    /// decides (`AnimBase::IsAnimationLooping` 0x00A5E940, `FindTreeNameForClip` 0x00A5E730 finding none).
     fn placeable_transition(
         &self,
         appearance: i32,
         from: i32,
         to: i32,
     ) -> Option<paragon_core::world::game::PlaceableTransition> {
-        let (controller, tree) = crate::placeable_types::controller_of(self.install, appearance)?;
+        let controller = crate::placeable_types::state_controller_of(self.install, appearance)?;
         let animation = crate::placeable_types::animation_of(self.install, &controller, from, to)?;
-        let tree = if tree.ends_with(".anb") {
-            tree
-        } else {
-            format!("{tree}.anb")
+        let tree_loops = match crate::placeable_types::blend_tree_of(self.install, appearance) {
+            Some(tree) => {
+                let tree = if tree.ends_with(".anb") {
+                    tree
+                } else {
+                    format!("{tree}.anb")
+                };
+                self.install
+                    .anim_clip_flags_in_tree(&tree, animation)
+                    .map(paragon_core::animation::trees::is_looping)
+            }
+            None => Some(None),
         };
-        Some(paragon_core::world::game::PlaceableTransition {
-            animation,
-            tree_loops: self
-                .install
-                .anim_clip_flags_in_tree(&tree, animation)
-                .map(paragon_core::animation::trees::is_looping),
-        })
+        Some(paragon_core::world::game::PlaceableTransition { animation, tree_loops })
     }
 
     /// The use-point nodes of the type's model, read from its file: placeable_types' ModelName (the model a placeable is

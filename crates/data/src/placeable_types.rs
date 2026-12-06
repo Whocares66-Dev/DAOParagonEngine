@@ -9,17 +9,29 @@ use paragon_core::ai::pathfinding::placeable_patch::WalkPatch;
 use paragon_core::math::Vec2;
 use std::sync::Arc;
 
-/// A placeable's type's state controller table and blend tree, by its appearance.
-pub fn controller_of(install: &Index, appearance: i32) -> Option<(String, String)> {
-    let text = |column: &str| {
-        install
-            .table_cell("placeable_types.gda", appearance, column)
-            .ok()?
-            .text()
-            .map(str::to_ascii_lowercase)
-            .filter(|t| !t.is_empty())
-    };
-    Some((text("StateController")?, text("BlendTree")?))
+/// A cell of a type's placeable_types row as text, lowercased; none where it is empty.
+fn type_text(install: &Index, appearance: i32, column: &str) -> Option<String> {
+    install
+        .table_cell("placeable_types.gda", appearance, column)
+        .ok()?
+        .text()
+        .map(str::to_ascii_lowercase)
+        .filter(|t| !t.is_empty())
+}
+
+/// A placeable's type's state controller table, by its appearance: its state table as `CCPlaceable::ReadFields`
+/// (0x00750370) acquires it, from the StateController cell alone (column hash 0x9A320A51, a non-empty name handed to
+/// `PlaceableStateTableCache::Acquire` 0x00A3BE40). The blend tree plays no part: the area transitions' types name none
+/// (`Area Transition, Tevinter, Double`, 224) and have their `StateCnt_AreaTransition` all the same (#586).
+pub fn state_controller_of(install: &Index, appearance: i32) -> Option<String> {
+    type_text(install, appearance, "StateController")
+}
+
+/// A placeable's type's blend tree, by its appearance, the tree its model's clips are played from: none for a type that
+/// names none (in the GOG install's placeable_types, 381 of the 526 types with a state table, the area transitions'
+/// among them), whose model has no tree to hold a clip.
+pub fn blend_tree_of(install: &Index, appearance: i32) -> Option<String> {
+    type_text(install, appearance, "BlendTree")
 }
 
 /// The animation of cell [from][to] of a state controller table, core's

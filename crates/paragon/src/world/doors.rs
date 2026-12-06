@@ -130,9 +130,14 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             }
             continue;
         }
+        // The state table is the type's StateController; a type with no blend tree (the area transitions', #586) has no
+        // clip to play, so its changes end where they are made (below).
         let Some((controller, tree)) = kinds
             .entry(appearance)
-            .or_insert_with(|| paragon_data::placeable_types::controller_of(&install.0, appearance))
+            .or_insert_with(|| {
+                paragon_data::placeable_types::state_controller_of(&install.0, appearance)
+                    .map(|c| (c, paragon_data::placeable_types::blend_tree_of(&install.0, appearance)))
+            })
             .clone()
         else {
             continue;
@@ -141,7 +146,7 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
         let mut graph = AnimationGraph::new();
         let mut add = |animation: Option<i32>, sounds: bool| {
             animation
-                .and_then(|a| clip_of(&install.0, &tree, a, &rest.0, sounds))
+                .and_then(|a| clip_of(&install.0, tree.as_deref()?, a, &rest.0, sounds))
                 .map(|clip| graph.add_clip(clips.add(clip), 1.0, graph.root))
         };
         let idle = add(
@@ -217,7 +222,7 @@ struct Looks<'w, 's> {
             Option<&'static mut AnimationPlayer>,
         ),
     >,
-    kinds: Local<'s, HashMap<i32, Option<(String, String)>>>,
+    kinds: Local<'s, HashMap<i32, Option<(String, Option<String>)>>>,
 }
 
 /// Where `user` walks to to use a placeable: its melee-ring spot (`WalkGrid::melee_ring_spot`, 0x0074F240 over
