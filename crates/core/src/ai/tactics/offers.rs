@@ -224,7 +224,7 @@ impl<'a> Offers<'a> {
     pub fn targets(&self, creature: u32) -> Vec<(i32, NamedFollower)> {
         let mut offered = Vec::new();
         for target in self.rows(TARGET_TYPES) {
-            if self.cell(TARGET_TYPES, "FollowerAI", target).is_none_or(|ai| ai == 0) {
+            if !self.follower_ai(TacticsTable::TargetTypes, target) {
                 continue;
             }
             let Some(per_follower) = self.cell(TARGET_TYPES, "GeneratePerFollower", target) else {
@@ -283,7 +283,7 @@ impl<'a> Offers<'a> {
         self.rows(BASE_CONDITIONS)
             .into_iter()
             .filter(|&base| {
-                self.cell(BASE_CONDITIONS, "FollowerAI", base).is_some_and(|ai| ai != 0)
+                self.follower_ai(TacticsTable::BaseConditions, base)
                     && self
                         .cell(BASE_CONDITIONS, "ValidForTarget", base)
                         .is_some_and(|v| v & bits != 0)
