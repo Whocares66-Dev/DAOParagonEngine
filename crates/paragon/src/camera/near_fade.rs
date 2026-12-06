@@ -491,21 +491,11 @@ mod tests {
         }
         assert!(!near.is_faded_object(object(7)));
     }
-}
-
-#[cfg(test)]
-mod geometry_tests {
-    use super::*;
-    use crate::creature::body_shapes::BODY_MASK;
-    use paragon_core::camera::near_fade::{NEAR_FADE_ALPHA as NEAR_ALPHA, NEAR_FADE_RADIUS as NEAR_RADIUS};
-
-    /// Fixture: a creature's entity index.
-    const CREATURE: u32 = 7;
 
     #[test]
     fn an_object_is_faded_while_the_rig_holds_it() {
         let mut near = NearFade::default();
-        let creature = Entity::from_raw_u32(CREATURE).unwrap();
+        let creature = object(7);
         assert!(!near.is_faded_object(creature));
         near.targets.insert(creature, NEAR_ALPHA);
         assert!(near.is_faded_object(creature));
@@ -513,24 +503,9 @@ mod geometry_tests {
         assert!(!near.is_faded_object(creature));
     }
 
-    fn shape(kind: daolib_sys::ShapeKind) -> daolib_sys::PhysicsShape {
-        daolib_sys::PhysicsShape {
-            node: "Chest".into(),
-            kind,
-            position: [0.0; 3],
-            rotation: Quat::IDENTITY.to_array(),
-            dimensions: [1.0, 0.5, 0.25],
-            radius: 0.4,
-            height: 2.0,
-            allow_emitter_spawn: false,
-            volume: 0.0,
-            mask: BODY_MASK,
-        }
-    }
-
     #[test]
     fn camera_overlap_follows_a_scaled_and_turned_body_capsule() {
-        let capsule = shape(daolib_sys::ShapeKind::Capsule);
+        let capsule = body(daolib_sys::ShapeKind::Capsule, BODY_MASK);
         let at = Affine3A::from_scale_rotation_translation(
             Vec3::splat(2.0),
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
@@ -549,15 +524,15 @@ mod geometry_tests {
             Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
             Vec3::new(3.0, 2.0, 1.0),
         );
-        let box_shape = shape(daolib_sys::ShapeKind::Box);
+        let box_shape = body(daolib_sys::ShapeKind::Box, BODY_MASK);
         assert!(within(&box_shape, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(&box_shape, at, Vec3::new(3.8, 2.0, 1.0), NEAR_RADIUS));
         assert!(within(&box_shape, at, Vec3::new(3.0, 2.0, 1.0), NEAR_RADIUS));
-        let sphere = shape(daolib_sys::ShapeKind::Sphere);
+        let sphere = body(daolib_sys::ShapeKind::Sphere, BODY_MASK);
         assert!(within(&sphere, at, Vec3::new(3.6, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(&sphere, at, Vec3::new(3.7, 2.0, 1.0), NEAR_RADIUS));
         assert!(!within(
-            &shape(daolib_sys::ShapeKind::Other),
+            &body(daolib_sys::ShapeKind::Other, BODY_MASK),
             at,
             Vec3::new(3.0, 2.0, 1.0),
             NEAR_RADIUS

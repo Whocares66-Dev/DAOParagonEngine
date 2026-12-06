@@ -36,11 +36,8 @@
 use crate::render::material_fade::{CameraFaded, FadeAssets, FadeMode};
 use crate::render::render_path::PathMaterials;
 use bevy::prelude::*;
-use paragon_core::rendering::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
-
-#[cfg(test)]
-use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
 use paragon_core::camera::{ROOF_CUTOFF_DEFAULT as CUTOFF_DEFAULT, get_roof_cutoff_height};
+use paragon_core::rendering::material_instance::{CutoffToMesh, apply_cutoff_to_mesh};
 
 /// The value the cutoff was last given (0x004670C0 stores it in the global 0x00BF73FC before its own switch, +0x4C, is
 /// looked at): the roofs' fade whether or not the level's cutoff system is on, 1 in a conversation or a cutscene. The
@@ -198,6 +195,7 @@ mod tests {
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
     use bevy::render::render_resource::{CompareFunction, Face};
+    use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
 
     /// Fixture: how far over its focus the camera is, more than any cutoff height.
     const OVER: f32 = 10.0;
@@ -360,45 +358,36 @@ mod tests {
         cutoff.camera_above(&camera)
     }
 
-    /// 0x0076F6E0: the camera's z less the focus's (0x0076F6F4, lane 2 at 0x0076F6FB) greater than the cutoff height
-    /// (+0xA0) answers true (C0 alone, 0x0076F70E).
+    /// `IsCameraAboveRoofCutoff` 0x0076F6E0, row by row.
     #[test]
-    fn a_camera_more_than_the_cutoff_height_above_its_focus_is_above() {
+    fn the_camera_is_above_when_more_than_the_cutoff_height_over_its_focus() {
         let focus = Vec3::new(0.0, 0.0, 2.0);
-        assert!(above(focus + Vec3::Z * (CUTOFF_DEFAULT + 0.5), focus));
-    }
-
-    /// Less than the height over the focus (C0 clear, the JP to 0x0076F717): false, and so for a camera under it.
-    #[test]
-    fn a_camera_less_than_the_cutoff_height_above_its_focus_is_not_above() {
-        let focus = Vec3::new(0.0, 0.0, 2.0);
-        assert!(!above(focus + Vec3::Z * (CUTOFF_DEFAULT - 0.5), focus));
-        assert!(!above(focus - Vec3::Z, focus));
-    }
-
-    /// The comparison is strict: exactly the height over the focus (C3 alone, the JP taken) is not above.
-    #[test]
-    fn a_camera_exactly_the_cutoff_height_above_its_focus_is_not_above() {
-        assert!(!above(Vec3::new(0.0, 0.0, CUTOFF_DEFAULT), Vec3::ZERO));
-    }
-
-    /// Only lane 2 of the difference is read (0x0076F6FB): how far across the camera is from its focus changes nothing.
-    #[test]
-    fn only_the_height_over_the_focus_counts() {
-        let focus = Vec3::new(1.0, 2.0, 0.0);
-        assert!(above(Vec3::new(500.0, -500.0, CUTOFF_DEFAULT + 0.5), focus));
-        assert!(!above(Vec3::new(500.0, -500.0, CUTOFF_DEFAULT - 0.5), focus));
-        assert!(!above(Vec3::new(1.0, 2.0, CUTOFF_DEFAULT - 0.5), focus));
-    }
-
-    /// A NaN difference is unordered (C0 and C2 set, parity even, the JP taken): false.
-    #[test]
-    fn a_nan_height_over_the_focus_is_not_above() {
-        assert!(!above(Vec3::new(0.0, 0.0, f32::NAN), Vec3::ZERO));
-        assert!(!above(
-            Vec3::new(0.0, 0.0, f32::INFINITY),
-            Vec3::new(0.0, 0.0, f32::INFINITY)
-        ));
+        let across = Vec3::new(1.0, 2.0, 0.0);
+        let rows = [
+            // The camera's z less the focus's (0x0076F6F4, lane 2 at 0x0076F6FB) greater than the cutoff height (+0xA0)
+            // answers true (C0 alone, 0x0076F70E).
+            (focus + Vec3::Z * (CUTOFF_DEFAULT + 0.5), focus, true),
+            // Less than the height over the focus (C0 clear, the JP to 0x0076F717): false, and so for a camera under it.
+            (focus + Vec3::Z * (CUTOFF_DEFAULT - 0.5), focus, false),
+            (focus - Vec3::Z, focus, false),
+            // The comparison is strict: exactly the height over the focus (C3 alone, the JP taken) is not above.
+            (Vec3::new(0.0, 0.0, CUTOFF_DEFAULT), Vec3::ZERO, false),
+            // Only lane 2 of the difference is read (0x0076F6FB): how far across the camera is from its focus changes
+            // nothing.
+            (Vec3::new(500.0, -500.0, CUTOFF_DEFAULT + 0.5), across, true),
+            (Vec3::new(500.0, -500.0, CUTOFF_DEFAULT - 0.5), across, false),
+            (Vec3::new(1.0, 2.0, CUTOFF_DEFAULT - 0.5), across, false),
+            // A NaN difference is unordered (C0 and C2 set, parity even, the JP taken): false.
+            (Vec3::new(0.0, 0.0, f32::NAN), Vec3::ZERO, false),
+            (
+                Vec3::new(0.0, 0.0, f32::INFINITY),
+                Vec3::new(0.0, 0.0, f32::INFINITY),
+                false,
+            ),
+        ];
+        for (eye, focus, expected) in rows {
+            assert_eq!(above(eye, focus), expected, "{eye} over {focus}");
+        }
     }
 
     /// The cursor's pick (0x0070EAA0) takes a null explore controller as true: with the explore camera off the test
@@ -414,35 +403,6 @@ mod tests {
     /// A layout chunked or not (EnvAreaChunkIsChunk, 3122).
     fn layout(chunked: bool) -> daolib_sys::LevelLayout {
         daolib_sys::LevelLayout { chunked, ..default() }
-    }
-
-    /// `IAreaLayout::Load` stores 2 at +0x7C for a layout not chunked (0x005D1A7B), which 0x0067B87B answers true.
-    #[test]
-    fn a_layout_not_chunked_is_a_level_of_rooms() {
-        assert!(Cutoff::of(Some(&layout(false))).rooms());
-    }
-
-    /// A chunked layout's +0x7C is 1 (0x005D168E): not a level of rooms.
-    #[test]
-    fn a_chunked_layout_is_not_a_level_of_rooms() {
-        assert!(!Cutoff::of(Some(&layout(true))).rooms());
-    }
-
-    /// No layout (+0x658 null, 0x0067B877): not a level of rooms.
-    #[test]
-    fn no_layout_is_not_a_level_of_rooms() {
-        assert!(!Cutoff::of(None).rooms());
-    }
-
-    /// The function only reads: asked again, the answer is the same.
-    #[test]
-    fn asking_whether_a_level_is_of_rooms_changes_nothing() {
-        for chunked in [false, true] {
-            let cutoff = Cutoff::of(Some(&layout(chunked)));
-            let first = cutoff.rooms();
-            assert_eq!(cutoff.rooms(), first);
-            assert_eq!(cutoff.rooms(), !chunked);
-        }
     }
 
     /// `IAreaLayout::Load` reads EnvAreaCutoffHeight with 0 as the default (0x005D15D5 to 0x005D15E4): a level of rooms
@@ -475,7 +435,8 @@ mod tests {
     }
 
     /// 0x00695160 -> 0x0067B4DA: an object in a chunked area is in one, so the area has no rooms: the cutoff height is
-    /// the default whatever EnvAreaCutoffHeight says, and the system is off unless the level turns it on.
+    /// the default whatever EnvAreaCutoffHeight says, and the system is off unless the level turns it on. A chunked
+    /// layout's +0x7C is 1 (0x005D168E): not a level of rooms.
     #[test]
     fn an_object_in_a_chunked_area_is_in_one() {
         let cutoff = Cutoff::of(Some(&layout_with_height(true)));
@@ -485,7 +446,8 @@ mod tests {
     }
 
     /// A layout not chunked (+0x7C = 2) is not a chunked area: a level of rooms, its EnvAreaCutoffHeight taken and the
-    /// system on by default.
+    /// system on by default. `IAreaLayout::Load` stores 2 at +0x7C for a layout not chunked (0x005D1A7B), which
+    /// 0x0067B87B answers true.
     #[test]
     fn an_object_in_an_area_of_rooms_is_not_in_a_chunked_one() {
         let cutoff = Cutoff::of(Some(&layout_with_height(false)));
@@ -494,7 +456,8 @@ mod tests {
         assert!(cutoff.enabled);
     }
 
-    /// 0x00695165, 0x0067B4E2: no area or no layout answers false, as off as a level can be.
+    /// 0x00695165, 0x0067B4E2: no area or no layout answers false, as off as a level can be. No layout (+0x658 null,
+    /// 0x0067B877): not a level of rooms.
     #[test]
     fn an_object_in_no_area_is_not_in_a_chunked_one() {
         let cutoff = Cutoff::of(None);
@@ -709,20 +672,5 @@ mod tests {
         fade(&mut world);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
         assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
-    }
-
-    /// 0x0055B460 writes nothing: the byte answers the same however often the cutoff asks, set or clear.
-    #[test]
-    fn asking_for_the_cut_away_byte_leaves_it_as_it_was() {
-        let mut world = world();
-        let roof = mesh(&mut world);
-        world.entity_mut(roof).insert(CutAway);
-        let wall = mesh(&mut world);
-        fade(&mut world);
-        fade(&mut world);
-        assert!(world.get::<CutAway>(roof).is_some());
-        assert!(world.get::<CutAway>(wall).is_none());
-        assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
-        assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
     }
 }

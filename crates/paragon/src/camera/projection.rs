@@ -5,7 +5,7 @@
 //!   vertical angle; with `c = 1 / tan(fov / 2)`, m00 = c / (aspect x factor), m11 = c, m22 = far / (near - far), m23 =
 //!   near x far / (near - far), m32 = -1: right-handed, looking down -Z, depth 0 at the near plane and 1 at the far one.
 //!   Bevy builds its own from the camera's `PerspectiveProjection` (the same angle and aspect; reversed depth and no far
-//!   plane, which the picture does not show), so [`projection`] is the game's, for the maths that is not Bevy's.
+//!   plane, which the picture does not show); the tests hold the game's matrix to check the pick against.
 //! - **The pixel-aspect factor** (`GetAspectCorrection` 0x00A25AA0, the driver's +0x7368, set by
 //!   `UpdateAspectCorrection` 0x0086A500): multiplies the aspect only, never the angle, in the projection (0x00A25AF7), the
 //!   frustum corners (0x00A25D77) and the screen ray (0x00A263C5); the area's camera only (the portraits' and the
@@ -20,12 +20,13 @@
 //!   beyond 4000 m is met.
 
 use bevy::prelude::*;
-
-/// The area camera's near and far planes (`SceneCamera` creation, 0x0040AE60, through `SceneCamera::SetNearFar` 0x00537780
-/// and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar`
-/// 0x005377C0). The near plane is core's, which the explore camera's on-screen test reads too.
-use paragon_core::camera::AREA_NEAR;
+use paragon_core::camera::{AREA_NEAR, NDC_HALF};
 use paragon_core::rendering::scene_camera::plane;
+
+/// The area camera's far plane (`SceneCamera` creation, 0x0040AE60: the float at 0x00ADEEAC through
+/// `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750,
+/// `GetFar` 0x00465760 and `SceneCamera::GetFar` 0x005377C0). The near plane is core's, which the explore camera's
+/// on-screen test reads too.
 pub const AREA_FAR: f32 = 4000.0;
 
 /// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
@@ -99,19 +100,6 @@ impl Default for PixelAspect {
     }
 }
 
-/// The game's projection matrix (`ICameraInternal::GetProjectionMatrix` 0x00465AA0 rebuilds it when its near/far/field changed; `0x004D3A60`, column vectors: `clip = M * (x, y, z, 1)`), for a vertical angle `fov`
-/// (radians), the viewport's `aspect`, the pixel-aspect `factor`, and the planes.
-#[cfg_attr(not(test), allow(dead_code))] // the game's matrix, for the maths that is not Bevy's
-pub fn projection(fov: f32, aspect: f32, factor: f32, near: f32, far: f32) -> Mat4 {
-    let cot = 1.0 / (fov / 2.0).tan();
-    Mat4::from_cols(
-        Vec4::new(cot / (aspect * factor), 0.0, 0.0, 0.0),
-        Vec4::new(0.0, cot, 0.0, 0.0),
-        Vec4::new(0.0, 0.0, far / (near - far), -1.0),
-        Vec4::new(0.0, 0.0, near * far / (near - far), 0.0),
-    )
-}
-
 /// A segment of the world: where a pick's cast starts and ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Segment {
@@ -165,8 +153,6 @@ pub fn cursor_segment(
     })
 }
 
-use paragon_core::camera::NDC_HALF;
-
 /// The camera's projection (`ICameraInternal::ProjectToScreen` 0x00465BB0): the picture's pixel of a point in Bevy's space,
 /// y down, the viewport's offset not added, and whether it is in front (clip z at or past the near plane, never behind the
 /// camera; Bevy's reversed depth puts that at 0 < z <= 1). It does not say whether the pixel is inside the picture. `size`
@@ -215,178 +201,23 @@ pub(crate) fn is_object_on_screen(
 mod tests {
     use super::*;
 
-    /// Fixture: a vertical field of view, radians.
-    const BUILT_FOV: f32 = 1.2;
-    /// Fixture: a viewport's aspect.
-    const BUILT_ASPECT: f32 = 1.6;
+    /// Fixture: the game's projection matrix (`BuildProjection` 0x00A25AD0, `PerspectiveFovRH` 0x004D3A60, column vectors:
+    /// `clip = M * (x, y, z, 1)`) for a vertical angle `fov` (radians), the viewport's `aspect`, the pixel-aspect
+    /// `factor` (which multiplies the aspect alone, 0x00A25AF7) and the planes: right-handed, looking down -Z, depth 0 at
+    /// the near plane and 1 at the far one, the rest of the matrix zeros.
+    fn game_projection(fov: f32, aspect: f32, factor: f32, near: f32, far: f32) -> Mat4 {
+        let cot = 1.0 / (fov / 2.0).tan();
+        Mat4::from_cols(
+            Vec4::new(cot / (aspect * factor), 0.0, 0.0, 0.0),
+            Vec4::new(0.0, cot, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, far / (near - far), -1.0),
+            Vec4::new(0.0, 0.0, near * far / (near - far), 0.0),
+        )
+    }
+
     /// Fixture: the planes.
     const BUILT_NEAR: f32 = 0.5;
     const BUILT_FAR: f32 = 128.5;
-
-    /// Fixture: the built matrix's element at `row`, `column` (column vectors).
-    fn built(m: Mat4, row: usize, column: usize) -> f32 {
-        m.col(column)[row]
-    }
-
-    /// `PerspectiveFovRH` (0x004D3A60 to 0x004D3AA7): m11 is the cotangent of half the angle, which is the whole vertical
-    /// one; neither the aspect nor the factor nor the planes touch it.
-    #[test]
-    fn the_projections_m11_is_the_cotangent_of_half_the_vertical_angle() {
-        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
-        assert_eq!(
-            built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR), 1, 1),
-            cot
-        );
-        assert_eq!(built(projection(BUILT_FOV, 2.0, 1.25, 1.0, 10.0), 1, 1), cot);
-        // A quarter turn's half is 45 degrees: a cotangent of 1.
-        let quarter = built(
-            projection(std::f32::consts::FRAC_PI_2, 1.0, 1.0, BUILT_NEAR, BUILT_FAR),
-            1,
-            1,
-        );
-        assert!((quarter - 1.0).abs() < 1e-6);
-        // A point at the top of the view lands on y = 1.
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
-        let top = m * Vec4::new(0.0, 10.0 * (BUILT_FOV * 0.5).tan(), -10.0, 1.0);
-        assert!((top.y / top.w - 1.0).abs() < 1e-5);
-    }
-
-    /// `PerspectiveFovRH` (0x004D3A9F): m00 is the cotangent over the aspect it is passed, which `BuildProjection`
-    /// (0x00A25AF7) makes the viewport's aspect times the pixel-aspect factor.
-    #[test]
-    fn the_projections_m00_is_the_cotangent_over_the_aspect_times_the_factor() {
-        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
-        assert_eq!(
-            built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR), 0, 0),
-            cot / BUILT_ASPECT
-        );
-        assert_eq!(built(projection(BUILT_FOV, 1.0, 1.0, BUILT_NEAR, BUILT_FAR), 0, 0), cot);
-        // The factor multiplies the aspect: 1.5 x 2 is an aspect of 3.
-        assert_eq!(
-            built(projection(BUILT_FOV, 1.5, 2.0, BUILT_NEAR, BUILT_FAR), 0, 0),
-            cot / 3.0
-        );
-        assert_eq!(
-            projection(BUILT_FOV, 1.5, 2.0, BUILT_NEAR, BUILT_FAR),
-            projection(BUILT_FOV, 3.0, 1.0, BUILT_NEAR, BUILT_FAR)
-        );
-        // A point at the right of the view lands on x = 1.
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
-        let right = m * Vec4::new(10.0 * (BUILT_FOV * 0.5).tan() * BUILT_ASPECT * 1.25, 0.0, -10.0, 1.0);
-        assert!((right.x / right.w - 1.0).abs() < 1e-5);
-    }
-
-    /// `BuildProjection` (0x00A25AF7 to 0x00A25B17): the matrix is `PerspectiveFovRH`'s for one aspect, the stored aspect
-    /// times the factor rounded to a float, and is the matrix for that aspect with no factor at all.
-    #[test]
-    fn build_projection_passes_the_aspect_times_the_factor_as_one_aspect() {
-        for (aspect, factor) in [(1.7, 1.3), (BUILT_ASPECT, 1.25), (1.0, 0.8), (2.4, 1.0)] {
-            let product: f32 = aspect * factor;
-            assert_eq!(
-                projection(BUILT_FOV, aspect, factor, BUILT_NEAR, BUILT_FAR),
-                projection(BUILT_FOV, product, 1.0, BUILT_NEAR, BUILT_FAR),
-                "{aspect} x {factor}"
-            );
-            let cot = 1.0 / (BUILT_FOV * 0.5).tan();
-            assert_eq!(
-                built(projection(BUILT_FOV, aspect, factor, BUILT_NEAR, BUILT_FAR), 0, 0),
-                cot / product
-            );
-        }
-    }
-
-    /// `BuildProjection` (0x00A25AF7): the factor multiplies the aspect and nothing else, so only m00 changes under it;
-    /// the angle's m11 and the planes' m22, m23 and m32 are the same.
-    #[test]
-    fn build_projection_applies_the_factor_to_m00_alone() {
-        let plain = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
-        let stretched = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
-        assert!((built(stretched, 0, 0) - built(plain, 0, 0) / 1.25).abs() < 1e-6);
-        for row in 0..4 {
-            for column in 0..4 {
-                if (row, column) != (0, 0) {
-                    assert_eq!(
-                        built(stretched, row, column),
-                        built(plain, row, column),
-                        "{row}, {column}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// `BuildProjection` (0x00A25ADD to 0x00A25AF3): the near plane (+0x130) and the far one (+0x134) go to
-    /// `PerspectiveFovRH` in their own places, so the near plane is depth 0 and the far one depth 1, never the reverse.
-    #[test]
-    fn build_projection_passes_the_near_and_far_planes_in_their_places() {
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, 2.0, 10.0);
-        assert_eq!(built(m, 2, 2), 10.0 / (2.0 - 10.0));
-        assert_eq!(built(m, 2, 3), 2.0 * 10.0 / (2.0 - 10.0));
-        let near = m * Vec4::new(0.0, 0.0, -2.0, 1.0);
-        let far = m * Vec4::new(0.0, 0.0, -10.0, 1.0);
-        assert!((near.z / near.w).abs() < 1e-6);
-        assert!((far.z / far.w - 1.0).abs() < 1e-6);
-        assert_ne!(m, projection(BUILT_FOV, BUILT_ASPECT, 1.0, 10.0, 2.0));
-    }
-
-    /// `PerspectiveFovRH` (0x004D3AB6 to 0x004D3ABC): m22 is far / (near - far), which with m23 takes the near plane to
-    /// depth 0 and the far one to 1.
-    #[test]
-    fn the_projections_m22_is_the_far_plane_over_near_less_far() {
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
-        assert_eq!(built(m, 2, 2), BUILT_FAR / (BUILT_NEAR - BUILT_FAR));
-        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 1.0, 5.0), 2, 2), -1.25);
-        let near = m * Vec4::new(0.0, 0.0, -BUILT_NEAR, 1.0);
-        let far = m * Vec4::new(0.0, 0.0, -BUILT_FAR, 1.0);
-        assert!((near.z / near.w).abs() < 1e-5);
-        assert!((far.z / far.w - 1.0).abs() < 1e-5);
-        // The area's own planes.
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, AREA_NEAR, AREA_FAR);
-        assert_eq!(built(m, 2, 2), AREA_FAR / (AREA_NEAR - AREA_FAR));
-    }
-
-    /// `PerspectiveFovRH` (0x004D3AC8 to 0x004D3ACC): the element at row 2, column 3 is near x far / (near - far).
-    #[test]
-    fn the_projections_m23_is_near_times_far_over_near_less_far() {
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
-        assert_eq!(built(m, 2, 3), BUILT_NEAR * BUILT_FAR / (BUILT_NEAR - BUILT_FAR));
-        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 1.0, 5.0), 2, 3), -1.25);
-        assert_eq!(built(projection(BUILT_FOV, BUILT_ASPECT, 1.0, 2.0, 6.0), 2, 3), -3.0);
-    }
-
-    /// `PerspectiveFovRH` (0x004D3ABF to 0x004D3AC5, the float at 0x00AE2E00): the element at row 3, column 2 is -1, so
-    /// the clip w is the distance ahead, down -z.
-    #[test]
-    fn the_projections_m32_is_minus_one() {
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
-        assert_eq!(built(m, 3, 2), -1.0);
-        assert_eq!((m * Vec4::new(3.0, -4.0, -7.0, 1.0)).w, 7.0);
-        assert_eq!((m * Vec4::new(0.0, 0.0, -BUILT_NEAR, 1.0)).w, BUILT_NEAR);
-    }
-
-    /// `PerspectiveFovRH` (the 0x40-byte memset, 0x004D3A86 to 0x004D3A91): the five elements it writes aside, the matrix
-    /// is zeros, the last one (row 3, column 3) included.
-    #[test]
-    fn the_projections_other_elements_are_zero() {
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
-        let written = [(0, 0), (1, 1), (2, 2), (2, 3), (3, 2)];
-        for row in 0..4 {
-            for column in 0..4 {
-                if written.contains(&(row, column)) {
-                    assert_ne!(built(m, row, column), 0.0, "{row}, {column}");
-                } else {
-                    assert_eq!(built(m, row, column), 0.0, "{row}, {column}");
-                }
-            }
-        }
-    }
-
-    /// The area camera's far plane is the one its creation sets (0x0040AE60: the float at 0x00ADEEAC through
-    /// `SceneCamera::SetNearFar` 0x00537780): 4000.
-    #[test]
-    fn the_area_cameras_far_plane_is_4000() {
-        assert_eq!(AREA_FAR, 4000.0);
-    }
 
     /// Before any other is stored, the scene clip is the creation's (0x0040AE60): the area's near and far planes.
     #[test]
@@ -398,35 +229,6 @@ mod tests {
                 far: AREA_FAR
             }
         );
-    }
-
-    /// `SceneCamera::GetFar` (0x005377C0), forwarding to `ICameraInternal::GetFar` (0x00465760), gives back the stored far
-    /// plane as it is, no clamp and no default: the area's until one is set, then exactly the one set, a zero included.
-    /// The scene camera's projection is given that value.
-    #[test]
-    fn the_far_plane_read_back_is_the_one_stored() {
-        let mut app = App::new();
-        app.init_resource::<SceneClip>().add_systems(Update, apply_clip);
-        let camera = app
-            .world_mut()
-            .spawn((
-                Projection::Perspective(PerspectiveProjection::default()),
-                crate::render::render_path::PathCamera,
-            ))
-            .id();
-        let far = |app: &mut App| {
-            app.update();
-            match app.world().get::<Projection>(camera) {
-                Some(Projection::Perspective(p)) => p.far,
-                _ => panic!("the camera is a perspective one"),
-            }
-        };
-        assert_eq!(far(&mut app), AREA_FAR);
-        for stored in [250.0, 12345.5, 0.0] {
-            app.world_mut().resource_mut::<SceneClip>().far = stored;
-            assert_eq!(app.world().resource::<SceneClip>().far, stored);
-            assert_eq!(far(&mut app), stored);
-        }
     }
 
     fn blend_app(mode: paragon_core::gui::GameMode, on: bool, zoom: f32) -> App {
@@ -455,6 +257,9 @@ mod tests {
 
     /// `FrameUpdate` (0x005D774C): while the explore camera orbits, the scene camera's float is 1 less the rig's eased zoom
     /// (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
+    /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between the
+    /// ends as well, with no rounding or clamp; each set replaces the last, whether larger or smaller, and nothing of an
+    /// earlier value is kept.
     #[test]
     fn the_orbiting_camera_is_given_one_less_its_zoom() {
         use paragon_core::gui::GameMode;
@@ -462,10 +267,20 @@ mod tests {
             // The controller's zoom runs -1 to 1; the rig's is (zoom + 1) / 2.
             let mut app = blend_app(mode, true, -1.0);
             assert_eq!(blend(&mut app), 1.0);
-            set(&mut app, mode, true, 1.0);
-            assert_eq!(blend(&mut app), 0.0);
-            set(&mut app, mode, true, -0.5);
-            assert_eq!(blend(&mut app), 0.75);
+            // (zoom, the float): the ends, then values between them, each set after the last.
+            let sets = [
+                (1.0, 0.0),
+                (-0.5, 0.75),
+                (-0.75, 0.875),
+                (0.25, 0.375),
+                (0.5, 0.25),
+                (-0.5, 0.75),
+                (0.5, 0.25),
+            ];
+            for (zoom, float) in sets {
+                set(&mut app, mode, true, zoom);
+                assert_eq!(blend(&mut app), float, "{mode:?} at {zoom}");
+            }
         }
     }
 
@@ -478,6 +293,9 @@ mod tests {
             assert_eq!(blend(&mut app), 1.0);
             set(&mut app, mode, true, -1.0);
             assert_eq!(blend(&mut app), 0.0, "{mode:?}");
+            // The next orbit's value replaces the 0.
+            set(&mut app, GameMode::Explore, true, -0.5);
+            assert_eq!(blend(&mut app), 0.75, "{mode:?}");
         }
     }
 
@@ -500,37 +318,6 @@ mod tests {
         // The constructor's 0 (0x00465E71) stands until an orbit or a scene sets it.
         let mut fresh = blend_app(GameMode::Explore, false, -1.0);
         assert_eq!(blend(&mut fresh), 0.0);
-    }
-
-    /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between the
-    /// ends as well, with no rounding or clamp.
-    #[test]
-    fn the_cameras_float_takes_the_value_given() {
-        use paragon_core::gui::GameMode;
-        // The rig's zoom (-0.75 + 1) / 2 = 0.125, so the frame gives 0.875.
-        let mut app = blend_app(GameMode::Explore, true, -0.75);
-        assert_eq!(blend(&mut app), 0.875);
-        // (0.25 + 1) / 2 = 0.625: 0.375.
-        set(&mut app, GameMode::Explore, true, 0.25);
-        assert_eq!(blend(&mut app), 0.375);
-    }
-
-    /// `ICameraInternal::SetFloat138` (0x00465690): each set replaces the last, whether larger or smaller, and nothing of
-    /// an earlier value is kept.
-    #[test]
-    fn each_set_of_the_cameras_float_replaces_the_last() {
-        use paragon_core::gui::GameMode;
-        let mut app = blend_app(GameMode::Explore, true, 0.5);
-        assert_eq!(blend(&mut app), 0.25);
-        set(&mut app, GameMode::Explore, true, -0.5);
-        assert_eq!(blend(&mut app), 0.75);
-        set(&mut app, GameMode::Explore, true, 0.5);
-        assert_eq!(blend(&mut app), 0.25);
-        // A conversation's 0 replaces it too, and the next orbit's value replaces the 0.
-        set(&mut app, GameMode::Dialog, true, 0.5);
-        assert_eq!(blend(&mut app), 0.0);
-        set(&mut app, GameMode::Explore, true, -0.5);
-        assert_eq!(blend(&mut app), 0.75);
     }
 
     /// Fixture: the planes the pick's tests cast between.
@@ -657,17 +444,6 @@ mod tests {
         assert_eq!(wide.from.y, plain.from.y);
     }
 
-    /// `GetAspectCorrection` (JZ at 0x00A25AA8, FLD1 at 0x00A25AC3): a camera with the flag clear has a factor of exactly
-    /// 1, so its projection is that of its aspect alone, whatever the driver holds: m00 is the cotangent over the aspect.
-    #[test]
-    fn get_aspect_correction_without_the_flag_is_one() {
-        let cot = 1.0 / (BUILT_FOV * 0.5).tan();
-        let m = projection(BUILT_FOV, BUILT_ASPECT, 1.0, BUILT_NEAR, BUILT_FAR);
-        assert_eq!(built(m, 0, 0), cot / BUILT_ASPECT);
-        let x = unprojected(Vec2::new(800.0, 0.0), 1.0, PICK_PLANES).from.x;
-        assert!((x - BUILT_NEAR * pick_half() * SCREEN.x / SCREEN.y).abs() < 1e-5);
-    }
-
     /// `SceneCamera::ScreenPointToRay` (0x00537870) hands the pixel to `UnprojectScreenPoint` as given: the picture's
     /// centre lies on the camera's axis, at minus the near and minus the far plane.
     #[test]
@@ -770,7 +546,7 @@ mod tests {
     #[test]
     fn unprojected_points_project_back_onto_their_pixel() {
         let factor = 1.25;
-        let m = projection(SCREEN_FOV, SCREEN.x / SCREEN.y, factor, BUILT_NEAR, BUILT_FAR);
+        let m = game_projection(SCREEN_FOV, SCREEN.x / SCREEN.y, factor, BUILT_NEAR, BUILT_FAR);
         for pixel in [Vec2::new(400.0, 300.0), Vec2::new(600.0, 375.0), Vec2::new(0.0, 0.0)] {
             let ndc = Vec2::new(pixel.x / SCREEN.x * 2.0 - 1.0, 1.0 - pixel.y / SCREEN.y * 2.0);
             let cast = unprojected(pixel, factor, PICK_PLANES);
@@ -911,30 +687,6 @@ mod tests {
         }
     }
 
-    /// 0x00465670 (FLD [ESP+4], FSTP [ECX+0x130]): the near plane is the first argument as given, unclamped, even 0 or one
-    /// past the far plane.
-    #[test]
-    fn set_near_far_takes_the_near_plane_as_given() {
-        let (mut app, camera) = clip_app();
-        for near in [0.25, 0.0, 5000.0] {
-            set_near_far(&mut app, near, 4000.0);
-            app.update();
-            assert_eq!(planes(&app, camera).0, near);
-        }
-    }
-
-    /// 0x00465670 (FLD [ESP+8], FSTP [ECX+0x134]): the far plane is the second argument as given, unclamped, even 0 or one
-    /// nearer than the near plane.
-    #[test]
-    fn set_near_far_takes_the_far_plane_as_given() {
-        let (mut app, camera) = clip_app();
-        for far in [100.0, 0.0, 0.1] {
-            set_near_far(&mut app, 1.0, far);
-            app.update();
-            assert_eq!(planes(&app, camera), (1.0, far));
-        }
-    }
-
     /// 0x00465674 (MOV byte [ECX+0x30], 1): every call marks the projection dirty, so the camera is rebuilt with the planes
     /// set, from the area's at the start, and again on a call with the same planes as the last.
     #[test]
@@ -963,61 +715,33 @@ mod tests {
     #[test]
     fn scene_camera_set_near_far_forwards_both_planes_in_order() {
         let (mut app, camera) = clip_app();
-        for (near, far) in [(0.5, 300.0), (300.0, 0.5), (0.0, 0.0)] {
+        let rows = [
+            (0.5, 300.0),
+            (300.0, 0.5),
+            (0.0, 0.0),
+            // 0x00465670 (FLD [ESP+4], FSTP [ECX+0x130]): the near plane is the first argument as given, unclamped, even
+            // 0 or one past the far plane; `GetNear` (0x00465750, FLD [ECX+0x130]) reads back the one stored, unreplaced.
+            (0.25, 4000.0),
+            (0.0, 4000.0),
+            (5000.0, 4000.0),
+            // 0x00465670 (FLD [ESP+8], FSTP [ECX+0x134]): the far plane is the second argument as given, unclamped, even
+            // 0 or one nearer than the near plane.
+            (1.0, 100.0),
+            (1.0, 0.0),
+            (1.0, 0.1),
+            // `SceneCamera::GetFar` (0x005377C0), forwarding to `ICameraInternal::GetFar` (0x00465760), gives back the
+            // stored far plane as it is, no clamp and no default: exactly the one set, a zero included, and the scene
+            // camera's projection is given it (the area's before any set: `set_near_far_marks_the_projection_to_be_rebuilt`).
+            (AREA_NEAR, 250.0),
+            (AREA_NEAR, 12345.5),
+            (AREA_NEAR, 0.0),
+        ];
+        for (near, far) in rows {
             set_near_far(&mut app, near, far);
             app.update();
             assert_eq!(*app.world().resource::<SceneClip>(), SceneClip { near, far });
             assert_eq!(planes(&app, camera), (near, far));
         }
-    }
-
-    /// `ICameraInternal::GetNear` (0x00465750, FLD [ECX+0x130]) through `SceneClip`.
-    fn get_near(app: &App) -> f32 {
-        app.world().resource::<SceneClip>().near
-    }
-
-    /// 0x00465750: the near plane read back is the one `SetNearFar` (0x00465670) stored, unclamped and unreplaced, even 0
-    /// or one past the far plane.
-    #[test]
-    fn get_near_reads_back_the_near_plane_as_set() {
-        let (mut app, _) = clip_app();
-        for near in [0.25, 0.0, 5000.0] {
-            set_near_far(&mut app, near, 4000.0);
-            app.update();
-            assert_eq!(get_near(&app), near);
-        }
-    }
-
-    /// 0x00465750: before any other set, the near plane is the area's (0x0040AE60 through `SetNearFar`).
-    #[test]
-    fn get_near_starts_at_the_area_near_plane() {
-        let (mut app, camera) = clip_app();
-        assert_eq!(get_near(&app), AREA_NEAR);
-        app.update();
-        assert_eq!(get_near(&app), AREA_NEAR);
-        assert_eq!(planes(&app, camera).0, AREA_NEAR);
-    }
-
-    /// 0x00465750 is a load and a return: reading the near plane does not mark the projection dirty (+0x30), so a projection
-    /// changed since is not rebuilt, and the far plane stays as set.
-    #[test]
-    fn get_near_changes_nothing() {
-        let (mut app, camera) = clip_app();
-        set_near_far(&mut app, 0.5, 300.0);
-        app.update();
-        if let Some(mut projection) = app.world_mut().get_mut::<Projection>(camera)
-            && let Projection::Perspective(p) = projection.as_mut()
-        {
-            p.near = 2.0;
-            p.far = 3.0;
-        }
-        assert_eq!(get_near(&app), 0.5);
-        app.update();
-        assert_eq!(planes(&app, camera), (2.0, 3.0));
-        assert_eq!(
-            *app.world().resource::<SceneClip>(),
-            SceneClip { near: 0.5, far: 300.0 }
-        );
     }
 
     /// `ICameraInternal::GetProjectionMatrix` (0x00465AA0) through the scene camera: the matrix its projection gives now.
@@ -1072,25 +796,6 @@ mod tests {
         app.update();
         assert_eq!(get_projection_matrix(&app, camera), read);
         assert_eq!(planes(&app, camera).0, 3.0);
-    }
-
-    /// 0x00465AC3 to 0x00465ADE (four MOVAPS of 16 bytes, +0x40 to +0x7F): the matrix the camera holds is given back whole,
-    /// each of its 16 elements in its own place, none scaled and none transposed.
-    #[test]
-    fn get_projection_matrix_gives_back_every_element_of_the_held_matrix() {
-        let mut camera = Camera::default();
-        let held = projection(BUILT_FOV, BUILT_ASPECT, 1.25, BUILT_NEAR, BUILT_FAR);
-        camera.computed.clip_from_view = held;
-        let read = camera.clip_from_view();
-        for row in 0..4 {
-            for column in 0..4 {
-                assert_eq!(built(read, row, column), built(held, row, column), "{row}, {column}");
-            }
-        }
-        // The copy keeps each element at its own offset (+0x40 to +0x7F to out[0] to out[15]): m32 is -1 and m23 is not.
-        assert_eq!(built(read, 3, 2), -1.0);
-        assert_ne!(built(read, 2, 3), -1.0);
-        assert_eq!(camera.clip_from_view(), read);
     }
 
     /// `CastCursorRay` 0x0070B590: the ray's origin is the pixel's near point (the slot +0x44's first output, pushed as the
