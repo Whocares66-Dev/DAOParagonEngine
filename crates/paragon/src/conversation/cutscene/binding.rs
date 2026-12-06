@@ -689,11 +689,14 @@ mod tests {
         queue.apply(ecs);
     }
 
-    /// `CutscenePlayer::Teardown` (0x007E10A0): only a creature set at its stage end place has its attached areas of effect
-    /// carried to it (`CCCreature::ReattachAreasOfEffect` 0x006B3070, CALL at 0x007E14FC, in the branch from 0x007E1402); one
-    /// a script moved during the cut (0x007E1503) and one put back as bound (0x007E1513) leave theirs where they were.
+    /// `CutscenePlayer::Teardown` (0x007E10A0): only a creature set at its stage end place is reattached
+    /// (`CCCreature::ReattachAreasOfEffect` 0x006B3070, CALL at 0x007E14FC, in the branch from 0x007E1402), but every
+    /// branch sets the place through `CCObject::SetPosition(p, true)` (0x00695540: at the stage end place, where a script
+    /// left it, 0x007E1503, and where it was bound, 0x007E1513), whose `OnPositionChanged` (0x00697AE0, through the
+    /// creature's 0x006B5EF0) moves its linked areas of effect to it first (`MoveLinkedObjects` 0x006969F0): in each case
+    /// the area of effect stands where its owner is set.
     #[test]
-    fn teardown_0x007e10a0_carries_areas_of_effect_only_to_a_stage_place() {
+    fn teardown_0x007e10a0_moves_linked_areas_of_effect_with_every_place_set() {
         /// Fixture: a living creature's health.
         const HEALTH: f32 = 10.0;
         const CURRENT: paragon_core::world::properties::PropertyValue =
@@ -740,10 +743,10 @@ mod tests {
         assert_eq!(run(line(), false), (FINAL_AT.core(), FINAL_AT.core()), "stage place");
         assert_eq!(
             run(line(), true),
-            (Vec3::new(30.0, 0.0, 0.0).core(), Vec3::ZERO.core()),
+            (Vec3::new(30.0, 0.0, 0.0).core(), Vec3::new(30.0, 0.0, 0.0).core()),
             "moved by a script"
         );
-        assert_eq!(run(None, false), (BOUND_AT.core(), Vec3::ZERO.core()), "put back");
+        assert_eq!(run(None, false), (BOUND_AT.core(), BOUND_AT.core()), "put back");
     }
 
     /// 0x007E1381/0x007E138B: a placeable in a line's cut goes back to where it was bound (0x007E1513), not to its FinalPos as an

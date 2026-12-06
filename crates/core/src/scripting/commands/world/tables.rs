@@ -942,6 +942,8 @@ mod get_m2da_rows_tests {
     fn get_melee_ring_position_0x0066cac0_pops_the_object_then_the_index() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
+        // The rings its load builds (`CreateMeleeRings` 0x006AC2A0): the read builds none.
+        crate::game::combat::melee_ring::create_melee_rings(&mut w, &crate::game::NoTables, c);
         assert_eq!(ring_position(&mut w, c, 0, None), floats(Vec3::new(1.0, 2.0, 3.0)));
     }
 
@@ -953,6 +955,8 @@ mod get_m2da_rows_tests {
         let c = creature(&mut w, area, 0, Vec3::new(1.0, 2.0, 3.0));
         w.place_mut(c).unwrap().orientation = Vec3::new(0.0, 1.0, 0.0);
         let host = RingOffset(0.5);
+        // The rings its load builds (`CreateMeleeRings` 0x006AC2A0) over the appearance's offset: the read builds none.
+        crate::game::combat::melee_ring::create_melee_rings(&mut w, &host, c);
         let offset = 0.5 * crate::game::combat::melee_ring::OFFSET_SHARE;
         assert_eq!(
             ring_position(&mut w, c, 0, Some(&host)),

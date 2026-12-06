@@ -355,22 +355,24 @@ fn an_accepted_spot_is_made_safe_within_its_reach_else_about_the_placeable() {
         ),
         Some(PLACE)
     );
-    // Walled in to 2 m about it: reached on the ring at 2.25 m, within 1 + 0.5 + R (2).
+    // Walled in to 2 m about it: reached on the ring at 2.25 m, within 1 + 0.5 + R (2). The user's probe has its path
+    // radius (the parameters' radius, max(0.6 PerSpace, 0.1)), the one radius GetSafeLocation's IsLocationSafe tests.
     let mut walled = make(vec![0u8; 400], 20);
     for row in 6..=13 {
         for column in 6..=13 {
             walled.set_kind(row, column, BLOCKED_KIND);
         }
     }
-    let found = ring_spot(
-        &walled,
-        None,
-        Vec2::new(9.0, 5.0),
-        plain_ring(),
-        &|_| true,
-        &SafeProbe::default(),
-    )
-    .expect("the ring at 2.25 m");
+    let user_probe = SafeProbe {
+        half: crate::ai::movement::path_search::Mover {
+            size: plain_ring().personal_space,
+            ..Default::default()
+        }
+        .stamp_radius(),
+        ..Default::default()
+    };
+    let found = ring_spot(&walled, None, Vec2::new(9.0, 5.0), plain_ring(), &|_| true, &user_probe)
+        .expect("the ring at 2.25 m");
     let off = found - PLACE;
     assert_eq!(off.x.abs().max(off.y.abs()), 2.25, "{found:?}");
     // IsLocationSafe for the user: a creature on the line spot refuses it, a ring point within the reach is taken.

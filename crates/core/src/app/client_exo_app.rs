@@ -248,8 +248,9 @@ mod tests {
         assert_eq!(counts, [(9, 4)]);
     }
 
-    /// What the next module's world was made with stands as made: its events, its groups' hostility, its highlights and
-    /// its clock are not the old module's.
+    /// What the next module's world was made with stands as made: its events, its groups' hostility and its highlights
+    /// are not the old module's. Its clock is the old one's, the application's world timer, which the unload leaves
+    /// (+0xD4; the test `unload_module_0x005d6a50_keeps_the_applications_world_timer`).
     #[test]
     fn unload_module_0x005d6a50_keeps_the_next_module_as_made() {
         let mut w = World::default();
@@ -262,7 +263,7 @@ mod tests {
         let to = made.module();
         made.queue_to(to, waiting(1003));
         w.unload_module(made);
-        assert_eq!(w.clock().now, 12.0);
+        assert_eq!(w.clock().now, 500.0);
         assert!(w.hostile(7, 8));
         assert!(!w.hostile(5, 6));
         assert_eq!(w.interface().gui_highlights[2], Some(3));
