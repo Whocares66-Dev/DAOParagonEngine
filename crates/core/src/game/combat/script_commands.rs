@@ -12,6 +12,5 @@ pub(crate) const SKILLS: i32 = 3;
 /// The hostile flag of GetCreaturesInMeleeRing that filters: exactly 1 (`0x0067143E CMP [ESP+0x20],1`).
 pub(crate) const HOSTILE_ONLY_FLAG: i32 = 1;
 
-/// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the
-/// constant at 0x00B0839C.
+/// The default float answer of the weapon getters' shared handler (0x0066A3B0): -0.1, the constant at 0x00B0839C.
 pub(crate) const WEAPON_DEFAULT: f32 = -0.1;

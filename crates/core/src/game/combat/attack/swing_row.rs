@@ -23,10 +23,10 @@ use crate::random::Randoms;
 use crate::world::game::Data;
 use std::collections::BTreeMap;
 
-/// Table 104's columns as `CSSubActionHandler::Initialize` (0x007AB8D0, the `Load` call at 0x007ABC79) hands them: the first
-/// field WeaponWield (0x1DE44006), the second AttackerResult (0xE4D64BCE), the third none (TargetResult is never read). The
-/// swing (`CSSubActionHandler::Swing` 0x007A87C0) fills its lists the same way round: the hands' mask first, the merged
-/// result second, the third empty (0x007A89CB..0x007A8A0A).
+/// Table 104's columns as `CSSubActionHandler::Initialize` (0x007AB8D0, the `Load` call at 0x007ABC79) hands them: the
+/// first field WeaponWield (0x1DE44006), the second AttackerResult (0xE4D64BCE), the third none (TargetResult is never
+/// read). The swing (`CSSubActionHandler::Swing` 0x007A87C0) fills its lists the same way round: the hands' mask first,
+/// the merged result second, the third empty (0x007A89CB..0x007A8A0A).
 const SWING_COLUMNS: Columns<'static> = [&["WeaponWield"], &["AttackerResult"], &[]];
 
 /// The swings' animation table and each attacker's last pick from it (`CombatAnimPicker`, 0x007AAA50).
@@ -54,12 +54,12 @@ impl crate::world::World {
 }
 
 /// `CombatAnimTable::PickNonRepeating` (0x00A3AFE0): a row of `table`'s list for `key`, never `attacker`'s last for the
-/// same key where the list holds more than one. No list, or an empty one, answers the table's row 0 ([`NO_LIST_ANSWER`],
-/// `XOR EAX, EAX` at 0x00A3B0C6) and one row that row, neither drawing nor keeping anything (`JBE` at 0x00A3B047). With
-/// more, the attacker's kept (index, key) read: the same key steps on from the kept index by 1 with two rows and by
-/// `rand() % (n - 2) + 1` with more (0x00A3B04F..0x00A3B079), never the last nor, with more than two, the one before it;
-/// another key takes `rand() % n` (0x00A3B06E); either way (index, key) is kept (0x00A3B08B..0x00A3B093). The draws are
-/// `rand`'s, the C runtime's.
+/// same key where the list holds more than one. No list, or an empty one, answers the table's row 0
+/// ([`NO_LIST_ANSWER`], `XOR EAX, EAX` at 0x00A3B0C6) and one row that row, neither drawing nor keeping anything (`JBE`
+/// at 0x00A3B047). With more, the attacker's kept (index, key) read: the same key steps on from the kept index by 1
+/// with two rows and by `rand() % (n - 2) + 1` with more (0x00A3B04F..0x00A3B079), never the last nor, with more than
+/// two, the one before it; another key takes `rand() % n` (0x00A3B06E); either way (index, key) is kept
+/// (0x00A3B08B..0x00A3B093). The draws are `rand`'s, the C runtime's.
 fn pick_non_repeating(
     table: &CombatAnimTable,
     last: &mut BTreeMap<u32, (u32, u32)>,
@@ -90,9 +90,9 @@ fn pick_non_repeating(
 impl CombatAnimPicker {
     /// The animation `attacker`'s swing plays for its merged `result` and the `hands` that struck: `PickAnimation`
     /// (0x00A3B0D0, called by `CSSubActionHandler::Swing` at 0x007A8A2D) packs the lists into the key and hands it to
-    /// [`pick_non_repeating`]; the swing reads the row's AttackerAnimation (0x007A8A47), 0 where it has none. The table is
-    /// filed once, at the first pick (the exe's at the handler's `Initialize`; the tables are the game's, the same at every
-    /// read); where the tables give it no rows nothing fits and row 0 answers, as for any key with no rows.
+    /// [`pick_non_repeating`]; the swing reads the row's AttackerAnimation (0x007A8A47), 0 where it has none. The table
+    /// is filed once, at the first pick (the exe's at the handler's `Initialize`; the tables are the game's, the same
+    /// at every read); where the tables give it no rows nothing fits and row 0 answers, as for any key with no rows.
     pub fn pick(&mut self, data: &dyn Data, attacker: u32, result: i32, hands: u8, random: &mut Randoms) -> i32 {
         let table = &*self
             .table
@@ -104,10 +104,10 @@ impl CombatAnimPicker {
 }
 
 /// The animations of the rows of table 104 a swing can play, in the table's order and once each: the rows `Load`
-/// (0x00A3B240) files (both key columns read, [`read_row_columns`]) whose AttackerResult is one a swing is picked by (1, 3
-/// or 9, the results `CCCreature::GetSwingResults` 0x006A40D0 hands the pick, 0x006A4137..0x006A416C: a hit, a miss, a
-/// backstab; a deathblow's 4 never is). Paragon's own reading, for the clips a creature is given for its swings: no
-/// function of the exe gathers them.
+/// (0x00A3B240) files (both key columns read, [`read_row_columns`]) whose AttackerResult is one a swing is picked by
+/// (1, 3 or 9, the results `CCCreature::GetSwingResults` 0x006A40D0 hands the pick, 0x006A4137..0x006A416C: a hit, a
+/// miss, a backstab; a deathblow's 4 never is). Paragon's own reading, for the clips a creature is given for its
+/// swings: no function of the exe gathers them.
 pub fn swing_animations(data: &dyn Data) -> Vec<i32> {
     let count = data.m2da_rows(SWING_TABLE, "").unwrap_or(0);
     let mut animations = Vec::new();
@@ -154,8 +154,8 @@ mod tests {
         t.pack_key_from_lists([&[hands], &[result], &[]]) as i32
     }
 
-    /// `PickNonRepeating` (0x00A3AFE0): no rows answer row 0, one row that row, neither drawing nor keeping; the row is the
-    /// one at the index in the key's list.
+    /// `PickNonRepeating` (0x00A3AFE0): no rows answer row 0, one row that row, neither drawing nor keeping; the row is
+    /// the one at the index in the key's list.
     #[test]
     fn pick_non_repeating_0x00a3afe0_no_rows_and_one_row_draw_nothing() {
         let t = table();
@@ -172,8 +172,9 @@ mod tests {
         assert_eq!(rows, [1, 3, 5, 7]);
     }
 
-    /// `PickNonRepeating` (0x00A3AFE0): another key draws `rand() % n`; the same key with two rows alternates with no draw,
-    /// with more steps by `rand() % (n - 2) + 1`, never the last nor the one before it; another key replaces the kept one.
+    /// `PickNonRepeating` (0x00A3AFE0): another key draws `rand() % n`; the same key with two rows alternates with no
+    /// draw, with more steps by `rand() % (n - 2) + 1`, never the last nor the one before it; another key replaces the
+    /// kept one.
     #[test]
     fn pick_non_repeating_0x00a3afe0_steps_past_the_last_of_the_same_key() {
         let t = table();
@@ -195,8 +196,8 @@ mod tests {
         assert_eq!(last[&7], (0, misses as u32));
     }
 
-    /// `PickNonRepeating` (0x00A3AFE0) keeps a pick per attacker (the map at +0x50 by attacker id), the default entry (0, 0)
-    /// for one with none, and draws from the shared C runtime stream.
+    /// `PickNonRepeating` (0x00A3AFE0) keeps a pick per attacker (the map at +0x50 by attacker id), the default entry
+    /// (0, 0) for one with none, and draws from the shared C runtime stream.
     #[test]
     fn pick_non_repeating_0x00a3afe0_keeps_a_pick_per_attacker_and_draws_the_crt() {
         let t = table();
@@ -216,8 +217,8 @@ mod tests {
         assert_eq!(stream, expected, "one draw");
     }
 
-    /// The swings' clips are the hit, miss and backstab rows' animations in the table's order, once each; a deathblow's row
-    /// and a row whose key columns do not both read are not among them.
+    /// The swings' clips are the hit, miss and backstab rows' animations in the table's order, once each; a deathblow's
+    /// row and a row whose key columns do not both read are not among them.
     #[test]
     fn a_creatures_swings_are_the_hit_miss_and_backstab_rows() {
         let mut data = crate::test_support::TableRows::default();

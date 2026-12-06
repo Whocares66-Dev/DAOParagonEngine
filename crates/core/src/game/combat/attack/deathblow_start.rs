@@ -13,8 +13,8 @@ pub const TABLE_SYNC_DEATH: i32 = 102;
 const POSITIONAL_FIRST: i32 = 19;
 const POSITIONAL_LAST: i32 = 23;
 
-/// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree` contains
-/// "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
+/// Whether a creature is humanoid as combat has it (`IsHumanoid`, `0x00666450`): its apr_base `CombatModelTree`
+/// contains "combat_humanoid" (not its ModelType, so genlocks and hurlocks are).
 pub fn combat_humanoid(world: &World, tables: &dyn Data, creature: u32) -> bool {
     combat_humanoid_look(tables, world.model_state(creature).map_or(0, |o| o.appearance))
 }
@@ -29,43 +29,46 @@ pub fn combat_humanoid_look(tables: &dyn Data, appearance: i32) -> bool {
 /// What [`deathblow_choice`] answers where the start handler refuses (the weapon class test): no kill, no clip.
 pub const DEATHBLOW_REFUSED: i32 = -1;
 
-/// A deathblow's start as `Commands::DeathblowStart` (0x00745E10) decides it: the row of table 102 its attacker plays (0: the
-/// attacker plays animation 107 and a victim dies table 103's plain row 1; [`DEATHBLOW_REFUSED`]: nothing at all), the
-/// placement, and the creature it kills.
+/// A deathblow's start as `Commands::DeathblowStart` (0x00745E10) decides it: the row of table 102 its attacker plays
+/// (0: the attacker plays animation 107 and a victim dies table 103's plain row 1; [`DEATHBLOW_REFUSED`]: nothing at
+/// all), the placement, and the creature it kills.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeathblowChoice {
     pub row: i32,
-    /// The large creature's spot (1 to 5), 0 for none: [`script_placement`] for a script's type, else the Position looked up
-    /// with, which a row found or not keeps (0x0074606B, 0x0074618F).
+    /// The large creature's spot (1 to 5), 0 for none: [`script_placement`] for a script's type, else the Position
+    /// looked up with, which a row found or not keeps (0x0074606B, 0x0074618F).
     pub placement: i32,
-    /// The creature the blow kills (the handler's EDI at 0x0074619E): none where there is no target creature, where it is the
-    /// attacker itself, or where the automatic choice finds it already under a death effect.
+    /// The creature the blow kills (the handler's EDI at 0x0074619E): none where there is no target creature, where it
+    /// is the attacker itself, or where the automatic choice finds it already under a death effect.
     pub victim: Option<u32>,
     /// What decided it, for the log.
     pub why: String,
 }
 
-/// The row of table 102 a deathblow plays and whom it kills (the start handler `0x00745E10`, its disassembly read 2026-11-06;
-/// `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the rows a key finds and `rand() % n`, `sync_death_match`):
-/// - **The target** is `GetCreatureById` of the command's object 0 (0x00745EE6), none where that is the attacker (0x00745EDB).
-/// - **A script's type** (`kind` not 0) is the row itself, with no test of the target (the jump at 0x00745F00 to 0x00746180).
-/// - **The automatic choice** first tests the attacker's main hand (0x00745F06-0x00745F3D): a PiercingType (table 6) other than
-///   1 (blade, the table's 1) or 2 (blunt, its 0) refuses the blow. With no target the row is looked up at once, everything of
-///   the target's 0 (0x00745F4E). Else, in order:
-///   - the target's current command (`GetCurrentCommand` 0x0073C5F0, finished or not) static (+0xC) and not ExecuteEffect (type
-///     byte +2 not 0x20): the plain death (0x00745F5B-0x00745F68 to 0x0074618F);
-///   - its top effect a valid death-duration one (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0): no row and no kill
-///     (0x00745F79, 0x00746178);
-///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the plain
-///     death (0x00745F92); `target_playing` is the host's row of it;
+/// The row of table 102 a deathblow plays and whom it kills (the start handler `0x00745E10`, its disassembly read
+/// 2026-11-06; `CombatAnimTable::PickRandomAnimation` 0x00A3A510 for the rows a key finds and `rand() % n`,
+/// `sync_death_match`):
+/// - **The target** is `GetCreatureById` of the command's object 0 (0x00745EE6), none where that is the attacker
+///   (0x00745EDB).
+/// - **A script's type** (`kind` not 0) is the row itself, with no test of the target (the jump at 0x00745F00 to
+///   0x00746180).
+/// - **The automatic choice** first tests the attacker's main hand (0x00745F06-0x00745F3D): a PiercingType (table 6)
+///   other than 1 (blade, the table's 1) or 2 (blunt, its 0) refuses the blow. With no target the row is looked up at
+///   once, everything of the target's 0 (0x00745F4E). Else, in order:
+///   - the target's current command (`GetCurrentCommand` 0x0073C5F0, finished or not) static (+0xC) and not
+///     ExecuteEffect (type byte +2 not 0x20): the plain death (0x00745F5B-0x00745F68 to 0x0074618F);
+///   - its top effect a valid death-duration one (`SEffectsHolder::HasTopDeathEffect(0)` 0x0079F4A0): no row and no
+///     kill (0x00745F79, 0x00746178);
+///   - its playing animation's anim_base state 1 (`GetAnimState` 0x005CA710 of `GetPlayingAnimation` 0x006956B0): the
+///     plain death (0x00745F92); `target_playing` is the host's row of it;
 ///   - else the row the table's random pick finds for `Partsbased` (1 with the gore option, `gore`, and a non-empty
-///     `Neck_Model` in the target's apr_base row; the option's byte 0x00838210 is not identified, the game's default is on),
-///     `PiercingType`, `Position`,
-///     `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`: below 0 no row, 0 or 1 itself, 2 is 1 with
-///     Position `max(FindDeathblowSyncPlacement, 1)`, [`deathblow_position`](crate::game::combat::attack::deathblow_sync_position::deathblow_position)) and `WeaponWield` (the attacker's weapon style, 0
-///     at a Position).
-/// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing, style) for a
-///   creature whose weapons the script world does not hold.
+///     `Neck_Model` in the target's apr_base row; the option's byte 0x00838210 is not identified, the game's default is
+///     on), `PiercingType`, `Position`, `Appearance` (0 for a combat-humanoid target; else apr_base `ValidDeathBlows`:
+///     below 0 no row, 0 or 1 itself, 2 is 1 with Position `max(FindDeathblowSyncPlacement, 1)`,
+///     [`deathblow_position`](crate::game::combat::attack::deathblow_sync_position::deathblow_position)) and
+///     `WeaponWield` (the attacker's weapon style, 0 at a Position).
+/// - `target_look` is the host's apr_base row for a target the world has none for; `standin` the host's (piercing,
+///   style) for a creature whose weapons the script world does not hold.
 pub fn deathblow_choice(
     game: &mut Game<'_>,
     attacker: u32,
@@ -95,8 +98,8 @@ pub fn deathblow_choice(
     {
         Some(2) => 0,
         Some(1) => 1,
-        // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is neither
-        // 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
+        // The class test (0x00745F29..0x00745F3D): a main hand with no item, or one whose PiercingType (0x007532A0) is
+        // neither 1 nor 2, ends the handler there (0x00746456: answer 0), no kill and no clip.
         other => return choice(DEATHBLOW_REFUSED, 0, None, format!("main-hand PiercingType {other:?}")),
     };
     let style = match (
@@ -125,11 +128,13 @@ pub fn deathblow_choice(
     {
         return choice(0, 0, None, "the target is under a death effect".into());
     }
-    // `GetAnimState` (0x005CA710) of the target's playing animation: a state of 1 sends the choice to the plain death (0x00745F8F).
+    // `GetAnimState` (0x005CA710) of the target's playing animation: a state of 1 sends the choice to the plain death
+    // (0x00745F8F).
     if target_playing.is_some_and(|a| crate::animation::rows::is_lying(data, a)) {
         return choice(0, 0, victim, "the target's animation is of state 1".into());
     }
-    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the world's at 0).
+    // The target's apr_base row: the script world's, else the host's (a template with no Appearance field leaves the
+    // world's at 0).
     let appearance = Some(o.appearance).filter(|a| *a != 0).or(target_look).unwrap_or(0);
     let neck = data
         .m2da_string(TABLE_APPEARANCE, "Neck_Model", appearance, "")
@@ -165,9 +170,9 @@ pub fn deathblow_choice(
     choice(row, position, victim, key)
 }
 
-/// Table 102's row for a deathblow's five columns (`PickRandomAnimation` 0x00A3A510, the lists as `DeathblowStart` fills
-/// them, 0x007460DB..0x0074613F: PiercingType; Position, Appearance and WeaponWield; Partsbased; 0 for none), and the key
-/// for the log. The table is the command handler's, filed once
+/// Table 102's row for a deathblow's five columns (`PickRandomAnimation` 0x00A3A510, the lists as `DeathblowStart`
+/// fills them, 0x007460DB..0x0074613F: PiercingType; Position, Appearance and WeaponWield; Partsbased; 0 for none), and
+/// the key for the log. The table is the command handler's, filed once
 /// ([`crate::game::combat::attack::combat_anim_table::DeathblowAnimTable`]).
 fn sync_death_match(
     world: &mut World,
@@ -192,8 +197,8 @@ fn sync_death_match(
     (row, key)
 }
 
-/// The placement a script's deathblow type gives (0x00746180: the positional rows 19 to 23 are the large creature's spots 1 to
-/// 5, whatever the target; any other type 0).
+/// The placement a script's deathblow type gives (0x00746180: the positional rows 19 to 23 are the large creature's
+/// spots 1 to 5, whatever the target; any other type 0).
 pub fn script_placement(kind: i32) -> i32 {
     if (POSITIONAL_FIRST..=POSITIONAL_LAST).contains(&kind) {
         kind - (POSITIONAL_FIRST - 1)

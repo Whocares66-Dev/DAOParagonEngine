@@ -10,9 +10,10 @@
 //! 1. the value the creature holds already does nothing;
 //! 2. the value is stored;
 //! 3. for 1, the enter ([`enter`], `CCCreature::EnterCombat` 0x006ABA40): a creature that is no humanoid and has no
-//!    command has its `enter` animation (row 100) put in front of its queue, and nothing more; a humanoid with its weapons
-//!    sheathed and no command has the draw queued at the back with a random delay, a humanoid with its weapons sheathed,
-//!    a command under way and its feet moving draws over its walk (the upper body's overlay); then the trees of combat;
+//!    command has its `enter` animation (row 100) put in front of its queue, and nothing more; a humanoid with its
+//!    weapons sheathed and no command has the draw queued at the back with a random delay, a humanoid with its weapons
+//!    sheathed, a command under way and its feet moving draws over its walk (the upper body's overlay); then the trees
+//!    of combat;
 //! 4. for any other value, the leave ([`leave`], `CCCreature::LeaveCombat` 0x006ABBF0): the attack target becomes none;
 //!    a creature that is no humanoid and has no command has its `exit` animation (row 101) put in front, and nothing
 //!    more; a humanoid whose template keeps its weapons drawn stops there; one with its weapons out has the sheathe
@@ -21,9 +22,10 @@
 //! 5. the AI level is chosen again (`UpdateAILevel`).
 //!
 //! The commands are queued inside the call, so the script that set the state finds them there on its next line (a
-//! `WR_ClearAllCommands` after it clears them, as the exe's does). What only the body can do, an overlay played over the
-//! legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`], [`crate::world::WorldState::combat_body`]),
-//! which does it at the creature's next turn. Neither queued command sends COMMAND_COMPLETE at its end.
+//! `WR_ClearAllCommands` after it clears them, as the exe's does). What only the body can do, an overlay played over
+//! the legs and the trees swapped, is asked of the host in the order the exe does it ([`BodyChange`],
+//! [`crate::world::WorldState::combat_body`]), which does it at the creature's next turn. Neither queued command sends
+//! COMMAND_COMPLETE at its end.
 //!
 //! [`crate::world::WorldState::combat_body`]: crate::world::WorldState::combat_body
 
@@ -37,18 +39,21 @@ use crate::game::commands::{CommandData, PLAY_ANIMATION, SHEATHING};
 use crate::world::World;
 use crate::world::game::Data;
 
-/// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0, 100)`).
+/// anim_combat 100 `enter`, the start of combat of a creature that is no humanoid (`EnterCombat`'s `SetInteger(0,
+/// 100)`).
 pub const ENTER: i32 = 100;
 /// anim_combat 101 `exit`, its end of combat (`LeaveCombat`'s `SetInteger(0, 0x65)`).
 pub const EXIT: i32 = 101;
-/// anim_combat 108 `equip`, a humanoid's draw played over its walk (`EnterCombat`'s `PlayOverlayAnimation(0x6C, 0, 3.0)`).
+/// anim_combat 108 `equip`, a humanoid's draw played over its walk (`EnterCombat`'s `PlayOverlayAnimation(0x6C, 0,
+/// 3.0)`).
 pub const OVERLAY_DRAW: i32 = 108;
 /// anim_combat 109, a humanoid's sheathe played over its walk (`LeaveCombat`'s `PlayOverlayAnimation(0x6D, 0, 3.0)`).
 pub const OVERLAY_SHEATHE: i32 = 109;
 
 /// The least delay of a humanoid's draw, ms (`EnterCombat::s_weaponDrawDelayMinMs`, the int at 0x00C353B8).
 const WEAPON_DRAW_DELAY_MIN_MS: i32 = 0;
-/// The bound of a humanoid's draw delay, ms, never reached (`EnterCombat::s_weaponDrawDelayMaxMs`, the int at 0x00C021F0).
+/// The bound of a humanoid's draw delay, ms, never reached (`EnterCombat::s_weaponDrawDelayMaxMs`, the int at
+/// 0x00C021F0).
 const WEAPON_DRAW_DELAY_MAX_MS: i32 = 100;
 /// The least delay of a humanoid's sheathe, ms (`LeaveCombat::s_weaponSheatheDelayMinMs`, the int at 0x00C021F4).
 const WEAPON_SHEATHE_DELAY_MIN_MS: i32 = 1000;
@@ -59,17 +64,17 @@ const WEAPON_SHEATHE_DELAY_MAX_MS: i32 = 3000;
 /// What a change of combat state asks of the creature's body, in the order asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BodyChange {
-    /// The upper body's overlay of `row` played over the legs (`PlayOverlayAnimation(row, 0, 3.0)`), unless either row of
-    /// `unless` is active on the creature (`CCObject::IsAnimationActive` 0x00694E20): the draw is not played over a
+    /// The upper body's overlay of `row` played over the legs (`PlayOverlayAnimation(row, 0, 3.0)`), unless either row
+    /// of `unless` is active on the creature (`CCObject::IsAnimationActive` 0x00694E20): the draw is not played over a
     /// beginning `enter` or a sheathe under way, the sheathe not over an `exit` or a draw under way.
     Overlay { row: i32, unless: [i32; 2] },
     /// The animation trees of combat (true) or of exploring (`CCCreature::SetCombatTrees` 0x006A7F30).
     Trees(bool),
 }
 
-/// `CCCreature::SetCombatState` (0x006AE0A0) on the creature `o`, as the script command 0x0065DD60 calls it for an object
-/// that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot +0x54) has no
-/// reader in Paragon.
+/// `CCCreature::SetCombatState` (0x006AE0A0) on the creature `o`, as the script command 0x0065DD60 calls it for an
+/// object that is a creature, `value` the script's int. The `InCombat` attribute's notification at the end (its slot
+/// +0x54) has no reader in Paragon.
 pub fn set_combat_state(game: &mut Game<'_>, o: u32, value: i32) {
     let Some(x) = game.world.creature_mut(o) else {
         return;
@@ -176,11 +181,11 @@ fn ask(world: &mut World, o: u32, change: BodyChange) {
     world.combat_body.push((o, change));
 }
 
-/// A row of anim_combat played as a command put in front of the queue (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)` with
-/// `SetInteger(0, row)` and `SetInteger(3, 1)`): static, with commands.gda's add behaviour (override -1). Its data holds
-/// nothing else, so it plays once, blending in, without play-next: as [`crate::game::commands::animation::PlayingAnimation::new`]
-/// reads them, `[row, loops 0, play next 0, blend in 1]`. The int 3 is one `Commands::PlayAnimationStart` (0x00744870)
-/// never reads.
+/// A row of anim_combat played as a command put in front of the queue (`QueueNewCommand(0xE, data, 1, 1, 0, -1, 1)`
+/// with `SetInteger(0, row)` and `SetInteger(3, 1)`): static, with commands.gda's add behaviour (override -1). Its data
+/// holds nothing else, so it plays once, blending in, without play-next: as
+/// [`crate::game::commands::animation::PlayingAnimation::new`] reads them, `[row, loops 0, play next 0, blend in 1]`.
+/// The int 3 is one `Commands::PlayAnimationStart` (0x00744870) never reads.
 fn play_in_front(game: &mut Game<'_>, o: u32, row: i32) {
     let command = CommandData {
         kind: PLAY_ANIMATION,
@@ -191,9 +196,9 @@ fn play_in_front(game: &mut Game<'_>, o: u32, row: i32) {
     queue::queue_new_command(game, o, command, -1, true);
 }
 
-/// The Sheathing command of a draw (`draw`) or a sheathe (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)`): int 0 whether it
-/// draws, int 1 its delay in ms; queued at the back, not static, with override 0 (it clears nothing), and its end sends
-/// no COMMAND_COMPLETE. `rand` is the C runtime's shared stream (`Randoms::crt_rand`).
+/// The Sheathing command of a draw (`draw`) or a sheathe (`QueueNewCommand(0x27, data, 0, 0, 0, 0, 0)`): int 0 whether
+/// it draws, int 1 its delay in ms; queued at the back, not static, with override 0 (it clears nothing), and its end
+/// sends no COMMAND_COMPLETE. `rand` is the C runtime's shared stream (`Randoms::crt_rand`).
 pub fn weapon_command(draw: bool, rand: impl FnMut() -> u32) -> CommandData {
     let delay = if draw {
         weapon_delay(WEAPON_DRAW_DELAY_MIN_MS, WEAPON_DRAW_DELAY_MAX_MS, rand)
@@ -208,9 +213,9 @@ pub fn weapon_command(draw: bool, rand: impl FnMut() -> u32) -> CommandData {
     }
 }
 
-/// A draw's or a sheathe's delay from its bounds (0x006ABA95..0x006ABABA, and the leave's like it): the least where it is
-/// above 0, else 0 (`SETLE; SUB 1; AND`), plus `rand() % (max - min)` (`CDQ; IDIV`) where `max - min` is above 0, the one
-/// draw of the runtime's stream (`JLE` at 0x006ABAB0 passes the call otherwise).
+/// A draw's or a sheathe's delay from its bounds (0x006ABA95..0x006ABABA, and the leave's like it): the least where it
+/// is above 0, else 0 (`SETLE; SUB 1; AND`), plus `rand() % (max - min)` (`CDQ; IDIV`) where `max - min` is above 0,
+/// the one draw of the runtime's stream (`JLE` at 0x006ABAB0 passes the call otherwise).
 fn weapon_delay(min: i32, max: i32, mut rand: impl FnMut() -> u32) -> i32 {
     let span = max.wrapping_sub(min);
     let least = if min > 0 { min } else { 0 };

@@ -1,12 +1,11 @@
-//! The attack command, the scripts' side (milestone S5; DAOLib dev/COMBAT.md, "The attack
-//! command", read in the exe): one `CommandAttack` is one swing. The engine does not resolve the
-//! blow: once the attacker is in reach and facing its target it runs `EVENT_TYPE_COMMAND_PENDING`
-//! at once on the attacker's script, where `rules_core` (`Combat_HandleCommandAttack`) rolls each
-//! hand and hands the results back with `SetAttackResult` (691), the swing's time with
-//! `SetAttackDuration` (353). The swing played, its impact sends the attacker
-//! `EVENT_TYPE_ATTACK_IMPACT` per hand, whose handler fetches the damage with
-//! `GetAttackImpactDamageEffect` (695) and applies it. The host walks, turns and plays the swing
-//! ([`attack_pending`](crate::game::combat::attack::swing::attack_pending) and [`attack_impact`](crate::game::combat::attack::swing::attack_impact) are its calls); the records are kept here.
+//! The attack command, the scripts' side (milestone S5; DAOLib dev/COMBAT.md, "The attack command", read in the exe):
+//! one `CommandAttack` is one swing. The engine does not resolve the blow: once the attacker is in reach and facing its
+//! target it runs `EVENT_TYPE_COMMAND_PENDING` at once on the attacker's script, where `rules_core`
+//! (`Combat_HandleCommandAttack`) rolls each hand and hands the results back with `SetAttackResult` (691), the swing's
+//! time with `SetAttackDuration` (353). The swing played, its impact sends the attacker `EVENT_TYPE_ATTACK_IMPACT` per
+//! hand, whose handler fetches the damage with `GetAttackImpactDamageEffect` (695) and applies it. The host walks,
+//! turns and plays the swing ([`attack_pending`](crate::game::combat::attack::swing::attack_pending) and
+//! [`attack_impact`](crate::game::combat::attack::swing::attack_impact) are its calls); the records are kept here.
 
 pub mod attack_record;
 pub mod combat_anim_table;
@@ -43,9 +42,10 @@ mod combat_tests {
     use crate::test_support::set_health;
     use crate::test_support::world;
 
-    /// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health property's own `SetCurrent`
-    /// (slot +0x2C, 0x0079C8D0), not `CCCreatureStats::SetCurrent` 0x0071B320, so `NotifyPropertyChanged` does not run and a health set to
-    /// 0 is no death (no death effect); `SetCreatureProperty` (0x00669890), which does notify with its flag 1, kills.
+    /// `ScriptCommand::SETMAXHEALTH` 0x0065A330 on a creature is `CCCreature::SetHealth` 0x006AB5B0: the health
+    /// property's own `SetCurrent` (slot +0x2C, 0x0079C8D0), not `CCCreatureStats::SetCurrent` 0x0071B320, so
+    /// `NotifyPropertyChanged` does not run and a health set to 0 is no death (no death effect); `SetCreatureProperty`
+    /// (0x00669890), which does notify with its flag 1, kills.
     #[test]
     fn set_max_health_0x0065a330_does_not_notify_a_health_change_as_set_creature_property_does() {
         use crate::scripting::commands::names::{SET_CREATURE_PROPERTY, SET_MAX_HEALTH};

@@ -1,35 +1,37 @@
 //! A creature's combat record (`CCCombatData`, 0x78 bytes at `CCCreature` +0xC60): what it holds of a fight.
 //!
-//! Every creature has one from its making (`CCCreature::InitMembers` 0x006B4070 through the constructor 0x007C37A0): out of
-//! combat, attacking nobody, its weapons sheathed, no weapon set, no times and no kept effects. It holds:
+//! Every creature has one from its making (`CCCreature::InitMembers` 0x006B4070 through the constructor 0x007C37A0):
+//! out of combat, attacking nobody, its weapons sheathed, no weapon set, no times and no kept effects. It holds:
 //! - the combat state the scripts set ([`CombatState`], +0x00), which only `SetCombatState` changes
 //!   ([`crate::game::combat::combat_state`]);
-//! - the attack target (+0x04): written when an attack or an ability begins, cleared when combat is left, when an ability of a
-//!   party member out of combat ends, and when the target is gone or dead (`ClearTargetIfGone` 0x007C3490);
+//! - the attack target (+0x04): written when an attack or an ability begins, cleared when combat is left, when an
+//!   ability of a party member out of combat ends, and when the target is gone or dead (`ClearTargetIfGone`
+//!   0x007C3490);
 //! - the two hands' drawn bytes (+0x08, +0x09), moved by the draw's and the sheathe's clip events, and the template's
 //!   `WeaponsDrawn` byte (+0x0A), the stance it keeps out of combat;
 //! - the threat table (+0x0C, [`ThreatTable`]);
 //! - the weapon set its hands make ([`WeaponSet`], +0x1C) and the weapon style that follows from it (+0x5C);
-//! - the two times the scripts give the swing or the shot under way (`SetAttackDuration` +0x64, `SetAimLoopDuration` +0x60),
-//!   whole milliseconds, 0 for none, which every command's end zeroes;
-//! - up to five damage effects the scripts handed over with `SetAttackResult`, kept until the impact takes them (+0x68).
+//! - the two times the scripts give the swing or the shot under way (`SetAttackDuration` +0x64, `SetAimLoopDuration`
+//!   +0x60), whole milliseconds, 0 for none, which every command's end zeroes;
+//! - up to five damage effects the scripts handed over with `SetAttackResult`, kept until the impact takes them
+//!   (+0x68).
 //!
 //! The record has no update of its own: the creature's update cools its threat and clears a target that is gone. A save
-//! holds none of it but the template's byte, read again at the load (`CCCreature::ReadFields` 0x006C06F0). The scripts and
-//! the remote control see its words as numbers ([`CombatData::words`]); the numbers are made only there.
+//! holds none of it but the template's byte, read again at the load (`CCCreature::ReadFields` 0x006C06F0). The scripts
+//! and the remote control see its words as numbers ([`CombatData::words`]); the numbers are made only there.
 
 use crate::ai::ai_slice;
 use crate::game::combat::threat::ThreatTable;
 use crate::game::effects::EffectData;
 use crate::world::World;
 
-/// How many impact effects the record keeps: `CCCombatData::StoreImpactEffect` (0x007C3840) drops the oldest once a push
-/// leaves more than 5.
+/// How many impact effects the record keeps: `CCCombatData::StoreImpactEffect` (0x007C3840) drops the oldest once a
+/// push leaves more than 5.
 pub const KEPT_IMPACT_EFFECTS: usize = 5;
 
-/// The combat state as the scripts set it (`SetCombatState`, +0x00). A script may give any int and reads the same int back
-/// (`GetCombatState` 0x0065DDD0); only 1 is "in combat" (`IsInCombat` 0x006A2580), and some tests ask only whether it is
-/// not 0 (`UpdateThreatTable` 0x006AB620, the approach's `MoveUpdate` 0x007A9397).
+/// The combat state as the scripts set it (`SetCombatState`, +0x00). A script may give any int and reads the same int
+/// back (`GetCombatState` 0x0065DDD0); only 1 is "in combat" (`IsInCombat` 0x006A2580), and some tests ask only whether
+/// it is not 0 (`UpdateThreatTable` 0x006AB620, the approach's `MoveUpdate` 0x007A9397).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CombatState {
     /// 0: out of combat, as every creature is made.
@@ -80,8 +82,8 @@ pub enum DrawnHand {
 }
 
 /// The weapon-set record the creature's hands make (+0x1C, a copy of one of the five `WeaponSetRecord` statics built at
-/// start-up by 0x007C3410, callers 0x00AD2F20..0x00AD31A0): which combat trees it fights with, and whether a draw takes one
-/// hand or both. Its id is the key the animation tables are read by.
+/// start-up by 0x007C3410, callers 0x00AD2F20..0x00AD31A0): which combat trees it fights with, and whether a draw takes
+/// one hand or both. Its id is the key the animation tables are read by.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WeaponSet {
     /// `s_weaponSetNone` (0x00C38C04), id -1: no melee weapon in the main hand, and what the constructor leaves.
@@ -103,9 +105,9 @@ const MELEE: i32 = 2;
 const SHIELD: i32 = 3;
 
 impl WeaponSet {
-    /// `CCCombatData::ChooseWeaponSetRecord` (0x007C3500) over the two hands, each as its bitm_base `Type` and whether it is
-    /// two-handed: a two-handed melee main hand is TW; a one-handed one is OW with the off hand empty, WS with a shield, DW
-    /// with another melee weapon; anything else, a main hand that is no melee weapon among them, none.
+    /// `CCCombatData::ChooseWeaponSetRecord` (0x007C3500) over the two hands, each as its bitm_base `Type` and whether
+    /// it is two-handed: a two-handed melee main hand is TW; a one-handed one is OW with the off hand empty, WS with a
+    /// shield, DW with another melee weapon; anything else, a main hand that is no melee weapon among them, none.
     pub fn choose(main: Option<(i32, bool)>, off: Option<(i32, bool)>) -> Self {
         match (main, off) {
             (Some((MELEE, true)), _) => Self::TwoHanded,
@@ -116,12 +118,12 @@ impl WeaponSet {
         }
     }
 
-    /// `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40)'s choice for a creature of apr_base row `appearance` whose hands
-    /// hold items of base items `main` and `off`: none where the appearance is no combat humanoid (the gate
+    /// `CCCreature::RefreshWeaponStyleTrees` (0x006B8D40)'s choice for a creature of apr_base row `appearance` whose
+    /// hands hold items of base items `main` and `off`: none where the appearance is no combat humanoid (the gate
     /// `ForScript_IsHumanoid` 0x006A25A0, `CAppearance::IsCombatHumanoid` 0x0069F030, case-sensitive:
     /// [`crate::animation::trees::AppearanceTrees::is_combat_humanoid`]), which leaves the record as it was; else
-    /// [`Self::choose`] of each hand's bitm_base `Type` and whether its `EquippableSlots` is 1 (0x00A664C0). The one rule for
-    /// the creature's update and for a figure built from a look before any creature holds the items.
+    /// [`Self::choose`] of each hand's bitm_base `Type` and whether its `EquippableSlots` is 1 (0x00A664C0). The one
+    /// rule for the creature's update and for a figure built from a look before any creature holds the items.
     pub fn of_hands(
         data: &dyn crate::world::game::Data,
         appearance: i32,
@@ -162,8 +164,8 @@ impl WeaponSet {
         }
     }
 
-    /// The record's combat tree and its overlay (`WeaponSetRecord` +0x4 and +0x20, given to its constructor 0x007C3410): empty
-    /// for none, which leaves the main hand item's own trees.
+    /// The record's combat tree and its overlay (`WeaponSetRecord` +0x4 and +0x20, given to its constructor
+    /// 0x007C3410): empty for none, which leaves the main hand item's own trees.
     pub fn trees(self) -> (&'static str, &'static str) {
         match self {
             Self::None => ("", ""),
@@ -174,8 +176,8 @@ impl WeaponSet {
         }
     }
 
-    /// The weapon style `SetWeaponSetRecord` (0x007C3600) derives from the record: OW and WS one-handed (0x007C3666), DW dual
-    /// (0x007C3641), TW two-handed, none none (the `SETNZ`/`SUB 1`/`AND 3` at 0x007C364E..0x007C365E).
+    /// The weapon style `SetWeaponSetRecord` (0x007C3600) derives from the record: OW and WS one-handed (0x007C3666),
+    /// DW dual (0x007C3641), TW two-handed, none none (the `SETNZ`/`SUB 1`/`AND 3` at 0x007C364E..0x007C365E).
     pub fn style(self) -> WeaponStyle {
         match self {
             Self::OneWeapon | Self::WeaponAndShield => WeaponStyle::OneHanded,
@@ -185,7 +187,8 @@ impl WeaponSet {
         }
     }
 
-    /// Whether a draw readies both hands (`WeaponsDrawn` 0x007C34C0: WS and DW ask both bytes, the others the main hand's).
+    /// Whether a draw readies both hands (`WeaponsDrawn` 0x007C34C0: WS and DW ask both bytes, the others the main
+    /// hand's).
     fn draws_both_hands(self) -> bool {
         matches!(self, Self::WeaponAndShield | Self::DualWield)
     }
@@ -260,15 +263,15 @@ impl CombatData {
         self.state.is_in_combat()
     }
 
-    /// The attack target (+0x04, `GetAttackTarget` 0x00655000, `[[creature+0xC60]+4]` at 0x00655063), none for -1. Nothing
-    /// clears it at an attack's end: an enemy between two swings still has its target, which the AI's "being attacked by a
-    /// melee attack" condition reads.
+    /// The attack target (+0x04, `GetAttackTarget` 0x00655000, `[[creature+0xC60]+4]` at 0x00655063), none for -1.
+    /// Nothing clears it at an attack's end: an enemy between two swings still has its target, which the AI's "being
+    /// attacked by a melee attack" condition reads.
     pub fn attack_target(&self) -> Option<u32> {
         self.attack_target
     }
 
-    /// The attack target written: an attack's start (`Commands::AttackStart` 0x00742FD0) and the leave of combat (none);
-    /// an ability's start and end and the check for a gone target are the record's own operations below.
+    /// The attack target written: an attack's start (`Commands::AttackStart` 0x00742FD0) and the leave of combat
+    /// (none); an ability's start and end and the check for a gone target are the record's own operations below.
     pub fn set_attack_target(&mut self, target: Option<u32>) {
         self.attack_target = target;
     }
@@ -282,17 +285,18 @@ impl CombatData {
         }
     }
 
-    /// An ability's end (`Commands::UseAbilityEnd` 0x00746BA0, the store at 0x00746D32): a member of the party (`in_party`,
-    /// the creature's byte +0xC95, `InPartyByte`) that is not in combat is left with no target; anyone else keeps it.
+    /// An ability's end (`Commands::UseAbilityEnd` 0x00746BA0, the store at 0x00746D32): a member of the party
+    /// (`in_party`, the creature's byte +0xC95, `InPartyByte`) that is not in combat is left with no target; anyone
+    /// else keeps it.
     pub fn ability_ended(&mut self, in_party: bool) {
         if in_party && !self.is_in_combat() {
             self.attack_target = None;
         }
     }
 
-    /// `CCCombatData::ClearTargetIfGone` (0x007C3490): the target put back to none (the write of -1 at 0x007C34B2) where
-    /// `gone` answers for it that no object answers to its id (`GetObjectById`, `JZ` at 0x007C34A4) or that object is
-    /// dead (`ForScript_IsDead` answering 1). No target stays none.
+    /// `CCCombatData::ClearTargetIfGone` (0x007C3490): the target put back to none (the write of -1 at 0x007C34B2)
+    /// where `gone` answers for it that no object answers to its id (`GetObjectById`, `JZ` at 0x007C34A4) or that
+    /// object is dead (`ForScript_IsDead` answering 1). No target stays none.
     fn clear_target_if_gone(&mut self, gone: impl FnOnce(u32) -> bool) {
         if self.attack_target.is_some_and(gone) {
             self.attack_target = None;
@@ -319,8 +323,8 @@ impl CombatData {
         self.off_hand_drawn
     }
 
-    /// `CCCombatData::WeaponsDrawn` (0x007C34C0), and so GetWeaponsUnsheathedStatus (160): by the weapon set, WS and DW are
-    /// drawn when both hands are, the others (none among them) with the main hand.
+    /// `CCCombatData::WeaponsDrawn` (0x007C34C0), and so GetWeaponsUnsheathedStatus (160): by the weapon set, WS and DW
+    /// are drawn when both hands are, the others (none among them) with the main hand.
     pub fn weapons_drawn(&self) -> bool {
         if self.weapon_set.draws_both_hands() {
             self.main_hand_drawn && self.off_hand_drawn
@@ -329,8 +333,8 @@ impl CombatData {
         }
     }
 
-    /// The template's `WeaponsDrawn` (+0x0A): the creature keeps its weapons out when it leaves combat, and the idle re-check
-    /// brings its hands back to it.
+    /// The template's `WeaponsDrawn` (+0x0A): the creature keeps its weapons out when it leaves combat, and the idle
+    /// re-check brings its hands back to it.
     pub fn keeps_weapons_drawn(&self) -> bool {
         self.keeps_weapons_drawn
     }
@@ -360,8 +364,8 @@ impl CombatData {
         self.weapon_set = set;
     }
 
-    /// The weapon style (+0x5C, `GetWeaponStyle` 0x006A3C30). The exe stores it beside the record; the one writer of both
-    /// (`SetWeaponSetRecord` 0x007C3600) derives it from the record, so it is answered from the record here.
+    /// The weapon style (+0x5C, `GetWeaponStyle` 0x006A3C30). The exe stores it beside the record; the one writer of
+    /// both (`SetWeaponSetRecord` 0x007C3600) derives it from the record, so it is answered from the record here.
     pub fn weapon_style(&self) -> WeaponStyle {
         self.weapon_set.style()
     }
@@ -387,15 +391,15 @@ impl CombatData {
         self.aim_loop_ms = whole_ms(seconds);
     }
 
-    /// What every command's end does to the record (`Commands::EndShared` 0x00746900, 0x00746A74-0x00746A85): both times
-    /// zeroed. The kept effects stay: the impacts take them by id.
+    /// What every command's end does to the record (`Commands::EndShared` 0x00746900, 0x00746A74-0x00746A85): both
+    /// times zeroed. The kept effects stay: the impacts take them by id.
     pub fn end_command(&mut self) {
         self.attack_duration_ms = 0;
         self.aim_loop_ms = 0;
     }
 
-    /// `CCCombatData::StoreImpactEffect` (0x007C3840): a copy of the effect `SetAttackResult` was given, kept by its id; the
-    /// oldest goes once that makes more than [`KEPT_IMPACT_EFFECTS`].
+    /// `CCCombatData::StoreImpactEffect` (0x007C3840): a copy of the effect `SetAttackResult` was given, kept by its
+    /// id; the oldest goes once that makes more than [`KEPT_IMPACT_EFFECTS`].
     pub fn store_impact_effect(&mut self, effect: EffectData) {
         self.impact_effects.push((effect.id, effect));
         if self.impact_effects.len() > KEPT_IMPACT_EFFECTS {
@@ -403,8 +407,9 @@ impl CombatData {
         }
     }
 
-    /// GetAttackImpactDamageEffect's take (`ForScript_GetAttackImpactDamageEffect` 0x007C3770): the first kept effect of the id
-    /// (`FindImpactEffect` 0x007C36E0, walking up from the oldest) removed and handed over; none where none is kept.
+    /// GetAttackImpactDamageEffect's take (`ForScript_GetAttackImpactDamageEffect` 0x007C3770): the first kept effect
+    /// of the id (`FindImpactEffect` 0x007C36E0, walking up from the oldest) removed and handed over; none where none
+    /// is kept.
     pub fn take_impact_effect(&mut self, id: i32) -> Option<EffectData> {
         let at = self.impact_effects.iter().position(|(i, _)| *i == id)?;
         Some(self.impact_effects.remove(at).1)
@@ -427,8 +432,9 @@ impl CombatData {
         ]
     }
 
-    /// One of [`Self::words`] written by its name, as the remote control sets a creature's state for a trial: stored as it is,
-    /// with no rule run. The weapon style follows the record and is not written. False for a name the record has not.
+    /// One of [`Self::words`] written by its name, as the remote control sets a creature's state for a trial: stored as
+    /// it is, with no rule run. The weapon style follows the record and is not written. False for a name the record has
+    /// not.
     pub fn set_word(&mut self, name: &str, value: i32) -> bool {
         match name {
             "combat_state" => self.state = CombatState::from_script(value),
@@ -448,8 +454,8 @@ fn whole_ms(seconds: f32) -> i32 {
 }
 
 /// A creature's update calls its record's `ClearTargetIfGone` (`CCCreature::Update` 0x006BE4B0, the CALL at 0x006BE805,
-/// in its statue block: [`crate::frame`]): a target killed by an earlier creature's update this frame is cleared at this
-/// one's. Whether the target is gone is the world's to answer. Anything not a creature has no record.
+/// in its statue block: [`crate::frame`]): a target killed by an earlier creature's update this frame is cleared at
+/// this one's. Whether the target is gone is the world's to answer. Anything not a creature has no record.
 pub(crate) fn clear_creatures_target_if_gone(world: &mut World, creature: u32) {
     let Some(target) = world.creature(creature).and_then(|o| o.combat.attack_target()) else {
         return;
@@ -504,10 +510,10 @@ mod weapon_set_tests {
     const MELEE: i32 = 2;
     const SHIELD: i32 = 3;
 
-    /// The weapon set record of a creature's hands is chosen only behind the combat-humanoid gate, read with its case, and
-    /// then by each hand's Type and whether its EquippableSlots is 1; a figure built from a look takes the same rule.
-    /// [`RefreshWeaponStyleTrees` 0x006B8D40: the gate `ForScript_IsHumanoid` 0x006A25A0 / `IsCombatHumanoid` 0x0069F030,
-    /// `ChooseWeaponSetRecord` 0x007C3500]
+    /// The weapon set record of a creature's hands is chosen only behind the combat-humanoid gate, read with its case,
+    /// and then by each hand's Type and whether its EquippableSlots is 1; a figure built from a look takes the same
+    /// rule. [`RefreshWeaponStyleTrees` 0x006B8D40: the gate `ForScript_IsHumanoid` 0x006A25A0 / `IsCombatHumanoid`
+    /// 0x0069F030, `ChooseWeaponSetRecord` 0x007C3500]
     #[test]
     fn a_weapon_set_is_chosen_by_the_hands_behind_the_humanoid_gate() {
         let t = tables();

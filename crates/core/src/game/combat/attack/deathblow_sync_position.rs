@@ -25,14 +25,15 @@ const DEATHBLOW_SYNC_FIRST_BEST: f32 = 65505.0;
 /// Table 118, the first of the five (`GetSyncPlacement(i + 0x75)` for i = 1 to 5).
 const TABLE_SYNC_PLACEMENT: i32 = 118;
 
-/// Which of a large creature's five sync spots a deathblow's attacker stands at (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780),
-/// 0 for none. In order from table 118: a row missing or with a `Percentage` of 0 or less ends the search (0x006A37E1: it does not
-/// go on to the next table) with the best so far; the spot is the target's position plus its orientation turned by `-AngleTarg`
-/// about +Z, times `Distance`; its squared distance (x, y and z) from the attacker must be under 1.5 m squared and the nearest
-/// so far to count, and a spot within the attacker's own radius squared is taken at once. The turn is
-/// `Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)` (0x006A37A5) of `FromAxisAngle` (0x004CBC40) about unit Z by the yaw: for a
-/// positive yaw a counter-clockwise turn (its +Y goes to (-sin, cos), as `Quaternion::Yaw` 0x004EE310 reads it), so -`AngleTarg`
-/// turns clockwise by `AngleTarg`, `RotateVector` (0x004CB6D0) being the standard rotation.
+/// Which of a large creature's five sync spots a deathblow's attacker stands at
+/// (`CCCreature::FindDeathblowSyncPlacement` 0x006A3780), 0 for none. In order from table 118: a row missing or with a
+/// `Percentage` of 0 or less ends the search (0x006A37E1: it does not go on to the next table) with the best so far;
+/// the spot is the target's position plus its orientation turned by `-AngleTarg` about +Z, times `Distance`; its
+/// squared distance (x, y and z) from the attacker must be under 1.5 m squared and the nearest so far to count, and a
+/// spot within the attacker's own radius squared is taken at once. The turn is
+/// `Quaternion::FromYawPitchRoll(-AngleTarg, 0, 0)` (0x006A37A5) of `FromAxisAngle` (0x004CBC40) about unit Z by the
+/// yaw: for a positive yaw a counter-clockwise turn (its +Y goes to (-sin, cos), as `Quaternion::Yaw` 0x004EE310 reads
+/// it), so -`AngleTarg` turns clockwise by `AngleTarg`, `RotateVector` (0x004CB6D0) being the standard rotation.
 pub fn deathblow_position(
     attacker: Vec3,
     radius: f32,
@@ -59,8 +60,8 @@ pub fn deathblow_position(
     result
 }
 
-/// [`deathblow_position`] for two creatures of the world: the rows are the target's apr_base ID's in tables 118 to 122, its
-/// orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
+/// [`deathblow_position`] for two creatures of the world: the rows are the target's apr_base ID's in tables 118 to 122,
+/// its orientation the facing's (-sin, cos, 0), the radius the attacker's personal space.
 pub(super) fn deathblow_position_of(
     world: &World,
     tables: &dyn Data,

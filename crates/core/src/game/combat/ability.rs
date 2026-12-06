@@ -1,17 +1,15 @@
-//! The use-ability command, the scripts' side (milestone S5; DAOLib dev/ABILITIES.md, read in the
-//! exe by lib-agent-2, and dev/TURN_BASED.md, "A command's timed phases"). One
-//! `CommandUseAbility` (582, `COMMAND_TYPE_USE_ABILITY` 25) is one use: the engine checks the
-//! caster may use it ([`can_use`](crate::game::items::can_use), the step at `0x00743F50`), walks into its range and turns, runs
-//! `EVENT_TYPE_COMMAND_PENDING` at once on the caster's own script ([`ability_pending`];
-//! `rules_core` hands it to `ability_core`, which answers with `SetCommandResult`), conjures, runs
-//! `EVENT_TYPE_ABILITY_CAST_START` at once on `ability_core` ([`cast_start`]; the scripts take the
-//! cost there), plays the cast, and at its impact queues `EVENT_TYPE_ABILITY_CAST_IMPACT` to the
-//! caster with the script `ability_core` ([`cast_impact`]), which runs the spell's own script.
-//! An ability with a projectile sends `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` at the launch
-//! ([`projectile_launched`]; `ability_core` sets the cooldown there) and its impact comes when the
-//! projectile arrives ([`Flight::seconds_to`]). The cost and the cooldown are the scripts', never
-//! set here. The host walks, turns, plays the clips and times the phases; the rows and events are
-//! made here.
+//! The use-ability command, the scripts' side (milestone S5; DAOLib dev/ABILITIES.md, read in the exe by lib-agent-2,
+//! and dev/TURN_BASED.md, "A command's timed phases"). One `CommandUseAbility` (582, `COMMAND_TYPE_USE_ABILITY` 25) is
+//! one use: the engine checks the caster may use it ([`can_use`](crate::game::items::can_use), the step at
+//! `0x00743F50`), walks into its range and turns, runs `EVENT_TYPE_COMMAND_PENDING` at once on the caster's own script
+//! ([`ability_pending`]; `rules_core` hands it to `ability_core`, which answers with `SetCommandResult`), conjures,
+//! runs `EVENT_TYPE_ABILITY_CAST_START` at once on `ability_core` ([`cast_start`]; the scripts take the cost there),
+//! plays the cast, and at its impact queues `EVENT_TYPE_ABILITY_CAST_IMPACT` to the caster with the script
+//! `ability_core` ([`cast_impact`]), which runs the spell's own script. An ability with a projectile sends
+//! `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` at the launch ([`projectile_launched`]; `ability_core` sets the cooldown
+//! there) and its impact comes when the projectile arrives ([`Flight::seconds_to`]). The cost and the cooldown are the
+//! scripts', never set here. The host walks, turns, plays the clips and times the phases; the rows and events are made
+//! here.
 
 use crate::game::Game;
 use crate::game::abilities::gate;
@@ -34,17 +32,16 @@ pub const PROJECTILE_LAUNCHED: i32 = crate::scripting::event_types::projectile_l
 /// The script the engine names for an ability's cast and impact (`0x006985F0`, given the name).
 pub const ABILITY_CORE: &str = "ability_core";
 
-/// script.ldf's `COMMAND_RESULT_SUCCESS`, what `ability_core` answers COMMAND_PENDING with when the
-/// ability may go on.
+/// script.ldf's `COMMAND_RESULT_SUCCESS`, what `ability_core` answers COMMAND_PENDING with when the ability may go on.
 pub const RESULT_SUCCESS: i32 = 1;
 
 /// script.ldf's `COMMAND_FAILED_DISABLED` (−8): the caster may not use abilities of the type.
 pub const DISABLED: i32 = -8;
-/// The conjure's answer where its object is not a creature (`CSSubActionHandler::Conjure` 0x007A66A0 returns -3 at 0x007A66B4).
+/// The conjure's answer where its object is not a creature (`CSSubActionHandler::Conjure` 0x007A66A0 returns -3 at
+/// 0x007A66B4).
 pub const NOT_A_CREATURE: i32 = -3;
 
-/// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here
-/// (`0x0069F330`).
+/// The farthest an ability is used from: a ranges.gda `PrimaryRange` is capped here (`0x0069F330`).
 pub const MAX_RANGE: f32 = 60.0;
 
 use crate::TABLE_ABILITIES;
@@ -94,10 +91,10 @@ pub struct AbilityRow {
     /// `ConjureAnim`, `Speed` or `ConjureVFX` could not be read: the builder (0x00743F50) then queues no sub-action 50
     /// (0x00744576, 0x00744596, 0x007445B6), its approach and turn left to run and the command to end after them.
     pub conjure_unread: bool,
-    /// Flag 7 of the approach to within its reach (sub-action 15; the builder 0x00743F50 at 0x00744387..0x00744406): the
-    /// row's own `Projectile` is not 0, over the 0 stored at 0x0074437F which `CRules::GetInt` leaves where the row has no
-    /// such cell, so the approach asks a line of sight. It is the row's as
-    /// read, whatever projectile the use then flies (`projectile` is the weapon's for an archer's shot).
+    /// Flag 7 of the approach to within its reach (sub-action 15; the builder 0x00743F50 at 0x00744387..0x00744406):
+    /// the row's own `Projectile` is not 0, over the 0 stored at 0x0074437F which `CRules::GetInt` leaves where the row
+    /// has no such cell, so the approach asks a line of sight. It is the row's as read, whatever projectile the use
+    /// then flies (`projectile` is the weapon's for an archer's shot).
     pub approach_sight: bool,
 }
 
@@ -125,9 +122,9 @@ impl AbilityRow {
     }
 
     /// Flag 13 of the approach to within its reach of an object (sub-action 15; the builder 0x00743F50 at
-    /// 0x00744433..0x00744440): `TargetType`'s body bit (`SHR EAX, 6; AND EAX, 1`), which lets the approach go on to a dead
-    /// target (`ApproachTargetValid` 0x007A59C0, its last argument). The approach of a `Range` 0 ability (sub-action 4) is
-    /// given no such flag.
+    /// 0x00744433..0x00744440): `TargetType`'s body bit (`SHR EAX, 6; AND EAX, 1`), which lets the approach go on to a
+    /// dead target (`ApproachTargetValid` 0x007A59C0, its last argument). The approach of a `Range` 0 ability
+    /// (sub-action 4) is given no such flag.
     pub fn approach_allows_dead(&self) -> bool {
         self.range != 0 && self.target_type & TARGET_BODY != 0
     }
@@ -138,8 +135,8 @@ impl AbilityRow {
         (self.range != 0).then(|| {
             data.m2da_float(TABLE_RANGES, "PrimaryRange", self.range, "")
                 .unwrap_or(0.0)
-                // `ClampReach60` (0x0069F330) caps the top only: x below 60 passes whatever its sign, 60 for x >= 60 or NaN
-                // (0x0069F33F, the x87 flag test).
+                // `ClampReach60` (0x0069F330) caps the top only: x below 60 passes whatever its sign, 60 for x >= 60 or
+                // NaN (0x0069F33F, the x87 flag test).
                 .min(MAX_RANGE)
         })
     }
@@ -162,15 +159,15 @@ impl AbilityRow {
     }
 }
 
-/// The conjure's seconds (the step's int 4; the builder `Commands::UseAbilityStart` 0x00743F50, read again 2026-11-07; DAOLib
-/// dev/ABILITIES.md, "Conjure time arithmetic"). The whole of it is inside "ConjureAnim is not 0" (0x007445D6). `looped` is
-/// the loop clip's length (0x005CA6B0 names the clip, 0x00694E50 measures it) where that clip loops on the caster
-/// (`CCObject::IsAnimationLooping` 0x00695390, 0x0074462A), none where it does not: then the loop's length is taken as 0 and
-/// the loops are not counted. With loops > 0 (0x00744659) it is `loops` of the loop clip's length plus the start clip's,
-/// else 0 (IMUL then ADD, 0x0074465B). A command time T above 0 (0x00744693), the command's own FLOAT 0
-/// (`CDataArrays::GetFloat(0)`, 0x00744679), gives `start - (int)(T × −1000.0)` ms (the double at 0x00B0ECF8, converted by
-/// the truncating 0x008E34F0): the start clip's length plus T in whole milliseconds, the loops' result discarded. Times
-/// here are seconds.
+/// The conjure's seconds (the step's int 4; the builder `Commands::UseAbilityStart` 0x00743F50, read again 2026-11-07;
+/// DAOLib dev/ABILITIES.md, "Conjure time arithmetic"). The whole of it is inside "ConjureAnim is not 0" (0x007445D6).
+/// `looped` is the loop clip's length (0x005CA6B0 names the clip, 0x00694E50 measures it) where that clip loops on the
+/// caster (`CCObject::IsAnimationLooping` 0x00695390, 0x0074462A), none where it does not: then the loop's length is
+/// taken as 0 and the loops are not counted. With loops > 0 (0x00744659) it is `loops` of the loop clip's length plus
+/// the start clip's, else 0 (IMUL then ADD, 0x0074465B). A command time T above 0 (0x00744693), the command's own FLOAT
+/// 0 (`CDataArrays::GetFloat(0)`, 0x00744679), gives `start - (int)(T × −1000.0)` ms (the double at 0x00B0ECF8,
+/// converted by the truncating 0x008E34F0): the start clip's length plus T in whole milliseconds, the loops' result
+/// discarded. Times here are seconds.
 pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time: f32) -> f32 {
     let start_ms = (start * 1000.0) as i32;
     let mut ms = match looped {
@@ -183,10 +180,10 @@ pub fn conjure_seconds(start: f32, looped: Option<f32>, loops: i32, command_time
     ms as f32 / 1000.0
 }
 
-/// The conjure clip's speed, the step's float 0 (the builder 0x00743F50 at 0x007446AE..0x007446D1): 1, unless the start clip
-/// is longer than the conjure (0x007446BC), the loop clip has no length (`looped` none or 0: 0x007446C3) and the conjure is
-/// above 0 (0x007446C7), when it is the start clip's length over the conjure's, so the start clip is played within a command
-/// time shorter than it. `seconds` is [`conjure_seconds`].
+/// The conjure clip's speed, the step's float 0 (the builder 0x00743F50 at 0x007446AE..0x007446D1): 1, unless the start
+/// clip is longer than the conjure (0x007446BC), the loop clip has no length (`looped` none or 0: 0x007446C3) and the
+/// conjure is above 0 (0x007446C7), when it is the start clip's length over the conjure's, so the start clip is played
+/// within a command time shorter than it. `seconds` is [`conjure_seconds`].
 pub fn conjure_speed(start: f32, looped: Option<f32>, seconds: f32) -> f32 {
     let (start_ms, ms) = (
         (start * crate::ai::ai_slice::MS_PER_SECOND) as i32,
@@ -200,8 +197,8 @@ pub fn conjure_speed(start: f32, looped: Option<f32>, seconds: f32) -> f32 {
     }
 }
 
-/// The milliseconds of the conjure's visual effect (0x00744709..0x0074473E): the conjure's ms over its speed, truncated (the
-/// control word's rounding set to 0xC00, chop, around the `FISTP`).
+/// The milliseconds of the conjure's visual effect (0x00744709..0x0074473E): the conjure's ms over its speed, truncated
+/// (the control word's rounding set to 0xC00, chop, around the `FISTP`).
 pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
     let ms = (seconds * crate::ai::ai_slice::MS_PER_SECOND).round() as i32;
     (ms as f32 / speed) as i32
@@ -212,10 +209,10 @@ pub fn conjure_effect_ms(seconds: f32, speed: f32) -> i32 {
 /// 0x00744479), which for a creature is its appearance's `DefaultEffectFlags` alone (0x006A9000,
 /// [`queries::default_effect_flags`]), not `GetEffectsFlags` (0x00A64740), so no effect the caster is under is in them.
 /// None for a use on the caster itself (0x0074424A); else the approach (4, 14 or 15) unless bit 1
-/// (`EFFECT_FLAG_DISABLE_MOVEMENT`) is set (`TEST AL, 1` at 0x0074425B), so a creature whose appearance may not move uses
-/// it from where it stands; and the turn to face (39 or 40) unless bit 2 is set (`TEST AL, 2` at 0x00744481). A caster an
-/// effect holds still is given the approach and the turn all the same, and it is those sub-actions' own tests that then
-/// hold or fail the use (`ApproachMelee`'s -8 at 0x007AA870, `TurnToward`'s -8).
+/// (`EFFECT_FLAG_DISABLE_MOVEMENT`) is set (`TEST AL, 1` at 0x0074425B), so a creature whose appearance may not move
+/// uses it from where it stands; and the turn to face (39 or 40) unless bit 2 is set (`TEST AL, 2` at 0x00744481). A
+/// caster an effect holds still is given the approach and the turn all the same, and it is those sub-actions' own tests
+/// that then hold or fail the use (`ApproachMelee`'s -8 at 0x007AA870, `TurnToward`'s -8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UseMoves {
     pub approach: bool,
@@ -236,9 +233,10 @@ pub fn use_moves(world: &World, data: &dyn Data, caster: u32, target: u32) -> Us
     }
 }
 
-/// The sub-action `Commands::UseAbilityStart` (0x00743F50) queues to bring the caster to a target it is not: an ability of
-/// `Range` 0 (the test at 0x0074427B) goes to melee reach of an object (4, 0x007442E1 not taken); one of another range to
-/// within its reach of an object (15, 0x00744431 not taken); either at the ground (`ground`: the target -1) to a point (14).
+/// The sub-action `Commands::UseAbilityStart` (0x00743F50) queues to bring the caster to a target it is not: an ability
+/// of `Range` 0 (the test at 0x0074427B) goes to melee reach of an object (4, 0x007442E1 not taken); one of another
+/// range to within its reach of an object (15, 0x00744431 not taken); either at the ground (`ground`: the target -1) to
+/// a point (14).
 pub fn approach_kind(range: i32, ground: bool) -> u32 {
     if ground {
         crate::game::commands::SUBACTION_APPROACH_POINT
@@ -259,9 +257,10 @@ pub fn turn_kind(ground: bool) -> u32 {
     }
 }
 
-/// The target a use-ability command is carried out on (`Commands::UseAbilityStart` 0x00743F50 at 0x007441AC..0x007441D4): its
-/// object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0: not an area, the module or the party); else, gone or never given,
-/// `OBJECT_INVALID`, a use on the ground at the command's vector 0, which the target test then judges by the ground bit.
+/// The target a use-ability command is carried out on (`Commands::UseAbilityStart` 0x00743F50 at
+/// 0x007441AC..0x007441D4): its object 0 while an object of that id exists (`GetObjectById` 0x005D5BE0, 0x007441B0: not
+/// an area, the module or the party); else, gone or never given, `OBJECT_INVALID`, a use on the ground at the command's
+/// vector 0, which the target test then judges by the ground bit.
 pub fn use_target(world: &World, target: u32) -> u32 {
     if world.object(target).is_some() {
         target
@@ -277,10 +276,10 @@ pub fn conjure_disabled(world: &World, data: &dyn Data, caster: u32, ability_typ
     queries::effects_flags(world, Some(data), caster) & disabled_mask(ability_type) != 0
 }
 
-/// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3) where the
-/// object is not a creature (its slot 0x10 answers none, 0x007A66B4, before anything); Err(−8) where
-/// [`conjure_disabled`] (0x007A66DA, before anything else); with no `ConjureAnim` (the use's int 5, 0x007A6709) done with
-/// nothing started, Ok(false); else the use's held visual effect started where it has one (its int 3, 0x007A671B:
+/// The conjure's first run (`CSSubActionHandler::Conjure` 0x007A66A0, its flag 0 not yet set: 0x007A66F5): Err(−3)
+/// where the object is not a creature (its slot 0x10 answers none, 0x007A66B4, before anything); Err(−8) where
+/// [`conjure_disabled`] (0x007A66DA, before anything else); with no `ConjureAnim` (the use's int 5, 0x007A6709) done
+/// with nothing started, Ok(false); else the use's held visual effect started where it has one (its int 3, 0x007A671B:
 /// [`crate::game::effects::start_held_visual_effect`]) and Ok(true): the caster's walk is to be dropped
 /// (`CCCreature::DropWalk`, the call at 0x007A6728: its path cleared and its movement state 0, the host's walker), so a
 /// caster still walking stops as its conjure begins.
@@ -317,11 +316,11 @@ const FLIGHT_STEP: f32 = 1.0 / 60.0;
 /// integration", read 2026-10-22): the launch sets the velocity to `InitialSpeed` × the direction and moves nothing;
 /// each later frame the speed is `|v| + Acceleration × dt`, raised to `MinSpeed` and cut to `TopSpeed`, the velocity
 /// re-aimed at the destination, and the position moved by `v × dt`, or set to the destination when the remainder is
-/// under a step. The speed is kept from frame to frame, so the floor lifts it once and the acceleration is added on top:
-/// Arcane Bolt (InitialSpeed 5, MinSpeed 15, Acceleration 10) flies 15 + 10 t, not max(15, 5 + 10 t). The swept
+/// under a step. The speed is kept from frame to frame, so the floor lifts it once and the acceleration is added on
+/// top: Arcane Bolt (InitialSpeed 5, MinSpeed 15, Acceleration 10) flies 15 + 10 t, not max(15, 5 + 10 t). The swept
 /// collision and the over-1000 m removal are the host's. A `Simulation` row skips all that: its velocity gains `Mass` x
-/// (0, 0, -9.81) x dt (the three floats at 0x00C11840, read 2026-11-02), nothing re-aims it and no arrival test ends it;
-/// [`crate::game::combat::projectile::Flying`] flies both.
+/// (0, 0, -9.81) x dt (the three floats at 0x00C11840, read 2026-11-02), nothing re-aims it and no arrival test ends
+/// it; [`crate::game::combat::projectile::Flying`] flies both.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub initial: f32,
@@ -335,25 +334,27 @@ pub struct Flight {
     /// prj_base's `StaticCollisions` (+0x38): whether the flight is swept against the level (0x007E8C10).
     pub static_collisions: bool,
     /// prj_base's `DynamicCollisions` (+0x39): whether the flight is also swept for the objects it passes through
-    /// (0x007E8C10 part 2: the traps' and ballistas' bolts hit a creature in their way though no static shape stops them).
+    /// (0x007E8C10 part 2: the traps' and ballistas' bolts hit a creature in their way though no static shape stops
+    /// them).
     pub dynamic_collisions: bool,
-    /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into what it
-    /// hit ([`crate::game::combat::projectile::stuck_depth`]). 0 until the host has the model.
+    /// The row's model's length (+0x46C, `LoadModel` 0x007E7390): a stopped projectile sits that far, in part, into
+    /// what it hit ([`crate::game::combat::projectile::stuck_depth`]). 0 until the host has the model.
     pub length: f32,
-    /// The row's model's width (+0x470, `LoadModel` 0x007E7633): above 0.1 (the double at 0x00AE7D70) the dynamic sweep casts two more rays
-    /// that far to either side (0x007E8D87). 0 when the host reads no models.
+    /// The row's model's width (+0x470, `LoadModel` 0x007E7633): above 0.1 (the double at 0x00AE7D70) the dynamic sweep
+    /// casts two more rays that far to either side (0x007E8D87). 0 when the host reads no models.
     pub width: f32,
 }
 
 impl Flight {
-    /// A prj_base row's flight; none for row 0 or one not read. The columns are those `ProjectileCache::ProjectileEntry::Load`
-    /// (0x007E68C0) reads into the cache entry (ModelName, Acceleration, MinSpeed, TopSpeed, ImpactTimeout, the two collisions,
-    /// Simulation, AlphaFade), each cell the entry's constructor's 0 where the row lacks it (0x007E8AB0) and taken as read, a
-    /// negative MinSpeed or a TopSpeed of 0 included; the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own.
-    /// `InitialSpeed` and `Mass` are the launch's reads (0x007E80E0) into the projectile's constructor's 0.0.
+    /// A prj_base row's flight; none for row 0 or one not read. The columns are those
+    /// `ProjectileCache::ProjectileEntry::Load` (0x007E68C0) reads into the cache entry (ModelName, Acceleration,
+    /// MinSpeed, TopSpeed, ImpactTimeout, the two collisions, Simulation, AlphaFade), each cell the entry's
+    /// constructor's 0 where the row lacks it (0x007E8AB0) and taken as read, a negative MinSpeed or a TopSpeed of 0
+    /// included; the cache itself (`CreateEntry` 0x007E8B30) is the M2DA reads' own. `InitialSpeed` and `Mass` are the
+    /// launch's reads (0x007E80E0) into the projectile's constructor's 0.0.
     ///
-    /// Left: a row without `InitialSpeed` gives no flight here, where the exe makes a projectile of speed 0;
-    /// every vanilla prj_base row has the cell, and the uses take a flight's presence as their projectile's.
+    /// Left: a row without `InitialSpeed` gives no flight here, where the exe makes a projectile of speed 0; every
+    /// vanilla prj_base row has the cell, and the uses take a flight's presence as their projectile's.
     pub fn read(data: &dyn Data, projectile: i32) -> Option<Self> {
         if projectile <= 0 {
             return None;
@@ -377,11 +378,11 @@ impl Flight {
         })
     }
 
-    /// One frame's speed from the running one: `|v| + Acceleration × dt`, then the floor, then the top (0x007E9170). The
-    /// sum is worked by the float unit wide and rounded to a float once (`FMUL` 0x007E923B, `FADD` 0x007E924A, `FSTP`
-    /// 0x007E924E); the floor is taken where the sum is not above it or not a number (`TEST AH,0x5 / JNP` 0x007E9265,
-    /// 0x007E92C1), the top where it is not under the floored speed or that is not a number (`TEST AH,0x41 / JNZ`
-    /// 0x007E92AC): `max` then `min`, as Rust's own leave a NaN.
+    /// One frame's speed from the running one: `|v| + Acceleration × dt`, then the floor, then the top (0x007E9170).
+    /// The sum is worked by the float unit wide and rounded to a float once (`FMUL` 0x007E923B, `FADD` 0x007E924A,
+    /// `FSTP` 0x007E924E); the floor is taken where the sum is not above it or not a number (`TEST AH,0x5 / JNP`
+    /// 0x007E9265, 0x007E92C1), the top where it is not under the floored speed or that is not a number (`TEST AH,0x41
+    /// / JNZ` 0x007E92AC): `max` then `min`, as Rust's own leave a NaN.
     pub fn step(&self, speed: f32, dt: f32) -> f32 {
         let raw = (f64::from(speed.abs()) + f64::from(self.acceleration) * f64::from(dt)) as f32;
         raw.max(self.min).min(self.top)
@@ -407,19 +408,19 @@ impl Flight {
     }
 }
 
-/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type: the command's mask is `4 << AbilityType` (`MOV EDX, 4;
-/// SHL EDX, CL` at 0x007447F8, ABILITIES.md "Sub-action 50", and CanUseAbility's own shift): talents 8, spells 16, skills
-/// 32, items 64, and 4 (`EFFECT_FLAG_DISABLE_COMBAT`) for type 0, which an ability with no row reads as. SHL takes the
-/// count modulo 32, as `wrapping_shl` does.
+/// The `EFFECT_FLAG_DISABLE_*` bit that stops abilities of a type: the command's mask is `4 << AbilityType` (`MOV EDX,
+/// 4; SHL EDX, CL` at 0x007447F8, ABILITIES.md "Sub-action 50", and CanUseAbility's own shift): talents 8, spells 16,
+/// skills 32, items 64, and 4 (`EFFECT_FLAG_DISABLE_COMBAT`) for type 0, which an ability with no row reads as. SHL
+/// takes the count modulo 32, as `wrapping_shl` does.
 pub fn disabled_mask(ability_type: i32) -> i32 {
     4_i32.wrapping_shl(ability_type as u32)
 }
 
 /// The item an item ability is used from (the UseAbility step, `0x00743F50`: "object 1, or found by the string 0's tag
 /// through `0x006A6400`", which looks in the user's inventory by ability and tag; DAOLib dev/ABILITIES.md and
-/// script_commands/inventory.md). `given` is the command's object 1: the exe fetches it with `GetItemById` alone (0x0074413A,
-/// 0x005D5870), so any item that exists, whoever holds it; else [`find_ability_item`] over the caster's backpack, called with
-/// its flag clear (`PUSH 0` at 0x007440A9, before the `CALL` at 0x007440B4).
+/// script_commands/inventory.md). `given` is the command's object 1: the exe fetches it with `GetItemById` alone
+/// (0x0074413A, 0x005D5870), so any item that exists, whoever holds it; else [`find_ability_item`] over the caster's
+/// backpack, called with its flag clear (`PUSH 0` at 0x007440A9, before the `CALL` at 0x007440B4).
 pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: u32) -> Option<u32> {
     if given != OBJECT_INVALID {
         return world.item(given).map(|_| given);
@@ -427,10 +428,11 @@ pub fn item_for_use(world: &World, caster: u32, ability: i32, tag: &str, given: 
     find_ability_item(world, caster, ability, tag, false)
 }
 
-/// `CCCreature::FindAbilityItem` (0x006A6400): in the creature's backpack alone (its inventory's +8 `ItemLocation`, never the
-/// worn items), the first item that carries `ability` and, where `tag` is not empty, has that tag (case-blind,
-/// `EqualsNoCase`). Failing a tag match, the first item of the ability whose tag differs is the answer unless `exact_only`
-/// (the exe's flag byte, set by `RemoveItemAbilityFromMembers`, clear for `UseAbilityStart` and `SetQuickslot`).
+/// `CCCreature::FindAbilityItem` (0x006A6400): in the creature's backpack alone (its inventory's +8 `ItemLocation`,
+/// never the worn items), the first item that carries `ability` and, where `tag` is not empty, has that tag
+/// (case-blind, `EqualsNoCase`). Failing a tag match, the first item of the ability whose tag differs is the answer
+/// unless `exact_only` (the exe's flag byte, set by `RemoveItemAbilityFromMembers`, clear for `UseAbilityStart` and
+/// `SetQuickslot`).
 pub fn find_ability_item(world: &World, holder: u32, ability: i32, tag: &str, exact_only: bool) -> Option<u32> {
     let mut fallback = None;
     for &item in world.backpack(holder) {
@@ -461,10 +463,10 @@ pub fn usable(game: &mut Game<'_>, caster: u32, ability: i32) -> Result<(), i32>
 /// - the caster there, alive (`ForScript_IsDead` 0x00695300, 0x00743FBC) and a creature (its slot 0x10 answering one,
 ///   0x00743FCD: a placeable told to use an ability queues nothing);
 /// - the row's `AbilityType`, `TargetType` and `Range` read (0x0074401F, 0x0074403F, 0x0074405F), none refusing;
-/// - for an item ability (0x0074406E), the item: object 1, else found by the tag ([`item_for_use`], 0x00744085, 0x007440BB),
-///   which must exist (0x0074413A);
-/// - [`gate::can_use_ability`] with that item's tag (`item + 0xB8` pushed at 0x00744151), or none for another type (0x0074415F),
-///   and no reason (0x00744161).
+/// - for an item ability (0x0074406E), the item: object 1, else found by the tag ([`item_for_use`], 0x00744085,
+///   0x007440BB), which must exist (0x0074413A);
+/// - [`gate::can_use_ability`] with that item's tag (`item + 0xB8` pushed at 0x00744151), or none for another type
+///   (0x0074415F), and no reason (0x00744161).
 ///
 /// Ok is the row and the item (`OBJECT_INVALID` where the ability is not an item's); Err the command's status and the
 /// refusal in words, for a caller that answers a person (the remote control).
@@ -500,12 +502,11 @@ pub fn check_use_why(
 
 /// One use of an item, ordered as the quickbar's click or the remote control does: the item's ability (`ability`, or
 /// where `None` the item's own, `GetItemAbilityId`) on `target` (the caster itself where `None`), or at `point` with no
-/// target (the ground the player aimed at, #340: `Orders::UseAbility` 0x007F6690 puts the point in the command's vector 0
-/// and target -1 in its object 0), as a `CommandUseAbility` carrying the item (object 1 and its tag), put in place of
-/// what the caster was doing. Err is the
-/// reason in words when the use is refused at once (the item not the caster's, with no ability, no stack, a cooldown,
-/// a disabling effect, a target the ability does not take); the scripts' own refusals (COMMAND_PENDING) come later, as
-/// the command's status. Ok is the ability used.
+/// target (the ground the player aimed at, #340: `Orders::UseAbility` 0x007F6690 puts the point in the command's vector
+/// 0 and target -1 in its object 0), as a `CommandUseAbility` carrying the item (object 1 and its tag), put in place of
+/// what the caster was doing. Err is the reason in words when the use is refused at once (the item not the caster's,
+/// with no ability, no stack, a cooldown, a disabling effect, a target the ability does not take); the scripts' own
+/// refusals (COMMAND_PENDING) come later, as the command's status. Ok is the ability used.
 pub fn use_item(
     game: &mut Game<'_>,
     caster: u32,
@@ -581,15 +582,15 @@ pub const TARGET_BODY: i32 = 0x40;
 /// Set on an ability that may be used by one follower on another that is hostile to it (an enemy follower).
 pub const TARGET_FOLLOWER_VS_FOLLOWER: i32 = 0x80;
 
-/// Whether `target` is valid for an ability of `target_type` cast by `caster`: the engine's test after the cast's checks
-/// (`Commands::IsValidAbilityTarget` 0x00742E00; DAOLib dev/ABILITIES.md names it), which ends the command at once, no
-/// mana spent, where it fails. The ground bit lets no target (-1) through; an id `GetObjectById` does not find (none, the
-/// module, an area, the party) is invalid. A creature (type byte 6): itself needs the self bit; one whose health (slot
-/// 0x120, an int) is exactly 0, the body bit (0x00742E68: below 0 goes on as living); a living one that is not hostile
-/// to the caster (`IsObjectHostile(target, caster)`, a neutral too), the friendly bit; one that is, the hostile bit,
-/// except that where both are in the active party (`CCParty::IsInParty` 0x00631830, not the pool) only the 0x80 bit
-/// allows it. A placeable (10) needs the placeable bit, an area of effect (12) its bit; any other object is valid. The
-/// scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
+/// Whether `target` is valid for an ability of `target_type` cast by `caster`: the engine's test after the cast's
+/// checks (`Commands::IsValidAbilityTarget` 0x00742E00; DAOLib dev/ABILITIES.md names it), which ends the command at
+/// once, no mana spent, where it fails. The ground bit lets no target (-1) through; an id `GetObjectById` does not find
+/// (none, the module, an area, the party) is invalid. A creature (type byte 6): itself needs the self bit; one whose
+/// health (slot 0x120, an int) is exactly 0, the body bit (0x00742E68: below 0 goes on as living); a living one that is
+/// not hostile to the caster (`IsObjectHostile(target, caster)`, a neutral too), the friendly bit; one that is, the
+/// hostile bit, except that where both are in the active party (`CCParty::IsInParty` 0x00631830, not the pool) only the
+/// 0x80 bit allows it. A placeable (10) needs the placeable bit, an area of effect (12) its bit; any other object is
+/// valid. The scripts' `Ability_IsAbilityTargetValid` checks only death and dying (it is not a hostility test).
 pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -> bool {
     use crate::world::state::object::ObjectType;
     if target_type & TARGET_GROUND != 0 && target == OBJECT_INVALID {
@@ -623,11 +624,11 @@ pub fn target_valid(world: &World, caster: u32, target: u32, target_type: i32) -
 /// bitm_base's `Type` of a mage's staff.
 const STAFF: i32 = 5;
 
-/// The stance a use of `ability` asks of `caster`: `Some(true)` draws, `Some(false)` sheathes, `None` leaves the weapons
-/// as they are (`0x00742F20`, the value `Commands::UseAbilityStart` 0x00743F50 gives its approach as int 2 and its
-/// sub-action 50 as int 6). A staff in the main hand draws for a spell and asks nothing of any other ability, whatever
-/// its row says; any other hand, or none, takes abi_base's `AutoDraw` (1 draws, 2 sheathes: `0x007A4F90`, where anything
-/// but 2 draws).
+/// The stance a use of `ability` asks of `caster`: `Some(true)` draws, `Some(false)` sheathes, `None` leaves the
+/// weapons as they are (`0x00742F20`, the value `Commands::UseAbilityStart` 0x00743F50 gives its approach as int 2 and
+/// its sub-action 50 as int 6). A staff in the main hand draws for a spell and asks nothing of any other ability,
+/// whatever its row says; any other hand, or none, takes abi_base's `AutoDraw` (1 draws, 2 sheathes: `0x007A4F90`,
+/// where anything but 2 draws).
 pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32) -> Option<bool> {
     let int = |column: &str| data.m2da_int(TABLE_ABILITIES, column, ability, "").unwrap_or(0);
     let (main, _, _) = items::hand_types(world, data, caster);
@@ -643,18 +644,18 @@ pub fn ability_stance(world: &World, data: &dyn Data, caster: u32, ability: i32)
     }
 }
 
-/// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the
-/// caster's own script, creator the caster; int 0 the command's type (25) and 1 the ability;
-/// objects the caster, the target and the item (OBJECT_INVALID for any ability but an item's);
-/// location 0 the step's vector 0 (`GetVector(0)` at 0x007A846E, `SetVector(0)` at 0x007A8523), `at`: the place
-/// `UseAbilityStart` (0x00743F50) wrote there, the target's position when the command began, else the ground point. The
-/// target's place now is not asked. The answer `SetCommandResult` left is read back: anything but
-/// `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's step returns −1 whatever the scripts' failure).
+/// Sub-action 50 for an ability (`0x007A83F0`): `EVENT_TYPE_COMMAND_PENDING` run at once on the caster's own script,
+/// creator the caster; int 0 the command's type (25) and 1 the ability; objects the caster, the target and the item
+/// (OBJECT_INVALID for any ability but an item's); location 0 the step's vector 0 (`GetVector(0)` at 0x007A846E,
+/// `SetVector(0)` at 0x007A8523), `at`: the place `UseAbilityStart` (0x00743F50) wrote there, the target's position
+/// when the command began, else the ground point. The target's place now is not asked. The answer `SetCommandResult`
+/// left is read back: anything but `COMMAND_RESULT_SUCCESS` (1) fails the command, with −1 (the engine's step returns
+/// −1 whatever the scripts' failure).
 ///
 /// Left: the stats' null test (0x007A857F: `check_use_why` lets only a creature begin a use, and every creature has its
 /// stats), the two null allocations (0x007A868C, 0x007A86DA: nothing is allocated here) and
-/// `FormPackage::AcquireForAbility` (0x00706E70 at 0x007A8779: it loads a form package's archive, which the app's loader
-/// does). The queueing of sub-actions 7 and 8, the progress record's clearing and the aim are the caller's
+/// `FormPackage::AcquireForAbility` (0x00706E70 at 0x007A8779: it loads a form package's archive, which the app's
+/// loader does). The queueing of sub-actions 7 and 8, the progress record's clearing and the aim are the caller's
 /// (`Casting::approach`).
 pub fn ability_pending(
     game: &mut Game<'_>,
@@ -664,25 +665,27 @@ pub fn ability_pending(
     item: u32,
     at: Vec3,
 ) -> Result<(), i32> {
-    // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's, [`NOT_A_CREATURE`]).
+    // The owner's creature absent: -3 (`LEA EAX,[ESI-3]` at 0x007A8432, the same answer as the conjure's,
+    // [`NOT_A_CREATURE`]).
     if game.world.get(caster).is_none() {
         return Err(NOT_A_CREATURE);
     }
-    // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left from
-    // an earlier command stands where the script gives none.
+    // The command's result (+0x3D4) is read after the event (0x007A8568) and written nowhere before it: an answer left
+    // from an earlier command stands where the script gives none.
     let e = crate::scripting::event_types::command_pending::ability(caster, ability, target, item, at);
     if let Err(error) = delivery::run_on_object(game, caster, e) {
         game.print(format!("COMMAND_PENDING (ability {ability}) of {caster}: {error}"));
     }
-    // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the quickbar's toggle of
-    // the ability is reset whatever the answer.
+    // `SetAbilityGuiAttribute(ability, 0)` (0x007A858A, past the event and before the item's reservation): the
+    // quickbar's toggle of the ability is reset whatever the answer.
     let has_party_data = quickbar::has_party_data(game.world, caster);
     let found = find_instance(game.world, game.tables(), caster, ability);
     if let Some(c) = game.world.creature_mut(caster) {
         c.set_ability_gui_attribute(has_party_data, found, ability, 0); // 0x007A8585 (the call at 0x007A858A)
     }
-    // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a refusal
-    // leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails the use.
+    // An item ability holds its item's place for the caster (0x007A859A..0x007A8640) before the answer is looked at: a
+    // refusal leaves it, as the use's end lets it go; an item that is not the caster's or a stack used in full fails
+    // the use.
     let answer = game.world.orders(caster).map(|o| o.command_result);
     if is_item_ability(game.tables(), ability) && !can_use::reserve_for_use(game.world, caster, item) {
         return Err(FAILED);
@@ -693,18 +696,20 @@ pub fn ability_pending(
     }
 }
 
-/// `CreatureAbilities::FindInstance(ability, no tag)` (0x0062AF90): none for an ability with no `AbilityType` (0x0062AF9C); else the
-/// instance list of its type (`GetInstanceList`, 0x00629F90: types 2, 3 and 4 have their own, any other the default list), walked
-/// by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability, is the creature's item-ability instances (the
-/// party's `item_abilities`); the others are the abilities the creature has. Whether one was found.
+/// `CreatureAbilities::FindInstance(ability, no tag)` (0x0062AF90): none for an ability with no `AbilityType`
+/// (0x0062AF9C); else the instance list of its type (`GetInstanceList`, 0x00629F90: types 2, 3 and 4 have their own,
+/// any other the default list), walked by the ability alone (`AbilityInstance::FindInList`). Type 4, an item's ability,
+/// is the creature's item-ability instances (the party's `item_abilities`); the others are the abilities the creature
+/// has. Whether one was found.
 pub fn find_instance(world: &World, data: &dyn Data, who: u32, ability: i32) -> bool {
     find_instance_for(world, data, who, ability, "").is_some()
 }
 
-/// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90) with an item's tag: as [`find_instance`], the list walked by
-/// `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the ability's first).
-/// The creature's own abilities have instances with no tag, so a tag finds none of them. The instance found is given by its
-/// `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own abilities.
+/// `CreatureAbilities::FindInstance(ability, tag)` (0x0062AF90) with an item's tag: as [`find_instance`], the list
+/// walked by `AbilityInstance::FindInList` for the ability and the tag (equal without case; an empty tag takes the
+/// ability's first). The creature's own abilities have instances with no tag, so a tag finds none of them. The instance
+/// found is given by its `SourceItem` (+0xB8): an item instance's item, `OBJECT_INVALID` for one of the creature's own
+/// abilities.
 pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
     let kind = data.m2da_int(TABLE_ABILITIES, "AbilityType", ability, "").unwrap_or(0);
     if kind == 0 {
@@ -717,8 +722,8 @@ pub(crate) fn find_instance_for(world: &World, data: &dyn Data, who: u32, abilit
 }
 
 /// `CCCreatureStats::GetAbilityGuiInfo` (0x00719A70): the instance `FindInstance` finds for the ability and tag (as
-/// [`find_instance`], with the tag), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party data,
-/// +0x1B4 null, 0x00719A78).
+/// [`find_instance`], with the tag), by its `SourceItem`; none for stats without their `CreatureAbilities` (the party
+/// data, +0x1B4 null, 0x00719A78).
 pub fn get_ability_gui_info(world: &World, data: &dyn Data, who: u32, ability: i32, tag: &str) -> Option<u32> {
     if !quickbar::has_party_data(world, who) {
         return None;
@@ -726,11 +731,14 @@ pub fn get_ability_gui_info(world: &World, data: &dyn Data, who: u32, ability: i
     find_instance_for(world, data, who, ability, tag)
 }
 
-/// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at, which decides that
-/// the pending step queues the Aim (animation 0xF9), the aim's wait (sub-action 6) and Fire (0xF3) steps (the caller does that
-/// only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1, 0x007A8752). A target that exists:
-/// `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3), [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray); none: `Combat::LineOfSightToPoint(caster,
-/// point, -1)` (0x007A4DE1), [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray). Seen where the host has no collision; not where the caster is in no area or gone.
+/// `CSSubActionHandler::QueueAimFireIfSeen`'s test (0x007A4DD0): whether the caster sees what the use is aimed at,
+/// which decides that the pending step queues the Aim (animation 0xF9), the aim's wait (sub-action 6) and Fire (0xF3)
+/// steps (the caller does that only for an ability whose rules column 0xD97C90C5 has bit 0, abi_base `Flags` & 1,
+/// 0x007A8752). A target that exists: `Combat::LineOfSight(caster, target, target id, 0)` (0x007A4DF3),
+/// [`attack_sight_ray`](crate::game::combat::attack::line_of_sight::attack_sight_ray); none:
+/// `Combat::LineOfSightToPoint(caster, point, -1)` (0x007A4DE1),
+/// [`point_sight_ray`](crate::game::combat::attack::line_of_sight::point_sight_ray). Seen where the host has no
+/// collision; not where the caster is in no area or gone.
 pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, point: Vec3) -> bool {
     let ray = if game.world.get(target).is_some() {
         line_of_sight::attack_sight_ray(game, caster, target).map(|r| (r, target))
@@ -744,16 +752,16 @@ pub fn queue_aim_fire_if_seen(game: &mut Game<'_>, caster: u32, target: u32, poi
         .unwrap_or(true)
 }
 
-/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags (its
-/// int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for a `Range` 0
-/// ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
+/// Sub-action 8, the use (`0x007A7440`): −1 with no caster or no row (0x007A74B6); −8 where the use's disabled flags
+/// (its int 2, `4 << AbilityType`: [`disabled_mask`]) meet the caster's effects' (0x007A74DA), before the reach; −1 for
+/// a `Range` 0 ability at another creature out of striking reach (attack.rs's `in_striking_reach`, 0x007A7553); else
 /// `EVENT_TYPE_ABILITY_CAST_START` run at once with the script `ability_core` (`DeliverEventScript` 0x007A7606),
-/// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the
-/// ability, and no location: the event is built with `SetObject` and `SetInteger` only (0x007A75A9-0x007A75DF), and its
-/// constructor (0x0069BAC0) gives it no vector. `ability_core` takes the cost here.
+/// creator and object 0 the caster, object 1 the item (none), object 2 the target, int 0 the ability, and no location:
+/// the event is built with `SetObject` and `SetInteger` only (0x007A75A9-0x007A75DF), and its constructor (0x0069BAC0)
+/// gives it no vector. `ability_core` takes the cost here.
 pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, item: u32) -> Result<(), i32> {
-    // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks no
-    // health of it.
+    // No creature (the object's slot 0x10 answers none): -3, `COMMAND_FAILED_INVALID_DATA` (0x007A747A). The exe asks
+    // no health of it.
     if !combat::is_creature(game.world, caster) {
         return Err(crate::game::commands::INVALID_DATA);
     }
@@ -774,8 +782,8 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
     } else {
         OBJECT_INVALID
     };
-    // Delivered on `ability_core` (`CCObject::DeliverEventScript` 0x006985F0 at 0x007A7606): not run where the caster has
-    // switched the type off, its target field the caster, then its listeners told.
+    // Delivered on `ability_core` (`CCObject::DeliverEventScript` 0x006985F0 at 0x007A7606): not run where the caster
+    // has switched the type off, its target field the caster, then its listeners told.
     let e = crate::scripting::event_types::ability_cast_start::use_ability(caster, ability, item_object, target);
     if let Err(error) = through_functions(game, |f| f.deliver(caster, e, ABILITY_CORE)) {
         game.print(format!("ABILITY_CAST_START (ability {ability}) of {caster}: {error}"));
@@ -784,17 +792,17 @@ pub fn cast_start(game: &mut Game<'_>, caster: u32, ability: i32, target: u32, i
 }
 
 /// The projectile's launch (the creature's vtable entry 55, `0x006AFA40`, `CCCreature::RaiseProjectileLaunched`; not
-/// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared (0x006AFA6F),
-/// then, the projectile there (`record`, the cast record the load handed it, [`launch_record`]; 0x006AFA8F) and that
-/// record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on the caster with
-/// `ability_core` (`DeliverEventScript` 0x006985F0 at 0x006AFB4C: not run where the caster has switched the type off,
-/// then its listeners told): creator the caster, its target the caster (the delivery fills a target left -1),
-/// object 0 the caster and no other (only `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called, 0x006AFB07: a
-/// script reading object 1 or 2 gets none), int 0 the record's ability (0x006AFB16), location 0 the record's vector
-/// (+0x10, 0x006AFB25 `SetVector(0)`) in the caster's area. `ability_core` sets a projectile ability's cooldown here. It
-/// ends by popping the loaded queue (`CCObject::RaiseProjectileLaunched` 0x006985A0 at 0x006AFB69,
-/// [`crate::game::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon shot's launch has a record with no
-/// ability (0), so it raises no event and is only that clear and pop, which the attack does itself.
+/// 0x006AFA50: DAOLib dev/ABILITIES.md), for a launch with a cast record: the look-at's loaded byte cleared
+/// (0x006AFA6F), then, the projectile there (`record`, the cast record the load handed it, [`launch_record`];
+/// 0x006AFA8F) and that record's ability non-zero (0x006AFAAA), `EVENT_TYPE_ABILITY_PROJECTILE_LAUNCHED` run at once on
+/// the caster with `ability_core` (`DeliverEventScript` 0x006985F0 at 0x006AFB4C: not run where the caster has switched
+/// the type off, then its listeners told): creator the caster, its target the caster (the delivery fills a target left
+/// -1), object 0 the caster and no other (only `SetObject(0)`, `SetInteger(0)` and `SetVector(0)` are called,
+/// 0x006AFB07: a script reading object 1 or 2 gets none), int 0 the record's ability (0x006AFB16), location 0 the
+/// record's vector (+0x10, 0x006AFB25 `SetVector(0)`) in the caster's area. `ability_core` sets a projectile ability's
+/// cooldown here. It ends by popping the loaded queue (`CCObject::RaiseProjectileLaunched` 0x006985A0 at 0x006AFB69,
+/// [`crate::game::end_shared::LoadedShots::launched`]), whose oldest id it answers. A weapon shot's launch has a record
+/// with no ability (0), so it raises no event and is only that clear and pop, which the attack does itself.
 pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&CastRecord>) -> Option<u32> {
     if let Some(record) = record.filter(|r| r.ability != 0) {
         let ability = record.ability;
@@ -809,20 +817,21 @@ pub fn projectile_launched(game: &mut Game<'_>, caster: u32, record: Option<&Cas
 /// The direct impact of a use with no cast animation (sub-action 8, `CSSubActionHandler::UseAbility` 0x007A7440 at
 /// 0x007A76AB..0x007A77F1): `EVENT_TYPE_ABILITY_CAST_IMPACT` (0x1F, 0x007A76E5) to the caster with the script
 /// `ability_core`, built from the caster's cast record (`CCCreature::GetCastRecord` 0x006A0180, read at 0x007A761E) as
-/// `SetAbilityResult` filled it during CAST_START: creator and object 0 the caster (0x007A76F3, 0x007A7700), object 1 the
-/// record's item (+0x3C) for an item ability and -1 for any other (`SetItemObjectForAbility` 0x006A0DA0 with the record's
-/// ability, 0x007A7712), object 2 the record's target (+4, 0x007A771F); int 0 the record's ability (+0, 0x007A772C) and
-/// int 1 its result (+8, 0x007A7739), no more; location 0 the record's vector (+0x10, `SetVector(0)` 0x007A7746) in the
-/// caster's area. The event's target field is left at the constructor's -1 (0x0069BAC0), which the dispatcher makes the
-/// caster. A cast animation's impact is [`animation_impact`]; a projectile's arrival is [`queue_ability_cast_impact`],
-/// from the record the launch took ([`launch_record`]).
+/// `SetAbilityResult` filled it during CAST_START: creator and object 0 the caster (0x007A76F3, 0x007A7700), object 1
+/// the record's item (+0x3C) for an item ability and -1 for any other (`SetItemObjectForAbility` 0x006A0DA0 with the
+/// record's ability, 0x007A7712), object 2 the record's target (+4, 0x007A771F); int 0 the record's ability (+0,
+/// 0x007A772C) and int 1 its result (+8, 0x007A7739), no more; location 0 the record's vector (+0x10, `SetVector(0)`
+/// 0x007A7746) in the caster's area. The event's target field is left at the constructor's -1 (0x0069BAC0), which the
+/// dispatcher makes the caster. A cast animation's impact is [`animation_impact`]; a projectile's arrival is
+/// [`queue_ability_cast_impact`], from the record the launch took ([`launch_record`]).
 ///
-/// Sub-action 8 sends it one of two ways. An item ability (the record's ability of `AbilityType` 4, 0x007A7790) used by an
-/// active member of the party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the caster's
-/// `EventHandler` called with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before anything already
-/// queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's place on its stack is
-/// let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`, 0x007A781A) and its item let go at
-/// the use's end. The at-once impact is [`Functions::run_event_script`](crate::scripting::commands::Functions::run_event_script)'s.
+/// Sub-action 8 sends it one of two ways. An item ability (the record's ability of `AbilityType` 4, 0x007A7790) used by
+/// an active member of the party (`CCCreature::IsActivePartyMember` 0x006A2CE0, 0x007A779B) has it run at once, the
+/// caster's `EventHandler` called with event 10 inside the sub-action (`CALL` at 0x007A77B6), so it comes before
+/// anything already queued; then, the record's item still there (`GetItemById` 0x007A77DC, 0x007A77E5), the caster's
+/// place on its stack is let go (0x007A77F1). Any other is queued with no delay (`AIMaster::AddEventDeltaTime`,
+/// 0x007A781A) and its item let go at the use's end. The at-once impact is
+/// [`Functions::run_event_script`](crate::scripting::commands::Functions::run_event_script)'s.
 pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
     let record = game.world.creature(caster).map_or(CastRecord::RESET, |o| o.cast);
     let item_ability = is_item_ability(game.tables(), record.ability);
@@ -862,20 +871,22 @@ pub fn cast_impact(game: &mut Game<'_>, caster: u32) {
 }
 
 /// `CProjectile::QueueAbilityCastImpact` (0x007E71C0): an ability projectile's impact, which `CProjectile::RaiseImpact`
-/// 0x007E89F0 raises for a projectile whose +0x4B8 is set (an ability's), to `receiver`, the object at +0x4C4. An ability's
-/// projectile leaves +0x4C4 at -1 (the launch 0x006B6F60 writes +0x4BC and +0x4B8, not it), so `RaiseImpact` makes it the
-/// caster (+0x4BC, 0x007E89FD). `record` is the cast record the launch handed the projectile ([`launch_record`]; the
-/// holder at +0x488, 0x007E68B0), the caster's own reset since. `EVENT_TYPE_ABILITY_CAST_IMPACT` (0x007E7221), queued to
-/// the receiver with no delay with the script `ability_core` (0x007E7313, `AIMaster::AddEventDeltaTime` 0x007E7370):
+/// 0x007E89F0 raises for a projectile whose +0x4B8 is set (an ability's), to `receiver`, the object at +0x4C4. An
+/// ability's projectile leaves +0x4C4 at -1 (the launch 0x006B6F60 writes +0x4BC and +0x4B8, not it), so `RaiseImpact`
+/// makes it the caster (+0x4BC, 0x007E89FD). `record` is the cast record the launch handed the projectile
+/// ([`launch_record`]; the holder at +0x488, 0x007E68B0), the caster's own reset since.
+/// `EVENT_TYPE_ABILITY_CAST_IMPACT` (0x007E7221), queued to the receiver with no delay with the script `ability_core`
+/// (0x007E7313, `AIMaster::AddEventDeltaTime` 0x007E7370):
 /// - object 0 the receiver (+0x4C4, 0x007E7230); object 1 -1 (0x007E7240), then, where the receiver is a creature (its
 ///   slot +0x10, 0x007E7253), the record's item (+0x3C) for an item ability and -1 for any other
 ///   (`Abilities::SetItemObjectForAbility` 0x006A0DA0: abi_base `AbilityType` 4);
 /// - int 0 the record's ability (+0), int 1 its result (+8), and no more (0x007E726A-0x007E727E);
 /// - vector 0 the projectile's own position (+0x120, 0x007E7283), vector 1 its model's Y axis, the flight's direction
-///   (`GetModelRotation` 0x007E6D80, `Quaternion::GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a
-///   location's position here, the one part of an event's location `GetEventLocation` (0x00658470) reads;
-/// - with no hit list (`hits` none, as `Arrive` 0x007E90B0 raises it) object 2 the record's target (+4, 0x007E72BC); with
-///   one (a sweep's, 0x007E8C10) objects 2 and up its ids in order, and none at all for an empty list (0x007E72CB-0x007E7311).
+///   (`GetModelRotation` 0x007E6D80, `Quaternion::GetYAxis` 0x004CBD30, `SetVector(1, ..)`), each a location's position
+///   here, the one part of an event's location `GetEventLocation` (0x00658470) reads;
+/// - with no hit list (`hits` none, as `Arrive` 0x007E90B0 raises it) object 2 the record's target (+4, 0x007E72BC);
+///   with one (a sweep's, 0x007E8C10) objects 2 and up its ids in order, and none at all for an empty list
+///   (0x007E72CB-0x007E7311).
 ///
 /// The creator (+0x24, 0x007E722D) is the projectile's own id, `projectile`. The event's target is left unset (the
 /// constructor's -1, 0x0069BAC0), which the dispatcher makes the receiver.
@@ -908,8 +919,8 @@ pub fn queue_ability_cast_impact(
 }
 
 /// The impact queued to `caster` (a projectile's, to its receiver), due now, with `ability_core` for its script:
-/// `AIMaster::AddEventDeltaTime(0, 0, ...)` in `CProjectile::QueueAbilityCastImpact` (0x007E71C0, the call at 0x007E7370), a
-/// queued event.
+/// `AIMaster::AddEventDeltaTime(0, 0, ...)` in `CProjectile::QueueAbilityCastImpact` (0x007E71C0, the call at
+/// 0x007E7370), a queued event.
 fn queue_impact(world: &mut World, caster: u32, event: EventData) {
     let at = world.world_ms();
     world.queue_to(
@@ -923,8 +934,8 @@ fn queue_impact(world: &mut World, caster: u32, event: EventData) {
 }
 
 /// An ability's projectile launched (`0x006B6F60` for a use-ability command, 0x006B729A..0x006B72B3): the caster's cast
-/// record handed on to the projectile (0x0069EBF0) and the caster's reset (0x00695420; spells_combat.md, "Readers"). The
-/// copy is what the arrival's impact reads ([`queue_ability_cast_impact`]).
+/// record handed on to the projectile (0x0069EBF0) and the caster's reset (0x00695420; spells_combat.md, "Readers").
+/// The copy is what the arrival's impact reads ([`queue_ability_cast_impact`]).
 pub fn launch_record(world: &mut World, caster: u32) -> CastRecord {
     let Some(o) = world.creature_mut(caster) else {
         return CastRecord::RESET;
@@ -963,17 +974,16 @@ pub fn effect_shown(world: &mut World, creature: u32, ability: i32, partner: u32
 /// An animation's ability impact (event 7 of the clip the creature plays now) as `CCCreature::RaiseAbilityImpact`
 /// 0x006AF430 raises it from the cast record (`0x006A0180`): nothing when the record has no ability, or when the
 /// event's clip (0x00694C40, its name made an id) is not the creature's current animation (its controller's +0x13C),
-/// which the host keeps to by raising only the events of the clip the pose shows. Else
-/// `EVENT_TYPE_ABILITY_CAST_IMPACT` queued to the creature, no delay (`AIMaster::AddEventDeltaTime`), with the script
-/// `ability_core`: creator and object 0 the creature, object 2 and the target field the record's target (+4); int 0 the
-/// ability (+0), int 1 the result (+8), int 2 the counter (+0xC), which then grows by 1; int 3 only when the event's
-/// string is not empty (the record's string, +0x20, given the event's at 0x006C0C6D; its length +0x34 tested at
-/// 0x006AF539), 1 unless the string begins with "Left" (`wstring::find` 0x004C0FB0 of 0x00B0F840 tested against 0, so
-/// "|PlayHit" and "|Left" both give 1, as the vanilla log of #262 has it: hits 3 and 4 of an Overwhelm, '|PlayHit',
-/// carry int 3 = 1). Object 1, the item, is the record's +0x3C only for an item ability (abi_base `AbilityType` 4,
-/// 0x00719990; ABILITIES.md): -1 after the reset, which 0x006A3B90 does not write; `SetAbilityResult` writes it from the
-/// use's object 1. Location 0 is the record's vector (+0x10): the use's vector 0 by `SetAbilityResult`, 0 after the
-/// reset. Whether it raised one.
+/// which the host keeps to by raising only the events of the clip the pose shows. Else `EVENT_TYPE_ABILITY_CAST_IMPACT`
+/// queued to the creature, no delay (`AIMaster::AddEventDeltaTime`), with the script `ability_core`: creator and object
+/// 0 the creature, object 2 and the target field the record's target (+4); int 0 the ability (+0), int 1 the result
+/// (+8), int 2 the counter (+0xC), which then grows by 1; int 3 only when the event's string is not empty (the record's
+/// string, +0x20, given the event's at 0x006C0C6D; its length +0x34 tested at 0x006AF539), 1 unless the string begins
+/// with "Left" (`wstring::find` 0x004C0FB0 of 0x00B0F840 tested against 0, so "|PlayHit" and "|Left" both give 1, as
+/// the vanilla log of #262 has it: hits 3 and 4 of an Overwhelm, '|PlayHit', carry int 3 = 1). Object 1, the item, is
+/// the record's +0x3C only for an item ability (abi_base `AbilityType` 4, 0x00719990; ABILITIES.md): -1 after the
+/// reset, which 0x006A3B90 does not write; `SetAbilityResult` writes it from the use's object 1. Location 0 is the
+/// record's vector (+0x10): the use's vector 0 by `SetAbilityResult`, 0 after the reset. Whether it raised one.
 pub fn animation_impact(world: &mut World, data: &dyn Data, creature: u32, event_text: &str) -> bool {
     let Some(o) = world.creature_mut(creature) else {
         return false;

@@ -1,15 +1,16 @@
-//! The creature's attack records (`AttackRecordList`, behind `CCCreature` +0xB54): each hand's result, target and damage
-//! effect as `SetAttackResult` leaves them for the swing under way.
+//! The creature's attack records (`AttackRecordList`, behind `CCCreature` +0xB54): each hand's result, target and
+//! damage effect as `SetAttackResult` leaves them for the swing under way.
 
 use crate::scripting::value::OBJECT_INVALID;
 
 /// One hand's record of an attack, as `SetAttackResult` leaves it: the result (`COMBAT_RESULT_*`, 0 for no attack with
-/// the hand), the target (the attack command's object 0), and the id of its damage effect (-1 for none: a miss keeps the
-/// effect id the record held).
+/// the hand), the target (the attack command's object 0), and the id of its damage effect (-1 for none: a miss keeps
+/// the effect id the record held).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hand {
     pub result: i32,
-    /// The target's object id; `AttackRecord::GetTarget` (0x006A0480) is the object by this id (none for no record), here `World::get`.
+    /// The target's object id; `AttackRecord::GetTarget` (0x006A0480) is the object by this id (none for no record),
+    /// here `World::get`.
     pub target: u32,
     pub effect: i32,
 }
@@ -44,8 +45,10 @@ pub struct AttackRecord {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Swing {
     pub hands: [Hand; 2],
-    /// The impact event's string has "|Left" in it ([`swing_is_main_hand`](crate::game::combat::attack::swing::swing_is_main_hand) false, `0x0069E690` testing the string at the
-    /// event's +0x1C): its on-hit weapon is the off hand's item ([`crate::game::items::item_props::landed_blow`]).
+    /// The impact event's string has "|Left" in it
+    /// ([`swing_is_main_hand`](crate::game::combat::attack::swing::swing_is_main_hand) false, `0x0069E690` testing the
+    /// string at the event's +0x1C): its on-hit weapon is the off hand's item
+    /// ([`crate::game::items::item_props::landed_blow`]).
     pub left: bool,
 }
 
@@ -67,8 +70,9 @@ mod combat_tests {
     use crate::test_support::world;
     use crate::world::World;
 
-    /// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a placeable), 12 (an area of
-    /// effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item here, it is freed and nothing is applied.
+    /// `ForScript_ApplyEffectOnObject` (0x0065CA20): only an object whose type byte is 6 (a creature), 10 (a
+    /// placeable), 12 (an area of effect) or 4 takes the effect (0x0065CAFB to 0x0065CB07); for another, an item here,
+    /// it is freed and nothing is applied.
     #[test]
     fn apply_effect_on_object_0x0065ca20_drops_the_effect_for_a_target_of_another_type() {
         use crate::scripting::value::Value::{Engine as E, Float, Int, Object};

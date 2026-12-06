@@ -1,11 +1,11 @@
-//! Corpse decay (DAOLib dev/COMBAT.md "The body bag", lib-agent-2's reading of 0x006BC670, 0x006A3AD0,
-//! 0x0069F360 and 0x006A3A80): a dead creature that may decay counts the time since its death, fades over
-//! the last two seconds of [`Decays::total_ms`], moves its loot into its body bag 1.5 s before the end and is
-//! destroyed (a `DestroyObject` queued 1.5 s ahead) as the fade ends. The host calls `decay_corpses` each frame and draws the fade from
+//! Corpse decay (DAOLib dev/COMBAT.md "The body bag", lib-agent-2's reading of 0x006BC670, 0x006A3AD0, 0x0069F360 and
+//! 0x006A3A80): a dead creature that may decay counts the time since its death, fades over the last two seconds of
+//! [`Decays::total_ms`], moves its loot into its body bag 1.5 s before the end and is destroyed (a `DestroyObject`
+//! queued 1.5 s ahead) as the fade ends. The host calls `decay_corpses` each frame and draws the fade from
 //! `CreatureData::decay.fade` (the creature's alpha, +0x190); it draws nothing here.
 //!
-//! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`),
-//! the fade 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
+//! The constants are lib-agent-2's (2026-10-20): 60000 ms in all (`SetCreaturesGlobalMaxTimeBeforeDecay`), the fade
+//! 2000 ms, the step at 1500 ms left (lib-agent-2's notes, part 2). The engine's two calls `Decay(self, 0)` and
 //! `Decay(self, 1)` (the end) are one [`step`] with `atEnd` false or true.
 
 use crate::animation::sync_align;
@@ -35,7 +35,8 @@ const CORPSE_LIMITS: [usize; 4] = [5, 10, 15, 20];
 
 /// `CClientOptions::GetCorpseLimit` (0x007C4BD0): the most corpses that may wait to fade, by the graphics detail
 /// (`VideoOptions.GraphicsDetailLevel`, the ClientOptions attribute at +0x4F0): 5, 10, 15 or 20 for 0 to 3, and 0 for
-/// any other level (the unsigned `CMP EAX, 3; JA` at 0x007C4BE7 to `ESI`, cleared at 0x007C4BDD), a negative one included.
+/// any other level (the unsigned `CMP EAX, 3; JA` at 0x007C4BE7 to `ESI`, cleared at 0x007C4BDD), a negative one
+/// included.
 pub fn get_corpse_limit(graphics_detail_level: i32) -> usize {
     usize::try_from(graphics_detail_level)
         .ok()
@@ -88,17 +89,18 @@ pub struct CorpseDecay {
     pub delay_set: bool,
     /// Whether the step has run (+0x794).
     pub stepped: bool,
-    /// The fade's alpha (+0x190) from 1 to 0 while it fades, and 0 from its end (`SetFade(0.0, false)`, 0x006BC6F9) until the
-    /// creature is destroyed; none before it starts. The end's flag (+0x1A4, cleared) has no reader but the model's opacity
-    /// (`ApplyFade` 0x00695080, `AnimBase::ApplyModelOpacity` 0x00A61280: a node bit, 0x80000, with it), which is 0 with the flag
-    /// set or clear: the corpse is not drawn.
+    /// The fade's alpha (+0x190) from 1 to 0 while it fades, and 0 from its end (`SetFade(0.0, false)`, 0x006BC6F9)
+    /// until the creature is destroyed; none before it starts. The end's flag (+0x1A4, cleared) has no reader but the
+    /// model's opacity (`ApplyFade` 0x00695080, `AnimBase::ApplyModelOpacity` 0x00A61280: a node bit, 0x80000, with
+    /// it), which is 0 with the flag set or clear: the corpse is not drawn.
     pub fade: Option<f32>,
 }
 
-/// The alpha a creature's model is drawn at by the fade `SetFade` (0x00695060) last stored (+0x190, [`CorpseDecay::fade`]): none
-/// before any was stored. It follows the stored fade, not the creature's death: a revive (`OnHealthChanged` 0x006BC4B0, the
-/// branch at 0x006BC586) resets the clock but calls no `SetFade`, so a creature revived during its fade keeps the alpha it
-/// had until another writer sets it (`ApplyFade` 0x00695080 reads it on every full update, dead or alive).
+/// The alpha a creature's model is drawn at by the fade `SetFade` (0x00695060) last stored (+0x190,
+/// [`CorpseDecay::fade`]): none before any was stored. It follows the stored fade, not the creature's death: a revive
+/// (`OnHealthChanged` 0x006BC4B0, the branch at 0x006BC586) resets the clock but calls no `SetFade`, so a creature
+/// revived during its fade keeps the alpha it had until another writer sets it (`ApplyFade` 0x00695080 reads it on
+/// every full update, dead or alive).
 pub fn corpse_fade(world: &World, creature: u32) -> Option<f32> {
     world.creature(creature).and_then(|o| o.decay.fade)
 }
@@ -128,11 +130,11 @@ pub(crate) fn pooled(world: &World, creature: u32) -> bool {
     world.creature(creature).is_some_and(|c| c.pool.is_some())
 }
 
-/// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0, in the exe's order): yes if a delay was set (+0xC8C);
-/// no for a NoPermDeath creature (+0xBD8) that is not pooled (+0xB60), or a non-combatant (the template's Combatant,
-/// +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed dead
-/// (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted. No for an object that is no
-/// creature (the test is `CCCreature`'s).
+/// Whether a dead creature may decay (`CanCorpseDecay` 0x006A3AD0, in the exe's order): yes if a delay was set
+/// (+0xC8C); no for a NoPermDeath creature (+0xBD8) that is not pooled (+0xB60), or a non-combatant (the template's
+/// Combatant, +0xBD4, nonzero); no for one in the party's pool (`IsInPartyPool`, not the active party), or one placed
+/// dead (CREATURE_SPAWN_DEAD above 0); else only DecayBehaviour 0 and 3. No effect is consulted. No for an object that
+/// is no creature (the test is `CCCreature`'s).
 pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool {
     let Some(c) = world.creature(creature) else {
         return false;
@@ -155,15 +157,15 @@ pub(crate) fn decayable(world: &World, tables: &dyn Data, creature: u32) -> bool
     matches!(behaviour(world, tables, creature), 0 | 3)
 }
 
-/// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not
-/// decay, nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so
-/// the body goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The
-/// bag stays (the creature's destroy leaves it, `World::destroy`). The bag is then dressed as the corpse (0x007526F0,
+/// `Decay(atEnd)` (0x006B98E0), once (+0x794): not with no bag before 15 s dead, nor for a corpse that may not decay,
+/// nor a pooled one (+0xB60). It queues the creature's `DestroyObject` (`atEnd` 0 ms, else 1500 ms ahead, so the body
+/// goes as the fade ends; the world's destroy path takes it) and moves the loot into the body bag. The bag stays (the
+/// creature's destroy leaves it, `World::destroy`). The bag is then dressed as the corpse (0x007526F0,
 /// `init_body_bag_from_creature`): its model, the corpse's facing and the ground under it. The step's last call,
 /// `CCObject::AddInteractiveEffect` (0x0069B900, CALL 0x006B995B) on the bag, gives a bag that now holds loot its
-/// interactive shimmer, the innate type 2 effect (`Functions::add_marker`). The bag is the one recorded
-/// (+0x790), whose own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps
-/// both), so the loot moved (`fill_body_bag`, by the bag's link) is this creature's.
+/// interactive shimmer, the innate type 2 effect (`Functions::add_marker`). The bag is the one recorded (+0x790), whose
+/// own link (+0x664) is this creature (`ForScript_SpawnBodyBag` 0x006A91E0 writes both, and a save keeps both), so the
+/// loot moved (`fill_body_bag`, by the bag's link) is this creature's.
 fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     let Some(c) = game.world.creature(creature) else { return };
     // +0x790 against OBJECT_INVALID (`CMP EDI, -0x1` at 0x006B98F3): a recorded -1, as a save may hold, is no bag.
@@ -179,8 +181,8 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
         o.decay.stepped = true;
     }
     destroy::queue(game.world, creature, delay_ms);
-    // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no placeable
-    // (0x006B9947 `JZ`), and then nothing more.
+    // The recorded bag as `GetPlaceableById` (0x005D5B40, CALL 0x006B993E) answers it: none when it is gone or no
+    // placeable (0x006B9947 `JZ`), and then nothing more.
     if game.world.get(bag).is_some_and(|b| b.kind == ObjectType::Placeable) {
         loot::fill_body_bag(game, bag);
         init_body_bag_from_creature(game, bag, creature);
@@ -188,19 +190,20 @@ fn step(game: &mut Game<'_>, creature: u32, at_end: bool) {
     }
 }
 
-/// `CCPlaceable::InitBodyBagFromCreature` (0x007526F0), the decay step's last act on the bag: only for a body bag (+0x600, the
-/// test at 0x00752733). The emptied-container check runs first (`HandleEmptiedContainer` 0x0074E710, CALL 0x00752739), which
-/// queues the destroy of a coin bag or one to be destroyed when empty; the rest is skipped for a bag whose destroy is pending
-/// (+0x2BD, 0x0075273E). The bag's model is named with the creature passed (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which
-/// caches its appearance at +0x668), the bag stops being a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the
-/// model is set (`CCPlaceable::LoadModel` 0x00752600, CALL 0x0075277B), which the host draws by that name
-/// (`level::corpse_model_of`). Its model takes the corpse's model's orientation (`AnimBase::GetOrientation` 0x00A5CD00 into
-/// `SetOrientation` 0x00A5CCC0, 0x007527B4 to 0x007527C5), a creature's being level and turned to its facing, so the facing
-/// here. It is then moved (`CCObject::SetPosition(p, 0)` 0x00695540, CALL 0x00752815) to its own x and y with the z
-/// `GroundHeight` (0x00685430) gives there, where the host answers one (`Data::ground_height`).
+/// `CCPlaceable::InitBodyBagFromCreature` (0x007526F0), the decay step's last act on the bag: only for a body bag
+/// (+0x600, the test at 0x00752733). The emptied-container check runs first (`HandleEmptiedContainer` 0x0074E710, CALL
+/// 0x00752739), which queues the destroy of a coin bag or one to be destroyed when empty; the rest is skipped for a bag
+/// whose destroy is pending (+0x2BD, 0x0075273E). The bag's model is named with the creature passed
+/// (`GetBodyBagModelName` 0x0074CB80, CALL 0x00752764, which caches its appearance at +0x668), the bag stops being a
+/// body bag (`SetIsBodyBag(0)`, CALL 0x0075276D: shown at once) and the model is set (`CCPlaceable::LoadModel`
+/// 0x00752600, CALL 0x0075277B), which the host draws by that name (`level::corpse_model_of`). Its model takes the
+/// corpse's model's orientation (`AnimBase::GetOrientation` 0x00A5CD00 into `SetOrientation` 0x00A5CCC0, 0x007527B4 to
+/// 0x007527C5), a creature's being level and turned to its facing, so the facing here. It is then moved
+/// (`CCObject::SetPosition(p, 0)` 0x00695540, CALL 0x00752815) to its own x and y with the z `GroundHeight`
+/// (0x00685430) gives there, where the host answers one (`Data::ground_height`).
 ///
-/// Left: the model's add to the corpse's area's scene (slot 0x104, `AddToScene` 0x0074F7A0, CALL 0x0075279D) is the host's
-/// drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
+/// Left: the model's add to the corpse's area's scene (slot 0x104, `AddToScene` 0x0074F7A0, CALL 0x0075279D) is the
+/// host's drawing, core keeps no scene; and a bag with no area gets no ground (JZ 0x007527D8), which the only caller
 /// (`DecayCorpse` 0x006B98E0) never passes: the bag is made in its creature's area (`spawn_body_bag`).
 fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     let Some(facing) = game.world.place(creature).map(|o| o.facing()) else {
@@ -215,8 +218,8 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
         return;
     }
     doors::cache_body_bag_appearance_type(game.world, bag, Some(creature));
-    // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the creature's
-    // destructor (0x006BB17F) leaves it.
+    // The bag is no longer a body bag (`SetIsBodyBag(0)`, CALL 0x0075276D): it is drawn from here on, and the
+    // creature's destructor (0x006BB17F) leaves it.
     placeables::set_is_body_bag(game.world, bag, 0); // CALL 0x0075276D
     let Some(b_place) = game.world.place(bag) else {
         return;
@@ -234,22 +237,25 @@ fn init_body_bag_from_creature(game: &mut Game<'_>, bag: u32, creature: u32) {
     }
 }
 
-/// The corpses' update (`UpdateCorpseDecay` 0x006BC670), `seconds` after the last: each dead creature that may decay counts
-/// its time; a living one starts again. It has two callers, so two clocks (DAOLib dev/COMBAT.md):
-/// - `CCCreature::Update` (0x006BE77E) for a creature whose visible byte (+0x1AC) is clear, with its update's `ObjectTimer`
-///   milliseconds: a hidden creature decays at its turn in the time slice, not while its update is held (a conversation);
+/// The corpses' update (`UpdateCorpseDecay` 0x006BC670), `seconds` after the last: each dead creature that may decay
+/// counts its time; a living one starts again. It has two callers, so two clocks (DAOLib dev/COMBAT.md):
+/// - `CCCreature::Update` (0x006BE77E) for a creature whose visible byte (+0x1AC) is clear, with its update's
+///   `ObjectTimer` milliseconds: a hidden creature decays at its turn in the time slice, not while its update is held
+///   (a conversation);
 /// - the client update (slot 0x160, 0x006BD58C) for a creature on `ClientAIMaster`'s list, with its throttled time
 ///   ([`crate::world::World::client_secs`]): a shown creature decays there, a conversation's participant included.
 ///
-/// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all. This is
-/// the client pass's half, once a frame before the creatures' updates: every creature on the list with its client time.
+/// An object off the list and not updated (a pooled creature inactive in its pool, faded out) does not decay at all.
+/// This is the client pass's half, once a frame before the creatures' updates: every creature on the list with its
+/// client time.
 ///
-/// The client update hands the clock whole milliseconds, its float seconds times the double 1000.0 (0x00AEBC00, `FMUL` at
-/// 0x006BD57E) cut toward zero (`_ftol` 0x008E34F0 at 0x006BD584) at every call, so the part of a millisecond each frame
-/// has over is lost: a frame of 16.67 ms counts 16, and a shown corpse's minute lasts about 62.5 s at 60 frames a second.
+/// The client update hands the clock whole milliseconds, its float seconds times the double 1000.0 (0x00AEBC00, `FMUL`
+/// at 0x006BD57E) cut toward zero (`_ftol` 0x008E34F0 at 0x006BD584) at every call, so the part of a millisecond each
+/// frame has over is lost: a frame of 16.67 ms counts 16, and a shown corpse's minute lasts about 62.5 s at 60 frames a
+/// second.
 pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
-    // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so no
-    // id of one gone counts toward the limit.
+    // An object destroyed (a corpse's end, an area let go) has left the list with its destructor (`Decays::forget`), so
+    // no id of one gone counts toward the limit.
     let ids: Vec<u32> = game
         .world
         .ids()
@@ -263,9 +269,9 @@ pub fn decay_corpses_shown(game: &mut Game<'_>, seconds: f32) {
     }
 }
 
-/// The update's half of the corpses' decay for one creature at its turn (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`, then
-/// 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time (`ObjectTimer`
-/// +8), all the frames since its last update.
+/// The update's half of the corpses' decay for one creature at its turn (0x006BE771 `CMP byte [ESI+0x1AC], 0; JNZ`,
+/// then 0x006BE781 `CALL UpdateCorpseDecay` with `[ESP+0x1C]`, the ms): a hidden creature, its own update time
+/// (`ObjectTimer` +8), all the frames since its last update.
 pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
     let hidden = crate::game::combat::is_creature(game.world, id)
         && game.world.model_state(id).is_some_and(|m| !m.scene.shown());
@@ -276,8 +282,8 @@ pub fn decay_corpse_hidden(game: &mut Game<'_>, id: u32, seconds: f32) {
     }
 }
 
-/// Both halves for every creature, the shown ones' client time and the hidden ones' update time: what a test of the decay
-/// runs in place of the client pass and the whole loop ([`crate::world_update`]).
+/// Both halves for every creature, the shown ones' client time and the hidden ones' update time: what a test of the
+/// decay runs in place of the client pass and the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn decay_corpses(f: &mut crate::scripting::commands::Functions<'_>, seconds: f32) {
     let order = f.game.world.update_order();
@@ -294,13 +300,13 @@ pub(crate) fn decay_corpses(f: &mut crate::scripting::commands::Functions<'_>, s
 fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     // `UpdateCorpseDecay`'s first test is `IsDead` (slot 0x1D0, 0x006A3660): a living creature returns at once
     // (0x006BC67F), its clock, fade, step and the pending list as they are. A revived one keeps its id on the list (the
-    // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock was
-    // reset by the health handler (the revival, world/creature/life.rs), the step byte and the fade are not.
+    // list's only other remover is the creature's destructor, 0x006BB154), where it counts toward the limit; its clock
+    // was reset by the health handler (the revival, world/creature/life.rs), the step byte and the fade are not.
     if !game.world.creature_dead(id) {
         return;
     }
-    // Then the top death effect, with its flag 3 (0x006BC691 `HasTopDeathEffect(+0x70, true)`): a creature still falling,
-    // whose DEATH has not been raised, counts no time.
+    // Then the top death effect, with its flag 3 (0x006BC691 `HasTopDeathEffect(+0x70, true)`): a creature still
+    // falling, whose DEATH has not been raised, counts no time.
     if !game
         .world
         .effects(id)
@@ -308,12 +314,14 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     {
         return;
     }
-    // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align record's rate where the corpse has one.
+    // `SyncAlign::SetRate(+0x744, 0.0)` comes next (the gate 0x006BC69F, the call 0x006BC6A3): it stops a sync-align
+    // record's rate where the corpse has one.
     sync_align::set_rate(game.world, id, 0.0);
     if !decayable(game.world, game.tables(), id) {
         return;
     }
-    // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to delay 0.
+    // With more corpses waiting than `GetCorpseLimit` allows (CALL 0x006BC6D0, `JBE` 0x006BC6D7), this one is cut to
+    // delay 0.
     if game.world.deaths().decay.pending.len() > get_corpse_limit(game.world.interface().graphics_detail_level) {
         set_decay_delay(game.world, id, 0.0);
     }
@@ -322,14 +330,15 @@ fn decay_by(game: &mut Game<'_>, id: u32, ms: i32) {
     o.decay.dead_ms += f64::from(ms);
     let (dead, stepped) = (o.decay.dead_ms, o.decay.stepped);
     if dead >= total {
-        // The end (0x006BC6F9): `SetFade(0.0, false)`: alpha 0, the flag (+0x1A4) false, which `ApplyFade` gives the model as
-        // opacity 0 (the model is not drawn: [`CorpseDecay::fade`]), then `DecayCorpse(true)`, which
-        // carries its own once-only guard (+0x794), then the pooled creature's `SetActive(0)` (0x006BC7B4), and last the
-        // id off the pending list.
+        // The end (0x006BC6F9): `SetFade(0.0, false)`: alpha 0, the flag (+0x1A4) false, which `ApplyFade` gives the
+        // model as opacity 0 (the model is not drawn: [`CorpseDecay::fade`]), then `DecayCorpse(true)`, which carries
+        // its own once-only guard (+0x794), then the pooled creature's `SetActive(0)` (0x006BC7B4), and last the id off
+        // the pending list.
         o.decay.fade = Some(0.0);
         step(game, id, true);
         // A pooled creature is deactivated (slot 0x140(0), `SetActive`), which makes it available again for
-        // `CreateObject` ([`set_active`](crate::world::objects::script_commands::set_active)), dead as it is until it is taken.
+        // `CreateObject` ([`set_active`](crate::world::objects::script_commands::set_active)), dead as it is until it
+        // is taken.
         if pooled(game.world, id) {
             through_functions(game, |f| script_commands::set_active(&mut f.game, id, false));
         }

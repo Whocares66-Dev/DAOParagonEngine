@@ -1,27 +1,28 @@
-//! `CombatAnimTable` (0x00A3B240 `Load`): a combat animation table's rows filed once under every key they serve, and the
-//! random row of a key. The exe keeps two, each loaded once by its handler's `Initialize`: the sub-action handler's over
-//! table 104 for the swings, with each attacker's last pick beside it (`CombatAnimPicker`,
+//! `CombatAnimTable` (0x00A3B240 `Load`): a combat animation table's rows filed once under every key they serve, and
+//! the random row of a key. The exe keeps two, each loaded once by its handler's `Initialize`: the sub-action handler's
+//! over table 104 for the swings, with each attacker's last pick beside it (`CombatAnimPicker`,
 //! [`crate::game::combat::attack::swing_row::CombatAnimPicker`]), and the command handler's over table 102 for the
 //! deathblows (`CSCommandHandler::Initialize` 0x00747480, [`DeathblowAnimTable`]).
 //!
 //! A key is three fields packed one above the other (`PackKey` 0x00A3A340), each field one or more columns of the table
-//! packed the same way (`PackBitList` 0x00A3A3B0), every column as wide as its values need (`GetColumnBitWidth` 0x00A3A260).
-//! `Load` files each row under every concrete key of the fields' widths whose first field holds all the row's first bits,
-//! whose second field is the row's exactly, and whose third field's columns each share a bit with the row's, equal it, or
-//! are set where the row's is 0; a key's rows come in the order of the rows' own packed keys, the table's order within one.
+//! packed the same way (`PackBitList` 0x00A3A3B0), every column as wide as its values need (`GetColumnBitWidth`
+//! 0x00A3A260). `Load` files each row under every concrete key of the fields' widths whose first field holds all the
+//! row's first bits, whose second field is the row's exactly, and whose third field's columns each share a bit with the
+//! row's, equal it, or are set where the row's is 0; a key's rows come in the order of the rows' own packed keys, the
+//! table's order within one.
 
 use crate::world::game::Data;
 use std::collections::BTreeMap;
 
-/// The column names of a table's three key fields, as `Load` (0x00A3B240) is handed their ids: the first, the second and the
-/// third field's, each in its packing order.
+/// The column names of a table's three key fields, as `Load` (0x00A3B240) is handed their ids: the first, the second
+/// and the third field's, each in its packing order.
 pub type Columns<'a> = [&'a [&'a str]; 3];
 
 /// A combat animation table as `CombatAnimTable::Load` (0x00A3B240) leaves it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CombatAnimTable {
-    /// Each field's columns' widths in bits, in the columns' order (+0x14 the first's, +0x34 the second's, +0x24 the third's:
-    /// `ComputeColumnWidths` 0x00A3AE10).
+    /// Each field's columns' widths in bits, in the columns' order (+0x14 the first's, +0x34 the second's, +0x24 the
+    /// third's: `ComputeColumnWidths` 0x00A3AE10).
     widths: [Vec<u32>; 3],
     /// Each field's width, its columns' summed (+0x48, +0x4C, +0x44); 0 for a field of no columns (0x00A3AE23).
     bits: [u32; 3],
@@ -33,7 +34,8 @@ pub struct CombatAnimTable {
 /// ([`column_bits`]): `(int)(log((double)(int)bits) / log(2.0)) + 1`, the place of the highest bit set. With no bit set
 /// the logarithm is minus infinity, and with the top one set (a negative int) it is not a number: either way the cast
 /// gives the least int, and the width, that plus 1, is used only as a count of x86 shifts (`PackKey` 0x00A3A340,
-/// `UnpackKey` 0x00A3A2E0, `SplitKey` 0x00A3AD20, the masks `(1 << width) - 1`), which take its low five bits: 1. So 1 here.
+/// `UnpackKey` 0x00A3A2E0, `SplitKey` 0x00A3AD20, the masks `(1 << width) - 1`), which take its low five bits: 1. So 1
+/// here.
 fn column_bit_width(bits: u32) -> u32 {
     if bits as i32 <= 0 {
         return 1;
@@ -41,9 +43,9 @@ fn column_bit_width(bits: u32) -> u32 {
     bits.ilog2() + 1
 }
 
-/// A column's values ORed as `GetColumnBitWidth` (0x00A3A260) gathers them: for each number from 0 up to the table's row
-/// count (the row 0 too, which `Load` files under no key), the cell of the row with that ID where the table's getter reads
-/// it (`GetIntByRowId`, the `OR` only on its true answer), whatever the row's other columns do.
+/// A column's values ORed as `GetColumnBitWidth` (0x00A3A260) gathers them: for each number from 0 up to the table's
+/// row count (the row 0 too, which `Load` files under no key), the cell of the row with that ID where the table's
+/// getter reads it (`GetIntByRowId`, the `OR` only on its true answer), whatever the row's other columns do.
 fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
     let count = data.m2da_rows(table, "").unwrap_or(0);
     (0..count)
@@ -51,11 +53,11 @@ fn column_bits(data: &dyn Data, table: i32, column: &str) -> u32 {
         .fold(0, |bits, value| bits | value as u32)
 }
 
-/// `CombatAnimTable::ReadRowColumns` (0x00A3AEF0): the values of a field's `columns` in the table's row `row`, read by the
-/// table's getter (its slot 10, `CALL EDX` at 0x00A3AF5D: `GetIntByRowId` 0x004ED0A0, which finds the row by its ID, so
-/// `Load`'s counter is a row ID, not a position). Every column is read, and the row reads only if all of them do (`AND` at
-/// 0x00A3AF5F; a field of no columns reads, with no values: the flag starts true, 0x00A3AEFB); a value is the getter's int
-/// kept as unsigned bits (0x00A3AF8D), a negative one too, in the columns' order.
+/// `CombatAnimTable::ReadRowColumns` (0x00A3AEF0): the values of a field's `columns` in the table's row `row`, read by
+/// the table's getter (its slot 10, `CALL EDX` at 0x00A3AF5D: `GetIntByRowId` 0x004ED0A0, which finds the row by its
+/// ID, so `Load`'s counter is a row ID, not a position). Every column is read, and the row reads only if all of them do
+/// (`AND` at 0x00A3AF5F; a field of no columns reads, with no values: the flag starts true, 0x00A3AEFB); a value is the
+/// getter's int kept as unsigned bits (0x00A3AF8D), a negative one too, in the columns' order.
 ///
 /// Left: the exe clears the value's slot before each call (0x00A3AF25) and appends it whatever the getter answers, so a
 /// column the getter fails adds a 0 while the function answers false; `Load` drops the row on that answer (0x00A3B3B7)
@@ -73,10 +75,11 @@ fn low_mask(bits: u32) -> u32 {
 }
 
 impl CombatAnimTable {
-    /// `CombatAnimTable::Load` (0x00A3B240) of `table`, its fields' `columns`: each column's width over every row from 0 up
-    /// to the row count ([`column_bits`], `ComputeColumnWidths` 0x00A3AE10 before the row loop), then the rows from 1 up to,
-    /// not including, the row count (the counter from 1, `JL` at 0x00A3B4D4), a row filed only where [`read_row_columns`]
-    /// reads all three fields (0x00A3B3A6, 0x00A3B3B5, 0x00A3B3B7). A table not found (`FindTable`) files nothing.
+    /// `CombatAnimTable::Load` (0x00A3B240) of `table`, its fields' `columns`: each column's width over every row from
+    /// 0 up to the row count ([`column_bits`], `ComputeColumnWidths` 0x00A3AE10 before the row loop), then the rows
+    /// from 1 up to, not including, the row count (the counter from 1, `JL` at 0x00A3B4D4), a row filed only where
+    /// [`read_row_columns`] reads all three fields (0x00A3B3A6, 0x00A3B3B5, 0x00A3B3B7). A table not found
+    /// (`FindTable`) files nothing.
     pub fn load(data: &dyn Data, table: i32, columns: Columns<'_>) -> Self {
         let widths = columns.map(|field| {
             field
@@ -92,8 +95,8 @@ impl CombatAnimTable {
         Self::filed(widths, rows)
     }
 
-    /// A table of these rows (row ID and each field's values) and no others, each column as wide as these rows' values need:
-    /// what [`Self::load`] makes of a table that holds them alone.
+    /// A table of these rows (row ID and each field's values) and no others, each column as wide as these rows' values
+    /// need: what [`Self::load`] makes of a table that holds them alone.
     pub fn of_rows(rows: &[(i32, [Vec<u32>; 3])]) -> Self {
         let widths = std::array::from_fn(|field| {
             let columns = rows.first().map_or(0, |(_, values)| values[field].len());
@@ -109,15 +112,16 @@ impl CombatAnimTable {
         Self::filed(widths, rows.iter().cloned())
     }
 
-    /// `Load`'s filing (0x00A3B240, from its row loop on): each row under its own packed key (the requirements' map, its rows
-    /// in the table's order), then, for every concrete key of the fields' widths (the third field outermost, the first
-    /// innermost, each counted from 0 while it is not above `(1 << bits) - 1` as an int), the rows of each requirement it
-    /// meets, the requirements walked in their keys' signed order (a `std::map<int, ..>`). A key meets a requirement read back
-    /// by `UnpackKey` (0x00A3A2E0) where
+    /// `Load`'s filing (0x00A3B240, from its row loop on): each row under its own packed key (the requirements' map,
+    /// its rows in the table's order), then, for every concrete key of the fields' widths (the third field outermost,
+    /// the first innermost, each counted from 0 while it is not above `(1 << bits) - 1` as an int), the rows of each
+    /// requirement it meets, the requirements walked in their keys' signed order (a `std::map<int, ..>`). A key meets a
+    /// requirement read back by `UnpackKey` (0x00A3A2E0) where
     /// - its first field holds all the requirement's bits (`(first & required) == required`, 0x00A3B5F4),
     /// - its second field is the requirement's exactly (0x00A3B5FB),
-    /// - each of its third field's columns (`SplitKey` 0x00A3AD20) shares a bit with the requirement's, the AND above 0 as an
-    ///   int (`TEST` / `JG` at 0x00A3B6AA), or equals it, or is set where the requirement's is 0 (0x00A3B6AA..0x00A3B726).
+    /// - each of its third field's columns (`SplitKey` 0x00A3AD20) shares a bit with the requirement's, the AND above 0
+    ///   as an int (`TEST` / `JG` at 0x00A3B6AA), or equals it, or is set where the requirement's is 0
+    ///   (0x00A3B6AA..0x00A3B726).
     fn filed(widths: [Vec<u32>; 3], rows: impl IntoIterator<Item = (i32, [Vec<u32>; 3])>) -> Self {
         let bits = std::array::from_fn(|field| widths[field].iter().fold(0u32, |sum, w| sum.wrapping_add(*w)));
         let mut table = Self {
@@ -161,8 +165,9 @@ impl CombatAnimTable {
         table
     }
 
-    /// `CombatAnimTable::PackBitList` (0x00A3A3B0) of field `field`: each value shifted by the field's bits left after its
-    /// column's width, ORed in unmasked (0x00A3A41D), the shifts x86's; an empty list is 0 (0x00A3A3CE..0x00A3A436).
+    /// `CombatAnimTable::PackBitList` (0x00A3A3B0) of field `field`: each value shifted by the field's bits left after
+    /// its column's width, ORed in unmasked (0x00A3A41D), the shifts x86's; an empty list is 0
+    /// (0x00A3A3CE..0x00A3A436).
     fn pack_bit_list(&self, field: usize, values: &[u32]) -> u32 {
         let mut bits = self.bits[field];
         let mut packed = 0u32;
@@ -173,15 +178,15 @@ impl CombatAnimTable {
         packed
     }
 
-    /// `CombatAnimTable::PackKey` (0x00A3A340): the first field above the second above the third (`first << (second's bits +
-    /// third's) | second << third's | third`), unmasked (the `OR`s at 0x00A3A357 and 0x00A3A359), so a value too wide for its
-    /// field runs into the field above; the shifts x86's (0x00A3A351, 0x00A3A355).
+    /// `CombatAnimTable::PackKey` (0x00A3A340): the first field above the second above the third (`first << (second's
+    /// bits + third's) | second << third's | third`), unmasked (the `OR`s at 0x00A3A357 and 0x00A3A359), so a value too
+    /// wide for its field runs into the field above; the shifts x86's (0x00A3A351, 0x00A3A355).
     fn pack_key(&self, first: u32, second: u32, third: u32) -> u32 {
         first.wrapping_shl(self.bits[1].wrapping_add(self.bits[2])) | second.wrapping_shl(self.bits[2]) | third
     }
 
-    /// `CombatAnimTable::UnpackKey` (0x00A3A2E0): the three fields of `key`, each shifted down as an int (`SAR`) and masked to
-    /// its own width (0x00A3A303, 0x00A3A31F).
+    /// `CombatAnimTable::UnpackKey` (0x00A3A2E0): the three fields of `key`, each shifted down as an int (`SAR`) and
+    /// masked to its own width (0x00A3A303, 0x00A3A31F).
     fn unpack_key(&self, key: u32) -> [u32; 3] {
         let down = |by: u32| (key as i32).wrapping_shr(by) as u32;
         [
@@ -191,8 +196,8 @@ impl CombatAnimTable {
         ]
     }
 
-    /// `CombatAnimTable::SplitKey` (0x00A3AD20): field `field`'s `value` split back into its columns' values, each shifted
-    /// down as an int and masked to its column's width.
+    /// `CombatAnimTable::SplitKey` (0x00A3AD20): field `field`'s `value` split back into its columns' values, each
+    /// shifted down as an int and masked to its column's width.
     fn split_key(&self, field: usize, value: u32) -> Vec<u32> {
         let mut bits = self.bits[field];
         self.widths[field]
@@ -204,8 +209,8 @@ impl CombatAnimTable {
             .collect()
     }
 
-    /// `CombatAnimTable::PackKeyFromLists` (0x00A3A440): each field's values packed by its own widths ([`Self::pack_bit_list`])
-    /// and the three packed into a key ([`Self::pack_key`]), the first list's the highest.
+    /// `CombatAnimTable::PackKeyFromLists` (0x00A3A440): each field's values packed by its own widths
+    /// ([`Self::pack_bit_list`]) and the three packed into a key ([`Self::pack_key`]), the first list's the highest.
     pub fn pack_key_from_lists(&self, lists: [&[u32]; 3]) -> u32 {
         let [first, second, third] = [0, 1, 2].map(|field| self.pack_bit_list(field, lists[field]));
         self.pack_key(first, second, third)
@@ -216,8 +221,9 @@ impl CombatAnimTable {
         self.rows_by_key.get(&key).map(Vec::as_slice).unwrap_or(&[])
     }
 
-    /// `CombatAnimTable::PickRandomRow` (0x00A3A4A0): of `key`'s rows, none answers 0 (0x00A3A505); one, that row with no draw
-    /// (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the `rand()` call); more, the row at `rand() % n` (`DIV ESI` 0x00A3A4D5).
+    /// `CombatAnimTable::PickRandomRow` (0x00A3A4A0): of `key`'s rows, none answers 0 (0x00A3A505); one, that row with
+    /// no draw (`CMP ESI,0x1 / JBE` at 0x00A3A4CC skips the `rand()` call); more, the row at `rand() % n` (`DIV ESI`
+    /// 0x00A3A4D5).
     pub fn pick_random_row(&self, key: i32, rand: &mut dyn FnMut() -> u32) -> i32 {
         match self.rows(key) {
             [] => 0,
@@ -227,18 +233,19 @@ impl CombatAnimTable {
     }
 }
 
-/// Table 102's columns as `CSCommandHandler::Initialize` (0x00747480) hands them to `Load`: the first field PiercingType
-/// (0x97F088C1), the second Position (0x0868DFA9), Appearance (0x052BEA01) and WeaponWield (0x1DE44006) in that order, the
-/// third Partsbased (0x79D3E5B1). `Commands::DeathblowStart` (0x00745E10) fills its three lists the same way round.
+/// Table 102's columns as `CSCommandHandler::Initialize` (0x00747480) hands them to `Load`: the first field
+/// PiercingType (0x97F088C1), the second Position (0x0868DFA9), Appearance (0x052BEA01) and WeaponWield (0x1DE44006) in
+/// that order, the third Partsbased (0x79D3E5B1). `Commands::DeathblowStart` (0x00745E10) fills its three lists the
+/// same way round.
 const DEATHBLOW_COLUMNS: Columns<'static> = [
     &["PiercingType"],
     &["Position", "Appearance", "WeaponWield"],
     &["Partsbased"],
 ];
 
-/// The command handler's deathblow table (`CSCommandHandler`'s `combatAnimTable`, loaded by `Initialize` 0x00747480 over
-/// table 102 with [`DEATHBLOW_COLUMNS`]), a resource of the rules' world: read at the first deathblow (the tables are the
-/// game's, the same at every read) and kept.
+/// The command handler's deathblow table (`CSCommandHandler`'s `combatAnimTable`, loaded by `Initialize` 0x00747480
+/// over table 102 with [`DEATHBLOW_COLUMNS`]), a resource of the rules' world: read at the first deathblow (the tables
+/// are the game's, the same at every read) and kept.
 #[derive(Clone, Debug, Default, bevy_ecs::resource::Resource)]
 pub struct DeathblowAnimTable(Option<CombatAnimTable>);
 
@@ -266,9 +273,10 @@ mod tests {
         (id, [vec![first], vec![second], Vec::new()])
     }
 
-    /// `Load` (0x00A3B240) files the rows once: a key's list is what it filed under that key, read back by `rows` with no
-    /// further reading of the table; the first field's bits are a subset (0x00A3B5F4), the second exact (0x00A3B5FB), and
-    /// the rows come in their own packed keys' order (the map walked in key order), the table's within one.
+    /// `Load` (0x00A3B240) files the rows once: a key's list is what it filed under that key, read back by `rows` with
+    /// no further reading of the table; the first field's bits are a subset (0x00A3B5F4), the second exact
+    /// (0x00A3B5FB), and the rows come in their own packed keys' order (the map walked in key order), the table's
+    /// within one.
     #[test]
     fn load_0x00a3b240_files_each_row_under_every_key_it_serves() {
         let t = CombatAnimTable::of_rows(&[
@@ -288,8 +296,8 @@ mod tests {
         assert!(t.rows(key(4, 1)).is_empty());
     }
 
-    /// The third field's columns are met where they share a bit (as an int above 0), are equal, or the key's is set where
-    /// the row's is 0 (0x00A3B6AA..0x00A3B726).
+    /// The third field's columns are met where they share a bit (as an int above 0), are equal, or the key's is set
+    /// where the row's is 0 (0x00A3B6AA..0x00A3B726).
     #[test]
     fn load_0x00a3b240_a_third_column_shares_a_bit_or_takes_a_row_of_0() {
         let row = |id: i32, third: u32| (id, [vec![1], vec![0], vec![third]]);
@@ -316,8 +324,8 @@ mod tests {
     }
 
     /// While a table is loaded, each column's width counts every row numbered from 0 up to the row count that has the
-    /// column, row 0 and a row whose other column is missing included: a result that fits the field so sized is looked up
-    /// as itself, one too wide for it runs into the hands' bits. [`GetColumnBitWidth` 0x00A3A260 through
+    /// column, row 0 and a row whose other column is missing included: a result that fits the field so sized is looked
+    /// up as itself, one too wide for it runs into the hands' bits. [`GetColumnBitWidth` 0x00A3A260 through
     /// `ComputeColumnWidths` 0x00A3AE10, before `Load`'s (0x00A3B240) row loop from 1; `PackKey` 0x00A3A340]
     #[test]
     fn load_0x00a3b240_sizes_a_column_by_row_0_and_half_read_rows_too() {
@@ -337,8 +345,8 @@ mod tests {
         }
     }
 
-    /// `Load` (0x00A3B240) reads by row ID, its counter from 1 below the row count: in a table of IDs 0, 2 and 5 it reads
-    /// IDs 1 (none) and 2, never 5.
+    /// `Load` (0x00A3B240) reads by row ID, its counter from 1 below the row count: in a table of IDs 0, 2 and 5 it
+    /// reads IDs 1 (none) and 2, never 5.
     #[test]
     fn load_0x00a3b240_reads_rows_by_id_below_the_count() {
         let data = cells(
@@ -365,8 +373,8 @@ mod tests {
         assert_eq!(t.pick_random_row(key(1), &mut || 5), 2);
     }
 
-    /// `ReadRowColumns` (0x00A3AEF0) reads every column, the row only where all read, the values in the columns' order and a
-    /// negative one as its bits; a field of no columns reads with none.
+    /// `ReadRowColumns` (0x00A3AEF0) reads every column, the row only where all read, the values in the columns' order
+    /// and a negative one as its bits; a field of no columns reads with none.
     #[test]
     fn read_row_columns_0x00a3aef0_reads_all_or_nothing() {
         let data = crate::test_support::TableRows::default()

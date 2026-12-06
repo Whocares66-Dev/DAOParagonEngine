@@ -2,16 +2,18 @@
 //!
 //! A sustained ability (a mage's shield, a warrior's stance) is on while its id is in the creature's modal list, in the
 //! order the modes were switched on. Only the scripts change the list: the upkeep effect's apply and removal call
-//! Engine_SetModalAbilityGUI, and a save's load switches its saved modes on again ([`set_modal_ability`](crate::game::combat::modal::set_modal_ability),
-//! `ForScript_Engine_SetModalAbilityGUI` 0x0071DA90, the list's one writer). A real change queues the mode's blend tree
-//! for the body (its play-animation command, [`queue_blend_tree`]) and tells the interface; a repeat changes nothing. No
-//! script event is raised either way.
+//! Engine_SetModalAbilityGUI, and a save's load switches its saved modes on again
+//! ([`set_modal_ability`](crate::game::combat::modal::set_modal_ability), `ForScript_Engine_SetModalAbilityGUI`
+//! 0x0071DA90, the list's one writer). A real change queues the mode's blend tree for the body (its play-animation
+//! command, [`queue_blend_tree`]) and tells the interface; a repeat changes nothing. No script event is raised either
+//! way.
 //!
 //! The engine never switches a mode off itself. It asks the creature's script, as a player's second use does
-//! ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off), `CCCreature::SwitchModalAbilityOff` 0x006B9970: EVENT_TYPE_COMMAND_PENDING run at
-//! once, int 0 the use-ability command type, int 1 the mode; the script's answer unlists it). It asks
-//! ([`check_modal_abilities`](crate::game::combat::modal::check_modal_abilities), `CheckModalAbilities` 0x0071DEE0), walking the list by index so that a mode a
-//! script unlists inside the walk lets the next one slide past:
+//! ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off), `CCCreature::SwitchModalAbilityOff` 0x006B9970:
+//! EVENT_TYPE_COMMAND_PENDING run at once, int 0 the use-ability command type, int 1 the mode; the script's answer
+//! unlists it). It asks ([`check_modal_abilities`](crate::game::combat::modal::check_modal_abilities),
+//! `CheckModalAbilities` 0x0071DEE0), walking the list by index so that a mode a script unlists inside the walk lets
+//! the next one slide past:
 //! - when a use of an ability is queued: the modes of its `Condition_Group` (`CCObject::QueueCommand` 0x0073CEF3);
 //! - when a move or an approach begins: the modes whose `AutoCancel` has bit 0 (0x007A8E06, 0x007A9B96, 0x007AA4AB,
 //!   0x007AA786, [`cancel_auto_modals`](crate::game::combat::modal::cancel_auto_modals));
@@ -38,37 +40,38 @@ pub const TYPE_SHAPECHANGE: i32 = 1004;
 /// script.ldf's `EFFECT_DURATION_TYPE_INSTANT`.
 const DURATION_INSTANT: i32 = 1;
 
-/// What an empty hand gives for bitm_base's `ModalabilityBlendTree`: the 1 `Engine_SetModalAbilityGUI` 0x0071DA90 stores
-/// in each hand's out before it reads a held item's row.
+/// What an empty hand gives for bitm_base's `ModalabilityBlendTree`: the 1 `Engine_SetModalAbilityGUI` 0x0071DA90
+/// stores in each hand's out before it reads a held item's row.
 const EMPTY_HAND_ALLOWS_TREE: i32 = 1;
 
-/// The play-animation rows a mode's blend tree is queued under (`Engine_SetModalAbilityGUI` 0x0071DA90: on at 0x0071DC6C, off at
-/// 0x0071DBFB), `modalenter` and `modalexit` in the animations table.
+/// The play-animation rows a mode's blend tree is queued under (`Engine_SetModalAbilityGUI` 0x0071DA90: on at
+/// 0x0071DC6C, off at 0x0071DBFB), `modalenter` and `modalexit` in the animations table.
 pub const ANIM_MODAL_ENTER: i32 = 0x88;
 pub const ANIM_MODAL_EXIT: i32 = 0x89; // 0x0071DBFB
 /// The kind (`ApplyAnimationTree`'s, the command's data int 1) of the off change (0x0071DC07).
 const TREE_KIND_OFF: i32 = crate::animation::trees::REMOVE;
 
 /// The index of the tree kind in a mode's play-animation command's ints: after the six `PlayingAnimation::new` reads
-/// ([`crate::game::commands::animation::COMMAND_INTS`]); the exe's data int 1 (`QueuePlayAnimation` 0x0073D150) is the seventh here.
+/// ([`crate::game::commands::animation::COMMAND_INTS`]); the exe's data int 1 (`QueuePlayAnimation` 0x0073D150) is the
+/// seventh here.
 pub const TREE_KIND_INT: usize = crate::game::commands::animation::COMMAND_INTS;
 
-/// A blend tree taken off a creature at once (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature under a
-/// command, 0x006B9970); the host applies it. A tree put on or off through the queue is the play-animation command of
-/// [`queue_blend_tree`].
+/// A blend tree taken off a creature at once (`ApplyAnimationTree(creature, 2, tree, 0)`, the switch-off of a creature
+/// under a command, 0x006B9970); the host applies it. A tree put on or off through the queue is the play-animation
+/// command of [`queue_blend_tree`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendTreeChange {
     /// abi_base's `BlendTree` of the ability.
     pub tree: String,
 }
 
-/// A mode's blend tree queued as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (type 14) of row
-/// 0x88 (on) or 0x89 (off) carrying the tree's name and the `ApplyAnimationTree` kind, at the front of the creature's queue and
-/// static (`QueuePlayAnimation` 0x0073D150 with front 1 and static 1, 0x0071DC81 and 0x0071DC16), with the add behaviour
-/// commands.gda gives its type for the on change (-1, 0x0071DC81) and none for the off (0). The kind is 2 for off (0x0071DC07)
-/// and `quiet == 0` for on (0x0071DC78: 1, the tree put first in the creature's list, for a script's call, 0, last, for a
-/// save load's). `PlayAnimationStart` (0x00744870) queues sub-action 37 for the row and then sub-action 5 (0x007A2110) for
-/// the tree, which the host applies when the animation is done.
+/// A mode's blend tree queued as `Engine_SetModalAbilityGUI` (0x0071DA90) queues it: a PlayAnimation command (type 14)
+/// of row 0x88 (on) or 0x89 (off) carrying the tree's name and the `ApplyAnimationTree` kind, at the front of the
+/// creature's queue and static (`QueuePlayAnimation` 0x0073D150 with front 1 and static 1, 0x0071DC81 and 0x0071DC16),
+/// with the add behaviour commands.gda gives its type for the on change (-1, 0x0071DC81) and none for the off (0). The
+/// kind is 2 for off (0x0071DC07) and `quiet == 0` for on (0x0071DC78: 1, the tree put first in the creature's list,
+/// for a script's call, 0, last, for a save load's). `PlayAnimationStart` (0x00744870) queues sub-action 37 for the row
+/// and then sub-action 5 (0x007A2110) for the tree, which the host applies when the animation is done.
 fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, quiet: bool) {
     let (row, kind, behaviour) = if on {
         (
@@ -96,10 +99,10 @@ fn queue_blend_tree(game: &mut Game<'_>, creature: u32, tree: String, on: bool, 
 }
 
 /// What the interface is told of a modal ability (`CCCreatureStats::SetAbilityGuiAttribute` 0x00719A40(ability, value):
-/// `CreatureAbilities::FindInstance(ability, 0)` and the instance's Status attribute (+0x68, vtable slot +0x54 is its Set)):
-/// 1 a mode switched on, 0 off. The quickbar's slot reads it as `...QuickSlots.<n>.Status`, 1 showing the slot's
-/// ActiveHighlight (DAOLib dev/GUI.md gui4a; AbilityIcon.as:131, 144-155). The record is the Status itself and is kept, not
-/// drained; the HUD reads it through [`CreatureData::ability_status`](crate::game::combat::CreatureData).
+/// `CreatureAbilities::FindInstance(ability, 0)` and the instance's Status attribute (+0x68, vtable slot +0x54 is its
+/// Set)): 1 a mode switched on, 0 off. The quickbar's slot reads it as `...QuickSlots.<n>.Status`, 1 showing the slot's
+/// ActiveHighlight (DAOLib dev/GUI.md gui4a; AbilityIcon.as:131, 144-155). The record is the Status itself and is kept,
+/// not drained; the HUD reads it through [`CreatureData::ability_status`](crate::game::combat::CreatureData).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AbilityGuiAttribute {
     pub ability: i32,
@@ -138,15 +141,16 @@ impl crate::game::combat::CreatureData {
     }
 }
 
-/// What [`is_mode_on`] answers for stats with no `CreatureAbilities` or no instance of the ability (`OR EAX, 0xFFFFFFFF` at
-/// 0x0071A1C5): neither on (1) nor off (0).
+/// What [`is_mode_on`] answers for stats with no `CreatureAbilities` or no instance of the ability (`OR EAX,
+/// 0xFFFFFFFF` at 0x0071A1C5): neither on (1) nor off (0).
 pub const MODE_NO_INSTANCE: i32 = -1;
 
 /// `CCCreatureStats::IsModeOn` (0x0071A1A0): the Status of the ability's instance (`Attribute<int>::Get` of its +0x68,
 /// [`CreatureData::ability_status`](crate::game::combat::CreatureData)), which `FindInstance(ability, 0)` (0x0062AF90,
 /// [`crate::game::combat::ability::find_instance`]) finds in the stats' `CreatureAbilities` (+0x1B4,
-/// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)); [`MODE_NO_INSTANCE`] without them or without the instance. The order
-/// (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1 (0x00711CD3).
+/// [`crate::interface::quickbar::has_party_data`](crate::gui::quickbar::has_party_data)); [`MODE_NO_INSTANCE`] without
+/// them or without the instance. The order (`PerformAbilityMessage` 0x00711B50) takes a mode as on where this is 1
+/// (0x00711CD3).
 pub fn is_mode_on(world: &World, data: &dyn Data, who: u32, ability: i32) -> i32 {
     if !quickbar::has_party_data(world, who) || !crate::game::combat::ability::find_instance(world, data, who, ability)
     {
@@ -196,11 +200,12 @@ fn blend_tree(tables: &dyn Data, ability: i32) -> Option<String> {
 /// `Engine_SetModalAbilityGUI` (0x0071DA90, `ForScript_Engine_SetModalAbilityGUI`; the creature's stats' owner is the
 /// creature, which must exist): a mode on is added to the stats' list unless it is there, off is taken out if it is
 /// there. Only a real change of the list asks for its blend tree (an on already on, an off already off, ask nothing),
-/// and only when the ability has one and [`held_items_allow_tree`](crate::game::combat::modal::held_items_allow_tree) says the hands allow it, off as on: sub-action
-/// 0x88 (on, its value `quiet == 0`: the command passes `quiet` 0, a save's load of its modal list 1, 0x0071DC47) or 0x89 (off). Then the interface is told of
-/// the ability (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
-/// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff` ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off)) is
-/// another path with no hand test.
+/// and only when the ability has one and [`held_items_allow_tree`](crate::game::combat::modal::held_items_allow_tree)
+/// says the hands allow it, off as on: sub-action 0x88 (on, its value `quiet == 0`: the command passes `quiet` 0, a
+/// save's load of its modal list 1, 0x0071DC47) or 0x89 (off). Then the interface is told of the ability
+/// (`SetAbilityGuiAttribute` 0x00719A40 with 1 on, 0 off, INT_MIN for no change), recorded in
+/// [`CreatureData::ability_gui`](crate::game::combat::CreatureData). `SwitchModalAbilityOff`
+/// ([`switch_modal_off`](crate::game::combat::modal::switch_modal_off)) is another path with no hand test.
 pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: bool, quiet: bool) {
     if game.world.creature(creature).is_none() {
         return;
@@ -220,10 +225,9 @@ pub fn set_modal_ability(game: &mut Game<'_>, creature: u32, ability: i32, on: b
     } else if changed {
         c.modal.retain(|&a| a != ability);
     }
-    // A call that changed nothing still tells the interface, with INT_MIN (the jumps at 0x0071DBBD and 0x0071DC2C past the
-    // tree to the call, 0x0071DAD2): SetAbilityGuiAttribute
-    // (0x00719A40) stores what it is given in the instance's Status (Attribute<int>::Set), so a repeat of
-    // the state it is in leaves INT_MIN there.
+    // A call that changed nothing still tells the interface, with INT_MIN (the jumps at 0x0071DBBD and 0x0071DC2C past
+    // the tree to the call, 0x0071DAD2): SetAbilityGuiAttribute (0x00719A40) stores what it is given in the instance's
+    // Status (Attribute<int>::Set), so a repeat of the state it is in leaves INT_MIN there.
     let value = if changed { i32::from(on) } else { i32::MIN };
     if !changed {
         c.set_ability_gui_attribute(has_party_data, found, ability, value); // CALL 0x0071DCA8
@@ -342,9 +346,9 @@ pub(crate) fn queued_ability_check(game: &mut Game<'_>, creature: u32, ability: 
     check_modal_abilities(game, creature, false, ability, false);
 }
 
-/// The host's player order queued as `queue_player_command` does, with QueueCommand's modal check run at once inside the
-/// queueing (0x0073CEF3), where the exe runs it: a mode of the ability's condition group is off, its DEACTIVATE event
-/// delivered, before the call returns. False where there is no such object; the scripts' log with it.
+/// The host's player order queued as `queue_player_command` does, with QueueCommand's modal check run at once inside
+/// the queueing (0x0073CEF3), where the exe runs it: a mode of the ability's condition group is off, its DEACTIVATE
+/// event delivered, before the call returns. False where there is no such object; the scripts' log with it.
 pub fn queue_player_command_now(
     world: &mut World,
     scripts: &mut dyn crate::scripting::events::Scripts,

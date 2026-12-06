@@ -1,20 +1,21 @@
 //! A creature's threat table: whom it hates in a fight, and how much.
 //!
-//! The scripts decide who is hated: a blow, a spell or a taunt adds to an enemy's threat, and the AI attacks the enemy at
-//! the head of the table. The engine adds two things of its own: hatred cools with time, and an enemy close by is hated
-//! more. The table is the creature's (`CCCombatData`'s vector at +0xC, entries of 12 bytes); a save holds none of it.
+//! The scripts decide who is hated: a blow, a spell or a taunt adds to an enemy's threat, and the AI attacks the enemy
+//! at the head of the table. The engine adds two things of its own: hatred cools with time, and an enemy close by is
+//! hated more. The table is the creature's (`CCCombatData`'s vector at +0xC, entries of 12 bytes); a save holds none of
+//! it.
 //!
-//! An entry is an enemy's id, its threat (the scripts', never below 0) and its proximity (the engine's, rewritten at each
-//! update). What every reader and the order see is the two added: [`ThreatEntry::hatred`].
+//! An entry is an enemy's id, its threat (the scripts', never below 0) and its proximity (the engine's, rewritten at
+//! each update). What every reader and the order see is the two added: [`ThreatEntry::hatred`].
 //!
 //! What happens, in order:
 //! 1. a script changes an enemy's threat ([`ThreatTable::change`], `UpdateThreatTable` 0x00741D80): a listed enemy's
 //!    threat moves by the change; a new enemy is listed, but a table of five takes a sixth only when its change is at
 //!    least the fifth's hatred, and a table of six loses one at once; the table is sorted;
 //! 2. at each update of a creature in combat ([`threat_update`], `CCCreature::UpdateThreatTable` 0x006AB620 and
-//!    `ThreatTable::UpdateAndSort` 0x00741AC0) every threat moves by the creature's decrease rate (property 40, negative)
-//!    times the update's seconds, floored at 0, every proximity is worked out again from where the enemy stands, and the
-//!    table is sorted;
+//!    `ThreatTable::UpdateAndSort` 0x00741AC0) every threat moves by the creature's decrease rate (property 40,
+//!    negative) times the update's seconds, floored at 0, every proximity is worked out again from where the enemy
+//!    stands, and the table is sorted;
 //! 3. the scripts read it: the size, the enemy and the hatred at an index (0 the most hated), the hatred of an enemy
 //!    (`ScriptBackend::ForScript_GetThreatEnemy` 0x00740CC0, `GetThreatValueByIndex` 0x00740D10,
 //!    `GetThreatValueByObjectID` 0x00740FA0);
@@ -33,8 +34,8 @@ use crate::world::properties::TOTAL;
 /// `PROPERTY_SIMPLE_THREAT_DECREASE_RATE`: the threat every entry gains each second, negative (-0.5 by the scripts'
 /// `AS_SetCommonStats`); the property's total, its modifier counted (`UpdateThreatTable` 0x006AB679).
 const THREAT_DECREASE_RATE: i32 = 40;
-/// `ThreatTable::s_proximityRange` (the float at 0x00C0CA70, read at 0x00741C1E): the flat distance inside which an enemy
-/// is hated for being close.
+/// `ThreatTable::s_proximityRange` (the float at 0x00C0CA70, read at 0x00741C1E): the flat distance inside which an
+/// enemy is hated for being close.
 const PROXIMITY_RANGE: f32 = 60.0;
 /// `ThreatTable::s_proximityMax` (the float at 0x00C0CA6C, `FMUL` at 0x00741C33): what an enemy at no distance adds.
 const PROXIMITY_BONUS: f32 = 100.0;
@@ -98,8 +99,8 @@ impl ThreatTable {
     /// The cap is the exe's, one past what it means: a table of five takes a newcomer only when its change is at least
     /// the fifth's hatred (refused, the table is left unsorted), so the table reaches six; from six the entry at index
     /// count - 1, of the count before the change, is erased after the sort (`ThreatTable::RemoveAt` 0x00741840): the
-    /// last-ranked where a listed enemy's threat changed, but the second-to-last where a newcomer made the table seven (no
-    /// test of the fifth's hatred stops it at six), so the last-ranked of seven stays and the table keeps six.
+    /// last-ranked where a listed enemy's threat changed, but the second-to-last where a newcomer made the table seven
+    /// (no test of the fifth's hatred stops it at six), so the last-ranked of seven stays and the table keeps six.
     pub fn change(&mut self, enemy: u32, change: f32) {
         let before = self.entries.len();
         match self.find(enemy) {
@@ -150,8 +151,9 @@ impl ThreatTable {
         self.entries.iter().rposition(|e| e.enemy == enemy)
     }
 
-    /// Most hated first (`ThreatTable::Sort` 0x00741A60: 0x00741920 to MSVC's `std::sort`, which below 33 entries is the insertion sort 0x00741610 alone):
-    /// an entry moves ahead of another only when its hatred is strictly greater, so equal entries keep their order.
+    /// Most hated first (`ThreatTable::Sort` 0x00741A60: 0x00741920 to MSVC's `std::sort`, which below 33 entries is
+    /// the insertion sort 0x00741610 alone): an entry moves ahead of another only when its hatred is strictly greater,
+    /// so equal entries keep their order.
     fn sort(&mut self) {
         self.entries.sort_by(|a, b| b.hatred().total_cmp(&a.hatred()));
     }
@@ -184,8 +186,8 @@ fn floor_at_zero(v: f32) -> f32 {
 }
 
 /// A creature's threat table at its update (`CCCreature::UpdateThreatTable` 0x006AB620, called at 0x006BE7EE in the
-/// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the one
-/// test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
+/// update's statue block, which the creature's turn decides): only while its combat state is not 0, dead or alive (the
+/// one test, 0x006AB62C); the update's milliseconds are the creature's own timer's once the pass has given it its time.
 pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     through_functions(game, |f| {
         crate::world::properties::read_property_tables(f.game.world, f.game.tables())
@@ -202,8 +204,8 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     // The seconds (`secs_of_ms`, 0x006AB6A3) times the rate, a float (0x006AB6BB-0x006AB6BF).
     let by = ai_slice::secs_of_ms(ms) * properties.value(THREAT_DECREASE_RATE, TOTAL);
     let at = place.position;
-    // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object has,
-    // gets 0.
+    // Only a creature (`GetCreatureById` at 0x00741B7E) is hated for being close; anything else, and an id no object
+    // has, gets 0.
     let proximities: Vec<f32> = c
         .combat
         .threat()
@@ -221,10 +223,11 @@ pub fn threat_update(game: &mut Game<'_>, id: u32, ms: f32) {
     }
 }
 
-/// How much an enemy at `enemy` is hated for being close to a creature at `at` (0x00741B90-0x00741C39): the flat distance
-/// (z takes no part, `FLDZ` squared at 0x00741BA7); under the range, (range - d) / range of the bonus, falling in a line
-/// from the whole bonus at no distance; at the range or beyond, and for a NaN distance, 0. The exe's floor of the term at
-/// 0 (0x00741C73) and its second root where the first is not below 0 change nothing a root under the range can give.
+/// How much an enemy at `enemy` is hated for being close to a creature at `at` (0x00741B90-0x00741C39): the flat
+/// distance (z takes no part, `FLDZ` squared at 0x00741BA7); under the range, (range - d) / range of the bonus, falling
+/// in a line from the whole bonus at no distance; at the range or beyond, and for a NaN distance, 0. The exe's floor of
+/// the term at 0 (0x00741C73) and its second root where the first is not below 0 change nothing a root under the range
+/// can give.
 fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
     let (dx, dy) = (at.x - enemy.x, at.y - enemy.y);
     let d = (dx * dx + dy * dy).sqrt();
@@ -235,8 +238,8 @@ fn proximity(at: crate::math::Vec3, enemy: crate::math::Vec3) -> f32 {
     }
 }
 
-/// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of the
-/// whole loop ([`crate::world_update`]).
+/// Every creature's threat in the pass's order so far, then the rest by id: what a test of the threat runs in place of
+/// the whole loop ([`crate::world_update`]).
 #[cfg(test)]
 pub(crate) fn decay_threat(f: &mut crate::scripting::commands::Functions<'_>, ms: f32) {
     for id in f.game.world.update_order() {
