@@ -757,16 +757,10 @@ fn adopting_the_alternate_makes_it_the_primary() {
 /// 0x007A23A0: 0x007A23AA]
 #[test]
 fn freeing_the_alternate_takes_it_out_of_use() {
+    let state = |s: &mut PathSlots<Vec<i32>>| (s.has_alternate_path(), s.primary().clone(), s.current().clone());
     let mut slots = PathSlots::new(vec![1, 2]);
     slots.free_alternate();
-    assert_eq!(
-        (
-            slots.has_alternate_path(),
-            slots.primary().clone(),
-            slots.current().clone()
-        ),
-        (false, vec![1, 2], vec![1, 2])
-    );
+    assert_eq!(state(&mut slots), (false, vec![1, 2], vec![1, 2]));
     slots.create_alternate_path();
     slots.current().push(3);
     assert!(
@@ -776,14 +770,7 @@ fn freeing_the_alternate_takes_it_out_of_use() {
     assert_eq!(slots.current(), &vec![3]);
     slots.free_alternate();
     slots.free_alternate();
-    assert_eq!(
-        (
-            slots.has_alternate_path(),
-            slots.primary().clone(),
-            slots.current().clone()
-        ),
-        (false, vec![1, 2], vec![1, 2])
-    );
+    assert_eq!(state(&mut slots), (false, vec![1, 2], vec![1, 2]));
 }
 
 /// A walker halfway along a three-point path whose search has answered 1 over an open grid.

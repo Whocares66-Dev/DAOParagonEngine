@@ -181,6 +181,14 @@ fn walker_world() -> (World, u32) {
     (w, a)
 }
 
+/// The ids [`near`] answers for `walker`, `view` its room test.
+fn near_ids(w: &mut World, walker: u32, view: &dyn Fn(&World, u32, u32) -> bool) -> Vec<u32> {
+    on_game(w, None, |f| near(f.game.world, f.game.tables(), walker, view))
+        .iter()
+        .map(|n| n.id)
+        .collect()
+}
+
 /// When the creatures near a walker are asked, the in-the-way handler shall immediately answer those its room sees
 /// within its personal space + 1 m in 3-D, inclusive, but itself and the spawned dead. [CCArea::ObjectsNearCreature
 /// 0x0073F0E0: 0x0073F156, CREATURE_SPAWN_DEAD of 1 or more at 0x0073F1E1, 0x0073F1FC, the reach 0x0073F2D7]
@@ -213,30 +221,17 @@ fn the_creatures_near_a_walker_are_those_its_room_sees_within_its_reach() {
             ints.insert(crate::game::effects::death::SPAWN_DEAD.into(), v);
         }
         rebuild_trees(&mut w);
-        let ids: Vec<u32> = on_game(&mut w, None, |f| {
-            near(f.game.world, f.game.tables(), a, &|_, _, o| !(case.hidden && o == b))
-        })
-        .iter()
-        .map(|n| n.id)
-        .collect();
+        let ids = near_ids(&mut w, a, &|_, _, o| !(case.hidden && o == b));
         let want: Vec<u32> = if case.near { vec![b] } else { Vec::new() };
         assert_eq!(ids, want, "{}", case.name);
     }
     let (mut w, a) = walker_world();
     rebuild_trees(&mut w);
-    assert!(
-        on_game(&mut w, None, |f| near(f.game.world, f.game.tables(), a, &|_, _, _| {
-            true
-        }))
-        .is_empty(),
-        "never itself"
-    );
+    assert!(near_ids(&mut w, a, &|_, _, _| true).is_empty(), "never itself");
     let _b = creature(&mut w, Vec3::new(0.0, 0.5, 0.0));
     rebuild_trees(&mut w);
     assert!(
-        on_game(&mut w, None, |f| near(f.game.world, f.game.tables(), a, &|_, s, o| s
-            != o))
-        .is_empty(),
+        near_ids(&mut w, a, &|_, s, o| s != o).is_empty(),
         "a walker in no room has no one near"
     );
 }
