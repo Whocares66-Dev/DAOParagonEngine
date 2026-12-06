@@ -19,7 +19,7 @@
 //!    [`LightManager::end_cut`]).
 
 use super::LightId;
-use super::choice::{Candidate, LightGroup, Pace, ranked};
+use super::choice::{Candidate, LightGroup, Pace};
 use super::flicker::{Wave, WaveSeed};
 use super::node::{Body, Domain, LightKind, RoomLights, SceneLight};
 use super::state::{LightState, SunRegister};
@@ -329,8 +329,16 @@ impl LightManager {
             .collect()
     }
 
-    /// One group's choice from one list (`ChooseFor` 0x00463E40).
-    fn choose(&self, group: &mut LightGroup, kind: ListKind, body: &Body, subset: Subset<'_>, pace: Pace, dt: f32) {
+    /// One group's choice from one list (`ChooseFor` 0x00463E40); the list's lights as it ranked them.
+    fn choose(
+        &self,
+        group: &mut LightGroup,
+        kind: ListKind,
+        body: &Body,
+        subset: Subset<'_>,
+        pace: Pace,
+        dt: f32,
+    ) -> Vec<Candidate> {
         let candidates = self.candidates(kind, body, subset);
         group.choose(
             &candidates,
@@ -338,7 +346,7 @@ impl LightManager {
             pace,
             |id| self.lights.contains_key(&id),
             dt,
-        );
+        )
     }
 
     /// A group's fades run on with no choice (`LightList::AdvanceGroupFades` 0x00461F20).
@@ -378,23 +386,23 @@ impl LightManager {
         let subset = self.subset_of(subset);
         self.set_sun_of(state, subset, self.sun.figure_colour, at_once, dt);
         self.choose(&mut state.dynamic, ListKind::FigureDynamic, body, None, pace, dt);
-        self.choose(&mut state.statics, ListKind::FigureStatic, body, subset, pace, dt);
+        let statics = self.choose(&mut state.statics, ListKind::FigureStatic, body, subset, pace, dt);
         self.choose(&mut state.probe, ListKind::Probes, body, None, pace, dt);
-        if let Some(sun) = self.low_detail_sun(body, subset) {
+        if let Some(sun) = self.low_detail_sun(body, &statics) {
             state.sun = sun;
         }
         state.seen_lights = self.lights_stamp;
         state.seen_layout = self.layout_stamp;
     }
 
-    /// The low-detail sun of [`Self::choose_for_figure`] (0x0046471D to 0x004648BD), if this frame has one.
-    fn low_detail_sun(&self, body: &Body, subset: Subset<'_>) -> Option<SunRegister> {
+    /// The low-detail sun of [`Self::choose_for_figure`] (0x0046471D to 0x004648BD), if this frame has one: from the
+    /// figure static lights as their choice just ranked them (`figureStatic.references.At(1)`).
+    fn low_detail_sun(&self, body: &Body, statics: &[Candidate]) -> Option<SunRegister> {
         let [r, g, b, _] = self.sun.figure_colour;
-        if self.detail != 0 || self.list(ListKind::FigureStatic).len() < 2 || [r, g, b] != [0.0; 3] {
+        if self.detail != 0 || statics.len() < 2 || [r, g, b] != [0.0; 3] {
             return None;
         }
-        let second = ranked(&self.candidates(ListKind::FigureStatic, body, subset))[1].light;
-        let light = self.lights.get(&second)?;
+        let light = self.lights.get(&statics[1].light)?;
         let way = body.centre - light.place;
         let apart = [way.x, way.y, way.z].iter().any(|c| c.abs() > LOW_DETAIL_SUN_APART);
         let [r, g, b, _] = light.colour();

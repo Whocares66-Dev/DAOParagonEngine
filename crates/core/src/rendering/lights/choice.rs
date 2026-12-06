@@ -151,7 +151,8 @@ impl LightGroup {
 
     /// `LightList::ChooseFor` (0x00463E40): the group refilled from `candidates` (every light of its list, scored for the
     /// body, in the list's order) up to `capacity`, as the module's head says. `alive` tells which lights are still in
-    /// the scene; `dt` is the frame's time.
+    /// the scene; `dt` is the frame's time. Answers the candidates as the choice ranked them, the list's order the exe's
+    /// sort leaves (`ChooseForMoving`'s low-detail sun reads it).
     pub fn choose(
         &mut self,
         candidates: &[Candidate],
@@ -159,10 +160,10 @@ impl LightGroup {
         pace: Pace,
         alive: impl Fn(LightId) -> bool,
         dt: f32,
-    ) {
+    ) -> Vec<Candidate> {
         if candidates.is_empty() {
             self.slots.clear();
-            return;
+            return Vec::new();
         }
         let ranked = ranked(candidates);
         let places = ranked.iter().filter(|c| c.score > 0.0).count().min(capacity);
@@ -207,6 +208,7 @@ impl LightGroup {
             (Some(a), Some(b)) => order(&a, &b),
             _ => std::cmp::Ordering::Equal,
         });
+        ranked
     }
 }
 
