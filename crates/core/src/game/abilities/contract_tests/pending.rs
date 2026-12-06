@@ -8,11 +8,12 @@ use crate::game::combat::ability::{
     ABILITY_CAST_START, ABILITY_CORE, NOT_A_CREATURE, PROJECTILE_LAUNCHED, RESULT_SUCCESS, ability_pending,
     cast_impact, cast_start, projectile_launched,
 };
-use crate::game::combat::attack::{COMMAND_PENDING, FAILED};
+use crate::game::combat::attack::FAILED;
 use crate::game::commands::{COMMAND_COMPLETE, USE_ABILITY};
 use crate::scripting::commands::names::{
     GET_CURRENT_EVENT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, SET_LOCAL_INT, SET_LOCAL_OBJECT,
 };
+use crate::scripting::event_types::command_pending;
 use crate::scripting::events::EventData;
 
 /// m2da_base's numbers of the tables read (the scripts' `TABLE_*`; DAOLib dev/gda_tables.csv):
@@ -145,7 +146,7 @@ fn the_pending_step_runs_command_pending_on_the_casters_script() {
         };
         assert_eq!(
             (event.kind, event.creator, event.target),
-            (COMMAND_PENDING, caster, caster),
+            (command_pending::KIND, caster, caster),
             "{what:?}"
         );
         assert_eq!(event.data.ints()[..2], [USE_ABILITY, ability], "{what:?}");

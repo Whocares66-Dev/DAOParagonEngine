@@ -7,6 +7,7 @@ use crate::game::combat::attack::attack_record::Hand;
 use crate::game::combat::projectile::{Flying, LONGEST_FLIGHT, RESULT_BLOCKED, Struck};
 use crate::game::combat::projectile_manager::pick_target_hook;
 use crate::game::effects::projectiles::{Arrived, Projectile, ProjectileHost};
+use crate::scripting::event_types::attack_impact;
 use crate::scripting::event_types::attack_impact::{AT, HEADING, RESULT};
 use crate::scripting::events::EventData;
 use crate::scripting::value::OBJECT_INVALID;
@@ -112,7 +113,7 @@ fn frame(w: &mut World, level: &mut Level, to: u32) -> Vec<EventData> {
     );
     w.take_due_for_test()
         .into_iter()
-        .filter(|(at, e)| *at == to && e.kind == ATTACK_IMPACT)
+        .filter(|(at, e)| *at == to && e.kind == attack_impact::KIND)
         .map(|(_, e)| e)
         .collect()
 }

@@ -10,6 +10,7 @@ use crate::game::combat::attack::swing::{
 };
 use crate::game::combat::attack::tests_support::{fight as scripted, impact_effect, pending};
 use crate::scripting::event_types::attack_impact;
+use crate::scripting::event_types::{attack_impact, command_pending};
 
 /// The main hand's and the off hand's results and damage effects in [`both_hands`].
 const MAIN: (i32, i32) = (1, 3);
@@ -35,7 +36,7 @@ fn impact_event(world: &mut World, attacker: u32, text: &str) -> Vec<(u32, i32, 
     on_anim_event_attack_impact(&mut f.game, attacker, text);
     std::iter::from_fn(|| world.next_given_to())
         .map(|(_, q)| q.event)
-        .filter(|e| e.kind == ATTACK_IMPACT)
+        .filter(|e| e.kind == attack_impact::KIND)
         .map(|e| {
             (
                 e.target,
@@ -112,7 +113,7 @@ fn set_attack_result_writes_the_hands_records_and_keeps_their_effects() {
     w.end_shared_creature(a, &done, SUCCESSFUL);
     let mut f = crate::scripting::delivery::functions(&mut w);
     f.game.scripts = Some(&mut scripts);
-    let mut e = EventData::new(COMMAND_PENDING);
+    let mut e = EventData::new(command_pending::KIND);
     e.data.set_objects(vec![a, t]);
     let _ = f.run_on_object(a, e);
     assert_eq!(w.creature_data(a).attack.hands, [Hand::RESET; 2]);
@@ -138,7 +139,7 @@ fn the_clips_impact_event_queues_attack_impact_from_the_main_hands_record() {
     assert_eq!((*to, e.creator, e.target), (a, a, t));
     assert_eq!(e.data.objects(), [a, t]);
     assert_eq!(e.data.ints(), [HIT, record.effect]);
-    assert_eq!(s.ran(a, ATTACK_IMPACT), 0, "queued, not run");
+    assert_eq!(s.ran(a, attack_impact::KIND), 0, "queued, not run");
 }
 
 /// When a clip's attack-impact event is named with "Left" anywhere, case matched, the attack command shall immediately
@@ -317,7 +318,7 @@ fn a_commands_end_resets_the_records_and_the_times() {
     let mut ops = set_results(HIT, HIT);
     ops.extend(set_duration(DURATION));
     ops.extend(command_result(1));
-    s.listen(a, on(COMMAND_PENDING, ops));
+    s.listen(a, on(command_pending::KIND, ops));
     attack(&mut s, a, t, 0);
     until_swing(&mut s, a);
     assert_eq!(hands(&s, a).map(|h| h.result), [HIT, HIT]);

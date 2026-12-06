@@ -2,9 +2,10 @@
 //! weapon and of the struck creature's chest item, and how an item gets its on-hit property.
 
 use super::*;
+use crate::game::combat::attack::RESULT_MISS;
 use crate::game::combat::attack::attack_record::{Hand, Swing};
-use crate::game::combat::attack::{ATTACK_IMPACT, RESULT_MISS};
 use crate::game::items::{ItemData, NO_ON_HIT_PROPERTY, SLOT_BITE, SLOT_RANGEDAMMO};
+use crate::scripting::event_types::attack_impact;
 use crate::scripting::event_types::item_onhit::KIND as EVENT_ITEM_ONHIT;
 use crate::scripting::events::EventData;
 
@@ -90,7 +91,7 @@ fn a_blow_without_a_result_raises_nothing_and_a_miss_only_the_impact() {
             .collect();
         let want: &[i32] = match raised {
             Raised::Nothing => &[],
-            Raised::ImpactOnly => &[ATTACK_IMPACT],
+            Raised::ImpactOnly => &[attack_impact::KIND],
         };
         assert_eq!(kinds, want, "{case}");
     }
@@ -105,7 +106,7 @@ fn a_landed_blow_queues_attack_impact_to_the_attacker() {
     let (c, d, _, _) = blow_scene(&mut g);
     g.w.clock_mut().now = 2.0;
     let events = struck(&mut g, c, d, &one_blow(HIT, d, MAIN_SWING));
-    let impacts: Vec<&(u32, EventData)> = events.iter().filter(|(_, e)| e.kind == ATTACK_IMPACT).collect();
+    let impacts: Vec<&(u32, EventData)> = events.iter().filter(|(_, e)| e.kind == attack_impact::KIND).collect();
     let [(to, e)] = impacts[..] else {
         panic!("{events:?}");
     };

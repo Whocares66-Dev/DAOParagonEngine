@@ -8,7 +8,7 @@ pub(crate) use crate::game::combat::attack::attack_record::Hand;
 pub(crate) use crate::game::combat::attack::reach::MELEE_REACH;
 pub(crate) use crate::game::combat::attack::swing::FLAG_SWING_DISABLED;
 pub(crate) use crate::game::combat::attack::tests_support::{KIT, armed, command_result, impact};
-pub(crate) use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING, FAILED, RESULT_DEATHBLOW, RESULT_MISS};
+pub(crate) use crate::game::combat::attack::{FAILED, RESULT_DEATHBLOW, RESULT_MISS};
 pub(crate) use crate::game::combat::melee_ring::{
     RingFit, RingWalls, Walls, built_ring_centre, claimants, creatures_in_ring, melee_ring_place, melee_ring_spot,
     nearest_usable_ring, refresh_melee_ring,
@@ -26,6 +26,7 @@ pub(crate) use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TARGET, GET_EVENT_TYPE, IS_IN_AOE, PRINT_INTEGER,
     PRINT_OBJECT, SET_ATTACK_DURATION, SET_ATTACK_RESULT,
 };
+pub(crate) use crate::scripting::event_types::{attack_impact, command_pending};
 pub(crate) use crate::scripting::events::{EventData, Scripts};
 pub(crate) use crate::scripting::machine::{Machine, Op, Script};
 pub(crate) use crate::scripting::value::OBJECT_INVALID;
@@ -180,7 +181,7 @@ pub(crate) fn set_duration(seconds: f32) -> Vec<Op> {
 pub(crate) fn answers(s: &mut Stage, attacker: u32, main: i32, off: i32) {
     let mut ops = set_results(main, off);
     ops.extend(command_result(1));
-    s.listen(attacker, on(COMMAND_PENDING, ops));
+    s.listen(attacker, on(command_pending::KIND, ops));
 }
 
 /// Frames until the attacker's swing clip has begun: the seconds at which it began.
@@ -217,7 +218,7 @@ pub(crate) fn until_ended(s: &mut Stage, attacker: u32) -> f32 {
 /// The ATTACK_IMPACT events queued, taken off the queue: to whom, and the event.
 pub(crate) fn impacts(s: &mut Stage) -> Vec<(u32, EventData)> {
     let mut events = s.queued();
-    events.retain(|(_, e)| e.kind == ATTACK_IMPACT);
+    events.retain(|(_, e)| e.kind == attack_impact::KIND);
     events
 }
 

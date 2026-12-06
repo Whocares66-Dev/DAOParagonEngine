@@ -1,18 +1,18 @@
 //! The flow of an attack: from the player's order to the blow, the foe's death and the marker of the loot in its bag.
 
 use super::*;
-use crate::game::combat::attack::{ATTACK_IMPACT, COMMAND_PENDING};
 use crate::game::commands::PLAYER_COMMAND_ADDED;
 use crate::gui::explore_actions::ORDER_RECEIVED;
 use crate::scripting::event_types::death::KIND as DEATH;
+use crate::scripting::event_types::{attack_impact, command_pending};
 use crate::test_support::trace::Trace;
 
 /// The events of the flow: the hero's order, its swing's pending and its blow; the foe's death.
 const EVENTS: [(Who, i32); 5] = [
     (Who::Hero, PLAYER_COMMAND_ADDED),
     (Who::Hero, ORDER_RECEIVED),
-    (Who::Hero, COMMAND_PENDING),
-    (Who::Hero, ATTACK_IMPACT),
+    (Who::Hero, command_pending::KIND),
+    (Who::Hero, attack_impact::KIND),
     (Who::Foe, DEATH),
 ];
 /// The facts of the flow.
@@ -49,9 +49,9 @@ fn an_attack_order_strikes_kills_and_leaves_the_foes_loot_marked() {
     );
     let added = Seen::Heard(Who::Hero, PLAYER_COMMAND_ADDED);
     let told = Seen::Heard(Who::Hero, ORDER_RECEIVED);
-    let pending = Seen::Heard(Who::Hero, COMMAND_PENDING);
+    let pending = Seen::Heard(Who::Hero, command_pending::KIND);
     let swung = Seen::Is(Fact::Swung);
-    let blow = Seen::Heard(Who::Hero, ATTACK_IMPACT);
+    let blow = Seen::Heard(Who::Hero, attack_impact::KIND);
     let dead = Seen::Is(Fact::FoeDead);
     let death = Seen::Heard(Who::Foe, DEATH);
     let bag = Seen::Is(Fact::BodyBag);

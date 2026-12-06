@@ -286,7 +286,7 @@ fn an_engine_raise_is_queued_and_waits_for_a_held_world() {
             while w.next_due().is_some() {}
             let hit = Hand { result: 1, target, effect: -1 };
             crate::game::combat::attack::swing::attack_impact(w, attacker, target, &Swing { hands: [hit, Hand::RESET], left: false });
-            vec![(attacker, crate::game::combat::attack::ATTACK_IMPACT)]
+            vec![(attacker, crate::scripting::event_types::attack_impact::KIND)]
         } },
         Row { case: "the screens' events to the module", raise: |w| {
             let (module, hero) = (w.module(), w.hero());

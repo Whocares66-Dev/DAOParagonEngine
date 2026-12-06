@@ -250,10 +250,10 @@ pub(super) fn scene(role: Role) -> Scene {
             scene.stage.show(hero);
             let mut attacker = heard();
             attacker.extend(on(
-                crate::game::combat::attack::COMMAND_PENDING,
+                crate::scripting::event_types::command_pending::KIND,
                 [hit_with_both_hands(), command_result(1)].concat(),
             ));
-            attacker.extend(on(crate::game::combat::attack::ATTACK_IMPACT, kill(foe)));
+            attacker.extend(on(crate::scripting::event_types::attack_impact::KIND, kill(foe)));
             scene.stage.listen(hero, attacker);
             let mut victim = heard();
             victim.extend(on(crate::scripting::event_types::death::KIND, spawn_own_bag()));

@@ -7,6 +7,7 @@ use crate::game::combat::attack::tests_support::{
     command_result as result_is, fight as scripted, pending, pending_ran, shot, turn, turn_scene,
 };
 use crate::game::combat::combat_data::WeaponStyle;
+use crate::scripting::event_types::command_pending;
 
 /// The attack command's type, as COMMAND_PENDING of an attack's turn gives it in int 0.
 const ATTACK_TYPE: i32 = ATTACK;
@@ -34,7 +35,7 @@ fn a_swings_command_pending_runs_before_its_clip_begins() {
     answers(&mut s, a, HIT, 0);
     attack(&mut s, a, t, 0);
     for _ in 0..MOST_FRAMES {
-        let before = s.ran(a, COMMAND_PENDING);
+        let before = s.ran(a, command_pending::KIND);
         s.frame(FRAME_MS);
         if !s.fighters[&a].played.is_empty() {
             assert_eq!(before, 0, "the event and the clip's start are of one step");
@@ -42,7 +43,7 @@ fn a_swings_command_pending_runs_before_its_clip_begins() {
         }
     }
     assert_eq!(s.fighters[&a].played, [ATTACK_SWING]);
-    assert_eq!(s.ran(a, COMMAND_PENDING), 1);
+    assert_eq!(s.ran(a, command_pending::KIND), 1);
 }
 
 /// When a swing or a shot signals its pending, the attack command shall immediately run COMMAND_PENDING on the
@@ -72,14 +73,19 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
         };
         assert_eq!(
             recorded(&w, a),
-            (Some(COMMAND_PENDING), Some(1), Some(1), [Some(a), Some(a), Some(t)]),
+            (
+                Some(command_pending::KIND),
+                Some(1),
+                Some(1),
+                [Some(a), Some(a), Some(t)]
+            ),
             "ranged {ranged}"
         );
         let l = &w.script_state(a).unwrap().locals;
         assert_eq!(l.objects.get("target"), Some(&a), "ranged {ranged}: the event's target");
         assert!(!pending_ran(&w, t), "ranged {ranged}: the target's script is not run");
         let queued: Vec<i32> = w.take_due_for_test().into_iter().map(|(_, e)| e.kind).collect();
-        assert!(!queued.contains(&COMMAND_PENDING), "ranged {ranged}: {queued:?}");
+        assert!(!queued.contains(&command_pending::KIND), "ranged {ranged}: {queued:?}");
     }
     // The stage's swing: the same fields, read by the attacker's recorder.
     let (mut s, a, t) = fight(CLOSE);
@@ -88,7 +94,12 @@ fn command_pending_runs_at_once_on_the_attackers_script_with_its_fields() {
     until_swing(&mut s, a);
     assert_eq!(
         recorded(&s.w, a),
-        (Some(COMMAND_PENDING), Some(1), Some(1), [Some(a), Some(a), Some(t)])
+        (
+            Some(command_pending::KIND),
+            Some(1),
+            Some(1),
+            [Some(a), Some(a), Some(t)]
+        )
     );
 }
 
@@ -116,16 +127,16 @@ fn a_shot_goes_on_only_with_the_command_result_1() {
     // Through the stage: a shooter whose script leaves 0 fails with -1; one that sets 1 goes on.
     let (mut s, a) = shooter(0, Some(0));
     until_ended(&mut s, a);
-    assert_eq!(s.ran(a, COMMAND_PENDING), 1);
+    assert_eq!(s.ran(a, command_pending::KIND), 1);
     assert_eq!(result_heard(&mut s, a), FAILED);
     let (mut s, a) = shooter(0, Some(1));
     for _ in 0..FRAMES_TO_THE_SHOT {
-        if s.ran(a, COMMAND_PENDING) > 0 {
+        if s.ran(a, command_pending::KIND) > 0 {
             break;
         }
         s.frame(FRAME_MS);
     }
-    assert_eq!(s.ran(a, COMMAND_PENDING), 1);
+    assert_eq!(s.ran(a, command_pending::KIND), 1);
     assert_eq!(s.current(a), ATTACK, "the shot goes on");
 }
 
@@ -147,7 +158,7 @@ fn shooter(forced: i32, answer: Option<i32>) -> (Stage, u32) {
     s.fighters.insert(a, body);
     let t = s.creature(Vec3::X * AWAY);
     match answer {
-        Some(result) => s.listen(a, on(COMMAND_PENDING, command_result(result))),
+        Some(result) => s.listen(a, on(command_pending::KIND, command_result(result))),
         None => s.listen(a, Vec::new()),
     }
     attack(&mut s, a, t, forced);
@@ -185,7 +196,7 @@ fn a_forced_result_runs_no_command_pending() {
     s.listen(a, Vec::new());
     attack(&mut s, a, t, HIT);
     until_swing(&mut s, a);
-    assert_eq!(s.ran(a, COMMAND_PENDING), 0);
+    assert_eq!(s.ran(a, command_pending::KIND), 0);
     assert_eq!(hands(&s, a).map(|h| h.result), [0, 0]);
     let (mut s, a) = shooter(HIT, None);
     for _ in 0..FRAMES_TO_THE_SHOT {
@@ -194,7 +205,7 @@ fn a_forced_result_runs_no_command_pending() {
         }
         s.frame(FRAME_MS);
     }
-    assert_eq!(s.ran(a, COMMAND_PENDING), 0);
+    assert_eq!(s.ran(a, command_pending::KIND), 0);
     assert_eq!(s.current(a), ATTACK);
     assert_eq!(hands(&s, a)[0].result, HIT, "the forced result is the main hand's");
 }
@@ -209,7 +220,7 @@ fn an_attacks_turn_runs_command_pending_with_its_fields() {
     assert_eq!(
         recorded(&w, owner),
         (
-            Some(COMMAND_PENDING),
+            Some(command_pending::KIND),
             Some(ATTACK_TYPE),
             Some(1),
             [Some(owner), Some(owner), Some(target)]
@@ -255,11 +266,11 @@ fn command_pending_that_clears_its_own_command_ends_it_once_as_cleared() {
         Op::Action { command: CLEAR_ALL_COMMANDS, args: 2 },
         Op::MovSp(-4),
     ];
-    s.listen(a, on(COMMAND_PENDING, clear));
+    s.listen(a, on(command_pending::KIND, clear));
     attack(&mut s, a, t, 0);
     until_ended(&mut s, a);
     s.frames(3);
-    assert_eq!(s.ran(a, COMMAND_PENDING), 1);
+    assert_eq!(s.ran(a, command_pending::KIND), 1);
     assert_eq!(result_heard(&mut s, a), CLEARED);
     assert!(s.fighters[&a].played.is_empty(), "no swing after the clear");
 }

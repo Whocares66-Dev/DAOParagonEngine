@@ -6,7 +6,6 @@
 
 use super::*;
 use crate::game::combat::ability::{Flight, TABLE_PROJECTILES};
-use crate::game::combat::attack::ATTACK_IMPACT;
 use crate::game::combat::projectile::{ARROW_MASK, Flying, LONGEST_FLIGHT, Struck};
 use crate::game::commands::LOCATION;
 use crate::game::effects::projectiles::{
@@ -18,6 +17,7 @@ use crate::scripting::commands::names::{
     EVENT as EVENT_COMMAND, FIRE_HOMING_PROJECTILE, FIRE_PROJECTILE, GET_EVENT_LOCATION, GET_OBJECT_TYPE,
     SET_INDIVIDUAL_IMPACT_AOE_EVENT, SET_PROJECTILE_IMPACT_EVENT,
 };
+use crate::scripting::event_types::attack_impact;
 use crate::scripting::events::EventData;
 use crate::scripting::value::Engine;
 use crate::scripting::value::Value::{Int as I, Object as O};
@@ -110,7 +110,7 @@ fn script_location(e: EventData, index: i32) -> Vec3 {
 fn impacts(w: &mut World) -> Vec<(u32, Vec<u32>)> {
     due(w)
         .into_iter()
-        .filter(|(_, _, e)| e.kind == ATTACK_IMPACT)
+        .filter(|(_, _, e)| e.kind == attack_impact::KIND)
         .map(|(to, _, e)| (to, e.data.objects().to_vec()))
         .collect()
 }
@@ -907,9 +907,9 @@ fn a_shots_on_hit_events_go_to_the_receiver_once() {
         }
         let raised: Vec<(u32, i32)> = land(&mut w, id).into_iter().map(|(to, _, e)| (to, e.kind)).collect();
         let want: &[(u32, i32)] = if sent {
-            &[(receiver, ATTACK_IMPACT), (receiver, ON_HIT)]
+            &[(receiver, attack_impact::KIND), (receiver, ON_HIT)]
         } else {
-            &[(receiver, ATTACK_IMPACT)]
+            &[(receiver, attack_impact::KIND)]
         };
         assert_eq!(raised, want, "{case}");
     }
@@ -949,8 +949,8 @@ fn a_scripts_projectile_lands_when_its_flight_reaches_the_point() {
         42,
         |w| clear_frame_of(w, FRAME),
     );
-    trace.within_updates(41, 41, &(me, ATTACK_IMPACT, p));
-    assert_eq!(trace.count(&(me, ATTACK_IMPACT, p)), 1);
+    trace.within_updates(41, 41, &(me, attack_impact::KIND, p));
+    assert_eq!(trace.count(&(me, attack_impact::KIND, p)), 1);
     assert!(w.get(p).is_none(), "the object goes at its arrival");
 }
 
@@ -964,7 +964,7 @@ fn a_homing_projectile_lands_on_its_target() {
     frames_to(&mut w, 10.0);
     let found = due(&mut w);
     let [(to, _, e)] = &found[..] else { panic!("{found:?}") };
-    assert_eq!((*to, e.kind, e.creator), (me, ATTACK_IMPACT, h));
+    assert_eq!((*to, e.kind, e.creator), (me, attack_impact::KIND, h));
     assert_eq!(
         e.data.get(crate::scripting::event_types::attack_impact::AT),
         position_of(&w, target)
@@ -985,7 +985,7 @@ fn a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch() {
             let [(_, _, e)] = &found[..] else {
                 panic!("{case}: {found:?}")
             };
-            assert_eq!((e.kind, e.creator), (ATTACK_IMPACT, shot), "{case}");
+            assert_eq!((e.kind, e.creator), (attack_impact::KIND, shot), "{case}");
             assert!(
                 near_by(
                     e.data.get(crate::scripting::event_types::attack_impact::AT),
@@ -1045,7 +1045,7 @@ fn the_impact_is_queued_from_the_projectile_to_its_event_target_due_now() {
     ];
     for Case { case, found, p, to, at } in cases {
         let sent: Vec<(u32, i64, i32, u32)> = found.iter().map(|(t, a, e)| (*t, *a, e.kind, e.creator)).collect();
-        assert_eq!(sent, [(to, at, ATTACK_IMPACT, p)], "{case}");
+        assert_eq!(sent, [(to, at, attack_impact::KIND, p)], "{case}");
     }
 }
 
@@ -1061,7 +1061,7 @@ fn the_impact_waits_while_the_world_is_held() {
     w.set_held(false);
     assert_eq!(
         w.next_due_to().map(|(to, q)| (to, q.event.kind)),
-        Some((receiver, ATTACK_IMPACT))
+        Some((receiver, attack_impact::KIND))
     );
 }
 

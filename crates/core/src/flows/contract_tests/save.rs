@@ -1,12 +1,12 @@
 //! The flow of a fight saved and loaded: what the loaded game holds and does at its first frames, as the save had it.
 
 use super::*;
-use crate::game::combat::attack::COMMAND_PENDING;
+use crate::scripting::event_types::command_pending;
 use crate::scripting::event_types::heartbeat2::KIND as HEARTBEAT2;
 use crate::test_support::trace::Trace;
 
 /// The events of the flow, on the hero's script.
-const EVENTS: [(Who, i32); 2] = [(Who::Hero, COMMAND_PENDING), (Who::Hero, HEARTBEAT2)];
+const EVENTS: [(Who, i32); 2] = [(Who::Hero, command_pending::KIND), (Who::Hero, HEARTBEAT2)];
 /// The facts of the flow.
 const FACTS: [Fact; 2] = [Fact::AttackUnderWay, Fact::HeartbeatQueued];
 /// Fixture: the hero's heartbeat interval, seconds: its update queues HEARTBEAT2 once its time is strictly past it, a few
@@ -44,7 +44,7 @@ fn a_fight_loaded_goes_on_with_its_attack_and_delivers_what_its_update_queued() 
     );
     let saved = fight.saved();
     assert_eq!(
-        fight.ran(Who::Hero, COMMAND_PENDING),
+        fight.ran(Who::Hero, command_pending::KIND),
         1,
         "the swing's pending ran before the save"
     );
@@ -65,6 +65,6 @@ fn a_fight_loaded_goes_on_with_its_attack_and_delivers_what_its_update_queued() 
     trace.happened_immediately(&under_way);
     trace.happened_immediately(&queued);
     trace.at_next_update(&beat);
-    trace.never(&Seen::Heard(Who::Hero, COMMAND_PENDING));
+    trace.never(&Seen::Heard(Who::Hero, command_pending::KIND));
     assert_eq!(trace.count(&beat), 1, "the saved event once");
 }

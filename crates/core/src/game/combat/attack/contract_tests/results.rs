@@ -13,6 +13,7 @@ use crate::game::combat::combat_data::{WeaponSet, WeaponStyle};
 use crate::game::combat::projectile::RESULT_BLOCKED;
 use crate::game::swing::{NO_LIST_ANSWER, SWING_SECONDS, SWING_TABLE};
 use crate::random::Randoms;
+use crate::scripting::event_types::command_pending;
 use crate::test_support::TableRows;
 
 /// The scripts' results: a critical and a backstab (COMBAT_RESULT_CRITICAL, COMBAT_RESULT_BACKSTAB).
@@ -65,7 +66,7 @@ fn a_swing_with_no_result_or_a_deathblow_fails_with_minus_one() {
         let (mut s, a, t) = fight(CLOSE);
         match results {
             Some((main, off)) => answers(&mut s, a, main, off),
-            None => s.listen(a, on(COMMAND_PENDING, command_result(1))),
+            None => s.listen(a, on(command_pending::KIND, command_result(1))),
         }
         attack(&mut s, a, t, 0);
         until_ended(&mut s, a);
@@ -323,7 +324,7 @@ fn a_swing_lasts_the_scripts_duration_or_the_clip_less_its_blend() {
     let mut ops = set_results(HIT, 0);
     ops.extend(set_duration(DURATION));
     ops.extend(command_result(1));
-    s.listen(a, on(COMMAND_PENDING, ops));
+    s.listen(a, on(command_pending::KIND, ops));
     attack(&mut s, a, t, 0);
     let time = lasted(&mut s, a);
     assert!((DURATION..=DURATION + steps).contains(&time), "{time}");

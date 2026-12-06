@@ -21,10 +21,6 @@ pub mod swing_row;
 pub(crate) mod tests_support;
 pub mod turn_toward;
 
-/// script.ldf's `EVENT_TYPE_COMMAND_PENDING` and `EVENT_TYPE_ATTACK_IMPACT`.
-pub const COMMAND_PENDING: i32 = crate::scripting::event_types::command_pending::KIND;
-pub const ATTACK_IMPACT: i32 = crate::scripting::event_types::attack_impact::KIND;
-
 /// script.ldf's `COMBAT_RESULT_MISS` and `COMBAT_RESULT_DEATHBLOW`.
 pub const RESULT_MISS: i32 = 3;
 pub const RESULT_DEATHBLOW: i32 = 4;
