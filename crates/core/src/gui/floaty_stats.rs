@@ -487,51 +487,49 @@ mod tests {
     }
 
     /// 0x0063BFD4: a depth at or inside s_depthNear clamps t to 0, so the Lerp gives s_scaleNear, full size.
-    #[test]
-    fn a_floaty_at_or_inside_the_near_depth_is_full_size() {
-        assert_eq!(distance_scale(FLOATY_DEPTH_NEAR), FLOATY_SCALE_NEAR);
-        assert_eq!(distance_scale(2.0), FLOATY_SCALE_NEAR);
-        assert_eq!(distance_scale(0.0), FLOATY_SCALE_NEAR);
-        assert_eq!(distance_scale(-3.0), FLOATY_SCALE_NEAR);
-    }
-
+    ///
     /// 0x0063BFE3: a depth at or beyond s_depthFar clamps t to 1, so the Lerp gives s_scaleFar, two thirds.
-    #[test]
-    fn a_floaty_at_or_beyond_the_far_depth_is_two_thirds() {
-        assert!((distance_scale(FLOATY_DEPTH_FAR) - FLOATY_SCALE_FAR).abs() < 1e-6);
-        assert!((distance_scale(90.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
-        assert!((distance_scale(1000.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
-        assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
-    }
-
+    ///
     /// 0x0063BF80 then 0x0063BF60: between the depths t = (depth - near) / (far - near) unclamped, and the scale is
     /// near + t * (far - near): 1 at 5 m falling linearly to 2/3 at 30 m.
-    #[test]
-    fn between_the_depths_the_scale_falls_linearly() {
-        assert!((distance_scale(17.5) - 5.0 / 6.0).abs() < 1e-6);
-        assert!((distance_scale(10.0) - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
-        assert!((distance_scale(25.0) - (1.0 - 0.8 / 3.0)).abs() < 1e-6);
-    }
-
+    ///
     /// 0x00C00B18..0x00C00B24: the statics 0x0063BFA0 reads are 5 m and 30 m for the depths, 1 and 0x3F2AAAAB for
     /// the scales.
-    #[test]
-    fn the_scale_bounds_are_the_exes_statics() {
-        assert_eq!(FLOATY_DEPTH_NEAR, 5.0);
-        assert_eq!(FLOATY_DEPTH_FAR, 30.0);
-        assert_eq!(FLOATY_SCALE_NEAR, 1.0);
-        assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
-    }
-
+    ///
     /// 0x0063BFA0: t is clamped before the Lerp, so the scale never rises with depth and stays within 2/3..1.
     #[test]
-    fn the_scale_falls_with_depth_and_stays_between_two_thirds_and_one() {
-        let mut last = f32::INFINITY;
-        for step in -10..=100 {
-            let s = distance_scale(step as f32 * 0.5);
-            assert!(s <= last);
-            assert!((FLOATY_SCALE_FAR - 1e-6..=FLOATY_SCALE_NEAR).contains(&s));
-            last = s;
+    fn the_scale_falls_from_full_size_to_two_thirds_between_the_depths() {
+        {
+            assert_eq!(distance_scale(FLOATY_DEPTH_NEAR), FLOATY_SCALE_NEAR);
+            assert_eq!(distance_scale(2.0), FLOATY_SCALE_NEAR);
+            assert_eq!(distance_scale(0.0), FLOATY_SCALE_NEAR);
+            assert_eq!(distance_scale(-3.0), FLOATY_SCALE_NEAR);
+        }
+        {
+            assert!((distance_scale(FLOATY_DEPTH_FAR) - FLOATY_SCALE_FAR).abs() < 1e-6);
+            assert!((distance_scale(90.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
+            assert!((distance_scale(1000.0) - FLOATY_SCALE_FAR).abs() < 1e-6);
+            assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
+        }
+        {
+            assert!((distance_scale(17.5) - 5.0 / 6.0).abs() < 1e-6);
+            assert!((distance_scale(10.0) - (1.0 - 0.2 / 3.0)).abs() < 1e-6);
+            assert!((distance_scale(25.0) - (1.0 - 0.8 / 3.0)).abs() < 1e-6);
+        }
+        {
+            assert_eq!(FLOATY_DEPTH_NEAR, 5.0);
+            assert_eq!(FLOATY_DEPTH_FAR, 30.0);
+            assert_eq!(FLOATY_SCALE_NEAR, 1.0);
+            assert_eq!(FLOATY_SCALE_FAR.to_bits(), 0x3F2AAAAB);
+        }
+        {
+            let mut last = f32::INFINITY;
+            for step in -10..=100 {
+                let s = distance_scale(step as f32 * 0.5);
+                assert!(s <= last);
+                assert!((FLOATY_SCALE_FAR - 1e-6..=FLOATY_SCALE_NEAR).contains(&s));
+                last = s;
+            }
         }
     }
 
@@ -545,42 +543,42 @@ mod tests {
     }
 
     /// 0x00765290-0x007652DE: the type is 0 for a party member, 1 for any other creature, in every mode and view.
-    #[test]
-    fn offscreen_indicator_floaty_update_0x00765210_the_type_is_0_for_the_party_1_for_others() {
-        for mode in MODES {
-            for tactical in [false, true] {
-                assert_eq!(arrow_kind_and_shows(true, mode, tactical).0, ARROW_PARTY);
-                assert_eq!(arrow_kind_and_shows(false, mode, tactical).0, ARROW_OTHER);
-            }
-        }
-        assert_eq!((ARROW_PARTY, ARROW_OTHER), (0, 1));
-    }
-
+    ///
     /// 0x007652D6-0x007652E6: another creature's arrow shows in combat (mode 1) and in no other mode; its branch makes no
     /// slot 0x3C call, so tactical or not it is the same.
-    #[test]
-    fn offscreen_indicator_floaty_update_0x00765210_an_others_arrow_shows_only_in_combat() {
-        for mode in MODES {
-            for tactical in [false, true] {
-                assert_eq!(
-                    arrow_kind_and_shows(false, mode, tactical).1,
-                    mode == GameMode::Combat,
-                    "{mode:?} {tactical}"
-                );
-            }
-        }
-    }
-
+    ///
     /// 0x00765299-0x007652BE: a party member's arrow shows only in combat with the tactical camera.
     #[test]
-    fn offscreen_indicator_floaty_update_0x00765210_a_party_arrow_needs_combat_and_the_tactical_view() {
-        for mode in MODES {
-            for tactical in [false, true] {
-                assert_eq!(
-                    arrow_kind_and_shows(true, mode, tactical).1,
-                    mode == GameMode::Combat && tactical,
-                    "{mode:?} {tactical}"
-                );
+    fn offscreen_indicator_floaty_update_0x00765210_the_type_and_when_the_arrow_shows() {
+        {
+            for mode in MODES {
+                for tactical in [false, true] {
+                    assert_eq!(arrow_kind_and_shows(true, mode, tactical).0, ARROW_PARTY);
+                    assert_eq!(arrow_kind_and_shows(false, mode, tactical).0, ARROW_OTHER);
+                }
+            }
+            assert_eq!((ARROW_PARTY, ARROW_OTHER), (0, 1));
+        }
+        {
+            for mode in MODES {
+                for tactical in [false, true] {
+                    assert_eq!(
+                        arrow_kind_and_shows(false, mode, tactical).1,
+                        mode == GameMode::Combat,
+                        "{mode:?} {tactical}"
+                    );
+                }
+            }
+        }
+        {
+            for mode in MODES {
+                for tactical in [false, true] {
+                    assert_eq!(
+                        arrow_kind_and_shows(true, mode, tactical).1,
+                        mode == GameMode::Combat && tactical,
+                        "{mode:?} {tactical}"
+                    );
+                }
             }
         }
     }
@@ -656,31 +654,30 @@ mod floaty_stats_tests {
     }
 
     /// 0x006BA820: interactive (+0x42C) with no stealth (+0x7F0) answers 1 at 0x006BA834, in the party or not.
-    #[test]
-    fn an_interactive_creature_without_stealth_is_pickable() {
-        assert!(is_pickable(true, false, false));
-        assert!(is_pickable(true, false, true));
-    }
-
+    ///
     /// 0x006BA817: not interactive goes to the in-party byte, which answers 0 outside the party (0x006BA831).
-    #[test]
-    fn a_creature_not_interactive_outside_the_party_is_not_pickable() {
-        assert!(!is_pickable(false, false, false));
-        assert!(!is_pickable(false, true, false));
-    }
-
+    ///
     /// 0x006BA820: stealth (+0x7F0 non-zero) goes to the in-party byte even for an interactive creature.
-    #[test]
-    fn a_stealthed_creature_outside_the_party_is_not_pickable() {
-        assert!(!is_pickable(true, true, false));
-    }
-
+    ///
     /// 0x006BA82F: the in-party byte (+0x4F8) makes a member pickable through stealth and a cleared interactive byte.
     #[test]
-    fn a_party_member_is_pickable_through_stealth_and_non_interactive() {
-        assert!(is_pickable(true, true, true));
-        assert!(is_pickable(false, false, true));
-        assert!(is_pickable(false, true, true));
+    fn is_pickable_0x006ba810_by_interactive_stealth_and_party() {
+        {
+            assert!(is_pickable(true, false, false));
+            assert!(is_pickable(true, false, true));
+        }
+        {
+            assert!(!is_pickable(false, false, false));
+            assert!(!is_pickable(false, true, false));
+        }
+        {
+            assert!(!is_pickable(true, true, false));
+        }
+        {
+            assert!(is_pickable(true, true, true));
+            assert!(is_pickable(false, false, true));
+            assert!(is_pickable(false, true, true));
+        }
     }
 
     /// 0x006A5319 (`IsPickable` 0x006BA810): a creature not pickable has no plate; in the party it is pickable whatever else.
@@ -702,67 +699,64 @@ mod floaty_stats_tests {
     }
 
     /// 0x006A530D: a dead creature has none.
-    #[test]
-    fn update_interaction_marker_refuses_the_dead() {
-        assert!(!creature_stats_floaty(StatsInputs {
-            alive: false,
-            ..shown()
-        }));
-    }
-
+    ///
     /// 0x006A5351 (`CCCreature::IsWithinCameraRange` 0x006A3E80): the byte +0xB80 and a party are needed with the camera range.
-    #[test]
-    fn update_interaction_marker_needs_a_creature_seen_by_the_party() {
-        assert!(!creature_stats_floaty(StatsInputs {
-            seen_by_party: false,
-            ..shown()
-        }));
-        assert!(!creature_stats_floaty(StatsInputs {
-            party_present: false,
-            ..shown()
-        }));
-        assert!(!creature_stats_floaty(StatsInputs {
-            camera_range: false,
-            ..shown()
-        }));
-    }
-
+    ///
     /// 0x006A52EA-0x006A52F7: slot 0x6C (`CCObject::IsActive` 0x00699FA0) false or the pending deactivation byte (+0x421) set,
     /// none, though targeted, hovered and forced.
-    #[test]
-    fn update_interaction_marker_0x006a52c0_needs_an_active_creature() {
-        let all = StatsInputs {
-            hover: true,
-            force: true,
-            ..shown()
-        };
-        assert!(!creature_stats_floaty(StatsInputs { active: false, ..all }));
-    }
-
+    ///
     /// 0x006A532D (slot 0x19C, `CCCreature::CanGlow` 0x006AD200): a creature that cannot glow has no plate.
-    #[test]
-    fn update_interaction_marker_0x006a52c0_needs_a_creature_that_can_glow() {
-        assert!(!creature_stats_floaty(StatsInputs {
-            can_glow: false,
-            ..shown()
-        }));
-    }
-
+    ///
     /// 0x006A533E: the visible byte (+0x1AC) clear, no plate.
-    #[test]
-    fn update_interaction_marker_0x006a52c0_needs_the_visible_byte() {
-        assert!(!creature_stats_floaty(StatsInputs {
-            in_world: false,
-            ..shown()
-        }));
-    }
-
+    ///
     /// 0x006A5362 (`IsObjectNearCameraFocus` 0x007C4AE0): out of the floaty range, none.
     #[test]
-    fn update_interaction_marker_needs_the_creature_near_the_focus() {
-        assert!(!creature_stats_floaty(StatsInputs {
-            near_focus: false,
-            ..shown()
-        }));
+    fn update_interaction_marker_0x006a52c0_refuses_a_creature_failing_one_test() {
+        {
+            assert!(!creature_stats_floaty(StatsInputs {
+                alive: false,
+                ..shown()
+            }));
+        }
+        {
+            assert!(!creature_stats_floaty(StatsInputs {
+                seen_by_party: false,
+                ..shown()
+            }));
+            assert!(!creature_stats_floaty(StatsInputs {
+                party_present: false,
+                ..shown()
+            }));
+            assert!(!creature_stats_floaty(StatsInputs {
+                camera_range: false,
+                ..shown()
+            }));
+        }
+        {
+            let all = StatsInputs {
+                hover: true,
+                force: true,
+                ..shown()
+            };
+            assert!(!creature_stats_floaty(StatsInputs { active: false, ..all }));
+        }
+        {
+            assert!(!creature_stats_floaty(StatsInputs {
+                can_glow: false,
+                ..shown()
+            }));
+        }
+        {
+            assert!(!creature_stats_floaty(StatsInputs {
+                in_world: false,
+                ..shown()
+            }));
+        }
+        {
+            assert!(!creature_stats_floaty(StatsInputs {
+                near_focus: false,
+                ..shown()
+            }));
+        }
     }
 }
