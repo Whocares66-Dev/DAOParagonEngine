@@ -111,7 +111,12 @@ pub struct WorldState {
     /// ([`crate::game_modes::enter_leave::ModeStates`]).
     pub(crate) modes: crate::game_modes::enter_leave::ModeStates,
     /// Attackers whose deathblow ended (`Commands::DeathblowEnd` 0x00747360), waiting for their safe place
-    /// (`Functions::deathblow_safe_places`).
+    /// ([`crate::game::combat::deathblow::deathblow_safe_places`]). The exe looks for it inside the end
+    /// (`CCArea::GetSafeLocation` within 5 m and `SetPosition`, 0x00747403-0x00747459, after `EndManualPlacement`'s snap);
+    /// here the end is `World::command_completed`, reached from every clear of a command under way (the step's own end,
+    /// `clear_current_command`, the `clear_all_commands` family, a destruction, a death), which holds the world alone, so
+    /// the search, which needs the tables' walk grid, is an order the rules carry out in the world's pass: the app's
+    /// exclusive `deathblow_safe_places` after the world's frame, with the snaps of [`Self::placement_snaps`] first.
     pub deathblow_ends: Vec<u32>,
     /// Creatures whose manual placement a command's end let go (`CCCreature::EndManualPlacement` 0x006BA870, slot +0x178, from
     /// `DeathblowEnd` 0x00747360 and `ExecuteEffectEnd` 0x00747250): each is snapped to the ground, a blow's attacker before its
@@ -134,6 +139,11 @@ pub struct WorldState {
     /// The barks asked to end (`CAmbientDialogManager::Clear` 0x006FF8E0) by the world's side: `ClearAmbientDialogs`, an
     /// object's destruction, a creature taken out of its area, a cut's first bind of a conversation's participant. The barks
     /// are [`crate::conversation::ambient::AmbientDialogs`]'s, which ends each one a request takes, in order, and takes the list.
+    /// The exe ends them inside each call (`Clear` runs `EndEntry` 0x006FF020 for each bark it takes: the conversation
+    /// deleted, its end action run); here the manager is the app's (its `Barks` resource) and an end runs a conversation's
+    /// walk (a [`crate::conversation::walk::Talk`]: the install's scripts and conversation files), which the asking
+    /// callers, `World::destroy` first among them, do not hold, so the list is an order the barks carry out at their own
+    /// frame (`clear_asked`, before their update).
     pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
 
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
