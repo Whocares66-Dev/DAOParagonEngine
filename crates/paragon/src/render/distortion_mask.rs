@@ -56,8 +56,8 @@ use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_
 use bevy::render::render_resource::{
     AddressMode, BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent,
     BlendFactor, BlendOperation, BlendState, CachedRenderPipelineId, ColorTargetState, ColorWrites, CompareFunction,
-    DepthStencilState, Extent3d, FilterMode, FragmentState, LoadOp, MultisampleState, Operations, PipelineCache,
-    PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
+    DepthStencilState, Extent3d, FilterMode, FragmentState, LoadOp, MipmapFilterMode, MultisampleState, Operations,
+    PipelineCache, PrimitiveState, RenderPassColorAttachment, RenderPassDescriptor, RenderPipelineDescriptor, Sampler,
     SamplerBindingType, SamplerDescriptor, ShaderStages, ShaderType, SpecializedMeshPipeline,
     SpecializedMeshPipelineError, SpecializedMeshPipelines, StoreOp, TextureDescriptor, TextureDimension,
     TextureFormat, TextureSampleType, TextureUsages, TextureView, TextureViewDescriptor, UniformBuffer, VertexState,
@@ -313,6 +313,17 @@ fn init_pipelines(
     mut composite: ResMut<CompositePipelines>,
 ) {
     let colour = || texture_2d(TextureSampleType::Float { filterable: true });
+    // Linear and wrapped, the mips by `mips`.
+    let linear_wrap = |mips| {
+        device.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: mips,
+            ..default()
+        })
+    };
     commands.insert_resource(MaskPipeline {
         layout: BindGroupLayoutDescriptor::new(
             "dao_distortion_mask_layout",
@@ -329,22 +340,8 @@ fn init_pipelines(
             ),
         ),
         shader: assets.load("embedded://paragon/render/shaders/dao_distortion.wesl"),
-        distortion_sampler: device.create_sampler(&SamplerDescriptor {
-            address_mode_u: AddressMode::Repeat,
-            address_mode_v: AddressMode::Repeat,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            mipmap_filter: bevy::render::render_resource::MipmapFilterMode::Nearest,
-            ..default()
-        }),
-        modifier_sampler: device.create_sampler(&SamplerDescriptor {
-            address_mode_u: AddressMode::Repeat,
-            address_mode_v: AddressMode::Repeat,
-            mag_filter: FilterMode::Linear,
-            min_filter: FilterMode::Linear,
-            mipmap_filter: bevy::render::render_resource::MipmapFilterMode::Linear,
-            ..default()
-        }),
+        distortion_sampler: linear_wrap(MipmapFilterMode::Nearest),
+        modifier_sampler: linear_wrap(MipmapFilterMode::Linear),
     });
     composite.layout = Some(BindGroupLayoutDescriptor::new(
         "dao_distortion_composite_layout",
