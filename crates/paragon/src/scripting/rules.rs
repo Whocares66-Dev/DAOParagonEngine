@@ -217,7 +217,6 @@ pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::Compo
         world.component_id::<paragon_core::world::state::movement_controller::MoveDirection>(),
         world.component_id::<paragon_core::world::state::movement_controller::PathTarget>(),
         world.component_id::<paragon_core::world::state::movement_controller::PathBlocker>(),
-        world.component_id::<paragon_core::world::state::movement_controller::Placed>(),
         world.component_id::<paragon_core::game::end_shared::CommandEnds>(),
         world.component_id::<paragon_core::world::objects::trigger::TriggerOutline>(),
         world.component_id::<paragon_core::animation::sync_align::SyncAlign>(),

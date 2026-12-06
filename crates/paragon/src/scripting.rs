@@ -47,10 +47,11 @@ use performer::effects::effect_poses;
 use performer::{
     clips::fetch_clips, combat_moves::additive_animations, combat_moves::bound_to_cut,
     combat_moves::deathblow_safe_places, combat_moves::evade, level_of_detail::lod_bands, level_of_detail::scene_fades,
-    mode_trees::appear_clips, mode_trees::apply_mode_trees, places::mark_named_nodes, places::place_early,
-    places::places_to_world, play_rows::PlayRow, play_rows::animation_requests, play_rows::freeze_statues,
-    play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows, play_rows::saved_animations,
-    play_rows::start_rows, play_rows::statues, stepping::trace_clips, weapons::hang_weapons, weapons::move_weapons,
+    mode_trees::appear_clips, mode_trees::apply_mode_trees, places::draw_places, places::mark_named_nodes,
+    places::places_to_world, places::teleport_drawings, play_rows::PlayRow, play_rows::animation_requests,
+    play_rows::freeze_statues, play_rows::give_kept_rows, play_rows::idle_twitch, play_rows::play_rows,
+    play_rows::saved_animations, play_rows::start_rows, play_rows::statues, stepping::trace_clips,
+    weapons::hang_weapons, weapons::move_weapons,
 };
 use std::sync::Arc;
 
@@ -658,6 +659,10 @@ impl Plugin for ScriptPlugin {
             .add_message::<paragon_core::world::state::movement_controller::PathCleared>()
             .add_message::<paragon_core::world::state::movement_controller::HardStopped>()
             .add_message::<paragon_core::world::state::movement_controller::MovementPathSetUp>()
+            // The objects a script placed, whose drawings are put there as a teleport, their emitters told
+            // (`teleport_drawings`).
+            .add_message::<paragon_core::world::state::movement_controller::Placed>()
+            .add_message::<crate::render::vfx::PlaceTeleport>()
             // A statue's change, a script's additive animation and a release from a scene, each read where it was taken.
             .add_message::<paragon_core::world::creature::setters::StatueChange>()
             .add_message::<paragon_core::animation::play::AdditivePlay>()
@@ -679,6 +684,10 @@ impl Plugin for ScriptPlugin {
                     deathblow_safe_places,
                     bound_to_cut,
                     die,
+                    // The drawings put where the world's frame left their objects, those a script placed as a teleport,
+                    // before the poses are read from them.
+                    teleport_drawings,
+                    draw_places,
                     places_to_world,
                     crate::movement::creature_stamps::sync,
                     crate::save::capture::save_slots::autosave,
@@ -750,7 +759,9 @@ impl Plugin for ScriptPlugin {
                 world_pass::CreatureStep,
                 (
                     stance,
-                    place_early,
+                    // The creature's drawing put where its place is before its step (a script's place, #417); the step
+                    // itself reads the rules' place.
+                    draw_places,
                     fetch_clips,
                     carry_out,
                     performer::effects::begin_effect_command,

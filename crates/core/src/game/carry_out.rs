@@ -711,7 +711,6 @@ pub(crate) mod tests {
         fn launched(&mut self, projectile: u32, _: &crate::game::cast::use_ability::Launched) {
             self.launched.push(projectile);
         }
-        fn place(&mut self, _: Vec3, _: Option<Vec3>) {}
         fn say(&mut self, _: String) {}
         fn log(&mut self, _: &str) {}
         fn info(&mut self, _: &str) {}

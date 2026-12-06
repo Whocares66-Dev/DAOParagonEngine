@@ -1,5 +1,5 @@
 //! The walk: each creature the player can see moved by its movement controller a frame, its clips played and its place
-//! and facing taken from the update.
+//! and facing taken from the update into the rules' place, which its drawing follows.
 //!
 //! Core's `MovementController::update` (crates/core/src/ai/movement/frame_update.rs) decides the frame: the step, which
 //! start, stop or turn clip begins or ends, the ends of a stop and a standing turn, the anim input. This system gathers
@@ -510,6 +510,10 @@ pub(super) fn reaches_walker(world: &World, entity: Entity) -> bool {
 /// - no creature moves while the world is held (a cutscene): the mover is the creature update's (0x006BB9CA), which the
 ///   held world does not run (`World::update_held`); a cut's actors move by its tracks.
 ///
+/// The place and facing are the rules' (the creature's +0x120 and +0x130, read into the controller's frame and written
+/// back by the update, [`leave`]); the drawing follows them (scripting/performer/places.rs `draw_places`), and nothing is
+/// read back from it. A walker with no creature (a level shown alone) has its drawing's.
+///
 /// Exclusive: the controller reads the rules' world through the update (the way to the move target) and the steps write
 /// it, so the walkers, their players and their clip sets are held out of the world for the frame
 /// ([`rules::bodies_scope`]), the clips' motions scoped out with them, and the root motion writes queued and applied as
@@ -536,10 +540,15 @@ pub(super) fn walk(world: &mut World, walkers: &mut SystemState<DrawnWalkers>) {
     let Ok(drawn_walkers) = walkers.get(world) else {
         return;
     };
-    // Where each drawn creature stands this frame, kept as each walker moves: the obstacles of the walkers after it.
+    // Where each drawn creature stands this frame, as the rules have it, kept as each walker moves: the obstacles of the
+    // walkers after it.
+    let standing = rules::rules(world);
     let mut positions: std::collections::HashMap<u32, paragon_core::math::Vec3> = drawn_walkers
         .iter()
-        .filter_map(|(_, at, object)| Some((named(world, object)?, at.translation.core())))
+        .filter_map(|(_, _, object)| {
+            let id = named(world, object)?;
+            Some((id, standing.place(id)?.position))
+        })
         .collect();
     let order: Vec<(Entity, Option<u32>)> = drawn_walkers
         .iter()
@@ -630,6 +639,16 @@ fn walk_one(
     let Some(mut at) = world.get::<Transform>(entity).copied() else {
         return;
     };
+    // The creature as the rules have it: `CCCreature::UpdateMovement` (0x006BB890) reads its +0x120 and +0x130 into the
+    // controller's frame, so its controller turns from its orientation vector as the rules last left it (a script's facing,
+    // a jump's). A walker with no creature (a level shown alone) stands where it is drawn.
+    let mut began_facing = None;
+    if let Some(place) = object.and_then(|o| rules::rules(world).place(o)) {
+        at.translation = place.position.glam();
+        at.rotation = crate::vector::yaw_rotation(place.orientation);
+        walker.orientation = place.orientation;
+        began_facing = Some(place.orientation);
+    }
     // `CCCreature::ThrottleUpdate` (0x006A5200): a throttled frame skips the movement controller (slot 0x110 of slot
     // 0x160), a passing one is given all the time since the last (creature/update_gate.rs).
     let gate = world.get::<crate::creature::update_gate::UpdateGate>(entity);
@@ -791,9 +810,7 @@ fn walk_one(
             // 0x00694CE0, called at 0x006BBA45).
             walker.orientation = turned;
             at.rotation = crate::vector::yaw_rotation(walker.orientation);
-            if let Some(mut placed) = world.get_mut::<Transform>(entity) {
-                placed.rotation = at.rotation;
-            }
+            leave(world, entity, object, None, Some(walker.orientation));
         }
     } else if !moving
         && matches!(walker.motion, Motion::Idle | Motion::Moving)
@@ -805,10 +822,14 @@ fn walk_one(
         let facing = crate::vector::yaw_rotation(walker.orientation);
         if at.rotation.angle_between(facing) > 1e-3 {
             at.rotation = facing;
-            if let Some(mut placed) = world.get_mut::<Transform>(entity) {
-                placed.rotation = facing;
-            }
+            leave(world, entity, object, None, Some(walker.orientation));
         }
+    }
+    // A turn the update made of the controller's orientation vector at once (a facing asked) is the creature's too
+    // (`SetOrientation` 0x00694CE0 writes the frame's copy back), as the end of the world pass copied it before the place
+    // was the rules' alone; a vector the update left as it was stays the rules' as they have it.
+    if began_facing.is_some_and(|began| began != walker.orientation) {
+        leave(world, entity, object, None, Some(walker.orientation));
     }
 
     // A clip holds the creature: its root motion places it, not the controller.
@@ -839,9 +860,7 @@ fn walk_one(
     // The controller's move direction (+0x80, creature+0xAB0), which the snap's NearestFree search negates: the step just
     // taken, kept when the creature did not move.
     let stepped = (feet - at.translation).truncate();
-    if let Some(mut placed) = world.get_mut::<Transform>(entity) {
-        placed.translation = feet;
-    }
+    leave(world, entity, object, Some(feet), None);
     if let Some(o) = object {
         positions.insert(o, feet.core());
         if stepped.length_squared() > 1e-10 {
@@ -850,8 +869,34 @@ fn walk_one(
     }
 }
 
-/// The walkers the walk moves, in the order it moves them: each with its place and the creature it is; an actor of a cut
-/// moves by its tracks.
+/// What the walk leaves of a walker: its creature's place in the rules, put at `translation` and turned to `orientation`
+/// where each is given (`UpdateController` 0x006B6880 sets +0x120, `CCObject::SetOrientation` 0x00694CE0 +0x130:
+/// [`paragon_core::world::World::move_place`], marked changed only where it moves), which its drawing follows
+/// (scripting/performer/places.rs `draw_places`); a walker with no creature (a level shown alone), its drawing, which
+/// is all it has.
+pub(crate) fn leave(
+    world: &mut World,
+    entity: Entity,
+    object: Option<u32>,
+    translation: Option<Vec3>,
+    orientation: Option<paragon_core::math::Vec3>,
+) {
+    if let Some(o) = object {
+        rules::rules_mut(world).move_place(o, translation.map(|t| t.core()), orientation);
+        return;
+    }
+    if let Some(mut drawn) = world.get_mut::<Transform>(entity) {
+        if let Some(translation) = translation {
+            drawn.translation = translation;
+        }
+        if let Some(orientation) = orientation {
+            drawn.rotation = crate::vector::yaw_rotation(orientation);
+        }
+    }
+}
+
+/// The walkers the walk moves, in the order it moves them: each with its drawing's place (a walker with no creature's
+/// own) and the creature it is; an actor of a cut moves by its tracks.
 pub(super) type DrawnWalkers<'w, 's> = Query<
     'w,
     's,

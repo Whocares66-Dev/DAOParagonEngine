@@ -188,8 +188,6 @@ pub trait CommandHost<N> {
     /// A projectile a use launched (the creature's slot 61, 0x006B6F60), made as the world object `projectile`: the host
     /// puts it at the caster's hold node it leaves from and sounds its launch.
     fn launched(&mut self, projectile: u32, launched: &Launched);
-    /// The creature drawn at `position` (SetPosition), turned to `facing` where it is given.
-    fn place(&mut self, position: Vec3, facing: Option<Vec3>);
 
     /// A line for the script trace.
     fn say(&mut self, line: String);

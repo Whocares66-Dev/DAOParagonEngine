@@ -22,7 +22,7 @@
 //!
 //! The rule is core's (`paragon_core::ai::movement::root_motion`, the exe's `RootMotion` with its quaternions); this is the clip read
 //! from the install, the writes of the systems that hold the entity rather than the world ([`with_record`]), and the system that
-//! steps the record's pose through the creature's capsule and draws it.
+//! steps the record's pose through the creature's capsule into the rules' place, which the drawing follows.
 
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -238,9 +238,16 @@ impl Plugin for RootMotionPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SyncRootMotionOut>();
         // `UpdateMovement`'s (slot 0x110 of the client pass), so in the client pass as the controller is.
+        // Then the drawings follow the places the movement and the root motion left (`draw_places`), before the client
+        // pass's readers of a drawing after them: the tilt, the look-at and the movement sounds.
         app.add_systems(
             crate::scripting::world_pass::ClientPass,
-            (apply, apply_sync.after(apply)).in_set(RootMotionSet),
+            (
+                apply,
+                apply_sync.after(apply),
+                crate::scripting::performer::places::draw_places.after(apply_sync),
+            )
+                .in_set(RootMotionSet),
         );
     }
 }
@@ -329,8 +336,8 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
                 .unwrap_or_else(|| crate::vector::orientation_of(transform.rotation)),
         );
         let Some(place) = pose.place.map(|p| p.glam()) else {
-            turn_walker(world, entity, walker, orientation);
-            place_creature(world, entity, None, orientation);
+            turn_walker(world, entity, object, walker, orientation);
+            place_creature(world, object, None, orientation);
             continue;
         };
         let plain = paragon_core::ai::movement::plain_placed(rules::rules(world), tables, object);
@@ -344,7 +351,7 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             // controller turned off"). So the corpse is not pushed up a table or out of a wall: Niall's body
             // (cir230ar_tower_level_4, placed dead at (-1.6, -3.4)) lay at z 0.8 to 1.3 and a metre off on the table, where the
             // game keeps it at its placement.
-            turn_walker(world, entity, walker, orientation);
+            turn_walker(world, entity, object, walker, orientation);
             let here = transform.translation;
             let w = rules::rules(world);
             // One placed dead (CREATURE_SPAWN_DEAD 1) never had a capsule (`has_controller`: local int 11, 0x006B1F5F), and
@@ -420,16 +427,16 @@ fn apply(world: &mut World, frame: &mut SystemState<Placed>) {
             })
             .flatten();
             let Some(stepped) = stepped else {
-                place_creature(world, entity, None, orientation);
+                place_creature(world, object, None, orientation);
                 continue;
             };
             positions.insert(object, stepped.core());
             stepped
         } else {
-            turn_walker(world, entity, walker, orientation);
+            turn_walker(world, entity, object, walker, orientation);
             place
         };
-        place_creature(world, entity, Some(place), orientation);
+        place_creature(world, object, Some(place), orientation);
     }
 }
 
@@ -527,9 +534,9 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
         };
         // The walker holds the orientation the step leaves, flattened (0x006A34CF-0x006A34F9); Bevy's transform its bearing.
         let turned = paragon_core::ai::movement::root_motion::applied_orientation(step.orientation);
-        turn_walker(world, entity, walker, turned);
+        turn_walker(world, entity, object, walker, turned);
         positions.insert(object, placed.core());
-        place_creature(world, entity, Some(placed), turned);
+        place_creature(world, object, Some(placed), turned);
         let ground_z = world
             .get_resource::<crate::movement::ground::Ground>()
             .map_or(placed.z, |g| g.height(placed.to_array()));
@@ -537,7 +544,8 @@ fn apply_sync(world: &mut World, frame: &mut SystemState<Placed>) {
     }
 }
 
-/// What the root motion reads of the creatures before it steps them: those no cut acts, and the install's tables.
+/// What the root motion reads of the creatures before it steps them: those no cut acts, each where the rules have it, and
+/// the install's tables.
 #[derive(SystemParam)]
 struct Placed<'w, 's> {
     time: Res<'w, Time>,
@@ -555,12 +563,14 @@ struct Placed<'w, 's> {
         Without<crate::conversation::cutscene::Acting>,
     >,
     ids: Query<'w, 's, &'static paragon_core::world::state::object_table::ObjectId>,
+    places: Query<'w, 's, &'static paragon_core::world::state::object::place::Place>,
 }
 
 /// A creature as the root motion found it this frame.
 struct Creature {
     entity: Entity,
     object: u32,
+    /// Its place and the bearing of its orientation vector, the rules' (+0x120 and +0x130), as its drawing shows them.
     at: Transform,
     /// Its walker's orientation vector, where it has a walker.
     walker: Option<paragon_core::math::Vec3>,
@@ -577,11 +587,15 @@ impl Placed<'_, '_> {
         let creatures = self
             .creatures
             .iter()
-            .filter_map(|(entity, at, walker, draws, gate)| {
+            .filter_map(|(entity, drawn, walker, draws, gate)| {
+                let place = self.places.get(draws.0).ok()?;
+                let at = drawn
+                    .with_translation(place.position.glam())
+                    .with_rotation(crate::vector::yaw_rotation(place.orientation));
                 Some(Creature {
                     entity,
                     object: self.ids.get(draws.0).ok()?.0,
-                    at: *at,
+                    at,
                     walker: walker.map(|w| w.orientation),
                     dt: crate::creature::update_gate::UpdateGate::dt(gate, frame),
                 })
@@ -591,28 +605,33 @@ impl Placed<'_, '_> {
     }
 }
 
-/// The walker, where the creature has one, turned to `orientation`.
+/// The walker, where the creature has one, turned to `orientation`, and the creature's orientation vector with it
+/// (`ApplyRootMotion` 0x006A3150's `SetOrientation`: the controller's vector is the creature's).
 fn turn_walker(
     world: &mut World,
     entity: Entity,
+    object: u32,
     walker: Option<paragon_core::math::Vec3>,
     orientation: paragon_core::math::Vec3,
 ) {
-    if walker.is_some()
-        && let Some(mut walker) = world.get_mut::<crate::world::level::hero::Walker>(entity)
-    {
-        walker.orientation = orientation;
+    let turned = walker.is_some()
+        && match world.get_mut::<crate::world::level::hero::Walker>(entity) {
+            Some(mut held) => {
+                held.orientation = orientation;
+                true
+            }
+            None => false,
+        };
+    if turned {
+        rules::rules_mut(world).move_place(object, None, Some(orientation));
     }
 }
 
-/// The creature drawn at `place` (where it is, for none) with the bearing of `orientation`.
-fn place_creature(world: &mut World, entity: Entity, place: Option<Vec3>, orientation: paragon_core::math::Vec3) {
-    if let Some(mut transform) = world.get_mut::<Transform>(entity) {
-        if let Some(place) = place {
-            transform.translation = place;
-        }
-        transform.rotation = crate::vector::yaw_rotation(orientation);
-    }
+/// The creature put at `place` (where it is, for none) and turned to `orientation` in the rules (`ApplyRootMotion`
+/// 0x006A3150: `SetPosition`, or the controller's `MoveTo`, then `SetOrientation`; [`paragon_core::world::World::move_place`]),
+/// which its drawing follows (scripting/performer/places.rs `draw_places`).
+fn place_creature(world: &mut World, object: u32, place: Option<Vec3>, orientation: paragon_core::math::Vec3) {
+    rules::rules_mut(world).move_place(object, place.map(|p| p.core()), Some(orientation));
 }
 
 #[cfg(test)]

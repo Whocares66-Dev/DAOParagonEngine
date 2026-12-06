@@ -183,7 +183,8 @@ impl World {
     }
 
     /// An object's place or facing set by a script, or by a move that ends where `CCObject::SetLocation` (0x00696F90)
-    /// would: kept for the host ([`World::mark_placed`]), and its AI level updated, as SetLocation runs UpdateAILevel.
+    /// would: told to the host as a teleport ([`World::mark_placed`]), and its AI level updated, as SetLocation runs
+    /// UpdateAILevel.
     pub(crate) fn after_set_location(&mut self, object: u32) {
         self.mark_placed(object);
         // CCObject::SetLocation (0x00696F90) runs UpdateAILevel.

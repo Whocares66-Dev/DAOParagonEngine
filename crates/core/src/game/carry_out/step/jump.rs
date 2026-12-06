@@ -199,7 +199,6 @@ fn jump<N>(cx: &mut StepCx<'_, '_>, host: &mut dyn CommandHost<N>, command: &Com
     if let Some(facing) = face {
         host.parts().1.orientation = facing;
     }
-    host.place(target, face);
     // The jump commands re-attach the creature's own areas of effect (0x006B3070, DAOLib dev/script_commands/aoe.md): they are
     // set where it landed, as walking never does.
     aoe::carry_attached(cx.game, object);

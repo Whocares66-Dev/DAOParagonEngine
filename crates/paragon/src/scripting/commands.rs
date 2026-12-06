@@ -488,7 +488,6 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
         let update_ms = rules::rules(world).update_ms(object, frame_ms);
         let ground = world.get_resource::<crate::movement::ground::Ground>().cloned();
         let mut at = at;
-        let mut placed = false;
         with_body(world, entity, |world, performer, player, transitions, rows, walker| {
             with_rest(world, entity, has_rest, |world, rest| {
                 with_clips(world, |world, clips| {
@@ -500,6 +499,17 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                         trace,
                     } = clips;
                     rules::with_scripts(world, |rules, install, cache, talks| {
+                        // The creature as the rules have it: its step reads its place and facing there (`here`, `forward`),
+                        // and its controller turns from its orientation vector as the rules last left it (a script's facing
+                        // set before its turn, #417).
+                        let began_facing = rules.place(object).map(|place| {
+                            at.translation = place.position.glam();
+                            at.rotation = crate::vector::yaw_rotation(place.orientation);
+                            place.orientation
+                        });
+                        if let Some(facing) = began_facing {
+                            walker.orientation = facing;
+                        }
                         // A clip not fetched with the creature's is made for its figure's rest and scale.
                         let mut make = |file: &str, clip: &daolib_sys::Clip| {
                             let rest = rest.expect("a figure with its rest");
@@ -521,7 +531,6 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             transitions,
                             rows,
                             at: &mut at,
-                            placed: &mut placed,
                             walker,
                             commands: &mut queue,
                             entity,
@@ -550,14 +559,16 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             };
                             step_commands(&mut cx, &mut host);
                         });
+                        // A turn the step made of its controller's orientation vector is the creature's (`CCObject::SetOrientation`
+                        // 0x00694CE0); its place is the rules' already (a jump's `SetPositionBase`). The drawing follows both
+                        // (performer/places.rs `draw_places`).
+                        if began_facing.is_some_and(|began| began != host.walker.orientation) {
+                            rules.move_place(object, None, Some(host.walker.orientation));
+                        }
                     })
                 })
             })
         });
-        // The drawing, written only where the step placed it (a jump, a snap to the ground).
-        if placed && let Some(mut drawing) = world.get_mut::<Transform>(entity) {
-            *drawing = at;
-        }
     }
     // The projectiles the uses launched, put at their casters' hold nodes and heard leaving: where each caster holds its
     // projectile read first, then each put in the world.
@@ -744,10 +755,9 @@ struct CommandBody<'a> {
     transitions: &'a mut ClipSet,
     /// The rows its plays record (core's `PlayingRows`, held out of its object with the clip set).
     rows: &'a mut PlayingRows,
-    /// The creature's drawing's place, written only where the step places it (a jump, a snap to the ground), which `placed`
-    /// says.
+    /// The creature's place and the bearing of its orientation vector, the rules' as its step began: what its step reads of
+    /// where it stands and faces.
     at: &'a mut Transform,
-    placed: &'a mut bool,
     walker: &'a mut crate::world::level::Walker,
     /// What the step queues of the app's world, applied once the rules let it go.
     commands: &'a mut CommandQueue,
@@ -1120,14 +1130,6 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 
     fn launched(&mut self, projectile: u32, launched: &paragon_core::game::cast::use_ability::Launched) {
         self.launched.push((self.entity, projectile, launched.clone()));
-    }
-
-    fn place(&mut self, position: CoreVec3, facing: Option<CoreVec3>) {
-        *self.placed = true;
-        self.at.translation = position.glam();
-        if let Some(facing) = facing {
-            self.at.rotation = crate::vector::yaw_rotation(facing);
-        }
     }
 
     fn say(&mut self, line: String) {

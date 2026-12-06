@@ -80,7 +80,7 @@ pub struct PathCall {
 /// `search` (the controller's, or a path slot's) between calls: the mover's own stamp lifted in place before the call and put
 /// back after, whatever the answer (`LiftObstacle` 0x00A627D0 at 0x0073ED63, `PlaceObstacle` 0x006A3BC0 at 0x0073EF7B), so the
 /// search reads the live grid without it. A start that was not free and was moved by NearestFree puts the creature there,
-/// as SetPosition does (marked placed, [`World::mark_placed`], and applied to its drawn place in the next frame); a 6 notes the creature's
+/// as SetPosition does (told as a teleport, [`World::mark_placed`]; its drawing follows its place); a 6 notes the creature's
 /// PathBlocker.
 ///
 /// The walk-to target's stamp is lifted and put back with the mover's (0x0073ED68-0x0073ED87, 0x0073EF80-0x0073EF98): the

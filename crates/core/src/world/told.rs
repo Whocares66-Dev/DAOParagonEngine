@@ -60,6 +60,8 @@ fn each_told(v: &mut impl EachTold) {
     v.each::<crate::world::state::movement_controller::PathCleared>();
     v.each::<crate::world::state::movement_controller::HardStopped>();
     v.each::<crate::world::state::movement_controller::MovementPathSetUp>();
+    // The objects placed by a teleport (a script's place), whose drawings are put there with their emitters' motion reset.
+    v.each::<crate::world::state::movement_controller::Placed>();
     // The uses that failed, whose conjure visuals the tables' side takes off.
     v.each::<crate::game::cast::use_ability::FailedUse>();
     // What a creature's statue byte, a script's additive animation and a release from a scene ask its body to play.

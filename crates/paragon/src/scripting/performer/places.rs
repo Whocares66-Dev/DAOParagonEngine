@@ -1,5 +1,7 @@
-//! The models' places: core's places put into the world, the named nodes marked.
+//! The models' places: each drawing made from its object's place (the rules' position, one way), and what the models'
+//! poses hand the rules (their named nodes, marked as they are named).
 
+use crate::scripting::objects::Drawings;
 use crate::scripting::{Draws, rules};
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
@@ -7,17 +9,87 @@ use bevy::ecs::system::{SystemParam, SystemState};
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use paragon_core::world::state::movement_controller::Placed;
+use paragon_core::world::state::object::place::Place;
+use paragon_core::world::state::object::{Object, ObjectType};
 
-/// Each creature's place and facing into the script world, as it moves (GetPosition, GetLocation,
-/// the nearest objects); first, a creature a script placed or turned (SetPosition, SetFacing, ...:
-/// marked [`Placed`] on its object) is moved there, so the script's place is not lost to the drawn one (#22:
-/// Mouse's human form set where the mouse is, bhm600cr_mouse's EVENT_TYPE_DIALOGUE). A creature a cut is playing
-/// keeps its own place: the cut drives its model's place, not the object's (0x007CF450 sets the model's, not the
-/// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), so a script asks it where it was bound or where a script
-/// put it, and the cut's release (0x007E10A0) can tell a creature a script moved from one it did not.
+/// Each drawing put where the rules have its object, as they move it (#532, plan-boundary step B6): at its place, turned
+/// to the yaw of its orientation vector, read from `Changed<Place>`, so an object nobody moved leaves its drawing alone.
+/// One way: nothing drawn is read back into the rules. The position is the rules' (+0x120, written by the movement
+/// controller's update, `CCCreature::UpdateMovement` 0x006BB890, and by every rule that places), and the drawing is the
+/// model's (`CCObject::OnPositionChanged` and `OnOrientationChanged` 0x006955C0 hand the model the place and the yaw of
+/// +0x130). A creature a cut is playing keeps the place the cut gives its model (0x007CF450 sets the model's, not the
+/// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), unless a script places it ([`teleport_drawings`]).
 ///
-/// Exclusive: the places are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
-/// their models' nodes are read first, the world written, then a placed creature's drawing moved where the script put it.
+/// Run where the rules' places are written by the movement, so that a reader of a drawing finds it where its object
+/// stands in the frame: in the client pass after the movement controller and the root motion (the tilt and the look-at
+/// read the drawing next, `AIUpdate` 0x006BD4D0), at the head of a creature's turn (a place a script set before its
+/// command step, #417), and after the world's frame (what its rules placed since).
+pub(crate) fn draw_places(
+    moved: Query<(&Place, &Object, &Drawings), Changed<Place>>,
+    mut drawings: Query<&mut Transform, (With<Draws>, Without<crate::conversation::cutscene::Acting>)>,
+) {
+    for (place, object, drawn) in &moved {
+        for &drawing in drawn.collection() {
+            if let Ok(at) = drawings.get_mut(drawing) {
+                draw_at(at, place, object.kind);
+            }
+        }
+    }
+}
+
+/// The drawings of each object a script placed, as the rules told it ([`Placed`]), put at its place at once, a cut's
+/// actor's too, and their effects' emitters told it was a teleport (`SetPlaceTeleport` 0x00547940): no particle is born
+/// along the move. Run once a frame, after the world's frame, as the telling was taken there.
+pub(in crate::scripting) fn teleport_drawings(
+    mut told: MessageReader<Placed>,
+    table: Res<paragon_core::world::state::object_table::Objects>,
+    objects: Query<(&Place, &Object, &Drawings)>,
+    mut drawings: Query<&mut Transform, With<Draws>>,
+    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
+) {
+    for placed in told.read() {
+        let Some((place, object, drawn)) = table.entity(placed.object).and_then(|e| objects.get(e).ok()) else {
+            continue;
+        };
+        for &drawing in drawn.collection() {
+            if let Ok(at) = drawings.get_mut(drawing) {
+                teleports.write(crate::render::vfx::PlaceTeleport(drawing));
+                draw_at(at, place, object.kind);
+            }
+        }
+    }
+}
+
+/// A drawing of an object of kind `kind` put at `place`, written only where it moves: a creature's turned to the bearing of
+/// its orientation vector, as the walk draws it (its tilt is its body's, creature/tilt.rs); any other's given that yaw and
+/// keeping its own pitch and roll, as the model takes the yaw of +0x130 alone (`AnimBase::SetFacingFromDirection`
+/// 0x00A5CBE0 with its elevation flag off, from `CCObject::OnOrientationChanged` 0x006955C0). That the yaw is turned about
+/// the world's z, its pitch and roll kept as the model holds them, is inferred (#169).
+fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
+    let translation = place.position.glam();
+    if at.translation != translation {
+        at.translation = translation;
+    }
+    let rotation = match kind {
+        ObjectType::Creature => crate::vector::yaw_rotation(place.orientation),
+        _ => {
+            // The bearing of the drawing's +y now and the one its place asks.
+            let ahead = at.rotation * Vec3::Y;
+            let bearing = (-ahead.x).atan2(ahead.y);
+            Quat::from_rotation_z(place.facing().to_radians() - bearing) * at.rotation
+        }
+    };
+    if at.rotation != rotation {
+        at.rotation = rotation;
+    }
+}
+
+/// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the rules
+/// read of a model (the crust nodes, the head, Prop01, the root node) with its turn. The places are not among them: the
+/// rules' own, each drawing made from its object's ([`draw_places`]).
+///
+/// Exclusive: the poses are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
+/// their models' nodes are read first, then the world written.
 ///
 /// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation` 0x0055DDF0,
 /// last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date first
@@ -85,18 +157,11 @@ pub(in crate::scripting) fn places_to_world(
                 }
             }
         }
-        // Each body as it stands: its drawing's place, its movement controller's state and orientation vector, whether a
-        // cut plays it.
+        // Each body as it stands: its drawing's place and its movement controller's state.
         let bodies: Vec<_> = creatures
             .iter()
-            .filter_map(|(entity, draws, at, walker, acting)| {
-                Some((
-                    entity,
-                    ids.get(draws.0).ok()?.0,
-                    *at,
-                    walker.map(|w| (w.sound_state(), w.orientation)),
-                    acting,
-                ))
+            .filter_map(|(entity, draws, at, walker)| {
+                Some((entity, ids.get(draws.0).ok()?.0, *at, walker.map(|w| w.sound_state())))
             })
             .collect();
         (bodies, nodes, to_level)
@@ -112,36 +177,12 @@ pub(in crate::scripting) fn places_to_world(
                 .map(|global| to_level.transform_point3(global.translation()));
         }
     }
-    // The creatures a script placed, each moved where the script put it: its drawing's place and turn, and its walker's
-    // orientation vector.
-    let mut moves = Vec::new();
     let w = rules::rules_mut(world);
-    let placed = w.take_placed();
-    for (entity, id, at, walker, acting) in bodies {
+    for (entity, id, at, walker) in bodies {
         let Some(_) = w.get(id) else { continue };
         // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
         if let Some(c) = w.creature_mut(id) {
-            c.movement_state = walker.map_or(0, |(state, _)| state);
-        }
-        let Some(place) = w.place_mut(id) else { continue };
-        if placed.contains(&id) {
-            moves.push((
-                entity,
-                place.position.glam(),
-                Quat::from_rotation_z(place.facing().to_radians()),
-                place.orientation,
-            ));
-            continue;
-        }
-        if !acting {
-            place.position = at.translation.core();
-            // The creature's orientation vector (+0x130) is what its movement controller's update leaves in the frame
-            // (`MovementController::Update` 0x00A644E0 turns the frame's copy, `CCObject::SetOrientation` 0x00694CE0 writes it
-            // back): the walker's vector as it is, not the bearing of the drawn turn made a vector again.
-            match walker {
-                Some((_, orientation)) => place.orientation = orientation,
-                None => place.set_facing(at.rotation.to_euler(EulerRot::ZYX).0.to_degrees()),
-            }
+            c.movement_state = walker.unwrap_or(0);
         }
         let ModelPlaces {
             mut crust,
@@ -168,36 +209,19 @@ pub(in crate::scripting) fn places_to_world(
         // Its node Prop01, where a plain ranged attack's arrow is held (as `crate::render::vfx::hold_point` finds it, crust 0).
         c.prop01 = prop01.map(|(at, turn)| (at.core(), turn.core()));
     }
-    let Ok(mut p) = places.get_mut(world) else {
-        return;
-    };
-    for (entity, translation, rotation, orientation) in moves {
-        // Its effects' emitters leave no streak along the move (SetPlaceTeleport 0x00547940).
-        p.teleports.write(crate::render::vfx::PlaceTeleport(entity));
-        if let Ok((_, _, mut at, walker, _)) = p.creatures.get_mut(entity) {
-            at.translation = translation;
-            at.rotation = rotation;
-            if let Some(mut walker) = walker {
-                walker.orientation = orientation;
-            }
-        }
-    }
 }
 
-/// What [`places_to_world`] reads of the app and moves: the bodies, their models' nodes and the level's root, and the
-/// teleports of the placed.
+/// What [`places_to_world`] reads of the app: the bodies, their models' nodes and the level's root.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct Places<'w, 's> {
-    teleports: MessageWriter<'w, crate::render::vfx::PlaceTeleport>,
     creatures: Query<
         'w,
         's,
         (
             Entity,
             &'static Draws,
-            &'static mut Transform,
-            Option<&'static mut crate::world::level::Walker>,
-            Has<crate::conversation::cutscene::Acting>,
+            &'static Transform,
+            Option<&'static crate::world::level::Walker>,
         ),
     >,
     /// The ids of the objects the bodies draw.
@@ -214,41 +238,6 @@ pub(in crate::scripting) struct Places<'w, 's> {
     >,
     named: Query<'w, 's, (Entity, &'static NamedNode, &'static GlobalTransform)>,
     roots: Query<'w, 's, &'static GlobalTransform, With<crate::world::level::LevelRoot>>,
-}
-
-/// A creature a script has just placed (`SetPosition`, a pooled creature taken by `CreateObject`: marked [`Placed`] on its
-/// object) is moved where the script put it before any command of this frame begins. The exe's `SetPosition` writes the
-/// object's place at once (0x006B5EF0), and the commands that follow read it; `places_to_world`, later in the frame, would
-/// leave a command beginning in the frame of the placement to search from the creature's drawn place (a pooled creature
-/// taken from its parking at (65505, 65505) found no path, #417). `places_to_world` still takes the markers and does the
-/// same.
-pub(in crate::scripting) fn place_early(
-    rules: rules::Rules,
-    placed: Query<(), With<Placed>>,
-    mut teleports: MessageWriter<crate::render::vfx::PlaceTeleport>,
-    mut creatures: Query<(Entity, &Draws, &mut Transform, Option<&mut crate::world::level::Walker>)>,
-    pass: Res<crate::scripting::world_pass::PassCreature>,
-) {
-    let mut turn = creatures.iter_many_mut(&pass.entity);
-    while let Some(item) = turn.fetch_next() {
-        // The creature's entity where it is not of this query (no performer) is passed by.
-        let Ok((entity, draws, mut at, walker)) = item else {
-            continue;
-        };
-        // Its object placed by a script since the host last moved its drawing.
-        if !placed.contains(draws.0) {
-            continue;
-        }
-        let Some(place) = rules.drawn_place(draws) else {
-            continue;
-        };
-        teleports.write(crate::render::vfx::PlaceTeleport(entity));
-        at.translation = place.position.glam();
-        at.rotation = Quat::from_rotation_z(place.facing().to_radians());
-        if let Some(mut walker) = walker {
-            walker.orientation = place.orientation;
-        }
-    }
 }
 
 /// The places of an object's model's nodes that `places_to_world` gives the script world, in the level's space.
@@ -300,53 +289,53 @@ mod acting_places {
     use crate::vector::ToCore;
 
     use super::*;
-    use paragon_core::world::state::object::ObjectType;
 
-    /// A creature a cut plays keeps its own place in the script world while its drawing moves (0x007CF450: the
-    /// cut sets the model's place, not the object's +0x120); one a script places is moved there all the same, and
-    /// one no cut plays follows its drawing (#218).
-    #[test]
-    fn an_acting_creature_keeps_its_own_place() {
+    /// An app with the rules' world and the frame's drawing of the places after the world's frame, as the script plugin
+    /// has them: the teleports, the places drawn, the poses read.
+    fn drawn_places() -> App {
         let mut app = App::new();
         rules::rules_into(app.world_mut(), paragon_core::world::World::default());
         app.add_message::<crate::render::vfx::PlaceTeleport>()
-            .add_systems(Update, places_to_world);
-        let (acting, walking) = {
-            let w = rules::rules_mut(app.world_mut());
-            let area = w.add(
-                ObjectType::Area,
-                "area",
-                "area",
-                w.module(),
-                paragon_core::math::Vec3::ZERO,
-            );
-            let a = w.add(
-                ObjectType::Creature,
-                "teagan",
-                "teagan",
-                area,
-                Vec3::new(1.0, 2.0, 3.0).core(),
-            );
-            let b = w.add(
-                ObjectType::Creature,
-                "perth",
-                "perth",
-                area,
-                Vec3::new(1.0, 2.0, 3.0).core(),
-            );
-            (a, b)
-        };
+            .add_message::<Placed>()
+            .add_systems(Update, (teleport_drawings, draw_places, places_to_world).chain());
+        app
+    }
+
+    /// A creature made in an area of the rules' world at `at`, by its tag.
+    fn creature(app: &mut App, tag: &str, at: Vec3) -> u32 {
+        let w = rules::rules_mut(app.world_mut());
+        let area = w.add(
+            ObjectType::Area,
+            "area",
+            "area",
+            w.module(),
+            paragon_core::math::Vec3::ZERO,
+        );
+        w.add(ObjectType::Creature, tag, tag, area, at.core())
+    }
+
+    /// A creature a cut plays keeps its own place in the script world while the cut moves its drawing (0x007CF450: the
+    /// cut sets the model's place, not the object's +0x120); one a script places has its drawing put there all the same;
+    /// and the drawing of one no cut plays stands where its place is, not its place where its drawing is (#218).
+    #[test]
+    fn an_acting_creature_keeps_its_own_place() {
+        let mut app = drawn_places();
+        let acting = creature(&mut app, "teagan", Vec3::new(1.0, 2.0, 3.0));
+        let walking = creature(&mut app, "perth", Vec3::new(1.0, 2.0, 3.0));
         let moved = Transform::from_xyz(9.0, 9.0, 0.0);
         let drawn = crate::scripting::objects::spawn_drawing(
             app.world_mut(),
             acting,
             (moved, crate::conversation::cutscene::Acting),
         );
-        crate::scripting::objects::spawn_drawing(app.world_mut(), walking, moved);
+        let walked = crate::scripting::objects::spawn_drawing(app.world_mut(), walking, moved);
         app.update();
         let place = |app: &App, o: u32| rules::rules(app.world()).place(o).unwrap().position;
+        let drawing = |app: &App, e: Entity| app.world().get::<Transform>(e).unwrap().translation;
         assert_eq!(place(&app, acting), Vec3::new(1.0, 2.0, 3.0).core());
-        assert_eq!(place(&app, walking), Vec3::new(9.0, 9.0, 0.0).core());
+        assert_eq!(drawing(&app, drawn), Vec3::new(9.0, 9.0, 0.0), "the cut's place");
+        assert_eq!(place(&app, walking), Vec3::new(1.0, 2.0, 3.0).core());
+        assert_eq!(drawing(&app, walked), Vec3::new(1.0, 2.0, 3.0), "its place's");
         // A script's SetPosition on the acting creature: its place is the script's, and its drawing goes there.
         {
             let w = rules::rules_mut(app.world_mut());
@@ -355,16 +344,99 @@ mod acting_places {
         }
         app.update();
         assert_eq!(place(&app, acting), Vec3::new(5.0, 6.0, 7.0).core());
+        assert_eq!(drawing(&app, drawn), Vec3::new(5.0, 6.0, 7.0));
+    }
+
+    /// When a creature's movement moves it in a frame's client pass (`CCCreature::UpdateMovement` 0x006BB890 writes its
+    /// +0x120 and +0x130 at once, before `World_Update`), its drawing shall stand at its new place and face its new facing
+    /// for the client pass's readers after the movement (the tilt, the look-at: `UpdateBodyTilt` and `UpdateLookAt` follow
+    /// it in `AIUpdate` 0x006BD4D0), in that frame.
+    #[test]
+    fn a_creature_walked_one_frame_is_drawn_at_its_rules_place_in_that_frame() {
+        use crate::creature::root_motion::{RootMotionPlugin, RootMotionSet};
+        use crate::scripting::world_pass::{ClientPass, schedule};
+        /// Fixture: where the creature stood.
+        const STOOD: Vec3 = Vec3::new(1.0, 2.0, 0.0);
+        /// Fixture: where its step leaves it.
+        const STEPPED: Vec3 = Vec3::new(1.5, 2.0, 0.0);
+        /// Fixture: the facing its step turned it to, the game's degrees.
+        const FACING: f32 = 90.0;
+        /// Where a reader after the movement found the drawing.
+        #[derive(Resource, Default)]
+        struct Seen(Option<Transform>);
+        let mut app = App::new();
+        rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+        app.init_resource::<Seen>()
+            .add_schedule(schedule(ClientPass))
+            .add_plugins(RootMotionPlugin);
+        let id = creature(&mut app, "c", STOOD);
+        let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), id, Transform::from_translation(STOOD));
+        let facing = paragon_core::math::Vec3::from_angle(FACING);
+        app.add_systems(
+            ClientPass,
+            (
+                // The walk's step, as it leaves the creature (`leave`).
+                (move |world: &mut World| {
+                    crate::movement::walk::walk_system::leave(world, drawn, Some(id), Some(STEPPED), Some(facing));
+                })
+                .before(RootMotionSet),
+                (move |at: Query<&Transform>, mut seen: ResMut<Seen>| seen.0 = at.get(drawn).ok().copied())
+                    .after(RootMotionSet),
+            ),
+        );
+        app.world_mut().run_schedule(ClientPass);
+        let seen = app.world().resource::<Seen>().0.expect("the drawing read");
+        assert_eq!(seen.translation, STEPPED, "at its step");
+        assert_eq!(seen.rotation, crate::vector::yaw_rotation(facing), "turned as its step turned it");
+        assert_eq!(
+            rules::rules(app.world()).place(id).map(|p| p.position),
+            Some(STEPPED.core()),
+            "the rules' place"
+        );
+    }
+
+    /// When a frame passes in which nothing moves an object, its place shall not read as changed to a reader of
+    /// `Changed<Place>` after the frame's drawing of the places and the reading of the poses, and its drawing shall stand
+    /// as it stood: the place is the rules', and nothing drawn is written back into it.
+    #[test]
+    fn an_object_nobody_moved_is_not_changed() {
+        /// Fixture: where the creature and the placeable stand.
+        const AT: Vec3 = Vec3::new(3.0, 4.0, 0.0);
+        /// The objects whose place a reader after the frame's drawing found changed, a frame at a time.
+        #[derive(Resource, Default)]
+        struct ChangedSeen(Vec<usize>);
+        let mut app = drawn_places();
+        app.init_resource::<ChangedSeen>().add_systems(
+            Update,
+            (|changed: Query<(), Changed<Place>>, mut seen: ResMut<ChangedSeen>| seen.0.push(changed.iter().count()))
+                .after(places_to_world),
+        );
+        let still = creature(&mut app, "still", AT);
+        let chest = {
+            let w = rules::rules_mut(app.world_mut());
+            let area = w.place(still).unwrap().area;
+            w.add(ObjectType::Placeable, "chest", "chest", area, AT.core())
+        };
+        let turned = Transform::from_translation(AT).with_rotation(Quat::from_rotation_x(0.25));
+        let walked = crate::scripting::objects::spawn_drawing(app.world_mut(), still, Transform::from_translation(AT));
+        let drawn = crate::scripting::objects::spawn_drawing(app.world_mut(), chest, turned);
+        app.update();
+        let first = *app.world().get::<Transform>(walked).unwrap();
+        app.update();
+        let seen = &app.world().resource::<ChangedSeen>().0;
+        assert_eq!(seen.last(), Some(&0), "none changed in the second frame: {seen:?}");
+        assert_eq!(*app.world().get::<Transform>(walked).unwrap(), first, "the creature drawn as it stood");
         assert_eq!(
             app.world().get::<Transform>(drawn).unwrap().translation,
-            Vec3::new(5.0, 6.0, 7.0)
+            AT,
+            "the placeable where it stands"
         );
     }
 
     /// When a script places a creature in a frame (`SetPosition` writes the object's place at once, 0x006B5EF0) before
     /// the creature's turn, the creature's command step of that frame shall begin from the script's place: the step reads
-    /// the creature's place off its drawing (`CommandHost::here`), which is moved there before the step (#417: a pooled
-    /// creature taken from its parking found no path from it).
+    /// the creature's place from the rules (`CommandHost::here`, scripting/commands.rs), and its drawing is put there
+    /// before the step (#417: a pooled creature taken from its parking found no path from it).
     #[test]
     fn a_creature_placed_by_a_script_begins_its_command_from_that_place_in_the_same_frame() {
         use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
@@ -383,7 +455,7 @@ mod acting_places {
             .add_systems(
                 CreatureStep,
                 (
-                    place_early,
+                    draw_places,
                     |pass: Res<PassCreature>, at: Query<&Transform>, mut began: ResMut<Began>| {
                         began.0 = pass.entity.and_then(|e| at.get(e).ok()).map(|t| t.translation);
                     },

@@ -163,6 +163,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
     // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's level.
     let model_lod =
         paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, hero)) as i32;
+    // Where a hero drawn anew is put and how it faces, for the rules' place once it is drawn.
+    let mut started = None;
     // The loader holds the asset stores until it is dropped, at this scope's end, before the commands are applied.
     {
         let Ok(HeroDraw {
@@ -802,6 +804,9 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             install.0.anim_clip(appearance, built.gender, 56),
             install.0.anim_clip(appearance, built.gender, 70)
         );
+        if redraw.is_none() {
+            started = Some((at, state.orientation));
+        }
         match redraw.and_then(|e| drawn.get_mut(e).ok()) {
             Some((_, performer, Some(mut kept))) => {
                 kept.refigure(state);
@@ -824,6 +829,12 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         );
     }
     params.apply(world);
+    // The hero's place is the rules', which its drawing follows from now on (scripting/performer/places.rs `draw_places`):
+    // a hero drawn anew is put there where it was drawn and facing as its walker does (the start's place, a load's, an
+    // arrival's), as the transition puts it (`put_hero`). One drawn again stands where it is.
+    if let Some((at, orientation)) = started {
+        paragon_core::world::transition::put_hero(rules::rules_mut(world), at.core(), orientation.to_angle());
+    }
 }
 
 /// What the hero's drawing reads and makes: the install's files and the level's light, the asset stores, where it stands

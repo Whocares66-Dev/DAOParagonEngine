@@ -1,9 +1,9 @@
 //! What the rules keep of a creature's movement, beside the creature: its movement controller's off byte
 //! ([`MovementOff`]), whether the controller is moving as its walker last answered ([`Moving`]) and its move direction
-//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and, for any
-//! object, whether a script placed it since the host last moved what shows it ([`Placed`]), and a creature's command ends
-//! its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a component of the object's
-//! entity, found by the object's id through [`World`]'s accessors, and goes with the entity.
+//! ([`MoveDirection`]), its path's walk target ([`PathTarget`]) and its path blocker ([`PathBlocker`]); and a creature's
+//! command ends its walker has yet to be given ([`crate::game::end_shared::CommandEnds`]). Each is a component of the
+//! object's entity, found by the object's id through [`World`]'s accessors, and goes with the entity. What the rules tell
+//! the host of a creature's walker and of an object placed as a teleport ([`Placed`]) are messages.
 //! The walker itself is a Bevy component of the host that the rules cannot reach; these are what the rules read of it
 //! (#532, plan-objects step B5). To go to `ai/movement/`.
 
@@ -50,14 +50,17 @@ pub struct PathTarget(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Component)]
 pub struct PathBlocker(pub u32);
 
-/// An object a script placed or turned since the host last moved what shows it (SetPosition, SetLocation, SetFacing,
-/// SetOrientation, SetFacingPosition, SetFacingObject, a pooled creature taken by CreateObject, a move that ends where
-/// `CCObject::SetLocation` 0x00696F90 would: `World::after_set_location`): the host moves its drawing to the object's
-/// place and facing instead of reading its own back, before the object's command step begins in the frame it was placed
-/// (#417), and lets the marker go once it has ([`World::take_placed`]). Read through [`World::is_placed`]; a host reads it
-/// with `With<Placed>` on the object's entity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Component)]
-pub struct Placed;
+/// An object a script placed or turned (SetPosition, SetLocation, SetFacing, SetOrientation, SetFacingPosition,
+/// SetFacingObject, a pooled creature taken by CreateObject, a move that ends where `CCObject::SetLocation` 0x00696F90
+/// would: `World::after_set_location`), told to the host ([`World::tell`]) as a teleport: what shows it is put at its new
+/// place with its effects' emitters' motion frames reset (`SetPlaceTeleport`, Object slot 6, 0x00547940), not drawn along
+/// a move, and a cut's actor is put there too. That a script's placing goes through `SetPlaceTeleport` and not through
+/// `SetPlace` is inferred (#169). The drawing follows the object's place whatever moves it; this tells only that the move
+/// was a teleport. Read through [`World::is_placed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bevy_ecs::message::Message)]
+pub struct Placed {
+    pub object: u32,
+}
 
 /// A creature's movement path cleared (`MovementPath::Clear` 0x00A62F30, which `CCCreature::RemoveFromArea` 0x006B6E60 runs on
 /// its `Movement` at 0x006B6E93, and `GameModeLoading::PlaceParty` 0x006C73C0 on each creature of the party pool at
@@ -95,7 +98,6 @@ pub(crate) struct MovementParts {
     direction: Option<MoveDirection>,
     target: Option<PathTarget>,
     blocker: Option<PathBlocker>,
-    placed: Option<Placed>,
     ends: Option<crate::game::end_shared::CommandEnds>,
 }
 
@@ -108,7 +110,6 @@ impl MovementParts {
             direction: entity.take(),
             target: entity.take(),
             blocker: entity.take(),
-            placed: entity.take(),
             ends: entity.take(),
         }
     }
@@ -125,7 +126,6 @@ impl MovementParts {
         put(entity, self.direction);
         put(entity, self.target);
         put(entity, self.blocker);
-        put(entity, self.placed);
         put(entity, self.ends);
     }
 }
@@ -215,27 +215,33 @@ impl World {
         }
     }
 
-    /// Whether a script placed the object of id `id` since the host last moved what shows it ([`Placed`]); false for an id
-    /// naming no object.
+    /// Whether the object of id `id` was told to the host as placed by a teleport ([`Placed`]) and the telling is still
+    /// kept ([`World::told_iter`]); false for an id naming no object.
     pub fn is_placed(&self, id: u32) -> bool {
-        self.part::<Placed>(id).is_some()
+        self.told_iter::<Placed>().any(|p| p.object == id)
     }
 
-    /// The object of id `id` placed for the host to move what shows it ([`Placed`]); nothing for an id naming no object.
+    /// The object of id `id` told to the host as placed by a teleport ([`Placed`]); nothing for an id naming no object.
     pub fn mark_placed(&mut self, id: u32) {
-        self.mark::<Placed>(id, true);
+        if self.entity_of(id).is_some() {
+            self.tell(Placed { object: id });
+        }
     }
 
-    /// The place filed for the host on the object of id `id` let go ([`Placed`]): the host will not move what shows it there.
+    /// What was told of the object of id `id` placed ([`Placed`]) and not yet taken let go, the others told kept in their
+    /// order: a place filed for it that no longer stands (a transition's, [`crate::world::transition::put_hero`]).
     pub fn unmark_placed(&mut self, id: u32) {
-        self.mark::<Placed>(id, false);
+        let kept: Vec<Placed> = self.take_told::<Placed>().into_iter().filter(|p| p.object != id).collect();
+        for placed in kept {
+            self.tell(placed);
+        }
     }
 
-    /// The objects placed for the host ([`Placed`]), in ascending id order, each marker let go: the host moves what shows
-    /// each one to its place.
+    /// The objects told to the host as placed ([`Placed`]), in ascending id order, each once, taken.
     pub fn take_placed(&mut self) -> Vec<u32> {
-        let placed = self.ids_holding::<Placed>();
-        self.remove_from_all::<Placed>();
+        let mut placed: Vec<u32> = self.take_told::<Placed>().into_iter().map(|p| p.object).collect();
+        placed.sort_unstable();
+        placed.dedup();
         placed
     }
 
