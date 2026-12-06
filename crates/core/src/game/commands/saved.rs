@@ -10,6 +10,7 @@
 //! (0x00744DF0, 0x00747100) puts the queue back in order and the command under way as the current one with its
 //! sub-actions raw, its start handler not called: it resumes (SAVES.md :92), and is never in the queue (:98).
 
+use super::animation::BLEND_CODE_INSTANT;
 use super::{
     ATTACK, CommandData, FLY, JUMP_TO_LOCATION, Location, MOVE_TO_LOCATION, MOVE_TO_POINTS, PLAY_ANIMATION, Subaction,
     TURN, USE_ABILITY, WAIT,
@@ -80,7 +81,12 @@ impl CommandData {
             // Int 0 the animation, int 2 the loops, int 7 the blend (2: none), flag 4 play next (0x0066FC20); as
             // the script's arguments, in their order.
             PLAY_ANIMATION => {
-                out.ints = vec![int(0), int(2), i32::from(flag(4)), i32::from(int(7) != 2)];
+                out.ints = vec![
+                    int(0),
+                    int(2),
+                    i32::from(flag(4)),
+                    i32::from(int(7) != BLEND_CODE_INSTANT),
+                ];
                 out.floats.clear();
             }
             // Vector 0 the direction (0x0066E9D0).
@@ -144,7 +150,6 @@ impl CommandData {
             strings: self.strings.clone(),
             ..Lists::default()
         });
-        let int = |i: usize| self.ints.get(i).copied().unwrap_or(0);
         let float = |i: usize| self.floats.get(i).copied().unwrap_or(0.0);
         let place = |l: &Location| {
             let toward = (l.orientation != Some(Vec3::ZERO)).then(|| l.vector());
@@ -160,21 +165,21 @@ impl CommandData {
             // 0x0073D150), which `Commands::PlayAnimationStart` (0x00744870) copies to the play's sub-action.
             PLAY_ANIMATION => {
                 use super::animation::{BLOCK_BLEND_FOLLOW_ON, BLOCK_BLEND_INT};
-                let blend = if self.ints.len() > 3 && int(3) == 0 {
-                    2
-                } else if int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
+                let blend = if self.ints.len() > 3 && self.int(3) == 0 {
+                    BLEND_CODE_INSTANT
+                } else if self.int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON {
                     BLOCK_BLEND_FOLLOW_ON
                 } else {
                     0
                 };
-                d.set_ints(vec![int(0), 0, int(1), 0, int(4), int(5), 0, blend]);
-                d.set_flags(vec![0, 0, 0, 0, i32::from(int(2) != 0)]);
+                d.set_ints(vec![self.int(0), 0, self.int(1), 0, self.int(4), self.int(5), 0, blend]);
+                d.set_flags(vec![0, 0, 0, 0, i32::from(self.int(2) != 0)]);
                 d.set_floats(Vec::new());
             }
             TURN => d.set_vectors(self.vectors.clone()),
-            ATTACK => d.set_ints(vec![0, 0, int(0)]),
+            ATTACK => d.set_ints(vec![0, 0, self.int(0)]),
             USE_ABILITY => {
-                d.set_ints(vec![int(0)]);
+                d.set_ints(vec![self.int(0)]);
                 d.set_vectors(vec![self.location.map_or(Vec3::ZERO, |l| l.position)]);
                 d.set_floats(vec![self.floats.first().copied().unwrap_or(-1.0)]);
                 d.set_objects(vec![

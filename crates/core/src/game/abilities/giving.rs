@@ -78,6 +78,11 @@ fn queue_ability_acquired(world: &mut World, creature: u32, ability: i32, item: 
     });
 }
 
+/// The weapon style `creature`'s passives stand put on for (no style for an object with no abilities).
+fn held_style(world: &World, creature: u32) -> passives::WeaponStyle {
+    world.abilities(creature).map(|o| o.weapon_style()).unwrap_or_default()
+}
+
 /// The animation tree an ability asks for: guitypes' `BlendTree` at abi_base's `GUIType` (0x0071EBB0..0x0071EBC8).
 fn ability_tree(tables: &dyn Data, ability: i32) -> String {
     guitypes::blend_tree(tables, abi_base::gui_type(tables, ability))
@@ -121,11 +126,7 @@ pub fn add_ability(game: &mut Game<'_>, creature: u32, ability: i32, item: Optio
         item_abilities::add_or_update_instance(game.world, creature, ability, source); // 0x0071EC68
     }
     if !held && how == Acquisition::Live {
-        let style = game
-            .world
-            .abilities(creature)
-            .map(|o| o.weapon_style())
-            .unwrap_or_default();
+        let style = held_style(game.world, creature);
         passives::apply_passive(game, creature, ability, style, Direction::On); // CALL 0x0071B600 at 0x0071EC8C
         if kind == AbilityType::Item {
             queue_ability_acquired(game.world, creature, ability, item.unwrap_or(OBJECT_INVALID), ACQUIRED);
@@ -191,11 +192,7 @@ pub(crate) fn remove_ability(
         if kind == AbilityType::Item {
             queue_ability_acquired(game.world, creature, ability, OBJECT_INVALID, LOST); // 0x0071EF73
         }
-        let style = game
-            .world
-            .abilities(creature)
-            .map(|o| o.weapon_style())
-            .unwrap_or_default();
+        let style = held_style(game.world, creature);
         passives::apply_passive(game, creature, ability, style, Direction::Off); // 0x0071EF84
         if let Some(o) = game.world.abilities_mut(creature) {
             o.cooldowns.forget(ability, tag); // 0x0071EFB7

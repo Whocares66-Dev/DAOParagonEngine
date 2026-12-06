@@ -3,6 +3,7 @@
 use super::{COMMAND, CommandData, INTERACT, LOCATION, Location};
 use crate::game::Game;
 use crate::game::combat::aoe;
+use crate::game::commands::interact::{FLAG_INITIATOR, FLAG_PLAY_EXIT, FLAG_SKIP};
 use crate::game::commands::queue;
 use crate::game::effects::life::Notify;
 use crate::game::effects::suspend;
@@ -112,26 +113,23 @@ pub(crate) fn pop_command(m: &mut Machine) -> Result<CommandData, String> {
 /// to 2 the id, pose and loops, flag 2 whether it began it, flag 4 bPlayExit, flag 1
 /// bSkipReposition. `ints` are the script's id, pose, loops, bPlayExit, bSkipReposition.
 pub(crate) fn interact_with_object(game: &mut Game<'_>, creature: u32, other: u32, initiator: bool, ints: &[i32]) {
-    let mut flags = vec![false; 5];
-    (flags[1], flags[2], flags[4]) = (ints[4] != 0, initiator, ints[3] != 0);
     let Some(o) = game.world.orders_mut(creature) else {
         return;
     };
     if let Some(c) = o.current.as_mut().filter(|c| c.kind == INTERACT) {
         c.ints = ints[..3].to_vec();
-        if c.flags.len() < 5 {
-            c.flags.resize(5, false);
-        }
-        c.flags[4] = ints[3] != 0;
+        c.set_flag(FLAG_PLAY_EXIT, ints[3] != 0);
         return;
     }
-    let command = CommandData {
+    let mut command = CommandData {
         kind: INTERACT,
         ints: ints[..3].to_vec(),
         objects: vec![other],
-        flags,
         ..CommandData::default()
     };
+    command.set_flag(FLAG_SKIP, ints[4] != 0);
+    command.set_flag(FLAG_INITIATOR, initiator);
+    command.set_flag(FLAG_PLAY_EXIT, ints[3] != 0);
     queue::queue_new_command(game, creature, command, -1, true); // QueueCommand 0x0073CD10
 }
 

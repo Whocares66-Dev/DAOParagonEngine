@@ -92,7 +92,12 @@ fn can_use_item(game: &mut Game<'_>, creature: u32, ability: i32, tag: &str) -> 
 
 /// `CCCreatureStats::CanUseAbility(ability, reason, tag)` (0x0071CE90): the module's head, in its order. `tag` is the
 /// item's tag for an item ability. Ok is the line a pass leaves written (the conditions' stray one, or none).
-pub fn can_use_ability(game: &mut Game<'_>, caster: u32, ability: i32, tag: &str) -> Result<Option<i32>, Refusal> {
+pub(crate) fn can_use_ability(
+    game: &mut Game<'_>,
+    caster: u32,
+    ability: i32,
+    tag: &str,
+) -> Result<Option<i32>, Refusal> {
     let no = |status: i32, reason: Option<i32>, why: String| Refusal { status, reason, why };
     if ability == 0 {
         return Err(no(FAILED, None, "no ability".into()));

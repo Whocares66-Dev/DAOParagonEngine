@@ -44,7 +44,7 @@ pub fn give_template_abilities(game: &mut Game<'_>, creature: u32, abilities: &[
 /// The lists a save writes of a creature's abilities: its talents, its spells and its skills, each in its order; the
 /// item abilities are not saved (the enable bytes at 0x00B174A0 are 1, 1, 1, 0).
 pub fn saved_lists(abilities: &Abilities) -> [Vec<i32>; 3] {
-    [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill].map(|kind| abilities.of_type(kind).to_vec())
+    AbilityType::NOT_ITEMS.map(|kind| abilities.of_type(kind).to_vec())
 }
 
 /// `CCCreatureStats::LoadFromStruct` (0x0071EDC0): a save's lists given back, the talents, then the spells, then the

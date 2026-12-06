@@ -43,6 +43,8 @@ impl AbilityType {
     /// The four lists in the order the stats walk them (`ReapplyPassivesForCondition` 0x0071B970, `SaveToStruct`
     /// 0x0071BA40).
     pub const ALL: [AbilityType; 4] = [Self::Talent, Self::Spell, Self::Skill, Self::Item];
+    /// The three a save writes and the tactics list, in that order: every type but the items'.
+    pub(crate) const NOT_ITEMS: [AbilityType; 3] = [Self::Talent, Self::Spell, Self::Skill];
 
     /// The list a type number picks (`GetAbilityVector` 0x007199D0): 1 to 4 their own, any other number the talents'.
     /// Type 0 is no type: `AddAbility` gives nothing for it (0x0071EB07), and `None` says so.
@@ -153,9 +155,10 @@ impl Abilities {
             .flat_map(move |kind| self.of_type(kind).iter())
     }
 
-    /// The talents, then the spells, then the skills (`GetAbilityList` 0x0071D920's type 0; the tactics' list 0x007AED50).
-    pub fn talents_spells_skills(&self) -> Vec<i32> {
-        [AbilityType::Talent, AbilityType::Spell, AbilityType::Skill]
+    /// The talents, then the spells, then the skills (`GetAbilityList` 0x0071D920's type 0; the tactics' list
+    /// 0x007AED50).
+    pub(crate) fn talents_spells_skills(&self) -> Vec<i32> {
+        AbilityType::NOT_ITEMS
             .into_iter()
             .flat_map(|kind| self.of_type(kind).iter().copied())
             .collect()

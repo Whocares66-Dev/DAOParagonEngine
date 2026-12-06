@@ -119,24 +119,26 @@ pub struct PlayingAnimation {
     placement: Option<crate::game::sync::Placement>,
 }
 
-/// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play next, blend in,
-/// next, lead]` (`PlayingAnimation::new`); the sub-action's data ints go to 6 (`CSSubActionHandler::PlayAnimation` 0x007A4390).
-pub const COMMAND_INTS: usize = 6;
+/// The ints a PlayAnimation command carries here before the tree kind of a mode's change: `[animation, nLoops, play
+/// next, blend in, next, lead]` (`PlayingAnimation::new`); the sub-action's data ints go to 6
+/// (`CSSubActionHandler::PlayAnimation` 0x007A4390).
+pub(crate) const COMMAND_INTS: usize = 6;
 
-/// A PlayAnimation command's ints for the row, blending in, with the tree `kind` after them (a mode's `ApplyAnimationTree` kind,
-/// the exe's data int 1 of `QueuePlayAnimation` 0x0073D150, stored at 0x0073D1A1): no loops, no play next, no explicit next, no
-/// lead. In the exe that int 1 is the kind only, not a loop count: `PlayAnimationStart` (0x00744870) copies ints 0, 2, 4, 5, 7 and
-/// float 3 to the play's sub-action 37 and reads int 1 for the tree's sub-action 5 alone, so here the kind has its own slot and
-/// the play's loops stay 0. The block's float 3 (1.0 from the mode and the evade, 0x0073D1C1) is the play's speed, which
-/// `CSSubActionHandler::PlayAnimation` (0x007A4390) applies only above 0 and which at 1.0 leaves the length and rate as they are.
-pub fn command_ints(row: i32, kind: i32) -> Vec<i32> {
+/// A PlayAnimation command's ints for the row, blending in, with the tree `kind` after them (a mode's
+/// `ApplyAnimationTree` kind, the exe's data int 1 of `QueuePlayAnimation` 0x0073D150, stored at 0x0073D1A1): no loops,
+/// no play next, no explicit next, no lead. In the exe that int 1 is the kind only, not a loop count:
+/// `PlayAnimationStart` (0x00744870) copies ints 0, 2, 4, 5, 7 and float 3 to the play's sub-action 37 and reads int 1
+/// for the tree's sub-action 5 alone, so here the kind has its own slot and the play's loops stay 0. The block's float
+/// 3 (1.0 from the mode and the evade, 0x0073D1C1) is the play's speed, which `CSSubActionHandler::PlayAnimation`
+/// (0x007A4390) applies only above 0 and which at 1.0 leaves the length and rate as they are.
+pub(crate) fn command_ints(row: i32, kind: i32) -> Vec<i32> {
     vec![row, 0, 0, 1, 0, 0, kind]
 }
 
-/// The index, in a PlayAnimation command's ints here, of the block's blend as `QueuePlayAnimation` (0x0073D150) stores it
-/// (the exe's data int 7, 0x0073D1B5 to 0x0073D1BD): after the tree kind. A script's command has no such int (its bBlendIn
-/// is int 3 here).
-pub const BLOCK_BLEND_INT: usize = COMMAND_INTS + 1;
+/// The index, in a PlayAnimation command's ints here, of the block's blend as `QueuePlayAnimation` (0x0073D150) stores
+/// it (the exe's data int 7, 0x0073D1B5 to 0x0073D1BD): after the tree kind. A script's command has no such int (its
+/// bBlendIn is int 3 here).
+pub(crate) const BLOCK_BLEND_INT: usize = COMMAND_INTS + 1;
 
 /// The block's blend (data int 7) that plays the first clip at 3.0 where 2.5 is the default
 /// (`CSSubActionHandler::PlayAnimation` 0x007A4390: `CMP EAX, 0x1` at 0x007A456B, the float at 0x00AE7130).
@@ -160,15 +162,14 @@ impl PlayingAnimation {
     /// kept here as ints 0 to 3); ints 4 and 5 are the sub-action's explicit next and lead, which no script gives. A
     /// queued block's blend of 1 ([`BLOCK_BLEND_INT`]) is the 3.0 fade.
     pub fn new(c: &CommandData) -> Self {
-        let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
         Self {
-            animation: int(0),
-            loops: int(1),
-            next: int(2) != 0,
+            animation: c.int(0),
+            loops: c.int(1),
+            next: c.int(2) != 0,
             blend_in: c.ints.get(3).is_none_or(|&b| b != 0),
-            follow_on: c.ints.get(BLOCK_BLEND_INT) == Some(&BLOCK_BLEND_FOLLOW_ON),
-            explicit: int(4),
-            lead: int(5),
+            follow_on: c.int(BLOCK_BLEND_INT) == BLOCK_BLEND_FOLLOW_ON,
+            explicit: c.int(4),
+            lead: c.int(5),
             phase: None,
             counted_out: false,
             placement: None,
@@ -176,10 +177,14 @@ impl PlayingAnimation {
     }
 
     /// The play another command's start adds for one of its clips (`CCObject::AddPlayAnimationSubAction` 0x007A5FC0, as
-    /// `Commands::DeathblowStart` 0x00745E10 calls it for its cast): the row once at the default blend, with no next clip.
-    /// `placement` is the clip's, as the adding worked it out (`ComputeClipPlacement` 0x007A5A30); with `counted_out`
-    /// (flag 5) the creature's movement controller is out of the others' way while the play lasts.
-    pub fn added_by_start(animation: i32, placement: Option<crate::game::sync::Placement>, counted_out: bool) -> Self {
+    /// `Commands::DeathblowStart` 0x00745E10 calls it for its cast): the row once at the default blend, with no next
+    /// clip. `placement` is the clip's, as the adding worked it out (`ComputeClipPlacement` 0x007A5A30); with
+    /// `counted_out` (flag 5) the creature's movement controller is out of the others' way while the play lasts.
+    pub(crate) fn added_by_start(
+        animation: i32,
+        placement: Option<crate::game::sync::Placement>,
+        counted_out: bool,
+    ) -> Self {
         Self {
             animation,
             loops: 0,
@@ -212,9 +217,9 @@ impl PlayingAnimation {
     /// Whether the next step is the sub-action's set-up (its flag 0 still clear, `CSSubActionHandler::PlayAnimation`
     /// 0x007A4390: before the first step). The set-up plays the clip and then, for a creature, `CCCreature::DropWalk`
     /// (0x006A2A20, at 0x007A4636): the path cleared and the movement state set to 0, so a stop the command's own start
-    /// asked for (`EndShared`'s `RequestStop`, state 3) never plays its clip. The step answers for an animation with no row
-    /// before any of that ([`AnimationStep::End`] with `INVALID_DATA`), and so drops nothing.
-    pub fn drops_walk(&self, step: &AnimationStep) -> bool {
+    /// asked for (`EndShared`'s `RequestStop`, state 3) never plays its clip. The step answers for an animation with no
+    /// row before any of that ([`AnimationStep::End`] with `INVALID_DATA`), and so drops nothing.
+    pub(crate) fn drops_walk(&self, step: &AnimationStep) -> bool {
         self.phase.is_none() && !matches!(step, AnimationStep::End { status, .. } if *status == INVALID_DATA)
     }
 

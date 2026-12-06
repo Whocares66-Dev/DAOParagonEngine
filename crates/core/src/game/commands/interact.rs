@@ -15,19 +15,20 @@
 //! rotated vector's z, the partner's for a horizontal one. The host passes the partner's +0x130 as it holds it
 //! (`Place::orientation`).
 
-use super::CommandData;
+use super::{CommandData, INTERACT, SUCCESSFUL, Subaction};
 use crate::ai::movement;
 use crate::game::combat::attack::reach;
 use crate::game::combat::perception;
 use crate::math::{Quat, Vec3};
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::ObjectType;
 
-/// The command data's slots (`Commands::InteractStart`, `QueueInteractCommand` 0x006A3920): flag 1 skip reposition, flag 2
-/// the initiator, flag 4 play the exit.
-pub const FLAG_SKIP: usize = 1;
-pub const FLAG_INITIATOR: usize = 2;
-pub const FLAG_PLAY_EXIT: usize = 4;
+/// The command data's slots (`Commands::InteractStart`, `QueueInteractCommand` 0x006A3920): flag 1 skip reposition,
+/// flag 2 the initiator, flag 4 play the exit.
+pub(crate) const FLAG_SKIP: usize = 1;
+pub(crate) const FLAG_INITIATOR: usize = 2;
+pub(crate) const FLAG_PLAY_EXIT: usize = 4;
 
 /// A row of table 123 that places a creature (`GdaTables::GetSyncPlacement` 0x005CA7B0): its Percentage is above 0.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,10 +61,10 @@ fn turned(v: Vec3, degrees: f32) -> Vec3 {
 const SYNC_FACING_TURN: f32 = 180.0;
 
 /// `GdaTables::ComputeSyncPlacement` (0x005CA860): the spot, the partner's position plus Distance times its orientation
-/// turned by -AngleTarg (0x005CA8B8..0x005CA913, all three axes: a tilted vector's z lifts or lowers the spot, a longer one
-/// moves it farther), and the facing vector, that orientation turned by 180 - AngleATK. `direction` is the partner's +0x130
-/// as it is, neither normalized nor flattened.
-pub fn compute_sync_placement(row: &SyncPlacement, position: Vec3, direction: Vec3) -> (Vec3, Vec3) {
+/// turned by -AngleTarg (0x005CA8B8..0x005CA913, all three axes: a tilted vector's z lifts or lowers the spot, a longer
+/// one moves it farther), and the facing vector, that orientation turned by 180 - AngleATK. `direction` is the
+/// partner's +0x130 as it is, neither normalized nor flattened.
+fn compute_sync_placement(row: &SyncPlacement, position: Vec3, direction: Vec3) -> (Vec3, Vec3) {
     let to = turned(direction, -row.angle_targ);
     (
         position + to * row.distance,
@@ -86,8 +87,9 @@ enum Reposition {
 pub(crate) const REPOSITION_RANGE: f32 = 0.1;
 
 /// The start's choice (0x00743690). `row` is the table-123 row where the partner is a placeable that has a usable one;
-/// `partner` its position and orientation (+0x130); `creature` the creature's position and `per_space` its PersonalSpace (slot 0x9C).
-pub fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature: Vec3, per_space: f32) -> Reposition {
+/// `partner` its position and orientation (+0x130); `creature` the creature's position and `per_space` its
+/// PersonalSpace (slot 0x9C).
+fn reposition(skip: bool, row: Option<(SyncPlacement, Vec3, Vec3)>, creature: Vec3, per_space: f32) -> Reposition {
     if skip {
         return Reposition::Nothing;
     }
@@ -177,23 +179,24 @@ pub struct PhaseClips {
     pub partner: Option<PhaseClip>,
 }
 
-/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) at 0x007A6EE2: the partner (object 0) looked up each step; gone,
-/// the command fails with TARGET_DESTROYED (0x007A6EED), else whether it is a creature (its slot +0x10, 0x007A6F08).
-pub fn interact_with_object_partner(world: &World, partner: u32) -> Result<bool, i32> {
+/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) at 0x007A6EE2: the partner (object 0) looked up each step;
+/// gone, the command fails with TARGET_DESTROYED (0x007A6EED), else whether it is a creature (its slot +0x10,
+/// 0x007A6F08).
+pub(crate) fn interact_with_object_partner(world: &World, partner: u32) -> Result<bool, i32> {
     world
         .get(partner)
-        .map(|p| p.kind == crate::world::state::object::ObjectType::Creature)
+        .map(|p| p.kind == ObjectType::Creature)
         .ok_or(crate::game::combat::attack::TARGET_DESTROYED)
 }
 
-/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) from 0x007A709D: the clips a phase plays. The actor's row is its
-/// side's cell (0x007A70C0; 0 fails the command with INVALID_DATA, 0x007A70D0). With a creature partner, both plays happen
-/// only when the actor is not already playing that row (`GetPlayingAnimation`, 0x007A7198). In that case the actor's side
-/// is the initiator flag (flag 2, 0x007A71B0), and the partner plays the other side's cell of the same row and pose
-/// (0x007A723F). With any other partner the actor always plays, as the first side, and no partner clip is played. Each
-/// play is placed in the Enter phase for the side that is the initiator (0x007A71ED, 0x007A724B). The exe also passes the
-/// partner a row of 0; that play is not returned here.
-pub fn interact_with_object_clips(
+/// `CSSubActionHandler::InteractWithObject` (0x007A6EA0) from 0x007A709D: the clips a phase plays. The actor's row is
+/// its side's cell (0x007A70C0; 0 fails the command with INVALID_DATA, 0x007A70D0). With a creature partner, both plays
+/// happen only when the actor is not already playing that row (`GetPlayingAnimation`, 0x007A7198). In that case the
+/// actor's side is the initiator flag (flag 2, 0x007A71B0), and the partner plays the other side's cell of the same row
+/// and pose (0x007A723F). With any other partner the actor always plays, as the first side, and no partner clip is
+/// played. Each play is placed in the Enter phase for the side that is the initiator (0x007A71ED, 0x007A724B). The exe
+/// also passes the partner a row of 0; that play is not returned here.
+pub(crate) fn interact_with_object_clips(
     data: &dyn Data,
     partner_is_creature: bool,
     initiator: bool,
@@ -296,9 +299,9 @@ impl Interaction {
     }
 }
 
-/// A phase's time: a looping clip's length times the loops, else the clip's step length; never below 0 (a negative loops
-/// count gives a negative time, which the sub-action's RemainingMs reports as 0).
-pub fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -> f32 {
+/// A phase's time: a looping clip's length times the loops, else the clip's step length; never below 0 (a negative
+/// loops count gives a negative time, which the sub-action's RemainingMs reports as 0).
+pub(crate) fn phase_seconds(looping: bool, length: f32, step_length: f32, loops: i32) -> f32 {
     if looping {
         (length * loops as f32).max(0.0)
     } else {
@@ -314,7 +317,7 @@ pub fn clip_rows(world: &World, data: &dyn Data, command: &CommandData) -> Vec<i
         .objects
         .first()
         .and_then(|p| world.get(*p))
-        .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Creature);
+        .is_some_and(|p| p.kind == ObjectType::Creature);
     let (id, ..) = asks(command);
     let first = first_side(command.flag(FLAG_INITIATOR), partner_creature);
     clips_of(data, table_of(partner_creature), first, id)
@@ -322,13 +325,7 @@ pub fn clip_rows(world: &World, data: &dyn Data, command: &CommandData) -> Vec<i
 
 /// The interaction a command asks for: its id, pose and loops (ints 0 to 2) and whether to play the exit (flag 4).
 pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
-    let int = |i: usize| c.ints.get(i).copied().unwrap_or(0);
-    (
-        int(0),
-        int(1),
-        int(2),
-        c.flags.get(FLAG_PLAY_EXIT).copied().unwrap_or(false),
-    )
+    (c.int(0), c.int(1), c.int(2), c.flag(FLAG_PLAY_EXIT))
 }
 
 /// The clips an actor's interaction makes its creature partner play: `InteractWithObject` (0x007A6EA0) plays the
@@ -339,15 +336,11 @@ pub fn asks(c: &CommandData) -> (i32, i32, i32, bool) {
 pub fn partner_rows(world: &World, actor: u32, data: &dyn Data) -> Option<(u32, Vec<i32>)> {
     let o = world.orders(actor)?;
     let command = o.current.as_ref().or(o.commands.front())?;
-    if command.kind != crate::game::commands::INTERACT {
+    if command.kind != INTERACT {
         return None;
     }
     let partner = *command.objects.first()?;
-    if partner == actor
-        || !world
-            .get(partner)
-            .is_some_and(|p| p.kind == crate::world::state::object::ObjectType::Creature)
-    {
+    if partner == actor || !world.get(partner).is_some_and(|p| p.kind == ObjectType::Creature) {
         return None;
     }
     let (row, ..) = asks(command);
@@ -368,9 +361,10 @@ pub enum Turn {
     Partner,
 }
 
-/// The start (0x00743690) as the reposition chooses it: the walk's goal (sub-actions 14 and 15, within 0.1 m) and the turn
-/// that follows it; none where the creature does not walk. `partner` is the partner's position, which an approach goes to.
-pub fn plan_start(choice: Reposition, partner: Vec3) -> Option<(Vec3, Turn)> {
+/// The start (0x00743690) as the reposition chooses it: the walk's goal (sub-actions 14 and 15, within 0.1 m) and the
+/// turn that follows it; none where the creature does not walk. `partner` is the partner's position, which an approach
+/// goes to.
+fn plan_start(choice: Reposition, partner: Vec3) -> Option<(Vec3, Turn)> {
     match choice {
         Reposition::Nothing => None,
         Reposition::Spot { spot, facing } => Some((spot, Turn::Facing(Vec3::new(facing.x, facing.y, 0.0)))),
@@ -402,12 +396,12 @@ impl Interacting {
     }
 
     /// The data a save writes: object 0 the partner. Its phases begin again at a load.
-    pub(crate) fn write(&self, record: &mut crate::game::commands::Subaction) {
+    pub(crate) fn write(&self, record: &mut Subaction) {
         record.data.set_objects(vec![self.partner]);
     }
 
     /// The sync animation a save's record holds, from its first phase.
-    pub(crate) fn read(record: &crate::game::commands::Subaction) -> Self {
+    pub(crate) fn read(record: &Subaction) -> Self {
         Self::new(
             record
                 .data
@@ -429,7 +423,7 @@ pub fn begin(
     command: &CommandData,
 ) -> Result<(u32, Option<(Vec3, Turn)>), i32> {
     let Some(&partner) = command.objects.first() else {
-        return Err(crate::game::commands::SUCCESSFUL);
+        return Err(SUCCESSFUL);
     };
     let (Some(p), Some(me)) = (world.get(partner), world.model_state(object)) else {
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
@@ -438,7 +432,7 @@ pub fn begin(
         return Err(crate::game::combat::attack::TARGET_DESTROYED);
     };
     let (id, ..) = asks(command);
-    let row = (p.kind == crate::world::state::object::ObjectType::Placeable)
+    let row = (p.kind == ObjectType::Placeable)
         .then(|| sync_placement(tables, id))
         .flatten()
         .map(|r| (r, p_place.position, p_place.orientation));
@@ -467,11 +461,8 @@ pub fn controller_off(world: &mut World, object: u32) {
 ///
 /// Left: the tests of a null object (0x007472EB) and a null command (0x007472F1). The one caller,
 /// `World::command_completed`, passes the object whose command ended and that command.
-pub fn interact_end(world: &mut World, tables: &dyn Data, object: u32) {
-    if world
-        .get(object)
-        .is_none_or(|o| o.kind != crate::world::state::object::ObjectType::Creature)
-    {
+pub(crate) fn interact_end(world: &mut World, tables: &dyn Data, object: u32) {
+    if world.get(object).is_none_or(|o| o.kind != ObjectType::Creature) {
         return;
     }
     movement::set_controller_interaction_count(world, object, 1);
