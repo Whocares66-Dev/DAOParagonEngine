@@ -167,13 +167,7 @@ fn validate_action(f: &mut Functions<'_>, creature: u32, row: i32) {
     let (Some(data), Ok(row)) = (f.game.tables, usize::try_from(row)) else {
         return;
     };
-    let Some(mut t) = PartyTactics::of(f.game.world, creature).cloned() else {
-        return;
-    };
-    t.validate_row(&Offers::new(f.game.world, data), row);
-    if let Some(own) = PartyTactics::of_mut(f.game.world, creature) {
-        *own = t;
-    }
+    PartyTactics::validate_row(f.game.world, data, creature, row);
 }
 
 /// `HandleMessage_LoadPresetMessage` (0x007AE4B0): a predefined preset (its load is the scripts' own,

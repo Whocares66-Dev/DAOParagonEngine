@@ -20,6 +20,7 @@ use super::row::{ItemTemplateDisplay, TacticRow};
 use super::saved::TacticsRecord;
 use crate::scripting::commands::Functions;
 use crate::world::World;
+use crate::world::game::Data;
 
 /// The rows a new object has (`SetNumTactics(4)` at 0x007B162E).
 pub const ROWS_AT_FIRST: usize = 4;
@@ -310,12 +311,18 @@ impl PartyTactics {
 
     /// The screen's `ValidateAction <row>` (0x007B0170) after a condition was picked: the row's command checked against
     /// what the row may hold now ([`Offers::command_valid`] under the condition's base, with the row's item), and taken off
-    /// if it may not. A row past the end is left alone.
-    pub fn validate_row(&mut self, offers: &Offers<'_>, row: usize) {
-        let owner = self.owner;
-        let Some(r) = self.rows.get_mut(row) else { return };
+    /// if it may not. The row is read and the question asked of the world, and the row is written only where its command
+    /// goes, as the exe reads the five fields, asks `IsCommandValid` and clears three (0x007B0170). A row past the end is
+    /// left alone.
+    pub fn validate_row(world: &mut World, data: &dyn Data, creature: u32, row: usize) {
+        let Some(t) = Self::of(world, creature) else { return };
+        let Some(r) = t.rows.get(row) else { return };
+        let offers = Offers::new(world, data);
         let base = offers.base_of(r.condition);
-        if !offers.command_valid(owner, r.target, base, r.command, r.command_param, r.item) {
+        if offers.command_valid(t.owner, r.target, base, r.command, r.command_param, r.item) {
+            return;
+        }
+        if let Some(r) = Self::of_mut(world, creature).and_then(|t| t.rows.get_mut(row)) {
             r.drop_command();
         }
     }
