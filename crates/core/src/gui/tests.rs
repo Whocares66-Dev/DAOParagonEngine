@@ -2936,23 +2936,17 @@ fn in_chargen_from(base: GameMode) -> World {
 
 /// `FinishFullScreenGUIForMode` (0x0060B200) in mode 11 with the hero's folder made sets the mode's finished byte (`SetFinished`
 /// 0x00719290, the JMP at 0x0060B241): `IsInterruptible` (0x00719260) answers false, and the controller's next update takes
-/// the standing base slot (`TakeRequest` 0x00640C60), so creation is left for explore.
+/// the standing base slot (`TakeRequest` 0x00640C60), so creation is left for explore. The finish takes no base of its own:
+/// creation entered from combat is left for combat, the standing base slot.
 #[test]
 fn finish_full_screen_gui_for_mode_0x0060b200_finishes_character_creation_with_its_folder() {
-    let mut w = in_chargen_from(GameMode::Explore);
-    assert!(w.finish_chargen(true));
-    assert!(!w.interface().chargen.is_interruptible());
-    w.tick(0.0);
-    assert_eq!(w.game_mode_controller().mode(), GameMode::Explore);
-}
-
-/// The finish takes no base of its own: creation entered from combat is left for combat, the standing base slot.
-#[test]
-fn finish_full_screen_gui_for_mode_0x0060b200_leaves_character_creation_for_the_standing_base() {
-    let mut w = in_chargen_from(GameMode::Combat);
-    assert!(w.finish_chargen(true));
-    w.tick(0.0);
-    assert_eq!(w.game_mode_controller().mode(), GameMode::Combat);
+    for base in [GameMode::Explore, GameMode::Combat] {
+        let mut w = in_chargen_from(base);
+        assert!(w.finish_chargen(true), "{base:?}");
+        assert!(!w.interface().chargen.is_interruptible(), "{base:?}");
+        w.tick(0.0);
+        assert_eq!(w.game_mode_controller().mode(), base);
+    }
 }
 
 /// Without the hero's folder made (`CreateCharacterFolder` 0x00645FC0 false, the JZ at 0x0060B235) nothing is finished:
