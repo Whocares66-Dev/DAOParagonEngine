@@ -168,6 +168,10 @@ pub struct Pose {
 /// the double as it is, so a change of the float nearest 0.0001, just under it, is still too small.
 pub const WRITE_THRESHOLD: f64 = 0.0001;
 
+/// The step above which a part snaps to its target (the qword at 0x00AFFE90, compared at 0x007F5637): 0x3FF921FB60000000, the
+/// float pi/2 widened (1.5707963705062866), not the double pi/2, so a step of exactly the float pi/2 still turns.
+pub const SNAP_STEP: f64 = std::f32::consts::FRAC_PI_2 as f64;
+
 /// One animation frame in seconds (`g_secondsPerAnimationFrame`): the clips' first frame is a placeholder, so a sweep's time runs
 /// from here to the clip's end (`NormalizedToClipTime`, 0x007F53C0).
 pub const FRAME_SECONDS: f32 = 1.0 / 30.0;
@@ -320,7 +324,8 @@ impl Controller {
             self.speed = candidate;
         }
         let step = self.speed * dt;
-        if f64::from(step) > std::f64::consts::FRAC_PI_2 || (f64::from(step) * 0.5).cos() as f32 <= dot {
+        // The step is a float (stored at 0x007F562F), so its half (0x007F5648, stored as a float at 0x007F564E) is exact.
+        if f64::from(step) > SNAP_STEP || (f64::from(step) * 0.5).cos() as f32 <= dot {
             self.current = q;
             self.speed = -1.0;
         } else {
@@ -4095,7 +4100,7 @@ mod look_at_tests {
     use crate::animation::look_at::{
         AIM_LIMIT_DEGREES, Aim, AimInfo, AttackSlot, Controller, EyePlacement, FRAME_SECONDS, Globals, Mode, ModelPose,
         PartConfig, Parts, Pose, RESET_TO_NEUTRAL_DT, RETURN_DONE_ABOVE, RETURN_DONE_W_MAX, RETURN_DONE_W_MIN, RawRow,
-        WRITE_THRESHOLD, Which, attack_slot, clamp_degrees, eyes_of, get_model_placement, limit_target,
+        SNAP_STEP, WRITE_THRESHOLD, Which, attack_slot, clamp_degrees, eyes_of, get_model_placement, limit_target,
         model_eye_placement, model_eye_rotation, model_level_at_most_2_or_null, normalized_to_clip_time,
         object_eye_placement, pick, set_target_slot, start_clips_sweep_length, turn_of, yaw_pitch,
     };
@@ -5624,6 +5629,21 @@ mod look_at_tests {
         // A small turn next begins at the slow speed, 1 degree in 0.1 s; the speed kept would have snapped it there.
         c.update(0.1, turn_of((23f32.to_radians(), 0.0)));
         assert!((yaw_degrees(&c) - 21.0).abs() < 0.01, "{}", yaw_degrees(&c));
+    }
+
+    /// PartLookAtController::Update 0x007F53E0 (0x007F5637): the snap compares the float step with the qword at 0x00AFFE90,
+    /// 0x3FF921FB60000000, the float pi/2 widened: a step of exactly the float pi/2 is not over it and turns; the next float
+    /// snaps.
+    #[test]
+    fn part_look_at_controller_update_0x007f53e0_the_snap_step_is_the_float_right_angle() {
+        assert_eq!(SNAP_STEP.to_bits(), 0x3FF9_21FB_6000_0000);
+        let right = std::f32::consts::FRAC_PI_2;
+        assert!(f64::from(right) <= SNAP_STEP);
+        assert!(
+            f64::from(right) > std::f64::consts::FRAC_PI_2,
+            "the double right angle would have snapped it"
+        );
+        assert!(f64::from(f32::from_bits(right.to_bits() + 1)) > SNAP_STEP);
     }
 
     /// PartLookAtController::Update 0x007F53E0: a step short of the target turns by speed x dt about the cross of the two forward
