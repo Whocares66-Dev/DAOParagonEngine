@@ -1028,21 +1028,18 @@ mod tests {
         let actor = creature(&mut w, Vec3::ZERO, 0.0);
         let mut r = ClipRequest::new(OBJECT_INVALID, false, 0, 0);
         r.face_float0 = true;
-        r.percentage = ROW_SHARE;
-        assert_eq!(
-            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
-            ROW_SHARE
-        );
-        r.percentage = 0.0;
-        assert_eq!(
-            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
-            DEFAULT_PERCENTAGE
-        );
-        r.percentage = -1.0;
-        assert_eq!(
-            compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
-            DEFAULT_PERCENTAGE
-        );
+        for (asked, share) in [
+            (ROW_SHARE, ROW_SHARE),
+            (0.0, DEFAULT_PERCENTAGE),
+            (-1.0, DEFAULT_PERCENTAGE),
+        ] {
+            r.percentage = asked;
+            assert_eq!(
+                compute_clip_placement(&w, &ROWS, actor, &r).unwrap().percentage,
+                share,
+                "{asked}"
+            );
+        }
     }
 
     /// 0x007A5CE4..0x007A5CED: facing float 0 (+0x30) wins over the point (+0x31): no turn to the point and no pull to
