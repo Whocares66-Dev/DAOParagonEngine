@@ -1,8 +1,8 @@
 //! The path walk: a path's text and a list's count, by the root the path starts with. The exe's tree is a map of roots
 //! by name (`SmartData::TokenManager`, 0x005C7470), each root the object that filed it, walked a segment at a time
 //! (`ResolvePath` 0x005C6C80). Here each root's object is answered by the file of the screen or the class it belongs to
-//! (the panels under gui/panels/); this file holds the roots no screen owns: the GUI system's own attributes (`GUI`), the
-//! game mode's, the client's and a few scenes' constants.
+//! (the panels under gui/panels/); this file holds the roots no screen owns: the GUI system's own attributes (`GUI`),
+//! the game mode's, the client's and a few scenes' constants.
 
 use crate::gui::tree::NO_BOOK_PAGE;
 use crate::gui::tree::Tree;
@@ -73,8 +73,8 @@ impl Tree {
             } else {
                 self.loading_text.clone()
             }),
-            // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's Popups.ShowItemSplitDialog
-            // writes): its cost, trade state and icon, for the sale's value.
+            // The item split's stack (`GUIPopupLayer.ItemStack` is the item's id, which the store's
+            // Popups.ShowItemSplitDialog writes): its cost, trade state and icon, for the sale's value.
             "GUIPopupLayer" => match rest {
                 ["ItemStack", field @ ..] if !field.is_empty() => {
                     let id = self.written.get("GUIPopupLayer.ItemStack")?.parse().ok()?;
@@ -105,8 +105,8 @@ impl Tree {
                 ["ShowStartMenuContents"] => Some("1".into()),
                 _ => None,
             },
-            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes at
-            // +0x9C registered at 0x0064D6ED), which the start menu's module list shows.
+            // The titles of the credits' entries (`GameModePregame`'s CreditEntryNames, the list of string attributes
+            // at +0x9C registered at 0x0064D6ED), which the start menu's module list shows.
             "GameModePregame" => match rest {
                 ["CreditEntryNames", n] => n
                     .parse::<usize>()
@@ -121,23 +121,23 @@ impl Tree {
                 _ => None,
             },
             "Client" if rest == ["VersionString"] => Some(version_string()),
-            // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It names
-            // no `DlcEnabled`, nor does anything else in the exe (no such string in it): `GuiExternal::GetValue`
-            // (0x0051EC60) finds nothing and answers null, which the journal's NavIco6_init (Journal.as) tests
-            // `!= false`, so it shows its fifth tab, the available content, whatever the install holds (a string "0"
-            // equals false in ActionScript and hid it, #569).
+            // The content manager's attributes (`ContentManager::ContentManager` 0x004AE9B0, panels/content.rs). It
+            // names no `DlcEnabled`, nor does anything else in the exe (no such string in it): `GuiExternal::GetValue`
+            // (0x0051EC60) finds nothing and answers null, which the journal's NavIco6_init (Journal.as) tests `!=
+            // false`, so it shows its fifth tab, the available content, whatever the install holds (a string "0" equals
+            // false in ActionScript and hid it, #569).
             "ContentManager" => self.content.get(rest),
-            // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform` (+0x1A0,
-            // L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue` (0x0051EC60) finds
-            // nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is true in a SWF 7 or later
-            // movie, and hid the options' Full Screen box, #497).
+            // The manager's `Scaleform` token object holds two attributes, `EnableDebugMovie` (+0x190) and `Platform`
+            // (+0x1A0, L"PC" stored at 0x00517BB3; DAOLib dev/GUI.md): no `IsMac`, so `GuiExternal::GetValue`
+            // (0x0051EC60) finds nothing for `Scaleform.IsMac` and answers null, false to the movies (a string "0" is
+            // true in a SWF 7 or later movie, and hid the options' Full Screen box, #497).
             "Scaleform" => match rest {
                 ["Platform"] => Some("PC".into()),
                 _ => None,
             },
             "DebugOptions" => Some("0".into()),
-            // Online features are the game's own servers': Paragon is offline, so the login widget offers the log in it shows
-            // a profile that has not logged in.
+            // Online features are the game's own servers': Paragon is offline, so the login widget offers the log in it
+            // shows a profile that has not logged in.
             "OnlineFeatures" => match rest {
                 ["LoggedIn"] => Some("0".into()),
                 ["AccountName"] => Some(String::new()),
@@ -152,19 +152,19 @@ impl Tree {
     fn gui_path(&self, rest: &[&str]) -> Option<String> {
         match rest {
             ["SelectedChar", tail @ ..] => self.selected_member(tail),
-            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's FinishScene).
-            // 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects the button whose
-            // scene is the page, so 0 lit its first button.
+            // [`NO_BOOK_PAGE`], the value a book screen also writes back as it finishes (characterrecord.gfx's
+            // FinishScene). 0 is the character record's scene (`GUI_CHARACTER_RECORD`): navbar.gfx's NavButton selects
+            // the button whose scene is the page, so 0 lit its first button.
             ["SelectedBookPage"] => Some(NO_BOOK_PAGE.to_string()),
             // Open: the constructor (0x00613B40) builds `MinimapOpen` (+0x148) from a byte set to 1 (0x00613BCD).
             ["MinimapOpen"] => Some("1".into()),
             // The tooltip's text, a string the GUI keeps that the movies write: blank until one does (the GUI system's
-            // constructor makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank reaches
-            // the movie as the empty string, player.rs, #162).
+            // constructor makes the attribute at +0x16C from an empty string, 0x00613C04 to 0x00613C13; the blank
+            // reaches the movie as the empty string, player.rs, #162).
             ["TooltipText"] => Some(String::new()),
-            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots 0xC
-            // and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches clear
-            // (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
+            // `GUI::GUISystem::GUISystem` 0x00524240 files six of its attributes in the same GUI node by name (slots
+            // 0xC and 0x14 of the node at +0x1C, 0x0052442E to 0x0052461D), each as it makes it: the two debug switches
+            // clear (+0x124 at 0x005243A2, +0xE0 at 0x00524358), the test string "Default" (+0x84, the wide string at
             // 0x00AE75C0, 0x005242CB), the two test numbers 0 (+0xAC at 0x00524316, +0xBC at 0x0052432A) and the test
             // switch clear (+0xCC at 0x0052433E). A movie's write to one is answered by what it wrote.
             ["DebugDirtyTokenObservers" | "DebugMoviesUnderMouse" | "TestBool"] => Some("0".into()),
@@ -260,7 +260,8 @@ impl Tree {
         self.chains.get(&kind)?.get(n)
     }
 
-    /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, or a member's worn.
+    /// An item the interface has been given, by its id: the backpack's, a plot item, the container's, or a member's
+    /// worn.
     pub fn item(&self, id: u32) -> Option<&ItemView> {
         self.backpack_items
             .iter()
@@ -287,9 +288,9 @@ mod tests {
     /// Fixture: the title of a credits entry.
     const FIXTURE_CREDIT_TITLE: &str = "An add-in";
 
-    /// `Money::Money` (0x007CA240) files its four attributes by name, "Gold", "Silver", "Copper" and "Total" (the strings
-    /// at 0xB23058, 0xB23048, 0xB23038 and 0xB0F8C4, slots 0xC and 0x14): the data path `Party.Money.<name>` reads each,
-    /// the coins the split of the total; a new purse answers 0 for all four.
+    /// `Money::Money` (0x007CA240) files its four attributes by name, "Gold", "Silver", "Copper" and "Total" (the
+    /// strings at 0xB23058, 0xB23048, 0xB23038 and 0xB0F8C4, slots 0xC and 0x14): the data path `Party.Money.<name>`
+    /// reads each, the coins the split of the total; a new purse answers 0 for all four.
     #[test]
     fn money_0x007ca240_names_its_attributes_gold_silver_copper_and_total() {
         let mut tree = Tree::default();
@@ -312,8 +313,8 @@ mod tests {
         );
     }
 
-    /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list at
-    /// +0x9C, 0x0064D6ED); an index past the list reads nothing.
+    /// The start menu counts `GameModePregame.CreditEntryNames` (GetNumMembers) and reads each entry's title (the list
+    /// at +0x9C, 0x0064D6ED); an index past the list reads nothing.
     #[test]
     fn the_credit_entry_names_are_the_entries_titles() {
         let mut tree = Tree::default();
@@ -331,10 +332,10 @@ mod tests {
     }
 
     /// The journal's conversation history page (ConversationEntry.as) counts `Journal.Conversations` and each record's
-    /// `ConversationLines` (GetNumMembers) and reads each line's `Speaker`, `Line` and `Player`: the records the journal keeps,
-    /// newest first (`Journal::BeginConversationRecord` 0x006F4A40), each line's two string ids as the unsigned ints they are
-    /// and the player's flag as a bool (`ConversationLine::ConversationLine` 0x006ECFE0). A record or line past the list reads
-    /// nothing.
+    /// `ConversationLines` (GetNumMembers) and reads each line's `Speaker`, `Line` and `Player`: the records the
+    /// journal keeps, newest first (`Journal::BeginConversationRecord` 0x006F4A40), each line's two string ids as the
+    /// unsigned ints they are and the player's flag as a bool (`ConversationLine::ConversationLine` 0x006ECFE0). A
+    /// record or line past the list reads nothing.
     #[test]
     fn the_journals_conversation_history_is_what_the_journal_keeps() {
         let mut journal = crate::world::plots::journal::Journal::default();
@@ -378,9 +379,9 @@ mod tests {
         assert_ne!(tree.walk("Journal.Conversations"), before);
     }
 
-    /// The manager's `Scaleform` token object has `Platform` (L"PC", 0x00517BB3) and no `IsMac`: `GuiExternal::GetValue`
-    /// (0x0051EC60) finds nothing and answers null, not a string the options movie (SWF 8) would read as true and hide its
-    /// Full Screen box by (#497).
+    /// The manager's `Scaleform` token object has `Platform` (L"PC", 0x00517BB3) and no `IsMac`:
+    /// `GuiExternal::GetValue` (0x0051EC60) finds nothing and answers null, not a string the options movie (SWF 8)
+    /// would read as true and hide its Full Screen box by (#497).
     #[test]
     fn get_value_0x0051ec60_scaleform_is_mac_is_null() {
         let tree = Tree::default();
@@ -388,9 +389,9 @@ mod tests {
         assert_eq!(tree.get("Scaleform.Platform").as_deref(), Some("PC"));
     }
 
-    /// The content manager (`ContentManager::ContentManager` 0x004AE9B0) names no `DlcEnabled`, so `GuiExternal::GetValue`
-    /// (0x0051EC60) answers null for `ContentManager.DlcEnabled` whatever the install holds, and the journal shows its
-    /// available-content tab; the dirty counts it does name read 0 (#569).
+    /// The content manager (`ContentManager::ContentManager` 0x004AE9B0) names no `DlcEnabled`, so
+    /// `GuiExternal::GetValue` (0x0051EC60) answers null for `ContentManager.DlcEnabled` whatever the install holds,
+    /// and the journal shows its available-content tab; the dirty counts it does name read 0 (#569).
     #[test]
     fn content_manager_0x004ae9b0_has_no_dlc_enabled() {
         let tree = Tree::default();
@@ -400,9 +401,9 @@ mod tests {
     }
 
     /// The journal's available-content page (journal.gfx's PRCScrollWindow) reads the content manager's members through
-    /// the tree as `ContentManager::ContentManager` (0x004AE9B0) and `UpdateInstalledContentList` (0x004B0120) make them:
-    /// its three groups open, the wallet -2, `GetNumMembers` of the installed list its entries and an entry's `Status`; a
-    /// group the movie folds (PRCGroup's `SetValue`) reads as written.
+    /// the tree as `ContentManager::ContentManager` (0x004AE9B0) and `UpdateInstalledContentList` (0x004B0120) make
+    /// them: its three groups open, the wallet -2, `GetNumMembers` of the installed list its entries and an entry's
+    /// `Status`; a group the movie folds (PRCGroup's `SetValue`) reads as written.
     #[test]
     fn the_journals_content_page_reads_the_content_manager() {
         let mut tree = Tree::default();
@@ -437,10 +438,11 @@ mod tests {
         );
     }
 
-    /// `GUIBookback::GUIBookback` (0x007178B0) registers itself as the token "GUIBookback" (0x007179C8) and names its two
-    /// attributes "ShowContents" (+0xC0, 0x00717A3F) and "ShowBlack" (+0xD0, 0x00717A9E): each name reads its own value,
-    /// 0 or 1, and a name it did not give reads nothing. `GUIBookback::SetShowContents` (0x00716A20) and `SetShowBlack`
-    /// (0x00716A00) set the attribute the movie reads: 1 after true and 0 after false, the other not moved by it.
+    /// `GUIBookback::GUIBookback` (0x007178B0) registers itself as the token "GUIBookback" (0x007179C8) and names its
+    /// two attributes "ShowContents" (+0xC0, 0x00717A3F) and "ShowBlack" (+0xD0, 0x00717A9E): each name reads its own
+    /// value, 0 or 1, and a name it did not give reads nothing. `GUIBookback::SetShowContents` (0x00716A20) and
+    /// `SetShowBlack` (0x00716A00) set the attribute the movie reads: 1 after true and 0 after false, the other not
+    /// moved by it.
     #[test]
     fn gui_bookback_0x007178b0_names_show_contents_and_show_black() {
         let mut tree = Tree::default();
@@ -459,8 +461,8 @@ mod tests {
         assert_eq!(tree.get("GUIBookback.BookBack"), None);
     }
 
-    /// `GUIJournal`'s constructor (0x007083F0) registers the object as "GUIJournal" (0xB15DB8, `SetObject` 0x005C6650): its
-    /// members are read under that name, the new scene's as it made them.
+    /// `GUIJournal`'s constructor (0x007083F0) registers the object as "GUIJournal" (0xB15DB8, `SetObject` 0x005C6650):
+    /// its members are read under that name, the new scene's as it made them.
     #[test]
     fn gui_journal_0x007083f0_is_reached_as_gui_journal() {
         let mut tree = Tree::default();
@@ -471,8 +473,8 @@ mod tests {
         assert_eq!(tree.get("GUIJournal.NotificationCodex").as_deref(), Some("c"));
     }
 
-    /// The backpack list `Refresh` (0x007FB570) makes of `items`, each entry built by `Entry::Entry` (0x007F8800).
-    /// Only GUIInventory's backpack view has a creature (`SetCreatureId` 0x007FBBF0 from 0x007319E0), so only its entries
+    /// The backpack list `Refresh` (0x007FB570) makes of `items`, each entry built by `Entry::Entry` (0x007F8800). Only
+    /// GUIInventory's backpack view has a creature (`SetCreatureId` 0x007FBBF0 from 0x007319E0), so only its entries
     /// hold an instance (`Refresh` 0x007FB9CB); the store's and the plot items' views have none (0x007FBA35).
     #[test]
     fn only_the_inventorys_backpack_view_shows_the_entrys_instance() {
@@ -506,8 +508,8 @@ mod tests {
         );
     }
 
-    /// `GUIInventory::OnShow` (0x00731280) makes its backpack view over the backpack's location and its plot items' view
-    /// over the plot items' (0x007313A2): each view's entries and count are its own location's.
+    /// `GUIInventory::OnShow` (0x00731280) makes its backpack view over the backpack's location and its plot items'
+    /// view over the plot items' (0x007313A2): each view's entries and count are its own location's.
     #[test]
     fn the_plot_items_view_lists_the_plot_items_not_the_backpack() {
         let mut tree = backpack(vec![stacked(11, 0), stacked(12, 0)]);
@@ -560,7 +562,8 @@ mod tests {
     }
 
     /// `FilteredGroupedItemView::GetEntry` (0x007F85C0): an index below the count gives the entry at that index of the
-    /// list as built and sorted (base +0x64 + index * 0x88, 0x007F85E9): every index reads its own entry's item and size.
+    /// list as built and sorted (base +0x64 + index * 0x88, 0x007F85E9): every index reads its own entry's item and
+    /// size.
     #[test]
     fn get_entry_0x007f85c0_an_index_below_the_count_gives_that_entry() {
         let tree = store(vec![stacked(11, 0), stacked(12, 3), stacked(13, 3), stacked(14, 0)]);
@@ -712,10 +715,10 @@ mod tests {
         );
     }
 
-    /// `GUIMain::GUIMain` (0x00733320) makes its one attribute, MinimapDistance, from the float s_defaultMinimapDistance
-    /// (0x00B1A72C, 36.0, 0x007333D4) and files it under that name (0x00733480): read before any write, it is 36; no other
-    /// name under GUIMain is made. The attribute keeps its own value (an `Attribute<float, …, InternalStorage>`,
-    /// 0x005DDB90): a write to it is what is read after.
+    /// `GUIMain::GUIMain` (0x00733320) makes its one attribute, MinimapDistance, from the float
+    /// s_defaultMinimapDistance (0x00B1A72C, 36.0, 0x007333D4) and files it under that name (0x00733480): read before
+    /// any write, it is 36; no other name under GUIMain is made. The attribute keeps its own value (an
+    /// `Attribute<float, …, InternalStorage>`, 0x005DDB90): a write to it is what is read after.
     #[test]
     fn gui_main_0x00733320_minimap_distance_starts_at_its_default() {
         let mut t = Tree::default();
@@ -726,10 +729,11 @@ mod tests {
         assert_eq!(t.get("GUIMain.MinimapDistance").as_deref(), Some("50"));
     }
 
-    /// `GUISystem::GUISystem` 0x00524240 files in the GUI node `TestString` (0x005244B1-0x00524500), made from "Default"
-    /// (0x00AE75C0, 0x005242CB); `TestInt` (+0xAC) and `TestInt2` (+0xBC), both made from 0 (0x00524316, 0x0052432A);
-    /// `DebugDirtyTokenObservers` (+0x124), `DebugMoviesUnderMouse` (+0xE0) and `TestBool` (+0xCC), each made from a
-    /// clear byte (0x005243A2, 0x00524358, 0x0052433E). A write to one is what is read after, the others as they were.
+    /// `GUISystem::GUISystem` 0x00524240 files in the GUI node `TestString` (0x005244B1-0x00524500), made from
+    /// "Default" (0x00AE75C0, 0x005242CB); `TestInt` (+0xAC) and `TestInt2` (+0xBC), both made from 0 (0x00524316,
+    /// 0x0052432A); `DebugDirtyTokenObservers` (+0x124), `DebugMoviesUnderMouse` (+0xE0) and `TestBool` (+0xCC), each
+    /// made from a clear byte (0x005243A2, 0x00524358, 0x0052433E). A write to one is what is read after, the others as
+    /// they were.
     #[test]
     fn gui_system_0x00524240_files_its_test_and_debug_attributes() {
         let made = [
@@ -767,10 +771,10 @@ mod tests {
         }
     }
 
-    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) files the paperdoll as the token `Paperdoll` (SetObject at 0x007BD099):
-    /// the names it gives read under that root, and a name it did not give reads nothing. `Paperdoll.CameraMode` is the
-    /// paperdoll's +0x144 (0x007BD15B): the preset its camera is in, 0 the body until one is set, and what was last set
-    /// after.
+    /// `GUIPaperdoll::RegisterTokens` (0x007BD030) files the paperdoll as the token `Paperdoll` (SetObject at
+    /// 0x007BD099): the names it gives read under that root, and a name it did not give reads nothing.
+    /// `Paperdoll.CameraMode` is the paperdoll's +0x144 (0x007BD15B): the preset its camera is in, 0 the body until one
+    /// is set, and what was last set after.
     #[test]
     fn register_tokens_0x007bd030_files_the_paperdoll_as_paperdoll() {
         let mut t = Tree::default();
@@ -799,8 +803,8 @@ mod tests {
         );
     }
 
-    /// `Paperdoll.HasTattoo` is the paperdoll's +0x154 (0x007BD21F), which SetTattoo (0x008039B0) makes `value != 0`: the
-    /// Tattoo slider's value as the movie last wrote it, else as listed.
+    /// `Paperdoll.HasTattoo` is the paperdoll's +0x154 (0x007BD21F), which SetTattoo (0x008039B0) makes `value != 0`:
+    /// the Tattoo slider's value as the movie last wrote it, else as listed.
     #[test]
     fn register_tokens_0x007bd030_has_tattoo_is_the_tattoo_value_not_zero() {
         let mut t = Tree::default();
@@ -861,10 +865,10 @@ mod tests {
         assert_eq!(t.get("GUI.SelectedChar.Attributes.1.Total").as_deref(), Some("15"));
     }
 
-    /// The select handlers (0x00736760 race, 0x007369F0 class, 0x00736C80 background) only raise the events, whose scripts
-    /// set the creature: creation's race, class (property 27) and background (property 37) are the creature's own. Outside
-    /// creation and the level-up `CharGenCreature` is cleared (`ClearToken`, 0x00738410, 0x007386B0; filed only by
-    /// STARTCHARGEN 0x0066B0E0), so nothing below it answers.
+    /// The select handlers (0x00736760 race, 0x007369F0 class, 0x00736C80 background) only raise the events, whose
+    /// scripts set the creature: creation's race, class (property 27) and background (property 37) are the creature's
+    /// own. Outside creation and the level-up `CharGenCreature` is cleared (`ClearToken`, 0x00738410, 0x007386B0; filed
+    /// only by STARTCHARGEN 0x0066B0E0), so nothing below it answers.
     #[test]
     fn creations_race_class_and_background_are_the_creatures_own() {
         let mut t = tree();
@@ -996,8 +1000,8 @@ mod tests {
         assert_eq!(t.get("Party.Members.1.Stats.AutoLevelUp").as_deref(), Some("0"));
     }
 
-    /// 0x0071AB10 files the party data's +0x10 under the creature's Stats as `QuickSlots` (0x0071AB46 to 0x0071ABAB): the
-    /// selected member's bar is read slot by slot, an empty slot 0; the other member's slots read 0.
+    /// 0x0071AB10 files the party data's +0x10 under the creature's Stats as `QuickSlots` (0x0071AB46 to 0x0071ABAB):
+    /// the selected member's bar is read slot by slot, an empty slot 0; the other member's slots read 0.
     #[test]
     fn register_party_data_attributes_0x0071ab10_files_the_selected_members_quick_slots() {
         let mut t = with_second_member(tree());
@@ -1051,8 +1055,8 @@ mod tests {
         }
     }
 
-    /// The effect bar's icons (EffectBar.as UpdateEffectList): the list's notice changes when an icon comes, so the movie
-    /// pulls the count and each icon's ability, hostility and what is left of it.
+    /// The effect bar's icons (EffectBar.as UpdateEffectList): the list's notice changes when an icon comes, so the
+    /// movie pulls the count and each icon's ability, hostility and what is left of it.
     #[test]
     fn the_effect_list_notices_a_mode_and_gives_its_icon() {
         use crate::gui::views::EffectIcon;
@@ -1087,8 +1091,8 @@ mod tests {
         );
     }
 
-    /// `CCCreature::RefreshEffectList` 0x006B9470 notifies through the list's slot 0x24 (0x006B95F9) after the rebuild: the
-    /// list's value changes when an icon goes, and the members read are the new list's.
+    /// `CCCreature::RefreshEffectList` 0x006B9470 notifies through the list's slot 0x24 (0x006B95F9) after the rebuild:
+    /// the list's value changes when an icon goes, and the members read are the new list's.
     #[test]
     fn refresh_effect_list_0x006b9470_notices_an_icon_that_goes() {
         let effect = |ability| crate::game::effects::EffectData {
@@ -1108,8 +1112,8 @@ mod tests {
         assert_eq!(t.get("GUI.SelectedChar.EffectList.0.AbilityID").as_deref(), Some("705"));
     }
 
-    /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) sets the layer under its GUIPopupLayer token (0x0070A045): its attributes
-    /// answer by that path, not by the scene's own name.
+    /// `GUIPopupLayer::GUIPopupLayer` (0x00709C30) sets the layer under its GUIPopupLayer token (0x0070A045): its
+    /// attributes answer by that path, not by the scene's own name.
     #[test]
     fn the_popup_layers_attributes_answer_under_its_token() {
         let t = tree();
@@ -1124,8 +1128,8 @@ mod tests {
         assert_eq!(t.get("GUIPopupLayer.NoSuch"), None);
     }
 
-    /// `SaveLoadProxy::SaveLoadProxy` (0x006D2230) registers CurrentHero (+0xBC) and CurrentHeroDir (+0xE4); both answer the
-    /// chosen hero's folder.
+    /// `SaveLoadProxy::SaveLoadProxy` (0x006D2230) registers CurrentHero (+0xBC) and CurrentHeroDir (+0xE4); both
+    /// answer the chosen hero's folder.
     #[test]
     fn save_load_proxy_0x006d2230_answers_the_current_hero_and_its_folder() {
         /// Fixture: a character folder.
@@ -1151,9 +1155,9 @@ mod tests {
         assert_eq!(t.get("SaveLoad.CurrentHeroDir").as_deref(), Some("Lyna_ the Dalish"));
     }
 
-    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues, the attribute the constructor (0x006D2230) registers
-    /// by that name at 0x006D26CF, false at first (0x006D23C9), reads what the setter stored once it tells the observers
-    /// (slot +0x24 at 0x006CBAAB).
+    /// `SaveLoadProxy::SetFlag_0x170` (0x006CBA90): ImportItemIssues, the attribute the constructor (0x006D2230)
+    /// registers by that name at 0x006D26CF, false at first (0x006D23C9), reads what the setter stored once it tells
+    /// the observers (slot +0x24 at 0x006CBAAB).
     #[test]
     fn save_load_proxy_set_flag_0x170_0x006cba90_the_movie_reads_import_item_issues() {
         let mut t = tree();
@@ -1165,8 +1169,8 @@ mod tests {
     }
 
     /// `GUI.GuiHighlights.<n>` is the gui's array of `HighlightInfo` (0x00613B40 makes 0x20; ctor 0x0060E840 names its
-    /// members `Highlight` and `HighlightArg`): the movie reads what `SetGuiHighlight` (0x0060EA60) wrote, false and 0 for a
-    /// slot not on, and no member past the last slot.
+    /// members `Highlight` and `HighlightArg`): the movie reads what `SetGuiHighlight` (0x0060EA60) wrote, false and 0
+    /// for a slot not on, and no member past the last slot.
     #[test]
     fn dragon_age_gui_system_set_gui_highlight_0x0060ea60_the_movie_reads_each_slot() {
         let mut t = tree();
@@ -1205,8 +1209,8 @@ mod tests {
     /// `DragonAgeGUISystem::DragonAgeGUISystem` 0x00613B40: `SelectedBookPage` (+0x138) is made from -1 (0x00613B99);
     /// `MinimapOpen` (+0x148) from a byte of 1 (0x00613BCD); `TooltipText` (+0x16C) from an empty string
     /// (0x00613BFF-0x00613C13); `Dragging` (+0x194, 0x00613C34), `ShowRawFormattingTags` (+0x238, 0x00613D16),
-    /// `QuickbarXMax` (+0x258, 0x00613D3E) and `ShowBookBack` (+0x268, 0x00613D52) clear. 0x00614C0C (resize to 0x20) and
-    /// the fill loop to 0x00614C74: [`crate::gui::GUI_HIGHLIGHTS`] slots, each a fresh `HighlightInfo`: off, its
+    /// `QuickbarXMax` (+0x258, 0x00613D3E) and `ShowBookBack` (+0x268, 0x00613D52) clear. 0x00614C0C (resize to 0x20)
+    /// and the fill loop to 0x00614C74: [`crate::gui::GUI_HIGHLIGHTS`] slots, each a fresh `HighlightInfo`: off, its
     /// argument 0; no slot past them.
     #[test]
     fn dragon_age_gui_system_0x00613b40_makes_its_attributes() {

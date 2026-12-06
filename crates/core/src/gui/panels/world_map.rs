@@ -2,11 +2,11 @@
 //! journey's leg through its area's load.
 //!
 //! The movie (`worldmap.gfx`) reads the primary map ([`WorldMapView`]), takes the click on a pin and sends
-//! `AreaTransition`, sends the pre-transition as its animation of the route begins, the swap from its toggle button, and
-//! `WorldMapClosed` at every take-down of its scene. While a leg's area loads behind it, the engine's load step 7 asks it
-//! each frame whether it is still travelling; once the load has come to that step and the route is drawn, it is told the
-//! area is loaded (`AreaLoadedNotify`), animates the last point and stops, and the load goes on. When the load is over the
-//! loading mode's leave takes the scene down, which closes the journey.
+//! `AreaTransition`, sends the pre-transition as its animation of the route begins, the swap from its toggle button,
+//! and `WorldMapClosed` at every take-down of its scene. While a leg's area loads behind it, the engine's load step 7
+//! asks it each frame whether it is still travelling; once the load has come to that step and the route is drawn, it is
+//! told the area is loaded (`AreaLoadedNotify`), animates the last point and stops, and the load goes on. When the load
+//! is over the loading mode's leave takes the scene down, which closes the journey.
 //!
 //! Without the movie (the screen not played) there is nothing to animate: the poll sends the pre-transition itself and
 //! the close after the load, so a journey runs headless as it does on screen.
@@ -35,9 +35,9 @@ pub struct WorldMapView {
     pub player_area: String,
     /// `GUITravelStatus`, which the movie observes to draw the route and animate it.
     pub travel_status: u8,
-    /// `GUIStatus` (`WorldMap` +0x98, an unsigned attribute the constructor 0x00701F70 names): what a
-    /// script last set (`ForScript_SetWorldMapGuiStatus` 0x006FFB00), 0 in a new map. The movie reads it for whether the
-    /// pins may be used (2) or only read (1).
+    /// `GUIStatus` (`WorldMap` +0x98, an unsigned attribute the constructor 0x00701F70 names): what a script last set
+    /// (`ForScript_SetWorldMapGuiStatus` 0x006FFB00), 0 in a new map. The movie reads it for whether the pins may be
+    /// used (2) or only read (1).
     pub gui_status: u32,
     /// `LastClickedPinIndex` (`WorldMap` +0xB8, unsigned, 0 in a new map): the index of the primary map's pin last
     /// clicked, which a save keeps.
@@ -165,8 +165,8 @@ pub fn travel_with(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll, l
 /// party's area has changed). When the load is over, the loading mode's leave takes the map down
 /// (`GameModeLoading::Leave` 0x006C5A00 closes the scene it kept, 0x006C5A3E). While the leg is under way the movie's
 /// answer to `GetTravelling` holds the load (`GUIWorldMap::PollTravelDone` 0x0072EDC0); travelling and no longer
-/// animating, it is told the area is loaded, once a leg (the exe tells it at every poll; here the call reaches the movie
-/// a frame later, and a second one made before the first has run would stop the movie short).
+/// animating, it is told the area is loaded, once a leg (the exe tells it at every poll; here the call reaches the
+/// movie a frame later, and a second one made before the first has run would stop the movie short).
 fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<String>) {
     let here = world.place(world.hero()).map_or(0, |h| h.area);
     let moved = std::mem::replace(area, here) != here;
@@ -205,8 +205,8 @@ fn poll_movie(t: &mut Tree, world: &mut World, area: &mut u32, log: &mut Vec<Str
 }
 
 /// The leg without the movie: the pre-transition sent once for each state of the journey while the map is asked up (a
-/// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told when
-/// the leg's load is over.
+/// refused encounter's transition, completing it at once, sends the next), the screen taken down, and the close told
+/// when the leg's load is over.
 fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelPoll) {
     let loading = f.game.world.game_mode_controller().mode() == GameMode::Loading;
     match poll.leg {
@@ -231,10 +231,10 @@ fn run_leg_without_movie(t: &mut Tree, f: &mut Functions<'_>, poll: &mut TravelP
     t.full_screens.pop_all();
 }
 
-/// The movie's writes of the primary map's pins' `RecentlyActivated` kept on the pins: the movie writes a pin's back once it
-/// has shown the flash, so the pin flashes once (the attribute is the pin's own, `MapLocation` +0x1A8, which a save keeps).
-/// `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets it, any other
-/// text clears it. Each write is taken out of the tree. True where a pin took one.
+/// The movie's writes of the primary map's pins' `RecentlyActivated` kept on the pins: the movie writes a pin's back
+/// once it has shown the flash, so the pin flashes once (the attribute is the pin's own, `MapLocation` +0x1A8, which a
+/// save keeps). `WorldMap.PrimaryMap.Locations.<n>.RecentlyActivated` is the primary map's n-th pin; "true" or "1" sets
+/// it, any other text clears it. Each write is taken out of the tree. True where a pin took one.
 pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     let pins: Vec<u32> = wm.primary().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
     take_pin_writes(tree, &pins, "WorldMap.PrimaryMap", "RecentlyActivated", |pin, v| {
@@ -243,8 +243,9 @@ pub fn take_recently_activated(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     })
 }
 
-/// The movie's writes of one field of a map's pins, each taken out of the tree: `<map>.Locations.<n>.<field>` is the map's
-/// n-th pin's, and `apply` is given the pin and the text, answering whether it took it. True where a pin took one.
+/// The movie's writes of one field of a map's pins, each taken out of the tree: `<map>.Locations.<n>.<field>` is the
+/// map's n-th pin's, and `apply` is given the pin and the text, answering whether it took it. True where a pin took
+/// one.
 pub(crate) fn take_pin_writes(
     tree: &mut Tree,
     pins: &[u32],
@@ -262,8 +263,8 @@ pub(crate) fn take_pin_writes(
 }
 
 /// The world map as its movie reads it below the root `WorldMap`: its status, the primary map (its kind, picture, pins
-/// and the player's area), the secondary map's toggle, and the travel's route. The pin list's own text is empty; it tells
-/// its observers when a pin's tag or state changes (lists.rs).
+/// and the player's area), the secondary map's toggle, and the travel's route. The pin list's own text is empty; it
+/// tells its observers when a pin's tag or state changes (lists.rs).
 impl crate::gui::tree::Tree {
     /// A path below `WorldMap`.
     pub(crate) fn world_map_path(&self, rest: &[&str]) -> Option<String> {
@@ -338,8 +339,8 @@ mod tests {
     use super::*;
     use crate::world::worldmap::test_support::{LOTHERING, campaign};
 
-    /// The movie's `RecentlyActivated` of a primary map's pin is kept on the pin of that index, "true" or "1" setting it and
-    /// any other text clearing it, each write taken out of the tree.
+    /// The movie's `RecentlyActivated` of a primary map's pin is kept on the pin of that index, "true" or "1" setting
+    /// it and any other text clearing it, each write taken out of the tree.
     #[test]
     fn the_movies_recently_activated_is_kept_on_the_primary_maps_pins() {
         let (mut w, _) = campaign();

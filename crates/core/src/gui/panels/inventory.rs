@@ -4,10 +4,10 @@
 //! `GUIInventory` (scene 8, 0x25C bytes) has six members: its three item views, `PartyBackpackView`,
 //! `PartyPlotItemsView` and `ContainerView` (`FilteredGroupedItemView` pointers, +0x1FC, +0x20C, +0x21C), whose entries
 //! are a group size, an ability instance and an item; and the bools `ShowContainer`, `ContainerHasPlotItems` and
-//! `CanAddItemsToContainer` (+0x22C, +0x23C, +0x24C), which `HandleMessage_ShowInventoryGUIMessage` (0x0060C530) and the
-//! scene's show (0x00731280) set. `Container` is the object the panel is open on, filed by name in the same handler
-//! (`TokenManager::RegisterToken`). A view's own text is empty (a list attribute's, lists.rs); its entries change as the
-//! view is built again (`FilteredGroupedItemView::Refresh` 0x007FB570), which tells its observers.
+//! `CanAddItemsToContainer` (+0x22C, +0x23C, +0x24C), which `HandleMessage_ShowInventoryGUIMessage` (0x0060C530) and
+//! the scene's show (0x00731280) set. `Container` is the object the panel is open on, filed by name in the same handler
+//! (`TokenManager::RegisterToken`). A view's own text is empty (a list attribute's, lists.rs); its entries change as
+//! the view is built again (`FilteredGroupedItemView::Refresh` 0x007FB570), which tells its observers.
 
 use crate::gui::tree::Tree;
 use crate::gui::views::ItemView;

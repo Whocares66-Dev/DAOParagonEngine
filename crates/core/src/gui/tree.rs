@@ -1,7 +1,7 @@
 //! The data tree the game's interface reads (issue #19): `Party.Members.0.Attributes.7.Current`,
 //! `GUI.SelectedChar.Stats.QuickSlots.3`, ... The engine's is `SmartData::TokenManager` (0x005C7470), a map of roots by
-//! name, each the object that filed it, whose attributes answer as text and as a number; a path is walked a segment at a
-//! time, a list's member by its number, and a path that is not there answers null.
+//! name, each the object that filed it, whose attributes answer as text and as a number; a path is walked a segment at
+//! a time, a list's member by its number, and a path that is not there answers null.
 //!
 //! What it holds and how a value reaches a movie, in order:
 //! 1. the views: what each root's object shows of the world, written by the frame's refresh (the app's tree_refresh.rs)
@@ -56,21 +56,22 @@ pub struct Tree {
     pub full_screens: super::full_screen::FullScreenStack,
     /// The save and load screens' data.
     pub saves: SaveView,
-    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and the
-    /// stage size it told (`GUI.UpdateFloatyLayerStageSize`).
+    /// The floaty layer's lists not yet given to its movie (floaty.rs), whether the movie is there to take them, and
+    /// the stage size it told (`GUI.UpdateFloatyLayerStageSize`).
     pub floaty: super::floaty::Batch,
     pub floaty_ready: bool,
     pub floaty_stage: Option<(f32, f32)>,
     /// The area map's and the world map's data (gui_map.rs).
     pub mapview: super::panels::map::MapView,
-    /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a creature is
-    /// from the centre is multiplied by it before the rim's test. 0 until told.
+    /// The scale the minimap told the area (`Area.OnMinimapScaleChanged`, CCArea +0x574, 0x0067A370): the distance a
+    /// creature is from the centre is multiplied by it before the rim's test. 0 until told.
     pub minimap_scale: f32,
     pub worldmap: super::panels::world_map::WorldMapView,
-    /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's `travel`).
+    /// The world map's movie is among those played (else the screen's travel is done without it, gui_map.rs's
+    /// `travel`).
     pub map_movie: bool,
-    /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`, and
-    /// whether the movie has been told the area is loaded (`AreaLoadedNotify`).
+    /// A travel's leg on the world map (gui_map.rs): where it is, the movie's last `GetTravelling` and `GetAnimating`,
+    /// and whether the movie has been told the area is loaded (`AreaLoadedNotify`).
     pub map_leg: super::panels::world_map::Leg,
     /// The main interface hidden by `ToggleMainInterfaceMessage` (the GUI system's +0x1F8, 0x00606720).
     pub interface_hidden: bool,
@@ -79,17 +80,18 @@ pub struct Tree {
     /// The journal screen's data.
     pub journal: JournalView,
     /// The popup movie's box is up and has the pointer and the keys: an engine box shown (`ShowPendingDialogBox`
-    /// 0x0060BA80), a movie's own (`GUI.ShowDialogBox`, 0x0060BB60) or the item split (0x0060B960), until its close. Not
-    /// the GUI system's box byte (+0x1FA), which only the engine's box sets ([`crate::gui::Interface::popup_up`]).
+    /// 0x0060BA80), a movie's own (`GUI.ShowDialogBox`, 0x0060BB60) or the item split (0x0060B960), until its close.
+    /// Not the GUI system's box byte (+0x1FA), which only the engine's box sets ([`crate::gui::Interface::popup_up`]).
     pub popup: bool,
     /// Exit Game was chosen: the application quits.
     pub quit: bool,
     /// Calls the engine makes into movies, taken by the player of the movie each names.
     pub invokes: Vec<Invoke>,
-    /// Interface sounds the engine's own handlers play (`PlayGUISound(row, "Click")`, as the equip messages' do), taken by the
-    /// player of the first movie that turns.
+    /// Interface sounds the engine's own handlers play (`PlayGUISound(row, "Click")`, as the equip messages' do), taken
+    /// by the player of the first movie that turns.
     pub gui_sounds: Vec<i32>,
-    /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s creature).
+    /// The creature the level-up screen works on (`CharGenCreature`, as the engine publishes it for `StartCharGen`'s
+    /// creature).
     pub levelup: u32,
     /// The level-up's ability lists by type (1 talents, 2 spells, 3 skills), as `FindAbilityChains` made them
     /// ([`Tree::chains_found`]).
@@ -97,8 +99,8 @@ pub struct Tree {
     /// The lists' attributes and `GUI.SelectedChar`'s: their notices, which the observers on their way are told by
     /// (lists.rs).
     pub lists: lists::Lists,
-    /// `GUIInventory.SetItemListFilter`: the category tab (0 all), and the party's `Party.BackpackSort` (0 type, 1 name, 2
-    /// newest) as the world holds it (`PartyData::backpack_sort`).
+    /// `GUIInventory.SetItemListFilter`: the category tab (0 all), and the party's `Party.BackpackSort` (0 type, 1
+    /// name, 2 newest) as the world holds it (`PartyData::backpack_sort`).
     pub category: i32,
     pub sort: i32,
     /// The loot panel's container, while one is open (the world's `OpenInventory`).
@@ -108,8 +110,8 @@ pub struct Tree {
     /// The party picker while it is up, and the scripts' PP_GUI_STATUS (SetPartyPickerGUIStatus).
     pub picker: Option<super::panels::party::PickerView>,
     pub picker_status: i32,
-    /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`crate::gui::mode_effects::PartyPickerPhase`]) and the cover's byte
-    /// (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
+    /// The picker's closing (`GameModePartyPicker` +0xA1, +0xD4: [`crate::gui::mode_effects::PartyPickerPhase`]) and
+    /// the cover's byte (`GUIFadeToBlackLoading` +0xC0, which its `FadeCompleteMessage` sets and its OnShow clears).
     pub picker_phase: crate::gui::mode_effects::PartyPickerPhase,
     pub fade_complete: bool,
     /// The Chanter's board while its screen is up (`Journal.ChanterBoard`), the world's as ShowChantersGUI built it.
@@ -131,28 +133,31 @@ pub struct Tree {
     pub captured: bool,
     /// `Party.BackpackSize` and `Party.BackpackMaxSize`.
     pub backpack: (usize, usize),
-    /// The party's backpack (`World::party_backpack`, no plot item) as the inventory's right page and the store's pack list
-    /// it (`GUIInventory.PartyBackpackView`, `GUIStore.PartyBackpackView`), under the tab's filter, while either is up.
+    /// The party's backpack (`World::party_backpack`, no plot item) as the inventory's right page and the store's pack
+    /// list it (`GUIInventory.PartyBackpackView`, `GUIStore.PartyBackpackView`), under the tab's filter, while either
+    /// is up.
     pub backpack_items: Vec<ItemView>,
     /// The party's plot items (`World::party_plot_items`) as the inventory's plot page lists them
     /// (`GUIInventory.PartyPlotItemsView`, 0x007313A2): never filtered (only the backpack's view takes the tab,
-    /// 0x00731B10) and in their own location's sort, which nothing sets from 0 (`ListItemLocation`'s constructor; only the
-    /// backpack's is set, `SetBackpackSort`).
+    /// 0x00731B10) and in their own location's sort, which nothing sets from 0 (`ListItemLocation`'s constructor; only
+    /// the backpack's is set, `SetBackpackSort`).
     pub plot_items: Vec<ItemView>,
-    /// Each of `backpack_items`' entries' `AbilityInstance` in `GUIInventory.PartyBackpackView`, none for null: the instance
-    /// of the selected character (the view's creature, `SetCreatureId` 0x007FBBF0 from GUIInventory's
-    /// `SelectedGUICharacterChangedMessage` 0x007319E0) for the entry's `instance_key` (`Refresh` 0x007FB9CB). The store's
-    /// and the container's views have no creature, so their entries' instance is null (0x007FBA35).
+    /// Each of `backpack_items`' entries' `AbilityInstance` in `GUIInventory.PartyBackpackView`, none for null: the
+    /// instance of the selected character (the view's creature, `SetCreatureId` 0x007FBBF0 from GUIInventory's
+    /// `SelectedGUICharacterChangedMessage` 0x007319E0) for the entry's `instance_key` (`Refresh` 0x007FB9CB). The
+    /// store's and the container's views have no creature, so their entries' instance is null (0x007FBA35).
     pub backpack_instances: Vec<Option<Slot>>,
     /// `Party.Money.Total`, in copper.
     pub money: i32,
-    /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is over.
+    /// `ClientOptions.GameOptions.SubtitlesLevel`, DragonAge.ini's: 0 shows a voiced line's text only once its voice is
+    /// over.
     pub subtitles: i32,
     /// The game's options and Paragon's changes (options.rs).
     pub options: super::panels::options::Options,
     /// Each action's keys as bound now, by its name: the primary's and the secondary's text (`PrimaryMappedKey` +0xA0,
-    /// `SecondaryMappedKey` +0xC8, each `InputWord::ToDisplayText` 0x00881090 of the slot's word as `GroupedInputs::SetKey`
-    /// 0x00893A40 sets it; the host writes them from its keys as they change, as it has the talk table).
+    /// `SecondaryMappedKey` +0xC8, each `InputWord::ToDisplayText` 0x00881090 of the slot's word as
+    /// `GroupedInputs::SetKey` 0x00893A40 sets it; the host writes them from its keys as they change, as it has the
+    /// talk table).
     pub keys: std::collections::HashMap<String, [String; 2]>,
     /// Each action's `Description` (+0x78) by its name: its description's talk-table text (`AddAction`'s string,
     /// `GroupedInputs::GroupedInputs` 0x00894140), written by the host, which has the talk table.
@@ -165,8 +170,9 @@ pub struct Tree {
     pub remap_messages: Vec<crate::input::bindings::RemapMessage>,
     /// What the Options screen asks of `KeyBindings.ini`, in order, for the host to do.
     pub key_file_asks: Vec<KeyFileAsk>,
-    /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game loaded
-    /// the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the game).
+    /// The front end: 0 the start menu, 1 character creation, 2 the game, 3 a new game's opening (the menu's New Game
+    /// loaded the module, whose start plays the intro and then StartCharGen opens creation; creation's end is the
+    /// game).
     pub front_end: u8,
     /// New Game's `LoadModule` asked for the module's load (gui::front_end takes it).
     pub module_asked: bool,
@@ -182,12 +188,12 @@ pub struct Tree {
     /// credits entry other than the first (gui_credits.rs).
     pub end_credits: bool,
     pub credits_chargen: bool,
-    /// The content manager (`ContentManager` 0x004AE9B0, the `ContentManager` root): the installed add-ins, the wallet, the
-    /// purchase, the journal's groups (panels/content.rs).
+    /// The content manager (`ContentManager` 0x004AE9B0, the `ContentManager` root): the installed add-ins, the wallet,
+    /// the purchase, the journal's groups (panels/content.rs).
     pub content: super::panels::content::ContentManager,
-    /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the start menu's
-    /// enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text and CR LF pairs while they are up (`GUICredits.CreditsText`,
-    /// `CreditsNewlines`).
+    /// The credits' entries (`GameModePregame` +0x9C and +0xB8, `RefreshCreditEntries` 0x0064D7A0; empty until the
+    /// start menu's enter makes them), the credits file the scene is shown with (`GUICredits` +0xF8), and their text
+    /// and CR LF pairs while they are up (`GUICredits.CreditsText`, `CreditsNewlines`).
     pub credit_entries: Vec<crate::gui::mode_effects::CreditEntry>,
     pub credits_name: String,
     pub credits_text: Option<(String, usize)>,
@@ -197,8 +203,8 @@ pub struct Tree {
     pub paperdoll: PaperdollView,
     /// Character creation's appearance page: its slider groups and sliders (`GUICharGen.AppearanceSlider*`).
     pub appearance: super::panels::appearance::AppearanceView,
-    /// `GUICharGen.ImportEnabled`: StartCharGen's bImportEnabled (core `interface.chargen_import_enabled`), which shows the
-    /// movie's import button.
+    /// `GUICharGen.ImportEnabled`: StartCharGen's bImportEnabled (core `interface.chargen_import_enabled`), which shows
+    /// the movie's import button.
     pub chargen_import: bool,
     /// The creature being made, as `CharGenCreature` (the hero, read from the world while creation is up).
     pub chargen_creature: Option<Member>,
@@ -207,10 +213,11 @@ pub struct Tree {
     pub module_name: Option<String>,
     /// `GameModeController.CurrentGameMode`: the game's mode, which the movies read as its `GM_*` number.
     pub game_mode: crate::gui::GameMode,
-    /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `crate::save::ask::saving_enabled`): the main menu greys Save without it.
+    /// `SaveLoad.SavingEnabled` (the proxy's attribute +0x5C, `crate::save::ask::saving_enabled`): the main menu greys
+    /// Save without it.
     pub saving_enabled: bool,
-    /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie plays its
-    /// Outro) and the movie's outro has ended.
+    /// The loading screen (loadscreen.rs): its scene is up, `GUILoading.LoadingText`, the area is ready (the movie
+    /// plays its Outro) and the movie's outro has ended.
     pub loading_up: bool,
     pub loading_text: String,
     /// The scene is LightLoading (`load_light`), not Loading (`load_town`).
@@ -229,7 +236,8 @@ pub struct Tree {
     /// `Cutscene.SubtitleText`: what a script's cutscene says now.
     pub subtitle: String,
     pub members: Vec<Member>,
-    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60; `crate::game::party::party_bar::PartyBar`).
+    /// `Party.SelectableMemberCount` and `Party.SelectedCount` (`CCParty::RebuildBar` 0x00635B60;
+    /// `crate::game::party::party_bar::PartyBar`).
     pub selectable_members: usize,
     pub selected_count: usize,
     /// The member whose screen it is (`GUI.SelectedChar`), an index into `members`.
@@ -257,8 +265,8 @@ pub struct Tree {
     pub slots: Vec<Slot>,
     /// What the interface itself wrote (`SetValue`), by path.
     pub written: HashMap<String, String>,
-    /// Each movie's cursor, as its `SetCursor` fscommand last wrote it (`GuiFSCommand::SetCursor` 0x0051C420: the movie's
-    /// +0xE4); a movie not yet heard from has the constructor's "standard" (0x0051A040).
+    /// Each movie's cursor, as its `SetCursor` fscommand last wrote it (`GuiFSCommand::SetCursor` 0x0051C420: the
+    /// movie's +0xE4); a movie not yet heard from has the constructor's "standard" (0x0051A040).
     pub cursors: HashMap<String, String>,
     /// The window's size, which the game's video options hold.
     pub resolution: (u32, u32),
@@ -282,44 +290,45 @@ pub struct Tree {
     /// `MeetsItemPropertyCondition`'s answers (0x006ACF60) by creature, item and property, while a screen is up
     /// (requirements.rs: a script's, which the movie's synchronous question cannot run).
     pub item_conditions: HashMap<(u32, u32, i32), bool>,
-    /// `GUI.SelectedChar` (+0x15C) where it is not the controlled creature: the character arrows' or an alert's follower
-    /// (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it the controlled
-    /// one again (`CCParty::OnSelectionChanged` 0x00637220).
+    /// `GUI.SelectedChar` (+0x15C) where it is not the controlled creature: the character arrows' or an alert's
+    /// follower (`SetSelectedChar` 0x0060C830, which leaves the controlled creature be). Any selection change makes it
+    /// the controlled one again (`CCParty::OnSelectionChanged` 0x00637220).
     pub selected_char: Option<u32>,
     /// The creatures `SetSelectedChar` (0x0060C830) was called with since the frame's quickbar pass last took them, in
-    /// order: each call refreshes its creature's quickbar (`crate::interface::quickbar::set_selected_char`), which needs
-    /// the world's functions the tree does not have.
+    /// order: each call refreshes its creature's quickbar (`crate::interface::quickbar::set_selected_char`), which
+    /// needs the world's functions the tree does not have.
     pub selected_asks: Vec<u32>,
-    /// The screens' creature where it is none of the party: in camp the arrows walk the party's pool (`SelectAdjacentCharacter`
-    /// 0x0060EE60), whose record shows each follower as the party's.
+    /// The screens' creature where it is none of the party: in camp the arrows walk the party's pool
+    /// (`SelectAdjacentCharacter` 0x0060EE60), whose record shows each follower as the party's.
     pub outsider: Option<Member>,
     /// The creature controlled when the tree was last made, for that change.
     pub last_controlled: u32,
-    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp (`crate::game::party::membership::in_camp`).
+    /// `CCParty::IsInCamp` (0x0062F250): the controlled area is the party's camp
+    /// (`crate::game::party::membership::in_camp`).
     pub in_camp: bool,
-    /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by `SelectDefaultCharacter`
-    /// 0x0060C890 as the mode enters).
+    /// The follower the next GUI mode opens on (`SetFollowerForGui` 0x00606C60, +0x1F4; taken by
+    /// `SelectDefaultCharacter` 0x0060C890 as the mode enters).
     pub gui_follower: Option<u32>,
     /// The HUD's scenes, as the last mode change or the Escape menu's show left them.
     pub hud: Hud,
-    /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode change's
-    /// HUD in explore and combat hides the alerts (scene 0x2C).
+    /// A tutorial's training mode is under way (the tutorial control's +0x88, `SetTrainingMode` 0x00692E90): the mode
+    /// change's HUD in explore and combat hides the alerts (scene 0x2C).
     pub training: bool,
     /// `Party.PoolMembers`: the party's pool (+0x244, the hero first, then every follower with a state), each read as a
     /// creature, in camp the item upgrade's and always the store picker's list (panels/hud.rs).
     pub pool_members: Vec<Member>,
-    /// `Party.Summons` (+0x100, `CCParty::RebuildBar` 0x00635B60): the bar's four slots, each slot's member's summon read as
-    /// a creature, none for a member with no summon or a slot with no member.
+    /// `Party.Summons` (+0x100, `CCParty::RebuildBar` 0x00635B60): the bar's four slots, each slot's member's summon
+    /// read as a creature, none for a member with no summon or a slot with no member.
     pub summons: [Option<Member>; crate::game::party::party_bar::BAR_SLOTS],
     /// The names `GetObjectNameByID` answers: the pool's, and any other object a pool member's tactics name.
     pub object_names: Vec<(u32, String)>,
-    /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`: each
-    /// slot's argument where `HighlightGuiElement` turned it on.
+    /// The world's GUI highlights (`crate::interface::Interface::gui_highlights`), the movie's `GUI.GuiHighlights`:
+    /// each slot's argument where `HighlightGuiElement` turned it on.
     pub gui_highlights: [Option<i32>; crate::gui::GUI_HIGHLIGHTS],
 }
 
-/// What the Options screen asks of the key bindings' file, through the client options' groups (the Controls tab is group
-/// 2).
+/// What the Options screen asks of the key bindings' file, through the client options' groups (the Controls tab is
+/// group 2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyFileAsk {
     /// OK: `SaveGroupToIni` (0x005DE5B0) of the Controls tab, `SaveKeyBindings` (0x006EA970).
@@ -334,7 +343,8 @@ pub enum KeyFileAsk {
 /// What `HandleMessage_ToggleMainInterfaceMessage` (0x00606720) calls on the GUI system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HudCall {
-    /// Vtable slot 0x6C, `ShowHud` (0x00606CA0): `ShowScene` (slot 0x34) of 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and 0x2C.
+    /// Vtable slot 0x6C, `ShowHud` (0x00606CA0): `ShowScene` (slot 0x34) of 0x2F, 0x28, 0x1C, 0x2A, 0x2B, 0x29 and
+    /// 0x2C.
     Show,
     /// Vtable slot 0x74, `HideHud` (0x00606D50): the context menu closed (slot 0xA4, 0x006108D0, `CloseScene(3)`), then
     /// `HideScene` (slot 0x3C, 0x006066F0, the scene's hide-keep, 0x00A55990) of the same seven.
@@ -346,15 +356,15 @@ mod tests {
     use super::*;
     use crate::gui::full_screen::Screen;
 
-    /// The start menu shows `Client.VersionString` as it is: the exe's build number 13263 (0x33CF, 0x004DF4E0) formatted
-    /// with "v%d" (0x00B00968) by `CClientExoApp::Initialize` (0x005DB7F0).
+    /// The start menu shows `Client.VersionString` as it is: the exe's build number 13263 (0x33CF, 0x004DF4E0)
+    /// formatted with "v%d" (0x00B00968) by `CClientExoApp::Initialize` (0x005DB7F0).
     #[test]
     fn the_version_string_is_the_build_number_after_a_v() {
         assert_eq!(Tree::default().get("Client.VersionString").as_deref(), Some("v13263"));
     }
 
-    /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1, 0x00613CD6) and
-    /// shows it on the next; every press alternates, whatever the screens do.
+    /// The interface key hides the main interface on its first press (the constructor leaves +0x1F8 at 1, 0x00613CD6)
+    /// and shows it on the next; every press alternates, whatever the screens do.
     #[test]
     fn the_interface_key_alternates_hide_and_show_from_shown() {
         let mut tree = Tree::default();
@@ -366,9 +376,9 @@ mod tests {
         assert_eq!(tree.toggle_main_interface(), HudCall::Hide);
     }
 
-    /// `GetShowBookBack` (0x00610B50) reads the attribute `SetShowBookBack` (0x0060B1A0) sets: true while a book screen is
-    /// up in the game (a full-screen book screen or the loot panel's container), false with none, with a screen without
-    /// the book bit, or outside the game; asking only reads.
+    /// `GetShowBookBack` (0x00610B50) reads the attribute `SetShowBookBack` (0x0060B1A0) sets: true while a book screen
+    /// is up in the game (a full-screen book screen or the loot panel's container), false with none, with a screen
+    /// without the book bit, or outside the game; asking only reads.
     #[test]
     fn get_show_book_back_0x00610b50_is_true_while_a_book_screen_is_up() {
         let book = |front_end, screen: Screen, container: bool| {

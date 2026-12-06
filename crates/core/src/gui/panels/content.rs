@@ -2,17 +2,18 @@
 //! available-content page (journal.gfx's PRCScrollWindow, PRCOfferDetails, PRCList, PRCEntry) and the content manager's
 //! own screen list, the wallet and the purchase in hand. `OnlineFeatures::Initialize` (0x0048AA40) makes it
 //! (`ContentManager::ContentManager` 0x004AE9B0) and refreshes it at once (`Refresh(1, 1)`, 0x004B0660): the installed
-//! list from the add-in manager's records (`UpdateInstalledContentList` 0x004B0120), the offers from the offer manager's,
-//! and the wallet asked of the store.
+//! list from the add-in manager's records (`UpdateInstalledContentList` 0x004B0120), the offers from the offer
+//! manager's, and the wallet asked of the store.
 //!
 //! Paragon makes no online connection, as the exe without one: the wallet request is not sent (`OfferManager::
-//! RequestWalletBalance` 0x004A1380 sends only with the store there), so the balance stays the constructor's; no download
-//! is under way, so that list stays empty; no entitlement comes back (`ParseEntitlementListResponse` 0x0049E6D0).
+//! RequestWalletBalance` 0x004A1380 sends only with the store there), so the balance stays the constructor's; no
+//! download is under way, so that list stays empty; no entitlement comes back (`ParseEntitlementListResponse`
+//! 0x0049E6D0).
 //!
 //! Left: the offers' list (`UpdateOfferList` 0x004AFAE0), which the offer manager makes from the settings' offers.xml
 //! (`OfferManager::LoadOffers` 0x004A3D40, in its constructor 0x004A48C0): offers.xml is not ported yet (#572), so the
-//! list is empty and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`, `PreRequisiteMicroContentIDs`,
-//! `PreRequisiteTitles`), whose text no movie reads, answer nothing.
+//! list is empty and `DirtyOfferCount` stays 0. The array members of an entry (`PreRequisites`,
+//! `PreRequisiteMicroContentIDs`, `PreRequisiteTitles`), whose text no movie reads, answer nothing.
 
 use crate::app::add_ins::AddInRecord;
 
@@ -47,8 +48,8 @@ pub struct InstalledContent {
     pub had_authentication_failures: bool,
     pub requires_authorization: bool,
     pub authorized: bool,
-    /// `ReleaseDate` (+0x160), `Version` (+0x188), `Publisher` (+0x1B0), `Rating` (+0x1D8), `RatingDescription` (+0x200),
-    /// `Description` (+0x228), `Image` (+0x250).
+    /// `ReleaseDate` (+0x160), `Version` (+0x188), `Publisher` (+0x1B0), `Rating` (+0x1D8), `RatingDescription`
+    /// (+0x200), `Description` (+0x228), `Image` (+0x250).
     pub release_date: String,
     pub version: String,
     pub publisher: String,
@@ -134,9 +135,9 @@ pub struct ContentManager {
     /// `EntitlementQueryActive` (+0x1AC) and `PurchaseAlreadyOwn` (+0x17C).
     pub entitlement_query_active: bool,
     pub purchase_already_own: bool,
-    /// `DirtyOfferCount` (+0x58), `DirtyProgressCount` (+0x68), `DirtyStatusCount` (+0x78): counted up by each change of
-    /// the offers, the downloads and the installed list (`MarkOffersDirty` 0x004AA940, `MarkProgressDirty` 0x004AA960,
-    /// `MarkStatusDirty` 0x004AA980).
+    /// `DirtyOfferCount` (+0x58), `DirtyProgressCount` (+0x68), `DirtyStatusCount` (+0x78): counted up by each change
+    /// of the offers, the downloads and the installed list (`MarkOffersDirty` 0x004AA940, `MarkProgressDirty`
+    /// 0x004AA960, `MarkStatusDirty` 0x004AA980).
     pub dirty_offer_count: i32,
     pub dirty_progress_count: i32,
     pub dirty_status_count: i32,
@@ -176,9 +177,9 @@ impl Default for ContentManager {
 impl ContentManager {
     /// `ContentManager::UpdateInstalledContentList` (0x004B0120): each of the add-in manager's `records`, in its order,
     /// updates the entry of its UID (matched exactly: its status, authentication failures, authorization needed and
-    /// authorization) or, where none has it, is added as a new entry at the list's end; then, from the list's end, an entry
-    /// whose UID no record has is removed and one a record has takes its details-viewed. A list that gained or lost an entry
-    /// counts its status changed once (`MarkStatusDirty` 0x004AA980).
+    /// authorization) or, where none has it, is added as a new entry at the list's end; then, from the list's end, an
+    /// entry whose UID no record has is removed and one a record has takes its details-viewed. A list that gained or
+    /// lost an entry counts its status changed once (`MarkStatusDirty` 0x004AA980).
     pub fn update_installed_content_list(&mut self, records: &[AddInRecord]) {
         let mut changed = false;
         for record in records {
@@ -209,8 +210,8 @@ impl ContentManager {
     }
 
     /// A path below `ContentManager`: the attributes the constructor (0x004AE9B0) files by name, and a list's member's
-    /// attribute (`PRCInstalledContentList.<n>.<name>`). The offers' and downloads' lists hold no member; any other name
-    /// answers nothing (`GuiExternal::GetValue` 0x0051EC60: null).
+    /// attribute (`PRCInstalledContentList.<n>.<name>`). The offers' and downloads' lists hold no member; any other
+    /// name answers nothing (`GuiExternal::GetValue` 0x0051EC60: null).
     pub fn get(&self, rest: &[&str]) -> Option<String> {
         let flag = |b: bool| Some(u8::from(b).to_string());
         match rest {
@@ -233,8 +234,8 @@ impl ContentManager {
         }
     }
 
-    /// How many members a list below `ContentManager` has (`GetNumMembers`): the installed list's entries; the offers' and
-    /// downloads' lists none.
+    /// How many members a list below `ContentManager` has (`GetNumMembers`): the installed list's entries; the offers'
+    /// and downloads' lists none.
     pub fn count(&self, path: &str) -> Option<usize> {
         match path.strip_prefix("ContentManager.")? {
             "PRCInstalledContentList" => Some(self.installed.len()),
@@ -258,9 +259,9 @@ mod tests {
         }
     }
 
-    /// `ContentManager::ContentManager` (0x004AE9B0) makes the journal's three groups open, the wallet -2, the price and
-    /// the dirty counts 0, the purchase's texts empty and its switches clear, and its three lists empty; it names no
-    /// `DlcEnabled`.
+    /// `ContentManager::ContentManager` (0x004AE9B0) makes the journal's three groups open, the wallet -2, the price
+    /// and the dirty counts 0, the purchase's texts empty and its switches clear, and its three lists empty; it names
+    /// no `DlcEnabled`.
     #[test]
     fn content_manager_0x004ae9b0_sets_its_attributes() {
         let cm = ContentManager::default();

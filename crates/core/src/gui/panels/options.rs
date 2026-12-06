@@ -1,5 +1,6 @@
-//! The game's options (issue #19): the values, their start values, the lists the screen offers and what the movie reads and sets.
-//! Moved from the app's ui/options.rs (#392), which reads and writes the files; its head says where the values come from.
+//! The game's options (issue #19): the values, their start values, the lists the screen offers and what the movie reads
+//! and sets. Moved from the app's ui/options.rs (#392), which reads and writes the files; its head says where the
+//! values come from.
 
 use crate::scripting::events::{EventData, Queued};
 use crate::world::World;
@@ -8,18 +9,20 @@ use std::collections::BTreeMap;
 /// The values of every option as `Section.Key`.
 pub type Values = BTreeMap<String, String>;
 
-/// Values Paragon keeps in its own file beside the options the screen shows: the training modes seen (`ClientOptions` +0x1C8, a
-/// bit word `SetTrainingMode` 0x00692E90 adds to), which the game saves into DragonAge.ini and Paragon, which never writes
-/// that file, keeps here; `[Movies] FirstRun` (`ClientOptions` +0x540), which `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2) clears and
-/// saves (`SaveToDragonAgeIni`); and the two languages, `Locale` (+0x118) and `VOLanguage` (+0x140), which
-/// `EclipseGame::SetUpFileAliases` (0x0040F000) settles and saves ([`Options::settle_languages`]).
+/// Values Paragon keeps in its own file beside the options the screen shows: the training modes seen (`ClientOptions`
+/// +0x1C8, a bit word `SetTrainingMode` 0x00692E90 adds to), which the game saves into DragonAge.ini and Paragon, which
+/// never writes that file, keeps here; `[Movies] FirstRun` (`ClientOptions` +0x540), which `GameModePregame::Enter`
+/// (0x0064CB50, at 0x0064CCE2) clears and saves (`SaveToDragonAgeIni`); and the two languages, `Locale` (+0x118) and
+/// `VOLanguage` (+0x140), which `EclipseGame::SetUpFileAliases` (0x0040F000) settles and saves
+/// ([`Options::settle_languages`]).
 const KEPT_EXTRA: &[&str] = &["GameOptions.CompletedTraining", "Movies.FirstRun", LOCALE, VO_LANGUAGE];
 
-/// The text's language (`ClientOptions` +0x118, the option named `Locale` by `CClientOptions::CClientOptions` 0x005E7DD0,
-/// which starts it empty: the constant 0x00ADEF14 assigned at 0x005E9256).
+/// The text's language (`ClientOptions` +0x118, the option named `Locale` by `CClientOptions::CClientOptions`
+/// 0x005E7DD0, which starts it empty: the constant 0x00ADEF14 assigned at 0x005E9256).
 const LOCALE: &str = "GameOptions.Locale";
 
-/// The voice's language (`ClientOptions` +0x140, the option named `VOLanguage` by the constructor, which starts it empty).
+/// The voice's language (`ClientOptions` +0x140, the option named `VOLanguage` by the constructor, which starts it
+/// empty).
 const VO_LANGUAGE: &str = "GameOptions.VOLanguage";
 
 /// The subtitles' option (`ClientOptions` +0x78, named `SubtitlesLevel` by the constructor).
@@ -116,13 +119,13 @@ const SCREEN_RES_INDEX: &str = "ScreenResIndex";
 const ANTIALIAS_INDEX: &str = "AntialiasIndex";
 
 /// The options Paragon does not act on, with their label's and their tooltip's string in the talk table (the movie's
-/// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and the
-/// option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). They are the stereo
-/// switch (the mixer has no speaker mode) and the Online tab's. Every other option the screen shows is read somewhere:
-/// the game tab's by the scripts' getters and the rules (the plot assist, the gore, the tutorials, the pause at a fight's
-/// start, the autosave, the loot's shimmer, the floaties), the controls' by the camera and the clicks, and the video
-/// tab's by the window and the renderer (the vsync and the gamma, the texture quality, the graphics detail, the frame
-/// effects, the multisampling).
+/// `Localization.Strings.LOC_*`, whose ids the movie asks `GetTlkString` for): the screen shows the game's value and
+/// the option does nothing, and says so: a `*` after the label and a line in the tooltip ([`annotate`]). They are the
+/// stereo switch (the mixer has no speaker mode) and the Online tab's. Every other option the screen shows is read
+/// somewhere: the game tab's by the scripts' getters and the rules (the plot assist, the gore, the tutorials, the pause
+/// at a fight's start, the autosave, the loot's shimmer, the floaties), the controls' by the camera and the clicks, and
+/// the video tab's by the window and the renderer (the vsync and the gamma, the texture quality, the graphics detail,
+/// the frame effects, the multisampling).
 const NOT_USED: &[(&str, u32, u32)] = &[
     ("AudioOptions.UseStereoSound", 400511, 400512),
     ("OnlineOptions.EnableOnlineTelemetry", 376834, 395675),
@@ -133,7 +136,8 @@ const NOT_USED: &[(&str, u32, u32)] = &[
     ("OnlineOptions.AutoUploadProfile", 376840, 395684),
 ];
 
-/// A string of the talk table as the options movie reads it: the label or tooltip of an option Paragon does not act on says so.
+/// A string of the talk table as the options movie reads it: the label or tooltip of an option Paragon does not act on
+/// says so.
 pub fn annotate(id: u32, text: String) -> String {
     if NOT_USED.iter().any(|(_, label, _)| *label == id) {
         format!("{text} *")
@@ -173,10 +177,10 @@ const OPTIONS_CHANGED: i32 = 96;
 
 /// The module is told of an OK on the Options screen (`CClientOptions::HandleMessage_CommitOptionsMessage` 0x005E6B60,
 /// after the save and `ApplyChangedOptions`): with a module (`GetModule` 0x005D4FC0, tested at 0x005E6BA2), an
-/// OPTIONS_CHANGED event of the module's own making is queued to the module with no delay
-/// (`AddEventDeltaTime(0, 0, module, module, 10, event)`, the call at 0x005E6C08), to be heard at the next drain: the
-/// module's script takes the options the player kept from it (the campaign's sets the party's difficulty again). With no
-/// module (the start menu's Options) nothing is queued.
+/// OPTIONS_CHANGED event of the module's own making is queued to the module with no delay (`AddEventDeltaTime(0, 0,
+/// module, module, 10, event)`, the call at 0x005E6C08), to be heard at the next drain: the module's script takes the
+/// options the player kept from it (the campaign's sets the party's difficulty again). With no module (the start menu's
+/// Options) nothing is queued.
 pub fn raise_options_changed(world: &mut World) {
     let module = world.module();
     if world.get(module).is_none() {
@@ -257,9 +261,9 @@ pub struct ListedMode {
 
 /// The bits per pixel of the format the listed modes are matched against (`FindClosestDisplayResolution` 0x00866250, a
 /// mode's +0xC with the request's +8, 0x008662E9): the creation parameters' format, A8R8G8B8 (0x15) where none is asked
-/// (`ApplyCreationParameterDefaults` 0x00865420), 32 bits per pixel; the adapter's list holds the modes of X8R8G8B8 alone
-/// (`CD3DEnumeration::EnumerateAdapters` 0x0086DC80), 32 bits per pixel too. The display's mode list (winit's) gives a
-/// mode's format as its bits per pixel.
+/// (`ApplyCreationParameterDefaults` 0x00865420), 32 bits per pixel; the adapter's list holds the modes of X8R8G8B8
+/// alone (`CD3DEnumeration::EnumerateAdapters` 0x0086DC80), 32 bits per pixel too. The display's mode list (winit's)
+/// gives a mode's format as its bits per pixel.
 const FULL_SCREEN_BITS: u16 = 32;
 
 /// The least width and height of a mode the adapter's list keeps: `CD3DEnumeration::CD3DEnumeration` (0x0086D630) sets
@@ -271,10 +275,10 @@ const LEAST_LISTED_SIZE: (u32, u32) = (800, 600);
 /// taken.
 const CLOSEST_RESOLUTION_LIMIT: u64 = 100_000;
 
-/// The adapter's mode list as `CD3DEnumeration::EnumerateAdapters` (0x0086DC80) keeps it from the display's: the modes of
-/// the format ([`FULL_SCREEN_BITS`]) at least [`LEAST_LISTED_SIZE`], sorted (`std::sort` with `DisplayModeLess`, its
-/// median at `std::_Med3` 0x0086BF10) wider first, then taller, then the higher format, then the higher refresh rate. The
-/// searches below take the first of equals, so this order, not the display's, settles a tie.
+/// The adapter's mode list as `CD3DEnumeration::EnumerateAdapters` (0x0086DC80) keeps it from the display's: the modes
+/// of the format ([`FULL_SCREEN_BITS`]) at least [`LEAST_LISTED_SIZE`], sorted (`std::sort` with `DisplayModeLess`, its
+/// median at `std::_Med3` 0x0086BF10) wider first, then taller, then the higher format, then the higher refresh rate.
+/// The searches below take the first of equals, so this order, not the display's, settles a tie.
 fn adapter_modes(listed: &[ListedMode]) -> Vec<ListedMode> {
     let (least_width, least_height) = LEAST_LISTED_SIZE;
     let mut modes: Vec<ListedMode> = listed
@@ -287,22 +291,22 @@ fn adapter_modes(listed: &[ListedMode]) -> Vec<ListedMode> {
 }
 
 /// The full-screen mode the device is made or changed at (`AcquireGraphicsDriver` 0x00865860 at the start,
-/// `D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 after, both through `FitCreationParametersToMode` 0x00866E00), from the
-/// adapter's list ([`adapter_modes`]):
+/// `D3DGraphicsDriver::SetDisplayMode` 0x0086ADF0 after, both through `FitCreationParametersToMode` 0x00866E00), from
+/// the adapter's list ([`adapter_modes`]):
 ///
 /// - The size: `D3DGraphicsDriverManager::FindClosestDisplayResolution` (0x00866250): of the adapter's modes, the first
 ///   with the least |dw| + |dh| from the wanted size (a later one only where strictly nearer, under
 ///   [`CLOSEST_RESOLUTION_LIMIT`]; an exact size ends the search). None where the adapter lists no mode (the request
 ///   handed back, false).
 /// - The refresh rate: `SetDisplayMode` zeroes its match options' refresh rate (+0x34, 0x0086AE57), as
-///   `AcquireGraphicsDriver` does its own (the fourteenth, 0), so
-///   `FitCreationParametersToMode` (0x00866E00) takes neither the request's rate (option 1, 0x00867520) nor the one nearest
-///   it (option 2, 0x00867531) but starts from the desktop's (0x00867536: [ESP+0x68], the RefreshRate of the mode the
-///   adapter's `GetAdapterDisplayMode`, the Direct3D object's slot +0x20, wrote at 0x00866E41) and takes, of the adapter's
-///   modes of that size, the first with the least |refresh - desktop's|, an exact rate ending the search (0x008675CC
-///   to 0x008675E7). The search starts from a distance of 100000 Hz (0x0086755B), which no two rates a display lists are
-///   apart, so it is left out. With no desktop rate known (winit's `None`; the exe's 0 skips the search, 0x00867544), the
-///   size's first in the adapter's list.
+///   `AcquireGraphicsDriver` does its own (the fourteenth, 0), so `FitCreationParametersToMode` (0x00866E00) takes
+///   neither the request's rate (option 1, 0x00867520) nor the one nearest it (option 2, 0x00867531) but starts from
+///   the desktop's (0x00867536: [ESP+0x68], the RefreshRate of the mode the adapter's `GetAdapterDisplayMode`, the
+///   Direct3D object's slot +0x20, wrote at 0x00866E41) and takes, of the adapter's modes of that size, the first with
+///   the least |refresh - desktop's|, an exact rate ending the search (0x008675CC to 0x008675E7). The search starts
+///   from a distance of 100000 Hz (0x0086755B), which no two rates a display lists are apart, so it is left out. With
+///   no desktop rate known (winit's `None`; the exe's 0 skips the search, 0x00867544), the size's first in the
+///   adapter's list.
 pub fn full_screen_mode(listed: &[ListedMode], want: (u32, u32), desktop_refresh: Option<u32>) -> Option<ListedMode> {
     let modes = adapter_modes(listed);
     let distance = |m: &ListedMode| u64::from(m.width.abs_diff(want.0)) + u64::from(m.height.abs_diff(want.1));
@@ -355,15 +359,16 @@ pub fn parse(text: &str) -> Values {
 /// UTF-16 units, the terminator included.
 const PROFILE_BUFFER: usize = 0x200;
 
-/// The lengths ReadIniString (0x004E1BF0) takes for a failed read, whatever the value: `GetPrivateProfileStringW`'s count
-/// compared with 0xFF (0x004E1C66) and 0xFE (0x004E1C6E).
+/// The lengths ReadIniString (0x004E1BF0) takes for a failed read, whatever the value: `GetPrivateProfileStringW`'s
+/// count compared with 0xFF (0x004E1C66) and 0xFE (0x004E1C6E).
 const NOT_READ_LENGTHS: [usize; 2] = [0xFF, 0xFE];
 
 /// The value ReadIniString (0x004E1BF0) turns into the empty string (the string at 0x00BF4890, compared at 0x004E1C8B).
 const UNASSIGNED: &str = "(UNASSIGNED)";
 
 /// What `GetPrivateProfileStringW` hands back for a value (ReadIniString 0x004E1BF0 gives it a 0x200-unit buffer): a
-/// value wholly inside one pair of single or double quotes loses them, and at most one unit fewer than the buffer is kept.
+/// value wholly inside one pair of single or double quotes loses them, and at most one unit fewer than the buffer is
+/// kept.
 pub fn profile_value(raw: &str) -> String {
     let mut chars: Vec<char> = raw.chars().collect();
     if let [open @ ('"' | '\''), inner @ .., close] = chars.as_slice()
@@ -381,9 +386,9 @@ pub fn profile_value(raw: &str) -> String {
         .collect()
 }
 
-/// `ReadIniString` (0x004E1BF0): an ini value as an option reads it, none where the read fails. `GetPrivateProfileStringW`'s
-/// value ([`profile_value`]) fails where its count is 0 (an empty value, as a missing one: the `SBB` at 0x004E1CA4), 0xFF
-/// or 0xFE; `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read.
+/// `ReadIniString` (0x004E1BF0): an ini value as an option reads it, none where the read fails.
+/// `GetPrivateProfileStringW`'s value ([`profile_value`]) fails where its count is 0 (an empty value, as a missing one:
+/// the `SBB` at 0x004E1CA4), 0xFF or 0xFE; `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read.
 fn read_ini_string(raw: &str) -> Option<String> {
     let value = profile_value(raw);
     let units = value.encode_utf16().count();
@@ -393,11 +398,11 @@ fn read_ini_string(raw: &str) -> Option<String> {
     Some(if value == UNASSIGNED { String::new() } else { value })
 }
 
-/// `CClientOptions::LoadGroupFromIni` (0x005DE2B0), for each group in turn as `LoadFromDragonAgeIni` (0x005E6600) asks: each
-/// option's `[Section] Key` of DragonAge.ini read by [`read_ini_string`], the first of a key in the file
-/// (`GetPrivateProfileStringW`'s, section and key compared without case) under the option's own name. An option whose read
-/// fails keeps its start value (the exe writes that value back into the file, 0x005DE50F; Paragon never writes the game's
-/// file, so it is left out here).
+/// `CClientOptions::LoadGroupFromIni` (0x005DE2B0), for each group in turn as `LoadFromDragonAgeIni` (0x005E6600) asks:
+/// each option's `[Section] Key` of DragonAge.ini read by [`read_ini_string`], the first of a key in the file
+/// (`GetPrivateProfileStringW`'s, section and key compared without case) under the option's own name. An option whose
+/// read fails keeps its start value (the exe writes that value back into the file, 0x005DE50F; Paragon never writes the
+/// game's file, so it is left out here).
 fn load_group_from_ini(text: &str) -> Values {
     let names = || DEFAULTS.iter().map(|d| d.1).chain(KEPT_EXTRA.iter().copied());
     let mut out = Values::new();
@@ -426,8 +431,8 @@ fn load_group_from_ini(text: &str) -> Values {
 }
 
 impl Options {
-    /// The game's file and Paragon's kept changes over it, as the two files' texts (none for a file that is not there): the
-    /// groups the exe reads one by one in `LoadGroupFromIni` (0x005DE2B0, `load_group_from_ini`).
+    /// The game's file and Paragon's kept changes over it, as the two files' texts (none for a file that is not there):
+    /// the groups the exe reads one by one in `LoadGroupFromIni` (0x005DE2B0, `load_group_from_ini`).
     pub fn from_texts(game: Option<&str>, own: Option<&str>) -> Self {
         let game = game.map(load_group_from_ini).unwrap_or_default();
         let mut values = game.clone();
@@ -462,11 +467,12 @@ impl Options {
         text
     }
 
-    /// The options as last kept (`g_ClientOptionsSaved`, which `CopyToSaved` 0x005E4880 fills at the screen's show and at
-    /// an OK, 0x005E7422): what the engine runs on for the options only an OK applies. A value set on the screen
+    /// The options as last kept (`g_ClientOptionsSaved`, which `CopyToSaved` 0x005E4880 fills at the screen's show and
+    /// at an OK, 0x005E7422): what the engine runs on for the options only an OK applies. A value set on the screen
     /// (`HandleMessage_SetClientOptionMessage` 0x005DE180) changes the live option and applies the audio options only
-    /// (`ApplyAudioOptions` 0x005DDA30, called at 0x005DE283); the video options reach the renderer through `ApplyChangedOptions` (0x005E1370) at
-    /// OK, against this copy, so a renderer that reads them each frame reads them here.
+    /// (`ApplyAudioOptions` 0x005DDA30, called at 0x005DE283); the video options reach the renderer through
+    /// `ApplyChangedOptions` (0x005E1370) at OK, against this copy, so a renderer that reads them each frame reads them
+    /// here.
     pub fn saved(&self) -> Options {
         Options {
             values: self.kept.clone(),
@@ -474,8 +480,8 @@ impl Options {
         }
     }
 
-    /// `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60), the screen's OK and Alt+Enter's message: the save
-    /// (`SaveToDragonAgeIni` 0x005E6280, called at 0x005E6B89, which applies the screen's choices), then
+    /// `CClientOptions::HandleMessage_CommitOptionsMessage` (0x005E6B60), the screen's OK and Alt+Enter's message: the
+    /// save (`SaveToDragonAgeIni` 0x005E6280, called at 0x005E6B89, which applies the screen's choices), then
     /// `ApplyChangedOptions` (0x005E1370, called at 0x005E6B90) against the options as last kept, whose display part is
     /// [`Self::changed_display`] (the change it asks for is held for the app, [`Self::take_display_change`]), then
     /// `CopyToSaved(false)` (0x005E4880, called at 0x005E7422: the values kept). Paragon's file's text is answered.
@@ -512,12 +518,13 @@ impl Options {
         }
     }
 
-    /// The display's part of `CClientOptions::ApplyChangedOptions` (0x005E1370), each option's text compared with the one
-    /// kept (0x004C0E50 on the two attributes' slot +0x30 texts): ResolutionWidth (0x005E1E09), then ResolutionHeight
-    /// (0x005E1F46), then FullScreen (0x005E206A), the first that differs giving `EclipseGame::SetDisplayMode`
-    /// (0x004027E0) the options' width (+0x420), height (+0x430) and whether the mode is windowed (FullScreen +0x410 zero,
-    /// `SETZ` at 0x005E223F), 0x005E2232 to 0x005E2262; with none of them changed, a changed AntialiasingLevel (0x005E239B)
-    /// or UseVSync (0x005E24EE) resets the device (`g_graphics` slot 0xE0, 0x005E264D). Nothing changed asks for nothing.
+    /// The display's part of `CClientOptions::ApplyChangedOptions` (0x005E1370), each option's text compared with the
+    /// one kept (0x004C0E50 on the two attributes' slot +0x30 texts): ResolutionWidth (0x005E1E09), then
+    /// ResolutionHeight (0x005E1F46), then FullScreen (0x005E206A), the first that differs giving
+    /// `EclipseGame::SetDisplayMode` (0x004027E0) the options' width (+0x420), height (+0x430) and whether the mode is
+    /// windowed (FullScreen +0x410 zero, `SETZ` at 0x005E223F), 0x005E2232 to 0x005E2262; with none of them changed, a
+    /// changed AntialiasingLevel (0x005E239B) or UseVSync (0x005E24EE) resets the device (`g_graphics` slot 0xE0,
+    /// 0x005E264D). Nothing changed asks for nothing.
     pub fn changed_display(&self) -> Option<DisplayChange> {
         let changed = |option: &str| option_text(&self.kept, option) != option_text(&self.values, option);
         if DISPLAY_MODE_OPTIONS.iter().any(|o| changed(o)) {
@@ -530,8 +537,9 @@ impl Options {
     }
 
     /// The mode `ApplyChangedOptions` (0x005E1370, 0x005E2232-0x005E2262) and the graphics' start
-    /// (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E588-0x0040E5B0) give the device: ResolutionWidth (+0x420) and ResolutionHeight (+0x430) as read
-    /// (`SmartData::Attribute::Get`, a number of the text, 0 where it is none), windowed where FullScreen (+0x410) is 0.
+    /// (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E588-0x0040E5B0) give the device: ResolutionWidth (+0x420)
+    /// and ResolutionHeight (+0x430) as read (`SmartData::Attribute::Get`, a number of the text, 0 where it is none),
+    /// windowed where FullScreen (+0x410) is 0.
     pub fn display_mode(&self) -> DisplayMode {
         let n = |k: &str| self.text(k).and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(0);
         DisplayMode {
@@ -548,8 +556,8 @@ impl Options {
 
     /// Alt+Enter (`Eclipse::PlatformWin32::OnWindowMessage` 0x00414970, WM_SYSKEYUP with VK_RETURN, 0x00414E76): the
     /// FullScreen byte (+0x410) set to whether it was 0 (`SETZ` 0x00414E9E, slot +0x54 0x00414EA4), then a
-    /// `CommitOptionsMessage` (vtable 0x00AE00EC) sent to the client options at once (`Messages::Send` 0x004D20C0), which
-    /// is [`Self::commit_options_message`]: the caller sends it.
+    /// `CommitOptionsMessage` (vtable 0x00AE00EC) sent to the client options at once (`Messages::Send` 0x004D20C0),
+    /// which is [`Self::commit_options_message`]: the caller sends it.
     pub fn toggle_full_screen(&mut self) {
         let full_screen = self.number("VideoOptions.FullScreen") != 0.0;
         self.set("VideoOptions.FullScreen", if full_screen { "0" } else { "1" });
@@ -609,11 +617,11 @@ impl Options {
         list
     }
 
-    /// The size the game makes its window's client area at start: `PlatformWin32` slot 3 (0x00416760) creates the window
-    /// through 0x00413B10 (AdjustWindowRectEx over that client rect, centred on the desktop) at the client options' +0x420
-    /// and +0x430 (`VideoOptions.ResolutionWidth`/`ResolutionHeight`, 1024 by 768 by default; DAOLib dev/GUI.md), and the
-    /// device's windowed reset (0x00865B40) keeps it at least 200 by 200. The interface's movies are laid out against it
-    /// (NoScale, 0x005111B0), so the window's size is what sets how large they look.
+    /// The size the game makes its window's client area at start: `PlatformWin32` slot 3 (0x00416760) creates the
+    /// window through 0x00413B10 (AdjustWindowRectEx over that client rect, centred on the desktop) at the client
+    /// options' +0x420 and +0x430 (`VideoOptions.ResolutionWidth`/`ResolutionHeight`, 1024 by 768 by default; DAOLib
+    /// dev/GUI.md), and the device's windowed reset (0x00865B40) keeps it at least 200 by 200. The interface's movies
+    /// are laid out against it (NoScale, 0x005111B0), so the window's size is what sets how large they look.
     pub fn resolution(&self) -> (u32, u32) {
         let n = |k: &str| {
             self.text(k)
@@ -626,24 +634,24 @@ impl Options {
 
     /// Whether the game waits for the display's refresh: `VideoOptions.UseVSync`, kept by `ApplyVideoSelections`
     /// (0x005DEE10, its last store, 0x005DF071) in 0x00C1EB50, which the device's reset (`ResetDevice` 0x00865B40,
-    /// 0x00865B83) turns into the present parameters' PresentationInterval: DEFAULT (0, the display's refresh) when it is set,
-    /// IMMEDIATE (0x80000000) when not. The option at CClientOptions+0x450 that store reads is UseVSync (its name, 0x005EB6B1;
-    /// `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a changed UseVSync to the
-    /// graphics' slot 0xE0). The RefreshRate and the triple
-    /// buffering are the full-screen device's and not read here (a windowed device's refresh is the desktop's).
-    /// The global is the option as last applied (the save's `ApplyVideoSelections` or the load): a change on the screen
-    /// waits for OK, and neither a show nor a close sets it.
+    /// 0x00865B83) turns into the present parameters' PresentationInterval: DEFAULT (0, the display's refresh) when it
+    /// is set, IMMEDIATE (0x80000000) when not. The option at CClientOptions+0x450 that store reads is UseVSync (its
+    /// name, 0x005EB6B1; `LoadFromDragonAgeIni` also writes 0x00C1EB50, at 0x005E66A1, and the options' apply takes a
+    /// changed UseVSync to the graphics' slot 0xE0). The RefreshRate and the triple buffering are the full-screen
+    /// device's and not read here (a windowed device's refresh is the desktop's). The global is the option as last
+    /// applied (the save's `ApplyVideoSelections` or the load): a change on the screen waits for OK, and neither a show
+    /// nor a close sets it.
     pub fn vsync(&self) -> bool {
         self.use_vsync
     }
 
-    /// `CClientOptions::ApplyVideoSelections` (0x005DEE10), the save's first act: the screen's choices made the options. The
-    /// resolution chosen ([`SCREEN_RES_INDEX`], +0x8C0) becomes ResolutionWidth and ResolutionHeight (+0x420, +0x430) from
-    /// the resolutions listed, and the anti-aliasing chosen ([`ANTIALIAS_INDEX`], +0x90C) AntialiasingLevel (+0x4D0); a
-    /// choice below 0 or past its list's end changes nothing (the `JL` and `JGE` at 0x005DEE24/0x005DEE4C, 0x005DEF5E/
-    /// 0x005DEF8D). The lists are built again from the options (`BuildResolutionChoices`), so a choice applied is spent. The
-    /// refresh rate's and +0x92C's choices are the device's lists, which Paragon does not offer; the vsync's global is
-    /// [`Self::vsync`].
+    /// `CClientOptions::ApplyVideoSelections` (0x005DEE10), the save's first act: the screen's choices made the
+    /// options. The resolution chosen ([`SCREEN_RES_INDEX`], +0x8C0) becomes ResolutionWidth and ResolutionHeight
+    /// (+0x420, +0x430) from the resolutions listed, and the anti-aliasing chosen ([`ANTIALIAS_INDEX`], +0x90C)
+    /// AntialiasingLevel (+0x4D0); a choice below 0 or past its list's end changes nothing (the `JL` and `JGE` at
+    /// 0x005DEE24/0x005DEE4C, 0x005DEF5E/ 0x005DEF8D). The lists are built again from the options
+    /// (`BuildResolutionChoices`), so a choice applied is spent. The refresh rate's and +0x92C's choices are the
+    /// device's lists, which Paragon does not offer; the vsync's global is [`Self::vsync`].
     fn apply_video_selections(&mut self) {
         let chosen = |o: &Self, key: &str| {
             o.values
@@ -666,8 +674,8 @@ impl Options {
     }
 
     /// The texture quality the start-up gives `SetTextureQuality` (0x00459060): `VideoOptions.TexturePack`, the client
-    /// option at +0x4A0, as read and unclamped (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E601 to 0x0040E60D),
-    /// unlike the graphics detail it clamps just before (core's `shadow_maps::graphics_detail_of`).
+    /// option at +0x4A0, as read and unclamped (`EclipseGame::InitializeGraphics` 0x0040E4F0, 0x0040E601 to
+    /// 0x0040E60D), unlike the graphics detail it clamps just before (core's `shadow_maps::graphics_detail_of`).
     pub fn texture_quality(&self) -> i32 {
         self.number("VideoOptions.TexturePack") as i32
     }
@@ -726,8 +734,8 @@ impl Options {
         }
     }
 
-    /// `[Movies] FirstRun` (`ClientOptions` +0x540): set unless the file says 0, for `CClientOptions::CClientOptions` writes 1
-    /// there before the ini is read (0x005EC1A1). While it is set a movie's skip is refused
+    /// `[Movies] FirstRun` (`ClientOptions` +0x540): set unless the file says 0, for `CClientOptions::CClientOptions`
+    /// writes 1 there before the ini is read (0x005EC1A1). While it is set a movie's skip is refused
     /// (`GameModeMovie::HandleMessage_SkipMovieMessage` 0x006DC130, at 0x006DC139).
     pub fn first_run(&self) -> bool {
         self.values
@@ -735,12 +743,12 @@ impl Options {
             .is_none_or(|v| v.trim().parse::<i32>().ok().is_none_or(|n| n != 0))
     }
 
-    /// `[DebugOptions] DisableMovies` (ClientOptions +0x6C4): registered false (`DebugOptions::DebugOptions` 0x006F8A80), read
-    /// from the file at the start by `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60, from `CClientOptions::LoadFromDragonAgeIni`
-    /// 0x005E6600), its key found whatever its case, its text taken as the bool attribute takes it (`SetFromText` 0x00489C40,
-    /// a stream's `>> bool`): 0 clears it, 1 sets it, and any other text leaves the registered false. INFERRED: that a text
-    /// beginning with a number and going on past it (`1x`) leaves the false, as a whole-text match would (the stream's
-    /// own `>> bool` is an inference listed on #169).
+    /// `[DebugOptions] DisableMovies` (ClientOptions +0x6C4): registered false (`DebugOptions::DebugOptions`
+    /// 0x006F8A80), read from the file at the start by `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60, from
+    /// `CClientOptions::LoadFromDragonAgeIni` 0x005E6600), its key found whatever its case, its text taken as the bool
+    /// attribute takes it (`SetFromText` 0x00489C40, a stream's `>> bool`): 0 clears it, 1 sets it, and any other text
+    /// leaves the registered false. INFERRED: that a text beginning with a number and going on past it (`1x`) leaves
+    /// the false, as a whole-text match would (the stream's own `>> bool` is an inference listed on #169).
     pub fn disable_movies(&self) -> bool {
         const KEY: &str = "DebugOptions.DisableMovies";
         const REGISTERED: bool = false;
@@ -756,8 +764,9 @@ impl Options {
         }
     }
 
-    /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0) and the options saved
-    /// (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`). Whether it was set.
+    /// `GameModePregame::Enter` (0x0064CB50, at 0x0064CCE2): a FirstRun still set is cleared (slot 0x54 with 0) and the
+    /// options saved (`CClientOptions::SaveToDragonAgeIni`; here Paragon's own file, the caller's `commit`). Whether it
+    /// was set.
     pub fn end_first_run(&mut self) -> bool {
         if !self.first_run() {
             return false;
@@ -766,14 +775,15 @@ impl Options {
         true
     }
 
-    /// `Renderer::SetLowEndHardwareMode` (0x004591C0), which the renderer's start (`StartRenderer` 0x00529D44) calls with
-    /// whether the device lacks the capability it asks for (slot 0xC with 3 on the device's caps, 0x00529D2C): `g_lowEndHardwareMode`
-    /// (0x00C1EB51) takes it, then for a low-end device the detail is 0 (`SetGraphicsDetailLevel(0)`, 0x004591D6) and, the
-    /// client options being there, `VideoOptions.GraphicsDetailLevel` (+0x4F0) is set to 0 and `ForceLowSettings` (+0x500) to 1
-    /// (slot 0x54, 0x004591F3 and 0x00459206); for any other device `ForceLowSettings` is set to 0 (0x0045921F), whatever the
-    /// file said. Here the options are the client options, and the detail the start-up then applies is the option's, so a
-    /// low-end device starts at 0. The flag also makes every later `SetGraphicsDetailLevel` apply 0 (0x00458EBD); Paragon's
-    /// device has the capability (the app's `load` gives false), so that is never the case.
+    /// `Renderer::SetLowEndHardwareMode` (0x004591C0), which the renderer's start (`StartRenderer` 0x00529D44) calls
+    /// with whether the device lacks the capability it asks for (slot 0xC with 3 on the device's caps, 0x00529D2C):
+    /// `g_lowEndHardwareMode` (0x00C1EB51) takes it, then for a low-end device the detail is 0
+    /// (`SetGraphicsDetailLevel(0)`, 0x004591D6) and, the client options being there,
+    /// `VideoOptions.GraphicsDetailLevel` (+0x4F0) is set to 0 and `ForceLowSettings` (+0x500) to 1 (slot 0x54,
+    /// 0x004591F3 and 0x00459206); for any other device `ForceLowSettings` is set to 0 (0x0045921F), whatever the file
+    /// said. Here the options are the client options, and the detail the start-up then applies is the option's, so a
+    /// low-end device starts at 0. The flag also makes every later `SetGraphicsDetailLevel` apply 0 (0x00458EBD);
+    /// Paragon's device has the capability (the app's `load` gives false), so that is never the case.
     pub fn set_low_end_hardware_mode(&mut self, low_end: bool) {
         /// The level a low-end device is given: the 0 pushed at 0x004591D4 and 0x004591F1.
         const LOW_END_DETAIL: &str = "0";
@@ -789,9 +799,9 @@ impl Options {
         }
     }
 
-    /// The start-up list (`GameModeMovie::PlayStartupMovies` 0x006DC730, each name by `CClientOptions::GetStartupMovie` 0x006DBFE0):
-    /// `[Movies] 0` to `9` as given, a name that is empty or `(UNASSIGNED)` left out, none at all where `DisableIntroMovies` is
-    /// set (the byte at +0x530).
+    /// The start-up list (`GameModeMovie::PlayStartupMovies` 0x006DC730, each name by `CClientOptions::GetStartupMovie`
+    /// 0x006DBFE0): `[Movies] 0` to `9` as given, a name that is empty or `(UNASSIGNED)` left out, none at all where
+    /// `DisableIntroMovies` is set (the byte at +0x530).
     pub fn startup_movies(&self) -> Vec<String> {
         let value = |key: &str| self.get(&["Movies", key]);
         if value("DisableIntroMovies").is_some_and(|v| v.trim() != "0") {
@@ -810,19 +820,19 @@ impl Options {
         self.values.insert(option.to_owned(), value.trim().to_owned());
     }
 
-    /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts back,
-    /// then the choices' lists built again (`CopyToSaved` 0x005E4880 with `true`, so `build_resolution_choices`). The
-    /// copy is of the six groups' options (0x005E4880's loop over +0x570), which the choices are not among, so the choices
-    /// are dropped before the copy here, where they share the values.
+    /// The screen's show (`GUIOptions::OnShow` 0x0072EBE0): the live values copied into the backup that a close puts
+    /// back, then the choices' lists built again (`CopyToSaved` 0x005E4880 with `true`, so `build_resolution_choices`).
+    /// The copy is of the six groups' options (0x005E4880's loop over +0x570), which the choices are not among, so the
+    /// choices are dropped before the copy here, where they share the values.
     pub fn backup(&mut self) {
         self.build_resolution_choices();
         self.kept = self.values.clone();
     }
 
-    /// `CClientOptions::BuildResolutionChoices` (0x005E40F0): the resolutions and anti-aliasing levels listed are made again
-    /// from the options, and each choice set back to the current one's place (its index set to 0, then to the entry equal
-    /// to the option). Here the lists and the current places are derived from the options ([`Self::get`]), so a choice not
-    /// yet applied is dropped.
+    /// `CClientOptions::BuildResolutionChoices` (0x005E40F0): the resolutions and anti-aliasing levels listed are made
+    /// again from the options, and each choice set back to the current one's place (its index set to 0, then to the
+    /// entry equal to the option). Here the lists and the current places are derived from the options ([`Self::get`]),
+    /// so a choice not yet applied is dropped.
     fn build_resolution_choices(&mut self) {
         self.values.remove(SCREEN_RES_INDEX);
         self.values.remove(ANTIALIAS_INDEX);
@@ -869,16 +879,16 @@ impl Options {
         self.text(VO_LANGUAGE).unwrap_or_default()
     }
 
-    /// `EclipseGame::SetUpFileAliases` (0x0040F000) with the languages the install settles on (`locale`, `voice`: DAOLib's
-    /// `install::SettledLanguages`, which checks each against the install's files with `ECFileAccess::FindLanguageEntry`
-    /// 0x00409EA0): each is set to what it settled on (0x0040F593 for the voice, 0x0040F8C0 for the locale, each followed
-    /// by `SaveToDragonAgeIni` 0x005E6280 where it changed). Where both started empty (the tests at 0x0040F39F and
-    /// 0x0040F3C0 against the empty constant 0x00ADEF14) and they settle on different languages (0x0040F957,
-    /// `std::wstring::compare` through 0x004C0E50: case counts), the subtitles are turned on (0x0040F96F): a text-only
-    /// translation, whose voice is another language's, starts with its lines shown. Answers whether an option changed,
-    /// for the caller to save. The voice is settled only where the command line gave no voice override (`EclipseGame`
-    /// +0x218, `GetVOLanguageOverride` 0x005DD7D0, compared with "" at 0x0040F433); Paragon has no command line, so it
-    /// always is.
+    /// `EclipseGame::SetUpFileAliases` (0x0040F000) with the languages the install settles on (`locale`, `voice`:
+    /// DAOLib's `install::SettledLanguages`, which checks each against the install's files with
+    /// `ECFileAccess::FindLanguageEntry` 0x00409EA0): each is set to what it settled on (0x0040F593 for the voice,
+    /// 0x0040F8C0 for the locale, each followed by `SaveToDragonAgeIni` 0x005E6280 where it changed). Where both
+    /// started empty (the tests at 0x0040F39F and 0x0040F3C0 against the empty constant 0x00ADEF14) and they settle on
+    /// different languages (0x0040F957, `std::wstring::compare` through 0x004C0E50: case counts), the subtitles are
+    /// turned on (0x0040F96F): a text-only translation, whose voice is another language's, starts with its lines shown.
+    /// Answers whether an option changed, for the caller to save. The voice is settled only where the command line gave
+    /// no voice override (`EclipseGame` +0x218, `GetVOLanguageOverride` 0x005DD7D0, compared with "" at 0x0040F433);
+    /// Paragon has no command line, so it always is.
     pub fn settle_languages(&mut self, locale: &str, voice: &str) -> bool {
         let unset = self.locale().is_empty() && self.vo_language().is_empty();
         let before = self.values.clone();
@@ -894,8 +904,8 @@ impl Options {
 
 /// The options screen as its movie reads it: the client's options below `ClientOptions` (`CClientOptions`, [`Options`])
 /// and the key list of the Controls tab below `InputMappings` (`Eclipse::GroupedInputMappings`: per action its
-/// `Description` +0x78, `PrimaryMappedKey` +0xA0, `SecondaryMappedKey` +0xC8 and the two remapping switches +0x58, +0x68,
-/// registered by the constructor 0x00894140; DAOLib dev/GUI.md).
+/// `Description` +0x78, `PrimaryMappedKey` +0xA0, `SecondaryMappedKey` +0xC8 and the two remapping switches +0x58,
+/// +0x68, registered by the constructor 0x00894140; DAOLib dev/GUI.md).
 impl crate::gui::tree::Tree {
     /// A path below `ClientOptions`: the game's options; online features are off, Paragon being offline.
     pub(crate) fn client_options_path(&self, rest: &[&str]) -> Option<String> {
@@ -967,8 +977,8 @@ mod tests {
         (0..n).find(|&i| listed(o, i) == size).unwrap().to_string()
     }
 
-    /// `EclipseGame::InitializeGraphics` (0x0040E4F0) gives `SetTextureQuality` the option at +0x4A0 as read: no clamp to
-    /// 0..2 (0x0040E601 to 0x0040E60D), so 5 stays 5 and -1 stays -1.
+    /// `EclipseGame::InitializeGraphics` (0x0040E4F0) gives `SetTextureQuality` the option at +0x4A0 as read: no clamp
+    /// to 0..2 (0x0040E601 to 0x0040E60D), so 5 stays 5 and -1 stays -1.
     #[test]
     fn the_texture_quality_is_given_unclamped() {
         let of =
@@ -978,8 +988,9 @@ mod tests {
         }
     }
 
-    /// `[Movies] FirstRun` is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 before the ini is read,
-    /// 0x005EC1A1), and the start menu's mode clears it (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)), once, into Paragon's own file.
+    /// `[Movies] FirstRun` is set unless the file says 0 (`CClientOptions::CClientOptions` writes 1 before the ini is
+    /// read, 0x005EC1A1), and the start menu's mode clears it (`GameModePregame::Enter` 0x0064CB50 (at 0x0064CCE2)),
+    /// once, into Paragon's own file.
     #[test]
     fn first_run_is_set_until_the_start_menu_clears_it() {
         let mut o = options();
@@ -999,8 +1010,8 @@ mod tests {
         )
     }
 
-    /// SetLowEndHardwareMode 0x004591C0, a capable device: ForceLowSettings (+0x500) is set to 0 (0x0045921F), whatever the
-    /// file said, and the detail (+0x4F0) is not written on that path (0x0045920A on).
+    /// SetLowEndHardwareMode 0x004591C0, a capable device: ForceLowSettings (+0x500) is set to 0 (0x0045921F), whatever
+    /// the file said, and the detail (+0x4F0) is not written on that path (0x0045920A on).
     #[test]
     fn a_capable_device_clears_force_low_settings_0x0045921f_and_keeps_the_detail_0x0045920a() {
         let mut o = low_end_file();
@@ -1021,8 +1032,9 @@ mod tests {
         assert_eq!(o.get(&["VideoOptions", "ForceLowSettings"]).as_deref(), Some("1"));
     }
 
-    /// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail applied is 0 (SetGraphicsDetailLevel(0), 0x004591D6), so
-    /// the start-up's shadow maps are at level 0 and off though the file asks for shadows; a capable device keeps the file's.
+    /// SetLowEndHardwareMode 0x004591C0, a low-end device: the detail applied is 0 (SetGraphicsDetailLevel(0),
+    /// 0x004591D6), so the start-up's shadow maps are at level 0 and off though the file asks for shadows; a capable
+    /// device keeps the file's.
     #[test]
     fn a_low_end_device_starts_at_detail_0_with_no_shadows_0x004591d6() {
         use crate::rendering::shadow_maps::{ShadowMaps, graphics_detail_of};
@@ -1064,9 +1076,9 @@ mod tests {
         assert_eq!(o.count("ScreenResList"), Some(n));
     }
 
-    /// `ApplyVideoSelections` (0x005DEE10): a resolution choice in its list becomes ResolutionWidth and ResolutionHeight
-    /// (0x005DEE92, 0x005DEED5) at the apply, and not before: while the screen is open the choice is the screen's alone,
-    /// and a close (`RevertAll`) puts it back.
+    /// `ApplyVideoSelections` (0x005DEE10): a resolution choice in its list becomes ResolutionWidth and
+    /// ResolutionHeight (0x005DEE92, 0x005DEED5) at the apply, and not before: while the screen is open the choice is
+    /// the screen's alone, and a close (`RevertAll`) puts it back.
     #[test]
     fn a_resolution_choice_in_its_list_becomes_the_resolution_at_the_apply() {
         let mut o = options();
@@ -1085,10 +1097,10 @@ mod tests {
         assert_eq!(o.resolution(), (1920, 1200));
     }
 
-    /// `ApplyVideoSelections` (0x005DEE10): a resolution choice below 0 (JL 0x005DEE24) or at or past the list's end (JGE
-    /// 0x005DEE4C) changes nothing; an anti-aliasing choice in its list becomes AntialiasingLevel (0x005DEFCC), one below 0
-    /// (0x005DEF5E) or past the end (0x005DEF8D) changing nothing; each choice is applied on its own, an out-of-range one
-    /// skipping its own block only (0x005DEE24 to 0x005DEED7).
+    /// `ApplyVideoSelections` (0x005DEE10): a resolution choice below 0 (JL 0x005DEE24) or at or past the list's end
+    /// (JGE 0x005DEE4C) changes nothing; an anti-aliasing choice in its list becomes AntialiasingLevel (0x005DEFCC),
+    /// one below 0 (0x005DEF5E) or past the end (0x005DEF8D) changing nothing; each choice is applied on its own, an
+    /// out-of-range one skipping its own block only (0x005DEE24 to 0x005DEED7).
     #[test]
     fn apply_video_selections_0x005dee10_skips_a_choice_out_of_its_list_alone() {
         let n = options().count("ScreenResList").unwrap();
@@ -1124,10 +1136,10 @@ mod tests {
         assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 0.0);
     }
 
-    /// The vsync global (0x00C1EB50) is UseVSync as of the last apply (0x005DF071): a change on the screen takes effect at
-    /// OK, and a close before it leaves the vsync as it was. `ResetDevice` 0x00865B40: the presentation interval follows
-    /// `VideoOptions.UseVSync` each reset (0x00865B83): the display's refresh when it is set, immediate when it is not, so a
-    /// change of the option is a change of the interval at the next apply (from the save at OK).
+    /// The vsync global (0x00C1EB50) is UseVSync as of the last apply (0x005DF071): a change on the screen takes effect
+    /// at OK, and a close before it leaves the vsync as it was. `ResetDevice` 0x00865B40: the presentation interval
+    /// follows `VideoOptions.UseVSync` each reset (0x00865B83): the display's refresh when it is set, immediate when it
+    /// is not, so a change of the option is a change of the interval at the next apply (from the save at OK).
     #[test]
     fn the_vsync_follows_usevsync_at_the_apply() {
         let mut o = Options::from_texts(Some("[VideoOptions]\nUseVSync=1\n"), None);
@@ -1146,8 +1158,8 @@ mod tests {
         assert!(o.vsync());
     }
 
-    /// The save (`SaveToDragonAgeIni` 0x005E6280) applies the choices before it writes, so the chosen resolution is what is
-    /// written and kept.
+    /// The save (`SaveToDragonAgeIni` 0x005E6280) applies the choices before it writes, so the chosen resolution is
+    /// what is written and kept.
     #[test]
     fn the_save_writes_the_applied_resolution() {
         let mut o = options();
@@ -1162,8 +1174,8 @@ mod tests {
     }
 
     /// `CreateMainWindow` (0x00416760) makes the window's client area the client options' ResolutionWidth (+0x420) by
-    /// ResolutionHeight (+0x430), and records that same size: the file's values, Paragon's own file over the game's, and
-    /// the options' start values where neither file has them.
+    /// ResolutionHeight (+0x430), and records that same size: the file's values, Paragon's own file over the game's,
+    /// and the options' start values where neither file has them.
     #[test]
     fn the_main_window_is_made_at_the_options_resolution() {
         let game = "[VideoOptions]\nResolutionWidth=1600\nResolutionHeight=900\n";
@@ -1184,8 +1196,8 @@ mod tests {
         assert_eq!(Options::from_texts(Some(tall), None).resolution(), (700, 1000));
     }
 
-    /// `LoadGroupFromIni` (0x005DE2B0): an option whose key is in its section takes the file's value (slot 0x28, 0x005DE498);
-    /// a key the file lacks has the start value.
+    /// `LoadGroupFromIni` (0x005DE2B0): an option whose key is in its section takes the file's value (slot 0x28,
+    /// 0x005DE498); a key the file lacks has the start value.
     #[test]
     fn an_options_key_in_the_file_sets_it() {
         let o = game("[GameOptions]\nDifficultyLevel=3\n[VideoOptions]\nResolutionWidth=1600\nResolutionHeight=900\n");
@@ -1196,8 +1208,8 @@ mod tests {
         assert_eq!(o.get(&["Nothing", "Here"]), None);
     }
 
-    /// A missing key or an empty value is a failed read (ReadIniString's count of 0, 0x004E1CA2): the option keeps its start
-    /// value, not an empty one.
+    /// A missing key or an empty value is a failed read (ReadIniString's count of 0, 0x004E1CA2): the option keeps its
+    /// start value, not an empty one.
     #[test]
     fn a_missing_or_empty_value_keeps_the_start_value() {
         let o = game("[GameOptions]\nDifficultyLevel=\n[VideoOptions]\nResolutionWidth=  \n");
@@ -1214,8 +1226,8 @@ mod tests {
         }
     }
 
-    /// A value exactly 0xFF or 0xFE units long is a failed read whatever it is (0x004E1C66, 0x004E1C6E); one unit fewer or
-    /// more is read.
+    /// A value exactly 0xFF or 0xFE units long is a failed read whatever it is (0x004E1C66, 0x004E1C6E); one unit fewer
+    /// or more is read.
     #[test]
     fn a_value_0xff_or_0xfe_units_long_is_not_read() {
         let gore = start("GameOptions.ShowGore");
@@ -1230,7 +1242,8 @@ mod tests {
         }
     }
 
-    /// `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read: the option is set to it, not left at its start.
+    /// `(UNASSIGNED)` is read as the empty string (0x004E1C94), and is read: the option is set to it, not left at its
+    /// start.
     #[test]
     fn unassigned_is_read_as_the_empty_string() {
         let o = game(&format!(
@@ -1262,8 +1275,8 @@ mod tests {
         assert_eq!(profile_value("'x"), "'x");
     }
 
-    /// Section and key are matched without case, under the option's own name, and the first copy of a key is the one read,
-    /// an empty first copy too (`GetPrivateProfileStringW`'s lookup, 0x004E1C5E).
+    /// Section and key are matched without case, under the option's own name, and the first copy of a key is the one
+    /// read, an empty first copy too (`GetPrivateProfileStringW`'s lookup, 0x004E1C5E).
     #[test]
     fn keys_match_without_case_and_the_first_copy_is_read() {
         let o = game("[videooptions]\nresolutionwidth=1600\nRESOLUTIONHEIGHT=900\nResolutionHeight=600\n");
@@ -1279,13 +1292,13 @@ mod tests {
         assert!(!o.commit().contains("DifficultyLevel"));
     }
 
-    /// `GetStartupMovie` (0x006DBFE0): an index in the list gives that entry's name, and `PlayStartupMovies` (0x006DC730)
-    /// asks for them in index order, whatever the order of the file's lines. An index past the list's end gives the empty
-    /// name (0x006DC025), which is not queued: a key past the list is no movie, and no list at all is no movies.
-    /// `PlayStartupMovies` queues only a name whose length is not 0: an empty or unset entry, and one the load read as
-    /// `(UNASSIGNED)`, is left out, and the names after it still play; a list whose every entry is empty queues nothing
-    /// (each skipped at 0x006DC7E2), so the queue stays empty and it answers false (0x006DC818 to 0x006DC861): no list to
-    /// play.
+    /// `GetStartupMovie` (0x006DBFE0): an index in the list gives that entry's name, and `PlayStartupMovies`
+    /// (0x006DC730) asks for them in index order, whatever the order of the file's lines. An index past the list's end
+    /// gives the empty name (0x006DC025), which is not queued: a key past the list is no movie, and no list at all is
+    /// no movies. `PlayStartupMovies` queues only a name whose length is not 0: an empty or unset entry, and one the
+    /// load read as `(UNASSIGNED)`, is left out, and the names after it still play; a list whose every entry is empty
+    /// queues nothing (each skipped at 0x006DC7E2), so the queue stays empty and it answers false (0x006DC818 to
+    /// 0x006DC861): no list to play.
     #[test]
     fn startup_movies_are_the_inis_names_in_index_order_without_the_empty_ones() {
         let o = game("[Movies]\n2=c.bik\n0=a.bik\n1=b.bik\n");
@@ -1299,9 +1312,9 @@ mod tests {
         assert!(o.startup_movies().is_empty());
     }
 
-    /// `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60): `[DebugOptions] DisableMovies` is read whatever its key's case, 1
-    /// sets it and 0 clears it (`SetFromText` 0x00489C40); absent, or a text that is neither, it stays false as registered
-    /// (0x006F8A80).
+    /// `DebugOptions::LoadFromDragonAgeIni` (0x006F9F60): `[DebugOptions] DisableMovies` is read whatever its key's
+    /// case, 1 sets it and 0 clears it (`SetFromText` 0x00489C40); absent, or a text that is neither, it stays false as
+    /// registered (0x006F8A80).
     #[test]
     fn disable_movies_is_the_debug_options_bool() {
         assert!(!game("[Movies]\n0=a.bik\n").disable_movies(), "registered false");
@@ -1316,8 +1329,8 @@ mod tests {
         );
     }
 
-    /// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set, nothing
-    /// is queued whatever the list holds (0x006DC76C to 0x006DC861); 0 or absent, the list plays.
+    /// `PlayStartupMovies` (0x006DC730) reads `DisableIntroMovies` (ClientOptions +0x530, 0x006DC765) first: set,
+    /// nothing is queued whatever the list holds (0x006DC76C to 0x006DC861); 0 or absent, the list plays.
     #[test]
     fn disable_intro_movies_queues_nothing_and_zero_plays_the_list() {
         let list = "[Movies]\n0=a.bik\n1=b.bik\n";
@@ -1333,8 +1346,8 @@ mod tests {
         assert_eq!(game(list).startup_movies(), ["a.bik", "b.bik"]);
     }
 
-    /// `GUIOptions::OnShow` (0x0072EBE0, `CopyToSaved` 0x005E4880): the options as they are at the show are what a close
-    /// puts back, not those of an earlier show.
+    /// `GUIOptions::OnShow` (0x0072EBE0, `CopyToSaved` 0x005E4880): the options as they are at the show are what a
+    /// close puts back, not those of an earlier show.
     #[test]
     fn the_show_saves_the_options_as_they_are_then() {
         let mut o = options();
@@ -1347,9 +1360,9 @@ mod tests {
         assert_eq!(o.difficulty(), 3);
     }
 
-    /// The show builds the choices again (`BuildResolutionChoices` 0x005E40F0, from `CopyToSaved`'s `true` at 0x0072EBE9):
-    /// a choice made and not applied is gone, the screen reads the current resolution's and level's places, and an OK
-    /// after the show applies nothing of the old choice.
+    /// The show builds the choices again (`BuildResolutionChoices` 0x005E40F0, from `CopyToSaved`'s `true` at
+    /// 0x0072EBE9): a choice made and not applied is gone, the screen reads the current resolution's and level's
+    /// places, and an OK after the show applies nothing of the old choice.
     #[test]
     fn the_show_sets_the_choices_back_to_the_current_options() {
         let mut o = options();
@@ -1389,8 +1402,9 @@ mod tests {
         assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 2.0);
     }
 
-    /// `GUIOptions::Close` (0x0072EC00, `RevertAll` 0x005E5F60 copying every group back from the saved options): every value
-    /// changed while the screen was up is the show's again, in each group, and one set that the show did not have is gone.
+    /// `GUIOptions::Close` (0x0072EC00, `RevertAll` 0x005E5F60 copying every group back from the saved options): every
+    /// value changed while the screen was up is the show's again, in each group, and one set that the show did not have
+    /// is gone.
     #[test]
     fn close_0x0072ec00_puts_every_option_back_to_the_shows() {
         let mut o = options();
@@ -1420,8 +1434,8 @@ mod tests {
     }
 
     /// The close's copy of the video group rebuilds the choices (`CopyTabFrom` 0x005E49C0, group 4 ->
-    /// `BuildResolutionChoices` 0x005E40F0): a resolution or anti-aliasing choice not applied is dropped, the screen reads the
-    /// current options' places again, and an OK after the close applies nothing of it.
+    /// `BuildResolutionChoices` 0x005E40F0): a resolution or anti-aliasing choice not applied is dropped, the screen
+    /// reads the current options' places again, and an OK after the close applies nothing of it.
     #[test]
     fn close_0x0072ec00_drops_a_choice_not_applied() {
         let mut o = options();
@@ -1440,8 +1454,8 @@ mod tests {
         assert_eq!(o.number("VideoOptions.AntialiasingLevel"), 4.0);
     }
 
-    /// A second close with nothing changed between (`RevertAll` 0x005E5F60 copying the same saved values again) changes no
-    /// value: the options are as the first close left them.
+    /// A second close with nothing changed between (`RevertAll` 0x005E5F60 copying the same saved values again) changes
+    /// no value: the options are as the first close left them.
     #[test]
     fn close_0x0072ec00_twice_changes_nothing_the_second_time() {
         let mut o = options();
@@ -1533,10 +1547,11 @@ mod tests {
         }))
     }
 
-    /// HandleMessage_CommitOptionsMessage 0x005E6B60 -> ApplyChangedOptions 0x005E1370: a FullScreen ticked on the screen
-    /// (live, `SetClientOptionMessage`) asks nothing of the display until OK, which asks SetDisplayMode 0x004027E0 for the
-    /// options' size, not windowed (SETZ 0x005E223F); it compares with the options kept (CopyToSaved 0x005E4880 at
-    /// 0x005E7422 after it): a second OK with nothing changed asks nothing, and unticking asks for the windowed mode.
+    /// HandleMessage_CommitOptionsMessage 0x005E6B60 -> ApplyChangedOptions 0x005E1370: a FullScreen ticked on the
+    /// screen (live, `SetClientOptionMessage`) asks nothing of the display until OK, which asks SetDisplayMode
+    /// 0x004027E0 for the options' size, not windowed (SETZ 0x005E223F); it compares with the options kept (CopyToSaved
+    /// 0x005E4880 at 0x005E7422 after it): a second OK with nothing changed asks nothing, and unticking asks for the
+    /// windowed mode.
     #[test]
     fn apply_changed_options_0x005e1370_full_screen_ticked_sets_the_display_mode_at_ok() {
         let mut o = shown();
@@ -1556,9 +1571,9 @@ mod tests {
         assert_eq!(o.take_display_change(), mode(1920, 1200, true));
     }
 
-    /// ApplyChangedOptions 0x005E1370: a resolution chosen and applied by the save (ApplyVideoSelections 0x005DEE10, from
-    /// SaveToDragonAgeIni at 0x005E6B89, before the compare) is a changed ResolutionWidth (0x005E1E09): SetDisplayMode
-    /// with the new size, windowed as the option says.
+    /// ApplyChangedOptions 0x005E1370: a resolution chosen and applied by the save (ApplyVideoSelections 0x005DEE10,
+    /// from SaveToDragonAgeIni at 0x005E6B89, before the compare) is a changed ResolutionWidth (0x005E1E09):
+    /// SetDisplayMode with the new size, windowed as the option says.
     #[test]
     fn apply_changed_options_0x005e1370_a_resolution_applied_by_the_save_sets_the_display_mode() {
         let mut o = shown();
@@ -1584,8 +1599,8 @@ mod tests {
         assert_eq!(o.take_display_change(), None);
     }
 
-    /// ApplyChangedOptions 0x005E1370: a mode change with the vsync changed too is SetDisplayMode only (0x005E2267 jumps
-    /// past the reset's compares).
+    /// ApplyChangedOptions 0x005E1370: a mode change with the vsync changed too is SetDisplayMode only (0x005E2267
+    /// jumps past the reset's compares).
     #[test]
     fn apply_changed_options_0x005e1370_a_mode_change_takes_the_place_of_the_reset() {
         let mut o = shown();
@@ -1616,8 +1631,8 @@ mod tests {
         assert_eq!(o.take_display_change(), None);
     }
 
-    /// OnWindowMessage 0x00414970, Alt+Enter (0x00414E76): FullScreen set to whether it was 0 (SETZ 0x00414E9E), and its
-    /// CommitOptionsMessage (vtable 0x00AE00EC) applies it: full screen from a window, a window from full screen.
+    /// OnWindowMessage 0x00414970, Alt+Enter (0x00414E76): FullScreen set to whether it was 0 (SETZ 0x00414E9E), and
+    /// its CommitOptionsMessage (vtable 0x00AE00EC) applies it: full screen from a window, a window from full screen.
     #[test]
     fn on_window_message_0x00414970_alt_enter_turns_full_screen_over_and_commits() {
         let mut o = shown();
@@ -1664,10 +1679,10 @@ mod tests {
         }
     }
 
-    /// FindClosestDisplayResolution 0x00866250: an exact size of the format is taken; with no exact size listed, the mode
-    /// of the least |dw| + |dh|, on a tie the first in the adapter's list (EnumerateAdapters 0x0086DC80 sorts it wider
-    /// first, so the wider; only a strictly nearer one replaces it), passing over the modes of another format (0x008662E9);
-    /// the search starts from 100000 (0x0086627A): a mode that far is never taken.
+    /// FindClosestDisplayResolution 0x00866250: an exact size of the format is taken; with no exact size listed, the
+    /// mode of the least |dw| + |dh|, on a tie the first in the adapter's list (EnumerateAdapters 0x0086DC80 sorts it
+    /// wider first, so the wider; only a strictly nearer one replaces it), passing over the modes of another format
+    /// (0x008662E9); the search starts from 100000 (0x0086627A): a mode that far is never taken.
     #[test]
     fn find_closest_display_resolution_0x00866250_takes_the_exact_then_the_nearest_size() {
         let modes = [
@@ -1697,8 +1712,8 @@ mod tests {
         );
     }
 
-    /// EnumerateAdapters 0x0086DC80 shall keep no mode narrower than 800 or shorter than 600 (CD3DEnumeration's minWidth and
-    /// minHeight, 0x0086D630), so a smaller size asked is given the nearest mode of at least that size.
+    /// EnumerateAdapters 0x0086DC80 shall keep no mode narrower than 800 or shorter than 600 (CD3DEnumeration's
+    /// minWidth and minHeight, 0x0086D630), so a smaller size asked is given the nearest mode of at least that size.
     #[test]
     fn enumerate_adapters_0x0086dc80_lists_no_mode_under_800_by_600() {
         let modes = [
@@ -1710,10 +1725,10 @@ mod tests {
         assert_eq!(full_screen_mode(&modes[..1], (640, 480), None), None);
     }
 
-    /// FitCreationParametersToMode 0x00866E00 (0x008675CC-0x008675E7) shall take, of the chosen size's modes, the refresh
-    /// nearest the desktop's (GetAdapterDisplayMode's, read at 0x00867536), on a tie the first in the adapter's list (the
-    /// higher rate, EnumerateAdapters 0x0086DC80's order), an exact one ending the search; with none known, the size's first
-    /// in that list.
+    /// FitCreationParametersToMode 0x00866E00 (0x008675CC-0x008675E7) shall take, of the chosen size's modes, the
+    /// refresh nearest the desktop's (GetAdapterDisplayMode's, read at 0x00867536), on a tie the first in the adapter's
+    /// list (the higher rate, EnumerateAdapters 0x0086DC80's order), an exact one ending the search; with none known,
+    /// the size's first in that list.
     #[test]
     fn fit_creation_parameters_to_mode_0x00866e00_takes_the_refresh_nearest_the_desktops() {
         let modes = [
@@ -1737,9 +1752,9 @@ mod tests {
         }
     }
 
-    /// HandleMessage_SetClientOptionMessage 0x005DE180 sets the live option and applies the audio options only (0x005DE283):
-    /// the renderer's options (`g_ClientOptionsSaved`) are the ones kept, moved by OK (CopyToSaved 0x005E4880 at
-    /// 0x005E7422) and not by a close.
+    /// HandleMessage_SetClientOptionMessage 0x005DE180 sets the live option and applies the audio options only
+    /// (0x005DE283): the renderer's options (`g_ClientOptionsSaved`) are the ones kept, moved by OK (CopyToSaved
+    /// 0x005E4880 at 0x005E7422) and not by a close.
     #[test]
     fn set_client_option_message_0x005de180_leaves_the_saved_video_options_until_ok() {
         let mut o = shown();
@@ -1759,8 +1774,8 @@ mod tests {
     /// When the Options screen sets an option, a script's read of it shall give the new value at once, before any OK,
     /// while the options kept for the renderer still hold the old one; and when the screen closes without OK, the
     /// script's read shall give the kept value again. [GetAutoPauseCombatStatus 0x0065E520, GetGamePlotAssist
-    /// 0x00666B10, GetShowSpecialMoveFloaties 0x00666340, GetGraphicsDetailLevel 0x00654CE0: each reads g_ClientOptions;
-    /// HandleMessage_SetClientOptionMessage 0x005DE180; RevertAll 0x005E5F60]
+    /// 0x00666B10, GetShowSpecialMoveFloaties 0x00666340, GetGraphicsDetailLevel 0x00654CE0: each reads
+    /// g_ClientOptions; HandleMessage_SetClientOptionMessage 0x005DE180; RevertAll 0x005E5F60]
     #[test]
     fn a_script_reads_an_option_as_the_screen_last_set_it() {
         let mut o = Options::from_texts(

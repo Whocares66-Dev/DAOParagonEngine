@@ -17,7 +17,8 @@ pub struct AreaMap {
     /// The part of the picture the map fills.
     pub width: f32,
     pub height: f32,
-    /// The size the area map is laid out in: the picture's width and height in pixels times `width` and `height` (`MapImage_mc._width * Area.MinimapWidth`).
+    /// The size the area map is laid out in: the picture's width and height in pixels times `width` and `height`
+    /// (`MapImage_mc._width * Area.MinimapWidth`).
     pub pixels: (f32, f32),
     /// `Area.ResRef` (+0x480, named by `CCArea::CCArea` 0x00688CB0): empty as the constructor leaves it, and the area's
     /// resref only where its level has no `_mmi.gff` (`CCArea::Load` 0x0068B1B0, the one store at 0x0068BA14).
@@ -27,9 +28,11 @@ pub struct AreaMap {
 /// The `_mmi.gff` field of the part of the texture the map's picture fills (`CCArea::Load` 0x0068B1B0 reads it at
 /// 0x0068B757, its default (1, 1, 1) from 0x0068B733).
 pub const MMI_TEXTURE_COORDS: u32 = 0xC41;
-/// The `_mmi.gff` field of the map's lower left corner, x then y (`CCArea::Load` reads it at 0x0068B6B0, its default 0).
+/// The `_mmi.gff` field of the map's lower left corner, x then y (`CCArea::Load` reads it at 0x0068B6B0, its default
+/// 0).
 pub const MMI_LOWER_LEFT: u32 = 0xC42;
-/// The `_mmi.gff` field of the map's upper right corner, x then y (`CCArea::Load` reads it at 0x0068B702, its default 0).
+/// The `_mmi.gff` field of the map's upper right corner, x then y (`CCArea::Load` reads it at 0x0068B702, its default
+/// 0).
 pub const MMI_UPPER_RIGHT: u32 = 0xC43;
 
 /// How many characters of the area's resref name the map's picture of a level without a `_mmi.gff` (`CCArea::Load`
@@ -50,13 +53,13 @@ pub struct MiniMapInfo<'a> {
 /// An area's map as `CCArea::Load` (0x0068B1B0, 0x0068B588 to 0x0068BAC2) sets it, `pixels` left for the caller to fill
 /// from the picture.
 ///
-/// `mmi` is the level's `<layout>_mmi.gff` (0x0068B616, its name made at 0x0068B629), none where it is not found. With the
-/// file:
-/// - The corners come from [`MMI_LOWER_LEFT`] and [`MMI_UPPER_RIGHT`], each defaulting to 0 where its field is absent. The
-///   part of the picture filled comes from [`MMI_TEXTURE_COORDS`], defaulting to 1 (0x0068B788 to 0x0068B818).
+/// `mmi` is the level's `<layout>_mmi.gff` (0x0068B616, its name made at 0x0068B629), none where it is not found. With
+/// the file:
+/// - The corners come from [`MMI_LOWER_LEFT`] and [`MMI_UPPER_RIGHT`], each defaulting to 0 where its field is absent.
+///   The part of the picture filled comes from [`MMI_TEXTURE_COORDS`], defaulting to 1 (0x0068B788 to 0x0068B818).
 /// - The texture is the layout lowered with `_mmap_ph` after it (0x0068B822 to 0x0068B861) where `has_texture` finds
-///   `<texture>.dds` (`HasResource` 0x0068B8BA). Otherwise it is the lowered layout with `_mmap` after it (0x0068B8E5 to
-///   0x0068B92C).
+///   `<texture>.dds` (`HasResource` 0x0068B8BA). Otherwise it is the lowered layout with `_mmap` after it (0x0068B8E5
+///   to 0x0068B92C).
 ///
 /// Without the file:
 /// - The corners are the layout's own bounds, `layout_bounds` (left, bottom, right, top: the level's +0x64, its +0x50,
@@ -73,12 +76,12 @@ pub struct MiniMapInfo<'a> {
 /// None where there is no file and no bounds.
 ///
 /// Left as it is:
-/// - The 0s and 1s written first (0x0068B588 to 0x0068B614) are the defaults both paths replace or keep; no reader comes
-///   between.
+/// - The 0s and 1s written first (0x0068B588 to 0x0068B614) are the defaults both paths replace or keep; no reader
+///   comes between.
 /// - The rest of the load is other Rust's: the save's record of the area and its objects (`ReadFromSave` 0x006882C0,
-///   paragon's save/savegame.rs and world/level.rs), the rooms seen (0x0068B470 to 0x0068B52B, paragon's world/rooms.rs),
-///   `ApplyAreaDataGrade` (0x0067AFD0, frame_effects/lists.rs) and the explored grid (0x0068BACF to 0x0068BDC0, paragon's
-///   `Fog::make` over [`super::fog::Grid`]).
+///   paragon's save/savegame.rs and world/level.rs), the rooms seen (0x0068B470 to 0x0068B52B, paragon's
+///   world/rooms.rs), `ApplyAreaDataGrade` (0x0067AFD0, frame_effects/lists.rs) and the explored grid (0x0068BACF to
+///   0x0068BDC0, paragon's `Fog::make` over [`super::fog::Grid`]).
 /// - +0x234, the flag of an area being read from a save (0x0068B36D), has nothing to gate: scripts run here only after
 ///   the load (combat/aoe.rs, `region_event`).
 /// - +0x22C, the grid's byte count (0x0068B404), the reserves (0x0068B3A7, 0x0068B3B3, 0x0068B54E) and the message
@@ -138,12 +141,12 @@ pub fn area_load_minimap(
 }
 
 /// `CCWayPoint::UpdateMapNoteList` (0x007C4370): whether a waypoint stands in the map note list
-/// (`MapNoteList::GetMapNotes` 0x007C4300). The waypoint is put in it (once: `Core::VectorIndexOf` 0x0063C4B0, pushed only on
-/// -1) when it has a map note (+0x440), the note is enabled (+0x444), its area (+0x254) is not -1 and is the controlled
-/// creature's (`CClientExoApp::GetControlledCreatureAreaId` 0x005D5CD0, -1 with none controlled); else it is taken out
-/// (`Core::VectorRemoveValue` 0x004E9640). Its callers (`Load` 0x007C4520, `RequestAILevelUpdate` 0x007C4910,
-/// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the waypoints,
-/// read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
+/// (`MapNoteList::GetMapNotes` 0x007C4300). The waypoint is put in it (once: `Core::VectorIndexOf` 0x0063C4B0, pushed
+/// only on -1) when it has a map note (+0x440), the note is enabled (+0x444), its area (+0x254) is not -1 and is the
+/// controlled creature's (`CClientExoApp::GetControlledCreatureAreaId` 0x005D5CD0, -1 with none controlled); else it is
+/// taken out (`Core::VectorRemoveValue` 0x004E9640). Its callers (`Load` 0x007C4520, `RequestAILevelUpdate` 0x007C4910,
+/// `ForScript_SetMapPinState` 0x007C4930) run it each time one of these changes, so the list is this rule over the
+/// waypoints, read where it is shown. The call through the list's slot +0x24 after is `Stub::ReturnZero` (0x004137B0).
 pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
     let (Some(w), Some(place)) = (world.waypoint(waypoint), world.place(waypoint)) else {
         return false;
@@ -154,12 +157,12 @@ pub fn update_map_note_list(world: &World, waypoint: u32) -> bool {
         && place.area == crate::game::party::player::controlled_area(world)
 }
 
-/// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root` gives a
-/// GUID's root plot (`PlotManager::GetRootPlotResRef` 0x0075F160 and `GetRootPlotName` 0x0075EE60: its name string and resref,
-/// u32::MAX and "" where it has none). Index 0 sets the tooltip to its root's name text whether or not a plot is found
-/// (0x006F22B6); then the first GUID whose root resref equals the active plot's name, exactly (`std::operator==`, 0x006F2332;
-/// an empty name matches a GUID with no root, as the exe's strings do) takes the tooltip and the active mark, and the walk
-/// stops there (0x006F2339).
+/// The tooltip and active mark of a plot destination's pins (`Journal::RebuildPlotDestinations` 0x006F20E0): `root`
+/// gives a GUID's root plot (`PlotManager::GetRootPlotResRef` 0x0075F160 and `GetRootPlotName` 0x0075EE60: its name
+/// string and resref, u32::MAX and "" where it has none). Index 0 sets the tooltip to its root's name text whether or
+/// not a plot is found (0x006F22B6); then the first GUID whose root resref equals the active plot's name, exactly
+/// (`std::operator==`, 0x006F2332; an empty name matches a GUID with no root, as the exe's strings do) takes the
+/// tooltip and the active mark, and the walk stops there (0x006F2339).
 pub fn destination_tip(
     guids: &[String],
     active_plot: &str,
@@ -180,11 +183,12 @@ pub fn destination_tip(
     (tooltip, false)
 }
 
-/// The area `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F1FE0) compare the objects' areas with:
-/// the player's controlled creature's (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, -1 with none controlled, so an object
-/// whose area is -1 passes, 0x006F2038), and none at all, the lists left empty, where there is no player (`CClientExoApp` +0xD0
-/// null, 0x006F219E; the same word `GetParty` 0x005D57C0 reads the party from, whose +0x210 is the `PlotManager`, null at 0x006F21A6
-/// only without a party: the player has its party from the start, so the player is the whole gate here).
+/// The area `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F1FE0) compare the objects'
+/// areas with: the player's controlled creature's (`CCPlayer::GetControlledCreatureAreaId` 0x0069D320, -1 with none
+/// controlled, so an object whose area is -1 passes, 0x006F2038), and none at all, the lists left empty, where there is
+/// no player (`CClientExoApp` +0xD0 null, 0x006F219E; the same word `GetParty` 0x005D57C0 reads the party from, whose
+/// +0x210 is the `PlotManager`, null at 0x006F21A6 only without a party: the player has its party from the start, so
+/// the player is the whole gate here).
 pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     // The hero is the player's creature: no such creature is no player.
     world
@@ -193,17 +197,18 @@ pub fn plot_pin_area(world: &crate::world::World) -> Option<u32> {
     Some(crate::game::party::player::controlled_area(world))
 }
 
-/// `Journal::RebuildPlotDestinations` (0x006F20E0): the plot destination pins, each an object id with its tag's tooltip and
-/// active mark. Nothing with the PlotAssist option off (`g_ClientOptions + 0xA8`, 0x006F2153) or without a player
+/// `Journal::RebuildPlotDestinations` (0x006F20E0): the plot destination pins, each an object id with its tag's tooltip
+/// and active mark. Nothing with the PlotAssist option off (`g_ClientOptions + 0xA8`, 0x006F2153) or without a player
 /// ([`plot_pin_area`], 0x006F219E). Else the journal's destination map in its key order, each tag's tooltip and mark by
-/// [`destination_tip`] against the active plot's name (`GetActivePlotName` 0x006EB4C0, the journal's marked quest), then
-/// every object with the tag in the tag index's order (`ForScript_GetObjectByTag` from 0 until -1, 0x006F23F5) that is in
-/// the controlled creature's area (+0x254, 0x006F2453) and active (+0x70 slot 0x6C, 0x006F2449), of whatever kind.
+/// [`destination_tip`] against the active plot's name (`GetActivePlotName` 0x006EB4C0, the journal's marked quest),
+/// then every object with the tag in the tag index's order (`ForScript_GetObjectByTag` from 0 until -1, 0x006F23F5)
+/// that is in the controlled creature's area (+0x254, 0x006F2453) and active (+0x70 slot 0x6C, 0x006F2449), of whatever
+/// kind.
 ///
 /// Not here: the mark the exe sets on every object of a tag before those two tests (slot 0x184 with 1, 0x006F243E,
-/// `CCObject::SetPlotDestination` 0x0069F1E0, the byte +0x259), since an object is a destination here by its tag being in the
-/// map (the journal's destinations, world/plots/journal.rs); and the old list's emptying (0x006F213B) and the list's change
-/// notice (0x006F254F), since the pins are a new list at each call.
+/// `CCObject::SetPlotDestination` 0x0069F1E0, the byte +0x259), since an object is a destination here by its tag being
+/// in the map (the journal's destinations, world/plots/journal.rs); and the old list's emptying (0x006F213B) and the
+/// list's change notice (0x006F254F), since the pins are a new list at each call.
 pub fn rebuild_plot_destinations(
     w: &World,
     plot_assist: bool,
@@ -229,14 +234,15 @@ pub fn rebuild_plot_destinations(
 const MINIMAP_RADIUS: f32 = 73.0;
 
 impl AreaMap {
-    /// `GUI::WorldToMapPosition` (0x0060CA10): a place in the controlled creature's area as the movies lay it out, in the map
-    /// picture's pixels: x from the left edge over the width of the rectangle, y from the top edge down (the area's Top, +0x52C,
-    /// is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578, +0x57C). That size
-    /// is `pixels`: `CCArea::SetCurrent` (0x006880E0) writes +0x578 and +0x57C as the area's two fractions (+0x54C, +0x55C: `width`
-    /// and `height`) times the map texture's width and height (0x00688273, 0x00688282).
+    /// `GUI::WorldToMapPosition` (0x0060CA10): a place in the controlled creature's area as the movies lay it out, in
+    /// the map picture's pixels: x from the left edge over the width of the rectangle, y from the top edge down (the
+    /// area's Top, +0x52C, is the one taken off, over Bottom - Top, +0x50C), each times the area's map size (+0x578,
+    /// +0x57C). That size is `pixels`: `CCArea::SetCurrent` (0x006880E0) writes +0x578 and +0x57C as the area's two
+    /// fractions (+0x54C, +0x55C: `width` and `height`) times the map texture's width and height (0x00688273,
+    /// 0x00688282).
     ///
-    /// The two differences and their quotient are worked unrounded (x87, 0x0060CAA9-0x0060CAAF) and the quotient rounded to a
-    /// float (0x0060CAB1) before the float product with the size.
+    /// The two differences and their quotient are worked unrounded (x87, 0x0060CAA9-0x0060CAAF) and the quotient
+    /// rounded to a float (0x0060CAB1) before the float product with the size.
     pub fn world_to_map_position(&self, x: f32, y: f32) -> (f32, f32) {
         let fraction = |v: f32, from: f32, to: f32| {
             let from = f64::from(from);
@@ -249,16 +255,16 @@ impl AreaMap {
     }
 }
 
-/// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0), in the map's pixels as 0x00610D50 calls it: a place `p` against the
-/// centre `c` (the camera's pivot). The distance is multiplied by the area's scale (+0x574, what the minimap told it:
-/// `Area.OnMinimapScaleChanged`) and, if it is under the radius plus 5, the place is where it is, inside, and its heading is 0 (the
-/// icon's own rotation: a creature's facing is not sent). Else it is put on the rim, `c + (p - c) * radius / distance`, with the
-/// heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A radius of 0 or less keeps the place,
-/// inside (the full map passes 0).
+/// `DragonAgeGUISystem::ClampToMapRadius` (0x0060BDE0), in the map's pixels as 0x00610D50 calls it: a place `p` against
+/// the centre `c` (the camera's pivot). The distance is multiplied by the area's scale (+0x574, what the minimap told
+/// it: `Area.OnMinimapScaleChanged`) and, if it is under the radius plus 5, the place is where it is, inside, and its
+/// heading is 0 (the icon's own rotation: a creature's facing is not sent). Else it is put on the rim, `c + (p - c) *
+/// radius / distance`, with the heading `atan2(dy, dx)` in degrees (57.295776) plus 90 for its arrow, and not inside. A
+/// radius of 0 or less keeps the place, inside (the full map passes 0).
 ///
-/// The exe's precision: the squared length is rounded to a float before its root, the root and its scaled distance to floats;
-/// the radius plus 5 is compared unrounded (x87), and the rim's place is worked in x87 from the floats and rounded once; the
-/// heading's atan2 takes the float differences and each step after it is rounded to a float.
+/// The exe's precision: the squared length is rounded to a float before its root, the root and its scaled distance to
+/// floats; the radius plus 5 is compared unrounded (x87), and the rim's place is worked in x87 from the floats and
+/// rounded once; the heading's atan2 takes the float differences and each step after it is rounded to a float.
 pub fn clamp_to_map_radius(p: (f32, f32), c: (f32, f32), scale: f32, radius: f32) -> ((f32, f32, f32), bool) {
     if radius.is_nan() || radius <= 0.0 {
         return ((p.0, p.1, 0.0), true);
@@ -293,8 +299,8 @@ const MAP_OBJECT: &str = "Map";
 const SHOW_ALL_LABELS: &str = "ShowAllLabels";
 
 /// `GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage` (0x007182E0): the call the GUI mode makes on the map screen
-/// (`InvokeOnScene(0xF, "Map.ShowAllLabels", text)`) when the highlight key is pressed (`ShowAllGuiLabelsMessage 1`) and
-/// let go (`0`): every label of the map shown while the key is held. The argument is the message's int as text. The
+/// (`InvokeOnScene(0xF, "Map.ShowAllLabels", text)`) when the highlight key is pressed (`ShowAllGuiLabelsMessage 1`)
+/// and let go (`0`): every label of the map shown while the key is held. The argument is the message's int as text. The
 /// call reaches the map's movie only while it is loaded, as every call does.
 pub fn show_all_labels(show: bool) -> crate::gui::views::Invoke {
     crate::gui::views::Invoke {
@@ -306,8 +312,8 @@ pub fn show_all_labels(show: bool) -> crate::gui::views::Invoke {
 #[cfg(test)]
 mod show_all_labels_tests {
     /// While the GUI mode has the map screen up, when the highlight key is pressed the engine shall call the map's
-    /// `Map.ShowAllLabels` with "1", and with "0" when the key is let go. [GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage
-    /// 0x007182E0; the key's two messages, Input::RegisterActions]
+    /// `Map.ShowAllLabels` with "1", and with "0" when the key is let go.
+    /// [GameModeGUI::HandleMessage_ShowAllGuiLabelsMessage 0x007182E0; the key's two messages, Input::RegisterActions]
     #[test]
     fn the_held_highlight_key_shows_every_label_of_the_map() {
         let call = |show| {
@@ -335,12 +341,13 @@ const MAP_RIM_DEGREES_PER_RADIAN: f64 = 180.0 / std::f32::consts::PI as f64;
 /// The turn added to the rim arrow's heading (the double 90.0 at 0x00B02CC0, `FADD` at 0x0060BF0D).
 const MAP_RIM_HEADING_TURN: f64 = 90.0;
 
-/// The camera icon's turn, the first three floats' third (`UpdateSharedMapCreatures` 0x00610D50 sends `GameModeExplore::
-/// s_cameraOrientationY`, which `GameModeExplore::UpdateCamera` 0x0070B6C0 sets to `Quaternion::Yaw` 0x004EE310 of the camera's
-/// orientation, in degrees): the way the camera looks, 0 along +y and 90 along -x, from the explore camera's `yaw`, the way
-/// from the pivot to the camera in radians from +x toward +y (read in play: looking along -x gives 90, along +x -90). The movie
-/// turns the cone by its negative. `Quaternion::Yaw` is `Vector3::ToAngle` (0x004EE570) of the orientation's y axis, the
-/// way the camera looks: from the camera to the pivot, the negation of `yaw`'s way.
+/// The camera icon's turn, the first three floats' third (`UpdateSharedMapCreatures` 0x00610D50 sends
+/// `GameModeExplore:: s_cameraOrientationY`, which `GameModeExplore::UpdateCamera` 0x0070B6C0 sets to `Quaternion::Yaw`
+/// 0x004EE310 of the camera's orientation, in degrees): the way the camera looks, 0 along +y and 90 along -x, from the
+/// explore camera's `yaw`, the way from the pivot to the camera in radians from +x toward +y (read in play: looking
+/// along -x gives 90, along +x -90). The movie turns the cone by its negative. `Quaternion::Yaw` is `Vector3::ToAngle`
+/// (0x004EE570) of the orientation's y axis, the way the camera looks: from the camera to the pivot, the negation of
+/// `yaw`'s way.
 pub fn camera_orientation(yaw: f32) -> f32 {
     let (sin, cos) = yaw.sin_cos();
     crate::math::Vec3::new(-cos, -sin, 0.0).to_angle()
@@ -350,21 +357,23 @@ pub fn camera_orientation(yaw: f32) -> f32 {
 const MAP_ICON_PAUSED_SPEED: f32 = 10.0;
 /// The distance the unpaused speed is taken in tenths of (0x006A9535, FDIV 10.0).
 const MAP_ICON_SPEED_DIVISOR: f32 = 10.0;
-/// The factor on those tenths, which is also added to the product (0x006A953F: FLD 5.0; 0x006A9545 `DC C9`, FMUL ST1,ST0,
-/// multiplies the tenths in ST1 by it; 0x006A9547 FADDP adds the 5.0 left in ST0).
+/// The factor on those tenths, which is also added to the product (0x006A953F: FLD 5.0; 0x006A9545 `DC C9`, FMUL
+/// ST1,ST0, multiplies the tenths in ST1 by it; 0x006A9547 FADDP adds the 5.0 left in ST0).
 const MAP_ICON_SPEED_FACTOR: f32 = 5.0;
 /// The distance past which the icon snaps to the real place, m (the float at 0x00B0F298, compared at 0x006A94FE).
 const MAP_ICON_SNAP_DISTANCE: f32 = 10.0;
 
-/// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows its real
-/// one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt / distance` of the way,
-/// at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s (0x006A9535 to 0x006A9547). `dt` is the time since the batch was last built
-/// (`DragonAgeGUISystem` +0x158); a negative one gives the real place and leaves the icon's place as it was (0x006A95B3).
+/// `CCCreature::UpdateMapIconPosition` (0x006A9480): the place a creature's map icon is drawn at (its +0xD10) follows
+/// its real one (+0x120), so a step does not jump. Past 10 m it snaps. Else it moves toward it by `speed * dt /
+/// distance` of the way, at 10 m/s while the game is paused, else `distance / 10 * 5 + 5` m/s (0x006A9535 to
+/// 0x006A9547). `dt` is the time since the batch was last built (`DragonAgeGUISystem` +0x158); a negative one gives the
+/// real place and leaves the icon's place as it was (0x006A95B3).
 ///
-/// The distance is the float square root of dx*dx + dy*dy summed unrounded and rounded to a float (0x006A94C9-0x006A94F4);
-/// the speed is rounded to a float (0x006A9549) and the share `speed * dt / distance` is worked unrounded, then 1 at or
-/// above 1, 0 at or below 0 or NaN (a zero distance with dt 0, 0x006A9558-0x006A9583), and rounded to a float (0x006A9586).
-/// The step is `Vector3::Lerp` (0x005B0DB0) from the icon's place to the real one by that share.
+/// The distance is the float square root of dx*dx + dy*dy summed unrounded and rounded to a float
+/// (0x006A94C9-0x006A94F4); the speed is rounded to a float (0x006A9549) and the share `speed * dt / distance` is
+/// worked unrounded, then 1 at or above 1, 0 at or below 0 or NaN (a zero distance with dt 0, 0x006A9558-0x006A9583),
+/// and rounded to a float (0x006A9586). The step is `Vector3::Lerp` (0x005B0DB0) from the icon's place to the real one
+/// by that share.
 pub fn update_map_icon_position(
     shown: &mut Option<(f32, f32)>,
     actual: (f32, f32),
@@ -386,7 +395,8 @@ pub fn update_map_icon_position(
     let now = if distance > MAP_ICON_SNAP_DISTANCE {
         actual
     } else {
-        // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, then `DC C9` (FMUL ST1,ST0: ST1 = d/10 * 5) and FADDP (+ the 5.0 in ST0).
+        // 0x006A9535: FLD d, FDIV 10.0, FLD 5.0, then `DC C9` (FMUL ST1,ST0: ST1 = d/10 * 5) and FADDP (+ the 5.0 in
+        // ST0).
         let speed = if paused {
             MAP_ICON_PAUSED_SPEED
         } else {
@@ -408,27 +418,31 @@ pub fn update_map_icon_position(
     now
 }
 
-/// The minimap's batch is built at most every 1/15 s (the float `0.06666667` at 0x00B01EEC, which `UpdateSharedMapCreatures`
-/// compares the accumulated time with at 0x00610E87); the full map's at each call, which is its show.
+/// The minimap's batch is built at most every 1/15 s (the float `0.06666667` at 0x00B01EEC, which
+/// `UpdateSharedMapCreatures` compares the accumulated time with at 0x00610E87); the full map's at each call, which is
+/// its show.
 const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
-/// The time `GUIMap::OnShow` (0x0072F410) passes `UpdateSharedMapCreatures` when the full map is shown (the float -1.0 at
-/// 0x00AE2E00): the accumulator it leaves is negative, so the icons are drawn at the creatures' own places and do not move.
+/// The time `GUIMap::OnShow` (0x0072F410) passes `UpdateSharedMapCreatures` when the full map is shown (the float -1.0
+/// at 0x00AE2E00): the accumulator it leaves is negative, so the icons are drawn at the creatures' own places and do
+/// not move.
 pub const MAP_ON_SHOW_DT: f32 = -1.0;
 
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch, and
-/// with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a float at
-/// 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds `MINIMAP_PERIOD` (an unordered sum does
-/// not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
-/// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6), whichever
-/// scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as it stands.
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50): whether a map scene's call builds and sends the batch,
+/// and with what step for the icons. The call's `dt` is added to the GUI system's accumulator (+0x158, rounded to a
+/// float at 0x00610E79) on every call; the Minimap scene (0x2A) goes on only once it holds `MINIMAP_PERIOD` (an
+/// unordered sum does not, 0x00610E8F), any other scene always. The batch's icons step by the accumulator as it stands
+/// (`UpdateMapIconPosition` is passed +0x158, 0x0061108F), and it is zeroed after the batch is sent (0x006114C6),
+/// whichever scene sent it. The accumulator is the GUI system's, so a movie made again (an area's load) starts on it as
+/// it stands.
 ///
 /// Left: the exe returns before the add when the scene has no movie (`Scene`, then `ScaleformManager::FindMovie`,
-/// 0x00610E46-0x00610E6A). Whether a movie is there is the host's to know, and its movie starts frames after its scene is
-/// shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host holds the
-/// batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD closed) the icons keep
-/// following their creatures, where the exe's stay and catch up over the first batches after. The Minimap scene's other gate,
-/// the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor and never cleared.
+/// 0x00610E46-0x00610E6A). Whether a movie is there is the host's to know, and its movie starts frames after its scene
+/// is shown, where the exe's is loaded before `GUIMap::OnShow`: so the call is made whatever the movie, and the host
+/// holds the batch built until the movie has started (the app's gui.rs). While the minimap has no movie (the HUD
+/// closed) the icons keep following their creatures, where the exe's stay and catch up over the first batches after.
+/// The Minimap scene's other gate, the GUI system's `MinimapOpen` byte (+0x148, 0x00610E2B), is 1 from the constructor
+/// and never cleared.
 pub fn shared_map_batch_due(accumulated: &mut f32, dt: f32, minimap: bool) -> Option<f32> {
     *accumulated += dt;
     // 0x00610E8F: C0 is set below the period and by an unordered compare.
@@ -445,15 +459,18 @@ pub struct MapView {
     pub north: i32,
     /// The hero's place, which the camera is where the map is large.
     pub pivot: (f32, f32),
-    /// The last batches built for the minimap and the full map ([`update_shared_map_creatures`]), each sent to its movie once.
+    /// The last batches built for the minimap and the full map ([`update_shared_map_creatures`]), each sent to its
+    /// movie once.
     pub minimap_batch: Built,
     pub map_batch: Built,
     /// The plot givers, the plot destinations and the map notes of the player's area (`Journal.PlotGivers`,
-    /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0, 0x007C4370).
+    /// `Journal.PlotDestinations`, `MapNoteList.MapNotes`), as the engine rebuilds them (exe 0x006F1FE0, 0x006F20E0,
+    /// 0x007C4370).
     pub givers: Vec<MapObject>,
     pub destinations: Vec<DestinationView>,
     pub notes: Vec<NoteView>,
-    /// The mask the movie loads is the picture through the explored ground, to be shown as it is (gui.rs sets the clips so).
+    /// The mask the movie loads is the picture through the explored ground, to be shown as it is (gui.rs sets the clips
+    /// so).
     pub fogged: bool,
 }
 
@@ -463,8 +480,8 @@ pub struct MapObject {
     pub name: String,
     pub x: f32,
     pub y: f32,
-    /// `MapNoteVisible`: the object's flag (`MapMarker::map_note_visible`), which the full map's show sets from the explored
-    /// cells (fog.rs) and both map movies read.
+    /// `MapNoteVisible`: the object's flag (`MapMarker::map_note_visible`), which the full map's show sets from the
+    /// explored cells (fog.rs) and both map movies read.
     pub visible: bool,
 }
 
@@ -498,10 +515,10 @@ pub struct NoteView {
 
 /// The area map and the minimap as their movies read them: the area's root `Area` (its minimap picture and bounds,
 /// `CCArea`), the map notes (`MapNoteList`), the plot givers and destinations the journal lists (`Journal.PlotGivers`,
-/// `Journal.PlotDestinations`), the camera's pivot (`GameModeExplore`), the player's zoom and legend (`Player`, `CCPlayer`
-/// +0x64, +0x74) and the minimap's distance (`GUIMain`). A pin list's own text is empty; it tells its observers when its
-/// members' names or visibility change, which the movie rebuilds its pins on (lists.rs), the positions followed by
-/// their own observers.
+/// `Journal.PlotDestinations`), the camera's pivot (`GameModeExplore`), the player's zoom and legend (`Player`,
+/// `CCPlayer` +0x64, +0x74) and the minimap's distance (`GUIMain`). A pin list's own text is empty; it tells its
+/// observers when its members' names or visibility change, which the movie rebuilds its pins on (lists.rs), the
+/// positions followed by their own observers.
 impl crate::gui::tree::Tree {
     /// A path below one of the maps' roots, none for another root.
     pub(crate) fn map_path(&self, root: &str, rest: &[&str]) -> Option<Option<String>> {
@@ -564,15 +581,16 @@ impl crate::gui::tree::Tree {
     }
 }
 
-/// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: walking the active party
-/// in its order, each member that exists and is not the controlled creature (`CCCreature::IsControlled` 0x006A7D30) is
-/// listed (no test for a repeat), then each creature that member perceives (`ForScript_GetPerceivedCreatureList` 0x006B3330
-/// with the filter 0), once each, when it is hostile to that member (`IsHostileTo` 0x006A2B80) or has been shown as an ally
-/// on the map (creature +0xCB4, the script `ShowAsAllyOnMap`, 364; `GetMinimapFlags` 0x006A4270 reads it as flag 4); then
-/// the party's tracked set (party +0x418, Survival's: every entry not yet listed, hostile or not, in the set's id order,
-/// 0x00634076), then the controlled creature last (`GUIMap::OnShow` 0x0072F410 appends it as that function does, and the
-/// exe's own call hands the GUI a list of the controlled id alone). A creature no member perceives is not listed, hostile or
-/// not: a sleeper out of sight shows no dot.
+/// The creatures the maps list, as `CCParty::UpdateHostileIndicators` (0x00633E10) builds them: walking the active
+/// party in its order, each member that exists and is not the controlled creature (`CCCreature::IsControlled`
+/// 0x006A7D30) is listed (no test for a repeat), then each creature that member perceives
+/// (`ForScript_GetPerceivedCreatureList` 0x006B3330 with the filter 0), once each, when it is hostile to that member
+/// (`IsHostileTo` 0x006A2B80) or has been shown as an ally on the map (creature +0xCB4, the script `ShowAsAllyOnMap`,
+/// 364; `GetMinimapFlags` 0x006A4270 reads it as flag 4); then the party's tracked set (party +0x418, Survival's: every
+/// entry not yet listed, hostile or not, in the set's id order, 0x00634076), then the controlled creature last
+/// (`GUIMap::OnShow` 0x0072F410 appends it as that function does, and the exe's own call hands the GUI a list of the
+/// controlled id alone). A creature no member perceives is not listed, hostile or not: a sleeper out of sight shows no
+/// dot.
 pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) -> Vec<u32> {
     let mut list: Vec<u32> = Vec::new();
     for &m in members {
@@ -587,7 +605,8 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
             }
         }
     }
-    // The tracked set is added with no test (a neutral gets no flag of `GetMinimapFlags`, so it is listed and not drawn).
+    // The tracked set is added with no test (a neutral gets no flag of `GetMinimapFlags`, so it is listed and not
+    // drawn).
     let mut tracked = w.tracking().tracked.clone();
     tracked.sort_unstable();
     for c in tracked {
@@ -599,9 +618,10 @@ pub fn map_creatures(w: &crate::world::World, members: &[u32], controlled: u32) 
     list
 }
 
-/// The batch a map scene's movie is given (`SharedLibrary.SharedMap.BatchCreatureIDs`, `...BatchCreaturePositionsOrientations`,
-/// `...BatchCreatureFlags`), as `UpdateSharedMapCreatures` builds it: an id, three floats (x, y, turn in the map's pixels) and
-/// flags for each element. `serial` counts the builds, so the host sends each batch once.
+/// The batch a map scene's movie is given (`SharedLibrary.SharedMap.BatchCreatureIDs`,
+/// `...BatchCreaturePositionsOrientations`, `...BatchCreatureFlags`), as `UpdateSharedMapCreatures` builds it: an id,
+/// three floats (x, y, turn in the map's pixels) and flags for each element. `serial` counts the builds, so the host
+/// sends each batch once.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Built {
     pub ids: Vec<i32>,
@@ -610,19 +630,21 @@ pub struct Built {
     pub serial: u64,
 }
 
-/// The flag added to an element [`clamp_to_map_radius`] leaves inside the rim (`ADD dword ptr [EAX], 0x10` at 0x00611234).
+/// The flag added to an element [`clamp_to_map_radius`] leaves inside the rim (`ADD dword ptr [EAX], 0x10` at
+/// 0x00611234).
 const MINIMAP_INSIDE: i32 = 0x10;
 
-/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the full
-/// map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each listed
-/// creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator [`shared_map_batch_due`] answers),
-/// put on the rim past it (`ClampToMapRadius` about the pivot with the area's `scale`, radius `MINIMAP_RADIUS` for the
-/// minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus `MINIMAP_INSIDE` when inside the rim.
+/// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the
+/// full map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each
+/// listed creature at its icon's place (`UpdateMapIconPosition` stepped by `dt`, the accumulator
+/// [`shared_map_batch_due`] answers), put on the rim past it (`ClampToMapRadius` about the pivot with the area's
+/// `scale`, radius `MINIMAP_RADIUS` for the minimap and 0 for the full map), with its id and `GetMinimapFlags`, plus
+/// `MINIMAP_INSIDE` when inside the rim.
 ///
 /// Left: an id `GetCreatureById` does not find keeps its element in the exe, with whatever the static arrays held there
-/// (0x00611083-0x00611085). Both callers list creatures they have just found (`CCParty::UpdateHostileIndicators` 0x00633E10,
-/// `GUIMap::OnShow` 0x0072F410), so no such element is sent in play; here the id is skipped. The client finds only the
-/// creatures of the area it has loaded, which is the test on the area here.
+/// (0x00611083-0x00611085). Both callers list creatures they have just found (`CCParty::UpdateHostileIndicators`
+/// 0x00633E10, `GUIMap::OnShow` 0x0072F410), so no such element is sent in play; here the id is skipped. The client
+/// finds only the creatures of the area it has loaded, which is the test on the area here.
 ///
 /// `camera` is the explore camera's pivot and the way it looks (`GameModeExplore::s_cameraPivotPosition`,
 /// `s_cameraOrientationY`).
@@ -661,8 +683,8 @@ pub fn update_shared_map_creatures(
             w.paused(),
         );
         let (x, y) = map.world_to_map_position(at.0, at.1);
-        // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled one.
-        // CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
+        // `GetMinimapFlags` (0x006A4270): hostile, in the party, shown as an ally (ShowAsAllyOnMap), the controlled
+        // one. CALL 0x00611201 in 0x00610D50 (`UpdateSharedMapCreatures`).
         let flags = crate::world::creature::minimap::get_minimap_flags(w, id, controlled);
         // A scale the minimap has not told (0) makes every distance 0: inside.
         let ((cx, cy, heading), inside) = clamp_to_map_radius((x, y), (px, py), scale, radius);
@@ -673,8 +695,8 @@ pub fn update_shared_map_creatures(
     b
 }
 
-/// The map movies' messages: the world map's ([`super::world_map::message_with`]) and the minimap's scale. True where it
-/// was one; what the host's log is told goes to `log`.
+/// The map movies' messages: the world map's ([`super::world_map::message_with`]) and the minimap's scale. True where
+/// it was one; what the host's log is told goes to `log`.
 pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mut Vec<String>) -> bool {
     if super::world_map::message_with(message, t, f, log) {
         return true;
@@ -702,8 +724,8 @@ mod minimap_scale_tests {
         message_with(text, t, &mut crate::scripting::delivery::functions(world), log)
     }
 
-    /// 0x0067A374-0x0067A379: the message's float becomes the area's minimap scale (+0x574), replacing the last one, and
-    /// (`MOV AL,1` at 0x0067A377) the message is always reported as handled.
+    /// 0x0067A374-0x0067A379: the message's float becomes the area's minimap scale (+0x574), replacing the last one,
+    /// and (`MOV AL,1` at 0x0067A377) the message is always reported as handled.
     #[test]
     fn the_scale_message_stores_its_float_replacing_the_last() {
         let (mut t, mut w, mut log) = (Tree::default(), World::default(), Vec::new());
@@ -713,8 +735,8 @@ mod minimap_scale_tests {
         assert_eq!(t.minimap_scale, 0.75);
     }
 
-    /// The stored scale multiplies a creature's distance from the centre before the minimap's rim test: 50 map pixels is
-    /// inside at a scale of 1 and past the rim (73 + 5) at a scale of 2.
+    /// The stored scale multiplies a creature's distance from the centre before the minimap's rim test: 50 map pixels
+    /// is inside at a scale of 1 and past the rim (73 + 5) at a scale of 2.
     #[test]
     fn the_stored_scale_decides_the_minimap_rim() {
         let (mut t, mut w, mut log) = (Tree::default(), World::default(), Vec::new());
@@ -729,7 +751,8 @@ mod minimap_scale_tests {
 mod rim_tests {
     use super::*;
 
-    /// 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside, heading 0.
+    /// 0x0060BE08-0x0060BE10: unless 0 < radius (0, below 0, NaN: the full map passes 0), the place stays, inside,
+    /// heading 0.
     #[test]
     fn no_radius_keeps_everything_where_it_is_and_inside() {
         for radius in [0.0, -73.0, f32::NAN] {
@@ -765,8 +788,8 @@ mod rim_tests {
         assert!((heading - 90.0).abs() < 1e-3);
     }
 
-    /// 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the distance; the
-    /// exe compares 2^24 + 5 and keeps the place inside.
+    /// 0x0060BE9D: radius + 5 is not rounded to a float before the compare. 2^24 + 5 as a float is 2^24 + 4, the
+    /// distance; the exe compares 2^24 + 5 and keeps the place inside.
     #[test]
     fn the_radius_plus_five_is_compared_unrounded() {
         let p = (16_777_220.0, 0.0);
@@ -804,9 +827,10 @@ mod rim_tests {
         assert_eq!(heading((200.0, 200.0)), expected);
     }
 
-    /// SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences.
-    /// x - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches: clamped.
-    /// The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the float 16777213.
+    /// SUBPS 0x0060BE4B and the float stores at 0x0060BE71-0x0060BE8C: the distance is taken from float differences. x
+    /// - cx = 2^24 + 3 is the float 2^24 + 4, so the distance is 2^24 + 4, which a radius of 2^24 - 1 plus 5 reaches:
+    /// clamped. The rim's own x - cx (0x0060BEB6) is unrounded: 16777215 * (2^24 + 3) / (2^24 + 4) - 1 is the float
+    /// 16777213.
     #[test]
     fn the_distance_is_taken_from_float_differences() {
         let ((x, y, heading), inside) = clamp_to_map_radius((16_777_218.0, 0.0), (-1.0, 0.0), 1.0, 16_777_215.0);
@@ -829,8 +853,8 @@ mod batch_clock_tests {
     /// A frame's time, the game at 60 frames a second.
     const FRAME: f32 = 1.0 / 60.0;
 
-    /// 0x00610E70-0x00610E97: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the sum is zeroed
-    /// (0x006114C6), so at 60 frames a second every fourth frame sends.
+    /// 0x00610E70-0x00610E97: the minimap's call adds the frame's time and goes on once 1/15 s has gathered, then the
+    /// sum is zeroed (0x006114C6), so at 60 frames a second every fourth frame sends.
     #[test]
     fn minimap_sends_once_a_fifteenth_of_a_second_has_gathered() {
         let mut since = 0.0;
@@ -840,9 +864,9 @@ mod batch_clock_tests {
         assert_eq!(sent, [false, false, false, true, false, false, false, true]);
     }
 
-    /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
-    /// minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against the new
-    /// movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
+    /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero
+    /// after minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against
+    /// the new movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
     #[test]
     fn a_minimap_made_again_is_sent_the_batch_within_the_period() {
         let mut since = 0.0;
@@ -883,8 +907,8 @@ mod creature_list_tests {
         assert_eq!(map_creatures(&w, &[hero], hero), [foe, hero]);
     }
 
-    /// A member's listing comes before the creatures it perceives, and a creature a script showed as an ally on the map is
-    /// listed though it is not hostile (`ShowAsAllyOnMap` 364 sets +0xCB4; 0x00633FC5).
+    /// A member's listing comes before the creatures it perceives, and a creature a script showed as an ally on the map
+    /// is listed though it is not hostile (`ShowAsAllyOnMap` 364 sets +0xCB4; 0x00633FC5).
     #[test]
     fn each_member_is_followed_by_what_it_perceives_and_an_ally_flag_lists_a_friend() {
         use crate::scripting::value::Value;
@@ -904,8 +928,8 @@ mod creature_list_tests {
         assert_eq!(map_creatures(&w, &[hero, b], b), [hero, foe, friend, b]);
     }
 
-    /// What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and before
-    /// the controlled creature (0x00634076), once each.
+    /// What the party's Survival tracks is listed though no member perceives it, after the perceived hostiles and
+    /// before the controlled creature (0x00634076), once each.
     #[test]
     fn a_creature_the_party_tracks_is_listed_without_being_perceived() {
         let (mut w, area, hero) = world();
@@ -951,7 +975,8 @@ mod creature_list_tests {
         assert_eq!(map_creatures(&w, &[ghost, b], hero), [b, hero]);
     }
 
-    /// A hostile two members perceive is listed once, after the first member that perceives it (VectorIndexOf 0x00633FFA).
+    /// A hostile two members perceive is listed once, after the first member that perceives it (VectorIndexOf
+    /// 0x00633FFA).
     #[test]
     fn a_hostile_two_members_perceive_is_listed_once() {
         let (mut w, area, hero) = world();
@@ -995,7 +1020,8 @@ mod framing_tests {
         assert_eq!(m.world_to_map_position(150.0, 150.0).0, 100.0);
     }
 
-    /// 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up the picture.
+    /// 0x0060CABF-0x0060CADF: y is (y - Top) / (Bottom - Top) times the map's height (+0x57C): Top at pixel 0, north up
+    /// the picture.
     #[test]
     fn y_runs_down_from_the_top_across_the_maps_height() {
         let m = AreaMap {
@@ -1007,8 +1033,8 @@ mod framing_tests {
         assert_eq!(m.world_to_map_position(200.0, 200.0).1, 100.0);
     }
 
-    /// FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float times 5
-    /// is the float above 5/3, where 5/3 itself rounds to the float below.
+    /// FSTP float at 0x0060CAB1 and 0x0060CAD1: the fraction is a float before the size multiplies it. 1/3 as a float
+    /// times 5 is the float above 5/3, where 5/3 itself rounds to the float below.
     #[test]
     fn the_fraction_is_rounded_to_a_float_before_the_size() {
         let m = AreaMap {
@@ -1034,8 +1060,9 @@ mod framing_tests {
         assert_eq!(m.world_to_map_position(500.0, -150.0), (800.0, 800.0));
     }
 
-    /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x -90,
-    /// along +y 0). The explore camera's yaw is the way from the pivot to the camera, so looking along +y is a yaw of -90 degrees.
+    /// The camera icon turns by the way the camera looks (read in the running game: looking along -x gives 90, along +x
+    /// -90, along +y 0). The explore camera's yaw is the way from the pivot to the camera, so looking along +y is a yaw
+    /// of -90 degrees.
     #[test]
     fn the_camera_icon_turns_with_the_way_the_camera_looks() {
         // Camera at -y of the pivot looks along +y.
@@ -1048,9 +1075,9 @@ mod framing_tests {
         assert!((camera_orientation(FRAC_PI_2).abs() - 180.0).abs() < 1e-3);
     }
 
-    /// `GameModeExplore::UpdateCamera` (0x0070B6C0, at 0x0070B750) publishes `Quaternion::Yaw` (0x004EE310) of the rig's
-    /// orientation, in degrees. The rig turns +y onto the way the camera looks, from the camera to the pivot. The icon's turn is that
-    /// quaternion's yaw for every yaw of the explore camera.
+    /// `GameModeExplore::UpdateCamera` (0x0070B6C0, at 0x0070B750) publishes `Quaternion::Yaw` (0x004EE310) of the
+    /// rig's orientation, in degrees. The rig turns +y onto the way the camera looks, from the camera to the pivot. The
+    /// icon's turn is that quaternion's yaw for every yaw of the explore camera.
     #[test]
     fn update_camera_0x0070b6c0_the_orientation_is_the_rigs_quaternion_yaw() {
         use crate::math::Quat;
@@ -1079,7 +1106,8 @@ mod tests {
     use crate::world::state::object::ObjectType;
     use std::collections::HashMap;
 
-    /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
+    /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as
+    /// it was.
     #[test]
     fn a_negative_or_nan_dt_gives_the_real_place_and_keeps_the_stored_one() {
         for dt in [-1.0, f32::NAN] {
@@ -1089,8 +1117,8 @@ mod tests {
         }
     }
 
-    /// TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon already
-    /// there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
+    /// TEST AH,0x41 at 0x006A9491: dt 0 is not the negative path. The share is 0 and the icon stays; with the icon
+    /// already there, 0/0 is NaN and is taken as 0 (0x006A9574), so the place stays a number.
     #[test]
     fn a_zero_dt_keeps_the_icon_where_it_is() {
         let mut shown = Some((1.0, 0.0));
@@ -1116,7 +1144,8 @@ mod tests {
     /// - FCOM, TEST AH,5 at 0x006A9504: only 10 < d snaps. At exactly 10 m the icon moves by the speed rule: unpaused,
     ///   10/10*5 + 5 = 10 m/s, a tenth of the way in 0.1 s.
     /// - 0x006A9533: paused, the icon moves at 10 m/s whatever the distance: 4 m in 0.1 s is a quarter of the way.
-    /// - 0x006A9535-0x006A9547: unpaused, 4 m away the speed is 4/10*5 + 5 = 7 m/s: 0.7 m in 0.1 s; at 2 m, 6 m/s: 0.6 m.
+    /// - 0x006A9535-0x006A9547: unpaused, 4 m away the speed is 4/10*5 + 5 = 7 m/s: 0.7 m in 0.1 s; at 2 m, 6 m/s: 0.6
+    ///   m.
     #[test]
     fn the_icons_speed_is_ten_paused_else_half_the_distance_over_ten_plus_five() {
         for (case, paused, distance, step) in [
@@ -1160,8 +1189,8 @@ mod tests {
         assert_eq!(got, (want.x, want.y));
     }
 
-    /// The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap, and
-    /// paused it is a tenth of the way in 0.1 s.
+    /// The distance is on the ground, x and y (FLDZ squared for z at 0x006A94D9): (6, 8) is 10 m, so it does not snap,
+    /// and paused it is a tenth of the way in 0.1 s.
     #[test]
     fn the_distance_is_taken_on_the_ground() {
         let mut shown = Some((0.0, 0.0));
@@ -1173,8 +1202,9 @@ mod tests {
     /// Fixture: the controlled creature's area id.
     const AREA: u32 = 77;
 
-    /// `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F2038) compare areas with the controlled creature's
-    /// (`GetControlledCreatureAreaId` 0x0069D320): the player's creature is the one a new world controls.
+    /// `Journal::RebuildPlotDestinations` (0x006F20E0) and `RebuildPlotGivers` (0x006F2038) compare areas with the
+    /// controlled creature's (`GetControlledCreatureAreaId` 0x0069D320): the player's creature is the one a new world
+    /// controls.
     #[test]
     fn plot_pin_area_is_the_controlled_creatures() {
         let mut world = World::default();
@@ -1284,9 +1314,9 @@ mod tests {
         id
     }
 
-    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is
-    /// listed; no map note (JZ at 0x007C437C) is no listing, whatever the enabled flag says, and a disabled note (JZ at
-    /// 0x007C4385) is not listed.
+    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area
+    /// is listed; no map note (JZ at 0x007C437C) is no listing, whatever the enabled flag says, and a disabled note (JZ
+    /// at 0x007C4385) is not listed.
     #[test]
     fn update_map_note_list_lists_an_enabled_note_in_the_controlled_area() {
         let (mut w, area) = plot_world();
@@ -1308,8 +1338,8 @@ mod tests {
         assert!(!update_map_note_list(&w, wp));
     }
 
-    /// 0x007C438D-0x007C4390: a waypoint whose area is -1 is not listed, even with nothing controlled (the controlled area
-    /// -1 too, `GetControlledCreatureAreaId` 0x005D5CD0).
+    /// 0x007C438D-0x007C4390: a waypoint whose area is -1 is not listed, even with nothing controlled (the controlled
+    /// area -1 too, `GetControlledCreatureAreaId` 0x005D5CD0).
     #[test]
     fn update_map_note_list_drops_a_note_in_area_minus_one_with_none_controlled() {
         let (mut w, _) = plot_world();
@@ -1343,8 +1373,8 @@ mod tests {
         assert!(!update_map_note_list(&w, p));
     }
 
-    /// 0x007C43BF-0x007C43C2: pushed only where VectorIndexOf gives -1, so the list read over the world holds each waypoint
-    /// once, however often it was updated.
+    /// 0x007C43BF-0x007C43C2: pushed only where VectorIndexOf gives -1, so the list read over the world holds each
+    /// waypoint once, however often it was updated.
     #[test]
     fn update_map_note_list_lists_a_waypoint_once() {
         let (mut w, area) = plot_world();
@@ -1401,8 +1431,8 @@ mod tests {
         assert!(rebuild(&w, true).is_empty());
     }
 
-    /// 0x006F2482: every pinned object of a tag carries that tag's tooltip and mark; a tag no GUID of which is the active
-    /// plot's root keeps the first GUID's name, unmarked.
+    /// 0x006F2482: every pinned object of a tag carries that tag's tooltip and mark; a tag no GUID of which is the
+    /// active plot's root keeps the first GUID's name, unmarked.
     #[test]
     fn rebuild_plot_destinations_gives_each_pin_its_tags_tooltip_and_mark() {
         let (mut w, area) = plot_world();
@@ -1424,8 +1454,8 @@ mod tests {
         );
     }
 
-    /// 0x006F24E1: the tags are walked in the map's order, each tag's objects in the tag index's order, and an object of
-    /// any kind with the tag is pinned (a waypoint as well as a placeable).
+    /// 0x006F24E1: the tags are walked in the map's order, each tag's objects in the tag index's order, and an object
+    /// of any kind with the tag is pinned (a waypoint as well as a placeable).
     #[test]
     fn rebuild_plot_destinations_walks_the_map_then_each_tags_objects() {
         let (mut w, area) = plot_world();
@@ -1454,8 +1484,8 @@ mod tests {
         );
     }
 
-    /// 0x006F213B: the list is emptied and built anew at each call, so a pin whose object went inactive or whose tag left
-    /// the map is gone at the next, and the active mark follows the journal's active plot.
+    /// 0x006F213B: the list is emptied and built anew at each call, so a pin whose object went inactive or whose tag
+    /// left the map is gone at the next, and the active mark follows the journal's active plot.
     #[test]
     fn rebuild_plot_destinations_builds_the_list_anew_each_call() {
         let (mut w, area) = plot_world();
@@ -1526,8 +1556,8 @@ mod tests {
         );
     }
 
-    /// 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below it, or
-    /// with a NaN sum, nothing is sent and the sum is kept.
+    /// 0x00610E70-0x00610E97: the Minimap scene's call adds its dt and goes on only at a sum of at least 1/15 s; below
+    /// it, or with a NaN sum, nothing is sent and the sum is kept.
     #[test]
     fn update_shared_map_creatures_0x00610d50_minimap_waits_for_its_period_and_keeps_the_sum() {
         let mut sum = 0.0;
@@ -1548,7 +1578,8 @@ mod tests {
         );
     }
 
-    /// 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s too.
+    /// 0x00610E94: any scene but the Minimap goes on at every call, whatever the sum: the full map's show with -1 s
+    /// too.
     #[test]
     fn update_shared_map_creatures_0x00610d50_the_full_map_goes_on_at_every_call() {
         let mut sum = 0.0;
@@ -1558,7 +1589,8 @@ mod tests {
         assert!(shared_map_batch_due(&mut nan, 0.0, false).is_some());
     }
 
-    /// 0x006114C6: the sum is zeroed after a send whichever scene sent, so a full map's send restarts the minimap's wait.
+    /// 0x006114C6: the sum is zeroed after a send whichever scene sent, so a full map's send restarts the minimap's
+    /// wait.
     #[test]
     fn update_shared_map_creatures_0x00610d50_a_send_zeroes_the_shared_sum() {
         let mut sum = 0.0;
@@ -1571,8 +1603,8 @@ mod tests {
         assert_eq!(sum, 0.0);
     }
 
-    /// 0x0061108F: the icons step by +0x158 with this call's dt in it. The full map's show passes -1, a negative step: the
-    /// icon is drawn at the creature's own place and its followed place is left as it was.
+    /// 0x0061108F: the icons step by +0x158 with this call's dt in it. The full map's show passes -1, a negative step:
+    /// the icon is drawn at the creature's own place and its followed place is left as it was.
     #[test]
     fn update_shared_map_creatures_0x00610d50_icons_step_by_the_sum_and_the_shows_minus_one_leaves_them() {
         let (w, _, foe) = batch_world();
@@ -1602,8 +1634,8 @@ mod tests {
         }
     }
 
-    /// 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim with its
-    /// arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
+    /// 0x006110BB-0x0061110A: the Minimap scene clamps with radius 73, so a creature 100 pixels out is put on the rim
+    /// with its arrow's heading; any other scene passes 0, so the same creature stays where it is with turn 0.
     #[test]
     fn update_shared_map_creatures_0x00610d50_only_the_minimap_puts_creatures_on_its_rim() {
         let (w, _, _) = batch_world();
@@ -1617,8 +1649,8 @@ mod tests {
         assert_eq!(&full.positions[3..6], &[300.0, 200.0, 0.0]);
     }
 
-    /// 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the hostile on
-    /// the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
+    /// 0x00611201-0x00611234: a creature's flags are `GetMinimapFlags`, plus 0x10 when it is inside the rim: the
+    /// hostile on the minimap's rim gets none, on the full map it does, and the hero at the pivot gets it on both.
     #[test]
     fn update_shared_map_creatures_0x00610d50_flags_add_the_inside_bit_inside_the_rim() {
         let (w, hero, foe) = batch_world();
@@ -1636,9 +1668,9 @@ mod tests {
         );
     }
 
-    /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due, so
-    /// whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at its
-    /// creature's own place, inside (no rim on the full map), and its followed place is left as it was.
+    /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due,
+    /// so whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at
+    /// its creature's own place, inside (no rim on the full map), and its followed place is left as it was.
     #[test]
     fn gui_map_on_show_0x0072f410_sends_the_full_map_once_with_minus_one() {
         let (w, hero, foe) = batch_world();
@@ -1658,9 +1690,9 @@ mod tests {
         );
     }
 
-    /// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells (`UpdateMapNoteVisibility`
-    /// 0x007C9E30): a note by an explored cell is visible, one far from any is not, and a plot destination with PlotAssist
-    /// above [`PLOT_ASSIST_DESTINATIONS_SHOWN`] is visible without the test.
+    /// 0x0072F4C4: the show sets each pinned object's `MapNoteVisible` from the explored cells
+    /// (`UpdateMapNoteVisibility` 0x007C9E30): a note by an explored cell is visible, one far from any is not, and a
+    /// plot destination with PlotAssist above [`PLOT_ASSIST_DESTINATIONS_SHOWN`] is visible without the test.
     #[test]
     fn gui_map_on_show_0x0072f410_updates_the_notes_visibility_from_the_explored_cells() {
         use crate::gui::panels::fog::{Grid, PLOT_ASSIST_DESTINATIONS_SHOWN};
@@ -1780,8 +1812,8 @@ mod area_load_minimap_tests {
         assert_eq!(m.texture, "lvl_a_mmap");
     }
 
-    /// 0x0068B94E to 0x0068B9DB: with no `_mmi.gff` the corners are the layout's bounds, the whole picture filled (the 1s
-    /// of 0x0068B5EE / 0x0068B605).
+    /// 0x0068B94E to 0x0068B9DB: with no `_mmi.gff` the corners are the layout's bounds, the whole picture filled (the
+    /// 1s of 0x0068B5EE / 0x0068B605).
     #[test]
     fn load_0x0068b1b0_without_the_mmi_takes_the_layouts_bounds() {
         let m = area_load_minimap("lvl", "area01", None, |_| true, || Some((1.0, 2.0, 3.0, 4.0))).unwrap();

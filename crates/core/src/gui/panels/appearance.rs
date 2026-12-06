@@ -1,6 +1,6 @@
-//! The character creation's appearance page: the groups and sliders the movie reads (`GUICharGen.AppearanceSliders`), the race and gender
-//! index, and the morph sliders' weights (0x007FDD00, 0x007FEBB0, 0x007FE9E0, 0x00808510, 0x00805F20). Moved from the app's ui/appearance.rs (#392),
-//! which reads the morph config and composes the head.
+//! The character creation's appearance page: the groups and sliders the movie reads (`GUICharGen.AppearanceSliders`),
+//! the race and gender index, and the morph sliders' weights (0x007FDD00, 0x007FEBB0, 0x007FE9E0, 0x00808510,
+//! 0x00805F20). Moved from the app's ui/appearance.rs (#392), which reads the morph config and composes the head.
 
 /// The groups, in the engine's order, by their talk-table names: Preset, Skin, Hair, Eyes, Nose, Mouth, Jaw / Cheeks,
 /// Neck / Ears, Portrait, Voice (AppearanceSoundSetScene's PRESET_GROUP 0 and SOUNDSET_GROUP 9).
@@ -29,8 +29,8 @@ pub struct Slider {
 pub struct AppearanceView {
     pub groups: Vec<String>,
     pub sliders: Vec<Slider>,
-    /// The head has a beard: the Mouth and Jaw / Cheeks groups are off (seen in the game: their `.Enabled` 0 with a beard,
-    /// 1 again with none).
+    /// The head has a beard: the Mouth and Jaw / Cheeks groups are off (seen in the game: their `.Enabled` 0 with a
+    /// beard, 1 again with none).
     pub beard: bool,
 }
 
@@ -78,9 +78,9 @@ pub fn groups(name: &dyn Fn(u32) -> String) -> Vec<String> {
 }
 
 /// The config's race and gender index (core's RaceGender) of a race (1 dwarf, 2 elf, 3 human) and a gender (1 male, 2
-/// female): `GUIPaperdoll::GetRaceGenderIndex` (0x007FDCA0), for the racial type 1 dwarf 2 + female, 2 elf 4 + female, any
-/// other human 0 + female, where female is any gender but 1 (`GetGender() != 1`). `GetHeroRaceGenderIndex` (0x007FDCF0) is this
-/// for the paperdoll's hero (+0x58): the callers pass that creature's race and gender.
+/// female): `GUIPaperdoll::GetRaceGenderIndex` (0x007FDCA0), for the racial type 1 dwarf 2 + female, 2 elf 4 + female,
+/// any other human 0 + female, where female is any gender but 1 (`GetGender() != 1`). `GetHeroRaceGenderIndex`
+/// (0x007FDCF0) is this for the paperdoll's hero (+0x58): the callers pass that creature's race and gender.
 pub fn race_gender(race: i32, gender: i32) -> u8 {
     let female = u8::from(gender != 1);
     match race {
@@ -94,19 +94,20 @@ pub fn race_gender(race: i32, gender: i32) -> u8 {
 /// low dword `LoadHeadPreset` keeps (0x0080ACEA) is 0.
 const FISTP_INDEFINITE: i64 = i64::MIN;
 
-/// `GUI::GUIPaperdoll::LoadHeadPreset` (0x0080AC50): the head preset's name the Preset slider's value (`preset`, kept at
-/// +0x298 at 0x0080ACA8) picks from the hero's race and gender's `heads` (`CharGenMorphConfig`'s list at
-/// `GetHeroRaceGenderIndex` + 1, 0x0080ACD4). The value is cut to a whole number, not rounded (the control word's rounding
-/// bits set to truncate, 0x0080ACCB, for the `FISTP` at 0x0080ACE6), its low dword taken (0x0080ACEA) and compared with the
-/// list's count unsigned (`JNC` 0x0080AD0E): a negative value or one past the end, or an empty list (0x0080ACF2), gives the
-/// empty name (`ECDynArray<ECString>::s_default`, 0x0080AD21).
+/// `GUI::GUIPaperdoll::LoadHeadPreset` (0x0080AC50): the head preset's name the Preset slider's value (`preset`, kept
+/// at +0x298 at 0x0080ACA8) picks from the hero's race and gender's `heads` (`CharGenMorphConfig`'s list at
+/// `GetHeroRaceGenderIndex` + 1, 0x0080ACD4). The value is cut to a whole number, not rounded (the control word's
+/// rounding bits set to truncate, 0x0080ACCB, for the `FISTP` at 0x0080ACE6), its low dword taken (0x0080ACEA) and
+/// compared with the list's count unsigned (`JNC` 0x0080AD0E): a negative value or one past the end, or an empty list
+/// (0x0080ACF2), gives the empty name (`ECDynArray<ECString>::s_default`, 0x0080AD21).
 ///
-/// The rest of the load is the host's, in the exe's order: the editor reset (`ResetMorphEditor` 0x00808040), the preset loaded
-/// by that name (`LoadHeadPresetByName` 0x0080AB80), the sliders read back (`ReadSlidersFromRecipe` 0x00805F20) and their
-/// own targets taken out (`KeepNonSliderTargets` 0x0080AB30), then with `refresh` the head queued (`QueueMorphUpdate`
-/// 0x00802BF0) when `queue` is set, else built at once (`BuildAndApplyHeadMorph(1)` 0x00809D50). Before the reset, with
-/// `refresh` and not `queue`, the paper creature's model object has its slot 0xCC called (0x0080AC99), and last the
-/// paperdoll's object at +0x2D0, where there is one, its slot 1 (0x0080AD6A); neither class is read.
+/// The rest of the load is the host's, in the exe's order: the editor reset (`ResetMorphEditor` 0x00808040), the preset
+/// loaded by that name (`LoadHeadPresetByName` 0x0080AB80), the sliders read back (`ReadSlidersFromRecipe` 0x00805F20)
+/// and their own targets taken out (`KeepNonSliderTargets` 0x0080AB30), then with `refresh` the head queued
+/// (`QueueMorphUpdate` 0x00802BF0) when `queue` is set, else built at once (`BuildAndApplyHeadMorph(1)` 0x00809D50).
+/// Before the reset, with `refresh` and not `queue`, the paper creature's model object has its slot 0xCC called
+/// (0x0080AC99), and last the paperdoll's object at +0x2D0, where there is one, its slot 1 (0x0080AD6A); neither class
+/// is read.
 fn load_head_preset(preset: f32, heads: &[String]) -> &str {
     let cut = preset.trunc();
     // The f32 range of i64: [-2^63, 2^63).
@@ -127,17 +128,17 @@ const HEAD_PRESET_VERSION: [u8; 4] = 0x302E_3456u32.to_le_bytes();
 const HEAD_PRESET_HEADER_SIZE: usize = 0x1C;
 
 /// `GUI::GUIPaperdoll::LoadHeadPresetByName` (0x0080AB80): the file found by the preset's name (`Resources::Find`
-/// 0x004D5BA0; `file` none where it is not found) is loaded (`LoadHeadPresetFile(root, true)` 0x00809F50, from the file's
-/// root struct) only if it has data (0x0080ABEC), is longer than its header (0x0080ABF1) and is headed `GFF V4.0`
-/// (0x0080ABF9, 0x0080AC02); any other leaves the editor as it was. The file given back is the one to load.
+/// 0x004D5BA0; `file` none where it is not found) is loaded (`LoadHeadPresetFile(root, true)` 0x00809F50, from the
+/// file's root struct) only if it has data (0x0080ABEC), is longer than its header (0x0080ABF1) and is headed `GFF
+/// V4.0` (0x0080ABF9, 0x0080AC02); any other leaves the editor as it was. The file given back is the one to load.
 pub fn load_head_preset_by_name(file: Option<&[u8]>) -> Option<&[u8]> {
     file.filter(|data| {
         data.len() > HEAD_PRESET_HEADER_SIZE && data[0..4] == HEAD_PRESET_MAGIC && data[4..8] == HEAD_PRESET_VERSION
     })
 }
 
-/// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's (the
-/// eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
+/// Each morph slider's targets, as 0x00808510 weighs them: the models its negative half moves and its positive half's
+/// (the eyes' sliders move the face's, the eyes' and the lashes' meshes alike).
 const PAIRS: [(u8, &[&str], &[&str]); 29] = [
     (0, &["UH_MTH_05a_0"], &["UH_MTH_14a_0"]),
     (1, &["UH_MTH_08a_0"], &["UH_MTH_07a_0"]),
@@ -182,7 +183,8 @@ const PAIRS: [(u8, &[&str], &[&str]); 29] = [
     (0x21, &["UH_NEC_02a_0"], &["UH_NEC_03a_0"]),
 ];
 
-/// The eye shapes by race and gender (0x007FE330, four each): the face's and the lashes' target of each, and its weight.
+/// The eye shapes by race and gender (0x007FE330, four each): the face's and the lashes' target of each, and its
+/// weight.
 const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
     [
         ("UHM_CHM_09a_0", "ULM_CHM_09a_0", 1.0),
@@ -226,15 +228,15 @@ const EYE_SHAPES: [[(&str, &str, f32); 4]; 6] = [
 /// (6), 0x007FE627 (4) and 0x007FE62D (5), picked by the jump table at 0x007FE638.
 const NOSE_SHAPE_COUNTS: [usize; 6] = [6, 4, 6, 6, 5, 6];
 
-/// How many nose shapes the hero's race and gender index offers: the Nose slider's top (`GUIPaperdoll::GetNoseShapeCount`
-/// 0x007FE610, a jump table at 0x007FE61A over the index `GetHeroRaceGenderIndex` 0x007FDCF0 answers), and 0 for any
-/// other index (0x007FE633).
+/// How many nose shapes the hero's race and gender index offers: the Nose slider's top
+/// (`GUIPaperdoll::GetNoseShapeCount` 0x007FE610, a jump table at 0x007FE61A over the index `GetHeroRaceGenderIndex`
+/// 0x007FDCF0 answers), and 0 for any other index (0x007FE633).
 fn get_nose_shape_count(race_gender: u8) -> usize {
     NOSE_SHAPE_COUNTS.get(usize::from(race_gender)).copied().unwrap_or(0)
 }
 
-/// The nose shapes by race and gender (0x007FE650; as many as 0x007FE610 counts: 6, 4, 6, 6, 5, 6): the face's target of
-/// each and its weight. The dwarf woman's list names UH_CDF_01a_0 twice, as the exe does.
+/// The nose shapes by race and gender (0x007FE650; as many as 0x007FE610 counts: 6, 4, 6, 6, 5, 6): the face's target
+/// of each and its weight. The dwarf woman's list names UH_CDF_01a_0 twice, as the exe does.
 const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
     &[
         ("UH_CHM_04a_0", 0.8),
@@ -283,13 +285,14 @@ const NOSE_SHAPES: [&[(&str, f32)]; 6] = [
     ],
 ];
 
-/// The groups a beard turns off: Mouth and Jaw / Cheeks (`GUICharGen`'s `CharGenUpdateBeardMessage` handler, 0x00737050: with
-/// the Beard slider's value above 1e-6, which `AddAppearanceSlider` 0x00739B10 keeps the place of at +0x114 (-1 with none),
-/// groups 5 and 6 are made not enabled, else enabled; the beards list's first entry is empty, so a value above 0 is a
-/// beard). [`AppearanceView::beard`] is that test.
+/// The groups a beard turns off: Mouth and Jaw / Cheeks (`GUICharGen`'s `CharGenUpdateBeardMessage` handler,
+/// 0x00737050: with the Beard slider's value above 1e-6, which `AddAppearanceSlider` 0x00739B10 keeps the place of at
+/// +0x114 (-1 with none), groups 5 and 6 are made not enabled, else enabled; the beards list's first entry is empty, so
+/// a value above 0 is a beard). [`AppearanceView::beard`] is that test.
 const BEARD_GROUPS: [usize; 2] = [5, 6];
 
-/// The sliders a beard sets to 0 (0x00809980's setters with a beard: the mouth's, the cheeks', the chin's and the jaw's).
+/// The sliders a beard sets to 0 (0x00809980's setters with a beard: the mouth's, the cheeks', the chin's and the
+/// jaw's).
 const BEARD_ZEROED: [u8; 13] = [0, 1, 2, 3, 0xB, 0xC, 0xD, 0xE, 0xF, 0x12, 0x13, 0x14, 0x15];
 
 /// The targets a beard takes out of the head (0x00809980, with the beard's part set): the jaw and chin shapes.
@@ -314,8 +317,8 @@ const BEARDLESS: [&str; 18] = [
     "UH_JAW_11a_0",
 ];
 
-/// One entry of the paperdoll's tattoo list (`GUIPaperdoll::TattooEntry`, 0x007FEC70): a mask texture and the component of
-/// FaceM1's `mml_vTattooParameters` that carries its intensity (+0x1C).
+/// One entry of the paperdoll's tattoo list (`GUIPaperdoll::TattooEntry`, 0x007FEC70): a mask texture and the component
+/// of FaceM1's `mml_vTattooParameters` that carries its intensity (+0x1C).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TattooEntry {
     pub mask: String,
@@ -327,19 +330,19 @@ const RACIAL_DWARF: i32 = 1;
 const RACIAL_ELF: i32 = 2;
 const RACIAL_HUMAN: i32 = 3;
 
-/// The paperdoll's tattoo list for a hero (`GUIPaperdoll::BuildTattooList`, 0x00804390, built as a preset loads): entry 0
-/// is none (an empty mask, component 0), then the masks the hero's race and background wear, each one entry per component
-/// 0 to 3 [C, in the exe's order]:
+/// The paperdoll's tattoo list for a hero (`GUIPaperdoll::BuildTattooList`, 0x00804390, built as a preset loads): entry
+/// 0 is none (an empty mask, component 0), then the masks the hero's race and background wear, each one entry per
+/// component 0 to 3 [C, in the exe's order]:
 /// - a human, and an elf of any background but the Dalish (1), take `UH_PCT_H01_0T` and `UH_PCT_H02_0T`;
-/// - an elf of background 1 (Dalish) or 6 takes `UH_TAT_ED1_0T` (components 2, 3, 0, 1 in that order), then `ED2`, `ED3`,
-///   `ED4` (0 to 3);
+/// - an elf of background 1 (Dalish) or 6 takes `UH_TAT_ED1_0T` (components 2, 3, 0, 1 in that order), then `ED2`,
+///   `ED3`, `ED4` (0 to 3);
 /// - a dwarf of background 5 or 6 takes `UH_PCT_DN1_0T`; of background 2 or 6, `UH_PMT_001_0T` (component 3 alone) then
 ///   `UH_PCT_DC1_0T`;
-/// - a hero of no such race and background, with no entry past the first, takes the config's `tattoos` (0x00804B48: each
-///   name, components 0 to 3).
+/// - a hero of no such race and background, with no entry past the first, takes the config's `tattoos` (0x00804B48:
+///   each name, components 0 to 3).
 ///
-/// The Tattoo slider runs to this list's count less 0.999 (0x0080ADA0, 0x007FF970), so it is the elf's 17 or the human's 9,
-/// not the config's count for everyone.
+/// The Tattoo slider runs to this list's count less 0.999 (0x0080ADA0, 0x007FF970), so it is the elf's 17 or the
+/// human's 9, not the config's count for everyone.
 pub fn tattoo_list(racial_type: i32, background: i32, config_tattoos: &[String]) -> Vec<TattooEntry> {
     let entry = |mask: &str, component: i32| TattooEntry {
         mask: mask.to_owned(),
@@ -389,9 +392,10 @@ pub fn tattoo_list(racial_type: i32, background: i32, config_tattoos: &[String])
     list
 }
 
-/// Whether the hero is given the first tattoo as its preset loads (`LoadHeadPresetFile`, 0x00809F50: the race rule at its end, calling `SetTattoo(1.0)`, 0x008039B0; DAOLib
-/// dev/CHARGEN.md, "The preset's load"): a Dalish elf (background 1) and a dwarf commoner (background 2) wear their people's
-/// mark until the player takes it off, which is what the dwarf commoner's prompt asks about.
+/// Whether the hero is given the first tattoo as its preset loads (`LoadHeadPresetFile`, 0x00809F50: the race rule at
+/// its end, calling `SetTattoo(1.0)`, 0x008039B0; DAOLib dev/CHARGEN.md, "The preset's load"): a Dalish elf (background
+/// 1) and a dwarf commoner (background 2) wear their people's mark until the player takes it off, which is what the
+/// dwarf commoner's prompt asks about.
 pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
     (background == 1 && racial_type == RACIAL_ELF) || (background == 2 && racial_type == RACIAL_DWARF)
 }
@@ -400,19 +404,19 @@ pub fn default_tattoo(racial_type: i32, background: i32) -> bool {
 /// `SetTattooIntensity` compares with +0x280 at 0x00803CB7).
 const TATTOO_WORN_THRESHOLD: f32 = 1e-6;
 
-/// The component of the tattoo list's default entry (`DAT_00C3955C` + 0x1C, the entry `SetTattooIntensity` takes for a place
-/// past the list's end, 0x00803D2F), a static zero-filled.
+/// The component of the tattoo list's default entry (`DAT_00C3955C` + 0x1C, the entry `SetTattooIntensity` takes for a
+/// place past the list's end, 0x00803D2F), a static zero-filled.
 const TATTOO_DEFAULT_COMPONENT: i32 = 0;
 
-/// `GUI::GUIPaperdoll::SetTattooIntensity` (0x00803C80): the intensity, kept by the caller (+0x288 at 0x00803CAB), goes to
-/// the component of FaceM1's [`TATTOO_PARAMETERS`] (`SetMorphMaterialFloat` 0x008029A0 at 0x00803D77) of the tattoo the
-/// Tattoo slider's value (`tattoo`, +0x280) stands at, and a head update is queued (`QueueMorphUpdate` 0x00802BF0) -- only
-/// where the value is not below [`TATTOO_WORN_THRESHOLD`] (`TEST AH,0x41` at 0x00803CBF: equal or unordered goes on) and
-/// the list has an entry (0x00803CD0, 0x00803CE1); else none (nothing written, nothing queued).
+/// `GUI::GUIPaperdoll::SetTattooIntensity` (0x00803C80): the intensity, kept by the caller (+0x288 at 0x00803CAB), goes
+/// to the component of FaceM1's [`TATTOO_PARAMETERS`] (`SetMorphMaterialFloat` 0x008029A0 at 0x00803D77) of the tattoo
+/// the Tattoo slider's value (`tattoo`, +0x280) stands at, and a head update is queued (`QueueMorphUpdate` 0x00802BF0)
+/// -- only where the value is not below [`TATTOO_WORN_THRESHOLD`] (`TEST AH,0x41` at 0x00803CBF: equal or unordered
+/// goes on) and the list has an entry (0x00803CD0, 0x00803CE1); else none (nothing written, nothing queued).
 ///
-/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate, 0x00803CFC,
-/// for the `FISTP` at 0x00803D0B), its low dword (0x00803D0F) compared with the list's count unsigned (`JNC` 0x00803D26):
-/// past the end it is the default entry's [`TATTOO_DEFAULT_COMPONENT`].
+/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate,
+/// 0x00803CFC, for the `FISTP` at 0x00803D0B), its low dword (0x00803D0F) compared with the list's count unsigned
+/// (`JNC` 0x00803D26): past the end it is the default entry's [`TATTOO_DEFAULT_COMPONENT`].
 pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32> {
     if tattoo < TATTOO_WORN_THRESHOLD || tattoos.is_empty() {
         return None;
@@ -432,20 +436,20 @@ pub fn set_tattoo_intensity(tattoo: f32, tattoos: &[TattooEntry]) -> Option<i32>
     )
 }
 
-/// The Tattoo slider's value the editor's reset leaves (+0x280, in the 200 bytes from +0x1F8 `ResetMorphEditor` 0x00808040
-/// clears), which a preset's load moves the tattoo from.
+/// The Tattoo slider's value the editor's reset leaves (+0x280, in the 200 bytes from +0x1F8 `ResetMorphEditor`
+/// 0x00808040 clears), which a preset's load moves the tattoo from.
 pub const RESET_TATTOO: f32 = 0.0;
-/// The tattoo intensity the editor's reset leaves (+0x288 made 1 by `ResetMorphEditor` 0x00808040), which a preset's load
-/// gives its tattoo.
+/// The tattoo intensity the editor's reset leaves (+0x288 made 1 by `ResetMorphEditor` 0x00808040), which a preset's
+/// load gives its tattoo.
 pub const RESET_TATTOO_INTENSITY: f32 = 1.0;
-/// The Tattoo slider's value a preset's load gives a hero [`default_tattoo`] marks: the list's entry 1 (`SetTattoo(1.0)`,
-/// the `FLD1` before the call at 0x0080AAF7).
+/// The Tattoo slider's value a preset's load gives a hero [`default_tattoo`] marks: the list's entry 1
+/// (`SetTattoo(1.0)`, the `FLD1` before the call at 0x0080AAF7).
 pub const DEFAULT_TATTOO: f32 = 1.0;
 
-/// The tattoo list's entry at a Tattoo slider's value, as `SetTattoo` (0x008039B0) and `SetTattooIntensity` pick it: the
-/// value cut to a whole number (the control word's rounding bits set to truncate, 0x00803A3C, for the `FISTP` at
-/// 0x00803A4B), its low dword compared with the list's count unsigned (`JNC` 0x00803A66): a negative value or one past the
-/// end gives the default entry (`DAT_00C3955C`, a static zero-filled: no mask, component 0).
+/// The tattoo list's entry at a Tattoo slider's value, as `SetTattoo` (0x008039B0) and `SetTattooIntensity` pick it:
+/// the value cut to a whole number (the control word's rounding bits set to truncate, 0x00803A3C, for the `FISTP` at
+/// 0x00803A4B), its low dword compared with the list's count unsigned (`JNC` 0x00803A66): a negative value or one past
+/// the end gives the default entry (`DAT_00C3955C`, a static zero-filled: no mask, component 0).
 fn tattoo_at(value: f32, tattoos: &[TattooEntry]) -> (&str, i32) {
     let cut = value.trunc();
     // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
@@ -461,18 +465,19 @@ fn tattoo_at(value: f32, tattoos: &[TattooEntry]) -> (&str, i32) {
 }
 
 /// `GUI::GUIPaperdoll::SetTattoo` (0x008039B0): the Tattoo slider moved from `was` (+0x280) to `value`, with the tattoo
-/// intensity `intensity` (+0x288), as edits to the recipe. With an empty tattoo list (0x00803A06, 0x00803A13) the value is
-/// only kept and nothing is edited. Else, in the exe's order:
+/// intensity `intensity` (+0x288), as edits to the recipe. With an empty tattoo list (0x00803A06, 0x00803A13) the value
+/// is only kept and nothing is edited. Else, in the exe's order:
 /// - the old tattoo's component of FaceM1's [`TATTOO_PARAMETERS`] set to 0 (`SetMorphMaterialFloat` 0x008029A0 at
 ///   0x00803AB9);
-/// - the value kept (0x00803AF2) and the new tattoo's mask made FaceM1's [`TATTOO_MASK`] (`SetMorphTexture` 0x00802870 at
-///   0x00803B72), the empty name for none;
-/// - where that mask is not empty (its length, +0x14 of the entry, at 0x00803BE5), the new tattoo's component set to the
-///   intensity (0x00803C34).
+/// - the value kept (0x00803AF2) and the new tattoo's mask made FaceM1's [`TATTOO_MASK`] (`SetMorphTexture` 0x00802870
+///   at 0x00803B72), the empty name for none;
+/// - where that mask is not empty (its length, +0x14 of the entry, at 0x00803BE5), the new tattoo's component set to
+///   the intensity (0x00803C34).
 ///
-/// Each tattoo is the list's entry at its value as [`tattoo_at`] picks it. The caller keeps the value and then queues a head
-/// update (`QueueMorphUpdate` 0x00802BF0 at 0x00803C60) where the list has an entry; the token the paperdoll's +0x154 holds,
-/// `value != 0` (its slot 0x54, 0x008039FC), is `Paperdoll.HasTattoo`, read from the slider (interface tree).
+/// Each tattoo is the list's entry at its value as [`tattoo_at`] picks it. The caller keeps the value and then queues a
+/// head update (`QueueMorphUpdate` 0x00802BF0 at 0x00803C60) where the list has an entry; the token the paperdoll's
+/// +0x154 holds, `value != 0` (its slot 0x54, 0x008039FC), is `Paperdoll.HasTattoo`, read from the slider (interface
+/// tree).
 pub fn set_tattoo(was: f32, value: f32, intensity: f32, tattoos: &[TattooEntry]) -> Vec<Edit> {
     if tattoos.is_empty() {
         return Vec::new();
@@ -489,20 +494,20 @@ pub fn set_tattoo(was: f32, value: f32, intensity: f32, tattoos: &[TattooEntry])
     edits
 }
 
-/// The tint slots the tattoo colour fills (`GUIPaperdoll::SetTattooColor`, 0x00804F60: its entry of `tattoo_colors` into four
-/// slots, +0xA8, +0xC4, +0xE0 and +0xFC of the recipe's tints, 0x1C each): 6 to 9. (DAOLib dev/CHARGEN.md says three, 6 to 8;
-/// the code writes four.)
+/// The tint slots the tattoo colour fills (`GUIPaperdoll::SetTattooColor`, 0x00804F60: its entry of `tattoo_colors`
+/// into four slots, +0xA8, +0xC4, +0xE0 and +0xFC of the recipe's tints, 0x1C each): 6 to 9. (DAOLib dev/CHARGEN.md
+/// says three, 6 to 8; the code writes four.)
 pub const TATTOO_TINT_SLOTS: [u32; 4] = [6, 7, 8, 9];
 
-/// `GUI::GUIPaperdoll::SetTattooColor` (0x00804F60): the tint the TattooColor slider's value (`value`, kept by the caller at
-/// +0x284, 0x00804F7F) picks from `tattoo_colors` (`CharGenMorphConfig`'s list at +0x210), which goes into each of
-/// [`TATTOO_TINT_SLOTS`] (`wstring::operator=` 0x004C2AB0 at 0x0080501C, 0x008050A8, 0x00805134, 0x008051C0) before a head
-/// update is queued (`QueueMorphUpdate` 0x00802BF0 at 0x008051C7).
+/// `GUI::GUIPaperdoll::SetTattooColor` (0x00804F60): the tint the TattooColor slider's value (`value`, kept by the
+/// caller at +0x284, 0x00804F7F) picks from `tattoo_colors` (`CharGenMorphConfig`'s list at +0x210), which goes into
+/// each of [`TATTOO_TINT_SLOTS`] (`wstring::operator=` 0x004C2AB0 at 0x0080501C, 0x008050A8, 0x00805134, 0x008051C0)
+/// before a head update is queued (`QueueMorphUpdate` 0x00802BF0 at 0x008051C7).
 ///
-/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate, 0x00804F72,
-/// for the `FISTP` at 0x00804F89), its low dword (0x00804F8D) compared with the list's count unsigned (`JNC` 0x00804FC6): a
-/// negative value or one past the end, or an empty list (0x00804FAA), gives the empty name (`ECDynArray<ECString>::s_default`,
-/// 0x00804FD9).
+/// The place is the value cut to a whole number, not rounded (the control word's rounding bits set to truncate,
+/// 0x00804F72, for the `FISTP` at 0x00804F89), its low dword (0x00804F8D) compared with the list's count unsigned
+/// (`JNC` 0x00804FC6): a negative value or one past the end, or an empty list (0x00804FAA), gives the empty name
+/// (`ECDynArray<ECString>::s_default`, 0x00804FD9).
 pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
     let cut = value.trunc();
     // The f32 range of i64: [-2^63, 2^63); outside it, or NaN, the integer indefinite.
@@ -515,9 +520,9 @@ pub fn set_tattoo_color(value: f32, colors: &[String]) -> &str {
     colors.get(at as usize).map_or("", String::as_str)
 }
 
-/// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say: a tint by its slot,
-/// a component of a node's material vector parameter (`index / 4` the vector), or a node's texture. The host applies it to
-/// its parsed preset.
+/// One thing the editor's reset and a preset's load put in the recipe that the preset file may not say: a tint by its
+/// slot, a component of a node's material vector parameter (`index / 4` the vector), or a node's texture. The host
+/// applies it to its parsed preset.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
     /// A part's model by its slot (0 face, 1 eyes, 2 hair, 3 beard, 4 neck, 5 lashes; "" for none).
@@ -542,12 +547,13 @@ const RESET_TATTOO_VECTORS: std::ops::RangeInclusive<usize> = 1..=4;
 /// The component of [`FACIAL_HAIR_WEIGHTS`] the reset sets to 0 (`PUSH 0x4` at 0x008084B0): the stubble's first.
 const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
 
-/// `GUI::GUIPaperdoll::ResetMorphEditor` (0x00808040): what the editor's reset leaves in a new recipe (`HeadPreset`, made at
-/// 0x008080A7 in place of the old, 6 parts and 12 tints), as edits made only where the preset file loaded after it (`file`,
-/// what it alone composes; none for no preset) has no value, the file's own standing. The host parses the file first and
-/// makes these edits on it, where the exe resets first and loads over the reset (`LoadHeadPresetFile` 0x00809F50: a tint
-/// only where the file's is not empty, its material values and vectors pushed after the reset's without a look for one
-/// already there), so a material value counts as the file's where the file's parameter reaches its vector:
+/// `GUI::GUIPaperdoll::ResetMorphEditor` (0x00808040): what the editor's reset leaves in a new recipe (`HeadPreset`,
+/// made at 0x008080A7 in place of the old, 6 parts and 12 tints), as edits made only where the preset file loaded after
+/// it (`file`, what it alone composes; none for no preset) has no value, the file's own standing. The host parses the
+/// file first and makes these edits on it, where the exe resets first and loads over the reset (`LoadHeadPresetFile`
+/// 0x00809F50: a tint only where the file's is not empty, its material values and vectors pushed after the reset's
+/// without a look for one already there), so a material value counts as the file's where the file's parameter reaches
+/// its vector:
 /// - the tattoo colour, `SetTattooColor(0)` (0x0080812D, core's [`set_tattoo_color`] over `tattoo_colors`) into each of
 ///   [`TATTOO_TINT_SLOTS`];
 /// - FaceM1's [`TATTOO_PARAMETERS`] vectors [`RESET_TATTOO_VECTORS`] (1, 1, 1, 1) and [`FACIAL_HAIR_COLOUR`]'s vector 0
@@ -555,18 +561,18 @@ const RESET_FACIAL_HAIR_COMPONENT: i32 = 4;
 /// - [`FACIAL_HAIR_WEIGHTS`]' component [`RESET_FACIAL_HAIR_COMPONENT`] 0 (`SetMorphMaterialFloat` 0x008029A0 at
 ///   0x008084C9).
 ///
-/// The three base targets set to 0 with add (`SetMorphTargetWeight` 0x00807D10 at 0x0080815C, 0x00808198, 0x008081D4) are
-/// pushed at 0 and erased again, the weight within 0.001 of 0 (0x00807EB3 to 0x00807EEC): the recipe holds none of them.
-/// The sliders' store (+0x1F8, 200 bytes cleared, the intensities +0x21C, +0x2B4, +0x2BC and +0x288 made 1, the eyebrows
-/// +0x28C and their colour +0x294 made -1) is read back from the recipe after the load (`ReadSlidersFromRecipe` 0x00805F20,
-/// core's [`sliders`]); the building byte (+0xD8) set around the colour keeps it from queueing a head, which the host makes
-/// once the load is done.
+/// The three base targets set to 0 with add (`SetMorphTargetWeight` 0x00807D10 at 0x0080815C, 0x00808198, 0x008081D4)
+/// are pushed at 0 and erased again, the weight within 0.001 of 0 (0x00807EB3 to 0x00807EEC): the recipe holds none of
+/// them. The sliders' store (+0x1F8, 200 bytes cleared, the intensities +0x21C, +0x2B4, +0x2BC and +0x288 made 1, the
+/// eyebrows +0x28C and their colour +0x294 made -1) is read back from the recipe after the load
+/// (`ReadSlidersFromRecipe` 0x00805F20, core's [`sliders`]); the building byte (+0xD8) set around the colour keeps it
+/// from queueing a head, which the host makes once the load is done.
 ///
 /// Left: a file that itself names the stubble's component [`RESET_FACIAL_HAIR_COMPONENT`] has in the exe two entries of
-/// it, the reset's 0 first, and the read-back finds the first (`FindMorphMaterialParam` 0x007FF760, the stubble's bits at
-/// 0x0080731B): the Stubble slider's bit 0 reads clear whatever the file says. Here the file's value is read. That is the
-/// read-back's rule (0x00805F20, [`sliders`]) over a recipe holding both entries, which the host's parsed preset, one
-/// value to an index, cannot hold.
+/// it, the reset's 0 first, and the read-back finds the first (`FindMorphMaterialParam` 0x007FF760, the stubble's bits
+/// at 0x0080731B): the Stubble slider's bit 0 reads clear whatever the file says. Here the file's value is read. That
+/// is the read-back's rule (0x00805F20, [`sliders`]) over a recipe holding both entries, which the host's parsed
+/// preset, one value to an index, cannot hold.
 pub fn reset_morph_editor(file: Option<&PresetHead>, tattoo_colors: &[String]) -> Vec<Edit> {
     let mut edits = Vec::new();
     let colour = set_tattoo_color(0.0, tattoo_colors);
@@ -606,8 +612,8 @@ pub fn reset_morph_editor(file: Option<&PresetHead>, tattoo_colors: &[String]) -
 }
 
 /// A morph slider's two scales for a race and gender (0x007FDD00): the weight of its negative half's end and of its
-/// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it does not
-/// list, as the exe's switch does.
+/// positive half's, 1 and 1 where the exe has none. The elf man's (4) falls through to the elf woman's for an id it
+/// does not list, as the exe's switch does.
 pub fn scales(rg: u8, id: u8) -> (f32, f32) {
     let man = |id: u8| match id {
         0 | 0x12 | 0x1C => Some((0.8, 0.8)),
@@ -716,14 +722,14 @@ pub fn scales(rg: u8, id: u8) -> (f32, f32) {
     .unwrap_or((1.0, 1.0))
 }
 
-/// Whether a morph slider runs inverted (Cheek Shallow / Full, 0xD) and whether it is signed (all but Ear Size, 0x20): the
-/// flags each setter gives 0x007FEBB0 and each getter 0x007FE9E0.
+/// Whether a morph slider runs inverted (Cheek Shallow / Full, 0xD) and whether it is signed (all but Ear Size, 0x20):
+/// the flags each setter gives 0x007FEBB0 and each getter 0x007FE9E0.
 pub fn flags(id: u8) -> (bool, bool) {
     (id == 0xD, id != 0x20)
 }
 
-/// Whether a slider is one of the morph weights (0 to 0x21 but the eye colour, the eye shadow, the eye shape and the nose
-/// shape).
+/// Whether a slider is one of the morph weights (0 to 0x21 but the eye colour, the eye shadow, the eye shape and the
+/// nose shape).
 pub fn is_weight(id: u8) -> bool {
     id <= 0x21 && !matches!(id, 7 | 8 | 9 | 0xA | 0x1E)
 }
@@ -767,9 +773,9 @@ pub fn shown(rg: u8, id: u8, w: f32) -> f32 {
     }
 }
 
-/// The morph sliders' and the eye and nose shapes' values as 0x00805F20 reads them back from a preset's targets: a pair's
-/// positive target's weight less its negative one's (the face's target for the eyes' sliders), a shape the first of the race
-/// and gender's whose target weighs more than 0.001, counted from 1 (0 for none).
+/// The morph sliders' and the eye and nose shapes' values as 0x00805F20 reads them back from a preset's targets: a
+/// pair's positive target's weight less its negative one's (the face's target for the eyes' sliders), a shape the first
+/// of the race and gender's whose target weighs more than 0.001, counted from 1 (0 for none).
 pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
     let weight_of = |name: &str| {
         models
@@ -798,8 +804,9 @@ pub fn read_back(rg: u8, models: &[(String, f32)]) -> Vec<(u8, f32)> {
     out
 }
 
-/// The morph config's lists for the hero's race and gender, by kind (`heads`, `hairs`, `beards`, `skins`, ...): the host
-/// binds its config (daolib-sys's `MorphConfig::list`) to the race and gender; a kind the config has no list of is empty.
+/// The morph config's lists for the hero's race and gender, by kind (`heads`, `hairs`, `beards`, `skins`, ...): the
+/// host binds its config (daolib-sys's `MorphConfig::list`) to the race and gender; a kind the config has no list of is
+/// empty.
 pub type Lists<'a> = dyn Fn(&str) -> &'a [String] + 'a;
 
 /// What a head preset's composed morph gives the sliders' first values: its parts and tints by slot, its FaceM1 node's
@@ -819,11 +826,11 @@ const TATTOO_MASK: &str = "mml_tTattooMask";
 pub const TATTOO_PARAMETERS: &str = "mml_vTattooParameters";
 
 /// The head preset a race and gender is offered at a value of the Preset slider (the config's `heads`, the first
-/// `HM_CPS_P01.mop`; core's [`load_head_preset`], 0x0080AC50, takes the entry at the slider's value cut to a whole number,
-/// none past the list's end or below 0). The slider's setter is `SetHeadPreset` (0x0080AD80:
-/// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is taken as
-/// `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a `GFF V4.0` file of more than 0x1C
-/// bytes (core's [`load_head_preset_by_name`]; any other leaves no preset).
+/// `HM_CPS_P01.mop`; core's [`load_head_preset`], 0x0080AC50, takes the entry at the slider's value cut to a whole
+/// number, none past the list's end or below 0). The slider's setter is `SetHeadPreset` (0x0080AD80:
+/// `LoadHeadPreset(value, true, true)`), its getter `GetHeadPreset` (0x007FDBF0: the value at +0x298); the file is
+/// taken as `LoadHeadPresetByName` (0x0080AB80) does: found by name, and used only if it is a `GFF V4.0` file of more
+/// than 0x1C bytes (core's [`load_head_preset_by_name`]; any other leaves no preset).
 pub fn preset(lists: &Lists, at: f32) -> Option<String> {
     let name = load_head_preset(at, lists("heads"));
     (!name.is_empty()).then(|| name.to_owned())
@@ -846,7 +853,8 @@ pub fn sliders(
     // `GetGender() == 1` (0x007FDCA0's test).
     let male = gender == 1;
     // A beard where the race and gender's beards list is not empty (0x0080ADA0: the list's count tested for 0, then the
-    // slider's top its count less one); the stubble for a male not an elf (racial type 2, 0x0080ADA0's `GetRacialType() == 2`).
+    // slider's top its count less one); the stubble for a male not an elf (racial type 2, 0x0080ADA0's `GetRacialType()
+    // == 2`).
     let beards = male && !lists("beards").is_empty();
     let stubble = male && race != 2;
     // A list slider's top: its list's last entry.
@@ -877,9 +885,9 @@ pub fn sliders(
         add(8, 374699, 1, 0.0, top("eyes_makeup_colors"), true);
         add(9, 374700, 1, 0.0, 1.0, false);
     }
-    // The tattoo's top is the paperdoll's tattoo list's count less 0.999 (0x0080BC0F to 0x0080BC26: 0x007FF970's count of
-    // +0x2C4, the double at 0x00AF0EB0); that list is the hero's own, by race and background (BuildTattooList 0x00804390,
-    // core's `tattoo_list`: the game's 8.001 for a human's nine, 16.001 for a Dalish elf's seventeen).
+    // The tattoo's top is the paperdoll's tattoo list's count less 0.999 (0x0080BC0F to 0x0080BC26: 0x007FF970's count
+    // of +0x2C4, the double at 0x00AF0EB0); that list is the hero's own, by race and background (BuildTattooList
+    // 0x00804390, core's `tattoo_list`: the game's 8.001 for a human's nine, 16.001 for a Dalish elf's seventeen).
     let tattoo_list = tattoo_list(race, background, lists("tattoos"));
     add(0x22, 374701, 1, 0.0, tattoo_list.len() as f32 - 0.999, true);
     add(0x23, 374702, 1, 0.0, top("tattoo_colors"), true);
@@ -954,9 +962,9 @@ pub fn sliders(
     for (id, label) in [(0x1F, 374747), (0x20, 374748), (0x21, 374749)] {
         add(id, label, 7, -1.0, 1.0, false);
     }
-    // Portrait: the portrait's camera and backdrop (0x32 to 0x36, 0x38 the backdrop; 0x0080C043 to 0x0080C3E8; 0x37 is added
-    // at 0x0073A43C but not built). The expression's top is what GetPortraitExpressionMax (0x007FDC90) returns, a constant 0.13333334
-    // (BuildSliderEntries calls it at 0x0080C372).
+    // Portrait: the portrait's camera and backdrop (0x32 to 0x36, 0x38 the backdrop; 0x0080C043 to 0x0080C3E8; 0x37 is
+    // added at 0x0073A43C but not built). The expression's top is what GetPortraitExpressionMax (0x007FDC90) returns, a
+    // constant 0.13333334 (BuildSliderEntries calls it at 0x0080C372).
     add(0x32, 374751, 8, -30.0, 30.0, false);
     add(0x33, 374752, 8, -45.0, 45.0, false);
     add(0x34, 374753, 8, 0.5, 0.72, false);
@@ -987,7 +995,8 @@ pub fn sliders(
 }
 
 /// The value above which `ReadSlidersFromRecipe` (0x00805F20) takes a material component as set: the float 1e-6 at
-/// 0x00B24D80, compared for the tattoo's component (0x00806FA4), the eyebrows (0x00807288) and the stubble (0x0080736B).
+/// 0x00B24D80, compared for the tattoo's component (0x00806FA4), the eyebrows (0x00807288) and the stubble
+/// (0x0080736B).
 const RECIPE_COMPONENT_SET: f32 = 1e-6;
 
 /// The value the eyebrows read back as where none of their components is set (the float -1.0 at 0x00AE2E00 stored at
@@ -1003,12 +1012,12 @@ const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
 /// creature's portrait record's, given by the caller (`portrait::paper_default`).
 ///
 /// - A colour is its tint's place in its config list (`GetListIndex` 0x007FFB70: 0 where it is not listed): the skin's
-///   tint 0 in `skin_colors` (0x008077F0), the lips' 1 in `lip_makeup_colors` (0x0080796E), the eyes' 2 in `eyes_colors`
-///   (0x008062B4), the hair's 3 in `hair_colors` (0x008076B3), the eye shadow's 4 in `eyes_makeup_colors` (0x008062F3),
-///   the blush's 5 in `skin_colors` too (the list at config +0x1A0 again, 0x0080785C), the tattoo's 6 in `tattoo_colors`
-///   (0x008070D5) and the eyebrows' 10 in `brow_stubble_colors` (0x008073BE).
-/// - The skin is FaceM1's `mml_tDiffuse` texture's place in `skins` (0x00807787), 0 with no such texture; the beard part 3's
-///   place in the hero's `beards` (0x00807647).
+///   tint 0 in `skin_colors` (0x008077F0), the lips' 1 in `lip_makeup_colors` (0x0080796E), the eyes' 2 in
+///   `eyes_colors` (0x008062B4), the hair's 3 in `hair_colors` (0x008076B3), the eye shadow's 4 in `eyes_makeup_colors`
+///   (0x008062F3), the blush's 5 in `skin_colors` too (the list at config +0x1A0 again, 0x0080785C), the tattoo's 6 in
+///   `tattoo_colors` (0x008070D5) and the eyebrows' 10 in `brow_stubble_colors` (0x008073BE).
+/// - The skin is FaceM1's `mml_tDiffuse` texture's place in `skins` (0x00807787), 0 with no such texture; the beard
+///   part 3's place in the hero's `beards` (0x00807647).
 /// - The hair is the first of the hero's `hairs` whose name is part 2 and whose cut is the one HairM1's
 ///   `g_vFacialHairWeights` says: 1 more than the first of its components 4 to 7 above 0 (0x008074C7), 0 for none
 ///   (0x00807500 to 0x00807633); 0 where none is both.
@@ -1018,9 +1027,10 @@ const RECIPE_INTENSITY_DEFAULT: f32 = 1.0;
 ///   [`NO_EYEBROWS`] for none (0x008071F4 to 0x008072C0); the stubble its components 4 to 7 above it as bits 0 to 3
 ///   (0x008072D0 to 0x008073B0).
 /// - The tattoo, where FaceM1 has an `mml_tTattooMask` texture (0x00806ED3): the component is the first of
-///   `mml_vTattooParameters`' 0 to 3 above [`RECIPE_COMPONENT_SET`], 0 for none (0x00806E9B); the value the last entry of
-///   the hero's tattoo list with that mask and component (the walk at 0x00806FE0 goes on past a match), 0 for none. Its
-///   intensity is that component of `mml_vTattooParameters` (0x00807185), [`RECIPE_INTENSITY_DEFAULT`] where there is none.
+///   `mml_vTattooParameters`' 0 to 3 above [`RECIPE_COMPONENT_SET`], 0 for none (0x00806E9B); the value the last entry
+///   of the hero's tattoo list with that mask and component (the walk at 0x00806FE0 goes on past a match), 0 for none.
+///   Its intensity is that component of `mml_vTattooParameters` (0x00807185), [`RECIPE_INTENSITY_DEFAULT`] where there
+///   is none.
 ///
 /// Names are matched without case or extension, as the composed preset gives them.
 fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[TattooEntry]) -> f32 {
@@ -1042,8 +1052,8 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
             .find(|(n, _)| n.eq_ignore_ascii_case(parameter))
             .map(|(_, t)| t.as_str())
     };
-    // A component of one of a node's vector parameters, the vectors laid end to end (`FindMorphMaterialParam` 0x007FF760:
-    // none where the recipe has no such component).
+    // A component of one of a node's vector parameters, the vectors laid end to end (`FindMorphMaterialParam`
+    // 0x007FF760: none where the recipe has no such component).
     let component_of = |vectors: &[(String, Vec<[f32; 4]>)], parameter: &str, at: usize| -> Option<f32> {
         vectors
             .iter()
@@ -1103,8 +1113,8 @@ fn first_value(lists: &Lists, id: u8, preset: Option<&PresetHead>, tattoos: &[Ta
     }
 }
 
-/// The sliders the movie has moved, with their values: those whose written value (`GUICharGen.AppearanceSliders.<n>.Value`)
-/// differs from the one they were built with.
+/// The sliders the movie has moved, with their values: those whose written value
+/// (`GUICharGen.AppearanceSliders.<n>.Value`) differs from the one they were built with.
 pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, String>) -> Vec<(u8, f32)> {
     sliders
         .iter()
@@ -1119,19 +1129,20 @@ pub fn moved(sliders: &[Slider], written: &std::collections::HashMap<String, Str
         .collect()
 }
 
-/// `GUI::GUIPaperdoll::CommandCreateMorph::Execute` (0x007C11D0): what the head's build leaves of the editor, and the moved
-/// sliders the head then stands made from. The command builds the recipe (`BuildMorphRecipe` 0x00809980 at 0x007C130E) with
-/// the paperdoll's building byte (+0xD8) set before it (0x007C12F5) and cleared after it (0x007C1316), and
-/// `QueueMorphUpdate` (0x00802BF0) queues nothing while that byte is set (0x00802BF7). So the setters the build calls with a
-/// `beard` (0 into each of [`BEARD_ZEROED`], `SetMouthHeight` 0x00803300 and the like: the weight of 0 kept, the movie shown
-/// 0) change the editor without asking for another head: the head just built stays until a slider is moved again. The
-/// list given back is [`moved`] after those setters, which the host keeps as what its head is made from.
+/// `GUI::GUIPaperdoll::CommandCreateMorph::Execute` (0x007C11D0): what the head's build leaves of the editor, and the
+/// moved sliders the head then stands made from. The command builds the recipe (`BuildMorphRecipe` 0x00809980 at
+/// 0x007C130E) with the paperdoll's building byte (+0xD8) set before it (0x007C12F5) and cleared after it (0x007C1316),
+/// and `QueueMorphUpdate` (0x00802BF0) queues nothing while that byte is set (0x00802BF7). So the setters the build
+/// calls with a `beard` (0 into each of [`BEARD_ZEROED`], `SetMouthHeight` 0x00803300 and the like: the weight of 0
+/// kept, the movie shown 0) change the editor without asking for another head: the head just built stays until a slider
+/// is moved again. The list given back is [`moved`] after those setters, which the host keeps as what its head is made
+/// from.
 ///
-/// Left to the host, which composes on the spot where the exe hands a task to a thread: the request and the task made and
-/// queued (0x007C1286 to 0x007C133A), the started byte (+0x4) and the hand-over of the composed head once the request is
-/// done (0x007C1218 to 0x007C1243), and the dropping of a command whose figure (+0x14 against the paperdoll's +0x58) or
-/// generation (+0x8 against +0x2F0) is no longer the paperdoll's (0x007C11FA to 0x007C1374): with no queue no command
-/// outlives the state it was made for.
+/// Left to the host, which composes on the spot where the exe hands a task to a thread: the request and the task made
+/// and queued (0x007C1286 to 0x007C133A), the started byte (+0x4) and the hand-over of the composed head once the
+/// request is done (0x007C1218 to 0x007C1243), and the dropping of a command whose figure (+0x14 against the
+/// paperdoll's +0x58) or generation (+0x8 against +0x2F0) is no longer the paperdoll's (0x007C11FA to 0x007C1374): with
+/// no queue no command outlives the state it was made for.
 pub fn command_create_morph_execute(
     sliders: &mut [Slider],
     written: &mut std::collections::HashMap<String, String>,
@@ -1155,18 +1166,18 @@ pub fn entry_of(list: &[String], at: f32) -> String {
     list.get(at.round().max(0.0) as usize).cloned().unwrap_or_default()
 }
 
-/// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the float
-/// 1e-6 at 0x00B1AB70 compared with the slider's value).
+/// The value the Beard slider must exceed to be a beard (`CharGenUpdateBeardMessage` 0x00737050 at 0x0073709C: the
+/// float 1e-6 at 0x00B1AB70 compared with the slider's value).
 const BEARD_THRESHOLD: f32 = 1e-6;
 
 /// The Beard slider's id, whose place `AddAppearanceSlider` 0x00739B10 keeps at +0x114 (the id compared at
 /// 0x00739CDD-0x00739CFA) for `CharGenUpdateBeardMessage` 0x00737050 to read.
 const BEARD_SLIDER: u8 = 0x2A;
 
-/// Whether the head has a beard: the Beard slider's ([`BEARD_SLIDER`]) value, as the movie moved it or as read back, above
-/// [`BEARD_THRESHOLD`]; with no Beard slider (`AddAppearanceSlider` 0x00739B10 keeps +0x114 at -1) there is none. This is
-/// `GUICharGen::HandleMessage_CharGenUpdateBeardMessage`'s rule (0x00737050: a beard sets groups 5 and 6, Mouth and
-/// Jaw / Cheeks, not enabled, none sets them enabled), kept as state read by the groups' `Enabled`
+/// Whether the head has a beard: the Beard slider's ([`BEARD_SLIDER`]) value, as the movie moved it or as read back,
+/// above [`BEARD_THRESHOLD`]; with no Beard slider (`AddAppearanceSlider` 0x00739B10 keeps +0x114 at -1) there is none.
+/// This is `GUICharGen::HandleMessage_CharGenUpdateBeardMessage`'s rule (0x00737050: a beard sets groups 5 and 6, Mouth
+/// and Jaw / Cheeks, not enabled, none sets them enabled), kept as state read by the groups' `Enabled`
 /// (`AppearanceView::beard`) rather than as a message.
 pub fn bearded(sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
     let beard = moved
@@ -1177,27 +1188,29 @@ pub fn bearded(sliders: &[Slider], moved: &[(u8, f32)]) -> bool {
     beard.is_some_and(|b| b > BEARD_THRESHOLD)
 }
 
-/// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at 0x00809C1E: the
-/// float 0.001 compared with `GetMorphTargetWeight`).
+/// The weight a beard's excluded target must exceed, either way, to be taken out (`BuildMorphRecipe` 0x00809980 at
+/// 0x00809C1E: the float 0.001 compared with `GetMorphTargetWeight`).
 const BEARD_TARGET_THRESHOLD: f32 = 0.001;
 
-/// What each make-up colour setter writes: its colour list, the tint slot, the `mml_vTintMaskColours` component and the slider
-/// whose stored intensity goes into it: `SetBlushColor` 0x00805AE0 (tint 5, component 2 at 0x00805B4B, intensity slider 0x2F, the
-/// float at +0x2B4), `SetEyeShadowColor` (tint 4, component 1, slider 9, +0x21C) and `SetLipColor` 0x00805D00 (tint 1, component
-/// 0, slider 0x31, +0x2BC). The slider ids are the ones `GUIPaperdoll::BuildSliderEntries` 0x0080ADA0 makes (0x2F blush, 9 eye shadow, 0x31 lip).
+/// What each make-up colour setter writes: its colour list, the tint slot, the `mml_vTintMaskColours` component and the
+/// slider whose stored intensity goes into it: `SetBlushColor` 0x00805AE0 (tint 5, component 2 at 0x00805B4B, intensity
+/// slider 0x2F, the float at +0x2B4), `SetEyeShadowColor` (tint 4, component 1, slider 9, +0x21C) and `SetLipColor`
+/// 0x00805D00 (tint 1, component 0, slider 0x31, +0x2BC). The slider ids are the ones
+/// `GUIPaperdoll::BuildSliderEntries` 0x0080ADA0 makes (0x2F blush, 9 eye shadow, 0x31 lip).
 const MAKEUP_SETTERS: [(&str, u32, i32, u8); 3] = [
     ("blush_makeup_colors", 5, 2, 0x2F),
     ("eyes_makeup_colors", 4, 1, 9),
     ("lip_makeup_colors", 1, 0, 0x31),
 ];
 
-/// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980, 0x00809C1E).
+/// Whether a beard takes an excluded target out of the head, by the weight it holds (`BuildMorphRecipe` 0x00809980,
+/// 0x00809C1E).
 fn beard_takes_out(held: f32) -> bool {
     held.abs() > BEARD_TARGET_THRESHOLD
 }
 
-/// The recipe's beard part's slot: the parts list's entry 3 (`BuildMorphRecipe` 0x00809980 at 0x00809AFF: +0x54 is 3 entries
-/// of 0x1C; `SetBeard` 0x008055C0 writes it, `PUSH 0x3` at 0x0080564D).
+/// The recipe's beard part's slot: the parts list's entry 3 (`BuildMorphRecipe` 0x00809980 at 0x00809AFF: +0x54 is 3
+/// entries of 0x1C; `SetBeard` 0x008055C0 writes it, `PUSH 0x3` at 0x0080564D).
 const BEARD_PART: u32 = 3;
 
 /// The components of [`FACIAL_HAIR_WEIGHTS`] the stubble is (`SetStubble` 0x00803F60: bit n of the value into component
@@ -1218,31 +1231,34 @@ fn makeup_zeroed(lists: &Lists, intensity: &dyn Fn(u8) -> Option<f32>) -> Vec<Ed
     edits
 }
 
-/// `GUI::GUIPaperdoll::BuildMorphRecipe` (0x00809980), after `ApplySliderValues` (0x00808510, core's [`apply_slider_values`],
-/// called first at 0x008099BC with keep true): what the build takes out of and puts in the recipe it hands on.
+/// `GUI::GUIPaperdoll::BuildMorphRecipe` (0x00809980), after `ApplySliderValues` (0x00808510, core's
+/// [`apply_slider_values`], called first at 0x008099BC with keep true): what the build takes out of and puts in the
+/// recipe it hands on.
 ///
 /// - With a beard part in the recipe (`beard_part`, its part [`BEARD_PART`], not empty: the length at +0x14 tested at
-///   0x00809B0C), each target of [`BEARDLESS`] whose weight in the recipe (`held`, `GetMorphTargetWeight` 0x007FF610: found
-///   by name without case, 0 for none) is above [`BEARD_TARGET_THRESHOLD`] either way ([`beard_takes_out`], 0x00809C1E) is
-///   set to 0 through `SetSliderTargetWeight` (0x00807F10, keep false: its mesh's base target, [`slider_base_of`], takes its
-///   weight back; the mesh arguments 0, 1, 2 of the table at 0x00809A81 are the targets' `UHM_`, `UEM_`, `ULM_` prefixes).
-///   These are the first list given back, in [`BEARDLESS`]' order. The thirteen slider setters before them (0x00809B1D to
-///   0x00809BB9, [`BEARD_ZEROED`]) only store the slider, which [`command_create_morph_execute`] keeps.
+///   0x00809B0C), each target of [`BEARDLESS`] whose weight in the recipe (`held`, `GetMorphTargetWeight` 0x007FF610:
+///   found by name without case, 0 for none) is above [`BEARD_TARGET_THRESHOLD`] either way ([`beard_takes_out`],
+///   0x00809C1E) is set to 0 through `SetSliderTargetWeight` (0x00807F10, keep false: its mesh's base target,
+///   [`slider_base_of`], takes its weight back; the mesh arguments 0, 1, 2 of the table at 0x00809A81 are the targets'
+///   `UHM_`, `UEM_`, `ULM_` prefixes). These are the first list given back, in [`BEARDLESS`]' order. The thirteen
+///   slider setters before them (0x00809B1D to 0x00809BB9, [`BEARD_ZEROED`]) only store the slider, which
+///   [`command_create_morph_execute`] keeps.
 /// - A man (`GetGender` 0x006A3650 is 1, 0x00809C80) has his make-up set to none: `SetBlushColor` 0x00805AE0,
-///   `SetEyeShadowColor` 0x00804D40 and `SetLipColor` 0x00805D00 with 0 ([`MAKEUP_SETTERS`]); a woman has her beard part set
-///   to the `beards` list's first entry (`SetBeard` 0x008055C0 with 0: "" where the list is empty).
-/// - A woman, or a man whose racial type (`GetRacialType` 0x006A7D90) is an elf's ([`RACIAL_ELF`], the 2 compared at 0x00809CB1), has the stubble set to none
-///   (`SetStubble` 0x00803F60 with 0: each of [`STUBBLE_COMPONENTS`] made 0).
+///   `SetEyeShadowColor` 0x00804D40 and `SetLipColor` 0x00805D00 with 0 ([`MAKEUP_SETTERS`]); a woman has her beard
+///   part set to the `beards` list's first entry (`SetBeard` 0x008055C0 with 0: "" where the list is empty).
+/// - A woman, or a man whose racial type (`GetRacialType` 0x006A7D90) is an elf's ([`RACIAL_ELF`], the 2 compared at
+///   0x00809CB1), has the stubble set to none (`SetStubble` 0x00803F60 with 0: each of [`STUBBLE_COMPONENTS`] made 0).
 ///
 /// The second list given back is those setters' edits, in the order they are made. The setters' stores into the sliders
-/// (+0x1F8 + 4 * id) hold sliders the race and gender has none of ([`sliders`] builds the make-up for a woman only, the beard
-/// and stubble for a man, the stubble for no elf), and their queued update is held back by the building byte
-/// ([`command_create_morph_execute`]). `lists` is the morph config's lists for the race and gender, `intensity` a slider's
-/// stored value (none where the editor has no such slider).
+/// (+0x1F8 + 4 * id) hold sliders the race and gender has none of ([`sliders`] builds the make-up for a woman only, the
+/// beard and stubble for a man, the stubble for no elf), and their queued update is held back by the building byte
+/// ([`command_create_morph_execute`]). `lists` is the morph config's lists for the race and gender, `intensity` a
+/// slider's stored value (none where the editor has no such slider).
 ///
-/// Left: the copy of the editor's recipe into the caller's (0x00809CDA to 0x00809D16), the host editing its one parsed preset
-/// in place; the unused local vector (0x00809AC9, 0x00809D2D); and the empty default read for a parts list shorter than four
-/// (0x00809B07), which `ResetMorphEditor` 0x00808040 rules out by sizing the parts to six (0x008080C4).
+/// Left: the copy of the editor's recipe into the caller's (0x00809CDA to 0x00809D16), the host editing its one parsed
+/// preset in place; the unused local vector (0x00809AC9, 0x00809D2D); and the empty default read for a parts list
+/// shorter than four (0x00809B07), which `ResetMorphEditor` 0x00808040 rules out by sizing the parts to six
+/// (0x008080C4).
 pub fn build_morph_recipe(
     beard_part: &str,
     held: impl Fn(&str) -> f32,
@@ -1270,8 +1286,8 @@ pub fn build_morph_recipe(
     (taken_out, edits)
 }
 
-/// A make-up colour's mask component: the intensity the editor holds when the tint is not empty, else 0 (`SetBlushColor`
-/// 0x00805AE0 at 0x00805B4B, `SetEyeShadowColor`, `SetLipColor` 0x00805D00).
+/// A make-up colour's mask component: the intensity the editor holds when the tint is not empty, else 0
+/// (`SetBlushColor` 0x00805AE0 at 0x00805B4B, `SetEyeShadowColor`, `SetLipColor` 0x00805D00).
 pub fn makeup_strength(colour: &str, intensity: Option<f32>) -> f32 {
     if colour.is_empty() {
         0.0
@@ -1280,10 +1296,10 @@ pub fn makeup_strength(colour: &str, intensity: Option<f32>) -> f32 {
     }
 }
 
-/// The weight a slider target's mesh base target holds after `SetSliderTargetWeight` (0x00807F10) sets the target to `weight`
-/// with keep false: the weight the base held, plus the weight of the NAMED target read by `GetMorphTargetWeight` (0x00807FB6;
-/// its name is the argument loaded into EBX at 0x00807F99, not the base's: the base is not doubled) added to it
-/// (0x00807FC6), then minus the new weight added (0x00808001).
+/// The weight a slider target's mesh base target holds after `SetSliderTargetWeight` (0x00807F10) sets the target to
+/// `weight` with keep false: the weight the base held, plus the weight of the NAMED target read by
+/// `GetMorphTargetWeight` (0x00807FB6; its name is the argument loaded into EBX at 0x00807F99, not the base's: the base
+/// is not doubled) added to it (0x00807FC6), then minus the new weight added (0x00808001).
 pub fn slider_base_weight(held_base: f32, old_target: f32, weight: f32) -> f32 {
     held_base + old_target - weight
 }
@@ -1303,9 +1319,9 @@ const EYE_SHAPE_SLIDER: u8 = 0xA;
 /// The nose shape slider's id: its value is the editor's +0x270 (+0x1F8 + 4 * 0x1E), read at 0x00809734.
 const NOSE_SHAPE_SLIDER: u8 = 0x1E;
 
-/// The weight a slider's value puts on one side's target (`SetSliderTargetWeight` 0x00807F10, 0x00807F38 to 0x00807F71):
-/// the positive side takes the value, or 0 where it is below 0; the negative side takes the value negated, or 0 where it is
-/// above 0.
+/// The weight a slider's value puts on one side's target (`SetSliderTargetWeight` 0x00807F10, 0x00807F38 to
+/// 0x00807F71): the positive side takes the value, or 0 where it is below 0; the negative side takes the value negated,
+/// or 0 where it is above 0.
 fn slider_side_weight(value: f32, positive: bool) -> f32 {
     match positive {
         true if value < 0.0 => 0.0,
@@ -1316,26 +1332,27 @@ fn slider_side_weight(value: f32, positive: bool) -> f32 {
 }
 
 /// `GUI::GUIPaperdoll::ApplySliderValues` (0x00808510): the slider targets' weights, in the order to set them through
-/// `SetSliderTargetWeight` (0x00807F10, keep false: the mesh's base target, [`slider_base_of`], takes back the target's old
-/// weight and loses the new one, [`slider_base_weight`]). `value` is the value a slider stands at (+0x1F8 + 4 * id), none
-/// for one the editor does not hold.
+/// `SetSliderTargetWeight` (0x00807F10, keep false: the mesh's base target, [`slider_base_of`], takes back the target's
+/// old weight and loses the new one, [`slider_base_weight`]). `value` is the value a slider stands at (+0x1F8 + 4 *
+/// id), none for one the editor does not hold.
 ///
-/// First every slider target, eye shape and nose shape is set to 0: the preset's own targets with the sliders' taken out
-/// (`KeepNonSliderTargets` 0x0080AB30, kept at +0x1E8 and copied back with keep, 0x0080855F), with the shapes zeroed as
-/// 0x00808C21 and 0x008096D0 do. Then each slider of [`PAIRS`] puts its value on its two sides ([`slider_side_weight`]), and
-/// the eye and nose shape values, cut toward zero (`FISTP` under a truncating control word, 0x00808CE3, 0x00809750), pick
-/// shape n - 1 of [`EYE_SHAPES`] (face and lashes) and [`NOSE_SHAPES`] with its weight; 0 picks none.
+/// First every slider target, eye shape and nose shape is set to 0: the preset's own targets with the sliders' taken
+/// out (`KeepNonSliderTargets` 0x0080AB30, kept at +0x1E8 and copied back with keep, 0x0080855F), with the shapes
+/// zeroed as 0x00808C21 and 0x008096D0 do. Then each slider of [`PAIRS`] puts its value on its two sides
+/// ([`slider_side_weight`]), and the eye and nose shape values, cut toward zero (`FISTP` under a truncating control
+/// word, 0x00808CE3, 0x00809750), pick shape n - 1 of [`EYE_SHAPES`] (face and lashes) and [`NOSE_SHAPES`] with its
+/// weight; 0 picks none.
 ///
 /// The build's call (`BuildMorphRecipe` 0x00809980, 0x008099BC) passes keep true, which sets each target without giving
-/// its old weight back to the base (0x00807F9D): the old weight is 0 there, the kept targets having had the sliders' taken
-/// out, so the writes here, each made with keep false after the zeroing, end at the same weights.
+/// its old weight back to the base (0x00807F9D): the old weight is 0 there, the kept targets having had the sliders'
+/// taken out, so the writes here, each made with keep false after the zeroing, end at the same weights.
 ///
 /// Left as they are:
 /// - The exe's order (the sliders 0 to 6, the eye shapes, 0xB to 0x1D, the nose shapes, 0x1F to 0x21, and the positive
-///   side first for 0xE, 0x10, 0x11, 0x19, 0x1C, 0x1D and 0x20) is not kept: every target is zeroed first, and the weights
-///   each target and base end at do not depend on the order.
-/// - A shape value below 0 or past the list (the low dword of the `FISTP` taken unsigned, only 0 skipped at 0x00808CF5 and
-///   0x00809762) picks none here; the shape sliders are whole numbers from 0 to the list's count
+///   side first for 0xE, 0x10, 0x11, 0x19, 0x1C, 0x1D and 0x20) is not kept: every target is zeroed first, and the
+///   weights each target and base end at do not depend on the order.
+/// - A shape value below 0 or past the list (the low dword of the `FISTP` taken unsigned, only 0 skipped at 0x00808CF5
+///   and 0x00809762) picks none here; the shape sliders are whole numbers from 0 to the list's count
 ///   (`BuildSliderEntries` 0x0080ADA0), so the game gives no other.
 pub fn apply_slider_values(race_gender: u8, value: impl Fn(u8) -> Option<f32>) -> Vec<(&'static str, f32)> {
     let shapes = &EYE_SHAPES[usize::from(race_gender.min(5))];
@@ -1403,10 +1420,10 @@ mod tests {
     }
 
     /// With no preset file the reset's every write stands: tints 6 to 9 the first tattoo colour (`SetTattooColor(0)` at
-    /// 0x0080812D takes the list's first entry into each of the slots, an empty list gives ""), the tattoo vectors 1 to 4
-    /// (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else: the
-    /// three base targets added at 0 (0x0080815C, 0x00808198, 0x008081D4) are erased within 0.001 of 0 (0x00807EEC), so no
-    /// morph target and no texture is written.
+    /// 0x0080812D takes the list's first entry into each of the slots, an empty list gives ""), the tattoo vectors 1 to
+    /// 4 (1, 1, 1, 1), the facial hair colour (0.08, 0.04, 0.05, 1) and the stubble's component 4 at 0; nothing else:
+    /// the three base targets added at 0 (0x0080815C, 0x00808198, 0x008081D4) are erased within 0.001 of 0
+    /// (0x00807EEC), so no morph target and no texture is written.
     #[test]
     fn reset_morph_editor_with_no_file_gives_every_write() {
         assert_eq!(reset_morph_editor(None, &colours()), reset_all("c0"));
@@ -1445,8 +1462,8 @@ mod tests {
         assert_eq!(tinted, vec![8]);
     }
 
-    /// 0x00802AB0 four times: mml_vTattooParameters vectors 1 to 4 to (1, 1, 1, 1); vector 0 untouched. A file with three
-    /// vectors keeps 1 and 2 and takes 3 and 4.
+    /// 0x00802AB0 four times: mml_vTattooParameters vectors 1 to 4 to (1, 1, 1, 1); vector 0 untouched. A file with
+    /// three vectors keeps 1 and 2 and takes 3 and 4.
     #[test]
     fn reset_morph_editor_tattoo_vectors_one_to_four() {
         let edits = reset_morph_editor(None, &[]);
@@ -1476,7 +1493,8 @@ mod tests {
         assert_eq!(comps, (12..20).collect::<Vec<_>>());
     }
 
-    /// The facial hair colour (0x00808445: 0x00B26070, 0x00B26074, 0x00AF88AC, 1) is the reset's only where the file has none.
+    /// The facial hair colour (0x00808445: 0x00B26070, 0x00B26074, 0x00AF88AC, 1) is the reset's only where the file
+    /// has none.
     #[test]
     fn reset_morph_editor_facial_hair_colour() {
         let edits = reset_morph_editor(None, &[]);
@@ -1496,8 +1514,8 @@ mod tests {
         );
     }
 
-    /// SetMorphMaterialFloat at 0x008084C9: g_vFacialHairWeights' component 4 alone to 0, where the file has no vector 1; a
-    /// file with only vector 0 still takes it.
+    /// SetMorphMaterialFloat at 0x008084C9: g_vFacialHairWeights' component 4 alone to 0, where the file has no vector
+    /// 1; a file with only vector 0 still takes it.
     #[test]
     fn reset_morph_editor_stubble_component_four() {
         let only = |file: Option<&PresetHead>| -> Vec<Edit> {
@@ -1545,8 +1563,8 @@ mod tests {
         assert!(reset_morph_editor(Some(&file), &colours()).is_empty());
     }
 
-    /// `SetTattooIntensity`'s component for a value over a list of `n` entries (components 10, 11, ...); each row's case
-    /// is the rule, with the exe's addresses.
+    /// `SetTattooIntensity`'s component for a value over a list of `n` entries (components 10, 11, ...); each row's
+    /// case is the rule, with the exe's addresses.
     #[test]
     fn set_tattoo_intensity_takes_the_entrys_component() {
         let rows: [(&str, usize, f32, Option<i32>); 15] = [
@@ -1610,8 +1628,8 @@ mod tests {
         Edit::Texture(FACE_NODE, TATTOO_MASK, name.to_owned())
     }
 
-    /// `SetTattoo` from the place `was` to `value` over `tattoos()` at intensity 0.5; each row's case is the rule, with the
-    /// exe's addresses.
+    /// `SetTattoo` from the place `was` to `value` over `tattoos()` at intensity 0.5; each row's case is the rule, with
+    /// the exe's addresses.
     #[test]
     fn set_tattoo_edits_the_old_and_the_new_tattoo() {
         let default = || param(TATTOO_DEFAULT_COMPONENT, 0.0);
@@ -1679,9 +1697,9 @@ mod tests {
         assert!(set_tattoo(2.0, 0.0, 0.5, &[]).is_empty());
     }
 
-    /// LoadHeadPresetFile's race rule (0x0080AAF7): a Dalish elf, from the reset's tattoo and intensity, wears the list's
-    /// entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first; a dwarf commoner's entry 1
-    /// is UH_PMT_001_0T on component 3.
+    /// LoadHeadPresetFile's race rule (0x0080AAF7): a Dalish elf, from the reset's tattoo and intensity, wears the
+    /// list's entry 1 (UH_TAT_ED1_0T on component 2) at intensity 1, entry 0's component zeroed first; a dwarf
+    /// commoner's entry 1 is UH_PMT_001_0T on component 3.
     #[test]
     fn set_tattoo_from_the_reset_gives_the_dalish_elf_and_the_dwarf_commoner_their_mark() {
         for (race, background, name, component) in [
@@ -1697,8 +1715,8 @@ mod tests {
         }
     }
 
-    /// SetTattoo and SetTattooIntensity (0x00803C80) pick the same entry for a value: the intensity's component is the one
-    /// SetTattoo wrote it to.
+    /// SetTattoo and SetTattooIntensity (0x00803C80) pick the same entry for a value: the intensity's component is the
+    /// one SetTattoo wrote it to.
     #[test]
     fn set_tattoo_and_set_tattoo_intensity_agree_on_the_entry() {
         let list = tattoos();
@@ -1760,7 +1778,8 @@ mod tests {
         assert_eq!(TATTOO_TINT_SLOTS.to_vec(), slots);
     }
 
-    /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a beard.
+    /// `BuildMorphRecipe` 0x00809980 (0x00809C1E): only a target holding more than 0.001 either way is taken out by a
+    /// beard.
     #[test]
     fn build_morph_recipe_takes_out_a_beards_targets_above_the_threshold() {
         assert!(beard_takes_out(0.002));
@@ -1769,7 +1788,8 @@ mod tests {
         assert!(!beard_takes_out(0.0));
     }
 
-    /// `SetBlushColor` 0x00805AE0 and its two siblings: a non-empty tint takes the stored intensity into the mask, an empty one 0.
+    /// `SetBlushColor` 0x00805AE0 and its two siblings: a non-empty tint takes the stored intensity into the mask, an
+    /// empty one 0.
     #[test]
     fn set_blush_color_writes_the_stored_intensity_for_a_tint() {
         assert_eq!(makeup_strength("red", Some(0.4)), 0.4);
@@ -1782,8 +1802,9 @@ mod tests {
     const SECOND_WEIGHT: f32 = 0.5;
     /// Fixture: the first slider set again.
     const AGAIN_WEIGHT: f32 = 0.75;
-    /// `GUIPaperdoll::SetSliderTargetWeight` 0x00807F10 (keep false, 0x00807F94): the base takes back the named target's old
-    /// weight and loses the new one; two sliders in a row leave the base at minus the sum of the targets now held.
+    /// `GUIPaperdoll::SetSliderTargetWeight` 0x00807F10 (keep false, 0x00807F94): the base takes back the named
+    /// target's old weight and loses the new one; two sliders in a row leave the base at minus the sum of the targets
+    /// now held.
     #[test]
     fn set_slider_target_weight_leaves_the_base_at_minus_the_targets_held() {
         let (first, second) = (FIRST_WEIGHT, SECOND_WEIGHT);
@@ -1796,8 +1817,8 @@ mod tests {
         assert_eq!(slider_base_weight(base, first, again), -(again + second));
     }
 
-    /// The models a run of slider writes leaves, from `start`, each write as `SetSliderTargetWeight` 0x00807F10 makes it
-    /// with keep false: the base takes back the target's old weight and loses the new one, then the target is set.
+    /// The models a run of slider writes leaves, from `start`, each write as `SetSliderTargetWeight` 0x00807F10 makes
+    /// it with keep false: the base takes back the target's old weight and loses the new one, then the target is set.
     fn run_writes(start: &[(&str, f32)], writes: &[(&str, f32)]) -> Vec<(String, f32)> {
         let mut models: Vec<(String, f32)> = start.iter().map(|(n, w)| ((*n).to_owned(), *w)).collect();
         let get = |m: &Vec<(String, f32)>, name: &str| m.iter().find(|(n, _)| n == name).map_or(0.0, |(_, w)| *w);
@@ -1819,7 +1840,8 @@ mod tests {
         models.iter().find(|(n, _)| n == name).map_or(0.0, |(_, w)| *w)
     }
 
-    /// The writes 0x00808510 makes for a human man (race and gender 0) with the given values, none for every other slider.
+    /// The writes 0x00808510 makes for a human man (race and gender 0) with the given values, none for every other
+    /// slider.
     fn applied(values: &[(u8, f32)]) -> Vec<(String, f32)> {
         applied_for(0, &[], values)
     }
@@ -1829,8 +1851,9 @@ mod tests {
         run_writes(start, &writes)
     }
 
-    /// `SetSliderTargetWeight` 0x00807F10 (0x00807F38 to 0x00807F71): a positive value goes onto the positive side and the
-    /// negative side takes 0; slider 0's positive side is UH_MTH_14a_0, its negative UH_MTH_05a_0 (0x00808564, 0x008085AE).
+    /// `SetSliderTargetWeight` 0x00807F10 (0x00807F38 to 0x00807F71): a positive value goes onto the positive side and
+    /// the negative side takes 0; slider 0's positive side is UH_MTH_14a_0, its negative UH_MTH_05a_0 (0x00808564,
+    /// 0x008085AE).
     #[test]
     fn apply_slider_values_puts_a_positive_value_on_the_positive_side() {
         assert_eq!(slider_side_weight(0.5, true), 0.5);
@@ -1850,8 +1873,8 @@ mod tests {
         assert_eq!(weight_of(&m, "UH_MTH_14a_0"), 0.0);
     }
 
-    /// The sliders 0x00808510 reads, by their offsets into the values (4 * id): 0 to 6, 0xB to 0x1D and 0x1F to 0x21, the
-    /// cheek's 0xD (0x00808EBA) and 0xF (0x00808F6C) with a positive side alone; each moves its PAIRS targets.
+    /// The sliders 0x00808510 reads, by their offsets into the values (4 * id): 0 to 6, 0xB to 0x1D and 0x1F to 0x21,
+    /// the cheek's 0xD (0x00808EBA) and 0xF (0x00808F6C) with a positive side alone; each moves its PAIRS targets.
     #[test]
     fn apply_slider_values_reads_each_slider_by_its_id() {
         let ids: Vec<u8> = PAIRS.iter().map(|(id, _, _)| *id).collect();
@@ -1878,8 +1901,8 @@ mod tests {
         }
     }
 
-    /// The eye sliders (4 to 6) move the face's, the eyes' and the lashes' target alike, each against its own mesh's base
-    /// (mesh 0, 1, 2 at 0x00808774 to 0x00808837).
+    /// The eye sliders (4 to 6) move the face's, the eyes' and the lashes' target alike, each against its own mesh's
+    /// base (mesh 0, 1, 2 at 0x00808774 to 0x00808837).
     #[test]
     fn apply_slider_values_moves_the_eye_sliders_on_all_three_meshes() {
         let m = applied(&[(4, 0.5)]);
@@ -1891,8 +1914,8 @@ mod tests {
         }
     }
 
-    /// Each target set lowers its mesh's base by its weight, the base having taken its old weight back first: the base ends
-    /// at its start, plus the old weights of the targets set, less their new ones.
+    /// Each target set lowers its mesh's base by its weight, the base having taken its old weight back first: the base
+    /// ends at its start, plus the old weights of the targets set, less their new ones.
     #[test]
     fn apply_slider_values_keeps_the_base_at_minus_the_targets_set() {
         let start = [("UH_UHM_BASa_0", 1.0), ("UH_MTH_05a_0", 0.75)];
@@ -1915,8 +1938,8 @@ mod tests {
         assert_eq!(weight_of(&m, second.1), second.2);
     }
 
-    /// Every nose shape of the race and gender (`GetNoseShapeCount` 0x007FE610) is set to 0 (0x008096D0), then the value n
-    /// picks shape n - 1 with its weight (0x00809792).
+    /// Every nose shape of the race and gender (`GetNoseShapeCount` 0x007FE610) is set to 0 (0x008096D0), then the
+    /// value n picks shape n - 1 with its weight (0x00809792).
     #[test]
     fn apply_slider_values_sets_the_chosen_nose_shape() {
         let noses = NOSE_SHAPES[1];
@@ -1927,8 +1950,8 @@ mod tests {
         assert_eq!(weight_of(&m, noses[2].0), noses[2].1);
     }
 
-    /// The shape values are cut toward zero, not rounded (`FISTP` under a truncating control word, 0x00808CE3): 1.9 picks
-    /// the first shape, 0.9 none.
+    /// The shape values are cut toward zero, not rounded (`FISTP` under a truncating control word, 0x00808CE3): 1.9
+    /// picks the first shape, 0.9 none.
     #[test]
     fn apply_slider_values_cuts_the_shape_values() {
         let first = EYE_SHAPES[0][0];
@@ -1959,8 +1982,8 @@ mod tests {
         assert_eq!(weight_of(&from_held, "UH_MTH_14a_0"), 0.0);
     }
 
-    /// `KeepNonSliderTargets` 0x0080AB30: `ApplySliderValues` with every value 0 (the 200 bytes cleared at 0x0080AB4B) and
-    /// keep false (0x0080AB53), from a preset's targets `start`.
+    /// `KeepNonSliderTargets` 0x0080AB30: `ApplySliderValues` with every value 0 (the 200 bytes cleared at 0x0080AB4B)
+    /// and keep false (0x0080AB53), from a preset's targets `start`.
     fn kept(rg: u8, start: &[(&str, f32)]) -> Vec<(String, f32)> {
         let zeros: Vec<(u8, f32)> = PAIRS
             .iter()
@@ -2030,9 +2053,9 @@ mod tests {
         assert_eq!(weight_of(&m, "UH_HED_01a_0"), 0.4);
     }
 
-    /// The build after the keep: `ApplySliderValues` with keep true copies the kept targets back (0x0080855F) and writes
-    /// with `SetSliderTargetWeight` keep true, which skips the give-back (0x00807F9D) but lowers the base by the new weight
-    /// (0x00808001). That is the head Paragon makes by writing with keep false from the preset itself.
+    /// The build after the keep: `ApplySliderValues` with keep true copies the kept targets back (0x0080855F) and
+    /// writes with `SetSliderTargetWeight` keep true, which skips the give-back (0x00807F9D) but lowers the base by the
+    /// new weight (0x00808001). That is the head Paragon makes by writing with keep false from the preset itself.
     #[test]
     fn keep_non_slider_targets_then_a_keep_true_build_makes_the_head_of_a_clean_preset() {
         let start = [("UH_UHM_BASa_0", -0.3), ("UH_MTH_14a_0", 0.3), ("UH_HED_01a_0", 0.4)];
@@ -2062,8 +2085,8 @@ mod tests {
         assert_eq!(weight_of(&exe, "UH_MTH_14a_0"), 0.0);
     }
 
-    /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept per
-    /// race (none for a list for all), the entries.
+    /// A morph config's lists as daolib-sys's `MorphConfig` keeps them: by kind, the race and gender for the lists kept
+    /// per race (none for a list for all), the entries.
     struct Config {
         lists: Vec<(String, Option<u8>, Vec<String>)>,
     }
@@ -2087,7 +2110,8 @@ mod tests {
             lists.push(("heads".to_owned(), Some(rg), names(9)));
             lists.push(("hairs".to_owned(), Some(rg), names(19)));
             let beards = if rg == 0 || rg == 2 { 7 } else { 1 };
-            // A race with no beards has no list (chargenmorphcfg.xml has none for women and elves): not one empty entry.
+            // A race with no beards has no list (chargenmorphcfg.xml has none for women and elves): not one empty
+            // entry.
             lists.push(("beards".to_owned(), Some(rg), names(beards - usize::from(beards == 1))));
         }
         for (kind, n) in [
@@ -2122,8 +2146,8 @@ mod tests {
         )
     }
 
-    /// The counts the game showed (Eluvian, 2026-10-22): 51 sliders for a human male, 55 for a female, 49 for an elf male
-    /// (no beard, no stubble), the labels that pair with them.
+    /// The counts the game showed (Eluvian, 2026-10-22): 51 sliders for a human male, 55 for a female, 49 for an elf
+    /// male (no beard, no stubble), the labels that pair with them.
     #[test]
     fn the_sets_by_race_and_gender() {
         let c = config();
@@ -2167,8 +2191,8 @@ mod tests {
     }
 
     /// `GetTattooCount` (0x007FF970) counts every entry of the hero's tattoo list, its none entry too, and the Tattoo
-    /// slider (0x22) runs to that count less 0.999 (0x0080BC0F): a human's 9 give 8.001, a dwarf noble's 5 give 4.001, and
-    /// a hero with nothing of their own takes 1 + 4 for each of the config's 9 masks, 37, giving 36.001.
+    /// slider (0x22) runs to that count less 0.999 (0x0080BC0F): a human's 9 give 8.001, a dwarf noble's 5 give 4.001,
+    /// and a hero with nothing of their own takes 1 + 4 for each of the config's 9 masks, 37, giving 36.001.
     #[test]
     fn get_tattoo_count_counts_every_entry_of_the_list() {
         let c = config();
@@ -2188,9 +2212,9 @@ mod tests {
     }
 
     /// `GetTattooCount` (0x007FF970) is 0 only for a list never built (a null begin, 0x007FF976). The sliders' list is
-    /// built for every hero (0x00804390) before it is counted, so the count is never 0: a hero with nothing of their own
-    /// and no tattoos in the config still has the none entry, plus the four of the empty first entry the config's `Load`
-    /// (0x00802290) gives every list: 5, the slider's top 4.001, not the -0.999 of an unbuilt list.
+    /// built for every hero (0x00804390) before it is counted, so the count is never 0: a hero with nothing of their
+    /// own and no tattoos in the config still has the none entry, plus the four of the empty first entry the config's
+    /// `Load` (0x00802290) gives every list: 5, the slider's top 4.001, not the -0.999 of an unbuilt list.
     #[test]
     fn get_tattoo_count_is_zero_only_for_a_list_never_built() {
         let mut c = config();
@@ -2215,9 +2239,9 @@ mod tests {
         assert_eq!(p.value, 1.7);
     }
 
-    /// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the loop
-    /// runs out to 0x00739D00): no beard or stubble for a woman, no make-up for a man, neither beard nor stubble for an
-    /// elf man (no beards list), and never 0x37 (added at 0x0073A43C, never built).
+    /// `AddAppearanceSlider` 0x00739B10: an id with no definition built for the hero (0x0080ADA0) adds no slider (the
+    /// loop runs out to 0x00739D00): no beard or stubble for a woman, no make-up for a man, neither beard nor stubble
+    /// for an elf man (no beards list), and never 0x37 (added at 0x0073A43C, never built).
     #[test]
     fn add_appearance_slider_adds_no_slider_for_an_id_with_no_definition() {
         let c = config();
@@ -2253,8 +2277,8 @@ mod tests {
     /// The heroes of every race and gender, with a background each.
     const HEROES: [(i32, i32, i32); 6] = [(3, 1, 5), (3, 2, 5), (2, 1, 3), (2, 2, 1), (1, 1, 4), (1, 2, 2)];
 
-    /// 0x0080ADD1 to 0x0080BC08: the morph sliders run -1 (the float at 0x00AE2E00) to 1, not whole numbers, each with its
-    /// own label, whatever the hero.
+    /// 0x0080ADD1 to 0x0080BC08: the morph sliders run -1 (the float at 0x00AE2E00) to 1, not whole numbers, each with
+    /// its own label, whatever the hero.
     #[test]
     fn build_slider_entries_morph_sliders_run_minus_one_to_one() {
         let c = config();
@@ -2293,9 +2317,9 @@ mod tests {
         }
     }
 
-    /// FLDZ at 0x0080B2F4 and 0x0080B3CE: Cheek Shallow/Full (0xD) and Cheek Width (0xF) run 0 to 1, not -1. 0x0080C043 to
-    /// 0x0080C35B: the portrait's camera sliders run their fixed ranges, not whole numbers; the backdrop 1 to 20, whole
-    /// numbers.
+    /// FLDZ at 0x0080B2F4 and 0x0080B3CE: Cheek Shallow/Full (0xD) and Cheek Width (0xF) run 0 to 1, not -1. 0x0080C043
+    /// to 0x0080C35B: the portrait's camera sliders run their fixed ranges, not whole numbers; the backdrop 1 to 20,
+    /// whole numbers.
     #[test]
     fn build_slider_entries_cheek_and_portrait_ranges() {
         let s = built(&config(), 3, 2, 5, 0.0);
@@ -2313,8 +2337,8 @@ mod tests {
         }
     }
 
-    /// The ranges every hero's Eye Shape, Tattoo Intensity and Eyebrows sliders run; each row's case is the rule, with the
-    /// exe's addresses.
+    /// The ranges every hero's Eye Shape, Tattoo Intensity and Eyebrows sliders run; each row's case is the rule, with
+    /// the exe's addresses.
     #[test]
     fn build_slider_entries_fixed_ranges_of_every_hero() {
         let rows: [(&str, u8, &str, f32, f32, bool); 3] = [
@@ -2408,8 +2432,8 @@ mod tests {
         }
     }
 
-    /// 0x0080C435 / 0x0080C453: a man whose race and gender's beards list is empty gets no Beard slider, and the hair colour
-    /// is labelled Hair Color (374707), whatever his race.
+    /// 0x0080C435 / 0x0080C453: a man whose race and gender's beards list is empty gets no Beard slider, and the hair
+    /// colour is labelled Hair Color (374707), whatever his race.
     #[test]
     fn build_slider_entries_a_man_with_no_beards_gets_no_beard() {
         let mut c = config();
@@ -2438,8 +2462,8 @@ mod tests {
         }
     }
 
-    /// 0x0080C7FB: an elf man (racial type 2) gets no Stubble, and the eyebrow colour is labelled Eyebrow Color (374711),
-    /// even with a beards list.
+    /// 0x0080C7FB: an elf man (racial type 2) gets no Stubble, and the eyebrow colour is labelled Eyebrow Color
+    /// (374711), even with a beards list.
     #[test]
     fn build_slider_entries_an_elf_man_gets_no_stubble() {
         let mut c = config();
@@ -2456,8 +2480,8 @@ mod tests {
         }
     }
 
-    /// 0x0080C40E: any gender but 1 (`GetGender` 0x006A3650) takes the other branch: no beard and no stubble, Hair Color
-    /// (374707) and Eyebrow Color (374711), whatever the race or the beards list.
+    /// 0x0080C40E: any gender but 1 (`GetGender` 0x006A3650) takes the other branch: no beard and no stubble, Hair
+    /// Color (374707) and Eyebrow Color (374711), whatever the race or the beards list.
     #[test]
     fn build_slider_entries_any_gender_but_one_gets_no_beard_or_stubble() {
         let c = config();
@@ -2474,8 +2498,8 @@ mod tests {
         }
     }
 
-    /// 0x0080C973 to 0x0080CD27: any gender but 1 gets the make-up: each colour 0 to its list's count less 1, whole numbers,
-    /// each intensity 0 to 1, not whole numbers.
+    /// 0x0080C973 to 0x0080CD27: any gender but 1 gets the make-up: each colour 0 to its list's count less 1, whole
+    /// numbers, each intensity 0 to 1, not whole numbers.
     #[test]
     fn build_slider_entries_any_gender_but_one_gets_the_make_up() {
         let c = config();
@@ -2490,8 +2514,8 @@ mod tests {
         }
     }
 
-    /// Outside the gender branch every hero gets the same sliders: 0 to 7, 0xA to 0x25, 0x28, 0x29, 0x2B, 0x27, 0x2C, 0x2D
-    /// and 0x32 to 0x39, but never 0x37.
+    /// Outside the gender branch every hero gets the same sliders: 0 to 7, 0xA to 0x25, 0x28, 0x29, 0x2B, 0x27, 0x2C,
+    /// 0x2D and 0x32 to 0x39, but never 0x37.
     #[test]
     fn build_slider_entries_every_hero_gets_the_common_set() {
         let c = config();
@@ -2509,8 +2533,8 @@ mod tests {
         }
     }
 
-    /// `AddAppearanceSlider` 0x00739B10: each defined id adds one slider at the list's end (0x00739CB1 / 0x00739CD8), so the
-    /// sliders run in the caller's call order (0x00739D20), each in the group the call gives (0x00739C23).
+    /// `AddAppearanceSlider` 0x00739B10: each defined id adds one slider at the list's end (0x00739CB1 / 0x00739CD8),
+    /// so the sliders run in the caller's call order (0x00739D20), each in the group the call gives (0x00739C23).
     #[test]
     fn add_appearance_slider_appends_in_call_order_with_the_calls_group() {
         let s = built(&config(), 3, 1, 5, 0.0);
@@ -2531,8 +2555,8 @@ mod tests {
     }
 
     /// `AddAppearanceSlider` 0x00739B10: the slider takes its definition's label (+4), integral flag (+0x40), minimum
-    /// (+0x44) and maximum (+0x48), and its value from the definition's getter on the paperdoll (0x00739C15): the Preset
-    /// slider's getter `GetHeadPreset` returns the value kept.
+    /// (+0x44) and maximum (+0x48), and its value from the definition's getter on the paperdoll (0x00739C15): the
+    /// Preset slider's getter `GetHeadPreset` returns the value kept.
     #[test]
     fn add_appearance_slider_takes_the_definitions_label_range_flag_and_getters_value() {
         let s = built(&config(), 3, 1, 5, 2.0);
@@ -2548,9 +2572,9 @@ mod tests {
         assert_eq!(of(0x28).value, 2.0);
     }
 
-    /// `AddAppearanceSlider` 0x00739B10 keeps the Beard slider's (0x2A) place at +0x114 (0x00739CDD-0x00739CFA), -1 with
-    /// none; `CharGenUpdateBeardMessage` 0x00737050 reads the beard there. With no beard slider there is no beard, and the
-    /// Mouth and Jaw / Cheeks groups stay enabled.
+    /// `AddAppearanceSlider` 0x00739B10 keeps the Beard slider's (0x2A) place at +0x114 (0x00739CDD-0x00739CFA), -1
+    /// with none; `CharGenUpdateBeardMessage` 0x00737050 reads the beard there. With no beard slider there is no beard,
+    /// and the Mouth and Jaw / Cheeks groups stay enabled.
     #[test]
     fn add_appearance_slider_keeps_the_beard_sliders_place() {
         let c = config();
@@ -2611,16 +2635,16 @@ mod tests {
     /// `CharGenUpdateBeardMessage` 0x00737050, read by the sentence at each block.
     #[test]
     fn handle_message_char_gen_update_beard_message() {
-        // The Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are set not
-        // enabled.
+        // The Beard slider's value above 1e-6 (0x0073709C against 0x00B1AB70) is a beard, and groups 5 and 6 are set
+        // not enabled.
         assert!(bearded(&[beard_slider(1.0)], &[]));
         assert!(bearded(&[beard_slider(BEARD_THRESHOLD * 2.0)], &[]));
         let enabled = group_enabled(true);
         for g in BEARD_GROUPS {
             assert_eq!(enabled[g], "0");
         }
-        // A value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and 6 are
-        // set enabled.
+        // A value at or below 1e-6 (TEST AH,0x41 at 0x007370A4 takes equal and less) is no beard, and groups 5 and 6
+        // are set enabled.
         assert!(!bearded(&[beard_slider(BEARD_THRESHOLD)], &[]));
         assert!(!bearded(&[beard_slider(0.0)], &[]));
         assert!(!bearded(&[beard_slider(-1.0)], &[]));
@@ -2628,8 +2652,8 @@ mod tests {
         for g in BEARD_GROUPS {
             assert_eq!(enabled[g], "1");
         }
-        // It compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard) and a
-        // value past any list's end are beards.
+        // It compares the slider's value itself, not a list entry: 0.3 (which would round to the empty first beard) and
+        // a value past any list's end are beards.
         assert!(bearded(&[beard_slider(0.3)], &[]));
         assert!(bearded(&[beard_slider(100.0)], &[]));
         // It reads the slider's current value: one the movie moved wins over the one it was built with.
@@ -2652,8 +2676,8 @@ mod tests {
         }
     }
 
-    /// `AddAppearanceSlider` 0x00739B10 takes the first definition with the id (the loop breaks there, 0x00739B87): each id
-    /// is on the screen once.
+    /// `AddAppearanceSlider` 0x00739B10 takes the first definition with the id (the loop breaks there, 0x00739B87):
+    /// each id is on the screen once.
     #[test]
     fn add_appearance_slider_adds_each_id_once() {
         let c = config();
@@ -2666,8 +2690,8 @@ mod tests {
         }
     }
 
-    /// `LoadHeadPreset` 0x0080AC50 through `preset`: the hero's race and gender's list, the value cut (1.7 the second), and
-    /// the empty name of a value past the end or below -1 (0x0080AD21) is no file to load.
+    /// `LoadHeadPreset` 0x0080AC50 through `preset`: the hero's race and gender's list, the value cut (1.7 the second),
+    /// and the empty name of a value past the end or below -1 (0x0080AD21) is no file to load.
     #[test]
     fn load_head_preset_names_the_file_to_load() {
         let c = config();
@@ -2699,10 +2723,10 @@ mod tests {
         assert_eq!(build(&[], 1.0).iter().find(|s| s.id == 0x28).unwrap().stored, 1.0);
     }
 
-    /// `GetRaceGenderIndex` (0x007FDCA0): a dwarf (racial type 1) is 2, an elf (2) 4, any other racial type the human's 0,
-    /// plus one for a gender not 1: only gender 1 is male, 0, 2 and any other gender add the female's one.
-    /// `GetHeroRaceGenderIndex` (0x007FDCF0) is it of the paperdoll's hero (+0x58): the six heroes' indices, human 0 and 1,
-    /// dwarf 2 and 3, elf 4 and 5, male before female.
+    /// `GetRaceGenderIndex` (0x007FDCA0): a dwarf (racial type 1) is 2, an elf (2) 4, any other racial type the human's
+    /// 0, plus one for a gender not 1: only gender 1 is male, 0, 2 and any other gender add the female's one.
+    /// `GetHeroRaceGenderIndex` (0x007FDCF0) is it of the paperdoll's hero (+0x58): the six heroes' indices, human 0
+    /// and 1, dwarf 2 and 3, elf 4 and 5, male before female.
     #[test]
     fn race_gender_index_by_racial_type_and_gender() {
         for (race, gender, index) in [(3, 1, 0), (3, 2, 1), (1, 1, 2), (1, 2, 3), (2, 1, 4), (2, 2, 5)] {
@@ -2850,9 +2874,9 @@ mod tests {
         (&[0x21], (0.4, 0.3)),
     ];
 
-    /// 0x007FDD00 stores 1 into both scales first (0x007FDD07, 0x007FDD0E): an id a table does not list, an id past 0x21
-    /// (the `JA` at each switch) and an index past 5 (0x007FDD18) leave 1 and 1. The elf man falls to the elf woman's
-    /// switch, so his own unlisted ids are tested in `get_morph_slider_scales_elf_man`.
+    /// 0x007FDD00 stores 1 into both scales first (0x007FDD07, 0x007FDD0E): an id a table does not list, an id past
+    /// 0x21 (the `JA` at each switch) and an index past 5 (0x007FDD18) leave 1 and 1. The elf man falls to the elf
+    /// woman's switch, so his own unlisted ids are tested in `get_morph_slider_scales_elf_man`.
     #[test]
     fn get_morph_slider_scales_default_one_and_one() {
         for (rg, table) in [(0, MAN), (1, WOMAN), (2, DWARF), (3, DWARF_WOMAN), (5, ELF_WOMAN)] {
@@ -2872,9 +2896,9 @@ mod tests {
         }
     }
 
-    /// The race and gender switches of 0x007FDD00 (index 0 human man, 1 human woman, 2 dwarf man, 3 dwarf woman, 4 elf man,
-    /// 5 elf woman). The dwarf man's has six groups, the rest 1 and 1; the elf man's unlisted ids up to 0x21 fall to the elf
-    /// woman's switch, and one neither lists keeps 1 and 1.
+    /// The race and gender switches of 0x007FDD00 (index 0 human man, 1 human woman, 2 dwarf man, 3 dwarf woman, 4 elf
+    /// man, 5 elf woman). The dwarf man's has six groups, the rest 1 and 1; the elf man's unlisted ids up to 0x21 fall
+    /// to the elf woman's switch, and one neither lists keeps 1 and 1.
     #[test]
     fn get_morph_slider_scales_by_race_and_gender() {
         for (rg, table) in [
@@ -2896,9 +2920,10 @@ mod tests {
         assert_eq!(scales(4, 0x1E), (1.0, 1.0));
     }
 
-    /// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi, the
-    /// hero's own race and gender's (0x007FDD00): the ends of the human man's 6 are -0.5 and 0.3, the dwarf man's -0.3 and
-    /// 0.3; the elf man's 0x17 takes the elf woman's 0.5 top; `SliderValueFromWeight` (0x007FE9E0) shows them as -1 and 1.
+    /// `SliderWeightFromValue` (0x007FEBB0) scales a signed slider's negative half by lo and its positive half by hi,
+    /// the hero's own race and gender's (0x007FDD00): the ends of the human man's 6 are -0.5 and 0.3, the dwarf man's
+    /// -0.3 and 0.3; the elf man's 0x17 takes the elf woman's 0.5 top; `SliderValueFromWeight` (0x007FE9E0) shows them
+    /// as -1 and 1.
     #[test]
     fn get_morph_slider_scales_ends_of_the_weights() {
         for (rg, id, lo, hi) in [
@@ -2914,8 +2939,8 @@ mod tests {
         }
     }
 
-    /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed, the
-    /// inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
+    /// A morph slider's value made a weight and shown again is the value (0x007FEBB0 and 0x007FE9E0), for the signed,
+    /// the inverted and the unsigned ones; a preset's pair reads back as its positive target less its negative.
     #[test]
     fn weights_and_values() {
         for rg in 0..6u8 {
@@ -3027,8 +3052,8 @@ mod tests {
                 "{case}: rg {rg} id {id:#x} weight {w}: {got}, want {want}"
             );
         }
-        // Signed, from -0.001 to 0.001 both ends taken (0x007FEA12, 0x007FEA69): 0, or 1 for the inverted Cheek Shallow /
-        // Full (0xD).
+        // Signed, from -0.001 to 0.001 both ends taken (0x007FEA12, 0x007FEA69): 0, or 1 for the inverted Cheek Shallow
+        // / Full (0xD).
         for w in [-0.001f32, -0.0005, 0.0, 0.0005, 0.001] {
             assert_eq!(shown(0, 6, w), 0.0, "w {w}");
             assert_eq!(shown(1, 0xD, w), 1.0, "w {w}");
@@ -3097,8 +3122,8 @@ mod tests {
         }
     }
 
-    /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table at
-    /// 0x007FE61A), none for an index past 5 (0x007FE633).
+    /// `GetNoseShapeCount` (0x007FE610): 6, 4, 6, 6, 5, 6 shapes for the race and gender indexes 0 to 5 (the jump table
+    /// at 0x007FE61A), none for an index past 5 (0x007FE633).
     #[test]
     fn get_nose_shape_count_by_race_and_gender() {
         let counts: Vec<usize> = (0..=7).map(get_nose_shape_count).collect();
@@ -3106,8 +3131,8 @@ mod tests {
         assert_eq!(get_nose_shape_count(0xFF), 0);
     }
 
-    /// `BuildSliderEntries` (0x0080ADA0, at 0x0080B6BF) makes the count the Nose slider's (0x1E) top, from 0: a human man's
-    /// runs to 6, a human woman's to 4, a dwarf's to 6, an elf man's to 5, an elf woman's to 6.
+    /// `BuildSliderEntries` (0x0080ADA0, at 0x0080B6BF) makes the count the Nose slider's (0x1E) top, from 0: a human
+    /// man's runs to 6, a human woman's to 4, a dwarf's to 6, an elf man's to 5, an elf woman's to 6.
     #[test]
     fn get_nose_shape_count_tops_the_nose_slider() {
         let c = config();
@@ -3128,8 +3153,9 @@ mod tests {
         }
     }
 
-    /// `ReadSlidersFromRecipe` (0x00805F20) and `ApplySliderValues` (0x00808510) walk as many of a race and gender's nose
-    /// shapes (0x007FE650) as 0x007FE610 counts: each list holds that many, and the last of them reads back as the count.
+    /// `ReadSlidersFromRecipe` (0x00805F20) and `ApplySliderValues` (0x00808510) walk as many of a race and gender's
+    /// nose shapes (0x007FE650) as 0x007FE610 counts: each list holds that many, and the last of them reads back as the
+    /// count.
     #[test]
     fn get_nose_shape_count_bounds_the_nose_shapes() {
         for (index, shapes) in NOSE_SHAPES.iter().enumerate() {
@@ -3155,8 +3181,8 @@ mod tests {
         assert_eq!(first(2, 2), ("UH_CEF_03a_0", 0.6));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00805F20) reads the nose back as the first of 0x007FE650's shapes whose target weighs, so
-    /// the dwarf woman's fifth shape, which names the fourth's target again, reads back as the fourth (4).
+    /// `ReadSlidersFromRecipe` (0x00805F20) reads the nose back as the first of 0x007FE650's shapes whose target
+    /// weighs, so the dwarf woman's fifth shape, which names the fourth's target again, reads back as the fourth (4).
     #[test]
     fn get_nose_shape_target_dwarf_woman_twice_named_reads_back_first() {
         let (name, w) = NOSE_SHAPES[3][4];
@@ -3180,9 +3206,9 @@ mod tests {
         }
     }
 
-    /// `ReadSlidersFromRecipe` (0x00805F20) reads the Eye Shape slider (0xA) back as the first of the hero's own four face
-    /// targets weighing more than 0.001, counted from 1, 0 for none; the lashes and another race and gender's targets count
-    /// for nothing.
+    /// `ReadSlidersFromRecipe` (0x00805F20) reads the Eye Shape slider (0xA) back as the first of the hero's own four
+    /// face targets weighing more than 0.001, counted from 1, 0 for none; the lashes and another race and gender's
+    /// targets count for nothing.
     #[test]
     fn get_eye_shape_targets_read_back() {
         let eye = |rg: u8, models: &[(&str, f32)]| {
@@ -3202,8 +3228,8 @@ mod tests {
         assert_eq!(eye(3, &[("UHM_CDF_05a_0", 0.7)]), Some(4.0));
     }
 
-    /// The tattoo list is the hero's own (0x00804390): a human 9 entries, a Dalish elf 17, a city elf 9, a Circle dwarf only
-    /// the config's.
+    /// The tattoo list is the hero's own (0x00804390): a human 9 entries, a Dalish elf 17, a city elf 9, a Circle dwarf
+    /// only the config's.
     #[test]
     fn the_tattoo_list_follows_race_and_background() {
         let config: Vec<String> = ["a", "b"].iter().map(|s| (*s).to_owned()).collect();
@@ -3244,8 +3270,8 @@ mod tests {
         assert!(!default_tattoo(2, 2) && !default_tattoo(3, 1));
     }
 
-    /// 0x0080AA9A to 0x0080AAE6: the tattoo is given only for background 1 with racial type 2, or background 2 with racial
-    /// type 1; every other race and background, the human's included, goes on to 0x0080AB03 with none.
+    /// 0x0080AA9A to 0x0080AAE6: the tattoo is given only for background 1 with racial type 2, or background 2 with
+    /// racial type 1; every other race and background, the human's included, goes on to 0x0080AB03 with none.
     #[test]
     fn load_head_preset_file_race_rule_takes_only_the_two_pairings() {
         for race in [0, RACIAL_DWARF, RACIAL_ELF, RACIAL_HUMAN, 4, -1] {
@@ -3261,8 +3287,8 @@ mod tests {
     }
 
     /// The race rule's `SetTattoo(1.0)` (0x0080AAF7) comes after the list is rebuilt for the hero (`BuildTattooList`
-    /// 0x0080AA8F), so it wears entry 1 of the hero's own list: the Dalish elf's ED1 at component 2, the dwarf commoner's
-    /// PMT_001 at component 3, whatever the config's tattoos.
+    /// 0x0080AA8F), so it wears entry 1 of the hero's own list: the Dalish elf's ED1 at component 2, the dwarf
+    /// commoner's PMT_001 at component 3, whatever the config's tattoos.
     #[test]
     fn load_head_preset_file_race_rule_wears_entry_one_of_the_rebuilt_list() {
         for (race, background, mask, component) in [
@@ -3304,9 +3330,9 @@ mod tests {
         vec!["a".to_owned(), "b".to_owned()]
     }
 
-    /// `BuildTattooList` 0x00804390 rebuilds the list from none (0x008043C2, 0x008043E4): whatever the hero, entry 0 is the
-    /// empty mask, component 0, and only one such leads. The marks follow by race and background; each row's case is the
-    /// rule, with the exe's addresses, and lists the (race, background) pairs it holds for.
+    /// `BuildTattooList` 0x00804390 rebuilds the list from none (0x008043C2, 0x008043E4): whatever the hero, entry 0 is
+    /// the empty mask, component 0, and only one such leads. The marks follow by race and background; each row's case
+    /// is the rule, with the exe's addresses, and lists the (race, background) pairs it holds for.
     #[test]
     fn build_tattoo_list_by_race_and_background() {
         let none = || vec![("", 0)];
@@ -3390,8 +3416,8 @@ mod tests {
         assert_eq!(pairs(&tattoo_list(1, 4, &[])), [("", 0)]);
     }
 
-    /// A tattoo entry holds its own copy of the mask it is built with (0x007FEC70: wstring_copy into +0x00, 0x007FECB3):
-    /// the config's list dropped after the build leaves the entries' masks as they were.
+    /// A tattoo entry holds its own copy of the mask it is built with (0x007FEC70: wstring_copy into +0x00,
+    /// 0x007FECB3): the config's list dropped after the build leaves the entries' masks as they were.
     #[test]
     fn a_tattoo_entry_keeps_its_own_copy_of_the_mask() {
         let mut config = vec!["mask_a".to_owned(), "mask_b".to_owned()];
@@ -3438,8 +3464,8 @@ mod tests {
         assert_eq!(load_head_preset_by_name(Some(&[])), None);
     }
 
-    /// 0x0080AB80: a file no longer than its header (CMP ESI,0x1C; JBE 0x0080ABEE) loads nothing, headed GFF V4.0 or not;
-    /// one byte more passes.
+    /// 0x0080AB80: a file no longer than its header (CMP ESI,0x1C; JBE 0x0080ABEE) loads nothing, headed GFF V4.0 or
+    /// not; one byte more passes.
     #[test]
     fn load_head_preset_by_name_needs_more_than_the_header() {
         assert_eq!(HEAD_PRESET_HEADER_SIZE, 0x1C);
@@ -3472,8 +3498,8 @@ mod tests {
         assert_eq!(load_head_preset_by_name(Some(&data)), None);
     }
 
-    /// 0x0080AB80: a file that passes is loaded as it is (its root struct to LoadHeadPresetFile, 0x0080AC1B); nothing past
-    /// the first eight bytes is looked at, the platform and file type included.
+    /// 0x0080AB80: a file that passes is loaded as it is (its root struct to LoadHeadPresetFile, 0x0080AC1B); nothing
+    /// past the first eight bytes is looked at, the platform and file type included.
     #[test]
     fn load_head_preset_by_name_loads_any_gff_v4_0_file_past_the_header() {
         let mut data = gff(0x30, 0xAB);
@@ -3488,8 +3514,8 @@ mod tests {
         ["p0", "p1", "p2"].iter().map(|s| (*s).to_owned()).collect()
     }
 
-    /// `LoadHeadPreset` 0x0080AC50 picks the entry named by the value's whole part; each row's case is the rule, with the
-    /// exe's addresses.
+    /// `LoadHeadPreset` 0x0080AC50 picks the entry named by the value's whole part; each row's case is the rule, with
+    /// the exe's addresses.
     #[test]
     fn load_head_preset_picks_the_entry_by_the_values_whole_part() {
         let h = heads();
@@ -3591,8 +3617,8 @@ mod tests {
             .collect()
     }
 
-    /// 0x007C130E: the build's setters with a beard put 0 into each of the thirteen mouth, cheek, chin and jaw sliders (the
-    /// weight of 0 kept, 0 shown, the movie's value let go) and into no other.
+    /// 0x007C130E: the build's setters with a beard put 0 into each of the thirteen mouth, cheek, chin and jaw sliders
+    /// (the weight of 0 kept, 0 shown, the movie's value let go) and into no other.
     #[test]
     fn command_create_morph_execute_beard_zeroes_the_thirteen_sliders() {
         let rg = 0;
@@ -3611,9 +3637,9 @@ mod tests {
         }
     }
 
-    /// 0x007C12F5, 0x007C1316 and 0x00802BF7: the building byte keeps the build's own setters from queueing another head,
-    /// so the head stands made from the sliders as the build left them: no zeroed slider is in the list, and the moved
-    /// sliders read again are that list.
+    /// 0x007C12F5, 0x007C1316 and 0x00802BF7: the building byte keeps the build's own setters from queueing another
+    /// head, so the head stands made from the sliders as the build left them: no zeroed slider is in the list, and the
+    /// moved sliders read again are that list.
     #[test]
     fn command_create_morph_execute_beard_setters_ask_for_no_other_head() {
         let mut sliders = build_sliders();
@@ -3625,8 +3651,8 @@ mod tests {
         assert_eq!(moved(&sliders, &written), made);
     }
 
-    /// 0x007C130E: with no beard the build's setters are not called: no slider and no written value changes, and the head
-    /// stands made from the moved sliders as they were.
+    /// 0x007C130E: with no beard the build's setters are not called: no slider and no written value changes, and the
+    /// head stands made from the moved sliders as they were.
     #[test]
     fn command_create_morph_execute_without_a_beard_changes_nothing() {
         let mut sliders = build_sliders();
@@ -3742,8 +3768,8 @@ mod tests {
         assert_eq!(*asked.borrow(), BEARDLESS.map(String::from).to_vec());
     }
 
-    /// The table at 0x00809A81: mesh 1 for the two UEM_ targets, 2 for the two ULM_, 0 for the rest; the target set to 0
-    /// with keep false gives its weight back to that base.
+    /// The table at 0x00809A81: mesh 1 for the two UEM_ targets, 2 for the two ULM_, 0 for the rest; the target set to
+    /// 0 with keep false gives its weight back to that base.
     #[test]
     fn build_morph_recipe_takes_targets_out_through_their_meshs_base() {
         let models: Vec<(&'static str, f32)> = BEARDLESS.iter().map(|n| (*n, 0.5)).collect();
@@ -3858,8 +3884,9 @@ mod tests {
         assert_eq!(edits[0], Edit::Part(BEARD_PART, String::new()));
     }
 
-    /// `QueueMorphUpdate` (0x00802BF0, 0x00802C1E on): once a head is built (the create command started, +4), a setter asks
-    /// for a new one. The head stands made from [`moved`]'s list, and a slider moved after it makes that list differ.
+    /// `QueueMorphUpdate` (0x00802BF0, 0x00802C1E on): once a head is built (the create command started, +4), a setter
+    /// asks for a new one. The head stands made from [`moved`]'s list, and a slider moved after it makes that list
+    /// differ.
     #[test]
     fn queue_morph_update_a_move_after_the_build_asks_for_a_new_head() {
         let sliders = vec![built_slider(0), built_slider(4)];
@@ -3872,9 +3899,9 @@ mod tests {
         assert_eq!(now, vec![(4, -0.2)]);
     }
 
-    /// `QueueMorphUpdate` (0x00802BF0): while a create command for the same hero waits unstarted, a setter queues nothing
-    /// (0x00802C18), so several moves give one head, made from where all the sliders stand when it is built: [`moved`]
-    /// reads each slider's last value, once.
+    /// `QueueMorphUpdate` (0x00802BF0): while a create command for the same hero waits unstarted, a setter queues
+    /// nothing (0x00802C18), so several moves give one head, made from where all the sliders stand when it is built:
+    /// [`moved`] reads each slider's last value, once.
     #[test]
     fn queue_morph_update_folds_moves_before_the_build_into_one_head() {
         let sliders = vec![built_slider(0), built_slider(4)];
@@ -3885,8 +3912,8 @@ mod tests {
         assert_eq!(moved(&sliders, &written), vec![(0, -0.4), (4, 0.3)]);
     }
 
-    /// A config for the read-back: each list's entries named by a prefix and their place, the hairs `h_a`, `h_b`, `h_a`,
-    /// `h_a` of cuts 0, 0, 2, 3, and the tattoos `t` twice.
+    /// A config for the read-back: each list's entries named by a prefix and their place, the hairs `h_a`, `h_b`,
+    /// `h_a`, `h_a` of cuts 0, 0, 2, 3, and the tattoos `t` twice.
     fn recipe_config() -> Config {
         let names = |p: &str, n: usize| (0..n).map(|i| format!("{p}{i}")).collect::<Vec<_>>();
         let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -3947,10 +3974,10 @@ mod tests {
         vec![(name.to_owned(), v.to_vec())]
     }
 
-    /// `ReadSlidersFromRecipe` (0x00805F20, 0x00805F6F on): a pair slider reads back as its positive target's weight less
-    /// its negative one's, the targets found without case (`FindMorphTarget` 0x007FF570), an absent one 0; Cheek Shallow /
-    /// Full (0xD) has only its positive target, and so does Cheek Width (0xF) (0x00806574, 0x00806621): their one target's
-    /// weight, nothing taken from it.
+    /// `ReadSlidersFromRecipe` (0x00805F20, 0x00805F6F on): a pair slider reads back as its positive target's weight
+    /// less its negative one's, the targets found without case (`FindMorphTarget` 0x007FF570), an absent one 0; Cheek
+    /// Shallow / Full (0xD) has only its positive target, and so does Cheek Width (0xF) (0x00806574, 0x00806621): their
+    /// one target's weight, nothing taken from it.
     #[test]
     fn read_sliders_from_recipe_pairs() {
         let models = vec![
@@ -4034,8 +4061,8 @@ mod tests {
         assert_eq!(out.iter().find(|s| s.id == 0x2D).map(|s| s.stored), Some(1.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00807500, 0x00807639, `GetHeroRaceGenderIndex` 0x007FDCF0): the hairs, cuts and beards
-    /// read are the hero's race and gender's own lists.
+    /// `ReadSlidersFromRecipe` (0x00807500, 0x00807639, `GetHeroRaceGenderIndex` 0x007FDCF0): the hairs, cuts and
+    /// beards read are the hero's race and gender's own lists.
     #[test]
     fn read_sliders_from_recipe_reads_the_heros_race_and_gender() {
         let strings = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -4080,8 +4107,9 @@ mod tests {
     }
 
     /// `ReadSlidersFromRecipe` (0x00806CE4): the nose shape is 1 + the first of the race and gender's shapes whose face
-    /// target weighs more than 0.001, 0 for none; 0.001 itself is not more. It walks as many shapes as `GetNoseShapeCount`
-    /// (0x00806CB0, 0x00806CF6) gives the race and gender: an elf man's fifth is read, a woman's list stops at four.
+    /// target weighs more than 0.001, 0 for none; 0.001 itself is not more. It walks as many shapes as
+    /// `GetNoseShapeCount` (0x00806CB0, 0x00806CF6) gives the race and gender: an elf man's fifth is read, a woman's
+    /// list stops at four.
     #[test]
     fn read_sliders_from_recipe_nose_shape() {
         let nose = |rg: u8, models: &[(&str, f32)]| {
@@ -4099,8 +4127,8 @@ mod tests {
         assert_eq!(nose(1, &[("UH_CHM_01a_0", 0.5)]), Some(0.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00805F20): each colour is its tint's place in its list (`GetListIndex` 0x007FFB70), the
-    /// blush's (tint 5) in `skin_colors` (config +0x1A0, 0x0080785C) as the skin's; a tint not in the list reads 0.
+    /// `ReadSlidersFromRecipe` (0x00805F20): each colour is its tint's place in its list (`GetListIndex` 0x007FFB70),
+    /// the blush's (tint 5) in `skin_colors` (config +0x1A0, 0x0080785C) as the skin's; a tint not in the list reads 0.
     #[test]
     fn read_sliders_from_recipe_colours() {
         let tints: Vec<String> = ["s2", "l3", "y4", "hc1", "m5", "s4", "tc2", "", "", "", "bs6"]
@@ -4130,8 +4158,8 @@ mod tests {
         assert_eq!(read_recipe(3, 2, 5, &head)(0x2E), Some(0.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00807785, 0x00807647): the skin is FaceM1's `mml_tDiffuse` texture's place in `skins`, 0
-    /// with no such texture; the beard is part 3's place in the hero's `beards`.
+    /// `ReadSlidersFromRecipe` (0x00807785, 0x00807647): the skin is FaceM1's `mml_tDiffuse` texture's place in
+    /// `skins`, 0 with no such texture; the beard is part 3's place in the hero's `beards`.
     #[test]
     fn read_sliders_from_recipe_skin_and_beard() {
         let textures = vec![("mml_tDiffuse".to_owned(), "k2".to_owned())];
@@ -4147,10 +4175,10 @@ mod tests {
         assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x2C), Some(0.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x008074C7 to 0x00807633): the hair is the first of the hero's hairs whose name is part 2
-    /// and whose cut is 1 + the first of HairM1's `g_vFacialHairWeights` components 4 to 7 above 0 (0 for none); 0 where
-    /// none is both (0x00807539 to 0x00807639): a hair named in the list but of another cut, or not named at all, reads 0,
-    /// the value the editor's reset left.
+    /// `ReadSlidersFromRecipe` (0x008074C7 to 0x00807633): the hair is the first of the hero's hairs whose name is part
+    /// 2 and whose cut is 1 + the first of HairM1's `g_vFacialHairWeights` components 4 to 7 above 0 (0 for none); 0
+    /// where none is both (0x00807539 to 0x00807639): a hair named in the list but of another cut, or not named at all,
+    /// reads 0, the value the editor's reset left.
     #[test]
     fn read_sliders_from_recipe_hair_takes_its_cut() {
         let hair = |name: &str, weights: &[[f32; 4]]| {
@@ -4192,8 +4220,8 @@ mod tests {
         }
     }
 
-    /// `ReadSlidersFromRecipe` (0x008071F4 to 0x008072C0): the eyebrows are the first of FaceM1's `g_vFacialHairWeights`
-    /// components 0 to 3 above [`RECIPE_COMPONENT_SET`], [`NO_EYEBROWS`] for none.
+    /// `ReadSlidersFromRecipe` (0x008071F4 to 0x008072C0): the eyebrows are the first of FaceM1's
+    /// `g_vFacialHairWeights` components 0 to 3 above [`RECIPE_COMPONENT_SET`], [`NO_EYEBROWS`] for none.
     #[test]
     fn read_sliders_from_recipe_eyebrows() {
         let brows = |w: [f32; 4]| {
@@ -4210,8 +4238,8 @@ mod tests {
         assert_eq!(read_recipe(3, 1, 5, &PresetHead::default())(0x25), Some(NO_EYEBROWS));
     }
 
-    /// `ReadSlidersFromRecipe` (0x008072D0 to 0x008073B0): the stubble is FaceM1's `g_vFacialHairWeights` components 4 to 7
-    /// above [`RECIPE_COMPONENT_SET`] as bits 0 to 3.
+    /// `ReadSlidersFromRecipe` (0x008072D0 to 0x008073B0): the stubble is FaceM1's `g_vFacialHairWeights` components 4
+    /// to 7 above [`RECIPE_COMPONENT_SET`] as bits 0 to 3.
     #[test]
     fn read_sliders_from_recipe_stubble_bits() {
         let face = vectors(
@@ -4225,8 +4253,8 @@ mod tests {
         assert_eq!(read_recipe(3, 1, 5, &head)(0x26), Some(5.0));
     }
 
-    /// `ReadSlidersFromRecipe` (0x00806ED3 to 0x008070B4): with an `mml_tTattooMask` texture the tattoo is the last entry
-    /// of the hero's list with that mask and the first of `mml_vTattooParameters`' components 0 to 3 above
+    /// `ReadSlidersFromRecipe` (0x00806ED3 to 0x008070B4): with an `mml_tTattooMask` texture the tattoo is the last
+    /// entry of the hero's list with that mask and the first of `mml_vTattooParameters`' components 0 to 3 above
     /// [`RECIPE_COMPONENT_SET`] (0 for none); with no texture, 0. A dwarf of background 4 takes the config's `t` twice.
     #[test]
     fn read_sliders_from_recipe_tattoo() {

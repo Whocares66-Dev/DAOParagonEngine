@@ -9,7 +9,8 @@
 //! 2. an attribute on its path tells it (`OnNotified` 0x005C7550): it is dirty. The walk observes every attribute it
 //!    passes (0x005C7AC0 observes the Observable of each one up to the first missing): the list or the pointer on the
 //!    way (the selected character re-pointed, a list built again) tells it as the value's own does, and the walk taken
-//!    again goes the new way. A step that was missing tells it when it comes (a root filed later, 0x005C6C80, 0x005C6650);
+//!    again goes the new way. A step that was missing tells it when it comes (a root filed later, 0x005C6C80,
+//!    0x005C6650);
 //! 3. once a frame (`TokenStringObserver::UpdateAll` 0x005C6430 from `CClientExoApp::FrameUpdate` 0x005D7560) a dirty
 //!    observer is told the value as it is then (`Update` 0x005C7CF0), once however many notices came; one with a delay
 //!    waits until it has been dirty that long, the time counted only on the frames it is dirty.
@@ -21,8 +22,8 @@
 
 use super::attribute::Notices;
 
-/// What a path's walk reaches: the notices of the lists and pointers it passes, in order, and the text of the value at its
-/// end (none where the path does not resolve).
+/// What a path's walk reaches: the notices of the lists and pointers it passes, in order, and the text of the value at
+/// its end (none where the path does not resolve).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Walk {
     pub trail: Vec<Notices>,
@@ -91,16 +92,17 @@ impl TokenObserver {
         self.state = State::Unread;
     }
 
-    /// `AddTokenObserverWithID` (0x0051A4A0) on an id held: the new path taken (0x0051A59D), then refreshed (0x0051A5A4).
+    /// `AddTokenObserverWithID` (0x0051A4A0) on an id held: the new path taken (0x0051A59D), then refreshed
+    /// (0x0051A5A4).
     pub fn retarget(&mut self, path: impl Into<String>) {
         self.path = path.into();
         self.refresh();
     }
 
     /// The observer's look at its path this frame, `dt` the frame's seconds: answers whether it is told, the value then
-    /// [`Self::told`]. Unread, it is told at once (`Resolve` 0x005C7AC0). Otherwise a walk that differs from the last is a
-    /// notice (`OnNotified` 0x005C7550); a dirty observer then waits out its delay (`Update` 0x005C7CF0: the time added
-    /// while the delay is above it, then zeroed) and is told the walk as it is now.
+    /// [`Self::told`]. Unread, it is told at once (`Resolve` 0x005C7AC0). Otherwise a walk that differs from the last
+    /// is a notice (`OnNotified` 0x005C7550); a dirty observer then waits out its delay (`Update` 0x005C7CF0: the time
+    /// added while the delay is above it, then zeroed) and is told the walk as it is now.
     pub fn update(&mut self, walk: Walk, dt: f32) -> bool {
         match self.state {
             State::Unread => return self.tell(walk),

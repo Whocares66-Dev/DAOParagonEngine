@@ -1,5 +1,6 @@
-//! The tutorial control as the movie reads it (`Tutorials.*`): the entries with their strings resolved, a path below them and the
-//! list's size. Moved from the app's ui/tutorials.rs (#392); the control itself is [`crate::gui::tutorials`].
+//! The tutorial control as the movie reads it (`Tutorials.*`): the entries with their strings resolved, a path below
+//! them and the list's size. Moved from the app's ui/tutorials.rs (#392); the control itself is
+//! [`crate::gui::tutorials`].
 
 /// A tutorial as the movie reads it: its strings resolved.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -18,9 +19,9 @@ pub struct View {
     pub training_step: i32,
 }
 
-/// A path below `Tutorials`: the three members `TutorialControl::TutorialControl` (0x006939E0) files in its token by name
-/// (slots 0xC and 0x14 of the node at +0x1C), `TutorialList` (+0x58, 0x00693AD5), `Enabled` (+0x74, 0x00693B36) and
-/// `TrainingStep` (+0x8C, 0x00693B95), and the list's `TutorialList.<i>.<field>`.
+/// A path below `Tutorials`: the three members `TutorialControl::TutorialControl` (0x006939E0) files in its token by
+/// name (slots 0xC and 0x14 of the node at +0x1C), `TutorialList` (+0x58, 0x00693AD5), `Enabled` (+0x74, 0x00693B36)
+/// and `TrainingStep` (+0x8C, 0x00693B95), and the list's `TutorialList.<i>.<field>`.
 pub fn get(view: &View, rest: &[&str]) -> Option<String> {
     match rest {
         ["Enabled"] => Some(u8::from(view.enabled).to_string()),

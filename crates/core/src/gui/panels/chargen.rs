@@ -39,9 +39,9 @@ impl Tree {
 
     /// A path below the creature being made, under either of its names (`CharGenCreature`, or the screen's
     /// `GUI.SelectedChar` while creation is up); none outside creation, or before its creature is read for a path
-    /// beyond its ID. Its race, class (property 27) and background (property 37), which the movie asks for the background
-    /// defaults' row (CreatureUtils.BackgroundDefaultsIndex), are the creature's own as the scripts left them: the select
-    /// handlers keep no choice (0x00736760 to 0x00736C80 only raise the events).
+    /// beyond its ID. Its race, class (property 27) and background (property 37), which the movie asks for the
+    /// background defaults' row (CreatureUtils.BackgroundDefaultsIndex), are the creature's own as the scripts left
+    /// them: the select handlers keep no choice (0x00736760 to 0x00736C80 only raise the events).
     pub(crate) fn creation_creature_path(&self, path: &str) -> Option<Option<String>> {
         if self.front_end != IN_CREATION {
             return None;
@@ -49,9 +49,10 @@ impl Tree {
         let tail = path
             .strip_prefix("CharGenCreature.")
             .or_else(|| path.strip_prefix("GUI.SelectedChar."))?;
-        // The ID every page's message carries (CharGen.as observes `CharGenCreature.ID` for CharGen.CreatureID; the game
-        // answers the hero's, 130 in a new game, read through Eluvian), so FindAbilityChains and the assignments name the
-        // hero. It is there before the hero's first reading (the movie's CharGen.StartScene observes it on its first frame).
+        // The ID every page's message carries (CharGen.as observes `CharGenCreature.ID` for CharGen.CreatureID; the
+        // game answers the hero's, 130 in a new game, read through Eluvian), so FindAbilityChains and the assignments
+        // name the hero. It is there before the hero's first reading (the movie's CharGen.StartScene observes it on its
+        // first frame).
         if tail == "ID" {
             return Some(Some(self.hero.to_string()));
         }
@@ -77,8 +78,8 @@ impl Tree {
     pub(crate) fn chargen_scene_path(&self, rest: &[&str]) -> Option<String> {
         match rest {
             ["ImportEnabled"] => Some(u8::from(self.chargen_import).to_string()),
-            // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by the
-            // constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
+            // GUICharGen's CharCreatorRunning (the bool attribute at +0xD8, registered at 0x0073B67F): made false by
+            // the constructor (0x0073B50B) and written by nothing else: GUICharGen's own code reaches +0xD8 only in its
             // constructors and destructor, and no function but that constructor and DebugOptions' (0x006F8A80, its
             // `CharCreatorCharGen` option, 0x006F9304) names the token, so false in the game, as the running game
             // answers in a new game. The movie then offers Quick Play and Play, which ask the difficulty and end
@@ -97,9 +98,10 @@ impl Tree {
             // Whether the head has a tattoo (the dwarf commoner's prompt, AppearanceSoundSetScene.as:540): the token
             // SetTattoo (0x008039B0) writes, `value != 0` (RegisterTokens 0x007BD030 gives it the paperdoll's +0x154);
             // here the Tattoo slider's value as the movie left it, which is what the setter was given. The engine's
-            // value is the last call's, and the editor's reset (0x00808040) does not clear it. The origin's first tattoo
-            // (the Dalish elf's, the dwarf commoner's: `SetTattoo(1.0)` at 0x0080AAF7, entry 1 of the list at +0x2C4,
-            // 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head wears.
+            // value is the last call's, and the editor's reset (0x00808040) does not clear it. The origin's first
+            // tattoo (the Dalish elf's, the dwarf commoner's: `SetTattoo(1.0)` at 0x0080AAF7, entry 1 of the list at
+            // +0x2C4, 0x008039B0) is the slider's first value, the place 0x00805F20 reads back for the entry the head
+            // wears.
             ["HasTattoo"] => {
                 let at = self.appearance.sliders.iter().position(|s| s.id == TATTOO_SLIDER)?;
                 let path = format!("GUICharGen.AppearanceSliders.{at}.Value");

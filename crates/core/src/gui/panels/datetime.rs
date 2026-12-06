@@ -1,15 +1,16 @@
-//! Dates and durations as the interface writes them: the patterns and words of `DateTimeLocalization` (0x0061FBA0 to 0x006208D0)
-//! and `ApplyDateTimeFormat` (0x0061FFE0). Moved from the app's ui/datetime.rs (#392), which reads the table and the clock.
+//! Dates and durations as the interface writes them: the patterns and words of `DateTimeLocalization` (0x0061FBA0 to
+//! 0x006208D0) and `ApplyDateTimeFormat` (0x0061FFE0). Moved from the app's ui/datetime.rs (#392), which reads the
+//! table and the clock.
 
 /// The column naming each row's locale (its hash 0x2496775E pushed at 0x0061FC33).
 const TAG_COLUMN: &str = "LocalizationTag";
 /// The locale a column falls back to (the string 0x00ADFF18, pushed at 0x0061FD42).
 const FALLBACK_LOCALE: &str = "en-us";
 
-/// `DateTimeLocalization::ReadColumnForTag` (0x0061FBA0): the first of the table's `rows` whose LocalizationTag is `tag`,
-/// its `column`'s text, `cell` reading a row's column (none where the cell holds no text). None where no row has the tag,
-/// or the table is not there (no rows). A row found ends the search even when its cell is empty: the text is then empty,
-/// and the exe still returns true (0x0061FC87).
+/// `DateTimeLocalization::ReadColumnForTag` (0x0061FBA0): the first of the table's `rows` whose LocalizationTag is
+/// `tag`, its `column`'s text, `cell` reading a row's column (none where the cell holds no text). None where no row has
+/// the tag, or the table is not there (no rows). A row found ends the search even when its cell is empty: the text is
+/// then empty, and the exe still returns true (0x0061FC87).
 fn read_column_for_tag<R: Copy>(
     rows: &[R],
     cell: &impl Fn(R, &str) -> Option<String>,
@@ -71,8 +72,8 @@ impl Dates {
         self.apply_date_time_format(&self.date_time, p)
     }
 
-    /// `ApplyDateTimeFormat` (0x0061FFE0), its tokens in its order. In fr-fr the 1st of a month is "1er" (the `%der`, 0x00B046F4), and
-    /// the twelve-hour clock is 12 for hour 0, the hour up to 12, else the hour less 12.
+    /// `ApplyDateTimeFormat` (0x0061FFE0), its tokens in its order. In fr-fr the 1st of a month is "1er" (the `%der`,
+    /// 0x00B046F4), and the twelve-hour clock is 12 for hour 0, the hour up to 12, else the hour less 12.
     fn apply_date_time_format(&self, pattern: &str, p: Parts) -> String {
         let day = if p.day == 1 && self.locale.eq_ignore_ascii_case("fr-fr") {
             "1er".to_owned()
@@ -102,23 +103,25 @@ impl Dates {
 }
 
 /// `GuiFSCommand::FormatFloat` (0x0051D4B0): the movies' "<decimals> <number>". The text is cut at its first space
-/// (`find(' ', 0)`, 0x0051D514): before it the decimals, read by `String::WideToLong` (`wcstoul` base 0, 0x0051D565) and
-/// handed on as an int, after it the number; with no space `find` gives npos, so both halves are the whole text
-/// (`substr(0, npos)` and `substr(npos + 1 = 0, npos)`). The answer is `FormatNumber`'s text in a fresh string, so empty
-/// where `FormatNumber` refuses the number (0x0051D575); it goes back to the movie as a string (type 5, 0x0051D593).
+/// (`find(' ', 0)`, 0x0051D514): before it the decimals, read by `String::WideToLong` (`wcstoul` base 0, 0x0051D565)
+/// and handed on as an int, after it the number; with no space `find` gives npos, so both halves are the whole text
+/// (`substr(0, npos)` and `substr(npos + 1 = 0, npos)`). The answer is `FormatNumber`'s text in a fresh string, so
+/// empty where `FormatNumber` refuses the number (0x0051D575); it goes back to the movie as a string (type 5,
+/// 0x0051D593).
 pub fn format_float(args: &str) -> String {
     let (decimals, number) = args.split_once(' ').unwrap_or((args, args));
     format_number(crate::scripting::strings::wcstoul(decimals) as i32, number)
 }
 
-/// The movies' `FormatFloat` ("<decimals> <number>", `GuiFSCommand::FormatFloat` 0x0051D4B0 → `DateTimeLocalization::FormatNumber`
-/// 0x00620680): the number's text through Win32 `GetNumberFormatW` with `NumDigits` the decimals, the thousands grouped by 3
-/// with the locale's separator, a leading zero and a leading minus. The system rounds the decimal text half away from zero, so
-/// 44.5 at no decimals is "45" (a binary float formatted, as Rust does, ties to even: "44"). The separators are the
-/// datetimelocalization table's (162) row for the options' language; Paragon has only "en-us" (`,` and `.`), the engine's own
-/// fall-back row. Text `GetNumberFormatW` refuses (not digits with one point and an optional minus) gives an empty answer
-/// (the output left as it was). The rounding and the minus are the system's own, KERNEL32's `GetNumberFormatW` (called at
-/// 0x0062080F, with no options, so nothing drops a minus; inferred: that the minus of a result rounded to zero stays).
+/// The movies' `FormatFloat` ("<decimals> <number>", `GuiFSCommand::FormatFloat` 0x0051D4B0 →
+/// `DateTimeLocalization::FormatNumber` 0x00620680): the number's text through Win32 `GetNumberFormatW` with
+/// `NumDigits` the decimals, the thousands grouped by 3 with the locale's separator, a leading zero and a leading
+/// minus. The system rounds the decimal text half away from zero, so 44.5 at no decimals is "45" (a binary float
+/// formatted, as Rust does, ties to even: "44"). The separators are the datetimelocalization table's (162) row for the
+/// options' language; Paragon has only "en-us" (`,` and `.`), the engine's own fall-back row. Text `GetNumberFormatW`
+/// refuses (not digits with one point and an optional minus) gives an empty answer (the output left as it was). The
+/// rounding and the minus are the system's own, KERNEL32's `GetNumberFormatW` (called at 0x0062080F, with no options,
+/// so nothing drops a minus; inferred: that the minus of a result rounded to zero stays).
 fn format_number(decimals: i32, text: &str) -> String {
     let (negative, digits) = text.strip_prefix('-').map_or((false, text), |t| (true, t));
     let (whole, fraction) = digits.split_once('.').unwrap_or((digits, ""));
@@ -181,16 +184,16 @@ const MKTIME64_LAST_YEAR: i64 = 3000;
 
 /// `Online::ParseReleaseDate` (0x004AA890): a release date written "day/month/year" (`swscanf_s` with L"%d/%d/%d", each
 /// number after optional blanks and a sign, the slashes exact) made a date by `_mktime64` (a day or month out of range
-/// carried into the next, as `mktime` normalises) and written with the locale's `date_pattern` (`FormatDate` 0x006208A0,
-/// the `DateFormat` column, through `ApplyDateTimeFormat` 0x0061FFE0); none, the text kept as it is, where it fails to parse
-/// as three numbers or the date is not one `_mktime64` gives a time for (before 1970 or after 3000; inferred: the local
-/// midnight of 1970-01-01 itself, negative east of Greenwich, is taken as a time).
+/// carried into the next, as `mktime` normalises) and written with the locale's `date_pattern` (`FormatDate`
+/// 0x006208A0, the `DateFormat` column, through `ApplyDateTimeFormat` 0x0061FFE0); none, the text kept as it is, where
+/// it fails to parse as three numbers or the date is not one `_mktime64` gives a time for (before 1970 or after 3000;
+/// inferred: the local midnight of 1970-01-01 itself, negative east of Greenwich, is taken as a time).
 pub fn parse_release_date(text: &str, dates: &Dates, date_pattern: &str) -> Option<String> {
     let (day, rest) = scan_int(text)?;
     let (month, rest) = scan_int(rest.strip_prefix('/')?)?;
     let (year, _) = scan_int(rest.strip_prefix('/')?)?;
-    // `tm_mon = month - 1`, `tm_mday = day`, `tm_year = year - 1900`: the month carried into the year, then the day counted
-    // from the month's first.
+    // `tm_mon = month - 1`, `tm_mday = day`, `tm_year = year - 1900`: the month carried into the year, then the day
+    // counted from the month's first.
     let months = i64::from(month) - 1;
     let first = days_from_civil(i64::from(year) + months.div_euclid(12), months.rem_euclid(12) + 1, 1);
     let days = first + i64::from(day) - 1;
@@ -269,8 +272,8 @@ mod tests {
     }
 
     /// `ParseReleaseDate` (0x004AA890): AddIns.xml's day/month/year written with the locale's DateFormat, en-us's
-    /// "[d]/[M]/[yyyy]"; a day past the month's end carried into the next month as `mktime` does; text that is not three
-    /// numbers, or a date before 1970, kept.
+    /// "[d]/[M]/[yyyy]"; a day past the month's end carried into the next month as `mktime` does; text that is not
+    /// three numbers, or a date before 1970, kept.
     #[test]
     fn parse_release_date_0x004aa890_writes_the_date_in_the_locales_format() {
         let d = dates("en-us");
@@ -494,11 +497,11 @@ mod tests {
     }
 
     /// `FormatElapsedTime` 0x0061FDB0 over `[hh]:[mm]:[ss]`, each row's doc its rule: `ReadMetaTimePlayed` (0x006CC040)
-    /// hands the `.das.met`'s seconds played whole to it (0x006CC079), a missing field leaving 0 (0x006CC051); the dword
-    /// is the signed `int` (a top bit set is negative); a count of zero or less gives 0:00:00 (branch 0x0061FDED); a
-    /// positive one splits at 0x0061FDEF to 0x0061FE2F (seconds the count % 60, minutes (count / 60) % 60, hours
-    /// count / 3600); the hours are %d (0x0061FE47), unpadded and never wrapped at a day; minutes and seconds are %02d
-    /// (0x0061FEC3, 0x0061FF44).
+    /// hands the `.das.met`'s seconds played whole to it (0x006CC079), a missing field leaving 0 (0x006CC051); the
+    /// dword is the signed `int` (a top bit set is negative); a count of zero or less gives 0:00:00 (branch
+    /// 0x0061FDED); a positive one splits at 0x0061FDEF to 0x0061FE2F (seconds the count % 60, minutes (count / 60) %
+    /// 60, hours count / 3600); the hours are %d (0x0061FE47), unpadded and never wrapped at a day; minutes and seconds
+    /// are %02d (0x0061FEC3, 0x0061FF44).
     #[test]
     fn format_elapsed_time_0x0061fdb0_splits_the_count_in_sixties() {
         let d = dates("en-us");
@@ -559,8 +562,8 @@ mod tests {
         assert_eq!(at("it-it").format_elapsed_time(3725), "1:02:05");
     }
 
-    /// `FormatDateAndTime` 0x006208D0: the DateTimeFormat pattern, its tokens filled by `ApplyDateTimeFormat` (0x006208F2)
-    /// and its other text kept.
+    /// `FormatDateAndTime` 0x006208D0: the DateTimeFormat pattern, its tokens filled by `ApplyDateTimeFormat`
+    /// (0x006208F2) and its other text kept.
     #[test]
     fn format_date_and_time_0x006208d0_fills_the_date_time_pattern() {
         let d = Dates {
@@ -605,11 +608,11 @@ mod tests {
     }
 
     /// `FormatNumber` 0x00620680, each row's doc its reading: NumDigits is the decimals (0x006207C7), a short fraction
-    /// padded with zeros, a long one cut, no point at 0 decimals; GetNumberFormatW rounds the decimal text half away from
-    /// zero, not a binary float's ties to even; Grouping 3 (0x006207DC), the en-us thousands separator ','; LeadingZero 1
-    /// (0x006207D8), a number under one starts with 0; NegativeOrder 1 (0x006207E4), the minus straight in front;
-    /// lpDecimalSep (0x006207EC) is en-us's '.', between the whole part and the fraction; text GetNumberFormatW refuses
-    /// gives nothing (JLE at 0x00620817, 0x0062082C).
+    /// padded with zeros, a long one cut, no point at 0 decimals; GetNumberFormatW rounds the decimal text half away
+    /// from zero, not a binary float's ties to even; Grouping 3 (0x006207DC), the en-us thousands separator ',';
+    /// LeadingZero 1 (0x006207D8), a number under one starts with 0; NegativeOrder 1 (0x006207E4), the minus straight
+    /// in front; lpDecimalSep (0x006207EC) is en-us's '.', between the whole part and the fraction; text
+    /// GetNumberFormatW refuses gives nothing (JLE at 0x00620817, 0x0062082C).
     #[test]
     fn format_number_0x00620680_formats_as_get_number_format_w_does() {
         let cases = [
@@ -653,13 +656,13 @@ mod tests {
         }
     }
 
-    /// `FormatFloat` 0x0051D4B0, each row's doc its reading: it cuts at the first space, before it the decimals, all after
-    /// it the number (a second space stays in the number, which GetNumberFormatW then refuses); the decimals are read by
-    /// String::WideToLong (wcstoul base 0, 0x0051D565: blanks skipped, prefixes choose the base, junk after the digits
-    /// ignored, no digits 0), the text before the first space being empty when the text starts with one; with no space
-    /// find gives npos, and substr(0, npos) and substr(npos + 1 = 0, npos) are both the whole text (wcstoul stops at the
-    /// point); the answer is FormatNumber's output in a fresh empty string (empty for a number it refuses), going back to
-    /// the movie as text (type 5, 0x0051D593), the minus included.
+    /// `FormatFloat` 0x0051D4B0, each row's doc its reading: it cuts at the first space, before it the decimals, all
+    /// after it the number (a second space stays in the number, which GetNumberFormatW then refuses); the decimals are
+    /// read by String::WideToLong (wcstoul base 0, 0x0051D565: blanks skipped, prefixes choose the base, junk after the
+    /// digits ignored, no digits 0), the text before the first space being empty when the text starts with one; with no
+    /// space find gives npos, and substr(0, npos) and substr(npos + 1 = 0, npos) are both the whole text (wcstoul stops
+    /// at the point); the answer is FormatNumber's output in a fresh empty string (empty for a number it refuses),
+    /// going back to the movie as text (type 5, 0x0051D593), the minus included.
     #[test]
     fn format_float_0x0051d4b0_cuts_the_text_and_answers_the_formatted_number() {
         let cases = [

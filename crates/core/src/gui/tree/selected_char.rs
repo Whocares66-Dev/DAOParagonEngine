@@ -3,9 +3,9 @@
 use crate::gui::tree::Tree;
 
 impl Tree {
-    /// `SetSelectedChar` (0x0060C830): the screens' creature; `None` is the controlled one. The index follows at once, for a
-    /// movie that reads it before the tree is next made. The creature's quickbar refresh is asked of the frame's pass
-    /// ([`Self::selected_asks`]).
+    /// `SetSelectedChar` (0x0060C830): the screens' creature; `None` is the controlled one. The index follows at once,
+    /// for a movie that reads it before the tree is next made. The creature's quickbar refresh is asked of the frame's
+    /// pass ([`Self::selected_asks`]).
     pub fn set_selected_char(&mut self, creature: Option<u32>) {
         self.selected_char = creature;
         let id = creature.unwrap_or(self.last_controlled);
@@ -13,19 +13,19 @@ impl Tree {
         self.selected_asks.push(id);
     }
 
-    /// `GUI::DragonAgeGUISystem::SelectDefaultCharacter` (0x0060C890), from the GUI mode's enter (0x007188A3) and the explore
-    /// mode's (0x0070E959, the combat mode's too): the follower asked for ([`Self::gui_follower`], +0x1F4) selected and taken
-    /// (0x0060C8A4), else the controlled creature or, where it is a summon in the GUI mode, `redirect`
-    /// ([`crate::game::effects::holder::summon_redirect`], 0x0060C906).
+    /// `GUI::DragonAgeGUISystem::SelectDefaultCharacter` (0x0060C890), from the GUI mode's enter (0x007188A3) and the
+    /// explore mode's (0x0070E959, the combat mode's too): the follower asked for ([`Self::gui_follower`], +0x1F4)
+    /// selected and taken (0x0060C8A4), else the controlled creature or, where it is a summon in the GUI mode,
+    /// `redirect` ([`crate::game::effects::holder::summon_redirect`], 0x0060C906).
     pub fn select_default_character(&mut self, redirect: Option<u32>) {
         let follower = self.gui_follower.take();
         self.set_selected_char(follower.or(redirect));
     }
 
-    /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not it
-    /// moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the screens'
-    /// creature is the controlled one again and a follower the arrows or an alert picked is dropped. The `SelectedChar`
-    /// token it also sets (0x00637420) is the controlled creature, read live.
+    /// The screens' share of `CCParty::OnSelectionChanged` (0x00637220): every change of the selection, whether or not
+    /// it moves control, ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A), so the
+    /// screens' creature is the controlled one again and a follower the arrows or an alert picked is dropped. The
+    /// `SelectedChar` token it also sets (0x00637420) is the controlled creature, read live.
     pub fn on_selection_changed(&mut self, controlled: u32) {
         self.last_controlled = controlled;
         self.selected_char = None;
@@ -37,8 +37,9 @@ impl Tree {
 mod tests {
     use super::*;
 
-    /// `CCParty::OnSelectionChanged` 0x00637220 ends with `SetSelectedChar(GetControlledCreatureId())` (0x00637432-0x0063743A)
-    /// on every change: a follower the arrows picked is dropped for the controlled creature, even where control did not move.
+    /// `CCParty::OnSelectionChanged` 0x00637220 ends with `SetSelectedChar(GetControlledCreatureId())`
+    /// (0x00637432-0x0063743A) on every change: a follower the arrows picked is dropped for the controlled creature,
+    /// even where control did not move.
     #[test]
     fn on_selection_changed_0x00637220_makes_the_controlled_creature_the_screens_again() {
         let mut tree = Tree::default();
@@ -54,8 +55,9 @@ mod tests {
         assert_eq!(tree.last_controlled, 3);
     }
 
-    /// `SelectDefaultCharacter` (0x0060C890), from the explore mode's enter (0x0070E959): with no follower asked for (+0x1F4
-    /// -1) the screens' creature goes back to the controlled one (`None`), a follower the arrows left selected dropped.
+    /// `SelectDefaultCharacter` (0x0060C890), from the explore mode's enter (0x0070E959): with no follower asked for
+    /// (+0x1F4 -1) the screens' creature goes back to the controlled one (`None`), a follower the arrows left selected
+    /// dropped.
     #[test]
     fn select_default_character_0x0060c890_with_none_asked_for_selects_the_controlled_creature() {
         let mut tree = Tree::default();
@@ -65,8 +67,9 @@ mod tests {
         assert_eq!(tree.selected_char, None);
     }
 
-    /// 0x0060C89F-0x0060C8A4: a follower asked for is selected and the request taken (+0x1F4 := -1), so the next call selects
-    /// the controlled creature; the follower wins over a summon's redirect (the return at 0x0060C8AF comes first).
+    /// 0x0060C89F-0x0060C8A4: a follower asked for is selected and the request taken (+0x1F4 := -1), so the next call
+    /// selects the controlled creature; the follower wins over a summon's redirect (the return at 0x0060C8AF comes
+    /// first).
     #[test]
     fn select_default_character_0x0060c890_selects_and_takes_the_follower_asked_for() {
         let mut tree = Tree {
@@ -80,8 +83,8 @@ mod tests {
         assert_eq!(tree.selected_char, None);
     }
 
-    /// Every `SetSelectedChar` (0x0060C830) is asked of the frame's quickbar pass with the creature it was called with, in
-    /// order, a repeat too: the selected one, the controlled one for `None` (`GetControlledCreatureId`, as
+    /// Every `SetSelectedChar` (0x0060C830) is asked of the frame's quickbar pass with the creature it was called with,
+    /// in order, a repeat too: the selected one, the controlled one for `None` (`GetControlledCreatureId`, as
     /// `SelectDefaultCharacter` 0x0060C890 passes it), and the controlled one `OnSelectionChanged` passes (0x0063743A).
     #[test]
     fn set_selected_char_0x0060c830_asks_each_call_of_the_quickbar_pass() {

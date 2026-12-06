@@ -1,14 +1,16 @@
-//! The order of the inventory and store screens' item lists, as `FilteredGroupedItemView::Refresh` (0x007FB570) makes it.
+//! The order of the inventory and store screens' item lists, as `FilteredGroupedItemView::Refresh` (0x007FB570) makes
+//! it.
 //!
-//! It walks the location's items from the last to the first, so the list starts in the reverse of the location's order, and
-//! then sorts by the location's sort attribute (`ListItemLocation` +0x38, vtable slot 11 0x007CAB80; the party's backpack
-//! has the one `GUIInventory`/`GUIStore` `SetBackpackSortMessage` sets through `CCParty::SetBackpackSort` 0x00630380, any
-//! other location keeps its constructor's 0, 0x007CAAE0): 0 sorts by type (`EntryOrder` 0x007F8410, by `std::sort`), 1 by
-//! name (`EntryNameLess` 0x007F8DD0, by `std::sort`), anything else (2, newest first) leaves the reversed order.
+//! It walks the location's items from the last to the first, so the list starts in the reverse of the location's order,
+//! and then sorts by the location's sort attribute (`ListItemLocation` +0x38, vtable slot 11 0x007CAB80; the party's
+//! backpack has the one `GUIInventory`/`GUIStore` `SetBackpackSortMessage` sets through `CCParty::SetBackpackSort`
+//! 0x00630380, any other location keeps its constructor's 0, 0x007CAAE0): 0 sorts by type (`EntryOrder` 0x007F8410, by
+//! `std::sort`), 1 by name (`EntryNameLess` 0x007F8DD0, by `std::sort`), anything else (2, newest first) leaves the
+//! reversed order.
 //!
-//! `std::sort` here is MSVC 2005's, which is not stable, and `EntryOrder` answers true for two items alike, so the order of
-//! items alike is the sort's own: [`crate::msvc_sort::sort`] is that sort step for step, its heap sort past the depth
-//! allowance included (`std::_Sort` 0x007C51D0; DAOLib `AddInOrder.h` is the same, in C++).
+//! `std::sort` here is MSVC 2005's, which is not stable, and `EntryOrder` answers true for two items alike, so the
+//! order of items alike is the sort's own: [`crate::msvc_sort::sort`] is that sort step for step, its heap sort past
+//! the depth allowance included (`std::_Sort` 0x007C51D0; DAOLib `AddInOrder.h` is the same, in C++).
 
 use crate::gui::views::ItemView;
 
@@ -37,8 +39,8 @@ pub fn sorted(items: Vec<ItemView>, mode: i32) -> Vec<ItemView> {
     order.into_iter().filter_map(|at| items[at].take()).collect()
 }
 
-/// `EntryOrder::operator()` (0x007F8410): the items with an InvSubgroup (item +0x5BC) first, the lower first, those with none
-/// last; within one, the dearer (item +0x5A8) first. Two alike answer true both ways, as the exe does.
+/// `EntryOrder::operator()` (0x007F8410): the items with an InvSubgroup (item +0x5BC) first, the lower first, those
+/// with none last; within one, the dearer (item +0x5A8) first. Two alike answer true both ways, as the exe does.
 fn by_type(a: &ItemView, b: &ItemView) -> bool {
     use std::cmp::Ordering::{Equal, Greater, Less};
     match a.sub_group.cmp(&b.sub_group) {
@@ -48,7 +50,8 @@ fn by_type(a: &ItemView, b: &ItemView) -> bool {
     }
 }
 
-/// `EntryNameLess::operator()` (0x007F8DD0): the names' `std::wstring::compare`, which compares UTF-16 units as they are.
+/// `EntryNameLess::operator()` (0x007F8DD0): the names' `std::wstring::compare`, which compares UTF-16 units as they
+/// are.
 fn by_name(a: &ItemView, b: &ItemView) -> bool {
     a.name.encode_utf16().lt(b.name.encode_utf16())
 }
@@ -143,7 +146,8 @@ mod tests {
         assert_eq!(ids(&listed(items(), world.party_state().backpack_sort)), [2, 1, 3]);
     }
 
-    /// `EntryNameLess::operator()` (0x007F8DD0) over two entries' names, each row a rule: (rule, first, second, ids out).
+    /// `EntryNameLess::operator()` (0x007F8DD0) over two entries' names, each row a rule: (rule, first, second, ids
+    /// out).
     #[test]
     fn entry_name_less_0x007f8dd0_on_a_pair() {
         let cases = [
@@ -163,10 +167,10 @@ mod tests {
         }
     }
 
-    /// A list long enough to spend `std::sort`'s depth allowance (its length, three quarters of it at each split) has the
-    /// rest of a range finished by a heap sort (`std::_Sort` 0x007C51D0, `_Make_heap` and `_Sort_heap`), not the insertion
-    /// sort: 143 entries of no subgroup costing 0 or 1, whose alike entries answer true both ways (0x007F847A), so the
-    /// splits are lopsided.
+    /// A list long enough to spend `std::sort`'s depth allowance (its length, three quarters of it at each split) has
+    /// the rest of a range finished by a heap sort (`std::_Sort` 0x007C51D0, `_Make_heap` and `_Sort_heap`), not the
+    /// insertion sort: 143 entries of no subgroup costing 0 or 1, whose alike entries answer true both ways
+    /// (0x007F847A), so the splits are lopsided.
     #[test]
     fn a_list_past_the_sorts_depth_is_finished_by_a_heap_sort() {
         const COSTS: &str = concat!(

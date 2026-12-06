@@ -1,5 +1,6 @@
-//! The save and load screens' lists (issue #19, #20): a slot's file names, a save's name in the list, the original's folders' kinds and the
-//! lists' order. Moved from the app's ui/saves.rs (#392), which reads the folders and the talk table.
+//! The save and load screens' lists (issue #19, #20): a slot's file names, a save's name in the list, the original's
+//! folders' kinds and the lists' order. Moved from the app's ui/saves.rs (#392), which reads the folders and the talk
+//! table.
 
 use crate::gui::views::SaveEntry;
 use std::path::{Path, PathBuf};
@@ -20,12 +21,12 @@ pub fn kind_word(kind: i32) -> Option<u32> {
     }
 }
 
-/// A save's name in the list (the record's `Name`), as the proxy makes it (0x006CF550, its `%ls%ls%ls` at 0x006CF8BB): the
-/// kind's word ([`kind_word`]'s text, none for a manual save); with a word, ` (<slot>) - ` after it (0x00B10F74); then the save's
-/// own name (the metadata's 16808), else the area's (16800), else `fallback`. So an autosave lists as
-/// `Auto-save (2) - Redcliffe`, a manual save with no name as its area. `fallback` is the proxy's string argument, taken
-/// here for the save's `.das` file name with its extension (`GatherSaves` 0x006D0A50 gives `AddSaveFileInfo` the entry its `*.das`
-/// search found, and the last `%ls` is that entry's name).
+/// A save's name in the list (the record's `Name`), as the proxy makes it (0x006CF550, its `%ls%ls%ls` at 0x006CF8BB):
+/// the kind's word ([`kind_word`]'s text, none for a manual save); with a word, ` (<slot>) - ` after it (0x00B10F74);
+/// then the save's own name (the metadata's 16808), else the area's (16800), else `fallback`. So an autosave lists as
+/// `Auto-save (2) - Redcliffe`, a manual save with no name as its area. `fallback` is the proxy's string argument,
+/// taken here for the save's `.das` file name with its extension (`GatherSaves` 0x006D0A50 gives `AddSaveFileInfo` the
+/// entry its `*.das` search found, and the last `%ls` is that entry's name).
 pub fn list_name(word: &str, slot: i32, save_name: &str, area: &str, fallback: &str) -> String {
     let middle = if word.is_empty() {
         String::new()
@@ -55,8 +56,9 @@ pub fn quicksave_name(character: &str) -> String {
     format!("quicksave_{character}_1")
 }
 
-/// The name of a character's post-campaign save among Paragon's own saves: `postcampaign_<character>_1`, the engine's one slot
-/// `Characters\<char>\Saves\PostCampaign_1` (kind 3 of `SaveLoadProxy::HandleMessage_SaveGameMessage` 0x006D1C60 saves at slot 1).
+/// The name of a character's post-campaign save among Paragon's own saves: `postcampaign_<character>_1`, the engine's
+/// one slot `Characters\<char>\Saves\PostCampaign_1` (kind 3 of `SaveLoadProxy::HandleMessage_SaveGameMessage`
+/// 0x006D1C60 saves at slot 1).
 pub fn post_campaign_name(character: &str) -> String {
     format!("postcampaign_{character}_1")
 }
@@ -103,10 +105,10 @@ fn cleaned_or(name: &str, fallback: &str) -> String {
     if kept.is_empty() { fallback.to_owned() } else { kept }
 }
 
-/// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>` is
-/// `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`, `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the
-/// engine's folders (`SaveGame::SlotFolder` 0x00643DD0: `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib
-/// dev/SAVES.md).
+/// The slot folder of an own save by its file stem (the stems saving.rs and the save screen name them by): `slot_<n>`
+/// is `Slot_<n>`, `autosave_<character>_<n>` is `AutoSave_<n>` and `quicksave_<character>_<n>` is `QuickSave_<n>`,
+/// `postcampaign_<character>_<n>` is `PostCampaign_<n>`, the engine's folders (`SaveGame::SlotFolder` 0x00643DD0:
+/// `<characters>\<hero>\Saves\<prefix><n>`, the prefix by kind; DAOLib dev/SAVES.md).
 pub fn slot_folder_of(file: &str) -> Option<String> {
     if let Some(n) = file.strip_prefix("slot_").and_then(|n| n.parse::<u32>().ok()) {
         return Some(format!("{}{n}", slot_prefix(0)));
@@ -132,17 +134,17 @@ pub fn slot_folder_of(file: &str) -> Option<String> {
 /// 0x006D0FC5), so slots 1 to 500.
 pub const MANUAL_SLOT_END: u32 = 0x1F5;
 
-/// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves` 0x006D0A50
-/// for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage` 0x006D1C60):
-/// `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9), short of
-/// [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F), which the
-/// handler takes as a slot (`CMP EBP, 0x1F4; JA` at 0x006D1D02 is unsigned). A folder's n is what follows the prefix as
-/// `wcstol` base 0 reads it (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8, and a name
-/// with no number 0, which is in the set from the start (0x006D0B13).
+/// The next free manual slot of a character's saves folder, `names` its folders' (`SaveLoadProxy::GatherSaves`
+/// 0x006D0A50 for kind 0, into the proxy's +0x6C, which a new save's slot -1 takes, `HandleMessage_SaveGameMessage`
+/// 0x006D1C60): `Slot_<n>` for the lowest n from 1 that no `Slot_<n>` folder has (the set's `count` at 0x006D0FB9),
+/// short of [`MANUAL_SLOT_END`]; with every one taken, `Slot_0`, the 0 the caller sets before the call (0x006D120F),
+/// which the handler takes as a slot (`CMP EBP, 0x1F4; JA` at 0x006D1D02 is unsigned). A folder's n is what follows the
+/// prefix as `wcstol` base 0 reads it (`ForScript_StringToInt` at 0x006D0D53): `Slot_3 - Copy` holds 3, `Slot_010` 8,
+/// and a name with no number 0, which is in the set from the start (0x006D0B13).
 ///
-/// Left: the exe counts a folder only where the first `*.das` in it is a file that is not empty (0x006D0D1B, 0x006D0D25).
-/// Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's `write_slot` writes only
-/// to a folder that is not there, so a slot whose folder is empty must stay taken.
+/// Left: the exe counts a folder only where the first `*.das` in it is a file that is not empty (0x006D0D1B,
+/// 0x006D0D25). Every folder here counts: the engine leaves no slot folder without its `.das`, and the app's
+/// `write_slot` writes only to a folder that is not there, so a slot whose folder is empty must stay taken.
 pub fn next_slot(names: impl IntoIterator<Item = String>) -> String {
     let free = free_manual_slot(
         names
@@ -161,10 +163,11 @@ pub fn free_manual_slot(taken: impl IntoIterator<Item = i32>) -> i32 {
     (1..MANUAL_SLOT_END as i32).find(|n| !taken.contains(n)).unwrap_or(0)
 }
 
-/// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's name
-/// where `<characters>\<name>` is not there (the search at 0x00645BAD), or is there with neither a `Saves` folder (0x00645C27)
-/// nor a `*.gff` (0x00645C8D); else the name with 1, 2, ... after it (the `%ls%d` format at 0x00645CE5, the counter from 1,
-/// 0x00645B8D, added to at 0x00645CF4) is tried the same, the first that is free. `taken` is that test of a name.
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60: the hero's name cleaned ([`hero_folder`], 0x00645B15) is the folder's
+/// name where `<characters>\<name>` is not there (the search at 0x00645BAD), or is there with neither a `Saves` folder
+/// (0x00645C27) nor a `*.gff` (0x00645C8D); else the name with 1, 2, ... after it (the `%ls%d` format at 0x00645CE5,
+/// the counter from 1, 0x00645B8D, added to at 0x00645CF4) is tried the same, the first that is free. `taken` is that
+/// test of a name.
 pub fn make_new_hero_folder_name(hero_name: &str, taken: impl Fn(&str) -> bool) -> String {
     let base = hero_folder(hero_name);
     if !taken(&base) {
@@ -178,10 +181,11 @@ pub fn make_new_hero_folder_name(hero_name: &str, taken: impl Fn(&str) -> bool) 
 
 /// `SaveGame::CreateCharacterFolder` (0x00645FC0): the hero's folder named and made. `folder` is the `SaveGame`'s hero
 /// folder (+0x18), none where its length (+0x2C) is 0: only then is it named, an unused name (`new_name`:
-/// `MakeNewHeroFolderName` 0x00645A60 at 0x00645FFC, [`make_new_hero_folder_name`]), and a folder that has its name keeps
-/// it (`JNZ` at 0x00645FF5). Then `<players><folder>` is made, its parents with it (`ECFileAccess::CreateDirectory`
-/// 0x004C9010 with 1, 0x0064608F: `create_directory`, the host's), `players` the `PLAYERS` alias (0x00ADFBE8 through
-/// `Aliases::Find` 0x004CA8D0). Answers what the making answered (0x006460AC, 0x006460B5).
+/// `MakeNewHeroFolderName` 0x00645A60 at 0x00645FFC, [`make_new_hero_folder_name`]), and a folder that has its name
+/// keeps it (`JNZ` at 0x00645FF5). Then `<players><folder>` is made, its parents with it
+/// (`ECFileAccess::CreateDirectory` 0x004C9010 with 1, 0x0064608F: `create_directory`, the host's), `players` the
+/// `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find` 0x004CA8D0). Answers what the making answered (0x006460AC,
+/// 0x006460B5).
 pub fn create_character_folder(
     folder: &mut Option<String>,
     players: &Path,
@@ -192,13 +196,13 @@ pub fn create_character_folder(
     create_directory(&players.join(name))
 }
 
-/// `SaveGame::CreateSlotFolder` (0x006460E0): a slot's folder made for the hero folder `folder` (the `SaveGame`'s +0x18).
-/// Where the folder has no name (its length, +0x2C, is 0: `JNZ` at 0x00646115) it takes an unused one (`new_name`:
-/// `MakeNewHeroFolderName` 0x00645A60 at 0x0064611C, [`make_new_hero_folder_name`], assigned at 0x0064612D); a folder that
-/// has its name keeps it. Then `make` makes the slot's folder under that name (`SlotFolder` 0x00643DD0 at 0x00646156, the
-/// slot and kind passed on, made with its parents by `ECFileAccess::CreateDirectory` 0x004C9010 with 1 at 0x0064616A),
-/// and its answer is this one's (0x00646187, 0x00646190). The name given stays the folder's whatever the making answers:
-/// it is assigned before.
+/// `SaveGame::CreateSlotFolder` (0x006460E0): a slot's folder made for the hero folder `folder` (the `SaveGame`'s
+/// +0x18). Where the folder has no name (its length, +0x2C, is 0: `JNZ` at 0x00646115) it takes an unused one
+/// (`new_name`: `MakeNewHeroFolderName` 0x00645A60 at 0x0064611C, [`make_new_hero_folder_name`], assigned at
+/// 0x0064612D); a folder that has its name keeps it. Then `make` makes the slot's folder under that name (`SlotFolder`
+/// 0x00643DD0 at 0x00646156, the slot and kind passed on, made with its parents by `ECFileAccess::CreateDirectory`
+/// 0x004C9010 with 1 at 0x0064616A), and its answer is this one's (0x00646187, 0x00646190). The name given stays the
+/// folder's whatever the making answers: it is assigned before.
 pub fn create_slot_folder<R>(
     folder: &mut Option<String>,
     new_name: impl FnOnce() -> String,
@@ -211,8 +215,8 @@ pub fn create_slot_folder<R>(
 /// (0x302E3456, 0x006454E7) and the platform `PC  ` (0x20204350, 0x006454F5).
 const SAVE_GFF_HEADER: [u8; 12] = *b"GFF V4.0PC  ";
 
-/// The size a save must be larger than for `Gff4::HasPcV40Header` (`CMP [ESP + 0x8], 0x1C; JBE` at 0x006454D8): a GFF4's
-/// header.
+/// The size a save must be larger than for `Gff4::HasPcV40Header` (`CMP [ESP + 0x8], 0x1C; JBE` at 0x006454D8): a
+/// GFF4's header.
 const GFF_HEADER_SIZE: usize = 0x1C;
 
 /// `Gff4::HasPcV40Header` (0x006454D0): the file is more than `GFF_HEADER_SIZE` bytes and begins `SAVE_GFF_HEADER`.
@@ -229,15 +233,16 @@ pub struct SaveGameRead {
     pub hero: String,
     /// The hero's picture copied (`ECFileAccess::CopyFile` 0x004C8FC0 at 0x0064599F, over a file already there:
     /// `failIfExists` false, `PUSH 0x0` at 0x0064598D), from and to: `<the save's folder>\<hero>.jpg` (the format at
-    /// 0x00B06A84) to `<characters><hero>\<hero>.jpg` (0x00B06A64). None where the path is out of the characters' folder or
-    /// has no `\` after it.
+    /// 0x00B06A84) to `<characters><hero>\<hero>.jpg` (0x00B06A64). None where the path is out of the characters'
+    /// folder or has no `\` after it.
     pub picture: Option<(String, String)>,
 }
 
-/// `SaveGame::Read` (0x00645650) of the save at `path`, whose file read whole is `data`: none where the save is refused,
-/// which is where it is not [`has_pc_v40_header`] (0x00645728) or, that passed, `supported` (`IsSupportedVersion` at
-/// 0x0064573B, asked only then) refuses it; a refusal marks nothing and copies nothing (0x00645A0B). A save taken is the
-/// last played (`SetLastPlayedGame` at 0x00645799, the caller's to mark on any answer but none), whatever its path.
+/// `SaveGame::Read` (0x00645650) of the save at `path`, whose file read whole is `data`: none where the save is
+/// refused, which is where it is not [`has_pc_v40_header`] (0x00645728) or, that passed, `supported`
+/// (`IsSupportedVersion` at 0x0064573B, asked only then) refuses it; a refusal marks nothing and copies nothing
+/// (0x00645A0B). A save taken is the last played (`SetLastPlayedGame` at 0x00645799, the caller's to mark on any answer
+/// but none), whatever its path.
 ///
 /// `players` is the `PLAYERS` alias (0x00ADFBE8 through `Aliases::Find`, 0x004CA8D0), the characters' folder with its
 /// `\` after it. Where the path begins with it, its case aside (`PrefixEqualsNoCase` at 0x006457F8), the rest's part
@@ -283,9 +288,9 @@ pub struct SaveGameWrite {
     /// Its metadata: the save's file then `.met` (0x00B06AC4, 0x0064647A).
     pub met: String,
     /// The hero's picture copied, from and to, over a file already there (`ECFileAccess::CopyFile` 0x004C8FC0 at
-    /// 0x00646607, `failIfExists` false, `PUSH 0x0` at 0x006465F5): `<players><hero>\<hero>.jpg` (the format at 0x00B06A64,
-    /// 0x0064659F) to `<slot folder>\<hero>.jpg` (0x00B06A84, 0x006465F0). Made only once both files are open
-    /// (0x00646460, 0x006464BA), its failure not looked at (0x0064660C).
+    /// 0x00646607, `failIfExists` false, `PUSH 0x0` at 0x006465F5): `<players><hero>\<hero>.jpg` (the format at
+    /// 0x00B06A64, 0x0064659F) to `<slot folder>\<hero>.jpg` (0x00B06A84, 0x006465F0). Made only once both files are
+    /// open (0x00646460, 0x006464BA), its failure not looked at (0x0064660C).
     pub picture: (String, String),
 }
 
@@ -293,11 +298,11 @@ pub struct SaveGameWrite {
 /// `\` after it), and the picture of the hero folder `hero` (the `SaveGame`'s +0x18) it copies from `players` (the
 /// `PLAYERS` alias, 0x00ADFBE8 through `Aliases::Find` 0x004CA8D0, the characters' folder with its `\` after it).
 ///
-/// Left to the app's `savewrite::write_slot`: the save and the metadata made into bytes (`FUN_004DBF40` at 0x00646314 and
-/// 0x00646329) and the slot folder made (`CreateSlotFolder` 0x006460E0 at 0x00646348), each a write refused where it
-/// fails; the two files written (`FileAccess::Write` 0x004C8AF0); the save made the last played (`SetLastPlayedGame`
-/// 0x006CB8D0 at 0x00646622, `capture::remember_played`); and the metadata's GFF freed (0x00646651), which a `Meta` made
-/// each save has none of.
+/// Left to the app's `savewrite::write_slot`: the save and the metadata made into bytes (`FUN_004DBF40` at 0x00646314
+/// and 0x00646329) and the slot folder made (`CreateSlotFolder` 0x006460E0 at 0x00646348), each a write refused where
+/// it fails; the two files written (`FileAccess::Write` 0x004C8AF0); the save made the last played (`SetLastPlayedGame`
+/// 0x006CB8D0 at 0x00646622, `capture::remember_played`); and the metadata's GFF freed (0x00646651), which a `Meta`
+/// made each save has none of.
 ///
 /// Not ported, as play does not reach them:
 /// - The refusal of a `SaveGame` with no save GFF (+0x10, 0x006462D3) or no metadata GFF (+0x14, 0x006462DD): the
@@ -311,8 +316,8 @@ pub struct SaveGameWrite {
 ///   assign it the empty string (0x005D5EF8, 0x00660B85, 0x00660BE0), and the two in text (`SaveGameMessage -1 2`,
 ///   `SaveLoad.SaveGame <slot>`) stop at the ints `SaveGameMessage::Read` (0x005D4210) reads before it.
 ///
-/// Not followed: a `.met` that does not open (0x006464BA) leaves the exe's `.das` made and empty. `write_slot` builds the
-/// slot beside the old one and drops it whole on a failure, so no half-written save is left.
+/// Not followed: a `.met` that does not open (0x006464BA) leaves the exe's `.das` made and empty. `write_slot` builds
+/// the slot beside the old one and drops it whole on a failure, so no half-written save is left.
 pub fn save_game_write(players: &str, hero: &str, slot_folder: &str, name: &str) -> SaveGameWrite {
     let das = format!("{slot_folder}\\{}.das", save_file_stem(name));
     let met = format!("{das}.met");
@@ -328,9 +333,9 @@ const SCREENSHOT_FILE: &str = "screen.dds";
 
 /// `SaveLoadProxy::ScreenshotPath` (0x006CB7A0): a save's picture, `SCREENSHOT_FILE` in its slot folder (`SlotFolder`
 /// 0x00643DD0, then `\` 0x00ADE368). Where `must_open` (the save lists' callers, `GatherSaves` 0x006D0EC5 and `AddHero`
-/// 0x006CEAB1, pass 1; the save's own, `GameModeLoading::Worker` 0x006C6B29, 0) and the file does not open for reading (`FileAccess` with `GENERIC_READ`, `OPEN_EXISTING`,
-/// 0x006CB880: `opens` here), the path is the empty one (0x00ADEF14, 0x006CB897); a file that opens is kept whatever
-/// its size.
+/// 0x006CEAB1, pass 1; the save's own, `GameModeLoading::Worker` 0x006C6B29, 0) and the file does not open for reading
+/// (`FileAccess` with `GENERIC_READ`, `OPEN_EXISTING`, 0x006CB880: `opens` here), the path is the empty one
+/// (0x00ADEF14, 0x006CB897); a file that opens is kept whatever its size.
 pub fn screenshot_path(slot_folder: &Path, must_open: bool, opens: impl FnOnce(&Path) -> bool) -> PathBuf {
     let path = slot_folder.join(SCREENSHOT_FILE);
     if must_open && !opens(&path) {
@@ -340,8 +345,8 @@ pub fn screenshot_path(slot_folder: &Path, must_open: bool, opens: impl FnOnce(&
 }
 
 /// An own save's slot and kind by its file's stem: `slot_<n>` a manual save (kind 0), `autosave_<character>_<n>` an
-/// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2, `quicksave_name`);
-/// another a manual save past the slots.
+/// autosave (kind 1, capture.rs's `autosave_name`), `quicksave_<character>_<n>` the quicksave (kind 2,
+/// `quicksave_name`); another a manual save past the slots.
 pub fn own_slot(stem: &str) -> (i32, i32) {
     if let Some(n) = stem.strip_prefix("slot_").and_then(|n| n.parse::<i32>().ok()) {
         return (n, 0);
@@ -358,9 +363,10 @@ pub fn own_slot(stem: &str) -> (i32, i32) {
     (9000, 0)
 }
 
-/// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder` (0x00643DD0)
-/// and the proxy's listing (0x006D0A50) use it: a manual save (0) `Slot_`, an autosave (1) `AutoSave_`, a quicksave (2)
-/// `QuickSave_`, a post-campaign save (3) `PostCampaign_`; any other kind none (the empty string 0x00ADEF14).
+/// `SaveGame::SlotPrefix` (0x00642C70): the start of a save kind's slot folder name, as `SaveGame::SlotFolder`
+/// (0x00643DD0) and the proxy's listing (0x006D0A50) use it: a manual save (0) `Slot_`, an autosave (1) `AutoSave_`, a
+/// quicksave (2) `QuickSave_`, a post-campaign save (3) `PostCampaign_`; any other kind none (the empty string
+/// 0x00ADEF14).
 pub const fn slot_prefix(kind: i32) -> &'static str {
     match kind {
         0 => "Slot_",
@@ -371,8 +377,8 @@ pub const fn slot_prefix(kind: i32) -> &'static str {
     }
 }
 
-/// The original's folders the proxy lists, by their name's prefix (0x006D1160 -> 0x006D0A50 for kinds 0 to 3; the prefixes
-/// [`slot_prefix`] gives each kind): a profile's have a kind of 10 more than the engine's.
+/// The original's folders the proxy lists, by their name's prefix (0x006D1160 -> 0x006D0A50 for kinds 0 to 3; the
+/// prefixes [`slot_prefix`] gives each kind): a profile's have a kind of 10 more than the engine's.
 pub const FOLDER_KINDS: [(&str, i32); 4] = [
     (slot_prefix(0), 10),
     (slot_prefix(1), 11),
@@ -380,12 +386,13 @@ pub const FOLDER_KINDS: [(&str, i32); 4] = [
     (slot_prefix(3), 13),
 ];
 
-/// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder. The number is what follows the
-/// prefix as `wcstol` base 0 reads it (`SaveLoadProxy::GatherSaves` 0x006D0A50: the substring at 0x006D0D3F through
+/// A folder's kind (as [`FOLDER_KINDS`]) and number by its name, none for another folder. The number is what follows
+/// the prefix as `wcstol` base 0 reads it (`SaveLoadProxy::GatherSaves` 0x006D0A50: the substring at 0x006D0D3F through
 /// `ForScript_StringToInt` at 0x006D0D53, handed to `AddSaveFileInfo` at 0x006D0F2C), so every folder of a kind's
-/// prefix is listed: `Slot_3 - Copy` as 3, one with no number as 0. The prefix is matched without regard to case, as the
-/// `<prefix>*` pattern handed `FindFiles` (0x004C97C0, `FindFirstFileW`) matches on Windows (`SaveLoadProxy::FindNewestSaveOfKind`
-/// 0x006CDE50, the pattern made at 0x006CDF2C), and the number read from past the prefix's length (`substr` at 0x006CE0D8).
+/// prefix is listed: `Slot_3 - Copy` as 3, one with no number as 0. The prefix is matched without regard to case, as
+/// the `<prefix>*` pattern handed `FindFiles` (0x004C97C0, `FindFirstFileW`) matches on Windows
+/// (`SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50, the pattern made at 0x006CDF2C), and the number read from past
+/// the prefix's length (`substr` at 0x006CE0D8).
 pub fn original_folder(name: &str) -> Option<(i32, i32)> {
     FOLDER_KINDS.into_iter().find_map(|(prefix, kind)| {
         let rest = name
@@ -396,14 +403,15 @@ pub fn original_folder(name: &str) -> Option<(i32, i32)> {
     })
 }
 
-/// `SaveLoadProxy::FindNewestSaveOfKind` (0x006CDE50): of a character's saves of the engine's `kind` (0 to 3, the folders
-/// of [`slot_prefix`]'s prefix, listed by `FindFiles` 0x004C97C0 at 0x006CDF45 sorted by name without regard to case),
-/// in that order, each whose time is strictly later than the newest's so far (none: 0, the caller's start at 0x006CF117)
-/// becomes the newest (0x006CE0AE to 0x006CE0C1, then 0x006CE0F9 to 0x006CE11D): a save as old as the newest leaves it.
-/// `folder_of` gives a save's engine kind and slot folder's name, none for a save of no such folder; the save's time is
-/// its `.das`'s write time in seconds (`FindFiles`' entry +0x20), a slot folder whose front `*.das` is a folder or empty
-/// having no save listed (daolib-sys's `save::slot_file`, 0x006CE09A, 0x006CE0A4). The caller runs it once a kind, 0 to 3
-/// (`GatherCharacterFolders` 0x006CEFF0, 0x006CF1B8 to 0x006CF230), so the earlier kind keeps a tie.
+/// `SaveLoadProxy::FindNewestSaveOfKind` (0x006CDE50): of a character's saves of the engine's `kind` (0 to 3, the
+/// folders of [`slot_prefix`]'s prefix, listed by `FindFiles` 0x004C97C0 at 0x006CDF45 sorted by name without regard to
+/// case), in that order, each whose time is strictly later than the newest's so far (none: 0, the caller's start at
+/// 0x006CF117) becomes the newest (0x006CE0AE to 0x006CE0C1, then 0x006CE0F9 to 0x006CE11D): a save as old as the
+/// newest leaves it. `folder_of` gives a save's engine kind and slot folder's name, none for a save of no such folder;
+/// the save's time is its `.das`'s write time in seconds (`FindFiles`' entry +0x20), a slot folder whose front `*.das`
+/// is a folder or empty having no save listed (daolib-sys's `save::slot_file`, 0x006CE09A, 0x006CE0A4). The caller runs
+/// it once a kind, 0 to 3 (`GatherCharacterFolders` 0x006CEFF0, 0x006CF1B8 to 0x006CF230), so the earlier kind keeps a
+/// tie.
 pub fn find_newest_save_of_kind<'a>(
     newest: &mut Option<&'a SaveEntry>,
     kind: i32,
@@ -425,9 +433,9 @@ pub fn find_newest_save_of_kind<'a>(
     }
 }
 
-/// What `SaveLoadProxy::SetMode` (0x006D1A50) does after storing the mode: modes 1 and 2 choose the hero and list the saves
-/// again (0x006D1A7A, 0x006D1A86), mode 0 empties the list and sets the four selections to -1 (ClearSaves, 0x006D1AA4),
-/// any other value does nothing more.
+/// What `SaveLoadProxy::SetMode` (0x006D1A50) does after storing the mode: modes 1 and 2 choose the hero and list the
+/// saves again (0x006D1A7A, 0x006D1A86), mode 0 empties the list and sets the four selections to -1 (ClearSaves,
+/// 0x006D1AA4), any other value does nothing more.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModeEffect {
     Refresh,
@@ -435,16 +443,17 @@ pub enum ModeEffect {
     Nothing,
 }
 
-/// The mode of neither screen, which the screen's close sets (`PUSH 0x0` at 0x0072DFC0 in `GUISaveLoad::Close` 0x0072DFB0;
-/// `TEST EAX, EAX` at 0x006D1AA2 in SetMode).
+/// The mode of neither screen, which the screen's close sets (`PUSH 0x0` at 0x0072DFC0 in `GUISaveLoad::Close`
+/// 0x0072DFB0; `TEST EAX, EAX` at 0x006D1AA2 in SetMode).
 pub const MODE_NONE: i32 = 0;
 /// The save screen's mode (`CMP EAX, 1` at 0x006D1A83).
 pub const MODE_SAVE: i32 = 1;
-/// The load screen's mode (`CMP EAX, 2` at 0x006D1A77 in SetMode 0x006D1A50 and at 0x006CF8FC in `AddSaveFileInfo` 0x006CF550).
+/// The load screen's mode (`CMP EAX, 2` at 0x006D1A77 in SetMode 0x006D1A50 and at 0x006CF8FC in `AddSaveFileInfo`
+/// 0x006CF550).
 pub const MODE_LOAD: i32 = 2;
 
-/// [`ModeEffect`] of a mode: the load mode is tested at 0x006D1A77 and the save mode at 0x006D1A83, both refreshing; mode 0
-/// clears (0x006D1AA4).
+/// [`ModeEffect`] of a mode: the load mode is tested at 0x006D1A77 and the save mode at 0x006D1A83, both refreshing;
+/// mode 0 clears (0x006D1AA4).
 pub fn mode_effect(mode: i32) -> ModeEffect {
     match mode {
         MODE_LOAD | MODE_SAVE => ModeEffect::Refresh,
@@ -464,9 +473,9 @@ pub fn newest_first(entries: &mut [SaveEntry]) {
     entries.sort_by_key(|e| std::cmp::Reverse(e.at));
 }
 
-/// `SaveLoadProxy::AddHero` (0x006CEA00): a hero, whose newest save is of time `at`, goes into the list before the first
-/// hero strictly older (0x006CEF58 to 0x006CEF6A, `InsertAt` 0x006CEF86), else at its end (0x006CEFA5, 0x006CEFCC):
-/// the list stays newest first, a hero as new as one listed going after it.
+/// `SaveLoadProxy::AddHero` (0x006CEA00): a hero, whose newest save is of time `at`, goes into the list before the
+/// first hero strictly older (0x006CEF58 to 0x006CEF6A, `InsertAt` 0x006CEF86), else at its end (0x006CEFA5,
+/// 0x006CEFCC): the list stays newest first, a hero as new as one listed going after it.
 pub fn add_hero(heroes: &mut Vec<(u64, crate::gui::views::HeroEntry)>, at: u64, hero: crate::gui::views::HeroEntry) {
     let index = heroes
         .iter()
@@ -475,7 +484,8 @@ pub fn add_hero(heroes: &mut Vec<(u64, crate::gui::views::HeroEntry)>, at: u64, 
     heroes.insert(index, (at, hero));
 }
 
-/// The character folders' names in the order the hero list takes them: by name without regard to case, one for the names alike.
+/// The character folders' names in the order the hero list takes them: by name without regard to case, one for the
+/// names alike.
 pub fn hero_folders(names: &mut Vec<String>) {
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
@@ -496,19 +506,19 @@ fn pieces<'a>(list: &'a str, separators: &'a [char]) -> impl Iterator<Item = &'a
     list.split(separators).filter(|p| !p.is_empty())
 }
 
-/// Whether the hero import's list leaves a hero out, `SaveLoadProxy::RefreshHeroes(1)` (0x006CFB60) on the hero's newest
-/// save's metadata. `modules` and `overrides` are that metadata's ModuleList (0x41A9, "single player;") and ModuleOverrides
-/// (0x41AA, "SP;"); `current` the module being played (`CCModule::ForScript_GetName`), none before one is loaded; `table`
-/// the rows of the ModuleOverrides table as (ModuleName 0xC9112DDA, the column 0x4612C7F7), none where the install has no
-/// such table (`GdaStore::FindTableByName` 0x004E0590 answers none).
+/// Whether the hero import's list leaves a hero out, `SaveLoadProxy::RefreshHeroes(1)` (0x006CFB60) on the hero's
+/// newest save's metadata. `modules` and `overrides` are that metadata's ModuleList (0x41A9, "single player;") and
+/// ModuleOverrides (0x41AA, "SP;"); `current` the module being played (`CCModule::ForScript_GetName`), none before one
+/// is loaded; `table` the rows of the ModuleOverrides table as (ModuleName 0xC9112DDA, the column 0x4612C7F7), none
+/// where the install has no such table (`GdaStore::FindTableByName` 0x004E0590 answers none).
 /// - A save whose metadata has no ModuleList stays (0x006CFB60's `HasField(0x41A9)`, at 0x006CFD27; a field present and
 ///   empty reads as absent, since core's `SaveMeta` keeps no presence; the engine writes none such).
 /// - The table's rows of the module played (the name trimmed, compared as the wide strings are, with case) give the
-///   overrides it allows, each row's split at ',' (0x00AE8300) added to one list; the save's own overrides, split at ';'
-///   (0x00B055B0) and trimmed, must each be in it or the hero is left out (0x006D0040). A module with a row is judged by
-///   its overrides alone.
-/// - A module with no row (or no table) is judged by the ModuleList: the hero is left out when it holds the module's name
-///   as a substring (`std::wstring::find`, after the label at 0x006D0075), where a module is loaded.
+///   overrides it allows, each row's split at ',' (0x00AE8300) added to one list; the save's own overrides, split at
+///   ';' (0x00B055B0) and trimmed, must each be in it or the hero is left out (0x006D0040). A module with a row is
+///   judged by its overrides alone.
+/// - A module with no row (or no table) is judged by the ModuleList: the hero is left out when it holds the module's
+///   name as a substring (`std::wstring::find`, after the label at 0x006D0075), where a module is loaded.
 pub fn import_leaves_out(
     modules: &str,
     overrides: &str,
@@ -540,11 +550,12 @@ const SINGLE_PLAYER_TAG: &str = "SP";
 /// The module whose tag is [`SINGLE_PLAYER_TAG`] (the narrow string 0x0062A5A6 builds in 0x0062A560).
 const SINGLE_PLAYER_MODULE: &str = "single player";
 
-/// `CreatureAbilities::GetModuleListWithCurrent` (0x0062A3B0): the list a metadata's ModuleList (0x41A9) holds. `stored` is
-/// the hero's list (`CreatureAbilities` +0x104) and `module` the module being played (`CCModule::ForScript_GetName`). A list
-/// that holds the name anywhere (`std::wstring::find`, a substring) is answered as it is; else the name and a separator are
-/// added, a separator first where the list is not empty and does not end in one. The engine stores that first separator
-/// back into the hero's list (0x0062A4B7), so `stored` is changed the same way.
+/// `CreatureAbilities::GetModuleListWithCurrent` (0x0062A3B0): the list a metadata's ModuleList (0x41A9) holds.
+/// `stored` is the hero's list (`CreatureAbilities` +0x104) and `module` the module being played
+/// (`CCModule::ForScript_GetName`). A list that holds the name anywhere (`std::wstring::find`, a substring) is answered
+/// as it is; else the name and a separator are added, a separator first where the list is not empty and does not end in
+/// one. The engine stores that first separator back into the hero's list (0x0062A4B7), so `stored` is changed the same
+/// way.
 pub fn get_module_list_with_current(stored: &mut String, module: &str) -> String {
     if stored.contains(module) {
         return stored.clone();
@@ -552,8 +563,8 @@ pub fn get_module_list_with_current(stored: &mut String, module: &str) -> String
     append_to_list(stored, module)
 }
 
-/// `item` and a separator added to a stored list, a separator first where the list is not empty and does not end in one;
-/// the engine stores that first separator back into the stored list, so it is pushed there.
+/// `item` and a separator added to a stored list, a separator first where the list is not empty and does not end in
+/// one; the engine stores that first separator back into the stored list, so it is pushed there.
 fn append_to_list(stored: &mut String, item: &str) -> String {
     if !stored.is_empty() && !stored.ends_with(MODULE_LIST_SEPARATOR) {
         stored.push(MODULE_LIST_SEPARATOR);
@@ -561,11 +572,11 @@ fn append_to_list(stored: &mut String, item: &str) -> String {
     format!("{stored}{item}{MODULE_LIST_SEPARATOR}")
 }
 
-/// `CreatureAbilities::GetModuleOverrideListWithCurrent` (0x0062A560): the list a metadata's ModuleOverrides (0x41AA) holds.
-/// `stored` is the hero's list (+0x120) and `tag` the module's ([`module_override_tag`]). A module with no tag answers the
-/// stored list as it is (0x0062A733). Otherwise the tag and a separator are added on every call, with no test for a tag
-/// already there, after a separator where the stored list is not empty and does not end in one (appended to the hero's list
-/// itself, 0x0062A78F); an empty list gives the tag and a separator alone.
+/// `CreatureAbilities::GetModuleOverrideListWithCurrent` (0x0062A560): the list a metadata's ModuleOverrides (0x41AA)
+/// holds. `stored` is the hero's list (+0x120) and `tag` the module's ([`module_override_tag`]). A module with no tag
+/// answers the stored list as it is (0x0062A733). Otherwise the tag and a separator are added on every call, with no
+/// test for a tag already there, after a separator where the stored list is not empty and does not end in one (appended
+/// to the hero's list itself, 0x0062A78F); an empty list gives the tag and a separator alone.
 fn get_module_override_list_with_current(stored: &mut String, tag: &str) -> String {
     if tag.is_empty() {
         return stored.clone();
@@ -576,8 +587,8 @@ fn get_module_override_list_with_current(stored: &mut String, tag: &str) -> Stri
 /// The module list (0x3FD3) and override list (0x3FD4) a creature with party data writes in its own struct
 /// (`CreatureAbilities::SaveQuickbars` 0x0062B1E0, 0x0062B47B..0x0062B506): its stored `names` and `overrides` with the
 /// module being played and its tag added ([`get_module_list_with_current`], `get_module_override_list_with_current`).
-/// The separator the engine stores back into the creature's lists changes neither function's answer for a later call, so
-/// the stored lists are taken as they are.
+/// The separator the engine stores back into the creature's lists changes neither function's answer for a later call,
+/// so the stored lists are taken as they are.
 pub fn save_quickbars_module_lists(names: &str, overrides: &str, module: &str, tag: &str) -> (String, String) {
     (
         get_module_list_with_current(&mut names.to_owned(), module),
@@ -585,10 +596,10 @@ pub fn save_quickbars_module_lists(names: &str, overrides: &str, module: &str, t
     )
 }
 
-/// The module's override tag as 0x0062A560 finds it: "SP" for the single-player module (compared without regard to case),
-/// then, where the install has a ModuleOverrides table, the tag column (0x634D845D) of each row whose ModuleName (0xC9112DDA,
-/// trimmed) equals the module's without regard to case, the last such row's standing; empty where nothing gave one.
-/// `table`: the rows as (ModuleName, tag), none where there is no such table.
+/// The module's override tag as 0x0062A560 finds it: "SP" for the single-player module (compared without regard to
+/// case), then, where the install has a ModuleOverrides table, the tag column (0x634D845D) of each row whose ModuleName
+/// (0xC9112DDA, trimmed) equals the module's without regard to case, the last such row's standing; empty where nothing
+/// gave one. `table`: the rows as (ModuleName, tag), none where there is no such table.
 pub fn module_override_tag(module: &str, table: Option<&[(String, String)]>) -> String {
     let mut tag = String::new();
     if module.eq_ignore_ascii_case(SINGLE_PLAYER_MODULE) {
@@ -602,8 +613,8 @@ pub fn module_override_tag(module: &str, table: Option<&[(String, String)]>) -> 
     tag
 }
 
-/// The creation screen's ImportEnabled after `RefreshHeroesForImportMessage` (0x006D08A0): an empty hero list sets it to 0
-/// (the screen's attribute, +0xC8, through its vtable +0x54), a list with heroes leaves it as it was.
+/// The creation screen's ImportEnabled after `RefreshHeroesForImportMessage` (0x006D08A0): an empty hero list sets it
+/// to 0 (the screen's attribute, +0xC8, through its vtable +0x54), a list with heroes leaves it as it was.
 pub fn import_enabled_after_refresh(enabled: bool, heroes_left: usize) -> bool {
     enabled && heroes_left > 0
 }
@@ -658,8 +669,8 @@ mod tests {
     }
 
     /// 0x006CB86A: with no check (the Worker's 0, 0x006C6B29) the disk is not looked at, the path given even with no
-    /// file. 0x006CB885 to 0x006CB89E: checked, a picture that does not open gives the empty path (0x00ADEF14), one that
-    /// opens keeps its path.
+    /// file. 0x006CB885 to 0x006CB89E: checked, a picture that does not open gives the empty path (0x00ADEF14), one
+    /// that opens keeps its path.
     #[test]
     fn screenshot_path_0x006cb7a0_opens_the_file_only_where_checked() {
         let slot = Path::new("Slot_1");
@@ -705,10 +716,10 @@ mod tests {
     }
 
     /// `SaveGame::Write` (0x00646280): the save's file is `<slot folder>\<name cleaned>.das` (`\` 0x00ADE368, `.das`
-    /// 0x00B06AD0), the name through RemoveInvalidCharacters(false, false, false) at 0x00646377; 0x0064637C to 0x00646392:
-    /// a name of which nothing is left once cleaned is the file `savegame` (0x00B06ADC), as is no name at all (an
-    /// autosave's, a quicksave's); 0x00646466 to 0x0064647A: the metadata is the save file's whole path with `.met`
-    /// (0x00B06AC4) after it.
+    /// 0x00B06AD0), the name through RemoveInvalidCharacters(false, false, false) at 0x00646377; 0x0064637C to
+    /// 0x00646392: a name of which nothing is left once cleaned is the file `savegame` (0x00B06ADC), as is no name at
+    /// all (an autosave's, a quicksave's); 0x00646466 to 0x0064647A: the metadata is the save file's whole path with
+    /// `.met` (0x00B06AC4) after it.
     #[test]
     fn save_game_write_names_the_das_by_the_cleaned_name_and_the_met_beside_it() {
         let wrote = save_game_write(r"C:\Chars\", "Ana", r"C:\Chars\Ana\Saves\Slot_3", "Before: the tower!");
@@ -726,8 +737,8 @@ mod tests {
     }
 
     /// 0x00646549 to 0x006465F0: the hero's picture is copied from `<players><hero>\<hero>.jpg` (0x00B06A64, `players`
-    /// the PLAYERS alias with its `\`) to `<slot folder>\<hero>.jpg` (0x00B06A84), the hero folder in all three places and
-    /// the save's name in none.
+    /// the PLAYERS alias with its `\`) to `<slot folder>\<hero>.jpg` (0x00B06A84), the hero folder in all three places
+    /// and the save's name in none.
     #[test]
     fn save_game_write_copies_the_heros_picture_from_the_character_folder_into_the_slot() {
         let wrote = save_game_write(r"C:\Chars\", "Ana2", r"C:\Chars\Ana2\Saves\Slot_7", "Camp");
@@ -740,8 +751,8 @@ mod tests {
         );
     }
 
-    /// `SaveGame::Read` (0x00645650) copies the picture back the other way: what Write puts in the slot is what Read takes
-    /// from it, and Read's destination is Write's source.
+    /// `SaveGame::Read` (0x00645650) copies the picture back the other way: what Write puts in the slot is what Read
+    /// takes from it, and Read's destination is Write's source.
     #[test]
     fn save_game_write_picture_is_the_one_save_game_read_copies_back() {
         let players = r"C:\Chars\";
@@ -796,8 +807,9 @@ mod tests {
         }
     }
 
-    /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's length:
-    /// an empty one is replaced by `Hero` (0x00B04D58) or `savegame` (0x00B06ADC); anything left is used as it is.
+    /// `SaveGame::MakeNewHeroFolderName` (0x00645B1A) and `SaveGame::Write` (0x0064637C) test the cleaned name's
+    /// length: an empty one is replaced by `Hero` (0x00B04D58) or `savegame` (0x00B06ADC); anything left is used as it
+    /// is.
     #[test]
     fn empty_cleaned_names_take_the_callers_fallbacks() {
         assert_eq!(hero_folder("!! ?"), HERO_FOLDER_FALLBACK);
@@ -844,11 +856,11 @@ mod tests {
         assert_eq!(post_campaign_name("Hero"), "postcampaign_Hero_1");
     }
 
-    /// `SaveGame::SlotFolder` 0x00643DD0: a slot's folder is its kind's prefix ([`slot_prefix`]) and the slot's number in
-    /// decimal (`%ls%d`, 0x00B0684C), for each kind; the hero's part of the stem is not in the folder's name, only the
-    /// kind and the number are (an autosave's character with underscores in it is passed over to the last `_`); it is
-    /// called with a slot's number and kind alone, so a stem naming neither has no folder; `GatherSaves` 0x006D0A50 for
-    /// the quicksave and post-campaign kinds (limit 2, 0x006D0AC7): the one slot is 1, whose folder the names give.
+    /// `SaveGame::SlotFolder` 0x00643DD0: a slot's folder is its kind's prefix ([`slot_prefix`]) and the slot's number
+    /// in decimal (`%ls%d`, 0x00B0684C), for each kind; the hero's part of the stem is not in the folder's name, only
+    /// the kind and the number are (an autosave's character with underscores in it is passed over to the last `_`); it
+    /// is called with a slot's number and kind alone, so a stem naming neither has no folder; `GatherSaves` 0x006D0A50
+    /// for the quicksave and post-campaign kinds (limit 2, 0x006D0AC7): the one slot is 1, whose folder the names give.
     #[test]
     fn slot_folder_0x00643dd0_names_each_kinds_folder() {
         let (quick, post) = (quicksave_name("Hero"), post_campaign_name("Hero"));
@@ -876,13 +888,13 @@ mod tests {
     }
 
     /// `SaveLoadProxy::GatherSaves` 0x006D0A50, a new manual save's slot: the set's `count` from 1
-    /// (0x006D0FB0..0x006D0FD7), so the lowest slot no `Slot_<n>` folder has, a gap below a higher one first, not the one
-    /// after the highest; only the kind's folders are searched (the mask is `SlotPrefix(0)` and `*`, 0x006D0BCC), another
-    /// kind's folder or another name taking no slot; slot 0 is in the set from the start (0x006D0B13) and the search
-    /// starts at 1, so a character with no manual save takes slot 1, and a `Slot_0` folder changes nothing; a folder's
-    /// number is what follows the prefix as `wcstol` base 0 reads it (the substring at 0x006D0D3F, `ForScript_StringToInt`
-    /// at 0x006D0D53): text after the digits is ignored, a leading 0 is octal and 0x hex, no number is the 0 already in
-    /// the set, and a negative one is no slot the search asks for.
+    /// (0x006D0FB0..0x006D0FD7), so the lowest slot no `Slot_<n>` folder has, a gap below a higher one first, not the
+    /// one after the highest; only the kind's folders are searched (the mask is `SlotPrefix(0)` and `*`, 0x006D0BCC),
+    /// another kind's folder or another name taking no slot; slot 0 is in the set from the start (0x006D0B13) and the
+    /// search starts at 1, so a character with no manual save takes slot 1, and a `Slot_0` folder changes nothing; a
+    /// folder's number is what follows the prefix as `wcstol` base 0 reads it (the substring at 0x006D0D3F,
+    /// `ForScript_StringToInt` at 0x006D0D53): text after the digits is ignored, a leading 0 is octal and 0x hex, no
+    /// number is the 0 already in the set, and a negative one is no slot the search asks for.
     #[test]
     fn gather_saves_0x006d0a50_a_manual_save_takes_the_lowest_free_slot() {
         let to_7_and_octal_10: Vec<String> = (1..8)
@@ -910,8 +922,8 @@ mod tests {
         }
     }
 
-    /// 0x006D0A50: the search stops before [`MANUAL_SLOT_END`] (0x006D0AB3): slot 500 is the last it gives, and with all
-    /// 500 taken the caller's 0 stays (0x006D120F).
+    /// 0x006D0A50: the search stops before [`MANUAL_SLOT_END`] (0x006D0AB3): slot 500 is the last it gives, and with
+    /// all 500 taken the caller's 0 stays (0x006D120F).
     #[test]
     fn gather_saves_0x006d0a50_searches_manual_slots_1_to_500() {
         let last = MANUAL_SLOT_END - 1;
@@ -923,9 +935,9 @@ mod tests {
         assert_eq!(next_slot(all), "Slot_0");
     }
 
-    /// `SaveGame::CreateCharacterFolder` 0x00645FC0: an unnamed folder takes the unused name `MakeNewHeroFolderName` gives
-    /// (0x00645FFC), a named one keeps its own (0x00645FF5), `<players><folder>` is what is made (0x0064608F) and the
-    /// answer is the making's (0x006460AC, 0x006460B5).
+    /// `SaveGame::CreateCharacterFolder` 0x00645FC0: an unnamed folder takes the unused name `MakeNewHeroFolderName`
+    /// gives (0x00645FFC), a named one keeps its own (0x00645FF5), `<players><folder>` is what is made (0x0064608F) and
+    /// the answer is the making's (0x006460AC, 0x006460B5).
     #[test]
     fn create_character_folder_0x00645fc0_names_once_and_answers_the_making() {
         let players = Path::new("players");
@@ -951,8 +963,8 @@ mod tests {
         assert_eq!(made, [players.join("AnaMaria1"), players.join("AnaMaria1")]);
     }
 
-    /// `SaveGame::CreateSlotFolder` 0x006460E0: a hero folder with no name (+0x2C is 0, 0x00646111) takes the unused name
-    /// `MakeNewHeroFolderName` gives (0x0064611C, assigned at 0x0064612D), and the slot folder is made under it.
+    /// `SaveGame::CreateSlotFolder` 0x006460E0: a hero folder with no name (+0x2C is 0, 0x00646111) takes the unused
+    /// name `MakeNewHeroFolderName` gives (0x0064611C, assigned at 0x0064612D), and the slot folder is made under it.
     #[test]
     fn create_slot_folder_0x006460e0_names_an_unnamed_hero_folder() {
         let mut folder = None;
@@ -970,8 +982,8 @@ mod tests {
         assert_eq!(made, ["AnaMaria1"]);
     }
 
-    /// 0x006460E0: a hero folder with a name keeps it (`JNZ` at 0x00646115 skips `MakeNewHeroFolderName`); the answer is
-    /// the making's, true where the slot folder was made (0x00646190) and false where not (0x00646187).
+    /// 0x006460E0: a hero folder with a name keeps it (`JNZ` at 0x00646115 skips `MakeNewHeroFolderName`); the answer
+    /// is the making's, true where the slot folder was made (0x00646190) and false where not (0x00646187).
     #[test]
     fn create_slot_folder_0x006460e0_keeps_a_named_hero_folder_and_answers_the_making() {
         let mut folder = Some("Surana".to_owned());
@@ -1014,8 +1026,8 @@ mod tests {
         assert_eq!(folder.as_deref(), Some(HERO_FOLDER_FALLBACK));
     }
 
-    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ... follow the cleaned
-    /// name, and a name nothing is left of is `Hero`.
+    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not taken; else 1, 2, ...
+    /// follow the cleaned name, and a name nothing is left of is `Hero`.
     #[test]
     fn make_new_hero_folder_name_counts_up_past_a_taken_name() {
         assert_eq!(make_new_hero_folder_name("Ana Maria", |_| false), "AnaMaria");
@@ -1027,8 +1039,8 @@ mod tests {
         assert_eq!(make_new_hero_folder_name("!!", |_| false), "Hero");
     }
 
-    /// `SaveLoadProxy::AddSaveFileInfo` (0x006CF550): each kind's word, by its strref (0x618DB, 0x52173, 0x6074A); a manual
-    /// save and any other kind none.
+    /// `SaveLoadProxy::AddSaveFileInfo` (0x006CF550): each kind's word, by its strref (0x618DB, 0x52173, 0x6074A); a
+    /// manual save and any other kind none.
     #[test]
     fn add_save_file_info_0x006cf550_each_kind_has_its_word() {
         assert_eq!(kind_word(0), None);
@@ -1038,11 +1050,11 @@ mod tests {
         assert_eq!(kind_word(4), None);
     }
 
-    /// 0x006CF550: ` (<number>) - ` (0x00B10F74) follows the word only where its text is not empty (0x006CF85D); the save's
-    /// own name first, else the area's, else the file name passed in (0x006CF7CD..0x006CF84D); with no metadata the file
-    /// name after the same word and number (0x006CF9F0), Paragon's empty metadata giving it; `GatherSaves` 0x006D0A50: the
-    /// `.das` entry the search found is `AddSaveFileInfo`'s string (ESI pushed at 0x006D0F1F), so a save with neither a
-    /// name nor an area lists by its file's name, after the kind's word and the folder's number.
+    /// 0x006CF550: ` (<number>) - ` (0x00B10F74) follows the word only where its text is not empty (0x006CF85D); the
+    /// save's own name first, else the area's, else the file name passed in (0x006CF7CD..0x006CF84D); with no metadata
+    /// the file name after the same word and number (0x006CF9F0), Paragon's empty metadata giving it; `GatherSaves`
+    /// 0x006D0A50: the `.das` entry the search found is `AddSaveFileInfo`'s string (ESI pushed at 0x006D0F1F), so a
+    /// save with neither a name nor an area lists by its file's name, after the kind's word and the folder's number.
     #[test]
     fn add_save_file_info_0x006cf550_lists_the_word_number_then_name_area_or_file() {
         // (word, slot, save name, area, file name, the list's name)
@@ -1077,8 +1089,8 @@ mod tests {
     }
 
     /// 0x006CF550: an entry goes before the first one strictly older, so the list runs newest first; an entry as old as
-    /// one listed goes after it (the strict tests at 0x006CFAA0 and 0x006CFAAE), so equal times keep the order they were
-    /// gathered in.
+    /// one listed goes after it (the strict tests at 0x006CFAA0 and 0x006CFAAE), so equal times keep the order they
+    /// were gathered in.
     #[test]
     fn add_save_file_info_0x006cf550_lists_newest_first_and_equal_times_in_order() {
         let at = |at, slot| SaveEntry {
@@ -1095,9 +1107,9 @@ mod tests {
     }
 
     /// `SaveLoadProxy::GatherSaves` 0x006D0A50: a folder of a kind's prefix is listed under that kind with the number
-    /// `wcstol` base 0 reads after the prefix (0x006D0D53, to `AddSaveFileInfo` at 0x006D0F2C); another name is not; the
-    /// `<prefix>*` pattern matches without regard to case (FindFirstFileW at 0x006CDF45), the slot number read past the
-    /// prefix by `wcstol` (0x006CE0D8, 0x006CE0EC); each kind's prefix ([`slot_prefix`]) lists as the kind 10 more.
+    /// `wcstol` base 0 reads after the prefix (0x006D0D53, to `AddSaveFileInfo` at 0x006D0F2C); another name is not;
+    /// the `<prefix>*` pattern matches without regard to case (FindFirstFileW at 0x006CDF45), the slot number read past
+    /// the prefix by `wcstol` (0x006CE0D8, 0x006CE0EC); each kind's prefix ([`slot_prefix`]) lists as the kind 10 more.
     #[test]
     fn gather_saves_0x006d0a50_lists_a_kinds_folders_by_prefix_and_number() {
         let cases = [
@@ -1140,11 +1152,11 @@ mod tests {
         Some((e.kind, folder))
     }
 
-    /// `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 over one kind. 0x006CE0AE to 0x006CE0C1: a save strictly later than
-    /// the newest so far becomes it; from none, the time to beat is 0 (0x006CF117), so a save dated 0 is never the newest.
-    /// 0x006CE0C1 (`JBE`): a save as old as the newest leaves it, and the kind's folders are taken in `FindFiles`' order,
-    /// by name without regard to case (0x006CDF31), so the first of them by name keeps a tie. 0x006CDECE, 0x006CDF2C: only
-    /// the saves of the kind asked for are looked at.
+    /// `SaveLoadProxy::FindNewestSaveOfKind` 0x006CDE50 over one kind. 0x006CE0AE to 0x006CE0C1: a save strictly later
+    /// than the newest so far becomes it; from none, the time to beat is 0 (0x006CF117), so a save dated 0 is never the
+    /// newest. 0x006CE0C1 (`JBE`): a save as old as the newest leaves it, and the kind's folders are taken in
+    /// `FindFiles`' order, by name without regard to case (0x006CDF31), so the first of them by name keeps a tie.
+    /// 0x006CDECE, 0x006CDF2C: only the saves of the kind asked for are looked at.
     #[test]
     fn find_newest_save_of_kind_0x006cde50_takes_the_newest_of_its_kind() {
         let mixed = || vec![slot_save(1, "AutoSave_1", 9), slot_save(0, "Slot_1", 3)];
@@ -1189,8 +1201,8 @@ mod tests {
         newest
     }
 
-    /// `GatherCharacterFolders` 0x006CF1B8 to 0x006CF230: the newest is carried over the four kinds' calls, 0 to 3, so a
-    /// later kind's newer save replaces it, one only as new does not, and of saves as new the earlier kind's is the
+    /// `GatherCharacterFolders` 0x006CF1B8 to 0x006CF230: the newest is carried over the four kinds' calls, 0 to 3, so
+    /// a later kind's newer save replaces it, one only as new does not, and of saves as new the earlier kind's is the
     /// folder's; 0x006CE09A, 0x006CE0A4: a slot folder whose front `*.das` is a folder or empty has no save listed (the
     /// listing's `slot_file` leaves it out), and a save of no slot folder is never taken, however new; 0x006CF239: a
     /// folder none of whose kinds found a save (the slot still -1) adds no record.
@@ -1249,7 +1261,8 @@ mod tests {
     }
 
     /// 0x006CF08C (`FindFiles` sorting): the folders are taken by name without regard to case, and each record keyed by
-    /// the folder's name, which `AddHero` (0x006CEA00) then places by its newest save's time, a tie after the one listed.
+    /// the folder's name, which `AddHero` (0x006CEA00) then places by its newest save's time, a tie after the one
+    /// listed.
     #[test]
     fn gather_character_folders_0x006ceff0_takes_the_folders_by_name() {
         let mut names: Vec<String> = ["morrigan", "Alistair", "Zevran", "bodahn"].map(String::from).into();
@@ -1305,8 +1318,8 @@ mod tests {
         Some(rows.iter().map(|(m, o)| ((*m).into(), (*o).into())).collect())
     }
 
-    /// `RefreshHeroes(1)` (0x006CFB60, run by `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 at 0x006D08A6; the
-    /// plain list, `RefreshHeroes(0)`, has no module and keeps every hero), each row's doc its reading.
+    /// `RefreshHeroes(1)` (0x006CFB60, run by `HandleMessage_RefreshHeroesForImportMessage` 0x006D08A0 at 0x006D08A6;
+    /// the plain list, `RefreshHeroes(0)`, has no module and keeps every hero), each row's doc its reading.
     #[test]
     fn refresh_heroes_0x006cfb60_leaves_out_the_heroes_the_module_played_forbids() {
         let drk = rows(&[("OTHER", "x_"), (" DAO_PRC_DRK ", "drk_, dao_")]);
@@ -1371,9 +1384,9 @@ mod tests {
                 drk,
                 true,
             ),
-            // `std::wstring::find` at 0x006D00EB: the module's name anywhere in the module list leaves the hero out, even
-            // inside a longer module's name, since it is a substring search from 0 and not a list member test; the name
-            // differing in case is not found.
+            // `std::wstring::find` at 0x006D00EB: the module's name anywhere in the module list leaves the hero out,
+            // even inside a longer module's name, since it is a substring search from 0 and not a list member test; the
+            // name differing in case is not found.
             (
                 "substring in the middle",
                 "a;single player;b;",
@@ -1442,8 +1455,8 @@ mod tests {
                 rows(&[("\tM ", "SP")]),
                 false,
             ),
-            // 0x006CFE60..0x006CFF20: every row of the module adds its pieces to the one allowed list (Split appends), so
-            // an override another row of the same module allows is allowed; a row of another module adds none.
+            // 0x006CFE60..0x006CFF20: every row of the module adds its pieces to the one allowed list (Split appends),
+            // so an override another row of the same module allows is allowed; a row of another module adds none.
             (
                 "rows join: allowed by the other",
                 "q;",
@@ -1524,10 +1537,10 @@ mod tests {
         }
     }
 
-    /// `HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): a list with no hero in it turns the creation screen's
-    /// import off (its ImportEnabled, +0xC8, set to 0 through the vtable's +0x54, 0x006D08B9/0x006D08C6, 0x006D08F2); one
-    /// with heroes leaves the screen as it was (0x006D08C6 jumps past the call, and the only value ever passed is 0), on
-    /// or off, so it never turns import on.
+    /// `HandleMessage_RefreshHeroesForImportMessage` (0x006D08A0): a list with no hero in it turns the creation
+    /// screen's import off (its ImportEnabled, +0xC8, set to 0 through the vtable's +0x54, 0x006D08B9/0x006D08C6,
+    /// 0x006D08F2); one with heroes leaves the screen as it was (0x006D08C6 jumps past the call, and the only value
+    /// ever passed is 0), on or off, so it never turns import on.
     #[test]
     fn refresh_heroes_for_import_0x006d08a0_turns_import_off_for_an_empty_list() {
         for (enabled, heroes_left, expected) in [
@@ -1546,9 +1559,9 @@ mod tests {
         }
     }
 
-    /// `SaveLoadProxy::SetMode` 0x006D1A50 (branches 0x006D1A7A, 0x006D1A86, 0x006D1AA4): the save and load modes list the saves
-    /// again, mode 0 empties them, a mode that is neither does nothing; the story text is read for the load mode alone
-    /// (`AddSaveFileInfo` 0x006CF8FF, `CMP EAX, 2` at 0x006CF8FC).
+    /// `SaveLoadProxy::SetMode` 0x006D1A50 (branches 0x006D1A7A, 0x006D1A86, 0x006D1AA4): the save and load modes list
+    /// the saves again, mode 0 empties them, a mode that is neither does nothing; the story text is read for the load
+    /// mode alone (`AddSaveFileInfo` 0x006CF8FF, `CMP EAX, 2` at 0x006CF8FC).
     #[test]
     fn set_mode_0x006d1a50_refreshes_for_save_and_load_clears_for_zero_and_ignores_the_rest() {
         assert_eq!(mode_effect(MODE_SAVE), ModeEffect::Refresh);
@@ -1565,8 +1578,8 @@ mod tests {
     fn get_module_list_with_current_0x0062a3b0_adds_the_module_after_a_separator() {
         let s = MODULE_LIST_SEPARATOR;
         let cases = [
-            // A list that already contains the name, even inside a longer name (`find` at 0x0062A427), is answered as it
-            // is and is left unchanged, a separator not given.
+            // A list that already contains the name, even inside a longer name (`find` at 0x0062A427), is answered as
+            // it is and is left unchanged, a separator not given.
             (
                 "holds the name",
                 "single player;".to_owned(),
@@ -1623,8 +1636,8 @@ mod tests {
         }
     }
 
-    /// `GetModuleOverrideListWithCurrent` (0x0062A560), each row's doc its reading: (the stored list, the tag) gives the
-    /// answer and leaves the stored list as the last column says.
+    /// `GetModuleOverrideListWithCurrent` (0x0062A560), each row's doc its reading: (the stored list, the tag) gives
+    /// the answer and leaves the stored list as the last column says.
     #[test]
     fn get_module_override_list_with_current_0x0062a560_adds_the_tag_every_time() {
         let cases = [
@@ -1633,7 +1646,8 @@ mod tests {
             ("no tag, an empty list", "", "", "", ""),
             // An empty list gives the tag and a separator alone, and stays empty.
             ("an empty list", "", "SP", "SP;", ""),
-            // A list lacking a final separator gets one appended to itself (0x0062A7AE); one ending in it is left as is.
+            // A list lacking a final separator gets one appended to itself (0x0062A7AE); one ending in it is left as
+            // is.
             ("no final separator", "ep1", "SP", "ep1;SP;", "ep1;"),
             ("a final separator", "ep1;", "SP", "ep1;SP;", "ep1;"),
             // The tag is added on every call, a tag already in the list not looked for.
@@ -1647,10 +1661,10 @@ mod tests {
     }
 
     /// `GetModuleOverrideListWithCurrent` (0x0062A560): the single-player module, compared without regard to case
-    /// (0x0062A645), is tagged "SP" (0x00B055B4) where no row overrides it; another module with no row has no tag; with no
-    /// ModuleOverrides table (0x0062A671) the single-player test alone gives the tag; a row whose ModuleName, trimmed of
-    /// spaces and tabs, equals the module's name without regard to case gives its tag, the last matching row winning, over
-    /// "SP" too (0x0062A6A0..0x0062A710).
+    /// (0x0062A645), is tagged "SP" (0x00B055B4) where no row overrides it; another module with no row has no tag; with
+    /// no ModuleOverrides table (0x0062A671) the single-player test alone gives the tag; a row whose ModuleName,
+    /// trimmed of spaces and tabs, equals the module's name without regard to case gives its tag, the last matching row
+    /// winning, over "SP" too (0x0062A6A0..0x0062A710).
     #[test]
     fn get_module_override_list_with_current_0x0062a560_tags_the_module() {
         assert_eq!(module_override_tag("Single Player", None), SINGLE_PLAYER_TAG);
@@ -1682,9 +1696,9 @@ mod tests {
         assert_eq!(module_override_tag(SINGLE_PLAYER_MODULE, table.as_deref()), "ovr");
     }
 
-    /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824), an autosave's `AutoSave_`,
-    /// a quicksave's `QuickSave_`, a post-campaign save's `PostCampaign_`; a kind past 3, or negative (the unsigned test at
-    /// 0x00642C75), has the empty prefix (0x00ADEF14).
+    /// `SaveGame::SlotPrefix` (0x00642C70): a manual save's folders start `Slot_` (0x00B06824), an autosave's
+    /// `AutoSave_`, a quicksave's `QuickSave_`, a post-campaign save's `PostCampaign_`; a kind past 3, or negative (the
+    /// unsigned test at 0x00642C75), has the empty prefix (0x00ADEF14).
     #[test]
     fn slot_prefix_0x00642c70_is_the_kinds_folder_start() {
         use crate::save::ask::SaveKind;
@@ -1702,8 +1716,8 @@ mod tests {
         }
     }
 
-    /// `SaveQuickbars` 0x0062B1E0 (0x0062B492, `GetModuleListWithCurrent` 0x0062A3B0): a creature's module list is its stored
-    /// one with the module added after a separator, or as it is where it holds the module already.
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B492, `GetModuleListWithCurrent` 0x0062A3B0): a creature's module list is its
+    /// stored one with the module added after a separator, or as it is where it holds the module already.
     #[test]
     fn save_quickbars_0x0062b1e0_writes_the_module_list_with_the_current_module() {
         let s = MODULE_LIST_SEPARATOR;
@@ -1719,8 +1733,9 @@ mod tests {
         );
     }
 
-    /// `SaveQuickbars` 0x0062B1E0 (0x0062B4DA, `GetModuleOverrideListWithCurrent` 0x0062A560): a creature's override list gains
-    /// the module's tag and a separator on every write, a tag already there too; a module with no tag leaves it as it is.
+    /// `SaveQuickbars` 0x0062B1E0 (0x0062B4DA, `GetModuleOverrideListWithCurrent` 0x0062A560): a creature's override
+    /// list gains the module's tag and a separator on every write, a tag already there too; a module with no tag leaves
+    /// it as it is.
     #[test]
     fn save_quickbars_0x0062b1e0_writes_the_override_list_with_the_tag_every_time() {
         let s = MODULE_LIST_SEPARATOR;
@@ -1736,9 +1751,9 @@ mod tests {
         assert_eq!(save_quickbars_module_lists("", "x", "m", "").1, "x");
     }
 
-    /// The separator `GetModuleListWithCurrent` (0x0062A4B7) and `GetModuleOverrideListWithCurrent` (0x0062A78F) store back
-    /// into the creature's lists changes no later answer: the metadata's lists (0x00648225, 0x00648267), read from the
-    /// stored lists, are the creature's, the tag added once.
+    /// The separator `GetModuleListWithCurrent` (0x0062A4B7) and `GetModuleOverrideListWithCurrent` (0x0062A78F) store
+    /// back into the creature's lists changes no later answer: the metadata's lists (0x00648225, 0x00648267), read from
+    /// the stored lists, are the creature's, the tag added once.
     #[test]
     fn save_quickbars_0x0062b1e0_the_stored_separator_changes_no_later_list() {
         let s = MODULE_LIST_SEPARATOR;
@@ -1764,8 +1779,8 @@ mod tests {
     }
 
     /// `Gff4::HasPcV40Header` (0x006454D0): more than 0x1C bytes headed `GFF V4.0PC  ` is taken; exactly 0x1C is not
-    /// (`JBE` at 0x006454DD), nor a V4.1, an Xbox `X360` or a non-GFF header; the file type and its version (bytes 12 to
-    /// 19) are not looked at.
+    /// (`JBE` at 0x006454DD), nor a V4.1, an Xbox `X360` or a non-GFF header; the file type and its version (bytes 12
+    /// to 19) are not looked at.
     #[test]
     fn has_pc_v40_header_0x006454d0_takes_a_pc_v4_0_file_longer_than_its_header() {
         let long = headed(GFF_HEADER_SIZE + 1 - SAVE_GFF_HEADER.len());
@@ -1790,8 +1805,8 @@ mod tests {
         save_game_read(&headed(GFF_HEADER_SIZE), || true, path, players).expect("a save taken")
     }
 
-    /// 0x00645728 and 0x0064573B: a file without the header is refused and `IsSupportedVersion` is not asked; one with it
-    /// is refused where the version is; either answers false, with nothing to mark or copy (0x00645A0B).
+    /// 0x00645728 and 0x0064573B: a file without the header is refused and `IsSupportedVersion` is not asked; one with
+    /// it is refused where the version is; either answers false, with nothing to mark or copy (0x00645A0B).
     #[test]
     fn save_game_read_0x00645650_refuses_a_bad_header_then_an_unsupported_version() {
         let (path, players) = (r"C:\Chars\Ana\Saves\Slot_1\x.das", r"C:\Chars\");
@@ -1825,8 +1840,8 @@ mod tests {
         }
     }
 
-    /// `SaveGame::Read` (0x00645650), each row's doc its reading: the path read against the PLAYERS alias gives the hero
-    /// folder and the picture copied, (from, to).
+    /// `SaveGame::Read` (0x00645650), each row's doc its reading: the path read against the PLAYERS alias gives the
+    /// hero folder and the picture copied, (from, to).
     #[test]
     fn save_game_read_0x00645650_takes_the_hero_folder_and_the_picture_after_the_characters_folder() {
         let docs = r"C:\Docs\Characters\";
@@ -1875,8 +1890,8 @@ mod tests {
             }
         }
         // 0x00645891 to 0x0064599F: `<the save's folder>\<hero>.jpg` (0x00B06A84), the folder the path up to its last
-        // `\`, is copied to `<characters><hero>\<hero>.jpg` (0x00B06A64). The copy is over any file there (`PUSH 0x0` at
-        // 0x0064598D, the app's `std::fs::copy`) and its failure is not looked at (0x006459A4).
+        // `\`, is copied to `<characters><hero>\<hero>.jpg` (0x00B06A64). The copy is over any file there (`PUSH 0x0`
+        // at 0x0064598D, the app's `std::fs::copy`) and its failure is not looked at (0x006459A4).
         assert_eq!(
             taken(ana, docs).picture,
             copy(
@@ -1884,8 +1899,8 @@ mod tests {
                 r"C:\Docs\Characters\Ana\Ana.jpg"
             )
         );
-        // 0x00645845: a `\` straight after the characters' folder is found at 0, which is not below 0: the hero folder is
-        // the empty string and the copy is still made.
+        // 0x00645845: a `\` straight after the characters' folder is found at 0, which is not below 0: the hero folder
+        // is the empty string and the copy is still made.
         let read = taken(r"C:\Chars\\Saves\x.das", chars);
         assert_eq!(read.hero, "");
         assert_eq!(read.picture, copy(r"C:\Chars\\Saves\.jpg", r"C:\Chars\\.jpg"));

@@ -32,8 +32,8 @@ impl Tree {
             ["Tactics", rest @ ..] => crate::ai::tactics::screen::attribute(m.tactics.as_ref()?, rest),
             ["Portrait"] => m.portrait.clone(),
             ["PortraitProperties", "PortraitTint"] => Some(m.portrait_tint.to_string()),
-            // The effect bar's list (`CCCreature::RefreshEffectList` 0x006B9470): a list's own text is empty; it tells its
-            // observers when the icons change (lists.rs), and the movie then reads `GetNumMembers` and the members.
+            // The effect bar's list (`CCCreature::RefreshEffectList` 0x006B9470): a list's own text is empty; it tells
+            // its observers when the icons change (lists.rs), and the movie then reads `GetNumMembers` and the members.
             ["EffectList"] => Some(String::new()),
             ["EffectList", n, field] => {
                 let icon = m.effects.get(n.parse::<usize>().ok()?)?;

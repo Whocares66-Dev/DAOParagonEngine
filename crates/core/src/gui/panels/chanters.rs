@@ -1,4 +1,5 @@
-//! The Chanter's board as the movie reads it (`Journal.ChanterBoard.*`, #153): a path below the board and the list's size. Moved from the app's ui/chanters.rs (#392).
+//! The Chanter's board as the movie reads it (`Journal.ChanterBoard.*`, #153): a path below the board and the list's
+//! size. Moved from the app's ui/chanters.rs (#392).
 
 use crate::game::chanters::ChanterBoard;
 

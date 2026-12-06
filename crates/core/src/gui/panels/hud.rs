@@ -3,16 +3,17 @@
 //! party's pool (`PoolMembers`), the selection, the money and the backpack's size, the quickbar's settings, the hold
 //! switch, the picker's status, and the approval and alert lists (approval.rs).
 //!
-//! `Members`, `Summons` and `PoolMembers` are object id arrays (`Attribute<ECDynArray<unsigned>, ObjectIDArrayMemberLookup>`,
-//! filed at CCParty.cpp:3381-3385): member n is the object of the n-th id, read as that object's own token, and nothing
-//! where the index is past the end or no object has the id (`FindMember` 0x00631AB0), as a -1 slot.
+//! `Members`, `Summons` and `PoolMembers` are object id arrays (`Attribute<ECDynArray<unsigned>,
+//! ObjectIDArrayMemberLookup>`, filed at CCParty.cpp:3381-3385): member n is the object of the n-th id, read as that
+//! object's own token, and nothing where the index is past the end or no object has the id (`FindMember` 0x00631AB0),
+//! as a -1 slot.
 
 use crate::gui::tree::Tree;
 use crate::gui::views::Member;
 
 impl Tree {
-    /// The world's party object as the tree reads it. A party other than the one the alerts belong to is a new one, made
-    /// by `CCParty::CCParty` (0x0063A3C0), whose alert container is built empty (`Notifications::Notifications`
+    /// The world's party object as the tree reads it. A party other than the one the alerts belong to is a new one,
+    /// made by `CCParty::CCParty` (0x0063A3C0), whose alert container is built empty (`Notifications::Notifications`
     /// 0x00629520, the CALL at 0x0063A81E on +0x330): no alert, no uber alert, no level-up mark and nothing notified.
     pub fn set_party(&mut self, party: u32) {
         if self.party != party {
@@ -61,8 +62,8 @@ impl Tree {
         }
     }
 
-    /// The creature at place `n` of a creature list below `Party` (`Members`, `Summons` or `PoolMembers`): none past the
-    /// end or for a slot with no creature.
+    /// The creature at place `n` of a creature list below `Party` (`Members`, `Summons` or `PoolMembers`): none past
+    /// the end or for a slot with no creature.
     pub(crate) fn party_list_member(&self, list: &str, n: usize) -> Option<&Member> {
         match list {
             "Members" => self.members.get(n),
@@ -72,8 +73,8 @@ impl Tree {
         }
     }
 
-    /// The view of the creature of id `id` wherever the tree has one: the bar's members and summons, the pool, the screens'
-    /// creature outside the party, the one creation works on.
+    /// The view of the creature of id `id` wherever the tree has one: the bar's members and summons, the pool, the
+    /// screens' creature outside the party, the one creation works on.
     pub fn creature(&self, id: u32) -> Option<&Member> {
         self.members
             .iter()
@@ -105,8 +106,9 @@ impl Tree {
 mod tests {
     use crate::gui::tree::Tree;
 
-    /// `CCParty::CCParty` 0x0063A3C0 builds a new party's alert container empty (`Notifications::Notifications` 0x00629520 at
-    /// 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's. The same party keeps them.
+    /// `CCParty::CCParty` 0x0063A3C0 builds a new party's alert container empty (`Notifications::Notifications`
+    /// 0x00629520 at 0x0063A81E): the old party's alerts, uber alerts and level-up marks are not the new one's. The
+    /// same party keeps them.
     #[test]
     fn a_new_partys_alerts_are_empty() {
         use crate::gui::panels::approval::AlertView;
@@ -132,9 +134,9 @@ mod tests {
         }
     }
 
-    /// `CCParty`'s constructor files the pool as `Party.PoolMembers` (CCParty.cpp:3385, 0x0063A3C0): its count is the pool's,
-    /// and member n reads as the n-th creature of the pool, whom the item upgrade lists in camp and the store's picker
-    /// lists (`NumPartyPoolMembers`, `.Name`, `.ID`); past the end nothing.
+    /// `CCParty`'s constructor files the pool as `Party.PoolMembers` (CCParty.cpp:3385, 0x0063A3C0): its count is the
+    /// pool's, and member n reads as the n-th creature of the pool, whom the item upgrade lists in camp and the store's
+    /// picker lists (`NumPartyPoolMembers`, `.Name`, `.ID`); past the end nothing.
     #[test]
     fn party_pool_members_0x0063a3c0_are_the_pools_creatures() {
         let mut tree = Tree::default();
@@ -146,9 +148,10 @@ mod tests {
         assert_eq!(tree.get("Party.PoolMembers.2.ID"), None);
     }
 
-    /// `Party.Summons` is the bar's four slots however many are filled (CCParty.cpp:3396; `RebuildBar` 0x00635B60 sets four,
-    /// -1 where a member has no summon): a slot's creature reads as its own token, an empty slot nothing (`FindMember`
-    /// 0x00631AB0 finds no object for -1), as portraits.gfx reads `Party.Summons.<n>.ID` for each summon's portrait.
+    /// `Party.Summons` is the bar's four slots however many are filled (CCParty.cpp:3396; `RebuildBar` 0x00635B60 sets
+    /// four, -1 where a member has no summon): a slot's creature reads as its own token, an empty slot nothing
+    /// (`FindMember` 0x00631AB0 finds no object for -1), as portraits.gfx reads `Party.Summons.<n>.ID` for each
+    /// summon's portrait.
     #[test]
     fn party_summons_0x00635b60_are_four_slots_and_an_empty_one_reads_nothing() {
         let mut tree = Tree::default();
@@ -162,9 +165,10 @@ mod tests {
         assert_eq!(tree.get("Party.Summons.4.ID"), None);
     }
 
-    /// `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0 answers for any creature by its id (`GetCreatureById`): the
-    /// tree finds a creature's view among the bar's members, the summons, the pool (in camp the record of a follower off
-    /// the bar), the screens' creature outside the party and creation's; an id it has no view of finds none.
+    /// `GuiExternal::CanLevelUpFromCharacterSheet` 0x00713FE0 answers for any creature by its id (`GetCreatureById`):
+    /// the tree finds a creature's view among the bar's members, the summons, the pool (in camp the record of a
+    /// follower off the bar), the screens' creature outside the party and creation's; an id it has no view of finds
+    /// none.
     #[test]
     fn can_level_up_from_character_sheet_0x00713fe0_finds_any_creature_the_tree_shows() {
         let mut tree = Tree::default();
@@ -178,9 +182,9 @@ mod tests {
         assert!(tree.creature(77).is_none());
     }
 
-    /// `RebuildBar` sets the summons' array (`summons.Set` at 0x00635F2E), which tells its observers only when the slots
-    /// differ: portraits.gfx observes `Party.Summons.<n>` (`Player1Summon_mc_init`) to show or hide a summon's portrait,
-    /// and is told when a summon comes, not again while it stays. The pool's list is told the same way.
+    /// `RebuildBar` sets the summons' array (`summons.Set` at 0x00635F2E), which tells its observers only when the
+    /// slots differ: portraits.gfx observes `Party.Summons.<n>` (`Player1Summon_mc_init`) to show or hide a summon's
+    /// portrait, and is told when a summon comes, not again while it stays. The pool's list is told the same way.
     #[test]
     fn the_summons_and_the_pool_tell_their_observers_when_they_change() {
         let mut tree = Tree::default();

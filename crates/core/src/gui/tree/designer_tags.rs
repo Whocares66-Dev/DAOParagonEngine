@@ -3,15 +3,14 @@
 use crate::gui::tree::Tree;
 
 impl Tree {
-    /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags` (table
-    /// 143: DialogTag to MarkupTag) in row order, then each `<Name/>` the engine knows (the hero's names, the keys as bound)
-    /// by its text; any other tag is left. A replacement is rescanned from the next character.
-    /// The scan steps one place past each `<` whatever took the tag's place (0x0051F2BD) and ends at the text's length
-    /// (0x0051F2C0), so the character after a tag that became nothing is not looked at, and a tag that became nothing at
-    /// the end of the text ends the scan; a `<` with no `>` after it ends it too (0x0051F252).
-    /// A row whose DialogTag is empty is passed over: the game's table has none, and `ReplaceAll` (0x004C3000) is not
-    /// read here.
-    /// `string` is the talk table's text of a string reference (the mouse words).
+    /// ReplaceDesignerTags (0x0051F110, lib-agent-2's reading): first a plain replace-all of each row of `dialog_tags`
+    /// (table 143: DialogTag to MarkupTag) in row order, then each `<Name/>` the engine knows (the hero's names, the
+    /// keys as bound) by its text; any other tag is left. A replacement is rescanned from the next character. The scan
+    /// steps one place past each `<` whatever took the tag's place (0x0051F2BD) and ends at the text's length
+    /// (0x0051F2C0), so the character after a tag that became nothing is not looked at, and a tag that became nothing
+    /// at the end of the text ends the scan; a `<` with no `>` after it ends it too (0x0051F252). A row whose DialogTag
+    /// is empty is passed over: the game's table has none, and `ReplaceAll` (0x004C3000) is not read here. `string` is
+    /// the talk table's text of a string reference (the mouse words).
     pub fn replace_designer_tags(
         &self,
         text: &str,
@@ -39,7 +38,8 @@ impl Tree {
 
     /// What one `<Name/>` stands for, if the engine knows it.
     fn designer_token(&self, tag: &str, string: &impl Fn(u32) -> Option<String>) -> Option<String> {
-        // `ExpandDesignerTag` (0x0051D620): with no party every tag is copied back unchanged before the switch (0x0051D667).
+        // `ExpandDesignerTag` (0x0051D620): with no party every tag is copied back unchanged before the switch
+        // (0x0051D667).
         if self.partyless {
             return None;
         }
@@ -62,8 +62,8 @@ impl Tree {
             "LeftButtonDefault" => return mouse(399_138, 399_137),
             _ => {}
         }
-        // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text, else the
-        // secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
+        // GroupedInputMappings::GetKeyText (0x00894710, its 29 callers all in this switch): the primary key's text,
+        // else the secondary's, else "No key mapped" (talk string 399143, pushed at 0x00894784).
         let key = |action: &str| {
             let mapped = |which: &str| {
                 self.get(&format!("InputMappings.Mappings.{action}.{which}MappedKey"))
@@ -91,9 +91,10 @@ impl Tree {
             "PartySelectKey" => "ToggleFullPartySelect",
             "HoldPositionsKey" => "ToggleHoldParty",
             "SwapWeaponsKey" => "SwapWeaponSets",
-            // The rest of the switch's keys (0x0051D620; DAOLib dev/GUI.md, "Stage 2 token table"): ZoomOutMouse's case pushes
-            // "ZoomOut" (0x00AF5BBC, at 0x0051E103) before the binding lookup 0x00894710. A tutorial's "Zoom out
-            // (<ZoomOutMouse/>)" read "Zoom out ()" without them, the movie's htmlText dropping the tag it did not know.
+            // The rest of the switch's keys (0x0051D620; DAOLib dev/GUI.md, "Stage 2 token table"): ZoomOutMouse's case
+            // pushes "ZoomOut" (0x00AF5BBC, at 0x0051E103) before the binding lookup 0x00894710. A tutorial's "Zoom out
+            // (<ZoomOutMouse/>)" read "Zoom out ()" without them, the movie's htmlText dropping the tag it did not
+            // know.
             "RunWalkKey" => "ToggleRunWalk",
             "QuickSaveKey" => "QuickSave",
             "QuickLoadKey" => "QuickLoad",
@@ -122,8 +123,8 @@ impl Tree {
 mod tests {
     use crate::gui::tree::tests_support::named_tree;
 
-    /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) every tag, a known one too, is copied back
-    /// as it came (0x0051D667), before the switch.
+    /// ExpandDesignerTag (0x0051D620): with no party (GetParty 0x005D57C0 null) every tag, a known one too, is copied
+    /// back as it came (0x0051D667), before the switch.
     #[test]
     fn with_no_party_every_tag_is_given_back() {
         let mut t = named_tree();
@@ -365,8 +366,8 @@ mod tests {
         }
     }
 
-    /// GetKeyText (0x00894710), each row a rule: (rule, the action's primary and secondary keys if mapped, tag, answer).
-    /// Talk string 399143 (0x61727, pushed at 0x00894784) is "No key mapped", as a test's talk table gives it.
+    /// GetKeyText (0x00894710), each row a rule: (rule, the action's primary and secondary keys if mapped, tag,
+    /// answer). Talk string 399143 (0x61727, pushed at 0x00894784) is "No key mapped", as a test's talk table gives it.
     #[test]
     fn get_key_text_0x00894710() {
         let cases = [
@@ -407,8 +408,8 @@ mod tests {
         }
     }
 
-    /// ExpandDesignerTag (0x0051D620): each mouse tag is one of a pair of talk strings, the first with the buttons as they
-    /// are and the second where ClientOptions +0x350 swaps them (the `TEST BL,BL` of each case, e.g. 0x0051E2BD).
+    /// ExpandDesignerTag (0x0051D620): each mouse tag is one of a pair of talk strings, the first with the buttons as
+    /// they are and the second where ClientOptions +0x350 swaps them (the `TEST BL,BL` of each case, e.g. 0x0051E2BD).
     #[test]
     fn expand_designer_tag_0x0051d620_gives_the_mouse_words_by_the_swap() {
         let cases = [
@@ -442,9 +443,9 @@ mod tests {
         }
     }
 
-    /// ExpandDesignerTag (0x0051D620): a tag no case has is copied back as it is (0x0051E8C4). The case is picked by the
-    /// CRC-32 of the tag's whole text (0x004C1150, Crc32Wide 0x004CA9A0 folding no case), brackets and slash included:
-    /// another case, no slash or a space is not the tag.
+    /// ExpandDesignerTag (0x0051D620): a tag no case has is copied back as it is (0x0051E8C4). The case is picked by
+    /// the CRC-32 of the tag's whole text (0x004C1150, Crc32Wide 0x004CA9A0 folding no case), brackets and slash
+    /// included: another case, no slash or a space is not the tag.
     #[test]
     fn expand_designer_tag_0x0051d620_leaves_a_tag_it_does_not_know() {
         let mut t = named_tree();

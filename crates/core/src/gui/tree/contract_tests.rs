@@ -70,8 +70,8 @@ fn a_delayed_observer_is_told_at_most_once_per_delay() {
     assert_eq!(look(&mut t, &mut name, 0.06), Some(Some("B".into())));
 }
 
-/// Property 2 (0x005C7AC0, 0x005C7550): `GUI.SelectedChar` re-pointed tells every observer whose path passes through it,
-/// the value read the new way, though its text is the same.
+/// Property 2 (0x005C7AC0, 0x005C7550): `GUI.SelectedChar` re-pointed tells every observer whose path passes through
+/// it, the value read the new way, though its text is the same.
 #[test]
 fn a_re_pointed_selected_char_tells_its_paths_again() {
     let mut t = two_alike();
@@ -119,8 +119,8 @@ fn a_root_filed_later_tells_its_observers() {
 }
 
 /// Property 1 (0x0071E300, 0x007358C0): a property an equip changes is set on its own attribute
-/// (`CCCreatureStats::RefreshCreatureAttributes` writes each `Attributes.<n>` member through its `Set`), so the observer
-/// of that property's path is told once, with the new value; the character record's statistics, which observe
+/// (`CCCreatureStats::RefreshCreatureAttributes` writes each `Attributes.<n>` member through its `Set`), so the
+/// observer of that property's path is told once, with the new value; the character record's statistics, which observe
 /// `GUI.SelectedChar` itself (characterrecord.gfx, `CharacterRecord.AddBaseStat`), are not told until the screens'
 /// creature changes, as the running game leaves them (the Willpower of 27 shown after an equip took it to 24, until the
 /// record was shown again).

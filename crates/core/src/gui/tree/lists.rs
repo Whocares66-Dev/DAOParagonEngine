@@ -2,16 +2,17 @@
 //! changed, where the value's own text has not.
 //!
 //! In the exe a list is an attribute holding its members (`Attribute<ECDynArray<T*>, IndexedPointerMemberLookup, ...>`,
-//! a pointer each, as `Party.Members` holds the party's creatures), its own text empty (slot 12 of the vftable 0x00B05BA4
-//! is `Stub::ReturnEmptyWString` 0x00403260); `GUI.SelectedChar` is an attribute holding a creature's id (the GUI system's
-//! +0x15C, set by `SetSelectedChar` 0x0060C830 through its `Set`). An observer walking a path through either observes it,
-//! and when it tells, walks again (observer.rs).
+//! a pointer each, as `Party.Members` holds the party's creatures), its own text empty (slot 12 of the vftable
+//! 0x00B05BA4 is `Stub::ReturnEmptyWString` 0x00403260); `GUI.SelectedChar` is an attribute holding a creature's id
+//! (the GUI system's +0x15C, set by `SetSelectedChar` 0x0060C830 through its `Set`). An observer walking a path through
+//! either observes it, and when it tells, walks again (observer.rs).
 //!
 //! What happens, in order, each frame:
 //! 1. the frame's refresh writes the views from the world;
 //! 2. [`Tree::file_lists`] sets each list to its members, an identity each, and `GUI.SelectedChar` to the screens'
-//!    creature: each tells only when it differs (`Set` 0x007358C0), as the exe's owners build a list again only when what
-//!    it lists changed (the inventory's views on `PartyBackpackChangedMessage`, the effect list on a change of effects);
+//!    creature: each tells only when it differs (`Set` 0x007358C0), as the exe's owners build a list again only when
+//!    what it lists changed (the inventory's views on `PartyBackpackChangedMessage`, the effect list on a change of
+//!    effects);
 //! 3. a list whose owner builds it whatever it holds tells there: [`Tree::chains_found`] (`AbilityChains::Find`
 //!    0x0062E9C0, the notice at 0x0062EA45);
 //! 4. each observer's walk ([`Tree::walk`]) reads the notices of the lists and the pointer its path passes
@@ -37,8 +38,8 @@ pub enum List {
     PartySummons,
     /// `Party.PoolMembers`: the party's pool (+0x244).
     PoolMembers,
-    /// A creature's `EffectList`, by the creature's id (`CCCreature::RefreshEffectList` 0x006B9470, run when its effects
-    /// change, 0x006BBCB0).
+    /// A creature's `EffectList`, by the creature's id (`CCCreature::RefreshEffectList` 0x006B9470, run when its
+    /// effects change, 0x006BBCB0).
     Effects(u32),
     /// The level-up's and creation's lists of a kind (1 `TalentChains`, 2 `SpellChains`, 3 `SkillChains`).
     Chains(i32),

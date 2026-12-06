@@ -67,7 +67,8 @@ impl Scene {
         true
     }
 
-    /// `GoToQuest` (0x00707DB0): the quest and whether it is completed; the codex, the PRC tab and the content id cleared.
+    /// `GoToQuest` (0x00707DB0): the quest and whether it is completed; the codex, the PRC tab and the content id
+    /// cleared.
     pub fn go_to_quest(&mut self, quest: String, completed: bool) {
         self.notification_quest = quest;
         self.notification_quest_is_completed = completed;
@@ -85,7 +86,8 @@ impl Scene {
         self.notification_content_id.clear();
     }
 
-    /// `GoToJournalPRCTab` (0x00707EA0): the PRC tab and its content id; the quest, its completed flag and the codex cleared.
+    /// `GoToJournalPRCTab` (0x00707EA0): the PRC tab and its content id; the quest, its completed flag and the codex
+    /// cleared.
     pub fn go_to_journal_prc_tab(&mut self, content: String) {
         self.notification_quest.clear();
         self.notification_quest_is_completed = false;
@@ -113,10 +115,10 @@ impl Scene {
     }
 }
 
-/// `Journal::GetPlotGroup` (0x006EBC70): the quest found by its exact resref (0x006EBA40 compares with `std::wstring::compare`
-/// through 0x004C0DE0, read in Ghidra) in the active plots, else the completed; its group, else the same of its parent; none
-/// found, or a quest with neither, empty. (The exe has no guard against a parent chain that loops; a chain can be no longer
-/// than the lists, so here it ends there.)
+/// `Journal::GetPlotGroup` (0x006EBC70): the quest found by its exact resref (0x006EBA40 compares with
+/// `std::wstring::compare` through 0x004C0DE0, read in Ghidra) in the active plots, else the completed; its group, else
+/// the same of its parent; none found, or a quest with neither, empty. (The exe has no guard against a parent chain
+/// that loops; a chain can be no longer than the lists, so here it ends there.)
 pub fn plot_group(journal: &Journal, quest: &str) -> String {
     let mut key = quest;
     for _ in 0..=journal.in_progress.len() + journal.completed.len() {
@@ -136,8 +138,8 @@ pub fn plot_group(journal: &Journal, quest: &str) -> String {
     String::new()
 }
 
-/// `Journal::GetCodexGroup` (0x006EE300): the number of the first codex group holding the entry (its exact resref, 0x006EC7D0
-/// through 0x004C0DE0), else 0.
+/// `Journal::GetCodexGroup` (0x006EE300): the number of the first codex group holding the entry (its exact resref,
+/// 0x006EC7D0 through 0x004C0DE0), else 0.
 pub fn codex_group(codex: &[CodexGroupView], entry: &str) -> i32 {
     codex
         .iter()
@@ -146,8 +148,8 @@ pub fn codex_group(codex: &[CodexGroupView], entry: &str) -> i32 {
 }
 
 /// The journal's lists as its movie reads them below the root `Journal` (the party's journal, `CJournal`): the quests
-/// active and completed, their groups, the codex, and the conversation history. A list's own text is empty; it tells its
-/// observers when its members change (lists.rs).
+/// active and completed, their groups, the codex, and the conversation history. A list's own text is empty; it tells
+/// its observers when its members change (lists.rs).
 impl Tree {
     /// A path below `Journal`, but the Chanter's board (chanters.rs) and the area map's pins (map.rs).
     pub(crate) fn journal_path(&self, rest: &[&str]) -> Option<String> {
@@ -196,9 +198,9 @@ impl Tree {
                 }
             }
             // The conversation history (the journal's `Conversations`, +0x188, newest first; DAOLib dev/PLOTS.md, "The
-            // conversation history"). Each line's `Speaker` and `Line` are unsigned int attributes holding string ids and
-            // `Player` a bool (`ConversationLine::ConversationLine` 0x006ECFE0), which the movie reads as they are and turns
-            // into text itself.
+            // conversation history"). Each line's `Speaker` and `Line` are unsigned int attributes holding string ids
+            // and `Player` a bool (`ConversationLine::ConversationLine` 0x006ECFE0), which the movie reads as they are
+            // and turns into text itself.
             ["Conversations", n, "ConversationLines", m, field] => {
                 let record = j.conversations.get(index(n)?)?;
                 let [speaker, line, player] = *record.get(index(m)?)?;
@@ -239,10 +241,10 @@ impl Tree {
 }
 
 /// The movie's writes of a quest group's two Expanded flags (`Journal.PlotGroups.<n>.ExpandedInCurrentQuests` and
-/// `.ExpandedInCompletedQuests`, written as the player opens or closes the group in either list) kept on the journal's n-th
-/// group, whose attributes they are (a save writes them, `Journal::WriteToSave` 0x006ED770), and on the screen's view of it
-/// at once: "true" or "1" is open, any other text closed. Each write is taken out of the tree; one past the journal's groups
-/// is left. True where a group took one.
+/// `.ExpandedInCompletedQuests`, written as the player opens or closes the group in either list) kept on the journal's
+/// n-th group, whose attributes they are (a save writes them, `Journal::WriteToSave` 0x006ED770), and on the screen's
+/// view of it at once: "true" or "1" is open, any other text closed. Each write is taken out of the tree; one past the
+/// journal's groups is left. True where a group took one.
 pub fn take_group_writes(tree: &mut Tree, journal: &mut Journal) -> bool {
     let mut taken = false;
     for (n, group) in journal.groups.iter_mut().enumerate() {
@@ -327,7 +329,8 @@ mod tests {
         }
     }
 
-    /// `Journal::GetPlotGroup` (0x006EBC70), each row a rule of it: (rule, active plots, completed plots, quest, group).
+    /// `Journal::GetPlotGroup` (0x006EBC70), each row a rule of it: (rule, active plots, completed plots, quest,
+    /// group).
     #[test]
     fn get_plot_group_0x006ebc70() {
         let cases = [
@@ -560,8 +563,8 @@ mod tests {
     }
 
     /// `GoToQuest` (0x00707DB0) sets `NotificationQuest` (+0xC0) to the quest given and `NotificationQuestIsCompleted`
-    /// (+0x110) to the flag given, either way; empties `NotificationCodex` (+0x120) and `NotificationContentID` (+0x258);
-    /// sets `NotificationOpenPRCTab` (+0x248) to 0. It writes only its five attributes: the groups and every
+    /// (+0x110) to the flag given, either way; empties `NotificationCodex` (+0x120) and `NotificationContentID`
+    /// (+0x258); sets `NotificationOpenPRCTab` (+0x248) to 0. It writes only its five attributes: the groups and every
     /// `LastSelected*` stay.
     #[test]
     fn go_to_quest_0x00707db0_writes_its_five_attributes() {
@@ -601,9 +604,9 @@ mod tests {
     }
 
     /// `GoToJournalPRCTab` (0x00707EA0) empties `NotificationQuest` (+0xC0) and `NotificationCodex` (+0x120); sets
-    /// `NotificationQuestIsCompleted` (+0x110) to 0 and `NotificationOpenPRCTab` (+0x248) to 1, from a scene where it was
-    /// 0; sets `NotificationContentID` (+0x258) to the id given, the caller's own argument passed on by the tail jump
-    /// (0x00707F05), an empty id set as empty. It writes only its five attributes: the groups and every
+    /// `NotificationQuestIsCompleted` (+0x110) to 0 and `NotificationOpenPRCTab` (+0x248) to 1, from a scene where it
+    /// was 0; sets `NotificationContentID` (+0x258) to the id given, the caller's own argument passed on by the tail
+    /// jump (0x00707F05), an empty id set as empty. It writes only its five attributes: the groups and every
     /// `LastSelected*` stay.
     #[test]
     fn go_to_journal_prc_tab_0x00707ea0_writes_its_five_attributes() {
@@ -637,10 +640,10 @@ mod tests {
 
     /// `OnShow` (0x00708280) sets `NotificationQuestGroup` (+0xE8) to the notified quest's plot group, the old text
     /// replaced; writes the notified codex entry's group into `NotificationCodexGroup` (+0x148) as decimal text
-    /// (0x004C2B10), 0 for an entry in no group; sets `LastSelectedQuestGroup` (+0x198) from `LastSelectedQuest` (+0x170)
-    /// and `LastSelectedCompletedQuestGroup` (+0x1E8) from `LastSelectedCompletedQuest` (+0x1C0); stores
-    /// `LastSelectedCodexGroup` (+0x238) as the int itself (0x00708351), 0 for no group. It only reads what the groups are
-    /// of: the notices, the completed flag, the selection, the PRC tab and the content id stay.
+    /// (0x004C2B10), 0 for an entry in no group; sets `LastSelectedQuestGroup` (+0x198) from `LastSelectedQuest`
+    /// (+0x170) and `LastSelectedCompletedQuestGroup` (+0x1E8) from `LastSelectedCompletedQuest` (+0x1C0); stores
+    /// `LastSelectedCodexGroup` (+0x238) as the int itself (0x00708351), 0 for no group. It only reads what the groups
+    /// are of: the notices, the completed flag, the selection, the PRC tab and the content id stay.
     #[test]
     fn on_show_0x00708280_writes_only_the_five_groups() {
         let (journal, codex) = show_data();
@@ -680,8 +683,8 @@ mod tests {
         assert_eq!(s.last_selected_codex_group, 0);
     }
 
-    /// `OnShow` (0x00708280) fills every group in the one call, before the base show (0x00A55820) lets the movie read them:
-    /// a notice given just before the show has its group at once.
+    /// `OnShow` (0x00708280) fills every group in the one call, before the base show (0x00A55820) lets the movie read
+    /// them: a notice given just before the show has its group at once.
     #[test]
     fn on_show_has_the_groups_ready_when_it_returns() {
         let (journal, codex) = show_data();
@@ -724,8 +727,8 @@ mod tests {
         assert_eq!(s.get(&["LastSelectedCodexGroup"]).as_deref(), Some("0"));
     }
 
-    /// The constructor (0x007083F0) names its thirteen members (slots +0xC and +0x14 on +0x1C): each is set and read back by
-    /// its name; a name it did not give finds nothing and sets nothing.
+    /// The constructor (0x007083F0) names its thirteen members (slots +0xC and +0x14 on +0x1C): each is set and read
+    /// back by its name; a name it did not give finds nothing and sets nothing.
     #[test]
     fn gui_journal_0x007083f0_names_its_thirteen_members() {
         let mut s = Scene::default();
@@ -749,10 +752,10 @@ mod tests {
         assert_eq!(s.get(&["NotAMember"]), None);
     }
 
-    /// While the journal is up, its movie shall read each group's priority as an unsigned 16-bit number (65535 for a group
-    /// no quest was yet filed under) and its two Expanded flags as the journal holds them, and of the active quest the
-    /// tag of its area and its offer. [`PlotGroup::PlotGroup` 0x006EC420; `Convert::Uint16ToString` 0x006F4E40;
-    /// `JournalEntry` 0x006EBD60's AreaTag and OfferId]
+    /// While the journal is up, its movie shall read each group's priority as an unsigned 16-bit number (65535 for a
+    /// group no quest was yet filed under) and its two Expanded flags as the journal holds them, and of the active
+    /// quest the tag of its area and its offer. [`PlotGroup::PlotGroup` 0x006EC420; `Convert::Uint16ToString`
+    /// 0x006F4E40; `JournalEntry` 0x006EBD60's AreaTag and OfferId]
     #[test]
     fn the_movie_reads_a_groups_priority_and_flags_and_the_active_quests_area() {
         use crate::gui::views::{GroupView, JournalView, QuestView};

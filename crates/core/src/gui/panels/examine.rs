@@ -1,5 +1,5 @@
-//! The item examined (#19): the scene ItemExamine's show, which writes its three attributes into the data tree and pushes the
-//! scene over the one up. The scene's reading is at the head of the app's ui/examine.rs.
+//! The item examined (#19): the scene ItemExamine's show, which writes its three attributes into the data tree and
+//! pushes the scene over the one up. The scene's reading is at the head of the app's ui/examine.rs.
 
 use crate::gui::tree::Tree;
 
@@ -91,8 +91,8 @@ mod tests {
         assert_eq!(tree.get("GUIItemExamine.RightSide"), Some("1".into()));
     }
 
-    /// `ShowAndPushScene(0x3A)` (0x0072006D) pushes the scene over the one up without popping it: the inventory stays the
-    /// base, and ItemExamine is on top.
+    /// `ShowAndPushScene(0x3A)` (0x0072006D) pushes the scene over the one up without popping it: the inventory stays
+    /// the base, and ItemExamine is on top.
     #[test]
     fn handle_message_show_item_examine_message_0x00720010_pushes_over_the_screen_up() {
         let mut tree = Tree::default();
@@ -104,8 +104,8 @@ mod tests {
         assert_eq!(tree.full_screens.ids(), [Screen::Inventory, Screen::ItemExamine]);
     }
 
-    /// `ShowAndPushScene` keeps the ring's last menu (+0x1D0) only for a scene in the ring (+0x1D4); ItemExamine is not,
-    /// so the last menu stays the one shown before.
+    /// `ShowAndPushScene` keeps the ring's last menu (+0x1D0) only for a scene in the ring (+0x1D4); ItemExamine is
+    /// not, so the last menu stays the one shown before.
     #[test]
     fn handle_message_show_item_examine_message_0x00720010_leaves_the_rings_last_menu() {
         assert!(!crate::gui::full_screen::CYCLE.contains(&Screen::ItemExamine));

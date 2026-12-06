@@ -1,6 +1,6 @@
-//! The conversation and the cutscene as their movies read them: the line spoken, the slideshow's picture and the replies
-//! below `Conversation` (the conversation scene's data), and the subtitle below `Cutscene`. The replies' list has an
-//! empty text of its own and tells its observers when the replies change (lists.rs).
+//! The conversation and the cutscene as their movies read them: the line spoken, the slideshow's picture and the
+//! replies below `Conversation` (the conversation scene's data), and the subtitle below `Cutscene`. The replies' list
+//! has an empty text of its own and tells its observers when the replies change (lists.rs).
 
 use crate::gui::tree::Tree;
 

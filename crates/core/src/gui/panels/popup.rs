@@ -1,5 +1,6 @@
 //! A script's message box (#146): the decision on a box asked for, the modes that show one, and the popup layer's
-//! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from where.
+//! attributes (`ResetPopup` 0x00708C70). Moved from the app's ui/popup.rs (#392); its head says what was taken from
+//! where.
 
 use std::collections::HashMap;
 
@@ -11,10 +12,10 @@ use crate::gui::tree::Tree;
 
 impl Interface {
     /// `GUI::DragonAgeGUISystem::ShowPopup` (0x00606BD0), decided as the box is asked for: with no box waiting (+0x1F9)
-    /// and none up (+0x1FA), a box whose first button's label (`PopupData` +0x28, `locs28[0]`: `LocString::EnsureResolved`
-    /// on `[EDI + 0x28]` at 0x00606BEB) resolves (`resolves`) is the one waiting; any other is refused and dropped.
-    /// `first_label` is that label's string id (a script's box its popups.gda row's Button1, ShowPopup 0x00663810; an
-    /// engine box its one button's), `string` the talk table's lookup. Whether it was taken.
+    /// and none up (+0x1FA), a box whose first button's label (`PopupData` +0x28, `locs28[0]`:
+    /// `LocString::EnsureResolved` on `[EDI + 0x28]` at 0x00606BEB) resolves (`resolves`) is the one waiting; any other
+    /// is refused and dropped. `first_label` is that label's string id (a script's box its popups.gda row's Button1,
+    /// ShowPopup 0x00663810; an engine box its one button's), `string` the talk table's lookup. Whether it was taken.
     ///
     /// Left: the layer's fill (`SetPopupData` and `Filter` 1, 0x00606C16 to 0x00606C2B) is the host's when it shows the
     /// box (nothing reads the layer before), and the popup scene's null test (0x00606C11): `Scene(0x1E)` is the GUI
@@ -27,8 +28,9 @@ impl Interface {
         true
     }
 
-    /// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer waiting
-    /// but up (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none, nothing (false).
+    /// `GUI::DragonAgeGUISystem::ShowPendingDialogBox` (0x0060BA80): with a box waiting (+0x1F9) it is no longer
+    /// waiting but up (+0x1FA), and shown, switching to the GUI mode first from a mode that needs it; with none,
+    /// nothing (false).
     pub fn show_pending_dialog_box(&mut self, mode: GameMode) -> Option<PendingShown<Popup>> {
         let shown = self.popup_pending.take()?;
         self.popup_up = true;
@@ -39,7 +41,8 @@ impl Interface {
     }
 }
 
-/// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1, 0x00606C2A).
+/// What an accepted box writes to the layer's `Filter` (+0x130): 1, whatever the box (`PUSH EBX` with BL 1,
+/// 0x00606C2A).
 const POPUP_FILTER: &str = "1";
 
 /// ShowPopup's fill of the layer for the box it takes: `SetPopupData` (0x00606C16, `set_popup_data`), then `Filter` set
@@ -95,7 +98,8 @@ pub const ATTRIBUTES: [(&str, &str); 23] = [
     ("Callback3", ""),
     ("ItemSplitAmount", "0"),
     ("ItemSplitMax", "0"),
-    // The id's -1, as an unsigned attribute reads it (`Attribute<unsigned int, ObjectIDMemberLookup>`, its text and GetNumber).
+    // The id's -1, as an unsigned attribute reads it (`Attribute<unsigned int, ObjectIDMemberLookup>`, its text and
+    // GetNumber).
     ("ItemStack", "4294967295"),
 ];
 
@@ -110,8 +114,9 @@ fn reset_popup(written: &mut HashMap<String, String>) {
 /// (`CMP EBX, 0x4` at 0x007092A7).
 const BUTTONS: usize = 4;
 
-/// What a box fills the layer with (`PopupData`, its texts resolved): the message (+0x0), the buttons' labels (+0x28 on,
-/// 0x28 apart) and callbacks (+0xC8 on, 0x1C apart), whether it has an input field (+0x138) and the field's text (+0x13C).
+/// What a box fills the layer with (`PopupData`, its texts resolved): the message (+0x0), the buttons' labels (+0x28
+/// on, 0x28 apart) and callbacks (+0xC8 on, 0x1C apart), whether it has an input field (+0x138) and the field's text
+/// (+0x13C).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PopupData {
     pub message: String,
@@ -121,9 +126,9 @@ pub struct PopupData {
     pub input_text: String,
 }
 
-/// `GUI::GUIPopupLayer::SetPopupData` (0x00709280): the layer reset ([`reset_popup`]), then `NumButtons` the labels before
-/// the first empty one, and the message, all four labels and callbacks (an empty one's too, past the count), `InputBox`
-/// and `InputText` written from the box.
+/// `GUI::GUIPopupLayer::SetPopupData` (0x00709280): the layer reset ([`reset_popup`]), then `NumButtons` the labels
+/// before the first empty one, and the message, all four labels and callbacks (an empty one's too, past the count),
+/// `InputBox` and `InputText` written from the box.
 fn set_popup_data(written: &mut HashMap<String, String>, data: &PopupData) {
     reset_popup(written);
     let buttons = data.labels.iter().take_while(|l| !l.is_empty()).count();
@@ -142,8 +147,8 @@ fn set_popup_data(written: &mut HashMap<String, String>, data: &PopupData) {
     set("InputText", data.input_text.clone());
 }
 
-/// What an attribute of the layer answers before anything writes it (the constructor 0x00709C30: strings empty, numbers 0, the
-/// stack's id -1); none for a name it does not have.
+/// What an attribute of the layer answers before anything writes it (the constructor 0x00709C30: strings empty, numbers
+/// 0, the stack's id -1); none for a name it does not have.
 pub fn unset(name: &str) -> Option<String> {
     ATTRIBUTES
         .iter()
@@ -152,11 +157,11 @@ pub fn unset(name: &str) -> Option<String> {
 }
 
 /// Whether a string resolves (the box's first button label, `ShowPopup` 0x00606BEB): the talk table has its string id
-/// (`LocString::Resolve` sets +0x25 only then), an empty text included. `LocString::EnsureResolved` (0x004D1E90) answers that byte, resolving the string first unless
-/// it already resolved (its byte +0, set with +0x25 and cleared with it, so a string that failed is looked up again:
-/// the answer is a fresh lookup's). `string` is the talk table's lookup (`Talks::string`): `CTlkTable::GetString`
-/// (0x004E4990) is handed the id as it is, unsigned, -1 like any other (0x004D1DB2), and no table means no string
-/// (0x004D1D9A).
+/// (`LocString::Resolve` sets +0x25 only then), an empty text included. `LocString::EnsureResolved` (0x004D1E90)
+/// answers that byte, resolving the string first unless it already resolved (its byte +0, set with +0x25 and cleared
+/// with it, so a string that failed is looked up again: the answer is a fresh lookup's). `string` is the talk table's
+/// lookup (`Talks::string`): `CTlkTable::GetString` (0x004E4990) is handed the id as it is, unsigned, -1 like any other
+/// (0x004D1DB2), and no table means no string (0x004D1D9A).
 ///
 /// Left: the gender flag Resolve copies to the table before the lookup (0x004D1DA8) chooses the text's variant, not
 /// whether the id is found; `Talks` orders its tables by the hero's gender instead.
@@ -177,8 +182,8 @@ pub const BUTTON_COLUMNS: [&str; BUTTONS] = ["Button1", "Button2", "Button3", "B
 
 /// The buttons of a script's box, as `ScriptCommand::SHOWPOPUP` (0x00663810) fills its `PopupData`: each label is
 /// `label` of its column of the row ([`BUTTON_COLUMNS`], the table's slot +0x28 at 0x00663952..0x006639D0), and button
-/// `i` (1 to 4) sends `GUIPopupLayer.ScriptDialogResult <row> <i> <owner>` (the format at 0xB07FD8, its arguments pushed
-/// at 0x00663A0B..0x00663A10), the owner's id written by `%d`, so OBJECT_INVALID is -1.
+/// `i` (1 to 4) sends `GUIPopupLayer.ScriptDialogResult <row> <i> <owner>` (the format at 0xB07FD8, its arguments
+/// pushed at 0x00663A0B..0x00663A10), the owner's id written by `%d`, so OBJECT_INVALID is -1.
 ///
 /// Left: the callbacks are written only when all four cell reads succeed (`AND BL, AL` at 0x0066397C, 0x006639A7 and
 /// 0x006639D2, `JZ` at 0x006639E7), and a read that fails leaves the id of the read before it in the out value (zeroed
@@ -200,9 +205,9 @@ pub fn script_dialog_result(message: &str) -> Option<Vec<i64>> {
     Some(args.split_whitespace().filter_map(|a| a.parse().ok()).collect())
 }
 
-/// The answer a `CClientExoApp.GUIDialogResult` text gives `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30;
-/// the message's +0x4, read at 0x005DAABE): its first number, 0 where it has none (the button of `LoadModule`'s missing
-/// module box sends the text bare, [`GUI_DIALOG_RESULT`]); none for any other text.
+/// The answer a `CClientExoApp.GUIDialogResult` text gives `CClientExoApp::HandleMessage_GUIDialogResultMessage`
+/// (0x005DAA30; the message's +0x4, read at 0x005DAABE): its first number, 0 where it has none (the button of
+/// `LoadModule`'s missing module box sends the text bare, [`GUI_DIALOG_RESULT`]); none for any other text.
 pub fn gui_dialog_result(message: &str) -> Option<i64> {
     let args = message.strip_prefix(GUI_DIALOG_RESULT)?;
     if !args.is_empty() && !args.starts_with(' ') {
@@ -218,14 +223,14 @@ pub fn gui_dialog_result(message: &str) -> Option<i64> {
 const ADD_IN_ANSWERS: std::ops::RangeInclusive<i64> = 1..=3;
 
 /// `CClientExoApp::HandleMessage_GUIDialogResultMessage` (0x005DAA30): the box is closed first, whatever the answer
-/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 (`ADD_IN_ANSWERS`) are the add-in
-/// prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is): those boxes are
-/// `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not raise, its add-ins
-/// being the app's PARAGON_ADDINS (the ledger's note on 0x005DAA30), so the answer says whether it was one of theirs, for the
-/// host to log. Any other answer, the missing module box's 0 among them, then reaches 0x005DAD29: in the pregame (mode 8) the
-/// start menu (scene 0x12) is shown where it is not. That step is not taken here: Paragon's popup layer shows a box only in a
-/// game (the app's ui/popup.rs `show`, the front end 2), never over the start menu, so the box this closes was never up in
-/// the pregame.
+/// (`DialogBoxClosedMessage` sent to the GUI system at 0x005DAA9F). The answers 1 to 3 (`ADD_IN_ANSWERS`) are the
+/// add-in prompts' (enable the listed add-ins and load the save, ask again with the add-ins box, load it as it is):
+/// those boxes are `LoadModule`'s unauthorized add-in box (TLK 0x6311E) and this handler's own, which Paragon does not
+/// raise, its add-ins being the app's PARAGON_ADDINS (the ledger's note on 0x005DAA30), so the answer says whether it
+/// was one of theirs, for the host to log. Any other answer, the missing module box's 0 among them, then reaches
+/// 0x005DAD29: in the pregame (mode 8) the start menu (scene 0x12) is shown where it is not. That step is not taken
+/// here: Paragon's popup layer shows a box only in a game (the app's ui/popup.rs `show`, the front end 2), never over
+/// the start menu, so the box this closes was never up in the pregame.
 pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, world: &mut crate::world::World, answer: i64) -> bool {
     tree.handle_message_dialog_box_closed_message(world);
     ADD_IN_ANSWERS.contains(&answer)
@@ -235,8 +240,8 @@ pub fn handle_message_gui_dialog_result_message(tree: &mut Tree, world: &mut cra
 const FIRST_FIELD: usize = 0x4;
 /// The message's owner: read at +0xC as the event's object 0 (`MOV EAX, [EDI + 0xc]` at 0x0070993B).
 const OWNER_FIELD: usize = 0xC;
-/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): its field's distance
-/// from the row's, in the message's 4-byte fields.
+/// The owner's place among the callback's numbers (`<row> <button> <owner>`, ShowPopup 0x00663810): its field's
+/// distance from the row's, in the message's 4-byte fields.
 pub const OWNER_ARG: usize = (OWNER_FIELD - FIRST_FIELD) / size_of::<i32>();
 
 #[cfg(test)]
@@ -280,9 +285,9 @@ mod tests {
             .collect()
     }
 
-    /// `ResetPopup` 0x00708C70: every text attribute is emptied whatever the earlier box left (0x00708C97 on), every number
-    /// but ItemStack is 0 (0x00708CE2 and the like, Filter last at 0x0070905E), ItemStack is -1, read as an unsigned id
-    /// (0x0070904C); the layer's 23 attributes and no others are written, nothing else made or touched.
+    /// `ResetPopup` 0x00708C70: every text attribute is emptied whatever the earlier box left (0x00708C97 on), every
+    /// number but ItemStack is 0 (0x00708CE2 and the like, Filter last at 0x0070905E), ItemStack is -1, read as an
+    /// unsigned id (0x0070904C); the layer's 23 attributes and no others are written, nothing else made or touched.
     #[test]
     fn the_reset_writes_the_layers_attributes_to_their_first_values() {
         let mut written = filled();
@@ -303,9 +308,10 @@ mod tests {
         assert!(!written.contains_key("GUIPopupLayer.NoSuch"));
     }
 
-    /// The layer's constructor (0x00709C30; the texts 0x00709CDD-0x00709FA6, the numbers 0x00709D06-0x00709FDC, ItemStack
-    /// -1 as an unsigned id at 0x00709FEC): every text attribute is empty, every number but ItemStack 0, and the 23 names
-    /// (0x0070A070-0x0070A957) and no others are the layer's. An unwritten attribute reads what a reset one holds.
+    /// The layer's constructor (0x00709C30; the texts 0x00709CDD-0x00709FA6, the numbers 0x00709D06-0x00709FDC,
+    /// ItemStack -1 as an unsigned id at 0x00709FEC): every text attribute is empty, every number but ItemStack 0, and
+    /// the 23 names (0x0070A070-0x0070A957) and no others are the layer's. An unwritten attribute reads what a reset
+    /// one holds.
     #[test]
     fn a_new_layers_attributes_are_those_the_reset_gives() {
         for name in TEXTS {
@@ -345,11 +351,11 @@ mod tests {
         &written[&format!("GUIPopupLayer.{name}")]
     }
 
-    /// `SetPopupData` 0x00709280 resets first (0x00709286), so what the box does not set is back to its reset value; the
-    /// button count ends at the first label without text (0x0070929F, before the first increment: an empty first label
-    /// counts none) and stops at four (0x007092A7); DialogBoxText is the box's message (0x007092D9); all four labels
-    /// (0x007092F7-0x00709354) and callbacks (0x0070936C-0x007093B4) are written whatever the count; InputBox is the box's
-    /// flag, 0 or 1 (0x007093B6), and InputText its input text (0x007093EA).
+    /// `SetPopupData` 0x00709280 resets first (0x00709286), so what the box does not set is back to its reset value;
+    /// the button count ends at the first label without text (0x0070929F, before the first increment: an empty first
+    /// label counts none) and stops at four (0x007092A7); DialogBoxText is the box's message (0x007092D9); all four
+    /// labels (0x007092F7-0x00709354) and callbacks (0x0070936C-0x007093B4) are written whatever the count; InputBox is
+    /// the box's flag, 0 or 1 (0x007093B6), and InputText its input text (0x007093EA).
     #[test]
     fn set_popup_data_0x00709280_resets_then_writes_the_box() {
         let mut written = filled();
@@ -402,9 +408,9 @@ mod tests {
     }
 
     /// `ShowPendingDialogBox` 0x0060BA80: with no box waiting nothing changes and the answer is false (0x0060BAA7); the
-    /// waiting box is no longer waiting, is up, and is the one shown (0x0060BAB5-0x0060BABB, 0x0060BB2A), once; from explore
-    /// and combat (and any mode but 3, 8, 11, 2: 0x0060BAD0-0x0060BB06) the show switches to the GUI mode, and in the GUI,
-    /// pregame, creation and dead modes there is no switch (0x0060BAD3/D8/DD/E2), the box still shown.
+    /// waiting box is no longer waiting, is up, and is the one shown (0x0060BAB5-0x0060BABB, 0x0060BB2A), once; from
+    /// explore and combat (and any mode but 3, 8, 11, 2: 0x0060BAD0-0x0060BB06) the show switches to the GUI mode, and
+    /// in the GUI, pregame, creation and dead modes there is no switch (0x0060BAD3/D8/DD/E2), the box still shown.
     #[test]
     fn show_pending_dialog_box_0x0060ba80_shows_the_waiting_box() {
         let mut ui = Interface::default();
@@ -438,8 +444,8 @@ mod tests {
         }
     }
 
-    /// The modes that run `ShowPendingDialogBox`: a box waits for a mode that shows it and is switched to the GUI from the
-    /// world's.
+    /// The modes that run `ShowPendingDialogBox`: a box waits for a mode that shows it and is switched to the GUI from
+    /// the world's.
     #[test]
     fn a_box_waits_for_a_mode_that_shows_it_and_switches_from_the_worlds() {
         for mode in [
@@ -486,9 +492,9 @@ mod tests {
         ui.popup_pending.as_ref().map(|p| p.kind)
     }
 
-    /// `ShowPopup` 0x00606BD0: with a box waiting (+0x1F9, 0x00606BD6/0x00606BDC) a second is refused and dropped, the first
-    /// staying the one waiting; with a box up (+0x1FA, 0x00606BDE/0x00606BE4) every box asked for is refused, its label
-    /// resolving or not.
+    /// `ShowPopup` 0x00606BD0: with a box waiting (+0x1F9, 0x00606BD6/0x00606BDC) a second is refused and dropped, the
+    /// first staying the one waiting; with a box up (+0x1FA, 0x00606BDE/0x00606BE4) every box asked for is refused, its
+    /// label resolving or not.
     #[test]
     fn show_popup_0x00606bd0_refuses_a_box_while_one_waits_or_is_up() {
         let mut ui = Interface::default();
@@ -507,9 +513,9 @@ mod tests {
         assert_eq!(kind(&ui), None);
     }
 
-    /// 0x00606BEB/0x00606BEE/0x00606BF5: the string tested is the first button's label (`PopupData` +0x28, `locs28[0]`), not
-    /// the message (+0x0): a box whose label the talk table lacks is refused, whatever its message, so the next asked,
-    /// whose label resolves, waits though its message does not; a label with empty text resolves.
+    /// 0x00606BEB/0x00606BEE/0x00606BF5: the string tested is the first button's label (`PopupData` +0x28,
+    /// `locs28[0]`), not the message (+0x0): a box whose label the talk table lacks is refused, whatever its message,
+    /// so the next asked, whose label resolves, waits though its message does not; a label with empty text resolves.
     #[test]
     fn show_popup_0x00606bd0_tests_the_first_buttons_label_not_the_message() {
         let mut ui = Interface::default();
@@ -547,8 +553,8 @@ mod tests {
         assert_eq!(kind(&ui), Some(4));
     }
 
-    /// 0x00606BDE reads +0x1FA as the box is asked for, and the result's event (0x00709996) runs before the close clears it
-    /// (0x0060FB96): a box asked for while one is up is refused then, and none is shown after the close.
+    /// 0x00606BDE reads +0x1FA as the box is asked for, and the result's event (0x00709996) runs before the close
+    /// clears it (0x0060FB96): a box asked for while one is up is refused then, and none is shown after the close.
     #[test]
     fn show_popup_0x00606bd0_refuses_a_box_asked_before_the_close() {
         let mut t = Tree::default();
@@ -600,11 +606,11 @@ mod tests {
         assert_eq!(POPUP_FILTER, "1");
     }
 
-    /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets (0x004D1E3B)
-    /// on the lookup alone (0x004D1DBA) when `CTlkTable::GetString` finds the id: an entry whose text is empty resolves, an id
-    /// the talk table lacks does not (Resolve clears +0x25, 0x004D1E51). The id goes to GetString as it is, unsigned
-    /// (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves only where a table has it, and an id with the
-    /// high bit set that the table has resolves.
+    /// `LocString::EnsureResolved` (0x004D1E90) answers byte +0x25, which `LocString::Resolve` 0x004D1D50 sets
+    /// (0x004D1E3B) on the lookup alone (0x004D1DBA) when `CTlkTable::GetString` finds the id: an entry whose text is
+    /// empty resolves, an id the talk table lacks does not (Resolve clears +0x25, 0x004D1E51). The id goes to GetString
+    /// as it is, unsigned (0x004D1DA3, 0x004D1DB2): -1 is looked up as 0xFFFFFFFF, which resolves only where a table
+    /// has it, and an id with the high bit set that the table has resolves.
     #[test]
     fn a_string_id_resolves_where_the_talk_table_has_it_unsigned() {
         assert!(resolves(9, table));
@@ -615,8 +621,8 @@ mod tests {
         assert!(resolves(0x8000_0005_u32 as i32, table));
     }
 
-    /// 0x0070A988: the layer registers ScriptDialogResultMessage, so the button's text reaches its handler with its numbers;
-    /// any other text is not the layer's.
+    /// 0x0070A988: the layer registers ScriptDialogResultMessage, so the button's text reaches its handler with its
+    /// numbers; any other text is not the layer's.
     #[test]
     fn the_layer_takes_its_script_dialog_result_text() {
         let text = format!("{SCRIPT_DIALOG_RESULT} 1 2 -1");
@@ -625,8 +631,8 @@ mod tests {
         assert_eq!(script_dialog_result("PopupLayer.ShowDialogBoxFromGame"), None);
     }
 
-    /// 0x005DAABE: the app's dialog result answers its first number; the missing module's box sends the text bare, which
-    /// answers 0, none of the add-in prompts' 1 to 3. Another message is not the app's.
+    /// 0x005DAABE: the app's dialog result answers its first number; the missing module's box sends the text bare,
+    /// which answers 0, none of the add-in prompts' 1 to 3. Another message is not the app's.
     #[test]
     fn the_apps_dialog_result_answers_its_number_and_a_bare_one_none_of_the_add_in_prompts() {
         assert_eq!(gui_dialog_result("CClientExoApp.GUIDialogResult"), Some(0));
@@ -651,8 +657,9 @@ mod tests {
     }
 
     /// `ScriptCommand::SHOWPOPUP` 0x00663810: the four labels are the row's Button1 to Button4 cells, in that order
-    /// (0x00663938..0x006639E0); button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>` (0x00663A03..0x00663A37), the
-    /// owner by `%d`, so OBJECT_INVALID is -1, and the layer's handler reads the row, the button and the owner back from it.
+    /// (0x00663938..0x006639E0); button i (1 to 4) sends `ScriptDialogResult <row> <i> <owner>`
+    /// (0x00663A03..0x00663A37), the owner by `%d`, so OBJECT_INVALID is -1, and the layer's handler reads the row, the
+    /// button and the owner back from it.
     #[test]
     fn show_popup_0x00663810_labels_are_the_button_columns_and_each_button_sends_row_number_and_owner() {
         let (labels, _) = show_popup_buttons(2, 5, |column| format!("<{column}>"));
@@ -670,8 +677,8 @@ mod tests {
         assert_eq!((n[0], n[1], n[OWNER_ARG]), (1, 2, -1));
     }
 
-    /// The box as the layer takes it (`SetPopupData` 0x00709280): a row with two labels has two buttons, though all four
-    /// callbacks are written (the loop at 0x00663A03 runs four times whatever the labels).
+    /// The box as the layer takes it (`SetPopupData` 0x00709280): a row with two labels has two buttons, though all
+    /// four callbacks are written (the loop at 0x00663A03 runs four times whatever the labels).
     #[test]
     fn show_popup_0x00663810_a_row_with_two_labels_gives_the_layer_two_buttons() {
         let (labels, callbacks) = show_popup_buttons(1, 5, |column| match column {
@@ -694,8 +701,8 @@ mod tests {
         );
     }
 
-    /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer (0)
-    /// and an add-in prompt's alike; only the add-in prompt's is one of theirs.
+    /// 0x005DAA9F: the app's dialog result closes the box before anything else, the missing module box's bare answer
+    /// (0) and an add-in prompt's alike; only the add-in prompt's is one of theirs.
     #[test]
     fn the_apps_dialog_result_closes_the_box() {
         for (answer, add_in) in [(0, false), (3, true)] {

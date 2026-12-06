@@ -1,5 +1,5 @@
-//! The Fade map's data (#222): the world map's `FadeMap` (the map of `fade_map.map`) and what `WorldMap.FadeMap.*` answers in
-//! the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
+//! The Fade map's data (#222): the world map's `FadeMap` (the map of `fade_map.map`) and what `WorldMap.FadeMap.*`
+//! answers in the data tree. The scene's reading is at the head of the app's ui/fademap.rs, which opens it.
 
 use crate::gui::panels::world_map::{pin_view, take_pin_writes};
 use crate::gui::tree::{PinView, Tree};
@@ -29,9 +29,10 @@ impl FadeMapView {
     }
 }
 
-/// The movie's writes of the pins' `LastState` kept on the pins: `FadeMap.StartScene` writes each pin's back with the status
-/// it showed, so the map's next opening animates only what changed since. `WorldMap.FadeMap.Locations.<n>.LastState` is the
-/// Fade map's n-th pin; each write is taken out of the tree, and one that is no number is dropped. True where a pin took one.
+/// The movie's writes of the pins' `LastState` kept on the pins: `FadeMap.StartScene` writes each pin's back with the
+/// status it showed, so the map's next opening animates only what changed since.
+/// `WorldMap.FadeMap.Locations.<n>.LastState` is the Fade map's n-th pin; each write is taken out of the tree, and one
+/// that is no number is dropped. True where a pin took one.
 pub fn take_last_states(tree: &mut Tree, wm: &mut WorldMap) -> bool {
     let pins: Vec<u32> = wm.fade_map().map(|(_, m)| m.pins().to_vec()).unwrap_or_default();
     take_pin_writes(tree, &pins, "WorldMap.FadeMap", "LastState", |pin, v| {

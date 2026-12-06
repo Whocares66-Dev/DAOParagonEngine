@@ -1,18 +1,18 @@
 //! The panels a script opens: the store, the Chanter's board, crafting, the item upgrade, the Fade map and the loot
 //! panel. Each script command sends the GUI system one message, once, in the call (`Messages::Send`):
-//! `SetFullScreenGUIMessage` with the scene's name, for crafting `ShowCraftingGUIMessage` with its skill, for a container
-//! `ShowContainerGUIMessage`; the system shows the scene alone in the GUI mode, or keeps it as the mode's screen while a
-//! conversation or a cutscene holds the mode's request.
+//! `SetFullScreenGUIMessage` with the scene's name, for crafting `ShowCraftingGUIMessage` with its skill, for a
+//! container `ShowContainerGUIMessage`; the system shows the scene alone in the GUI mode, or keeps it as the mode's
+//! screen while a conversation or a cutscene holds the mode's request.
 //!
 //! What happens, in order:
 //! 1. the command does its own part (OpenStore binds the store as the data tree's `Store`, 0x007EB9D0; ShowChantersGUI
 //!    builds the journal's board, 0x00662F40) and files its message ([`ask`]);
 //! 2. the host hands each message to the GUI system once, in the order filed ([`take_screen_asks`], then
-//!    [`Tree::handle_screen_ask`]): the full-screen stack's own handler (`SetFullScreenGUIMessage` 0x0060B260) shows the
-//!    scene alone, refuses the world map at GUI status 0, or keeps it for the end of a conversation;
-//! 3. the scene's show fills what the panel shows ([`Tree::show_panel`]: the store's views made anew, the board read from
-//!    the journal), and its close lets it go ([`Tree::close_panel`]: crafting's recipes emptied, `GUICrafting::Close`
-//!    0x00727BF0).
+//!    [`Tree::handle_screen_ask`]): the full-screen stack's own handler (`SetFullScreenGUIMessage` 0x0060B260) shows
+//!    the scene alone, refuses the world map at GUI status 0, or keeps it for the end of a conversation;
+//! 3. the scene's show fills what the panel shows ([`Tree::show_panel`]: the store's views made anew, the board read
+//!    from the journal), and its close lets it go ([`Tree::close_panel`]: crafting's recipes emptied,
+//!    `GUICrafting::Close` 0x00727BF0).
 //!
 //! A message is handled once: a scene closed is not opened again until a script asks again.
 
@@ -48,9 +48,9 @@ impl Tree {
     /// One script's message handled by the GUI system: answers the scene it showed, none where nothing was shown (a
     /// screen refused, kept for the end of a conversation, or crafting up already). A container's is
     /// `HandleMessage_ShowInventoryGUIMessage` (0x0060C530, through `ShowContainerGUIMessage` 0x0060C670):
-    /// `GUIInventory.ShowContainer` set (the movie's own write of it at its last close gives way), then the inventory set
-    /// full screen. Any other screen shown alone closes the loot panel with the rest of the stack (`ShowOnlyFullScreen`
-    /// 0x00611740 pops the inventory, its view).
+    /// `GUIInventory.ShowContainer` set (the movie's own write of it at its last close gives way), then the inventory
+    /// set full screen. Any other screen shown alone closes the loot panel with the rest of the stack
+    /// (`ShowOnlyFullScreen` 0x00611740 pops the inventory, its view).
     pub fn handle_screen_ask(&mut self, world: &mut World, ask: ScreenAsk) -> Option<Screen> {
         let status = world.world_map().gui_status();
         let mode = world.game_mode_controller().mode();
@@ -71,9 +71,9 @@ impl Tree {
     }
 
     /// `DragonAgeGUISystem::HandleMessage_ShowCraftingGUIMessage` (0x0060B300): the skill becomes the crafting scene's
-    /// Skill first (the scene's slot +0x54 at 0x0060B34D), whatever its state; a scene shown (+0xBC, 0x0060B34F) is left
-    /// so, else `SetFullScreenGUIMessage("Crafting")` is handled (0x0060B384). The movie's own write of the Skill gives way
-    /// to it, as the attribute is one.
+    /// Skill first (the scene's slot +0x54 at 0x0060B34D), whatever its state; a scene shown (+0xBC, 0x0060B34F) is
+    /// left so, else `SetFullScreenGUIMessage("Crafting")` is handled (0x0060B384). The movie's own write of the Skill
+    /// gives way to it, as the attribute is one.
     pub fn handle_message_show_crafting_gui_message(
         &mut self,
         skill: i32,
@@ -88,10 +88,11 @@ impl Tree {
         self.handle_message_set_full_screen_gui_message(Screen::Crafting.name(), world_map_status, mode)
     }
 
-    /// What a panel's scene does as it is shown, for the panels whose data the tree holds: the store's two views and the
-    /// inventory's backpack view made anew (`GUIStore::OnShow` 0x007296B0, `GUIInventory::OnShow` 0x00731280: each a new
-    /// `FilteredGroupedItemView`, whose filter is the constructor's, all items, 0x007FAEB0), the board read from the journal (`Journal.ChanterBoard`, which ShowChantersGUI built). Crafting's recipes
-    /// need the install's templates: the host makes them ([`super::crafting::gui_crafting_on_show`]).
+    /// What a panel's scene does as it is shown, for the panels whose data the tree holds: the store's two views and
+    /// the inventory's backpack view made anew (`GUIStore::OnShow` 0x007296B0, `GUIInventory::OnShow` 0x00731280: each
+    /// a new `FilteredGroupedItemView`, whose filter is the constructor's, all items, 0x007FAEB0), the board read from
+    /// the journal (`Journal.ChanterBoard`, which ShowChantersGUI built). Crafting's recipes need the install's
+    /// templates: the host makes them ([`super::crafting::gui_crafting_on_show`]).
     pub fn show_panel(&mut self, world: &World, screen: Screen) {
         match screen {
             Screen::Store | Screen::Inventory => self.category = super::item_list::ALL_ITEMS_KEY,

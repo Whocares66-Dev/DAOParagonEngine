@@ -1,5 +1,5 @@
-//! The crafting screen as the movie reads it (`GUICrafting.*`): the recipes and their ingredients, a path below them and the lists'
-//! sizes. Moved from the app's ui/crafting.rs (#392); the recipes' rules are [`crate::game::crafting`].
+//! The crafting screen as the movie reads it (`GUICrafting.*`): the recipes and their ingredients, a path below them
+//! and the lists' sizes. Moved from the app's ui/crafting.rs (#392); the recipes' rules are [`crate::game::crafting`].
 
 use crate::game::crafting::{RecipeRow, recipe_row};
 use crate::scripting::commands::Functions;
@@ -19,7 +19,8 @@ pub struct IngredientView {
 impl IngredientView {
     /// `GUI::Ingredient::Ingredient` (0x00725E70): an ingredient of tag `tag` and Need `need`, its Have 0 until counted
     /// (0x007262D0), its Name and Icon empty unless `read_display` (`ItemTemplate::ReadDisplay` 0x007532E0) finds the
-    /// template whose resref is the tag made a `CResRef` (0x00A2A2B0: lower case, at most 32 characters) and gives them.
+    /// template whose resref is the tag made a `CResRef` (0x00A2A2B0: lower case, at most 32 characters) and gives
+    /// them.
     fn ingredient(tag: &str, need: i32, read_display: impl FnOnce(&str) -> Option<(String, String)>) -> Self {
         let (name, icon) = read_display(&crate::world::pool::pool_key(tag)).unwrap_or_default();
         IngredientView {
@@ -180,8 +181,9 @@ pub fn read_display(
     }
 }
 
-/// The recipe's Name as the screen shows it (0x007276E0): for a StrRef not 0 its text (`LocString` 0x004D1C70, `GetText`
-/// 0x004D1EB0 at 0x0072787B; empty where the talk table has none), else "?" (0xAEC7B4) and the Label (0x004C35F0).
+/// The recipe's Name as the screen shows it (0x007276E0): for a StrRef not 0 its text (`LocString` 0x004D1C70,
+/// `GetText` 0x004D1EB0 at 0x0072787B; empty where the talk table has none), else "?" (0xAEC7B4) and the Label
+/// (0x004C35F0).
 fn recipe_name(data: &dyn Data, row: &RecipeRow) -> String {
     if row.strref != 0 {
         return data.string(row.strref).unwrap_or_default();
@@ -189,8 +191,8 @@ fn recipe_name(data: &dyn Data, row: &RecipeRow) -> String {
     format!("?{}", row.label)
 }
 
-/// The rows the screen lists: each known recipe's, in the order known, whose Type is not 0 (0x007276E0: `CMP [ESP+0x1C], 0`
-/// at 0x007279C9 tests the Type read at 0x007278E3; a row the table lacks leaves it 0).
+/// The rows the screen lists: each known recipe's, in the order known, whose Type is not 0 (0x007276E0: `CMP
+/// [ESP+0x1C], 0` at 0x007279C9 tests the Type read at 0x007278E3; a row the table lacks leaves it 0).
 fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
     world
         .party_recipes()
@@ -200,8 +202,8 @@ fn listed(data: &dyn Data, world: &World) -> Vec<RecipeRow> {
         .collect()
 }
 
-/// A recipe's ProductResRef: ItemCreated less its last 4 characters (`ECString::Left(size - 4)` at 0x00727A09, the ".uti");
-/// shorter than that, whole, as the substring's clamp leaves it.
+/// A recipe's ProductResRef: ItemCreated less its last 4 characters (`ECString::Left(size - 4)` at 0x00727A09, the
+/// ".uti"); shorter than that, whole, as the substring's clamp leaves it.
 fn product_resref(item_created: &str) -> String {
     let n = item_created.chars().count();
     if n < 4 {
@@ -211,12 +213,12 @@ fn product_resref(item_created: &str) -> String {
 }
 
 /// `GUI::GUICrafting::OnShow` (0x007276E0): the screen's recipes. None without the party's `Inventory` (+0x20C,
-/// 0x00727738). Else, the known list not empty (0x00640330) and crafting_recipes there, one `Recipe` (ctor 0x00726BE0) per
-/// `listed` row: ID, Type, Skill, Name (`recipe_name`), ProductResRef (`product_resref`) and the product's display
+/// 0x00727738). Else, the known list not empty (0x00640330) and crafting_recipes there, one `Recipe` (ctor 0x00726BE0)
+/// per `listed` row: ID, Type, Skill, Name (`recipe_name`), ProductResRef (`product_resref`) and the product's display
 /// (`ReadDisplay` 0x007532E0 of the ProductResRef made a `CResRef`, `display`), then an Ingredient per count above 0
-/// (`GUI::Recipe::AddIngredient` 0x007273C0 appends it to the recipe's ingredients, +0xB0; `IngredientView::ingredient`:
-/// its Name and Icon `display`'s of its tag's template). Then the counts (`CountIngredientsMessage` 0x007262D0): each
-/// ingredient's Have the backpack's count of its tag.
+/// (`GUI::Recipe::AddIngredient` 0x007273C0 appends it to the recipe's ingredients, +0xB0;
+/// `IngredientView::ingredient`: its Name and Icon `display`'s of its tag's template). Then the counts
+/// (`CountIngredientsMessage` 0x007262D0): each ingredient's Have the backpack's count of its tag.
 pub fn gui_crafting_on_show(
     f: &Functions<'_>,
     mut display: impl FnMut(&str) -> ItemDisplay,
@@ -262,8 +264,8 @@ pub fn gui_crafting_on_show(
 
 /// `GUI::GUICrafting::HandleMessage_CountIngredientsMessage` (0x007262D0): each listed ingredient's Have is the party
 /// backpack's count of its tag ([`backpack_count`](crate::game::crafting::backpack_count), the craft's own count);
-/// HaveAllIngredients follows from the counts ([`RecipeView::have_all`]: the exe sets it 1 per recipe and clears it at an
-/// ingredient whose Need is above its Have).
+/// HaveAllIngredients follows from the counts ([`RecipeView::have_all`]: the exe sets it 1 per recipe and clears it at
+/// an ingredient whose Need is above its Have).
 ///
 /// Not ported: the early return where the party `Inventory`'s backpack (its +8) is null (0x007262F5). Both callers have
 /// already returned without the `Inventory` (0x00727738 in OnShow, 0x0072646A in CraftItemMessage), and an `Inventory`
@@ -333,10 +335,10 @@ mod tests {
         move |resref| (resref == known).then(|| ("Elfroot".to_owned(), "it_elfroot".to_owned()))
     }
 
-    /// `GUI::Ingredient::Ingredient` 0x00725E70 copies the tag as given (+0x58), the CResRef being only the lookup's, which
-    /// is the tag lower-cased and cut to the first RESREF_LEN characters (0x00A2A220); Need is the count passed in (+0xC4);
-    /// Have starts at 0 (+0xD4), only `CountIngredientsMessage` (0x007262D0) counts it; Name and Icon are the template's,
-    /// from `ReadDisplay` (0x007532E0), and empty where no template loads.
+    /// `GUI::Ingredient::Ingredient` 0x00725E70 copies the tag as given (+0x58), the CResRef being only the lookup's,
+    /// which is the tag lower-cased and cut to the first RESREF_LEN characters (0x00A2A220); Need is the count passed
+    /// in (+0xC4); Have starts at 0 (+0xD4), only `CountIngredientsMessage` (0x007262D0) counts it; Name and Icon are
+    /// the template's, from `ReadDisplay` (0x007532E0), and empty where no template loads.
     #[test]
     fn ingredient_0x00725e70_copies_the_tag_and_count_and_reads_the_template_by_its_resref() {
         let i = IngredientView::ingredient("GEN_IM_ElfRoot", 3, display("gen_im_elfroot"));
@@ -354,8 +356,8 @@ mod tests {
         assert_eq!(i.need, 1);
     }
 
-    /// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409, 0x00753411, 0x00753420), whatever
-    /// the extension is, and keeps one without a dot whole (rfind's npos).
+    /// `ItemTemplate::ReadDisplay` (0x007532E0) cuts an Icon at its last '.' (0x00753409, 0x00753411, 0x00753420),
+    /// whatever the extension is, and keeps one without a dot whole (rfind's npos).
     #[test]
     fn read_display_0x007532e0_cuts_an_icon_at_its_last_dot() {
         assert_eq!(icon_name("it_sword.dds"), "it_sword");
@@ -387,10 +389,10 @@ mod tests {
         None
     }
 
-    /// `ItemTemplate::ReadDisplay` 0x007532E0 writes nothing with no template loaded (0x0075338C). A present Icon is cut
-    /// before its last '.' (0x00753411, 0x00753420), and bitm_base is not asked. An absent or empty Icon (0x007533FD,
-    /// 0x00753404, 0x00753475) gives bitm_base's DefaultIcon of the BaseItem, 0 for a template without it (ReadFieldINT's
-    /// default, 0x0075344A); the icon is written even when it comes out empty (0x0075347F).
+    /// `ItemTemplate::ReadDisplay` 0x007532E0 writes nothing with no template loaded (0x0075338C). A present Icon is
+    /// cut before its last '.' (0x00753411, 0x00753420), and bitm_base is not asked. An absent or empty Icon
+    /// (0x007533FD, 0x00753404, 0x00753475) gives bitm_base's DefaultIcon of the BaseItem, 0 for a template without it
+    /// (ReadFieldINT's default, 0x0075344A); the icon is written even when it comes out empty (0x0075347F).
     #[test]
     fn read_display_0x007532e0_writes_the_templates_icon_or_bitm_bases() {
         let mut out = callers();
@@ -451,10 +453,10 @@ mod tests {
         assert_eq!(out.icon, "");
     }
 
-    /// `ItemTemplate::ReadDisplay` 0x007532E0 writes the name (0x0075351B), the description (0x007535BE) and the ability
-    /// (0x007535F0) only where the template has LocalizedName, Description and AbilityID, the caller's values staying
-    /// otherwise; the flag is the field's presence, not its text: a present LocString whose text comes out empty
-    /// (`LocString::GetText` 0x004D1EB0) still replaces the caller's.
+    /// `ItemTemplate::ReadDisplay` 0x007532E0 writes the name (0x0075351B), the description (0x007535BE) and the
+    /// ability (0x007535F0) only where the template has LocalizedName, Description and AbilityID, the caller's values
+    /// staying otherwise; the flag is the field's presence, not its text: a present LocString whose text comes out
+    /// empty (`LocString::GetText` 0x004D1EB0) still replaces the caller's.
     #[test]
     fn read_display_0x007532e0_writes_a_text_or_the_ability_only_where_present() {
         let mut out = callers();
@@ -487,9 +489,9 @@ mod tests {
         assert_eq!((out.name.as_str(), out.description.as_str()), ("", ""));
     }
 
-    /// 0x00640330: a known-recipe list with no buffer (begin null), or with a buffer but no element (end equal to begin), is
-    /// empty and the screen (0x007276E0) lists nothing; a list holding one recipe is not empty, so the screen goes on to
-    /// list it.
+    /// 0x00640330: a known-recipe list with no buffer (begin null), or with a buffer but no element (end equal to
+    /// begin), is empty and the screen (0x007276E0) lists nothing; a list holding one recipe is not empty, so the
+    /// screen goes on to list it.
     #[test]
     fn listed_goes_by_the_known_recipe_list() {
         let world = World::default();
@@ -600,10 +602,10 @@ mod tests {
         w.holdings_mut(party).unwrap().inventory.push(i);
     }
 
-    /// `GUICrafting::OnShow` 0x007276E0: without the party's `Inventory` nothing is built (0x00727738); an empty known list
-    /// lists nothing and goes on to the counts (0x00640330, 0x00727B72); one Recipe per known id that is listed, in the order
-    /// known (0x00727796-0x00727B6C); a row of Type 0 is left out, one with a Type is listed even with no ItemCreated, and an
-    /// id the table lacks reads Type 0 (0x007279C9).
+    /// `GUICrafting::OnShow` 0x007276E0: without the party's `Inventory` nothing is built (0x00727738); an empty known
+    /// list lists nothing and goes on to the counts (0x00640330, 0x00727B72); one Recipe per known id that is listed,
+    /// in the order known (0x00727796-0x00727B6C); a row of Type 0 is left out, one with a Type is listed even with no
+    /// ItemCreated, and an id the table lacks reads Type 0 (0x007279C9).
     #[test]
     fn on_show_lists_the_known_recipes_that_have_a_type_in_the_order_known() {
         let mut world = World::default();
@@ -621,10 +623,11 @@ mod tests {
         assert_eq!(ids(vec![2, 3, 99]), [3]);
     }
 
-    /// `GUICrafting::OnShow` 0x007276E0: the Recipe's ID is the known id, Type and Skill the row's (0x00727A21-0x00727A23); a
-    /// StrRef of 0 names it "?" and the Label, another its text (0x00727865, 0x0072787B), empty where the talk table has none;
-    /// ProductResRef is ItemCreated less its last 4 characters, whatever they are (0x00727A09); the product's display is
-    /// ReadDisplay's of the ProductResRef made a CResRef, lower case (0x00727203, 0x00727239).
+    /// `GUICrafting::OnShow` 0x007276E0: the Recipe's ID is the known id, Type and Skill the row's
+    /// (0x00727A21-0x00727A23); a StrRef of 0 names it "?" and the Label, another its text (0x00727865, 0x0072787B),
+    /// empty where the talk table has none; ProductResRef is ItemCreated less its last 4 characters, whatever they are
+    /// (0x00727A09); the product's display is ReadDisplay's of the ProductResRef made a CResRef, lower case
+    /// (0x00727203, 0x00727239).
     #[test]
     fn on_show_gives_a_recipe_its_row_its_name_and_its_products_display() {
         let r = &shown(vec![1, 3]).unwrap();
@@ -644,9 +647,9 @@ mod tests {
         assert_eq!(r[0].product_ability, 5);
     }
 
-    /// `GUICrafting::OnShow` 0x007276E0: an Ingredient per count above 0 (0x00727A5D-0x00727AB8), in column order, its tag as
-    /// the table has it and its Need the count, the template the tag's CResRef; after the list is built each ingredient's
-    /// Have is the backpack's count of its tag, compared exactly (0x00727B99).
+    /// `GUICrafting::OnShow` 0x007276E0: an Ingredient per count above 0 (0x00727A5D-0x00727AB8), in column order, its
+    /// tag as the table has it and its Need the count, the template the tag's CResRef; after the list is built each
+    /// ingredient's Have is the backpack's count of its tag, compared exactly (0x00727B99).
     #[test]
     fn on_show_adds_an_ingredient_per_count_above_zero_and_counts_each_in_the_backpack() {
         let r = &shown(vec![1]).unwrap()[0];
@@ -692,9 +695,10 @@ mod tests {
             .collect()
     }
 
-    /// `HandleMessage_CountIngredientsMessage` 0x007262D0: every ingredient of every recipe gets the backpack's count of its
-    /// tag (0x007615F0), a tag not held 0. HaveAllIngredients is cleared only where a Need is strictly above its Have: a
-    /// Have equal to its Need keeps it 1, and a recipe with no ingredients keeps it 1 (set before the empty inner loop).
+    /// `HandleMessage_CountIngredientsMessage` 0x007262D0: every ingredient of every recipe gets the backpack's count
+    /// of its tag (0x007615F0), a tag not held 0. HaveAllIngredients is cleared only where a Need is strictly above its
+    /// Have: a Have equal to its Need keeps it 1, and a recipe with no ingredients keeps it 1 (set before the empty
+    /// inner loop).
     #[test]
     fn count_ingredients_message_counts_every_ingredient_and_clears_have_all_only_below_a_need() {
         let mut world = World::default();
@@ -717,9 +721,9 @@ mod tests {
         assert_eq!(all, [true, false, false, true]);
     }
 
-    /// Each call counts afresh: after the backpack changes, a second call gives the new counts and HaveAllIngredients from
-    /// them (as after the craft, 0x00726518); only Have is written (the ingredient's +0xD4): with every Have put back, the
-    /// recipes are as they were before the call, their tags, Needs, order and number.
+    /// Each call counts afresh: after the backpack changes, a second call gives the new counts and HaveAllIngredients
+    /// from them (as after the craft, 0x00726518); only Have is written (the ingredient's +0xD4): with every Have put
+    /// back, the recipes are as they were before the call, their tags, Needs, order and number.
     #[test]
     fn count_ingredients_message_counts_afresh_on_each_call_and_changes_only_have() {
         let mut world = World::default();

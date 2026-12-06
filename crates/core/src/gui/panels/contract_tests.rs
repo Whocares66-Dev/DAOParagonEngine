@@ -1,6 +1,6 @@
 //! The panels' contract, asked at its boundary: what a script and a player observe of the panels a script opens (the
-//! store, the Chanter's board, crafting, the item upgrade, the Fade map), from the script command to the scene shown and
-//! closed.
+//! store, the Chanter's board, crafting, the item upgrade, the Fade map), from the script command to the scene shown
+//! and closed.
 
 use crate::gui::GameMode;
 use crate::gui::full_screen::Screen;
@@ -118,8 +118,8 @@ fn a_panel_asked_in_a_conversation_shows_when_it_ends() {
 
 /// ShowCraftingGUI's skill is the crafting scene's Skill, set before anything else (0x0060B34D): of two calls the later
 /// skill is the one the screen shows, and a call while the screen is up changes its tab and opens nothing (0x0060B34F),
-/// over the movie's own write of the tab. Closed, the scene's recipes are emptied and its Skill kept (`GUICrafting::Close`
-/// 0x00727BF0).
+/// over the movie's own write of the tab. Closed, the scene's recipes are emptied and its Skill kept
+/// (`GUICrafting::Close` 0x00727BF0).
 #[test]
 fn crafting_shows_the_last_skill_and_a_shown_screen_only_changes_its_tab() {
     let (mut w, _) = explore();

@@ -1,5 +1,5 @@
-//! The army bar as the movie reads it (`ArmyControl.*`): its buttons and the paths below it, and what the movie writes back.
-//! Moved from the app's ui/army.rs (#392).
+//! The army bar as the movie reads it (`ArmyControl.*`): its buttons and the paths below it, and what the movie writes
+//! back. Moved from the app's ui/army.rs (#392).
 
 use crate::gui::tree::Tree;
 use crate::world::objects::plot_actions::{ARMY_INFO_DEFAULT_COUNT, PlotActions};
@@ -11,7 +11,8 @@ pub struct ArmySlot {
     pub state: i32,
     pub health: i32,
     pub updated: bool,
-    /// `CooldownTime` (ArmyInfo +0xA0, the seconds left) and `CooldownPercent` (+0xB0, the part left): 0 with no cooldown.
+    /// `CooldownTime` (ArmyInfo +0xA0, the seconds left) and `CooldownPercent` (+0xB0, the part left): 0 with no
+    /// cooldown.
     pub cooldown_time: f32,
     pub cooldown_percent: f32,
 }
@@ -26,10 +27,10 @@ pub struct ArmyView {
 }
 
 impl ArmyView {
-    /// The control as the movie reads it: its set, its new-set flag and `Enabled`, and for each slot of the shown list the
-    /// slot's ArmyInfo: the action's state (0 where no script set one), its count (`Health`, ArmyInfo +0x7C,
-    /// [`ARMY_INFO_DEFAULT_COUNT`] where none set one), its Updated flag and what its cooldown has left (0 with none); an
-    /// empty slot is the engine's [`empty`] one.
+    /// The control as the movie reads it: its set, its new-set flag and `Enabled`, and for each slot of the shown list
+    /// the slot's ArmyInfo: the action's state (0 where no script set one), its count (`Health`, ArmyInfo +0x7C,
+    /// [`ARMY_INFO_DEFAULT_COUNT`] where none set one), its Updated flag and what its cooldown has left (0 with none);
+    /// an empty slot is the engine's [`empty`] one.
     pub fn of(actions: &PlotActions) -> Self {
         let slots = actions
             .shown
@@ -58,10 +59,10 @@ impl ArmyView {
     }
 }
 
-/// The movie's writes taken back into the control, each taken out of the tree's writes: `NewActionSet`, which the bar writes
-/// once its intro has played, clears the new-set flag (+0x58); `Armies.<n>.Updated`, which it writes as the player rolls
-/// over a button, clears the Updated flag (ArmyInfo +0x8C) of the action in that slot of the shown list. A write of a slot
-/// past the shown list is left. True where the movie wrote either.
+/// The movie's writes taken back into the control, each taken out of the tree's writes: `NewActionSet`, which the bar
+/// writes once its intro has played, clears the new-set flag (+0x58); `Armies.<n>.Updated`, which it writes as the
+/// player rolls over a button, clears the Updated flag (ArmyInfo +0x8C) of the action in that slot of the shown list. A
+/// write of a slot past the shown list is left. True where the movie wrote either.
 pub fn take_movie_writes(tree: &mut Tree, actions: &mut PlotActions) -> bool {
     let mut taken = false;
     if tree.written.remove("ArmyControl.NewActionSet").is_some() {
@@ -120,8 +121,8 @@ pub fn get(army: Option<&ArmyView>, path: &str) -> Option<Option<String>> {
 mod tests {
     use super::*;
 
-    /// Each slot of the shown list is its action's ArmyInfo (its state, its count, -1 where none was set, and its Updated
-    /// flag), and an empty slot the engine's empty one; the set and its flags are the control's.
+    /// Each slot of the shown list is its action's ArmyInfo (its state, its count, -1 where none was set, and its
+    /// Updated flag), and an empty slot the engine's empty one; the set and its flags are the control's.
     #[test]
     fn each_shown_slot_is_its_actions_info() {
         let mut actions = PlotActions {

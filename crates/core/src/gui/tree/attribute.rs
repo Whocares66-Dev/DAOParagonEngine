@@ -1,8 +1,8 @@
-//! A value of the data tree that tells its observers when it changes: `SmartData::Attribute` (its interface `IAttribute`,
-//! 0x00ADDCFC), whose `Set` (slot 21: 0x007358C0 for `Attribute<bool>`, 0x00413550 for a member map) stores the value and
-//! tells its observers only when the value differs, and whose `NotifyObservers` (slot 9, 0x006EB1D0 into
-//! `Messages::Observable::NotifyObservers` 0x004C4F30) tells them whatever it holds, as a list's owner does when it builds
-//! the list again (`AbilityChains::Find` 0x0062E9C0 at 0x0062EA45).
+//! A value of the data tree that tells its observers when it changes: `SmartData::Attribute` (its interface
+//! `IAttribute`, 0x00ADDCFC), whose `Set` (slot 21: 0x007358C0 for `Attribute<bool>`, 0x00413550 for a member map)
+//! stores the value and tells its observers only when the value differs, and whose `NotifyObservers` (slot 9,
+//! 0x006EB1D0 into `Messages::Observable::NotifyObservers` 0x004C4F30) tells them whatever it holds, as a list's owner
+//! does when it builds the list again (`AbilityChains::Find` 0x0062E9C0 at 0x0062EA45).
 //!
 //! Here an attribute counts the times it has told ([`Notices`]): an observer remembers the count it last saw on each
 //! attribute of its path, and a count that moved on is the notice it was sent (observer.rs). Nothing is queued in the
