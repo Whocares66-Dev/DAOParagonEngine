@@ -4,9 +4,10 @@ use crate::scripting::commands::names::{
     GET_EVENT_CREATOR, GET_EVENT_FLOAT, GET_EVENT_INTEGER, GET_EVENT_OBJECT, GET_EVENT_TYPE, SET_EVENT_INTEGER,
     SET_EVENT_OBJECT,
 };
-use crate::scripting::commands::{EVENT, Functions, text};
+use crate::scripting::commands::{EVENT, Functions};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings::text;
 use crate::scripting::value::{Engine, Value};
 use crate::world::state::object::ObjectType;
 use crate::world::state::timer;

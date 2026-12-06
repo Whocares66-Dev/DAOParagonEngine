@@ -1,7 +1,8 @@
 //! The script commands' handlers that say what an object is (IsObjectValid, GetObjectType, GetTag, GetObjectByTag, GetArea, GetModule), each a slot of the exe's `CVirtualMachineCommands` table.
 
-use crate::scripting::commands::{Functions, text};
+use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings::text;
 use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::state::object::ObjectType;
 

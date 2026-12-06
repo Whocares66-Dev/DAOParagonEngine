@@ -4,9 +4,10 @@ use crate::scripting::commands::names::{
     GET_LOCAL_FLOAT, GET_LOCAL_INT, GET_LOCAL_STRING, SET_LOCAL_FLOAT, SET_LOCAL_INT, SET_LOCAL_OBJECT,
     SET_LOCAL_STRING,
 };
-use crate::scripting::commands::{EVENT, Functions, store, text};
+use crate::scripting::commands::{EVENT, Functions, store};
 use crate::scripting::events::EventData;
 use crate::scripting::machine::Machine;
+use crate::scripting::strings::text;
 use crate::scripting::value::{Engine, OBJECT_INVALID, Value};
 
 impl Functions<'_> {

@@ -59,7 +59,7 @@ impl Functions<'_> {
         let l = script_commands::pop_location(m)?;
         let delay = if args > 4 { m.pop_int()? } else { 0 };
         let me = m.caller;
-        let delay = delay.wrapping_add(self.random(IMPACT_SPREAD_MS));
+        let delay = delay.wrapping_add(self.game.world.random_below(IMPACT_SPREAD_MS));
         // The day's bound is AddEventDeltaTime's own ([`World::add_event_delta_time`]); a negative delay is due that
         // far in the past and, being non-zero, goes before the events due with it (0x0064AD56).
         if self.game.world.get(me).is_some() {

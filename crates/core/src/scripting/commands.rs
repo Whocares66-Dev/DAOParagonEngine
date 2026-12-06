@@ -6,8 +6,6 @@
 //! Here so far: printing, conversions, strings, local variables, objects by tag and their
 //! fields, `Random`, and events. Each family is added as the scripts in reach call it.
 
-use std::sync::Arc;
-
 use crate::game::Game;
 use crate::scripting::delivery;
 use crate::scripting::events;
@@ -284,17 +282,6 @@ impl<'a> Functions<'a> {
             v => Err(format!("an event wanted, {v:?} found")),
         }
     }
-
-    /// From 0 to 1 (`RandomFloat`, its own stream: random.rs).
-    pub(crate) fn random_unit(&mut self) -> f32 {
-        self.game.world.random_mut().unit()
-    }
-
-    /// `Random`'s next number below `below`, from the world's generator: kept on the
-    /// world, not on the functions, so each script run goes on from where the last left it.
-    pub(crate) fn random(&mut self, below: i32) -> i32 {
-        self.game.world.random_below(below)
-    }
 }
 
 /// The id an event's object list is grown with: `CDataArrays::SetObject` (0x00A5B950) grows the `vector<unsigned int>` by
@@ -353,10 +340,6 @@ impl Host for Functions<'_> {
             )),
         }
     }
-}
-
-fn text(s: impl Into<Arc<str>>) -> Value {
-    Value::String(s.into())
 }
 
 /// A local variable set as the backends' setters do (`FindOrCreateVariable` 0x00703BF0 with create 0): the name's record
@@ -506,6 +489,7 @@ mod tests {
     use crate::scripting::value::Engine;
     use crate::scripting::value::Value::{Float as F, Int as I, Object as O};
     use crate::world::World;
+    use std::sync::Arc;
 
     /// FindOrCreateVariable (0x00703BF0): a record FindVariable (0x00702D50) finds is the one written (`JNZ` at
     /// 0x00703C06 skips the create), whether or not the table may create.

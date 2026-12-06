@@ -89,7 +89,7 @@ impl Functions<'_> {
     // Random 0x0064EAB0 (random.rs: n = 0 answers 0 with no draw, else the next word modulo n).
     pub(in crate::scripting::commands) fn random_command(&mut self, m: &mut Machine) -> Result<(), String> {
         let below = m.pop_int()?;
-        let n = self.random(below);
+        let n = self.game.world.random_below(below);
         m.push(Value::Int(n));
         Ok(())
     }

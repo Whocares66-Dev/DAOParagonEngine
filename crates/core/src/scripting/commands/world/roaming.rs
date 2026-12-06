@@ -9,7 +9,7 @@ use crate::scripting::value::Value;
 impl Functions<'_> {
     // RandomFloat 0x0064EB20 (random.rs unit: MSVC rand on its own state, 0 to 1 inclusive).
     pub(crate) fn random_float(&mut self, m: &mut Machine) -> Result<(), String> {
-        let n = self.random_unit();
+        let n = self.game.world.random_mut().unit();
         m.push(Value::Float(n));
         Ok(())
     }
