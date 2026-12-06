@@ -66,6 +66,10 @@ pub struct VfxPlugin;
 
 impl Plugin for VfxPlugin {
     fn build(&self, app: &mut App) {
+        // A physics emitter's bodies move on the physics scene's substeps.
+        if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
+            app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
+        }
         app.init_resource::<EffectLibrary>()
             .init_resource::<Lcg>()
             .init_resource::<start::MoveMarkers>()

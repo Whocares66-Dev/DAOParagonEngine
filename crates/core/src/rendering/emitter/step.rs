@@ -33,6 +33,8 @@ const LEAST_CARRIED_STEP: f32 = 1e-6;
 /// the step, the frame's now.
 pub(super) struct Step<'a> {
     pub dt: f32,
+    /// The time the physics scene stepped by in this step ([`Frame::physics_seconds`]; none in a presimulation).
+    pub physics: f32,
     pub before: NodeFrame,
     pub carrier_before: Pose,
     pub frame: &'a Frame,
@@ -339,6 +341,7 @@ fn move_particle(
             motion.radius_scale,
             scene,
             step.dt,
+            step.physics,
         );
         if landed.is_some() {
             p.age = DEAD;

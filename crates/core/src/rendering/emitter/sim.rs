@@ -299,6 +299,9 @@ pub struct Frame {
     /// given the render timer's delta by `EclipseGame::UpdateRenderTimer` 0x00402690): real time, neither paused nor
     /// scaled with the Object's animation.
     pub real_seconds: f32,
+    /// The time the physics scene stepped by this frame (its substeps, `crate::physics::physics_scene::SceneClock`): a
+    /// physics particle's body moves by it alone.
+    pub physics_seconds: f32,
     /// The node's world matrix and orientation now.
     pub node: NodeFrame,
     /// The frame its particles are carried with, now.
@@ -484,6 +487,7 @@ impl EmitterSim {
             .unwrap_or((frame.node, frame.carrier));
         let step = Step {
             dt: frame.step,
+            physics: frame.physics_seconds,
             before,
             carrier_before,
             frame,
@@ -525,6 +529,8 @@ impl EmitterSim {
         for _ in 0..presimulate_steps(frame.presimulate, !mesh) {
             let step = Step {
                 dt: PRESIMULATE_STEP,
+                // The scene is not stepped inside a presimulation.
+                physics: 0.0,
                 before: frame.node,
                 carrier_before: frame.carrier,
                 frame,

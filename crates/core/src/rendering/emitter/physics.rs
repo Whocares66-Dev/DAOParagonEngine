@@ -93,6 +93,11 @@ pub fn body_falls(gravity: f32) -> bool {
 /// made, and kept whatever the gravity becomes; Paragon makes the body at the particle's first step); the particle takes
 /// the body's place. Gives the landing place where the body touched the world and its emitter can splat: the particle is
 /// then dead. Its velocity stays its birth velocity, which its facing reads; the body keeps its own.
+///
+/// The body is the scene's and moves only as the scene steps (`PhysicsScene::Simulate` 0x0082CCC0, fixed 1/30 s
+/// substeps, [`crate::physics::physics_scene::SceneClock`]): `physics` is the time the scene stepped by this frame, and
+/// a frame with none leaves the body where it is and touches nothing (the scene's contacts come with its step). `dt` is
+/// the emitter's own step, whose first marks the body's birth radius.
 pub fn step_body(
     p: &mut Particle,
     emitter: &Emitter,
@@ -101,12 +106,16 @@ pub fn step_body(
     radius_scale: f32,
     scene: Option<&dyn ParticleScene>,
     dt: f32,
+    physics: f32,
 ) -> Option<Vec3> {
     let material = register_physics(true, emitter.bounciness, emitter.friction)?;
     let falls = *p.falls.get_or_insert_with(|| body_falls(live.gravity));
+    if physics <= 0.0 {
+        return None;
+    }
     let gravity = if falls { -SCENE_GRAVITY } else { 0.0 };
-    let pushed = p.body + (acceleration + Vec3::new(0.0, 0.0, gravity)) * dt;
-    let to = p.position + pushed * dt;
+    let pushed = p.body + (acceleration + Vec3::new(0.0, 0.0, gravity)) * physics;
+    let to = p.position + pushed * physics;
     let radius = if p.age <= dt {
         BIRTH_RADIUS
     } else {

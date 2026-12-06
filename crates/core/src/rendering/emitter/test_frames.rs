@@ -120,6 +120,7 @@ fn frame_of(
     Frame {
         step: dt,
         real_seconds: dt,
+        physics_seconds: dt,
         node: now,
         carrier,
         orientation,
@@ -192,6 +193,7 @@ pub fn step_emitter_over(
     let frame = frame_of(dt, now, frame, orientation, target, emit, scale, eye);
     let step = Step {
         dt,
+        physics: dt,
         before: previous,
         carrier_before: previous_frame,
         frame: &frame,
@@ -257,6 +259,7 @@ pub fn update(
     let frame = Frame {
         step: input.step,
         real_seconds: input.step,
+        physics_seconds: input.step,
         node: input.now,
         carrier: input.frame,
         orientation: input.orientation,

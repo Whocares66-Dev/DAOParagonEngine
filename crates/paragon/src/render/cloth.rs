@@ -48,12 +48,7 @@ use paragon_core::physics::cloth::{Attachment, external_acceleration, held};
 use paragon_core::physics::cloth_wind::ClothWindBlock;
 use paragon_core::physics::cloth_wind::GustTrain;
 use paragon_core::physics::cloth_wind::{bounding_sphere_centre, bounding_sphere_radius, cloth_runs, is_near};
-
-/// The time step the sheet is solved at.
-const STEP: f32 = 1.0 / 60.0;
-
-/// The steps one frame may take.
-const MOST_STEPS: usize = 4;
+use paragon_core::physics::physics_scene::MAX_TIMESTEP;
 
 /// The physics scene's gravity along z, which a cloth with the gravity flag falls by: -9.8 (`g_physicsGravityZ`, the
 /// float at 0x00B27634, given to the scene's description by `CreateScene` 0x00837410), not standard gravity's 9.81.
@@ -245,7 +240,6 @@ pub struct ClothNode {
     mesh: Handle<Mesh>,
     wind: Option<GustTrain>,
     sheet: Option<Sheet>,
-    owed: f32,
     /// Whether the camera was last measured farther than [`RUN_DISTANCE_SQUARED`] from the sheet's centre (+0x5AD,
     /// clear in a new node, 0x0056507A); kept while there is no camera to measure from (0x005639EF, 0x00563A0A).
     far: bool,
@@ -313,7 +307,6 @@ impl ClothNode {
             mesh,
             wind: None,
             sheet: None,
-            owed: 0.0,
             far: false,
             in_view: true,
             simulating: true,
@@ -359,6 +352,7 @@ pub fn rest_mesh(cloth: &Cloth) -> Mesh {
 /// (0x00563C54-0x00563CF2).
 fn simulate_cloth(
     time: Res<Time>,
+    physics: Res<crate::movement::ground::PhysicsStep>,
     wind: Res<LevelClothWind>,
     mut random: ResMut<ClothRandom>,
     cameras: Query<(&GlobalTransform, Option<&Frustum>), With<Camera3d>>,
@@ -423,11 +417,11 @@ fn simulate_cloth(
                 }
                 _ => Vec3::ZERO,
             };
-            cloth.owed = (cloth.owed + dt).min(STEP * MOST_STEPS as f32);
-            while cloth.owed >= STEP {
-                cloth.owed -= STEP;
+            // The sheet is the physics scene's cloth and is solved on its substeps alone (`PhysicsScene::Simulate`
+            // 0x0082CCC0, the fixed 1/30 s of its constructor 0x0082DA80).
+            for _ in 0..physics.substeps {
                 let solver = cloth.solver;
-                cloth.sheet.as_mut().expect("sheet").step(STEP, &solver, blow);
+                cloth.sheet.as_mut().expect("sheet").step(MAX_TIMESTEP, &solver, blow);
                 moved = true;
             }
         }
@@ -466,6 +460,9 @@ pub struct ClothPlugin;
 
 impl Plugin for ClothPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
+            app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
+        }
         app.init_resource::<ClothRandom>()
             .init_resource::<VertexWrites>()
             .init_resource::<LevelClothWind>()
@@ -575,7 +572,7 @@ mod tests {
         let (places, indices) = banner();
         let mut sheet = Sheet::new(&places, &indices, &top_row(&places));
         for _ in 0..600 {
-            sheet.step(STEP, &solver(), Vec3::ZERO);
+            sheet.step(MAX_TIMESTEP, &solver(), Vec3::ZERO);
         }
         assert_eq!(sheet.places[..4], places[..4]);
         // The bottom row hangs about 1.2 m below, stretched at most a little.
@@ -592,8 +589,9 @@ mod tests {
         let (places, indices) = banner();
         let blown = |held: &[usize], wind: Vec3| {
             let mut sheet = Sheet::new(&places, &indices, held);
-            for _ in 0..30 {
-                sheet.step(STEP, &solver(), wind);
+            // Half a second of the scene's substeps.
+            for _ in 0..15 {
+                sheet.step(MAX_TIMESTEP, &solver(), wind);
             }
             sheet.places[15] - places[15]
         };
@@ -623,8 +621,8 @@ mod tests {
         let mut with_file = Sheet::new(&places, &indices, &top_row(&places));
         let mut without = Sheet::new(&places, &indices, &top_row(&places));
         for _ in 0..30 {
-            with_file.step(STEP, &pushed, Vec3::ZERO);
-            without.step(STEP, &solver(), Vec3::ZERO);
+            with_file.step(MAX_TIMESTEP, &pushed, Vec3::ZERO);
+            without.step(MAX_TIMESTEP, &solver(), Vec3::ZERO);
         }
         assert_eq!(with_file.places, without.places);
     }
@@ -938,12 +936,10 @@ mod tests {
             .clone()
             .expect("wind");
         assert_eq!(train.get_wind_vector(), once.get_wind_vector());
-        // Three steps of 1/60 s would have advanced it differently.
+        // The scene's substep, which the sheet is solved by, would have advanced it differently.
         let mut stepped = GustTrain::new(block());
         let mut random = paragon_core::physics::cloth_wind::ClothRandom::default();
-        for _ in 0..3 {
-            stepped.update(STEP, &mut random);
-        }
+        stepped.update(MAX_TIMESTEP, &mut random);
         assert_ne!(stepped.get_wind_vector(), once.get_wind_vector());
     }
 

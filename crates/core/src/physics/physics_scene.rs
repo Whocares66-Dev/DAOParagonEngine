@@ -1,5 +1,6 @@
 //! The physics scene's own rules that need no scene (`Physics::PhysicsScene`): which segment
-//! `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420) casts at all. The host owns the scene and does the casting.
+//! `Physics::PhysicsScene::RaycastAllSegment` (0x0082E420) casts at all, and the scene's clock ([`SceneClock`]), which
+//! steps its cloth, its physics particles and its trigger reports. The host owns the scene and does the casting.
 
 /// The squared length a segment must pass for `RaycastAllSegment` to cast it (the float at 0x00B26DD8, compared at
 /// 0x0082E4B7).
@@ -18,9 +19,101 @@ pub fn raycast_all_segment_casts(from: [f32; 3], to: [f32; 3]) -> bool {
     squared > SEGMENT_MIN_SQUARED || squared.is_nan()
 }
 
+/// `Physics::PhysicsScene::s_maxTimestep` (0x00C127F0, the float 0.033333335): the substep the scene's constructor
+/// (0x0082DA80, at 0x0082DE1F) hands PhysX's `setTiming`, 1/30 s.
+pub const MAX_TIMESTEP: f32 = 1.0 / 30.0;
+
+/// `Physics::PhysicsScene::s_maxIterations` (0x00C127F4, the int 1): the most substeps the constructor (at 0x0082DE3C)
+/// lets PhysX take in one `simulate`.
+pub const MAX_ITERATIONS: u32 = 1;
+
+/// The longest elapsed time `PhysicsScene::Simulate` (0x0082CCC0) hands the scene: a frame's time above it is passed as
+/// it (the one-step path at 0x0082D02C, `dt > 1.0f` then 1.0f).
+pub const LONGEST_ELAPSED: f32 = 1.0;
+
+/// The physics scene's clock: `PhysicsScene::Simulate` (0x0082CCC0) once a frame, the physics timer's delta handed to
+/// `NxScene::simulate`, under the timing the constructor (0x0082DA80) set: [`MAX_TIMESTEP`] substeps, at most
+/// [`MAX_ITERATIONS`] of them a call, fixed (`s_accumulateTimeSteps`, 0x00C398C9, is 0 with no writer, so the method
+/// is `NX_TIMESTEP_FIXED` and `Simulate` takes its one-step path). The scene's cloth, its physics particles and its
+/// trigger reports advance on these substeps alone: at more than 30 frames a second a substep comes on some frames and
+/// not others, at fewer they run slow.
+///
+/// INFERRED (#169): how PhysX 2.8.1 (a DLL the exe only loads) cuts the time under `NX_TIMESTEP_FIXED` is its
+/// documentation's, not read: the time handed in is added to what was left, as many whole substeps as there are, up to
+/// `maxIter`, are taken, and a substep's fraction is carried to the next call; the whole substeps past `maxIter` are
+/// taken to be dropped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SceneClock {
+    /// The time handed in and not yet stepped, less than a substep between calls.
+    owed: f32,
+}
+
+impl SceneClock {
+    /// One frame's `Simulate`: `elapsed` is the physics timer's delta, `paused` the scene's pause
+    /// (`PhysicsScene::Pause` 0x00821030, which `CClientExoApp::SetWorldClocksStopped` 0x005D5540 calls while the world's
+    /// clocks stand: a pause, a script cutscene's hold), which hands the scene 0. The substeps of [`MAX_TIMESTEP`] the
+    /// scene takes now.
+    pub fn simulate(&mut self, elapsed: f32, paused: bool) -> u32 {
+        let elapsed = if paused { 0.0 } else { elapsed.min(LONGEST_ELAPSED) };
+        self.owed += elapsed;
+        let whole = (self.owed / MAX_TIMESTEP) as u32;
+        let taken = whole.min(MAX_ITERATIONS);
+        self.owed -= whole as f32 * MAX_TIMESTEP;
+        taken
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `PhysicsScene`'s constructor 0x0082DA80 (0x0082DE1F, 0x0082DE3C): the scene steps by 1/30 s, one substep a call.
+    #[test]
+    fn the_scene_steps_by_a_thirtieth_one_substep_a_call() {
+        assert_eq!(MAX_TIMESTEP.to_bits(), 0.033_333_335_f32.to_bits());
+        assert_eq!(MAX_ITERATIONS, 1);
+    }
+
+    /// Whenever the frame is shorter than a substep, the scene shall take a substep only on the frame that brings what
+    /// was handed in to a whole one, and carry the rest: at 60 frames a second, every other frame. [Simulate 0x0082CCC0,
+    /// the one-step path at 0x0082D02C; NX_TIMESTEP_FIXED, inferred]
+    #[test]
+    fn at_sixty_frames_a_second_every_other_frame_steps() {
+        let mut clock = SceneClock::default();
+        let taken: Vec<u32> = (0..6).map(|_| clock.simulate(MAX_TIMESTEP / 2.0, false)).collect();
+        assert_eq!(taken, [0, 1, 0, 1, 0, 1]);
+    }
+
+    /// Whenever a frame is longer than a substep, the scene shall take one substep alone and carry a substep's fraction:
+    /// a frame of 3.6 substeps takes one, and its 0.6 comes due with the next frame's half. [Simulate 0x0082CCC0;
+    /// s_maxIterations 0x00C127F4; NX_TIMESTEP_FIXED, inferred]
+    #[test]
+    fn a_long_frame_takes_one_substep_and_carries_the_fraction() {
+        let mut clock = SceneClock::default();
+        assert_eq!(clock.simulate(MAX_TIMESTEP * 3.6, false), 1);
+        assert_eq!(clock.simulate(MAX_TIMESTEP * 0.5, false), 1);
+        assert_eq!(clock.simulate(MAX_TIMESTEP * 0.25, false), 0);
+    }
+
+    /// While the world's clocks stand, the scene shall be handed no time and take no substep, keeping what it owed; a
+    /// frame's time above a second is handed in as a second. [PhysicsScene::Pause 0x00821030 from SetWorldClocksStopped
+    /// 0x005D5540; Simulate 0x0082CCC0 at 0x0082D02C]
+    #[test]
+    fn paused_the_scene_takes_no_substep_and_keeps_what_it_owed() {
+        let mut clock = SceneClock::default();
+        assert_eq!(clock.simulate(MAX_TIMESTEP * 0.75, false), 0);
+        assert_eq!(clock.simulate(1.0, true), 0, "paused");
+        assert_eq!(
+            clock.simulate(MAX_TIMESTEP * 0.5, false),
+            1,
+            "the owed three quarters and the half"
+        );
+        let mut capped = SceneClock::default();
+        capped.simulate(5.0, false);
+        let mut second = SceneClock::default();
+        second.simulate(LONGEST_ELAPSED, false);
+        assert_eq!(capped, second);
+    }
 
     /// `RaycastAllSegment` 0x0082E420, which `World::CollectRayHits` 0x00648BD0 forwards to: a segment whose squared
     /// length is the float at 0x00B26DD8 or less is not cast (0x0082E4BD-0x0082E4C4); a longer one is.

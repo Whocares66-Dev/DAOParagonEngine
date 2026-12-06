@@ -111,13 +111,14 @@ pub struct TriggerReports {
 }
 
 /// The scene's trigger report (`CPhysicsTriggerReport`, `setUserTriggerReport` in `PhysicsScene`'s constructor
-/// 0x0082DA80): the edges of every pair of a creature's controller capsule and a placeable's shape. The host measures
+/// 0x0082DA80, delivered at the step's `FetchResults` 0x00822E20): the edges of every pair of a creature's controller
+/// capsule and a placeable's shape. The host measures
 /// the overlaps, each creature's report capsule ([`REPORT_CAPSULE_SCALE`]) against each placeable's boxes and their
 /// twins; this keeps the edges, a pair entered at the first step that finds it, stayed in at each step after while it
 /// lasts, and entered again once left, and [`on_trigger`] acts on them. One report for both branches, so the two share
 /// the capsule and the step.
 ///
-/// Inferred, as before the report was one: a per-frame overlap test stands for the physics step's reports, and a pair
+/// Inferred, as before the report was one: an overlap test at each substep stands for the physics step's reports, and a pair
 /// already overlapping at the first sample of an area is entered at that sample (what PhysX 2.8.1 reports for a capsule
 /// made inside a shape is unread; its probe showed only that a capsule set down by `setGlobalPosition` reports nothing
 /// and one moved by `moveGlobalPosition`, as the controller's is, does).
@@ -128,12 +129,10 @@ pub struct TriggerReport {
 }
 
 impl TriggerReport {
-    /// One step: `overlapping` is every pair whose shapes overlap now. Paused, nothing is sampled (the physics does not
-    /// step) and what was inside is kept.
-    pub fn step(&mut self, paused: bool, overlapping: &HashSet<ShapePair>) -> TriggerReports {
-        if paused {
-            return TriggerReports::default();
-        }
+    /// One substep of the scene ([`crate::physics::physics_scene::SceneClock`]): `overlapping` is every pair whose shapes
+    /// overlap now. A frame on which the scene takes no substep (a pause among them) samples nothing and keeps what was
+    /// inside: the host asks only on a substep.
+    pub fn step(&mut self, overlapping: &HashSet<ShapePair>) -> TriggerReports {
         let mut now: Vec<ShapePair> = overlapping.iter().copied().collect();
         now.sort_unstable();
         let mut reports = TriggerReports::default();

@@ -18,6 +18,9 @@ pub struct InteractPlugin;
 
 impl Plugin for InteractPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<crate::movement::ground::PhysicsClockPlugin>() {
+            app.add_plugins(crate::movement::ground::PhysicsClockPlugin);
+        }
         app.add_systems(
             Update,
             (
@@ -47,10 +50,11 @@ struct ReportState {
 /// placeable's shapes (`Ground::box_overlaps`). The edges and the rules on them are paragon_core's (`traps::TriggerReport`,
 /// `traps::on_trigger`).
 ///
-/// A per-frame overlap test stands for PhysX's reports (INFERRED). Unpaused is the game not paused and the world not
-/// held by a cutscene (INFERRED for the cutscene: no creature is updated while it is). The events are delivered at the
-/// next drain, `AIMaster::Update` coming before the physics step in the world pass, so this runs after the world's
-/// frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets, and the vector the trap
+/// The report is made on the frames the physics scene takes a substep (`PhysicsStep`, the scene's fixed 1/30 s step,
+/// `PhysicsScene::Simulate` 0x0082CCC0), none while the world's clocks stand, the scene being paused then
+/// (`SetWorldClocksStopped` 0x005D5540): an overlap test at the substep stands for PhysX's reports (INFERRED). The
+/// events are delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
+/// runs after the world's frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets, and the vector the trap
 /// event carries (the placeable actor's velocity, zero for one not being moved: zero is given always). Exclusive: the
 /// trap's events and the snap are rules over the whole world.
 fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
@@ -63,11 +67,16 @@ fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
     {
         return;
     }
+    if world
+        .get_resource::<crate::movement::ground::PhysicsStep>()
+        .is_none_or(|step| step.substeps == 0)
+    {
+        return;
+    }
     let w = rules::rules(world);
-    let paused = w.paused() || w.world_held();
     let who = paragon_core::game::party::selection::controlled(w.party_state());
     let mut overlapping = std::collections::HashSet::new();
-    if !paused && let Some(area) = w.place(who).map(|o| o.area) {
+    if let Some(area) = w.place(who).map(|o| o.area) {
         let capsules: Vec<(u32, [f32; 3], placement::Controller)> =
             rules::rules_mut(world).with_installed_tables(|f| {
                 let mut found = Vec::new();
@@ -125,7 +134,7 @@ fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
             }
         }
     }
-    let reports = state.report.step(paused, &overlapping);
+    let reports = state.report.step(&overlapping);
     if !reports.entered.is_empty() || !reports.staying.is_empty() {
         rules::rules_mut(world).with_installed_tables(|f| traps::on_trigger(f.game.world, f.game.tables(), &reports));
     }

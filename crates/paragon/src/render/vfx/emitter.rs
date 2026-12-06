@@ -319,6 +319,7 @@ pub(crate) fn simulate_emitters(
     mut visibility: Query<&mut Visibility>,
     mut random: ResMut<Lcg>,
     real: Res<Time<Real>>,
+    physics: Option<Res<crate::movement::ground::PhysicsStep>>,
     cutoff: Res<crate::camera::cutoff::RoofFade>,
 ) {
     let (Ok((root_entity, root)), Ok(camera)) = (roots.single(), cameras.single()) else {
@@ -413,6 +414,7 @@ pub(crate) fn simulate_emitters(
             let frame = Frame {
                 step: effect.step,
                 real_seconds: real.delta_secs(),
+                physics_seconds: physics.as_ref().map_or(0.0, |p| p.seconds()),
                 node: node_frame(now),
                 carrier: pose(carrier),
                 orientation: orientation.core(),

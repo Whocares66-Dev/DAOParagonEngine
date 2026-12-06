@@ -26,6 +26,7 @@ fn frame(dt: f32) -> Frame {
     Frame {
         step: dt,
         real_seconds: dt,
+        physics_seconds: dt,
         node: NodeFrame::default(),
         carrier: Pose::default(),
         orientation: Quat::IDENTITY,
@@ -524,6 +525,32 @@ fn a_landing_physics_particle_leaves_a_splat_up_to_the_pools_five() {
     }
     assert!(running.particles().is_empty());
     assert_eq!(running.sim.splats().len(), 5);
+}
+
+/// Whenever the physics scene takes no substep in a frame, a physics particle's body shall stay where it is; it shall
+/// move on the frame the scene steps. [PhysicsScene::Simulate 0x0082CCC0 under the fixed 1/30 s substep of
+/// PhysicsScene's constructor 0x0082DA80; UpdateFromPhysics 0x00554220]
+#[test]
+fn a_physics_particle_moves_only_on_the_scenes_substeps() {
+    let emitter = Emitter {
+        is_physics_emitter: true,
+        gravity_multiplier: 1.0,
+        ..burst(1.0, 100.0)
+    };
+    let mut running = Running::new(emitter);
+    running.sim.arm_burst();
+    let still = Frame {
+        physics_seconds: 0.0,
+        ..frame(0.1)
+    };
+    let places = |running: &Running| running.particles().iter().map(|p| p.position).collect::<Vec<_>>();
+    running.update(still);
+    let born = places(&running);
+    assert_eq!(born.len(), 1);
+    running.update(still);
+    assert_eq!(places(&running), born, "no substep: the body stands");
+    running.update(frame(0.1));
+    assert_ne!(places(&running), born, "the scene's substep moves it");
 }
 
 /// Property 11 (0x005B0F60): a trail switched on is at the blade at its next draw, then follows it `trunc(dt * 120)`
