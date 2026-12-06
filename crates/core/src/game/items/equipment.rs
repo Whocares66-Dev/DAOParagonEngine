@@ -528,7 +528,8 @@ fn apply_item_stats(game: &mut Game<'_>, creature: u32, item: u32, scale: f32) {
     let Some(i) = inventory::item(game.world, item) else {
         return;
     };
-    for (p, v) in stats_of(game.tables(), i.base_item, i.material) {
+    let stats = stats_of(game.tables(), i.base_item, i.material);
+    for (p, v) in stats {
         life::update_property_flagged(game, creature, p, MODIFIER, v * scale, true); // CALL 0x0071B5AC
     }
 }
