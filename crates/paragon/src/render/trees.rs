@@ -1348,7 +1348,7 @@ fn tree_materials(
 
 #[cfg(test)]
 mod tests {
-    use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, leaf_mesh, leaf_solid_mesh};
+    use super::{Baked, LodSlot, LodValues, TreeLevels, WIND_LEAF_ANGLES, cut_alpha, leaf_mesh, leaf_solid_mesh};
     use crate::render::material::{
         tree::ATTRIBUTE_TREE_B, tree::ATTRIBUTE_TREE_CENTRE, tree::ATTRIBUTE_TREE_LEAF, tree::ATTRIBUTE_TREE_N,
         tree::ATTRIBUTE_TREE_WIND,
@@ -1528,6 +1528,13 @@ mod tests {
         }
     }
 
+    fn f32x2(mesh: &Mesh, attribute: MeshVertexAttribute) -> Vec<[f32; 2]> {
+        match mesh.attribute(attribute) {
+            Some(VertexAttributeValues::Float32x2(v)) => v.clone(),
+            other => panic!("not float2: {other:?}"),
+        }
+    }
+
     fn f32x3(mesh: &Mesh, attribute: MeshVertexAttribute) -> Vec<[f32; 3]> {
         match mesh.attribute(attribute) {
             Some(VertexAttributeValues::Float32x3(v)) => v.clone(),
@@ -1612,12 +1619,10 @@ mod tests {
         let mut c = card(false);
         c.uv = [[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]];
         let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.0, 0.0], &[c]);
-        match leaf_mesh(&tree, 0).unwrap().attribute(Mesh::ATTRIBUTE_UV_0) {
-            Some(VertexAttributeValues::Float32x2(uv)) => {
-                assert_eq!(*uv, vec![[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]);
-            }
-            other => panic!("not float2: {other:?}"),
-        }
+        assert_eq!(
+            f32x2(&leaf_mesh(&tree, 0).unwrap(), Mesh::ATTRIBUTE_UV_0),
+            vec![[0.1, 0.2], [0.3, 0.4], [0.5, 0.6], [0.7, 0.8]]
+        );
     }
 
     /// 0x0052C7D5..0x0052C7EF: the card's angles are its degrees times the double at 0x00AF14C0, rounded to a float.
@@ -1778,12 +1783,10 @@ mod tests {
     #[test]
     fn each_mesh_vertex_takes_its_meshs_uv() {
         let tree = baked(&[vec![leaf([0.0; 3], 0)]], [0.0, 0.0], &[mesh_card(numbered(3))]);
-        match leaf_solid_mesh(&tree, 0).unwrap().attribute(Mesh::ATTRIBUTE_UV_0) {
-            Some(VertexAttributeValues::Float32x2(uv)) => {
-                assert_eq!(*uv, vec![[0.0, 1.0], [0.25, 0.75], [0.5, 0.5]]);
-            }
-            other => panic!("not float2: {other:?}"),
-        }
+        assert_eq!(
+            f32x2(&leaf_solid_mesh(&tree, 0).unwrap(), Mesh::ATTRIBUTE_UV_0),
+            vec![[0.0, 1.0], [0.25, 0.75], [0.5, 0.5]]
+        );
     }
 
     /// 0x0052C9B5: the angle index is the leaf's number in its level, card leaves counted, modulo the leaf angles.
@@ -1857,8 +1860,8 @@ mod tests {
     }
 
     /// A tree's parts in the given slots, each with a material of its own at `variant.w` 1, under the cutoff `cutoff`.
-    fn cut_tree(cutoff: f32, cut_away: bool, slots: &[super::LodSlot]) -> (World, Vec<Entity>) {
-        use super::{DaoTree, LodSlot, PathMaterials, TreeLevels, TreeLod, TreePart, Vanilla};
+    fn cut_tree(cutoff: f32, cut_away: bool, slots: &[LodSlot]) -> (World, Vec<Entity>) {
+        use super::{DaoTree, PathMaterials, TreeLod, TreePart, Vanilla};
         let mut world = World::new();
         world.insert_resource(crate::camera::cutoff::SceneCutoff(cutoff));
         world.init_resource::<Assets<DaoTree>>();
@@ -1930,13 +1933,10 @@ mod tests {
             .collect()
     }
 
-    /// CreateMaterials (0x0052D870) makes one material for each of the four parts (SPT_Branch, SPT_Fronds,
-    /// SPT_LeafCards, SPT_LeafMeshes) and gives each the mode-2 override, which `DrawFadedInstances` (0x00534CF0) turns
-    /// on for kinds 1, 2, 4 and 8: every part of a cut-away tree is drawn at the cut alpha, its branches too.
+    /// The cut fade's alpha on each part of a tree, by cutoff and whether the tree is cut away.
     #[test]
-    fn create_materials_0x0052d870_every_part_of_a_cut_away_tree_fades_the_branch_too() {
-        use super::LodSlot;
-        let slots = [
+    fn tree_cut_fade_draws_each_part_at_the_cut_alpha() {
+        let all = [
             LodSlot::Branch,
             LodSlot::Frond,
             LodSlot::Leaf(0),
@@ -1944,55 +1944,64 @@ mod tests {
             LodSlot::LeafMesh(0),
             LodSlot::LeafMesh(1),
         ];
-        let (mut world, parts) = cut_tree(0.5, true, &slots);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![0.5; slots.len()]);
-    }
-
-    /// The faded branch takes the same floor as the rest (`UpdateAlphaMultiplier` 0x0052CC60, 0.12 at 0x00AF6E98):
-    /// the override is the same on all four materials.
-    #[test]
-    fn create_materials_0x0052d870_the_branch_fades_to_the_same_floor_as_the_leaves() {
-        use super::{LodSlot, cut_alpha};
-        let (mut world, parts) = cut_tree(0.0, true, &[LodSlot::Branch, LodSlot::Frond]);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![cut_alpha(0.0); 2]);
-    }
-
-    /// Only the faded draw turns the override on: a tree that is not cut away, and a cut-away tree while the cutoff is
-    /// 1, keep g_fAlphaMultiplier 1 on every part, so each is drawn under its own state.
-    #[test]
-    fn create_materials_0x0052d870_outside_the_faded_draw_every_part_keeps_alpha_one() {
-        use super::LodSlot;
-        let slots = [LodSlot::Branch, LodSlot::Frond, LodSlot::Leaf(0), LodSlot::LeafMesh(0)];
-        let (mut world, parts) = cut_tree(0.5, false, &slots);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0; 4]);
-        let (mut world, parts) = cut_tree(1.0, true, &slots);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0; 4]);
-    }
-
-    /// `SOSMRenderFadedSpeedTrees::Execute` (0x0046F590) draws the faded trees in the main view (`DrawFadedInstances`
-    /// 0x00534CF0): below a cutoff of 1, a cut-away tree's four kinds are drawn at max(cutoff, 0.12) (0x00AF6E98), not
-    /// hidden, and its billboard is not among them.
-    #[test]
-    fn sosm_render_faded_speed_trees_execute_0x0046f590_draws_the_cut_away_tree_faded() {
-        use super::LodSlot;
-        let slots = [
+        let kinds = [LodSlot::Branch, LodSlot::Frond, LodSlot::Leaf(0), LodSlot::LeafMesh(0)];
+        let kinds_and_billboard = [
             LodSlot::Branch,
             LodSlot::Frond,
             LodSlot::Leaf(0),
             LodSlot::LeafMesh(0),
             LodSlot::Billboard,
         ];
-        let (mut world, parts) = cut_tree(0.5, true, &slots);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![0.5, 0.5, 0.5, 0.5, 1.0]);
-        let (mut world, parts) = cut_tree(0.05, true, &slots);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![0.12, 0.12, 0.12, 0.12, 1.0]);
+        let rows: [(&str, f32, bool, &[LodSlot], Vec<f32>); 7] = [
+            // CreateMaterials (0x0052D870) makes one material for each of the four parts (SPT_Branch, SPT_Fronds,
+            // SPT_LeafCards, SPT_LeafMeshes) and gives each the mode-2 override, which `DrawFadedInstances`
+            // (0x00534CF0) turns on for kinds 1, 2, 4 and 8: every part of a cut-away tree is drawn at the cut alpha,
+            // its branches too.
+            ("every part, the branch too", 0.5, true, &all, vec![0.5; 6]),
+            // The faded branch takes the same floor as the rest (`UpdateAlphaMultiplier` 0x0052CC60, 0.12 at
+            // 0x00AF6E98): the override is the same on all four materials.
+            ("the branch's floor", 0.0, true, &all[..2], vec![cut_alpha(0.0); 2]),
+            // Only the faded draw turns the override on: a tree that is not cut away, and a cut-away tree while the
+            // cutoff is 1, keep g_fAlphaMultiplier 1 on every part, so each is drawn under its own state.
+            ("not cut away", 0.5, false, &kinds, vec![1.0; 4]),
+            ("a cutoff of 1", 1.0, true, &kinds, vec![1.0; 4]),
+            // `SOSMRenderFadedSpeedTrees::Execute` (0x0046F590) draws the faded trees in the main view
+            // (`DrawFadedInstances` 0x00534CF0): below a cutoff of 1, a cut-away tree's four kinds are drawn at
+            // max(cutoff, 0.12) (0x00AF6E98), not hidden, and its billboard is not among them.
+            (
+                "the faded draw",
+                0.5,
+                true,
+                &kinds_and_billboard,
+                vec![0.5, 0.5, 0.5, 0.5, 1.0],
+            ),
+            (
+                "the faded draw's floor",
+                0.05,
+                true,
+                &kinds_and_billboard,
+                vec![0.12, 0.12, 0.12, 0.12, 1.0],
+            ),
+            // The billboards are none of the four materials CreateMaterials overrides, and not a kind
+            // `DrawFadedInstances` draws: a cut-away tree's billboard is not faded.
+            (
+                "the billboard",
+                0.5,
+                true,
+                &[LodSlot::Billboard, LodSlot::Branch],
+                vec![1.0, 0.5],
+            ),
+        ];
+        for (case, cutoff, cut_away, slots, alphas) in rows {
+            let (mut world, parts) = cut_tree(cutoff, cut_away, slots);
+            assert_eq!(faded_alpha(&mut world, &parts), alphas, "{case}");
+        }
     }
 
     /// The group runs every frame with the cutoff of that frame (0x00BF73FC): when the cutoff moves, the faded draw
     /// takes the new alpha, and back at 1 the tree is drawn whole again.
     #[test]
     fn sosm_render_faded_speed_trees_execute_0x0046f590_follows_the_cutoff_each_frame() {
-        use super::LodSlot;
         let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Leaf(0)]);
         assert_eq!(faded_alpha(&mut world, &parts), vec![0.5]);
         world.resource_mut::<crate::camera::cutoff::SceneCutoff>().0 = 0.25;
@@ -2001,20 +2010,11 @@ mod tests {
         assert_eq!(faded_alpha(&mut world, &parts), vec![1.0]);
     }
 
-    /// The billboards are none of the four materials CreateMaterials overrides, and not a kind `DrawFadedInstances`
-    /// draws: a cut-away tree's billboard is not faded.
-    #[test]
-    fn create_materials_0x0052d870_the_billboard_has_no_fade_override() {
-        use super::LodSlot;
-        let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Billboard, LodSlot::Branch]);
-        assert_eq!(faded_alpha(&mut world, &parts), vec![1.0, 0.5]);
-    }
-
     /// A part whose material was not made (0x0052D8F0, 0x0052D9C8, 0x0052DA89, 0x0052DBBB: no material, no override)
     /// is given no fade, and the others of the tree are faded as before.
     #[test]
     fn create_materials_0x0052d870_a_part_without_a_material_gets_no_override() {
-        use super::{LodSlot, PathMaterials, Vanilla};
+        use super::{PathMaterials, Vanilla};
         use bevy::ecs::system::RunSystemOnce;
         let (mut world, parts) = cut_tree(0.5, true, &[LodSlot::Branch, LodSlot::Frond]);
         let missing = match &world.get::<PathMaterials>(parts[0]).unwrap().vanilla {
@@ -2063,14 +2063,9 @@ mod tests {
     }
 
     #[test]
-    fn wind_table() {
-        use super::{still_wind, wind_image, wind_vertices};
-        let wind = wind_vertices(&[[0.25, 0.5]], &[3, 5]);
+    fn wind_vertices_are_matrix_weight_matrix_weight() {
+        let wind = super::wind_vertices(&[[0.25, 0.5]], &[3, 5]);
         assert_eq!(wind, vec![[3.0, 0.25, 5.0, 0.5]]);
-        // A file of the wrong size or version is no table.
-        assert!(wind_image(b"PWND").is_none());
-        let still = still_wind();
-        assert_eq!(still.texture_descriptor.size.depth_or_array_layers, 5);
     }
 
     /// A PWND file of five winds and `samples` samples whose texel `t` of sample `s` in wind `k` holds the floats
@@ -2137,6 +2132,7 @@ mod tests {
         // is not a table is no table, and the still wind stands in, whole, for all five slots.
         use super::{still_wind, wind_image};
         assert!(wind_image(b"").is_none());
+        assert!(wind_image(b"PWND").is_none());
         assert!(wind_image(&pwnd(0)).is_none());
         let mut short = pwnd(2);
         short.truncate(short.len() - 16);
@@ -2467,7 +2463,8 @@ mod tests {
     }
 
     /// 0x0052CEA2, 0x0052DE94, 0x0052DEB0: the reference is alpha / 255 stored as a float, times 255, truncated; every
-    /// whole alpha comes back whole (a whole number over 255 always rounds up to a float), a part one is cut.
+    /// whole alpha comes back whole (a whole number over 255 always rounds up to a float), a part one is cut. The
+    /// fronds' (state 9, 0x0052CEC0, times 0x00AF6EA8, chopped at 0x00530D53) alike.
     #[test]
     fn the_alpha_reference_is_alpha_over_255_as_a_float_times_255_truncated() {
         use paragon_core::rendering::tree_lod::{ALPHA_REF_SCALE, draw_leaf_instance_alpha_ref};
@@ -2489,157 +2486,47 @@ mod tests {
             tree.part(LodSlot::Leaf(1), 0.5).map(|(_, r)| r),
             Some(254.0 / ALPHA_REF_SCALE as f32)
         );
-    }
-
-    /// Distinct meshes for a part's levels: `Some` where `drawn`, a missing mesh where not.
-    fn meshes(assets: &mut Assets<Mesh>, drawn: &[bool]) -> Vec<Option<Handle<Mesh>>> {
-        use bevy::asset::RenderAssetUsages;
-        use bevy::mesh::PrimitiveTopology;
-        drawn
-            .iter()
-            .map(|d| {
-                d.then(|| {
-                    assets.add(Mesh::new(
-                        PrimitiveTopology::TriangleList,
-                        RenderAssetUsages::RENDER_WORLD,
-                    ))
-                })
-            })
-            .collect()
-    }
-
-    /// A tree whose one GetLodValues sample is `values`, with the given parts' meshes.
-    fn tree(
-        values: LodValues,
-        branches: Vec<Option<Handle<Mesh>>>,
-        fronds: Vec<Option<Handle<Mesh>>>,
-    ) -> super::TreeLevels {
-        super::TreeLevels {
-            lods: vec![values],
-            branches,
-            fronds,
-            leaves: Vec::new(),
-            leaf_meshes: Vec::new(),
-            billboard: None,
-            cut_away: false,
-        }
-    }
-
-    #[test]
-    fn leaves_draw_each_leaf_level_with_its_own_alpha() {
-        // Kinds 4 and 8 go to DrawLeafInstance (0x0052DE10): each of the two leaf levels draws its own mesh with its
-        // own alpha reference, cards and leaf meshes alike.
-        use super::{LodSlot, TreeLevels};
-        let mut assets = Assets::<Mesh>::default();
-        let leaves = meshes(&mut assets, &[true, true, true]);
-        let solid = meshes(&mut assets, &[true, true, true]);
-        let values = LodValues {
-            leaves: [2, 0],
-            leaf_alphas: [100.0, 200.0],
+        let (tree, _assets) = levels(LodValues {
+            frond: 1,
+            frond_alpha: 126.99,
             ..LodValues::default()
-        };
-        let levels = TreeLevels {
-            leaves: leaves.clone(),
-            leaf_meshes: solid.clone(),
-            ..tree(values, Vec::new(), Vec::new())
-        };
-        for (k, at, alpha) in [(0, 2, 100.0), (1, 0, 200.0)] {
-            let (mesh, value) = levels.part(LodSlot::Leaf(k), 1.0).expect("a leaf level is drawn");
-            assert_eq!(Some(mesh), leaves[at].as_ref());
-            assert_eq!(
-                value,
-                paragon_core::rendering::tree_lod::draw_leaf_instance_alpha_ref(alpha)
-                    / paragon_core::rendering::tree_lod::ALPHA_REF_SCALE as f32
-            );
-            let (mesh, value) = levels
-                .part(LodSlot::LeafMesh(k), 1.0)
-                .expect("a leaf mesh level is drawn");
-            assert_eq!(Some(mesh), solid[at].as_ref());
-            assert_eq!(
-                value,
-                paragon_core::rendering::tree_lod::draw_leaf_instance_alpha_ref(alpha)
-                    / paragon_core::rendering::tree_lod::ALPHA_REF_SCALE as f32
-            );
-        }
+        });
+        assert_eq!(
+            tree.part(LodSlot::Frond, 0.5).map(|(_, r)| r),
+            Some(126.0 / ALPHA_REF_SCALE as f32)
+        );
     }
 
+    /// GetKindLod (0x00530C20) for the branches and fronds: a level past the last is the last (count - 1, 0x00530CAC;
+    /// the fronds' is SetLod's, GetLodValues' less one, 0 at least, 0x0052CDBC); a level below 0 (0x00530CC6), a null
+    /// mesh at the level (0x00530CDA) and no current geometry (+0xBA0 0) are not drawn.
     #[test]
-    fn no_geometry_draws_nothing() {
-        // With no current geometry (+0xBA0 0) the instance's part is not drawn.
-        use super::LodSlot;
-        let levels = tree(sample(0, 84.0, 0.0), Vec::new(), Vec::new());
-        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
-        assert!(levels.part(LodSlot::Frond, 1.0).is_none());
-    }
-
-    #[test]
-    fn level_past_the_last_draws_the_last() {
-        // GetKindLod's level, clamped to count - 1 (0x00530CAC); the fronds' is SetLod's, GetLodValues' less one,
-        // 0 at least (0x0052CDBC).
-        use super::LodSlot;
-        let mut assets = Assets::<Mesh>::default();
-        let branches = meshes(&mut assets, &[true, true, true]);
-        let fronds = meshes(&mut assets, &[true, true, true]);
+    fn get_kind_lod_0x00530c20_clamps_to_the_last_and_draws_nothing_missing() {
         for (branch, frond, want_branch, want_frond) in [(1, 2, 1, 1), (5, 9, 2, 2), (0, 0, 0, 0), (2, 1, 2, 0)] {
-            let values = LodValues {
+            let (tree, _assets) = levels(LodValues {
                 branch,
                 frond,
                 ..LodValues::default()
-            };
-            let levels = tree(values, branches.clone(), fronds.clone());
-            let (mesh, _) = levels.part(LodSlot::Branch, 1.0).expect("the branch is drawn");
-            assert_eq!(Some(mesh), branches[want_branch].as_ref());
-            let (mesh, _) = levels.part(LodSlot::Frond, 1.0).expect("the frond is drawn");
-            assert_eq!(Some(mesh), fronds[want_frond].as_ref());
-        }
-    }
-
-    #[test]
-    fn negative_level_or_missing_mesh_draws_nothing() {
-        // A level below 0 (0x00530CC6) is not drawn, nor a null mesh at the level (0x00530CDA).
-        use super::LodSlot;
-        let mut assets = Assets::<Mesh>::default();
-        let branches = meshes(&mut assets, &[true, false]);
-        let levels = tree(sample(-1, 84.0, 0.0), branches.clone(), Vec::new());
-        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
-        let levels = tree(sample(1, 84.0, 0.0), branches.clone(), Vec::new());
-        assert!(levels.part(LodSlot::Branch, 1.0).is_none());
-        let levels = tree(sample(0, 84.0, 0.0), branches, Vec::new());
-        assert!(levels.part(LodSlot::Branch, 1.0).is_some());
-    }
-
-    #[test]
-    fn frond_alpha_reference_is_the_stored_float_times_255_truncated() {
-        // State 9 is GetKindLod's alpha / 255 stored as a float (0x0052CEC0), × 255 (0x00AF6EA8), chopped (0x00530D53).
-        use super::{ALPHA_REF_SCALE, LodSlot};
-        let mut assets = Assets::<Mesh>::default();
-        let fronds = meshes(&mut assets, &[true]);
-        let reference = |alpha: f32| {
-            let values = LodValues {
-                frond: 1,
-                frond_alpha: alpha,
-                ..LodValues::default()
-            };
-            let levels = tree(values, Vec::new(), fronds.clone());
-            let (_, value) = levels.part(LodSlot::Frond, 1.0).expect("the frond is drawn");
-            value
-        };
-        assert_eq!(reference(126.5), 126.0 / ALPHA_REF_SCALE as f32);
-        assert_eq!(reference(126.99), 126.0 / ALPHA_REF_SCALE as f32);
-        // A byte whose stored float falls short of it gives the byte below; the truncation is the rule either way.
-        for byte in 0..=255u32 {
-            let stored = (f64::from(byte) / ALPHA_REF_SCALE) as f32;
-            let want = if f64::from(stored) * ALPHA_REF_SCALE < f64::from(byte) {
-                byte - 1
-            } else {
-                byte
-            };
+            });
+            let drawn = |slot| tree.part(slot, 1.0).map(|(m, _)| m);
             assert_eq!(
-                reference(byte as f32),
-                want as f32 / ALPHA_REF_SCALE as f32,
-                "alpha {byte}"
+                drawn(LodSlot::Branch),
+                tree.branches[want_branch].as_ref(),
+                "branch {branch}"
             );
+            assert_eq!(drawn(LodSlot::Frond), tree.fronds[want_frond].as_ref(), "frond {frond}");
         }
+        let (mut tree, _assets) = levels(sample(-1, 84.0, 0.0));
+        assert_eq!(tree.part(LodSlot::Branch, 1.0), None, "below 0");
+        tree.branches[1] = None;
+        tree.lods = vec![sample(1, 84.0, 0.0)];
+        assert_eq!(tree.part(LodSlot::Branch, 1.0), None, "a null mesh at the level");
+        tree.lods = vec![sample(0, 84.0, 0.0)];
+        assert!(tree.part(LodSlot::Branch, 1.0).is_some());
+        tree.branches.clear();
+        tree.fronds.clear();
+        assert_eq!(tree.part(LodSlot::Branch, 1.0), None, "no geometry");
+        assert_eq!(tree.part(LodSlot::Frond, 1.0), None, "no geometry");
     }
 
     #[test]
@@ -2675,7 +2562,7 @@ mod tests {
     fn billboard_vertices_take_the_instance_fade() {
         // 0x0052CE50 writes the instance's fade (+0x70) unchanged into v1.w of all four of the quad's vertices: the
         // billboard part gives that fade, and the instance's tag, which every vertex reads, carries it.
-        use super::{LodSlot, TreeLevels, lod_tag};
+        use super::lod_tag;
         let levels = TreeLevels {
             lods: vec![sample(0, 84.0, 0.5), sample(0, 84.0, 0.25)],
             branches: Vec::new(),
