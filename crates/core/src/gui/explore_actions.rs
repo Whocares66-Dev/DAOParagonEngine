@@ -2479,179 +2479,104 @@ mod explore_mode_tests {
         assert!(got.contains(&near) && !got.contains(&far));
     }
 
-    /// The primary action under the cursor, through [`Cursors`]' tables.
-    fn primary(w: &mut crate::world::World, target: u32) {
-        let host = Cursors::default();
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(&host);
-        crate::gui::explore_actions::perform_primary_action(&mut f, &host, target);
+    /// The four click handlers: the primary or the secondary action, of the object under the cursor or of the selected
+    /// target (the host delivers the same call for the two of a kind).
+    #[derive(Clone, Copy, Debug)]
+    enum Click {
+        PrimaryUnderCursor,
+        DefaultOnTarget,
+        SecondaryUnderCursor,
+        SecondaryOnTarget,
     }
 
-    /// GameModeExplore::HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage 0x007132B0 (0x007132CD, 0x007132DB): the
-    /// cursor's object's primary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and
-    /// has it as its attack target.
-    #[test]
-    fn perform_primary_action_0x007132b0_attacks_a_hostile_under_the_cursor() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let foe = foe(&mut w, area);
-        primary(&mut w, foe);
-        assert!(
-            w.orders(hero)
-                .unwrap()
-                .commands
-                .iter()
-                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
-            "the hero is ordered to attack"
-        );
-        assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
-    }
+    impl Click {
+        const ALL: [Click; 4] = [
+            Click::PrimaryUnderCursor,
+            Click::DefaultOnTarget,
+            Click::SecondaryUnderCursor,
+            Click::SecondaryOnTarget,
+        ];
 
-    /// 0x007132D5 `PUSH 0x0`: the primary click uses a placeable by its Action0, not its Action1.
-    #[test]
-    fn perform_primary_action_0x007132b0_uses_a_placeable_by_its_action0() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let chest = offering(&mut w, area, 3, 5);
-        primary(&mut w, chest);
-        let queued = w.orders(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
-        assert_eq!(queued.objects, [chest]);
-        assert_eq!(queued.ints, [3]);
-    }
+        /// The handler's address and, in it, the kind's call, the placeable's action slot (`PUSH`), the no-object tests.
+        fn at(self) -> &'static str {
+            match self {
+                Click::PrimaryUnderCursor => {
+                    "HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage 0x007132B0: kind 0x007132CD, 0x007132DB, slot 0x007132D5, no object 0x007132C8 / 0x007132CA"
+                }
+                Click::DefaultOnTarget => {
+                    "HandleMessage_PerformDefaultActionOnTargetMessage 0x00713350: kind 0x0071336C, 0x0071337A, slot 0x00713374, no object 0x00713367 / 0x00713369"
+                }
+                Click::SecondaryUnderCursor => {
+                    "HandleMessage_PerformSecondaryActionOnTargetUnderCursorMessage 0x00713300: kind 0x0071331D, 0x0071332B, slot 0x00713325, no object 0x00713318 / 0x0071331A"
+                }
+                Click::SecondaryOnTarget => {
+                    "HandleMessage_PerformSecondaryActionOnTargetMessage 0x00713390: kind 0x007133AC, 0x007133BA, slot 0x007133B4, no object 0x007133A7 / 0x007133A9"
+                }
+            }
+        }
 
-    /// 0x007132C8 / 0x007132CA: no object under the id (-1, or one not in the world), nothing is done.
-    #[test]
-    fn perform_primary_action_0x007132b0_does_nothing_without_an_object() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
-            primary(&mut w, id);
-            assert!(w.orders(hero).unwrap().commands.is_empty());
-            assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), [hero]);
+        fn is_secondary(self) -> bool {
+            matches!(self, Click::SecondaryUnderCursor | Click::SecondaryOnTarget)
+        }
+
+        /// The click on `target`, through `host`'s tables.
+        fn run(self, w: &mut crate::world::World, host: &Cursors, target: u32) {
+            let mut f = crate::scripting::delivery::functions(w);
+            f.game.tables = Some(host);
+            if self.is_secondary() {
+                crate::gui::explore_actions::perform_secondary_action(&mut f, host, target);
+            } else {
+                crate::gui::explore_actions::perform_primary_action(&mut f, host, target);
+            }
         }
     }
 
-    /// 0x007132CD on the controlled creature: its kind is 0, so nothing is done.
+    /// The target's primary (or secondary) kind is carried out: a hostile gives 4, so the selected member is ordered to
+    /// attack it and has it as its attack target.
     #[test]
-    fn perform_primary_action_0x007132b0_does_nothing_on_the_controlled_creature() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        primary(&mut w, hero);
-        assert!(w.orders(hero).unwrap().commands.is_empty());
-        assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-        assert_eq!(w.party_state().selection.ids(), [hero]);
-    }
-
-    /// GameModeExplore::HandleMessage_PerformDefaultActionOnTargetMessage 0x00713350 (0x0071336C, 0x0071337A): the selected
-    /// target's primary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and has it as
-    /// its attack target.
-    #[test]
-    fn perform_default_action_on_target_0x00713350_attacks_a_hostile_target() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let foe = foe(&mut w, area);
-        primary(&mut w, foe);
-        assert!(
-            w.orders(hero)
-                .unwrap()
-                .commands
-                .iter()
-                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
-            "the hero is ordered to attack"
-        );
-        assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
-    }
-
-    /// 0x00713374 `PUSH 0x0`: the default action uses a placeable by its Action0, not its Action1.
-    #[test]
-    fn perform_default_action_on_target_0x00713350_uses_a_placeable_by_its_action0() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let chest = offering(&mut w, area, 3, 5);
-        primary(&mut w, chest);
-        let queued = w.orders(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
-        assert_eq!(queued.objects, [chest]);
-        assert_eq!(queued.ints, [3]);
-    }
-
-    /// 0x0071336C calls GetPrimaryActionKind, not the secondary: a stealthed hostile gives 0, so no attack is ordered
-    /// (where the secondary kind would give 4).
-    #[test]
-    fn perform_default_action_on_target_0x00713350_takes_the_primary_kind_so_stealth_bars_the_attack() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let foe = foe(&mut w, area);
-        w.creature_data_mut(foe).concealment.stealth_mode = 1;
-        primary(&mut w, foe);
-        assert!(w.orders(hero).unwrap().commands.is_empty());
-        assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-    }
-
-    /// 0x00713367 / 0x00713369: no object under the selected id (-1, or one not in the world), nothing is done.
-    #[test]
-    fn perform_default_action_on_target_0x00713350_does_nothing_without_an_object() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0003] {
-            primary(&mut w, id);
-            assert!(w.orders(hero).unwrap().commands.is_empty());
-            assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), [hero]);
+    fn the_click_handlers_attack_a_hostile() {
+        for click in Click::ALL {
+            let (mut w, area) = controlled_world();
+            let hero = w.hero();
+            let foe = foe(&mut w, area);
+            click.run(&mut w, &Cursors::default(), foe);
+            assert!(
+                w.orders(hero)
+                    .unwrap()
+                    .commands
+                    .iter()
+                    .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
+                "the hero is ordered to attack: {}",
+                click.at()
+            );
+            assert_eq!(
+                w.creature_data(hero).combat.attack_target(),
+                Some(foe),
+                "{}",
+                click.at()
+            );
         }
     }
 
-    /// 0x0071336C on the controlled creature: its primary kind is 0, so nothing is done.
+    /// The primary click and the default action use a placeable by its Action0, not its Action1 (`PUSH 0x0`); the
+    /// secondary click and the secondary action on the target by its Action1, not its Action0 (`PUSH 0x1`).
     #[test]
-    fn perform_default_action_on_target_0x00713350_does_nothing_on_the_controlled_creature() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        primary(&mut w, hero);
-        assert!(w.orders(hero).unwrap().commands.is_empty());
-        assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-        assert_eq!(w.party_state().selection.ids(), [hero]);
-    }
-
-    /// The secondary action under the cursor, through `host`'s tables.
-    fn secondary(w: &mut crate::world::World, host: &Cursors, target: u32) {
-        let mut f = crate::scripting::delivery::functions(w);
-        f.game.tables = Some(host);
-        crate::gui::explore_actions::perform_secondary_action(&mut f, host, target);
-    }
-
-    /// GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetUnderCursorMessage 0x00713300 (0x0071331D, 0x0071332B): the
-    /// cursor's object's secondary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and
-    /// has it as its attack target.
-    #[test]
-    fn perform_secondary_action_0x00713300_attacks_a_hostile_under_the_cursor() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let foe = foe(&mut w, area);
-        secondary(&mut w, &Cursors::default(), foe);
-        assert!(
-            w.orders(hero)
-                .unwrap()
-                .commands
-                .iter()
-                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
-            "the hero is ordered to attack"
-        );
-        assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
-    }
-
-    /// 0x00713325 `PUSH 0x1`: the secondary click uses a placeable by its Action1, not its Action0.
-    #[test]
-    fn perform_secondary_action_0x00713300_uses_a_placeable_by_its_action1() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let chest = offering(&mut w, area, 3, 5);
-        secondary(&mut w, &Cursors::default(), chest);
-        let queued = w.orders(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
-        assert_eq!(queued.objects, [chest]);
-        assert_eq!(queued.ints, [5]);
+    fn the_click_handlers_use_a_placeable_by_the_action_of_their_slot() {
+        for (click, action0, action1, used) in [
+            (Click::PrimaryUnderCursor, 3, 5, 3),
+            (Click::DefaultOnTarget, 3, 5, 3),
+            (Click::SecondaryUnderCursor, 3, 5, 5),
+            (Click::SecondaryOnTarget, 5, 3, 3),
+        ] {
+            let (mut w, area) = controlled_world();
+            let hero = w.hero();
+            let chest = offering(&mut w, area, action0, action1);
+            click.run(&mut w, &Cursors::default(), chest);
+            let queued = w.orders(hero).unwrap().commands.back().cloned().expect("a use queued");
+            assert_eq!(queued.kind, crate::game::commands::USE_OBJECT, "{}", click.at());
+            assert_eq!(queued.objects, [chest], "{}", click.at());
+            assert_eq!(queued.ints, [used], "{}", click.at());
+        }
     }
 
     /// 0x0071331D..0x0071332B: a placeable whose Action1 is 4 (Destroy) gives the secondary kind 4, so the selected member is
@@ -2661,7 +2586,7 @@ mod explore_mode_tests {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let barrel = offering(&mut w, area, 3, 4);
-        secondary(&mut w, &Cursors::default(), barrel);
+        Click::SecondaryUnderCursor.run(&mut w, &Cursors::default(), barrel);
         assert!(
             w.orders(hero)
                 .unwrap()
@@ -2681,87 +2606,22 @@ mod explore_mode_tests {
         assert_eq!(w.creature_data(hero).combat.attack_target(), Some(barrel));
     }
 
-    /// 0x00713318 / 0x0071331A: no object under the id (-1, or one not in the world), nothing is done.
+    /// 0x0071336C calls GetPrimaryActionKind, not the secondary: a stealthed hostile gives 0, so the default action orders no
+    /// attack. 0x007133AC calls GetSecondaryActionKind, which tests no stealth: the same hostile still gives 4 and is
+    /// attacked by the secondary action on the target.
     #[test]
-    fn perform_secondary_action_0x00713300_does_nothing_without_an_object() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0001] {
-            secondary(&mut w, &Cursors::default(), id);
-            assert!(w.orders(hero).unwrap().commands.is_empty());
-            assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), [hero]);
-        }
-    }
-
-    /// 0x0071331D on a member of the party (kind -1, though it has a conversation) or the controlled creature (kind 0):
-    /// nothing is done, no order and the selection as it was.
-    #[test]
-    fn perform_secondary_action_0x00713300_does_nothing_on_a_member_or_the_controlled_creature() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let member = bystander(&mut w, area);
-        set_follower_state(&mut w, member, 1);
-        let host = Cursors { talkers: vec![member] };
-        let selection = w.party_state().selection.ids().to_vec();
-        let queued = |w: &crate::world::World, c: u32| w.orders(c).unwrap().commands.len();
-        let before = (queued(&w, hero), queued(&w, member));
-        for target in [member, hero] {
-            secondary(&mut w, &host, target);
-            assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
-            assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-            assert_eq!(w.creature_data(member).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), selection);
-        }
-    }
-
-    /// GameModeExplore::HandleMessage_PerformSecondaryActionOnTargetMessage 0x00713390 (0x007133AC, 0x007133BA): the selected
-    /// target's secondary kind is carried out: a hostile gives 4, so the selected member is ordered to attack it and has it
-    /// as its attack target.
-    #[test]
-    fn perform_secondary_action_on_target_0x00713390_attacks_a_hostile_target() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let foe = foe(&mut w, area);
-        secondary(&mut w, &Cursors::default(), foe);
-        assert!(
-            w.orders(hero)
-                .unwrap()
-                .commands
-                .iter()
-                .any(|c| c.kind == crate::game::commands::ATTACK && c.objects == [foe]),
-            "the hero is ordered to attack"
-        );
-        assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
-    }
-
-    /// 0x007133B4 `PUSH 0x1`: the secondary action on the target uses a placeable by its Action1, not its Action0.
-    #[test]
-    fn perform_secondary_action_on_target_0x00713390_uses_a_placeable_by_its_action1() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let chest = offering(&mut w, area, 5, 3);
-        secondary(&mut w, &Cursors::default(), chest);
-        let queued = w.orders(hero).unwrap().commands.back().cloned().expect("a use queued");
-        assert_eq!(queued.kind, crate::game::commands::USE_OBJECT);
-        assert_eq!(queued.objects, [chest]);
-        assert_eq!(queued.ints, [3]);
-    }
-
-    /// 0x007133AC calls GetSecondaryActionKind, which tests no stealth: a stealthed hostile still gives 4 and is attacked,
-    /// where the default action (0x00713350, the primary kind) does nothing.
-    #[test]
-    fn perform_secondary_action_on_target_0x00713390_takes_the_secondary_kind_so_stealth_does_not_bar_the_attack() {
+    fn the_stealth_bars_the_default_action_and_not_the_secondary_action_on_the_target() {
         let (mut w, area) = controlled_world();
         let hero = w.hero();
         let foe = foe(&mut w, area);
         w.creature_data_mut(foe).concealment.stealth_mode = 1;
-        primary(&mut w, foe);
+        Click::DefaultOnTarget.run(&mut w, &Cursors::default(), foe);
         assert!(
             w.orders(hero).unwrap().commands.is_empty(),
             "the default action does nothing"
         );
-        secondary(&mut w, &Cursors::default(), foe);
+        assert_eq!(w.creature_data(hero).combat.attack_target(), None);
+        Click::SecondaryOnTarget.run(&mut w, &Cursors::default(), foe);
         assert!(
             w.orders(hero)
                 .unwrap()
@@ -2772,36 +2632,65 @@ mod explore_mode_tests {
         assert_eq!(w.creature_data(hero).combat.attack_target(), Some(foe));
     }
 
-    /// 0x007133A7 / 0x007133A9: no object under the selected id (-1, or one not in the world), nothing is done.
+    /// No object under the id (-1, or one not in the world), nothing is done: no order, no attack target, the selection
+    /// as it was.
     #[test]
-    fn perform_secondary_action_on_target_0x00713390_does_nothing_without_an_object() {
-        let (mut w, _) = controlled_world();
-        let hero = w.hero();
-        for id in [crate::scripting::value::OBJECT_INVALID, 0x0BAD_0004] {
-            secondary(&mut w, &Cursors::default(), id);
-            assert!(w.orders(hero).unwrap().commands.is_empty());
-            assert_eq!(w.creature_data(hero).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), [hero]);
+    fn the_click_handlers_do_nothing_without_an_object() {
+        for (click, absent) in [
+            (Click::PrimaryUnderCursor, 0x0BAD_0001),
+            (Click::DefaultOnTarget, 0x0BAD_0003),
+            (Click::SecondaryUnderCursor, 0x0BAD_0001),
+            (Click::SecondaryOnTarget, 0x0BAD_0004),
+        ] {
+            let (mut w, _) = controlled_world();
+            let hero = w.hero();
+            for id in [crate::scripting::value::OBJECT_INVALID, absent] {
+                click.run(&mut w, &Cursors::default(), id);
+                assert!(w.orders(hero).unwrap().commands.is_empty(), "{}", click.at());
+                assert_eq!(w.creature_data(hero).combat.attack_target(), None, "{}", click.at());
+                assert_eq!(w.party_state().selection.ids(), [hero], "{}", click.at());
+            }
         }
     }
 
-    /// 0x007133AC on a member of the party (kind -1, though it has a conversation) or the controlled creature (kind 0):
-    /// nothing is done, no order and the selection as it was.
+    /// On the controlled creature the kind is 0 (the kind's call at each handler), so nothing is done.
     #[test]
-    fn perform_secondary_action_on_target_0x00713390_does_nothing_on_a_member_or_the_controlled_creature() {
-        let (mut w, area) = controlled_world();
-        let hero = w.hero();
-        let member = bystander(&mut w, area);
-        set_follower_state(&mut w, member, 1);
-        let host = Cursors { talkers: vec![member] };
-        let selection = w.party_state().selection.ids().to_vec();
-        let queued = |w: &crate::world::World, c: u32| w.orders(c).unwrap().commands.len();
-        let before = (queued(&w, hero), queued(&w, member));
-        for target in [member, hero] {
-            secondary(&mut w, &host, target);
-            assert_eq!((queued(&w, hero), queued(&w, member)), before, "{target}");
-            assert_eq!(w.creature_data(member).combat.attack_target(), None);
-            assert_eq!(w.party_state().selection.ids(), selection);
+    fn the_click_handlers_do_nothing_on_the_controlled_creature() {
+        for click in Click::ALL {
+            let (mut w, _) = controlled_world();
+            let hero = w.hero();
+            click.run(&mut w, &Cursors::default(), hero);
+            assert!(w.orders(hero).unwrap().commands.is_empty(), "{}", click.at());
+            assert_eq!(w.creature_data(hero).combat.attack_target(), None, "{}", click.at());
+            assert_eq!(w.party_state().selection.ids(), [hero], "{}", click.at());
+        }
+    }
+
+    /// 0x0071331D and 0x007133AC on a member of the party (kind -1, though it has a conversation) or the controlled
+    /// creature (kind 0): nothing is done, no order and the selection as it was.
+    #[test]
+    fn the_secondary_click_handlers_do_nothing_on_a_member_or_the_controlled_creature() {
+        for click in [Click::SecondaryUnderCursor, Click::SecondaryOnTarget] {
+            let (mut w, area) = controlled_world();
+            let hero = w.hero();
+            let member = bystander(&mut w, area);
+            set_follower_state(&mut w, member, 1);
+            let host = Cursors { talkers: vec![member] };
+            let selection = w.party_state().selection.ids().to_vec();
+            let queued = |w: &crate::world::World, c: u32| w.orders(c).unwrap().commands.len();
+            let before = (queued(&w, hero), queued(&w, member));
+            for target in [member, hero] {
+                click.run(&mut w, &host, target);
+                assert_eq!(
+                    (queued(&w, hero), queued(&w, member)),
+                    before,
+                    "{target}: {}",
+                    click.at()
+                );
+                assert_eq!(w.creature_data(hero).combat.attack_target(), None);
+                assert_eq!(w.creature_data(member).combat.attack_target(), None);
+                assert_eq!(w.party_state().selection.ids(), selection);
+            }
         }
     }
 
