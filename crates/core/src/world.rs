@@ -128,7 +128,9 @@ pub struct WorldState {
     /// deleted, its end action run); here the manager is the app's (its `Barks` resource) and an end runs a conversation's
     /// walk (a [`crate::conversation::walk::Talk`]: the install's scripts and conversation files), which the asking
     /// callers, `World::destroy` first among them, do not hold, so the list is an order the barks carry out at their own
-    /// frame (`clear_asked`, before their update).
+    /// frame (`clear_asked`, before their update). The manager's rules are core's already; what a `Game` lacks to end the
+    /// barks inside the call is the manager itself and the conversation files ([`crate::conversation::Files`]): the list
+    /// goes when a `Game` holds both (#350 family 1).
     pub bark_clears: Vec<crate::conversation::ambient::BarkClear>,
 
     /// The areas' creature pools (`CCArea` +0x1D0; pool.rs).
