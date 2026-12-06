@@ -93,7 +93,7 @@ impl Search {
     /// 0x00A63AC0 only when its argument is set): whether the controller's stop is asked. Only for a walk not yet
     /// begun; one under way keeps its movement state and its held waypoint.
     pub(crate) fn asks_stop(self) -> bool {
-        self == Search::First
+        self == Self::First
     }
 }
 

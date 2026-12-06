@@ -63,7 +63,7 @@ const MALE: i32 = 1;
 
 impl Looks {
     fn new(race: i32, gender: i32, background: f32) -> Self {
-        Looks {
+        Self {
             race,
             gender: if gender == FEMALE { FEMALE } else { MALE },
             background: background as i32,

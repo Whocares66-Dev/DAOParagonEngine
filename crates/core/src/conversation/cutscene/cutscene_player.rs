@@ -186,7 +186,7 @@ impl CutscenePlayer {
         };
         skip_markers.retain(|&start| keeps_skip_marker(header.run_time, start));
         skip_markers.sort_by(f32::total_cmp);
-        CutscenePlayer {
+        Self {
             name,
             holder,
             state: PlayerState::Bound,

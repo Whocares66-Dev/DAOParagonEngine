@@ -57,18 +57,18 @@ impl Repeat {
     /// once in the game: jowan_mage, mage_end, beraht).
     pub fn of(simple: bool, mode: u32, loop_mode: u32, spawn_min: u32, spawn_max: u32) -> Self {
         if simple {
-            return Repeat::Once;
+            return Self::Once;
         }
         if mode != 1 || loop_mode == 1 {
-            return Repeat::Loop;
+            return Self::Loop;
         }
         if spawn_max > 1 {
-            return Repeat::Spawn {
+            return Self::Spawn {
                 min_ms: spawn_min,
                 max_ms: spawn_max,
             };
         }
-        Repeat::Once
+        Self::Once
     }
 
     /// The wait before a spawning part's next wave, seconds: at random (`rand` in [0, 1)) between its two times.

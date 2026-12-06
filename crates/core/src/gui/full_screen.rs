@@ -134,34 +134,34 @@ impl Screen {
     /// The scene's id (script.ldf's `GUI_*`); -1 for none.
     pub const fn id(self) -> i32 {
         match self {
-            Screen::None => -1,
-            Screen::CharacterRecord => 0x00,
-            Screen::Inventory => 0x08,
-            Screen::Journal => 0x09,
-            Screen::SpellsTalents => 0x0A,
-            Screen::Skills => 0x0D,
-            Screen::Map => 0x0F,
-            Screen::WorldMap => 0x10,
-            Screen::Options => 0x11,
-            Screen::MainMenu => 0x14,
-            Screen::SaveLoad => 0x15,
-            Screen::Chanters => 0x16,
-            Screen::Tactics => 0x17,
-            Screen::PartyPicker => 0x1B,
-            Screen::PopupLayer => 0x1E,
-            Screen::FadeMap => 0x1F,
-            Screen::Store => 0x20,
-            Screen::FadeToBlackLoading => 0x22,
-            Screen::ItemUpgrade => 0x25,
-            Screen::Crafting => 0x26,
-            Screen::LevelUp => 0x2E,
-            Screen::ItemExamine => 0x3A,
-            Screen::Credits => 0x3E,
+            Self::None => -1,
+            Self::CharacterRecord => 0x00,
+            Self::Inventory => 0x08,
+            Self::Journal => 0x09,
+            Self::SpellsTalents => 0x0A,
+            Self::Skills => 0x0D,
+            Self::Map => 0x0F,
+            Self::WorldMap => 0x10,
+            Self::Options => 0x11,
+            Self::MainMenu => 0x14,
+            Self::SaveLoad => 0x15,
+            Self::Chanters => 0x16,
+            Self::Tactics => 0x17,
+            Self::PartyPicker => 0x1B,
+            Self::PopupLayer => 0x1E,
+            Self::FadeMap => 0x1F,
+            Self::Store => 0x20,
+            Self::FadeToBlackLoading => 0x22,
+            Self::ItemUpgrade => 0x25,
+            Self::Crafting => 0x26,
+            Self::LevelUp => 0x2E,
+            Self::ItemExamine => 0x3A,
+            Self::Credits => 0x3E,
         }
     }
 
     /// The scene of that id, none for one no full-screen scene has.
-    pub fn of_id(id: i32) -> Screen {
+    pub fn of_id(id: i32) -> Self {
         SCREENS.into_iter().find(|s| s.id() == id).unwrap_or_default()
     }
 
@@ -189,7 +189,7 @@ impl Screen {
     /// scene by its class, `OptionsMenu`; every other by the scene's name.
     pub fn class(self) -> &'static str {
         match self {
-            Screen::Options => OPTIONS_CLASS,
+            Self::Options => OPTIONS_CLASS,
             other => other.name(),
         }
     }
@@ -198,19 +198,19 @@ impl Screen {
     pub fn named(name: &str) -> Option<Self> {
         let name = name.trim();
         if name == OPTIONS_CLASS {
-            return Some(Screen::Options);
+            return Some(Self::Options);
         }
         let id = scenes::by_name(name)?.id;
-        Some(Screen::of_id(id)).filter(|s| *s != Screen::None)
+        Some(Self::of_id(id)).filter(|s| *s != Self::None)
     }
 
     /// The scene a movie is (the skills' and the spells' share `abilities`: the skills' is answered); none for a movie
     /// that is no full-screen scene's.
     pub fn of_movie(movie: &str) -> Self {
-        if movie == Screen::Skills.movie() {
-            return Screen::Skills;
+        if movie == Self::Skills.movie() {
+            return Self::Skills;
         }
-        scenes::by_movie(movie).map_or(Screen::None, |s| Screen::of_id(s.id))
+        scenes::by_movie(movie).map_or(Self::None, |s| Self::of_id(s.id))
     }
 
     /// The menu after (`right`) or before this one in [`CYCLE`], wrapping; none for a screen not in it

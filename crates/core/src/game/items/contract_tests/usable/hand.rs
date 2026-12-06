@@ -29,9 +29,9 @@ const STATS: [Stat; 3] = [Stat::AttackRating, Stat::BaseDamage, Stat::ArmourPene
 impl Stat {
     fn column(self) -> &'static str {
         match self {
-            Stat::AttackRating => "combatrating",
-            Stat::BaseDamage => "basedamage",
-            Stat::ArmourPenetration => "armourpenetration",
+            Self::AttackRating => "combatrating",
+            Self::BaseDamage => "basedamage",
+            Self::ArmourPenetration => "armourpenetration",
         }
     }
 
@@ -39,8 +39,8 @@ impl Stat {
     fn set_cell(self, g: &mut Bench, base: i32, cell: Option<i32>) {
         let key = (BITM_BASE, self.column().to_string(), base);
         match (self, cell) {
-            (Stat::BaseDamage, Some(v)) => _ = g.data.ints.insert(key, v),
-            (Stat::BaseDamage, None) => _ = g.data.ints.remove(&key),
+            (Self::BaseDamage, Some(v)) => _ = g.data.ints.insert(key, v),
+            (Self::BaseDamage, None) => _ = g.data.ints.remove(&key),
             (_, Some(v)) => _ = g.data.floats.insert(key, v as f32),
             (_, None) => _ = g.data.floats.remove(&key),
         }
@@ -49,9 +49,9 @@ impl Stat {
     /// What the stat's command leaves for the hand: GetWeaponArmorPenetration also takes the target.
     fn ask(self, g: &mut Bench, attacker: u32, target: u32, hand: i32) -> Vec<Value> {
         match self {
-            Stat::AttackRating => g.call(attacker, GET_WEAPON_ATTACK_RATING, &[O(attacker), I(hand)]),
-            Stat::BaseDamage => g.call(attacker, GET_WEAPON_BASE_DAMAGE, &[O(attacker), I(hand)]),
-            Stat::ArmourPenetration => g.call(
+            Self::AttackRating => g.call(attacker, GET_WEAPON_ATTACK_RATING, &[O(attacker), I(hand)]),
+            Self::BaseDamage => g.call(attacker, GET_WEAPON_BASE_DAMAGE, &[O(attacker), I(hand)]),
+            Self::ArmourPenetration => g.call(
                 attacker,
                 GET_WEAPON_ARMOR_PENETRATION,
                 &[O(attacker), O(target), I(hand)],
@@ -63,7 +63,7 @@ impl Stat {
     fn answer(self, cell: Option<i32>) -> Value {
         let v = cell.unwrap_or(0);
         match self {
-            Stat::BaseDamage => I(v),
+            Self::BaseDamage => I(v),
             _ => F(v as f32),
         }
     }

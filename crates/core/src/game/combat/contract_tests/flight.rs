@@ -104,8 +104,8 @@ impl Held {
     /// A projectile at `at` so held.
     fn at(self, at: Vec3) -> Flying {
         match self {
-            Held::Loose => Flying::new(at),
-            Held::Held => Flying::new(at).held_in(hold_turn()),
+            Self::Loose => Flying::new(at),
+            Self::Held => Flying::new(at).held_in(hold_turn()),
         }
     }
 }

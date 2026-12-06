@@ -33,7 +33,7 @@ impl Profile {
         if raw.is_null() {
             return Err(last_error());
         }
-        let mut out = Profile {
+        let mut out = Self {
             has_account: unsafe { ffi::dl_profile_has_account(raw) } != 0,
             ..Default::default()
         };

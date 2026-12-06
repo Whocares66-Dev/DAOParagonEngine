@@ -70,7 +70,7 @@ pub struct CastRecord {
 impl CastRecord {
     /// The record as its constructor 0x00696690 and its reset 0x00695420 leave it: +0 0, +4 -1, +8 0x80000000, +0xC 1,
     /// +0x40 0 (the vector 0, the event string empty, the item +0x3C -1; spells_combat.md, "The record's defaults").
-    pub const RESET: CastRecord = CastRecord {
+    pub const RESET: Self = Self {
         ability: 0,
         target: OBJECT_INVALID,
         resistance: i32::MIN,

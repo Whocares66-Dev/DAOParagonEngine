@@ -211,31 +211,31 @@ pub enum Cell {
 
 impl From<i32> for Cell {
     fn from(v: i32) -> Self {
-        Cell::Int(v)
+        Self::Int(v)
     }
 }
 
 impl From<f32> for Cell {
     fn from(v: f32) -> Self {
-        Cell::Float(v)
+        Self::Float(v)
     }
 }
 
 impl From<bool> for Cell {
     fn from(v: bool) -> Self {
-        Cell::Bool(v)
+        Self::Bool(v)
     }
 }
 
 impl From<String> for Cell {
     fn from(v: String) -> Self {
-        Cell::Text(v)
+        Self::Text(v)
     }
 }
 
-impl<T: Into<Cell>> From<Option<T>> for Cell {
+impl<T: Into<Self>> From<Option<T>> for Cell {
     fn from(v: Option<T>) -> Self {
-        v.map_or(Cell::None, Into::into)
+        v.map_or(Self::None, Into::into)
     }
 }
 

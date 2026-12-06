@@ -101,7 +101,7 @@ impl Default for TacticRow {
     /// A new row (0x007AD310): on (its constructor's last write, 0x007AD83A), target, condition, command and parameter
     /// 0, no follower picked, no item.
     fn default() -> Self {
-        TacticRow {
+        Self {
             enabled: true,
             target: 0,
             target_follower: NamedFollower::NeverPicked,
@@ -164,17 +164,17 @@ impl TacticRow {
     /// The row cleared for a preset to be written over it (`PartyTacticEntry::Reset` 0x007ABEC0): a new row's values,
     /// but the two follower words are kept.
     pub(super) fn reset(&mut self) {
-        *self = TacticRow {
+        *self = Self {
             target_follower: self.target_follower,
             condition_follower: self.condition_follower,
-            ..TacticRow::default()
+            ..Self::default()
         };
     }
 
     /// The seven fields a preset carries (`CopyEntryValues` 0x007AE160): on, target, its follower, condition, its
     /// follower, command and parameter. The item stays the row's own: a custom preset does not carry a Use Item row's
     /// item.
-    pub(super) fn take_preset_fields(&mut self, from: &TacticRow) {
+    pub(super) fn take_preset_fields(&mut self, from: &Self) {
         self.enabled = from.enabled;
         self.target = from.target;
         self.target_follower = from.target_follower;
@@ -256,7 +256,7 @@ impl TacticRow {
     /// A saved row read back (`PartyTacticEntry::ReadFromSave` 0x007ADD20 over a new row): no item until the screen's
     /// refresh or a pick gives one.
     pub(super) fn from_record(saved: &TacticRowRecord) -> Self {
-        TacticRow {
+        Self {
             enabled: saved.enabled,
             target: i32::from(saved.target),
             target_follower: NamedFollower::from_word(saved.target_follower),
@@ -266,7 +266,7 @@ impl TacticRow {
             command_param: saved.command_param,
             item_tag: saved.item_tag.clone(),
             item_resref: saved.item_resref.clone(),
-            ..TacticRow::default()
+            ..Self::default()
         }
     }
 }

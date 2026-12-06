@@ -29,9 +29,9 @@ impl Domain {
     /// The domain a node's `MMHNodeLightAffectDomain` names: 1 is the figures', any other the level's.
     pub fn of(affect_domain: u32) -> Self {
         if affect_domain == 1 {
-            Domain::Figures
+            Self::Figures
         } else {
-            Domain::Level
+            Self::Level
         }
     }
 }

@@ -47,22 +47,22 @@ pub enum ListKind {
 impl ListKind {
     /// The list a light joins (`AddLights` 0x00464E30): a point light by its domain and staticness; an ambient light or
     /// a probe of the level to its own list; an ambient light or a probe of the figures' domain to none.
-    pub fn of(light: &SceneLight) -> Option<ListKind> {
+    pub fn of(light: &SceneLight) -> Option<Self> {
         match (light.domain, &light.kind) {
-            (Domain::Figures, LightKind::Point(p)) if p.is_static => Some(ListKind::FigureStatic),
-            (Domain::Figures, LightKind::Point(_)) => Some(ListKind::FigureDynamic),
+            (Domain::Figures, LightKind::Point(p)) if p.is_static => Some(Self::FigureStatic),
+            (Domain::Figures, LightKind::Point(_)) => Some(Self::FigureDynamic),
             (Domain::Figures, _) => None,
-            (Domain::Level, LightKind::Point(p)) if p.is_static => Some(ListKind::LevelStatic),
-            (Domain::Level, LightKind::Point(_)) => Some(ListKind::LevelDynamic),
-            (Domain::Level, LightKind::Ambient { .. }) => Some(ListKind::Ambient),
-            (Domain::Level, LightKind::Probe) => Some(ListKind::Probes),
+            (Domain::Level, LightKind::Point(p)) if p.is_static => Some(Self::LevelStatic),
+            (Domain::Level, LightKind::Point(_)) => Some(Self::LevelDynamic),
+            (Domain::Level, LightKind::Ambient { .. }) => Some(Self::Ambient),
+            (Domain::Level, LightKind::Probe) => Some(Self::Probes),
         }
     }
 
     /// Whether a light joining this list changes what a level renderable's static, probe or ambient groups may hold
     /// (0x00465165): the level's static lights, its ambient lights and its probes.
     fn raises_lights_stamp(self) -> bool {
-        matches!(self, ListKind::LevelStatic | ListKind::Ambient | ListKind::Probes)
+        matches!(self, Self::LevelStatic | Self::Ambient | Self::Probes)
     }
 
     /// The most lights a group chosen from this list holds (`ApplyQuality` 0x00462210): three static and two dynamic
@@ -70,11 +70,11 @@ impl ListKind {
     pub fn capacity(self, detail: i32) -> usize {
         let lowest = detail == 0;
         match self {
-            ListKind::LevelStatic | ListKind::FigureStatic if lowest => 1,
-            ListKind::LevelStatic | ListKind::FigureStatic => 3,
-            ListKind::LevelDynamic | ListKind::FigureDynamic if lowest => 0,
-            ListKind::LevelDynamic | ListKind::FigureDynamic => 2,
-            ListKind::Probes | ListKind::Ambient => 1,
+            Self::LevelStatic | Self::FigureStatic if lowest => 1,
+            Self::LevelStatic | Self::FigureStatic => 3,
+            Self::LevelDynamic | Self::FigureDynamic if lowest => 0,
+            Self::LevelDynamic | Self::FigureDynamic => 2,
+            Self::Probes | Self::Ambient => 1,
         }
     }
 }

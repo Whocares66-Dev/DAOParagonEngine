@@ -381,15 +381,15 @@ enum Arrange {
 impl Arrange {
     fn apply(self, b: &mut Bench, sword: u32, rune: u32) {
         match self {
-            Arrange::Attached => _ = b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 1)),
-            Arrange::NoSlots => b.data(sword).runes.clear(),
-            Arrange::Empty => {}
-            Arrange::Absent => b.data(sword).runes = vec![ABSENT_ID, OBJECT_INVALID],
-            Arrange::Creature => {
+            Self::Attached => _ = b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 1)),
+            Self::NoSlots => b.data(sword).runes.clear(),
+            Self::Empty => {}
+            Self::Absent => b.data(sword).runes = vec![ABSENT_ID, OBJECT_INVALID],
+            Self::Creature => {
                 let c = b.stranger();
                 b.data(sword).runes = vec![c, OBJECT_INVALID];
             }
-            Arrange::PartyGone => {
+            Self::PartyGone => {
                 b.with(|f| crate::game::items::runes::attach_rune(&mut f.game, sword, rune, 0));
                 let party = b.w.party();
                 b.w.destroy(party);

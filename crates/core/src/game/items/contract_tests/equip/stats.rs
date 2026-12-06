@@ -35,20 +35,20 @@ enum Tweak {
 impl Tweak {
     fn apply(&self, d: &mut Tables) {
         match *self {
-            Tweak::Plain => {}
-            Tweak::Speed => {
+            Self::Plain => {}
+            Self::Speed => {
                 stat_define(d, 4, 30, "SPEED");
                 d.floats.insert((itemstats::ID, "speed".into(), 1), 4.0);
                 d.floats.insert((itemstats::ID, "speed".into(), 2), 9.0);
             }
-            Tweak::Material70 => {
+            Self::Material70 => {
                 d.ints.insert((MATERIAL_TYPES, "material".into(), 70), 3);
                 d.floats.insert((materialrules::ID, "armor".into(), 3), 2.0);
             }
-            Tweak::RulesRow0(factor) => _ = d.floats.insert((materialrules::ID, "armor".into(), 0), factor),
-            Tweak::Leather(Some(factor)) => _ = d.floats.insert((materialrules::ID, "armor".into(), 2), factor),
-            Tweak::Leather(None) => _ = d.floats.remove(&(materialrules::ID, "armor".into(), 2)),
-            Tweak::Unread => stat_define(d, 4, 31, "Nothing"),
+            Self::RulesRow0(factor) => _ = d.floats.insert((materialrules::ID, "armor".into(), 0), factor),
+            Self::Leather(Some(factor)) => _ = d.floats.insert((materialrules::ID, "armor".into(), 2), factor),
+            Self::Leather(None) => _ = d.floats.remove(&(materialrules::ID, "armor".into(), 2)),
+            Self::Unread => stat_define(d, 4, 31, "Nothing"),
         }
     }
 }
@@ -528,21 +528,21 @@ enum Differs {
 impl Differs {
     fn apply(&self, b: &mut Bench, boots: u32) {
         match self {
-            Differs::NoShow => _ = b.data.ints.insert((BITM_BASE, "showmaterial".into(), 1), 0),
-            Differs::ShowsTwo => _ = b.data.ints.insert((BITM_BASE, "showmaterial".into(), 1), 2),
-            Differs::NoShowCell => _ = b.data.ints.remove(&(BITM_BASE, "showmaterial".into(), 1)),
-            Differs::NoProgression => b.data(boots).material_progress = 0,
-            Differs::OtherProgression => {
+            Self::NoShow => _ = b.data.ints.insert((BITM_BASE, "showmaterial".into(), 1), 0),
+            Self::ShowsTwo => _ = b.data.ints.insert((BITM_BASE, "showmaterial".into(), 1), 2),
+            Self::NoShowCell => _ = b.data.ints.remove(&(BITM_BASE, "showmaterial".into(), 1)),
+            Self::NoProgression => b.data(boots).material_progress = 0,
+            Self::OtherProgression => {
                 b.data.ints.insert((ts_material::ID, "material1".into(), 46), 90);
                 b.data(boots).material_progress = 46;
             }
-            Differs::ZeroCell => {
+            Self::ZeroCell => {
                 _ = b
                     .data
                     .ints
                     .insert((ts_material::ID, "material1".into(), BOOTS_PROGRESS), 0)
             }
-            Differs::UnreadCell => {
+            Self::UnreadCell => {
                 _ = b
                     .data
                     .ints

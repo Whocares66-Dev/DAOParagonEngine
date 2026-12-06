@@ -56,7 +56,7 @@ pub struct Selection {
 
 impl Default for Selection {
     fn default() -> Self {
-        Selection {
+        Self {
             ids: Vec::new(),
             controlled: OBJECT_INVALID,
             changed: false,

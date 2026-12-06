@@ -19,7 +19,7 @@ impl Hand {
     /// A hand's record holding no attack: result 0, target and effect -1. `AttackRecordList::Get` (0x00697220) makes a
     /// record so on its first use (0x0069725B-0x00697261), and every command's end leaves both hands so
     /// (`Commands::EndShared` 0x00746900, 0x00746A97-0x00746AB5), so an impact that comes after raises nothing.
-    pub const RESET: Hand = Hand {
+    pub const RESET: Self = Self {
         result: 0,
         target: OBJECT_INVALID,
         effect: -1,

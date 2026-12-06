@@ -61,7 +61,7 @@ impl World {
     /// (step 0x16, 0x006C82BC). Anything else that built an area from the tree, a list swap: its words cleared before
     /// the party is placed (0x006C8DFC), once the area's own creatures are listed in silence, so the party's arrival is
     /// heard. Answers how many saved events the queue took back.
-    pub fn place_party_after_load(&mut self, area: u32, arrive: impl FnOnce(&mut World)) -> usize {
+    pub fn place_party_after_load(&mut self, area: u32, arrive: impl FnOnce(&mut Self)) -> usize {
         let Some(load) = self.game_load.take() else {
             if self.save_marks().any_built_from_tree() {
                 let party = crate::game::party::membership::travelling(self);

@@ -67,9 +67,9 @@ impl<N> Mode<N> {
     /// Which mode this is, without its clip.
     pub fn kind(&self) -> AnimMode {
         match self {
-            Mode::Idle => AnimMode::Idle,
-            Mode::Motion => AnimMode::Motion,
-            Mode::Transition(held) => AnimMode::Transition(held.kind),
+            Self::Idle => AnimMode::Idle,
+            Self::Motion => AnimMode::Motion,
+            Self::Transition(held) => AnimMode::Transition(held.kind),
         }
     }
 }
@@ -597,10 +597,10 @@ impl MoveShare {
     /// The share these weights give.
     pub fn of(self, w: MoveWeights) -> f32 {
         match self {
-            MoveShare::Walk { blended } => (if blended { 1.0 - w.run } else { 1.0 }) * w.straight,
-            MoveShare::Run => w.run * w.straight,
-            MoveShare::LeanLeft => w.left * w.run,
-            MoveShare::LeanRight => w.right * w.run,
+            Self::Walk { blended } => (if blended { 1.0 - w.run } else { 1.0 }) * w.straight,
+            Self::Run => w.run * w.straight,
+            Self::LeanLeft => w.left * w.run,
+            Self::LeanRight => w.right * w.run,
         }
     }
 }
@@ -654,7 +654,7 @@ impl MoveFlags {
     /// No bit: `Update`'s flags in the controller's states 0 and 3 (0x00A6BF22), and the constructor's +0x40 and +0x44
     /// (0x00A69F22, 0x00A69F28). The strafe's weight is kept apart (+0x4C) and is not part of the flags; it is
     /// `ComputeMoveFlags`'s 1 here.
-    pub const NONE: MoveFlags = MoveFlags {
+    pub const NONE: Self = Self {
         forward: false,
         backward: false,
         turn_left: false,

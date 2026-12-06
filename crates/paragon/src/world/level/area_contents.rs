@@ -353,7 +353,7 @@ impl Pen {
                 level_lights.as_ref().map(|l| l.probes.clone()).unwrap_or_default(),
             )
         };
-        let mut pen = Pen {
+        let mut pen = Self {
             root,
             cache: Cache::default(),
             pending: Vec::new(),

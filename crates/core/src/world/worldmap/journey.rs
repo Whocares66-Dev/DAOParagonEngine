@@ -60,9 +60,9 @@ impl TravelState {
     /// The number the movie and the interface read.
     pub fn number(self) -> u8 {
         match self {
-            TravelState::Idle => 0,
-            TravelState::ToEncounter => 1,
-            TravelState::ToDestination => 2,
+            Self::Idle => 0,
+            Self::ToEncounter => 1,
+            Self::ToDestination => 2,
         }
     }
 }

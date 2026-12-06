@@ -56,7 +56,7 @@ pub struct CodexEntry {
 impl CodexEntry {
     /// `CodexEntry::CodexEntry` (0x006F2810): locked, not updated, index 0, no descriptions.
     pub fn new(resref: &str, name: u32) -> Self {
-        CodexEntry {
+        Self {
             resref: resref.to_owned(),
             name,
             index: 0,
@@ -224,7 +224,7 @@ impl Codex {
     /// Left: no table (`JZ` at 0x006F69FA) is no groups, which an empty `rows` gives. The attributes' binding to their
     /// names, the class's registration and its message handlers, and the token "Journal" are the SmartData plumbing.
     pub fn journal(rows: impl IntoIterator<Item = (Option<i32>, Option<u32>)>) -> Self {
-        Codex {
+        Self {
             groups: rows
                 .into_iter()
                 .zip(0..)
@@ -262,7 +262,7 @@ impl Codex {
     /// it.
     #[cfg(test)]
     pub(crate) fn with_groups(ids: impl IntoIterator<Item = i32>) -> Self {
-        Codex {
+        Self {
             groups: ids
                 .into_iter()
                 .map(|id| CodexGroup {

@@ -20,16 +20,16 @@ pub enum Blend {
 
 impl Blend {
     /// A script PlayAnimation's, 2.5.
-    pub const DEFAULT: Blend = Blend::Rate(2.5);
+    pub const DEFAULT: Self = Self::Rate(2.5);
     /// A clip's TransitionTo taken up on its end (the Done handler, 0x00696C50), 3.0.
-    pub(crate) const TRANSITION: Blend = Blend::Rate(3.0);
+    pub(crate) const TRANSITION: Self = Self::Rate(3.0);
 
     /// The fade's seconds for a clip whose step is `step_length` seconds long.
     pub fn seconds(self, step_length: f32) -> f32 {
         match self {
-            Blend::Rate(rate) if rate > 0.0 => 1.0 / rate,
-            Blend::Rate(_) | Blend::Instant => 0.0,
-            Blend::ExitClip => 0.2 * step_length.max(0.0),
+            Self::Rate(rate) if rate > 0.0 => 1.0 / rate,
+            Self::Rate(_) | Self::Instant => 0.0,
+            Self::ExitClip => 0.2 * step_length.max(0.0),
         }
     }
 }

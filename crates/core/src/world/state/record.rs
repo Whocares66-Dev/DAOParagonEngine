@@ -49,16 +49,16 @@ pub enum Value {
     /// The floats of a vector or a quaternion, in the file's order (x, y, z, then w).
     Floats(Vec<f32>),
     /// A held record's fields, each by its name.
-    Record(Vec<(&'static str, Value)>),
+    Record(Vec<(&'static str, Self)>),
 }
 
 impl Value {
     /// A whole number read: the int, a flag as 1 or 0, an object as its script id; none for any other value.
     pub fn as_int(&self) -> Option<i32> {
         match *self {
-            Value::Int(v) => Some(v),
-            Value::Flag(b) => Some(i32::from(b)),
-            Value::Object(o) => Some(o.map_or(crate::scripting::value::OBJECT_INVALID as i32, |id| id as i32)),
+            Self::Int(v) => Some(v),
+            Self::Flag(b) => Some(i32::from(b)),
+            Self::Object(o) => Some(o.map_or(crate::scripting::value::OBJECT_INVALID as i32, |id| id as i32)),
             _ => None,
         }
     }
@@ -71,7 +71,7 @@ impl Value {
     /// A float read; none for any other value.
     pub fn as_float(&self) -> Option<f32> {
         match *self {
-            Value::Float(v) => Some(v),
+            Self::Float(v) => Some(v),
             _ => None,
         }
     }
@@ -79,7 +79,7 @@ impl Value {
     /// The floats of a vector or quaternion read; none for any other value.
     pub fn as_floats(&self) -> Option<&[f32]> {
         match self {
-            Value::Floats(v) => Some(v),
+            Self::Floats(v) => Some(v),
             _ => None,
         }
     }
@@ -87,7 +87,7 @@ impl Value {
     /// A text read; none for any other value.
     pub fn as_text(&self) -> Option<&str> {
         match self {
-            Value::Text(t) => Some(t),
+            Self::Text(t) => Some(t),
             _ => None,
         }
     }
@@ -95,7 +95,7 @@ impl Value {
     /// A talk-table string read; none for any other value.
     pub fn as_tlk(&self) -> Option<&crate::world::state::object::TlkString> {
         match self {
-            Value::Tlk(t) => Some(t),
+            Self::Tlk(t) => Some(t),
             _ => None,
         }
     }
@@ -105,12 +105,12 @@ impl Value {
     /// record has none.
     pub fn word(&self) -> Option<i32> {
         match *self {
-            Value::Flag(b) => Some(i32::from(b)),
-            Value::Int(v) => Some(v),
-            Value::Object(o) => o.map(|id| id as i32),
-            Value::MaybeInt(v) => v,
-            Value::MaybeFlag(v) => v.map(i32::from),
-            Value::Text(_) | Value::Tlk(_) | Value::Float(_) | Value::Floats(_) | Value::Record(_) => None,
+            Self::Flag(b) => Some(i32::from(b)),
+            Self::Int(v) => Some(v),
+            Self::Object(o) => o.map(|id| id as i32),
+            Self::MaybeInt(v) => v,
+            Self::MaybeFlag(v) => v.map(i32::from),
+            Self::Text(_) | Self::Tlk(_) | Self::Float(_) | Self::Floats(_) | Self::Record(_) => None,
         }
     }
 }
@@ -145,9 +145,9 @@ impl Width {
     /// int holds it (a `U32` keeps its bits).
     pub fn narrow(self, v: i64) -> i32 {
         match self {
-            Width::U8 => i32::from(v as u8),
-            Width::I16 => i32::from(v as i16),
-            Width::U16 => i32::from(v as u16),
+            Self::U8 => i32::from(v as u8),
+            Self::I16 => i32::from(v as i16),
+            Self::U16 => i32::from(v as u16),
             _ => v as i32,
         }
     }
@@ -155,9 +155,9 @@ impl Width {
     /// How many floats a field of this width holds: one, three, four; none for a width that holds no floats.
     pub fn floats(self) -> Option<usize> {
         match self {
-            Width::F32 => Some(1),
-            Width::Vec3 => Some(3),
-            Width::Quat => Some(4),
+            Self::F32 => Some(1),
+            Self::Vec3 => Some(3),
+            Self::Quat => Some(4),
             _ => None,
         }
     }

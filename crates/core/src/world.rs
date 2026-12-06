@@ -401,30 +401,30 @@ const CONCERNS: [Concern; 19] = [
 
 impl World {
     /// The rules' world in `ecs`, which [`World::install`] has made one.
-    pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &World {
+    pub fn from_ecs(ecs: &bevy_ecs::world::World) -> &Self {
         debug_assert!(
             ecs.contains_resource::<WorldState>(),
             "a Bevy world the rules' world was installed in"
         );
         // SAFETY: `World` is `#[repr(transparent)]` over `bevy_ecs::world::World`, its only field, so the two have one
         // layout and a reference to one is a valid reference to the other, with the same lifetime and the same borrow.
-        unsafe { &*std::ptr::from_ref(ecs).cast::<World>() }
+        unsafe { &*std::ptr::from_ref(ecs).cast::<Self>() }
     }
 
     /// [`World::from_ecs`], to change it.
-    pub fn from_ecs_mut(ecs: &mut bevy_ecs::world::World) -> &mut World {
+    pub fn from_ecs_mut(ecs: &mut bevy_ecs::world::World) -> &mut Self {
         debug_assert!(
             ecs.contains_resource::<WorldState>(),
             "a Bevy world the rules' world was installed in"
         );
         // SAFETY: as in `from_ecs`: one layout, so the exclusive borrow of the Bevy world is the exclusive borrow of
         // this.
-        unsafe { &mut *std::ptr::from_mut(ecs).cast::<World>() }
+        unsafe { &mut *std::ptr::from_mut(ecs).cast::<Self>() }
     }
 
     /// Makes the rules' world in `ecs`: its object table, state and clock, then its module, the party and the hero, as
     /// a new world has them.
-    pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut World {
+    pub fn install(ecs: &mut bevy_ecs::world::World) -> &mut Self {
         ecs.insert_resource(crate::world::state::object_table::Objects::default());
         ecs.insert_resource(WorldState::default());
         ecs.insert_resource(WorldClock::default());
@@ -451,7 +451,7 @@ impl World {
     /// place of the rules' world `ecs` held, whose objects are despawned with their entities; `ecs`'s own entities and
     /// resources stay. A host's start takes the campaign's world it made beside so (the exe's first module is made in
     /// place, no `UnloadModule`: [`World::unload_module`] is the change of module), and a test the world it made.
-    pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut World {
+    pub fn move_into(mut self, ecs: &mut bevy_ecs::world::World) -> &mut Self {
         if !ecs.contains_resource::<crate::world::state::object_table::Objects>() {
             ecs.insert_resource(crate::world::state::object_table::Objects::default());
         }
@@ -476,7 +476,7 @@ impl World {
     /// `made`'s resource `R` in place of this world's (put in where this world has none yet), `made` left with `R`'s
     /// default; the one this world held is handed back. What a world moved in or a module unloaded does with each
     /// concern that has left [`WorldState`] for a resource of its own.
-    pub(crate) fn take_resource<R>(&mut self, made: &mut World) -> R
+    pub(crate) fn take_resource<R>(&mut self, made: &mut Self) -> R
     where
         R: bevy_ecs::resource::Resource<Mutability = bevy_ecs::component::Mutable> + Default,
     {
@@ -501,7 +501,7 @@ impl World {
     /// This world with its state changed by `set`: what a struct literal over a default world was when the state was
     /// the world's own fields (`World { pools_due: true, ..World::default() }` is `World::default().with(|s|
     /// s.pools_due = true)`).
-    pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> World {
+    pub fn with(mut self, set: impl FnOnce(&mut WorldState)) -> Self {
         let state: &mut WorldState = &mut self;
         set(state);
         self
@@ -509,7 +509,7 @@ impl World {
 
     /// This world with its clock changed by `set`, as [`World::with`] changes its state
     /// (`World::default().with_clock(|c| c.now = 5.0)`).
-    pub fn with_clock(mut self, set: impl FnOnce(&mut WorldClock)) -> World {
+    pub fn with_clock(mut self, set: impl FnOnce(&mut WorldClock)) -> Self {
         set(self.clock_mut());
         self
     }

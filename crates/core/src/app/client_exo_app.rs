@@ -30,7 +30,7 @@ impl World {
     /// GUI's cached scenes (`UncacheAllScenes` 0x005241A0), the ability chains' cache (`AbilityChains::Clear` 0x0062DA80:
     /// each answer here is made from the data) and the animation cache (`AnimationManager::FlushCache` 0x0080E2E0, slot
     /// 0x54 at 0x005D6B1B). The time-in-modes telemetry (`SendTimeInModesTelemetry` 0x00694390): no online service.
-    pub fn unload_module(&mut self, mut made: World) {
+    pub fn unload_module(&mut self, mut made: Self) {
         let loading_mode = std::mem::take(&mut self.loading_mode);
         self.replace_objects(&mut made);
         crate::world::told::replace(self.ecs_mut(), made.ecs_mut());

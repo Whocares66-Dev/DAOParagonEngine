@@ -26,7 +26,7 @@ pub struct Hit {
 
 impl From<ffi::dl_collision_hit> for Hit {
     fn from(h: ffi::dl_collision_hit) -> Self {
-        Hit {
+        Self {
             point: h.point,
             distance: h.distance,
             bits0: h.bits0,

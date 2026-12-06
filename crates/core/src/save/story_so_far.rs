@@ -131,7 +131,7 @@ impl World {
             return;
         }
         let value =
-            |w: &World, id: i32, kind: crate::world::properties::PropertyValue| w.property(hero, id, kind) as i32;
+            |w: &Self, id: i32, kind: crate::world::properties::PropertyValue| w.property(hero, id, kind) as i32;
         let level = value(self, crate::game::creature_update::LEVEL, TOTAL);
         if self
             .interface()

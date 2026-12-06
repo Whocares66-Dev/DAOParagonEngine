@@ -85,19 +85,19 @@ pub(super) enum Work {
 
 impl Work {
     /// The work begun: on the pool, or at once with PARAGON_LOAD_SYNC.
-    fn start(work: PictureWork) -> Work {
+    fn start(work: PictureWork) -> Self {
         if std::env::var_os("PARAGON_LOAD_SYNC").is_some() {
-            Work::Done(work())
+            Self::Done(work())
         } else {
-            Work::Pool(crate::world::pool::spawn(move || daolib_sys::profile::on_pool(work)))
+            Self::Pool(crate::world::pool::spawn(move || daolib_sys::profile::on_pool(work)))
         }
     }
 
     /// What it made.
     pub(super) fn made(self) -> Result<Vec<Image>, String> {
         match self {
-            Work::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
-            Work::Done(made) => made,
+            Self::Pool(task) => task.wait().unwrap_or_else(|| Err("its work failed".into())),
+            Self::Done(made) => made,
         }
     }
 }

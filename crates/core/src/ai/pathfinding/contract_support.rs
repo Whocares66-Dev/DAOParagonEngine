@@ -56,7 +56,7 @@ pub(crate) fn fan_search(
 
 impl WalkGrid {
     /// For the smoothing's and the stamps' tests.
-    pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> WalkGrid {
+    pub(crate) fn test_grid(bytes: Vec<u8>, side: i32) -> Self {
         make(bytes, side)
     }
 }
@@ -1071,7 +1071,7 @@ pub(crate) struct SnapHost {
 
 impl SnapHost {
     pub(crate) fn new(overlap: bool, answer: Option<Vec3>) -> Self {
-        SnapHost {
+        Self {
             overlap,
             answer,
             asked: std::sync::Mutex::new(Vec::new()),

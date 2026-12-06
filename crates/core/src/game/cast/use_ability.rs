@@ -302,7 +302,7 @@ impl UseAbility {
     /// the approach and the turn are then all there is, and the command ends with success after them.
     pub fn started(casting: Casting) -> Vec<Entry> {
         let mut steps = Vec::new();
-        let entry = |step| Entry::giving_way(SubAction::Use(Box::new(UseAbility { step, casting })));
+        let entry = |step| Entry::giving_way(SubAction::Use(Box::new(Self { step, casting })));
         if casting.moves.approach {
             steps.push(entry(UseStep::Approach));
         }
@@ -319,7 +319,7 @@ impl UseAbility {
     /// conjure (7) and the use (8), copies of its data, each with byte 1 (`AddSubAction(7, .., 0, 1, 0)` and
     /// `AddSubAction(8, .., 0, 1, 0)`), so a soft clear leaves the use from there on.
     pub(crate) fn queued_by_pending(casting: Casting) -> [Entry; 2] {
-        let entry = |step| Entry::new(SubAction::Use(Box::new(UseAbility { step, casting })), true);
+        let entry = |step| Entry::new(SubAction::Use(Box::new(Self { step, casting })), true);
         [entry(UseStep::Conjure), entry(UseStep::Cast)]
     }
 }

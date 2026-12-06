@@ -165,7 +165,7 @@ enum Mode {
 
 impl Mode {
     fn enter(self, g: &mut Bench) {
-        if let Mode::Loading = self {
+        if let Self::Loading = self {
             g.w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         }
     }

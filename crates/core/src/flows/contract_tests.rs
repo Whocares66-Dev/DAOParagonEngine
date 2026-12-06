@@ -575,7 +575,7 @@ impl Scene {
     /// A scene of `role` loaded from `saved`, in the load's order (the open list's item 5): the scene made again, so its
     /// creatures stand as the save's list makes them under the same ids; their commands read; the clocks read; the
     /// queue appended.
-    pub(super) fn load(role: Role, saved: &Saved) -> Scene {
+    pub(super) fn load(role: Role, saved: &Saved) -> Self {
         let mut scene = scene(role);
         for c in &saved.commands {
             assert!(

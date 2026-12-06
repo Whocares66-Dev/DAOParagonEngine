@@ -68,7 +68,7 @@ const DECLARATION: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>";
 pub struct Element {
     pub name: String,
     pub attributes: Vec<(String, String)>,
-    pub children: Vec<Element>,
+    pub children: Vec<Self>,
 }
 
 impl Element {
@@ -98,7 +98,7 @@ impl Element {
     }
 
     /// The first child element of that name.
-    pub fn child(&self, name: &str) -> Option<&Element> {
+    pub fn child(&self, name: &str) -> Option<&Self> {
         self.children.iter().find(|c| c.name == name)
     }
 

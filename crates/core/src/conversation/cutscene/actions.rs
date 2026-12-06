@@ -40,7 +40,7 @@ pub enum ActionKind {
 
 impl ActionKind {
     /// Every kind, in the file's number order.
-    pub const ALL: [ActionKind; 27] = [
+    pub const ALL: [Self; 27] = [
         Self::PlayAnimation,
         Self::MakeActiveCamera,
         Self::CameraFov,

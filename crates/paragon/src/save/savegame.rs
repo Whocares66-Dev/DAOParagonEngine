@@ -102,11 +102,11 @@ impl SavedObject {
     /// The id the save gave the object.
     pub fn id(&self) -> u32 {
         match self {
-            SavedObject::Creature(c) => c.id,
-            SavedObject::Placeable(p) => p.id,
-            SavedObject::Trigger(t) => t.id,
-            SavedObject::Waypoint(w) => w.id,
-            SavedObject::Store(s) => s.id,
+            Self::Creature(c) => c.id,
+            Self::Placeable(p) => p.id,
+            Self::Trigger(t) => t.id,
+            Self::Waypoint(w) => w.id,
+            Self::Store(s) => s.id,
         }
     }
 }

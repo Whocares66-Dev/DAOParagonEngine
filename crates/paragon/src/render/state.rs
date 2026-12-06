@@ -169,8 +169,8 @@ impl FadeMode {
     /// (ZWRITEENABLE 0), the others the pass's.
     pub fn depth_write(self, pass: bool) -> bool {
         match self {
-            FadeMode::Cutoff | FadeMode::Model => pass,
-            FadeMode::Tree | FadeMode::Tile { .. } => false,
+            Self::Cutoff | Self::Model => pass,
+            Self::Tree | Self::Tile { .. } => false,
         }
     }
 }

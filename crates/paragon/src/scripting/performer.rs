@@ -122,11 +122,11 @@ impl Stance {
     /// gives it at that speed (`UpdatePlayRate` 0x00A6B5D0: `ComputePlayRate` of the speed, every frame after). Without
     /// a combat run, the exploring walk with its rate and speeds; without a combat pause, the exploring pause.
     pub fn fighting(
-        exploring: &Stance,
+        exploring: &Self,
         pause: Option<AnimationNodeIndex>,
         run: Option<AnimationNodeIndex>,
         combat: (f32, f32),
-    ) -> Stance {
+    ) -> Self {
         let (speed, clip_speed) = match run {
             Some(_) => combat,
             None => (exploring.speed, exploring.clip_speed),
@@ -134,7 +134,7 @@ impl Stance {
         let walk = run
             .map(|node| (node, paragon_core::ai::movement::move_rate(speed, combat, combat)))
             .or(exploring.walk);
-        Stance {
+        Self {
             pause: pause.unwrap_or(exploring.pause),
             walk,
             speed,
@@ -193,7 +193,7 @@ impl Performer {
     /// ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
     pub fn refigure(
         &mut self,
-        figure: Performer,
+        figure: Self,
         file_of: impl Fn(&paragon_core::animation::trees::TreeSet, i32) -> Option<String>,
     ) -> bool {
         let changed = figure.appearance_row != self.appearance_row;

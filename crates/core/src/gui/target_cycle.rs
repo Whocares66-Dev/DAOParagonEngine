@@ -347,27 +347,27 @@ mod tests {
     }
 
     impl Cycle {
-        const ALL: [Cycle; 6] = [
-            Cycle::NextCreature,
-            Cycle::PreviousCreature,
-            Cycle::NextHostile,
-            Cycle::PreviousHostile,
-            Cycle::NextUsable,
-            Cycle::PreviousUsable,
+        const ALL: [Self; 6] = [
+            Self::NextCreature,
+            Self::PreviousCreature,
+            Self::NextHostile,
+            Self::PreviousHostile,
+            Self::NextUsable,
+            Self::PreviousUsable,
         ];
 
         fn rule(self) -> TargetRule {
             match self {
-                Cycle::NextCreature | Cycle::PreviousCreature => TargetRule::Creature,
-                Cycle::NextHostile | Cycle::PreviousHostile => TargetRule::Hostile,
-                Cycle::NextUsable | Cycle::PreviousUsable => TargetRule::Usable,
+                Self::NextCreature | Self::PreviousCreature => TargetRule::Creature,
+                Self::NextHostile | Self::PreviousHostile => TargetRule::Hostile,
+                Self::NextUsable | Self::PreviousUsable => TargetRule::Usable,
             }
         }
 
         fn step(self) -> i32 {
             match self {
-                Cycle::NextCreature | Cycle::NextHostile | Cycle::NextUsable => 1,
-                Cycle::PreviousCreature | Cycle::PreviousHostile | Cycle::PreviousUsable => -1,
+                Self::NextCreature | Self::NextHostile | Self::NextUsable => 1,
+                Self::PreviousCreature | Self::PreviousHostile | Self::PreviousUsable => -1,
             }
         }
 
@@ -375,22 +375,22 @@ mod tests {
         /// `MOV AL, 1` that always takes the message.
         fn at(self) -> &'static str {
             match self {
-                Cycle::NextCreature => {
+                Self::NextCreature => {
                     "0x0070EE10: rule 0x0070EE3B, step 0x0070EE58 .. 0x0070EE60 (none: 0x007C5352 .. 0x007C5402), taken 0x0070EE76"
                 }
-                Cycle::PreviousCreature => {
+                Self::PreviousCreature => {
                     "0x0070EE90: rule 0x0070EEBB, step 0x0070EECA .. 0x0070EEE0 (none: 0x0070EEDD), taken 0x0070EEF6"
                 }
-                Cycle::NextHostile => {
+                Self::NextHostile => {
                     "0x0070F400: rule 0x0070F42B, step 0x0070F43A .. 0x0070F450 (none: 0x0070F44D), taken 0x0070F466"
                 }
-                Cycle::PreviousHostile => {
+                Self::PreviousHostile => {
                     "0x0070F480: rule 0x0070F4AB, step 0x0070F4BA .. 0x0070F4D0 (none: 0x0070F4CD), taken 0x0070F4E6"
                 }
-                Cycle::NextUsable => {
+                Self::NextUsable => {
                     "0x0070F500: rule 0x0070F52B, step 0x0070F53A .. 0x0070F550 (none: 0x0070F54D), taken 0x0070F566"
                 }
-                Cycle::PreviousUsable => {
+                Self::PreviousUsable => {
                     "0x0070F580: rule 0x0070F5AB, step 0x0070F5BA .. 0x0070F5D0 (none: 0x0070F5CD), taken 0x0070F5E6"
                 }
             }
@@ -404,18 +404,18 @@ mod tests {
             name: impl FnOnce(&Object) -> String,
         ) -> Option<Option<String>> {
             match self {
-                Cycle::NextCreature => {
+                Self::NextCreature => {
                     handle_message_select_next_creature_target_message(w, candidates, selected, name)
                 }
-                Cycle::PreviousCreature => {
+                Self::PreviousCreature => {
                     handle_message_select_previous_creature_target_message(w, candidates, selected, name)
                 }
-                Cycle::NextHostile => handle_message_select_next_hostile_target_message(w, candidates, selected, name),
-                Cycle::PreviousHostile => {
+                Self::NextHostile => handle_message_select_next_hostile_target_message(w, candidates, selected, name),
+                Self::PreviousHostile => {
                     handle_message_select_previous_hostile_target_message(w, candidates, selected, name)
                 }
-                Cycle::NextUsable => handle_message_select_next_usable_object_message(w, candidates, selected, name),
-                Cycle::PreviousUsable => {
+                Self::NextUsable => handle_message_select_next_usable_object_message(w, candidates, selected, name),
+                Self::PreviousUsable => {
                     handle_message_select_previous_usable_object_message(w, candidates, selected, name)
                 }
             }

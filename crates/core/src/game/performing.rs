@@ -935,7 +935,7 @@ impl World {
 
     /// This world with the band pass's asks of its making let go ([`World::forget_band_pass`]).
     #[cfg(test)]
-    pub(crate) fn without_band_pass(mut self) -> World {
+    pub(crate) fn without_band_pass(mut self) -> Self {
         self.forget_band_pass();
         self
     }

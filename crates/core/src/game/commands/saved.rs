@@ -57,7 +57,7 @@ impl CommandData {
                 None => place.unoriented(),
             }
         };
-        let mut out = CommandData {
+        let mut out = Self {
             kind: i32::from(c.kind),
             ints: d.ints().to_vec(),
             floats: d.floats().to_vec(),
@@ -68,7 +68,7 @@ impl CommandData {
             // The record's player-issued word, field 0x4156 where the save has it (`Command::Read` 0x00744DF0, read at
             // 0x00744E6C).
             player_issued: c.player_issued,
-            ..CommandData::default()
+            ..Self::default()
         };
         match out.kind {
             // Int 0 the milliseconds (CommandWait, 0x0066FDB0), as they are: the lowest int where the script's time was

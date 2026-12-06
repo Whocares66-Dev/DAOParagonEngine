@@ -119,8 +119,8 @@ struct Walk {
 }
 
 impl Walk {
-    fn new(loading: bool) -> Walk {
-        Walk {
+    fn new(loading: bool) -> Self {
+        Self {
             level: LEVELS,
             t0: 0,
             budget: 0,
@@ -203,8 +203,8 @@ fn real_clock() -> i64 {
 }
 
 impl Meter {
-    fn new(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Meter {
-        Meter(std::sync::Arc::new(MeterInner {
+    fn new(clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        Self(std::sync::Arc::new(MeterInner {
             clock: Box::new(clock),
             profiling: Default::default(),
             parts: Default::default(),
@@ -219,8 +219,8 @@ impl Meter {
 }
 
 impl Default for Meter {
-    fn default() -> Meter {
-        Meter::new(real_clock)
+    fn default() -> Self {
+        Self::new(real_clock)
     }
 }
 

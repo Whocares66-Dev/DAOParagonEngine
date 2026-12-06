@@ -456,7 +456,7 @@ impl<'a> Struct<'a> {
     }
 
     /// A Struct field's struct. None for an index that names no struct of the file.
-    pub fn child(&self, label: &str) -> Option<Struct<'a>> {
+    pub fn child(&self, label: &str) -> Option<Self> {
         struct_at(
             self.bytes,
             self.sections,
@@ -486,14 +486,14 @@ impl<'a> Struct<'a> {
     }
 
     /// One entry of a List field alone. None past the list's end and for an entry that names no struct of the file.
-    pub fn list_item(&self, label: &str, index: usize) -> Option<Struct<'a>> {
+    pub fn list_item(&self, label: &str, index: usize) -> Option<Self> {
         let entries = self.entries(label)?;
         let item = bytes::u32_at(entries, index.checked_mul(4)?, "GFF3 list entry").ok()?;
         struct_at(self.bytes, self.sections, item as usize)
     }
 
     /// A List field's structs, an entry that names no struct of the file left out. Empty for a field that is no list.
-    pub fn list(&self, label: &str) -> Vec<Struct<'a>> {
+    pub fn list(&self, label: &str) -> Vec<Self> {
         let Some(entries) = self.entries(label) else {
             return Vec::new();
         };

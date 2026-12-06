@@ -40,7 +40,7 @@ pub struct ArrivalPoint {
 
 impl Default for ArrivalPoint {
     fn default() -> Self {
-        ArrivalPoint {
+        Self {
             area: String::new(),
             waypoint: String::new(),
             caller: OBJECT_INVALID,
@@ -66,10 +66,10 @@ impl LoadingRequest {
     /// The request's kind (`GameModeLoadingData` +4).
     pub fn kind(&self) -> LoadKind {
         match self {
-            LoadingRequest::Game { from_save: true } => LoadKind::GameLoad,
-            LoadingRequest::Game { from_save: false } => LoadKind::NewGame,
-            LoadingRequest::Save(_) => LoadKind::Save,
-            LoadingRequest::AreaTransition(_) => LoadKind::AreaTransition,
+            Self::Game { from_save: true } => LoadKind::GameLoad,
+            Self::Game { from_save: false } => LoadKind::NewGame,
+            Self::Save(_) => LoadKind::Save,
+            Self::AreaTransition(_) => LoadKind::AreaTransition,
         }
     }
 
@@ -77,18 +77,18 @@ impl LoadingRequest {
     fn accepted_as(&self) -> crate::gui::mode_effects::LoadRequest {
         use crate::gui::mode_effects::LoadRequest;
         match self {
-            LoadingRequest::Game { .. } => LoadRequest::Game,
-            LoadingRequest::Save(asked) => LoadRequest::Save {
+            Self::Game { .. } => LoadRequest::Game,
+            Self::Save(asked) => LoadRequest::Save {
                 save_kind: asked.kind.number(),
             },
-            LoadingRequest::AreaTransition(_) => LoadRequest::Area,
+            Self::AreaTransition(_) => LoadRequest::Area,
         }
     }
 
     /// Whether the request is one of the transition kinds a newer one replaces on the queue (4, 5 and 7: the test at
     /// 0x0064150B).
     pub(crate) fn is_transition(&self) -> bool {
-        matches!(self, LoadingRequest::AreaTransition(_))
+        matches!(self, Self::AreaTransition(_))
     }
 }
 

@@ -3554,11 +3554,11 @@ pub(crate) enum Cell {
 
 impl Cell {
     pub(crate) fn number(&self) -> Option<f64> {
-        if let Cell::Number(n) = self { Some(*n) } else { None }
+        if let Self::Number(n) = self { Some(*n) } else { None }
     }
 
     pub(crate) fn text(&self) -> Option<&str> {
-        if let Cell::Text(t) = self { Some(t) } else { None }
+        if let Self::Text(t) = self { Some(t) } else { None }
     }
 }
 
@@ -3574,7 +3574,7 @@ impl Row {
     }
 
     /// The row's handle read into cells and freed.
-    fn take(raw: *mut ffi::TableRow) -> Result<Row> {
+    fn take(raw: *mut ffi::TableRow) -> Result<Self> {
         if raw.is_null() {
             return Err(last_error());
         }
@@ -3590,7 +3590,7 @@ impl Row {
             })
             .collect();
         unsafe { ffi::dl_row_free(raw) };
-        Ok(Row(cells))
+        Ok(Self(cells))
     }
 }
 
@@ -5039,7 +5039,7 @@ impl MorphConfig {
                 names.push(String::new());
             }
         };
-        for r in 0..MorphConfig::RACES.len() {
+        for r in 0..Self::RACES.len() {
             one_empty(&mut reader.heads[r]);
             one_empty(&mut reader.hairs[r]);
             reader.cuts[r].resize(reader.hairs[r].len(), 0);

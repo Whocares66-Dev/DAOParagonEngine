@@ -803,7 +803,7 @@ mod tests {
     impl Sheet {
         /// Board 1 "Camp", texture "camp.tga", header 42, with these plot rows.
         fn with(plots: Vec<PlotRow>) -> Self {
-            Sheet {
+            Self {
                 label: Some("Camp"),
                 texture: Some("camp.tga"),
                 header: Some(42),

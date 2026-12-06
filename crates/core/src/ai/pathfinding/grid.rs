@@ -164,7 +164,7 @@ impl WalkGrid {
 
     /// Whether two grids hold the same cells (kinds, counters, the crowding ring): for tests that a stamp lifted is back.
     #[cfg(test)]
-    pub fn same_bytes(&self, other: &WalkGrid) -> bool {
+    pub fn same_bytes(&self, other: &Self) -> bool {
         self.bytes == other.bytes
     }
 

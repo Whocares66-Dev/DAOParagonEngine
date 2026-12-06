@@ -246,7 +246,7 @@ pub(crate) struct Tables {
 
 impl Tables {
     /// No cell at all.
-    pub(crate) const NONE: Tables = Tables {
+    pub(crate) const NONE: Self = Self {
         ints: &[],
         floats: &[],
         strings: &[],
@@ -844,7 +844,7 @@ impl ValueKindNumber for i32 {
 
 impl ValueKindNumber for crate::world::properties::PropertyValue {
     fn number(self) -> i32 {
-        crate::world::properties::PropertyValue::number(self)
+        Self::number(self)
     }
 }
 

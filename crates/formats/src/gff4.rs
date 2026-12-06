@@ -765,7 +765,7 @@ impl<'f> Struct<'f> {
 
     /// A struct field, held in place or by reference, or a generic field holding a struct. None for a null reference
     /// and for a template the file lacks.
-    pub fn child(&self, label: u32) -> Option<Struct<'f>> {
+    pub fn child(&self, label: u32) -> Option<Self> {
         let place = self.place(self.field(label)?)?;
         if place.flags & STRUCT == 0 {
             return None;
@@ -810,7 +810,7 @@ impl<'f> Struct<'f> {
 
     /// A list's structs: of one template, in place or by reference, or a generic list's elements that are structs. A
     /// reference that names none is left out. Empty for a field that is no such list.
-    pub fn structs(&self, label: u32) -> Vec<Struct<'f>> {
+    pub fn structs(&self, label: u32) -> Vec<Self> {
         self.list(label).map_or_else(Vec::new, |list| list.structs().collect())
     }
 

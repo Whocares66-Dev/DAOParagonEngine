@@ -64,15 +64,15 @@ pub enum Kind {
 impl Kind {
     fn rank(self) -> u8 {
         match self {
-            Kind::Folder => 0,
-            Kind::FolderRanked => 1,
-            Kind::Rim => 2,
-            Kind::Erf => 3,
+            Self::Folder => 0,
+            Self::FolderRanked => 1,
+            Self::Rim => 2,
+            Self::Erf => 3,
         }
     }
 
     fn is_folder(self) -> bool {
-        matches!(self, Kind::Folder | Kind::FolderRanked)
+        matches!(self, Self::Folder | Self::FolderRanked)
     }
 }
 

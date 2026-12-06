@@ -42,10 +42,10 @@ impl Kind {
     /// 1, simple 0x004CCAE0 2, depletable 0x004CE240 3, derived 0x00A11120 4).
     pub(crate) fn script_number(self) -> i32 {
         match self {
-            Kind::Attribute => 1,
-            Kind::Simple => 2,
-            Kind::Depletable => 3,
-            Kind::Derived => 4,
+            Self::Attribute => 1,
+            Self::Simple => 2,
+            Self::Depletable => 3,
+            Self::Derived => 4,
         }
     }
 }
@@ -62,7 +62,7 @@ pub(crate) struct Kept<T> {
 impl<T: Copy + PartialEq> Kept<T> {
     /// A field with this value, taken as its unmodified one.
     pub(crate) fn cleared(value: T) -> Self {
-        Kept {
+        Self {
             now: value,
             cleared: value,
         }
@@ -70,7 +70,7 @@ impl<T: Copy + PartialEq> Kept<T> {
 
     /// A field with this value whose copy is `cleared`.
     fn with_copy(value: T, cleared: T) -> Self {
-        Kept { now: value, cleared }
+        Self { now: value, cleared }
     }
 
     /// Whether the field differs from its copy (a NaN always does, as the exe's float compare answers).
@@ -179,7 +179,7 @@ impl Property {
                 },
             },
         };
-        Property {
+        Self {
             link,
             minimum: Kept::with_copy(minimum, 0.0),
             maximum: Kept::with_copy(maximum, 0.0),

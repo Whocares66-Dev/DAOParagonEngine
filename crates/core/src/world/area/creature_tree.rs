@@ -51,8 +51,8 @@ pub enum CreatureTree {
         /// The rooms either child's mask holds as of the build (`KDCreatureBranch::Set` 0x0067F960 fills the second
         /// half of +0x18 alone, the rooms each room sees).
         rooms: RoomMask,
-        left: Box<CreatureTree>,
-        right: Box<CreatureTree>,
+        left: Box<Self>,
+        right: Box<Self>,
     },
 }
 
@@ -88,7 +88,7 @@ impl CreatureTree {
     /// keep the order the creatures joined the area in; over 32 the introsort's own order of ties (0x00686D3D). `room`
     /// is a creature's room's mask as the build finds it ([`RoomsSeen`]), which the branches keep. `axis` is the root's
     /// split axis, x for the area's rebuild. None for no member.
-    fn build(members: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<CreatureTree> {
+    fn build(members: Vec<Member>, axis: usize, room: &dyn Fn(u32) -> RoomMask) -> Option<Self> {
         let sorted = |axis: usize| {
             let mut list = members.clone();
             crate::msvc_sort::sort(&mut list, |a: &Member, b: &Member| {
@@ -96,7 +96,7 @@ impl CreatureTree {
             });
             list
         };
-        CreatureTree::node(sorted(Y), sorted(X), axis, room)
+        Self::node(sorted(Y), sorted(X), axis, room)
     }
 
     /// `CCArea::BuildCreatureTreeNode` 0x00685D20 (area, ylist, xlist, axis): one member is a leaf (0x00685D40), none
@@ -110,11 +110,11 @@ impl CreatureTree {
         xlist: Vec<Member>,
         axis: usize,
         room: &dyn Fn(u32) -> RoomMask,
-    ) -> Option<CreatureTree> {
+    ) -> Option<Self> {
         let work = if axis == X { &xlist } else { &ylist };
         match work.len() {
             0 => None,
-            1 => Some(CreatureTree::Leaf {
+            1 => Some(Self::Leaf {
                 creature: Some(work[0].0),
                 live: work[0].2,
             }),
@@ -133,9 +133,9 @@ impl CreatureTree {
                     ((left_work, left_other), (right_work, right_other))
                 };
                 let next = 1 - axis;
-                let left = CreatureTree::node(left.0, left.1, next, room)?;
-                let right = CreatureTree::node(right.0, right.1, next, room)?;
-                Some(CreatureTree::Branch {
+                let left = Self::node(left.0, left.1, next, room)?;
+                let right = Self::node(right.0, right.1, next, room)?;
+                Some(Self::Branch {
                     axis,
                     split,
                     rooms: RoomMask(left.rooms(room).0 | right.rooms(room).0),
@@ -151,8 +151,8 @@ impl CreatureTree {
     /// 0x0067E499).
     fn rooms(&self, room: &dyn Fn(u32) -> RoomMask) -> RoomMask {
         match self {
-            CreatureTree::Branch { rooms, .. } => *rooms,
-            CreatureTree::Leaf { creature, .. } => creature.map_or(RoomMask(0), room),
+            Self::Branch { rooms, .. } => *rooms,
+            Self::Leaf { creature, .. } => creature.map_or(RoomMask(0), room),
         }
     }
 
@@ -171,13 +171,13 @@ impl CreatureTree {
         out: &mut Vec<u32>,
     ) {
         match self {
-            CreatureTree::Leaf { creature, live } => {
+            Self::Leaf { creature, live } => {
                 let Some(id) = creature.filter(|_| *live) else { return };
                 if place(id).is_some_and(|at| at.distance_squared(centre) <= radius * radius) {
                     out.push(id);
                 }
             }
-            CreatureTree::Branch {
+            Self::Branch {
                 axis,
                 split,
                 rooms,
@@ -202,12 +202,12 @@ impl CreatureTree {
     /// the creature. A creature that crossed a split since the build is not found, and its leaf keeps it.
     fn remove(&mut self, creature: u32, at: Vec3) {
         match self {
-            CreatureTree::Leaf { creature: held, .. } => {
+            Self::Leaf { creature: held, .. } => {
                 if *held == Some(creature) {
                     *held = None;
                 }
             }
-            CreatureTree::Branch {
+            Self::Branch {
                 axis,
                 split,
                 left,

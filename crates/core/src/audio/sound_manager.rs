@@ -133,7 +133,7 @@ pub fn scale_after_cutscene(mode: GameMode, scale: f32) -> Option<f32> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ChannelGroup {
     pub channels: Vec<Option<u32>>,
-    pub groups: Vec<ChannelGroup>,
+    pub groups: Vec<Self>,
 }
 
 /// The playback position, in ms, of the first channel that gives one: the group's channels in order (0x005BF313), then

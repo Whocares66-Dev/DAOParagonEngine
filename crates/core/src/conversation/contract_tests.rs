@@ -199,7 +199,7 @@ impl Stage {
         let owner = world.add(ObjectType::Creature, "owner", "owner", area, Vec3::new(1.0, 0.0, 0.0));
         let mut library = Library::default();
         library.0.insert("talk".into(), Arc::new(conversation));
-        Stage {
+        Self {
             world,
             book: Book {
                 owner,

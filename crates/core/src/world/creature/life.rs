@@ -58,11 +58,11 @@ enum Crossing {
 impl Crossing {
     /// `was_dead` is the old value's side of 0: at or below it. An old value that is no number is neither side (the
     /// unordered compare, `JP` past both branches at 0x006BC573), which the callers pass as [`Crossing::Unchanged`].
-    fn of(was_dead: bool, now_dead: bool) -> Crossing {
+    fn of(was_dead: bool, now_dead: bool) -> Self {
         match (was_dead, now_dead) {
-            (false, true) => Crossing::Died,
-            (true, false) => Crossing::Revived,
-            _ => Crossing::Unchanged,
+            (false, true) => Self::Died,
+            (true, false) => Self::Revived,
+            _ => Self::Unchanged,
         }
     }
 }

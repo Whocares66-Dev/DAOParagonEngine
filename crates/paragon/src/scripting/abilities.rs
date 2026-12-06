@@ -1087,7 +1087,7 @@ mod cast_end_tests {
                 Option<&dyn paragon_core::world::game::Data>,
             ),
         ) {
-            run(&mut KeepsEventInts(self.0.clone()), None);
+            run(&mut Self(self.0.clone()), None);
         }
     }
 

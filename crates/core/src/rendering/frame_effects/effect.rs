@@ -226,7 +226,7 @@ impl Effect {
     /// effect have the same resources, so the step pairs the same names): where its own value differs from the other's
     /// current one by more than [`RAMP_LEAST`], a ramp from the other's value starts (`FloatRamp::Begin` 0x0045E0C0,
     /// running only for a duration above 0). Only an exact name match blends (`std::operator==` at 0x0045F8C1).
-    pub(super) fn blend_from(&mut self, other: &Effect, duration: f32) {
+    pub(super) fn blend_from(&mut self, other: &Self, duration: f32) {
         if other.program.id != self.program.id {
             return;
         }

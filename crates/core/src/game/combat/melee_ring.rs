@@ -136,7 +136,7 @@ struct Place {
 
 impl Place {
     /// A place as `BuildPlaces` makes it and `MeleeRing::Clear` (0x007CBDD0) puts it back: open, no body, no mark.
-    const EMPTY: Place = Place {
+    const EMPTY: Self = Self {
         disabled: false,
         near_only: false,
         body: OBJECT_INVALID,

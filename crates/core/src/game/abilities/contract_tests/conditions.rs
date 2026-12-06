@@ -105,13 +105,13 @@ impl Who {
     /// The object asked of beside the creature `c`, a placeable made in its area.
     fn of(self, w: &mut World, c: u32) -> u32 {
         match self {
-            Who::Creature => c,
-            Who::Placeable => {
+            Self::Creature => c,
+            Self::Placeable => {
                 let area = area_of(w, c);
                 placeable(w, area)
             }
-            Who::Nothing => OBJECT_INVALID,
-            Who::Unknown => UNKNOWN,
+            Self::Nothing => OBJECT_INVALID,
+            Self::Unknown => UNKNOWN,
         }
     }
 }

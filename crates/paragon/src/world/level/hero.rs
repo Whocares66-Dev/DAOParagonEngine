@@ -66,7 +66,7 @@ pub struct StrafeClips {
 impl Walker {
     /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its
     /// path, its facing, its speed now); a transition clip of the old graph's is dropped.
-    pub(super) fn refigure(&mut self, figure: Walker) {
+    pub(super) fn refigure(&mut self, figure: Self) {
         self.walk = figure.walk;
         self.pause = figure.pause;
         self.walk_speed = figure.walk_speed;

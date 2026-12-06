@@ -70,7 +70,7 @@ impl CreatureStamp {
     /// `CCCreature::MeleeRingSpot` 0x006A8EE0, `CSSubActionHandler::ChooseAwayGoal` 0x007A5450) write the lifted stamp again as
     /// it was ([`WalkGrid::with_lifted`]), where the exe's is made anew from the state then: a stamp left soft by a cancelled
     /// walk turns hard there. The movement state is the controller's, which those calls do not hold for the walk-to target.
-    pub fn place_obstacle(dead: bool, active: bool, stamp: CreatureStamp) -> Option<CreatureStamp> {
+    pub fn place_obstacle(dead: bool, active: bool, stamp: Self) -> Option<Self> {
         (!dead && active).then_some(stamp)
     }
 
@@ -87,7 +87,7 @@ impl CreatureStamp {
     /// A change of the movement state alone places nothing (`MovementController::SetState` 0x00A63800 does no stamp work): a
     /// walk cancelled mid-way (ClearAllCommands, `RequestStop` 0x00A63AC0 without StopMovement) keeps its soft stamp until the
     /// creature next moves, and a creature that sets off keeps its hard one until its first step.
-    pub fn placed_again(placed: Option<&CreatureStamp>, now: &CreatureStamp, stopped: bool) -> bool {
+    pub fn placed_again(placed: Option<&Self>, now: &Self, stopped: bool) -> bool {
         stopped || placed.is_none_or(|p| p.position != now.position || p.ghost != now.ghost)
     }
 }
@@ -258,7 +258,7 @@ impl WalkGrid {
     /// (0x006A3BC0 at 0x0073EF7B), and the away goal's the same about its candidates (0x007A553C, 0x007A596D, 0x007A59A3).
     /// The stamp written again is the one lifted: where the call moved the creature (RequestPath's NearestFree start), the
     /// stamps' sync moves it after (`crate::ai::movement::creature_stamps`), as the engine's SetPosition does.
-    pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&WalkGrid) -> T) -> T {
+    pub fn with_lifted<T>(&mut self, object: u32, f: impl FnOnce(&Self) -> T) -> T {
         let Some(stamp) = self.creatures.placed.get(&object).map(|p| p.stamp) else {
             return f(self);
         };

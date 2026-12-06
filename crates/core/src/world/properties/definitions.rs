@@ -65,7 +65,7 @@ pub(crate) struct Definitions {
 
 impl Default for Definitions {
     fn default() -> Self {
-        Definitions::without_tables()
+        Self::without_tables()
     }
 }
 
@@ -91,7 +91,7 @@ impl Definitions {
             })
             .map(Some)
             .collect();
-        Definitions {
+        Self {
             own: as_template_leaves_them(own),
             heroic: vec![Some(unbounded(Kind::Attribute)); IDS_A_LIST],
             tables_read: false,
@@ -102,7 +102,7 @@ impl Definitions {
     /// with a gap where an id has no row.
     pub(crate) fn from_rows(rows: &Rows) -> Self {
         let own = list_of(rows, List::Own);
-        Definitions {
+        Self {
             own: as_template_leaves_them(own),
             heroic: list_of(rows, List::Heroic),
             tables_read: true,
@@ -111,7 +111,7 @@ impl Definitions {
 
     /// No prototypes: a set that holds its own list from the start.
     pub(super) fn none() -> Self {
-        Definitions {
+        Self {
             own: Vec::new(),
             heroic: Vec::new(),
             tables_read: false,

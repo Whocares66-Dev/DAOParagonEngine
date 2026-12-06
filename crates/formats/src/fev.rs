@@ -64,12 +64,12 @@ pub struct Category {
     pub volume: f32,
     pub pitch: f32,
     pub unknown: [u32; 2],
-    pub children: Vec<Category>,
+    pub children: Vec<Self>,
 }
 
 impl Category {
     /// The node of that name in this subtree, this one included.
-    pub fn find(&self, name: &str) -> Option<&Category> {
+    pub fn find(&self, name: &str) -> Option<&Self> {
         if self.name == name {
             return Some(self);
         }
@@ -248,7 +248,7 @@ impl Event {
 pub struct Group {
     pub name: String,
     pub properties: Vec<Property>,
-    pub groups: Vec<Group>,
+    pub groups: Vec<Self>,
     pub events: Vec<Event>,
 }
 

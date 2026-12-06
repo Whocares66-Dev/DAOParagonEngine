@@ -109,7 +109,7 @@ struct Readiness {
 impl Readiness {
     fn of(world: &World, tables: &dyn Data, o: u32) -> Self {
         let x = world.creature(o);
-        Readiness {
+        Self {
             humanoid: deathblow_start::combat_humanoid(world, tables, o),
             weapons_drawn: x.is_some_and(|x| x.combat.weapons_drawn()),
             keeps_weapons_drawn: x.is_some_and(|x| x.combat.keeps_weapons_drawn()),

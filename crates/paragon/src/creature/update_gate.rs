@@ -129,7 +129,7 @@ pub struct UpdateGate {
 
 impl UpdateGate {
     /// The time the per-frame update gets this frame: `None` when throttled, `frame` for an entity with no gate.
-    pub fn dt(gate: Option<&UpdateGate>, frame: f32) -> Option<f32> {
+    pub fn dt(gate: Option<&Self>, frame: f32) -> Option<f32> {
         gate.map_or(Some(frame), |g| g.dt)
     }
 

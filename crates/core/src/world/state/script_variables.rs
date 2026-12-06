@@ -140,7 +140,7 @@ pub struct Vars<T> {
 
 impl<T> Default for Vars<T> {
     fn default() -> Self {
-        Vars {
+        Self {
             entries: Vec::new(),
             index: HashMap::new(),
         }

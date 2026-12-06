@@ -86,9 +86,9 @@ impl Visibility {
     /// The file's number read as a visibility.
     pub fn of(file_value: i32) -> Self {
         match file_value {
-            1 => Visibility::OnceAConversation,
-            2 => Visibility::OnceAGame,
-            _ => Visibility::Always,
+            1 => Self::OnceAConversation,
+            2 => Self::OnceAGame,
+            _ => Self::Always,
         }
     }
 }
@@ -114,7 +114,7 @@ impl Switch {
             4 => (false, false),
             _ => return None,
         };
-        Some(Switch { activate, at_start })
+        Some(Self { activate, at_start })
     }
 }
 

@@ -80,15 +80,15 @@ enum Kept {
 }
 
 impl Kept {
-    fn of(kind: ObjectType) -> Option<Kept> {
+    fn of(kind: ObjectType) -> Option<Self> {
         match kind {
             ObjectType::Store
             | ObjectType::Trigger
             | ObjectType::Placeable
             | ObjectType::AreaOfEffect
             | ObjectType::Waypoint
-            | ObjectType::Sound => Some(Kept::Static),
-            ObjectType::Creature | ObjectType::Item | ObjectType::Projectile => Some(Kept::Mobile),
+            | ObjectType::Sound => Some(Self::Static),
+            ObjectType::Creature | ObjectType::Item | ObjectType::Projectile => Some(Self::Mobile),
             ObjectType::Module | ObjectType::Area | ObjectType::Party | ObjectType::Map | ObjectType::MapPatch => None,
         }
     }

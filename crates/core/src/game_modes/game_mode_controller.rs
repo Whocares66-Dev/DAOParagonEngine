@@ -131,7 +131,7 @@ impl crate::world::World {
 impl Default for GameModeController {
     /// The controller as a new game has it: Explore current and in the base request, no mode left, nothing queued.
     fn default() -> Self {
-        GameModeController {
+        Self {
             current: GameMode::Explore,
             previous: GameMode::Invalid,
             base_mode: GameMode::Explore,
@@ -799,7 +799,7 @@ impl World {
     /// leave (`GameModeDialog::Leave` 0x006910D0) deletes the conversation, after the hostiles' reactivation and while the
     /// mode is still 4, before the next mode's enter and its event 60. Where the mode is no longer 4 it runs all the same,
     /// once.
-    pub(crate) fn leave_dialogue_with(&mut self, during_leave: impl FnOnce(&mut World)) {
+    pub(crate) fn leave_dialogue_with(&mut self, during_leave: impl FnOnce(&mut Self)) {
         let mut leave = DuringLeave(Some(during_leave));
         if self.mark_dialogue_finished() {
             self.update_game_mode(&mut leave);

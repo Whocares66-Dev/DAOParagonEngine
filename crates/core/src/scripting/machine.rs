@@ -142,23 +142,23 @@ impl Op {
     /// laying out a script by hand.
     pub fn encoded_size(&self) -> u32 {
         match self {
-            Op::CpDownSp { .. } | Op::CpTopSp { .. } | Op::CpDownBp { .. } | Op::CpTopBp { .. } => 8,
-            Op::Const(Value::String(s)) => 4 + s.len() as u32,
-            Op::Const(_) => 6,
-            Op::Action { .. } => 5,
-            Op::Equal(Pair::Structs(_)) | Op::NotEqual(Pair::Structs(_)) => 4,
-            Op::MovSp(_)
-            | Op::Jmp(_)
-            | Op::Jsr(_)
-            | Op::Jz(_)
-            | Op::Jnz(_)
-            | Op::DecISp(_)
-            | Op::IncISp(_)
-            | Op::DecIBp(_)
-            | Op::IncIBp(_) => 6,
-            Op::Destruct { .. } => 8,
-            Op::StoreState { .. } => 10,
-            Op::CpSpToAl { .. } | Op::CpBpToAl { .. } | Op::CpAlToPSp { .. } | Op::CpAlToPBp { .. } => 8,
+            Self::CpDownSp { .. } | Self::CpTopSp { .. } | Self::CpDownBp { .. } | Self::CpTopBp { .. } => 8,
+            Self::Const(Value::String(s)) => 4 + s.len() as u32,
+            Self::Const(_) => 6,
+            Self::Action { .. } => 5,
+            Self::Equal(Pair::Structs(_)) | Self::NotEqual(Pair::Structs(_)) => 4,
+            Self::MovSp(_)
+            | Self::Jmp(_)
+            | Self::Jsr(_)
+            | Self::Jz(_)
+            | Self::Jnz(_)
+            | Self::DecISp(_)
+            | Self::IncISp(_)
+            | Self::DecIBp(_)
+            | Self::IncIBp(_) => 6,
+            Self::Destruct { .. } => 8,
+            Self::StoreState { .. } => 10,
+            Self::CpSpToAl { .. } | Self::CpBpToAl { .. } | Self::CpAlToPSp { .. } | Self::CpAlToPBp { .. } => 8,
             _ => 2,
         }
     }
@@ -1059,10 +1059,10 @@ enum Arith {
 impl Arith {
     fn floats(self, a: f32, b: f32) -> f32 {
         match self {
-            Arith::Add => a + b,
-            Arith::Sub => a - b,
-            Arith::Mul => a * b,
-            Arith::Div => a / b,
+            Self::Add => a + b,
+            Self::Sub => a - b,
+            Self::Mul => a * b,
+            Self::Div => a / b,
         }
     }
 }

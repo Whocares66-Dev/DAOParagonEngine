@@ -468,8 +468,8 @@ impl Options {
     /// (`ApplyAudioOptions` 0x005DDA30, called at 0x005DE283); the video options reach the renderer through
     /// `ApplyChangedOptions` (0x005E1370) at OK, against this copy, so a renderer that reads them each frame reads them
     /// here.
-    pub fn saved(&self) -> Options {
-        Options {
+    pub fn saved(&self) -> Self {
+        Self {
             values: self.kept.clone(),
             ..self.clone()
         }

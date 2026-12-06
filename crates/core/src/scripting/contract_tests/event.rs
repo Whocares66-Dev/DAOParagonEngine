@@ -153,36 +153,36 @@ enum List {
 impl List {
     fn get(self) -> u16 {
         match self {
-            List::Ints => GET_EVENT_INTEGER,
-            List::Floats => GET_EVENT_FLOAT,
-            List::Objects => GET_EVENT_OBJECT,
-            List::Strings => GET_EVENT_STRING,
+            Self::Ints => GET_EVENT_INTEGER,
+            Self::Floats => GET_EVENT_FLOAT,
+            Self::Objects => GET_EVENT_OBJECT,
+            Self::Strings => GET_EVENT_STRING,
         }
     }
     fn set(self) -> u16 {
         match self {
-            List::Ints => SET_EVENT_INTEGER,
-            List::Floats => SET_EVENT_FLOAT,
-            List::Objects => SET_EVENT_OBJECT,
-            List::Strings => SET_EVENT_STRING,
+            Self::Ints => SET_EVENT_INTEGER,
+            Self::Floats => SET_EVENT_FLOAT,
+            Self::Objects => SET_EVENT_OBJECT,
+            Self::Strings => SET_EVENT_STRING,
         }
     }
     /// The cell of the list's type holding `n` (a string's text is n's digits).
     fn cell(self, n: i32) -> Value {
         match self {
-            List::Ints => I(n),
-            List::Floats => F(n as f32),
-            List::Objects => O(n as u32),
-            List::Strings => st(&n.to_string()),
+            Self::Ints => I(n),
+            Self::Floats => F(n as f32),
+            Self::Objects => O(n as u32),
+            Self::Strings => st(&n.to_string()),
         }
     }
     /// The list's value where an index has none.
     fn default(self) -> Value {
         match self {
-            List::Ints => I(0),
-            List::Floats => F(0.0),
-            List::Objects => O(OBJECT_INVALID),
-            List::Strings => st(""),
+            Self::Ints => I(0),
+            Self::Floats => F(0.0),
+            Self::Objects => O(OBJECT_INVALID),
+            Self::Strings => st(""),
         }
     }
     /// An event of type 5 holding `items` in this list, and 9 in each other list.
@@ -193,29 +193,29 @@ impl List {
         e.data.set_objects(vec![9]);
         e.data.set_strings(vec!["9".into()]);
         match self {
-            List::Ints => e.data.set_ints(items.to_vec()),
-            List::Floats => e.data.set_floats(items.iter().map(|&n| n as f32).collect()),
-            List::Objects => e.data.set_objects(items.iter().map(|&n| n as u32).collect()),
-            List::Strings => e.data.set_strings(items.iter().map(i32::to_string).collect()),
+            Self::Ints => e.data.set_ints(items.to_vec()),
+            Self::Floats => e.data.set_floats(items.iter().map(|&n| n as f32).collect()),
+            Self::Objects => e.data.set_objects(items.iter().map(|&n| n as u32).collect()),
+            Self::Strings => e.data.set_strings(items.iter().map(i32::to_string).collect()),
         }
         e
     }
     /// The length of this list in `e`.
     fn len(self, e: &EventData) -> usize {
         match self {
-            List::Ints => e.data.ints().len(),
-            List::Floats => e.data.floats().len(),
-            List::Objects => e.data.objects().len(),
-            List::Strings => e.data.strings().len(),
+            Self::Ints => e.data.ints().len(),
+            Self::Floats => e.data.floats().len(),
+            Self::Objects => e.data.objects().len(),
+            Self::Strings => e.data.strings().len(),
         }
     }
     /// `e` with this list emptied.
     fn without(self, mut e: EventData) -> EventData {
         match self {
-            List::Ints => e.data.set_ints(Vec::new()),
-            List::Floats => e.data.set_floats(Vec::new()),
-            List::Objects => e.data.set_objects(Vec::new()),
-            List::Strings => e.data.set_strings(Vec::new()),
+            Self::Ints => e.data.set_ints(Vec::new()),
+            Self::Floats => e.data.set_floats(Vec::new()),
+            Self::Objects => e.data.set_objects(Vec::new()),
+            Self::Strings => e.data.set_strings(Vec::new()),
         }
         e
     }
@@ -473,12 +473,12 @@ enum Cell {
 impl Cell {
     fn value(self, e: &Value, c: u32) -> Value {
         match self {
-            Cell::E => e.clone(),
-            Cell::C => O(c),
-            Cell::In(n) => I(n),
-            Cell::Fl(f) => F(f),
-            Cell::Str => st("rec"),
-            Cell::Res => res("rec"),
+            Self::E => e.clone(),
+            Self::C => O(c),
+            Self::In(n) => I(n),
+            Self::Fl(f) => F(f),
+            Self::Str => st("rec"),
+            Self::Res => res("rec"),
         }
     }
 }

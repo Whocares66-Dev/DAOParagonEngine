@@ -366,7 +366,7 @@ pub(crate) mod tests {
 
     impl Safe {
         fn new(safe: bool) -> Self {
-            Safe {
+            Self {
                 safe,
                 asked: std::sync::Mutex::new(Vec::new()),
             }

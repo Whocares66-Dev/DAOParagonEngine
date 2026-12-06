@@ -514,7 +514,7 @@ impl AreaScript {
             action(PRINT_STRING, 2),
             Op::Retn,
         ];
-        AreaScript(Arc::new(Script::assemble(AREA_SCRIPT, ops)))
+        Self(Arc::new(Script::assemble(AREA_SCRIPT, ops)))
     }
 }
 

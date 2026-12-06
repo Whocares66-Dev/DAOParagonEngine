@@ -47,7 +47,7 @@ pub fn stage_size(movie: &[u8]) -> Option<(u32, u32)> {
 
 impl Image {
     /// The picture scaled to `width` by `height` (bilinear).
-    pub fn scaled(&self, width: u32, height: u32) -> Image {
+    pub fn scaled(&self, width: u32, height: u32) -> Self {
         let mut rgba = Vec::with_capacity((width * height * 4) as usize);
         let (sw, sh) = (self.width.max(1) as f32, self.height.max(1) as f32);
         let at = |x: u32, y: u32, c: usize| {
@@ -66,7 +66,7 @@ impl Image {
                 }
             }
         }
-        Image { width, height, rgba }
+        Self { width, height, rgba }
     }
 
     /// The picture as a PNG (8-bit RGBA), for a player that loads pictures by their bytes (`img://`).

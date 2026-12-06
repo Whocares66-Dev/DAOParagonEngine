@@ -715,7 +715,7 @@ mod tests {
 
     impl Table {
         fn new(cells: &[(i32, &'static str, &'static str)]) -> Self {
-            Table {
+            Self {
                 cells: cells.to_vec(),
                 asked: RefCell::new(Vec::new()),
             }

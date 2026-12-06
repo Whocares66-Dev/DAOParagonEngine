@@ -47,26 +47,26 @@ impl ObjectType {
     /// nothing for the party, a world map and a pin (the script commands GetLocalCommand, SetLocalPlayer and
     /// GetCurrentEvent give those no table and no event).
     pub fn has_script_state(self) -> bool {
-        !matches!(self, ObjectType::Party | ObjectType::Map | ObjectType::MapPatch)
+        !matches!(self, Self::Party | Self::Map | Self::MapPatch)
     }
 
     /// Its `OBJECT_TYPE_*` value (script.ldf).
     pub fn bit(self) -> i32 {
         match self {
-            ObjectType::Module => 4,
-            ObjectType::Area => 8,
-            ObjectType::Store => 16,
-            ObjectType::Creature => 32,
-            ObjectType::Item => 64,
-            ObjectType::Trigger => 128,
-            ObjectType::Placeable => 512,
-            ObjectType::Waypoint => 4096,
-            ObjectType::Sound => 16384,
-            ObjectType::Party => 32768,
-            ObjectType::Projectile => 256,
-            ObjectType::AreaOfEffect => 2048,
-            ObjectType::MapPatch => 65536,
-            ObjectType::Map => 262144,
+            Self::Module => 4,
+            Self::Area => 8,
+            Self::Store => 16,
+            Self::Creature => 32,
+            Self::Item => 64,
+            Self::Trigger => 128,
+            Self::Placeable => 512,
+            Self::Waypoint => 4096,
+            Self::Sound => 16384,
+            Self::Party => 32768,
+            Self::Projectile => 256,
+            Self::AreaOfEffect => 2048,
+            Self::MapPatch => 65536,
+            Self::Map => 262144,
         }
     }
 
@@ -86,7 +86,7 @@ impl ObjectType {
     pub fn is_object(self) -> bool {
         !matches!(
             self,
-            ObjectType::Module | ObjectType::Area | ObjectType::Party | ObjectType::Map | ObjectType::MapPatch
+            Self::Module | Self::Area | Self::Party | Self::Map | Self::MapPatch
         )
     }
 }

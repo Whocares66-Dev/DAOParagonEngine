@@ -53,7 +53,7 @@ const BAND_MARGIN: f32 = 0.05;
 
 impl Line {
     fn new() -> Self {
-        Line {
+        Self {
             x: 0.0,
             slots: PathSlots::new(Vec::new()),
             reached: Vec::new(),
@@ -140,7 +140,7 @@ struct Script {
 
 impl Script {
     fn new(at: f32) -> Self {
-        Script {
+        Self {
             at: x(at),
             slots: PathSlots::new(vec![1.0]),
             walk_answers: Vec::new(),

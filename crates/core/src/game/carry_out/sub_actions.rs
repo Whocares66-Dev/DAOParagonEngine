@@ -461,7 +461,7 @@ impl Entry {
 
     /// The step a save's record holds (`CurrentActionQueue::Read` 0x00747100), its byte and time as saved.
     fn read(command: &CommandData, record: &Subaction) -> Option<Self> {
-        Some(Entry {
+        Some(Self {
             action: SubAction::read(command, record)?,
             uninterruptible: record.flag,
             spent_ms: record.elapsed_ms,

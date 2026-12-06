@@ -44,7 +44,7 @@ pub struct Cooldown {
 
 impl Default for PlotActions {
     fn default() -> Self {
-        PlotActions {
+        Self {
             set: 0,
             enabled: true,
             states: HashMap::new(),

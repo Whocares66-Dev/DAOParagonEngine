@@ -54,21 +54,21 @@ impl Phase {
     /// The animation row of the phase's clip (the table at 0x00B23D94).
     pub fn animation(self) -> Option<i32> {
         match self {
-            Phase::Cast => Some(VFXCAST),
-            Phase::Impact => Some(VFXIMPACT),
-            Phase::Duration => Some(VFXDURATION),
-            Phase::Cessation => Some(VFXCESSATION),
-            Phase::Unstarted | Phase::Done => None,
+            Self::Cast => Some(VFXCAST),
+            Self::Impact => Some(VFXIMPACT),
+            Self::Duration => Some(VFXDURATION),
+            Self::Cessation => Some(VFXCESSATION),
+            Self::Unstarted | Self::Done => None,
         }
     }
 
     /// The row's sound a phase plays as it is entered (`CCVisualEffect::PlayPhaseSound` 0x007EA220): none for the cast.
     pub fn sound(self) -> Option<PhaseSound> {
         match self {
-            Phase::Impact => Some(PhaseSound::Impact),
-            Phase::Duration => Some(PhaseSound::Duration),
-            Phase::Cessation => Some(PhaseSound::Cessation),
-            Phase::Cast | Phase::Unstarted | Phase::Done => None,
+            Self::Impact => Some(PhaseSound::Impact),
+            Self::Duration => Some(PhaseSound::Duration),
+            Self::Cessation => Some(PhaseSound::Cessation),
+            Self::Cast | Self::Unstarted | Self::Done => None,
         }
     }
 }
@@ -98,7 +98,7 @@ pub enum PhaseSound {
 impl PhaseSound {
     /// Whether the sound is the effect's own instance that follows it and is stopped with the phase.
     pub fn follows_the_effect(self) -> bool {
-        self == PhaseSound::Duration
+        self == Self::Duration
     }
 }
 

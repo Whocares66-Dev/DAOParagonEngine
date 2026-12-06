@@ -116,7 +116,7 @@ impl Controller {
         let least = f64::from(radius) + TENTH;
         let cylinder = f64::from(height) - (f64::from(s) + f64::from(s)) - CYLINDER_TRIM;
         let cylinder = (if cylinder < least { least } else { cylinder }) as f32;
-        Controller {
+        Self {
             radius,
             height: cylinder,
             above: (f64::from(s) + f64::from(cylinder) * 0.5 + TENTH) as f32,
@@ -126,8 +126,8 @@ impl Controller {
     /// Whether this controller at `feet` and another at theirs share a point: two vertical capsules, the distance
     /// between their segments within the radii's sum. Standalone reference for hosts without physics; Paragon supplies
     /// PhysX through `Data::controllers_overlap`.
-    pub fn overlaps(&self, feet: Vec3, other: &Controller, other_feet: Vec3) -> bool {
-        let span = |c: &Controller, f: Vec3| {
+    pub fn overlaps(&self, feet: Vec3, other: &Self, other_feet: Vec3) -> bool {
+        let span = |c: &Self, f: Vec3| {
             let mid = f.z + c.above;
             (mid - c.height * 0.5, mid + c.height * 0.5)
         };
@@ -1167,7 +1167,7 @@ mod tests {
     }
     impl Walled {
         fn new(blocked_over: f32) -> Self {
-            Walled {
+            Self {
                 blocked_over: std::sync::Mutex::new(blocked_over),
             }
         }

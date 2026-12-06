@@ -45,20 +45,20 @@ pub enum Cell {
 
 impl Cell {
     pub fn number(&self) -> Option<f64> {
-        if let Cell::Number(n) = self { Some(*n) } else { None }
+        if let Self::Number(n) = self { Some(*n) } else { None }
     }
 
     pub fn text(&self) -> Option<&str> {
-        if let Cell::Text(t) = self { Some(t) } else { None }
+        if let Self::Text(t) = self { Some(t) } else { None }
     }
 }
 
 impl From<gda::Cell> for Cell {
     fn from(cell: gda::Cell) -> Self {
         match cell {
-            gda::Cell::Int(n) => Cell::Number(n as f64),
-            gda::Cell::Float(f) => Cell::Number(f),
-            gda::Cell::Text(t) => Cell::Text(t),
+            gda::Cell::Int(n) => Self::Number(n as f64),
+            gda::Cell::Float(f) => Self::Number(f),
+            gda::Cell::Text(t) => Self::Text(t),
         }
     }
 }

@@ -65,7 +65,7 @@ pub(crate) enum Param {
 impl Param {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Param::F(n) | Param::V(n) => n,
+            Self::F(n) | Self::V(n) => n,
         }
     }
 }

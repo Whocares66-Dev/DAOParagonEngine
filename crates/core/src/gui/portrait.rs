@@ -472,7 +472,7 @@ pub struct Pose {
 
 impl Pose {
     /// The shipped portraits table's Default row, which stands in for a value the table has no cell for.
-    pub const DEFAULT: Pose = Pose {
+    pub const DEFAULT: Self = Self {
         pitch: -7.5,
         rotation: 23.5,
         distance: 0.675,
@@ -502,7 +502,7 @@ impl Pose {
         tag: &str,
         (appearance, original): (i32, i32),
         record: Option<(f32, f32, f32, f32, f32)>,
-    ) -> Pose {
+    ) -> Self {
         let renderer = renderer_row(row_count, |i| text(i, "Tag"), tag);
         let forced = camera_forced(tag, renderer, appearance, original);
         let camera = camera_row(
@@ -512,7 +512,7 @@ impl Pose {
             |i| number(i, "Appearance").map(|a| a as i32),
             appearance,
         );
-        let d = Pose::DEFAULT;
+        let d = Self::DEFAULT;
         // The values Render passes PlaceCamera: the record's camera for the hero and the paper creature, X given the other way
         // (the record's H times -1.0, the double at 0x00AF0E48), and the unset marker for the rest.
         let passed = if framed_by_record(tag) {
@@ -539,7 +539,7 @@ impl Pose {
         };
         let hero = tag == TAG_PLAYER;
         let renderer_value = |column: &str, fallback: f32| number(renderer, column).unwrap_or(fallback);
-        Pose {
+        Self {
             pitch: value(passed.0, "CameraPitch", d.pitch),
             rotation: value(passed.1, "CameraRotation", d.rotation),
             distance: value(passed.2, "CameraDistance", d.distance),

@@ -99,17 +99,17 @@ pub(super) enum EngineType {
 
 impl EngineType {
     /// The engine's own handling of an effect type, none for a type that is the scripts'.
-    pub(super) fn of(effect_type: i32) -> Option<EngineType> {
+    pub(super) fn of(effect_type: i32) -> Option<Self> {
         match effect_type {
-            1 => Some(EngineType::Nothing),
-            shimmer::TYPE_INTERACTIVE_MARKER => Some(EngineType::Marker),
-            super::TYPE_VISUAL_EFFECT => Some(EngineType::Visual),
-            super::TYPE_AOE => Some(EngineType::AreaOfEffect),
-            TYPE_CAMERA_SHAKE => Some(EngineType::CameraShake),
-            super::TYPE_DEATH => Some(EngineType::Death),
-            super::animation::TYPE_PARALYZE => Some(EngineType::Paralysis),
+            1 => Some(Self::Nothing),
+            shimmer::TYPE_INTERACTIVE_MARKER => Some(Self::Marker),
+            super::TYPE_VISUAL_EFFECT => Some(Self::Visual),
+            super::TYPE_AOE => Some(Self::AreaOfEffect),
+            TYPE_CAMERA_SHAKE => Some(Self::CameraShake),
+            super::TYPE_DEATH => Some(Self::Death),
+            super::animation::TYPE_PARALYZE => Some(Self::Paralysis),
             totals::TYPE_MOVEMENT_RATE | totals::TYPE_ALPHA | totals::TYPE_MOVEMENT_RATE_DEBUFF => {
-                Some(EngineType::Total)
+                Some(Self::Total)
             }
             _ => None,
         }

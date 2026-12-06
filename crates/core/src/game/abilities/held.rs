@@ -42,9 +42,9 @@ pub enum AbilityType {
 impl AbilityType {
     /// The four lists in the order the stats walk them (`ReapplyPassivesForCondition` 0x0071B970, `SaveToStruct`
     /// 0x0071BA40).
-    pub const ALL: [AbilityType; 4] = [Self::Talent, Self::Spell, Self::Skill, Self::Item];
+    pub const ALL: [Self; 4] = [Self::Talent, Self::Spell, Self::Skill, Self::Item];
     /// The three a save writes and the tactics list, in that order: every type but the items'.
-    pub(crate) const NOT_ITEMS: [AbilityType; 3] = [Self::Talent, Self::Spell, Self::Skill];
+    pub(crate) const NOT_ITEMS: [Self; 3] = [Self::Talent, Self::Spell, Self::Skill];
 
     /// The list a type number picks (`GetAbilityVector` 0x007199D0): 1 to 4 their own, any other number the talents'.
     /// Type 0 is no type: `AddAbility` gives nothing for it (0x0071EB07), and `None` says so.

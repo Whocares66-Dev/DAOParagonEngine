@@ -58,7 +58,7 @@ impl Clock {
     /// The clock of a cut loaded (`CutscenePlayer::Load` 0x007E1910): the last frame is the frames a second times the
     /// run time, truncated (`_ftol2_sse` at 0x007E1B27).
     pub fn new(fps: f32, run_time: f32) -> Self {
-        Clock {
+        Self {
             acc: 0.0,
             t: 0.0,
             ended: false,

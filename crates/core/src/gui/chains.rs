@@ -435,7 +435,7 @@ mod tests {
 
     impl Chains {
         fn plain(rows: &[(i32, i32)]) -> Self {
-            Chains {
+            Self {
                 rows: rows
                     .iter()
                     .map(|&(id, prereq)| (id, prereq, PLAIN, ALL_MODES))

@@ -23,7 +23,7 @@ impl IngredientView {
     /// them.
     fn ingredient(tag: &str, need: i32, read_display: impl FnOnce(&str) -> Option<(String, String)>) -> Self {
         let (name, icon) = read_display(&crate::world::pool::pool_key(tag)).unwrap_or_default();
-        IngredientView {
+        Self {
             tag: tag.to_owned(),
             name,
             icon,

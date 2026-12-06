@@ -328,7 +328,7 @@ impl Tree {
     /// ([`Tree::hero_selected`]), then the saves are listed again (`RefreshSaves` 0x006D1160, called at 0x006D1838 whatever
     /// the index), `refresh_saves` being the caller's listing from the install. The hero list is not made again (no
     /// `RefreshHeroes` 0x006CFB60) and the mode is not touched. The message is handled (`MOV AL, 1` at 0x006D183E).
-    pub fn handle_message_select_hero_message(&mut self, message: &str, refresh_saves: impl FnOnce(&mut Tree)) -> bool {
+    pub fn handle_message_select_hero_message(&mut self, message: &str, refresh_saves: impl FnOnce(&mut Self)) -> bool {
         self.hero_selected(message);
         refresh_saves(self);
         true

@@ -204,7 +204,7 @@ impl World {
     /// machine is installed.
     fn with_script_machine<T>(
         &mut self,
-        run: impl for<'a> FnOnce(&'a mut World, Option<&'a mut (dyn Scripts + 'a)>, Option<&'a (dyn Data + 'a)>) -> T,
+        run: impl for<'a> FnOnce(&'a mut Self, Option<&'a mut (dyn Scripts + 'a)>, Option<&'a (dyn Data + 'a)>) -> T,
     ) -> T {
         let Some(host) = self.script_host.clone() else {
             return run(self, None, None);

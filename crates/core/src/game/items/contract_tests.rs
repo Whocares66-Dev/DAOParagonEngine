@@ -249,7 +249,7 @@ pub(crate) struct Tables {
 
 impl Tables {
     pub(crate) fn new() -> Self {
-        let mut t = Tables::default();
+        let mut t = Self::default();
         let mut int = |table, column: &str, row, v| _ = t.ints.insert((table, column.to_ascii_lowercase(), row), v);
         // bitm_base: EquippableSlots, Type, StackSize, Ammo.
         for (base, slots, kind, stack, ammo) in [
@@ -702,7 +702,7 @@ impl Bench {
             data.items.insert(resref.into(), template(base, 1, resref));
         }
         data.ints.insert((1, "abilitytype".into(), POTION_ABILITY), 4);
-        Bench::over(w, area, data)
+        Self::over(w, area, data)
     }
 }
 
@@ -716,7 +716,7 @@ impl<T: Data> Bench<T> {
         let mut scripts = Named::default();
         scripts.add("rec", recorder_ops());
         scripts.add("genev_tutorial", tutorial_ops(w.module()));
-        Bench {
+        Self {
             w,
             area,
             data,
@@ -727,7 +727,7 @@ impl<T: Data> Bench<T> {
 
     /// A rule run with the bench's tables and scripts, as a script command runs it: its answer.
     pub(crate) fn with<R>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> R) -> R {
-        let Bench {
+        let Self {
             w, data, scripts, log, ..
         } = self;
         rule_over(w, Some(data), scripts, log, body)
@@ -735,7 +735,7 @@ impl<T: Data> Bench<T> {
 
     /// [`Bench::with`], and what the scripts printed inside this call alone (the log left as it was).
     pub(crate) fn with_printed<R>(&mut self, body: impl FnOnce(&mut Functions<'_>) -> R) -> (R, Vec<String>) {
-        let Bench { w, data, scripts, .. } = self;
+        let Self { w, data, scripts, .. } = self;
         let mut printed = Vec::new();
         let answer = rule_over(w, Some(data), scripts, &mut printed, body);
         (answer, printed)
@@ -773,7 +773,7 @@ impl<T: Data> Bench<T> {
         command: u16,
         pops: u8,
     ) -> (Result<(), String>, Vec<Value>) {
-        let Bench {
+        let Self {
             w, data, scripts, log, ..
         } = self;
         command_over(w, Some(data), scripts, log, cells, caller, command, pops)

@@ -37,18 +37,18 @@ impl RoomSeen {
     /// The state as a placeable keeps it (+0x6E4).
     pub fn number(self) -> i32 {
         match self {
-            RoomSeen::NeverSeen => 0,
-            RoomSeen::InView => 1,
-            RoomSeen::SeenBefore => 2,
+            Self::NeverSeen => 0,
+            Self::InView => 1,
+            Self::SeenBefore => 2,
         }
     }
 
     /// The state a placeable's number names; never seen for any other.
-    pub fn of_number(n: i32) -> RoomSeen {
+    pub fn of_number(n: i32) -> Self {
         match n {
-            1 => RoomSeen::InView,
-            2 => RoomSeen::SeenBefore,
-            _ => RoomSeen::NeverSeen,
+            1 => Self::InView,
+            2 => Self::SeenBefore,
+            _ => Self::NeverSeen,
         }
     }
 }
@@ -335,7 +335,7 @@ impl RoomMasks {
 
     /// The layout chunk's masks, or a room's as `rooms` holds them ([`build_room_masks`]); none for a room the layout
     /// does not hold.
-    pub fn of(rooms: &HashMap<i32, RoomMasks>, room: i32) -> Self {
+    pub fn of(rooms: &HashMap<i32, Self>, room: i32) -> Self {
         if room == LAYOUT_CHUNK {
             Self::ALL
         } else {
@@ -601,7 +601,7 @@ pub struct AreaRooms {
 impl Default for AreaRooms {
     /// An area as it is made: nothing seen, the rooms to be worked out (0x0068934A).
     fn default() -> Self {
-        AreaRooms {
+        Self {
             ever_seen: Vec::new(),
             party_rooms: Vec::new(),
             changed: true,

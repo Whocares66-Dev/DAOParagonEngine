@@ -148,11 +148,11 @@ impl Lcg {
 
 impl SpawnDraws for Lcg {
     fn signed_unit(&mut self) -> f32 {
-        Lcg::signed_unit(self)
+        Self::signed_unit(self)
     }
 
     fn unit(&mut self) -> f32 {
-        Lcg::unit(self)
+        Self::unit(self)
     }
 }
 

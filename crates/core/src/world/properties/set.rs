@@ -43,23 +43,23 @@ pub(crate) const HEROIC_FIRST: i32 = 1000;
 impl List {
     pub(crate) fn first_id(self) -> i32 {
         match self {
-            List::Own => 0,
-            List::Heroic => HEROIC_FIRST,
-            List::Party => PARTY_FIRST,
+            Self::Own => 0,
+            Self::Heroic => HEROIC_FIRST,
+            Self::Party => PARTY_FIRST,
         }
     }
 
     pub(crate) fn holds_id(self, id: i32) -> bool {
-        List::of(id).is_some_and(|(list, _)| list == self)
+        Self::of(id).is_some_and(|(list, _)| list == self)
     }
 
     /// The list an id goes to and its index there; none for a negative id (the routing compares the index unsigned
     /// against the list's size, so it is past every list).
-    pub(crate) fn of(id: i32) -> Option<(List, usize)> {
+    pub(crate) fn of(id: i32) -> Option<(Self, usize)> {
         let list = match id {
-            0..HEROIC_FIRST => List::Own,
-            HEROIC_FIRST..PARTY_FIRST => List::Heroic,
-            PARTY_FIRST.. => List::Party,
+            0..HEROIC_FIRST => Self::Own,
+            HEROIC_FIRST..PARTY_FIRST => Self::Heroic,
+            PARTY_FIRST.. => Self::Party,
             _ => return None,
         };
         Some((list, (id - list.first_id()) as usize))
@@ -100,7 +100,7 @@ impl std::fmt::Debug for CreatureProperties {
 impl CreatureProperties {
     /// The properties of a creature made with these definitions.
     pub(crate) fn new(definitions: Arc<Definitions>) -> Self {
-        CreatureProperties {
+        Self {
             definitions,
             own: Vec::new(),
             heroic: Vec::new(),
@@ -109,7 +109,7 @@ impl CreatureProperties {
 
     /// A set holding these own properties, for making the prototypes.
     pub(super) fn over(own: Vec<Option<Property>>) -> Self {
-        CreatureProperties {
+        Self {
             definitions: Arc::new(Definitions::none()),
             own,
             heroic: Vec::new(),

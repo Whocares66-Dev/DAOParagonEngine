@@ -249,7 +249,7 @@ impl Batch {
     }
 
     /// Another frame's lists after these: what was queued while the movie could not take it is kept (0x0063E5DB).
-    pub fn append(&mut self, mut other: Batch) {
+    pub fn append(&mut self, mut other: Self) {
         macro_rules! all {
             ($($f:ident),*) => { $(self.$f.append(&mut other.$f);)* };
         }

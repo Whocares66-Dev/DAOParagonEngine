@@ -41,21 +41,21 @@ impl Cell {
     /// type-0 effect, an empty object array.
     fn value(self) -> Value {
         match self {
-            Cell::Int => Value::Int(0),
-            Cell::Float => Value::Float(0.0),
-            Cell::Str => st(""),
-            Cell::Object => Value::Object(OBJECT_INVALID),
-            Cell::Resource => res(""),
-            Cell::Location => crate::test_support::location_cell(),
-            Cell::Effect => crate::test_support::effect_cell(),
-            Cell::Objects => crate::test_support::objects_cell(),
+            Self::Int => Value::Int(0),
+            Self::Float => Value::Float(0.0),
+            Self::Str => st(""),
+            Self::Object => Value::Object(OBJECT_INVALID),
+            Self::Resource => res(""),
+            Self::Location => crate::test_support::location_cell(),
+            Self::Effect => crate::test_support::effect_cell(),
+            Self::Objects => crate::test_support::objects_cell(),
         }
     }
 
     /// A cell of another type than this one.
     fn other(self) -> Value {
         match self {
-            Cell::Int => Value::Float(0.0),
+            Self::Int => Value::Float(0.0),
             _ => Value::Int(0),
         }
     }

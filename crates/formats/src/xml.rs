@@ -38,12 +38,12 @@ impl Element {
     }
 
     /// `FirstChildElement(name)`: the first child element of that name (matched exactly).
-    pub fn first_child_element<'a>(&'a self, name: &str) -> Option<&'a Element> {
+    pub fn first_child_element<'a>(&'a self, name: &str) -> Option<&'a Self> {
         self.child_elements(name).next()
     }
 
     /// The child elements of that name, in order (`FirstChildElement` then `NextSiblingElement` with the name).
-    pub fn child_elements<'a, 'n>(&'a self, name: &'n str) -> impl Iterator<Item = &'a Element> + use<'a, 'n> {
+    pub fn child_elements<'a, 'n>(&'a self, name: &'n str) -> impl Iterator<Item = &'a Self> + use<'a, 'n> {
         self.children.iter().filter_map(move |c| match c {
             Node::Element(e) if e.name == name => Some(e),
             _ => None,

@@ -57,13 +57,13 @@ pub struct Subtitle {
 impl Subtitle {
     /// `SetSubtitle`: the line's text, with whether its voice plays.
     pub fn set(&mut self, line: Option<u32>, voiced: bool) {
-        *self = Subtitle { line, voiced };
+        *self = Self { line, voiced };
     }
 
     /// `ClearSubtitle`: emptied where `line` is none or is the line shown, so a line's voice ending clears only its own.
     pub fn clear(&mut self, line: Option<u32>) {
         if line.is_none() || line == self.line {
-            *self = Subtitle::default();
+            *self = Self::default();
         }
     }
 

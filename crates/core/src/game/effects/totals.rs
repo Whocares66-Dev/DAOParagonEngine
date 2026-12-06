@@ -55,11 +55,11 @@ pub(super) enum Total {
 
 impl Total {
     /// The total an effect of this type has a share in, if any.
-    pub(super) fn of(effect_type: i32) -> Option<Total> {
+    pub(super) fn of(effect_type: i32) -> Option<Self> {
         match effect_type {
-            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => Some(Total::MovementRate),
-            TYPE_ALPHA => Some(Total::Fade),
-            TYPE_UPKEEP => Some(Total::UpkeepCost),
+            TYPE_MOVEMENT_RATE | TYPE_MOVEMENT_RATE_DEBUFF => Some(Self::MovementRate),
+            TYPE_ALPHA => Some(Self::Fade),
+            TYPE_UPKEEP => Some(Self::UpkeepCost),
             _ => None,
         }
     }

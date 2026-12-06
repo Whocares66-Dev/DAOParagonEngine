@@ -182,7 +182,7 @@ impl ClipSet {
             && world.get::<Drawings>(holder).is_some_and(|drawings| {
                 drawings
                     .iter()
-                    .any(|d| d != drawing && world.get::<ClipSet>(d).is_some())
+                    .any(|d| d != drawing && world.get::<Self>(d).is_some())
             });
         if !drawn_on {
             world.commands().entity(holder).try_remove::<PlayingRows>();

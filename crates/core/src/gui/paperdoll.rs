@@ -438,7 +438,7 @@ impl Paperdoll {
             let count = *index;
             *index = count.wrapping_add(1);
             CharGenScreenshot {
-                doll: Box::new(Paperdoll::new(rand)),
+                doll: Box::new(Self::new(rand)),
                 target: format!("{CHAR_GEN_SCREENSHOT_NAME}{count}"),
                 draw_once: false,
             }

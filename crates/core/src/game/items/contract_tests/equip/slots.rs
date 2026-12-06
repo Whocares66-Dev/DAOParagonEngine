@@ -546,12 +546,12 @@ enum Move {
 
 impl Move {
     fn by_hero(&self) -> bool {
-        !matches!(self, Move::OutsiderEquipMain | Move::OutsiderUnequipWorn)
+        !matches!(self, Self::OutsiderEquipMain | Self::OutsiderUnequipWorn)
     }
 
     fn event(&self) -> i32 {
         match self {
-            Move::EquipMain | Move::OutsiderEquipMain => TRAINING_EQUIP,
+            Self::EquipMain | Self::OutsiderEquipMain => TRAINING_EQUIP,
             _ => TRAINING_UNEQUIP,
         }
     }

@@ -625,7 +625,7 @@ impl AreaOfEffectApplied {
     pub(crate) fn refuses(self) -> bool {
         matches!(
             self,
-            AreaOfEffectApplied::NoArea(Notify::Told) | AreaOfEffectApplied::NoHolder
+            Self::NoArea(Notify::Told) | Self::NoHolder
         )
     }
 }

@@ -54,17 +54,17 @@ impl Reply {
     /// The reply from the exe's vector entry.
     pub fn of(index: u32) -> Self {
         if index == NO_REPLY {
-            Reply::Continue
+            Self::Continue
         } else {
-            Reply::Line(index)
+            Self::Line(index)
         }
     }
 
     /// The reply line, none for the continue.
     pub fn line(self) -> Option<u32> {
         match self {
-            Reply::Line(i) => Some(i),
-            Reply::Continue => None,
+            Self::Line(i) => Some(i),
+            Self::Continue => None,
         }
     }
 }
@@ -120,7 +120,7 @@ impl Screen {
     /// `ResetConversationState` (0x0068F420): no line shown, no reply, the timer 0, no reply queued.
     fn reset(&mut self) {
         let (forced, cancel_fade, entry_acts) = (self.forced, self.cancel_fade, std::mem::take(&mut self.entry_acts));
-        *self = Screen {
+        *self = Self {
             forced,
             cancel_fade,
             entry_acts,

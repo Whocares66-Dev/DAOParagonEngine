@@ -475,7 +475,7 @@ struct Rays {
 
 impl Rays {
     fn new(clear: bool) -> Self {
-        Rays {
+        Self {
             clear,
             cast: Default::default(),
         }

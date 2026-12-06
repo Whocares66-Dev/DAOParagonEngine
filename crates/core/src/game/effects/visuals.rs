@@ -71,7 +71,7 @@ pub enum Visual {
 impl Visual {
     /// Whether the effect has a visual (the handle is not -1).
     pub fn is_made(self) -> bool {
-        self != Visual::None
+        self != Self::None
     }
 }
 
@@ -207,8 +207,8 @@ struct HolderNow {
 }
 
 impl HolderNow {
-    fn of(world: &World, holder: u32) -> HolderNow {
-        HolderNow {
+    fn of(world: &World, holder: u32) -> Self {
+        Self {
             dead: world.effects(holder).is_some_and(|o| has_top_death_effect(o, false)),
             model_level: world.get_model_lod_level(holder),
         }

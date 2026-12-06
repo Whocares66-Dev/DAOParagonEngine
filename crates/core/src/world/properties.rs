@@ -58,10 +58,10 @@ impl PropertyValue {
     /// The value a script's number names; none outside 1 to 4.
     pub fn from_script(number: i32) -> Option<Self> {
         match number {
-            1 => Some(PropertyValue::Total),
-            2 => Some(PropertyValue::Base),
-            3 => Some(PropertyValue::Current),
-            4 => Some(PropertyValue::Modifier),
+            1 => Some(Self::Total),
+            2 => Some(Self::Base),
+            3 => Some(Self::Current),
+            4 => Some(Self::Modifier),
             _ => None,
         }
     }
@@ -69,10 +69,10 @@ impl PropertyValue {
     /// The number a script names it by.
     pub fn number(self) -> i32 {
         match self {
-            PropertyValue::Total => 1,
-            PropertyValue::Base => 2,
-            PropertyValue::Current => 3,
-            PropertyValue::Modifier => 4,
+            Self::Total => 1,
+            Self::Base => 2,
+            Self::Current => 3,
+            Self::Modifier => 4,
         }
     }
 }

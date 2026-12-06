@@ -390,7 +390,7 @@ struct Ground {
 
 impl Ground {
     fn answering(safe: Option<Vec3>) -> Self {
-        Ground {
+        Self {
             safe,
             radius: std::cell::Cell::new(None),
         }

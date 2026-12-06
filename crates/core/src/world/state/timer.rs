@@ -403,7 +403,7 @@ impl WorldClock {
 
     /// The frame clock of `gone`, the clock of the world this one replaces, where the host has given this one none: the
     /// clock is the application's, not the module's.
-    pub(crate) fn keep_frame_clock(&mut self, gone: &WorldClock) {
+    pub(crate) fn keep_frame_clock(&mut self, gone: &Self) {
         if self.frame_clock.is_none() {
             self.frame_clock = gone.frame_clock;
         }
@@ -414,7 +414,7 @@ impl WorldClock {
     /// reads on from where it stood. This clock takes `gone`'s time (`now`, and how far it is behind the host's clock)
     /// and its reading, set at that time as `SetWorldTime` (0x00A35A80) sets it, frozen or not as this clock's own stop
     /// says.
-    pub(crate) fn keep_world_timer(&mut self, gone: &WorldClock) {
+    pub(crate) fn keep_world_timer(&mut self, gone: &Self) {
         self.now = gone.now;
         self.held_for = gone.held_for;
         let (day, ms) = gone.world_timer();

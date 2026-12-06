@@ -725,7 +725,7 @@ pub enum Shapes {
 impl Shapes {
     /// Whether the placeable's shapes are in the scene: all but an inactive placeable's.
     pub fn in_scene(self) -> bool {
-        self != Shapes::Off
+        self != Self::Off
     }
 
     /// The groups mask written over every shape of the placeable, its trigger twins included
@@ -734,9 +734,9 @@ impl Shapes {
     /// [`DOOR_OPEN_MASK`]; none where nothing was written and each shape keeps its own.
     pub fn written_mask(self, object_mask: impl FnOnce() -> u32) -> Option<u32> {
         match self {
-            Shapes::Door { blocks } => Some(set_collision_blocking(blocks, if blocks { object_mask() } else { 0 })),
-            Shapes::Dead => Some(set_collision_blocking(false, 0)),
-            Shapes::Off | Shapes::Own => None,
+            Self::Door { blocks } => Some(set_collision_blocking(blocks, if blocks { object_mask() } else { 0 })),
+            Self::Dead => Some(set_collision_blocking(false, 0)),
+            Self::Off | Self::Own => None,
         }
     }
 }

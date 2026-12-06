@@ -2270,33 +2270,33 @@ mod explore_mode_tests {
     }
 
     impl Click {
-        const ALL: [Click; 4] = [
-            Click::PrimaryUnderCursor,
-            Click::DefaultOnTarget,
-            Click::SecondaryUnderCursor,
-            Click::SecondaryOnTarget,
+        const ALL: [Self; 4] = [
+            Self::PrimaryUnderCursor,
+            Self::DefaultOnTarget,
+            Self::SecondaryUnderCursor,
+            Self::SecondaryOnTarget,
         ];
 
         /// The handler's address and, in it, the kind's call, the placeable's action slot (`PUSH`), the no-object tests.
         fn at(self) -> &'static str {
             match self {
-                Click::PrimaryUnderCursor => {
+                Self::PrimaryUnderCursor => {
                     "HandleMessage_PerformPrimaryActionOnTargetUnderCursorMessage 0x007132B0: kind 0x007132CD, 0x007132DB, slot 0x007132D5, no object 0x007132C8 / 0x007132CA"
                 }
-                Click::DefaultOnTarget => {
+                Self::DefaultOnTarget => {
                     "HandleMessage_PerformDefaultActionOnTargetMessage 0x00713350: kind 0x0071336C, 0x0071337A, slot 0x00713374, no object 0x00713367 / 0x00713369"
                 }
-                Click::SecondaryUnderCursor => {
+                Self::SecondaryUnderCursor => {
                     "HandleMessage_PerformSecondaryActionOnTargetUnderCursorMessage 0x00713300: kind 0x0071331D, 0x0071332B, slot 0x00713325, no object 0x00713318 / 0x0071331A"
                 }
-                Click::SecondaryOnTarget => {
+                Self::SecondaryOnTarget => {
                     "HandleMessage_PerformSecondaryActionOnTargetMessage 0x00713390: kind 0x007133AC, 0x007133BA, slot 0x007133B4, no object 0x007133A7 / 0x007133A9"
                 }
             }
         }
 
         fn is_secondary(self) -> bool {
-            matches!(self, Click::SecondaryUnderCursor | Click::SecondaryOnTarget)
+            matches!(self, Self::SecondaryUnderCursor | Self::SecondaryOnTarget)
         }
 
         /// The click on `target`, through `host`'s tables.

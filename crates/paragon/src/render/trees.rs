@@ -275,9 +275,9 @@ impl LodValues {
 
     /// GetLodValues at `lod`, above 0, from the baker's samples: between two samples of the same
     /// levels their alphas and fade go linearly; across a change of level, the nearer sample's.
-    fn at(samples: &[LodValues], lod: f32) -> LodValues {
+    fn at(samples: &[Self], lod: f32) -> Self {
         let Some(last) = samples.len().checked_sub(1) else {
-            return LodValues::default();
+            return Self::default();
         };
         let s = (lod * samples.len() as f32 - 1.0).clamp(0.0, last as f32);
         let lo = s.floor() as usize;
@@ -287,7 +287,7 @@ impl LodValues {
             return if t < 0.5 { a } else { b };
         }
         let mix = |x: f32, y: f32| x + (y - x) * t;
-        LodValues {
+        Self {
             branch_alpha: mix(a.branch_alpha, b.branch_alpha),
             frond_alpha: mix(a.frond_alpha, b.frond_alpha),
             leaf_alphas: [

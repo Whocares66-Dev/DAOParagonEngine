@@ -4098,7 +4098,7 @@ mod tests {
         fn of(race: i32, gender: i32, background: i32, head: &PresetHead) -> Self {
             let c = recipe_config();
             let label = |id: u32| id.to_string();
-            Read(sliders(
+            Self(sliders(
                 &c.lists(race_gender(race, gender)),
                 race,
                 gender,

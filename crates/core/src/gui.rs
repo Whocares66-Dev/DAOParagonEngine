@@ -136,7 +136,7 @@ impl Default for PregameData {
     /// No scene and no box: the box the mode's constructor (0x0064D520) clears; its scene it leaves unwritten, and no enter
     /// comes before a request's data is taken.
     fn default() -> Self {
-        PregameData {
+        Self {
             scene: screens::NO_PREGAME_SCENE,
             popup: None,
             credits_module: None,

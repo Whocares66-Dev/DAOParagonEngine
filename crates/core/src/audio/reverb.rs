@@ -70,7 +70,7 @@ impl ReverbProps {
     /// them, 0x005C2440 to 0x005C24F0: reflections -2602, reflection delay 0.007, reverb 200, reverb delay 0.011,
     /// HF reference 5000, LF reference 250, and diffusion and density 0 (the copy sets neither; the generic preset's
     /// 100 are written only by its own branch).
-    pub const OFF: ReverbProps = ReverbProps {
+    pub const OFF: Self = Self {
         dry: 0,
         room: -10000,
         room_hf: -10000,
@@ -91,7 +91,7 @@ impl ReverbProps {
     /// The preset of the name `force_generic`, which `ReverbChannelGroup_SetPreset` (0x005C23E0) builds itself instead of
     /// asking the event system (the name compared exactly, 0x005C24FD): Room -1000, RoomHF -100, decay 1.49 s at 0.83,
     /// reflections -2602 after 0.007 s, reverb 200 after 0.011 s, diffusion and density 100, references 5000 and 250 Hz.
-    pub const GENERIC: ReverbProps = ReverbProps {
+    pub const GENERIC: Self = Self {
         dry: 0,
         room: -1000,
         room_hf: -100,

@@ -98,10 +98,10 @@ impl SpeedColumn {
     /// move target in combat (0x00A6313D) or the state out of it (0x00A63153).
     pub fn of(running: bool, combat_speed: bool, has_move_target: bool) -> Self {
         match (combat_speed, has_move_target, running) {
-            (true, true, _) => SpeedColumn::Strafe,
-            (true, false, _) => SpeedColumn::Combat,
-            (false, _, false) => SpeedColumn::Walk,
-            (false, _, true) => SpeedColumn::Run,
+            (true, true, _) => Self::Strafe,
+            (true, false, _) => Self::Combat,
+            (false, _, false) => Self::Walk,
+            (false, _, true) => Self::Run,
         }
     }
 
@@ -111,11 +111,11 @@ impl SpeedColumn {
     pub fn table_speed(self, tables: &dyn Data, appearance: i32) -> f32 {
         let kept = |cell: Option<f32>| cell.unwrap_or(GET_SPEED_PRESET);
         match self {
-            SpeedColumn::Walk => kept(apr_base::game_walk_speed(tables, appearance)),
-            SpeedColumn::Run => kept(apr_base::game_run_speed(tables, appearance)),
-            SpeedColumn::Combat => kept(apr_base::game_cbt_speed(tables, appearance)),
+            Self::Walk => kept(apr_base::game_walk_speed(tables, appearance)),
+            Self::Run => kept(apr_base::game_run_speed(tables, appearance)),
+            Self::Combat => kept(apr_base::game_cbt_speed(tables, appearance)),
             // The column's one exe reader is this one, so its declaration holds the preset itself.
-            SpeedColumn::Strafe => apr_base::game_cbt_str_f_speed(tables, appearance),
+            Self::Strafe => apr_base::game_cbt_str_f_speed(tables, appearance),
         }
     }
 }

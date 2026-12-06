@@ -144,28 +144,28 @@ impl PartialEq for Elements {
 impl Value {
     /// A new array of `tag` holding `elements`, as a command pushes one (`StackPushArray` 0x00A2D7C0 of a `ScriptArray`
     /// the command has just made).
-    pub fn array(tag: u8, elements: Vec<Value>) -> Self {
-        Value::Array(tag, Elements::new(elements))
+    pub fn array(tag: u8, elements: Vec<Self>) -> Self {
+        Self::Array(tag, Elements::new(elements))
     }
 
     /// The int a cell holds, as an instruction that takes one reads it.
     pub fn int(&self) -> Option<i32> {
         match self {
-            Value::Int(i) => Some(*i),
+            Self::Int(i) => Some(*i),
             _ => None,
         }
     }
 
     pub fn float(&self) -> Option<f32> {
         match self {
-            Value::Float(f) => Some(*f),
+            Self::Float(f) => Some(*f),
             _ => None,
         }
     }
 
     pub fn object(&self) -> Option<u32> {
         match self {
-            Value::Object(o) => Some(*o),
+            Self::Object(o) => Some(*o),
             _ => None,
         }
     }
@@ -174,13 +174,13 @@ impl Value {
     /// compares with the array's element type (`CVirtualMachineStack::WriteArrayElement` 0x00A2EC20, at 0x00A2ECA8).
     pub fn type_byte(&self) -> u8 {
         match self {
-            Value::Int(_) => Kind::Int.byte(),
-            Value::Float(_) => Kind::Float.byte(),
-            Value::String(_) => Kind::String.byte(),
-            Value::Object(_) => Kind::Object.byte(),
-            Value::Engine(e) => e.kind,
-            Value::Resource(_) => Kind::Resource.byte(),
-            Value::Array(tag, _) => *tag,
+            Self::Int(_) => Kind::Int.byte(),
+            Self::Float(_) => Kind::Float.byte(),
+            Self::String(_) => Kind::String.byte(),
+            Self::Object(_) => Kind::Object.byte(),
+            Self::Engine(e) => e.kind,
+            Self::Resource(_) => Kind::Resource.byte(),
+            Self::Array(tag, _) => *tag,
         }
     }
 }
@@ -244,13 +244,13 @@ impl Kind {
     /// The kind of a type byte; None for one this machine does not know.
     pub fn of(byte: u8) -> Option<Self> {
         Some(match byte {
-            TYPE_INT => Kind::Int,
-            TYPE_FLOAT => Kind::Float,
-            TYPE_STRING => Kind::String,
-            TYPE_OBJECT => Kind::Object,
-            0x10..=0x1F => Kind::Engine(byte),
-            TYPE_RESOURCE => Kind::Resource,
-            0x40..=0x59 => Kind::Array(byte),
+            TYPE_INT => Self::Int,
+            TYPE_FLOAT => Self::Float,
+            TYPE_STRING => Self::String,
+            TYPE_OBJECT => Self::Object,
+            0x10..=0x1F => Self::Engine(byte),
+            TYPE_RESOURCE => Self::Resource,
+            0x40..=0x59 => Self::Array(byte),
             _ => return None,
         })
     }
@@ -259,12 +259,12 @@ impl Kind {
     /// 0x60 a resource, the array's own tag.
     pub fn byte(self) -> u8 {
         match self {
-            Kind::Int => TYPE_INT,
-            Kind::Float => TYPE_FLOAT,
-            Kind::String => TYPE_STRING,
-            Kind::Object => TYPE_OBJECT,
-            Kind::Engine(byte) | Kind::Array(byte) => byte,
-            Kind::Resource => TYPE_RESOURCE,
+            Self::Int => TYPE_INT,
+            Self::Float => TYPE_FLOAT,
+            Self::String => TYPE_STRING,
+            Self::Object => TYPE_OBJECT,
+            Self::Engine(byte) | Self::Array(byte) => byte,
+            Self::Resource => TYPE_RESOURCE,
         }
     }
 
@@ -274,15 +274,15 @@ impl Kind {
     /// answer as a null effect, not as a type-0 one.
     pub fn default_value(self) -> Value {
         match self {
-            Kind::Int => Value::Int(0),
-            Kind::Float => Value::Float(0.0),
-            Kind::String => Value::String(Arc::from("")),
-            Kind::Object => Value::Object(OBJECT_INVALID),
-            Kind::Engine(kind) => Value::Engine(Engine::null(kind)),
-            Kind::Resource => Value::Resource(Arc::from("")),
+            Self::Int => Value::Int(0),
+            Self::Float => Value::Float(0.0),
+            Self::String => Value::String(Arc::from("")),
+            Self::Object => Value::Object(OBJECT_INVALID),
+            Self::Engine(kind) => Value::Engine(Engine::null(kind)),
+            Self::Resource => Value::Resource(Arc::from("")),
             // A new array of its own each time (`StackPushNewArray` 0x00A2F140 makes a `ScriptArray` with its own
             // elements, `ScriptArray::ScriptArray` 0x00A2E920).
-            Kind::Array(tag) => Value::array(tag, Vec::new()),
+            Self::Array(tag) => Value::array(tag, Vec::new()),
         }
     }
 }

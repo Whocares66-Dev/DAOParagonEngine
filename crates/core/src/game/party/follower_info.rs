@@ -32,17 +32,17 @@ impl FollowerState {
     /// The number a script and a save see.
     pub fn script(self) -> i32 {
         match self {
-            FollowerState::Active => 1,
-            FollowerState::Available => 2,
-            FollowerState::Unavailable => 3,
-            FollowerState::Suspended => 5,
-            FollowerState::LockedActive => 7,
+            Self::Active => 1,
+            Self::Available => 2,
+            Self::Unavailable => 3,
+            Self::Suspended => 5,
+            Self::LockedActive => 7,
         }
     }
 
     /// Whether the state is one of the active party's (1 or 7).
     pub fn is_active(self) -> bool {
-        matches!(self, FollowerState::Active | FollowerState::LockedActive)
+        matches!(self, Self::Active | Self::LockedActive)
     }
 }
 
@@ -58,14 +58,14 @@ pub enum FollowerChange {
 
 impl FollowerChange {
     /// The change a script's number asks for, none for a number the switch passes over.
-    pub fn of_script(state: i32) -> Option<FollowerChange> {
+    pub fn of_script(state: i32) -> Option<Self> {
         match state {
-            0 => Some(FollowerChange::Leave),
-            1 => Some(FollowerChange::Join(FollowerState::Active)),
-            7 => Some(FollowerChange::Join(FollowerState::LockedActive)),
-            2 => Some(FollowerChange::Bench(FollowerState::Available)),
-            3 => Some(FollowerChange::Bench(FollowerState::Unavailable)),
-            5 => Some(FollowerChange::Bench(FollowerState::Suspended)),
+            0 => Some(Self::Leave),
+            1 => Some(Self::Join(FollowerState::Active)),
+            7 => Some(Self::Join(FollowerState::LockedActive)),
+            2 => Some(Self::Bench(FollowerState::Available)),
+            3 => Some(Self::Bench(FollowerState::Unavailable)),
+            5 => Some(Self::Bench(FollowerState::Suspended)),
             _ => None,
         }
     }
@@ -86,8 +86,8 @@ pub struct FollowerInfo {
 impl FollowerInfo {
     /// The record `AddToPool` (0x0063A020) makes for a newcomer: its state, sub-state 0, unlocked, following
     /// (`{state, 0, 0, 1}` at 0x0063A0D5 and 0x0063A0D9).
-    pub fn new(state: FollowerState) -> FollowerInfo {
-        FollowerInfo {
+    pub fn new(state: FollowerState) -> Self {
+        Self {
             state,
             sub_state: 0,
             locked: false,

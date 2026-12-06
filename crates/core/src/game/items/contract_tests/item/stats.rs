@@ -34,24 +34,24 @@ enum Tweak {
 impl Tweak {
     fn apply(&self, d: &mut Tables) {
         let label = match self {
-            Tweak::MixedCase => "AttackBonus",
+            Self::MixedCase => "AttackBonus",
             _ => "attack",
         };
-        if !matches!(self, Tweak::NoLabel) {
+        if !matches!(self, Self::NoLabel) {
             d.strings
                 .insert((itemstatdefines::ID, "label".into(), STAT), label.into());
         }
         d.ints.insert((MATERIAL_TYPES, "material".into(), RULED), RULE);
         d.ints.insert((MATERIAL_TYPES, "material".into(), RULE_ZERO), 0);
         match *self {
-            Tweak::MixedCase => _ = d.floats.insert((itemstats::ID, "attackbonus".into(), STAT_BASE), 7.0),
-            Tweak::NoCell => _ = d.floats.insert((itemstats::ID, "attack".into(), STAT_BASE + 1), CELL),
+            Self::MixedCase => _ = d.floats.insert((itemstats::ID, "attackbonus".into(), STAT_BASE), 7.0),
+            Self::NoCell => _ = d.floats.insert((itemstats::ID, "attack".into(), STAT_BASE + 1), CELL),
             _ => {
                 d.floats.insert((itemstats::ID, "attack".into(), STAT_BASE), CELL);
                 d.floats.insert((itemstats::ID, "defense".into(), STAT_BASE), 99.0);
             }
         }
-        if let Tweak::Rule(row, factor) = *self {
+        if let Self::Rule(row, factor) = *self {
             d.floats.insert((materialrules::ID, "attack".into(), row), factor);
             d.floats.insert((materialrules::ID, "defense".into(), row), 3.0);
         }

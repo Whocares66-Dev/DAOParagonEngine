@@ -376,28 +376,28 @@ fn unwritten() -> Before {
 
 impl Before {
     fn immortal(self) -> Self {
-        Before { immortal: true, ..self }
+        Self { immortal: true, ..self }
     }
     fn min(self, min: f32) -> Self {
-        Before {
+        Self {
             limits: (min, self.limits.1),
             ..self
         }
     }
     fn max(self, max: f32) -> Self {
-        Before {
+        Self {
             limits: (self.limits.0, max),
             ..self
         }
     }
     fn base(self, base: f32) -> Self {
-        Before {
+        Self {
             base: Some(base),
             ..self
         }
     }
     fn modifier(self, modifier: f32) -> Self {
-        Before {
+        Self {
             modifier: Some(modifier),
             ..self
         }

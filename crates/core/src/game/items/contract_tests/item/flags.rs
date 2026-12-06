@@ -384,31 +384,31 @@ const POWER: i32 = 2;
 impl Change {
     fn stage(self, t: &mut Bench, [a, b, c]: Chest) {
         match self {
-            Change::Material(_) => {
+            Self::Material(_) => {
                 t.data(a).material = ALIKE;
                 t.data(b).material = LEATHER;
                 t.data(c).material = ALIKE;
             }
-            Change::Indestructible => t.data(c).indestructible = true,
-            Change::Ability => t.data(c).ability = ABILITY,
-            Change::PropertyRemoved => {
+            Self::Indestructible => t.data(c).indestructible = true,
+            Self::Ability => t.data(c).ability = ABILITY,
+            Self::PropertyRemoved => {
                 let p = &mut t.data(b).props;
                 (p.properties, p.powers, p.property_effects) = (vec![PROPERTY], vec![POWER], vec![-1]);
             }
-            Change::Repair => t.data(b).damaged = true,
-            Change::PropertyAdded | Change::Damaged => {}
+            Self::Repair => t.data(b).damaged = true,
+            Self::PropertyAdded | Self::Damaged => {}
         }
     }
 
     fn apply(self, t: &mut Bench, chest: u32, [a, b, _]: Chest) {
         match self {
-            Change::Material(to) => _ = t.call(chest, SET_ITEM_MATERIAL_TYPE, &[O(b), I(to)]),
-            Change::Indestructible => _ = t.call(chest, SET_ITEM_INDESTRUCTIBLE, &[O(a), I(1)]),
-            Change::Ability => _ = t.call(chest, SET_ITEM_ABILITY_ID, &[O(a), I(ABILITY), I(0)]),
-            Change::PropertyRemoved => _ = t.call(chest, REMOVE_ITEM_PROPERTY, &[O(b), I(PROPERTY)]),
-            Change::PropertyAdded => _ = t.call(chest, ADD_ITEM_PROPERTY, &[O(a), I(PROPERTY), I(POWER)]),
-            Change::Damaged => _ = t.call(chest, SET_ITEM_DAMAGED, &[O(a), I(1)]),
-            Change::Repair => _ = t.with(|f| crate::game::items::repair_item_gui(f.game.world, b)),
+            Self::Material(to) => _ = t.call(chest, SET_ITEM_MATERIAL_TYPE, &[O(b), I(to)]),
+            Self::Indestructible => _ = t.call(chest, SET_ITEM_INDESTRUCTIBLE, &[O(a), I(1)]),
+            Self::Ability => _ = t.call(chest, SET_ITEM_ABILITY_ID, &[O(a), I(ABILITY), I(0)]),
+            Self::PropertyRemoved => _ = t.call(chest, REMOVE_ITEM_PROPERTY, &[O(b), I(PROPERTY)]),
+            Self::PropertyAdded => _ = t.call(chest, ADD_ITEM_PROPERTY, &[O(a), I(PROPERTY), I(POWER)]),
+            Self::Damaged => _ = t.call(chest, SET_ITEM_DAMAGED, &[O(a), I(1)]),
+            Self::Repair => _ = t.with(|f| crate::game::items::repair_item_gui(f.game.world, b)),
         }
     }
 }

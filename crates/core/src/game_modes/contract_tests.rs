@@ -283,11 +283,11 @@ enum Is {
 
 impl Is {
     fn of(answer: bool) -> Self {
-        if answer { Is::Yes } else { Is::No }
+        if answer { Self::Yes } else { Self::No }
     }
 
     fn yes(self) -> bool {
-        self == Is::Yes
+        self == Self::Yes
     }
 }
 
@@ -300,7 +300,7 @@ enum Doll {
 
 impl Doll {
     fn is_there(self) -> bool {
-        self == Doll::With
+        self == Self::With
     }
 }
 

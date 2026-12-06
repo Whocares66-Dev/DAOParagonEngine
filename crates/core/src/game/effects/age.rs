@@ -96,10 +96,10 @@ struct Aged {
 
 impl Aged {
     /// The holder's effect `id`, which the walk found at `at`, as it is listed now; none once it is gone.
-    fn read(world: &World, holder: u32, id: i32, at: usize) -> Option<Aged> {
+    fn read(world: &World, holder: u32, id: i32, at: usize) -> Option<Self> {
         let place = place_of(world, holder, id, at)?;
         let e = &world.effects(holder)?.with_invalid()[place];
-        Some(Aged {
+        Some(Self {
             invalid: e.invalid,
             started: e.started,
             is_marker: e.kind == TYPE_INTERACTIVE_MARKER,

@@ -66,25 +66,25 @@ impl GameMode {
     /// Whether the floaty layer is updated in this mode: `CClientExoApp::UpdateGUI` 0x005D5460 runs `GUIFloatyLayer::Update`
     /// after the GUI system's update unless the mode controller's current mode (+0x78) is 9, `GM_LOADING` (0x005D5492).
     pub const fn floaty_layer_updates(self) -> bool {
-        !matches!(self, GameMode::Loading)
+        !matches!(self, Self::Loading)
     }
 
     /// Every mode, in script.ldf's order.
-    const ALL: [GameMode; 14] = [
-        GameMode::Invalid,
-        GameMode::Explore,
-        GameMode::Combat,
-        GameMode::Dead,
-        GameMode::Gui,
-        GameMode::Dialog,
-        GameMode::Cutscene,
-        GameMode::FlyCam,
-        GameMode::Fixed,
-        GameMode::Pregame,
-        GameMode::Loading,
-        GameMode::Movie,
-        GameMode::CharGen,
-        GameMode::PartyPicker,
+    const ALL: [Self; 14] = [
+        Self::Invalid,
+        Self::Explore,
+        Self::Combat,
+        Self::Dead,
+        Self::Gui,
+        Self::Dialog,
+        Self::Cutscene,
+        Self::FlyCam,
+        Self::Fixed,
+        Self::Pregame,
+        Self::Loading,
+        Self::Movie,
+        Self::CharGen,
+        Self::PartyPicker,
     ];
 
     /// What the mode's vftable answers to the controller (the mode table, slots 9 to 21; read from the exe 2026-11-05,
@@ -224,7 +224,7 @@ impl bevy_state::state::ComputedStates for ExploreOrCombat {
     type SourceStates = GameMode;
 
     fn compute(mode: GameMode) -> Option<Self> {
-        mode.is_explore_or_combat().then_some(ExploreOrCombat)
+        mode.is_explore_or_combat().then_some(Self)
     }
 }
 
@@ -238,8 +238,8 @@ impl TryFrom<i32> for GameMode {
 }
 
 impl From<GameMode> for i32 {
-    fn from(mode: GameMode) -> i32 {
-        mode as i32
+    fn from(mode: GameMode) -> Self {
+        mode as Self
     }
 }
 

@@ -403,7 +403,7 @@ impl Ground {
     ) -> Self {
         let room_masks =
             paragon_core::world::rooms::build_room_masks(list, |room| sees.get(&room).map(Vec::as_slice), chunked);
-        Ground(Arc::new(GroundScene {
+        Self(Arc::new(GroundScene {
             collision: RwLock::new(collision),
             static_physics,
             chunked,

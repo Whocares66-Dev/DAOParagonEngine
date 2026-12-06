@@ -190,7 +190,7 @@ impl SyncAlign {
 
     /// `AreBothRatesStopped` (0x007C1AA0): this rate and the partner's are both at rest; the partner's counts only while its
     /// record points back at this creature.
-    pub fn are_both_rates_stopped(&self, partner: Option<&SyncAlign>) -> bool {
+    pub fn are_both_rates_stopped(&self, partner: Option<&Self>) -> bool {
         let partner_running = partner
             .and_then(|p| p.record())
             .is_some_and(|r| r.creature == Some(self.owner) && r.rate > EPS);
@@ -539,7 +539,7 @@ impl crate::world::World {
     ) -> Option<SyncMove> {
         let record = self.sync_align(owner)?.record()?;
         let (rate, bound) = (record.rate, record.creature?);
-        let place_of = |w: &crate::world::World, creature: u32| -> Option<NodePlace> {
+        let place_of = |w: &Self, creature: u32| -> Option<NodePlace> {
             let c = posed(w, creature)?;
             let at = c.crust_nodes.iter().position(|(id, _)| *id == HOOK_ID)?;
             Some(NodePlace {
@@ -547,7 +547,7 @@ impl crate::world::World {
                 rotation: c.crust_turns.get(at).map_or(Quat::IDENTITY, |t| *t),
             })
         };
-        let root_of = |w: &crate::world::World, creature: u32| -> Option<NodePlace> {
+        let root_of = |w: &Self, creature: u32| -> Option<NodePlace> {
             let (position, rotation) = posed(w, creature)?.root_node?;
             Some(NodePlace { position, rotation })
         };

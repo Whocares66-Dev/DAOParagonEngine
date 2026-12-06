@@ -213,7 +213,7 @@ pub struct ItemView {
     /// bitm_base's RuneSlots of its base item (item +0x4D8, `RuneSlotMask`, 0x007532D0): the equipment slots a rune fits.
     pub rune_mask: i32,
     /// Its rune slots (item +0x4BC, `RuneSlots`), each the rune in it or none.
-    pub runes: Vec<Option<ItemView>>,
+    pub runes: Vec<Option<Self>>,
     /// Its item properties (item +0x680, rows of itemprps).
     pub properties: Vec<i32>,
     /// Their powers (item +0x69C), one for each of `properties`.
@@ -494,7 +494,7 @@ impl SaveView {
     /// Not carried: the mode attribute's notice to its observers (slot +0x24 at 0x006D1A6E) is the movie's reading of
     /// `SaveLoad.Mode`, which the tree reads from `mode` itself; the three reads of the attribute (0x006D1A72,
     /// 0x006D1A7E, 0x006D1A9D) all return the value just stored and are one match here.
-    pub fn set_mode(&mut self, mode: i32, party_hero: Option<PartyHero>, refresh_saves: impl FnOnce(&mut SaveView)) {
+    pub fn set_mode(&mut self, mode: i32, party_hero: Option<PartyHero>, refresh_saves: impl FnOnce(&mut Self)) {
         use crate::gui::panels::saves::{ModeEffect, mode_effect};
         self.mode = mode;
         match mode_effect(self.mode) {
@@ -511,7 +511,7 @@ impl SaveView {
         &mut self,
         mode: i32,
         party_hero: Option<PartyHero>,
-        refresh_saves: impl FnOnce(&mut SaveView),
+        refresh_saves: impl FnOnce(&mut Self),
     ) -> bool {
         self.set_mode(mode, party_hero, refresh_saves);
         true
@@ -643,7 +643,7 @@ impl SaveView {
     pub fn choose_hero_and_refresh_saves(
         &mut self,
         party_hero: Option<PartyHero>,
-        refresh_saves: impl FnOnce(&mut SaveView),
+        refresh_saves: impl FnOnce(&mut Self),
     ) {
         self.choose_hero(party_hero);
         refresh_saves(self);
@@ -679,7 +679,7 @@ impl SaveView {
         hero: usize,
         save: usize,
         refresh: bool,
-        refresh_saves: impl FnOnce(&mut SaveView),
+        refresh_saves: impl FnOnce(&mut Self),
         import: impl FnOnce(&SaveEntry) -> Option<String>,
     ) -> bool {
         self.set_flag_0x170(false);
@@ -934,7 +934,7 @@ impl Invoke {
     ///
     /// Left to the host: the call is made only on a movie that is loaded (`ScaleformManager::FindMovie` 0x00511730, the
     /// test at 0x0060ED60): a call for a movie that is not is dropped where the host plays its invokes.
-    pub fn invoke_callback(text: &str) -> Option<Invoke> {
+    pub fn invoke_callback(text: &str) -> Option<Self> {
         let (movie, rest) = text.trim_start().split_once(' ')?;
         let movie = movie
             .trim_end_matches(".swf")
@@ -944,9 +944,9 @@ impl Invoke {
         let (path, argument) = rest.split_once(' ').unwrap_or((rest, ""));
         let (object, method) = path.rsplit_once('.').unwrap_or(("_root", path));
         let argument = crate::trim(argument, &crate::SPACE_AND_TAB).unwrap_or_default();
-        Some(Invoke {
+        Some(Self {
             argument: Some(argument.to_owned()),
-            ..Invoke::new(&movie, object, method)
+            ..Self::new(&movie, object, method)
         })
     }
 }

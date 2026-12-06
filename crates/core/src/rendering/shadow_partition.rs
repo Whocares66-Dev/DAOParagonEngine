@@ -160,11 +160,11 @@ impl Bounds {
     /// The box of `points`: each component's least and greatest.
     pub fn of(points: &[Vec3]) -> Self {
         points.iter().fold(
-            Bounds {
+            Self {
                 min: Vec3::new(f32::MAX, f32::MAX, f32::MAX),
                 max: Vec3::new(f32::MIN, f32::MIN, f32::MIN),
             },
-            |b, &p| Bounds {
+            |b, &p| Self {
                 min: Vec3::new(b.min.x.min(p.x), b.min.y.min(p.y), b.min.z.min(p.z)),
                 max: Vec3::new(b.max.x.max(p.x), b.max.y.max(p.y), b.max.z.max(p.z)),
             },

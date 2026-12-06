@@ -42,28 +42,28 @@ impl Scene {
         let area = w.place(a).unwrap().area;
         let mut sight = true;
         match self {
-            Scene::Plain => {}
-            Scene::AttackerDead => w.set_dead_for_test(a, true),
-            Scene::AttackerDeadDisabledTargetGone => {
+            Self::Plain => {}
+            Self::AttackerDead => w.set_dead_for_test(a, true),
+            Self::AttackerDeadDisabledTargetGone => {
                 hold_flags(w, a, FLAG_SWING_DISABLED);
                 w.set_dead_for_test(a, true);
                 t = OBJECT_INVALID;
             }
-            Scene::AttackerPlaceable => a = placeable(w, area, Vec3::ZERO, 5),
-            Scene::AttackerGone => a = OBJECT_INVALID,
-            Scene::AttackerDisabled => hold_flags(w, a, FLAG_SWING_DISABLED),
-            Scene::AttackerDisabledTargetGone => {
+            Self::AttackerPlaceable => a = placeable(w, area, Vec3::ZERO, 5),
+            Self::AttackerGone => a = OBJECT_INVALID,
+            Self::AttackerDisabled => hold_flags(w, a, FLAG_SWING_DISABLED),
+            Self::AttackerDisabledTargetGone => {
                 hold_flags(w, a, FLAG_SWING_DISABLED);
                 t = OBJECT_INVALID;
             }
-            Scene::TargetDestroyed => {
+            Self::TargetDestroyed => {
                 w.destroy(t);
             }
-            Scene::TargetGone => t = OBJECT_INVALID,
-            Scene::TargetDead => set_health(w, t, 0.0),
-            Scene::TargetPlaceableNoHealth(at) => t = placeable(w, area, at, 0),
-            Scene::TargetAt(at) => w.place_mut(t).unwrap().position = at,
-            Scene::NoSight => sight = false,
+            Self::TargetGone => t = OBJECT_INVALID,
+            Self::TargetDead => set_health(w, t, 0.0),
+            Self::TargetPlaceableNoHealth(at) => t = placeable(w, area, at, 0),
+            Self::TargetAt(at) => w.place_mut(t).unwrap().position = at,
+            Self::NoSight => sight = false,
         }
         (a, t, sight)
     }

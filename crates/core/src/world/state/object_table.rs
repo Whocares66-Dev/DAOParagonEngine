@@ -51,7 +51,7 @@ pub struct ObjectId(pub u32);
 
 impl ObjectId {
     fn listed(mut world: DeferredWorld, context: HookContext) {
-        let Some(&ObjectId(id)) = world.get::<ObjectId>(context.entity) else {
+        let Some(&Self(id)) = world.get::<Self>(context.entity) else {
             return;
         };
         let replaced = world.resource_mut::<Objects>().by_id.insert(id, context.entity);
@@ -62,7 +62,7 @@ impl ObjectId {
     }
 
     fn unlisted(mut world: DeferredWorld, context: HookContext) {
-        let Some(&ObjectId(id)) = world.get::<ObjectId>(context.entity) else {
+        let Some(&Self(id)) = world.get::<Self>(context.entity) else {
             return;
         };
         let mut objects = world.resource_mut::<Objects>();
@@ -325,7 +325,7 @@ impl World {
     /// and kind part, and where it has them its movement records and a trigger's walked outline), in place of this
     /// world's, which are despawned with their entities; `made`'s id pools with them. The Bevy world itself is kept: a
     /// host's own entities and resources stay, and what it kept on an old object's entity goes with that entity.
-    pub(crate) fn replace_objects(&mut self, made: &mut World) {
+    pub(crate) fn replace_objects(&mut self, made: &mut Self) {
         let gone: Vec<Entity> = self.0.resource::<Objects>().by_id.values().copied().collect();
         for entity in gone {
             self.0.despawn(entity);

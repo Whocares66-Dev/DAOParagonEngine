@@ -447,19 +447,19 @@ pub(crate) mod tests {
     impl V {
         fn kind(&self) -> u16 {
             match self {
-                V::I(_) => gff4::Type::S32 as u16,
-                V::F(_) => gff4::Type::F32 as u16,
-                V::B(_) => gff4::Type::U8 as u16,
-                V::S(_) => gff4::Type::String as u16,
+                Self::I(_) => gff4::Type::S32 as u16,
+                Self::F(_) => gff4::Type::F32 as u16,
+                Self::B(_) => gff4::Type::U8 as u16,
+                Self::S(_) => gff4::Type::String as u16,
             }
         }
 
         fn type_byte(&self) -> u8 {
             match self {
-                V::S(_) => 0,
-                V::I(_) => 1,
-                V::F(_) => 2,
-                V::B(_) => 3,
+                Self::S(_) => 0,
+                Self::I(_) => 1,
+                Self::F(_) => 2,
+                Self::B(_) => 3,
             }
         }
     }

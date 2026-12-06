@@ -447,13 +447,13 @@ where
 
 impl From<Handle<DaoStatic>> for Clone_ {
     fn from(h: Handle<DaoStatic>) -> Self {
-        Clone_::Static(h)
+        Self::Static(h)
     }
 }
 
 impl From<Handle<DaoCharacter>> for Clone_ {
     fn from(h: Handle<DaoCharacter>) -> Self {
-        Clone_::Character(h)
+        Self::Character(h)
     }
 }
 

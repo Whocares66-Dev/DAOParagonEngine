@@ -761,7 +761,7 @@ impl Stage {
         self.now += ms / 1000.0;
         let now = self.now;
         self.install_machine();
-        let Stage {
+        let Self {
             w,
             bodies,
             fighters,

@@ -354,8 +354,8 @@ impl DesiredFacing {
     /// The desired facing the controller keeps (+0x90): zero where cleared.
     pub fn desired(self) -> Vec3 {
         match self {
-            DesiredFacing::Cleared => Vec3::ZERO,
-            DesiredFacing::Faced(d) | DesiredFacing::Turn(d) | DesiredFacing::Held(d) => d,
+            Self::Cleared => Vec3::ZERO,
+            Self::Faced(d) | Self::Turn(d) | Self::Held(d) => d,
         }
     }
 }

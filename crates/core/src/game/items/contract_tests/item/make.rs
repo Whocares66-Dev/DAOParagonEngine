@@ -488,21 +488,21 @@ impl Given {
     fn entry(self) -> TemplateItem {
         let quiver = listed("quiver");
         match self {
-            Given::Nothing => quiver,
-            Given::Stack(n) => TemplateItem {
+            Self::Nothing => quiver,
+            Self::Stack(n) => TemplateItem {
                 stack: Some(n),
                 ..quiver
             },
-            Given::Droppable(on) => TemplateItem {
+            Self::Droppable(on) => TemplateItem {
                 droppable: Some(on),
                 ..quiver
             },
-            Given::Apart(stealable) => TemplateItem {
+            Self::Apart(stealable) => TemplateItem {
                 stealable: Some(stealable),
                 droppable: Some(!stealable),
                 ..quiver
             },
-            Given::Infinite(on) => TemplateItem {
+            Self::Infinite(on) => TemplateItem {
                 infinite: Some(on),
                 ..quiver
             },

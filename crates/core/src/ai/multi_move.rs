@@ -73,7 +73,7 @@ pub struct PathSlots<P> {
 
 impl<P: Default> PathSlots<P> {
     pub fn new(primary: P) -> Self {
-        PathSlots {
+        Self {
             primary,
             alternate: None,
             alternate_in_use: false,
@@ -213,7 +213,7 @@ impl MultiMove {
         }
         let first = usize::try_from(first).unwrap_or(0).min(places.len() - 1);
         let (most, least) = approach::clamp_range(most, least);
-        Some(MultiMove {
+        Some(Self {
             goal: places[first],
             places,
             looped,
@@ -655,7 +655,7 @@ impl Points {
     /// and `mode`, its int 2. None for a command with no place.
     pub fn of(command: &crate::game::commands::CommandData, mode: i32) -> Option<Self> {
         let (walk, range) = MultiMove::of_command(command)?;
-        Some(Points {
+        Some(Self {
             command: command.id,
             walk,
             slots: PathSlots::new(SlotPath::default()),

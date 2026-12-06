@@ -150,9 +150,9 @@ enum Phase {
 impl Phase {
     fn phase(self) -> PartyPickerPhase {
         match self {
-            Phase::Running => PartyPickerPhase::default(),
-            Phase::Opening => PartyPickerPhase::entered(),
-            Phase::Closing => PartyPickerPhase {
+            Self::Running => PartyPickerPhase::default(),
+            Self::Opening => PartyPickerPhase::entered(),
+            Self::Closing => PartyPickerPhase {
                 closing: true,
                 ..PartyPickerPhase::default()
             },

@@ -113,16 +113,16 @@ impl Refusal {
     /// 0x007A104A).
     fn other_half_on(self, holder: u32, e: &EffectData) -> u32 {
         match self {
-            Refusal::Outranked => e.creator,
-            Refusal::PartnerTooFar => partner(holder, e),
+            Self::Outranked => e.creator,
+            Self::PartnerTooFar => partner(holder, e),
         }
     }
 
     /// The refusal in the log's words.
     fn reason(self) -> &'static str {
         match self {
-            Refusal::Outranked => "its holder shows an effect as strong",
-            Refusal::PartnerTooFar => "its holder is too far from its partner",
+            Self::Outranked => "its holder shows an effect as strong",
+            Self::PartnerTooFar => "its holder is too far from its partner",
         }
     }
 }

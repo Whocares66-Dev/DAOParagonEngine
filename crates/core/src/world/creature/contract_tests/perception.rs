@@ -50,14 +50,14 @@ enum Who {
 
 impl Who {
     fn group(self) -> i32 {
-        if matches!(self, Who::Hostile | Who::HiddenHostile) {
+        if matches!(self, Self::Hostile | Self::HiddenHostile) {
             HOSTILE
         } else {
             FRIEND
         }
     }
     fn stealth(self) -> i32 {
-        i32::from(matches!(self, Who::HiddenFriend | Who::HiddenHostile))
+        i32::from(matches!(self, Self::HiddenFriend | Self::HiddenHostile))
     }
 }
 

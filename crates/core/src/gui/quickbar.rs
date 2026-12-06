@@ -1164,7 +1164,7 @@ mod tests {
                 "genev_tutorial".into(),
                 Arc::new(Script::assemble("genev_tutorial", ops)),
             );
-            Rig { w, scripts, hero }
+            Self { w, scripts, hero }
         }
 
         /// SetQuickslot on the hero's current bar.

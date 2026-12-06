@@ -100,7 +100,7 @@ pub struct Dispatched {
 
 impl Dispatched {
     /// `later`'s runs and lines put behind this one's.
-    pub fn absorb(&mut self, mut later: Dispatched) {
+    pub fn absorb(&mut self, mut later: Self) {
         self.ran.append(&mut later.ran);
         self.log.append(&mut later.log);
     }
