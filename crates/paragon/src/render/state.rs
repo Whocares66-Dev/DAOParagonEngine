@@ -110,6 +110,24 @@ pub struct Draw {
     pub alpha_test: Option<AlphaTest>,
 }
 
+#[cfg(test)]
+impl Draw {
+    /// Fixture: a pass's own state, opaque and depth-written.
+    pub(crate) fn opaque() -> Self {
+        Self {
+            depth_test: true,
+            depth_write: true,
+            depth_compare: CompareFunction::LessEqual,
+            cull: Some(Face::Back),
+            blend: None,
+            color_write_mask: 0xF,
+            depth_bias: 0,
+            slope_bias: 0,
+            alpha_test: None,
+        }
+    }
+}
+
 /// Who fades a model, and so which render state the fade overrides its first pass with (`MaterialStateOverride`'s mode,
 /// 0x004F4D20; the callers' `AddState` calls). Every mode blends SRCALPHA over INVSRCALPHA and is entered only from idle;
 /// the exact-0 skip is the instance's own rule (`MaterialObjectInstance::Render`, 0x004F5840), not the mode's.

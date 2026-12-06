@@ -194,7 +194,6 @@ mod tests {
     use crate::render::render_path::Vanilla;
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::render::render_resource::{CompareFunction, Face};
     use paragon_core::camera::ROOF_CUTOFF_HEIGHTS as CUTOFF_HEIGHTS;
 
     /// Fixture: how far over its focus the camera is, more than any cutoff height.
@@ -244,21 +243,6 @@ mod tests {
         world.run_system_once(fade_roofs).unwrap();
     }
 
-    /// Fixture: a pass's own state, opaque and depth-written.
-    fn pass() -> Draw {
-        Draw {
-            depth_test: true,
-            depth_write: true,
-            depth_compare: CompareFunction::LessEqual,
-            cull: Some(Face::Back),
-            blend: None,
-            color_write_mask: 0xF,
-            depth_bias: 0,
-            slope_bias: 0,
-            alpha_test: None,
-        }
-    }
-
     /// A cut-away mesh, shown, whose static material's own mml_fOpacityMultiplier is 1.
     fn roof(world: &mut World) -> (Entity, Handle<DaoStatic>) {
         let material = world.resource_mut::<Assets<DaoStatic>>().add(DaoStatic {
@@ -274,7 +258,7 @@ mod tests {
             emissive_mask: default(),
             reflection: default(),
             relief_map: default(),
-            state: pass(),
+            state: Draw::opaque(),
         });
         let roof = world
             .spawn((
@@ -586,7 +570,7 @@ mod tests {
         assert_eq!(world.get::<Visibility>(wall), Some(&Visibility::Inherited));
         assert!(world.get::<CameraFaded>(wall).is_none());
         assert_eq!(handle(&world, wall), material);
-        assert_eq!(drawn(&world, wall), (1.0, pass()));
+        assert_eq!(drawn(&world, wall), (1.0, Draw::opaque()));
     }
 
     /// 0x00466FA5: a node of any other kind (here one with no mesh material, as an emitter's or a light's) is passed by:
@@ -609,7 +593,7 @@ mod tests {
         halfway(&mut world);
         fade(&mut world);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
-        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
+        assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
         let shared = world.resource::<Assets<DaoStatic>>().get(&material).unwrap();
         assert_eq!(shared.params.misc.x, 1.0);
     }
@@ -624,7 +608,7 @@ mod tests {
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Hidden));
         assert!(world.get::<CameraFaded>(roof).is_none());
         assert_eq!(handle(&world, roof), material);
-        assert_eq!(drawn(&world, roof), (1.0, pass()));
+        assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
     /// 0x0046696D-0x00466975: at 1 the roof is shown and nothing is done to its material, which keeps its last fade, still
@@ -640,7 +624,7 @@ mod tests {
         assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
         assert!(world.get::<CameraFaded>(roof).is_some());
-        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
+        assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
     }
 
     /// A roof never faded keeps its own material at 1: a reset below the cutoff's height shows it as it was.
@@ -653,7 +637,7 @@ mod tests {
         assert_eq!(world.resource::<RoofFade>().shown, 1.0);
         assert!(world.get::<CameraFaded>(roof).is_none());
         assert_eq!(handle(&world, roof), material);
-        assert_eq!(drawn(&world, roof), (1.0, pass()));
+        assert_eq!(drawn(&world, roof), (1.0, Draw::opaque()));
     }
 
     /// The hidden branch writes no opacity, so a roof faded to 0.5, hidden at 0 and shown at 1 at once (two resets) is
@@ -671,6 +655,6 @@ mod tests {
         view(&mut world, 0.0, true);
         fade(&mut world);
         assert_eq!(world.get::<Visibility>(roof), Some(&Visibility::Inherited));
-        assert_eq!(drawn(&world, roof), (0.5, pass().faded(FadeMode::Cutoff)));
+        assert_eq!(drawn(&world, roof), (0.5, Draw::opaque().faded(FadeMode::Cutoff)));
     }
 }

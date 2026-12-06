@@ -196,23 +196,8 @@ mod tests {
     use crate::render::material::static_mesh::DaoStaticParams;
     use crate::render::state::Draw;
     use bevy::ecs::system::RunSystemOnce;
-    use bevy::render::render_resource::{BlendFactor, CompareFunction, Face};
+    use bevy::render::render_resource::BlendFactor;
     use paragon_core::rendering::material_instance::{MODEL_OPACITY_FLOOR, MODEL_OPACITY_FULL};
-
-    /// Fixture: a pass's own state, opaque and depth-written.
-    fn pass() -> Draw {
-        Draw {
-            depth_test: true,
-            depth_write: true,
-            depth_compare: CompareFunction::LessEqual,
-            cull: Some(Face::Back),
-            blend: None,
-            color_write_mask: 0xF,
-            depth_bias: 0,
-            slope_bias: 0,
-            alpha_test: None,
-        }
-    }
 
     fn world() -> World {
         let mut world = World::new();
@@ -236,7 +221,7 @@ mod tests {
             emissive_mask: default(),
             reflection: default(),
             relief_map: default(),
-            state: pass(),
+            state: Draw::opaque(),
         })
     }
 
@@ -314,8 +299,8 @@ mod tests {
         assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
         assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
         assert!(state.depth_test && state.depth_write);
-        assert_eq!(state.depth_compare, pass().depth_compare);
-        assert_eq!(state.cull, pass().cull);
+        assert_eq!(state.depth_compare, Draw::opaque().depth_compare);
+        assert_eq!(state.cull, Draw::opaque().cull);
     }
 
     /// 0x00A612D3-0x00A612E0: below 0 is 0, faded to a multiplier of 0.
@@ -339,7 +324,7 @@ mod tests {
             let (mut world, _, part) = one_mesh(1.0);
             fade(&mut world, part, 0.5, FadeMode::Model);
             fade(&mut world, part, given, FadeMode::Model);
-            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
             assert!(world.get::<CameraFaded>(part).is_none());
         }
     }
@@ -351,7 +336,7 @@ mod tests {
         let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 0.25, FadeMode::Model);
         fade(&mut world, part, 1.0, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
         assert_eq!(own(&world, &material), 0.5);
     }
 
@@ -361,7 +346,7 @@ mod tests {
     fn a_mesh_never_faded_given_one_is_drawn_at_one() {
         let (mut world, _, part) = one_mesh(0.5);
         fade(&mut world, part, 1.0, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 
     /// End's write of 1.0 (0x004F3289) over a multiplier already 1 changes nothing: a mesh never faded whose material is
@@ -372,7 +357,7 @@ mod tests {
             let (mut world, material, part) = one_mesh(1.0);
             fade(&mut world, part, given, FadeMode::Model);
             assert_eq!(handle(&world, part), material);
-            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
             assert!(world.get::<CameraFaded>(part).is_none());
         }
     }
@@ -385,9 +370,9 @@ mod tests {
         fade(&mut world, part, 1.0, FadeMode::Model);
         assert_eq!(own(&world, &material), 0.5);
         fade(&mut world, part, 0.25, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Model)));
+        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(FadeMode::Model)));
         fade(&mut world, part, 1.0, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
         assert_eq!(own(&world, &material), 0.5);
     }
 
@@ -398,7 +383,7 @@ mod tests {
         let (mut world, _, part) = one_mesh(1.0);
         fade(&mut world, part, 0.5, FadeMode::Model);
         fade(&mut world, part, f32::NAN, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 
     /// Already in mode 4, `SetMaterialOpacity` succeeds (0x00A61395): the multiplier is the new opacity, still blended.
@@ -409,7 +394,7 @@ mod tests {
         fade(&mut world, part, 0.25, FadeMode::Model);
         let (opacity, state) = drawn(&world, part);
         assert_eq!(opacity, 0.25);
-        assert_eq!(state, pass().faded(FadeMode::Model));
+        assert_eq!(state, Draw::opaque().faded(FadeMode::Model));
     }
 
     /// The loop over every mesh (0x00A61371-0x00A6143A): two meshes sharing one material are each drawn at the opacity,
@@ -450,7 +435,7 @@ mod tests {
         assert_eq!(blend.color.src_factor, BlendFactor::SrcAlpha);
         assert_eq!(blend.color.dst_factor, BlendFactor::OneMinusSrcAlpha);
         assert!(state.depth_test && state.depth_write);
-        assert_eq!(state, pass().faded(FadeMode::Cutoff));
+        assert_eq!(state, Draw::opaque().faded(FadeMode::Cutoff));
     }
 
     /// Already in mode 0, `SetMaterialOpacity` succeeds (0x004669B8): the multiplier is the new cutoff on the same copy,
@@ -462,7 +447,7 @@ mod tests {
         let first = handle(&world, part);
         fade(&mut world, part, 0.25, FadeMode::Cutoff);
         assert_eq!(handle(&world, part), first);
-        assert_eq!(drawn(&world, part), (0.25, pass().faded(FadeMode::Cutoff)));
+        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(FadeMode::Cutoff)));
         assert_eq!(own(&world, &material), 1.0);
     }
 
@@ -496,7 +481,7 @@ mod tests {
         fade(&mut world, part, 0.0, FadeMode::Tile { biased: false });
         assert_eq!(
             drawn(&world, part),
-            (0.0, pass().faded(FadeMode::Tile { biased: false }).skipped())
+            (0.0, Draw::opaque().faded(FadeMode::Tile { biased: false }).skipped())
         );
     }
 
@@ -509,14 +494,14 @@ mod tests {
         for zero in [0.0, -0.5] {
             fade(&mut world, part, zero, FadeMode::Model);
             let (_, state) = drawn(&world, part);
-            assert_eq!(state, pass().faded(FadeMode::Model).skipped());
+            assert_eq!(state, Draw::opaque().faded(FadeMode::Model).skipped());
             assert!(!state.depth_write && state.color_write_mask == 0);
         }
         fade(&mut world, part, 0.01, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (0.01, pass().faded(FadeMode::Model)));
+        assert_eq!(drawn(&world, part), (0.01, Draw::opaque().faded(FadeMode::Model)));
         fade(&mut world, part, 0.0, FadeMode::Model);
         fade(&mut world, part, 1.0, FadeMode::Model);
-        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+        assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
     }
 
     /// The unordered FCOMP at 0x005CC81E: a NaN fades the tile rather than ending it, the mesh blended under mode 5.
@@ -526,7 +511,7 @@ mod tests {
         fade(&mut world, part, f32::NAN, FadeMode::Tile { biased: true });
         let (opacity, state) = drawn(&world, part);
         assert!(opacity.is_nan());
-        assert_eq!(state, pass().faded(FadeMode::Tile { biased: true }));
+        assert_eq!(state, Draw::opaque().faded(FadeMode::Tile { biased: true }));
         assert!(world.get::<CameraFaded>(part).is_some());
     }
 
@@ -539,7 +524,7 @@ mod tests {
         let first = handle(&world, part);
         fade(&mut world, part, 0.25, mode);
         assert_eq!(handle(&world, part), first);
-        assert_eq!(drawn(&world, part), (0.25, pass().faded(mode)));
+        assert_eq!(drawn(&world, part), (0.25, Draw::opaque().faded(mode)));
         assert_eq!(own(&world, &material), 1.0);
     }
 
@@ -551,7 +536,7 @@ mod tests {
             let (mut world, material, part) = one_mesh(1.0);
             fade(&mut world, part, 0.5, FadeMode::Tile { biased: true });
             fade(&mut world, part, given, FadeMode::Tile { biased: false });
-            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, pass()));
+            assert_eq!(drawn(&world, part), (ENDED_MULTIPLIER, Draw::opaque()));
             assert_eq!(handle(&world, part), material);
             assert!(world.get::<CameraFaded>(part).is_none());
         }
@@ -564,7 +549,7 @@ mod tests {
         let (mut world, material, part) = one_mesh(0.5);
         fade(&mut world, part, 1.0, FadeMode::Tile { biased: false });
         assert_eq!(handle(&world, part), material);
-        assert_eq!(drawn(&world, part), (0.5, pass()));
+        assert_eq!(drawn(&world, part), (0.5, Draw::opaque()));
         assert!(world.get::<CameraFaded>(part).is_none());
     }
 }

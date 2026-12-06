@@ -574,7 +574,6 @@ mod tests {
     /// Fixture: a figure's material, its registers empty.
     fn character() -> DaoCharacter {
         use crate::render::state::Draw;
-        use bevy::render::render_resource::{CompareFunction, Face};
         DaoCharacter {
             params: DaoCharacterParams::default(),
             decal: default(),
@@ -592,17 +591,7 @@ mod tests {
             brow_stubble_normal: default(),
             gore: default(),
             remote_decal: default(),
-            state: Draw {
-                depth_test: true,
-                depth_write: true,
-                depth_compare: CompareFunction::LessEqual,
-                cull: Some(Face::Back),
-                blend: None,
-                color_write_mask: 0xF,
-                depth_bias: 0,
-                slope_bias: 0,
-                alpha_test: None,
-            },
+            state: Draw::opaque(),
             order: 0.0,
             after_opaque: false,
         }
