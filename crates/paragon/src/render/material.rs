@@ -212,47 +212,25 @@ impl DefaultTextures {
     }
 }
 
+/// A texture one texel wide and high, of `layers` layers, every texel `texel`.
+fn filled(layers: u32, dimension: TextureDimension, texel: &[u8], format: TextureFormat) -> Image {
+    let size = Extent3d {
+        width: 1,
+        height: 1,
+        depth_or_array_layers: layers,
+    };
+    Image::new_fill(size, dimension, texel, format, RenderAssetUsages::RENDER_WORLD)
+}
+
 fn make_defaults(mut commands: Commands, mut images: ResMut<Assets<Image>>) {
-    let mut black_cube = Image::new_fill(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 6,
-        },
-        TextureDimension::D2,
-        &[0, 0, 0, 255],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    );
+    let mut black_cube = filled(6, TextureDimension::D2, &[0, 0, 0, 255], TextureFormat::Rgba8Unorm);
     black_cube.texture_view_descriptor = Some(bevy::render::render_resource::TextureViewDescriptor {
         dimension: Some(bevy::render::render_resource::TextureViewDimension::Cube),
         ..default()
     });
     let black_cube = images.add(black_cube);
-    let gore = images.add(Image::new_fill(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D3,
-        &[255],
-        TextureFormat::R8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
-    ));
-    let mut one = |rgba: [u8; 4]| {
-        images.add(Image::new_fill(
-            Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-            TextureDimension::D2,
-            &rgba,
-            TextureFormat::Rgba8Unorm,
-            RenderAssetUsages::RENDER_WORLD,
-        ))
-    };
+    let gore = images.add(filled(1, TextureDimension::D3, &[255], TextureFormat::R8Unorm));
+    let mut one = |rgba: [u8; 4]| images.add(filled(1, TextureDimension::D2, &rgba, TextureFormat::Rgba8Unorm));
     commands.insert_resource(DefaultTextures {
         gore,
         black_cube,
@@ -295,18 +273,28 @@ pub trait TakesDynamicLight: Material + Clone {
 
 #[cfg(test)]
 mod shader_tests {
+    use std::path::PathBuf;
+
+    /// Our shaders (src/render/shaders/*.wesl): each one's path and text.
+    fn shaders() -> Vec<(PathBuf, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render/shaders");
+        std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|e| e == "wesl"))
+            .map(|path| {
+                let text = std::fs::read_to_string(&path).unwrap();
+                (path, text)
+            })
+            .collect()
+    }
+
     /// Every shader of ours parses as WESL (the WGSL with imports Bevy compiles them as), with no GPU: a syntax slip in a
     /// shader would otherwise show only when its family first draws. Names and types are not checked; wgpu does that.
     #[test]
     fn every_shader_of_ours_parses() {
-        let shaders = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/render/shaders");
         let mut bad = Vec::new();
-        for entry in std::fs::read_dir(&shaders).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "wesl") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
+        for (path, text) in shaders() {
             if let Err(e) = wgsl_parse::parse_str(&text) {
                 bad.push(format!("{}: {e}", path.file_name().unwrap().to_string_lossy()));
             }
@@ -320,14 +308,8 @@ mod shader_tests {
     #[test]
     fn every_shader_import_of_ours_names_a_shader_there_is() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let shaders = src.join("render").join("shaders");
         let mut missing = Vec::new();
-        for entry in std::fs::read_dir(&shaders).unwrap() {
-            let path = entry.unwrap().path();
-            if path.extension().is_none_or(|e| e != "wesl") {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).unwrap();
+        for (path, text) in shaders() {
             for line in text.lines() {
                 let Some(import) = line.trim().strip_prefix("import paragon::") else {
                     continue;
