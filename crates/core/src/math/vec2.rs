@@ -199,7 +199,7 @@ mod tests {
     fn circles_meet_at_or_inside_the_sum_of_their_radii() {
         let v = Vec2::new;
         let nan = f32::NAN;
-        let rows: [(&str, Vec2, f32, Vec2, f32, bool); 16] = [
+        let rows: [(&str, Vec2, f32, Vec2, f32, bool); 17] = [
             ("closer", Vec2::ZERO, 1.0, v(3.0, 0.0), 2.5, true),
             ("closer, off the axes", v(1.0, -2.0), 0.5, v(1.5, -1.0), 1.0, true),
             ("inside", Vec2::ZERO, 4.0, v(3.0, 4.0), 3.0, true),
@@ -208,6 +208,14 @@ mod tests {
             ("one point, no radii", v(2.0, -3.0), 0.0, v(2.0, -3.0), 0.0, true),
             ("further apart", Vec2::ZERO, 0.4, v(3.0, 0.0), 2.5, false),
             ("further apart, off the axes", v(1.0, 1.0), 2.0, v(4.0, 5.0), 2.9, false),
+            (
+                "further apart, 5 from the origin",
+                Vec2::ZERO,
+                2.0,
+                v(3.0, 4.0),
+                2.5,
+                false,
+            ),
             ("the difference a float's", v(1e8, 0.0), 1e8, v(-3.5, 0.0), 2.0, true),
             ("a NaN centre", v(nan, 0.0), 1.0, Vec2::ZERO, 1.0, false),
             ("a NaN in b's centre", Vec2::ZERO, 1.0, v(0.0, nan), 1.0, false),
@@ -234,5 +242,9 @@ mod tests {
         }
         let (a, b) = (v(1.25, -7.5), v(-4.0, 12.125));
         assert!(!a.within_radius(3.0, b, 17.0) && a.within_radius(3.0, b, 18.0));
+        assert!(
+            !b.within_radius(17.0, a, 3.0) && b.within_radius(18.0, a, 3.0),
+            "swapped"
+        );
     }
 }

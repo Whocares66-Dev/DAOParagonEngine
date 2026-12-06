@@ -169,6 +169,9 @@ mod tests {
         let mut near = limited(1.0, false);
         near.stopped = true;
         assert!(update_playback_limits(&mut [near], Vec3::ZERO).is_empty());
+        // Past a limit of 1, a far instance stopped on purpose is not stopped again.
+        let mut near = on_x(1.0, 1, false);
+        near.stopped = true;
         let mut far = on_x(30.0, 1, true);
         far.stopped = true;
         assert!(update_playback_limits(&mut [far, near], Vec3::ZERO).is_empty());

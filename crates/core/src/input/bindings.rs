@@ -1397,10 +1397,13 @@ mod tests {
                 motion: (3, -2),
                 ..devices(&held, modifiers)
             };
-            for (code, value) in [(mouse::MOVE_X, 3), (mouse::MOVE_Y, -2)] {
+            for (code, value, on_word) in [
+                (mouse::MOVE_X, 3, Modifiers::CTRL),
+                (mouse::MOVE_Y, -2, Modifiers::SHIFT),
+            ] {
                 let word = InputWord::mouse(code);
                 assert_eq!(moving.state(word), Some(Answer::Int(value)));
-                assert_eq!(moving.state(word.with(Modifiers::CTRL)), Some(Answer::Int(value)));
+                assert_eq!(moving.state(word.with(on_word)), Some(Answer::Int(value)));
                 assert_eq!(moving.value(word), value);
             }
         }

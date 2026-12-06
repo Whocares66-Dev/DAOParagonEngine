@@ -254,6 +254,17 @@ impl InputModes {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_explore_mode_takes_its_own_and_not_a_cutscenes() {
+        let mut modes = InputModes::default();
+        modes.activate(Slot::GameMode, Group::GameModeExplore);
+        assert!(modes.allows_text("SaveGameMessage -1 2"));
+        assert!(!modes.allows_text("SkipCutsceneMessage"));
+        modes.activate(Slot::GameMode, Group::GameModeCutscene);
+        assert!(modes.allows_text("SkipCutsceneMessage"));
+        assert!(!modes.allows_text("SaveGameMessage -1 2"));
+    }
+
     /// `Activate` (0x00890CA0) stores only at +0xB0 indexed by the slot (0x00890D2A): the other slots and the set keep
     /// what they hold.
     #[test]

@@ -4112,6 +4112,16 @@ mod tests {
         assert_eq!(parse("Keyboard::BUTTON_NONE"), InputWord::NONE);
     }
 
+    /// 0x0088271E to 0x00882752: the Shift, Ctrl and Alt prefixes and "Unknown Key" are the strings 0x5A460, 0x5B226,
+    /// 0x5B227 and 0x5A461.
+    #[test]
+    fn build_key_names_0x00882680_sets_the_prefix_and_unknown_strings() {
+        assert_eq!(SHIFT_PREFIX_TEXT, 0x5A460);
+        assert_eq!(CTRL_PREFIX_TEXT, 0x5B226);
+        assert_eq!(ALT_PREFIX_TEXT, 0x5B227);
+        assert_eq!(UNKNOWN_KEY_TEXT, 0x5A461);
+    }
+
     /// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display name;
     /// no two keys of a device share a row.
     #[test]

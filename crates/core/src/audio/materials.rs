@@ -737,6 +737,9 @@ mod tests {
         assert_eq!(armour_by_variation(VARIATION, &[(i32::from(VARIATION), 23)]), 23);
         let default = with_sheet().int(&DEFAULT_VARIATION_SHEET.to_string(), 255, "SoundMatType", 24);
         assert_eq!(materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour, 24);
+        // No variation (0xFF) and no worksheet for the chest's base item: the default sheet's row 0xFF all the same.
+        let default = tables().int(&DEFAULT_VARIATION_SHEET.to_string(), 0xFF, "SoundMatType", 24);
+        assert_eq!(materials(&default, &creature(None, CHAIN_MATERIAL, 0xFF)).armour, 24);
     }
 
     /// 0x00748614 to 0x00748618: a SoundMatType of 0 or below is no answer; the materialtypes' value stands.

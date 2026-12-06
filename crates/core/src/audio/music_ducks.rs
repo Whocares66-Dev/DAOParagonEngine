@@ -246,7 +246,7 @@ mod ducking_tests {
     /// - 0x005BCE48..0x005BCEA5: another track sounding stops both;
     /// - 0x005BCD61, 0x005BCDE1 → 0x005BCEB0: the theme no longer sounding stops both, whatever the gain;
     /// - std::operator== 0x004C0E10 against 0x00AFEBD8 and 0x00AFED3C: the track names are compared exactly, case and all;
-    /// - a replay while the event still plays adds a second instance.
+    /// - a replay while the event still plays adds a second instance; ForScript_StopSound 0x005BA100 stops every one.
     #[test]
     fn update_ducks_0x005bccd0_plays_the_tracks_duck_on_a_change() {
         let jowan = "bhm_jowan_mage";

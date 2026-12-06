@@ -646,6 +646,12 @@ mod ducking_tests {
         e.on_start();
         assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.5, false));
         assert_eq!(e.step(0.25, true), Some(0.625));
+        // The attack with its event playing, the stopped flag clear: the timer kept all the same.
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(0.5, true);
+        e.on_start();
+        assert_eq!((e.stage, e.t), (DuckStage::Attack, 0.5));
+        assert_eq!(e.step(0.25, true), Some(0.625));
 
         let mut e = envelope(1.0, 0.5, 2.0, 0.5);
         e.step(2.0, true);
@@ -655,12 +661,26 @@ mod ducking_tests {
         assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Hold, 0.0, false));
         assert_eq!(e.step(10.0, true), Some(0.5));
         assert_eq!((e.stage, e.t), (DuckStage::Hold, 0.0));
+        // The hold entered by a stopped step: the flag cleared as well.
+        let mut e = envelope(1.0, 0.5, 2.0, 0.5);
+        e.step(2.0, false);
+        assert!(e.stage == DuckStage::Hold && e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
+        // A release just made, not yet stepped: the flag cleared.
+        let mut e = released(1.0, 0.5, 2.0, 0.5);
+        assert!(e.stopped);
+        e.on_start();
+        assert!(!e.stopped);
 
         for finished in [false, true] {
             let mut e = released(1.0, 0.5, 2.0, 0.5);
             e.step(if finished { 3.0 } else { 1.0 }, false);
             let stage = [DuckStage::Release, DuckStage::Finished][usize::from(finished)];
             assert!(e.stage == stage && e.stopped && e.t != 0.0);
+            if !finished {
+                assert_eq!((e.stage, e.t), (DuckStage::Release, 1.0));
+            }
             e.on_start();
             assert_eq!((e.stage, e.t, e.stopped), (DuckStage::Attack, 0.0, false));
             assert_eq!(e.step(0.5, true), Some(0.75));
