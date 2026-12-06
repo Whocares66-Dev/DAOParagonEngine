@@ -269,182 +269,93 @@ impl PickCountdowns {
 mod tests {
     use super::*;
 
-    /// `GUISystem::SetCursor` 0x00523960 hands a name that is not empty to the platform's set as it was given (0x005239A6):
-    /// its case and its spaces kept, whatever the interface's own cursor is.
-    #[test]
-    fn set_cursor_0x00523960_passes_a_name_unchanged() {
-        assert_eq!(set_cursor("Hand2", "ibeam"), "Hand2");
-        assert_eq!(set_cursor("pickup_pressed", STANDARD), "pickup_pressed");
-        assert_eq!(set_cursor(" ", "ibeam"), " ");
-        assert_eq!(set_cursor("standard", "Hand"), "standard");
-    }
-
-    /// `GUISystem::SetCursor` 0x00523960: the empty name (0x00ADEF14) is replaced by the interface's own cursor, +0x104
-    /// (0x00523988), whatever that holds.
+    /// `GUISystem::SetCursor` 0x00523960, a row each (the name, the interface's cursor, the platform's): a name that is
+    /// not empty goes to the platform's set as it was given (0x005239A6), its case and its spaces kept, whatever the
+    /// interface's own cursor is; the empty name (0x00ADEF14) is replaced by the interface's own cursor, +0x104
+    /// (0x00523988), whatever that holds, the empty cursor a movie's `SetCursor` (0x0051C420) left included, not
+    /// "standard". While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is given
+    /// it; a name asked for is not.
     #[test]
     fn set_cursor_0x00523960_gives_the_empty_name_the_interfaces_cursor() {
-        assert_eq!(set_cursor("", "Hand"), "Hand");
-        assert_eq!(set_cursor("", "ibeam"), "ibeam");
-        assert_eq!(set_cursor("", STANDARD), STANDARD);
-    }
-
-    /// `GUISystem::SetCursor` 0x00523960 passes the interface's cursor as it is: when a movie's `SetCursor` (0x0051C420) left
-    /// it empty, the platform is given the empty name, not "standard".
-    #[test]
-    fn set_cursor_0x00523960_passes_an_empty_interface_cursor_as_empty() {
-        assert_eq!(set_cursor("", ""), "");
+        for (name, interface, want) in [
+            ("Hand2", "ibeam", "Hand2"),
+            ("pickup_pressed", STANDARD, "pickup_pressed"),
+            (" ", "ibeam", " "),
+            ("standard", "Hand", "standard"),
+            ("", "Hand", "Hand"),
+            ("", "ibeam", "ibeam"),
+            ("", STANDARD, STANDARD),
+            ("", "", ""),
+        ] {
+            assert_eq!(set_cursor(name, interface), want, "{name:?} {interface:?}");
+        }
         // The interface's default as `ScaleformManager::Update` makes it from a topmost movie that asked for the empty name.
         let interface = interface_default(true, None, Some(s("")), false, s(STANDARD));
         assert_eq!(set_cursor("", &interface), "");
-    }
-
-    /// While dragging, the interface's default is "hand2" (`interface_default`), and the empty name is given it through
-    /// `GUISystem::SetCursor` 0x00523960; a name asked for is not.
-    #[test]
-    fn set_cursor_0x00523960_takes_the_dragging_hand_only_for_the_empty_name() {
         let interface = interface_default(true, None, Some(s("ibeam")), true, s(STANDARD));
         assert_eq!(set_cursor("", &interface), "hand2");
         assert_eq!(set_cursor("invalid_move", &interface), "invalid_move");
     }
 
-    /// A movie's own rollover cursor (the quickbar's hand) is what the pointer shows over it: the explore mode asks for the
-    /// interface's default there (0x0070F600), and `ScaleformManager::Update` (0x00516760) makes that default the topmost
-    /// movie's cursor, the capture movie's while a button is held, and "standard" where no movie is under the pointer.
-    #[test]
-    fn a_movies_rollover_cursor_shows_over_the_interface_and_nowhere_else() {
-        assert_eq!(early(None, true, false, false), Early::Interface);
-        let hand = || Some(s("Hand"));
-        assert_eq!(interface_default(true, None, hand(), false, s("standard")), "Hand");
-        // The pointer left every movie: the movie's last request is no longer shown.
-        assert_eq!(interface_default(false, None, None, false, s("Hand")), "standard");
-        // A press taken by a movie keeps that movie's cursor wherever the pointer goes, and over the topmost one.
-        assert_eq!(
-            interface_default(true, Some(s("panning_h")), hand(), false, s("standard")),
-            "panning_h"
-        );
-        assert_eq!(
-            interface_default(false, Some(s("panning_h")), None, false, s("standard")),
-            "panning_h"
-        );
-        // Under the pointer, with no movie of a hit list to ask: the last default stays.
-        assert_eq!(interface_default(true, None, None, false, s("ibeam")), "ibeam");
-    }
-
     /// `DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0: while `GUI.Dragging` (+0x194) is set, the name stored is
-    /// "hand2" whatever is given: a movie's own cursor, "standard" and the empty name alike.
+    /// "hand2" whatever is given: a movie's own cursor, "standard" and the empty name alike; with no drag the name given
+    /// goes to `GUISystem::SetDefaultCursorName` 0x005239B0 as it is, the empty name included.
     #[test]
     fn set_default_cursor_name_0x0060bbc0_stores_the_closed_hand_while_dragging() {
-        for name in ["Hand", STANDARD, "", "ibeam"] {
-            assert_eq!(set_default_cursor_name(s(name), true), DRAG_CURSOR);
-        }
         assert_eq!(DRAG_CURSOR, "hand2");
-    }
-
-    /// `DragonAgeGUISystem::SetDefaultCursorName` 0x0060BBC0: with no drag the name given goes to
-    /// `GUISystem::SetDefaultCursorName` 0x005239B0 as it is, the empty name included.
-    #[test]
-    fn set_default_cursor_name_0x0060bbc0_passes_the_name_whole_without_a_drag() {
-        for name in ["Hand", STANDARD, "", " Hand2 ", "hand2"] {
+        for name in ["Hand", STANDARD, "", "ibeam", " Hand2 ", "hand2"] {
+            assert_eq!(set_default_cursor_name(s(name), true), DRAG_CURSOR);
             assert_eq!(set_default_cursor_name(s(name), false), name);
         }
     }
 
-    /// `ScaleformManager::Update` 0x00516760 calls slot 0x114 (0x0060BBC0) for "standard", the capture's and the topmost
-    /// movie's cursor; each comes out the closed hand while dragging.
+    /// `ScaleformManager::Update` 0x00516760's default cursor, a row each (the pointer under a movie, the capture movie's
+    /// cursor, the front movie's, dragging, the default kept, the default after):
+    /// - with no movie under the pointer and no capture (`MouseOverInterface` 0x00511420 false, the jump at 0x0051684B),
+    ///   the default is set to "standard" (0x00AE0DB8, slot 0x114 at 0x005168E2), whatever was kept and whatever a front
+    ///   movie asked for: the pointer left every movie, the movie's last request is no longer shown;
+    /// - 0x0051687A..0x00516898: a capture movie (+0xA0) gives its cursor over the front movie's, and with the pointer
+    ///   over no movie, since the capture alone makes `MouseOverInterface` true (0x00511438): a press taken by a movie
+    ///   keeps that movie's cursor wherever the pointer goes;
+    /// - 0x0051686D..0x005168AF: over the interface with no capture, the default is the front movie's cursor (the hit
+    ///   list's back), its empty name included: a movie's own rollover cursor (the quickbar's hand) is what the pointer
+    ///   shows over it;
+    /// - `TEST EDX, EDX / JZ` at 0x0051689C: over the interface with no capture and an empty hit list nothing is set, slot
+    ///   0x114 (0x0060BBC0) is not called, and the kept default stays as it is, an empty one too, even while dragging;
+    /// - each of the three sets goes through slot 0x114 (`SetDefaultCursorName` 0x0060BBC0): while dragging every one is
+    ///   [`DRAG_CURSOR`], "standard" included.
     #[test]
-    fn set_default_cursor_name_0x0060bbc0_turns_every_set_default_to_the_closed_hand() {
-        assert_eq!(interface_default(false, None, None, true, s("Hand")), DRAG_CURSOR);
-        assert_eq!(
-            interface_default(true, None, Some(s("Hand")), true, s(STANDARD)),
-            DRAG_CURSOR
-        );
-        assert_eq!(
-            interface_default(true, Some(s("panning_h")), None, true, s(STANDARD)),
-            DRAG_CURSOR
-        );
-    }
-
-    /// `ScaleformManager::Update` 0x00516760: over the interface with no capture movie and no movie under the pointer,
-    /// slot 0x114 (0x0060BBC0) is not called, so the last cursor stays even while dragging.
-    #[test]
-    fn set_default_cursor_name_0x0060bbc0_is_not_reached_with_no_movie_to_ask() {
-        assert_eq!(interface_default(true, None, None, true, s("ibeam")), "ibeam");
-        assert_eq!(interface_default(true, None, None, true, s(STANDARD)), STANDARD);
-    }
-
-    /// `ScaleformManager::Update` 0x00516760: with no movie under the pointer and no capture (`MouseOverInterface`
-    /// 0x00511420 false, the jump at 0x0051684B), the default is set to "standard" (0x00AE0DB8, slot 0x114 at 0x005168E2),
-    /// whatever was kept and whatever a front movie asked for.
-    #[test]
-    fn update_0x00516760_off_the_interface_sets_standard() {
-        for kept in ["Hand", "ibeam", "", STANDARD] {
-            assert_eq!(interface_default(false, None, None, false, s(kept)), STANDARD);
-            assert_eq!(
-                interface_default(false, None, Some(s("Hand")), false, s(kept)),
-                STANDARD
-            );
-        }
-    }
-
-    /// 0x0051687A..0x00516898: a capture movie (+0xA0) gives its cursor over the front movie's, and with the pointer over no
-    /// movie, since the capture alone makes `MouseOverInterface` true (0x00511438).
-    #[test]
-    fn update_0x00516760_the_capture_movies_cursor_wins() {
-        assert_eq!(
-            interface_default(true, Some(s("panning_h")), Some(s("Hand")), false, s(STANDARD)),
-            "panning_h"
-        );
-        assert_eq!(
-            interface_default(false, Some(s("panning_h")), None, false, s(STANDARD)),
-            "panning_h"
-        );
-        assert_eq!(
-            interface_default(true, Some(s("")), Some(s("Hand")), false, s(STANDARD)),
-            ""
-        );
-    }
-
-    /// 0x0051686D..0x005168AF: over the interface with no capture, the default is the front movie's cursor (the hit list's
-    /// back), its empty name included.
-    #[test]
-    fn update_0x00516760_without_a_capture_takes_the_front_movies_cursor() {
-        assert_eq!(
-            interface_default(true, None, Some(s("ibeam")), false, s(STANDARD)),
-            "ibeam"
-        );
-        assert_eq!(
-            interface_default(true, None, Some(s(STANDARD)), false, s("Hand")),
-            STANDARD
-        );
-        assert_eq!(interface_default(true, None, Some(s("")), false, s("Hand")), "");
-    }
-
-    /// `TEST EDX, EDX / JZ` at 0x0051689C: over the interface with no capture and an empty hit list nothing is set; the kept
-    /// default stays as it is, an empty one too.
-    #[test]
-    fn update_0x00516760_with_no_movie_to_ask_keeps_the_last_default() {
-        for kept in ["Hand", "", STANDARD] {
-            assert_eq!(interface_default(true, None, None, false, s(kept)), kept);
-        }
-    }
-
-    /// Each of the update's three sets goes through slot 0x114 (`SetDefaultCursorName` 0x0060BBC0): while dragging every
-    /// one is [`DRAG_CURSOR`], "standard" included; with no drag each is the name as asked.
-    #[test]
-    fn update_0x00516760_every_set_goes_through_set_default_cursor_name() {
-        let sets = [
-            (false, None, None),
-            (true, Some(s("panning_h")), Some(s("Hand"))),
-            (true, None, Some(s("Hand"))),
+    fn update_0x00516760_sets_the_default_cursor() {
+        let (hand, pan, ibeam, empty) = (Some("Hand"), Some("panning_h"), Some("ibeam"), Some(""));
+        let rows = [
+            (false, None, None, false, "Hand", STANDARD),
+            (false, None, None, false, "ibeam", STANDARD),
+            (false, None, None, false, "", STANDARD),
+            (false, None, None, false, STANDARD, STANDARD),
+            (false, None, hand, false, "Hand", STANDARD),
+            (false, None, hand, false, "", STANDARD),
+            (true, pan, hand, false, STANDARD, "panning_h"),
+            (false, pan, None, false, STANDARD, "panning_h"),
+            (true, empty, hand, false, STANDARD, ""),
+            (true, None, hand, false, STANDARD, "Hand"),
+            (true, None, ibeam, false, STANDARD, "ibeam"),
+            (true, None, Some(STANDARD), false, "Hand", STANDARD),
+            (true, None, empty, false, "Hand", ""),
+            (true, None, None, false, "Hand", "Hand"),
+            (true, None, None, false, "", ""),
+            (true, None, None, false, "ibeam", "ibeam"),
+            (true, None, None, true, "ibeam", "ibeam"),
+            (true, None, None, true, STANDARD, STANDARD),
+            (false, None, None, true, "Hand", DRAG_CURSOR),
+            (true, None, hand, true, STANDARD, DRAG_CURSOR),
+            (true, pan, None, true, STANDARD, DRAG_CURSOR),
+            (true, pan, hand, true, "kept", DRAG_CURSOR),
         ];
-        let plain = [STANDARD, "panning_h", "Hand"];
-        for ((under, capture, front), name) in sets.into_iter().zip(plain) {
-            assert_eq!(
-                interface_default(under, capture.clone(), front.clone(), true, s("kept")),
-                DRAG_CURSOR
-            );
-            assert_eq!(interface_default(under, capture, front, false, s("kept")), name);
+        for (under, capture, front, dragging, kept, want) in rows {
+            let got = interface_default(under, capture.map(s), front.map(s), dragging, s(kept));
+            assert_eq!(got, want, "{under} {capture:?} {front:?} {dragging} {kept:?}");
         }
+        assert_eq!(early(None, true, false, false), Early::Interface);
     }
 
     /// What outranks the interface's cursor in the explore mode: the middle button's pan, then an ability being aimed; and
