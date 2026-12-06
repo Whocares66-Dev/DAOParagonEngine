@@ -160,16 +160,14 @@ pub(super) fn apply_pose(
                 Projection::Perspective(p) => Some(Pose { at: *at, fov: p.fov }),
                 _ => None,
             });
-        } else if !driver.borrows() {
-            let found = saved.take();
-            if *driver == CameraDriver::Free {
-                for (mut at, mut projection) in &mut cameras {
-                    if let Some(found) = found {
-                        *at = found.at;
-                        if let Projection::Perspective(p) = projection.as_mut() {
-                            p.fov = found.fov;
-                        }
-                    }
+        } else if !driver.borrows()
+            && let Some(found) = saved.take()
+            && *driver == CameraDriver::Free
+        {
+            for (mut at, mut projection) in &mut cameras {
+                *at = found.at;
+                if let Projection::Perspective(p) = projection.as_mut() {
+                    p.fov = found.fov;
                 }
             }
         }
