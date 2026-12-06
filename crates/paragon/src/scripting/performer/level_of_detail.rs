@@ -37,7 +37,6 @@ pub(in crate::scripting) fn lod_bands(
         paragon_core::game::performing::ChunkOrigin,
     )>,
     mut sizes: Local<HashMap<(i32, i32), f32>>,
-    mut doors: Local<HashMap<i32, bool>>,
     mut cut_seen: Local<Option<String>>,
     mut line_seen: Local<Option<(String, u32)>>,
 ) {
@@ -127,17 +126,14 @@ pub(in crate::scripting) fn lod_bands(
             let (look, model) = shown
                 .get(&id)
                 .map_or((None, None), |(look, at)| (*look, Some(at.core())));
-            // The creature's size, of its appearance's row; the placeable's door, of its BaseType.
+            // The creature's size, of its appearance's row; the placeable's door, of its BaseType byte (+0x638).
             let size = match look {
                 Some((appearance, gender)) if creature => *sizes
                     .entry((appearance, gender))
                     .or_insert_with(|| crate::world::level::appearance_size(&install, appearance, gender)),
                 _ => 0.0,
             };
-            let door = !creature
-                && *doors
-                    .entry(m.appearance)
-                    .or_insert_with(|| crate::movement::ground::is_door(&install, m.appearance));
+            let door = paragon_core::world::objects::door::is_door(w, None, id);
             list.push(Candidate {
                 id,
                 distance: paragon_core::game::performing::band_distance(w, id, eye.core(), model, size, door),

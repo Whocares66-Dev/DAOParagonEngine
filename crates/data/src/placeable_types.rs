@@ -132,8 +132,4 @@ impl paragon_core::world::objects::walk_patch::PlaceableTypes for InstallPlaceab
     fn removed_when_dead(&self, appearance: i32) -> bool {
         removed_when_dead(&self.install, appearance)
     }
-
-    fn is_door(&self, appearance: i32) -> bool {
-        base_type(&self.install, appearance) == Some(paragon_core::world::objects::door::DOOR_BASE_TYPE)
-    }
 }

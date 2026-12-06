@@ -228,11 +228,8 @@ pub fn use_spot(
     // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
     // field), else the constructor's 0.
     let interact = target_place.interaction_radius;
-    // placeable_types.BaseType 1 is a door.
-    let door = install
-        .table_number("placeable_types.gda", target_model.appearance, "BaseType")
-        .is_ok_and(|b| b as i32 == 1);
     let data = crate::scripting::install_data::InstallData::new(install, None);
+    let door = paragon_core::world::objects::door::is_door(world, Some(&data), target);
     let ring = paragon_core::ai::pathfinding::UseRing {
         personal_space,
         interact,
@@ -359,7 +356,8 @@ fn grid_patches_of(
     install: &daolib_sys::Index,
     appearance: i32,
 ) -> Option<std::sync::Arc<Vec<paragon_core::ai::pathfinding::placeable_patch::WalkPatch>>> {
-    let door = crate::movement::ground::is_door(install, appearance);
+    let door = paragon_data::placeable_types::base_type(install, appearance)
+        == Some(paragon_core::world::objects::door::DOOR_BASE_TYPE);
     let stamps =
         door || paragon_data::placeable_types::groups_mask(install, appearance).is_some_and(|mask| mask & 1 == 0);
     paragon_data::placeable_types::patches_of(install, appearance).filter(|_| stamps)
@@ -1413,7 +1411,7 @@ mod haven_walk_tests {
                 continue;
             };
             let state = world.placeable(id).map_or(0, |p| p.state());
-            let on = !crate::movement::ground::is_door(install, appearance)
+            let on = !paragon_core::world::objects::door::is_door(world, None, id)
                 || paragon_data::install_data::placeable_blocks(install, appearance, state) == Some(true);
             let half = place.facing().to_radians() * 0.5;
             ground.add_placeable(

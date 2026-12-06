@@ -191,15 +191,6 @@ pub fn stats_floaty_numbers(world: &World, owner: u32, in_party: bool, class_has
     }
 }
 
-/// A placeable's BaseType (+0x638) of a door, which `CCPlaceable::UpdateInteractionMarker` (0x0074CA80, the compare at
-/// 0x0074CABA) gives no marker.
-pub const DOOR_BASE_TYPE: i32 = 1;
-
-/// Whether a placeable's BaseType (+0x638) is a door's.
-pub fn is_door(base_type: Option<i32>) -> bool {
-    base_type == Some(DOOR_BASE_TYPE)
-}
-
 /// `GUIFloatyLayer::s_depthNear` (0x00C00B1C): the depth, in metres, to which a floaty keeps [`FLOATY_SCALE_NEAR`].
 pub const FLOATY_DEPTH_NEAR: f32 = 5.0;
 /// `GUIFloatyLayer::s_depthFar` (0x00C00B24): the depth, in metres, from which a floaty has [`FLOATY_SCALE_FAR`].
@@ -605,14 +596,6 @@ mod tests {
         assert_eq!(plot_icon(false, true, false, true, true), "", "not in the world");
         assert_eq!(plot_icon(true, false, false, true, true), "", "PlotAssist off");
         assert_eq!(plot_icon(true, true, true, true, true), "", "in the party");
-    }
-
-    /// `CCPlaceable::UpdateInteractionMarker` 0x0074CA80 (0x0074CABA): a placeable whose BaseType (+0x638) is 1 has no marker.
-    #[test]
-    fn a_door_has_no_interaction_marker() {
-        assert!(is_door(Some(1)));
-        assert!(!is_door(Some(0)));
-        assert!(!is_door(None));
     }
 
     /// `CAppearance::SizeFromAprBase` 0x00748A40 (the call at 0x00748AAA): a Height cell of 0 is stored as it is, so the

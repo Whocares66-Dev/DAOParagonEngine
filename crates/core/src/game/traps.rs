@@ -155,7 +155,7 @@ pub fn controller_entered(world: &mut World, creature: u32, placeable: u32, velo
 /// Whether the report's stay acts for this placeable (0x007E979A, 0x007E97A7): its BaseType a door's (+0x638 is 1) and
 /// its moving word clear (+0x6B0, [`crate::world::objects::placeable::Placeable::door_moving`]).
 pub fn still_door(world: &World, data: Option<&dyn Data>, placeable: u32) -> bool {
-    crate::world::objects::placeable::base_type_is_door(world, data, placeable)
+    crate::world::objects::door::is_door(world, data, placeable)
         && !world
             .placeable(placeable)
             .is_some_and(crate::world::objects::placeable::Placeable::door_moving)

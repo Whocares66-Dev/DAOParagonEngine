@@ -17,7 +17,7 @@ use crate::gui::GameMode;
 use crate::scripting::commands::Functions;
 use crate::world::World;
 use crate::world::game::Data;
-use crate::world::objects::placeable::state_row;
+use crate::world::objects::placeable::{base_type, state_row};
 
 /// `placeable_types.BaseType` of a door (`CCPlaceable` +0x638).
 pub const DOOR_BASE_TYPE: i32 = 1;
@@ -26,10 +26,12 @@ pub const DOOR_BASE_TYPE: i32 = 1;
 /// opacity, and the shut one opaque.
 pub const OPEN_DOOR_ALPHA: f32 = 0.6;
 
-/// Whether a placeable's type is a door (`placeable_types.BaseType` 1, its low byte as `ReadFields` 0x00750370 keeps it).
-pub fn is_door(data: Option<&dyn Data>, appearance: i32) -> bool {
-    data.and_then(|d| d.m2da_int(93, "BaseType", appearance, ""))
-        .is_some_and(|t| t & 0xFF == DOOR_BASE_TYPE)
+/// Whether `o` is a door: a placeable whose BaseType byte (+0x638, [`base_type`]) is [`DOOR_BASE_TYPE`], the one test
+/// the exe makes wherever it asks (`UpdateDoorCollision` 0x0074E850, `ApplyWalkPatch` 0x0074DBA0,
+/// `UpdateInteractionMarker` 0x0074CABA, `HasLosMask` 0x0074D28E, `ForScript_SetPlaceableState` 0x0074F9FD, the trigger
+/// report 0x007E979A, the LOD manager 0x00617240, ApproachMelee 0x007AA89C). False for anything not a placeable.
+pub fn is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
+    base_type(world, data, o) == DOOR_BASE_TYPE
 }
 
 /// `CCPlaceable::DoorBlocks` (0x0074BCC0): active (the byte, +0x2C5), with a state table, and its state's BlockVis set.
@@ -44,10 +46,7 @@ impl Functions<'_> {
     /// `in_scene` is set or the game is in neither a conversation nor a cutscene, else 1.0. The collision the same answer
     /// gives (`SetCollisionBlocking` 0x0074D350) is the host's physics.
     pub(crate) fn update_door_collision(&mut self, o: u32, in_scene: bool) {
-        let Some(appearance) = self.game.world.model_state(o).map(|p| p.appearance) else {
-            return;
-        };
-        if !is_door(self.game.tables, appearance) {
+        if !is_door(self.game.world, self.game.tables, o) {
             return;
         }
         let blocks = door_blocks(self.game.world, self.game.tables, o);

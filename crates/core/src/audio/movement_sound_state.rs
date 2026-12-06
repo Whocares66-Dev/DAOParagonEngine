@@ -261,10 +261,6 @@ mod tests {
         fn removed_when_dead(&self, _: i32) -> bool {
             false
         }
-
-        fn is_door(&self, _: i32) -> bool {
-            false
-        }
     }
 
     /// A world with an area whose grid is grass everywhere, and `count` creatures in it at the origin: (world, area,

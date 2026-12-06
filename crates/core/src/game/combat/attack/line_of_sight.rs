@@ -28,10 +28,7 @@ pub const PLC_AT_DEST_AREA_TAG: &str = "PLC_AT_DEST_AREA_TAG";
 /// placeable) has no case in an object that exists. The door is the placeable's `base_type` state, where the host gives
 /// one; the locals are the object's own. False for an id naming no object.
 pub fn has_los_mask(world: &World, o: u32) -> bool {
-    world
-        .get(o)
-        .is_some_and(|o| o.kind == crate::world::state::object::ObjectType::Placeable)
-        && world.placeable(o).and_then(|h| h.base_type) == Some(1)
+    crate::world::objects::door::is_door(world, None, o)
         && world.script_state(o).is_some_and(|s| {
             s.locals
                 .strings

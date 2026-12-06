@@ -607,19 +607,20 @@ pub fn is_usable_now(placeable: Option<&Placeable>, standing: &crate::world::sta
     !placeable.is_some_and(Placeable::transition_playing) && crate::world::interact::interactive(standing)
 }
 
-/// Whether a placeable's BaseType (+0x638, a byte) is a door's, as `ForScript_SetPlaceableState` (0x0074F9FD) and the
-/// physics trigger report (0x007E979A) test it: the type the host read at the template's load, else the table's.
-pub fn base_type_is_door(world: &World, data: Option<&dyn Data>, o: u32) -> bool {
-    use crate::world::objects::door::{DOOR_BASE_TYPE, is_door};
-    world
-        .get(o)
-        .filter(|p| p.kind == ObjectType::Placeable)
-        .is_some_and(|_| {
-            world.placeable(o).and_then(|h| h.base_type).map_or_else(
-                || is_door(data, world.model_state(o).map_or(0, |m| m.appearance)),
-                |t| t & 0xFF == DOOR_BASE_TYPE,
-            )
-        })
+/// A placeable's BaseType, the byte +0x638 (`GetPlaceableBaseType` 0x0065EFC0 reads it): `placeable_types.BaseType`
+/// at its Appearance's row, its low 8 bits, as `CCPlaceable::ReadFields` (0x00750370) writes it at the template's
+/// load over the 0 `InitFields` (0x0074EA90, 0x0074ED29) set. The byte the host read at the template's load
+/// ([`Placeable::base_type`]) where it gave one, else the table's (0 with no tables or no row); 0 for anything not a
+/// placeable.
+pub fn base_type(world: &World, data: Option<&dyn Data>, o: u32) -> i32 {
+    if world.get(o).is_none_or(|p| p.kind != ObjectType::Placeable) {
+        return 0;
+    }
+    let byte = world.placeable(o).and_then(|h| h.base_type).unwrap_or_else(|| {
+        let appearance = world.model_state(o).map_or(0, |m| m.appearance);
+        data.map_or(0, |d| crate::tables::placeable_types::base_type(d, appearance))
+    });
+    byte & 0xFF
 }
 
 /// The end of the placeable's animation (`CCPlaceable::OnAnimEventAnimationDone` 0x0074D200): the transition byte cleared;
@@ -697,7 +698,7 @@ impl Functions<'_> {
         }
         // A door is marked moving first of all (0x0074F9FD, 0x0074FA06), whether or not the change plays a clip: an
         // at-once change, or one with no transition clip, leaves it set until some later animation of the door ends.
-        if base_type_is_door(self.game.world, self.game.tables, o)
+        if crate::world::objects::door::is_door(self.game.world, self.game.tables, o)
             && let Some(placeable) = self.game.world.placeable_mut(o)
         {
             placeable.set_door_moving(true);

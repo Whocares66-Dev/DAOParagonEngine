@@ -254,8 +254,8 @@ pub(crate) const SHUT_KIND: u8 = 7;
 pub(crate) const OPEN_KIND: u8 = 1;
 
 /// The stage's area given an open walk grid, its placeables' patches by state: shut for locked and closed, open for the
-/// rest; the placeable activated on it. The kind and the counter of the cell under the placeable are read with
-/// [`under`].
+/// rest; the placeable made a door (its BaseType byte +0x638) where `door` says, and activated on it. The kind and the
+/// counter of the cell under the placeable are read with [`under`].
 pub(crate) fn on_grid(w: &mut World, p: u32, door: bool, removed_when_dead: bool) {
     use crate::ai::pathfinding::placeable_patch::WalkPatch;
     let one = |kind: u8| WalkPatch {
@@ -274,9 +274,11 @@ pub(crate) fn on_grid(w: &mut World, p: u32, door: bool, removed_when_dead: bool
             one(OPEN_KIND),
             one(OPEN_KIND),
         ],
-        door,
         removed_when_dead,
     };
+    if door && let Some(h) = w.placeable_mut(p) {
+        h.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
+    }
     let area = w.place(p).unwrap().area;
     let grid = crate::ai::pathfinding::grid::WalkGrid::test_grid(vec![0u8; 100], 10);
     w.set_walk_grid(area, grid, Arc::new(types));
@@ -774,11 +776,8 @@ pub(crate) const LEVEL_KIND: u8 = 0;
 /// Where the patched placeables stand: over cell (4, 4) of a ten by ten grid of half-metre cells, their patch one cell.
 pub(crate) const PATCHED_AT: Vec3 = Vec3::new(2.0, 2.0, 0.0);
 
-/// A placeable type with a shut patch (state 0) and an open one (state 1), a door or not, removed when dead or not.
-pub(crate) fn patched_types(
-    door: bool,
-    removed_when_dead: bool,
-) -> crate::world::objects::walk_patch::test_types::OneType {
+/// A placeable type with a shut patch (state 0) and an open one (state 1), removed when dead or not.
+pub(crate) fn patched_types(removed_when_dead: bool) -> crate::world::objects::walk_patch::test_types::OneType {
     use crate::ai::pathfinding::placeable_patch::WalkPatch;
     let one = |kind: u8| WalkPatch {
         columns: 1,
@@ -790,7 +789,6 @@ pub(crate) fn patched_types(
     };
     crate::world::objects::walk_patch::test_types::OneType {
         patches: vec![one(SHUT_KIND), one(OPEN_KIND)],
-        door,
         removed_when_dead,
     }
 }
@@ -801,19 +799,23 @@ pub(crate) fn open_grid() -> crate::ai::pathfinding::grid::WalkGrid {
 }
 
 /// An area with an [`open_grid`] whose placeables are of [`patched_types`]: (world, area).
-pub(crate) fn patched_area(door: bool, removed_when_dead: bool) -> (World, u32) {
+pub(crate) fn patched_area(removed_when_dead: bool) -> (World, u32) {
     let mut w = World::default();
-    let types = patched_types(door, removed_when_dead);
+    let types = patched_types(removed_when_dead);
     let area = crate::world::objects::walk_patch::test_types::area_with_grid(&mut w, open_grid(), types);
     (w, area)
 }
 
-/// A living placeable of appearance 1 in `state` at [`PATCHED_AT`], made in no area.
-pub(crate) fn unplaced(w: &mut World, state: i32) -> u32 {
+/// A living placeable of appearance 1 in `state` at [`PATCHED_AT`], made in no area, a door (its BaseType byte +0x638)
+/// where `door` says.
+pub(crate) fn unplaced(w: &mut World, state: i32, door: bool) -> u32 {
     let p = w.add(ObjectType::Placeable, "p", "p", OBJECT_INVALID, PATCHED_AT);
     w.model_state_mut(p).unwrap().appearance = 1;
     if let Some(h) = w.placeable_mut(p) {
         h.durability.health = 5;
+    }
+    if door && let Some(h) = w.placeable_mut(p) {
+        h.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
     }
     w.placeable_mut(p).unwrap().load(state);
     p

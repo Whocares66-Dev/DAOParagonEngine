@@ -1113,7 +1113,6 @@ pub(crate) fn placeable_shapes(
     only: Option<Res<PlaceablesOnly>>,
     mut added: Local<HashMap<u32, (u32, Shapes)>>,
     mut models: Local<HashMap<(i32, String), Option<Arc<(Vec<u8>, Vec<u8>)>>>>,
-    mut doors: Local<HashMap<i32, bool>>,
 ) {
     if !crate::scripting::rules::has_rules(world) {
         return;
@@ -1164,9 +1163,7 @@ pub(crate) fn placeable_shapes(
             added.remove(&id);
         }
         let state = w.placeable(id).map_or(0, |p| p.state());
-        let is_door = *doors
-            .entry(appearance)
-            .or_insert_with(|| is_door(&install.0, appearance));
+        let is_door = paragon_core::world::objects::door::is_door(w, None, id);
         // A door's shapes follow `DoorBlocks` (0x0074BCC0: active, +0x2C5, and its state's BlockVis), which
         // 0x0074E850 hands to `SetCollisionBlocking` (0x0074D350) for a door alone (+0x638 == 1); any other placeable
         // keeps its `.phy` mask in every state (DAOLib dev/PLACEABLES.md, 4add0c9; dev/COLLISION.md section 2). An
@@ -1330,12 +1327,6 @@ pub fn blocks_sight(install: &Index, appearance: i32) -> bool {
     paragon_core::game::combat::attack::line_of_sight::placeable_blocks_sight(paragon_data::placeable_types::base_type(
         install, appearance,
     ))
-}
-
-/// A door to the exe: +0x638 (BaseType) is 1, the test 0x0074E850 and 0x0074DBA0 make. A placeable with a door's
-/// state controller and another base type (Ostagar's tower gates, StateCnt_Door with BaseType 5) is not one.
-pub fn is_door(install: &Index, appearance: i32) -> bool {
-    paragon_data::placeable_types::base_type(install, appearance) == Some(1)
 }
 
 /// Puts a placeable's shapes in the scene as `shapes` says; `model` is its `.phy` and `.mmh`, whose physics object's
@@ -1586,9 +1577,13 @@ mod tests {
         let Some(install) = crate::test_support::install() else {
             return;
         };
-        assert!(!is_door(&install, 220), "the closed gate");
-        assert!(!is_door(&install, 219), "the open gate");
-        assert!(is_door(&install, 94), "a side door");
+        let is_door = |appearance| {
+            paragon_data::placeable_types::base_type(&install, appearance)
+                == Some(paragon_core::world::objects::door::DOOR_BASE_TYPE)
+        };
+        assert!(!is_door(220), "the closed gate");
+        assert!(!is_door(219), "the open gate");
+        assert!(is_door(94), "a side door");
     }
 
     /// #256: an invisible area exit (`PLC_invisowide_01_0`: no mesh, a `.phy` box with Placeables and Nonwalkable,

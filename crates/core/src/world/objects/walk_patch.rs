@@ -33,8 +33,6 @@ pub trait PlaceableTypes: Send + Sync {
     fn walk_patches(&self, appearance: i32) -> Option<Arc<Vec<WalkPatch>>>;
     /// `CCPlaceable::IsRemovedWhenDead` (0x0074D1B0): `placeable_types.RemoveWhenDead` set.
     fn removed_when_dead(&self, appearance: i32) -> bool;
-    /// A door: `placeable_types.BaseType` 1, the byte +0x638 `ApplyWalkPatch` tests.
-    fn is_door(&self, appearance: i32) -> bool;
 }
 
 /// Which way `ApplyWalkPatch` writes the patch: its second argument, `StampPatch`'s mode.
@@ -85,7 +83,9 @@ impl World {
             return;
         };
         let Some(p) = self.placeable(placeable) else { return };
-        if !types.is_door(model.appearance) && !mask_lets_stamp(p.collision_mask()) {
+        // The door test of the byte +0x638 (`crate::world::objects::door::is_door`), as the host read it at the
+        // template's load.
+        if !crate::world::objects::door::is_door(self, None, placeable) && !mask_lets_stamp(p.collision_mask()) {
             return;
         }
         if dead(p) && types.removed_when_dead(model.appearance) {
@@ -247,11 +247,10 @@ fn state_patch(types: &dyn PlaceableTypes, appearance: i32, state: i32) -> Optio
 pub(crate) mod test_types {
     use super::*;
 
-    /// One placeable type for the tests: its patches, a door or not, removed when dead or not.
+    /// One placeable type for the tests: its patches, removed when dead or not.
     #[derive(Default)]
     pub(crate) struct OneType {
         pub patches: Vec<WalkPatch>,
-        pub door: bool,
         pub removed_when_dead: bool,
     }
 
@@ -261,9 +260,6 @@ pub(crate) mod test_types {
         }
         fn removed_when_dead(&self, _: i32) -> bool {
             self.removed_when_dead
-        }
-        fn is_door(&self, _: i32) -> bool {
-            self.door
         }
     }
 

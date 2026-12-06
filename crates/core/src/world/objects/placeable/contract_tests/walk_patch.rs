@@ -20,13 +20,13 @@ const ITEMS_MASK: u32 = 0x8100_0005;
 /// RemoveFromArea 0x00750A60; ~CCPlaceable 0x00751160; ApplyWalkPatch 0x0074DBA0]
 #[test]
 fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
-    let (mut w, area) = patched_area(true, false);
-    let shut = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let shut = unplaced(&mut w, SHUT_STATE, true);
     w.add_object(shut, area, Entry::Arrival);
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     w.remove_object(shut);
     assert_eq!(cell_under(&w, area).0, OPEN_KIND, "lifted as it leaves");
-    let asleep = unplaced(&mut w, SHUT_STATE);
+    let asleep = unplaced(&mut w, SHUT_STATE, true);
     w.activity_mut(asleep).unwrap().active = false;
     w.add_object(asleep, area, Entry::Arrival);
     assert_eq!(
@@ -34,12 +34,12 @@ fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
         OPEN_KIND,
         "an inactive placeable stamps nothing"
     );
-    let door = unplaced(&mut w, SHUT_STATE);
+    let door = unplaced(&mut w, SHUT_STATE, true);
     w.add_object(door, area, Entry::Arrival);
     w.destroy(door);
     assert_eq!(cell_under(&w, area).0, OPEN_KIND, "destroyed: lifted");
     // The state it has now is lifted, whatever state it was put down in.
-    let door = unplaced(&mut w, OPEN_STATE);
+    let door = unplaced(&mut w, OPEN_STATE, true);
     w.add_object(door, area, Entry::Arrival);
     words(&mut w, door).load(SHUT_STATE);
     w.apply_current_walk_patch(door, PatchWrite::Stamp);
@@ -62,8 +62,8 @@ fn a_placeables_patch_is_on_the_grid_from_its_placing_to_its_removal() {
 /// [CCPlaceable::SetActive 0x0074F200; ApplyWalkPatch 0x0074DBA0]
 #[test]
 fn a_deactivated_placeable_lifts_its_patch_and_an_activated_one_stamps_it() {
-    let (mut w, area) = patched_area(true, false);
-    let door = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let door = unplaced(&mut w, SHUT_STATE, true);
     w.add_object(door, area, Entry::Arrival);
     w.set_active(door, false);
     assert_eq!(cell_under(&w, area).0, OPEN_KIND);
@@ -119,8 +119,8 @@ fn only_a_door_or_a_model_without_items_shapes_stamps() {
         row("a door with Items shapes", true, Some(ITEMS_MASK), true),
     ];
     for case in cases {
-        let (mut w, area) = patched_area(case.door, false);
-        let p = unplaced(&mut w, SHUT_STATE);
+        let (mut w, area) = patched_area(false);
+        let p = unplaced(&mut w, SHUT_STATE, case.door);
         if let Some(mask) = case.mask {
             words(&mut w, p).take_collision_mask(mask);
         }
@@ -134,8 +134,8 @@ fn only_a_door_or_a_model_without_items_shapes_stamps() {
 /// 0x0074DBA0]
 #[test]
 fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
-    let (mut w, area) = patched_area(false, false);
-    let p = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let p = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(p, area, Entry::Arrival);
     assert_eq!(cell_under(&w, area).0, LEVEL_KIND, "no model in the scene: nothing");
     let masked = |mask| Masked {
@@ -150,8 +150,8 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
         Some(STAMPING_MASK),
         "the first mask kept"
     );
-    let (mut w, area) = patched_area(false, false);
-    let bare = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let bare = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(bare, area, Entry::Arrival);
     functions(&mut w, &masked(None), None).on_model_ready(bare, false);
     assert_eq!(cell_under(&w, area).0, LEVEL_KIND, "no model: never stamped");
@@ -165,8 +165,8 @@ fn a_models_entry_to_the_scene_stamps_a_placeable_that_is_no_door() {
 fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
     use crate::world::doors::patch_lost_dead;
     for removed_when_dead in [true, false] {
-        let (mut w, area) = patched_area(true, removed_when_dead);
-        let door = unplaced(&mut w, SHUT_STATE);
+        let (mut w, area) = patched_area(removed_when_dead);
+        let door = unplaced(&mut w, SHUT_STATE, true);
         w.add_object(door, area, Entry::Arrival);
         functions(
             &mut w,
@@ -218,8 +218,8 @@ fn a_placeable_of_a_type_removed_when_dead_loses_its_patch_as_it_dies() {
 /// constructor's (0x006998D6) until CCObject::SetLocation 0x00696F90]
 #[test]
 fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
-    let (mut w, area) = patched_area(true, true);
-    let standing = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(true);
+    let standing = unplaced(&mut w, SHUT_STATE, true);
     w.add_object(standing, area, Entry::Arrival);
     assert_eq!(cell_under(&w, area).0, SHUT_KIND);
     let loaded = w.add_waiting(None, ObjectType::Placeable, "p", "p", area, PATCHED_AT);
@@ -250,8 +250,8 @@ fn a_dead_placeable_loaded_before_it_enters_its_area_leaves_the_grid() {
 /// StampTrapPatch 0x0074E5E0: 0x0074E5ED]
 #[test]
 fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
-    let (mut w, area) = patched_area(false, false);
-    let trap = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let trap = unplaced(&mut w, SHUT_STATE, false);
     w.add_object(trap, area, Entry::Arrival);
     #[rustfmt::skip]
     let steps = [(1, false, 1, "counted, though its kinds never stamp"), (1, false, 1, "unchanged: nothing"), (3, false, 2, "another value counts again"), (3, true, 3, "forced"), (0, false, 2, "undetected: one off")];
@@ -283,11 +283,11 @@ fn a_trap_detected_counts_its_cells_and_undetected_takes_the_count_off() {
 /// trap if detected. [AddAreaGrid 0x00A48E30; RestoreState 0x007500D0]
 #[test]
 fn a_grid_read_again_is_stamped_by_the_areas_placeables() {
-    let (mut w, area) = patched_area(true, false);
-    let door = unplaced(&mut w, SHUT_STATE);
+    let (mut w, area) = patched_area(false);
+    let door = unplaced(&mut w, SHUT_STATE, true);
     w.add_object(door, area, Entry::Arrival);
     w.for_script_set_trap_detected(door, 1, false);
-    let read_again = |w: &mut World| w.set_walk_grid(area, open_grid(), Arc::new(patched_types(true, false)));
+    let read_again = |w: &mut World| w.set_walk_grid(area, open_grid(), Arc::new(patched_types(false)));
     read_again(&mut w);
     assert_eq!(cell_under(&w, area), (SHUT_KIND, 1));
     w.set_active(door, false);

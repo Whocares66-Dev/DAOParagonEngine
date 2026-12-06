@@ -190,7 +190,7 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
     let (Some(o), Some(place)) = (world.get(target), world.place(target)) else {
         return false;
     };
-    if o.kind != ObjectType::Placeable || world.placeable(target).and_then(|h| h.base_type) == Some(1) {
+    if o.kind != ObjectType::Placeable || crate::world::objects::door::is_door(world, None, target) {
         return false;
     }
     in_melee_reach(place.position, here, spot)
@@ -202,7 +202,7 @@ pub fn use_arrived(world: &World, target: u32, here: Vec3, spot: Vec3) -> bool {
 pub fn reach_asked(world: &World, begun: bool, target: u32) -> bool {
     !begun
         || world.get(target).is_some_and(|o| {
-            o.kind != ObjectType::Creature && world.placeable(target).and_then(|h| h.base_type) != Some(1)
+            o.kind != ObjectType::Creature && !crate::world::objects::door::is_door(world, None, target)
         })
 }
 

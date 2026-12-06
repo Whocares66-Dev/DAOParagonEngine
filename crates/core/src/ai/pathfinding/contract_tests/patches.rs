@@ -214,7 +214,6 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     };
     let types = OneType {
         patches: vec![shut, one_cell_patch()],
-        door: true,
         removed_when_dead: false,
     };
     let area = area_with_grid(&mut world, open(), types);
@@ -231,6 +230,7 @@ fn a_door_a_script_opens_is_open_to_the_next_question_in_the_same_step() {
     world.model_state_mut(door).unwrap().appearance = 1;
     if let Some(h) = world.placeable_mut(door) {
         h.durability.health = 1;
+        h.base_type = Some(crate::world::objects::door::DOOR_BASE_TYPE);
     }
     world.add_object(door, area, crate::world::area_objects::Entry::Arrival);
     let walks = |w: &World| w.walk_grid(area).unwrap().direct(a, b, Mover::default());

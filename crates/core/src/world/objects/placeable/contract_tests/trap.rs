@@ -80,8 +80,8 @@ fn a_trap_switched_off_sends_nothing_and_the_use_still_ends() {
 /// 0x0074F96E, 0x0074F97A, 0x0074F988; AddEventDeltaTime 0x0064ACE0]
 #[test]
 fn a_triggered_trap_queues_its_own_event_16_with_the_object_and_place() {
-    let (mut w, area) = patched_area(false, false);
-    let p = unplaced(&mut w, SHUT_STATE_OF_TRAP);
+    let (mut w, area) = patched_area(false);
+    let p = unplaced(&mut w, SHUT_STATE_OF_TRAP, false);
     w.add_object(p, area, crate::world::area_objects::Entry::Arrival);
     let hero = w.hero();
     w.script_state_mut(p).unwrap().disabled_events.insert(TRAP_TRIGGERED);
@@ -106,8 +106,8 @@ const SHUT_STATE_OF_TRAP: i32 = 0;
 /// 0x0074F925; ForScript_SetTrapDetected 0x0074FBD0]
 #[test]
 fn a_sprung_trap_takes_its_count_off_the_grid_in_the_call_and_stays_detected() {
-    let (mut w, area) = patched_area(false, false);
-    let p = unplaced(&mut w, SHUT_STATE_OF_TRAP);
+    let (mut w, area) = patched_area(false);
+    let p = unplaced(&mut w, SHUT_STATE_OF_TRAP, false);
     w.add_object(p, area, crate::world::area_objects::Entry::Arrival);
     let hero = w.hero();
     w.for_script_set_trap_detected(p, 1, false);
