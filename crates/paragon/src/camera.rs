@@ -145,6 +145,7 @@ impl GameCamera {
 
     /// A mode's camera work moved the rig itself this frame (the party picker's stage): its pose is given to the
     /// scene's camera.
+    #[cfg(feature = "gui")]
     pub(crate) fn wrote_pose(&mut self) {
         self.written = true;
     }

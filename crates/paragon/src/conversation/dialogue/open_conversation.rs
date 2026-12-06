@@ -2,13 +2,17 @@
 //! the install's own reading of its file, whose lines' cuts and pictures the cutscene and the movie read.
 
 use crate::conversation::dialogue::StartConversation;
-use crate::conversation::dialogue::rules_host::{InstallFiles, Installed, talk};
+use crate::conversation::dialogue::rules_host::talk;
+#[cfg(feature = "gui")]
+use crate::conversation::dialogue::rules_host::{InstallFiles, Installed};
 use crate::conversation::dialogue::talks::Talks;
 use crate::scripting::rules as seam;
 use crate::vector::ToCore;
 use crate::vector::ToGlam;
 use bevy::prelude::*;
-use paragon_core::conversation::dialogue_mode::{DialogueMode, Reply, SkipDialog};
+#[cfg(feature = "gui")]
+use paragon_core::conversation::dialogue_mode::Reply;
+use paragon_core::conversation::dialogue_mode::{DialogueMode, SkipDialog};
 use paragon_core::conversation::participants::{Participants, Released};
 use paragon_formats::conversation::{Conversation, Line};
 
@@ -56,6 +60,7 @@ impl Dialogue {
     /// Ends the conversation playing without its end (an area transition takes the party away, a load or the start menu
     /// replaces the world): its participants given back, the mode left, no end action run (core's
     /// `DialogueMode::stop`).
+    #[cfg(feature = "gui")]
     pub fn stop(&mut self, world: &mut World) {
         if !self.mode.holds_conversation() {
             return;
