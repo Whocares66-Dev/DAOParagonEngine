@@ -5,23 +5,28 @@ use crate::save::capture::game_record::capture;
 use crate::save::capture::{read, write};
 use crate::save::savegame;
 use bevy::prelude::*;
-use daolib_sys::save::{Save, SavedArea, SavedEffect};
+use daolib_sys::save::{Save, SavedArea, SavedCreature, SavedEffect};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 
 /// The area the party stands in in [`party_area`].
 pub(super) const PARTY_AREA: &str = "tst100ar";
 
-/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
-pub(super) fn party_area() -> (World, u32) {
-    let mut world = World::default();
-    let area = world.add(
+/// The area [`PARTY_AREA`] added to `world` at the origin, its id.
+pub(super) fn add_area(world: &mut World) -> u32 {
+    world.add(
         ObjectType::Area,
         PARTY_AREA,
         PARTY_AREA,
         2,
         paragon_core::math::Vec3::ZERO,
-    );
+    )
+}
+
+/// A world with the party adopted into the area [`PARTY_AREA`]: (world, area).
+pub(super) fn party_area() -> (World, u32) {
+    let mut world = World::default();
+    let area = add_area(&mut world);
     paragon_core::game::party::membership::adopt_party(&mut world, area);
     (world, area)
 }
@@ -77,6 +82,24 @@ pub(super) fn through_json(save: &Save, name: &str) -> Save {
 /// The area of `save` tagged `tag`.
 pub(super) fn area_in<'a>(save: &'a Save, tag: &str) -> &'a SavedArea {
     save.areas.iter().find(|a| a.tag == tag).expect("the area")
+}
+
+/// The hero's record: `id`, the player's template and tag, active.
+pub(super) fn saved_hero(id: u32) -> SavedCreature {
+    SavedCreature {
+        id,
+        template: "default_player".into(),
+        tag: "player".into(),
+        active: true,
+        ..Default::default()
+    }
+}
+
+/// An [`empty_save`] holding the hero [`saved_hero`] 4.
+pub(super) fn hero_save() -> Save {
+    let mut save = empty_save();
+    save.hero = saved_hero(4);
+    save
 }
 
 /// A save with nothing in it.

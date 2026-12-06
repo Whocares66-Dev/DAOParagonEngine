@@ -564,19 +564,13 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save::test_support::empty_save;
+    use crate::save::test_support::{empty_save, hero_save, saved_hero};
     use daolib_sys::save::{SavedArea, SavedMusic, SavedPlaceable, SavedSound, SavedTrigger};
 
     #[test]
     fn a_deactivating_object_is_saved_inactive_and_an_equal_tag_empty() {
         let mut save = empty_save();
-        save.hero = SavedCreature {
-            id: 1,
-            template: "default_player".into(),
-            tag: "player".into(),
-            active: true,
-            ..Default::default()
-        };
+        save.hero = saved_hero(1);
         let mut area = SavedArea::default();
         area.placeables.push(SavedPlaceable {
             id: 2,
@@ -628,15 +622,8 @@ mod tests {
     /// A save written over core's blank holds the hero, the party's id and an area as given, and reads back.
     #[test]
     fn a_save_over_the_blank_reads_back() {
-        let mut save = empty_save();
-        save.hero = SavedCreature {
-            id: 4,
-            template: "default_player".into(),
-            tag: "player".into(),
-            name: Some("Lyna".into()),
-            active: true,
-            ..Default::default()
-        };
+        let mut save = hero_save();
+        save.hero.name = Some("Lyna".into());
         save.party.id = 3;
         let area = SavedArea {
             tag: "bhn100ar_castle_cousland".into(),
@@ -698,18 +685,6 @@ mod tests {
         let bytes = save.write_original(&blank).expect("written").bytes;
         let back = paragon_data::savegame::parse(&bytes).expect("reads");
         (bytes, back)
-    }
-
-    fn hero_save() -> Save {
-        let mut save = empty_save();
-        save.hero = SavedCreature {
-            id: 4,
-            template: "default_player".into(),
-            tag: "player".into(),
-            active: true,
-            ..Default::default()
-        };
-        save
     }
 
     /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it

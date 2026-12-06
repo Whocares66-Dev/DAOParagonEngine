@@ -443,7 +443,7 @@ pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::save::test_support::{PARTY_AREA, area_in, captured, party_area, party_world, through_json};
+    use crate::save::test_support::{PARTY_AREA, add_area, area_in, captured, party_area, party_world, through_json};
     use crate::vector::ToCore;
     use daolib_sys::save::{SavedPlaceable, SavedStore};
     use paragon_core::game::effects::visuals;
@@ -540,13 +540,7 @@ mod tests {
         let mut world = World::default();
         world.clock_mut().now = 10.0;
         world.set_clocks(day, ms, 0.0);
-        let area = world.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area = add_area(&mut world);
         world.hero();
         membership::adopt_party(&mut world, area);
         world.clock_mut().now = 10.0 + run;
@@ -606,13 +600,7 @@ mod tests {
     /// captured over `tree`: the areas the save holds.
     fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
         let mut world = World::default();
-        let area = world.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area = add_area(&mut world);
         world.set_area_lists([
             ("tst100ar".to_owned(), "al_tst".to_owned()),
             ("tst200ar".to_owned(), "al_tst".to_owned()),
@@ -763,13 +751,7 @@ mod tests {
         world.set_clocks(450_280, 5_610_030, 4_241.0);
         world.clock_mut().now = 50.0;
         let hero = world.hero();
-        let area = world.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area = add_area(&mut world);
         membership::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
@@ -853,13 +835,7 @@ mod tests {
         again.clock_mut().now = 900.0;
         again.set_clocks(read.world_timer.0, read.world_timer.1, f64::from(read.seconds_played));
         let hero2 = again.hero();
-        let area2 = again.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area2 = add_area(&mut again);
         membership::adopt_party(&mut again, area2);
         crate::save::savecommand::restore_commands(
             &mut again,
@@ -1755,13 +1731,7 @@ mod tests {
         let mut world = World::default();
         world.set_clocks(450_280, 5_610_030, 10.0);
         world.clock_mut().now = 50.0;
-        let area = world.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area = add_area(&mut world);
         membership::adopt_party(&mut world, area);
         let door = world.add(
             ObjectType::Placeable,
@@ -1786,13 +1756,7 @@ mod tests {
         let mut again = World::default();
         again.clock_mut().now = 900.0;
         again.set_clocks(first.world_timer.0, first.world_timer.1, 10.0);
-        let area = again.add(
-            ObjectType::Area,
-            "tst100ar",
-            "tst100ar",
-            2,
-            paragon_core::math::Vec3::ZERO,
-        );
+        let area = add_area(&mut again);
         membership::adopt_party(&mut again, area);
         savegame::world_restore::restore_events(&mut again, &first);
         let kept = captured(&again);
@@ -1933,13 +1897,7 @@ mod tests {
             let mut w = World::default();
             w.set_clocks(TIMER.0, TIMER.1, 10.0);
             w.clock_mut().now = now;
-            let area = w.add(
-                ObjectType::Area,
-                PARTY_AREA,
-                PARTY_AREA,
-                2,
-                paragon_core::math::Vec3::ZERO,
-            );
+            let area = add_area(&mut w);
             membership::adopt_party(&mut w, area);
             w
         };

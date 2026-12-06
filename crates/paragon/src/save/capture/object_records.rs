@@ -460,7 +460,7 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> Sav
 mod tests {
     use super::*;
     use crate::save::savegame;
-    use crate::save::test_support::{bare_area, empty_save, party_area, party_world};
+    use crate::save::test_support::{bare_area, empty_save, hero_save, party_area, party_world};
     use crate::vector::ToCore;
     use daolib_sys::save::SavedArea;
     use paragon_core::game::items::{ItemData, ItemTemplate};
@@ -493,14 +493,7 @@ mod tests {
             "by type; DECLARED was never set; P and IP are not of the five types, so nothing writes them"
         );
 
-        let mut save = empty_save();
-        save.hero = SavedCreature {
-            id: 4,
-            template: "default_player".into(),
-            tag: "player".into(),
-            active: true,
-            ..Default::default()
-        };
+        let mut save = hero_save();
         save.areas.push(SavedArea {
             tag: "bhn100ar_castle_cousland".into(),
             id: 9,
@@ -590,15 +583,8 @@ mod tests {
     #[test]
     fn the_looping_animation_is_written_and_read_back_for_the_hero_the_pool_and_an_area() {
         const SITTING: u32 = 912;
-        let mut save = empty_save();
-        save.hero = SavedCreature {
-            id: 4,
-            template: "default_player".into(),
-            tag: "player".into(),
-            active: true,
-            looping_animation: Some(SITTING),
-            ..Default::default()
-        };
+        let mut save = hero_save();
+        save.hero.looping_animation = Some(SITTING);
         save.party.pool.push(SavedCreature {
             id: 5,
             template: "gen00fl_alistair".into(),
@@ -787,13 +773,8 @@ mod tests {
     fn saved_equipment(active: i32, slot: i32, stowed_slot: i32) -> (u32, u32, Vec<SavedItem>) {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
-        let mut item = || {
-            let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
-            world.insert_part(id, ItemData::of(&ItemTemplate::default()));
-            id
-        };
-        let worn = item();
-        let stowed = item();
+        let worn = plain_item(&mut world);
+        let stowed = plain_item(&mut world);
         world.creature_mut(c).unwrap().gear.active_weapon_set = active;
         let o = world.holdings_mut(c).unwrap();
         o.equipped.insert(slot, worn);
@@ -856,13 +837,7 @@ mod tests {
     fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
-        let ids: Vec<u32> = (0..3)
-            .map(|_| {
-                let id = world.add(ObjectType::Item, "i", "i", u32::MAX, paragon_core::math::Vec3::ZERO);
-                world.insert_part(id, ItemData::of(&ItemTemplate::default()));
-                id
-            })
-            .collect();
+        let ids: Vec<u32> = (0..3).map(|_| plain_item(&mut world)).collect();
         world.holdings_mut(c).unwrap().inventory = ids.clone();
         let saved = items_of(&world, &ids);
         let xs: Vec<f32> = saved.iter().map(|i| i.position[0]).collect();
@@ -983,8 +958,6 @@ mod tests {
         world.creature_mut(corpse).unwrap().decay.dead_ms = 45_000.0;
         if let Some(h) = world.placeable_mut(bag) {
             h.container.lootable_object = Some(corpse);
-        }
-        if let Some(h) = world.placeable_mut(bag) {
             h.container.is_body_bag = 1;
         }
         world.set_group_hostility(18, 0, 1);
