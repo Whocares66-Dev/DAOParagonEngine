@@ -516,35 +516,37 @@ mod tests {
         )
     }
 
-    fn close(a: Quat, b: Quat) -> bool {
-        (a.x - b.x).abs() < 1e-6 && (a.y - b.y).abs() < 1e-6 && (a.z - b.z).abs() < 1e-6 && (a.w - b.w).abs() < 1e-6
-    }
-
     /// `Quaternion::FromYawPitchRoll` 0x0052E6D0 takes radians as they are: the angle reaches `FromAxisAngle` with no factor
     /// (0x0052E744), so a half radian is a quarter radian's sine and cosine.
     #[test]
     fn radians_yaw_pitch_roll_takes_the_angles_unscaled() {
         let q = Quat::from_yaw_pitch_roll_radians(0.5, 0.0, 0.0);
-        assert!(close(q, Quat::from_xyzw(0.25f32.sin(), 0.0, 0.0, 0.25f32.cos())));
+        assert!(near(q, Quat::from_xyzw(0.25f32.sin(), 0.0, 0.0, 0.25f32.cos()), 1e-6));
         let degrees_version = Quat::from_yaw_pitch_roll(0.0, 0.5, 0.0);
-        assert!(!close(q, degrees_version), "no degrees factor (0x00AF14C0) is applied");
+        assert!(
+            !near(q, degrees_version, 1e-6),
+            "no degrees factor (0x00AF14C0) is applied"
+        );
     }
 
     /// 0x0052E6D0: x turns about +X (0x00C31840), y about +Y (0x00C31830), z about +Z (0x00C31820), each by the half angle.
     #[test]
     fn radians_yaw_pitch_roll_turns_x_y_z_about_their_own_axes() {
         let (s, c) = (0.3f32.sin(), 0.3f32.cos());
-        assert!(close(
+        assert!(near(
             Quat::from_yaw_pitch_roll_radians(0.6, 0.0, 0.0),
-            Quat::from_xyzw(s, 0.0, 0.0, c)
+            Quat::from_xyzw(s, 0.0, 0.0, c),
+            1e-6
         ));
-        assert!(close(
+        assert!(near(
             Quat::from_yaw_pitch_roll_radians(0.0, 0.6, 0.0),
-            Quat::from_xyzw(0.0, s, 0.0, c)
+            Quat::from_xyzw(0.0, s, 0.0, c),
+            1e-6
         ));
-        assert!(close(
+        assert!(near(
             Quat::from_yaw_pitch_roll_radians(0.0, 0.0, 0.6),
-            Quat::from_xyzw(0.0, 0.0, s, c)
+            Quat::from_xyzw(0.0, 0.0, s, c),
+            1e-6
         ));
     }
 
@@ -557,13 +559,13 @@ mod tests {
         let qy = Quat::from_xyzw(0.0, (y * 0.5f32).sin(), 0.0, (y * 0.5f32).cos());
         let qz = Quat::from_xyzw(0.0, 0.0, (z * 0.5f32).sin(), (z * 0.5f32).cos());
         let q = Quat::from_yaw_pitch_roll_radians(x, y, z);
-        assert!(close(q, exe_multiply(exe_multiply(qx, qy), qz)));
+        assert!(near(q, exe_multiply(exe_multiply(qx, qy), qz), 1e-6));
         assert!(
-            !close(q, exe_multiply(exe_multiply(qz, qx), qy)),
+            !near(q, exe_multiply(exe_multiply(qz, qx), qy), 1e-6),
             "not 0x004EE200's z * x * y"
         );
         assert!(
-            !close(q, exe_multiply(qz, exe_multiply(qy, qx))),
+            !near(q, exe_multiply(qz, exe_multiply(qy, qx)), 1e-6),
             "not the reverse order"
         );
     }
@@ -575,7 +577,7 @@ mod tests {
         assert_eq!(Quat::from_yaw_pitch_roll_radians(0.0, 0.0, 0.0), Quat::IDENTITY);
         let yaw = std::f32::consts::FRAC_PI_2;
         let tree = Quat::from_yaw_pitch_roll_radians(0.0, 0.0, yaw);
-        assert!(close(tree, Quat::from_rotation_z(yaw)));
+        assert!(near(tree, Quat::from_rotation_z(yaw), 1e-6));
         let forward = tree.rotate(Vec3::new(0.0, 1.0, 0.0));
         assert!((forward.x + 1.0).abs() < 1e-5 && forward.y.abs() < 1e-5 && forward.z.abs() < 1e-5);
     }
@@ -770,9 +772,10 @@ mod tests {
     fn from_to_the_same_direction_is_the_identity() {
         assert_eq!(Quat::from_to(Vec3::Z, Vec3::new(0.0, 0.0, 5.0)), Quat::IDENTITY);
         assert_eq!(Quat::from_to(Vec3::X, Vec3::X), Quat::IDENTITY);
-        assert!(close(
+        assert!(near(
             Quat::from_to(Vec3::new(1.0, 2.0, 3.0), Vec3::new(2.0, 4.0, 6.0)),
-            Quat::IDENTITY
+            Quat::IDENTITY,
+            1e-6
         ));
     }
 
@@ -957,8 +960,8 @@ mod tests {
     #[test]
     fn multiply_by_the_conjugate_is_no_turn() {
         let q = Quat::from_yaw_pitch_roll(40.0, -25.0, 10.0);
-        assert!(close(q * q.conjugate(), Quat::IDENTITY));
-        assert!(close(q.conjugate() * q, Quat::IDENTITY));
+        assert!(near(q * q.conjugate(), Quat::IDENTITY, 1e-6));
+        assert!(near(q.conjugate() * q, Quat::IDENTITY, 1e-6));
     }
 
     /// 0x004CB640 normalises nothing: the product's length is the product of the lengths.
