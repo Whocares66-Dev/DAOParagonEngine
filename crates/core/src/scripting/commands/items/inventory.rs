@@ -9,7 +9,18 @@ use crate::game::party::stored_items::StoredItem;
 use crate::scripting::commands::Functions;
 use crate::scripting::machine::Machine;
 use crate::scripting::value::{OBJECT_INVALID, Value};
+use crate::world::World;
 use crate::world::state::object::ObjectType;
+
+/// `o`, or for OBJECT_INVALID the controlled creature (`GetControlledCreatureId` 0x005D5CA0), as the inventory's size
+/// commands take their object.
+fn or_controlled(world: &World, o: u32) -> u32 {
+    if o == OBJECT_INVALID {
+        selection::controlled(world.party_state())
+    } else {
+        o
+    }
+}
 
 impl Functions<'_> {
     pub(crate) fn get_max_inventory_size(&mut self, m: &mut Machine) -> Result<(), String> {
@@ -17,12 +28,7 @@ impl Functions<'_> {
         // its +0x28), the party's for a pool member, for a creature; -1 for anything else. OBJECT_INVALID is the
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C2D5), not the hero: with none
         // controlled the -1 it answers is no creature, and the command -1.
-        let o = m.pop_object()?;
-        let o = if o == OBJECT_INVALID {
-            selection::controlled(self.game.world.party_state())
-        } else {
-            o
-        };
+        let o = or_controlled(self.game.world, m.pop_object()?);
         let creature = self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature);
         m.push(Value::Int(if creature { self.game.world.max_slots(o) } else { -1 }));
         Ok(())
@@ -36,12 +42,7 @@ impl Functions<'_> {
         // controlled creature (`GetControlledCreatureId` 0x005D5CA0 at 0x0066C394), not the hero: with none
         // controlled nothing is set. Nothing is dropped when the size falls below the count.
         let size = m.pop_int()?;
-        let o = m.pop_object()?;
-        let o = if o == OBJECT_INVALID {
-            selection::controlled(self.game.world.party_state())
-        } else {
-            o
-        };
+        let o = or_controlled(self.game.world, m.pop_object()?);
         if self.game.world.get(o).is_some_and(|o| o.kind == ObjectType::Creature) {
             let pack = self.game.world.pack_of(o);
             if let Some(p) = self.game.world.holdings_mut(pack) {
