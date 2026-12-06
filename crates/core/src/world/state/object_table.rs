@@ -574,17 +574,14 @@ impl World {
 mod tests {
     use super::*;
 
-    /// An item object with its item data, held by `owner` (OBJECT_INVALID for none).
+    /// An item as the template path makes it (`CreateFromTemplate`, items/inventory.rs): of type item, with its values,
+    /// held by `owner` (OBJECT_INVALID for none).
     fn cc_item(w: &mut World, tag: &str, owner: u32) -> u32 {
-        let id = w.add(ObjectType::Item, tag, "", OBJECT_INVALID, Vec3::ZERO);
+        let id = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
         let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
         data.owner = owner;
         w.insert_part(id, data);
         id
-    }
-
-    fn set_runes(w: &mut World, item: u32, runes: Vec<u32>) {
-        w.item_mut(item).unwrap().runes = runes;
     }
 
     /// `~CCItem` 0x00755F60: `AIMaster::ClearAILevel` (CALL 0x0075607A) takes an item a script gave a level off that
@@ -627,7 +624,7 @@ mod tests {
             cc_item(&mut w, "a", OBJECT_INVALID),
             cc_item(&mut w, "b", OBJECT_INVALID),
         );
-        set_runes(&mut w, sword, vec![b, a]);
+        w.item_mut(sword).unwrap().runes = vec![b, a];
         w.forget_despawned();
         w.destroy(sword);
         assert!(w.get(a).is_none() && w.get(b).is_none());
@@ -644,7 +641,7 @@ mod tests {
         let sword = cc_item(&mut w, "sword", OBJECT_INVALID);
         let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
         let other = cc_item(&mut w, "other", OBJECT_INVALID);
-        set_runes(&mut w, sword, vec![OBJECT_INVALID, rune]);
+        w.item_mut(sword).unwrap().runes = vec![OBJECT_INVALID, rune];
         w.forget_despawned();
         w.destroy(sword);
         assert!(w.get(rune).is_none());
@@ -664,7 +661,7 @@ mod tests {
         let gone = cc_item(&mut w, "gone", OBJECT_INVALID);
         let rune = cc_item(&mut w, "rune", OBJECT_INVALID);
         w.destroy(gone);
-        set_runes(&mut w, sword, vec![gone, rune]);
+        w.item_mut(sword).unwrap().runes = vec![gone, rune];
         w.forget_despawned();
         assert!(w.destroy(sword).is_some());
         assert!(w.get(rune).is_none());
@@ -723,15 +720,6 @@ mod tests {
         assert!(!o.equipped.values().any(|&i| i == worn));
     }
 
-    /// An item as the template path makes it (`CreateFromTemplate`, items/inventory.rs): of type item, with its values.
-    fn add_item(w: &mut World, tag: &str, owner: u32) -> u32 {
-        let id = w.add(ObjectType::Item, tag, tag, OBJECT_INVALID, Vec3::ZERO);
-        let mut data = crate::game::items::ItemData::of(&crate::game::items::ItemTemplate::default());
-        data.owner = owner;
-        w.insert_part(id, data);
-        id
-    }
-
     /// A caller: UseAbility's given object 1 is fetched with `GetItemById` alone (0x0074413A): any item that exists,
     /// whoever holds it, is the one used; a creature's id gives none, with no fall back to the caster's backpack.
     #[test]
@@ -739,7 +727,7 @@ mod tests {
         let mut w = World::default();
         let caster = w.add(ObjectType::Creature, "caster", "caster", OBJECT_INVALID, Vec3::ZERO);
         let other = w.add(ObjectType::Creature, "other", "other", OBJECT_INVALID, Vec3::ZERO);
-        let held_elsewhere = add_item(&mut w, "gen_im_potion", other);
+        let held_elsewhere = cc_item(&mut w, "gen_im_potion", other);
         assert_eq!(
             crate::game::combat::ability::item_for_use(&w, caster, 1, "gen_im_potion", held_elsewhere),
             Some(held_elsewhere)

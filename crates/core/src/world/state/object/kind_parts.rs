@@ -236,6 +236,8 @@ mod tests {
 
     /// An object's kind part is on its entity exactly while it is of that kind: a creature has a creature's and no
     /// placeable's, a placeable the reverse, and either is found by the object's id until the object is gone.
+    ///
+    /// The kind parts come with a world moved in, each on its own object's entity.
     #[test]
     fn an_objects_kind_part_is_found_by_its_id_until_it_is_gone() {
         let (mut w, area) = crate::test_support::world();
@@ -253,6 +255,16 @@ mod tests {
         assert!(w.ecs().get::<CreatureData>(entity).is_some(), "on its entity");
         w.destroy(c);
         assert!(w.creature(c).is_none(), "gone with the object");
+        let (mut made, area) = crate::test_support::world();
+        let p = made.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
+        made.placeable_mut(p).unwrap().turning = true;
+        let hero = made.hero();
+        made.creature_mut(hero).unwrap().roam_radius = 6.0;
+        let mut w = World::default();
+        w.replace_objects(&mut made);
+        assert!(w.placeable(p).is_some_and(|x: &Placeable| x.turning));
+        assert_eq!(w.creature(hero).map(|c| c.roam_radius), Some(6.0));
+        assert!(w.creature(p).is_none() && w.placeable(hero).is_none());
     }
 
     /// An item's values are given after the item is made, as its template is read: none before, found by its id after.
@@ -270,20 +282,5 @@ mod tests {
         let data = ItemData::of(&crate::game::items::ItemTemplate::default());
         w.insert_part(i, data.clone());
         assert_eq!(w.item(i), Some(&data));
-    }
-
-    /// The kind parts come with a world moved in, each on its own object's entity.
-    #[test]
-    fn the_kind_parts_come_with_a_world_moved_in() {
-        let (mut made, area) = crate::test_support::world();
-        let p = made.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
-        made.placeable_mut(p).unwrap().turning = true;
-        let hero = made.hero();
-        made.creature_mut(hero).unwrap().roam_radius = 6.0;
-        let mut w = World::default();
-        w.replace_objects(&mut made);
-        assert!(w.placeable(p).is_some_and(|x: &Placeable| x.turning));
-        assert_eq!(w.creature(hero).map(|c| c.roam_radius), Some(6.0));
-        assert!(w.creature(p).is_none() && w.placeable(hero).is_none());
     }
 }

@@ -195,48 +195,51 @@ mod clock_tests {
 mod tests {
     use super::*;
 
-    /// `CCParty::CCParty` 0x0063A8A6: a new party runs (+0x4A8 = 1).
+    /// `CCParty::CCParty` (0x0063A3C0): a new party's own state is the constructor's, whatever the old party held; each
+    /// assert names its reading.
     #[test]
-    fn ccparty_0x0063a3c0_a_new_party_runs() {
+    fn ccparty_0x0063a3c0_a_new_partys_state_is_the_constructors() {
         let mut w = World::default();
-        w.party_state_mut().run = false;
-        w.create_party();
-        assert!(w.party_state().run);
-    }
-
-    /// 0x0063A8AD: a new party's pack-full flag (+0x4A9) is clear.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_party_is_not_full() {
-        let mut w = World::default();
-        w.party_state_mut().inventory_full = true;
-        w.create_party();
-        assert!(!w.party_state().inventory_full);
-    }
-
-    /// 0x0063A464-0x0063A4C9: AutoLevelDefault, QuickbarLocked and HoldPositions false, QuickbarExpandValue 0.0.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_partys_settings_are_off() {
-        let mut w = World::default();
+        let hero = w.hero();
         let p = w.party_state_mut();
+        p.run = false;
+        p.inventory_full = true;
         p.auto_level_default = true;
         p.quickbar_locked = true;
         p.hold = true;
         p.quickbar_expand = 5.0;
+        p.leader = hero;
+        p.names.first = "A".into();
+        p.names.last = "B".into();
+        p.names.dog = "C".into();
+        p.follow.swapped = true;
+        p.follow.since_flip = 3.0;
+        p.stored_items.insert(5, Default::default());
         w.create_party();
         let p = w.party_state();
-        assert!(!p.auto_level_default);
-        assert!(!p.quickbar_locked);
-        assert!(!p.hold);
-        assert_eq!(p.quickbar_expand, 0.0);
-    }
-
-    /// 0x0063A902-0x0063A90A: a new party's leader (+0x1E8) is -1.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_party_has_no_leader() {
-        let mut w = World::default();
-        w.party_state_mut().leader = w.hero();
-        w.create_party();
-        assert_eq!(w.party_state().leader, OBJECT_INVALID);
+        assert!(p.run, "0x0063A8A6: a new party runs (+0x4A8 = 1)");
+        assert!(!p.inventory_full, "0x0063A8AD: its pack-full flag (+0x4A9) is clear");
+        assert!(
+            !p.auto_level_default && !p.quickbar_locked && !p.hold && p.quickbar_expand == 0.0,
+            "0x0063A464-0x0063A4C9: AutoLevelDefault, QuickbarLocked and HoldPositions false, QuickbarExpandValue 0.0"
+        );
+        assert_eq!(
+            p.leader, OBJECT_INVALID,
+            "0x0063A902-0x0063A90A: its leader (+0x1E8) is -1"
+        );
+        assert_eq!(
+            p.names,
+            crate::game::party::names::PartyNames::default(),
+            "0x0063A87E-0x0063A89E: its first, last and dog names are empty"
+        );
+        assert!(
+            !p.follow.swapped && p.follow.since_flip == 0.0,
+            "0x0063A877, 0x0063A6CC: the follow's sides not swapped (+0x450 = 1), its flip clock (+0x228) 0"
+        );
+        assert!(
+            p.stored_items.is_empty(),
+            "0x0063A841-0x0063A869: its PartyStoredItem map (+0x434) is empty"
+        );
     }
 
     /// 0x0063A5F2-0x0063A717: a new party's selection, active list, pool and non-party followers are empty.
@@ -257,19 +260,6 @@ mod tests {
         assert!(p.membership.non_party().is_empty());
     }
 
-    /// 0x0063A87E-0x0063A89E: a new party's first, last and dog names are empty.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_partys_names_are_empty() {
-        let mut w = World::default();
-        let n = &mut w.party_state_mut().names;
-        n.first = "A".into();
-        n.last = "B".into();
-        n.dog = "C".into();
-        w.create_party();
-        assert_eq!(w.party_state().names, crate::game::party::names::PartyNames::default());
-        assert!(w.party_state().names.first.is_empty() && w.party_state().names.dog.is_empty());
-    }
-
     /// 0x0063A904: the party's group id (+0x1E4) is 0, which a creature joining the active party of a new party takes.
     #[test]
     fn ccparty_0x0063a3c0_a_new_partys_group_is_0() {
@@ -280,17 +270,6 @@ mod tests {
         w.standing_mut(c).unwrap().allegiance.group = 3;
         crate::game::party::membership::set_follower_state(&mut w, c, crate::game::party::membership::ACTIVE);
         assert_eq!(crate::game::combat::perception::group(&w, c), 0);
-    }
-
-    /// 0x0063A877 and 0x0063A6CC: the follow's sides are not swapped (+0x450 = 1) and its flip clock (+0x228) is 0.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_partys_follow_is_not_swapped() {
-        let mut w = World::default();
-        w.party_state_mut().follow.swapped = true;
-        w.party_state_mut().follow.since_flip = 3.0;
-        w.create_party();
-        assert!(!w.party_state().follow.swapped);
-        assert_eq!(w.party_state().follow.since_flip, 0.0);
     }
 
     /// 0x0063A995: a new party's Inventory is new: an empty purse, an empty backpack and no recipes.
@@ -332,15 +311,6 @@ mod tests {
         assert!(w.told::<crate::gui::QuestNotice>().is_empty());
         assert!(w.told::<crate::gui::QuestBanner>().is_empty());
         assert!(w.told::<crate::world::codex::CodexUpdate>().is_empty());
-    }
-
-    /// 0x0063A841-0x0063A869: a new party's PartyStoredItem map (+0x434) is empty.
-    #[test]
-    fn ccparty_0x0063a3c0_a_new_party_has_no_stored_items() {
-        let mut w = World::default();
-        w.party_state_mut().stored_items.insert(5, Default::default());
-        w.create_party();
-        assert!(w.party_state().stored_items.is_empty());
     }
 
     /// ScriptBackend::ForScript_GetPlayTime 0x0069D340 after a load: the load's `ResetPlayTime` (0x0069D2B0) samples the clock's whole

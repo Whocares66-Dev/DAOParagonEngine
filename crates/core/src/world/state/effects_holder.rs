@@ -72,6 +72,9 @@ mod tests {
 
     /// When an object is made it shall hold no effect; an effect listed on it shall be found by the object's id, on the
     /// object's own entity; once the object is destroyed its id shall find no effects.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
+    /// effects it holds.
     #[test]
     fn an_objects_effects_are_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -87,12 +90,6 @@ mod tests {
         );
         w.destroy(item);
         assert_eq!(ids(&w, item), None, "gone with the object");
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
-    /// effects it holds.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_effects() {
         let mut made = World::default();
         let item = holding(&mut made);
         let mut ecs = bevy_ecs::world::World::new();

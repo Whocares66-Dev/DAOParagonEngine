@@ -129,6 +129,19 @@ pub(crate) fn campaign() -> (World, Campaign) {
     (w, ids)
 }
 
+/// The map of `map` made primary, in the GUI mode the click needs, its player pin the pin of `player` where one is
+/// given; the map's id.
+pub(crate) fn travel_on(w: &mut World, map: &str, player: Option<&str>) -> u32 {
+    let m = w.by_tag(map, 0).expect("map");
+    w.set_world_map_primary(m);
+    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    if let Some(tag) = player {
+        let pin = w.by_tag(tag, 0).expect("pin");
+        w.world_map_mut().set_player_location(m, pin);
+    }
+    m
+}
+
 /// An area of `tag` in the module.
 pub(crate) fn add_area(w: &mut World, tag: &str) -> u32 {
     let module = w.module();

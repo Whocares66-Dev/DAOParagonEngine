@@ -126,6 +126,9 @@ mod tests {
 
     /// When an object is made it shall be active with no deactivation or destruction pending; its activity shall be
     /// found by the object's id, on the object's own entity; once the object is destroyed its id shall find none.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// activity.
     #[test]
     fn an_objects_activity_is_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -142,12 +145,6 @@ mod tests {
         );
         w.destroy(item);
         assert_eq!(held(&w, item), None, "gone with the object");
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// activity.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_activity() {
         let mut made = World::default();
         let item = set_down(&mut made);
         let mut ecs = bevy_ecs::world::World::new();

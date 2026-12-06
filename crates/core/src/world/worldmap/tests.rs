@@ -19,6 +19,7 @@ use crate::world::worldmap::maps::{MapDef, map_image_name, merge_loaded_maps};
 use crate::world::worldmap::saved::SavedWorldMap;
 use crate::world::worldmap::test_support::{
     CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, campaign, campaign_map, command, map, party_in, pin, trail,
+    travel_on,
 };
 use crate::world::worldmap::{PinStatus, WorldMap};
 
@@ -78,23 +79,6 @@ fn an_add_ins_map_merges_into_its_parent_in_one_pass() {
         let expected: &[&str] = if case.contains("not loaded") { &[] } else { &["c_pin"] };
         assert_eq!(pins, expected, "{case}");
     }
-}
-
-/// A merged child's trails join the parent's graph after its own (`CopyPinsFrom` 0x007C9440): a route runs along them.
-#[test]
-fn a_merged_childs_trails_carry_routes_on_the_parent() {
-    let mut extra = child("gwb", "wide_open_world");
-    extra.trails = vec![trail("gwb_pin", "wml_wow_redcliffe", &[(7, 7)])];
-    let mut w = World::default();
-    w.add_world_maps(vec![campaign_map(), extra]);
-    let wow = w.by_tag("wm_wow", 0).expect("map");
-    w.set_world_map_primary(wow);
-    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
-    let pin = w.by_tag("gwb_pin", 0).expect("pin");
-    w.world_map_mut().set_player_location(wow, pin);
-    assert!(w.world_map_travel("gwb", REDCLIFFE));
-    w.world_map_start_travelling("", "", None);
-    assert_eq!(w.world_map().primary().unwrap().1.route_after_encounter(), [(7.0, 7.0)]);
 }
 
 /// What a map's file gives the map and its pins (`MapObject::LoadFromResource` 0x007C8E40): its kind, its pins in order,
@@ -264,11 +248,7 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
             trails: vec![trail("a", "b", &points)],
             ..map("m", vec![pin("a", "a"), pin("b", "b")])
         }]);
-        let m = w.by_tag("m", 0).expect("map");
-        w.set_world_map_primary(m);
-        w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
-        let pin = w.by_tag("a", 0).expect("pin");
-        w.world_map_mut().set_player_location(m, pin);
+        travel_on(&mut w, "m", Some("a"));
         for _ in 0..8 {
             assert!(w.world_map_travel("a", 1));
             w.world_map_start_travelling("x", "y", None);
@@ -293,9 +273,7 @@ fn an_encounter_on_a_short_route_may_take_every_point() {
     // An encounter with no route and no player pin meets nowhere: both lists empty (0x007C7B91 wants both pins).
     let mut w = World::default();
     w.add_world_maps(vec![map("m", vec![pin("a", "a"), pin("b", "b")])]);
-    let m = w.by_tag("m", 0).expect("map");
-    w.set_world_map_primary(m);
-    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    travel_on(&mut w, "m", None);
     assert!(w.world_map_travel("a", 1));
     w.world_map_start_travelling("x", "y", None);
     let (_, map) = w.world_map().primary().expect("map");
@@ -670,9 +648,7 @@ fn the_route_starts_from_the_first_pin_of_the_starts_tag() {
             ],
         )
     }]);
-    let m = w.by_tag("m", 0).expect("map");
-    w.set_world_map_primary(m);
-    w.game_mode_controller_mut().set_mode_for_test(GameMode::Gui);
+    let m = travel_on(&mut w, "m", None);
     let pins: Vec<u32> = w.world_map().pins_of(m).map(|(id, _)| id).collect();
     for (case, start, expected) in [
         ("the first pin of the tag", pins[2], vec![(1.0, 1.0)]),

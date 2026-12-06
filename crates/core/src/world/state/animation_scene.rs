@@ -185,6 +185,9 @@ mod tests {
 
     /// When an object is given its animation and scene state, each part shall be found by the object's id, on its
     /// entity, until the object is destroyed, and none after.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// animation and scene state.
     #[test]
     fn an_objects_animation_and_scene_parts_are_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -210,12 +213,6 @@ mod tests {
             (None, None, None, false, None, None, false, false),
             "gone with the object"
         );
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// animation and scene state.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_animation_and_scene_parts() {
         let mut made = World::default();
         let c = given_all(&mut made);
         let before = held(&made, c);

@@ -14,17 +14,11 @@ use crate::scripting::value::{OBJECT_INVALID, Value};
 use crate::world::World;
 use crate::world::state::object::ObjectType;
 use crate::world::worldmap::PinStatus;
-use crate::world::worldmap::journey::TravelState;
+use crate::world::worldmap::journey::{BEGIN_TRAVEL, POST_TRANSITION, PRE_TRANSITION, TravelState, WORLD_MAP_CLOSED};
 use crate::world::worldmap::test_support::{
     CAMP, CAMP_TO_REDCLIFFE, LOTHERING, REDCLIFFE, add_area, campaign, campaign_map, command, map,
-    module_records_events, module_starts_travelling, party_in, pin, trail,
+    module_records_events, module_starts_travelling, party_in, pin, trail, travel_on,
 };
-
-/// script.ldf's event types the world map raises.
-const WORLD_MAP_CLOSED: i32 = 75;
-const BEGIN_TRAVEL: i32 = 91;
-const PRE_TRANSITION: i32 = 92;
-const POST_TRANSITION: i32 = 103;
 
 /// The kind of load an area transition is (`SetLoadKind` 7), which asks for the world map as its screen.
 const AREA_TRANSITION_LOAD: i32 = 7;
@@ -80,10 +74,7 @@ fn an_add_ins_map_puts_its_pins_after_its_parents_and_is_no_map() {
     let base = w.by_tag("wml_wow_base", 0).expect("the child's pin is an object");
     assert_eq!(w.world_map().pin(base).map(|p| p.map()), Some(parent));
     // The child's trail is the parent's: a route from the base reaches the camp along it.
-    w.set_world_map_primary(parent);
-    w.world_map_mut().set_player_location(parent, base);
-    w.game_mode_controller_mut()
-        .set_mode_for_test(crate::gui::GameMode::Gui);
+    travel_on(&mut w, "wm_wow", Some("wml_wow_base"));
     assert!(w.world_map_travel("gwb100ar_base", CAMP));
     w.world_map_start_travelling("", "", None);
     assert_eq!(route(&w).1, [(5.0, 5.0)]);
@@ -407,12 +398,7 @@ fn the_route_is_the_least_and_of_equal_routes_the_first_pin_listed() {
             trails: trails.clone(),
             ..map("wm_square", pins)
         }]);
-        let m = w.by_tag("wm_square", 0).expect("map");
-        w.set_world_map_primary(m);
-        w.game_mode_controller_mut()
-            .set_mode_for_test(crate::gui::GameMode::Gui);
-        let a = w.by_tag("a", 0).expect("pin");
-        w.world_map_mut().set_player_location(m, a);
+        travel_on(&mut w, "wm_square", Some("a"));
         assert!(w.world_map_travel("a", 3));
         w.world_map_start_travelling("", "", None);
         assert_eq!(route(&w).1, expected, "{case}");
@@ -434,12 +420,7 @@ fn a_trail_is_walked_from_the_end_reached_and_no_chain_is_no_route() {
     assert_eq!(route(&w), (Vec::new(), Vec::new()), "a start not on the map");
     let mut w = World::default();
     w.add_world_maps(vec![map("wm_islands", vec![pin("one", "one"), pin("two", "two")])]);
-    let m = w.by_tag("wm_islands", 0).expect("map");
-    w.set_world_map_primary(m);
-    w.game_mode_controller_mut()
-        .set_mode_for_test(crate::gui::GameMode::Gui);
-    let pin = w.by_tag("one", 0).expect("pin");
-    w.world_map_mut().set_player_location(m, pin);
+    travel_on(&mut w, "wm_islands", Some("one"));
     assert!(w.world_map_travel("one", 1));
     w.world_map_start_travelling("", "", None);
     assert_eq!(route(&w), (Vec::new(), Vec::new()), "no chain");

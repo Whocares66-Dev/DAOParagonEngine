@@ -204,6 +204,9 @@ mod tests {
     /// When an object is made it shall stand where it was made, in the area it was made in, facing along +y; a move
     /// shall be found by the object's id, on the object's own entity; once the object is destroyed its id shall find no
     /// place.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// place.
     #[test]
     fn an_objects_place_is_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -226,6 +229,13 @@ mod tests {
         );
         w.destroy(item);
         assert_eq!(w.place(item), None, "gone with the object");
+        let mut made = World::default();
+        let item = made.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
+        made.place_mut(item).unwrap().position = PUT;
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(world.place(item).map(|p| p.position), Some(PUT));
     }
 
     /// When an object's movement leaves it where it stood, facing as it faced, its place shall not be marked changed (a
@@ -248,18 +258,5 @@ mod tests {
             Some((PUT, facing)),
             "its step, its facing kept"
         );
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// place.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_place() {
-        let mut made = World::default();
-        let item = made.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
-        made.place_mut(item).unwrap().position = PUT;
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(world.place(item).map(|p| p.position), Some(PUT));
     }
 }

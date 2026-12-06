@@ -369,6 +369,9 @@ mod tests {
 
     /// When an object is made it shall have no script, no local and no event switched off; what it is given shall be
     /// found by the object's id, on the object's own entity; once the object is destroyed its id shall find none.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// script state.
     #[test]
     fn an_objects_script_state_is_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -384,12 +387,6 @@ mod tests {
         );
         w.destroy(p);
         assert_eq!(held(&w, p), None, "gone with the object");
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// script state.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_script_state() {
         let mut made = World::default();
         let p = scripted(&mut made);
         let mut ecs = bevy_ecs::world::World::new();
@@ -415,6 +412,9 @@ mod tests {
 
     /// When an area is made with variables declared, they shall be found by the area's id, on its own entity, and an
     /// object made with none shall have none; once the area is gone its id shall find none.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
+    /// variables it was declared with.
     #[test]
     fn an_objects_declared_variables_are_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -426,6 +426,12 @@ mod tests {
         assert!(w.ecs().get::<DeclaredVars>(entity).is_some(), "on its entity");
         w.despawn_object(area);
         assert_eq!(declared(&w, area), None, "gone with the object");
+        let mut made = World::default();
+        let area = declaring(&mut made);
+        let mut ecs = bevy_ecs::world::World::new();
+        World::install(&mut ecs);
+        let world = made.move_into(&mut ecs);
+        assert_eq!(declared(world, area), Some(VALUE));
     }
 
     /// When a table is written to a save, the changed variables shall be written bucket by bucket (ints, floats,
@@ -456,17 +462,5 @@ mod tests {
                 ("R".to_owned(), SavedVar::Resource("res".into())),
             ]
         );
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring the
-    /// variables it was declared with.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_declared_variables() {
-        let mut made = World::default();
-        let area = declaring(&mut made);
-        let mut ecs = bevy_ecs::world::World::new();
-        World::install(&mut ecs);
-        let world = made.move_into(&mut ecs);
-        assert_eq!(declared(world, area), Some(VALUE));
     }
 }

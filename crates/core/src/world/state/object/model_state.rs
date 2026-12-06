@@ -200,6 +200,9 @@ mod tests {
     /// When an object is made its model state shall be the constructor's (the LOD class constructed, no model level
     /// kept, the alpha scale 1, kept from its room by the client update); a change shall be found by the object's id, on
     /// the object's own entity; once the object is destroyed its id shall find no model state.
+    ///
+    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
+    /// model state.
     #[test]
     fn an_objects_model_state_is_found_by_its_id_until_it_is_gone() {
         let mut w = World::default();
@@ -221,12 +224,6 @@ mod tests {
         );
         w.destroy(c);
         assert_eq!(w.model_state(c), None, "gone with the object");
-    }
-
-    /// When a world made beside is moved into a Bevy world (a host's start, a test's), each object shall bring its
-    /// model state.
-    #[test]
-    fn a_world_moved_in_brings_each_objects_model_state() {
         let mut made = World::default();
         let item = made.add(ObjectType::Item, "i", "", OBJECT_INVALID, Vec3::ZERO);
         made.model_state_mut(item).unwrap().appearance = GIVEN;
