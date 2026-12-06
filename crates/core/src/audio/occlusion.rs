@@ -9,9 +9,12 @@ use crate::math::Vec3;
 // every shape met) and folds the shapes' factors into a direct occlusion in 0 to 1, which it smooths at 1.2 per second
 // and hands to FMOD. The host casts the ray and reads the tables; these are the fold, the test and the smoothing.
 
-/// How fast the applied occlusion follows its target, per second (the double at 0x00AFEBC0; `sound_settings` row 2 says the
-/// same and the loader skips it).
-const SPEED: f64 = 1.2;
+/// How fast the applied occlusion follows its target, per second: the double at 0x00AFEBC0, the float 1.2 widened
+/// (0x3FF3333340000000), so read as the float (`sound_settings` row 2 says the same and the loader skips it).
+const SPEED: f32 = 1.2;
+/// What a surface's `LowOcclusionFactor` is scaled by (0x00A2CA9C): the double at 0x00AE7FF0, the float 0.01 widened
+/// (0x3F847AE140000000).
+const LOW_FACTOR_SCALE: f32 = 0.01;
 /// At its start a sound farther than this times its farthest distance is not tested (the double at 0x00AFEBD0).
 const START_REACH: f64 = 1.25;
 /// The modulus of the roll, `rand() % 100` (0x005B7378).
@@ -70,7 +73,7 @@ pub fn occluder_reach(point: Vec3) -> f32 {
 /// `occ + (1 - occ) f` for each shape's factor f, worked on the x87 stack and stored as a float each step (0x00A2CAAE..
 /// 0x00A2CABE), stopping once it is 1 or more (0x00A2CACF). A static shape within half a metre of an earlier static one's
 /// reach is f = 1 (the exe's own test, whatever its intent); else its factor is its edge angle over 45, times the surface's
-/// `LowOcclusionFactor` x 0.01 (the double at 0x00AE7FF0, 0x00A2CA9C) where its row is read. The answer is the fold
+/// `LowOcclusionFactor` x [`LOW_FACTOR_SCALE`] where its row is read. The answer is the fold
 /// where it is below 1 and 1 otherwise, a NaN included (0x00A2CAEF..0x00A2CAF6: `JP` takes both 1 or more and unordered to the 1).
 pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
     let mut occlusion = 0.0f32;
@@ -86,7 +89,9 @@ pub fn direct_occlusion(hits: &[Occluder]) -> f32 {
                     1.0
                 } else {
                     let slope = angle / 45.0;
-                    low.map_or(slope, |low| (f64::from(low) * 0.01 * f64::from(slope)) as f32)
+                    low.map_or(slope, |low| {
+                        (f64::from(low) * f64::from(LOW_FACTOR_SCALE) * f64::from(slope)) as f32
+                    })
                 }
             }
             Occluder::Other => 0.0,
@@ -207,7 +212,7 @@ impl OcclusionState {
             return;
         }
         if 0.0 < dt {
-            let step = f64::from(dt) * SPEED;
+            let step = f64::from(dt) * f64::from(SPEED);
             if self.applied <= self.target {
                 self.applied = (step + f64::from(self.applied)) as f32;
                 if self.applied <= self.target {
@@ -310,12 +315,20 @@ mod occlusion_tests {
         assert_eq!(direct_occlusion(&[Occluder::Tree { angle: 22.5 }]), 0.5);
     }
 
+    // The doubles at 0x00AFEBC0 (SmoothOcclusion's rate) and 0x00AE7FF0 (Query's surface scale) are the floats 1.2 and
+    // 0.01 widened, their bytes as the exe holds them.
+    #[test]
+    fn the_occlusion_doubles_are_widened_floats() {
+        assert_eq!(f64::from(SPEED).to_bits(), 0x3FF3_3333_4000_0000);
+        assert_eq!(f64::from(LOW_FACTOR_SCALE).to_bits(), 0x3F84_7AE1_4000_0000);
+    }
+
     // 0x00A2CA5A..0x00A2CAA2: a static shape's angle over 45, times LowOcclusionFactor x 0.01 where the row is read.
     #[test]
     fn query_0x00a2c700_a_static_shape_is_its_angle_scaled_by_its_surface() {
         assert_eq!(direct_occlusion(&[wall(10.0, 22.5, None)]), 0.5);
         let slope = 30.0f32 / 45.0;
-        let scaled = (f64::from(40.0f32) * 0.01 * f64::from(slope)) as f32;
+        let scaled = (f64::from(40.0f32) * f64::from(LOW_FACTOR_SCALE) * f64::from(slope)) as f32;
         assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(40.0))]), scaled);
         assert_eq!(direct_occlusion(&[wall(10.0, 30.0, Some(0.0))]), 0.0);
     }
@@ -448,7 +461,7 @@ mod occlusion_tests {
 
     /// One step of the glide as the exe computes it: dt x 1.2 (the double), the sum stored as a float.
     fn glided(applied: f32, dt: f32, up: bool) -> f32 {
-        let step = f64::from(dt) * SPEED;
+        let step = f64::from(dt) * f64::from(SPEED);
         (if up {
             f64::from(applied) + step
         } else {
