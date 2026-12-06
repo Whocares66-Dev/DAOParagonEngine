@@ -706,49 +706,21 @@ mod tests {
     }
 
     fn effect_with(items: Vec<daolib_sys::EffectItem>) -> VisualEffect {
-        let mut a = asset([None, None, None, None]);
-        a.effect.items = items;
-        let n = a.effect.items.len();
+        let n = items.len();
         // The effect's own entities, made as a world makes them: its nodes, its root and the object it is on.
         let mut world = World::new();
         let nodes: Vec<Entity> = (0..n).map(|_| world.spawn_empty().id()).collect();
         let root = world.spawn_empty().id();
         let owner = world.spawn_empty().id();
-        let life = life_at(&a, DURATION, false);
-        VisualEffect {
-            asset: Arc::new(a),
-            life,
-            presimulate: 0.0,
-            time: 0.0,
-            weight: 1.0,
-            leaving: None,
-            bound: Vec::new(),
-            followed: Vec::new(),
-            stop_after: None,
-            removed: false,
-            remote_attached: false,
-            remote_removed: false,
-            key: None,
-            follows: None,
-            nodes,
-            extra_nodes: Vec::new(),
-            rest: vec![Transform::IDENTITY; n],
-            root,
-            emitters: Vec::new(),
-            step: 0.0,
-            owner,
-            objects: Default::default(),
-            scale: 1.0,
-            opacity: 1.0,
-            cut_away: false,
-            object_flags: 0,
-            lights: Vec::new(),
-            vfx_meshes: Vec::new(),
-            shapes: Vec::new(),
-            bones: Vec::new(),
-            anchor: None,
-            remote: None,
-        }
+        let mut effect = VisualEffect::bare([None, None, None, None], owner);
+        Arc::get_mut(&mut effect.asset)
+            .expect("the effect's own asset")
+            .effect
+            .items = items;
+        effect.nodes = nodes;
+        effect.rest = vec![Transform::IDENTITY; n];
+        effect.root = root;
+        effect
     }
 
     /// GetExportValue (0x0053C890): a point light's tags 24 and 25 rest at its model light's colour and radius where no
@@ -824,36 +796,15 @@ mod tests {
     #[test]
     fn a_clips_material_colour_colours_its_vfx_mesh() {
         let rest = [0.25, 0.5, 0.75, 1.0];
-        let mut ecs = World::new();
-        ecs.insert_resource(Time::<crate::frame::Animation>::default());
         let mut materials = Assets::<DaoVfxMesh>::default();
         let shared = materials.add(vfx_mesh_material(rest));
-        ecs.insert_resource(materials);
         let mut made = asset([None, None, keyed(&[(0, tag::MATERIAL_COLOUR)]), None]);
         made.effect.items = vec![daolib_sys::EffectItem {
             kind: "mshh".into(),
             ..Default::default()
         }];
         made.meshes = vec![vfx_mesh(shared.clone(), rest)];
-        let owner = ecs.spawn(Transform::IDENTITY).id();
-        let level_root = ecs.spawn_empty().id();
-        let mut meshes = Assets::<Mesh>::default();
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let entity = {
-            let mut commands = Commands::new(&mut queue, &ecs);
-            let effect = crate::render::vfx::start::spawn_effect(
-                &mut commands,
-                &mut meshes,
-                Arc::new(made),
-                owner,
-                &[],
-                level_root,
-                None,
-                1.0,
-            );
-            spawn_visual(&mut commands, (), effect)
-        };
-        queue.apply(&mut ecs);
+        let (mut ecs, entity) = spawned(made, materials, None);
         assert_eq!(effect(&mut ecs, entity).life.phase(), DURATION);
         let drawing = effect(&mut ecs, entity).vfx_meshes[0].entity;
         run(&mut ecs, 0.1, 1);
@@ -870,6 +821,37 @@ mod tests {
             materials.get(&shared).expect("kept").params.external_colour,
             Vec4::from_array(rest)
         );
+    }
+
+    /// A world with the animation clock and the effect meshes' `materials`, and an effect of `made` spawned and drawn on an
+    /// owner in it (`held`: its life made again, placed held or not). Answers the world and the effect's entity.
+    fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>) -> (World, Entity) {
+        let mut ecs = World::new();
+        ecs.insert_resource(Time::<crate::frame::Animation>::default());
+        ecs.insert_resource(materials);
+        let owner = ecs.spawn(Transform::IDENTITY).id();
+        let level_root = ecs.spawn_empty().id();
+        let mut meshes = Assets::<Mesh>::default();
+        let mut queue = bevy::ecs::world::CommandQueue::default();
+        let entity = {
+            let mut commands = Commands::new(&mut queue, &ecs);
+            let mut effect = crate::render::vfx::start::spawn_effect(
+                &mut commands,
+                &mut meshes,
+                Arc::new(made),
+                owner,
+                &[],
+                level_root,
+                None,
+                1.0,
+            );
+            if let Some(held) = held {
+                effect.life = life_of(&effect.asset, held);
+            }
+            spawn_visual(&mut commands, (), effect)
+        };
+        queue.apply(&mut ecs);
+        (ecs, entity)
     }
 
     /// A clip of `seconds` with a burst event for every burst emitter at its start.
@@ -892,29 +874,7 @@ mod tests {
             emitter: Some(emitter.clone()),
             ..Default::default()
         }];
-        let mut ecs = World::new();
-        ecs.insert_resource(Time::<crate::frame::Animation>::default());
-        ecs.init_resource::<Assets<DaoVfxMesh>>();
-        let owner = ecs.spawn(Transform::IDENTITY).id();
-        let level_root = ecs.spawn_empty().id();
-        let mut meshes = Assets::<Mesh>::default();
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let entity = {
-            let mut commands = Commands::new(&mut queue, &ecs);
-            let mut effect = crate::render::vfx::start::spawn_effect(
-                &mut commands,
-                &mut meshes,
-                Arc::new(made),
-                owner,
-                &[],
-                level_root,
-                None,
-                1.0,
-            );
-            effect.life = life_of(&effect.asset, hold);
-            spawn_visual(&mut commands, (), effect)
-        };
-        queue.apply(&mut ecs);
+        let (mut ecs, entity) = spawned(made, Assets::default(), Some(hold));
         effect(&mut ecs, entity)
             .emitters
             .push(EmitterSim::bare(0, &crate::render::vfx::emitter::blueprint(&emitter)));
@@ -1083,42 +1043,11 @@ mod tests {
     fn playing(phases: [Option<PhaseClip>; 4], phase: Phase, hold: bool) -> VisualEffect {
         // The object it is on: an entity of its own world (the start reads neither it nor the root).
         let owner = World::new().spawn_empty().id();
-        let made = asset(phases);
-        let life = life_at(&made, phase, hold);
-        VisualEffect {
-            asset: Arc::new(made),
-            life,
-            presimulate: 0.0,
-            time: 0.7,
-            weight: 0.5,
-            leaving: None,
-            bound: Vec::new(),
-            followed: Vec::new(),
-            stop_after: None,
-            removed: false,
-            remote_attached: false,
-            remote_removed: false,
-            key: None,
-            follows: None,
-            nodes: Vec::new(),
-            extra_nodes: Vec::new(),
-            rest: Vec::new(),
-            root: owner,
-            emitters: Vec::new(),
-            step: 0.0,
-            owner,
-            objects: Default::default(),
-            scale: 1.0,
-            opacity: 1.0,
-            cut_away: false,
-            object_flags: 0,
-            lights: Vec::new(),
-            vfx_meshes: Vec::new(),
-            shapes: Vec::new(),
-            bones: Vec::new(),
-            anchor: None,
-            remote: None,
-        }
+        let mut effect = VisualEffect::bare(phases, owner);
+        effect.life = life_at(&effect.asset, phase, hold);
+        effect.time = 0.7;
+        effect.weight = 0.5;
+        effect
     }
 
     /// StartHeldEffect 0x0079D810: an effect placed held and unstarted (mode 3, phase 0) is advanced once (0x0079D832), into
