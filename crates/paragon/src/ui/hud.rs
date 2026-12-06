@@ -27,9 +27,8 @@ pub struct Selected(pub Option<u32>);
 /// keeps it: the target is written by `GameModeExplore::SelectTarget` 0x0070D030 alone, which nothing on a load calls.
 fn drop_stale_selection(rules: rules::Rules, mut selected: ResMut<Selected>) {
     let Some(id) = selected.0 else { return };
-    let w = &rules;
-    let here = w.place(w.hero()).map(|h| h.area);
-    if w.place(id).map(|o| o.area) != here || here.is_none() {
+    let here = rules.place(rules.hero()).map(|h| h.area);
+    if rules.place(id).map(|o| o.area) != here || here.is_none() {
         selected.0 = None;
     }
 }
@@ -301,7 +300,6 @@ fn quickbar_keys(
     let slot = usize::from(n.saturating_sub(1));
     rules::with_scripts(world, |w, install, cache, talks| {
         let Some(talks) = talks else { return };
-        // Key n is ActivateQuickslot<n>, the bar's slot n - 1 (DAOLib dev/GUI.md's key table).
         let caster = paragon_core::game::party::selection::controlled(w.party_state());
         let selected = w.input().explore.selected_target;
         let Some(s) = quickbar(install, talks, w).into_iter().find(|s| s.slot == slot as i32) else {

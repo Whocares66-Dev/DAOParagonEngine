@@ -34,12 +34,13 @@ struct State {
     /// Asked for, not yet copied out of a frame.
     asked: Option<Destination>,
     /// Copied into a buffer in the frame being submitted.
-    copied: Option<Copy>,
+    copied: Option<FrameCopy>,
     /// The buffer being mapped for reading.
-    mapping: Option<(Copy, Arc<AtomicBool>)>,
+    mapping: Option<(FrameCopy, Arc<AtomicBool>)>,
 }
 
-struct Copy {
+/// The frame copied into a buffer to be read back, and where its DDS goes.
+struct FrameCopy {
     buffer: Buffer,
     width: u32,
     height: u32,
@@ -109,7 +110,7 @@ fn capture(
             depth_or_array_layers: 1,
         },
     );
-    state.copied = Some(Copy {
+    state.copied = Some(FrameCopy {
         buffer,
         width,
         height,

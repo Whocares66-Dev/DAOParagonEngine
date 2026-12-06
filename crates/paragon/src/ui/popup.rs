@@ -210,7 +210,10 @@ pub(crate) fn handle_message_script_dialog_result_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paragon_core::game_modes::screens::POPUP_RESULT;
     use paragon_core::gui::panels::popup::resolves;
+    use paragon_core::scripting::{events::EventData, value::OBJECT_INVALID};
+    use paragon_core::world::World;
 
     /// With no talk table (g_tlkTable 0x00C1D08C null, the JZ at 0x004D1D9A) no id resolves.
     #[test]
@@ -220,10 +223,8 @@ mod tests {
         assert!(!resolves(-1, |id| talks.string(id)));
     }
 
-    use paragon_core::game_modes::screens::POPUP_RESULT;
-
     /// A box up with `input` typed in it, over a world whose controlled creature is `a` (not the hero).
-    fn boxed(input: &str) -> (SharedTree, paragon_core::world::World, u32) {
+    fn boxed(input: &str) -> (SharedTree, World, u32) {
         let tree = SharedTree::default();
         {
             let mut t = tree.0.lock().unwrap();
@@ -231,7 +232,7 @@ mod tests {
             t.show_popup_layer_alone();
             t.written.insert("GUIPopupLayer.InputText".into(), input.into());
         }
-        let mut w = paragon_core::world::World::default();
+        let mut w = World::default();
         w.interface_mut().popup_up = true;
         let hero = w.hero();
         let here = w.place(hero).unwrap().area;
@@ -247,15 +248,9 @@ mod tests {
     }
 
     /// What the delivery was given: the receiver, the event, and whether the box was still up then.
-    type Delivered = Vec<(u32, paragon_core::scripting::events::EventData, bool)>;
+    type Delivered = Vec<(u32, EventData, bool)>;
 
-    fn press(
-        tree: &SharedTree,
-        world: &mut paragon_core::world::World,
-        kind: i64,
-        button: i64,
-        owner: Option<i64>,
-    ) -> Delivered {
+    fn press(tree: &SharedTree, world: &mut World, kind: i64, button: i64, owner: Option<i64>) -> Delivered {
         let mut delivered = Vec::new();
         handle_message_script_dialog_result_message(tree, world, kind, button, owner, |_, to, e| {
             let up = tree.0.lock().unwrap().popup;
@@ -299,10 +294,7 @@ mod tests {
             (vec![a], vec![3, 2], vec!["Barkspawn".to_owned()])
         );
         let d = press(&tree, &mut world, 1, 1, Some(-1));
-        assert_eq!(
-            d[0].1.data.objects(),
-            vec![paragon_core::scripting::value::OBJECT_INVALID]
-        );
+        assert_eq!(d[0].1.data.objects(), vec![OBJECT_INVALID]);
     }
 
     /// 0x00709996: the event is delivered inside the handler (DeliverNow), once.
@@ -390,23 +382,11 @@ mod tests {
     #[test]
     fn the_handler_answers_true_with_a_module_and_false_without() {
         let (tree, mut world, _) = boxed("");
-        assert!(handle_message_script_dialog_result_message(
-            &tree,
-            &mut world,
-            1,
-            1,
-            None,
-            |_, _, _| {}
-        ));
+        let answer =
+            |world: &mut World| handle_message_script_dialog_result_message(&tree, world, 1, 1, None, |_, _, _| {});
+        assert!(answer(&mut world));
         let module = world.module();
         world.destroy(module);
-        assert!(!handle_message_script_dialog_result_message(
-            &tree,
-            &mut world,
-            1,
-            1,
-            None,
-            |_, _, _| {}
-        ));
+        assert!(!answer(&mut world));
     }
 }
