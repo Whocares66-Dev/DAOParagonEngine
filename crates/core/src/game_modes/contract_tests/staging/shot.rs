@@ -172,7 +172,15 @@ fn the_rig_aims_along_the_close_ups_look() {
     let mut rig = crate::camera::camera_rig::CameraRig::default();
     rig.set_position([from.x, from.y, from.z, 0.0], 0.0, 0);
     rig.start_look_at(7, [offset.x, offset.y, offset.z, 0.0], None);
-    rig.update(0.016, &|id| (id == 7).then_some([at.x, at.y, at.z, 0.0]));
+    let find = |id: u32| (id == 7).then_some([at.x, at.y, at.z, 0.0]);
+    rig.update_around(
+        0.016,
+        &crate::camera::Around {
+            scene: None,
+            find: &find,
+            cutscene_view: None,
+        },
+    );
     let aim = rig.orientation.rotate(Vec3::Y);
     assert!(within(aim, look.normalized(), 1e-4), "{aim:?}");
     assert!(

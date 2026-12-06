@@ -664,27 +664,6 @@ impl CameraRig {
         self.update_around(dt, &Around::nothing());
     }
 
-    /// [`Self::update_around`] with the world's objects as the look-at finds them: `CameraRig::FindObject` (0x006C2850,
-    /// called at 0x006C3027 of `UpdateLookAt` 0x006C3010) takes `CClientExoApp::GetGameObjectById` (0x005D5840) and its
-    /// virtual +0x18 (the object itself, none for the module, an area or the party: [`crate::world::World::object`]).
-    pub fn update_in_world(&mut self, dt: f32, world: &crate::world::World) {
-        self.update(dt, &|id| {
-            world.object(id).and(world.place(id)).map(|o| lanes(o.position))
-        });
-    }
-
-    /// [`Self::update_around`] with only the places of the objects a look-at can be on.
-    pub fn update(&mut self, dt: f32, find: &dyn Fn(u32) -> Option<[f32; 4]>) {
-        self.update_around(
-            dt,
-            &Around {
-                scene: None,
-                find,
-                cutscene_view: None,
-            },
-        );
-    }
-
     /// `CameraRig::Update` (0x006C4C60), every mode's each frame; whether the tactical view's sphere test flags the
     /// controller as blocked (`FlagControllerBlocked` 0x006C2930).
     /// 1. `dt` is capped at 0.15 s; the place the behaviours write starts from the final one.
@@ -3626,6 +3605,18 @@ mod tests {
             assert_eq!(shake.offset(), last);
         }
 
+        /// The rig's update with no scene and no cutscene, the look-at finding objects by `find`.
+        fn update_finding(rig: &mut CameraRig, dt: f32, find: &dyn Fn(u32) -> Option<[f32; 4]>) {
+            rig.update_around(
+                dt,
+                &Around {
+                    scene: None,
+                    find,
+                    cutscene_view: None,
+                },
+            );
+        }
+
         /// `UpdateLookAt` (0x006C3010, the turn at 0x006C309E): the rig is turned to look from the place the behaviours
         /// wrote to the object's place plus the record's offset (yaw the bearing, pitch the elevation, no roll), and the
         /// record stays. An object at -x is a quarter turn about z; one straight above is pitched a quarter turn.
@@ -3635,9 +3626,9 @@ mod tests {
             const OBJECT: u32 = 5;
             let mut rig = CameraRig::default();
             rig.start_look_at(OBJECT, [0.0; 4], None);
-            rig.update(SHORT, &|id| (id == OBJECT).then_some([-10.0, 0.0, 0.0, 0.0]));
+            update_finding(&mut rig, SHORT, &|id| (id == OBJECT).then_some([-10.0, 0.0, 0.0, 0.0]));
             assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
-            rig.update(SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
+            update_finding(&mut rig, SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
             assert!(
                 same_turn(rig.orientation, Quat::from_yaw_pitch_roll(0.0, 90.0, 0.0)),
                 "{:?}",
@@ -3646,7 +3637,7 @@ mod tests {
             assert!(rig.has_look_at());
             // The offset is added to the object's place.
             rig.start_look_at(OBJECT, [-10.0, 0.0, -10.0, 0.0], None);
-            rig.update(SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
+            update_finding(&mut rig, SHORT, &|id| (id == OBJECT).then_some([0.0, 0.0, 10.0, 0.0]));
             assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
         }
 
@@ -3676,9 +3667,10 @@ mod tests {
             assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
         }
 
-        /// `CameraRig::FindObject` (0x006C2850) through the world (`CClientExoApp::GetGameObjectById` 0x005D5840 and its
-        /// virtual +0x18): a look-at finds an object by its id, and an area is not an object, so the record's focus is
-        /// looked at.
+        /// `CameraRig::FindObject` (0x006C2850, called at 0x006C3027 of `UpdateLookAt`) through the world
+        /// (`CClientExoApp::GetGameObjectById` 0x005D5840 and its virtual +0x18, [`crate::world::World::object`], as the
+        /// camera's frame finds them): a look-at finds an object by its id, and an area is not an object, so the record's
+        /// focus is looked at.
         #[test]
         fn camera_rig_update_look_at_0x006c3010_aims_at_an_object_of_the_world() {
             use crate::world::World;
@@ -3686,12 +3678,13 @@ mod tests {
             let mut world = World::default();
             let area = world.add(ObjectType::Area, "area", "", 0, Vec3::ZERO);
             let object = world.add(ObjectType::Placeable, "plc", "plc_x", area, Vec3::new(-10.0, 0.0, 0.0));
+            let find = |id: u32| world.object(id).and(world.place(id)).map(|o| lanes(o.position));
             let mut rig = CameraRig::default();
             rig.start_look_at(object, [0.0; 4], Some([0.0, 10.0, 0.0, 0.0]));
-            rig.update_in_world(SHORT, &world);
+            update_finding(&mut rig, SHORT, &find);
             assert!(same_turn(rig.orientation, z_turn(90.0)), "{:?}", rig.orientation);
             rig.start_look_at(area, [0.0; 4], Some([0.0, 10.0, 0.0, 0.0]));
-            rig.update_in_world(SHORT, &world);
+            update_finding(&mut rig, SHORT, &find);
             assert!(same_turn(rig.orientation, z_turn(0.0)), "{:?}", rig.orientation);
         }
     }
