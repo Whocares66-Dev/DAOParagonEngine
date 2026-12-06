@@ -223,7 +223,7 @@ pub(crate) fn for_script_set_ai_level(world: &mut World, o: u32, level: i32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::game::combat::tests::call;
     use crate::game::party::membership::ACTIVE;
@@ -253,7 +253,7 @@ mod tests {
 
     /// Creatures in the hero's area holding no level (+0x2B0 -1) and in no list: placed, they were given one
     /// (SetLocation 0x00696F90 runs `UpdateAILevel`), which `ClearAILevel` (0x0064B240) takes back.
-    fn unlevelled(w: &mut World, n: usize) -> Vec<u32> {
+    pub(crate) fn unlevelled(w: &mut World, n: usize) -> Vec<u32> {
         let here = hero_area(w);
         (0..n)
             .map(|i| {
