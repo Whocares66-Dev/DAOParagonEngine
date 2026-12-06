@@ -38,11 +38,11 @@ pub struct ItemInstance {
     pub item: u32,
 }
 
-/// An instance of `ability` for `tag` in a creature's list (`AbilityInstance::FindInList`: the ability, and
-/// the tag equal without case where one is asked; an empty tag asks for the first of the ability).
-fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a ItemInstance> {
+/// Where the instance of `ability` for `tag` is in a creature's list (`AbilityInstance::FindInList` 0x0062A300: the
+/// ability, and the tag equal without case where one is asked; an empty tag asks for the first of the ability).
+fn find_in_list(list: &[ItemInstance], ability: i32, tag: &str) -> Option<usize> {
     list.iter()
-        .find(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
+        .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
 }
 
 /// `AddOrUpdateInstance` (0x0062D760): one instance for the ability and tag. The search tag is the item's tag, empty where the
@@ -53,10 +53,7 @@ fn find<'a>(list: &'a [ItemInstance], ability: i32, tag: &str) -> Option<&'a Ite
 fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, &str)>) {
     let tag = item.map_or("", |(_, t)| t);
     // The search is `FindInList` (0x0062D81D): an empty tag takes the ability's first instance, whatever its tag.
-    let at = match list
-        .iter()
-        .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
-    {
+    let at = match find_in_list(list, ability, tag) {
         Some(at) => at,
         None => {
             list.push(ItemInstance {
@@ -75,7 +72,8 @@ fn add_or_update(list: &mut Vec<ItemInstance>, ability: i32, item: Option<(u32, 
 
 /// The instance a creature holds for an ability and an item tag (`HasItemAbilitySource` 0x0062AA20 without an item id).
 pub fn instance_of<'a>(world: &'a World, who: u32, ability: i32, tag: &str) -> Option<&'a ItemInstance> {
-    find(world.party_state().item_abilities.get(&who)?, ability, tag)
+    let list = world.party_state().item_abilities.get(&who)?;
+    list.get(find_in_list(list, ability, tag)?)
 }
 
 /// `AbilityChains::CreateAbilityInstance(ability, 0, tag, resref)` (0x0062D960, its one caller the quickbar's rebuild
@@ -166,10 +164,11 @@ pub(crate) fn remove_instance(world: &mut World, creature: u32, ability: i32, ta
     if !crate::gui::quickbar::has_party_data(world, creature) {
         return;
     }
-    let found = world.party_state().item_abilities.get(&creature).and_then(|l| {
-        l.iter()
-            .position(|i| i.ability == ability && (tag.is_empty() || i.tag.eq_ignore_ascii_case(tag)))
-    });
+    let found = world
+        .party_state()
+        .item_abilities
+        .get(&creature)
+        .and_then(|l| find_in_list(l, ability, tag));
     let Some(at) = found else { return };
     let slotted = world
         .interface()
