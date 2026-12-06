@@ -133,16 +133,15 @@ mod tests {
     #[test]
     fn unlock_achievement_0x00651be0_fails_the_script_when_the_pop_fails() {
         use crate::scripting::commands::names::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
-        let resource = Value::Resource("ACH_A".into());
-        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[]).0.is_err());
-        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[I(7)]).0.is_err());
-        assert!(run_one_argument(UNLOCK_ACHIEVEMENT, &[resource]).0.is_err());
-        assert!(run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[]).0.is_err());
-        assert!(
-            run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[Value::String("7".into())])
-                .0
-                .is_err()
-        );
+        for (command, cells) in [
+            (UNLOCK_ACHIEVEMENT, vec![]),
+            (UNLOCK_ACHIEVEMENT, vec![I(7)]),
+            (UNLOCK_ACHIEVEMENT, vec![Value::Resource("ACH_A".into())]),
+            (UNLOCK_ACHIEVEMENT_BY_ID, vec![]),
+            (UNLOCK_ACHIEVEMENT_BY_ID, vec![Value::String("7".into())]),
+        ] {
+            assert!(run_one_argument(command, &cells).0.is_err(), "{command} over {cells:?}");
+        }
     }
 
     /// A pop that succeeds ends at `XOR EAX,EAX` (0x00651CC6): 0, nothing pushed, the cell beneath the argument untouched
@@ -150,12 +149,14 @@ mod tests {
     #[test]
     fn unlock_achievement_0x00651be0_takes_its_argument_alone_and_goes_on() {
         use crate::scripting::commands::names::{UNLOCK_ACHIEVEMENT, UNLOCK_ACHIEVEMENT_BY_ID};
-        let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5)]);
-        let (result, stack) = run_one_argument(UNLOCK_ACHIEVEMENT_BY_ID, &[I(5), I(7)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5)]);
+        for (command, argument) in [
+            (UNLOCK_ACHIEVEMENT, Value::String("ACH_A".into())),
+            (UNLOCK_ACHIEVEMENT_BY_ID, I(7)),
+        ] {
+            let (result, stack) = run_one_argument(command, &[I(5), argument]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(5)]);
+        }
     }
 
     /// GetHasAchievement (0x00651CF0, command 0x275) for a name whose record is not unlocked, or that no record has, pushes 0
@@ -183,19 +184,11 @@ mod tests {
     fn get_has_achievement_0x00651cf0_by_id_answers_the_records_unlocked_byte() {
         use crate::scripting::commands::names::GET_HAS_ACHIEVEMENT_BY_ID;
         let mut w = crate::world::World::default();
-        assert_eq!(
-            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
-            [I(0)]
-        );
+        let has = |w: &mut crate::world::World, id| run_one_argument_in(w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(id)]).1;
+        assert_eq!(has(&mut w, 7), [I(0)]);
         w.interface_mut().unlock_achievement(7, "ACH_A".to_owned());
-        assert_eq!(
-            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(7)]).1,
-            [I(1)]
-        );
-        assert_eq!(
-            run_one_argument_in(&mut w, GET_HAS_ACHIEVEMENT_BY_ID, &[I(8)]).1,
-            [I(0)]
-        );
+        assert_eq!(has(&mut w, 7), [I(1)]);
+        assert_eq!(has(&mut w, 8), [I(0)]);
     }
 
     /// An id with no record, negative or past the records (compared unsigned, `JNC` at 0x0047A5F0), pushes 0.
@@ -238,12 +231,14 @@ mod tests {
     #[test]
     fn get_has_achievement_0x00651cf0_pushes_one_int_over_the_stack_beneath() {
         use crate::scripting::commands::names::{GET_HAS_ACHIEVEMENT, GET_HAS_ACHIEVEMENT_BY_ID};
-        let (result, stack) = run_one_argument(GET_HAS_ACHIEVEMENT, &[I(5), Value::String("ACH_A".into())]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5), I(0)]);
-        let (result, stack) = run_one_argument(GET_HAS_ACHIEVEMENT_BY_ID, &[I(5), I(7)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5), I(0)]);
+        for (command, argument) in [
+            (GET_HAS_ACHIEVEMENT, Value::String("ACH_A".into())),
+            (GET_HAS_ACHIEVEMENT_BY_ID, I(7)),
+        ] {
+            let (result, stack) = run_one_argument(command, &[I(5), argument]);
+            assert!(result.is_ok());
+            assert_eq!(stack, [I(5), I(0)]);
+        }
     }
 
     /// GetAchievementCount (0x00666810): the id popped (0x00666833) and the record's count (+0x114, loaded at 0x0066687F)
@@ -291,31 +286,30 @@ mod tests {
     #[test]
     fn get_achievement_count_0x00666810_reads_the_count_increment_keeps() {
         use crate::scripting::commands::names::{GET_ACHIEVEMENT_COUNT_BY_ID, INCREMENT_ACHIEVEMENT_COUNT_BY_ID};
-        use crate::scripting::machine::{Machine, Op, Script};
-        use std::sync::Arc;
-        let mut ops = Vec::new();
-        for _ in 0..2 {
-            ops.push(Op::Const(I(4)));
-            ops.push(Op::Const(I(3)));
-            ops.push(Op::Action {
-                command: INCREMENT_ACHIEVEMENT_COUNT_BY_ID,
-                args: 2,
-            });
-            ops.push(Op::Const(I(3)));
-            ops.push(Op::Action {
-                command: GET_ACHIEVEMENT_COUNT_BY_ID,
-                args: 1,
-            });
-        }
+        use crate::scripting::contract_tests::{Given, action, run_given};
+        use crate::scripting::machine::Op;
+        let increment_then_read = [
+            Op::Const(I(4)),
+            Op::Const(I(3)),
+            action(INCREMENT_ACHIEVEMENT_COUNT_BY_ID, 2),
+            Op::Const(I(3)),
+            action(GET_ACHIEVEMENT_COUNT_BY_ID, 1),
+        ];
+        let mut ops = [increment_then_read.clone(), increment_then_read].concat();
         ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut w = crate::world::World::default();
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut w);
-        functions.game.tables = Some(&OneAchievement);
-        assert!(machine.run(&script, &mut functions).is_ok());
+        let given = Given {
+            tables: Some(&OneAchievement),
+            ..Given::default()
+        };
+        let ran = run_given(
+            &mut crate::world::World::default(),
+            crate::scripting::value::OBJECT_INVALID,
+            ops,
+            given,
+        );
+        assert!(ran.ok());
         // Each increment's answer (FALSE, then TRUE as it unlocks) under the count read after it.
-        assert_eq!(machine.stack().to_vec(), [I(0), I(4), I(1), I(5)]);
+        assert_eq!(ran.stack, [I(0), I(4), I(1), I(5)]);
     }
 
     /// An id with no count (never incremented, negative, or past the records: GetAchievement's default record,

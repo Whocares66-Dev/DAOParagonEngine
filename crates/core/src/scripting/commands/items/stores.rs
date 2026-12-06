@@ -81,13 +81,13 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
     use crate::game::items::contract_tests::{Bench, Scene, StoreTables, scene, stock_of};
     use crate::game::store::{charges, get as data, marks, pays};
     use crate::scripting::commands::names::{
         GET_STORE_MARK_DOWN, GET_STORE_MARK_UP, GET_STORE_MAX_BUY_PRICE, GET_STORE_MONEY, SET_STORE_MARK_DOWN,
         SET_STORE_MARK_UP, SET_STORE_MAX_BUY_PRICE, SET_STORE_MONEY,
     };
+    use crate::scripting::value::Value::{Int as I, Object as O};
     use crate::scripting::value::{OBJECT_INVALID, Value};
 
     /// Runs one script command over the cells pushed in order (the last on top), with no tables, and gives its result
@@ -96,181 +96,158 @@ mod tests {
         b.run_command_over(None, cells.to_vec(), OBJECT_INVALID, command, args)
     }
 
-    fn store_with_gold(gold: i32) -> Scene {
-        scene(stock_of(&[], |d| d.money = Some(gold)))
+    /// A store of no stock with `money` and the most it pays for a sale `max_buy_price`; its mark-up is 150 and its
+    /// mark-down 25.
+    fn store_with(money: i32, max_buy_price: i32) -> Scene {
+        scene(stock_of(&[], |d| {
+            d.money = Some(money);
+            d.max_buy_price = Some(max_buy_price);
+        }))
     }
 
-    #[test]
-    fn get_store_money_pushes_the_stores_money() {
-        let mut s = store_with_gold(500);
-        let store = s.store;
-        let (result, stack) = run(&mut s.b, GET_STORE_MONEY, 1, &[Value::Object(store)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [Value::Int(500)]);
+    fn priced_store() -> Scene {
+        store_with(500, 300)
     }
 
+    /// The getters push the store's value as kept: GetStoreMoney its money (an infinite store's -1 as it is, and 0 not
+    /// taken for "no store"), GetStoreMaxBuyPrice the most it pays for a sale, not the money; GetStoreMarkUp and
+    /// GetStoreMarkDown that same limit too, neither the mark-up (150) nor the mark-down (25).
     #[test]
-    fn get_store_money_pushes_an_infinite_stores_minus_one_as_kept() {
-        let mut s = store_with_gold(-1);
-        let store = s.store;
-        let (_, stack) = run(&mut s.b, GET_STORE_MONEY, 1, &[Value::Object(store)]);
-        assert_eq!(stack, [Value::Int(-1)]);
-        // Money of 0 is pushed as 0, not taken for "no store".
-        let mut s = store_with_gold(0);
-        let store = s.store;
-        let (_, stack) = run(&mut s.b, GET_STORE_MONEY, 1, &[Value::Object(store)]);
-        assert_eq!(stack, [Value::Int(0)]);
-    }
-
-    #[test]
-    fn get_store_money_of_a_non_store_or_no_object_pushes_minus_one() {
-        let mut s = store_with_gold(500);
-        let hero = s.hero;
-        for o in [hero, OBJECT_INVALID, 987_654] {
-            let (result, stack) = run(&mut s.b, GET_STORE_MONEY, 1, &[Value::Object(o)]);
-            assert!(result.is_ok());
-            assert_eq!(stack, [Value::Int(-1)], "object {o}");
+    fn the_store_getters_push_the_stores_value() {
+        let rows = [
+            (GET_STORE_MONEY, &[(500, 300), (-1, 300), (0, 300)][..], 0),
+            (GET_STORE_MAX_BUY_PRICE, &[(500, 300), (500, 0), (500, -1)][..], 1),
+            (GET_STORE_MARK_UP, &[(500, 300), (500, -1)][..], 1),
+            (GET_STORE_MARK_DOWN, &[(500, 300), (500, -1)][..], 1),
+        ];
+        for (command, stores, pushed) in rows {
+            for &(money, limit) in stores {
+                let mut s = store_with(money, limit);
+                let store = s.store;
+                let (result, stack) = run(&mut s.b, command, 1, &[O(store)]);
+                assert!(result.is_ok());
+                assert_eq!(stack, [I([money, limit][pushed])], "command {command}");
+            }
         }
     }
 
+    /// For an object that is no store, or no object, the getters push their default: -1 for the money and the limit, 100
+    /// for the mark-up and mark-down.
     #[test]
-    fn get_store_money_with_no_object_to_pop_fails_and_pushes_nothing() {
-        let mut s = store_with_gold(500);
-        for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
-            let (result, stack) = run(&mut s.b, GET_STORE_MONEY, 1, &cells);
-            assert!(result.is_err());
-            assert!(stack.len() <= cells.len(), "nothing pushed");
-            assert!(!stack.contains(&Value::Int(500)));
+    fn the_store_getters_of_a_non_store_or_no_object_push_their_default() {
+        let mut s = priced_store();
+        let hero = s.hero;
+        for (command, default) in [
+            (GET_STORE_MONEY, -1),
+            (GET_STORE_MAX_BUY_PRICE, -1),
+            (GET_STORE_MARK_UP, 100),
+            (GET_STORE_MARK_DOWN, 100),
+        ] {
+            for o in [hero, OBJECT_INVALID, 987_654] {
+                let (result, stack) = run(&mut s.b, command, 1, &[O(o)]);
+                assert!(result.is_ok());
+                assert_eq!(stack, [I(default)], "command {command}, object {o}");
+            }
+        }
+    }
+
+    /// With no object to pop the getters fail and push nothing.
+    #[test]
+    fn the_store_getters_with_no_object_to_pop_fail_and_push_nothing() {
+        let mut s = priced_store();
+        for command in [
+            GET_STORE_MONEY,
+            GET_STORE_MAX_BUY_PRICE,
+            GET_STORE_MARK_UP,
+            GET_STORE_MARK_DOWN,
+        ] {
+            for cells in [vec![], vec![I(7)], vec![Value::String("store".into())]] {
+                let (result, stack) = run(&mut s.b, command, 1, &cells);
+                assert!(result.is_err());
+                assert!(stack.len() <= cells.len(), "nothing pushed");
+                for kept in [500, 300, 100] {
+                    assert!(!stack.contains(&I(kept)), "command {command}");
+                }
+            }
         }
     }
 
     #[test]
     fn set_store_money_pushes_the_money_leaves_n_money_and_sets_nothing() {
-        let mut s = store_with_gold(500);
+        let mut s = scene(stock_of(&[], |d| d.money = Some(500)));
         let store = s.store;
-        let (result, stack) = run(&mut s.b, SET_STORE_MONEY, 2, &[Value::Int(42), Value::Object(store)]);
+        let (result, stack) = run(&mut s.b, SET_STORE_MONEY, 2, &[I(42), O(store)]);
         assert!(result.is_ok());
-        assert_eq!(stack, [Value::Int(42), Value::Int(500)]);
+        assert_eq!(stack, [I(42), I(500)]);
         assert_eq!(s.gold(), 500);
     }
 
+    /// The setters, each with the place in [`values`] of the value it writes.
+    const SETTERS: [(u16, usize); 3] = [
+        (SET_STORE_MAX_BUY_PRICE, 1),
+        (SET_STORE_MARK_UP, 2),
+        (SET_STORE_MARK_DOWN, 3),
+    ];
+
+    /// [`priced_store`]'s values.
+    const PRICED: [i32; 4] = [500, 300, 150, 25];
+
+    /// The store's money, limit, mark-up and mark-down.
+    fn values(s: &Scene) -> [i32; 4] {
+        let d = data(&s.b.w, s.store).unwrap();
+        [d.money(), d.max_buy_price(), d.markup(), d.markdown()]
+    }
+
+    /// Each setter takes the store from the top and the int under it, writes the int as given and nothing else, and
+    /// pushes nothing: the cell under its two arguments is all that is left.
     #[test]
-    fn get_store_max_buy_price_pushes_the_limit_as_kept_not_the_money() {
-        for limit in [300, 0, -1] {
-            let mut s = scene(stock_of(&[], |d| {
-                d.money = Some(500);
-                d.max_buy_price = Some(limit);
-            }));
-            let store = s.store;
-            let (result, stack) = run(&mut s.b, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(store)]);
-            assert!(result.is_ok());
-            assert_eq!(stack, [Value::Int(limit)]);
+    fn the_store_setters_write_the_int_as_given_and_nothing_else() {
+        for (command, at) in SETTERS {
+            for v in [1000, 300, 0, -1, -20, 1_000_000] {
+                let mut s = priced_store();
+                let store = s.store;
+                let (result, stack) = run(&mut s.b, command, 2, &[I(77), I(v), O(store)]);
+                assert!(result.is_ok());
+                assert_eq!(stack, [I(77)]);
+                let mut want = PRICED;
+                want[at] = v;
+                assert_eq!(values(&s), want, "command {command}");
+            }
         }
     }
 
+    /// On an object that is no store, or no object, a setter changes nothing, its two arguments consumed.
     #[test]
-    fn get_store_max_buy_price_of_a_non_store_or_no_object_pushes_minus_one() {
-        let mut s = scene(stock_of(&[], |d| d.max_buy_price = Some(300)));
-        let hero = s.hero;
-        for o in [hero, OBJECT_INVALID, 987_654] {
-            let (result, stack) = run(&mut s.b, GET_STORE_MAX_BUY_PRICE, 1, &[Value::Object(o)]);
-            assert!(result.is_ok());
-            assert_eq!(stack, [Value::Int(-1)], "object {o}");
+    fn the_store_setters_on_a_non_store_or_no_object_change_nothing() {
+        for (command, _) in SETTERS {
+            let mut s = priced_store();
+            let hero = s.hero;
+            for o in [hero, OBJECT_INVALID, 987_654] {
+                let (result, stack) = run(&mut s.b, command, 2, &[I(9), O(o)]);
+                assert!(result.is_ok(), "command {command}, object {o}");
+                assert!(stack.is_empty(), "both arguments consumed");
+                assert_eq!(values(&s), PRICED);
+            }
         }
     }
 
+    /// A setter whose pop fails (the object's, an int on top or the two the other way round; the int's, nothing or a
+    /// string under the store) fails and sets nothing.
     #[test]
-    fn get_store_max_buy_price_with_no_object_to_pop_fails_and_pushes_nothing() {
-        let mut s = scene(stock_of(&[], |d| d.max_buy_price = Some(300)));
-        for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
-            let (result, stack) = run(&mut s.b, GET_STORE_MAX_BUY_PRICE, 1, &cells);
-            assert!(result.is_err());
-            assert!(stack.len() <= cells.len(), "nothing pushed");
-            assert!(!stack.contains(&Value::Int(300)));
-        }
-    }
-
-    fn priced_store() -> Scene {
-        scene(stock_of(&[], |d| {
-            d.money = Some(500);
-            d.max_buy_price = Some(300);
-        }))
-    }
-
-    #[test]
-    fn set_store_max_buy_price_writes_the_int_as_given_and_nothing_else() {
-        for v in [1000, 0, -1, -50] {
+    fn the_store_setters_with_a_failed_pop_fail_and_set_nothing() {
+        for (command, _) in SETTERS {
             let mut s = priced_store();
             let store = s.store;
-            let (result, _) = run(
-                &mut s.b,
-                SET_STORE_MAX_BUY_PRICE,
-                2,
-                &[Value::Int(v), Value::Object(store)],
-            );
-            assert!(result.is_ok());
-            let d = data(&s.b.w, store).unwrap();
-            assert_eq!(
-                (d.max_buy_price(), d.money(), d.markup(), d.markdown()),
-                (v, 500, 150, 25)
-            );
-        }
-    }
-
-    #[test]
-    fn set_store_max_buy_price_on_a_non_store_or_no_object_changes_nothing() {
-        let mut s = priced_store();
-        let hero = s.hero;
-        for o in [hero, OBJECT_INVALID, 987_654] {
-            let (result, stack) = run(&mut s.b, SET_STORE_MAX_BUY_PRICE, 2, &[Value::Int(9), Value::Object(o)]);
-            assert!(result.is_ok());
-            assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.b.w, s.store).unwrap().max_buy_price(), 300);
-        }
-    }
-
-    #[test]
-    fn set_store_max_buy_price_with_a_failed_pop_fails_and_sets_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        // The object pop fails (an int on top), and the int pop fails (nothing, or a string, under the store).
-        for cells in [
-            vec![Value::Int(9), Value::Int(9)],
-            vec![Value::Object(store)],
-            vec![Value::String("x".into()), Value::Object(store)],
-        ] {
-            let (result, _) = run(&mut s.b, SET_STORE_MAX_BUY_PRICE, 2, &cells);
-            assert!(result.is_err());
-            assert_eq!(data(&s.b.w, store).unwrap().max_buy_price(), 300);
-        }
-    }
-
-    #[test]
-    fn set_store_max_buy_price_pushes_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        let (result, stack) = run(
-            &mut s.b,
-            SET_STORE_MAX_BUY_PRICE,
-            2,
-            &[Value::Int(77), Value::Int(9), Value::Object(store)],
-        );
-        assert!(result.is_ok());
-        assert_eq!(stack, [Value::Int(77)]);
-    }
-
-    #[test]
-    fn set_store_mark_up_writes_the_int_as_given_and_nothing_else() {
-        for v in [300, 0, -20] {
-            let mut s = priced_store();
-            let store = s.store;
-            let (result, _) = run(&mut s.b, SET_STORE_MARK_UP, 2, &[Value::Int(v), Value::Object(store)]);
-            assert!(result.is_ok());
-            let d = data(&s.b.w, store).unwrap();
-            assert_eq!(
-                (d.markup(), d.markdown(), d.money(), d.max_buy_price()),
-                (v, 25, 500, 300)
-            );
+            for cells in [
+                vec![I(9), I(9)],
+                vec![O(store), I(70)],
+                vec![O(store)],
+                vec![Value::String("x".into()), O(store)],
+            ] {
+                let (result, _) = run(&mut s.b, command, 2, &cells);
+                assert!(result.is_err(), "command {command}, {cells:?}");
+                assert_eq!(values(&s), PRICED);
+            }
         }
     }
 
@@ -281,104 +258,10 @@ mod tests {
         let sword = s.world_first(store);
         // The sword is worth 7: at the mark-up of 150 the store asks trunc(1.5 * 7) = 10.
         assert_eq!(charges(&s.b.w, store, sword, 1), 10);
-        let (result, _) = run(&mut s.b, SET_STORE_MARK_UP, 2, &[Value::Int(200), Value::Object(store)]);
+        let (result, _) = run(&mut s.b, SET_STORE_MARK_UP, 2, &[I(200), O(store)]);
         assert!(result.is_ok());
         assert_eq!(charges(&s.b.w, store, sword, 1), 14);
         assert_eq!(marks(&s.b.w, store), (200, 25));
-    }
-
-    #[test]
-    fn set_store_mark_up_on_a_non_store_or_no_object_changes_nothing() {
-        let mut s = priced_store();
-        let hero = s.hero;
-        for o in [hero, OBJECT_INVALID, 987_654] {
-            let (result, stack) = run(&mut s.b, SET_STORE_MARK_UP, 2, &[Value::Int(9), Value::Object(o)]);
-            assert!(result.is_ok());
-            assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.b.w, s.store).unwrap().markup(), 150);
-        }
-    }
-
-    #[test]
-    fn set_store_mark_up_with_a_failed_pop_fails_and_sets_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        for cells in [
-            vec![Value::Int(9), Value::Int(9)],
-            vec![Value::Object(store)],
-            vec![Value::String("x".into()), Value::Object(store)],
-        ] {
-            let (result, _) = run(&mut s.b, SET_STORE_MARK_UP, 2, &cells);
-            assert!(result.is_err());
-            assert_eq!(data(&s.b.w, store).unwrap().markup(), 150);
-        }
-    }
-
-    #[test]
-    fn set_store_mark_up_pushes_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        let (result, stack) = run(
-            &mut s.b,
-            SET_STORE_MARK_UP,
-            2,
-            &[Value::Int(77), Value::Int(9), Value::Object(store)],
-        );
-        assert!(result.is_ok());
-        assert_eq!(stack, [Value::Int(77)]);
-    }
-
-    #[test]
-    fn set_store_mark_down_takes_the_store_from_the_top_and_the_int_under_it() {
-        let mut s = priced_store();
-        let store = s.store;
-        // The store as the object on top, the mark-down under it: it is set.
-        let (result, _) = run(
-            &mut s.b,
-            SET_STORE_MARK_DOWN,
-            2,
-            &[Value::Int(60), Value::Object(store)],
-        );
-        assert!(result.is_ok());
-        assert_eq!(data(&s.b.w, store).unwrap().markdown(), 60);
-        // The two the other way round: the object pop finds an int and the command fails.
-        let (result, _) = run(
-            &mut s.b,
-            SET_STORE_MARK_DOWN,
-            2,
-            &[Value::Object(store), Value::Int(70)],
-        );
-        assert!(result.is_err());
-        assert_eq!(data(&s.b.w, store).unwrap().markdown(), 60);
-    }
-
-    #[test]
-    fn set_store_mark_down_writes_the_int_as_given() {
-        for v in [300, 0, -20, 1_000_000] {
-            let mut s = priced_store();
-            let store = s.store;
-            let (result, _) = run(&mut s.b, SET_STORE_MARK_DOWN, 2, &[Value::Int(v), Value::Object(store)]);
-            assert!(result.is_ok());
-            assert_eq!(data(&s.b.w, store).unwrap().markdown(), v);
-        }
-    }
-
-    #[test]
-    fn set_store_mark_down_leaves_the_other_values() {
-        let mut s = priced_store();
-        let store = s.store;
-        let (result, _) = run(
-            &mut s.b,
-            SET_STORE_MARK_DOWN,
-            2,
-            &[Value::Int(80), Value::Object(store)],
-        );
-        assert!(result.is_ok());
-        let d = data(&s.b.w, store).unwrap();
-        assert_eq!(
-            (d.markdown(), d.markup(), d.money(), d.max_buy_price()),
-            (80, 150, 500, 300)
-        );
     }
 
     #[test]
@@ -391,103 +274,12 @@ mod tests {
             (pays(&s.b.w, store, sword, 1), charges(&s.b.w, store, sword, 1)),
             (1, 10)
         );
-        let (result, _) = run(
-            &mut s.b,
-            SET_STORE_MARK_DOWN,
-            2,
-            &[Value::Int(200), Value::Object(store)],
-        );
+        let (result, _) = run(&mut s.b, SET_STORE_MARK_DOWN, 2, &[I(200), O(store)]);
         assert!(result.is_ok());
         assert_eq!(
             (pays(&s.b.w, store, sword, 1), charges(&s.b.w, store, sword, 1)),
             (14, 10)
         );
         assert_eq!(marks(&s.b.w, store), (150, 200));
-    }
-
-    #[test]
-    fn set_store_mark_down_on_a_non_store_or_no_object_changes_nothing() {
-        let mut s = priced_store();
-        let hero = s.hero;
-        for o in [hero, OBJECT_INVALID, 987_654] {
-            let (result, stack) = run(&mut s.b, SET_STORE_MARK_DOWN, 2, &[Value::Int(9), Value::Object(o)]);
-            assert!(result.is_ok(), "object {o}");
-            assert!(stack.is_empty(), "both arguments consumed");
-            assert_eq!(data(&s.b.w, s.store).unwrap().markdown(), 25);
-        }
-    }
-
-    #[test]
-    fn set_store_mark_down_pushes_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        let (result, stack) = run(
-            &mut s.b,
-            SET_STORE_MARK_DOWN,
-            2,
-            &[Value::Int(77), Value::Int(9), Value::Object(store)],
-        );
-        assert!(result.is_ok());
-        assert_eq!(stack, [Value::Int(77)]);
-    }
-
-    #[test]
-    fn set_store_mark_down_with_a_failed_pop_fails_and_sets_nothing() {
-        let mut s = priced_store();
-        let store = s.store;
-        // The object pop fails (an int on top), and the int pop fails (nothing, or a string, under the store).
-        for cells in [
-            vec![Value::Int(9), Value::Int(9)],
-            vec![Value::Object(store)],
-            vec![Value::String("x".into()), Value::Object(store)],
-        ] {
-            let (result, _) = run(&mut s.b, SET_STORE_MARK_DOWN, 2, &cells);
-            assert!(result.is_err());
-            assert_eq!(data(&s.b.w, store).unwrap().markdown(), 25);
-        }
-    }
-
-    #[test]
-    fn get_store_mark_up_and_mark_down_push_the_max_buy_price() {
-        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
-            for limit in [300, -1] {
-                let mut s = scene(stock_of(&[], |d| {
-                    d.money = Some(500);
-                    d.max_buy_price = Some(limit);
-                }));
-                let store = s.store;
-                let (result, stack) = run(&mut s.b, command, 1, &[Value::Object(store)]);
-                assert!(result.is_ok());
-                // The store's mark-up is 150 and its mark-down 25: neither is what is pushed.
-                assert_eq!(stack, [Value::Int(limit)], "command {command}");
-            }
-        }
-    }
-
-    #[test]
-    fn get_store_mark_up_and_mark_down_of_a_non_store_or_no_object_push_one_hundred() {
-        let mut s = priced_store();
-        let hero = s.hero;
-        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
-            for o in [hero, OBJECT_INVALID, 987_654] {
-                let (result, stack) = run(&mut s.b, command, 1, &[Value::Object(o)]);
-                assert!(result.is_ok());
-                assert_eq!(stack, [Value::Int(100)], "command {command}, object {o}");
-            }
-        }
-    }
-
-    #[test]
-    fn get_store_mark_up_and_mark_down_with_no_object_to_pop_fail_and_push_nothing() {
-        let mut s = priced_store();
-        for command in [GET_STORE_MARK_UP, GET_STORE_MARK_DOWN] {
-            for cells in [vec![], vec![Value::Int(7)], vec![Value::String("store".into())]] {
-                let (result, stack) = run(&mut s.b, command, 1, &cells);
-                assert!(result.is_err());
-                assert!(stack.len() <= cells.len(), "nothing pushed");
-                assert!(!stack.contains(&Value::Int(300)));
-                assert!(!stack.contains(&Value::Int(100)));
-            }
-        }
     }
 }

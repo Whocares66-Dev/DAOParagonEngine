@@ -113,176 +113,134 @@ impl Functions<'_> {
 mod create_pool_tests {
     use crate::gui::GameMode;
     use crate::scripting::commands::names::CREATE_POOL;
-    use crate::scripting::machine::Machine;
-    use crate::scripting::machine::Op;
-    use crate::scripting::machine::Script;
+    use crate::scripting::contract_tests::{Ran, call, res, st};
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::{Float as F, Int as I};
     use crate::test_support::world;
     use crate::world::World;
     use crate::world::pool::EMPTY_SLOT;
     use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
 
-    /// CreatePool run by the hero with `args`: its result and what it leaves on the stack.
-    fn run(w: &mut World, args: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: CREATE_POOL,
-            args: args.len() as u8,
-        });
-        ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine
-            .run(&script, &mut crate::scripting::delivery::functions(w))
-            .map(|_| ())
-            .map_err(|e| e.to_string());
-        (ran, machine.stack().to_vec())
+    /// CreatePool run by the hero with `args` (the first on top).
+    fn run(w: &mut World, args: &[Value]) -> Ran {
+        let hero = w.hero();
+        call(w, hero, CREATE_POOL, args)
     }
 
-    fn res(name: &str) -> Value {
-        Value::Resource(name.into())
-    }
-
-    /// A top cell that is no resource fails the command (StackPopResource at 0x0065991D, -639 at 0x00659937): no pool.
+    /// A top cell that is no resource fails the command (StackPopResource at 0x0065991D, -639 at 0x00659937); the
+    /// resource comes first, the size under it, and a size that is no int fails the command (JZ at 0x00659954): no
+    /// pool either way.
     #[test]
-    fn create_pool_0x006598d0_fails_on_a_template_that_is_no_resource() {
-        let (mut w, area) = world();
-        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
-        let (ran, _) = run(&mut w, &[Value::String("wolf.utc".into()), I(3)]);
-        assert!(ran.is_err());
-        assert_eq!(w.pool(area, "wolf.utc"), None);
+    fn create_pool_0x006598d0_fails_on_a_template_that_is_no_resource_or_a_size_that_is_no_int() {
+        for (cells, case) in [
+            ([st("wolf.utc"), I(3)], "a template that is no resource"),
+            ([res("wolf.utc"), F(3.0)], "a size that is no int"),
+            ([I(3), res("wolf.utc")], "the resource is popped first"),
+        ] {
+            let (mut w, area) = world();
+            w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
+            assert!(!run(&mut w, &cells).ok(), "{case}");
+            assert_eq!(w.pool(area, "wolf.utc"), None, "{case}");
+        }
     }
 
-    /// The resource comes first, the size under it; a size that is no int fails the command (JZ at 0x00659954): no pool.
-    #[test]
-    fn create_pool_0x006598d0_fails_on_a_size_that_is_no_int() {
-        let (mut w, area) = world();
-        w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
-        let (ran, _) = run(&mut w, &[res("wolf.utc"), F(3.0)]);
-        assert!(ran.is_err());
-        assert_eq!(w.pool(area, "wolf.utc"), None);
-        let (ran, _) = run(&mut w, &[I(3), res("wolf.utc")]);
-        assert!(ran.is_err(), "the resource is popped first");
-        assert_eq!(w.pool(area, "wolf.utc"), None);
-    }
-
-    /// No controlled creature, or one whose area is no area (`GetControlledCreatureArea` 0x005D6B30 null, JZ at 0x00659965):
-    /// CCArea::CreatePool is not called and FALSE is pushed, even in the loading mode.
+    /// No controlled creature, or one whose area is no area (`GetControlledCreatureArea` 0x005D6B30 null, JZ at
+    /// 0x00659965): CCArea::CreatePool is not called and FALSE is pushed, even in the loading mode.
     #[test]
     fn create_pool_0x006598d0_pushes_false_without_a_controlled_creatures_area() {
         let (mut w, area) = world();
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
         let hero = w.hero();
         w.party_state_mut().selection.put(&[]);
-        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
-        assert!(ran.is_ok());
-        assert_eq!(stack, [I(0)]);
+        let ran = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.ok());
+        assert_eq!(ran.stack, [I(0)]);
         assert_eq!(w.pool(area, "wolf.utc"), None);
 
         w.party_state_mut().selection.put(&[hero]);
         let module = w.module();
         w.put_in_area(hero, module); // an object that is no area
         assert_ne!(w.get(module).map(|o| o.kind), Some(ObjectType::Area));
-        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
-        assert!(ran.is_ok());
-        assert_eq!(stack, [I(0)]);
+        let ran = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.ok());
+        assert_eq!(ran.stack, [I(0)]);
         assert_eq!(w.pool(module, "wolf.utc"), None);
         assert_eq!(w.pool(area, "wolf.utc"), None);
     }
 
-    /// With the controlled creature in an area the pool is opened there, `size` slots empty, and CreatePool's answer pushed:
-    /// TRUE the first time, FALSE for a template already pooled (0x00687410), and nothing in another area.
+    /// With the controlled creature in an area the pool is opened there, `size` slots empty, and CreatePool's answer
+    /// pushed: TRUE the first time, FALSE for a template already pooled (0x00687410), and nothing in another area.
     #[test]
     fn create_pool_0x006598d0_opens_the_pool_in_the_controlled_creatures_area() {
         let (mut w, area) = world();
         let other = w.add(ObjectType::Area, "b", "b", w.module(), crate::math::Vec3::ZERO);
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
-        let (ran, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
-        assert!(ran.is_ok());
-        assert_eq!(stack, [I(1)]);
+        let ran = run(&mut w, &[res("wolf.utc"), I(3)]);
+        assert!(ran.ok());
+        assert_eq!(ran.stack, [I(1)]);
         assert_eq!(w.pool(area, "wolf.utc"), Some(&[EMPTY_SLOT; 3][..]));
         assert_eq!(w.pool(other, "wolf.utc"), None);
-        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
-        assert_eq!(stack, [I(0)], "that pool exists");
+        assert_eq!(run(&mut w, &[res("wolf.utc"), I(3)]).stack, [I(0)], "that pool exists");
     }
 
     /// CreatePool's refusals come back as FALSE: outside the loading mode, and for a size outside 1 to 50 (0x00687410).
     #[test]
     fn create_pool_0x006598d0_pushes_create_pools_refusal() {
         let (mut w, area) = world();
-        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(3)]);
-        assert_eq!(stack, [I(0)], "not the loading mode");
+        assert_eq!(
+            run(&mut w, &[res("wolf.utc"), I(3)]).stack,
+            [I(0)],
+            "not the loading mode"
+        );
         w.game_mode_controller_mut().set_mode_for_test(GameMode::Loading);
-        let (_, stack) = run(&mut w, &[res("wolf.utc"), I(51)]);
-        assert_eq!(stack, [I(0)]);
+        assert_eq!(run(&mut w, &[res("wolf.utc"), I(51)]).stack, [I(0)]);
         assert_eq!(w.pool(area, "wolf.utc"), None);
     }
 }
 
 #[cfg(test)]
 mod tests {
-
-    use crate::scripting::commands::gui::tests_support::tests::string;
-
-    use crate::scripting::value::Value;
+    use crate::audio::sound_set::{ProjectStep, loads_asked};
+    use crate::scripting::commands::names::{ENABLE_WEAPON_TRAIL, SET_SOUND_SET};
+    use crate::scripting::contract_tests::{Given, Ran, action, calling, run, run_given, st};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value::Int as I;
+    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::world::World;
+    use crate::world::state::object::ObjectType;
 
-    /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`: the
-    /// result and the stack left. The steps asked before are cleared first, so the steps told are this call's alone.
-    fn set_sound_set(w: &mut crate::world::World, cells: &[Value], after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::commands::names::SET_SOUND_SET;
-        use crate::scripting::machine::{Machine, Op, Script};
-        w.forget_told::<crate::audio::sound_set::ProjectStep>();
+    /// Runs `SetSoundSet` (182) with `cells` pushed in order (the last is the top: the creature), then pushes `after`.
+    /// The steps asked before are cleared first, so the steps told are this call's alone.
+    fn set_sound_set(w: &mut World, cells: &[Value], after: &[Value]) -> Ran {
+        w.forget_told::<ProjectStep>();
         let mut ops: Vec<Op> = cells.iter().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: SET_SOUND_SET,
-            args: 2,
-        });
+        ops.push(action(SET_SOUND_SET, 2));
         ops.extend(after.iter().cloned().map(Op::Const));
         ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let result = machine
-            .run(&script, &mut crate::scripting::delivery::functions(w))
-            .map_err(|_| ());
-        (result, machine.stack().to_vec())
+        let hero = w.hero();
+        run(w, hero, ops)
     }
 
     /// The creature's set and default set, "" for none.
-    fn sound_sets(w: &crate::world::World, o: u32) -> (String, String) {
+    fn sound_sets(w: &World, o: u32) -> (String, String) {
         w.creature(o)
             .map(|c| (c.voice.sound_set.clone(), c.voice.default_sound_set.clone()))
             .unwrap_or_default()
     }
 
-    /// `SetSoundSet` (0x00664350): a first cell that is no object fails the command (-639, `JNZ` at 0x006643AD not taken):
-    /// no set changes and no load is asked.
+    /// `SetSoundSet` (0x00664350): a first cell that is no object fails the command (-639, `JNZ` at 0x006643AD not
+    /// taken), and so does a second cell that is no string (-639, `JNZ` at 0x006643CD not taken): no set changes and no
+    /// load is asked.
     #[test]
-    fn set_sound_set_0x00664350_fails_on_a_creature_that_is_no_object() {
+    fn set_sound_set_0x00664350_fails_on_a_creature_that_is_no_object_or_a_name_that_is_no_string() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         let before = sound_sets(&w, hero);
-        let (result, _) = set_sound_set(&mut w, &[string("ss_new"), I(3)], &[]);
-        assert!(result.is_err());
-        assert_eq!(sound_sets(&w, hero), before);
-        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
-    }
-
-    /// `SetSoundSet` (0x00664350): a second cell that is no string fails the command (-639, `JNZ` at 0x006643CD not taken):
-    /// no set changes and no load is asked.
-    #[test]
-    fn set_sound_set_0x00664350_fails_on_a_name_that_is_no_string() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        let before = sound_sets(&w, hero);
-        let (result, _) = set_sound_set(&mut w, &[I(4), Value::Object(hero)], &[]);
-        assert!(result.is_err());
-        assert_eq!(sound_sets(&w, hero), before);
-        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
+        for cells in [[st("ss_new"), I(3)], [I(4), Value::Object(hero)]] {
+            assert!(!set_sound_set(&mut w, &cells, &[]).ok(), "{cells:?}");
+            assert_eq!(sound_sets(&w, hero), before);
+            assert!(loads_asked(&w).is_empty());
+        }
     }
 
     /// `SetSoundSet` (0x00664350): an object that is no creature (`GetCreatureById` 0x005D58C0 null, `JZ` at 0x006643F5)
@@ -290,48 +248,40 @@ mod tests {
     #[test]
     fn set_sound_set_0x00664350_does_nothing_for_an_object_that_is_no_creature() {
         let (mut w, _) = crate::test_support::world();
-        let chest = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "chest",
-            "",
-            1,
-            crate::math::Vec3::ZERO,
-        );
-        let (result, _) = set_sound_set(&mut w, &[string("ss_new"), Value::Object(chest)], &[]);
-        assert!(result.is_ok());
+        let chest = w.add(ObjectType::Placeable, "chest", "", 1, crate::math::Vec3::ZERO);
+        assert!(set_sound_set(&mut w, &[st("ss_new"), Value::Object(chest)], &[]).ok());
         assert_eq!(sound_sets(&w, chest), (String::new(), String::new()));
-        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
+        assert!(loads_asked(&w).is_empty());
     }
 
-    /// `SetSoundSet` (0x00664350): a creature is given the name as its set and, with the flag 1 (`PUSH 0x1` at 0x006643F7),
-    /// as its default (`ForScript_SetSoundSet` 0x006BD0E0: +0x96C, +0x988), and the set's load is asked (0x006BD182).
+    /// `SetSoundSet` (0x00664350): a creature is given the name as its set and, with the flag 1 (`PUSH 0x1` at
+    /// 0x006643F7), as its default (`ForScript_SetSoundSet` 0x006BD0E0: +0x96C, +0x988), and the set's load is asked
+    /// (0x006BD182). The command answers 0 (`XOR EAX,EAX` at 0x00664412) and pushes nothing: the script goes on.
     #[test]
     fn set_sound_set_0x00664350_gives_a_creature_the_set_and_its_default() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        let (result, _) = set_sound_set(&mut w, &[string("ss_new"), Value::Object(hero)], &[]);
-        assert!(result.is_ok());
+        let ran = set_sound_set(&mut w, &[st("ss_new"), Value::Object(hero)], &[I(8)]);
+        assert!(ran.ok());
+        assert_eq!(ran.stack, [I(8)]);
         assert_eq!(sound_sets(&w, hero), ("ss_new".to_owned(), "ss_new".to_owned()));
-        assert_eq!(crate::audio::sound_set::loads_asked(&w), [(hero, "ss_new".to_owned())]);
+        assert_eq!(loads_asked(&w), [(hero, "ss_new".to_owned())]);
     }
 
-    /// `SetSoundSet` (0x00664350) over `ForScript_SetSoundSet` (0x006BD0E0): a name equal to the creature's set (exact, at
-    /// 0x006BD12D) changes nothing, the default included, and asks no load; one in another case is a new set.
+    /// `SetSoundSet` (0x00664350) over `ForScript_SetSoundSet` (0x006BD0E0): a name equal to the creature's set (exact,
+    /// at 0x006BD12D) changes nothing, the default included, and asks no load; one in another case is a new set.
     #[test]
     fn set_sound_set_0x00664350_the_same_set_changes_nothing() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        w.get_mut(hero).expect("the hero");
         w.creature_data_mut(hero).voice.sound_set = "ss_a".to_owned();
         w.creature_data_mut(hero).voice.default_sound_set = "ss_b".to_owned();
-        let (same, _) = set_sound_set(&mut w, &[string("ss_a"), Value::Object(hero)], &[]);
-        assert!(same.is_ok());
+        assert!(set_sound_set(&mut w, &[st("ss_a"), Value::Object(hero)], &[]).ok());
         assert_eq!(sound_sets(&w, hero), ("ss_a".to_owned(), "ss_b".to_owned()));
-        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
-        let (other_case, _) = set_sound_set(&mut w, &[string("SS_A"), Value::Object(hero)], &[]);
-        assert!(other_case.is_ok());
+        assert!(loads_asked(&w).is_empty());
+        assert!(set_sound_set(&mut w, &[st("SS_A"), Value::Object(hero)], &[]).ok());
         assert_eq!(sound_sets(&w, hero), ("SS_A".to_owned(), "SS_A".to_owned()));
-        assert_eq!(crate::audio::sound_set::loads_asked(&w), [(hero, "SS_A".to_owned())]);
+        assert_eq!(loads_asked(&w), [(hero, "SS_A".to_owned())]);
     }
 
     /// `SetSoundSet` (0x00664350) over `ForScript_SetSoundSet` (0x006BD0E0): an empty name is stored as the set and the
@@ -341,39 +291,20 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
         w.creature_data_mut(hero).voice.sound_set = "ss_a".to_owned();
-        let (result, _) = set_sound_set(&mut w, &[string(""), Value::Object(hero)], &[]);
-        assert!(result.is_ok());
+        assert!(set_sound_set(&mut w, &[st(""), Value::Object(hero)], &[]).ok());
         assert_eq!(sound_sets(&w, hero), (String::new(), String::new()));
-        assert!(crate::audio::sound_set::loads_asked(&w).is_empty());
+        assert!(loads_asked(&w).is_empty());
     }
 
-    /// `SetSoundSet` (0x00664350) answers 0 (`XOR EAX,EAX` at 0x00664412) and pushes nothing: the script goes on.
-    #[test]
-    fn set_sound_set_0x00664350_answers_0_and_pushes_nothing() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        let (result, stack) = set_sound_set(&mut w, &[string("ss_new"), Value::Object(hero)], &[I(8)]);
-        assert!(result.is_ok());
-        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
-    }
-
-    /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), its result and the stack it leaves.
-    fn enable_weapon_trail(w: &mut crate::world::World, cells: &[Value]) -> (Result<(), String>, Vec<Value>) {
-        use crate::scripting::commands::names::ENABLE_WEAPON_TRAIL;
-        use crate::scripting::machine::{Machine, Op, Script};
-        use std::sync::Arc;
-        let mut ops: Vec<Op> = cells.iter().rev().cloned().map(Op::Const).collect();
-        ops.push(Op::Action {
-            command: ENABLE_WEAPON_TRAIL,
-            args: 2,
-        });
+    /// EnableWeaponTrail (0x0065E420) over the cells given (the first is the top), with two arguments.
+    fn enable_weapon_trail(w: &mut World, cells: &[Value]) -> Ran {
+        let mut ops = calling(ENABLE_WEAPON_TRAIL, 2, cells);
         ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(w);
-        functions.game.tables = Some(&EveryModelHasAKind);
-        let result = machine.run(&script, &mut functions).map_err(|e| e.to_string());
-        (result, machine.stack().to_vec())
+        let given = Given {
+            tables: Some(&EveryModelHasAKind),
+            ..Given::default()
+        };
+        run_given(w, OBJECT_INVALID, ops, given)
     }
 
     /// A host whose every appearance row has a model kind, so every creature has an animation base.
@@ -394,65 +325,44 @@ mod tests {
         }
     }
 
-    /// StackPopObject (0x0065E43D) then StackPopInteger (0x0065E45C): either failing returns -639 (0x0065E446) and the script
-    /// fails, the creature's flag untouched.
+    /// StackPopObject (0x0065E43D) then StackPopInteger (0x0065E45C): either failing returns -639 (0x0065E446) and the
+    /// script fails, the creature's flag untouched.
     #[test]
     fn enable_weapon_trail_0x0065e420_fails_the_script_when_a_pop_fails() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        assert!(enable_weapon_trail(&mut w, &[]).0.is_err());
-        assert!(enable_weapon_trail(&mut w, &[I(1), Value::Object(hero)]).0.is_err());
-        assert!(
-            enable_weapon_trail(&mut w, &[Value::Object(hero), Value::Float(1.0)])
-                .0
-                .is_err()
-        );
+        for cells in [
+            vec![],
+            vec![I(1), Value::Object(hero)],
+            vec![Value::Object(hero), Value::Float(1.0)],
+        ] {
+            assert!(!enable_weapon_trail(&mut w, &cells).ok(), "{cells:?}");
+        }
         assert!(!w.creature_data(hero).weapon_trail);
     }
 
     /// A creature (GetCreatureById 0x0065E46F) is given `nEnable != 0` (SETNZ at 0x0065E47D) through
-    /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off.
+    /// ForScript_EnableWeaponTrail (0x0065E483): any non-zero on, 0 off. The two arguments are popped and nothing pushed:
+    /// the cell beneath them stays.
     #[test]
     fn enable_weapon_trail_0x0065e420_gives_a_creature_the_flag_as_a_bool() {
         let (mut w, _) = crate::test_support::world();
         let hero = w.hero();
-        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(7)]).0.is_ok());
-        assert!(w.creature_data(hero).weapon_trail);
-        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(0)]).0.is_ok());
-        assert!(!w.creature_data(hero).weapon_trail);
-        assert!(enable_weapon_trail(&mut w, &[Value::Object(hero), I(-1)]).0.is_ok());
-        assert!(w.creature_data(hero).weapon_trail);
+        for (flag, on) in [(7, true), (0, false), (-1, true)] {
+            let ran = enable_weapon_trail(&mut w, &[Value::Object(hero), I(flag), I(5)]);
+            assert!(ran.ok());
+            assert_eq!(ran.stack, [I(5)]);
+            assert_eq!(w.creature_data(hero).weapon_trail, on, "{flag}");
+        }
     }
 
     /// An id that is no creature skips the call (JZ at 0x0065E476) and still answers 0 (0x0065E488): the script goes on.
     #[test]
     fn enable_weapon_trail_0x0065e420_does_nothing_for_no_creature() {
-        use crate::math::Vec3;
         let (mut w, area) = crate::test_support::world();
-        let placeable = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            Vec3::ZERO,
-        );
-        let (result, _) = enable_weapon_trail(&mut w, &[Value::Object(placeable), I(1)]);
-        assert!(result.is_ok());
+        let placeable = w.add(ObjectType::Placeable, "p", "p", area, crate::math::Vec3::ZERO);
+        assert!(enable_weapon_trail(&mut w, &[Value::Object(placeable), I(1)]).ok());
         assert!(w.creature(placeable).is_none_or(|c| !c.weapon_trail));
-        assert!(
-            enable_weapon_trail(&mut w, &[Value::Object(crate::scripting::value::OBJECT_INVALID), I(1)])
-                .0
-                .is_ok()
-        );
-    }
-
-    /// The two arguments popped and nothing pushed: the cell beneath them stays.
-    #[test]
-    fn enable_weapon_trail_0x0065e420_pops_its_two_arguments_alone() {
-        let (mut w, _) = crate::test_support::world();
-        let hero = w.hero();
-        let (result, stack) = enable_weapon_trail(&mut w, &[Value::Object(hero), I(1), I(5)]);
-        assert!(result.is_ok());
-        assert_eq!(stack, [I(5)]);
+        assert!(enable_weapon_trail(&mut w, &[Value::Object(OBJECT_INVALID), I(1)]).ok());
     }
 }

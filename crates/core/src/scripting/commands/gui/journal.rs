@@ -61,32 +61,30 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
-    use crate::scripting::commands::gui::tests_support::tests::string;
-
+    use crate::scripting::commands::names::{CLOSE_QUEST_GROUP, REMOVE_QUEST, SET_STORY_PLOT};
+    use crate::scripting::contract_tests::{Ran, action, run, st};
+    use crate::scripting::machine::Op;
     use crate::scripting::value::Value;
     use crate::scripting::value::Value::Int as I;
+    use crate::world::World;
+    use crate::world::plots::journal::JournalEntry;
 
     /// Fixture: the one plot's GUID.
     const STORY_GUID: &str = "0123456789ABCDEF0123456789ABCDEF";
     /// Fixture: the one plot's resref.
     const STORY_RESREF: &str = "plt_story";
 
-    /// Runs `SetStoryPlot` (750) over `cell` with the one plot of [`STORY_GUID`] and [`STORY_RESREF`] entered, then pushes
-    /// `after`: the result and the stack left.
-    fn set_story_plot(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::commands::names::SET_STORY_PLOT;
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut ops = vec![
-            Op::Const(cell),
-            Op::Action {
-                command: SET_STORY_PLOT,
-                args: 1,
-            },
-        ];
+    /// Runs the one-string journal command `command` over `cell` for the hero, then pushes `after`.
+    fn journal_command(w: &mut World, command: u16, cell: Value, after: &[Value]) -> Ran {
+        let mut ops = vec![Op::Const(cell), action(command, 1)];
         ops.extend(after.iter().cloned().map(Op::Const));
         ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
+        let hero = w.hero();
+        run(w, hero, ops)
+    }
+
+    /// Runs `SetStoryPlot` (750) over `cell` with the one plot of [`STORY_GUID`] and [`STORY_RESREF`] entered.
+    fn set_story_plot(w: &mut World, cell: Value) -> Ran {
         crate::test_support::enter_plots(
             w,
             [crate::world::plots::plot::PlotData {
@@ -95,22 +93,94 @@ mod tests {
                 ..Default::default()
             }],
         );
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let mut functions = crate::scripting::delivery::functions(w);
-        let result = machine.run(&script, &mut functions).map_err(|_| ());
-        (result, machine.stack().to_vec())
+        journal_command(w, SET_STORY_PLOT, cell, &[])
     }
 
-    /// `SetStoryPlot` (0x00663DA0): a cell that is no string fails the command (-639, `JNZ` at 0x00663DF3 not taken) and the
-    /// story plot stays.
+    /// Runs `CloseQuestGroup` (846) over `cell`.
+    fn close_quest_group(w: &mut World, cell: Value) -> Ran {
+        journal_command(w, CLOSE_QUEST_GROUP, cell, &[])
+    }
+
+    /// Runs `RemoveQuest` (850) over `cell`.
+    fn remove_quest(w: &mut World, cell: Value) -> Ran {
+        journal_command(w, REMOVE_QUEST, cell, &[])
+    }
+
+    /// Fixture: a top-level entry of the journal's active list, filed under `group`.
+    fn listed(w: &mut World, resref: &str, group: &str) {
+        w.plots_mut().journal.in_progress.push(JournalEntry {
+            resref: resref.into(),
+            group: group.into(),
+            ..Default::default()
+        });
+    }
+
+    fn active(w: &World) -> Vec<&str> {
+        w.plots()
+            .journal
+            .in_progress
+            .iter()
+            .map(|e| e.resref.as_str())
+            .collect()
+    }
+
+    fn completed(w: &World) -> Vec<&str> {
+        w.plots().journal.completed.iter().map(|e| e.resref.as_str()).collect()
+    }
+
+    /// The three journal commands each answer 0 and push nothing: the script goes on. `SetStoryPlot` (0x00663DA0) at
+    /// `XOR EAX,EAX` 0x00663E65, `CloseQuestGroup` (0x00663F00) at 0x00663FB8, `RemoveQuest` (0x00663FE0) at 0x0066408A.
     #[test]
-    fn set_story_plot_fails_on_a_cell_that_is_no_string() {
-        let (mut w, _) = crate::test_support::world();
-        w.plots_mut().journal.story_plot = "old".into();
-        let (result, _) = set_story_plot(&mut w, I(3), &[]);
-        assert!(result.is_err());
-        assert_eq!(w.plots().journal.story_plot, "old");
+    fn the_journal_commands_answer_0_and_push_nothing() {
+        for (command, name) in [
+            (SET_STORY_PLOT, STORY_RESREF),
+            (CLOSE_QUEST_GROUP, "quest"),
+            (REMOVE_QUEST, "quest"),
+        ] {
+            let (mut w, _) = crate::test_support::world();
+            let ran = journal_command(&mut w, command, st(name), &[I(8)]);
+            assert!(ran.ok(), "{command}");
+            assert_eq!(ran.stack, [I(8)], "{command}");
+        }
+    }
+
+    /// A cell that is no string fails each journal command and changes nothing: `SetStoryPlot` (0x00663DA0, -639,
+    /// `JNZ` at 0x00663DF3 not taken) keeps the story plot, `CloseQuestGroup` (0x00663F00, -639, `JNZ` at 0x00663F52 not
+    /// taken) completes nothing, `RemoveQuest` (0x00663FE0, -639, `JNZ` at 0x00664032 not taken) removes nothing.
+    #[test]
+    fn the_journal_commands_fail_on_a_cell_that_is_no_string() {
+        for command in [SET_STORY_PLOT, CLOSE_QUEST_GROUP, REMOVE_QUEST] {
+            let (mut w, _) = crate::test_support::world();
+            w.plots_mut().journal.story_plot = "old".into();
+            listed(&mut w, "quest", "");
+            assert!(!journal_command(&mut w, command, I(3), &[]).ok(), "{command}");
+            assert_eq!(w.plots().journal.story_plot, "old");
+            assert_eq!(active(&w), ["quest"]);
+            assert!(w.plots().journal.completed.is_empty());
+        }
+    }
+
+    /// With no module there is no journal (`GetJournal` 0x005D5810 null): `SetStoryPlot` (0x00663DA0, `JZ` at 0x00663E31)
+    /// stores nothing, `CloseQuestGroup` (0x00663F00, `JZ` at 0x00663F7B) completes nothing and `RemoveQuest`
+    /// (0x00663FE0, `JZ` at 0x0066405B) removes nothing.
+    #[test]
+    fn the_journal_commands_do_nothing_without_a_module() {
+        for command in [SET_STORY_PLOT, CLOSE_QUEST_GROUP, REMOVE_QUEST] {
+            let (mut w, _) = crate::test_support::world();
+            w.plots_mut().journal.story_plot = "old".into();
+            listed(&mut w, "quest", "");
+            let module = w.module();
+            w.destroy(module);
+            let name = if command == SET_STORY_PLOT {
+                STORY_RESREF
+            } else {
+                "quest"
+            };
+            assert!(journal_command(&mut w, command, st(name), &[]).ok(), "{command}");
+            assert_eq!(w.plots().journal.story_plot, "old");
+            assert_eq!(active(&w), ["quest"]);
+            assert!(w.plots().journal.completed.is_empty());
+        }
     }
 
     /// `SetStoryPlot` (0x00663DA0): a plot named by its resref or by its GUID is the story plot, kept as its resref
@@ -118,13 +188,11 @@ mod tests {
     #[test]
     fn set_story_plot_keeps_the_plots_resref_by_guid_or_resref() {
         let (mut w, _) = crate::test_support::world();
-        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
-        assert!(result.is_ok());
-        assert_eq!(w.plots().journal.story_plot, STORY_RESREF);
-        w.plots_mut().journal.story_plot.clear();
-        let (result, _) = set_story_plot(&mut w, string(STORY_GUID), &[]);
-        assert!(result.is_ok());
-        assert_eq!(w.plots().journal.story_plot, STORY_RESREF);
+        for name in [STORY_RESREF, STORY_GUID] {
+            w.plots_mut().journal.story_plot.clear();
+            assert!(set_story_plot(&mut w, st(name)).ok());
+            assert_eq!(w.plots().journal.story_plot, STORY_RESREF, "{name}");
+        }
     }
 
     /// `SetStoryPlot` (0x00663DA0): a plot not known leaves `ForScript_GetPlotResRef`'s string empty (0x0075F0CE), which
@@ -133,8 +201,7 @@ mod tests {
     fn set_story_plot_clears_the_story_plot_for_a_plot_not_known() {
         let (mut w, _) = crate::test_support::world();
         w.plots_mut().journal.story_plot = STORY_RESREF.into();
-        let (result, _) = set_story_plot(&mut w, string("plt_other"), &[]);
-        assert!(result.is_ok());
+        assert!(set_story_plot(&mut w, st("plt_other")).ok());
         assert_eq!(w.plots().journal.story_plot, "");
     }
 
@@ -145,116 +212,12 @@ mod tests {
         w.plots_mut().journal.story_plot = "old".into();
         let party = w.party();
         w.destroy(party);
-        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
-        assert!(result.is_ok());
+        assert!(set_story_plot(&mut w, st(STORY_RESREF)).ok());
         assert_eq!(w.plots().journal.story_plot, "old");
     }
 
-    /// `SetStoryPlot` (0x00663DA0): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663E31):
-    /// nothing is stored.
-    #[test]
-    fn set_story_plot_stores_nothing_without_a_module() {
-        let (mut w, _) = crate::test_support::world();
-        w.plots_mut().journal.story_plot = "old".into();
-        let module = w.module();
-        w.destroy(module);
-        let (result, _) = set_story_plot(&mut w, string(STORY_RESREF), &[]);
-        assert!(result.is_ok());
-        assert_eq!(w.plots().journal.story_plot, "old");
-    }
-
-    /// `SetStoryPlot` (0x00663DA0) answers 0 (`XOR EAX,EAX` at 0x00663E65) and pushes nothing: the script goes on.
-    #[test]
-    fn set_story_plot_answers_0_and_pushes_nothing() {
-        let (mut w, _) = crate::test_support::world();
-        let (result, stack) = set_story_plot(&mut w, string(STORY_RESREF), &[I(8)]);
-        assert!(result.is_ok());
-        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
-    }
-
-    /// Runs `CloseQuestGroup` (846) over `cell`, then pushes `after`: the result and the stack left.
-    fn close_quest_group(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        quest_command(w, crate::scripting::commands::names::CLOSE_QUEST_GROUP, cell, after)
-    }
-
-    /// Runs `RemoveQuest` (850) over `cell`, then pushes `after`: the result and the stack left.
-    fn remove_quest(w: &mut crate::world::World, cell: Value, after: &[Value]) -> (Result<(), ()>, Vec<Value>) {
-        quest_command(w, crate::scripting::commands::names::REMOVE_QUEST, cell, after)
-    }
-
-    /// Runs the one-string journal command `command` over `cell`, then pushes `after`: the result and the stack left.
-    fn quest_command(
-        w: &mut crate::world::World,
-        command: u16,
-        cell: Value,
-        after: &[Value],
-    ) -> (Result<(), ()>, Vec<Value>) {
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut ops = vec![Op::Const(cell), Op::Action { command, args: 1 }];
-        ops.extend(after.iter().cloned().map(Op::Const));
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let result = machine
-            .run(&script, &mut crate::scripting::delivery::functions(w))
-            .map_err(|_| ());
-        (result, machine.stack().to_vec())
-    }
-
-    /// Fixture: a top-level entry of the journal's active list, filed under `group`.
-    fn listed(w: &mut crate::world::World, resref: &str, group: &str) {
-        w.plots_mut()
-            .journal
-            .in_progress
-            .push(crate::world::plots::journal::JournalEntry {
-                resref: resref.into(),
-                group: group.into(),
-                ..Default::default()
-            });
-    }
-
-    fn active(w: &crate::world::World) -> Vec<&str> {
-        w.plots()
-            .journal
-            .in_progress
-            .iter()
-            .map(|e| e.resref.as_str())
-            .collect()
-    }
-
-    fn completed(w: &crate::world::World) -> Vec<&str> {
-        w.plots().journal.completed.iter().map(|e| e.resref.as_str()).collect()
-    }
-
-    /// `CloseQuestGroup` (0x00663F00): a cell that is no string fails the command (-639, `JNZ` at 0x00663F52 not taken) and
-    /// nothing is completed.
-    #[test]
-    fn close_quest_group_fails_on_a_cell_that_is_no_string() {
-        let (mut w, _) = crate::test_support::world();
-        listed(&mut w, "quest", "");
-        let (result, _) = close_quest_group(&mut w, I(3), &[]);
-        assert!(result.is_err());
-        assert_eq!(active(&w), ["quest"]);
-        assert!(w.plots().journal.completed.is_empty());
-    }
-
-    /// `CloseQuestGroup` (0x00663F00): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x00663F7B):
-    /// nothing is completed.
-    #[test]
-    fn close_quest_group_completes_nothing_without_a_module() {
-        let (mut w, _) = crate::test_support::world();
-        listed(&mut w, "quest", "");
-        let module = w.module();
-        w.destroy(module);
-        let (result, _) = close_quest_group(&mut w, string("quest"), &[]);
-        assert!(result.is_ok());
-        assert_eq!(active(&w), ["quest"]);
-        assert!(w.plots().journal.completed.is_empty());
-    }
-
-    /// `CloseQuestGroup` (0x00663F00): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00663F84) completes
-    /// every entry filed under it (`CompletePlotGroup` 0x006F5DA0); an entry of another group stays.
+    /// `CloseQuestGroup` (0x00663F00): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00663F84)
+    /// completes every entry filed under it (`CompletePlotGroup` 0x006F5DA0); an entry of another group stays.
     #[test]
     fn close_quest_group_completes_a_groups_entries() {
         let (mut w, _) = crate::test_support::world();
@@ -262,16 +225,15 @@ mod tests {
         listed(&mut w, "a", "grp");
         listed(&mut w, "b", "other");
         listed(&mut w, "c", "grp");
-        let (result, _) = close_quest_group(&mut w, string("grp"), &[]);
-        assert!(result.is_ok());
+        assert!(close_quest_group(&mut w, st("grp")).ok());
         assert_eq!(active(&w), ["b"]);
         assert_eq!(completed(&w), ["a", "c"]);
         assert!(w.plots().journal.completed.iter().all(|e| e.completed));
     }
 
-    /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but `CompletePlotGroup`
-    /// (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed under another case stays, and
-    /// the name is not taken as a plot either.
+    /// `CloseQuestGroup` (0x00663F00): `IsInPlotGroups` matches the group without case (0x006EBAC0), but
+    /// `CompletePlotGroup` (0x006F5DA0) takes the name as given and matches entries' groups exactly: an entry filed under
+    /// another case stays, and the name is not taken as a plot either.
     #[test]
     fn close_quest_group_a_group_found_without_case_completes_exact_matches() {
         let (mut w, _) = crate::test_support::world();
@@ -279,8 +241,7 @@ mod tests {
         listed(&mut w, "a", "grp");
         listed(&mut w, "GRP", "");
         listed(&mut w, "b", "GRP");
-        let (result, _) = close_quest_group(&mut w, string("GRP"), &[]);
-        assert!(result.is_ok());
+        assert!(close_quest_group(&mut w, st("GRP")).ok());
         assert_eq!(active(&w), ["a", "GRP"]);
         assert_eq!(completed(&w), ["b"]);
     }
@@ -292,59 +253,24 @@ mod tests {
         let (mut w, _) = crate::test_support::world();
         listed(&mut w, "quest", "");
         listed(&mut w, "other", "");
-        let (result, _) = close_quest_group(&mut w, string("quest"), &[]);
-        assert!(result.is_ok());
+        assert!(close_quest_group(&mut w, st("quest")).ok());
         assert_eq!(active(&w), ["other"]);
         assert_eq!(completed(&w), ["quest"]);
         assert!(w.plots().journal.completed[0].completed);
     }
 
-    /// `CloseQuestGroup` (0x00663F00) passes both completes the event flag 0 (`PUSH 0x0` at 0x00663F8B): neither a group's
-    /// entries nor a single plot queue the plot-completed event.
+    /// `CloseQuestGroup` (0x00663F00) passes both completes the event flag 0 (`PUSH 0x0` at 0x00663F8B): neither a
+    /// group's entries nor a single plot queue the plot-completed event.
     #[test]
     fn close_quest_group_queues_no_plot_completed_event() {
         let (mut w, _) = crate::test_support::world();
         w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "a", "grp");
         listed(&mut w, "quest", "");
-        let (group, _) = close_quest_group(&mut w, string("grp"), &[]);
-        let (plot, _) = close_quest_group(&mut w, string("quest"), &[]);
-        assert!(group.is_ok() && plot.is_ok());
+        assert!(close_quest_group(&mut w, st("grp")).ok());
+        assert!(close_quest_group(&mut w, st("quest")).ok());
         assert_eq!(completed(&w), ["a", "quest"]);
         assert!(!w.has_queued(crate::world::plots::told::PLOT_COMPLETED));
-    }
-
-    /// `CloseQuestGroup` (0x00663F00) answers 0 (`XOR EAX,EAX` at 0x00663FB8) and pushes nothing: the script goes on.
-    #[test]
-    fn close_quest_group_answers_0_and_pushes_nothing() {
-        let (mut w, _) = crate::test_support::world();
-        let (result, stack) = close_quest_group(&mut w, string("quest"), &[I(8)]);
-        assert!(result.is_ok());
-        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
-    }
-
-    /// `RemoveQuest` (0x00663FE0): a cell that is no string fails the command (-639, `JNZ` at 0x00664032 not taken) and
-    /// nothing is removed.
-    #[test]
-    fn remove_quest_fails_on_a_cell_that_is_no_string() {
-        let (mut w, _) = crate::test_support::world();
-        listed(&mut w, "quest", "");
-        let (result, _) = remove_quest(&mut w, I(3), &[]);
-        assert!(result.is_err());
-        assert_eq!(active(&w), ["quest"]);
-    }
-
-    /// `RemoveQuest` (0x00663FE0): with no module there is no journal (`GetJournal` 0x005D5810 null, `JZ` at 0x0066405B):
-    /// nothing is removed.
-    #[test]
-    fn remove_quest_removes_nothing_without_a_module() {
-        let (mut w, _) = crate::test_support::world();
-        listed(&mut w, "quest", "");
-        let module = w.module();
-        w.destroy(module);
-        let (result, _) = remove_quest(&mut w, string("quest"), &[]);
-        assert!(result.is_ok());
-        assert_eq!(active(&w), ["quest"]);
     }
 
     /// `RemoveQuest` (0x00663FE0): a name among the journal's plot groups (`IsInPlotGroups`, CALL at 0x00664064, without
@@ -355,39 +281,29 @@ mod tests {
         w.plots_mut().journal.add_plot_group("grp", 0);
         listed(&mut w, "GRP", "");
         listed(&mut w, "a", "GRP");
-        let (result, _) = remove_quest(&mut w, string("GRP"), &[]);
-        assert!(result.is_ok());
+        assert!(remove_quest(&mut w, st("GRP")).ok());
         assert_eq!(active(&w), ["GRP", "a"]);
     }
 
-    /// `RemoveQuest` (0x00663FE0): any other name goes to `Journal::RemovePlot` (0x006EF5E0, CALL at 0x00664074): the first
-    /// entry of that resref, exactly, out of each of the three lists; another entry, or one of the name in another case, stays.
+    /// `RemoveQuest` (0x00663FE0): any other name goes to `Journal::RemovePlot` (0x006EF5E0, CALL at 0x00664074): the
+    /// first entry of that resref, exactly, out of each of the three lists; another entry, or one of the name in another
+    /// case, stays.
     #[test]
     fn remove_quest_removes_the_plot_from_each_list() {
         let (mut w, _) = crate::test_support::world();
         listed(&mut w, "quest", "");
         listed(&mut w, "QUEST", "");
         listed(&mut w, "other", "");
-        let entry = |resref: &str| crate::world::plots::journal::JournalEntry {
+        let entry = |resref: &str| JournalEntry {
             resref: resref.into(),
             ..Default::default()
         };
         w.plots_mut().journal.completed = vec![entry("quest"), entry("done")];
         w.plots_mut().journal.orphans = vec![entry("quest"), entry("quest")];
-        let (result, _) = remove_quest(&mut w, string("quest"), &[]);
-        assert!(result.is_ok());
+        assert!(remove_quest(&mut w, st("quest")).ok());
         assert_eq!(active(&w), ["QUEST", "other"]);
         assert_eq!(completed(&w), ["done"]);
         let bare: Vec<&str> = w.plots().journal.orphans.iter().map(|e| e.resref.as_str()).collect();
         assert_eq!(bare, ["quest"]);
-    }
-
-    /// `RemoveQuest` (0x00663FE0) answers 0 (`XOR EAX,EAX` at 0x0066408A) and pushes nothing: the script goes on.
-    #[test]
-    fn remove_quest_answers_0_and_pushes_nothing() {
-        let (mut w, _) = crate::test_support::world();
-        let (result, stack) = remove_quest(&mut w, string("quest"), &[I(8)]);
-        assert!(result.is_ok());
-        assert!(matches!(stack.as_slice(), [Value::Int(8)]));
     }
 }

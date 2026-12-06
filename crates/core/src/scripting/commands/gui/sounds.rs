@@ -136,7 +136,6 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
     use crate::gui::sound::{SoundRequest, gui_fs_command_play_sound};
     use crate::math::Vec3;
     use crate::scripting::commands::gui::sound_tests_support::tests::{
@@ -145,22 +144,27 @@ mod tests {
     use crate::scripting::commands::names::{
         ACTIVATE_SOUND_BY_TAG, PLAY_SOUND_SET, SET_MUSIC_INTENSITY, SET_MUSIC_VOLUME_STATE_BY_TAG,
     };
+    use crate::scripting::contract_tests::{action, st};
     use crate::scripting::machine::Op;
-    use crate::scripting::value::Value;
+    use crate::scripting::value::Value::{self, Float as F, Int as I};
     use crate::world::World;
     use crate::world::objects::trigger::{MusicVolume, Trigger, TriggerClass};
     use crate::world::state::object::ObjectType;
 
+    /// `command` with two arguments over `under` pushed first and `top` last (popped first).
+    fn by_tag(command: u16, under: Value, top: Value) -> Vec<Op> {
+        vec![Op::Const(under), Op::Const(top), action(command, 2)]
+    }
+
     /// ACTIVATE_SOUND_BY_TAG (0x0065D0C0) with `active` and `tag`: the int pushed first, the tag last (popped first).
     fn activate(active: i32, tag: &str) -> Vec<Op> {
-        vec![
-            Op::Const(Value::Int(active)),
-            text(tag),
-            Op::Action {
-                command: ACTIVATE_SOUND_BY_TAG,
-                args: 2,
-            },
-        ]
+        by_tag(ACTIVATE_SOUND_BY_TAG, I(active), st(tag))
+    }
+
+    /// SET_MUSIC_VOLUME_STATE_BY_TAG (0x0065D1B0) with `state` and `tag`: the int pushed first, the tag last (popped
+    /// first).
+    fn volume_state(state: i32, tag: &str) -> Vec<Op> {
+        by_tag(SET_MUSIC_VOLUME_STATE_BY_TAG, I(state), st(tag))
     }
 
     /// A world whose controlled creature (the hero, selected) stands in an area: the world and the area.
@@ -187,40 +191,31 @@ mod tests {
         (s.active, s.playing)
     }
 
-    /// The tag is popped first: a top cell that is not a string fails the script (0x0065D111, -0x27F), nothing touched.
-    #[test]
-    fn activate_sound_by_tag_0x0065d0c0_fails_the_script_without_a_tag() {
-        let (mut world, area) = controlled_world();
-        let fire = sound_in(&mut world, area, "fire", true);
-        let ops = vec![
-            text("fire"),
-            Op::Const(Value::Int(0)),
-            Op::Action {
-                command: ACTIVATE_SOUND_BY_TAG,
-                args: 2,
-            },
-        ];
-        assert!(run_script(&mut world, ops).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-        assert_eq!(flags(&world, fire), (true, true));
+    /// The objects the told requests name, sorted, each request checked by `of`.
+    fn asked(world: &World, of: impl Fn(&SoundRequest) -> Option<u32>) -> Vec<u32> {
+        let mut asked: Vec<u32> = world
+            .told_iter::<SoundRequest>()
+            .map(|r| of(r).unwrap_or_else(|| panic!("{r:?}")))
+            .collect();
+        asked.sort_unstable();
+        asked
     }
 
-    /// The int is popped second: a cell under the tag that is not an int fails the script (0x0065D13D), nothing touched.
+    /// ActivateSoundByTag's pops fail the script, nothing touched: the tag is popped first, so a top cell that is not a
+    /// string fails it (0x0065D111, -0x27F); the int second, so a cell under the tag that is not an int fails it
+    /// (0x0065D13D).
     #[test]
-    fn activate_sound_by_tag_0x0065d0c0_fails_the_script_without_an_int() {
-        let (mut world, area) = controlled_world();
-        let fire = sound_in(&mut world, area, "fire", true);
-        let ops = vec![
-            Op::Const(Value::Float(0.0)),
-            text("fire"),
-            Op::Action {
-                command: ACTIVATE_SOUND_BY_TAG,
-                args: 2,
-            },
-        ];
-        assert!(run_script(&mut world, ops).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-        assert_eq!(flags(&world, fire), (true, true));
+    fn activate_sound_by_tag_0x0065d0c0_fails_the_script_without_a_tag_or_an_int() {
+        for ops in [
+            by_tag(ACTIVATE_SOUND_BY_TAG, st("fire"), I(0)),
+            by_tag(ACTIVATE_SOUND_BY_TAG, F(0.0), st("fire")),
+        ] {
+            let (mut world, area) = controlled_world();
+            let fire = sound_in(&mut world, area, "fire", true);
+            assert!(run_script(&mut world, ops).is_err());
+            assert!(world.told::<SoundRequest>().is_empty());
+            assert_eq!(flags(&world, fire), (true, true));
+        }
     }
 
     /// Any non-zero int is active (`SETNZ` at 0x0065D167), 0 inactive.
@@ -252,13 +247,14 @@ mod tests {
         let fire = sound_in(&mut world, area, "fire", true);
         world.party_state_mut().selection.put(&[]);
         let mut ops = activate(0, "fire");
-        ops.push(Op::Const(Value::Int(1)));
-        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
+        ops.push(Op::Const(I(1)));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [I(1)]);
         assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(flags(&world, fire), (true, true));
     }
 
-    /// Only the controlled creature's area's sound objects (its slot +0xA0's list, +0x694): one of the tag elsewhere stays.
+    /// Only the controlled creature's area's sound objects (its slot +0xA0's list, +0x694): one of the tag elsewhere
+    /// stays.
     #[test]
     fn activate_sound_by_tag_0x0065d0c0_reaches_only_the_controlled_creatures_area() {
         let (mut world, area) = controlled_world();
@@ -291,27 +287,19 @@ mod tests {
         for o in [upper, longer, shorter] {
             assert_eq!(flags(&world, o), (true, true), "{o}");
         }
-        let mut asked: Vec<u32> = world
-            .told_iter::<SoundRequest>()
-            .map(|r| match r {
-                SoundRequest::ActivateObject { object, active: false } => *object,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        asked.sort();
-        let mut want = vec![a, b];
-        want.sort();
-        assert_eq!(asked, want);
+        let asked = asked(&world, |r| match r {
+            SoundRequest::ActivateObject { object, active: false } => Some(*object),
+            _ => None,
+        });
+        assert_eq!(asked, [a.min(b), a.max(b)]);
     }
 
     /// The area's list holds sound objects alone (`GetSoundObjectById` 0x005D59B0): other kinds of the tag are not set.
     #[test]
     fn activate_sound_by_tag_0x0065d0c0_other_kinds_are_not_touched() {
         let (mut world, area) = controlled_world();
-        let mut others = Vec::new();
-        for k in [ObjectType::Creature, ObjectType::Placeable, ObjectType::Trigger] {
-            others.push(world.add(k, "fire", "fire", area, Vec3::ZERO));
-        }
+        let others = [ObjectType::Creature, ObjectType::Placeable, ObjectType::Trigger]
+            .map(|k| world.add(k, "fire", "fire", area, Vec3::ZERO));
         run_script(&mut world, activate(0, "fire")).unwrap();
         assert!(world.told::<SoundRequest>().is_empty());
         for o in others {
@@ -331,21 +319,12 @@ mod tests {
         assert_eq!(flags(&world, fire), (false, false));
         assert_eq!(
             world.told::<SoundRequest>(),
-            [
-                SoundRequest::ActivateObject {
-                    object: fire,
-                    active: true
-                },
-                SoundRequest::ActivateObject {
-                    object: fire,
-                    active: false
-                },
-            ]
+            [true, false].map(|active| SoundRequest::ActivateObject { object: fire, active })
         );
     }
 
-    /// The same value is nothing (`JZ` 0x007C21B3): no restart, no request, the playing flag as it was. An object given no
-    /// Active is active, as the constructor leaves it.
+    /// The same value is nothing (`JZ` 0x007C21B3): no restart, no request, the playing flag as it was. An object given
+    /// no Active is active, as the constructor leaves it.
     #[test]
     fn activate_sound_by_tag_0x0065d0c0_the_same_value_does_nothing() {
         let (mut world, area) = controlled_world();
@@ -366,29 +345,22 @@ mod tests {
         assert_eq!(flags(&world, bare), (true, false), "the flags it was made with");
     }
 
-    /// The command answers 0 and pushes nothing (0x0065D184), a match or none: `CCArea::ActivateSoundByTag`'s answer is
-    /// dropped.
+    /// The by-tag commands answer 0 and push nothing, a match or none: ActivateSoundByTag (0x0065D184), whose
+    /// `CCArea::ActivateSoundByTag`'s answer is dropped, and SetMusicVolumeStateByTag (0x0065D270).
     #[test]
-    fn activate_sound_by_tag_0x0065d0c0_pushes_nothing() {
+    fn the_by_tag_commands_push_nothing() {
         let (mut world, area) = controlled_world();
         sound_in(&mut world, area, "fire", true);
-        for tag in ["fire", "none"] {
-            let mut ops = vec![Op::Const(Value::Int(9))];
-            ops.extend(activate(0, tag));
-            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{tag}");
+        music_trigger(&mut world, area, "mus", 1);
+        for mut ops in [
+            activate(0, "fire"),
+            activate(0, "none"),
+            volume_state(2, "mus"),
+            volume_state(2, "none"),
+        ] {
+            ops.insert(0, Op::Const(I(9)));
+            assert_eq!(run_script(&mut world, ops).unwrap(), [I(9)]);
         }
-    }
-
-    /// SET_MUSIC_VOLUME_STATE_BY_TAG (0x0065D1B0) with `state` and `tag`: the int pushed first, the tag last (popped first).
-    fn volume_state(state: i32, tag: &str) -> Vec<Op> {
-        vec![
-            Op::Const(Value::Int(state)),
-            text(tag),
-            Op::Action {
-                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
-                args: 2,
-            },
-        ]
     }
 
     /// A music-volume trigger of `tag` in `area` (the class the area's load makes it), its enter state `state`.
@@ -408,40 +380,21 @@ mod tests {
         }
     }
 
-    /// The tag is popped first: a top cell that is not a string fails the script (0x0065D201, -0x27F), nothing touched.
+    /// SetMusicVolumeStateByTag's pops fail the script, nothing touched: the tag is popped first, so a top cell that is
+    /// not a string fails it (0x0065D201, -0x27F); the state second, so a cell under the tag that is not an int fails it
+    /// (0x0065D22D).
     #[test]
-    fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_a_tag() {
-        let (mut world, area) = controlled_world();
-        let t = music_trigger(&mut world, area, "mus", 1);
-        let ops = vec![
-            text("mus"),
-            Op::Const(Value::Int(4)),
-            Op::Action {
-                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
-                args: 2,
-            },
-        ];
-        assert!(run_script(&mut world, ops).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-        assert_eq!(enter_state(&world, t), Some(1));
-    }
-
-    /// The state is popped second: a cell under the tag that is not an int fails the script (0x0065D22D).
-    #[test]
-    fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_an_int() {
-        let (mut world, area) = controlled_world();
-        let t = music_trigger(&mut world, area, "mus", 1);
-        let ops = vec![
-            Op::Const(Value::Float(4.0)),
-            text("mus"),
-            Op::Action {
-                command: SET_MUSIC_VOLUME_STATE_BY_TAG,
-                args: 2,
-            },
-        ];
-        assert!(run_script(&mut world, ops).is_err());
-        assert!(world.told::<SoundRequest>().is_empty());
-        assert_eq!(enter_state(&world, t), Some(1));
+    fn set_music_volume_state_by_tag_0x0065d1b0_fails_the_script_without_a_tag_or_an_int() {
+        for ops in [
+            by_tag(SET_MUSIC_VOLUME_STATE_BY_TAG, st("mus"), I(4)),
+            by_tag(SET_MUSIC_VOLUME_STATE_BY_TAG, F(4.0), st("mus")),
+        ] {
+            let (mut world, area) = controlled_world();
+            let t = music_trigger(&mut world, area, "mus", 1);
+            assert!(run_script(&mut world, ops).is_err());
+            assert!(world.told::<SoundRequest>().is_empty());
+            assert_eq!(enter_state(&world, t), Some(1));
+        }
     }
 
     /// No controlled creature (0x0065D23C): nothing is touched, and the script goes on.
@@ -451,14 +404,14 @@ mod tests {
         let t = music_trigger(&mut world, area, "mus", 1);
         world.party_state_mut().selection.put(&[]);
         let mut ops = volume_state(4, "mus");
-        ops.push(Op::Const(Value::Int(1)));
-        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(1)]);
+        ops.push(Op::Const(I(1)));
+        assert_eq!(run_script(&mut world, ops).unwrap(), [I(1)]);
         assert!(world.told::<SoundRequest>().is_empty());
         assert_eq!(enter_state(&world, t), Some(1));
     }
 
-    /// Only the controlled creature's area's triggers (its slot +0xA0's list, +0x694): one of the tag elsewhere keeps its
-    /// state.
+    /// Only the controlled creature's area's triggers (its slot +0xA0's list, +0x694): one of the tag elsewhere keeps
+    /// its state.
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_reaches_only_the_controlled_creatures_area() {
         let (mut world, area) = controlled_world();
@@ -483,12 +436,11 @@ mod tests {
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_sets_music_volume_triggers_alone() {
         let (mut world, area) = controlled_world();
-        let plain = world.add(ObjectType::Trigger, "mus", "mus", area, Vec3::ZERO);
-        let creature = world.add(ObjectType::Creature, "mus", "mus", area, Vec3::ZERO);
-        let sound = world.add(ObjectType::Sound, "mus", "mus", area, Vec3::ZERO);
+        let others = [ObjectType::Trigger, ObjectType::Creature, ObjectType::Sound]
+            .map(|k| world.add(k, "mus", "mus", area, Vec3::ZERO));
         run_script(&mut world, volume_state(4, "mus")).unwrap();
         assert!(world.told::<SoundRequest>().is_empty());
-        for o in [plain, creature, sound] {
+        for o in others {
             assert_eq!(enter_state(&world, o), None, "{o}");
         }
     }
@@ -499,27 +451,17 @@ mod tests {
         let (mut world, area) = controlled_world();
         let a = music_trigger(&mut world, area, "mus", 1);
         let b = music_trigger(&mut world, area, "mus", 2);
-        let others = [
-            music_trigger(&mut world, area, "Mus", 1),
-            music_trigger(&mut world, area, "mus2", 1),
-            music_trigger(&mut world, area, "mu", 1),
-        ];
+        let others = ["Mus", "mus2", "mu"].map(|tag| music_trigger(&mut world, area, tag, 1));
         run_script(&mut world, volume_state(4, "mus")).unwrap();
         assert_eq!((enter_state(&world, a), enter_state(&world, b)), (Some(4), Some(4)));
         for o in others {
             assert_eq!(enter_state(&world, o), Some(1), "{o}");
         }
-        let mut asked: Vec<u32> = world
-            .told_iter::<SoundRequest>()
-            .map(|r| match r {
-                SoundRequest::MusicVolumeState { trigger, state: 4 } => *trigger,
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        asked.sort();
-        let mut want = vec![a, b];
-        want.sort();
-        assert_eq!(asked, want);
+        let asked = asked(&world, |r| match r {
+            SoundRequest::MusicVolumeState { trigger, state: 4 } => Some(*trigger),
+            _ => None,
+        });
+        assert_eq!(asked, [a.min(b), a.max(b)]);
     }
 
     /// The state is stored as popped, unchecked (0x0079935B): negatives and large values, and the same value again, each
@@ -540,7 +482,8 @@ mod tests {
     }
 
     /// `SetEnterState` (0x00799350) on the trigger the request names: the enter state stored always; with the creature
-    /// inside (+0x520), the enter slot (0x00799380) at once with the new state and the enter delay; outside, nothing more.
+    /// inside (+0x520), the enter slot (0x00799380) at once with the new state and the enter delay; outside, nothing
+    /// more.
     #[test]
     fn set_music_volume_state_by_tag_0x0065d1b0_applies_at_once_only_with_the_creature_inside() {
         let mut t = crate::audio::music_volume_trigger::MusicVolumeTrigger::from_file(1, 0, 500, 0);
@@ -553,16 +496,14 @@ mod tests {
         assert!(t.inside);
     }
 
-    /// The command answers 0 and pushes nothing (0x0065D270), a match or none.
-    #[test]
-    fn set_music_volume_state_by_tag_0x0065d1b0_pushes_nothing() {
-        let (mut world, area) = controlled_world();
-        music_trigger(&mut world, area, "mus", 1);
-        for tag in ["mus", "none"] {
-            let mut ops = vec![Op::Const(Value::Int(9))];
-            ops.extend(volume_state(2, tag));
-            assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Int(9)], "{tag}");
-        }
+    /// PLAY_SOUND_SET with `args` arguments over the probability, the entry and the object (popped first).
+    fn play_sound_set(probability: Value, entry: Value, object: Value, args: u8) -> Vec<Op> {
+        vec![
+            Op::Const(probability),
+            Op::Const(entry),
+            Op::Const(object),
+            action(PLAY_SOUND_SET, args),
+        ]
     }
 
     /// With 2 arguments the float is not popped (`00662552 CMP argc,2 / JLE`) and stays 0.0 (FLDZ at 0x00662501): the
@@ -570,16 +511,8 @@ mod tests {
     #[test]
     fn playsoundset_0x006624c0_two_arguments_play_with_probability_0() {
         let (mut world, _, c) = creature_world();
-        let ops = vec![
-            Op::Const(Value::Float(0.75)),
-            Op::Const(Value::Int(4)),
-            Op::Const(Value::Object(c)),
-            Op::Action {
-                command: PLAY_SOUND_SET,
-                args: 2,
-            },
-        ];
-        assert_eq!(run_script(&mut world, ops).unwrap(), [Value::Float(0.75)]);
+        let ops = play_sound_set(F(0.75), I(4), Value::Object(c), 2);
+        assert_eq!(run_script(&mut world, ops).unwrap(), [F(0.75)]);
         assert_eq!(world.told::<SoundRequest>(), [sound_set(c, 4, 0.0)]);
     }
 
@@ -587,34 +520,11 @@ mod tests {
     #[test]
     fn playsoundset_0x006624c0_fails_the_script_on_a_wrong_cell() {
         let (mut world, _, c) = creature_world();
-        let wrong_object = vec![
-            Op::Const(Value::Float(0.5)),
-            Op::Const(Value::Int(4)),
-            Op::Const(Value::Int(5)),
-            Op::Action {
-                command: PLAY_SOUND_SET,
-                args: 3,
-            },
-        ];
-        let wrong_entry = vec![
-            Op::Const(Value::Float(0.5)),
-            Op::Const(Value::Float(4.0)),
-            Op::Const(Value::Object(c)),
-            Op::Action {
-                command: PLAY_SOUND_SET,
-                args: 3,
-            },
-        ];
-        let wrong_probability = vec![
-            Op::Const(Value::Int(1)),
-            Op::Const(Value::Int(4)),
-            Op::Const(Value::Object(c)),
-            Op::Action {
-                command: PLAY_SOUND_SET,
-                args: 3,
-            },
-        ];
-        for ops in [wrong_object, wrong_entry, wrong_probability] {
+        for ops in [
+            play_sound_set(F(0.5), I(4), I(5), 3),
+            play_sound_set(F(0.5), F(4.0), Value::Object(c), 3),
+            play_sound_set(I(1), I(4), Value::Object(c), 3),
+        ] {
             assert!(run_script(&mut world, ops).is_err());
         }
         assert!(world.told::<SoundRequest>().is_empty());
@@ -624,23 +534,17 @@ mod tests {
     #[test]
     fn stopsound_0x00651190_asks_one_stop_per_call_in_order() {
         let mut world = World::default();
-        run_script(
-            &mut world,
-            vec![
-                text("a"),
-                stop_sound(),
-                Op::Const(Value::Int(3)),
-                Op::Action {
-                    command: SET_MUSIC_INTENSITY,
-                    args: 1,
-                },
-                text("b"),
-                stop_sound(),
-                text("a"),
-                stop_sound(),
-            ],
-        )
-        .unwrap();
+        let ops = vec![
+            text("a"),
+            stop_sound(),
+            Op::Const(I(3)),
+            action(SET_MUSIC_INTENSITY, 1),
+            text("b"),
+            stop_sound(),
+            text("a"),
+            stop_sound(),
+        ];
+        run_script(&mut world, ops).unwrap();
         assert_eq!(
             world.told::<SoundRequest>(),
             [
@@ -652,29 +556,24 @@ mod tests {
         );
     }
 
-    /// `GuiFSCommand::PlaySound` 0x0051D300 hands the whole argument on as the event's path, exactly as sent: not trimmed,
-    /// not cut at a space (0x0051D32E to 0x0051D36E).
+    /// `GuiFSCommand::PlaySound` 0x0051D300 hands the whole argument on as the event's path, exactly as sent: not
+    /// trimmed, not cut at a space (0x0051D32E to 0x0051D36E). The event plays in 2-D, with no settings:
+    /// `GUIManager::PlaySound` passes 0 for the position, the flag and the settings (0x00522BF4 to 0x00522BFA), so the
+    /// path is all that is handed on (no row or column read from it). An empty argument plays nothing: the backend
+    /// returns before it makes an instance (0x005BC819); a blank one is not empty and is handed on.
     #[test]
     fn play_sound_0x0051d300_plays_the_whole_argument_untrimmed() {
-        assert_eq!(gui_fs_command_play_sound("gui/click"), Some("gui/click"));
-        assert_eq!(gui_fs_command_play_sound(" gui/click "), Some(" gui/click "));
-        assert_eq!(gui_fs_command_play_sound("gui/a b"), Some("gui/a b"));
-        assert_eq!(gui_fs_command_play_sound("\tgui/click\n"), Some("\tgui/click\n"));
-    }
-
-    /// The event plays in 2-D, with no settings: `GUIManager::PlaySound` passes 0 for the position, the flag and the
-    /// settings (0x00522BF4 to 0x00522BFA), so the path is all that is handed on (no row or column read from it).
-    #[test]
-    fn play_sound_0x0051d300_hands_on_only_the_path() {
-        assert_eq!(gui_fs_command_play_sound("43 Click"), Some("43 Click"));
-        assert_eq!(gui_fs_command_play_sound("0"), Some("0"));
-    }
-
-    /// An empty argument plays nothing: the backend returns before it makes an instance (0x005BC819); a blank one is not
-    /// empty and is handed on.
-    #[test]
-    fn play_sound_0x0051d300_with_an_empty_argument_plays_nothing() {
+        for argument in [
+            "gui/click",
+            " gui/click ",
+            "gui/a b",
+            "\tgui/click\n",
+            "43 Click",
+            "0",
+            " ",
+        ] {
+            assert_eq!(gui_fs_command_play_sound(argument), Some(argument));
+        }
         assert_eq!(gui_fs_command_play_sound(""), None);
-        assert_eq!(gui_fs_command_play_sound(" "), Some(" "));
     }
 }

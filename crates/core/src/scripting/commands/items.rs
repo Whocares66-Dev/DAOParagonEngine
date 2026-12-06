@@ -2,7 +2,5 @@
 
 mod inventory;
 mod item_properties;
-#[cfg(test)]
-pub(crate) mod item_props_tests_support;
 mod properties;
 mod stores;

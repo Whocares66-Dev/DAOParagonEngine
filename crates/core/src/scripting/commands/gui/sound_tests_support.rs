@@ -4,31 +4,23 @@ pub(crate) mod tests {
     use crate::gui::sound::SoundRequest;
     use crate::math::Vec3;
     use crate::scripting::commands::names::STOP_SOUND;
-    use crate::scripting::machine::Machine;
-    use crate::scripting::machine::{Op, Script};
-    use crate::scripting::value::Value;
+    use crate::scripting::contract_tests::{action, run};
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::{OBJECT_INVALID, Value};
     use crate::world::World;
     use crate::world::state::object::ObjectType;
-    use std::sync::Arc;
+
+    pub(crate) use crate::scripting::contract_tests::s as text;
 
     /// A script of `ops` then `Retn` run on `world`: the stack after, or the script's error.
     pub(crate) fn run_script(world: &mut World, mut ops: Vec<Op>) -> Result<Vec<Value>, String> {
         ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let result = machine.run(&script, &mut crate::scripting::delivery::functions(world));
-        result.map(|_| machine.stack().to_vec()).map_err(|e| e.to_string())
-    }
-
-    pub(crate) fn text(t: &str) -> Op {
-        Op::Const(Value::String(Arc::from(t)))
+        let ran = run(world, OBJECT_INVALID, ops);
+        ran.result.map(|()| ran.stack).map_err(|e| e.to_string())
     }
 
     pub(crate) fn stop_sound() -> Op {
-        Op::Action {
-            command: STOP_SOUND,
-            args: 1,
-        }
+        action(STOP_SOUND, 1)
     }
 
     /// A world with one area and a sound object in it: the world, the area, the sound object.

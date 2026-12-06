@@ -172,9 +172,14 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
-
-    use crate::scripting::value::Value;
+    use crate::gui::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
+    use crate::gui::{AlertRequest, GameMode};
+    use crate::scripting::commands::names::{SHOW_AREA_UNLOCKED_NOTIFICATION, SHOW_SPEC_UNLOCKED_NOTIFICATION};
+    use crate::scripting::contract_tests::{Given, action, run, run_given, st};
+    use crate::scripting::machine::Op;
+    use crate::scripting::value::OBJECT_INVALID;
     use crate::scripting::value::Value::Int as I;
+    use crate::world::World;
 
     /// A Classes table (3) and talk table for ShowSpecUnlockedNotification: row 5 has NameStrRef 42 ("Templar") and
     /// Icon "ico_spec"; row 6 an Icon and no NameStrRef; row 7 a NameStrRef (43) the talk table lacks and no Icon.
@@ -201,141 +206,80 @@ mod tests {
     }
 
     /// ShowSpecUnlockedNotification run once per class, over `Classes`: the alert requests it leaves.
-    fn show_spec_unlocked(classes: &[i32]) -> Vec<crate::gui::AlertRequest> {
-        use crate::scripting::commands::names::SHOW_SPEC_UNLOCKED_NOTIFICATION;
-        use crate::{
-            scripting::machine::{Machine, Op, Script},
-            world::World,
-        };
-        use std::sync::Arc;
+    fn show_spec_unlocked(classes: &[i32]) -> Vec<AlertRequest> {
         let mut w = World::default();
-        let mut ops = Vec::new();
-        for &class in classes {
-            ops.push(Op::Const(I(class)));
-            ops.push(Op::Action {
-                command: SHOW_SPEC_UNLOCKED_NOTIFICATION,
-                args: 1,
-            });
-        }
+        let mut ops: Vec<Op> = classes
+            .iter()
+            .flat_map(|&class| [Op::Const(I(class)), action(SHOW_SPEC_UNLOCKED_NOTIFICATION, 1)])
+            .collect();
         ops.push(Op::Retn);
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut w);
-        functions.game.tables = Some(&Classes);
-        machine.run(&script, &mut functions).unwrap();
-        w.told::<crate::gui::AlertRequest>()
+        let given = Given {
+            tables: Some(&Classes),
+            ..Given::default()
+        };
+        run_given(&mut w, OBJECT_INVALID, ops, given).result.unwrap();
+        w.told::<AlertRequest>()
     }
 
-    fn spec_alert(text: &str, icon: &str) -> crate::gui::AlertRequest {
-        crate::gui::AlertRequest::UberNotification {
-            kind: crate::gui::panels::approval::ALERT_SPEC_UNLOCKED,
+    fn spec_alert(text: &str, icon: &str) -> AlertRequest {
+        AlertRequest::UberNotification {
+            kind: ALERT_SPEC_UNLOCKED,
             text: text.to_owned(),
             icon: icon.to_owned(),
         }
     }
 
-    /// Each call raises exactly one alert of type 11 (`PUSH 0xb` at 0x00628E74), in call order, with no mode test.
+    /// `ForScript_ShowSpecUnlockedNotification` (0x00628E10): each call raises exactly one alert of type 11 (`PUSH 0xb`
+    /// at 0x00628E74), in call order, with no mode test.
     #[test]
     fn show_spec_unlocked_notification_0x00628e10_raises_one_type_11_alert_per_call() {
-        let got = show_spec_unlocked(&[5, 5]);
-        assert_eq!(
-            got,
-            [spec_alert("Templar", "ico_spec"), spec_alert("Templar", "ico_spec")]
-        );
-    }
-
-    /// The text is the talk table's text of the Classes row's NameStrRef (getter +0x28 at 0x00628EE2, LocString 0x00628EF1).
-    #[test]
-    fn show_spec_unlocked_notification_0x00628e10_text_is_the_rows_name_strref_text() {
-        let got = show_spec_unlocked(&[5]);
-        let crate::gui::AlertRequest::UberNotification { text, .. } = &got[0] else {
-            panic!("{got:?}")
-        };
-        assert_eq!(text, "Templar");
-    }
-
-    /// The icon is the same row's Icon string (getter +0x20 at 0x00628F3B).
-    #[test]
-    fn show_spec_unlocked_notification_0x00628e10_icon_is_the_rows_icon() {
-        let got = show_spec_unlocked(&[5]);
-        let crate::gui::AlertRequest::UberNotification { icon, .. } = &got[0] else {
-            panic!("{got:?}")
-        };
-        assert_eq!(icon, "ico_spec");
-    }
-
-    /// ShowAreaUnlockedNotification run once in a world of the mode, its two strings pushed as a script does (the image
-    /// first, the name on top): the alert requests it leaves.
-    fn show_area_unlocked(mode: crate::gui::GameMode, name: &str, image: &str) -> Vec<crate::gui::AlertRequest> {
-        use crate::scripting::commands::names::SHOW_AREA_UNLOCKED_NOTIFICATION;
-        use crate::{
-            scripting::machine::{Machine, Op, Script},
-            world::World,
-        };
-        use std::sync::Arc;
-        let mut w = World::default();
-        w.game_mode_controller_mut().set_mode_for_test(mode);
-        let ops = vec![
-            Op::Const(Value::String(image.into())),
-            Op::Const(Value::String(name.into())),
-            Op::Action {
-                command: SHOW_AREA_UNLOCKED_NOTIFICATION,
-                args: 2,
-            },
-            Op::Retn,
+        let rows: [(&[i32], &[AlertRequest]); 4] = [
+            // The text is the talk table's text of the Classes row's NameStrRef (getter +0x28 at 0x00628EE2,
+            // LocString 0x00628EF1); the icon is the same row's Icon string (getter +0x20 at 0x00628F3B).
+            (
+                &[5, 5],
+                &[spec_alert("Templar", "ico_spec"), spec_alert("Templar", "ico_spec")],
+            ),
+            // A row the table lacks: both getters fail (`JZ` at 0x00628EE6), both strings stay empty and the alert is
+            // still raised.
+            (&[99], &[spec_alert("", "")]),
+            // A NameStrRef the talk table lacks gives an empty text (GetText 0x004D1EB0, 0x004D1E49); the alert is
+            // still raised.
+            (&[7], &[spec_alert("", "")]),
+            // The icon read (0x00628F22) follows the text read whether or not that succeeded: an Icon with no
+            // NameStrRef is kept.
+            (&[6], &[spec_alert("", "ico_spec")]),
         ];
-        let script = Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        let mut functions = crate::scripting::delivery::functions(&mut w);
-        machine.run(&script, &mut functions).unwrap();
-        w.told::<crate::gui::AlertRequest>()
+        for (classes, alerts) in rows {
+            assert_eq!(show_spec_unlocked(classes), alerts, "{classes:?}");
+        }
     }
 
     /// `SHOWAREAUNLOCKEDNOTIFICATION` 0x00663BD0 pops the area name first and the image second, and
     /// `ForScript_ShowAreaUnlockedNotification` 0x00629360 makes the first CustomText (0x006293C8) and the second
-    /// CustomIcon (0x006293DE), both as given, with no lookup.
+    /// CustomIcon (0x006293DE), both as given, with no lookup. 0x00629360 tests no mode: the alert is raised in the
+    /// loading mode too.
     #[test]
     fn show_area_unlocked_notification_0x00629360_name_is_the_text_and_image_the_icon() {
-        let got = show_area_unlocked(crate::gui::GameMode::Explore, "Orzammar", "img");
-        assert_eq!(
-            got,
-            [crate::gui::AlertRequest::UberNotification {
-                kind: crate::gui::panels::approval::ALERT_AREA_UNLOCKED,
-                text: "Orzammar".to_owned(),
-                icon: "img".to_owned(),
-            }]
-        );
-    }
-
-    /// 0x00629360 tests no mode: the alert is raised in the loading mode too.
-    #[test]
-    fn show_area_unlocked_notification_0x00629360_has_no_mode_test() {
-        let got = show_area_unlocked(crate::gui::GameMode::Loading, "", "");
-        assert_eq!(
-            got,
-            [crate::gui::AlertRequest::UberNotification {
-                kind: crate::gui::panels::approval::ALERT_AREA_UNLOCKED,
-                text: String::new(),
-                icon: String::new(),
-            }]
-        );
-    }
-
-    /// A row the table lacks: both getters fail (`JZ` at 0x00628EE6), both strings stay empty and the alert is still raised.
-    #[test]
-    fn show_spec_unlocked_notification_0x00628e10_row_missing_leaves_both_empty() {
-        assert_eq!(show_spec_unlocked(&[99]), [spec_alert("", "")]);
-    }
-
-    /// A NameStrRef the talk table lacks gives an empty text (GetText 0x004D1EB0, 0x004D1E49); the alert is still raised.
-    #[test]
-    fn show_spec_unlocked_notification_0x00628e10_strref_not_found_gives_empty_text() {
-        assert_eq!(show_spec_unlocked(&[7]), [spec_alert("", "")]);
-    }
-
-    /// The icon read (0x00628F22) follows the text read whether or not that succeeded: an Icon with no NameStrRef is kept.
-    #[test]
-    fn show_spec_unlocked_notification_0x00628e10_icon_read_without_a_name() {
-        assert_eq!(show_spec_unlocked(&[6]), [spec_alert("", "ico_spec")]);
+        for (mode, name, image) in [(GameMode::Explore, "Orzammar", "img"), (GameMode::Loading, "", "")] {
+            let mut w = World::default();
+            w.game_mode_controller_mut().set_mode_for_test(mode);
+            let ops = vec![
+                Op::Const(st(image)),
+                Op::Const(st(name)),
+                action(SHOW_AREA_UNLOCKED_NOTIFICATION, 2),
+                Op::Retn,
+            ];
+            run(&mut w, OBJECT_INVALID, ops).result.unwrap();
+            assert_eq!(
+                w.told::<AlertRequest>(),
+                [AlertRequest::UberNotification {
+                    kind: ALERT_AREA_UNLOCKED,
+                    text: name.to_owned(),
+                    icon: image.to_owned(),
+                }],
+                "{mode:?}"
+            );
+        }
     }
 }

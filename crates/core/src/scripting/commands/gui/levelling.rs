@@ -213,61 +213,71 @@ impl Functions<'_> {
 
 #[cfg(test)]
 mod tests {
+    use crate::gui::levelup::ATTRIBUTE_POINTS;
+    use crate::math::Vec3;
+    use crate::scripting::commands::names::{GET_AUTO_LEVEL_UP, GET_CAN_LEVEL_UP, SET_AUTO_LEVEL_UP, SET_CAN_LEVEL_UP};
+    use crate::scripting::contract_tests::call_counted;
+    use crate::scripting::value::Value::{Int as I, Object as O};
+    use crate::scripting::value::{OBJECT_INVALID, Value};
+    use crate::test_support::creature;
+    use crate::world::World;
+    use crate::world::properties::BASE;
+    use crate::world::state::object::ObjectType;
 
-    use crate::scripting::value::Value;
-    use crate::scripting::value::Value::Int as I;
-
-    /// GetCanLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
-    fn get_can_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::scripting::commands::names::GET_CAN_LEVEL_UP;
-        use crate::scripting::machine::{Machine, Op, Script};
-        let ops = vec![
-            Op::Const(I(5)),
-            Op::Const(cell),
-            Op::Action {
-                command: GET_CAN_LEVEL_UP,
-                args: 1,
-            },
-            Op::Retn,
-        ];
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-        (ran.is_ok(), machine.stack().to_vec())
+    /// `command` run by the hero over `cells` (the first on top, after a 5 pushed below them) with `args` arguments:
+    /// whether it succeeded, and the stack it left.
+    fn over_five(w: &mut World, command: u16, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
+        let mut cells = cells.to_vec();
+        cells.push(I(5));
+        let hero = w.hero();
+        let ran = call_counted(w, hero, command, args, &cells);
+        (ran.ok(), ran.stack)
     }
 
-    /// A creature given `points` attribute points (property 34, base) and run through SetCanLevelUp, which works the flag
-    /// out (`UpdateCanLevelUp` 0x006ACA10).
-    fn leveller(w: &mut crate::world::World, area: u32, points: f32) -> u32 {
-        let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
-        set_points(w, c, points);
+    fn get_can_level_up_run(w: &mut World, cell: Value) -> (bool, Vec<Value>) {
+        over_five(w, GET_CAN_LEVEL_UP, &[cell], 1)
+    }
+
+    fn set_can_level_up_run(w: &mut World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
+        over_five(w, SET_CAN_LEVEL_UP, cells, args)
+    }
+
+    fn set_auto_level_up_run(w: &mut World, cells: &[Value]) -> (bool, Vec<Value>) {
+        over_five(w, SET_AUTO_LEVEL_UP, cells, 2)
+    }
+
+    fn get_auto_level_up_run(w: &mut World, cell: Value) -> (bool, Vec<Value>) {
+        over_five(w, GET_AUTO_LEVEL_UP, &[cell], 1)
+    }
+
+    fn placeable(w: &mut World, area: u32) -> u32 {
+        w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO)
+    }
+
+    /// A creature with `points` attribute points (base), its flag not yet worked out.
+    fn with_attribute_points(w: &mut World, area: u32, points: f32) -> u32 {
+        let c = creature(w, area, 0, Vec3::ZERO);
+        w.properties_mut(c).unwrap().store(ATTRIBUTE_POINTS, BASE, points);
         c
     }
 
-    fn set_points(w: &mut crate::world::World, c: u32, points: f32) {
-        use crate::scripting::commands::names::SET_CAN_LEVEL_UP;
-        w.properties_mut(c)
-            .unwrap()
-            .store(34, crate::world::properties::BASE, points);
-        let hero = w.hero();
-        crate::test_support::call(w, hero, SET_CAN_LEVEL_UP, &[Value::Object(c), I(1)]);
+    /// A creature given `points` attribute points (base) and run through SetCanLevelUp, which works the flag out
+    /// (`UpdateCanLevelUp` 0x006ACA10).
+    fn leveller(w: &mut World, area: u32, points: f32) -> u32 {
+        let c = with_attribute_points(w, area, points);
+        set_can_level_up_run(w, &[O(c), I(1)], 2);
+        c
     }
 
-    /// 0x0066B8D9..0x0066B8DE: the creature's +0xB84 byte, 0 or 1: set where its points add to more than 0, clear where none.
+    /// 0x0066B8D9..0x0066B8DE: the creature's +0xB84 byte, 0 or 1: set where its points add to more than 0, clear where
+    /// none. One cell popped, one int pushed: the 5 below the argument is kept.
     #[test]
     fn get_can_level_up_0x0066b8a0_answers_the_creatures_flag() {
         let (mut w, area) = crate::test_support::world();
         let up = leveller(&mut w, area, 1.0);
         let not = leveller(&mut w, area, 0.0);
-        assert_eq!(
-            get_can_level_up_run(&mut w, Value::Object(up)),
-            (true, vec![I(5), I(1)])
-        );
-        assert_eq!(
-            get_can_level_up_run(&mut w, Value::Object(not)),
-            (true, vec![I(5), I(0)])
-        );
+        assert_eq!(get_can_level_up_run(&mut w, O(up)), (true, vec![I(5), I(1)]));
+        assert_eq!(get_can_level_up_run(&mut w, O(not)), (true, vec![I(5), I(0)]));
     }
 
     /// The command reads the stored byte: points spent are seen only after the flag is worked out again (SetCanLevelUp).
@@ -275,44 +285,29 @@ mod tests {
     fn get_can_level_up_0x0066b8a0_reads_the_stored_flag_not_the_points() {
         let (mut w, area) = crate::test_support::world();
         let c = leveller(&mut w, area, 2.0);
-        w.properties_mut(c)
-            .unwrap()
-            .store(34, crate::world::properties::BASE, 0.0);
-        assert_eq!(
-            get_can_level_up_run(&mut w, Value::Object(c)).1,
-            [I(5), I(1)],
-            "not yet worked out"
-        );
-        set_points(&mut w, c, 0.0);
-        assert_eq!(get_can_level_up_run(&mut w, Value::Object(c)).1, [I(5), I(0)]);
+        w.properties_mut(c).unwrap().store(ATTRIBUTE_POINTS, BASE, 0.0);
+        assert_eq!(get_can_level_up_run(&mut w, O(c)).1, [I(5), I(1)], "not yet worked out");
+        set_can_level_up_run(&mut w, &[O(c), I(1)], 2);
+        assert_eq!(get_can_level_up_run(&mut w, O(c)).1, [I(5), I(0)]);
     }
 
-    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B8D1): 0 (ESI zeroed at 0x0066B8C8) for a placeable, an id with no
-    /// object, OBJECT_INVALID and a creature destroyed after its flag was set.
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B8D1): 0 (ESI zeroed at 0x0066B8C8) for a placeable, an id with
+    /// no object, OBJECT_INVALID and a creature destroyed after its flag was set.
     #[test]
     fn get_can_level_up_0x0066b8a0_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            crate::math::Vec3::ZERO,
-        );
+        let p = placeable(&mut w, area);
         w.interface_mut().can_level_up.insert(p);
         let gone = leveller(&mut w, area, 1.0);
-        assert_eq!(get_can_level_up_run(&mut w, Value::Object(gone)).1, [I(5), I(1)]);
+        assert_eq!(get_can_level_up_run(&mut w, O(gone)).1, [I(5), I(1)]);
         w.destroy(gone);
-        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
-            assert_eq!(
-                get_can_level_up_run(&mut w, Value::Object(o)),
-                (true, vec![I(5), I(0)]),
-                "{o:#x}"
-            );
+        for o in [p, gone, OBJECT_INVALID, 0x7FFF_0000] {
+            assert_eq!(get_can_level_up_run(&mut w, O(o)), (true, vec![I(5), I(0)]), "{o:#x}");
         }
     }
 
-    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B8B2 not taken) fails the command (0x0066B8B4).
+    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B8B2 not taken) fails the command
+    /// (0x0066B8B4).
     #[test]
     fn get_can_level_up_0x0066b8a0_a_cell_that_is_no_object_fails() {
         let (mut w, _) = crate::test_support::world();
@@ -320,71 +315,28 @@ mod tests {
         assert!(!get_can_level_up_run(&mut w, Value::String("x".into())).0);
     }
 
-    /// One cell popped, one int pushed: the 5 below the argument is kept.
-    #[test]
-    fn get_can_level_up_0x0066b8a0_pops_one_and_pushes_one() {
-        let (mut w, area) = crate::test_support::world();
-        let c = leveller(&mut w, area, 1.0);
-        let (ok, stack) = get_can_level_up_run(&mut w, Value::Object(c));
-        assert!(ok);
-        assert_eq!(stack.len(), 2);
-        assert_eq!(stack[0], I(5));
-    }
-
-    /// SetCanLevelUp run by the hero over `cells` (the first on top, after a 5 pushed below them) with `args` arguments:
-    /// whether it succeeded, and the stack it left.
-    fn set_can_level_up_run(w: &mut crate::world::World, cells: &[Value], args: u8) -> (bool, Vec<Value>) {
-        use crate::scripting::commands::names::SET_CAN_LEVEL_UP;
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut ops = vec![Op::Const(I(5))];
-        ops.extend(cells.iter().rev().cloned().map(Op::Const));
-        ops.push(Op::Action {
-            command: SET_CAN_LEVEL_UP,
-            args,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-        (ran.is_ok(), machine.stack().to_vec())
-    }
-
-    /// A creature with `points` attribute points (base), its flag not yet worked out.
-    fn with_attribute_points(w: &mut crate::world::World, area: u32, points: f32) -> u32 {
-        use crate::gui::levelup::ATTRIBUTE_POINTS;
-        let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
-        w.properties_mut(c)
-            .unwrap()
-            .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, points);
-        c
-    }
-
     /// `UpdateCanLevelUp` (CALL 0x006ACA10 at 0x00662EF5): the creature's flag is worked out from its points, on where
     /// they add to more than 0, and turned off again once they are spent.
     #[test]
     fn set_can_level_up_0x00662ea0_works_the_flag_out_from_the_points() {
-        use crate::gui::levelup::ATTRIBUTE_POINTS;
         let (mut w, area) = crate::test_support::world();
         let c = with_attribute_points(&mut w, area, 2.0);
-        assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
+        assert!(set_can_level_up_run(&mut w, &[O(c), I(1)], 2).0);
         assert!(w.interface().can_level_up.contains(&c));
-        w.properties_mut(c)
-            .unwrap()
-            .store(ATTRIBUTE_POINTS, crate::world::properties::BASE, 0.0);
-        assert!(set_can_level_up_run(&mut w, &[Value::Object(c), I(1)], 2).0);
+        w.properties_mut(c).unwrap().store(ATTRIBUTE_POINTS, BASE, 0.0);
+        assert!(set_can_level_up_run(&mut w, &[O(c), I(1)], 2).0);
         assert!(!w.interface().can_level_up.contains(&c));
     }
 
-    /// The int popped at 0x00662ED7 is never read: TRUE leaves a creature with no points off, FALSE turns one with points
-    /// on.
+    /// The int popped at 0x00662ED7 is never read: TRUE leaves a creature with no points off, FALSE turns one with
+    /// points on.
     #[test]
     fn set_can_level_up_0x00662ea0_the_flag_argument_is_unused() {
         let (mut w, area) = crate::test_support::world();
         let none = with_attribute_points(&mut w, area, 0.0);
         let some = with_attribute_points(&mut w, area, 1.0);
-        assert!(set_can_level_up_run(&mut w, &[Value::Object(none), I(1)], 2).0);
-        assert!(set_can_level_up_run(&mut w, &[Value::Object(some), I(0)], 2).0);
+        assert!(set_can_level_up_run(&mut w, &[O(none), I(1)], 2).0);
+        assert!(set_can_level_up_run(&mut w, &[O(some), I(0)], 2).0);
         assert!(!w.interface().can_level_up.contains(&none));
         assert!(w.interface().can_level_up.contains(&some));
     }
@@ -394,18 +346,12 @@ mod tests {
     #[test]
     fn set_can_level_up_0x00662ea0_anything_not_a_creature_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            crate::math::Vec3::ZERO,
-        );
+        let p = placeable(&mut w, area);
         w.interface_mut().can_level_up.insert(p);
-        for o in [p, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
+        for o in [p, OBJECT_INVALID, 0x7FFF_0000] {
             w.forget_told::<crate::gui::LevelUpNotice>();
             assert_eq!(
-                set_can_level_up_run(&mut w, &[Value::Object(o), I(0)], 2),
+                set_can_level_up_run(&mut w, &[O(o), I(0)], 2),
                 (true, vec![I(5)]),
                 "{o:#x}"
             );
@@ -423,72 +369,46 @@ mod tests {
     fn set_can_level_up_0x00662ea0_one_argument_pops_the_object_alone() {
         let (mut w, area) = crate::test_support::world();
         let c = with_attribute_points(&mut w, area, 1.0);
-        assert_eq!(set_can_level_up_run(&mut w, &[Value::Object(c)], 1), (true, vec![I(5)]));
+        assert_eq!(set_can_level_up_run(&mut w, &[O(c)], 1), (true, vec![I(5)]));
         assert!(w.interface().can_level_up.contains(&c));
         // An int under the object stays, not taken as the flag.
         let d = with_attribute_points(&mut w, area, 1.0);
-        assert_eq!(
-            set_can_level_up_run(&mut w, &[Value::Object(d), I(7)], 1),
-            (true, vec![I(5), I(7)])
-        );
+        assert_eq!(set_can_level_up_run(&mut w, &[O(d), I(7)], 1), (true, vec![I(5), I(7)]));
         assert!(w.interface().can_level_up.contains(&d));
     }
 
-    /// A top cell that is no object (`JNZ` at 0x00662EBA not taken) or, with two arguments, a second that is no int (`JZ`
-    /// at 0x00662EDE) fails the command (-639, 0x00662EBC) before the flag is worked out.
+    /// A top cell that is no object (`JNZ` at 0x00662EBA not taken) or, with two arguments, a second that is no int
+    /// (`JZ` at 0x00662EDE) fails the command (-639, 0x00662EBC) before the flag is worked out.
     #[test]
     fn set_can_level_up_0x00662ea0_a_failed_pop_fails_the_command() {
         let (mut w, area) = crate::test_support::world();
         let c = with_attribute_points(&mut w, area, 1.0);
         assert!(!set_can_level_up_run(&mut w, &[I(3), I(1)], 2).0);
-        assert!(!set_can_level_up_run(&mut w, &[Value::Object(c), Value::String("x".into())], 2).0);
+        assert!(!set_can_level_up_run(&mut w, &[O(c), Value::String("x".into())], 2).0);
         assert!(!w.interface().can_level_up.contains(&c));
     }
 
-    /// SetAutoLevelUp run by the hero over `cells` (after a 5 pushed below them): whether it succeeded, and the stack it left.
-    fn set_auto_level_up_run(w: &mut crate::world::World, cells: &[Value]) -> (bool, Vec<Value>) {
-        use crate::scripting::commands::names::SET_AUTO_LEVEL_UP;
-        use crate::scripting::machine::{Machine, Op, Script};
-        let mut ops = vec![Op::Const(I(5))];
-        ops.extend(cells.iter().rev().cloned().map(Op::Const));
-        ops.push(Op::Action {
-            command: SET_AUTO_LEVEL_UP,
-            args: 2,
-        });
-        ops.push(Op::Retn);
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-        (ran.is_ok(), machine.stack().to_vec())
-    }
-
-    fn get_auto_level_up(w: &mut crate::world::World, o: u32) -> Vec<Value> {
+    fn get_auto_level_up(w: &mut World, o: u32) -> Vec<Value> {
         let hero = w.hero();
-        crate::test_support::call(
-            w,
-            hero,
-            crate::scripting::commands::names::GET_AUTO_LEVEL_UP,
-            &[Value::Object(o)],
-        )
+        crate::test_support::call(w, hero, GET_AUTO_LEVEL_UP, &[O(o)])
     }
 
     /// A creature with the party's per-member data (+0x1B4, the quick bars here).
-    fn member(w: &mut crate::world::World, area: u32) -> u32 {
-        let c = crate::test_support::creature(w, area, 0, crate::math::Vec3::ZERO);
+    fn member(w: &mut World, area: u32) -> u32 {
+        let c = creature(w, area, 0, Vec3::ZERO);
         w.interface_mut().quickbars.insert(c, Default::default());
         c
     }
 
-    /// ForScript_SetAutoLevelUp (CALL 0x00719B10 at 0x0066B96E): the int as given on the party data, read back by GetAutoLevelUp;
-    /// a later call replaces it.
+    /// ForScript_SetAutoLevelUp (CALL 0x00719B10 at 0x0066B96E): the int as given on the party data, read back by
+    /// GetAutoLevelUp; a later call replaces it. `XOR EAX,EAX` at 0x0066B973: 0 answered, nothing pushed, the cell below
+    /// the arguments kept.
     #[test]
     fn set_auto_level_up_0x0066b900_stores_the_int_as_given() {
         let (mut w, area) = crate::test_support::world();
         let c = member(&mut w, area);
         for v in [1, 2, -3, 0] {
-            let (ok, _) = set_auto_level_up_run(&mut w, &[Value::Object(c), I(v)]);
-            assert!(ok);
+            assert_eq!(set_auto_level_up_run(&mut w, &[O(c), I(v)]), (true, vec![I(5)]));
             assert_eq!(get_auto_level_up(&mut w, c), [I(v)]);
         }
     }
@@ -497,97 +417,59 @@ mod tests {
     #[test]
     fn set_auto_level_up_0x0066b900_a_creature_without_party_data_is_left_alone() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
-        let (ok, _) = set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
-        assert!(ok);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
+        assert!(set_auto_level_up_run(&mut w, &[O(c), I(1)]).0);
         assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
         assert!(!w.interface().auto_level_up.contains_key(&c));
     }
 
-    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B956): a placeable, an id with no object and a destroyed creature
-    /// whose party data's entry is still held change nothing; the command succeeds.
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B956): a placeable, an id with no object and a destroyed
+    /// creature whose party data's entry is still held change nothing; the command succeeds.
     #[test]
     fn set_auto_level_up_0x0066b900_anything_not_a_creature_changes_nothing() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            crate::math::Vec3::ZERO,
-        );
+        let p = placeable(&mut w, area);
         w.interface_mut().quickbars.insert(p, Default::default());
         let gone = member(&mut w, area);
         w.destroy(gone);
         w.interface_mut().quickbars.insert(gone, Default::default());
-        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
-            let (ok, stack) = set_auto_level_up_run(&mut w, &[Value::Object(o), I(1)]);
-            assert!(ok, "{o:#x}");
-            assert_eq!(stack, [I(5)]);
+        for o in [p, gone, OBJECT_INVALID, 0x7FFF_0000] {
+            assert_eq!(
+                set_auto_level_up_run(&mut w, &[O(o), I(1)]),
+                (true, vec![I(5)]),
+                "{o:#x}"
+            );
             assert!(!w.interface().auto_level_up.contains_key(&o), "{o:#x}");
         }
     }
 
-    /// A first cell that is no object (`JNZ` at 0x0066B91C not taken) fails the command, -639 (0x0066B91E); nothing set.
+    /// A first cell that is no object (`JNZ` at 0x0066B91C not taken) fails the command, -639 (0x0066B91E), and so does
+    /// a second cell that is no int (`JZ 0x0066B91E` at 0x0066B943); nothing set.
     #[test]
-    fn set_auto_level_up_0x0066b900_a_first_cell_no_object_fails() {
+    fn set_auto_level_up_0x0066b900_a_failed_pop_fails() {
         let (mut w, area) = crate::test_support::world();
         let c = member(&mut w, area);
-        let (ok, _) = set_auto_level_up_run(&mut w, &[I(c as i32), I(1)]);
-        assert!(!ok);
-        assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
+        for cells in [[I(c as i32), I(1)], [O(c), Value::Float(1.0)]] {
+            assert!(!set_auto_level_up_run(&mut w, &cells).0, "{cells:?}");
+            assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
+        }
     }
 
-    /// A second cell that is no int (`JZ 0x0066B91E` at 0x0066B943) fails the command with -639; nothing set.
-    #[test]
-    fn set_auto_level_up_0x0066b900_a_second_cell_no_int_fails() {
-        let (mut w, area) = crate::test_support::world();
-        let c = member(&mut w, area);
-        let (ok, _) = set_auto_level_up_run(&mut w, &[Value::Object(c), Value::Float(1.0)]);
-        assert!(!ok);
-        assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
-    }
-
-    /// `XOR EAX,EAX` at 0x0066B973: 0 answered, nothing pushed, the cell below the arguments kept.
-    #[test]
-    fn set_auto_level_up_0x0066b900_pushes_nothing() {
-        let (mut w, area) = crate::test_support::world();
-        let c = member(&mut w, area);
-        let (ok, stack) = set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
-        assert!(ok);
-        assert_eq!(stack, [I(5)]);
-    }
-
-    /// GetAutoLevelUp run by the hero over `cell`, after a 5 pushed below it: whether it succeeded, and the stack it left.
-    fn get_auto_level_up_run(w: &mut crate::world::World, cell: Value) -> (bool, Vec<Value>) {
-        use crate::scripting::commands::names::GET_AUTO_LEVEL_UP;
-        use crate::scripting::machine::{Machine, Op, Script};
-        let ops = vec![
-            Op::Const(I(5)),
-            Op::Const(cell),
-            Op::Action {
-                command: GET_AUTO_LEVEL_UP,
-                args: 1,
-            },
-            Op::Retn,
-        ];
-        let script = std::sync::Arc::new(Script::assemble("test", ops));
-        let mut machine = Machine::default();
-        machine.caller = w.hero();
-        let ran = machine.run(&script, &mut crate::scripting::delivery::functions(w));
-        (ran.is_ok(), machine.stack().to_vec())
-    }
-
-    /// `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0, CALL at 0x0066B9CC): a creature with party data answers its value as
-    /// set, whatever int it is; one never set answers 0.
+    /// `CCCreatureStats::GetAutoLevelUp` (0x0071A1F0, CALL at 0x0066B9CC): a creature with party data answers its value
+    /// as set, whatever int it is; one never set answers 0. One cell popped, one int pushed: the 5 below the argument is
+    /// kept.
     #[test]
     fn get_auto_level_up_0x0066b980_answers_the_party_datas_value() {
         let (mut w, area) = crate::test_support::world();
         let c = member(&mut w, area);
-        assert_eq!(get_auto_level_up(&mut w, c), [I(0)], "never set");
+        assert_eq!(
+            get_auto_level_up_run(&mut w, O(c)),
+            (true, vec![I(5), I(0)]),
+            "never set"
+        );
         for v in [1, 2, 7, -1, 0] {
-            set_auto_level_up_run(&mut w, &[Value::Object(c), I(v)]);
-            assert_eq!(get_auto_level_up(&mut w, c), [I(v)]);
+            set_auto_level_up_run(&mut w, &[O(c), I(v)]);
+            assert_eq!(get_auto_level_up_run(&mut w, O(c)), (true, vec![I(5), I(v)]));
         }
     }
 
@@ -595,57 +477,37 @@ mod tests {
     #[test]
     fn get_auto_level_up_0x0066b980_a_creature_without_party_data_answers_zero() {
         let (mut w, area) = crate::test_support::world();
-        let c = crate::test_support::creature(&mut w, area, 0, crate::math::Vec3::ZERO);
+        let c = creature(&mut w, area, 0, Vec3::ZERO);
         w.interface_mut().auto_level_up.insert(c, 2);
         assert_eq!(get_auto_level_up(&mut w, c), [I(0)]);
     }
 
-    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B9B9): 0 for a placeable, an id with no object, OBJECT_INVALID and a
-    /// creature destroyed after its value was set, the value and the party data's entry kept for the id.
+    /// `GetCreatureById` (0x005D58C0) null (`JZ` at 0x0066B9B9): 0 for a placeable, an id with no object,
+    /// OBJECT_INVALID and a creature destroyed after its value was set, the value and the party data's entry kept for
+    /// the id.
     #[test]
     fn get_auto_level_up_0x0066b980_anything_not_a_creature_answers_zero() {
         let (mut w, area) = crate::test_support::world();
-        let p = w.add(
-            crate::world::state::object::ObjectType::Placeable,
-            "p",
-            "p",
-            area,
-            crate::math::Vec3::ZERO,
-        );
+        let p = placeable(&mut w, area);
         w.interface_mut().quickbars.insert(p, Default::default());
         w.interface_mut().auto_level_up.insert(p, 1);
         let gone = member(&mut w, area);
-        set_auto_level_up_run(&mut w, &[Value::Object(gone), I(2)]);
+        set_auto_level_up_run(&mut w, &[O(gone), I(2)]);
         assert_eq!(get_auto_level_up(&mut w, gone), [I(2)]);
         w.destroy(gone);
         w.interface_mut().quickbars.insert(gone, Default::default());
         w.interface_mut().auto_level_up.insert(gone, 2);
-        for o in [p, gone, crate::scripting::value::OBJECT_INVALID, 0x7FFF_0000] {
-            assert_eq!(
-                get_auto_level_up_run(&mut w, Value::Object(o)),
-                (true, vec![I(5), I(0)]),
-                "{o:#x}"
-            );
+        for o in [p, gone, OBJECT_INVALID, 0x7FFF_0000] {
+            assert_eq!(get_auto_level_up_run(&mut w, O(o)), (true, vec![I(5), I(0)]), "{o:#x}");
         }
     }
 
-    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B99A not taken) fails the command, -639 (0x0066B99C).
+    /// A top cell that is no object (`StackPopObject` fails, `JNZ` at 0x0066B99A not taken) fails the command, -639
+    /// (0x0066B99C).
     #[test]
     fn get_auto_level_up_0x0066b980_a_cell_that_is_no_object_fails() {
         let (mut w, _) = crate::test_support::world();
         assert!(!get_auto_level_up_run(&mut w, I(3)).0);
         assert!(!get_auto_level_up_run(&mut w, Value::Float(1.0)).0);
-    }
-
-    /// One cell popped, one int pushed: the 5 below the argument is kept.
-    #[test]
-    fn get_auto_level_up_0x0066b980_pops_one_and_pushes_one() {
-        let (mut w, area) = crate::test_support::world();
-        let c = member(&mut w, area);
-        set_auto_level_up_run(&mut w, &[Value::Object(c), I(1)]);
-        assert_eq!(
-            get_auto_level_up_run(&mut w, Value::Object(c)),
-            (true, vec![I(5), I(1)])
-        );
     }
 }

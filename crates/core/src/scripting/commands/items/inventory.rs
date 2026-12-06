@@ -484,22 +484,13 @@ mod tests {
     fn count_items_by_tag_0x006a2ea0_matches_the_tag_exactly() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let item = w.add(ObjectType::Item, "Foo", "foo", c, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: 1,
-            stack: 1,
-            ..Default::default()
-        });
-        data.owner = c;
-        w.insert_part(item, data);
-        let pack = w.pack_of(c);
-        w.holdings_mut(pack).unwrap().inventory.push(item);
+        carried(&mut w, c, "Foo", 1, false);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("Foo".into())]), [I(1)]);
         assert_eq!(call(&mut w, c, COUNT_ITEMS_BY_TAG, &[O(c), S("foo".into())]), [I(0)]);
     }
 
-    /// An item of `base` tagged `tag` in `holder`'s pack, its plot flag `plot`.
-    fn carried(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {
+    /// An item of `base` tagged `tag` held by `holder`, its plot flag `plot`.
+    fn item(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {
         let item = w.add(ObjectType::Item, tag, "i", holder, Vec3::ZERO);
         let mut data = ItemData::of(&ItemTemplate {
             base_item: base,
@@ -509,6 +500,12 @@ mod tests {
         data.owner = holder;
         data.plot = plot;
         w.insert_part(item, data);
+        item
+    }
+
+    /// An item of `base` tagged `tag` in `holder`'s pack, its plot flag `plot`.
+    fn carried(w: &mut World, holder: u32, tag: &str, base: i32, plot: bool) -> u32 {
+        let item = item(w, holder, tag, base, plot);
         let pack = w.pack_of(holder);
         w.holdings_mut(pack).unwrap().inventory.push(item);
         item
@@ -516,14 +513,7 @@ mod tests {
 
     /// An item of `base` tagged `tag` worn by `c` in `slot`.
     fn worn(w: &mut World, c: u32, slot: i32, tag: &str, base: i32) -> u32 {
-        let item = w.add(ObjectType::Item, tag, "i", c, Vec3::ZERO);
-        let mut data = ItemData::of(&ItemTemplate {
-            base_item: base,
-            stack: 1,
-            ..Default::default()
-        });
-        data.owner = c;
-        w.insert_part(item, data);
+        let item = item(w, c, tag, base, false);
         w.holdings_mut(c).unwrap().equipped.insert(slot, item);
         item
     }
@@ -542,38 +532,24 @@ mod tests {
         items.to_vec()
     }
 
-    /// 0x0067255C: an option of 0 or below skips the equipment (JLE); the Inventory is listed, its Backpack's items
-    /// before its PlotItems' (`Inventory::CreateIterator` 0x00740530).
+    /// By the option: 0 or below skips the equipment (0x0067255C, `JLE`) and lists the Inventory, its Backpack's
+    /// items before its PlotItems' (`Inventory::CreateIterator` 0x00740530); 1 lists the equipment, then the Inventory
+    /// (0x0067255C then 0x00672655); 2 lists the equipment and ends before the Inventory (0x00672655).
     #[test]
-    fn get_items_in_inventory_0x00672410_option_0_lists_the_inventory_alone() {
+    fn get_items_in_inventory_0x00672410_lists_by_the_option() {
         let (mut w, area) = world();
         let c = creature(&mut w, area, 0, Vec3::ZERO);
-        worn(&mut w, c, 1, "w", 1);
+        let wearing = worn(&mut w, c, 1, "w", 1);
         let plot = carried(&mut w, c, "p", 1, true);
         let plain = carried(&mut w, c, "b", 1, false);
-        assert_eq!(list(&mut w, c, 0, 0, "", 0), [O(plain), O(plot)]);
-        assert_eq!(list(&mut w, c, -1, 0, "", 0), [O(plain), O(plot)]);
-    }
-
-    /// 0x0067255C then 0x00672655: an option of 1 lists the equipment, then the Inventory.
-    #[test]
-    fn get_items_in_inventory_0x00672410_option_1_lists_equipment_then_inventory() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        let plain = carried(&mut w, c, "b", 1, false);
-        let wearing = worn(&mut w, c, 1, "w", 1);
-        assert_eq!(list(&mut w, c, 1, 0, "", 0), [O(wearing), O(plain)]);
-    }
-
-    /// 0x00672655: an option of 2 lists the equipment and ends before the Inventory.
-    #[test]
-    fn get_items_in_inventory_0x00672410_option_2_lists_equipment_alone() {
-        let (mut w, area) = world();
-        let c = creature(&mut w, area, 0, Vec3::ZERO);
-        carried(&mut w, c, "b", 1, false);
-        carried(&mut w, c, "p", 1, true);
-        let wearing = worn(&mut w, c, 1, "w", 1);
-        assert_eq!(list(&mut w, c, 2, 0, "", 0), [O(wearing)]);
+        for (option, listed) in [
+            (0, vec![O(plain), O(plot)]),
+            (-1, vec![O(plain), O(plot)]),
+            (1, vec![O(wearing), O(plain), O(plot)]),
+            (2, vec![O(wearing)]),
+        ] {
+            assert_eq!(list(&mut w, c, option, 0, "", 0), listed, "option {option}");
+        }
     }
 
     /// The Inventory's iterator (0x00740530) is the Backpack's and the PlotItems' alone: a copper item, in the Money,
