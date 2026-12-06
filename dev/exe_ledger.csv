@@ -243,8 +243,8 @@ AI,0x00a49290,33086,Pathfinding::Grid::CellSoundData,replaced,crates/core/src/ai
 AI,0x00a492d0,33087,Pathfinding::Grid::CellHeight,ported,crates/core/src/ai/pathfinding/grid.rs,yes,"Pathfinding::Grid::CellHeight: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
 AI,0x00a49320,33088,Pathfinding::Grid::CellHeightDifference,ported,crates/core/src/ai/pathfinding/grid.rs,yes,"Pathfinding::Grid::CellHeightDifference: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
 AI,0x00a493b0,33089,Pathfinding::Grid::CellCentreXY,replaced,crates/core/src/ai/pathfinding/stamps.rs,yes,"Pathfinding::Grid::CellCentreXY: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
-AI,0x00a49410,33090,Pathfinding::Grid::RowOfPoint,ported,crates/core/src/ai/grid_cell.rs,yes,
-AI,0x00a49440,33091,Pathfinding::Grid::ColumnOfPoint,ported,crates/core/src/ai/grid_cell.rs,yes,
+AI,0x00a49410,33090,Pathfinding::Grid::RowOfPoint,ported,crates/core/src/ai/pathfinding/grid.rs,yes,
+AI,0x00a49440,33091,Pathfinding::Grid::ColumnOfPoint,ported,crates/core/src/ai/pathfinding/grid.rs,yes,
 AI,0x00a49470,33092,Pathfinding::Grid::SetArrays,replaced,,,"Pathfinding::Grid::SetArrays: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
 AI,0x00a49550,33093,Pathfinding::Grid::SetCellKind,replaced,crates/core/src/ai/pathfinding/patch_stamp.rs,yes,"Pathfinding::Grid::SetCellKind: A cell accessor of the grid: WalkGrid holds the .arl's arrays (bytes, heights, sounds) and reads them by cell (ai/pathfinding/grid.rs centre, kind, ground, stamps.rs)."
 AI,0x00a49590,33094,Pathfinding::Grid::HasOpenCellInBox,not-needed,,,"Pathfinding::Grid::HasOpenCellInBox: Whether any walkable cell lies in a box: its only caller is SaveStaticPhysics (0x0082A830), the writer of the physics cache; Paragon writes no physics cache."
@@ -1103,7 +1103,7 @@ App,0x00413310,382,Eclipse::UpdateTask::Execute,not-needed,,yes,"Eclipse::Update
 App,0x00413780,402,Eclipse::IPlatform::IPlatform,not-needed,,,Eclipse::IPlatform::IPlatform: Interface base constructor.
 App,0x00413790,403,Eclipse::IPlatform::~IPlatform,not-needed,,,Eclipse::IPlatform::~IPlatform: Destructor: Rust drops it.
 App,0x004137b0,404,Stub::ReturnZero,ported,crates/core/src/animation/rows.rs,yes,
-App,0x004137c0,405,Stub::ReturnTrue,cited,crates/core/src/conversation/tests.rs,,
+App,0x004137c0,405,Stub::ReturnTrue,cited,crates/core/src/gui/game_mode.rs,,
 App,0x004137d0,406,Stub::ReturnFalse_12,not-needed,,yes,"Stub::ReturnFalse_12: Entry point, folded stub or thunk."
 App,0x004137e0,407,Eclipse::IPlatform::`scalar deleting destructor',not-needed,,,Eclipse::IPlatform::`scalar deleting destructor': Destructor: Rust drops it.
 App,0x00413870,410,Eclipse::SplashScreen::Destroy,not-needed,,,"Eclipse::SplashScreen::Destroy: The Win32 splash window shown during the load (its message pump, creation and destruction): Paragon opens Bevy's window and shows no splash."
@@ -2263,7 +2263,7 @@ Conversation,0x007f0c80,21309,Conversation::WasLineSeenInGame,ported,crates/core
 Conversation,0x007f0d30,21310,Conversation::IsLineAvailable,ported,crates/core/src/conversation/contract_tests.rs,,
 Conversation,0x007f0f50,21312,Conversation::~Conversation,ported,crates/core/src/world.rs,yes,
 Conversation,0x007f1100,21313,Conversation::FirstAvailable,ported,crates/core/src/conversation/contract_tests.rs,,
-Conversation,0x007f11f0,21314,Conversation::FirstAvailableReply,ported,crates/core/src/conversation/tests.rs,yes,
+Conversation,0x007f11f0,21314,Conversation::FirstAvailableReply,ported,crates/core/src/conversation/walk.rs,yes,
 Conversation,0x007f12e0,21315,Conversation::RemoveMarkedParticipants,ported,crates/core/src/conversation/contract_tests.rs,yes,
 Conversation,0x007f1370,21316,Conversation::RemoveParticipant,ported,crates/core/src/conversation/participants.rs,yes,
 Conversation,0x007f14d0,21318,Conversation::FirstAvailableStart,ported,crates/core/src/conversation/line_rules.rs,yes,
@@ -2525,8 +2525,8 @@ Core,0x004c29e0,4545,ECBase::ECString::FromDouble,replaced,,yes,"ECBase::ECStrin
 Core,0x004c2ad0,4547,ECBase::ECString::Assign,replaced,crates/core/src/app/language.rs,,ECBase::ECString::Assign: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 Core,0x004c2bf0,4550,ECBase::ECString::AssignUtf8,replaced,,,ECBase::ECString::AssignUtf8: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 Core,0x004c2cc0,4551,ECBase::ECString::ToUtf8,replaced,,,ECBase::ECString::ToUtf8: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
-Core,0x004c2e50,4552,ECBase::ECString::StartsWith,ported,crates/core/src/conversation/tests.rs,yes,
-Core,0x004c2fc0,4554,ECBase::ECString::ReplaceFirst,ported,crates/core/src/game/effects/tests.rs,,
+Core,0x004c2e50,4552,ECBase::ECString::StartsWith,ported,crates/core/src/conversation/cutscene/actor_list.rs,yes,
+Core,0x004c2fc0,4554,ECBase::ECString::ReplaceFirst,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Core,0x004c3000,4555,ECBase::ECString::ReplaceAll,replaced,crates/core/src/gui/tree/designer_tags.rs,,ECBase::ECString::ReplaceAll: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 Core,0x004c3030,4556,ECBase::ECString::Format,replaced,crates/core/src/scripting/commands.rs,yes,"ECBase::ECString::Format: String helper; Rust's str/String, parse and format replace it."
 Core,0x004c30f0,4557,ECBase::ECString::Left,replaced,crates/core/src/animation/character.rs,,"ECBase::ECString::Left: String helper; Rust's str/String, parse and format replace it."
@@ -2599,7 +2599,7 @@ Core,0x004d1cd0,4873,LocString::LocString,replaced,,,LocString::LocString: Strin
 Core,0x004d1d50,4874,LocString::Resolve,replaced,crates/core/src/gui/panels/popup.rs,,"LocString::Resolve: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
 Core,0x004d1e90,4875,LocString::EnsureResolved,ported,crates/core/src/gui/panels/popup.rs,,
 Core,0x004d1eb0,4876,LocString::GetText,replaced,crates/core/src/gui/hero_stats.rs,yes,"LocString::GetText: Data table / talk table access: DAOLib core's GdaFile and Tlk readers (daolib_sys worksheet_cell, strings) replace it."
-Core,0x004d1ed0,4877,LocString::HasText,ported,crates/core/src/world/plots/tests.rs,,
+Core,0x004d1ed0,4877,LocString::HasText,ported,crates/core/src/world/plots/told.rs,,
 Core,0x004d1f00,4878,LocString::operator==,replaced,crates/core/src/world/plots/journal.rs,,LocString::operator==: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 Core,0x004d1f60,4879,LocString::operator!=,replaced,,,LocString::operator!=: Strings: Rust String and &str replace ECString; a LocString is a string reference resolved through DAOLib's talk tables.
 Core,0x004d2480,4891,CpuFeatures::DetectSSE,not-needed,,,CpuFeatures::DetectSSE: CPU feature detection for SSE paths; Rust and glam choose their own.
@@ -2666,7 +2666,7 @@ Core,0x004d4dd0,4980,Math::VectorUA4f::VectorUA4f,replaced,,,"Math::VectorUA4f::
 Core,0x004d4df0,4981,Math::VectorUA4f::Set,replaced,,,"Math::VectorUA4f::Set: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 Core,0x004d4e10,4982,Math::Vector4f::DivideByW,replaced,,,"Math::Vector4f::DivideByW: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 Core,0x004d4e50,4983,Math::Vector4f::Zero,replaced,,,"Math::Vector4f::Zero: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
-Core,0x004d4e90,4984,Math::Vector4f::SetFromVector3W,replaced,crates/core/src/game/effects/tests.rs,,"Math::Vector4f::SetFromVector3W: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
+Core,0x004d4e90,4984,Math::Vector4f::SetFromVector3W,replaced,crates/core/src/game/effects/visuals.rs,,"Math::Vector4f::SetFromVector3W: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
 Core,0x004d4eb0,4985,Vector3::Equals,ported,crates/core/src/conversation/cutscene/cutscene_player.rs,,
 Core,0x004d4ef0,4986,Vector3::NotEquals,replaced,crates/core/src/rendering/scene_object.rs,,"Vector3::NotEquals: Math type: glam's Mat4, Vec4, Vec3, Quat and bounding types replace it (core's animation/quat.rs where the game's z-up convention matters)."
 Core,0x004d4f10,4987,Vector3::Zero,replaced,crates/core/src/math/vec3.rs,,"Vector3::Zero: Vector, quaternion, matrix and bounds math: glam (and Bevy's Aabb) replace the exe's own; the results scripts and rules see are the same expressions (Vector3::AngleBetweenUnit 0x004D4B80 is ported in world/interact.rs)."
@@ -3059,7 +3059,7 @@ Core,0x0068cb00,13868,Quaternion::Normalize,replaced,crates/core/src/animation/l
 Core,0x0068f840,13926,ECBase::ECDynArray<unk_ptr>::DestroyAll,replaced,crates/core/src/game_modes/chargen/gui_paperdoll.rs,yes,"ECBase::ECDynArray<unk_ptr>::DestroyAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 Core,0x006968b0,14127,ECBase::ECDynArray<?>::At,replaced,,,"ECBase::ECDynArray<?>::At: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 Core,0x00699560,14184,ECBase::ECDynArray<unk_ptr>::DeleteAll,replaced,,yes,"ECBase::ECDynArray<unk_ptr>::DeleteAll: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-Core,0x0069bd60,14248,ECBase::ECDynArray<std::wstring>::GetOrDefault,replaced,crates/core/src/game/commands/tests.rs,yes,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
+Core,0x0069bd60,14248,ECBase::ECDynArray<std::wstring>::GetOrDefault,replaced,crates/core/src/scripting/commands/creature_commands/events.rs,yes,"ECBase::ECDynArray<std::wstring>::GetOrDefault: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 Core,0x0069f740,14375,Math::CollisionOutputParameter::~CollisionOutputParameter,not-needed,,,"Math::CollisionOutputParameter::~CollisionOutputParameter: Plumbing: destructor, constructor, thunk, folded stub or runtime stub; Rust drops and constructs values."
 Core,0x0069f780,14377,StringHandlePair::~StringHandlePair,not-needed,,yes,"StringHandlePair::~StringHandlePair: Container, registry or hash helper; Rust's std collections replace it."
 Core,0x0069f8d0,14382,ClampedUnitFloat::SetValue,replaced,crates/core/src/game/cast.rs,yes,ClampedUnitFloat::SetValue: A progress value clamped to 0..1: cast.rs holds the cast progress as an f32 clamped where the exe sets it.
@@ -3105,12 +3105,12 @@ Core,0x00703410,16017,ECBase::ECDynArray<ScriptVariable>::Back,replaced,,yes,"EC
 Core,0x0070a9b0,16140,Rect::ContainsPointWithMargin,ported,crates/core/src/camera.rs,yes,
 Core,0x0071c190,16524,ECBase::ECList<?>::GetNext_0xC,replaced,crates/core/src/game/effects/animation.rs,yes,"ECBase::ECList<?>::GetNext_0xC: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 Core,0x0071d570,16544,ECBase::ECDynArray<unsigned int>::`default constructor closure',replaced,,yes,"ECBase::ECDynArray<unsigned int>::`default constructor closure': Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-Core,0x0071d580,16545,ECBase::ECDynArray<?>::SwapRemoveAt,ported,crates/core/src/conversation/tests.rs,,
+Core,0x0071d580,16545,ECBase::ECDynArray<?>::SwapRemoveAt,ported,crates/core/src/conversation/contract_tests/barks.rs,,
 Core,0x00721940,16643,ECBase::ECDynArray<?>::Clear,replaced,,yes,"ECBase::ECDynArray<?>::Clear: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 Core,0x0072bc30,16980,ECBase::ECDynArray<?>::operator=,replaced,,,"ECBase::ECDynArray<?>::operator=: Container (ECDynArray/ECHashMap/StringMap/std maps): Vec, HashMap and slices replace it."
 Core,0x0072c7e0,17008,ECBase::ECDynArray<?>::ReserveIfAboveSize,replaced,,yes,"ECBase::ECDynArray<?>::ReserveIfAboveSize: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
 Core,0x0073c620,17537,ECBase::ECDynArray<?>::GetAt,replaced,,yes,"ECBase::ECDynArray<?>::GetAt: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
-Core,0x0073fd60,17611,ECBase::ECDynArray<?>::Contains,ported,crates/core/src/game/crafting/tests.rs,,
+Core,0x0073fd60,17611,ECBase::ECDynArray<?>::Contains,ported,crates/core/src/game/crafting/contract_tests.rs,,
 Core,0x00745230,17703,Core::ListRemoveValue<unsigned int>,not-needed,crates/core/src/conversation/cutscene/actor_list.rs,yes,"Core::ListRemoveValue<unsigned int>: std::list::remove, Vec::retain."
 Core,0x0074bbc0,17841,Geometry::SegmentIntersection2D,ported,crates/core/src/ai/pathfinding/grid.rs,yes,
 Core,0x0074bf00,17852,ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray,replaced,,yes,"ECBase::ECStaticArray<Math::Vector4f>::ECStaticArray: Container (ECDynArray/ECList/hash map/StringMap): Vec, HashMap and slices replace it."
@@ -3230,14 +3230,14 @@ Core,0x00a35a10,32692,EC::WorldTimer::Advance,ported,crates/core/src/game_modes/
 Core,0x00a35a70,32693,EC::WorldTimer::TotalMicroseconds,replaced,,,"EC::WorldTimer::TotalMicroseconds: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
 Core,0x00a35a80,32694,EC::WorldTimer::SetWorldTime,ported,crates/core/src/world.rs,,
 Core,0x00a35af0,32695,EC::WorldTimer::WorldTime,ported,crates/core/src/scripting/events.rs,,
-Core,0x00a35b90,32696,EC::WorldTimer::AddTime,ported,crates/core/src/game/effects/tests.rs,,
+Core,0x00a35b90,32696,EC::WorldTimer::AddTime,ported,crates/core/src/scripting/commands/effects/projectiles.rs,,
 Core,0x00a35be0,32697,EC::WorldTimer::CompareTimes,ported,crates/core/src/scripting/commands/effects/projectiles.rs,,
 Core,0x00a35c40,32698,EC::WorldTimer::DayNumber,ported,crates/core/src/world/state/timer.rs,,
 Core,0x00a35c90,32699,EC::WorldTimer::MillisecondsOfDay,ported,crates/core/src/world/state/timer.rs,,
 Core,0x00a35cf0,32700,EC::WorldTimer::SecondsToDayMilliseconds,ported,crates/core/src/scripting/events.rs,,
 Core,0x00a35d80,32701,EC::WorldTimer::SecondsToDays,cited,crates/core/src/scripting/events.rs,,
 Core,0x00a35de0,32702,EC::WorldTimer::Freeze,cited,crates/core/src/world.rs,,
-Core,0x00a35e20,32703,EC::WorldTimer::Unfreeze,cited,crates/core/src/world/state/contract_tests.rs,,
+Core,0x00a35e20,32703,EC::WorldTimer::Unfreeze,cited,crates/core/src/world/state/timer.rs,,
 Core,0x00a35e50,32704,EC::WorldTimer::SetMinutesPerHour,ported,crates/core/src/world/state/timer.rs,,
 Core,0x00a35e80,32705,EC::WorldTimer::SetDateTime,ported,crates/core/src/world/state/timer.rs,,
 Core,0x00a35ed0,32706,EC::WorldTimer::SubtractTimes,replaced,crates/core/src/ai/ai_slice.rs,,"EC::WorldTimer::SubtractTimes: Paragon's clocks: Bevy's Time for the frame, and the world timer as milliseconds in world/state/timer.rs (frozen by HoldWorld, stepped at most 0.1 s a frame in main.rs); a time difference is a subtraction of totals."
@@ -5439,7 +5439,7 @@ GUI,0x007261e0,16773,GUI::Ingredient::`scalar deleting destructor'`adjustor{28}'
 GUI,0x007261f0,16774,GUI::Ingredient::`scalar deleting destructor'`adjustor{32}',not-needed,,yes,"GUI::Ingredient::`scalar deleting destructor'`adjustor{32}': C++ plumbing: destructor or adjustor thunk, Rust drops it."
 GUI,0x00726200,16775,GUI::Ingredient::~Ingredient,not-needed,,yes,"GUI::Ingredient::~Ingredient: C++ plumbing: destructor or adjustor thunk, Rust drops it."
 GUI,0x007262b0,16776,GUI::Ingredient::`scalar deleting destructor',not-needed,,yes,"GUI::Ingredient::`scalar deleting destructor': C++ plumbing: destructor or adjustor thunk, Rust drops it."
-GUI,0x007262d0,16777,GUI::GUICrafting::HandleMessage_CountIngredientsMessage,ported,crates/core/src/game/crafting/tests.rs,,
+GUI,0x007262d0,16777,GUI::GUICrafting::HandleMessage_CountIngredientsMessage,ported,crates/core/src/gui/panels/crafting.rs,,
 GUI,0x00726430,16778,GUI::GUICrafting::HandleMessage_CraftItemMessage,ported,crates/core/src/game/crafting.rs,,
 GUI,0x00726560,16779,GUI::GUICrafting::RegisterHandler_CountIngredientsMessage,not-needed,,,GUI::GUICrafting::RegisterHandler_CountIngredientsMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
 GUI,0x007265e0,16780,GUI::GUICrafting::RegisterHandler_CraftItemMessage,not-needed,,,GUI::GUICrafting::RegisterHandler_CraftItemMessage: C++ plumbing: class or message-handler registration for the engine's reflection and message bus; Paragon's screens take the movie's commands in ui/gui.rs.
@@ -6435,7 +6435,7 @@ Game,0x006315a0,12312,PartyMemberApproval::`scalar deleting destructor',not-need
 Game,0x006316f0,12318,CCParty::IsInPartyPool,ported,crates/core/src/conversation/scene_objects.rs,,
 Game,0x00631710,12319,CCParty::UpdateInactivePortraits,replaced,,yes,The GUI side: the app's interface tree.
 Game,0x006317a0,12320,CCParty::ReleaseInactivePortraits,replaced,,yes,The GUI side: the app's interface tree.
-Game,0x00631830,12321,CCParty::IsInParty,ported,crates/core/src/conversation/tests.rs,,
+Game,0x00631830,12321,CCParty::IsInParty,ported,crates/core/src/game/party/membership.rs,,
 Game,0x00631850,12322,CCParty::IndexOfActiveMember,replaced,crates/core/src/game/party/follow.rs,yes,CCParty::IndexOfActiveMember: the position in PartyData::joined (party::members_in_order).
 Game,0x00631870,12323,CCParty::IsNonPartyFollower,ported,crates/core/src/game/creature_update.rs,yes,
 Game,0x00631d90,12344,CCParty::GetFollowerSlot,ported,crates/core/src/ai/in_way.rs,yes,
@@ -6520,7 +6520,7 @@ Game,0x0066c870,13424,CreatureProperties::SetBase,ported,crates/core/src/world/p
 Game,0x0066c960,13425,CreatureProperties::SetCurrent,ported,crates/core/src/world/properties.rs,yes,
 Game,0x0066dd60,13449,CCCreatureStats::HasActiveModalAbility,ported,crates/core/src/game/combat/tests.rs,,
 Game,0x0066de30,13451,CommandPool::Release,not-needed,crates/core/src/game/commands/queue.rs,,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
-Game,0x0066e3a0,13457,CommandPool::ReleaseCommand,not-needed,crates/core/src/game/commands/tests.rs,,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
+Game,0x0066e3a0,13457,CommandPool::ReleaseCommand,not-needed,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 Game,0x006744e0,13523,CommandPool::AddBlock,not-needed,,,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 Game,0x006749a0,13528,CommandPool::TakeFreeCommand,not-needed,,,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 Game,0x00674a90,13529,CommandPool::AllocateCommand,not-needed,,yes,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
@@ -6585,7 +6585,7 @@ Game,0x00694e50,14048,CCObject::AnimationLength,ported,crates/core/src/animation
 Game,0x00694e70,14049,CCObject::HasAnimation,ported,crates/core/src/animation/play.rs,,
 Game,0x00694e90,14050,CCObject::FadeOutFinishedAnimation,ported,crates/core/src/animation/clip_end.rs,yes,
 Game,0x00694ee0,14051,CCObject::OnAnimationEvent,ported,crates/core/src/animation/clip_events.rs,yes,
-Game,0x00694fc0,14052,CCObject::HasAnimationModel,not-needed,crates/core/src/game/effects/tests.rs,yes,"CCObject::HasAnimationModel: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Loads animBase from [this+0x154]."
+Game,0x00694fc0,14052,CCObject::HasAnimationModel,not-needed,crates/core/src/game/effects/visuals.rs,yes,"CCObject::HasAnimationModel: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Loads animBase from [this+0x154]."
 Game,0x00695060,14054,CCObject::SetFade,ported,crates/core/src/camera/near_fade.rs,yes,
 Game,0x00695080,14055,CCObject::ApplyFade,ported,crates/core/src/game/combat/decay.rs,yes,
 Game,0x00695140,14056,CCObject::GetAppliedFade,ported,crates/core/src/camera/near_fade.rs,yes,
@@ -6666,15 +6666,15 @@ Game,0x00696f90,14142,CCObject::SetLocation,ported,crates/core/src/ai/ai_level.r
 Game,0x00697060,14143,CCObject::RemoveFromArea,ported,crates/core/src/game/commands/script_commands.rs,,
 Game,0x006970c0,14144,AttackRecordList::AttackRecordList,not-needed,,yes,AttackRecordList::AttackRecordList: makes a two-slot array of null record pointers; the attack record is a struct with two hands.
 Game,0x00697150,14145,AttackRecordList::~AttackRecordList,not-needed,,yes,AttackRecordList::~AttackRecordList: frees the two lazily made records; Rust's Drop does.
-Game,0x00697220,14146,AttackRecordList::Get,replaced,crates/core/src/game/combat/attack/combat_data.rs,,"AttackRecordList::Get: the record of hand 0 or 1, made on first ask (null past 1); Paragon's creature attack record holds both hands from the start (`Hand` array)."
+Game,0x00697220,14146,AttackRecordList::Get,replaced,crates/core/src/game/combat/attack/attack_record.rs,,"AttackRecordList::Get: the record of hand 0 or 1, made on first ask (null past 1); Paragon's creature attack record holds both hands from the start (`Hand` array)."
 Game,0x006972a0,14147,CastRecordHolder::Get,replaced,,,CastRecordHolder::Get: makes the cast record on first ask; Paragon's cast state is a plain struct made with its creature.
 Game,0x00697310,14148,CCObject::RunScriptWithEvent,ported,crates/core/src/world/objects.rs,yes,
-Game,0x00697350,14149,CCObject::FindEventEntry,cited,crates/core/src/game/commands/tests.rs,yes,
+Game,0x00697350,14149,CCObject::FindEventEntry,cited,crates/core/src/world/state/object.rs,yes,
 Game,0x006973b0,14150,CCObject::FindNearestByTag,ported,crates/core/src/conversation/tags.rs,yes,
 Game,0x006976b0,14151,CCObject::BeginConversation,ported,crates/core/src/conversation.rs,yes,
 Game,0x006977c0,14152,CCObject::QueueEffectAnimation,ported,crates/core/src/game/commands.rs,,
-Game,0x00697830,14153,CCObject::SEffectsHolder_CreateVisual,ported,crates/core/src/game/effects/tests.rs,yes,
-Game,0x006978c0,14154,CCObject::RemoveVisualEffects,ported,crates/core/src/game/effects/tests.rs,yes,`CCObject::RemoveVisualEffects`: StopAllEffectVisuals and VfxManager::RemoveEffectsOfObject: the host's.
+Game,0x00697830,14153,CCObject::SEffectsHolder_CreateVisual,ported,crates/core/src/game/effects/visuals.rs,yes,
+Game,0x006978c0,14154,CCObject::RemoveVisualEffects,ported,crates/core/src/game/effects/visuals.rs,yes,`CCObject::RemoveVisualEffects`: StopAllEffectVisuals and VfxManager::RemoveEffectsOfObject: the host's.
 Game,0x006978f0,14155,CCObject::ResumeEffects,ported,crates/core/src/world.rs,yes,
 Game,0x00697930,14156,CCObject::UpdateControlledRoom,not-needed,crates/core/src/rendering/lights/sun.rs,yes,`CCObject::UpdateControlledRoom`: sets the area's focus object to the controlled creature's room: the app's world/rooms.rs.
 Game,0x00697970,14157,CCObject::SetMapNoteVisible,replaced,crates/core/src/gui/panels/fog.rs,yes,"`CCObject::SetMapNoteVisible`: the map panel computes MapNoteVisible when read (interface/panels/map.rs, fog.rs)."
@@ -6683,7 +6683,7 @@ Game,0x00697ae0,14160,CCObject::OnPositionChanged,ported,crates/core/src/ai/ai_l
 Game,0x00697b50,14161,CCObject::LoadPlacementFromStruct,ported,crates/core/src/world/objects/script_commands.rs,yes,`CCObject::LoadPlacementFromStruct`: reads Position/Orientation from a GFF4 struct: DAOLib reads the format.
 Game,0x00697c90,14164,CCObject::UpdateMovement,ported,crates/core/src/animation.rs,yes,`CCObject::UpdateMovement`: plays the queued animation requests when the model is ready: the host's.
 Game,0x00697ee0,14165,CCObject::SaveToStruct,ported,crates/core/src/game/commands/saved.rs,yes,
-Game,0x006983a0,14166,CCObject::UnregisterEventListener,ported,crates/core/src/game/commands/tests.rs,yes,
+Game,0x006983a0,14166,CCObject::UnregisterEventListener,ported,crates/core/src/world/objects.rs,yes,
 Game,0x006983d0,14167,CCObject::RemoveAttachedObject,ported,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x00698420,14169,CommandPool::ReleaseQueue,not-needed,,yes,CommandPool is the engine's allocator of Command records (blocks of 0x14 bytes behind a mutex); Rust owns each CommandData.
 Game,0x00698460,14170,CCObject::ListPopFront<unsigned int>,not-needed,crates/core/src/game/end_shared.rs,yes,`CCObject::ListPopFront<uint>`: std::list pop: container plumbing.
@@ -6694,7 +6694,7 @@ Game,0x006985f0,14174,CCObject::DeliverEventScript,ported,crates/core/src/game/c
 Game,0x00698850,14175,CCObject::RaiseEnterOrExitEvent,cited,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x00698960,14176,CCObject::RunEventScript,ported,crates/core/src/game/creature_update.rs,,
 Game,0x00698a50,14177,CCObject::EventHandler,ported,crates/core/src/game/items.rs,,
-Game,0x00698c00,14178,CCObject::SetEventEnabled,ported,crates/core/src/game/commands/tests.rs,,
+Game,0x00698c00,14178,CCObject::SetEventEnabled,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
 Game,0x00698c70,14180,CCObject::AddAttachedObject,ported,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x00698cd0,14181,CCObject::SetActive,ported,crates/core/src/ai/ai_slice.rs,yes,
 Game,0x00698e50,14182,CCObject::SetSceneControlled,ported,crates/core/src/game/items/equipment.rs,yes,
@@ -6735,7 +6735,7 @@ Game,0x0069a7a0,14217,CCObject::ApplyShownInRoomFlag,ported,crates/core/src/worl
 Game,0x0069a920,14218,CCObject::AppendModelObjects,not-needed,,yes,`CCObject::AppendModelObjects`: collects the model object for the scene: the host's.
 Game,0x0069a950,14219,CCObject::SetVisible,ported,crates/core/src/world.rs,,
 Game,0x0069aad0,14220,CCObject::ReadFields,ported,crates/core/src/ai/ai_level.rs,,
-Game,0x0069b270,14221,CCObject::RegisterEventListener,ported,crates/core/src/game/commands/tests.rs,yes,
+Game,0x0069b270,14221,CCObject::RegisterEventListener,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 Game,0x0069b3b0,14222,CCObject::`scalar deleting destructor',not-needed,,yes,`CCObject::scalar deleting destructor`: ~CCObject then delete: memory.
 Game,0x0069b3d0,14223,CCObject::Play,ported,crates/core/src/animation.rs,yes,
 Game,0x0069b640,14224,CCObject::SetShownInRoom,ported,crates/core/src/world/creature/room_visibility.rs,yes,`CCObject::SetShownInRoom`: writes the shown-in-room byte at +0x23C and applies it to the effect visuals: the host's.
@@ -6779,7 +6779,7 @@ Game,0x0069e550,14315,CCCreature::SetLightSubsetIndex,replaced,crates/core/src/r
 Game,0x0069e590,14316,CCCreature::StopAllSounds,ported,crates/paragon/src/audio/creature_sound.rs,yes,
 Game,0x0069e5b0,14317,CCCreature::OnAttachPointEvent,ported,crates/core/src/animation.rs,yes,
 Game,0x0069e680,14318,Stub::DestroyWString_0x14,not-needed,,yes,"Stub:: shared folded code (a setter, getter or guard of one field); no rule of its own."
-Game,0x0069e690,14319,CCCreature::SwingIsMainHand,ported,crates/core/src/game/combat/attack/combat_data.rs,,
+Game,0x0069e690,14319,CCCreature::SwingIsMainHand,ported,crates/core/src/game/combat/attack/attack_record.rs,,
 Game,0x0069e720,14320,CCCreature::EventStringHasPlayHit,replaced,,yes,"CCCreature::EventStringHasPlayHit: a string find for ""|PlayHit"" on a clip event; the app's audio reads its events (audio/creature_sound.rs)"
 Game,0x0069e7b0,14321,CCCreature::GetHandWeaponSoundMaterial,replaced,,yes,CCCreature::GetHandWeaponSoundMaterial: the hand weapon's sound material: audio/creature_sound.rs materials() reads the same tables
 Game,0x0069e7f0,14322,CCCreature::BuildMovementSoundKey,replaced,,yes,CCCreature::BuildMovementSoundKey: builds a key into the exe's sound-event cache; the app plays by the sound_* tables directly (audio/creature_sound.rs start_event)
@@ -6839,8 +6839,8 @@ Game,0x0069fff0,14402,CCCreature::SetMouseOver,ported,crates/core/src/world/inte
 Game,0x006a0040,14403,CCCreature::ResumeLookAt,ported,crates/core/src/world.rs,yes,
 Game,0x006a00b0,14404,CCCreature::OnCommandStarted,ported,crates/core/src/animation.rs,yes,
 Game,0x006a00d0,14405,CCCreature::SetEquippedItemsEffectsActive,ported,crates/core/src/world.rs,yes,
-Game,0x006a0160,14406,CCCreature::GetMainHandAttackRecord,cited,crates/core/src/game/combat/attack/combat_data.rs,yes,
-Game,0x006a0170,14407,CCCreature::GetOffHandAttackRecord,ported,crates/core/src/game/combat/attack/combat_data.rs,yes,
+Game,0x006a0160,14406,CCCreature::GetMainHandAttackRecord,cited,crates/core/src/game/combat/attack/attack_record.rs,yes,
+Game,0x006a0170,14407,CCCreature::GetOffHandAttackRecord,ported,crates/core/src/game/combat/attack/attack_record.rs,yes,
 Game,0x006a0180,14408,CCCreature::GetCastRecord,cited,crates/core/src/game/combat/ability.rs,,
 Game,0x006a0190,14409,CCCreature::OnOrientationChanged,ported,crates/core/src/animation/tilt.rs,yes,CCCreature::OnOrientationChanged: orientation changed: marks the placement dirty (0x0069EE60)
 Game,0x006a01b0,14410,CCCreature::ForScript_EnableWeaponTrail,ported,crates/core/src/game/combat.rs,,
@@ -6958,7 +6958,7 @@ Game,0x006a5b70,14573,CCCreature::OnAnimEventWeaponBlocked,not-needed,crates/cor
 Game,0x006a5c10,14574,CCCreature::OnAnimEventDecapitateVFX,ported,crates/core/src/animation/clip_events.rs,yes,"CCCreature::OnAnimEventDecapitateVFX: plays the decapitation blood effect (vfx 0x402) when CanBleed; effects, the app's"
 Game,0x006a5cd0,14575,CCCreature::DestroyMadeAmmo,ported,crates/core/src/game/items.rs,yes,
 Game,0x006a5de0,14576,CCCreature::SnapToGround,ported,crates/core/src/conversation/scene_objects.rs,yes,CCCreature::SnapToGround: snaps a place to the ground by a walk-mesh ray; Data::ground_height and snap_location replace it
-Game,0x006a5f40,14577,CCCreature::ForScript_SetControllable,cited,crates/core/src/game/party/script_commands.rs,,
+Game,0x006a5f40,14577,CCCreature::ForScript_SetControllable,cited,crates/core/src/game/party/selection.rs,,
 Game,0x006a5f90,14578,CCCreature::SetSelectionVfx,ported,crates/core/src/game/items/equipment.rs,,
 Game,0x006a6080,14579,CCCreature::RaiseAttackImpact,ported,crates/core/src/game/combat/attack/contract_tests.rs,yes,
 Game,0x006a6230,14580,CCCreature::OnAnimEventAttackImpact,ported,crates/core/src/game/combat/attack/contract_tests.rs,yes,
@@ -7141,7 +7141,7 @@ Game,0x006b89b0,14891,CCCreature::UpdatePerception,ported,crates/core/src/game/c
 Game,0x006b8d20,14892,CCCreature::ForScript_ClearPerceptionList,ported,crates/core/src/game/combat/perception.rs,,
 Game,0x006b8d40,14893,CCCreature::RefreshWeaponStyleTrees,ported,crates/core/src/animation/trees.rs,yes,
 Game,0x006b8e70,14894,CCCreature::AddWeaponAnimationTrees,ported,crates/core/src/animation/trees.rs,yes,CCCreature::AddWeaponAnimationTrees: adds the weapon animation trees; the animation host
-Game,0x006b9050,14895,CCCreature::HasParalyzeEffect,ported,crates/core/src/game/effects/tests.rs,yes,
+Game,0x006b9050,14895,CCCreature::HasParalyzeEffect,ported,crates/core/src/world/creature/effect_queries.rs,yes,
 Game,0x006b90e0,14896,CCCreature::HasPoisonEffect,ported,crates/core/src/world/creature/effect_queries.rs,yes,
 Game,0x006b9170,14897,CCCreature::SEffectsHolder_OnSyncEffectApplied,ported,crates/core/src/animation.rs,yes,
 Game,0x006b9330,14898,CCCreature::SEffectsHolder_OnSyncEffectRemoved,ported,crates/core/src/world.rs,yes,
@@ -7305,7 +7305,7 @@ Game,0x006f42d0,15734,Journal::UpdateCodexEntry,ported,crates/core/src/world/cod
 Game,0x006f4640,15735,Journal::AddPlotGiver,replaced,,yes,Journal::AddPlotGiver: the plot_giver flag SetPlotGiver sets on the object; the givers list is rebuilt from the flags.
 Game,0x006f4680,15736,Journal::RemovePlotGiver,replaced,,yes,Journal::RemovePlotGiver: the same flag cleared.
 Game,0x006f46a0,15737,Journal::BuildChanterBoard,ported,crates/core/src/game/chanters.rs,,
-Game,0x006f4a40,15738,Journal::BeginConversationRecord,ported,crates/core/src/game/party/script_commands.rs,yes,
+Game,0x006f4a40,15738,Journal::BeginConversationRecord,ported,crates/core/src/gui/tree/get.rs,yes,
 Game,0x006f4b20,15739,CodexGroup::`scalar deleting destructor',not-needed,,yes,CodexGroup::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 Game,0x006f4f30,15747,Journal::RegisterHandler_ClearChanterBoardMessage,not-needed,,,Journal::RegisterHandler_ClearChanterBoardMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 Game,0x006f4fb0,15748,Journal::HandleMessage_SetActiveQuestMessage,replaced,,,"Journal::HandleMessage_SetActiveQuestMessage: Journal::set_active_plot (world/plots.rs), called by the GUI's message."
@@ -7339,7 +7339,7 @@ Game,0x006fc660,15841,ArmyInfo::`scalar deleting destructor'`adjustor{32}',not-n
 Game,0x006fc670,15842,ArmyInfo::`scalar deleting destructor'`adjustor{8}',not-needed,,yes,ArmyInfo::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 Game,0x006fc680,15843,ArmyInfo::WriteToSave,replaced,,yes,"ArmyInfo::WriteToSave: writes one plot action's id, state, count and updated flag into a save, an untouched one with the constructor's values (core's PlotActions::saved_army_infos); the capture (save/capture/game_record.rs plot_actions) holds them and DAOLib's writer lays them down."
 Game,0x006fc730,15844,ArmyControl::RegisterHandler_UsePlotActionMessage,not-needed,,,ArmyControl::RegisterHandler_UsePlotActionMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-Game,0x006fc7b0,15845,ArmyControl::UpdateCooldowns,ported,crates/core/src/conversation/tests.rs,yes,
+Game,0x006fc7b0,15845,ArmyControl::UpdateCooldowns,ported,crates/core/src/world/objects/plot_actions.rs,yes,
 Game,0x006fca50,15846,ArmyControl::FindArmyInfoById,ported,crates/core/src/scripting/commands/world/plots.rs,yes,
 Game,0x006fcad0,15847,ArmyControl::FindArmyInfoById,replaced,,yes,"ArmyControl::FindArmyInfoById: the plot actions are keyed by action id in PlotActions (world/objects/plot_actions.rs: states, counts, cooldowns, updated)."
 Game,0x006fcae0,15848,ArmyControl::WriteToSave,replaced,,yes,"ArmyControl::WriteToSave: writes every plot action of the list in its order (core's PlotActions::saved_army_infos), the enabled flag and the set into a save; the capture (save/capture/game_record.rs plot_actions, plot_actions_enabled, plot_actions_set) holds them and DAOLib's writer lays them down."
@@ -7456,18 +7456,18 @@ Game,0x0071ef00,16567,CCCreatureStats::RemoveAbility,ported,crates/core/src/game
 Game,0x0071f1f0,16569,CCCreatureStats::LoadTemplateAbilityLists,ported,crates/core/src/game/abilities/contract_tests.rs,yes,
 Game,0x0071f230,16570,CCCreatureStats::SetQuickslot,ported,crates/core/src/gui/quickbar.rs,yes,
 Game,0x0071f520,16571,CCCreatureStats::LoadFromTemplate,replaced,crates/core/src/world/properties.rs,yes,"CCCreatureStats::LoadFromTemplate: sets the stats' defaults, class, starting package, ability lists and perception class and range from a creature template; the template is read through DAOLib's typed view into ObjectTemplate (area.rs: abilities, perception_class) and the spawn applies it."
-Game,0x0073c5e0,17534,CCObject::GetPreviousCommand,ported,crates/core/src/game/commands/tests.rs,yes,
+Game,0x0073c5e0,17534,CCObject::GetPreviousCommand,ported,crates/core/src/game/commands/queue.rs,yes,
 Game,0x0073c5f0,17535,CCObject::GetCurrentCommand,ported,crates/core/src/game/combat/deathblow.rs,,
 Game,0x0073c600,17536,CCObject::GetCurrentCommandType,ported,crates/core/src/ai/drive.rs,,
 Game,0x0073c650,17538,CCObject::HasCommandOfType,ported,crates/core/src/game/effects/animation.rs,yes,
-Game,0x0073c6d0,17539,CCObject::GetCommandByIndex,ported,crates/core/src/game/commands/tests.rs,,
+Game,0x0073c6d0,17539,CCObject::GetCommandByIndex,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Game,0x0073c730,17540,CCObject::ClearCurrentCommand,ported,crates/core/src/game/carry_out.rs,,
 Game,0x0073c7b0,17541,CCCreature::ForScript_IsConjuring,ported,crates/core/src/game/combat.rs,,
 Game,0x0073c7d0,17542,CCObject::StartNextCommand,ported,crates/core/src/ai/drive.rs,,
 Game,0x0073c810,17543,SubActionPool::Release,ported,crates/core/src/game/cast/use_ability.rs,yes,"SubActionPool::Release: not-needed by the sweep-game comparison (no Paragon counterpart a player, script or save meets): Takes the pool's mutex (+0x24) with an infinite wait."
 Game,0x0073c930,17544,CCObject::ForScript_ClearAllCommands,ported,crates/core/src/conversation/participants.rs,,
 Game,0x0073c9e0,17545,CCObject::ForScript_RemoveCommand,ported,crates/core/src/game/commands/contract_tests.rs,,
-Game,0x0073ca90,17546,CCObject::ForScript_RemoveCommandByIndex,ported,crates/core/src/game/commands/tests.rs,,
+Game,0x0073ca90,17546,CCObject::ForScript_RemoveCommandByIndex,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Game,0x0073cb20,17547,CCObject::SetPreviousCommand,ported,crates/core/src/game/commands/queue.rs,yes,
 Game,0x0073cb60,17548,CCObject::RunCurrentCommand,ported,crates/core/src/ai/multi_move.rs,,
 Game,0x0073cd10,17550,CCObject::QueueCommand,ported,crates/core/src/ai/drive.rs,,
@@ -7507,7 +7507,7 @@ Game,0x007408b0,17622,Inventory::LearnRecipe,ported,crates/core/src/game/craftin
 Game,0x00740950,17623,Inventory::Add,ported,crates/core/src/game/items/inventory.rs,,
 Game,0x00741f10,17647,Command::Command,not-needed,,,C++ constructor: the Rust type is built by its own constructor or Default. (Command::Command)
 Game,0x00741f30,17648,Command::Command_copy,not-needed,crates/core/src/game/commands.rs,yes,C++ copy constructor: Rust Clone. (Command::Command_copy)
-Game,0x00741fc0,17649,Command::CopyFrom,replaced,crates/core/src/game/commands/tests.rs,,Command::CopyFrom copies the record and deep-copies its data arrays: CommandData is Clone.
+Game,0x00741fc0,17649,Command::CopyFrom,replaced,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,Command::CopyFrom copies the record and deep-copies its data arrays: CommandData is Clone.
 Game,0x00742060,17650,Command::FreeData,replaced,crates/core/src/game/commands/tests.rs,yes,Command::FreeData deletes the data arrays: Rust Drop.
 Game,0x00742080,17651,Command::SetSequence,replaced,crates/core/src/world/state/command_sequence.rs,yes,Command::SetSequence and SetType set the record's sequence id and type byte: CommandData.id and kind.
 Game,0x00742090,17652,Command::SetType,replaced,,,Command::SetSequence and SetType set the record's sequence id and type byte: CommandData.id and kind.
@@ -7605,7 +7605,7 @@ Game,0x00747cf0,17750,CAppearance::GetSlotBaseItem,replaced,crates/core/src/anim
 Game,0x00747d10,17751,CAppearance::SetSlotBaseItem,ported,crates/core/src/gui/portrait.rs,yes,
 Game,0x00747d30,17752,CAppearance::GetSlotVariation,replaced,crates/core/src/animation/character.rs,,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 Game,0x00747d50,17753,CAppearance::SetSlotVariation,ported,crates/core/src/gui/portrait.rs,yes,
-Game,0x00747d70,17754,CAppearance::GetSlotHeraldry,replaced,crates/daolib-sys/tests/save.rs,yes,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
+Game,0x00747d70,17754,CAppearance::GetSlotHeraldry,replaced,crates/data/tests/save_write.rs,yes,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 Game,0x00747d90,17755,CAppearance::SetSlotHeraldry,ported,crates/core/src/animation/character.rs,yes,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 Game,0x00747db0,17756,CAppearance::GetSlotMaterialType,ported,crates/core/src/animation/character.rs,yes,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
 Game,0x00747dd0,17757,CAppearance::SetSlotMaterialType,ported,crates/core/src/animation/character.rs,yes,"Plain storage of the appearance's slot and head-part fields (base item, variation, heraldry, material, tint override, gore, head parts): the fields of DAOLib core character::Resolve (src/dao/core/Character.cpp), which Paragon calls through the shim (daolib-sys `Character`) and the world's own creature state; no rule of its own."
@@ -7734,7 +7734,7 @@ Game,0x0074fc10,17914,CCPlaceable::ForScript_SetPlaceableActionResult,ported,cra
 Game,0x0074fc60,17915,CCPlaceable::OnItemRemoved,ported,crates/core/src/game/items/inventory.rs,yes,
 Game,0x0074fcc0,17916,CCPlaceable::HandleMessage_AcquireItemMessage,ported,crates/core/src/game/items/loot.rs,,
 Game,0x0074fdb0,17917,CCPlaceable::RegisterHandler_AcquireItemMessage,not-needed,,,CCPlaceable::RegisterHandler_AcquireItemMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
-Game,0x0074fe30,17918,CCPlaceable::LoadFromStruct,ported,crates/core/src/world/area/contract_tests.rs,yes,
+Game,0x0074fe30,17918,CCPlaceable::LoadFromStruct,ported,crates/core/src/world/objects/placeable.rs,yes,
 Game,0x007500d0,17919,CCPlaceable::RestoreState,ported,crates/core/src/ai/pathfinding/placeable_patch.rs,yes,
 Game,0x007500e0,17920,CCPlaceable::LoadWalkPatches,replaced,crates/core/src/world/objects/placeables.rs,yes,CCPlaceable::LoadWalkPatches: the .pwk of <model>_<n> read by DAOLib and stamped by world/doors.rs patches_of.
 Game,0x00750370,17921,CCPlaceable::ReadFields,ported,crates/core/src/game/items/loot.rs,,
@@ -7879,7 +7879,7 @@ Game,0x0075bea0,18092,Plots::RunPlotScript,ported,crates/core/src/world/plots/fl
 Game,0x0075c1b0,18098,Plots::GetPlotStruct,replaced,,yes,"Plots::GetPlotStruct: PlotData, read whole by DAOLib's plot reader through the host (Data::plot)."
 Game,0x0075c250,18099,Plots::FindFlagStruct,ported,crates/core/src/world/game.rs,yes,Plot field getters: PlotData over the host's reading of the .plo.
 Game,0x0075c330,18100,Plots::GetFlagAssistStruct,replaced,,yes,Plots::GetFlagAssistStruct: PlotFlagData::assists.
-Game,0x0075c390,18101,Plots::GetPlotGuid,replaced,crates/core/src/world/plots/tests.rs,yes,Plots::GetPlotGuid: PlotData::guid.
+Game,0x0075c390,18101,Plots::GetPlotGuid,replaced,crates/formats/src/plot.rs,yes,Plots::GetPlotGuid: PlotData::guid.
 Game,0x0075c3e0,18102,Plots::GetPlotTemplateResRef,replaced,crates/core/src/world/game.rs,yes,Plots::GetPlotTemplateResRef: PlotData::resref.
 Game,0x0075c430,18103,Plots::GetPlotName,replaced,crates/core/src/world/game.rs,yes,Plot field getters: PlotData over the host's reading of the .plo.
 Game,0x0075c4c0,18104,Plots::GetPlotScript,replaced,,yes,Plots::GetPlotScript: PlotData::script.
@@ -7889,8 +7889,8 @@ Game,0x0075c5b0,18107,Plots::GetPlotAllowPausing,replaced,,yes,Plots::GetPlotAll
 Game,0x0075c600,18108,Plots::GetFlagName,replaced,crates/core/src/world/game.rs,yes,Plots::GetFlagName: PlotFlagData::name.
 Game,0x0075c660,18109,Plots::GetFlagReward,replaced,crates/core/src/world/objects/tests.rs,yes,Plots::GetFlagReward: PlotFlagData::reward.
 Game,0x0075c6c0,18110,Plots::GetFlagAreaLocationTag,replaced,crates/core/src/world/plots/plot.rs,yes,"Plots::GetFlagAreaLocationTag: PlotFlagData::assists (the area's location tags are the assist tags, plots.rs)."
-Game,0x0075c720,18111,Plots::GetFlagJournalText,ported,crates/core/src/world/plots/tests.rs,yes,
-Game,0x0075c7d0,18112,Plots::GetFlagEndsPlot,ported,crates/core/src/world/plots/tests.rs,yes,
+Game,0x0075c720,18111,Plots::GetFlagJournalText,ported,crates/formats/src/plot.rs,yes,
+Game,0x0075c7d0,18112,Plots::GetFlagEndsPlot,ported,crates/formats/src/plot.rs,yes,
 Game,0x0075c830,18113,Plots::GetFlagOfferID,replaced,crates/core/src/world/plots/plot.rs,yes,"Plots::GetFlagOfferID: the job offer a flag opens; the chanter board's offers are read from jobboardplots (chanters.rs), not by flag."
 Game,0x0075c890,18114,Plots::GetParentPlot,ported,crates/core/src/world/plots/plot.rs,yes,
 Game,0x0075c920,18115,Plots::GetFlagAssistCount,replaced,,yes,Plots::GetFlagAssistCount: PlotFlagData::assists.len().
@@ -8117,7 +8117,7 @@ Game,0x0079f2c0,19724,EffectMatcher::IsSync,ported,crates/core/src/game/effects/
 Game,0x0079f2e0,19725,EffectMatcher::EngineFlagIs,ported,crates/core/src/game/effects/death.rs,yes,
 Game,0x0079f300,19726,EffectsManager::ApplyCameraShake,ported,crates/core/src/world.rs,yes,
 Game,0x0079f330,19727,EffectsManager::IsVisualUnstarted,ported,crates/core/src/game/effects/age.rs,yes,The host's visual start and its fit of a visual's length to its effect (visual_fitted; render/vfx) stand for the unstarted test.
-Game,0x0079f380,19728,EffectsManager::IsHeldOrNonVisualEffect,ported,crates/core/src/game/effects/tests.rs,yes,
+Game,0x0079f380,19728,EffectsManager::IsHeldOrNonVisualEffect,ported,crates/core/src/game/effects/visuals.rs,yes,
 Game,0x0079f3b0,19729,EffectsManager::StartHeldVisualCallback,replaced,crates/core/src/game/effects/age.rs,yes,A held visual is started by the host when the effect's visual is drawn (render/vfx); no callback walks the list.
 Game,0x0079f410,19730,CGameEffect::SetCreatorFromObjectId,ported,crates/core/src/game/effects/engine_adds.rs,yes,
 Game,0x0079f460,19731,SEffectsHolder::SEffectsHolder,ported,crates/core/src/game/combat/aoe.rs,yes,
@@ -8128,7 +8128,7 @@ Game,0x0079f510,19735,CGameEffect::SyncPartner,ported,crates/core/src/game/sync.
 Game,0x0079f540,19736,CGameEffect::GetVisualParams,ported,crates/core/src/game/effects/age.rs,,
 Game,0x0079f5d0,19737,EffectsManager::ForEachMatchingEffect,ported,crates/core/src/game/effects/age.rs,yes,
 Game,0x0079f6c0,19738,SEffectsHolder::HasEffectOfType,replaced,crates/core/src/game/effects/contract_tests.rs,yes,"SEffectsHolder::HasEffectOfType: has_effect_of_type in crates/core/src/effects/holder.rs, used by animate_effect"
-Game,0x0079f7a0,19739,EffectsManager::SelectTopEffectVisual,ported,crates/core/src/game/effects/tests.rs,yes,
+Game,0x0079f7a0,19739,EffectsManager::SelectTopEffectVisual,ported,crates/core/src/game/effects/visuals.rs,yes,
 Game,0x0079f910,19740,EffectsManager::GetEffectFloatProduct,ported,crates/core/src/game/effects/contract_tests.rs,yes,EffectsManager::GetEffectFloatProduct: folded into game::effects::totals::recompute (its product over the holder's valid effects of a type is totals::product).
 Game,0x0079fa30,19741,EffectsManager::RemoveAlpha,ported,crates/core/src/game/effects/contract_tests.rs,yes,EffectsManager::RemoveAlpha: game::effects::totals::recompute with Change::Removed holds it (Total::Fade).
 Game,0x0079fa70,19742,EffectsManager::FitDurationToVisual,ported,crates/core/src/game/effects/age.rs,yes,
@@ -8136,11 +8136,11 @@ Game,0x0079fc10,19744,EffectsManager::StartEffectVisual,ported,crates/core/src/g
 Game,0x0079fd00,19745,SEffectsHolder::StartHeldVisualEffect,ported,crates/core/src/game/effects/visuals.rs,yes,"SEffectsHolder::StartHeldVisualEffect restarts a held effect's visual by id; the host draws held visuals from the effect list (EffectData::visual_row, crates/paragon/src/render/vfx/start.rs)"
 Game,0x0079fd80,19746,EffectsHolder::HasSimulateDeath,ported,crates/core/src/game/combat/tests.rs,,
 Game,0x0079fe90,19747,EffectsManager::RaiseApplyEffect,ported,crates/core/src/game/effects/contract_tests.rs,,
-Game,0x007a00a0,19748,EffectsManager::ApplyVisualEffect,ported,crates/core/src/game/commands/tests.rs,yes,
+Game,0x007a00a0,19748,EffectsManager::ApplyVisualEffect,ported,crates/core/src/game/effects/visuals.rs,yes,
 Game,0x007a0150,19749,EffectsManager::RemoveVisualEffect,ported,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x007a01a0,19750,EffectsManager::ApplyInteractiveMarker,ported,crates/core/src/gui.rs,yes,
 Game,0x007a0200,19751,EffectsManager::RemoveInteractiveMarker,ported,crates/core/src/game/effects/tests.rs,yes,A visual's stop is the host's (render/vfx/playing.rs); the core marks visual_stopped and drops the effect.
-Game,0x007a0210,19752,EffectsManager::RemoveVisualEffectKeep,replaced,crates/core/src/game/effects/tests.rs,yes,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
+Game,0x007a0210,19752,EffectsManager::RemoveVisualEffectKeep,replaced,crates/core/src/game/effects/visuals.rs,yes,A visual's stop with the effect kept is the host's (render/vfx/playing.rs); the core's Callback::RemoveKeep runs the handlers only.
 Game,0x007a0230,19753,EffectsManager::ApplyAreaOfEffect,ported,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x007a0520,19754,EffectsManager::RemoveAreaOfEffect,ported,crates/core/src/game/combat/aoe.rs,yes,
 Game,0x007a05b0,19755,EffectsManager::ApplyParalyze,ported,crates/core/src/game/commands/queue.rs,,
@@ -8148,7 +8148,7 @@ Game,0x007a05f0,19756,EffectsManager::RemoveParalyze,replaced,crates/core/src/ga
 Game,0x007a0610,19757,EffectsManager::ApplyMovementRate,ported,crates/core/src/ai/movement.rs,yes,EffectsManager::ApplyMovementRate: game::effects::totals::recompute with Change::Applied holds it (Total::MovementRate).
 Game,0x007a0690,19758,EffectsManager::RemoveMovementRate,ported,crates/core/src/ai/movement.rs,yes,EffectsManager::RemoveMovementRate: game::effects::totals::recompute with Change::Removed holds it (Total::MovementRate).
 Game,0x007a06f0,19759,EffectsManager::ApplyAlpha,ported,crates/core/src/game/effects/contract_tests.rs,yes,EffectsManager::ApplyAlpha: game::effects::totals::recompute with Change::Applied holds it (Total::Fade).
-Game,0x007a0750,19760,SEffectsHolder::StopAllEffectVisuals,ported,crates/core/src/game/effects/tests.rs,yes,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
+Game,0x007a0750,19760,SEffectsHolder::StopAllEffectVisuals,ported,crates/core/src/game/effects/visuals.rs,yes,"SEffectsHolder::StopAllEffectVisuals: the host draws only valid effects' visuals from the list (EffectData::visual_row), so an invalid effect's visual stops by itself (crates/paragon/src/render/vfx.rs)"
 Game,0x007a07f0,19761,SEffectsHolder::StopEffectVisualsMatching,replaced,crates/core/src/game/effects/shimmer.rs,yes,"SEffectsHolder::StopEffectVisualsMatching: same as StopAllEffectVisuals, by a filter; EffectData::visual_stopped and the list (crates/core/src/effects.rs)"
 Game,0x007a0840,19762,EffectsManager::RaiseRemoveEffect,ported,crates/core/src/game/effects/contract_tests.rs,,
 Game,0x007a08e0,19763,EffectsManager::RemoveEffect,ported,crates/core/src/game/combat/aoe.rs,yes,
@@ -8274,13 +8274,13 @@ Game,0x007c34c0,20343,CCCombatData::WeaponsDrawn,ported,crates/core/src/animatio
 Game,0x007c3500,20344,CCCombatData::ChooseWeaponSetRecord,ported,crates/core/src/animation/trees.rs,,
 Game,0x007c3600,20345,CCCombatData::SetWeaponSetRecord,ported,crates/core/src/animation/trees.rs,,
 Game,0x007c3680,20346,CCCombatData::RangedSightOffset,ported,crates/core/src/game/combat/attack/line_of_sight.rs,,
-Game,0x007c36e0,20347,CCCombatData::FindImpactEffect,ported,crates/core/src/game/combat/attack/combat_data.rs,yes,
+Game,0x007c36e0,20347,CCCombatData::FindImpactEffect,ported,crates/core/src/game/combat/combat_data.rs,yes,
 Game,0x007c37a0,20349,CCCombatData::CCCombatData,ported,crates/core/src/world/creature.rs,yes,
-Game,0x007c3840,20350,CCCombatData::StoreImpactEffect,ported,crates/core/src/game/combat/attack/combat_data.rs,yes,
+Game,0x007c3840,20350,CCCombatData::StoreImpactEffect,ported,crates/core/src/game/combat/combat_data.rs,yes,
 Game,0x007c38d0,20351,CCCombatData::~CCCombatData,not-needed,,,"CCCombatData::~CCCombatData frees the impact-effect list, the name registry entry and the threat table; Rust's Drop does it."
 Game,0x007c4990,20384,Lod::IsModelLevelAtMost2,replaced,crates/core/src/world/objects/script_commands.rs,yes,"Lod::IsModelLevelAtMost2: Whether the model's level of detail is at most 2: the host's model_level_at_most_2 of anim_event_vfx_instant (world/objects/functions.rs), true for the one level drawn."
 Game,0x007c49b0,20385,AI::AdjustAILevelForBand,ported,crates/core/src/ai/ai_level.rs,,
-Game,0x007c4a60,20387,EffectsHolder::ShouldStartEffectVisual,ported,crates/core/src/game/effects/tests.rs,yes,
+Game,0x007c4a60,20387,EffectsHolder::ShouldStartEffectVisual,ported,crates/core/src/game/effects/visuals.rs,yes,
 Game,0x007c4ae0,20389,IsObjectNearCameraFocus,ported,crates/core/src/world.rs,yes,
 Game,0x007c4c30,20392,TargetIterator::TargetIterator,not-needed,,,C++ constructor: the Rust type is built by its own constructor or Default. (TargetIterator::TargetIterator)
 Game,0x007c4c50,20393,TargetIterator::~TargetIterator,not-needed,,,C++ destructor: Rust drops the value. (TargetIterator::~TargetIterator)
@@ -8493,7 +8493,7 @@ Game,0x007f4dc0,21358,SlotItemLocation::SameKey,replaced,,,SlotItemLocation::Sam
 Game,0x007f4de0,21359,SlotItemLocation::CreateIterator,replaced,,,SlotItemLocation::CreateIterator: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
 Game,0x007f4e50,21360,MapItemIteratorImpl::`scalar deleting destructor',not-needed,,,C++ scalar deleting destructor: Rust drops the value. (MapItemIteratorImpl::`scalar deleting destructor')
 Game,0x007f4e70,21361,SlotItemIteratorImpl::Key,ported,crates/core/src/game/items/equipment.rs,,
-Game,0x007f4ea0,21362,SlotItemLocation::ItemIn,ported,crates/core/src/game/effects/tests.rs,,
+Game,0x007f4ea0,21362,SlotItemLocation::ItemIn,ported,crates/core/src/game/items/equipment.rs,,
 Game,0x007f4ee0,21363,SlotItemLocation::GetSlotOfItem,replaced,crates/core/src/game/items/inventory.rs,,SlotItemLocation::GetSlotOfItem: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
 Game,0x007f4f00,21364,SlotItemLocation::FindLocationFor,replaced,,,SlotItemLocation::FindLocationFor: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
 Game,0x007f4f30,21365,SlotItemLocation::ItemIn,replaced,,,SlotItemLocation::ItemIn: A set's slot-to-item map; ObjectData.equipped and weapon_sets hold the same (items.rs in_slot).
@@ -8581,7 +8581,7 @@ Game,0x00a58230,33357,CGameObject::~CGameObject,not-needed,,yes,CGameObject::~CG
 Game,0x00a58240,33358,CGameObject::CGameObject,not-needed,,yes,CGameObject::CGameObject: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 Game,0x00a582c0,33359,CGameObject::SaveToStruct,replaced,,yes,"CGameObject::SaveToStruct: writes the object id field; A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 Game,0x00a582e0,33360,CGameObject::DefineObjectIdField,replaced,,yes,"CGameObject::DefineObjectIdField: A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
-Game,0x00a59e10,33389,CDataArrays::CDataArrays,ported,crates/core/src/game/commands/tests.rs,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CDataArrays::CDataArrays)
+Game,0x00a59e10,33389,CDataArrays::CDataArrays,ported,crates/core/src/game/data_arrays.rs,yes,C++ constructor: the Rust type is built by its own constructor or Default. (CDataArrays::CDataArrays)
 Game,0x00a59e30,33390,CDataArrays::NotEquals,replaced,,yes,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
 Game,0x00a59f10,33392,CDataArrays::GetVector,replaced,crates/core/src/game/combat/attack/turn_toward.rs,,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
 Game,0x00a5a220,33398,CDataArrays::GetInteger,replaced,crates/core/src/game/commands.rs,,"CDataArrays is the command, event and effect data block (ints, floats, objects, strings, vectors, flags: a get of a missing index answers 0, -1 for an object, """" or the zero vector): the typed Vec fields of CommandData and EventData, whose accessors answer the same defaults, and their derived PartialEq."
@@ -8615,7 +8615,7 @@ Game,0x00a64950,33627,EffectList::CollectMatchingEffects,ported,crates/core/src/
 Game,0x00a64a80,33628,EffectList::CollectEffectsMatchingPattern,replaced,crates/core/src/game/creature_update.rs,yes,"EffectList::CollectEffectsMatchingPattern: Collects the effects that match every matcher of a pattern: Rust iterator filters over the holder's effects (effect_icons, remove_effects_where)."
 Game,0x00a64b10,33629,EffectList::ReadFromSave,ported,crates/core/src/game/effects/contract_tests.rs,yes,
 Game,0x00a64ce0,33630,EffectsHolder::AddEffectListField,not-needed,,yes,EffectsHolder::AddEffectListField (second copy): the save template is DAOLib's
-Game,0x00a64d10,33631,EffectsHolder::CollectMatchingEffects,ported,crates/core/src/game/effects/tests.rs,yes,EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs
+Game,0x00a64d10,33631,EffectsHolder::CollectMatchingEffects,ported,crates/core/src/scripting/commands/effects/applying.rs,yes,EffectsHolder::CollectMatchingEffects: the GetEffects script commands' filters in crates/core/src/effects/functions.rs
 Game,0x00a64d80,33632,EffectsHolder::CollectEffects,ported,crates/core/src/game/combat/modal.rs,,
 Game,0x00a64e20,33633,EffectList::WriteToSave,replaced,crates/core/src/game/effects/contract_tests.rs,yes,"EffectsHolder::WriteToSave: saved_effects in crates/core/src/effects/holder.rs (the slot count and the instant skip), written by crates/paragon/src/save/capture.rs"
 Game,0x00a64fa0,33634,EffectsHolder::GetAbilityEffects,ported,crates/core/src/game/combat/modal.rs,,
@@ -8627,7 +8627,7 @@ Game,0x00a65260,33639,CGameEffect::GetEffectsTableInt,ported,crates/core/src/gam
 Game,0x00a652a0,33640,CGameEffect::CGameEffect,ported,crates/core/src/game/effects/engine_adds.rs,,
 Game,0x00a65360,33641,CGameEffect::`scalar deleting destructor',not-needed,,yes,CGameEffect's scalar deleting destructor: EffectData is dropped by Rust.
 Game,0x00a65380,33642,CGameEffect::GetAnimationPriority,ported,crates/core/src/game/sync.rs,,
-Game,0x00a653a0,33643,CGameEffect::GetIgnoreDeath,ported,crates/core/src/game/effects/tests.rs,yes,
+Game,0x00a653a0,33643,CGameEffect::GetIgnoreDeath,ported,crates/core/src/scripting/commands/effects/applying.rs,yes,
 Game,0x00a653b0,33644,CGameEffect::ConsidersHostile,ported,crates/core/src/game/effects/queries.rs,yes,
 Game,0x00a653d0,33645,CGameEffect::IsSync,ported,crates/core/src/game/effects/animation.rs,,
 Game,0x00a65490,33646,CGameEffect::WriteToSave,replaced,crates/core/src/game/effects/age.rs,yes,An effect's save record is written from EffectData by the save capture (crates/paragon/src/save/capture.rs effects_of); vanilla's .das is read by DAOLib.
@@ -8770,7 +8770,7 @@ GameModes,0x0068f1f0,13915,GameModeDialog::RegisterHandler_SkipDialogMessage,not
 GameModes,0x0068f280,13916,GameModeDialog::RegisterMessageHandlers,not-needed,,yes,"GameModeDialog::RegisterMessageHandlers: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 GameModes,0x0068f2a0,13917,GameModeDialog::RegisterClass,not-needed,,yes,"GameModeDialog::RegisterClass: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 GameModes,0x0068f420,13920,GameModeDialog::ResetConversationState,ported,crates/core/src/conversation/dialogue_mode.rs,yes,
-GameModes,0x0068f470,13921,GameModeDialog::AbortConversation,ported,crates/core/src/conversation/tests.rs,yes,
+GameModes,0x0068f470,13921,GameModeDialog::AbortConversation,ported,crates/core/src/conversation/walk.rs,yes,
 GameModes,0x0068f640,13922,GameModeDialog::EndConversation,ported,crates/core/src/conversation/contract_tests.rs,,
 GameModes,0x0068f6b0,13923,GameModeDialog::DeactivateHostiles,ported,crates/core/src/game_modes/enter_leave.rs,yes,
 GameModes,0x0068f7a0,13924,GameModeDialog::ReactivateHostiles,ported,crates/core/src/game_modes/enter_leave.rs,yes,
@@ -8795,7 +8795,7 @@ GameModes,0x00691f40,13961,GameModeCutscene::MarkFinished,ported,crates/core/src
 GameModes,0x00691ff0,13962,GameModeCutscene::SetSubtitle,ported,crates/core/src/conversation/cutscene/actions.rs,yes,
 GameModes,0x006920b0,13963,GameModeCutscene::ClearSubtitle,ported,crates/core/src/conversation/cutscene/actions.rs,yes,
 GameModes,0x00692150,13964,GameModeCutsceneData::Create,replaced,crates/core/src/gui.rs,yes,"mode data plumbing and per-frame update: Bevy systems and resources replace it (cutscene.rs advance, dialogue.rs systems)"
-GameModes,0x00692200,13965,GameModeDialog::ShouldUpdateLod,not-needed,crates/core/src/conversation/tests.rs,yes,"GameModeDialog::ShouldUpdateLod: Whether the dialog mode updates animation level of detail: a performance schedule, not a rule."
+GameModes,0x00692200,13965,GameModeDialog::ShouldUpdateLod,not-needed,crates/core/src/gui/game_mode.rs,yes,"GameModeDialog::ShouldUpdateLod: Whether the dialog mode updates animation level of detail: a performance schedule, not a rule."
 GameModes,0x00692230,13966,GameModeData::`scalar deleting destructor',not-needed,,yes,GameModeData::`scalar deleting destructor': Scalar-deleting destructor.
 GameModes,0x00692250,13967,GameModeCutscene::~GameModeCutscene,not-needed,,yes,"GameModeCutscene::~GameModeCutscene: Object lifetime or class-registry plumbing (constructor, destructor, copy, class info, message registration): Rust ownership and Bevy's components, systems and messages replace it."
 GameModes,0x006922d0,13968,GameModeCutscene::IsFinished,ported,crates/core/src/conversation/cutscene/cutscene_mode.rs,yes,
@@ -8821,7 +8821,7 @@ GameModes,0x006942e0,14023,GameMode::SetLodBandEdges,not-needed,crates/core/src/
 GameModes,0x00694340,14024,GameMode::ResetTimeInModes,not-needed,,yes,ResetTimeInModes: per-mode wall-time telemetry
 GameModes,0x00694390,14025,GameMode::SendTimeInModesTelemetry,not-needed,crates/core/src/app/client_exo_app.rs,,"GameMode::SendTimeInModesTelemetry: Telemetry or debug-only (online features, screenshot, debug labels, teleport cheat): not part of the game's rules."
 GameModes,0x006945a0,14026,GameMode::Leave,not-needed,crates/core/src/game_modes/screens.rs,yes,GameMode::Leave: adds the mode time to telemetry and clears the GameMode token; no rule
-GameModes,0x00694640,14027,GameMode::Update,replaced,crates/core/src/conversation/tests.rs,,"GameMode::Update: Updates the LOD manager, the ambient dialog manager and the module when the mode can acquire; the Bevy schedule runs them (scripting.rs, conversation/)."
+GameModes,0x00694640,14027,GameMode::Update,replaced,crates/core/src/frame.rs,,"GameMode::Update: Updates the LOD manager, the ambient dialog manager and the module when the mode can acquire; the Bevy schedule runs them (scripting.rs, conversation/)."
 GameModes,0x006946e0,14028,GameMode::OnPausedChanged,ported,crates/core/src/gui/tutorials.rs,yes,
 GameModes,0x00694730,14029,GameMode::UpdateInputContext,ported,crates/core/src/input/contexts.rs,,
 GameModes,0x00694800,14030,GameMode::UpdateCursorShape,ported,crates/core/src/input/cursor.rs,yes,
@@ -9024,7 +9024,7 @@ GameModes,0x00710b60,16292,GameModeExplore::GetHostileTargetOfCreatureId,ported,
 GameModes,0x00710b90,16293,GameModeExplore::MarkAimedArea,ported,crates/core/src/game/combat/perception.rs,,
 GameModes,0x00710f80,16294,GameModeExplore::UpdateAim,ported,crates/core/src/gui/explore_targeting.rs,,
 GameModes,0x007113f0,16295,GameModeExplore::EndTargeting,ported,crates/core/src/gui/explore_actions.rs,,
-GameModes,0x00711480,16296,GameModeExplore::Leave,ported,crates/core/src/conversation/tests.rs,,
+GameModes,0x00711480,16296,GameModeExplore::Leave,ported,crates/core/src/gui/tutorials.rs,,
 GameModes,0x00711680,16297,GameModeExplore::UseAbility,ported,crates/core/src/gui/explore_actions.rs,,
 GameModes,0x007116c0,16298,GameModeExplore::HandleMessage_PerformAbilityOnTargetUnderCursorMessage,ported,crates/core/src/gui/explore_targeting.rs,,
 GameModes,0x00711940,16299,GameModeExplore::HandleMessage_PerformAbilityOnPlayerMessage,ported,crates/core/src/gui/explore_targeting.rs,,
@@ -15697,7 +15697,7 @@ Rendering,0x0079e6a0,19698,CCVisualEffectPool::CCVisualEffectPool,not-needed,,ye
 Rendering,0x0079e730,19699,CCVisualEffectPool::NewEffect,not-needed,,yes,CCVisualEffectPool::NewEffect: object pool of effect instances; Bevy spawns and despawns effect entities
 Rendering,0x0079e790,19700,VfxManager::VfxManager,not-needed,,yes,the singleton's constructor: Paragon's effects are ECS entities and the library a resource
 Rendering,0x0079e820,19701,VfxManager::Get,not-needed,crates/core/src/world.rs,,the singleton's accessor
-Rendering,0x0079e8a0,19702,VfxManager::CreateEffect,ported,crates/core/src/game/effects/tests.rs,yes,
+Rendering,0x0079e8a0,19702,VfxManager::CreateEffect,ported,crates/core/src/rendering/visual_effect/ending.rs,yes,
 Rendering,0x0079eaa0,19703,VfxManager::HandleAnimationEvent,replaced,,yes,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
 Rendering,0x0079eae0,19704,VfxManager::Remove,not-needed,crates/core/src/rendering/visual_effect/ending.rs,,drops a handle from the manager's list
 Rendering,0x0079eb00,19705,VfxManager::DispatchAnimationEvents,replaced,crates/core/src/rendering/visual_effect/clip.rs,yes,render/vfx/playing.rs: the effect's own clip step fires its events; no manager dispatch
@@ -15727,7 +15727,7 @@ Rendering,0x007e9b80,21150,CCVisualEffect::AIUpdate,replaced,crates/core/src/ren
 Rendering,0x007e9c10,21151,CCVisualEffect::UnloadModel,replaced,,yes,Bevy despawns the effect's model entities
 Rendering,0x007e9c40,21152,VfxObject::SetScale,ported,crates/paragon/src/render/vfx/start.rs,,
 Rendering,0x007e9c70,21153,VfxObject::SetTint,replaced,crates/core/src/rendering/visual_effect/placement.rs,,VfxObject::SetTint: an effect's tint reaches its materials in render/vfx.rs when it is spawned; the cache of loaded effect templates is Bevy's asset handles
-Rendering,0x007e9ca0,21154,CCVisualEffect::GetRowPriority,ported,crates/core/src/game/effects/tests.rs,yes,
+Rendering,0x007e9ca0,21154,CCVisualEffect::GetRowPriority,ported,crates/core/src/game/effects/visuals.rs,yes,
 Rendering,0x007e9ce0,21155,CCVisualEffect::GetImpactSoundName,replaced,,yes,audio/effect_sounds.rs: the row's SoundImpact column is read there
 Rendering,0x007e9d00,21156,CCVisualEffect::GetImpactSoundVolume,replaced,crates/paragon/src/audio/effect_sounds.rs,yes,"audio/effect_sounds.rs: the row's SoundImpact column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
 Rendering,0x007e9d20,21157,CCVisualEffect::GetImpactSoundPitch,replaced,,yes,"audio/effect_sounds.rs: the row's SoundImpact column is read there (volume and pitch are 0 in every row but one and are not read, DAOLib AUDIO.md Q9)"
@@ -16527,7 +16527,7 @@ Resources,0x00479960,3233,Gff4::BlockRef::GetStringById,replaced,,yes,"Gff4::Blo
 Resources,0x004799e0,3234,Gff4::BlockRef::SetStringById,replaced,,yes,"Gff4::BlockRef::SetStringById: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 Resources,0x00479a90,3237,Gff4::Block::ReadUint32Checked,replaced,crates/core/src/game_modes/chargen/gui_char_gen.rs,yes,"Gff4::Block::ReadUint32Checked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
 Resources,0x00479ab0,3238,Gff4::Block::ReadByteChecked,replaced,crates/daolib-sys/src/lib.rs,yes,"Gff4::Block::ReadByteChecked: GFF4 block/field reader or writer; DAOLib core's Gff4 (src/dao/core/Gff4.cpp, Gff4Walk.cpp) reads the format, through the shim."
-Resources,0x0047c8e0,3278,Gff4::BlockRef::GetRawDword,ported,crates/core/src/game/store/tests.rs,yes,
+Resources,0x0047c8e0,3278,Gff4::BlockRef::GetRawDword,ported,crates/formats/src/save/fields.rs,yes,
 Resources,0x0047c940,3279,Gff4::BlockRef::GetListElementByte,ported,crates/daolib-sys/src/lib.rs,yes,
 Resources,0x00484600,3419,AddInRecord::~AddInRecord,not-needed,,yes,"AddInRecord::~AddInRecord: Online store, entitlements, downloadable-content manager, telemetry or profile upload; online and network are not needed (installed add-ins are read by core)."
 Resources,0x004847a0,3420,XMLParser2::XMLAttributes::~XMLAttributes,replaced,,yes,XMLParser2::XMLAttributes::~XMLAttributes: XML parsing (Expat wrapper): core's XML reading (add-in manifests) and Rust's XML crates replace it.
@@ -16839,7 +16839,7 @@ Resources,0x004e3620,5357,ECFileAccess::JPGFileAccess::ReadExifBlock,not-needed,
 Resources,0x004e3670,5358,ECFileAccess::JPGFileAccess::ReadExif,not-needed,,,ECFileAccess::JPGFileAccess::ReadExif: JPEG screenshot with EXIF game info; Paragon's screenshots are PNG frames of Bevy.
 Resources,0x004e3700,5359,ECFileAccess::JPGFileAccess::JPGFileAccess,not-needed,,,"ECFileAccess::JPGFileAccess::JPGFileAccess: Screenshot file metadata (PNG/JPEG text chunks, EXIF) for the save and screenshot features; not needed."
 Resources,0x004e4220,5365,Resources::Release`adjustor{4}',replaced,,yes,"Resources::Release`adjustor{4}': Resource manager, RIM tree or file access: DAOLib core's Install/Erf/ArchiveCache readers (daolib_sys::Index) replace it."
-Resources,0x004e4300,5369,Gff4::StructReader::ReadDword,replaced,crates/core/src/conversation/tests.rs,,Gff4::StructReader::ReadDword: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
+Resources,0x004e4300,5369,Gff4::StructReader::ReadDword,replaced,crates/core/src/gui/views.rs,,Gff4::StructReader::ReadDword: DAOLib's core reads GFF4 files (daolib_shim); the exe's struct and list readers are its reading side.
 Resources,0x004e4430,5373,Gff4::StructReader::ReadDwordById,replaced,,,Gff4::StructReader::ReadDwordById: GFF reader or resource wrapper; core Gff3 and Gff4 readers (daolib-sys) replace it.
 Resources,0x004e45d0,5378,TlkFile::TlkFile,replaced,,,"TlkFile::TlkFile: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
 Resources,0x004e46e0,5381,TlkFile::Create,replaced,,,"TlkFile::Create: talk table loading and lookup in the engine's load order: core install::TalkTables and Strings (DAOLib dev/FILES.md, TalkTables.cpp), through daolib-sys strings."
@@ -17496,9 +17496,9 @@ Save,0x006cbd70,15157,SaveLoadProxy::RegisterHandler_LoadExternalSaveMessage,not
 Save,0x006cbdf0,15158,SaveLoadProxy::RegisterHandler_SaveKeyFrameMessage,not-needed,,,"SaveLoadProxy and SaveFileInfo class plumbing (class info, constructor, destructors, copy, clone, handler registration; Paragon's equivalent is ui/saves.rs: SaveJob, message and refresh over the gui tree's saves state): SmartData class machinery (attribute members, vtables, message-handler registration, copy and clone): Rust structs and Bevy messages replace it."
 Save,0x006cbf10,15161,SaveLoadProxy::ChooseHero,ported,crates/core/src/gui/screens.rs,,
 Save,0x006cc040,15162,SaveLoadProxy::ReadMetaTimePlayed,ported,crates/core/src/gui/panels/datetime.rs,yes,
-Save,0x006cc130,15164,SaveLoadProxy::ReadMetaAreaName,ported,crates/daolib-sys/tests/save.rs,yes,
-Save,0x006cc1d0,15165,SaveLoadProxy::ReadMetaSaveName,ported,crates/daolib-sys/tests/save.rs,yes,
-Save,0x006cc270,15166,SaveLoadProxy::ReadMetaStoryText,ported,crates/daolib-sys/tests/save.rs,yes,
+Save,0x006cc130,15164,SaveLoadProxy::ReadMetaAreaName,ported,crates/paragon/src/ui/saves.rs,yes,
+Save,0x006cc1d0,15165,SaveLoadProxy::ReadMetaSaveName,ported,crates/paragon/src/ui/saves.rs,yes,
+Save,0x006cc270,15166,SaveLoadProxy::ReadMetaStoryText,ported,crates/paragon/src/ui/saves.rs,yes,
 Save,0x006cc300,15167,SaveLoadProxy::ReadMetaClass,ported,crates/core/src/gui/views.rs,yes,
 Save,0x006cc8c0,15171,SaveLoadProxy::FindResumePath,ported,crates/core/src/save/ask.rs,,
 Save,0x006cca00,15172,SaveFileInfo::SaveFileInfo,replaced,,,"SaveFileInfo::SaveFileInfo: the save list's record (Slot, SaveType, Name, ...); SaveEntry (core panels/saves.rs) replaces it."
@@ -17607,12 +17607,12 @@ Scripting,0x0064b480,12766,ScriptBackend::ForScript_SetAILevel,ported,crates/cor
 Scripting,0x0064b9a0,12777,ScriptBackend::ForScript_GetGroupHostility,ported,crates/core/src/game/combat/perception.rs,,
 Scripting,0x0064bb40,12781,ScriptBackend::ForScript_IsObjectHostile,ported,crates/core/src/game/combat/melee_ring.rs,,
 Scripting,0x0064c060,12789,ScriptBackend::ForScript_SetGroupHostility,ported,crates/core/src/game/combat/perception.rs,,
-Scripting,0x0064dd40,12839,CVirtualMachineCommands::Register,not-needed,crates/core/src/scripting/commands/contract_tests.rs,,Writes a handler into the command table slot; Paragon dispatches commands by id in a match.
+Scripting,0x0064dd40,12839,CVirtualMachineCommands::Register,not-needed,crates/core/src/scripting/commands/gui/levelling.rs,,Writes a handler into the command table slot; Paragon dispatches commands by id in a match.
 Scripting,0x0064dd60,12840,CVirtualMachineCommands::ExecuteCommand,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0064dd90,12841,CScriptLocation::CScriptLocation_copy,replaced,,,CScriptLocation copy constructor: Clone on Location
 Scripting,0x0064ddd0,12842,CVirtualMachineCommands::GetGameDefinedStructureName,not-needed,,,Debugger/error text naming an engine-structure type; Paragon has no script debugger.
 Scripting,0x0064df50,12846,ScriptCommand::PRINTINTEGER,not-needed,crates/core/src/scripting/commands/machine/printing.rs,,ScriptCommand::PrintInteger: pops the value and bPrepend and writes nothing; a debug print the exe itself discards.
-Scripting,0x0064dfa0,12847,ScriptCommand::PRINTFLOAT,not-needed,crates/core/src/scripting/commands/contract_tests.rs,,ScriptCommand::PrintFloat: pops its four arguments and writes nothing; a debug print the exe itself discards.
+Scripting,0x0064dfa0,12847,ScriptCommand::PRINTFLOAT,not-needed,crates/core/src/scripting/commands/machine/printing.rs,,ScriptCommand::PrintFloat: pops its four arguments and writes nothing; a debug print the exe itself discards.
 Scripting,0x0064e0f0,12848,ScriptCommand::PRINTSTRING,not-needed,crates/core/src/scripting/commands/machine/printing.rs,,ScriptCommand::PrintString: pops its two arguments and writes nothing; a debug print the exe itself discards.
 Scripting,0x0064e1a0,12849,ScriptCommand::PRINTOBJECT,not-needed,crates/core/src/scripting/commands/machine/printing.rs,,ScriptCommand::PrintObject: pops the object and bPrepend without looking it up and writes nothing; a debug print.
 Scripting,0x0064e1f0,12850,ScriptCommand::PRINTVECTOR,not-needed,crates/core/src/scripting/commands/machine/printing.rs,,ScriptCommand::PrintVector: pops the vector and bPrepend and writes nothing; a debug print.
@@ -17639,12 +17639,12 @@ Scripting,0x0064ee90,12870,ScriptCommand::LOG,ported,crates/core/src/scripting/s
 Scripting,0x0064ef00,12871,ScriptCommand::POW,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0064efa0,12872,ScriptCommand::SQRT,ported,crates/core/src/scripting/strings.rs,,
 Scripting,0x0064f010,12873,ScriptCommand::ISVECTOREMPTY,ported,crates/core/src/scripting/strings.rs,,
-Scripting,0x0064f0a0,12874,ScriptCommand::VECTOR,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0064f0a0,12874,ScriptCommand::VECTOR,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x0064f120,12875,ScriptCommand::GETVECTORMAGNITUDE,ported,crates/core/src/scripting/strings.rs,,
 Scripting,0x0064f1b0,12876,ScriptCommand::GETVECTORNORMALIZE,ported,crates/core/src/scripting/strings.rs,,
 Scripting,0x0064f260,12877,ScriptCommand::ANGLETOVECTOR,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0064f310,12878,ScriptCommand::VECTORTOANGLE,ported,crates/core/src/scripting/strings.rs,,
-Scripting,0x0064f3a0,12879,ScriptCommand::INTTOFLOAT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0064f3a0,12879,ScriptCommand::INTTOFLOAT,ported,crates/core/src/scripting/commands/machine/conversions.rs,,
 Scripting,0x0064f3f0,12880,ScriptCommand::FLOATTOINT,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0064f440,12881,ScriptCommand::INTTOSTRING,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0064f510,12882,ScriptCommand::StringToInt,ported,crates/core/src/scripting/strings.rs,,
@@ -17672,11 +17672,11 @@ Scripting,0x00650990,12909,ScriptCommand::GETEVENTOBJECT,ported,crates/core/src/
 Scripting,0x00650a10,12910,ScriptCommand::SETEVENTOBJECT,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00650ab0,12911,ScriptCommand::GETEVENTSTRING,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00650bc0,12912,ScriptCommand::SETEVENTSTRING,ported,crates/core/src/scripting/commands/machine/events.rs,,
-Scripting,0x00650f90,12920,ScriptCommand::GETAREAFROMLOCATION,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00650f90,12920,ScriptCommand::GETAREAFROMLOCATION,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x00651000,12921,ScriptCommand::SETLOCATIONAREA,ported,crates/core/src/scripting/commands/world/locations.rs,,
-Scripting,0x00651090,12922,ScriptCommand::ISCOMMANDPLAYERISSUED,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00651090,12922,ScriptCommand::ISCOMMANDPLAYERISSUED,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x006510f0,12923,ScriptCommand::CLEARAMBIENTDIALOGS,ported,crates/core/src/conversation/ambient.rs,,
-Scripting,0x00651150,12924,ScriptCommand::PopEquipSlotAndWeaponSet,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00651150,12924,ScriptCommand::PopEquipSlotAndWeaponSet,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
 Scripting,0x00651190,12925,ScriptCommand::STOPSOUND,ported,crates/core/src/gui/sound.rs,,
 Scripting,0x00651240,12926,ScriptCommand::PLAYCUTSCENE,ported,crates/core/src/gui/script_commands.rs,,
 Scripting,0x00651270,12927,ScriptCommand::GetEffectValue,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
@@ -17691,8 +17691,8 @@ Scripting,0x006517b0,12935,EffectMatcher::IdIs,ported,crates/core/src/game/effec
 Scripting,0x006517d0,12936,EffectMatcher::CreatorIs,ported,crates/core/src/game/effects/manager.rs,,
 Scripting,0x006517f0,12937,EffectMatcher::AbilityIs,ported,crates/core/src/game/cast/use_ability.rs,,
 Scripting,0x00651810,12938,EffectMatcher::TypeIs,ported,crates/core/src/game/effects/manager.rs,,
-Scripting,0x00651830,12939,EffectMatcher::IgnoreDeathIs,ported,crates/core/src/game/effects/tests.rs,,
-Scripting,0x00651850,12940,EffectMatcher::AbilityIsInjury,ported,crates/core/src/game/effects/tests.rs,,
+Scripting,0x00651830,12939,EffectMatcher::IgnoreDeathIs,ported,crates/core/src/scripting/commands/effects/applying.rs,,
+Scripting,0x00651850,12940,EffectMatcher::AbilityIsInjury,ported,crates/core/src/scripting/commands/effects/applying.rs,,
 Scripting,0x00651880,12941,ScriptCommand::FB_SETEFFECTRESOURCE,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x006519b0,12942,ScriptCommand::FB_SETEFFECTENABLED,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x00651ab0,12944,ScriptCommand::GETPLATFORM,ported,crates/core/src/scripting/commands/gui/system.rs,,
@@ -17726,30 +17726,30 @@ Scripting,0x00653d20,12984,ScriptCommand::DELAYFUNCTION,not-needed,crates/core/s
 Scripting,0x00653de0,12985,ScriptCommand::EXECUTESCRIPT,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x00653ef0,12986,ScriptCommand::GETM2DASTRING,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00654150,12987,ScriptCommand::GETM2DARESOURCE,ported,crates/core/src/scripting/commands/world/table_cells.rs,,
-Scripting,0x006543b0,12988,ScriptCommand::GETM2DAROWIDFROMROWINDEX,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006543b0,12988,ScriptCommand::GETM2DAROWIDFROMROWINDEX,ported,crates/core/src/scripting/commands/world/tables.rs,,
 Scripting,0x006544f0,12989,ScriptCommand::GETM2DAINT,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00654700,12990,ScriptCommand::GETHASHEDM2DAINT,ported,crates/core/src/game/swing.rs,,
 Scripting,0x006547c0,12991,ScriptCommand::GETM2DAFLOAT,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x006549d0,12992,ScriptCommand::GETM2DAROWS,ported,crates/core/src/scripting/commands/world/tables.rs,,
 Scripting,0x00654ae0,12993,ScriptCommand::GETM2DACOLUMNS,ported,crates/core/src/scripting/commands/world/table_cells.rs,,
-Scripting,0x00654b50,12994,ScriptCommand::GETTLKTABLESTRING,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00654b50,12994,ScriptCommand::GETTLKTABLESTRING,ported,crates/core/src/scripting/commands/world/table_cells.rs,,
 Scripting,0x00654cb0,12995,ScriptCommand::GETGAMEDIFFICULTY,ported,crates/core/src/scripting/commands/world/game_state.rs,,
 Scripting,0x00654ce0,12996,ScriptCommand::GETGRAPHICSDETAILLEVEL,ported,crates/core/src/gui.rs,,
 Scripting,0x00654d10,12997,ScriptCommand::DEBUGSPAWNDEBUGGER,not-needed,crates/core/src/gui/script_commands.rs,,ScriptCommand::DEBUG_SpawnDebugger: sets the VM debugger request only for a toolset run.
-Scripting,0x00654d40,12998,ScriptCommand::GETCURRENTSCRIPTNAME,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x00654d70,12999,ScriptCommand::GETCURRENTSCRIPTRESOURCE,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00654d40,12998,ScriptCommand::GETCURRENTSCRIPTNAME,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
+Scripting,0x00654d70,12999,ScriptCommand::GETCURRENTSCRIPTRESOURCE,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
 Scripting,0x00654e40,13000,ScriptCommand::ADDITEMSUBITEM,not-needed,crates/core/src/game/items/tests.rs,,ScriptCommand::ADDITEMSUBITEM: Rune-adding command outside script.ldf; no shipped .ncs calls it (Paragon's rune slots are set by the item functions)
 Scripting,0x00654f30,13001,ScriptCommand::REMOVEITEMSUBITEM,not-needed,crates/core/src/game/items/tests.rs,,ScriptCommand::REMOVEITEMSUBITEM: Rune-removing command outside script.ldf; no shipped .ncs calls it
 Scripting,0x00655000,13002,ScriptCommand::GetAreaOrAttackTarget,ported,crates/core/src/game/combat.rs,,
-Scripting,0x00655090,13003,ScriptCommand::GETFACING,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x00655170,13004,ScriptBackend::SetFacing,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x006551d0,13005,ScriptCommand::SETFACING,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00655090,13003,ScriptCommand::GETFACING,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
+Scripting,0x00655170,13004,ScriptBackend::SetFacing,ported,crates/core/src/game/combat.rs,,
+Scripting,0x006551d0,13005,ScriptCommand::SETFACING,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x00655290,13006,ScriptCommand::GETORIENTATION,ported,crates/core/src/scripting/commands/world/position.rs,,
 Scripting,0x00655340,13007,ScriptCommand::SETORIENTATION,ported,crates/core/src/scripting/commands/world/position.rs,,
-Scripting,0x00655400,13008,ScriptCommand::GETPOSITION,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00655400,13008,ScriptCommand::GETPOSITION,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x006554b0,13009,ScriptCommand::SETPOSITION,ported,crates/core/src/animation/sync_align.rs,,
 Scripting,0x006556b0,13010,ScriptCommand::SETFACINGPOSITION,ported,crates/core/src/scripting/commands/world/position.rs,,
-Scripting,0x00655790,13011,ScriptCommand::SETFACINGOBJECT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00655790,13011,ScriptCommand::SETFACINGOBJECT,ported,crates/core/src/scripting/commands/world/position.rs,,
 Scripting,0x00655910,13012,ScriptCommand::GETANGLEBETWEENOBJECTS,ported,crates/core/src/scripting/commands/world/position.rs,,
 Scripting,0x00655a50,13013,ScriptCommand::GETDISTANCEBETWEENOBJECTS,ported,crates/core/src/scripting/commands/world/nearest.rs,,
 Scripting,0x00655b70,13014,ScriptCommand::GETDISTANCEBETWEENLOCATIONS,ported,crates/core/src/scripting/strings.rs,,
@@ -17767,43 +17767,43 @@ Scripting,0x00656bc0,13028,ScriptCommand::GETLOCALLOCATION,ported,crates/core/sr
 Scripting,0x00656d60,13029,ScriptCommand::SETLOCALLOCATION,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00656ef0,13030,ScriptCommand::GETLOCALPLAYER,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00657070,13031,ScriptCommand::SETLOCALPLAYER,ported,crates/core/src/scripting/commands.rs,,
-Scripting,0x006571f0,13032,ScriptCommand::GETLOCALEVENT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006571f0,13032,ScriptCommand::GETLOCALEVENT,ported,crates/core/src/scripting/commands/machine/local_variables.rs,,
 Scripting,0x00657380,13033,ScriptCommand::SETLOCALEVENT,ported,crates/core/src/scripting/commands/machine/local_variables.rs,,
-Scripting,0x00657500,13034,ScriptCommand::GETLOCALCOMMAND,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00657500,13034,ScriptCommand::GETLOCALCOMMAND,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x00657670,13035,ScriptCommand::GETLOCALEFFECT,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x00657800,13036,ScriptCommand::SETLOCALEFFECT,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
-Scripting,0x00657980,13037,ScriptCommand::GETLOCALRESOURCE,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00657980,13037,ScriptCommand::GETLOCALRESOURCE,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00657b40,13038,ScriptCommand::SETLOCALRESOURCE,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00657cc0,13039,ScriptCommand::GETSTRINGLENGTH,ported,crates/core/src/scripting/commands/machine/conversions.rs,,
 Scripting,0x00657d80,13040,ScriptCommand::ISSTRINGEMPTY,ported,crates/core/src/scripting/commands/world/game_state.rs,,
 Scripting,0x00657e40,13041,ScriptCommand::SIGNALEVENT,ported,crates/core/src/scripting/events.rs,,
 Scripting,0x00657f30,13042,ScriptCommand::DELAYEVENT,ported,crates/core/src/scripting/events.rs,,
-Scripting,0x006580d0,13043,ScriptCommand::EVENT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006580d0,13043,ScriptCommand::EVENT,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x006581b0,13044,ScriptCommand::ISEVENTVALID,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00658210,13045,ScriptCommand::GETCURRENTEVENT,ported,crates/core/src/scripting/events.rs,,
 Scripting,0x006582a0,13046,ScriptCommand::GETEVENTCREATOR,ported,crates/core/src/scripting/events.rs,,
 Scripting,0x00658310,13047,ScriptCommand::SETEVENTCREATOR,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00658390,13048,ScriptCommand::GETEVENTTYPE,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x006583f0,13049,ScriptCommand::SETEVENTTYPE,ported,crates/core/src/scripting/commands/machine/events.rs,,
-Scripting,0x00658470,13050,ScriptCommand::GETEVENTLOCATION,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00658470,13050,ScriptCommand::GETEVENTLOCATION,ported,crates/core/src/game/combat/ability.rs,,
 Scripting,0x006585f0,13051,ScriptCommand::SETEVENTLOCATION,ported,crates/core/src/game/traps.rs,,
 Scripting,0x006586d0,13052,ScriptCommand::HANDLEEVENT,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x006588e0,13053,ScriptCommand::HANDLEEVENT_STRING,ported,crates/core/src/scripting/commands.rs,,
-Scripting,0x00658aa0,13054,ScriptCommand::SETEVENTSCRIPT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x00658cc0,13056,ScriptCommand::ENABLEEVENT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x00658db0,13057,ScriptCommand::REGISTEREVENTLISTENER,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x00658f20,13059,ScriptCommand::UNREGISTEREVENTLISTENER,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00658aa0,13054,ScriptCommand::SETEVENTSCRIPT,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
+Scripting,0x00658cc0,13056,ScriptCommand::ENABLEEVENT,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
+Scripting,0x00658db0,13057,ScriptCommand::REGISTEREVENTLISTENER,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
+Scripting,0x00658f20,13059,ScriptCommand::UNREGISTEREVENTLISTENER,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
 Scripting,0x00659030,13061,ScriptCommand::GETEVENTTARGET,ported,crates/core/src/scripting/commands/machine/events.rs,,
-Scripting,0x00659090,13062,ScriptCommand::GETEVENTRESOURCE,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x006591d0,13063,ScriptCommand::SETEVENTRESOURCE,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00659090,13062,ScriptCommand::GETEVENTRESOURCE,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
+Scripting,0x006591d0,13063,ScriptCommand::SETEVENTRESOURCE,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
 Scripting,0x00659300,13064,ScriptCommand::PLAYOVERLAYANIMATION,ported,crates/core/src/game/performing.rs,,
 Scripting,0x006593c0,13065,ScriptCommand::ISOBJECTVALID,ported,crates/core/src/scripting/commands/machine/object_identity.rs,,
 Scripting,0x00659470,13066,ScriptCommand::GETOBJECTTYPE,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x006594e0,13067,ScriptCommand::GETRESREF,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x006596a0,13068,ScriptCommand::GETTAG,ported,crates/core/src/scripting/commands/machine/object_identity.rs,,
-Scripting,0x006597e0,13069,ScriptCommand::GETOBJECTBYTAG,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006597e0,13069,ScriptCommand::GETOBJECTBYTAG,ported,crates/core/src/scripting/commands/machine/object_identity.rs,,
 Scripting,0x006598d0,13070,ScriptCommand::CREATEPOOL,ported,crates/core/src/scripting/commands/gui/creatures.rs,,
-Scripting,0x006599e0,13071,ScriptCommand::DESTROYOBJECT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006599e0,13071,ScriptCommand::DESTROYOBJECT,ported,crates/core/src/scripting/commands/world/creation.rs,,
 Scripting,0x00659a50,13072,ScriptCommand::ISDESTROYABLE,ported,crates/core/src/scripting/commands/world/creation.rs,,
 Scripting,0x00659ab0,13073,ScriptCommand::SETDESTROYABLE,ported,crates/core/src/scripting/commands/world/creation.rs,,
 Scripting,0x00659b10,13074,ScriptCommand::ISPLOT,ported,crates/core/src/scripting/commands/world/object_states.rs,,
@@ -17811,7 +17811,7 @@ Scripting,0x00659b70,13075,ScriptCommand::SETPLOT,ported,crates/core/src/scripti
 Scripting,0x00659be0,13076,ScriptCommand::ISIMMORTAL,ported,crates/core/src/world/creature/immortal.rs,,
 Scripting,0x00659c50,13077,ScriptCommand::SETIMMORTAL,ported,crates/core/src/scripting/commands/world/object_states.rs,,
 Scripting,0x00659cc0,13078,ScriptCommand::ISCONJURING,ported,crates/core/src/game/combat.rs,,
-Scripting,0x00659d30,13079,ScriptCommand::SetAttackOrAimLoopDuration,ported,crates/core/src/game/combat/attack/combat_data.rs,,
+Scripting,0x00659d30,13079,ScriptCommand::SetAttackOrAimLoopDuration,ported,crates/core/src/game/combat/attack/swing.rs,,
 Scripting,0x00659de0,13080,ScriptCommand::GETAILEVEL,ported,crates/core/src/scripting/commands/machine/events.rs,,
 Scripting,0x00659e40,13081,ScriptCommand::SETAILEVEL,ported,crates/core/src/ai/ai_level.rs,,
 Scripting,0x00659ee0,13082,ScriptCommand::UPDATETHREATTABLE,ported,crates/core/src/game/combat/tests.rs,,
@@ -17841,12 +17841,12 @@ Scripting,0x0065ab50,13105,ScriptCommand::STOREGETMARKUP_STOREGETMARKDOWN,ported
 Scripting,0x0065abc0,13106,ScriptCommand::STORESETMARKDOWN,ported,crates/core/src/game/store.rs,,
 Scripting,0x0065ac40,13107,ScriptCommand::OPENITEMUPGRADEGUI,ported,crates/core/src/gui.rs,,
 Scripting,0x0065ace0,13108,ScriptCommand::LOCATION,ported,crates/core/src/game/commands.rs,,
-Scripting,0x0065ae20,13109,ScriptCommand::ISLOCATIONVALID,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0065ae20,13109,ScriptCommand::ISLOCATIONVALID,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x0065af40,13110,ScriptCommand::ISLOCATIONSAFE,ported,crates/core/src/ai/pathfinding/contract_tests.rs,,
 Scripting,0x0065b0d0,13111,ScriptCommand::GETSAFELOCATION,ported,crates/core/src/ai/pathfinding/contract_tests.rs,,
 Scripting,0x0065b2a0,13112,ScriptCommand::GETLOCATION,ported,crates/core/src/game/commands.rs,,
 Scripting,0x0065b3b0,13113,ScriptCommand::SETLOCATION,ported,crates/core/src/game/commands/script_commands.rs,,
-Scripting,0x0065b4d0,13114,ScriptCommand::GETPOSITIONFROMLOCATION,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0065b4d0,13114,ScriptCommand::GETPOSITIONFROMLOCATION,ported,crates/core/src/scripting/commands/creature_commands/locations.rs,,
 Scripting,0x0065b580,13115,ScriptCommand::SETLOCATIONPOSITION,ported,crates/core/src/scripting/commands/world/locations.rs,,
 Scripting,0x0065b630,13116,ScriptCommand::GETFACINGFROMLOCATION,ported,crates/core/src/game/commands.rs,,
 Scripting,0x0065b6f0,13117,ScriptCommand::SETLOCATIONFACING,ported,crates/core/src/scripting/commands/world/locations.rs,,
@@ -17864,19 +17864,19 @@ Scripting,0x0065bcd0,13128,ScriptCommand::GETTEAMID,ported,crates/core/src/scrip
 Scripting,0x0065bd40,13129,ScriptCommand::SOUNDOBJECTPLAY,ported,crates/core/src/gui/sound.rs,,
 Scripting,0x0065bd90,13130,ScriptCommand::SOUNDOBJECTSTOP,ported,crates/core/src/gui/sound.rs,,
 Scripting,0x0065bde0,13131,ScriptCommand::CLEARALLCOMMANDS,ported,crates/core/src/game/commands/queue.rs,,
-Scripting,0x0065be80,13132,ScriptCommand::GETPREVIOUSCOMMAND,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0065bef0,13133,ScriptCommand::GETCURRENTCOMMAND,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0065be80,13132,ScriptCommand::GETPREVIOUSCOMMAND,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0065bef0,13133,ScriptCommand::GETCURRENTCOMMAND,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x0065bf50,13134,ScriptCommand::CLEARCURRENTCOMMAND,ported,crates/core/src/game/commands/queue.rs,,
-Scripting,0x0065bfa0,13135,ScriptCommand::GETCOMMANDBYINDEX,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0065c040,13136,ScriptCommand::REMOVECOMMANDBYINDEX,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0065c0b0,13137,ScriptCommand::SETCOMMANDRESULT,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0065bfa0,13135,ScriptCommand::GETCOMMANDBYINDEX,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0065c040,13136,ScriptCommand::REMOVECOMMANDBYINDEX,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0065c0b0,13137,ScriptCommand::SETCOMMANDRESULT,ported,crates/core/src/game/commands/queue.rs,,
 Scripting,0x0065c110,13138,ScriptCommand::INTERACTWITHOBJECT,ported,crates/core/src/game/carry_out/step/interact.rs,,
 Scripting,0x0065c270,13139,ScriptCommand::GetEffectProperty,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x0065c360,13140,ScriptCommand::SetEffectProperty,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x0065c460,13141,ScriptCommand::EFFECT,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
-Scripting,0x0065c580,13142,ScriptCommand::SETINDIVIDUALIMPACTAOEEVENT,ported,crates/core/src/game/effects/tests.rs,,
-Scripting,0x0065c830,13145,ScriptCommand::APPLYEFFECTATLOCATION,ported,crates/core/src/scripting/commands/contract_tests.rs,,
-Scripting,0x0065ca20,13146,ScriptCommand::APPLYEFFECTONOBJECT,ported,crates/core/src/game/combat/attack/combat_data.rs,,
+Scripting,0x0065c580,13142,ScriptCommand::SETINDIVIDUALIMPACTAOEEVENT,ported,crates/core/src/scripting/commands/effects/projectiles.rs,,
+Scripting,0x0065c830,13145,ScriptCommand::APPLYEFFECTATLOCATION,ported,crates/core/src/scripting/commands/effects/applying.rs,,
+Scripting,0x0065ca20,13146,ScriptCommand::APPLYEFFECTONOBJECT,ported,crates/core/src/game/effects/death.rs,,
 Scripting,0x0065cba0,13147,ScriptCommand::GETITEMPOSSESSEDBY,ported,crates/core/src/game/items/tests.rs,,
 Scripting,0x0065ccc0,13148,ScriptCommand::SWITCHWEAPONSET,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x0065cd20,13149,ScriptCommand::GETACTIVEWEAPONSET,ported,crates/core/src/scripting/commands/world/object_states.rs,,
@@ -17887,7 +17887,7 @@ Scripting,0x0065d070,13153,ScriptCommand::MUSIC_SETINTENSITY,ported,crates/core/
 Scripting,0x0065d0c0,13154,ScriptCommand::ACTIVATE_SOUND_BY_TAG,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x0065d1b0,13155,ScriptCommand::SET_MUSIC_VOLUME_STATE_BY_TAG,ported,crates/core/src/gui/sound.rs,,
 Scripting,0x0065d290,13156,ScriptCommand::GETEFFECTVALID,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
-Scripting,0x0065d300,13157,ScriptCommand::EFFECTVISUALEFFECT,ported,crates/core/src/game/effects/tests.rs,,
+Scripting,0x0065d300,13157,ScriptCommand::EFFECTVISUALEFFECT,ported,crates/core/src/scripting/commands/effects/applying.rs,,
 Scripting,0x0065d4a0,13158,ScriptCommand::ADDITEMVFX,ported,crates/core/src/game/effects/property_vfx.rs,,
 Scripting,0x0065d5d0,13159,ScriptCommand::GETCREATUREGORELEVEL,ported,crates/core/src/gui.rs,,
 Scripting,0x0065d650,13160,ScriptCommand::SETCREATUREGORELEVEL,ported,crates/core/src/scripting/commands/world/creature_values.rs,,
@@ -17902,21 +17902,21 @@ Scripting,0x0065dc00,13168,ScriptCommand::DIALOGISAMBIENT,ported,crates/core/src
 Scripting,0x0065dc30,13169,ScriptCommand::BEGINSLIDESHOW,ported,crates/core/src/gui.rs,,
 Scripting,0x0065dd60,13170,ScriptCommand::SETCOMBATSTATE,ported,crates/core/src/game/combat/combat_state.rs,,
 Scripting,0x0065ddd0,13171,ScriptCommand::GETCOMBATSTATE,ported,crates/core/src/gui/floaty.rs,,
-Scripting,0x0065de40,13172,ScriptCommand::SETATTACKRESULT,ported,crates/core/src/game/combat/attack/combat_data.rs,,
+Scripting,0x0065de40,13172,ScriptCommand::SETATTACKRESULT,ported,crates/core/src/scripting/commands/combat/attacks.rs,,
 Scripting,0x0065e050,13173,ScriptCommand::SETABILITYRESULT,ported,crates/core/src/game/combat/tests.rs,,
-Scripting,0x0065e180,13174,ScriptCommand::RETRIEVEATTACKIMPACTDAMAGEEFFECT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0065e180,13174,ScriptCommand::RETRIEVEATTACKIMPACTDAMAGEEFFECT,ported,crates/core/src/scripting/commands/combat/attacks.rs,,
 Scripting,0x0065e230,13175,ScriptCommand::GETITEMATTACKRATING,ported,crates/core/src/game/items/tests.rs,,
 Scripting,0x0065e2c0,13176,ScriptCommand::GETBASEITEMTYPE,ported,crates/core/src/game/items/tests.rs,,
 Scripting,0x0065e330,13177,ScriptCommand::SETITEMABILITYID,ported,crates/core/src/game/items.rs,,
 Scripting,0x0065e3a0,13178,ScriptCommand::SPAWNBODYBAG,ported,crates/core/src/game/combat/tests.rs,,
-Scripting,0x0065e420,13179,ScriptCommand::ENABLEWEAPONTRAIL,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0065e420,13179,ScriptCommand::ENABLEWEAPONTRAIL,ported,crates/core/src/scripting/commands/gui/creatures.rs,,
 Scripting,0x0065e490,13180,ScriptCommand::GETGAMEMODE,ported,crates/core/src/game_modes/game_mode_controller.rs,,
 Scripting,0x0065e4e0,13181,ScriptCommand::SETGAMEMODE,ported,crates/core/src/scripting/commands/gui/screens.rs,,
 Scripting,0x0065e520,13182,ScriptCommand::GETAUTOPAUSECOMBATSTATUS,ported,crates/core/src/scripting/commands/gui/system.rs,,
 Scripting,0x0065e560,13183,ScriptCommand::ADDTOPARTY,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x0065e5c0,13184,ScriptCommand::REMOVEFROMPARTY,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x0065e610,13185,ScriptCommand::GETPARTYSIZE,not-needed,crates/core/src/scripting/commands/world/party_members.rs,,ScriptCommand::GETPARTYSIZE: Pops an object and answers the party's size; no shipped .ncs calls command 398 (scripts use GetPartyList)
-Scripting,0x0065e670,13186,ScriptCommand::GETFOLLOWERSTATE,ported,crates/core/src/game/party/script_commands.rs,,
+Scripting,0x0065e670,13186,ScriptCommand::GETFOLLOWERSTATE,ported,crates/core/src/scripting/commands/world/party_members.rs,,
 Scripting,0x0065e6e0,13187,ScriptCommand::SETFOLLOWERSTATE,ported,crates/core/src/game/party/membership.rs,,
 Scripting,0x0065e9e0,13188,ScriptCommand::GETFOLLOWERSUBSTATE,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x0065ea50,13189,ScriptCommand::SETFOLLOWERSUBSTATE,ported,crates/core/src/scripting/commands/party/followers.rs,,
@@ -17928,7 +17928,7 @@ Scripting,0x0065ecb0,13194,ScriptCommand::PLAYMOVIE,ported,crates/core/src/gui/t
 Scripting,0x0065ed90,13195,ScriptCommand::SETMAPPINSTATE,ported,crates/core/src/scripting/commands/gui/maps.rs,,
 Scripting,0x0065ee00,13196,ScriptCommand::GETMAPPINSTATE,ported,crates/core/src/scripting/commands/gui/maps.rs,,
 Scripting,0x0065ee60,13197,ScriptCommand::SETPLACEABLESTATE,ported,crates/core/src/scripting/commands/world/placeable_fields.rs,,
-Scripting,0x0065eec0,13198,ScriptCommand::SETPLACEABLEACTIONRESULT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0065eec0,13198,ScriptCommand::SETPLACEABLEACTIONRESULT,ported,crates/core/src/scripting/commands/world/placeable_fields.rs,,
 Scripting,0x0065ef60,13199,ScriptCommand::GETPLACEABLEACTION,ported,crates/core/src/scripting/commands/world/placeable_fields.rs,,
 Scripting,0x0065efc0,13200,ScriptCommand::GETPLACEABLEBASETYPE,ported,crates/core/src/game/approach.rs,,
 Scripting,0x0065f020,13201,ScriptCommand::GETPLACEABLEAUTOREMOVEKEY,ported,crates/core/src/world/objects/script_commands.rs,,
@@ -17950,7 +17950,7 @@ Scripting,0x0065fa40,13216,ScriptCommand::OPENINVENTORY,ported,crates/core/src/g
 Scripting,0x0065fb90,13217,ScriptCommand::SetPartyPlotFlag,ported,crates/core/src/scripting/commands/world/plot_flags.rs,,
 Scripting,0x0065fd30,13218,ScriptCommand::GETPLOTRESREF,ported,crates/core/src/scripting/commands/world/plot_flags.rs,,
 Scripting,0x0065fe60,13219,ScriptCommand::GETPLOTGUID,ported,crates/core/src/scripting/commands/world/plots.rs,,
-Scripting,0x0065ffb0,13220,ScriptCommand::GETPLOTFLAGNAME,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0065ffb0,13220,ScriptCommand::GETPLOTFLAGNAME,ported,crates/core/src/scripting/commands/world/plot_flags.rs,,
 Scripting,0x00660100,13221,ScriptCommand::GETPLOTREWARDID,ported,crates/core/src/scripting/commands/world/plots.rs,,
 Scripting,0x00660200,13222,ScriptCommand::GetPartyPlotFlag,ported,crates/core/src/scripting/commands/world/plot_flags.rs,,
 Scripting,0x00660390,13223,ScriptCommand::GETPLOTNAME,ported,crates/core/src/scripting/commands/world/plot_flags.rs,,
@@ -17958,24 +17958,24 @@ Scripting,0x006604d0,13224,ScriptCommand::GETCURRENTEFFECT,ported,crates/core/sr
 Scripting,0x00660580,13225,ScriptCommand::SETISCURRENTEFFECTVALID,ported,crates/core/src/game/effects/life.rs,,
 Scripting,0x00660650,13226,ScriptCommand::SetEffectEngineValue,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x006608f0,13227,ScriptCommand::GETARRAYSIZE,ported,crates/core/src/scripting/commands/machine/events.rs,,
-Scripting,0x00660a20,13228,ScriptCommand::ISHERO,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00660a20,13228,ScriptCommand::ISHERO,ported,crates/core/src/scripting/commands/world/party_members.rs,,
 Scripting,0x00660aa0,13229,ScriptCommand::GETHERO,ported,crates/core/src/scripting/commands/world/party_members.rs,,
 Scripting,0x00660ae0,13230,ScriptCommand::GETCONTROLLED,ported,crates/core/src/scripting/commands/party/control.rs,,
 Scripting,0x00660b20,13231,ScriptCommand::AUTOSAVE,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x00660be0,13232,ScriptCommand::SAVEGAMEPOSTCAMPAIGN,not-needed,crates/core/src/gui.rs,,ScriptCommand::SaveGamePostCampaign: the handler pops nothing and writes nothing observed.
 Scripting,0x00660c90,13233,ScriptCommand::ISCONTROLLED,ported,crates/core/src/scripting/commands/world/groups.rs,,
-Scripting,0x00660cf0,13234,ScriptCommand::ISFOLLOWER,ported,crates/core/src/game/party/script_commands.rs,,
+Scripting,0x00660cf0,13234,ScriptCommand::ISFOLLOWER,ported,crates/core/src/scripting/commands/world/party_members.rs,,
 Scripting,0x00660d60,13235,ScriptCommand::SHOWDEATHSCREEN,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x00660dc0,13236,ScriptCommand::SETDEATHHINT,ported,crates/core/src/gui/script_commands.rs,,
 Scripting,0x00660ee0,13237,ScriptCommand::SETLOADHINT,ported,crates/core/src/gui/script_commands.rs,,
-Scripting,0x00660ff0,13238,ScriptCommand::SETCONTROLLABLE,ported,crates/core/src/game/party/script_commands.rs,,
-Scripting,0x00661050,13239,ScriptCommand::SETPRIMARYCONTROLLED,ported,crates/core/src/game/party/script_commands.rs,,
+Scripting,0x00660ff0,13238,ScriptCommand::SETCONTROLLABLE,ported,crates/core/src/game/party/selection.rs,,
+Scripting,0x00661050,13239,ScriptCommand::SETPRIMARYCONTROLLED,ported,crates/core/src/scripting/commands/party/control.rs,,
 Scripting,0x006610d0,13240,ScriptCommand::ADJUSTFOLLOWERAPPROVAL,ported,crates/core/src/game/party/contract_tests.rs,,
 Scripting,0x00661190,13241,ScriptCommand::GETFOLLOWERAPPROVAL,ported,crates/core/src/game/party/approval.rs,,
-Scripting,0x006611f0,13242,ScriptCommand::SETFOLLOWERAPPROVALENABLED,ported,crates/core/src/game/party/script_commands.rs,,
-Scripting,0x00661250,13243,ScriptCommand::SETFOLLOWERAPPROVALDESCRIPTION,ported,crates/core/src/game/party/script_commands.rs,,
+Scripting,0x006611f0,13242,ScriptCommand::SETFOLLOWERAPPROVALENABLED,ported,crates/core/src/scripting/commands/party/followers.rs,,
+Scripting,0x00661250,13243,ScriptCommand::SETFOLLOWERAPPROVALDESCRIPTION,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x00661320,13244,ScriptCommand::SETPARTYLEADER,ported,crates/core/src/game/party/membership.rs,,
-Scripting,0x00661370,13245,ScriptCommand::ADDNONPARTYFOLLOWER,ported,crates/core/src/game/party/script_commands.rs,,
+Scripting,0x00661370,13245,ScriptCommand::ADDNONPARTYFOLLOWER,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x006613e0,13246,ScriptCommand::REMOVENONPARTYFOLLOWER,ported,crates/core/src/scripting/commands/party/followers.rs,,
 Scripting,0x00661430,13247,ScriptCommand::GETPACKAGE,ported,crates/core/src/scripting/commands/world/object_states.rs,,
 Scripting,0x00661490,13248,ScriptCommand::GETPACKAGEAI,ported,crates/core/src/scripting/commands/world/object_states.rs,,
@@ -18016,13 +18016,13 @@ Scripting,0x00663b80,13282,ScriptCommand::SHOWSPECUNLOCKEDNOTIFICATION,ported,cr
 Scripting,0x00663bd0,13283,ScriptCommand::SHOWAREAUNLOCKEDNOTIFICATION,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x00663cd0,13284,ScriptCommand::SETGAMECOMPLETIONPERCENTAGE,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x00663d30,13285,ScriptCommand::HIGHLIGHTGUIELEMENT,ported,crates/core/src/gui/tests.rs,,
-Scripting,0x00663da0,13286,ScriptCommand::SETSTORYPLOT,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00663da0,13286,ScriptCommand::SETSTORYPLOT,ported,crates/core/src/scripting/commands/gui/journal.rs,,
 Scripting,0x00663e90,13287,ScriptCommand::SETPLOTGIVER,ported,crates/core/src/scripting/commands/world/plots.rs,,
 Scripting,0x00663f00,13288,ScriptCommand::CLOSEQUESTGROUP,ported,crates/core/src/scripting/commands/gui/journal.rs,,
 Scripting,0x00663fe0,13289,ScriptCommand::REMOVEQUEST,ported,crates/core/src/scripting/commands/gui/journal.rs,,
 Scripting,0x006640b0,13290,ScriptCommand::GETPLOTSUMMARY,ported,crates/core/src/scripting/commands/world/plots.rs,,
 Scripting,0x00664350,13291,ScriptCommand::SETSOUNDSET,ported,crates/core/src/scripting/commands/gui/creatures.rs,,
-Scripting,0x00664440,13292,ScriptCommand::SETLOCNAME,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x00664440,13292,ScriptCommand::SETLOCNAME,ported,crates/core/src/scripting/commands/gui/maps.rs,,
 Scripting,0x00664520,13293,ScriptCommand::SETCREATURERANK,ported,crates/core/src/scripting/commands/world/object_states.rs,,
 Scripting,0x006645a0,13294,ScriptCommand::GETCANDIEPERMANENTLY,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x00664640,13295,ScriptCommand::GETCOMBATANTTYPE,ported,crates/core/src/scripting/commands/world/object_states.rs,,
@@ -18091,7 +18091,7 @@ Scripting,0x00666cb0,13357,ScriptCommand::OPENJOURNALPRCTAB,not-needed,crates/co
 Scripting,0x00666da0,13358,ScriptCommand::LOGSTORYEVENT,ported,crates/core/src/gui.rs,,
 Scripting,0x00666f10,13361,CVirtualMachineCommands::DescribeGameDefinedStructure,not-needed,,,Builds the script debugger's text for an engine structure; Paragon has no script debugger.
 Scripting,0x00668820,13362,ScriptCommand::PRINTTOLOG,ported,crates/core/src/scripting/commands/machine/printing.rs,,
-Scripting,0x006688a0,13363,ScriptCommand::LOGTRACE,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x006688a0,13363,ScriptCommand::LOGTRACE,ported,crates/core/src/scripting/commands/world/game_state.rs,,
 Scripting,0x00668a20,13364,ScriptCommand::GetObjectProperty,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x00668db0,13365,ScriptCommand::CHECKLINEOFSIGHTOBJECT,ported,crates/core/src/scripting/commands/world/search.rs,,
 Scripting,0x00668f30,13366,ScriptCommand::TOSTRING,ported,crates/core/src/scripting/strings.rs,,
@@ -18136,7 +18136,7 @@ Scripting,0x0066b3c0,13404,ScriptCommand::ApplyOrRemoveEffectModifyProperty,port
 Scripting,0x0066b690,13405,ScriptCommand::SETQUICKSLOT,ported,crates/core/src/gui/quickbar.rs,,
 Scripting,0x0066b800,13406,ScriptCommand::GETQUICKSLOT,ported,crates/core/src/gui/quickbar.rs,,
 Scripting,0x0066b8a0,13407,ScriptCommand::GETCANLEVELUP,ported,crates/core/src/scripting/commands/gui/levelling.rs,,
-Scripting,0x0066b900,13408,ScriptCommand::SETAUTOLEVELUP,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0066b900,13408,ScriptCommand::SETAUTOLEVELUP,ported,crates/core/src/scripting/commands/gui/levelling.rs,,
 Scripting,0x0066b980,13409,ScriptCommand::GETAUTOLEVELUP,ported,crates/core/src/scripting/commands/gui/levelling.rs,,
 Scripting,0x0066ba00,13410,ScriptCommand::SETNAME,ported,crates/core/src/scripting/commands/world/identity.rs,,
 Scripting,0x0066bb30,13411,ScriptCommand::GETCREATURERANK,ported,crates/core/src/scripting/commands/world/object_states.rs,,
@@ -18162,14 +18162,14 @@ Scripting,0x0066cf60,13434,ScriptBackend::GetCreatureProperty,ported,crates/core
 Scripting,0x0066d0a0,13435,ScriptCommand::GETCREATUREATTRIBUTE,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x0066d0e0,13436,ScriptCommand::GETCREATUREPROPERTY,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x0066d120,13437,ScriptCommand::GETCREATUREPROPERTYTYPE,ported,crates/core/src/scripting/commands/world/creature_values.rs,,
-Scripting,0x0066d1c0,13438,ScriptCommand::GETCOMMANDQUEUESIZE,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066d1c0,13438,ScriptCommand::GETCOMMANDQUEUESIZE,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x0066d230,13439,ScriptCommand::LOADCUTSCENE,ported,crates/core/src/conversation/cutscene/cutscene_mode.rs,,
 Scripting,0x0066d580,13440,ScriptCommand::GETNUMTACTICS,ported,crates/core/src/ai/tactics/contract_tests.rs,,
 Scripting,0x0066d600,13441,ScriptCommand::SETNUMTACTICS,ported,crates/core/src/gui.rs,,
 Scripting,0x0066d6d0,13442,ScriptCommand::GETPRCENABLED,cited,crates/core/src/scripting/commands/gui/system.rs,,
 Scripting,0x0066d930,13443,ScriptCommand::ISPRCAVAILABLE,ported,crates/core/src/gui/tests.rs,,
 Scripting,0x0066da90,13445,ScriptCommand::INTRIGGER,ported,crates/core/src/scripting/commands/world/search.rs,,
-Scripting,0x0066db20,13446,ScriptCommand::GETSINGLENEARESTOBJECTBYTAG,ported,crates/core/src/scripting/commands/contract_tests.rs,,
+Scripting,0x0066db20,13446,ScriptCommand::GETSINGLENEARESTOBJECTBYTAG,ported,crates/core/src/scripting/commands/world/search.rs,,
 Scripting,0x0066dc90,13447,ScriptCommand::SETWORLDMAPLOCATIONSTATUS,ported,crates/core/src/scripting/commands/gui/world_map.rs,,
 Scripting,0x0066dd20,13448,ScriptCommand::VectorFrontOrNull<?>,replaced,,yes,ScriptCommand::VectorFrontOrNull: a std::vector accessor template; Rust slices replace it.
 Scripting,0x0066dd80,13450,ScriptCommand::ISMODALABILITYACTIVE,ported,crates/core/src/game/abilities/contract_tests.rs,,
@@ -18178,33 +18178,33 @@ Scripting,0x0066dfb0,13453,CVirtualMachineCommands::DestroyGameDefinedStructure,
 Scripting,0x0066e040,13454,ScriptCommand::IsPerceivingOrInAOE,ported,crates/core/src/scripting/commands/combat/perception.rs,,
 Scripting,0x0066e0e0,13455,ScriptCommand::ADDCOMMAND,ported,crates/core/src/game/commands/contract_tests.rs,,
 Scripting,0x0066e1f0,13456,ScriptCommand::COMMANDSTARTCONVERSATION,ported,crates/core/src/game/carry_out.rs,,
-Scripting,0x0066e3f0,13459,ScriptCommand::SETLOCALCOMMAND,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066e3f0,13459,ScriptCommand::SETLOCALCOMMAND,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x0066e570,13460,ScriptCommand::GETTEAM,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0066e710,13461,ScriptCommand::COMMANDATTACK,ported,crates/core/src/game/commands.rs,,
 Scripting,0x0066e860,13462,ScriptCommand::COMMANDDEATHBLOW,ported,crates/core/src/game/commands/script_commands.rs,,
 Scripting,0x0066e9d0,13463,ScriptCommand::COMMANDTURN,ported,crates/core/src/game/carry_out.rs,,
-Scripting,0x0066eb20,13464,ScriptCommand::REMOVECOMMAND,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066eba0,13465,ScriptCommand::GETCOMMANDTYPE,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066ec10,13466,ScriptCommand::GETCOMMANDPRIORITY,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066eb20,13464,ScriptCommand::REMOVECOMMAND,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0066eba0,13465,ScriptCommand::GETCOMMANDTYPE,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0066ec10,13466,ScriptCommand::GETCOMMANDPRIORITY,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x0066ec70,13467,ScriptCommand::GETCOMMANDINT,ported,crates/core/src/game/commands.rs,,
-Scripting,0x0066ed10,13468,ScriptCommand::SETCOMMANDINT,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066ed10,13468,ScriptCommand::SETCOMMANDINT,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x0066edb0,13469,ScriptCommand::GETCOMMANDFLOAT,ported,crates/core/src/game/commands.rs,,
 Scripting,0x0066ee60,13470,ScriptCommand::SETCOMMANDFLOAT,ported,crates/core/src/game/commands.rs,,
-Scripting,0x0066ef20,13471,ScriptCommand::GETCOMMANDOBJECT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066efc0,13472,ScriptCommand::SETCOMMANDOBJECT,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066ef20,13471,ScriptCommand::GETCOMMANDOBJECT,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
+Scripting,0x0066efc0,13472,ScriptCommand::SETCOMMANDOBJECT,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x0066f080,13473,ScriptCommand::COMMANDMOVETOLOCATION,ported,crates/core/src/game/commands.rs,,
-Scripting,0x0066f260,13474,ScriptCommand::COMMANDMOVETOOBJECT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066f430,13475,ScriptCommand::COMMANDMOVEAWAYFROMOBJECT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066f5c0,13476,ScriptCommand::COMMANDFLY,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066f770,13477,ScriptCommand::COMMANDUSEOBJECT,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066f8b0,13478,ScriptCommand::CommandEquipOrUnequipItem,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066fa20,13479,ScriptCommand::COMMANDSWITCHWEAPONSET,ported,crates/core/src/game/commands/tests.rs,,
-Scripting,0x0066fb30,13480,ScriptCommand::CommandSheatheOrUnsheatheWeapons,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066f260,13474,ScriptCommand::COMMANDMOVETOOBJECT,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066f430,13475,ScriptCommand::COMMANDMOVEAWAYFROMOBJECT,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066f5c0,13476,ScriptCommand::COMMANDFLY,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066f770,13477,ScriptCommand::COMMANDUSEOBJECT,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066f8b0,13478,ScriptCommand::CommandEquipOrUnequipItem,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066fa20,13479,ScriptCommand::COMMANDSWITCHWEAPONSET,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
+Scripting,0x0066fb30,13480,ScriptCommand::CommandSheatheOrUnsheatheWeapons,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
 Scripting,0x0066fc20,13481,ScriptCommand::COMMANDPLAYANIMATION,ported,crates/core/src/game/commands.rs,,
 Scripting,0x0066fdb0,13482,ScriptCommand::COMMANDWAIT,ported,crates/core/src/game/carry_out.rs,,
-Scripting,0x0066fef0,13483,ScriptCommand::COMMANDJUMPTOOBJECT,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0066fef0,13483,ScriptCommand::COMMANDJUMPTOOBJECT,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
 Scripting,0x00670010,13484,ScriptCommand::COMMANDJUMPTOLOCATION,ported,crates/core/src/game/carry_out.rs,,
-Scripting,0x006701b0,13485,ScriptCommand::COMMANDUSEABILITY,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x006701b0,13485,ScriptCommand::COMMANDUSEABILITY,ported,crates/core/src/scripting/commands/creature_commands/constructors.rs,,
 Scripting,0x006703c0,13486,ScriptCommand::COMMANDDOFUNCTION,not-needed,,,"ScriptCommand::COMMANDDOFUNCTION: NWN-style DoFunction command, in no script.ldf and called by none of the shipped .ncs"
 Scripting,0x006704d0,13487,ScriptCommand::COMMANDDOEVENT,not-needed,,,"ScriptCommand::COMMANDDOEVENT: NWN-style DoEvent command, in no script.ldf and called by none of the shipped .ncs"
 Scripting,0x006705f0,13488,AIMaster::AppendCommaText,not-needed,,yes,Appends to the server VM's debug text field; not game behaviour.
@@ -18228,15 +18228,15 @@ Scripting,0x00673280,13512,ScriptCommand::COMMANDMOVETOMULTILOCATIONS,ported,cra
 Scripting,0x006734b0,13513,ScriptCommand::GETABILITIESDUETOAOES,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x00673630,13514,ScriptCommand::CREATEITEMONOBJECT,ported,crates/core/src/game/items/inventory.rs,,
 Scripting,0x00673940,13515,ScriptCommand::REMOVEEFFECTSBYPARAMETERS,ported,crates/core/src/scripting/commands/effects/applying.rs,,
-Scripting,0x00673ab0,13516,ScriptCommand::REMOVEALLEFFECTS,ported,crates/core/src/game/effects/tests.rs,,
+Scripting,0x00673ab0,13516,ScriptCommand::REMOVEALLEFFECTS,ported,crates/core/src/scripting/commands/effects/applying.rs,,
 Scripting,0x00673be0,13517,ScriptCommand::GETITEMVFXS,ported,crates/core/src/game/items/tests.rs,,
-Scripting,0x00673d70,13518,ScriptCommand::GetEffectsOrHasEffects,ported,crates/core/src/game/effects/tests.rs,,
-Scripting,0x00673fb0,13519,ScriptCommand::GETEFFECTSBYCREATOR,ported,crates/core/src/game/effects/tests.rs,,
+Scripting,0x00673d70,13518,ScriptCommand::GetEffectsOrHasEffects,ported,crates/core/src/scripting/commands/effects/applying.rs,,
+Scripting,0x00673fb0,13519,ScriptCommand::GETEFFECTSBYCREATOR,ported,crates/core/src/scripting/commands/effects/applying.rs,,
 Scripting,0x006741e0,13520,ScriptBackend::MakeEffectFilter,replaced,crates/core/src/game/effects/manager.rs,,"ScriptBackend::MakeEffectFilter: a matcher list of one entry (function, parameter, expected byte); an EffectFilter with one require or exclude (effects/manager.rs)."
 Scripting,0x00674260,13521,ScriptCommand::GETITEMPROPERTIES,ported,crates/core/src/game/items/item_props.rs,,
 Scripting,0x006743a0,13522,ScriptCommand::GETCONDITIONEDABILITIES,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x00674590,13524,ScriptCommand::REMOVEEFFECT,ported,crates/core/src/game/effects/contract_tests.rs,,
-Scripting,0x00674690,13525,ScriptCommand::REMOVEEFFECTSBYCREATOR,ported,crates/core/src/game/effects/tests.rs,,
+Scripting,0x00674690,13525,ScriptCommand::REMOVEEFFECTSBYCREATOR,ported,crates/core/src/scripting/commands/effects/applying.rs,,
 Scripting,0x006747f0,13526,ScriptCommand::REMOVEITEMVFX,ported,crates/core/src/game/effects/property_vfx.rs,,
 Scripting,0x006748e0,13527,ScriptCommand::REMOVEALLITEMVFXS,ported,crates/core/src/game/effects/property_vfx.rs,,
 Scripting,0x00674af0,13530,CVirtualMachineCommands::CopyGameDefinedStructure,ported,crates/core/src/game/effects/script_commands.rs,,
@@ -18260,7 +18260,7 @@ Scripting,0x0069ca90,14270,CScriptEvent::`scalar deleting destructor',not-needed
 Scripting,0x0069cb10,14272,CScriptEvent::CScriptEvent_copy,replaced,crates/core/src/scripting/commands.rs,,CScriptEvent copy constructor: Clone on EventData
 Scripting,0x0069cca0,14275,CScriptEvent::DefineSaveStruct,replaced,,,"CScriptEvent::DefineSaveStruct: the event's save struct; A save's record schema (template, field list, registration): DAOLib's save reader and writer hold the schema (daolib-sys save), and saving stays JSON."
 Scripting,0x0069cdc0,14276,CScriptEvent::ReadFromSave,replaced,crates/core/src/world/state/ai_master.rs,,CScriptEvent::ReadFromSave: an event read back from a save; DAOLib's save reader gives the events (World::queue_restored takes them).
-Scripting,0x0069cf90,14277,ScriptBackend::ForScript_SetEventResource,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x0069cf90,14277,ScriptBackend::ForScript_SetEventResource,ported,crates/core/src/scripting/commands/creature_commands/events.rs,,
 Scripting,0x0069d050,14278,CScriptEvent::GrowEffectList,replaced,,,CScriptEvent::GrowEffectList: grows the effect pointer list with zeros; EventData.effects is a Vec of the effects themselves.
 Scripting,0x0069d120,14279,CScriptEvent::SetEffect,replaced,,,CScriptEvent::SetEffect: grows the list to the index and stores the pointer; EventData.effects (a Vec) holds the effect.
 Scripting,0x0069d340,14284,ScriptBackend::ForScript_GetPlayTime,ported,crates/core/src/gui.rs,,
@@ -18466,12 +18466,12 @@ Scripting,0x00702fb0,16009,ScriptBackend::ForScript_GetLocalObject,ported,crates
 Scripting,0x00702fe0,16010,ScriptBackend::ForScript_GetLocalLocation,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x007030a0,16011,ScriptBackend::ForScript_GetLocalPlayer,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x007030c0,16012,ScriptBackend::ForScript_GetLocalEvent,ported,crates/core/src/scripting/commands/machine/local_variables.rs,,
-Scripting,0x00703170,16013,ScriptBackend::ForScript_GetLocalCommand,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00703170,16013,ScriptBackend::ForScript_GetLocalCommand,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x00703210,16014,ScriptBackend::ForScript_GetLocalEffect,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x007032c0,16015,ScriptBackend::ForScript_GetLocalItemProperty,not-needed,,,ForScript_GetLocalItemProperty: command 93 has a null handler and aborts the script
 Scripting,0x00703370,16016,ScriptBackend::ForScript_GetLocalResource,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00703480,16018,ScriptVariableTable::~ScriptVariableTable,not-needed,,yes,"ScriptVariableTable::~ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
-Scripting,0x00703bf0,16027,ScriptVariableTable::FindOrCreateVariable,ported,crates/core/src/game/commands/tests.rs,yes,
+Scripting,0x00703bf0,16027,ScriptVariableTable::FindOrCreateVariable,ported,crates/core/src/gui/console.rs,yes,
 Scripting,0x00703d80,16031,ScriptVariableTable::ScriptVariableTable,not-needed,,yes,"ScriptVariableTable::ScriptVariableTable: Constructor, destructor, copy or table-teardown of an engine structure; Rust's own types (and Bevy's resources) replace it."
 Scripting,0x00703db0,16032,ScriptBackend::ForScript_SetLocalInt,ported,crates/core/src/game/combat/tests.rs,,
 Scripting,0x00703df0,16033,ScriptBackend::ForScript_SetLocalFloat,ported,crates/core/src/scripting/commands/machine/local_variables.rs,,
@@ -18480,7 +18480,7 @@ Scripting,0x00703e70,16035,ScriptBackend::ForScript_SetLocalObject,ported,crates
 Scripting,0x00703eb0,16036,ScriptBackend::ForScript_SetLocalLocation,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00703f50,16037,ScriptBackend::ForScript_SetLocalPlayer,ported,crates/core/src/scripting/commands/world/variables.rs,,
 Scripting,0x00703f80,16038,ScriptBackend::ForScript_SetLocalEvent,ported,crates/core/src/scripting/commands/machine/local_variables.rs,,
-Scripting,0x00704020,16039,ScriptBackend::ForScript_SetLocalCommand,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00704020,16039,ScriptBackend::ForScript_SetLocalCommand,ported,crates/core/src/scripting/commands/creature_commands/command_queue.rs,,
 Scripting,0x007040c0,16040,ScriptBackend::ForScript_SetLocalEffect,ported,crates/core/src/scripting/commands/effects/effect_values.rs,,
 Scripting,0x00704160,16041,ScriptBackend::ForScript_SetLocalItemProperty,not-needed,,,ForScript_SetLocalItemProperty: command 94 has a null handler and aborts the script
 Scripting,0x00704200,16042,ScriptBackend::ForScript_SetLocalResource,ported,crates/core/src/scripting/commands/world/variables.rs,,
@@ -18540,7 +18540,7 @@ Scripting,0x007af4e0,19982,PartyTactics::AddPresetId,ported,crates/core/src/ai/t
 Scripting,0x007c0480,20292,ScriptBackend::ForScript_PreloadCharGen,not-needed,crates/core/src/game/items/equipment.rs,,"ScriptBackend::ForScript_PreloadCharGen: not-needed by the sweep-scripting comparison (no Paragon counterpart a player, script or save meets): Loads the chargen rims synchronously (PreloadRims), then blocks until they are loaded (WaitForRims)."
 Scripting,0x007c1ff0,20314,CCSoundObject::Stop,ported,crates/core/src/audio/contract_tests.rs,,
 Scripting,0x007c20f0,20321,CCSoundObject::Play,ported,crates/core/src/audio/contract_tests.rs,,
-Scripting,0x007c3770,20348,ScriptBackend::ForScript_GetAttackImpactDamageEffect,ported,crates/core/src/game/combat/attack/combat_data.rs,,
+Scripting,0x007c3770,20348,ScriptBackend::ForScript_GetAttackImpactDamageEffect,ported,crates/core/src/game/combat/combat_data.rs,,
 Scripting,0x00a2ce80,32481,CVirtualMachineScript::CVirtualMachineScript,not-needed,,yes,CVirtualMachineScript constructor: a zeroed slot
 Scripting,0x00a2cf10,32482,CVirtualMachineScript::ParseHeader,not-needed,,yes,CVirtualMachineScript::ParseHeader: DAOLib checks the NCS header
 Scripting,0x00a2cff0,32483,Stub::ClearFiveDwords,not-needed,,yes,Stub::ClearFiveDwords: zeroes fields
@@ -18549,7 +18549,7 @@ Scripting,0x00a2d090,32486,CVirtualMachineStack::SetCellType,replaced,crates/cor
 Scripting,0x00a2d110,32487,CVirtualMachineStack::AddToInteger,replaced,,yes,CVirtualMachineStack::AddToInteger: Machine::add_to
 Scripting,0x00a2d140,32488,CVirtualMachine::PopReturnAddress,replaced,crates/core/src/scripting/machine.rs,yes,CVirtualMachine::PopBasePointer: Machine's bp and call frames
 Scripting,0x00a2d180,32489,CVirtualMachine::PushReturnAddress,replaced,crates/core/src/scripting/machine.rs,yes,CVirtualMachine::PushBasePointer: Machine's bp and call frames
-Scripting,0x00a2d1b0,32490,CVirtualMachine::GetReturnInteger,ported,crates/core/src/conversation/tests.rs,yes,
+Scripting,0x00a2d1b0,32490,CVirtualMachine::GetReturnInteger,ported,crates/core/src/world/plots/flags.rs,yes,
 Scripting,0x00a2d1e0,32491,CVirtualMachine::StackPeekString,replaced,crates/core/src/scripting/commands/machine/printing.rs,yes,CVirtualMachine::StackPeekString: Machine's Vec<Value> stack
 Scripting,0x00a2d230,32492,CVirtualMachine::RequestDebuggerBreak,not-needed,,,ForScript_DebugSpawnScriptDebugger: only stores a flag for the script debugger
 Scripting,0x00a2d240,32493,CVirtualMachine::SetCommandImplementer,replaced,,,CVirtualMachine::SetCommandImplementer: stores the command table's implementer; the Host trait the machine is run against.
@@ -18565,16 +18565,16 @@ Scripting,0x00a2d4e0,32502,CVirtualMachineStack::CopyValue,replaced,crates/core/
 Scripting,0x00a2d610,32503,CVirtualMachineStack::CopyCellValue,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachineStack::CopyCellValue: copies a cell's value by its type; Value::clone.
 Scripting,0x00a2d650,32504,CVirtualMachine::StackPushInteger,replaced,crates/core/src/game/party/follower_info.rs,,CVirtualMachine::StackPushInteger: Machine's Vec<Value> stack
 Scripting,0x00a2d690,32505,CVirtualMachine::StackPushFloat,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachine::StackPushFloat: Machine's Vec<Value> stack
-Scripting,0x00a2d6d0,32506,CVirtualMachine::StackPushVector,replaced,crates/core/src/game/commands/tests.rs,,CVirtualMachine::StackPushVector: Machine's Vec<Value> stack
+Scripting,0x00a2d6d0,32506,CVirtualMachine::StackPushVector,replaced,crates/core/src/scripting/commands/creature_commands/locations.rs,,CVirtualMachine::StackPushVector: Machine's Vec<Value> stack
 Scripting,0x00a2d730,32507,CVirtualMachine::StackPushString,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachine::StackPushString: Machine's Vec<Value> stack
 Scripting,0x00a2d7c0,32508,CVirtualMachine::StackPushArray,replaced,crates/core/src/scripting/value.rs,,CVirtualMachine::StackPushArray: pushes a copy of the array as a typed cell; Machine::push(Value::Array).
-Scripting,0x00a2d890,32509,CVirtualMachine::StackPushResource,replaced,crates/core/src/game/commands/tests.rs,,CVirtualMachine::StackPushResource: Machine's Vec<Value> stack
-Scripting,0x00a2d920,32510,CVirtualMachine::StackPushEngineStructure,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00a2d890,32509,CVirtualMachine::StackPushResource,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachine::StackPushResource: Machine's Vec<Value> stack
+Scripting,0x00a2d920,32510,CVirtualMachine::StackPushEngineStructure,ported,crates/core/src/game/effects/script_commands.rs,,
 Scripting,0x00a2d980,32511,CVirtualMachine::StackPushObject,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachine::StackPushObject: Machine's Vec<Value> stack
 Scripting,0x00a2d9c0,32512,CVirtualMachine::RunDebugSession,not-needed,,,CVirtualMachine::RunDebugSession: opens a ScriptDebugger session when the VM stops on a breakpoint (a toolset debugger is attached); editor or debug only.
 Scripting,0x00a2db10,32516,ScriptStackValue::ScriptStackValue,not-needed,,,ScriptStackValue::ScriptStackValue: Plain constructor or flag of a record; Rust initializes the struct.
 Scripting,0x00a2db80,32519,ScriptArray::Size,replaced,crates/core/src/scripting/commands/machine/events.rs,,ScriptArray::Size: Vec::len
-Scripting,0x00a2dc10,32520,CVirtualMachine::LoadScript,ported,crates/core/src/game/commands/tests.rs,,
+Scripting,0x00a2dc10,32520,CVirtualMachine::LoadScript,ported,crates/core/src/scripting/commands.rs,,
 Scripting,0x00a2de20,32521,CVirtualMachine::PushScript,ported,crates/core/src/scripting/machine.rs,yes,
 Scripting,0x00a2e3e0,32530,ScriptArray::ScriptArray,not-needed,crates/core/src/game/items/tests.rs,yes,ScriptArray constructor: Value::Array(tag
 Scripting,0x00a2e490,32531,ScriptArray::ScriptArray,not-needed,crates/core/src/game/items/tests.rs,yes,ScriptArray constructor: Value::Array(tag
@@ -18594,7 +18594,7 @@ Scripting,0x00a2f330,32548,CVirtualMachineStack::Clear,not-needed,,yes,CVirtualM
 Scripting,0x00a2f390,32549,CVirtualMachineStack::Truncate,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachineStack::Truncate: clears the cells above a size and sets the size; Vec::truncate in Machine's MOVSP and pops.
 Scripting,0x00a2f3c0,32550,CVirtualMachine::StackPopInteger,replaced,crates/core/src/gui/tests.rs,,CVirtualMachine::StackPopInteger: typed pops that error on a mismatch as the exe's -639
 Scripting,0x00a2f410,32551,CVirtualMachine::StackPopFloat,replaced,crates/core/src/gui/tests.rs,,CVirtualMachine::StackPopFloat: typed pops that error on a mismatch as the exe's -639
-Scripting,0x00a2f460,32552,CVirtualMachine::StackPopVector,replaced,crates/core/src/game/effects/tests.rs,,CVirtualMachine::StackPopVector: typed pops that error on a mismatch as the exe's -639
+Scripting,0x00a2f460,32552,CVirtualMachine::StackPopVector,replaced,crates/core/src/scripting/machine.rs,,CVirtualMachine::StackPopVector: typed pops that error on a mismatch as the exe's -639
 Scripting,0x00a2f4c0,32553,CVirtualMachine::StackPopString,ported,crates/core/src/gui/script_commands.rs,,CVirtualMachine::StackPopString: typed pops that error on a mismatch as the exe's -639
 Scripting,0x00a2f520,32554,CVirtualMachine::StackPopArray,replaced,crates/core/src/scripting/value.rs,,CVirtualMachine::StackPopArray: pops an array cell of type 0x40 to 0x59 or 0x44 as a copy; the typed array pops of Machine.
 Scripting,0x00a2f5f0,32555,CVirtualMachine::StackPopResource,replaced,crates/core/src/game/items.rs,,CVirtualMachine::StackPopResource: typed pops that error on a mismatch as the exe's -639
@@ -18975,14 +18975,14 @@ World,0x005ff740,11048,CCModule::ReleaseResources,replaced,,,"CCModule::ReleaseR
 World,0x005ff850,11051,CCModule::EventHandler,replaced,crates/core/src/scripting/commands.rs,,"CCModule::EventHandler: vm/events.rs dispatch (kind 1 runs the script situation, else the module's scripts)"
 World,0x005ff890,11052,CCModule::GetWaypointIdByTag,ported,crates/core/src/world/module.rs,,
 World,0x005ff8b0,11053,CCModule::ReadFromSave,replaced,crates/paragon/src/save/savegame/world_restore.rs,,"CCModule::ReadFromSave: save/savegame.rs restores the module's entry, variables, hostility, journal, world map and army from the save"
-World,0x005ffd50,11058,CCModule::UnregisterEventListener,replaced,crates/core/src/game/commands/tests.rs,,"CCModule::UnregisterEventListener: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
-World,0x005ffe90,11062,CCModule::IsEventEnabled,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x005ffd50,11058,CCModule::UnregisterEventListener,replaced,crates/core/src/scripting/contract_tests/listeners.rs,,"CCModule::UnregisterEventListener: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
+World,0x005ffe90,11062,CCModule::IsEventEnabled,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 World,0x00600a40,11074,CCModule::ForScript_DoAreaTransition,ported,crates/core/src/game_modes/contract_tests.rs,,
 World,0x00600bd0,11075,CCModule::GetAreaRowByTag,replaced,,yes,"CCModule::GetAreaRowByTag: daolib-sys CampaignArea (resref, tag, list) by tag"
-World,0x00601610,11084,CCModule::SetEventEnabled,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x00601610,11084,CCModule::SetEventEnabled,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 World,0x00601860,11090,CCModule::GetObjectsInAreaByTag,replaced,crates/core/src/scripting/commands/world/search.rs,,"CCModule::GetObjectsInAreaByTag: The module's area list and event-listener tables: core's world holds the module's areas and objects by id (world/area.rs, world/area_index.rs); the area transition replaces the list swap (world/transition.rs)."
 World,0x00601b10,11093,CCModule::InsertVectorElementAt<CCModule::TagIndexEntry>,replaced,,yes,"CCModule::InsertVectorElementAt<CCModule::TagIndexEntry>: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
-World,0x00601d00,11097,CCModule::RegisterEventListener,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x00601d00,11097,CCModule::RegisterEventListener,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 World,0x00601e40,11098,CCModule::LoadModuleIFO,replaced,,yes,"CCModule::LoadModuleIFO: daolib-sys Campaign (entry area and place, script, variables, enabled events) from DAOLib's reader"
 World,0x00602650,11099,CCModule::SetNamedSlot,ported,crates/core/src/game/combat/aoe.rs,yes,
 World,0x00602780,11100,CCModule::PreloadCifResources,replaced,,yes,CCModule::PreloadCifResources: the add-ins' campaign files are read by DAOLib's add-in dump (PARAGON_ADDINS)
@@ -19046,7 +19046,7 @@ World,0x0067b3f0,13598,CCArea::GetRoomByIndex,replaced,,,"CCArea::GetRoomByIndex
 World,0x0067b430,13599,CCArea::GetRoomById,ported,crates/core/src/game/combat/perception.rs,,
 World,0x0067b4b0,13600,CCArea::GetRoomCount,replaced,crates/core/src/world/rooms.rs,yes,CCArea::GetRoomCount: the rooms are core's world/rooms.rs graph (the room count is its length)
 World,0x0067b4d0,13601,CCArea::IsChunkedLayout,ported,crates/paragon/src/movement/ground.rs,yes,
-World,0x0067b4f0,13602,KDCreatureTree::RemoveCreature,cited,crates/core/src/world/area/contract_tests.rs,yes,
+World,0x0067b4f0,13602,KDCreatureTree::RemoveCreature,cited,crates/core/src/world/area/creature_tree.rs,yes,
 World,0x0067b580,13603,KDCreatureList::PartitionAt,ported,crates/core/src/world/area/creature_tree.rs,,
 World,0x0067b6f0,13604,KDCreatureList::SplitAtMiddle,ported,crates/core/src/world/area/creature_tree.rs,,
 World,0x0067b860,13607,CCArea::IsCurrentAreaRoomLevel,ported,crates/core/src/camera.rs,yes,
@@ -19069,7 +19069,7 @@ World,0x0067cad0,13642,CCArea::ResumeAfterCutscene,ported,crates/core/src/world/
 World,0x0067cba0,13643,CCArea::DeleteListedObjects,replaced,,yes,CCArea::DeleteListedObjects: an area's objects are destroyed with it by World::destroy
 World,0x0067cc00,13644,CCArea::GetFirstObjectId,replaced,crates/core/src/conversation/tags.rs,yes,CCArea::GetFirstObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
 World,0x0067cc80,13645,CCArea::GetNextObjectId,replaced,crates/core/src/conversation/tags.rs,yes,CCArea::GetNextObjectId: iteration over an area's object list is Rust's (the cursor at +0x6B0 is not kept)
-World,0x0067cd00,13646,CCArea::FindObjectIndexByX,ported,crates/core/src/conversation/tests.rs,yes,
+World,0x0067cd00,13646,CCArea::FindObjectIndexByX,ported,crates/core/src/world/area_index.rs,yes,
 World,0x0067cdd0,13647,CCArea::FindNearestNamedEntry,ported,crates/core/src/game_modes/staging.rs,yes,
 World,0x0067cfa0,13648,CCArea::IsSegmentClearExceptMover,ported,crates/core/src/ai/pathfinding/placement.rs,,
 World,0x0067d0f0,13649,CCArea::RemoveFromCreatureTree,replaced,,yes,CCArea::RemoveFromCreatureTree: combat/perception.rs rebuilds the creature trees every frame
@@ -19091,7 +19091,7 @@ World,0x0067f5c0,13689,CCArea::SetFocusObject,not-needed,crates/core/src/game_mo
 World,0x0067f5f0,13690,CCArea::DestroyOwnedObjects,replaced,,yes,CCArea::DestroyOwnedObjects: an area's owned objects are destroyed with it by World::destroy
 World,0x0067f660,13691,CCArea::ResortObjectByX,ported,crates/core/src/ai/ai_level.rs,yes,"CCArea::ResortObjectByX: the area keeps its x list (Area::by_x) and carries it to the objects' current x by a stable sort where it is read and once a frame (World::objects_by_x, carry_areas_by_x), since positions are written in many places; for one object's move the order is the exe's, an equal x never passed. A dangling id cannot be met: a destroyed object leaves the lists."
 World,0x0067f9e0,13694,CCArea::RegisterMessageHandlers,not-needed,,yes,CCArea::RegisterMessageHandlers: registers the area's message handlers (the engine's message dispatch is Bevy messages)
-World,0x0067faf0,13698,CCArea::UnregisterEventListener,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x0067faf0,13698,CCArea::UnregisterEventListener,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 World,0x0067fb20,13699,CCArea::DestroyMobileObject,replaced,,yes,CCArea::DestroyMobileObject: World::destroy removes the object from its area
 World,0x0067fb70,13700,CCArea::RemoveFromStaticObjectList,replaced,,yes,CCArea::RemoveFromStaticObjectList: World::destroy and the index filter over the objects (in_index)
 World,0x0067fb90,13701,CCArea::DestroyAllMobileObjects,replaced,,yes,CCArea::DestroyAllMobileObjects: World::destroy of every mobile object on an area's unload
@@ -19106,11 +19106,11 @@ World,0x006823f0,13750,CCArea::AddToStaticObjectList,replaced,,yes,CCArea::AddTo
 World,0x00682420,13751,CCArea::AddToMobileObjectList,ported,crates/core/src/game/combat/aoe.rs,,
 World,0x00682450,13752,CCArea::AddToObjectLists,ported,crates/core/src/ai/ai_level.rs,,
 World,0x006825e0,13754,CCModule::GetLinkAreaMiniMaps,replaced,,yes,CCModule::GetLinkAreaMiniMaps: interface/functions.rs LinkAreaMiniMaps keeps the pairs in interface.minimap_links
-World,0x00682930,13761,CCArea::RegisterEventListener,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x00682930,13761,CCArea::RegisterEventListener,ported,crates/core/src/scripting/commands/creature_commands/events.rs,yes,
 World,0x00682a70,13762,CCArea::ReadAreaFields,cited,crates/core/src/game_modes/staging.rs,yes,
 World,0x00683380,13763,CCArea::ReadPlaceableList,replaced,crates/core/src/world/area.rs,,CCArea::ReadPlaceableList: DAOLib's reader gives the placeables (AreaObject) and world/area.rs places them
 World,0x00683820,13764,CCArea::ReadCreatureList,ported,crates/core/src/world/area_index.rs,,
-World,0x00683c80,13765,CCArea::WriteToSave,ported,crates/core/src/world/area/contract_tests.rs,yes,
+World,0x00683c80,13765,CCArea::WriteToSave,ported,crates/core/src/world/area_index.rs,yes,
 World,0x00684760,13766,CCArea::DestroyContents,replaced,crates/core/src/rendering/frame_effects/areas.rs,yes,CCArea::DestroyContents: an area's unload (world/level.rs unload) frees what the area made
 World,0x00684dd0,13768,CCArea::GetNearestObjectsToLocation,ported,crates/core/src/scripting/commands/world/nearest.rs,,
 World,0x00685100,13769,CCArea::GetDoorsBetweenRooms,ported,crates/core/src/world/rooms.rs,,
@@ -19135,7 +19135,7 @@ World,0x00687410,13793,CCArea::CreatePool,ported,crates/core/src/scripting/comma
 World,0x00687570,13794,CCArea::CreatePoolCreatures,ported,crates/core/src/world/pool.rs,yes,
 World,0x00687830,13795,CCArea::CreateObject,ported,crates/core/src/game/combat/body_bag.rs,yes,
 World,0x00687980,13796,CCArea::AddObjectToTeam,ported,crates/core/src/scripting/commands/world/identity.rs,yes,
-World,0x00687a50,13797,CCArea::RemoveObjectFromTeam,ported,crates/core/src/game/commands/tests.rs,yes,
+World,0x00687a50,13797,CCArea::RemoveObjectFromTeam,ported,crates/core/src/world/area_objects.rs,yes,
 World,0x00687ac0,13798,CCArea::ReadTriggerList,replaced,crates/core/src/world/area.rs,,CCArea::ReadTriggerList: DAOLib's reader gives the triggers (AreaTrigger) and world/area.rs add_trigger makes them
 World,0x00687ec0,13799,CCArea::RoomsConnectedForSight,ported,crates/core/src/frame.rs,,
 World,0x00687f20,13800,NamedHashMap::ClearAndDeleteValues,replaced,,,"NamedHashMap::ClearAndDeleteValues: Container or sort/allocator helper (std::map, hash map, queue, ECDynArray, pointer array): Vec and HashMap replace it."
