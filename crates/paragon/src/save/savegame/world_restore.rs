@@ -271,9 +271,13 @@ fn read_party(
                         .set_object_field(id, key, paragon_core::world::state::record::Value::Int(v));
                 }
                 // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at
-                // 0x00748CB9), the save's laid over it by `apply_creature`.
+                // 0x00748CB9), the save's laid over it by `apply_creature`, and its perception range
+                // (`CCCreatureStats::LoadFromTemplate` 0x0071F520), which no save holds.
                 if let Some(c) = f.game.world.creature_mut(id) {
                     c.morph_name = paragon_core::animation::character::set_morph_name(&template.head_morph).to_owned();
+                    if let Some(range) = template.perception_range {
+                        c.perception.set_range(range);
+                    }
                 }
                 if let Some(o) = f.game.world.get_mut(id) {
                     paragon_core::world::area::load_template_dialog(o, &template.dialog);

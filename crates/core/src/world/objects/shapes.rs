@@ -282,10 +282,7 @@ pub(crate) fn cluster_center(
         return none;
     }
     let (area, at) = (me_place.area, me_place.position);
-    let range = match perception.range() {
-        r if r > 0.0 => r,
-        _ => crate::game::combat::perception::DEFAULT_RANGE,
-    };
+    let range = perception.range();
     let radius = ability_radius(tables, ability);
     // (id, position, hostile to the creator, dead now): what the tree's walk meets, those alive and active when it was
     // rebuilt (the query's flags), a stealthed one (+0x7F0) only within its StealthRadius of the creator (+0x7F4).

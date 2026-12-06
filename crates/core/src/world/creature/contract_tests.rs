@@ -48,14 +48,10 @@
 //!    properties::the_interfaces_mirror_holds_the_fields_a_propertys_class_keeps states which fields, and
 //!    tracking::the_leader_tracks_a_trackable_creature_by_its_shown_level both readings (shown, never shown); the lag
 //!    is no requirement until it is measured in the running game.
-//! 2. A creature with no perception range from its host: Paragon takes 30 m, the hero 35 m (`DEFAULT_RANGE`,
-//!    `HERO_RANGE`, game/combat/perception.rs); the exe always has the template's PerceptionClass row (class 9 by
-//!    default, 0x0071E9AB; `LoadFromTemplate` 0x0071F60D). No requirement states the stand-ins; settled when the
-//!    template load always gives the range.
-//! 3. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
+//! 2. A stealthed hostile the leader tracks past its own range counts as a stealthed hostile met (0x006B890A), so the
 //!    stealth countdown is not zeroed (`find_newcomers`, game/combat/perception.rs). No requirement states it yet: the
 //!    case needs the leader, a Survival range, a running countdown and a later stealthed APPEAR's timing in one row.
-//! 4. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
+//! 3. An Update called directly (`Conversation::SendAmbientContinue` 0x007F26F0, the call at 0x007F27B3): the exe runs
 //!    `CCCreature::Update` 0x006BE4B0 inside the call; Paragon files it as owed (`frame.rs` `update_out_of_turn`) and
 //!    runs it whole at the head of the next pass (`update_creatures`, `take_owed`). They differ in what a script
 //!    reading the creature right after AMBIENT_CONTINUE sees. The code's reason: the host holds parts of the update

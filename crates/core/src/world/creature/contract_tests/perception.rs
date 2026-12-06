@@ -128,6 +128,19 @@ fn a_newcomer_is_met_within_the_creatures_own_range() {
     }
 }
 
+/// When no template has loaded a creature's stats, perception shall never take in a newcomer, even a friend a metre off:
+/// its range is the constructor's 0.0, which no stand-in replaces. [CCCreatureStats::CCCreatureStats 0x0071E940:
+/// 0x0071E970..0x0071E976; FindPerceptionNewcomers 0x006B8540, the query at its own range]
+#[test]
+fn a_creature_no_template_loaded_meets_no_newcomer() {
+    let (mut w, area) = world();
+    let me = creature(&mut w, area, FRIEND, Vec3::ZERO);
+    let friend = creature(&mut w, area, FRIEND, Vec3::new(1.0, 0.0, 0.0));
+    frames(&mut w, &Sight::default(), &FRAME);
+    assert!(!perceives(&mut w, me, friend));
+    assert!(told(&mut w, me).iter().all(|e| e.0 != APPEAR), "no APPEAR");
+}
+
 /// Whenever a creature perceives another, perception shall never take it in again nor queue a second APPEAR for it, and
 /// never take the creature in itself. [FindPerceptionNewcomers 0x006B8540: itself 0x006B882D, one perceived 0x006B8845]
 #[test]

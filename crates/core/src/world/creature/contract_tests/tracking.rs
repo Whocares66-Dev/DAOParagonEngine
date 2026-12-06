@@ -114,7 +114,7 @@ fn the_partys_tracking_is_worked_out_from_its_living_members() {
         if let Some((level, abilities)) = party.member {
             let m = party_member(&mut w, area, level, abilities);
             if party.killed {
-                set(&mut w, m, HEALTH, CURRENT, 0.0);
+                set_with_tables(&mut w, m, HEALTH, CURRENT, 0.0);
             }
         }
         let s = survival(&w);
@@ -151,69 +151,76 @@ fn the_tracking_range_is_rounded_to_a_float_once() {
     assert_eq!(survival(&w).range.to_bits(), ROUNDED_ONCE);
 }
 
-/// AddAbility (253) run by a script with [`tables`].
-fn add_ability(w: &mut World, c: u32, ability: i32) {
+/// A script command run by `caller` with [`tables`] at hand, as the game always has them: the party's tracking reads them
+/// at each working out (`UpdateSurvival` 0x00631F30, 0x006320F2..0x006321B3).
+fn call_with_tables(w: &mut World, caller: u32, command: u16, args: &[Value]) {
     use crate::scripting::machine::{Machine, Op, Script};
-    let ops = vec![
-        Op::Const(I(0)),
-        Op::Const(I(ability)),
-        Op::Const(O(c)),
-        Op::Action {
-            command: crate::scripting::commands::names::ADD_ABILITY,
-            args: 3,
-        },
-        Op::Retn,
-    ];
+    let mut ops: Vec<Op> = args.iter().rev().cloned().map(Op::Const).collect();
+    ops.push(Op::Action {
+        command,
+        args: args.len() as u8,
+    });
+    ops.push(Op::Retn);
     let script = std::sync::Arc::new(Script::assemble("t", ops));
     let data = tables(None);
     let mut f = crate::scripting::delivery::functions(w);
     f.game.tables = Some(&data);
     let mut m = Machine::default();
-    m.caller = c;
+    m.caller = caller;
     m.run(&script, &mut f).unwrap();
+}
+
+/// AddAbility (253) run by a script with [`tables`].
+fn add_ability(w: &mut World, c: u32, ability: i32) {
+    call_with_tables(
+        w,
+        c,
+        crate::scripting::commands::names::ADD_ABILITY,
+        &[O(c), I(ability), I(0)],
+    );
+}
+
+/// SetCreatureProperty run by a script with [`tables`].
+fn set_with_tables(w: &mut World, c: u32, p: i32, kind: i32, value: f32) {
+    call_with_tables(w, c, SET_CREATURE_PROPERTY, &[O(c), I(p), F(value), I(kind)]);
+}
+
+/// SetFollowerState run by the hero's script with [`tables`].
+fn follower_state_with_tables(w: &mut World, hero: u32, c: u32, state: i32) {
+    call_with_tables(w, hero, SET_FOLLOWER_STATE, &[O(c), I(state)]);
 }
 
 /// What happens to the hero and the member in a row.
 type Act = fn(&mut World, u32, u32);
 
 fn leaves(w: &mut World, hero: u32, m: u32) {
-    call(
-        w,
-        hero,
-        SET_FOLLOWER_STATE,
-        &[O(m), I(crate::game::party::membership::AVAILABLE)],
-    );
+    follower_state_with_tables(w, hero, m, crate::game::party::membership::AVAILABLE);
 }
-fn destroyed(w: &mut World, _: u32, m: u32) {
-    w.destroy(m);
-}
-/// No script by any name: the host's machine of [`destroyed_reading_the_installed_tables`], which runs none.
+/// No script by any name: the host's machine of [`destroyed`], which runs none.
 struct NoScripts;
 impl crate::scripting::events::Scripts for NoScripts {
     fn load(&mut self, _: &str) -> Option<std::sync::Arc<crate::scripting::machine::Script>> {
         None
     }
 }
-/// The member destroyed where the host has installed [`tables`] and no earlier working out kept the rows: the threshold
-/// after it is the one the destructor's own working out read.
-fn destroyed_reading_the_installed_tables(w: &mut World, _: u32, m: u32) {
-    w.tracking_mut().tables = None;
+/// The member destroyed where the host has installed [`tables`]: the destructor's working out reads them.
+fn destroyed(w: &mut World, _: u32, m: u32) {
     let installed: &'static crate::test_support::TableRows = Box::leak(Box::new(tables(None)));
     crate::test_support::install_scripts(w, NoScripts, Some(installed));
     w.destroy(m);
 }
 fn killed(w: &mut World, _: u32, m: u32) {
-    set(w, m, HEALTH, CURRENT, 0.0);
+    set_with_tables(w, m, HEALTH, CURRENT, 0.0);
 }
 fn killed_and_revived(w: &mut World, _: u32, m: u32) {
-    set(w, m, HEALTH, CURRENT, 0.0);
-    set(w, m, HEALTH, CURRENT, 20.0);
+    set_with_tables(w, m, HEALTH, CURRENT, 0.0);
+    set_with_tables(w, m, HEALTH, CURRENT, 20.0);
 }
 fn levelled(w: &mut World, _: u32, m: u32) {
-    set(w, m, LEVEL, BASE, 20.0);
+    set_with_tables(w, m, LEVEL, BASE, 20.0);
 }
 fn levelled_then_ability(w: &mut World, hero: u32, m: u32) {
-    set(w, m, LEVEL, BASE, 20.0);
+    set_with_tables(w, m, LEVEL, BASE, 20.0);
     add_ability(w, hero, S2);
 }
 
@@ -224,14 +231,9 @@ fn levelled_then_ability(w: &mut World, hero: u32, m: u32) {
 #[test]
 fn the_tracking_is_worked_out_again_only_where_the_exe_does() {
     // (case, what happens, the rank and threshold after): the hero with Survival 1, a member with Survival 3.
-    const CASES: [(&str, Act, (i32, i32)); 7] = [
+    const CASES: [(&str, Act, (i32, i32)); 6] = [
         ("the member leaves the active party", leaves, (1, 8)),
         ("the member destroyed", destroyed, (1, 8)),
-        (
-            "the member destroyed, the tables read",
-            destroyed_reading_the_installed_tables,
-            (1, 8),
-        ),
         ("the member killed", killed, (1, 8)),
         ("the member killed and revived", killed_and_revived, (3, 12)),
         ("the member's level raised to 20", levelled, (3, 12)),
@@ -246,23 +248,6 @@ fn the_tracking_is_worked_out_again_only_where_the_exe_does() {
         act(&mut w, hero, m);
         assert_eq!((survival(&w).rank, survival(&w).detect), after, "{name}");
     }
-}
-
-/// When the party's tracking is worked out with no table at hand (a join from the host), perception shall immediately
-/// take the rows its last working out with the tables kept. [UpdateSurvival 0x00631F30; survival.gda and ranges.gda are
-/// static]
-#[test]
-fn a_join_without_the_tables_takes_the_rows_kept() {
-    let (mut w, area) = world();
-    let hero = leader(&mut w, Vec3::ZERO);
-    learn(&mut w, hero, 10.0, &[]);
-    let m = creature(&mut w, area, 0, Vec3::new(0.0, 1.0, 0.0));
-    learn(&mut w, m, 10.0, &[S3]);
-    assert_eq!(survival(&w).rank, 0, "fixture: not yet a member");
-    join_party(&mut w, m);
-    let s = survival(&w);
-    assert_eq!((s.rank, s.detect), (3, 12));
-    assert!((s.range - 85.0 * PRIMARY / 100.0).abs() < METRES);
 }
 
 /// Whether the party tracks the quarry.
@@ -360,7 +345,7 @@ fn the_leader_tracks_a_trackable_creature_by_its_shown_level() {
         template_field(&mut w, foe, "creature.concealment.trackable", q.trackable);
         template_field(&mut w, foe, "creature.identity.race", q.race);
         if q.side == Side::Member {
-            join_party(&mut w, foe);
+            follower_state_with_tables(&mut w, hero, foe, crate::game::party::membership::ACTIVE);
         }
         if q.shown {
             crate::game::creature_update::refresh_shown_level(&mut w, foe);

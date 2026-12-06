@@ -65,6 +65,9 @@ const DISABLE_MOVEMENT: i32 = 1;
 const BEHIND: Vec3 = Vec3::new(0.0, -20.0, 0.0);
 /// Fixture: far enough behind the leader to be out of any perception range.
 const FAR_BEHIND: Vec3 = Vec3::new(0.0, -80.0, 0.0);
+/// Fixture: each follower's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game
+/// ships it).
+const FOLLOWER_RANGE: f32 = 30.0;
 
 /// A world with the hero at the origin facing +y (facing 0), exploring, and `n` followers in its
 /// party, each perceived by it, at `at`.
@@ -78,6 +81,7 @@ fn party(n: usize, at: Vec3) -> (World, Vec<u32>) {
         let f = w.add(ObjectType::Creature, &format!("f{i}"), "", area, at);
         set_follower_state(&mut w, f, ACTIVE);
         w.creature_data_mut(hero).perception.insert(f);
+        w.creature_data_mut(f).perception.set_range(FOLLOWER_RANGE);
         followers.push(f);
     }
     (w, followers)

@@ -560,10 +560,7 @@ impl paragon_core::world::game::Data for InstallData<'_> {
             locals: t.locals,
             state,
             abilities: t.abilities,
-            perception_range: t
-                .perception_class
-                .and_then(|c| self.install.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
-                .map(|r| r as f32),
+            perception_range: t.perception_range,
             appearance,
             dialog: t.dialog,
             sound_set: t.sound_set,

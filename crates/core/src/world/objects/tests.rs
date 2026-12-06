@@ -1140,6 +1140,10 @@ fn a_location_is_unsafe_when_a_creature_stands_across_its_ray_not_merely_near_it
     assert_eq!(machine.stack(), [Value::Int(0), Value::Int(1)]);
 }
 
+/// Fixture: the creator's perception range, its template's load's (ranges.gda's PrimaryRange at class 9 as the game ships
+/// it), which the cluster's candidates are met within.
+const CREATOR_RANGE: f32 = 30.0;
+
 /// abi_base's area for one ability (10), a circle of radius 3 (AOE_Param1).
 const AREAS: crate::test_support::Tables = crate::test_support::Tables {
     ints: &[(1, "AOE_Idx", 10, 0), (1, "AOE_Type", 10, 0)],
@@ -1152,6 +1156,7 @@ fn the_cluster_of_enemies_an_area_takes() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state_mut().selection.put(&[me]);
@@ -1198,6 +1203,7 @@ fn the_cluster_centre_is_where_the_most_enemies_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state_mut().selection.put(&[me]);
@@ -1235,6 +1241,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     // The creator is the controlled creature: World_Update rebuilds that creature's area's tree alone (0x00686C31).
     world.party_state_mut().selection.put(&[me]);
@@ -1273,6 +1280,7 @@ fn the_cluster_asks_the_trees_of_the_frame_not_the_creatures_as_they_stand() {
         let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
         let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+        world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
         world.standing_mut(me).unwrap().allegiance.group = 0;
         world.party_state_mut().selection.put(&[me]);
         for at in [at, Vec3::new(at.x + 0.5, at.y, at.z)] {
@@ -1309,11 +1317,11 @@ fn param1(r: f32) -> crate::test_support::TableRows {
 /// origin, so the walk from the creator meets them in `places`' order after the creator (checked here). Returns the
 /// world, the area, the creator and the creatures in `places`' order.
 fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, u32, Vec<u32>) {
-    use crate::game::combat::perception::DEFAULT_RANGE;
     use crate::world::area::creature_tree::creatures_near;
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Creature, "me", "me", area, Vec3::ZERO);
+    world.creature_data_mut(me).perception.set_range(CREATOR_RANGE);
     world.standing_mut(me).unwrap().allegiance.group = 0;
     world.party_state_mut().selection.put(&[me]);
     let ids: Vec<u32> = places
@@ -1329,7 +1337,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
     });
     let within = |&&o: &&u32| {
         let p = world.place(o).unwrap().position;
-        p.x * p.x + p.y * p.y + p.z * p.z <= DEFAULT_RANGE * DEFAULT_RANGE
+        p.x * p.x + p.y * p.y + p.z * p.z <= CREATOR_RANGE * CREATOR_RANGE
     };
     let walk: Vec<u32> = creator_in_tree
         .then_some(me)
@@ -1343,7 +1351,7 @@ fn cluster_world(places: &[(Vec3, i32)], creator_in_tree: bool) -> (World, u32, 
             area,
             crate::world::rooms::RoomMask::ALL,
             Vec3::ZERO,
-            DEFAULT_RANGE
+            CREATOR_RANGE
         ),
         walk
     );

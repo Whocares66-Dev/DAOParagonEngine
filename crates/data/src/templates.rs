@@ -25,8 +25,10 @@ pub struct TemplateScript {
     /// A creature's HeadMorph (its `Appearance Data`'s, `CAppearance::ReadFromGff3` 0x00748AE0 at 0x00748CAB), as the
     /// file has it: what core's `set_morph_name` cuts and the creature keeps; empty for none.
     pub head_morph: String,
-    /// Its PerceptionClass, a row of ranges.gda (m2da 134), where it has one.
-    pub perception_class: Option<i32>,
+    /// A creature's perception range as `CCCreatureStats::LoadFromTemplate` (0x0071F520) leaves it: ranges.gda's (m2da 134)
+    /// PrimaryRange at its PerceptionClass, at core's `PERCEPTION_CLASS_CONSTRUCTED` where it has none (0x0071F5F5); none
+    /// where that row has no cell, the range then left as it was (0x0071F60D stores only a found cell).
+    pub perception_range: Option<f32>,
     /// A creature's abilities in the order the template gives them (core's `load_template_ability_lists`,
     /// `CCCreatureStats::LoadTemplateAbilityLists` 0x0071F1F0: its SpellList's SpellNumbers, TalentList's TalentNumbers,
     /// then SkillList's SkillIDs, each added by 0x0071EAC0; the perception class below is the tail of
@@ -48,7 +50,7 @@ impl TemplateScript {
             dialog: String::new(),
             sound_set: String::new(),
             head_morph: String::new(),
-            perception_class: None,
+            perception_range: None,
             appearance: None,
             abilities: Vec::new(),
         }
@@ -67,7 +69,7 @@ pub fn template_script(install: &Index, template: &str) -> Option<TemplateScript
     let bytes = install.read(template).ok()?;
     let file = Template::parse(&bytes).ok()?;
     match kind.as_str() {
-        "utc" => Some(creature_script(&file.creature())),
+        "utc" => Some(creature_script(install, &file.creature())),
         // An item's template carries a VarTable and nothing else of what the script world takes.
         "uti" => Some(TemplateScript::of_script(
             String::new(),
@@ -136,7 +138,7 @@ fn ability_list(file: &Creature<'_>, kind: i32) -> Vec<i32> {
 }
 
 /// A creature template's script, VarTable, state and abilities, through paragon-formats' typed view.
-fn creature_script(file: &Creature<'_>) -> TemplateScript {
+fn creature_script(install: &Index, file: &Creature<'_>) -> TemplateScript {
     let look = file.appearance_data();
     let byte = |v: Option<u8>| v.map(i32::from);
     let state: [(&'static str, Option<i32>); 14] = [
@@ -183,12 +185,26 @@ fn creature_script(file: &Creature<'_>) -> TemplateScript {
         dialog: file.dialog_res_ref().unwrap_or_default(),
         sound_set: file.sound_set().unwrap_or_default(),
         head_morph: look.and_then(|l| l.head_morph()).unwrap_or_default(),
-        perception_class: file.perception_class().map(i32::from),
+        perception_range: perception_range(install, file),
         appearance: None,
         // ReadFieldINT's 32 bits (0x00A37050), an entry of -1 given none (0x0071ECD0).
         abilities: paragon_core::game::abilities::lists::template_ability_order(|kind| ability_list(file, kind))
             .collect(),
     }
+}
+
+/// ranges.gda, the m2da `LoadFromTemplate` reads the perception range from (`PUSH 0x86`).
+const RANGES_TABLE: i32 = 134;
+
+/// A creature template's perception range ([`TemplateScript::perception_range`]): ranges.gda's PrimaryRange (the hash
+/// 0x45BD822C) at the template's PerceptionClass, else at the class the stats are made with.
+fn perception_range(install: &Index, file: &Creature<'_>) -> Option<f32> {
+    let class = file.perception_class().map_or(
+        paragon_core::game::combat::perception::PERCEPTION_CLASS_CONSTRUCTED,
+        i32::from,
+    );
+    let cell = install.worksheet_cell(RANGES_TABLE, class, "PrimaryRange").ok()?;
+    cell.number().map(|r| r as f32)
 }
 
 /// A placeable template's script, VarTable, conversation and appearance, through paragon-formats' typed view (the

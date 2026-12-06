@@ -74,9 +74,13 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     let Some(_) = world.get(hero) else {
         return false;
     };
-    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9).
+    // The template's head-morph name (`CAppearance::ReadFromGff3` 0x00748AE0, `SetMorphName` at 0x00748CB9), and its
+    // perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520): default_player's class 12.
     if let Some(c) = world.creature_mut(hero) {
         c.morph_name = paragon_core::animation::character::set_morph_name(&t.head_morph).to_owned();
+        if let Some(range) = t.perception_range {
+            c.perception.set_range(range);
+        }
     }
     // The template load's sound set (0x006C06F0): the template's, until character creation's SetSoundSet.
     paragon_core::world::creature::set_sound_set::load_sound_set(world, hero, &t.sound_set);

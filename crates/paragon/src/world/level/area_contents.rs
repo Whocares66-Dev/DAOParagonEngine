@@ -1006,14 +1006,11 @@ fn make_area_contents(
                 }
                 template_state = t.state;
                 template_abilities = t.abilities;
-                // Its perception range: ranges.gda's PrimaryRange at its PerceptionClass (the
-                // script crate's default where it has none).
-                if let Some(range) = t
-                    .perception_class
-                    .and_then(|c| install.worksheet_cell(134, c, "PrimaryRange").ok()?.number())
+                // Its perception range (`CCCreatureStats::LoadFromTemplate` 0x0071F520).
+                if let Some(range) = t.perception_range
                     && let Some(c) = world.creature_mut(object)
                 {
-                    c.perception.set_range(range as f32);
+                    c.perception.set_range(range);
                 }
             }
             // Its own TeamId, Rank, TreasureCategory and IsSelectable over its template's, as CCCreature::ReadFields

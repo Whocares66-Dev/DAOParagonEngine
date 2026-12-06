@@ -51,14 +51,11 @@ use crate::world::state::object::ObjectType;
 pub const APPEAR: i32 = crate::scripting::event_types::perception::APPEAR;
 pub const DISAPPEAR: i32 = crate::scripting::event_types::perception::DISAPPEAR;
 
-/// A creature's perception range where the host gives it none: ranges.gda's (m2da 134) PrimaryRange for class 9, which
-/// 2,266 of 2,486 templates have. The engine's range is that column at the row of the template's PerceptionClass, set when
-/// the creature loads (`CCCreatureStats::LoadFromTemplate` 0x0071F60D) and changed by no script; the host sets it
-/// ([`Perception::set_range`]).
-pub const DEFAULT_RANGE: f32 = 30.0;
-
-/// The hero's where the host gives it none: class 12, the player's.
-pub const HERO_RANGE: f32 = 35.0;
+/// The perception class the stats are made with (`perceptionClass(9)`, `CCCreatureStats::CCCreatureStats` 0x0071E940, the
+/// store at 0x0071E9AB): the ranges.gda (m2da 134) row `CCCreatureStats::LoadFromTemplate` (0x0071F520) reads the range at
+/// where the template has no PerceptionClass (its `ReadFieldBYTE` 0x0071F5D3 answers the class it was given, the row pushed at
+/// 0x0071F5F5).
+pub const PERCEPTION_CLASS_CONSTRUCTED: i32 = 9;
 
 /// How far one already perceived stays perceived, whatever the perception range, with no line of sight asked
 /// (`IsStillPerceived` 0x006A8D60 with its second argument 1: the float 60.0 against the ground distance).
@@ -92,8 +89,8 @@ pub struct Perception {
     /// The stealth check's countdown, in milliseconds (+0xC38): armed when it meets a stealthed hostile, lowered by each of
     /// its updates; at 0 or below the check is due.
     stealth_countdown_ms: f32,
-    /// How far it perceives newcomers, in metres (the stats' +0x68); 0 until the host gives it, then [`DEFAULT_RANGE`] or
-    /// [`HERO_RANGE`] stand for it.
+    /// How far it perceives newcomers, in metres (the stats' +0x68): 0.0 as made (0x0071E970), then what its template's load
+    /// read ([`Perception::set_range`]); a creature no template loaded perceives no newcomer.
     range: f32,
 }
 
@@ -113,12 +110,13 @@ impl Perception {
         self.perceived.is_empty()
     }
 
-    /// Its perception range as the host gave it, 0 for none.
+    /// Its perception range (the stats' +0x68), 0 for none.
     pub fn range(&self) -> f32 {
         self.range
     }
 
-    /// Its perception range, ranges.gda's PrimaryRange at its template's PerceptionClass (`LoadFromTemplate` 0x0071F60D).
+    /// Its perception range, ranges.gda's PrimaryRange at its template's PerceptionClass, [`PERCEPTION_CLASS_CONSTRUCTED`]
+    /// where it has none (`LoadFromTemplate` 0x0071F60D, stored only where the row has the cell).
     pub fn set_range(&mut self, metres: f32) {
         self.range = metres;
     }
@@ -516,13 +514,9 @@ pub fn still_perceived_in_own_range(
     still_perceived(world, perceiver, other, Keep::WithinOwnRangeInSight, view, ray).is_ok()
 }
 
-/// A creature's own perception range: the stats' +0x68 where the host gave it, else the hero's or the default.
+/// A creature's own perception range: the stats' +0x68.
 fn own_range(world: &World, id: u32) -> f32 {
-    match world.creature(id).map_or(0.0, |o| o.perception.range()) {
-        r if r > 0.0 => r,
-        _ if id == world.hero() => HERO_RANGE,
-        _ => DEFAULT_RANGE,
-    }
+    world.creature(id).map_or(0.0, |o| o.perception.range())
 }
 
 /// A creature's stealth mode (+0x7F0) set.
@@ -807,8 +801,10 @@ pub fn survival(world: &World) -> Survival {
 /// best rank is the highest of abilities 100051 to 100054 among the living members it keeps, the best level a
 /// maximum of their property 15 (`Attributes[15]`, truncated: 0x00632008-0x0063203E); the row of survival.gda is that
 /// rank, and row 1 with no rank where a member has Sense Darkspawn (0x00632128-0x00632141). Thresholds and range
-/// are the tables' (`bestLevel + DetectLevel`, 0x006321E2; `Range * PrimaryRange / 100`, 0x0063222C); where neither this call's
-/// tables nor an earlier call's gave the rows, nothing is tracked.
+/// are the tables', read at each call (0x006320F2..0x006321B3: `bestLevel + DetectLevel`, 0x006321E2; `Range *
+/// PrimaryRange / 100` on the x87 stack, stored as a float, 0x0063222C..0x00632236); PrimaryRange is 0.0 where the cell is
+/// absent (the local's `FLDZ`, 0x006320E1), and where the row is absent (locals the exe leaves unset; the game ships every
+/// row) nothing is tracked.
 pub fn refresh_survival(world: &mut World, data: &dyn Data) {
     let (mut rank, mut max_level, mut darkspawn) = (0, 0, false);
     for m in membership::members(world) {
@@ -822,58 +818,42 @@ pub fn refresh_survival(world: &mut World, data: &dyn Data) {
         max_level = max_level.max(world.property(m, 15, crate::world::properties::TOTAL) as i32);
         darkspawn |= o.holds(SENSE_DARKSPAWN);
     }
-    // The tables are static: the rows are read where the tables give them and kept for a later call whose tables
-    // give none (the party's own joins from the host, a screen's, made with no tables installed).
-    let row = |r: i32| {
-        Some((
-            data.m2da_int(TABLE_SURVIVAL, "Range", r, "")?,
-            data.m2da_int(TABLE_SURVIVAL, "DetectLevel", r, "")?,
-            data.m2da_int(TABLE_SURVIVAL, "Stealth", r, "").unwrap_or(0) != 0,
-        ))
-    };
-    let primary = data.m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "");
-    if let (Some(primary), Some(a), Some(b), Some(c), Some(e)) = (primary, row(1), row(2), row(3), row(4)) {
-        world.tracking_mut().tables = Some(SurvivalTables {
-            rows: [a, b, c, e],
-            primary,
-        });
-    }
     // Without a rank the tracked set is emptied (0x00632097 on: `std::set::clear` of party +0x418).
     if rank < 1 {
         world.tracking_mut().tracked.clear();
     }
     let row = rank.max(i32::from(darkspawn));
-    let at = world
-        .tracking()
-        .tables
-        .filter(|_| row > 0)
-        .map(|t| (t.rows[row as usize - 1], t.primary));
+    let cells = (row > 0)
+        .then(|| {
+            Some((
+                data.m2da_int(TABLE_SURVIVAL, "Range", row, "")?,
+                data.m2da_int(TABLE_SURVIVAL, "DetectLevel", row, "")?,
+                data.m2da_int(TABLE_SURVIVAL, "Stealth", row, "").unwrap_or(0) != 0,
+            ))
+        })
+        .flatten();
+    let primary = data
+        .m2da_float(TABLE_RANGES, "PrimaryRange", SURVIVAL_MAX_RANGE_ROW, "")
+        .unwrap_or(0.0);
     world.tracking_mut().survival = Survival {
         rank,
-        detect: match at {
-            Some(((_, detect, _), _)) if rank > 0 => detect.saturating_add(max_level),
+        detect: match cells {
+            Some((_, detect, _)) if rank > 0 => detect.saturating_add(max_level),
             _ => -1,
         },
-        // In double, rounded to a float once at the store: `range = (double)skillRange * scale`, then
-        // `(float)(range / 100.0)` (0x0063222C).
-        range: at.map_or(0.0, |((percent, ..), primary)| {
-            (f64::from(percent) * f64::from(primary) / 100.0) as f32
+        range: cells.map_or(0.0, |(percent, ..)| {
+            (f64::from(percent) * f64::from(primary) / PERCENT) as f32
         }),
         darkspawn,
-        appear_every_update: rank > 0 && at.is_some_and(|((.., stealth), _)| stealth),
+        appear_every_update: rank > 0 && cells.is_some_and(|(.., stealth)| stealth),
     };
 }
 
-/// survival.gda's rows 1 to 4 (`Range`, `DetectLevel`, `Stealth`) and ranges.gda's row 16 `PrimaryRange`, as
-/// [`refresh_survival`] read them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SurvivalTables {
-    rows: [(i32, i32, bool); 4],
-    primary: f32,
-}
+/// What survival.gda's `Range` is a percentage of: the double 100.0 at 0x00AED110 the product is divided by (0x00632230).
+const PERCENT: f64 = 100.0;
 
-/// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored, the
-/// tables it read, and the creatures tracked that the leader does not perceive. One resource of the Bevy world under
+/// The party's tracking as the world keeps it (`CCParty` +0x414..+0x430): what [`refresh_survival`] last stored and the
+/// creatures tracked that the leader does not perceive. One resource of the Bevy world under
 /// [`World`], the tracking's concern of what `WorldState` held (#532, the objects' plan, section 3). The rules reach it
 /// through [`World::tracking`] and [`World::tracking_mut`], a host through `Res<Tracking>`; a new party starts its
 /// tracking and its tracked creatures afresh (`CreateParty` 0x0069D200), a world moved in or a module unloaded brings
@@ -882,8 +862,6 @@ pub struct SurvivalTables {
 pub struct Tracking {
     /// The party's tracking as `0x00631F30` last stored it (party +0x414..0x430).
     pub survival: Survival,
-    /// survival.gda's rows, kept by the first refresh that had the tables.
-    pub tables: Option<SurvivalTables>,
     /// The creatures the party's tracking holds that its leader does not perceive (the set at party +0x418, which
     /// `0x006B8540` clears and fills, and `0x00631F30` clears without Survival).
     pub tracked: Vec<u32>,
