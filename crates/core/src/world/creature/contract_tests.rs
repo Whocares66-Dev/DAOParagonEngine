@@ -68,6 +68,8 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::{self, Float as F, Int as I, Object as O};
 use crate::test_support::{call, events};
 use crate::world::World;
+/// The places' set-ups set_location.rs shares with the world's (world/contract_tests/places.rs).
+pub(super) use crate::world::contract_tests::{class_set_location, controlled_in_area, faced};
 use crate::world::properties::definitions::{Row, Rows};
 use crate::world::properties::property::Kind;
 use crate::world::state::object::ObjectType;
@@ -985,37 +987,6 @@ impl Places {
     /// One script command run by `c`: what it left on the stack.
     pub(super) fn cmd(&mut self, command: u16, args: &[Value]) -> Vec<Value> {
         call(&mut self.w, self.c, command, args)
-    }
-}
-
-/// The hero, controlled, put in an area of its own `here`, with a second area `there`: (world, hero, here, there).
-pub(super) fn controlled_in_area() -> (World, u32, u32, u32) {
-    let mut w = World::default();
-    let c = w.hero();
-    let here = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-    let there = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
-    w.put_in_area(c, here);
-    (w, c, here, there)
-}
-
-/// The class's SetLocation of `object` (`CCObject::SetLocation` 0x00696F90 and the class's own) with the mode given.
-pub(super) fn class_set_location(w: &mut World, object: u32, area: u32, at: Vec3, mode: i32) {
-    crate::game::commands::script_commands::class_set_location(
-        &mut crate::scripting::delivery::functions(w).game,
-        object,
-        area,
-        at,
-        mode,
-    );
-}
-
-/// A location in `area` at `position` held by its engine facing alone.
-pub(super) fn faced(area: u32, position: Vec3, facing: f32) -> crate::game::commands::Location {
-    crate::game::commands::Location {
-        area,
-        position,
-        facing,
-        orientation: None,
     }
 }
 
