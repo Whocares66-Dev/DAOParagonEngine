@@ -100,6 +100,15 @@ impl PlayingRows {
         &mut self.trees
     }
 
+    /// What is left in the rows' place while the host holds them out of the world for a call over it: a body's first
+    /// rows with its trees, so that the rules' loop answers for the object ([`body_animation_loops`]) stay its own.
+    pub fn held_out(&self) -> Self {
+        Self {
+            trees: self.trees.clone(),
+            ..Self::default()
+        }
+    }
+
     /// A play of `row` recorded (`AnimBase::SetCurrentAnimation` 0x00A5FCC0), the next row worked out from the
     /// Animations table in `data` and the body's trees (`IsAnimationLooping` 0x00A5E940 asks them before the table:
     /// [`body_animation_loops`]); with no table (a body made without the install) the next row stays as it was.
@@ -367,9 +376,11 @@ mod tests {
 
     /// The rules ask whether a row of an object loops of its body's trees (`CCObject::IsAnimationLooping` 0x00695390
     /// over `AnimBase::IsAnimationLooping` 0x00A5E940): a creature whose body's set has a tree whose node of the row
-    /// plays once does not loop it; a creature with no body (no model loaded) has the table's.
+    /// plays once does not loop it; the rows the host holds out of the world for a call leave the trees in their place
+    /// ([`PlayingRows::held_out`]), so the answer is the same; a creature with no body (no model loaded) has the
+    /// table's.
     #[test]
-    fn is_animation_looping_0x00695390_asks_the_bodys_trees() {
+    fn is_animation_looping_0x00695390_asks_the_bodys_trees_and_the_held_out_rows_keep_them() {
         use crate::game::effects::animation::object_animation_loops;
         /// Fixture: a row the table loops, and the tree whose node of it plays once.
         const ROW: i32 = 30;
@@ -400,6 +411,11 @@ mod tests {
         let mut rows = PlayingRows::default();
         rows.trees_mut().add(ONCE_TREE);
         let entity = w.entity_of(c).expect("the creature's entity");
+        w.ecs_mut().entity_mut(entity).insert(rows.held_out());
+        assert!(
+            !object_animation_loops(&w, &Trees, c, ROW),
+            "held out: the body's trees still answer"
+        );
         w.ecs_mut().entity_mut(entity).insert(rows);
         assert!(
             !object_animation_loops(&w, &Trees, c, ROW),
