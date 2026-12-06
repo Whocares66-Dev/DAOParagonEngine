@@ -359,25 +359,6 @@ fn taking_an_item_off_forgets_the_ids_of_its_effects_and_visuals_and_keeps_its_p
     assert_eq!(kept, props);
 }
 
-/// A case of the effect a passive row puts on its wearer: the row, its power, and the effect's ints and floats.
-struct Passive {
-    case: &'static str,
-    row: i32,
-    ints: [i32; 2],
-    floats: [f32; 2],
-}
-
-impl Passive {
-    const fn new(case: &'static str, row: i32, ints: [i32; 2], floats: [f32; 2]) -> Self {
-        Self {
-            case,
-            row,
-            ints,
-            floats,
-        }
-    }
-}
-
 /// When an item with a passive property that has an effect is worn, the creature shall immediately hold an effect of the row's type
 /// with its ints and floats, one float scaled by the power. [`CCItem::ApplyProperty` 0x00759190 at 0x0075945F, 0x0075946D,
 /// 0x00759319, 0x007593B3, 0x007593DA, 0x00759419]
@@ -385,18 +366,12 @@ impl Passive {
 fn a_passive_property_is_an_effect_of_the_rows_type_scaled_by_its_power() {
     const POWER: i32 = 2;
     let cases = [
-        Passive::new("a scaling vector of Float1", FULL_ROW, [3, 4], [1.5, 4.0]),
-        Passive::new("FLOAT0 in any case", 21, [0, 0], [3.0, 2.0]),
-        Passive::new("a name that is no float", 22, [0, 0], [1.5, 2.0]),
-        Passive::new("a row with only an Effect", 26, [0, 0], [0.0, 0.0]),
+        ("a scaling vector of Float1", FULL_ROW, [3, 4], [1.5, 4.0]),
+        ("FLOAT0 in any case", 21, [0, 0], [3.0, 2.0]),
+        ("a name that is no float", 22, [0, 0], [1.5, 2.0]),
+        ("a row with only an Effect", 26, [0, 0], [0.0, 0.0]),
     ];
-    for Passive {
-        case,
-        row,
-        ints,
-        floats,
-    } in cases
-    {
+    for (case, row, ints, floats) in cases {
         let mut b = property_bench();
         let hero = b.w.hero();
         let item = with_properties(&mut b, LONGSWORD, &[(row, POWER)]);
@@ -855,31 +830,18 @@ enum Placed {
     Worn,
 }
 
-/// A case of AddItemVisualEffect: the item's place and the row.
-struct Added {
-    case: &'static str,
-    placed: Placed,
-    row: i32,
-}
-
-impl Added {
-    const fn new(case: &'static str, placed: Placed, row: i32) -> Self {
-        Self { case, placed, row }
-    }
-}
-
 /// When a script adds a visual effect to an item, the item script commands shall immediately give it a permanent one of the row,
 /// started at once only on an item worn in the active set. [`ADDITEMVFX` 0x0065D4A0 at 0x0065D524, 0x0065D53B, 0x0065D54B,
 /// 0x0065D556, 0x0065D589, 0x0065D58E, 0x0065D595, 0x0065D59B; `SEffectsHolder::AddEffect` 0x007A1A20]
 #[test]
 fn a_visual_effect_added_by_a_script_is_permanent_and_started_only_on_a_worn_item() {
     let cases = [
-        Added::new("an item in no place", Placed::Loose, 123_456),
-        Added::new("a row below 0 as given", Placed::Loose, -3),
-        Added::new("an item in the other weapon set", Placed::Stowed, 77),
-        Added::new("an item worn in the active set", Placed::Worn, 78),
+        ("an item in no place", Placed::Loose, 123_456),
+        ("a row below 0 as given", Placed::Loose, -3),
+        ("an item in the other weapon set", Placed::Stowed, 77),
+        ("an item worn in the active set", Placed::Worn, 78),
     ];
-    for Added { case, placed, row } in cases {
+    for (case, placed, row) in cases {
         let mut b = bench();
         let c = b.stranger();
         let item = b.create("sword", c, 1);

@@ -138,30 +138,10 @@ fn get_item_possessed_by_answers_no_item_for_another_case_or_a_non_possessor() {
 const KEEP_PLOT: i32 = 0;
 const IGNORE_PLOT: i32 = 1;
 
-/// One row of GetItemsInInventory on a creature holding a robe tagged "Bag" and a plot sword tagged "bag": the tag
-/// asked, bIgnorePlotItems, and the items listed (indices into [robe, sword]).
-struct Listing {
-    case: &'static str,
-    tag: &'static str,
-    ignore_plot: i32,
-    want: &'static [usize],
-}
-
-impl Listing {
-    const fn new(case: &'static str, tag: &'static str, ignore_plot: i32, want: &'static [usize]) -> Self {
-        Self {
-            case,
-            tag,
-            ignore_plot,
-            want,
-        }
-    }
-}
-
-const LISTINGS: [Listing; 3] = [
-    Listing::new("the exact tag", "Bag", KEEP_PLOT, &[0]),
-    Listing::new("no tag", "", KEEP_PLOT, &[0, 1]),
-    Listing::new("plot items left out", "", IGNORE_PLOT, &[0]),
+const LISTINGS: [(&str, &str, i32, &[usize]); 3] = [
+    ("the exact tag", "Bag", KEEP_PLOT, &[0]),
+    ("no tag", "", KEEP_PLOT, &[0, 1]),
+    ("plot items left out", "", IGNORE_PLOT, &[0]),
 ];
 
 /// When GetItemsInInventory is run on a creature, the item script commands shall immediately list its backpack and plot
@@ -177,13 +157,7 @@ fn get_items_in_inventory_filters_by_exact_tag_plot_and_never_lists_copper() {
     g.w.get_mut(sword).unwrap().tag = "bag".into();
     g.data(sword).plot = true;
     g.create("copper", c, 1);
-    for Listing {
-        case,
-        tag,
-        ignore_plot,
-        want,
-    } in LISTINGS
-    {
+    for (case, tag, ignore_plot, want) in LISTINGS {
         let listed = g.call(c, GET_ITEMS_IN_INVENTORY, &[O(c), I(0), I(0), s(tag), I(ignore_plot)]);
         let [Value::Array(_, items)] = &listed[..] else {
             panic!("{listed:?}")
@@ -221,27 +195,14 @@ fn get_items_in_inventory_lists_a_placeables_items_by_tag_alone() {
     assert!(items.is_empty());
 }
 
-/// One row of a backpack size: the case and the size asked, with the size a creature then answers.
-struct Size {
-    case: &'static str,
-    asked: i32,
-    size: i32,
-}
-
-impl Size {
-    const fn new(case: &'static str, asked: i32, size: i32) -> Self {
-        Self { case, asked, size }
-    }
-}
-
-const SIZES: [Size; 7] = [
-    Size::new("500 is 125", 500, 125),
-    Size::new("125", 125, 125),
-    Size::new("124", 124, 124),
-    Size::new("60", 60, 60),
-    Size::new("1", 1, 1),
-    Size::new("0 is 1", 0, 1),
-    Size::new("-4 is 1", -4, 1),
+const SIZES: [(&str, i32, i32); 7] = [
+    ("500 is 125", 500, 125),
+    ("125", 125, 125),
+    ("124", 124, 124),
+    ("60", 60, 60),
+    ("1", 1, 1),
+    ("0 is 1", 0, 1),
+    ("-4 is 1", -4, 1),
 ];
 
 /// When SetMaxInventorySize is run on a creature outside the pool, the item script commands shall immediately set its
@@ -249,7 +210,7 @@ const SIZES: [Size; 7] = [
 /// 0x0066C340 at 0x0066C3A3, 0x0066C3A8, 0x0066C3E2]
 #[test]
 fn set_max_inventory_size_clamps_to_1_through_125() {
-    for Size { case, asked, size } in SIZES {
+    for (case, asked, size) in SIZES {
         let mut g = Bench::new();
         let (c, hero) = (g.stranger(), g.w.hero());
         g.call(c, SET_MAX_INVENTORY_SIZE, &[I(asked), O(c)]);
@@ -422,30 +383,11 @@ fn move_all_items_leaves_an_inventorys_copper_and_moves_a_placeables() {
     }
 }
 
-/// One row of CreateItemOnObject: the resref, the count, and the stacks left in the creature's backpack.
-struct Make {
-    case: &'static str,
-    resref: &'static str,
-    count: i32,
-    stacks: &'static [i32],
-}
-
-impl Make {
-    const fn new(case: &'static str, resref: &'static str, count: i32, stacks: &'static [i32]) -> Self {
-        Self {
-            case,
-            resref,
-            count,
-            stacks,
-        }
-    }
-}
-
-const MAKES: [Make; 4] = [
-    Make::new("three that do not stack", "sword", 3, &[1, 1, 1]),
-    Make::new("full stacks", "arrows", 150, &[ARROWS_STACK, 51]),
-    Make::new("a count of 0", "sword", 0, &[]),
-    Make::new("a negative count", "sword", -2, &[]),
+const MAKES: [(&str, &str, i32, &[i32]); 4] = [
+    ("three that do not stack", "sword", 3, &[1, 1, 1]),
+    ("full stacks", "arrows", 150, &[ARROWS_STACK, 51]),
+    ("a count of 0", "sword", 0, &[]),
+    ("a negative count", "sword", -2, &[]),
 ];
 
 /// When CreateItemOnObject is run on a creature, the item script commands shall immediately make count items of the
@@ -453,13 +395,7 @@ const MAKES: [Make; 4] = [
 /// `ForScript_MoveItemList` 0x007634B0, `CreateItemsFromTemplate` 0x00759612]
 #[test]
 fn create_item_on_object_makes_count_items_in_full_stacks() {
-    for Make {
-        case,
-        resref,
-        count,
-        stacks,
-    } in MAKES
-    {
+    for (case, resref, count, stacks) in MAKES {
         let mut g = Bench::new();
         let c = g.stranger();
         g.call(

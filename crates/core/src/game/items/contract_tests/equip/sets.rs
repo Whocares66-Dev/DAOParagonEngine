@@ -52,40 +52,24 @@ fn a_switch_unequips_each_old_item_then_equips_each_new_reading_the_old_set() {
     assert_eq!((b.slot(c, MAIN), b.slot(c, BOOTS)), (Some(bow), Some(boots)));
 }
 
-/// A case of [`a_switch_to_no_other_set_changes_nothing`]: the set asked for.
-struct NoSwitch {
-    case: &'static str,
-    set: i32,
-}
-
-impl NoSwitch {
-    const fn new(case: &'static str, set: i32) -> Self {
-        Self { case, set }
-    }
-}
-
 /// If the set asked for is the active set or not below the count, then the equipment shall never move an item or raise an event.
 /// [`Equipment::SwitchToSet` 0x007977D0, the compare at 0x0079781E and the count at 0x0079780C]
 #[test]
 fn a_switch_to_no_other_set_changes_nothing() {
-    for r in [
-        NoSwitch::new("the active set", SET_0),
-        NoSwitch::new("a set past the count", 5),
-    ] {
+    for (case, set) in [("the active set", SET_0), ("a set past the count", 5)] {
         let mut b = Bench::new();
         let c = b.stranger();
         let [first, second] = [b.loose("sword"), b.loose("sword")];
         assert!(b.equip(c, first, MAIN, SET_0) && b.equip(c, second, MAIN, SET_1));
         b.heard();
-        b.switch_to(c, r.set);
+        b.switch_to(c, set);
         assert_eq!(
             (b.slot(c, MAIN), b.stowed(c, SET_1, MAIN)),
             (Some(first), Some(second)),
-            "{}",
-            r.case
+            "{case}"
         );
-        assert_eq!(b.call(c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(SET_0)], "{}", r.case);
-        assert!(b.heard().is_empty(), "{}", r.case);
+        assert_eq!(b.call(c, GET_ACTIVE_WEAPON_SET, &[O(c)]), [I(SET_0)], "{case}");
+        assert!(b.heard().is_empty(), "{case}");
     }
 }
 
@@ -329,19 +313,6 @@ fn a_slot_of_a_set_answers_the_live_slot_or_the_sets_own_storage() {
     }
 }
 
-/// A case of [`get_item_equip_slot_answers_the_active_sets_slot_and_255_otherwise`]: the object asked about, the slot answered.
-struct Wears {
-    case: &'static str,
-    item: u32,
-    want: i32,
-}
-
-impl Wears {
-    const fn new(case: &'static str, item: u32, want: i32) -> Self {
-        Self { case, item, want }
-    }
-}
-
 /// When a script asks the slot an item is worn in, the item script commands shall answer its slot in the active set, 255 for an
 /// item no one wears, an item in a stowed set, or an object that is no item. [`ScriptCommand::GetItemEquipSlot` 0x00665410, the
 /// wearer set by `OnItemEquipped` 0x006C16E0 for the active set alone]
@@ -363,17 +334,17 @@ fn get_item_equip_slot_answers_the_active_sets_slot_and_255_otherwise() {
     );
     assert!(b.equip(c, stowed, MAIN, SET_1));
     let slot = |b: &mut Bench, item| b.call(c, GET_ITEM_EQUIP_SLOT, &[O(item)]);
-    for r in [
-        Wears::new("boots", boots, BOOTS),
-        Wears::new("the sword", sword, MAIN),
-        Wears::new("the shield", shield, OFF_HAND),
-        Wears::new("an item in the backpack", packed, NO_SLOT),
-        Wears::new("an item in a chest", held, NO_SLOT),
-        Wears::new("an item in the stowed set", stowed, NO_SLOT),
-        Wears::new("a creature", c, NO_SLOT),
-        Wears::new("no object", OBJECT_INVALID, NO_SLOT),
+    for (case, item, want) in [
+        ("boots", boots, BOOTS),
+        ("the sword", sword, MAIN),
+        ("the shield", shield, OFF_HAND),
+        ("an item in the backpack", packed, NO_SLOT),
+        ("an item in a chest", held, NO_SLOT),
+        ("an item in the stowed set", stowed, NO_SLOT),
+        ("a creature", c, NO_SLOT),
+        ("no object", OBJECT_INVALID, NO_SLOT),
     ] {
-        assert_eq!(slot(&mut b, r.item), [I(r.want)], "{}", r.case);
+        assert_eq!(slot(&mut b, item), [I(want)], "{case}");
     }
     assert!(b.unequip(c, boots));
     assert_eq!(slot(&mut b, boots), [I(NO_SLOT)], "an item taken off");
@@ -396,34 +367,21 @@ fn get_item_equip_slot_takes_one_cell_and_pushes_one() {
     );
 }
 
-/// A case of [`a_load_raises_equip_for_the_worn_items_of_the_active_set_only`]: where the saved item is, and the EQUIPs heard.
-struct Restored {
-    case: &'static str,
-    holding: Holding,
-    heard: usize,
-}
-
-impl Restored {
-    const fn new(case: &'static str, holding: Holding, heard: usize) -> Self {
-        Self { case, holding, heard }
-    }
-}
-
 /// When a load restores the equipment, the creature shall raise EQUIP for each worn item of the active set and none for an item
 /// of a stowed set or the backpack. [`Equipment::Load` 0x00797F70, the add callback 0x00797D10 into `OnItemEquipped` 0x006C16E0]
 #[test]
 fn a_load_raises_equip_for_the_worn_items_of_the_active_set_only() {
-    for r in [
-        Restored::new("a backpack item", IN_PACK, 0),
-        Restored::new("a stowed set's item", STOWED, 0),
-        Restored::new("an active set's item", WORN, 1),
+    for (case, holding, heard) in [
+        ("a backpack item", IN_PACK, 0),
+        ("a stowed set's item", STOWED, 0),
+        ("an active set's item", WORN, 1),
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
-        b.with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), r.holding))
+        b.with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &saved("sword"), holding))
             .unwrap();
         let equips = b.heard().into_iter().filter(|h| h.event == EQUIP).count();
-        assert_eq!(equips, r.heard, "{}", r.case);
+        assert_eq!(equips, heard, "{case}");
     }
 }
 
@@ -444,37 +402,20 @@ fn a_load_sets_the_active_set_before_the_items() {
     assert_eq!((b.slot(c, MAIN), b.stowed(c, SET_0, MAIN)), (Some(worn), Some(stowed)));
 }
 
-/// A saved item's Position y is the stacking group in a backpack and the weapon set in the equipment: where it is, and the group
-/// it keeps.
-struct Group {
-    case: &'static str,
-    holding: Holding,
-    kept: f32,
-}
-
-impl Group {
-    const fn new(case: &'static str, holding: Holding, kept: f32) -> Self {
-        Self { case, holding, kept }
-    }
-}
-
 /// When a load restores an item, the item location shall give the item its saved stacking group in a backpack and none in the
 /// equipment, where the position's y is the weapon set. [`ItemLocation::LoadItemList` 0x007626C0, `CCItem::StackingGroupID`
 /// +0x600]
 #[test]
 fn a_restored_items_stacking_group_is_kept_in_a_pack_and_not_in_the_equipment() {
-    for r in [
-        Group::new("a backpack", IN_PACK, SAVED_GROUP),
-        Group::new("the equipment", STOWED, 0.0),
-    ] {
+    for (case, holding, kept) in [("a backpack", IN_PACK, SAVED_GROUP), ("the equipment", STOWED, 0.0)] {
         let mut b = Bench::new();
         let c = b.stranger();
         let mut item = saved("sword");
         item.props.stacking_group = SAVED_GROUP;
         let restored = b
-            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, r.holding))
+            .with(|f| crate::game::items::saved::restore_item(&mut f.game, c, &item, holding))
             .unwrap();
-        assert_eq!(b.data(restored).props.stacking_group, r.kept, "{}", r.case);
+        assert_eq!(b.data(restored).props.stacking_group, kept, "{case}");
     }
 }
 

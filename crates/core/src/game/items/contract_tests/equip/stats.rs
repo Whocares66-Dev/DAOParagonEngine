@@ -53,28 +53,6 @@ impl Tweak {
     }
 }
 
-/// A case of [`an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules`]: how the tables differ, the material the boots are
-/// made of, the property read and the modifier it ends with.
-struct Stat {
-    case: &'static str,
-    tweak: Tweak,
-    material: i32,
-    property: i32,
-    want: f32,
-}
-
-impl Stat {
-    const fn new(case: &'static str, tweak: Tweak, material: i32, property: i32, want: f32) -> Self {
-        Self {
-            case,
-            tweak,
-            material,
-            property,
-            want,
-        }
-    }
-}
-
 /// When an item goes into a slot of the active set, the creature shall immediately hold each itemstats value of its base item
 /// times its material's materialrules factor (1 if unread or not above 0). [`ApplyItemStats` 0x0071B3C0, 0x0071B500 to
 /// 0x0071B57A]
@@ -82,23 +60,23 @@ impl Stat {
 fn an_item_worn_gives_its_wearer_its_stats_by_the_tables_rules() {
     use Tweak::{Leather, Material70, Plain, RulesRow0, Speed, Unread};
     let cases = [
-        Stat::new("leather's armour", Plain, LEATHER, ARMOUR, LEATHER_BOOTS_ARMOUR),
-        Stat::new("the column is the label", Speed, LEATHER, 30, 4.0),
-        Stat::new("the material's own rule", Material70, 70, ARMOUR, 1.5),
-        Stat::new("a material of 0", RulesRow0(2.0), 82, ARMOUR, 1.5),
-        Stat::new("a material with no row", RulesRow0(2.0), 77, ARMOUR, 1.5),
-        Stat::new("an unreadable factor is 1", Leather(None), LEATHER, ARMOUR, 0.75),
-        Stat::new("a factor of 0 is 1", Leather(Some(0.0)), LEATHER, ARMOUR, 0.75),
-        Stat::new("a negative factor is 1", Leather(Some(-3.0)), LEATHER, ARMOUR, 0.75),
-        Stat::new("a positive factor is used", Leather(Some(0.5)), LEATHER, ARMOUR, 0.375),
-        Stat::new("an unread stat gives 0", Unread, LEATHER, 31, 0.0),
+        ("leather's armour", Plain, LEATHER, ARMOUR, LEATHER_BOOTS_ARMOUR),
+        ("the column is the label", Speed, LEATHER, 30, 4.0),
+        ("the material's own rule", Material70, 70, ARMOUR, 1.5),
+        ("a material of 0", RulesRow0(2.0), 82, ARMOUR, 1.5),
+        ("a material with no row", RulesRow0(2.0), 77, ARMOUR, 1.5),
+        ("an unreadable factor is 1", Leather(None), LEATHER, ARMOUR, 0.75),
+        ("a factor of 0 is 1", Leather(Some(0.0)), LEATHER, ARMOUR, 0.75),
+        ("a negative factor is 1", Leather(Some(-3.0)), LEATHER, ARMOUR, 0.75),
+        ("a positive factor is used", Leather(Some(0.5)), LEATHER, ARMOUR, 0.375),
+        ("an unread stat gives 0", Unread, LEATHER, 31, 0.0),
     ];
-    for r in cases {
+    for (case, tweak, material, property, want) in cases {
         let mut b = Bench::new();
-        r.tweak.apply(&mut b.data);
-        let (c, _) = boots_worn(&mut b, r.material);
-        let got = modifier(&b, c, r.property).unwrap();
-        assert!((got - r.want).abs() < 1e-6, "{}: {got} for {}", r.case, r.want);
+        tweak.apply(&mut b.data);
+        let (c, _) = boots_worn(&mut b, material);
+        let got = modifier(&b, c, property).unwrap();
+        assert!((got - want).abs() < 1e-6, "{}: {got} for {}", case, want);
     }
 }
 
@@ -465,62 +443,43 @@ enum Outcome {
     MarkOnly,
 }
 
-/// A case of [`a_creature_is_scaled_unless_a_combatant_or_a_party_member`]: who is scaled, the level asked and what is left.
-struct Who {
-    case: &'static str,
-    kind: Kind,
-    level: i32,
-    outcome: Outcome,
-}
-
-impl Who {
-    const fn new(case: &'static str, kind: Kind, level: i32, outcome: Outcome) -> Self {
-        Self {
-            case,
-            kind,
-            level,
-            outcome,
-        }
-    }
-}
-
 /// When a script scales a creature's equipped items, the item script commands shall mark it scaled, a combatant or a party
 /// member left unmarked, a scaled creature taking no level of 0. [`ForScript_ScaleEquippedItems` 0x006A88F0: 0x006A890A, 0x006A892D, 0x006A8945, 0x006A88F9 to 0x006A8904]
 #[test]
 fn a_creature_is_scaled_unless_a_combatant_or_a_party_member() {
     use Outcome::{MarkOnly, Scaled, Untouched};
     let cases = [
-        Who::new("a plain creature", Kind::Plain, 2, Scaled),
-        Who::new("a combatant", Kind::Combatant, 2, Untouched),
-        Who::new("a party member", Kind::Member, 2, Untouched),
-        Who::new("scaled already, level 0", Kind::Scaled, 0, MarkOnly),
-        Who::new("scaled already, a level", Kind::Scaled, 4, Scaled),
+        ("a plain creature", Kind::Plain, 2, Scaled),
+        ("a combatant", Kind::Combatant, 2, Untouched),
+        ("a party member", Kind::Member, 2, Untouched),
+        ("scaled already, level 0", Kind::Scaled, 0, MarkOnly),
+        ("scaled already, a level", Kind::Scaled, 4, Scaled),
     ];
-    for r in cases {
+    for (case, kind, level, outcome) in cases {
         let mut b = Bench::new();
         b.data = columned();
-        let c = if matches!(r.kind, Kind::Member) {
+        let c = if matches!(kind, Kind::Member) {
             b.w.hero()
         } else {
             b.stranger()
         };
         let boots = b.create("scaling_boots", c, 1);
-        assert!(b.equip(c, boots, BOOTS, ACTIVE), "{}", r.case);
+        assert!(b.equip(c, boots, BOOTS, ACTIVE), "{case}");
         set_area_id(&mut b, c, AREA_54);
-        if matches!(r.kind, Kind::Combatant) {
+        if matches!(kind, Kind::Combatant) {
             b.w.creature_data_mut(c).profile.combatant = 1;
         }
-        b.w.creature_data_mut(c).items_scaled = matches!(r.kind, Kind::Scaled);
-        scale(&mut b, c, r.level);
+        b.w.creature_data_mut(c).items_scaled = matches!(kind, Kind::Scaled);
+        scale(&mut b, c, level);
         let changed = b.data(boots).material != BOOTS_MADE_OF;
         let marked = b.w.creature_data(c).items_scaled;
-        let (changes, marks) = match r.outcome {
+        let (changes, marks) = match outcome {
             Outcome::Scaled => (true, true),
             Outcome::Untouched => (false, false),
             Outcome::MarkOnly => (false, true),
         };
-        assert_eq!(changed, changes, "{}", r.case);
-        assert_eq!(marked, marks, "{}", r.case);
+        assert_eq!(changed, changes, "{case}");
+        assert_eq!(marked, marks, "{case}");
     }
 }
 
@@ -613,20 +572,6 @@ impl Differs {
     }
 }
 
-/// A case of [`a_scale_gives_each_qualifying_item_its_own_progression_cell`]: what differs about the item scaled, and the
-/// material it ends with.
-struct Item {
-    case: &'static str,
-    differs: Differs,
-    want: i32,
-}
-
-impl Item {
-    const fn new(case: &'static str, differs: Differs, want: i32) -> Self {
-        Self { case, differs, want }
-    }
-}
-
 /// When a script scales a creature's equipped items, the item script commands shall leave an item showing no material, with no
 /// progression or a 0 cell, and give the others their own progression's cell. [`ForScript_ScaleEquippedItems` 0x006A88F0 at
 /// 0x006A89D9, 0x006A89E6, 0x006A8A03 and 0x006A8A16, `CCItem::GetShowMaterial` 0x00752C80]
@@ -634,21 +579,21 @@ impl Item {
 fn a_scale_gives_each_qualifying_item_its_own_progression_cell() {
     use Differs::{NoProgression, NoShow, NoShowCell, OtherProgression, ShowsTwo, UnreadCell, ZeroCell};
     let cases = [
-        Item::new("a base item showing none", NoShow, UNCHANGED),
-        Item::new("a ShowMaterial of 2", ShowsTwo, super::FIRST_COLUMN),
-        Item::new("no ShowMaterial cell", NoShowCell, UNCHANGED),
-        Item::new("no progression", NoProgression, UNCHANGED),
-        Item::new("another progression row", OtherProgression, 90),
-        Item::new("a cell of 0", ZeroCell, UNCHANGED),
-        Item::new("a cell that cannot be read", UnreadCell, UNCHANGED),
+        ("a base item showing none", NoShow, UNCHANGED),
+        ("a ShowMaterial of 2", ShowsTwo, super::FIRST_COLUMN),
+        ("no ShowMaterial cell", NoShowCell, UNCHANGED),
+        ("no progression", NoProgression, UNCHANGED),
+        ("another progression row", OtherProgression, 90),
+        ("a cell of 0", ZeroCell, UNCHANGED),
+        ("a cell that cannot be read", UnreadCell, UNCHANGED),
     ];
-    for r in cases {
+    for (case, differs, want) in cases {
         let mut b = Bench::new();
         b.data = columned();
         let (c, boots) = scaling_boots(&mut b, BOOTS);
-        r.differs.apply(&mut b, boots);
+        differs.apply(&mut b, boots);
         scale(&mut b, c, 2);
-        assert_eq!(b.data(boots).material, r.want, "{}", r.case);
+        assert_eq!(b.data(boots).material, want, "{case}");
     }
 }
 

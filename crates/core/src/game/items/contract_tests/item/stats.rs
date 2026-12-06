@@ -58,25 +58,6 @@ impl Tweak {
     }
 }
 
-/// A case of the stat a script reads: how the tables are given, the item's material type and the stat answered.
-struct Stat {
-    case: &'static str,
-    tweak: Tweak,
-    material: i32,
-    want: f32,
-}
-
-impl Stat {
-    const fn new(case: &'static str, tweak: Tweak, material: i32, want: f32) -> Self {
-        Self {
-            case,
-            tweak,
-            material,
-            want,
-        }
-    }
-}
-
 /// When a script reads an item's stat, the item script commands shall immediately answer its base item's itemstats cell in the
 /// column the stat's label names times its material's factor. [`ForScript_GetItemStat` 0x00753CE0 at 0x00753CEF, 0x00753D22,
 /// 0x00753D33, 0x00753D59, 0x00753D5E to 0x00753D6C; `GetStatColumnHash` 0x007530A0 at 0x0075310D, 0x00753118, 0x007530E0]
@@ -84,26 +65,20 @@ impl Stat {
 fn an_items_stat_is_its_base_items_cell_times_its_materials_factor() {
     use Tweak::{MixedCase, NoCell, NoLabel, Plain, Rule};
     let cases = [
-        Stat::new("the column is the label's", Plain, RULE_ZERO, CELL),
-        Stat::new("a label in mixed case", MixedCase, RULE_ZERO, 7.0),
-        Stat::new("the material's factor of the same column", Rule(RULE, 1.5), RULED, 18.0),
-        Stat::new("no label reads nothing", NoLabel, RULE_ZERO, 0.0),
-        Stat::new("no cell, whatever the factor", NoCell, RULED, 0.0),
-        Stat::new("material 0 skips rules row 0", Rule(0, 3.0), RULE_ZERO, CELL),
-        Stat::new("no row for the material", Rule(0, 3.0), NO_MATERIAL_ROW, CELL),
-        Stat::new("a factor of 0 counts as 1", Rule(RULE, 0.0), RULED, CELL),
-        Stat::new("a negative factor counts as 1", Rule(RULE, -2.0), RULED, CELL),
-        Stat::new("a factor below 1 multiplies", Rule(RULE, 0.5), RULED, 6.0),
-        Stat::new("a factor above 1 multiplies", Rule(RULE, 2.0), RULED, 24.0),
-        Stat::new("no factor in the material's row", Rule(RULE + 1, 3.0), RULED, CELL),
+        ("the column is the label's", Plain, RULE_ZERO, CELL),
+        ("a label in mixed case", MixedCase, RULE_ZERO, 7.0),
+        ("the material's factor of the same column", Rule(RULE, 1.5), RULED, 18.0),
+        ("no label reads nothing", NoLabel, RULE_ZERO, 0.0),
+        ("no cell, whatever the factor", NoCell, RULED, 0.0),
+        ("material 0 skips rules row 0", Rule(0, 3.0), RULE_ZERO, CELL),
+        ("no row for the material", Rule(0, 3.0), NO_MATERIAL_ROW, CELL),
+        ("a factor of 0 counts as 1", Rule(RULE, 0.0), RULED, CELL),
+        ("a negative factor counts as 1", Rule(RULE, -2.0), RULED, CELL),
+        ("a factor below 1 multiplies", Rule(RULE, 0.5), RULED, 6.0),
+        ("a factor above 1 multiplies", Rule(RULE, 2.0), RULED, 24.0),
+        ("no factor in the material's row", Rule(RULE + 1, 3.0), RULED, CELL),
     ];
-    for Stat {
-        case,
-        tweak,
-        material,
-        want,
-    } in cases
-    {
+    for (case, tweak, material, want) in cases {
         let mut b = bench();
         tweak.apply(&mut b.data);
         let c = b.stranger();
@@ -113,42 +88,17 @@ fn an_items_stat_is_its_base_items_cell_times_its_materials_factor() {
     }
 }
 
-/// A case of GetItemStat over the tables' own items: the template, the stat and the answer.
-struct Read {
-    case: &'static str,
-    resref: &'static str,
-    stat: i32,
-    want: f32,
-}
-
-impl Read {
-    const fn new(case: &'static str, resref: &'static str, stat: i32, want: f32) -> Self {
-        Self {
-            case,
-            resref,
-            stat,
-            want,
-        }
-    }
-}
-
 /// When a script reads a stat of an item made of leather, the item script commands shall immediately answer its base item's cell
 /// times leather's factor. [`ForScript_GetItemStat` 0x00753CE0 called at 0x006656D5]
 #[test]
 fn get_item_stat_answers_the_cell_times_leathers_factor() {
     let cases = [
-        Read::new("boots' armour", "boots", 1, 0.75 * 1.2),
-        Read::new("a sword's damage", "sword", 2, 7.0 * 1.1),
-        Read::new("a shield's defence, leather's factor 0", "shield", 3, 5.0),
-        Read::new("boots' defence, no cell", "boots", 3, 0.0),
+        ("boots' armour", "boots", 1, 0.75 * 1.2),
+        ("a sword's damage", "sword", 2, 7.0 * 1.1),
+        ("a shield's defence, leather's factor 0", "shield", 3, 5.0),
+        ("boots' defence, no cell", "boots", 3, 0.0),
     ];
-    for Read {
-        case,
-        resref,
-        stat,
-        want,
-    } in cases
-    {
+    for (case, resref, stat, want) in cases {
         let mut b = bench();
         let c = b.stranger();
         let item = b.create(resref, c, 1);
@@ -180,32 +130,19 @@ enum Asked {
     Garbage,
 }
 
-/// A case of a movie's "<item> <stat>" text: what it names and the stat answered, none for no item.
-struct Movie {
-    case: &'static str,
-    asked: Asked,
-    want: Option<f32>,
-}
-
-impl Movie {
-    const fn new(case: &'static str, asked: Asked, want: Option<f32>) -> Self {
-        Self { case, asked, want }
-    }
-}
-
 /// When a movie asks for "<item> <stat>", the item shall immediately answer its stat as GetItemStat does, and no value for an id no item has.
 /// Lodged here, the interface's at its rollout. [`GuiFSCommand::GetItemStat` 0x007152F0 at 0x007153D5, 0x007153E5, 0x007153CC]
 #[test]
 fn a_movie_asking_an_items_stat_is_answered_as_the_script_command_answers() {
     let cases = [
-        Movie::new("an item", Asked::Item, Some(0.75 * 1.2)),
-        Movie::new("a creature's id", Asked::Creature, None),
-        Movie::new("text that names no object", Asked::Garbage, None),
+        ("an item", Asked::Item, Some(0.75 * 1.2)),
+        ("a creature's id", Asked::Creature, None),
+        ("text that names no object", Asked::Garbage, None),
     ];
     let mut b = bench();
     let c = b.stranger();
     let boots = b.create("boots", c, 1);
-    for Movie { case, asked, want } in cases {
+    for (case, asked, want) in cases {
         let text = match asked {
             Asked::Item => format!("{boots} 1"),
             Asked::Creature => format!("{c} 1"),

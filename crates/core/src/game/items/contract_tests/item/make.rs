@@ -31,48 +31,23 @@ fn create_item_on_object_with_no_template_makes_nothing() {
     assert_eq!(b.w.inventory_flags, 0);
 }
 
-/// A case of the counts CreateItemOnObject asks for: the template, the count and the stack of each item made, in order.
-struct Count {
-    case: &'static str,
-    resref: &'static str,
-    count: i32,
-    stacks: &'static [i32],
-}
-
-impl Count {
-    const fn new(case: &'static str, resref: &'static str, count: i32, stacks: &'static [i32]) -> Self {
-        Self {
-            case,
-            resref,
-            count,
-            stacks,
-        }
-    }
-}
-
 /// When CreateItemOnObject asks for a count above 1, the item script commands shall immediately make full stacks of the StackSize
 /// and the rest, one item each where the item does not stack. [`CreateItemsFromTemplate` 0x007595A0 at 0x00759612, 0x0075963A,
 /// 0x00759651, 0x007596BD, 0x00759621]
 #[test]
 fn create_item_on_object_makes_full_stacks_and_then_the_rest() {
-    let cases = [
-        Count::new("a count of 1 is the template's own stack", "quiver", 1, &[QUIVER_STACK]),
-        Count::new("a count of 0 too", "quiver", 0, &[QUIVER_STACK]),
-        Count::new("a count within the stack size", "quiver", 30, &[30]),
-        Count::new("a count of 2", "quiver", 2, &[2]),
-        Count::new("exactly one full stack", "quiver", STACK_SIZE, &[STACK_SIZE]),
-        Count::new("exactly two", "quiver", 2 * STACK_SIZE, &[STACK_SIZE, STACK_SIZE]),
-        Count::new("a rest after one full stack", "quiver", 150, &[STACK_SIZE, 51]),
-        Count::new("a rest after two", "quiver", 250, &[STACK_SIZE, STACK_SIZE, 52]),
-        Count::new("an item that does not stack", "sword", 3, &[1, 1, 1]),
+    let cases: [(&str, &str, i32, &[i32]); 9] = [
+        ("a count of 1 is the template's own stack", "quiver", 1, &[QUIVER_STACK]),
+        ("a count of 0 too", "quiver", 0, &[QUIVER_STACK]),
+        ("a count within the stack size", "quiver", 30, &[30]),
+        ("a count of 2", "quiver", 2, &[2]),
+        ("exactly one full stack", "quiver", STACK_SIZE, &[STACK_SIZE]),
+        ("exactly two", "quiver", 2 * STACK_SIZE, &[STACK_SIZE, STACK_SIZE]),
+        ("a rest after one full stack", "quiver", 150, &[STACK_SIZE, 51]),
+        ("a rest after two", "quiver", 250, &[STACK_SIZE, STACK_SIZE, 52]),
+        ("an item that does not stack", "sword", 3, &[1, 1, 1]),
     ];
-    for Count {
-        case,
-        resref,
-        count,
-        stacks: want,
-    } in cases
-    {
+    for (case, resref, count, want) in cases {
         let mut b = bench();
         let made = b.with(|f| crate::game::items::inventory::items_from_template(&mut f.game, resref, count));
         assert_eq!(stacks(&b, &made), want, "{case}");
@@ -122,31 +97,17 @@ fn create_item_on_object_gives_every_item_it_makes_the_tag() {
     }
 }
 
-/// A case of the tags CreateItemOnObject is given: the tag, and the tag the item ends with (the template's own, "sword", where the
-/// tag is empty or refused).
-struct Tagged {
-    case: &'static str,
-    given: &'static str,
-    ends_as: &'static str,
-}
-
-impl Tagged {
-    const fn new(case: &'static str, given: &'static str, ends_as: &'static str) -> Self {
-        Self { case, given, ends_as }
-    }
-}
-
 /// When CreateItemOnObject is given a tag, the item script commands shall immediately register the item under it as the newest of
 /// that tag, "player" refused and an empty tag keeping the template's. [`CreateFromTemplate` 0x00757EB0 at 0x00757F28, 0x00757F59,
 /// 0x00757F65, 0x00757F85; `CCObject::SetTag` 0x00696590]
 #[test]
 fn create_item_on_object_registers_the_item_under_its_tag_as_the_newest() {
     let cases = [
-        Tagged::new("a tag given replaces the template's", "named", "named"),
-        Tagged::new("no tag keeps the template's", "", "sword"),
-        Tagged::new("player is refused for an item", "player", "sword"),
+        ("a tag given replaces the template's", "named", "named"),
+        ("no tag keeps the template's", "", "sword"),
+        ("player is refused for an item", "player", "sword"),
     ];
-    for Tagged { case, given, ends_as } in cases {
+    for (case, given, ends_as) in cases {
         let mut b = bench();
         let c = b.stranger();
         let older = placeable(&mut b, ends_as);
@@ -291,30 +252,17 @@ fn an_item_made_from_a_template_holds_a_negative_ability_as_no_ability() {
     }
 }
 
-/// A case of the name a template is asked for and the tag its item ends with.
-struct Named {
-    case: &'static str,
-    name: &'static str,
-    tag: &'static str,
-}
-
-impl Named {
-    const fn new(case: &'static str, name: &'static str, tag: &'static str) -> Self {
-        Self { case, name, tag }
-    }
-}
-
 /// When a template is made with or without its extension, the item shall be the same template's, an item whose template has no
 /// tag staying untagged. [`CCItem::LoadTemplate` 0x00755820 at 0x00755892 to 0x007558D1, 0x00755A45; the load given no tag at
 /// 0x00757F0F; `CCObject::ReadFields` 0x0069AAD0]
 #[test]
 fn a_template_is_found_with_or_without_its_extension_and_its_empty_tag_stays_empty() {
     let cases = [
-        Named::new("the bare name", "plain", "plain"),
-        Named::new("with its extension", "plain.uti", "plain"),
-        Named::new("a template with no tag", "untagged", ""),
+        ("the bare name", "plain", "plain"),
+        ("with its extension", "plain.uti", "plain"),
+        ("a template with no tag", "untagged", ""),
     ];
-    for Named { case, name, tag } in cases {
+    for (case, name, tag) in cases {
         let mut b = bench();
         let untagged = ItemTemplate {
             tag: String::new(),
@@ -347,41 +295,16 @@ fn an_item_made_from_a_template_starts_with_the_defaults_of_a_new_item() {
     assert!(i.property_vfx.effects.iter().all(|&id| id == -1));
 }
 
-/// A case of LoadItemsFromTemplate: the replace argument and the slots the creature wears and the backpack it holds after.
-struct Load {
-    case: &'static str,
-    replace: i32,
-    worn: &'static [i32],
-    backpack: usize,
-}
-
-impl Load {
-    const fn new(case: &'static str, replace: i32, worn: &'static [i32], backpack: usize) -> Self {
-        Self {
-            case,
-            replace,
-            worn,
-            backpack,
-        }
-    }
-}
-
 /// When LoadItemsFromTemplate is given a creature, the item script commands shall immediately put the template's equipped items on
 /// it, and its backpack's too for any flag but 0. [`ScriptCommand:: LOADITEMSFROMTEMPLATE` 0x0065D8A0 at 0x0065D8EA, 0x0065D912,
 /// 0x0065D93E, 0x0065D964; `CCCreature::LoadItemsFromTemplate` 0x006C1E30]
 #[test]
 fn load_items_from_template_puts_the_templates_items_on_the_creature_given() {
-    let cases = [
-        Load::new("a flag of 0 loads the equipped list alone", 0, &[CHEST, BOOTS_SLOT], 0),
-        Load::new("any other flag loads the backpack too", 2, &[CHEST, BOOTS_SLOT], 1),
+    let cases: [(&str, i32, &[i32], usize); 2] = [
+        ("a flag of 0 loads the equipped list alone", 0, &[CHEST, BOOTS_SLOT], 0),
+        ("any other flag loads the backpack too", 2, &[CHEST, BOOTS_SLOT], 1),
     ];
-    for Load {
-        case,
-        replace,
-        worn,
-        backpack,
-    } in cases
-    {
+    for (case, replace, worn, backpack) in cases {
         let mut b = bench();
         let (c, caller) = (b.stranger(), b.stranger());
         let args = [O(c), S(Arc::from("mage")), I(replace)];
@@ -452,25 +375,6 @@ enum Robe {
     HeavyIgnoring,
 }
 
-/// A case of the creature's template items it cannot use: who it is, what the robe is, and the slots it wears after.
-struct CannotUse {
-    case: &'static str,
-    member: bool,
-    robe: Robe,
-    worn: &'static [i32],
-}
-
-impl CannotUse {
-    const fn new(case: &'static str, member: bool, robe: Robe, worn: &'static [i32]) -> Self {
-        Self {
-            case,
-            member,
-            robe,
-            worn,
-        }
-    }
-}
-
 /// If a creature's template gives it an item it cannot use, then the creature shall carry the item in its backpack and not wear
 /// it, a requirement failing only for a member of the party's pool. [`CCCreature::LoadEquipItemList` 0x006BCC30,
 /// `CanEquipItemInSlot` 0x006AF630, `CanUseItem` 0x006AE8B0; `CCItem::IgnoresRequirements` 0x00755E50]
@@ -486,20 +390,14 @@ fn a_template_item_its_creature_cannot_use_is_carried_and_not_worn() {
     const BOTH: &[i32] = &[CHEST, BOOTS_SLOT];
     const MEMBER: bool = true;
     const OUTSIDER: bool = false;
-    let cases = [
-        CannotUse::new("damaged, an outsider", OUTSIDER, Damaged, BOOTS_ONLY),
-        CannotUse::new("damaged, a member", MEMBER, Damaged, BOOTS_ONLY),
-        CannotUse::new("too heavy, a member", MEMBER, Heavy, BOOTS_ONLY),
-        CannotUse::new("too heavy, an outsider", OUTSIDER, Heavy, BOTH),
-        CannotUse::new("ignores requirements", MEMBER, HeavyIgnoring, BOTH),
+    let cases: [(&str, bool, Robe, &[i32]); 5] = [
+        ("damaged, an outsider", OUTSIDER, Damaged, BOOTS_ONLY),
+        ("damaged, a member", MEMBER, Damaged, BOOTS_ONLY),
+        ("too heavy, a member", MEMBER, Heavy, BOOTS_ONLY),
+        ("too heavy, an outsider", OUTSIDER, Heavy, BOTH),
+        ("ignores requirements", MEMBER, HeavyIgnoring, BOTH),
     ];
-    for CannotUse {
-        case,
-        member,
-        robe,
-        worn,
-    } in cases
-    {
+    for (case, member, robe, worn) in cases {
         let mut b = bench();
         let t = b.data.items.get_mut("robe").unwrap();
         match robe {
@@ -619,19 +517,6 @@ const DROPPABLE: Held = Held { droppable: true, ..OWN };
 const STEALABLE: Held = Held { stealable: true, ..OWN };
 const INFINITE: Held = Held { infinite: true, ..OWN };
 
-/// A case of a list entry's fields: what it gives, and what the item holds after.
-struct Entry {
-    case: &'static str,
-    given: Given,
-    held: Held,
-}
-
-impl Entry {
-    const fn new(case: &'static str, given: Given, held: Held) -> Self {
-        Self { case, given, held }
-    }
-}
-
 /// When an entry of an item list gives a field, the item shall immediately hold it over its own, each field apart and one the
 /// entry lacks left as the item made it. [`CCItem::ReadEntryFields` 0x00753710 at 0x00753725, 0x0075378D, 0x007537A5, 0x007537E1;
 /// `SetStackSize` 0x00752BA0]
@@ -639,17 +524,17 @@ impl Entry {
 fn an_entry_of_an_item_list_sets_the_fields_it_gives_over_the_items_own() {
     use Given::{Apart, Droppable, Infinite, Nothing, Stack};
     let cases = [
-        Entry::new("a stack over the stack size", Stack(150), STACK_150),
-        Entry::new("a stack of 0", Stack(0), STACK_0),
-        Entry::new("no field leaves the item's own", Nothing, OWN),
-        Entry::new("droppable on", Droppable(true), DROPPABLE),
-        Entry::new("droppable off", Droppable(false), OWN),
-        Entry::new("stealable, droppable off", Apart(true), STEALABLE),
-        Entry::new("droppable, stealable off", Apart(false), DROPPABLE),
-        Entry::new("infinite on", Infinite(true), INFINITE),
-        Entry::new("infinite off", Infinite(false), OWN),
+        ("a stack over the stack size", Stack(150), STACK_150),
+        ("a stack of 0", Stack(0), STACK_0),
+        ("no field leaves the item's own", Nothing, OWN),
+        ("droppable on", Droppable(true), DROPPABLE),
+        ("droppable off", Droppable(false), OWN),
+        ("stealable, droppable off", Apart(true), STEALABLE),
+        ("droppable, stealable off", Apart(false), DROPPABLE),
+        ("infinite on", Infinite(true), INFINITE),
+        ("infinite off", Infinite(false), OWN),
     ];
-    for Entry { case, given, held } in cases {
+    for (case, given, held) in cases {
         let items = loaded_from_list(&[given.entry()]);
         assert_eq!(items.len(), 1, "{case}");
         let i = &items[0];

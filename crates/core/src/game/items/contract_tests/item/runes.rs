@@ -212,25 +212,6 @@ enum Sword {
     NoSlots,
 }
 
-/// A case of AttachRuneToItem that is refused.
-struct Refused {
-    case: &'static str,
-    sword: Sword,
-    slot: usize,
-    rune: Rune,
-}
-
-impl Refused {
-    const fn new(case: &'static str, sword: Sword, slot: usize, rune: Rune) -> Self {
-        Self {
-            case,
-            sword,
-            slot,
-            rune,
-        }
-    }
-}
-
 /// If a rune is attached to a slot past the end, a filled slot, an item with no slots or an id that is no item, then the item shall
 /// immediately refuse and leave slots and rune as they were. [`HandleMessage_AttachRuneToItemMessage` 0x00759B00 at 0x00759B6E,
 /// 0x00759B7C, 0x00759B84, 0x00759B9B, 0x00759BB0]
@@ -239,20 +220,14 @@ fn a_rune_is_refused_a_slot_it_cannot_take_and_stays_where_it_was() {
     use Rune::{Absent, Creature, Held};
     use Sword::{Empty, Filled, NoSlots};
     let cases = [
-        Refused::new("a slot at the end", Empty, 2, Held),
-        Refused::new("a slot far past the end", Empty, 7, Held),
-        Refused::new("a filled slot", Filled, 0, Held),
-        Refused::new("an item with no slots", NoSlots, 0, Held),
-        Refused::new("a creature as the rune", Empty, 0, Creature),
-        Refused::new("an id no object has", Empty, 0, Absent),
+        ("a slot at the end", Empty, 2, Held),
+        ("a slot far past the end", Empty, 7, Held),
+        ("a filled slot", Filled, 0, Held),
+        ("an item with no slots", NoSlots, 0, Held),
+        ("a creature as the rune", Empty, 0, Creature),
+        ("an id no object has", Empty, 0, Absent),
     ];
-    for Refused {
-        case,
-        sword: kind,
-        slot,
-        rune: asked,
-    } in cases
-    {
+    for (case, kind, slot, asked) in cases {
         let mut b = bench();
         let (hero, party) = (b.w.hero(), b.w.party());
         let (sword, rune) = sword_with_two_slots(&mut b);
@@ -423,19 +398,6 @@ impl Arrange {
     }
 }
 
-/// A case of DetachRune that is refused: how the sword and the party are arranged, and the slot asked.
-struct Undetached {
-    case: &'static str,
-    arrange: Arrange,
-    slot: usize,
-}
-
-impl Undetached {
-    const fn new(case: &'static str, arrange: Arrange, slot: usize) -> Self {
-        Self { case, arrange, slot }
-    }
-}
-
 /// If a rune is detached from a slot past the end, an empty slot, a slot whose id is no item or while the party has no inventory, then the item
 /// shall immediately refuse and keep its slots as they were. [`HandleMessage_DetachRuneFromItemMessage` 0x00759C60 at 0x00759CCE, 0x00759CDE,
 /// 0x00759CE4, 0x00759D1E, 0x00759D33, 0x00759D4B]
@@ -443,14 +405,14 @@ impl Undetached {
 fn a_rune_is_not_detached_from_a_slot_that_holds_none_or_without_a_party() {
     use Arrange::{Absent, Attached, Creature, Empty, NoSlots, PartyGone};
     let cases = [
-        Undetached::new("a slot past the end", Attached, 2),
-        Undetached::new("no slots at all", NoSlots, 0),
-        Undetached::new("an empty slot", Empty, 0),
-        Undetached::new("a slot naming no object", Absent, 0),
-        Undetached::new("a slot naming a creature", Creature, 0),
-        Undetached::new("a party gone", PartyGone, 0),
+        ("a slot past the end", Attached, 2),
+        ("no slots at all", NoSlots, 0),
+        ("an empty slot", Empty, 0),
+        ("a slot naming no object", Absent, 0),
+        ("a slot naming a creature", Creature, 0),
+        ("a party gone", PartyGone, 0),
     ];
-    for Undetached { case, arrange, slot } in cases {
+    for (case, arrange, slot) in cases {
         let mut b = bench();
         let (sword, rune) = sword_with_two_slots(&mut b);
         arrange.apply(&mut b, sword, rune);
@@ -663,34 +625,16 @@ fn an_items_cost_is_its_base_cost_times_its_material_plus_its_properties() {
     }
 }
 
-/// A case of the runes' part of the cost: the item and the cost counted with a rune worth 7, an empty slot and a gone rune in its slots.
-struct Runed {
-    case: &'static str,
-    item: Stock,
-    want: i32,
-}
-
-impl Runed {
-    const fn new(case: &'static str, item: Stock, want: i32) -> Self {
-        Self { case, item, want }
-    }
-}
-
 /// When an item's cost is counted, the item shall immediately add each rune's own cost last, after the ammunition cut and past lists of two
 /// lengths, nothing for an empty slot or a rune that is gone. [`CCItem::RecalculateCost` 0x00755430 at 0x00755644, 0x0075568F, 0x007556A2]
 #[test]
 fn an_items_runes_add_their_own_cost_after_the_rest() {
     let cases = [
-        Runed::new("beside the base cost", sword(10), 10 + RUNE_WORTH),
-        Runed::new("after the ammunition cut", arrows(100), 33 + RUNE_WORTH),
-        Runed::new("lists of two lengths", UNPAIRED, 100 + RUNE_WORTH),
+        ("beside the base cost", sword(10), 10 + RUNE_WORTH),
+        ("after the ammunition cut", arrows(100), 33 + RUNE_WORTH),
+        ("lists of two lengths", UNPAIRED, 100 + RUNE_WORTH),
     ];
-    for Runed {
-        case,
-        item: stock,
-        want,
-    } in cases
-    {
+    for (case, stock, want) in cases {
         let mut b = bench();
         b.data
             .ints

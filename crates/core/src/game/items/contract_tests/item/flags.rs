@@ -415,19 +415,6 @@ impl Change {
     }
 }
 
-/// A case of an attribute changed on an item in a chest: the change and the places the items are in after (indexes into a, b, c).
-struct Readd {
-    case: &'static str,
-    change: Change,
-    order: [usize; 3],
-}
-
-impl Readd {
-    const fn new(case: &'static str, change: Change, order: [usize; 3]) -> Self {
-        Self { case, change, order }
-    }
-}
-
 /// When a script changes an attribute an entry is compared by, the item location shall immediately take the item out and add it
 /// again before the first entry now alike to it, or at the end, with no event. [`CCItem::SetMaterialType` 0x00756540 at 0x007566D8,
 /// `RemoveProperty` 0x007562E0 at 0x007563AE, `AddProperty` 0x00756800 at 0x00756918, `SetItemIndestructible` 0x00752C30 at
@@ -436,17 +423,17 @@ impl Readd {
 #[test]
 fn an_attribute_changed_on_a_listed_item_takes_it_out_and_adds_it_again() {
     use Change::{Damaged, Indestructible, Material, PropertyAdded, PropertyRemoved, Repair};
-    let cases = [
-        Readd::new("a material another entry has", Material(ALIKE), [1, 0, 2]),
-        Readd::new("a material no entry has", Material(NOWHERE), [0, 2, 1]),
-        Readd::new("an indestructible flag another has", Indestructible, [1, 0, 2]),
-        Readd::new("an ability another entry has", Change::Ability, [1, 0, 2]),
-        Readd::new("a property removed, now alike", PropertyRemoved, [1, 0, 2]),
-        Readd::new("a property added, now alike to none", PropertyAdded, [1, 2, 0]),
-        Readd::new("damaged set, now alike to none", Damaged, [1, 2, 0]),
-        Readd::new("a repair message, no holder told", Repair, [0, 1, 2]),
+    let cases: [(&str, Change, [usize; 3]); 8] = [
+        ("a material another entry has", Material(ALIKE), [1, 0, 2]),
+        ("a material no entry has", Material(NOWHERE), [0, 2, 1]),
+        ("an indestructible flag another has", Indestructible, [1, 0, 2]),
+        ("an ability another entry has", Change::Ability, [1, 0, 2]),
+        ("a property removed, now alike", PropertyRemoved, [1, 0, 2]),
+        ("a property added, now alike to none", PropertyAdded, [1, 2, 0]),
+        ("damaged set, now alike to none", Damaged, [1, 2, 0]),
+        ("a repair message, no holder told", Repair, [0, 1, 2]),
     ];
-    for Readd { case, change, order } in cases {
+    for (case, change, order) in cases {
         let mut b = bench();
         let (chest, items) = chest_of_swords(&mut b);
         change.stage(&mut b, items);
@@ -462,31 +449,18 @@ fn an_attribute_changed_on_a_listed_item_takes_it_out_and_adds_it_again() {
     }
 }
 
-/// A case of a change made to an item that is worn or held by no one: the command and its ints.
-struct InPlace {
-    case: &'static str,
-    command: u16,
-    ints: &'static [i32],
-}
-
-impl InPlace {
-    const fn new(case: &'static str, command: u16, ints: &'static [i32]) -> Self {
-        Self { case, command, ints }
-    }
-}
-
 /// When a script sets the irremovable flag, indestructible flag or ability of an item worn or held by no one, the item script
 /// commands shall immediately change that item alone. [`ForScript_SetItemIrremovable` 0x00752BF0 at 0x00752C10, 0x00752C1E;
 /// `SetItemIndestructible` 0x00752C30 at 0x00752C50; `SetItemAbilityId` 0x00752D80 at 0x00752DA0, 0x00752DB7; slot 0x28 of an
 /// equipment slot, a bare `ret` 0x00455850]
 #[test]
 fn an_attribute_set_on_a_worn_or_unheld_item_changes_the_item_alone() {
-    let cases = [
-        InPlace::new("irremovable", SET_ITEM_IRREMOVABLE, &[1]),
-        InPlace::new("indestructible", SET_ITEM_INDESTRUCTIBLE, &[1]),
-        InPlace::new("ability", SET_ITEM_ABILITY_ID, &[4, 0]),
+    let cases: [(&str, u16, &[i32]); 3] = [
+        ("irremovable", SET_ITEM_IRREMOVABLE, &[1]),
+        ("indestructible", SET_ITEM_INDESTRUCTIBLE, &[1]),
+        ("ability", SET_ITEM_ABILITY_ID, &[4, 0]),
     ];
-    for InPlace { case, command, ints } in cases {
+    for (case, command, ints) in cases {
         let mut b = bench();
         let c = b.stranger();
         let loose = b.loose("sword");
@@ -665,31 +639,18 @@ fn an_item_that_cannot_be_destroyed_leaves_its_holder_and_is_kept() {
     assert!(b.w.get(held).is_some());
 }
 
-/// A case of using one of an item's stack: the stack it has and what is left.
-struct Used {
-    case: &'static str,
-    stack: i32,
-    left: Option<i32>,
-}
-
-impl Used {
-    const fn new(case: &'static str, stack: i32, left: Option<i32>) -> Self {
-        Self { case, stack, left }
-    }
-}
-
 /// When one of an item's stack is used, the item shall immediately hold a stack one lower while it has 2 or more, and else leave its
 /// holder at once with its destroy queued, the stack never below 0. [`CCItem::EventHandler` 0x00753B10 event 0x10 at 0x00753B40,
 /// 0x00753B43, 0x00753B68; `ForScript_DestroyObject` 0x00752C90 at 0x00752CA7, 0x00752CBB]
 #[test]
 fn using_one_of_a_stack_lowers_it_and_the_last_one_leaves_its_holder() {
     let cases = [
-        Used::new("a stack of 3", 3, Some(2)),
-        Used::new("a stack of 2", 2, Some(1)),
-        Used::new("the last one", 1, None),
-        Used::new("a stack of 0", 0, None),
+        ("a stack of 3", 3, Some(2)),
+        ("a stack of 2", 2, Some(1)),
+        ("the last one", 1, None),
+        ("a stack of 0", 0, None),
     ];
-    for Used { case, stack, left } in cases {
+    for (case, stack, left) in cases {
         let mut b = bench();
         let c = b.stranger();
         let item = b.loose("sword");
@@ -754,19 +715,6 @@ fn a_destroy_event_destroys_an_unheld_item_and_leaves_one_that_cannot_be_destroy
     assert_eq!(removed, 0);
 }
 
-/// A case of heraldry written to a creature's appearance: the base item's EquippableSlots mask and the appearance slot written, if any.
-struct Mask {
-    case: &'static str,
-    mask: u32,
-    slot: Option<usize>,
-}
-
-impl Mask {
-    const fn new(case: &'static str, mask: u32, slot: Option<usize>) -> Self {
-        Self { case, mask, slot }
-    }
-}
-
 /// When a script sets the heraldry of an item a creature holds, the item script commands shall immediately write it to the
 /// creature's appearance slot of the lowest slot in the item's mask. [`SetItemHeraldry` 0x0065D7D0 at 0x0065D81C, 0x0065D826,
 /// 0x0065D834, 0x0065D84E, 0x0065D854, 0x0065D85A; `CAppearance::SlotOfInventorySlot` 0x007480D0]
@@ -775,14 +723,14 @@ fn heraldry_set_by_a_script_is_written_to_the_holders_appearance_slot_of_the_ite
     const HERALDRY_BASE: i32 = 300;
     const HERALDRY: i32 = 6;
     let cases = [
-        Mask::new("the chest's slot", 1 << CHEST, Some(0)),
-        Mask::new("the main hand's slot", 1 << MAIN, Some(3)),
-        Mask::new("the lowest bit of the mask", (1 << 5) | (1 << CHEST), Some(0)),
-        Mask::new("no slot in the mask", 0, None),
-        Mask::new("a slot that is not drawn", 1 << 3, None),
-        Mask::new("another slot that is not drawn", 1 << 9, None),
+        ("the chest's slot", 1 << CHEST, Some(0)),
+        ("the main hand's slot", 1 << MAIN, Some(3)),
+        ("the lowest bit of the mask", (1 << 5) | (1 << CHEST), Some(0)),
+        ("no slot in the mask", 0, None),
+        ("a slot that is not drawn", 1 << 3, None),
+        ("another slot that is not drawn", 1 << 9, None),
     ];
-    for Mask { case, mask, slot } in cases {
+    for (case, mask, slot) in cases {
         let mut b = bench();
         b.data
             .ints

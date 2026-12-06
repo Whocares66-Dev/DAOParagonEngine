@@ -85,34 +85,15 @@ fn an_item_arriving_under_the_no_merge_flag_is_its_own_entry() {
 const TAKEN: bool = true;
 const REFUSED: bool = false;
 
-/// One row of a list's room: its limit, the global flags of the add, and whether an item needing a new entry is taken.
-struct Room {
-    case: &'static str,
-    limit: i32,
-    bits: u32,
-    taken: bool,
-}
-
-impl Room {
-    const fn new(case: &'static str, limit: i32, bits: u32, taken: bool) -> Self {
-        Self {
-            case,
-            limit,
-            bits,
-            taken,
-        }
-    }
-}
-
 /// The limits with two entries held: the limit alone (the flag 0x100's and 0x10's passes included).
-const ROOM: [Room; 7] = [
-    Room::new("one entry under the limit", 3, 0, TAKEN),
-    Room::new("at the limit", 2, 0, REFUSED),
-    Room::new("past the limit", 1, 0, REFUSED),
-    Room::new("no limit set (-1)", NO_ITEM_LIMIT, 0, TAKEN),
-    Room::new("another negative limit", -2, 0, REFUSED),
-    Room::new("the flag 0x10", 2, NO_CAN_ADD, TAKEN),
-    Room::new("the flag 0x100", 2, NO_WRAPPER_CHECK, TAKEN),
+const ROOM: [(&str, i32, u32, bool); 7] = [
+    ("one entry under the limit", 3, 0, TAKEN),
+    ("at the limit", 2, 0, REFUSED),
+    ("past the limit", 1, 0, REFUSED),
+    ("no limit set (-1)", NO_ITEM_LIMIT, 0, TAKEN),
+    ("another negative limit", -2, 0, REFUSED),
+    ("the flag 0x10", 2, NO_CAN_ADD, TAKEN),
+    ("the flag 0x100", 2, NO_WRAPPER_CHECK, TAKEN),
 ];
 
 /// When an item that needs a new entry arrives in a list, the item location shall immediately refuse it at or past the
@@ -120,13 +101,7 @@ const ROOM: [Room; 7] = [
 /// 0x007CA890: 0x007CA8C3, 0x007CA8CC; `CanAddChecked` 0x007611A0]
 #[test]
 fn a_list_at_its_limit_refuses_an_item_needing_a_new_entry() {
-    for Room {
-        case,
-        limit,
-        bits,
-        taken,
-    } in ROOM
-    {
+    for (case, limit, bits, taken) in ROOM {
         let mut g = Bench::new();
         let (from, to) = (g.chest(), g.chest());
         g.create("sword", to, 1);
@@ -208,42 +183,15 @@ fn a_stack_merges_only_within_the_creatures_own_list() {
     assert_eq!((g.stack(plot), g.stack(plain)), (5, 4));
 }
 
-/// One row of a partial merge: the global flags, whether the move is done, and the entries left in the chest.
-struct Partial {
-    case: &'static str,
-    bits: u32,
-    done: bool,
-    entries: usize,
-}
-
-impl Partial {
-    const fn new(case: &'static str, bits: u32, done: bool, entries: usize) -> Self {
-        Self {
-            case,
-            bits,
-            done,
-            entries,
-        }
-    }
-}
-
-const PARTIAL: [Partial; 2] = [
-    Partial::new("no flag", 0, REFUSED, 1),
-    Partial::new("the flag 0x10", NO_CAN_ADD, TAKEN, 2),
-];
+const PARTIAL: [(&str, u32, bool, usize); 2] =
+    [("no flag", 0, REFUSED, 1), ("the flag 0x10", NO_CAN_ADD, TAKEN, 2)];
 
 /// When a stack arrives in a list with room for none but a merge, the item location shall immediately fill the stack it
 /// can and refuse the rest, unless the flag 0x10 is held, which places the rest. [`ItemLocation::Add` 0x00762240 at
 /// 0x007623A4, 0x007625AD]
 #[test]
 fn the_rest_of_a_partial_merge_needs_room_or_the_flag_0x10() {
-    for Partial {
-        case,
-        bits,
-        done,
-        entries,
-    } in PARTIAL
-    {
+    for (case, bits, done, entries) in PARTIAL {
         let mut g = Bench::new();
         let (chest, held_stack) = chest_of_arrows(&mut g, ARROWS_STACK - 2);
         g.w.set_max_slots(chest, 1);

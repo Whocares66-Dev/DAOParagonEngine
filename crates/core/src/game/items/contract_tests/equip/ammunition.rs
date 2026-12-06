@@ -14,70 +14,39 @@ use crate::scripting::value::OBJECT_INVALID;
 use crate::scripting::value::Value::Object as O;
 use crate::world::state::object::ObjectType;
 
-/// A case of [`real_ammunition_asks_the_main_hand_before_it_goes_on`]: what the hands hold (a resref, or [`NO_ITEM`]), the
-/// ammunition equipped, and whether the main hand and the off hand are kept.
-struct Hands {
-    case: &'static str,
-    main: &'static str,
-    off: &'static str,
-    ammo: &'static str,
-    main_kept: bool,
-    off_kept: bool,
-}
-
-impl Hands {
-    const fn new(
-        case: &'static str,
-        main: &'static str,
-        off: &'static str,
-        ammo: &'static str,
-        main_kept: bool,
-        off_kept: bool,
-    ) -> Self {
-        Self {
-            case,
-            main,
-            off,
-            ammo,
-            main_kept,
-            off_kept,
-        }
-    }
-}
-
 /// When real ammunition is equipped, the creature shall immediately take off the main hand, then the off hand, unless the
 /// main hand's item shoots it or the main hand is empty. [`CCCreature::Equip` 0x006BC7F0, the ammunition step at
 /// 0x006BC8B3 to 0x006BC957]
 #[test]
 fn real_ammunition_asks_the_main_hand_before_it_goes_on() {
     let cases = [
-        Hands::new("ammunition it shoots", "bow", NO_ITEM, "arrows", KEPT, KEPT),
-        Hands::new("bolts for a crossbow", "crossbow", NO_ITEM, "bolts", KEPT, KEPT),
-        Hands::new("ammunition it does not", "crossbow", NO_ITEM, "arrows", PUT_OUT, KEPT),
-        Hands::new("a sword shoots nothing", "sword", "shield", "arrows", PUT_OUT, PUT_OUT),
-        Hands::new("no main hand", NO_ITEM, "shield", "arrows", KEPT, KEPT),
+        ("ammunition it shoots", "bow", NO_ITEM, "arrows", KEPT, KEPT),
+        ("bolts for a crossbow", "crossbow", NO_ITEM, "bolts", KEPT, KEPT),
+        ("ammunition it does not", "crossbow", NO_ITEM, "arrows", PUT_OUT, KEPT),
+        ("a sword shoots nothing", "sword", "shield", "arrows", PUT_OUT, PUT_OUT),
+        ("no main hand", NO_ITEM, "shield", "arrows", KEPT, KEPT),
     ];
-    for r in cases {
+    for (case, main, off, ammo, main_kept, off_kept) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
-        let held = [(r.main, MAIN), (r.off, OFF_HAND)].map(|(resref, slot)| {
+        let held = [(main, MAIN), (off, OFF_HAND)].map(|(resref, slot)| {
             (!resref.is_empty()).then(|| {
                 let item = b.loose(resref);
-                assert!(b.equip(c, item, slot, ACTIVE), "{}", r.case);
+                assert!(b.equip(c, item, slot, ACTIVE), "{case}");
                 item
             })
         });
         let made = b.slot(c, AMMO);
-        let real = b.loose(r.ammo);
-        assert!(b.equip(c, real, AMMO, ACTIVE), "{}", r.case);
-        assert_eq!(b.slot(c, AMMO), Some(real), "{}", r.case);
-        for ((item, slot), kept) in held.into_iter().zip([MAIN, OFF_HAND]).zip([r.main_kept, r.off_kept]) {
+        let real = b.loose(ammo);
+        assert!(b.equip(c, real, AMMO, ACTIVE), "{case}");
+        assert_eq!(b.slot(c, AMMO), Some(real), "{case}");
+        for ((item, slot), kept) in held.into_iter().zip([MAIN, OFF_HAND]).zip([main_kept, off_kept]) {
             let Some(item) = item else { continue };
-            assert_eq!(b.slot(c, slot), kept.then_some(item), "{}", r.case);
-            assert_eq!(b.in_pack(c, item), !kept, "{}", r.case);
+            assert_eq!(b.slot(c, slot), kept.then_some(item), "{case}");
+            assert_eq!(b.in_pack(c, item), !kept, "{case}");
         }
         if let Some(made) = made {
-            assert!(b.gone(made), "{}: the launcher's made ammunition is destroyed", r.case);
+            assert!(b.gone(made), "{case}: the launcher's made ammunition is destroyed");
         }
     }
 }
@@ -109,56 +78,35 @@ fn real_ammunition_merges_into_the_same_ammunition_in_the_slot() {
     assert!(b.gone(more));
 }
 
-/// A case of [`a_melee_weapon_or_shield_takes_off_the_real_ammunition_after_its_own_equip`]: what is equipped, its slot, and
-/// whether real ammunition is on first.
-struct Melee {
-    case: &'static str,
-    resref: &'static str,
-    slot: i32,
-    real: bool,
-}
-
-impl Melee {
-    const fn new(case: &'static str, resref: &'static str, slot: i32, real: bool) -> Self {
-        Self {
-            case,
-            resref,
-            slot,
-            real,
-        }
-    }
-}
-
 /// When a melee weapon or a shield is equipped, the creature shall immediately unequip the set's real ammunition after the
 /// item's own EQUIP, leaving a staff's made ammunition. [`CCCreature::Equip` 0x006BCAC6, 0x006BCAB8, 0x006BCAD4, 0x006BCB26]
 #[test]
 fn a_melee_weapon_or_shield_takes_off_the_real_ammunition_after_its_own_equip() {
-    for r in [
-        Melee::new("a sword", "sword", MAIN, REAL_ON),
-        Melee::new("a shield", "shield", OFF_HAND, REAL_ON),
-        Melee::new("a staff", "staff", MAIN, NONE_ON),
+    for (case, resref, slot, real) in [
+        ("a sword", "sword", MAIN, REAL_ON),
+        ("a shield", "shield", OFF_HAND, REAL_ON),
+        ("a staff", "staff", MAIN, NONE_ON),
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
         let arrows = b.loose("arrows");
-        if r.real {
+        if real {
             assert!(b.equip(c, arrows, AMMO, ACTIVE));
         }
         b.heard();
-        let item = b.loose(r.resref);
-        assert!(b.equip(c, item, r.slot, ACTIVE), "{}", r.case);
-        if r.real {
-            assert_eq!(b.slot(c, AMMO), None, "{}", r.case);
-            assert!(b.in_pack(c, arrows), "{}", r.case);
+        let item = b.loose(resref);
+        assert!(b.equip(c, item, slot, ACTIVE), "{case}");
+        if real {
+            assert_eq!(b.slot(c, AMMO), None, "{case}");
+            assert!(b.in_pack(c, arrows), "{case}");
             assert_eq!(
                 b.told(),
-                [(EQUIP, r.slot, item), (UNEQUIP, AMMO, arrows)],
-                "{}: UNEQUIP after EQUIP",
-                r.case
+                [(EQUIP, slot, item), (UNEQUIP, AMMO, arrows)],
+                "{case}: UNEQUIP after EQUIP"
             );
         } else {
             let bolt = b.slot(c, AMMO).expect("the staff's own made bolt");
-            assert!(b.is_made(bolt), "{}", r.case);
+            assert!(b.is_made(bolt), "{case}");
         }
     }
 }
@@ -345,38 +293,18 @@ fn made_ammunition_takes_the_default_resource_and_asks_the_slot() {
     }
 }
 
-/// A case of [`made_ammunition_takes_the_variation_of_the_launchers_row`]: the worksheet the launcher's base item names (None:
-/// no worksheet), the launcher's variation row, and the variation the made item has (None: as a fresh item of the kind).
-struct Variation {
-    case: &'static str,
-    worksheet: Option<i32>,
-    row: i32,
-    want: Option<i32>,
-}
-
-impl Variation {
-    const fn new(case: &'static str, worksheet: Option<i32>, row: i32, want: Option<i32>) -> Self {
-        Self {
-            case,
-            worksheet,
-            row,
-            want,
-        }
-    }
-}
-
 /// When ammunition is made for a launcher, the creature shall give it the DefaultAmmoVariation of the launcher's row in its
 /// worksheet, 1 where the row has no cell. [`MakeAmmunition` 0x006A0750, 0x006A088D]
 #[test]
 fn made_ammunition_takes_the_variation_of_the_launchers_row() {
     let cases = [
-        Variation::new("a row with a cell", Some(WORKSHEET), 7, Some(2)),
-        Variation::new("a row with no cell", Some(WORKSHEET), 3, Some(1)),
-        Variation::new("no table has the worksheet", Some(MISSING_WORKSHEET), 7, None),
+        ("a row with a cell", Some(WORKSHEET), 7, Some(2)),
+        ("a row with no cell", Some(WORKSHEET), 3, Some(1)),
+        ("no table has the worksheet", Some(MISSING_WORKSHEET), 7, None),
     ];
-    for r in cases {
+    for (case, worksheet, row, want) in cases {
         let mut b = Bench::new();
-        if let Some(sheet) = r.worksheet {
+        if let Some(sheet) = worksheet {
             b.data
                 .ints
                 .insert((BITM_BASE, "variation_worksheet".into(), SHORTBOW), sheet);
@@ -384,34 +312,12 @@ fn made_ammunition_takes_the_variation_of_the_launchers_row() {
         b.data.ints.insert((WORKSHEET, "defaultammovariation".into(), 7), 2);
         let c = b.stranger();
         let bow = b.item_of(SHORTBOW);
-        b.data(bow).variation = r.row;
-        assert!(b.equip(c, bow, MAIN, ACTIVE), "{}", r.case);
+        b.data(bow).variation = row;
+        assert!(b.equip(c, bow, MAIN, ACTIVE), "{case}");
         let ammo = b.slot(c, AMMO).expect("arrows made");
         let fresh = b.item_of(ARROWS);
         let fresh = b.data(fresh).variation;
-        assert_eq!(b.data(ammo).variation, r.want.unwrap_or(fresh), "{}", r.case);
-    }
-}
-
-/// A case of [`made_ammunition_is_destroyed_with_nothing_told`]: what is asked, the set, and whether the made ammunition of
-/// set 0 and of set 1 are still there.
-struct Destroy {
-    case: &'static str,
-    set: i32,
-    flags: u32,
-    set0_left: bool,
-    set1_left: bool,
-}
-
-impl Destroy {
-    const fn new(case: &'static str, set: i32, flags: u32, set0_left: bool, set1_left: bool) -> Self {
-        Self {
-            case,
-            set,
-            flags,
-            set0_left,
-            set1_left,
-        }
+        assert_eq!(b.data(ammo).variation, want.unwrap_or(fresh), "{case}");
     }
 }
 
@@ -421,11 +327,11 @@ impl Destroy {
 #[test]
 fn made_ammunition_is_destroyed_with_nothing_told() {
     let cases = [
-        Destroy::new("the active set's", SET_0, 0, DESTROYED, LEFT),
-        Destroy::new("a stowed set's", SET_1, 0, LEFT, DESTROYED),
-        Destroy::new("under the switch's flag", SET_0, NO_AMMO, LEFT, LEFT),
+        ("the active set's", SET_0, 0, DESTROYED, LEFT),
+        ("a stowed set's", SET_1, 0, LEFT, DESTROYED),
+        ("under the switch's flag", SET_0, NO_AMMO, LEFT, LEFT),
     ];
-    for r in cases {
+    for (case, set, flags, set0_left, set1_left) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
         let [active_bow, stowed_bow] = [b.loose("bow"), b.loose("bow")];
@@ -433,14 +339,14 @@ fn made_ammunition_is_destroyed_with_nothing_told() {
         let (active, stowed) = (b.slot(c, AMMO).unwrap(), b.stowed(c, SET_1, AMMO).unwrap());
         b.heard();
         b.with(|f| {
-            crate::game::items::inventory::with_flags(&mut f.game, r.flags, |f| {
-                crate::game::items::equipment::destroy_made_ammo(f, c, r.set)
+            crate::game::items::inventory::with_flags(&mut f.game, flags, |f| {
+                crate::game::items::equipment::destroy_made_ammo(f, c, set)
             })
         });
-        assert_eq!(!b.gone(active), r.set0_left || r.flags == NO_AMMO, "{}", r.case);
-        assert_eq!(!b.gone(stowed), r.set1_left || r.flags == NO_AMMO, "{}", r.case);
-        assert!(!b.in_pack(c, active) && !b.in_pack(c, stowed), "{}", r.case);
-        assert!(b.told().is_empty(), "{}: no UNEQUIP for made ammunition", r.case);
+        assert_eq!(!b.gone(active), set0_left || flags == NO_AMMO, "{case}");
+        assert_eq!(!b.gone(stowed), set1_left || flags == NO_AMMO, "{case}");
+        assert!(!b.in_pack(c, active) && !b.in_pack(c, stowed), "{case}");
+        assert!(b.told().is_empty(), "{case}: no UNEQUIP for made ammunition");
     }
 }
 
@@ -726,47 +632,29 @@ fn a_shots_removal_names_the_split_copy() {
     assert!(removed.iter().all(|&i| b.w.get(i).is_none()), "the copy is deleted");
 }
 
-/// What the main hand and the slot hold in a shot that spends the last arrow: the main hand's resref (None: empty), and whether
-/// the launcher's ammunition is made in its place.
-struct Last {
-    case: &'static str,
-    main: Option<&'static str>,
-    made: bool,
-}
-
-impl Last {
-    const fn new(case: &'static str, main: Option<&'static str>, made: bool) -> Self {
-        Self { case, main, made }
-    }
-}
-
 /// When a shot spends the last of a stack, the creature shall immediately delete it from the slot and, where the main hand holds a
 /// launcher with an Ammo, make that ammunition in its place. [`CCCreature::ConsumeAmmunition` 0x006A6740, 0x006A680C and
 /// 0x006A6882]
 #[test]
 fn a_shot_that_spends_the_last_arrow_makes_the_launchers_in_its_place() {
-    for r in [
-        Last::new("a bow", Some("bow"), MADE_AGAIN),
-        Last::new("a sword", Some("sword"), NOT_MADE),
-        Last::new("no main hand", None, NOT_MADE),
+    for (case, main, made) in [
+        ("a bow", Some("bow"), MADE_AGAIN),
+        ("a sword", Some("sword"), NOT_MADE),
+        ("no main hand", None, NOT_MADE),
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
-        if let Some(resref) = r.main {
+        if let Some(resref) = main {
             let held = b.loose(resref);
-            assert!(b.equip(c, held, MAIN, ACTIVE), "{}", r.case);
+            assert!(b.equip(c, held, MAIN, ACTIVE), "{case}");
         }
         let arrows = b.loose("arrows");
-        assert!(b.equip(c, arrows, AMMO, ACTIVE), "{}", r.case);
+        assert!(b.equip(c, arrows, AMMO, ACTIVE), "{case}");
         b.with(|f| crate::game::items::equipment::shot_fired(&mut f.game, c));
-        assert!(b.w.get(arrows).is_none(), "{}", r.case);
+        assert!(b.w.get(arrows).is_none(), "{case}");
         match b.slot(c, AMMO) {
-            Some(ammo) => assert!(
-                r.made && b.is_made(ammo) && b.data(ammo).base_item == ARROWS,
-                "{}",
-                r.case
-            ),
-            None => assert!(!r.made, "{}", r.case),
+            Some(ammo) => assert!(made && b.is_made(ammo) && b.data(ammo).base_item == ARROWS, "{case}"),
+            None => assert!(!made, "{case}"),
         }
     }
 }
@@ -785,39 +673,25 @@ fn a_shot_into_an_empty_slot_makes_nothing() {
     assert_eq!(b.slot(c, AMMO), None);
 }
 
-/// A case of [`the_weapons_projectile_is_its_ammunitions`]: the main hand's resref, the projectile row asked.
-struct Shoots {
-    case: &'static str,
-    resref: &'static str,
-    want: Option<i32>,
-}
-
-impl Shoots {
-    const fn new(case: &'static str, resref: &'static str, want: Option<i32>) -> Self {
-        Self { case, resref, want }
-    }
-}
-
 /// When the weapon's projectile is asked, the creature shall answer the Projectile of the ammunition in its slot, the main hand
 /// launcher's own row never read, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, the
 /// Projectile read at 0x006B6FF1 to 0x006B709B] Open item E2 (the ability's Flags bit 0) is not asserted here.
 #[test]
 fn the_weapons_projectile_is_its_ammunitions() {
-    for r in [
-        Shoots::new("a shortbow's arrows", "bow", Some(1)),
-        Shoots::new("a crossbow's bolts", "crossbow", Some(2)),
-        Shoots::new("a staff's own bolt", "staff", Some(6)),
-        Shoots::new("a sword shoots nothing", "sword", None),
+    for (case, resref, want) in [
+        ("a shortbow's arrows", "bow", Some(1)),
+        ("a crossbow's bolts", "crossbow", Some(2)),
+        ("a staff's own bolt", "staff", Some(6)),
+        ("a sword shoots nothing", "sword", None),
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
-        let held = b.loose(r.resref);
-        assert!(b.equip(c, held, MAIN, ACTIVE), "{}", r.case);
+        let held = b.loose(resref);
+        assert!(b.equip(c, held, MAIN, ACTIVE), "{case}");
         assert_eq!(
             b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
-            r.want,
-            "{}",
-            r.case
+            want,
+            "{case}"
         );
     }
 }
@@ -836,42 +710,25 @@ fn a_script_removal_leaves_made_ammunition() {
     assert!(!b.gone(arrows));
 }
 
-/// What the main hand's launcher carries for the projectile (its PROJECTILE_OVERRIDE, 0 for none), and the row asked.
-struct Override {
-    case: &'static str,
-    value: i32,
-    want: Option<i32>,
-}
-
-impl Override {
-    const fn new(case: &'static str, value: i32, want: Option<i32>) -> Self {
-        Self { case, value, want }
-    }
-}
-
 /// When the weapon's projectile is asked, the creature shall answer the main-hand launcher's PROJECTILE_OVERRIDE where it is not
 /// 0, else the ammunition's, and none with no ammunition. [`CCCreature::OnAnimEventProjectileLoad` 0x006B6F60, the override
 /// local and the ammunition's ITEM_CRUST at 0x006B7101] Open item E2 (the ability's Flags bit 0) is not asserted here.
 #[test]
 fn a_projectile_override_wins_over_the_ammunitions_and_needs_ammunition() {
-    for r in [
-        Override::new("an override of 3", 3, Some(3)),
-        Override::new("an override of 0", 0, Some(1)),
-    ] {
+    for (case, value, want) in [("an override of 3", 3, Some(3)), ("an override of 0", 0, Some(1))] {
         let mut b = Bench::new();
         let c = b.stranger();
         let bow = b.loose("bow");
-        assert!(b.equip(c, bow, MAIN, ACTIVE), "{}", r.case);
+        assert!(b.equip(c, bow, MAIN, ACTIVE), "{case}");
         b.w.script_state_mut(bow)
             .unwrap()
             .locals
             .ints
-            .insert(PROJECTILE_OVERRIDE.into(), r.value);
+            .insert(PROJECTILE_OVERRIDE.into(), value);
         assert_eq!(
             b.with(|f| crate::game::items::equipment::weapon_projectile(f.game.world, f.game.tables(), c)),
-            r.want,
-            "{}",
-            r.case
+            want,
+            "{case}"
         );
     }
     let mut b = Bench::new();

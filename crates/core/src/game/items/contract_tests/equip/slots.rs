@@ -18,66 +18,43 @@ enum Ends {
     Stowed(i32),
 }
 
-/// A case of [`an_equip_puts_the_item_in_the_slot_and_set_asked`]: the active set, the slot and set asked for, the end.
-struct Asked {
-    case: &'static str,
-    active: i32,
-    slot: i32,
-    set: i32,
-    ends: Ends,
-}
-
-impl Asked {
-    const fn new(case: &'static str, active: i32, slot: i32, set: i32, ends: Ends) -> Self {
-        Self {
-            case,
-            active,
-            slot,
-            set,
-            ends,
-        }
-    }
-}
-
 /// When EquipItem names a slot and a weapon set, the equipment shall immediately hold the item in that slot of that set,
 /// the active set's live slots for -1 or a number not below the count. [`Equipment::AddAt` 0x00797AA0,
 /// `CCCreature::Equip` 0x006BC7F0]
 #[test]
 fn an_equip_puts_the_item_in_the_slot_and_set_asked() {
     let cases = [
-        Asked::new("-1 is the active set", SET_0, OFF_HAND, ACTIVE, Ends::Live),
-        Asked::new("another set is stored", SET_0, MAIN, SET_1, Ends::Stowed(SET_1)),
-        Asked::new("a set past the count", SET_0, MAIN, 7, Ends::Live),
-        Asked::new("the active set's own number", SET_1, MAIN, SET_1, Ends::Live),
-        Asked::new("the other set, set 1 active", SET_1, MAIN, SET_0, Ends::Stowed(SET_0)),
-        Asked::new("a stored set's off hand", SET_0, OFF_HAND, SET_1, Ends::Stowed(SET_1)),
+        ("-1 is the active set", SET_0, OFF_HAND, ACTIVE, Ends::Live),
+        ("another set is stored", SET_0, MAIN, SET_1, Ends::Stowed(SET_1)),
+        ("a set past the count", SET_0, MAIN, 7, Ends::Live),
+        ("the active set's own number", SET_1, MAIN, SET_1, Ends::Live),
+        ("the other set, set 1 active", SET_1, MAIN, SET_0, Ends::Stowed(SET_0)),
+        ("a stored set's off hand", SET_0, OFF_HAND, SET_1, Ends::Stowed(SET_1)),
     ];
-    for r in cases {
+    for (case, active, slot, set, ends) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
-        b.switch_to(c, r.active);
+        b.switch_to(c, active);
         let sword = b.loose("sword");
         b.heard();
-        assert!(b.equip(c, sword, r.slot, r.set), "{}", r.case);
+        assert!(b.equip(c, sword, slot, set), "{case}");
         let o = b.w.holdings(c).unwrap();
-        match r.ends {
+        match ends {
             Ends::Live => {
                 assert_eq!(
-                    (o.equipped.get(&r.slot), o.weapon_sets.len()),
+                    (o.equipped.get(&slot), o.weapon_sets.len()),
                     (Some(&sword), 0),
-                    "{}",
-                    r.case
+                    "{case}"
                 );
-                assert_eq!(b.told(), [(super::EQUIP, r.slot, sword)], "{}: EQUIP", r.case);
+                assert_eq!(b.told(), [(super::EQUIP, slot, sword)], "{case}: EQUIP");
             }
             Ends::Stowed(stored) => {
                 assert_eq!(
-                    (o.weapon_sets.get(&(stored, r.slot)), o.equipped.len()),
+                    (o.weapon_sets.get(&(stored, slot)), o.equipped.len()),
                     (Some(&sword), 0),
-                    "{}",
-                    r.case
+                    "{case}"
                 );
-                assert!(b.told().is_empty(), "{}: no EQUIP", r.case);
+                assert!(b.told().is_empty(), "{case}: no EQUIP");
             }
         }
     }
@@ -110,47 +87,31 @@ fn an_item_stored_in_a_stowed_set_gives_its_wearer_nothing() {
     assert!(b.told().is_empty(), "no UNEQUIP either");
 }
 
-/// A case of [`an_armour_asked_into_a_stowed_set_ends_in_no_slot`]: whether the same boots are worn already.
-struct Armour {
-    case: &'static str,
-    same_pair: bool,
-}
-
-impl Armour {
-    const fn new(case: &'static str, same_pair: bool) -> Self {
-        Self { case, same_pair }
-    }
-}
-
 /// When armour is equipped into a set that is not active, the equipment shall immediately leave it in no slot, as a stowed set
 /// has the slots 0 to 2 alone, and put out nothing the live slot holds. [`Equipment::AddAt` 0x00797AA0, `EquipmentSet`
 /// 0x0080D390]
 #[test]
 fn an_armour_asked_into_a_stowed_set_ends_in_no_slot() {
-    for r in [
-        Armour::new("another pair is worn", ANOTHER_PAIR),
-        Armour::new("the worn pair itself", THE_WORN_PAIR),
+    for (case, same_pair) in [
+        ("another pair is worn", ANOTHER_PAIR),
+        ("the worn pair itself", THE_WORN_PAIR),
     ] {
         let mut b = Bench::new();
         let c = b.stranger();
         let worn = b.loose("boots");
         assert!(b.equip(c, worn, BOOTS, ACTIVE));
-        let asked = if r.same_pair { worn } else { b.loose("boots") };
+        let asked = if same_pair { worn } else { b.loose("boots") };
         b.heard();
-        assert!(b.equip(c, asked, BOOTS, SET_1), "{}", r.case);
+        assert!(b.equip(c, asked, BOOTS, SET_1), "{case}");
         let o = b.w.holdings(c).unwrap();
-        assert!(
-            o.weapon_sets.is_empty(),
-            "{}: no slot of a stowed set takes boots",
-            r.case
-        );
-        assert!(!b.in_pack(c, asked), "{}: not in the backpack", r.case);
-        if r.same_pair {
-            assert!(o.equipped.is_empty(), "{}: the pair leaves its live slot", r.case);
-            assert_eq!(b.told(), [(super::UNEQUIP, BOOTS, worn)], "{}", r.case);
+        assert!(o.weapon_sets.is_empty(), "{case}: no slot of a stowed set takes boots");
+        assert!(!b.in_pack(c, asked), "{case}: not in the backpack");
+        if same_pair {
+            assert!(o.equipped.is_empty(), "{case}: the pair leaves its live slot");
+            assert_eq!(b.told(), [(super::UNEQUIP, BOOTS, worn)], "{case}");
         } else {
-            assert_eq!(o.equipped.get(&BOOTS), Some(&worn), "{}: nothing put out", r.case);
-            assert!(b.told().is_empty(), "{}", r.case);
+            assert_eq!(o.equipped.get(&BOOTS), Some(&worn), "{case}: nothing put out");
+            assert!(b.told().is_empty(), "{case}");
         }
     }
 }
@@ -438,40 +399,18 @@ enum Arg {
     OtherCreature,
 }
 
-/// A case of [`equip_item_answers_whether_the_item_went_to_its_slot`]: the creature argument, the item argument, the slot, the
-/// answer.
-struct Command {
-    case: &'static str,
-    creature: Arg,
-    item: Arg,
-    slot: i32,
-    answer: i32,
-}
-
-impl Command {
-    const fn new(case: &'static str, creature: Arg, item: Arg, slot: i32, answer: i32) -> Self {
-        Self {
-            case,
-            creature,
-            item,
-            slot,
-            answer,
-        }
-    }
-}
-
 /// When a script calls EquipItem, the item script commands shall immediately answer 1 if the item went to the slot asked, else 0,
 /// the item left in the backpack. [`ScriptCommand::EquipItem` 0x0065CDA0 pushes `CCCreature::Equip`'s answer, 0x0065CE61]
 #[test]
 fn equip_item_answers_whether_the_item_went_to_its_slot() {
     use Arg::{Boots, Chest, OtherCreature, Wearer};
     let cases = [
-        Command::new("the item's own slot", Wearer, Boots, BOOTS, WENT),
-        Command::new("a slot it cannot take", Wearer, Boots, CHEST, DID_NOT),
-        Command::new("the first is no creature", Chest, Boots, BOOTS, DID_NOT),
-        Command::new("the second is no item", Wearer, OtherCreature, BOOTS, DID_NOT),
+        ("the item's own slot", Wearer, Boots, BOOTS, WENT),
+        ("a slot it cannot take", Wearer, Boots, CHEST, DID_NOT),
+        ("the first is no creature", Chest, Boots, BOOTS, DID_NOT),
+        ("the second is no item", Wearer, OtherCreature, BOOTS, DID_NOT),
     ];
-    for r in cases {
+    for (case, creature, item, slot, answer) in cases {
         let mut b = Bench::new();
         let c = b.stranger();
         let chest =
@@ -484,19 +423,14 @@ fn equip_item_answers_whether_the_item_went_to_its_slot() {
             Boots => boots,
             OtherCreature => other,
         };
-        let got = b.call(
-            c,
-            EQUIP_ITEM,
-            &[O(pick(&r.creature)), O(pick(&r.item)), I(r.slot), I(ACTIVE)],
-        );
-        assert_eq!(got, [I(r.answer)], "{}", r.case);
-        if r.answer == WENT {
-            assert_eq!(b.slot(c, BOOTS), Some(boots), "{}", r.case);
+        let got = b.call(c, EQUIP_ITEM, &[O(pick(&creature)), O(pick(&item)), I(slot), I(ACTIVE)]);
+        assert_eq!(got, [I(answer)], "{case}");
+        if answer == WENT {
+            assert_eq!(b.slot(c, BOOTS), Some(boots), "{case}");
         } else {
             assert!(
                 b.w.holdings(c).unwrap().equipped.is_empty() && b.in_pack(c, boots),
-                "{}",
-                r.case
+                "{case}"
             );
         }
     }
@@ -641,26 +575,6 @@ impl Move {
     }
 }
 
-/// A case of [`the_tutorial_hears_an_equip_and_an_unequip_with_their_slot`]: the slot the tutorial's step waits for (None:
-/// any), the move, whether the tutorial's script runs for it.
-struct Training {
-    case: &'static str,
-    waits: Option<u64>,
-    mover: Move,
-    heard: bool,
-}
-
-impl Training {
-    const fn new(case: &'static str, waits: Option<u64>, mover: Move, heard: bool) -> Self {
-        Self {
-            case,
-            waits,
-            mover,
-            heard,
-        }
-    }
-}
-
 /// When a member of the active party equips or unequips an item, the creature shall immediately send the tutorial the event 1071
 /// or 1070 with the item's slot. [`CCCreature::Equip` 0x006BCBA4 sends 1071, `Unequip` 0x006B788D sends 1070,
 /// `TutorialControl::SendEvent` 0x00693290 compares the slot] Lodged here, the tutorial's at its rollout: its script runs only
@@ -669,47 +583,47 @@ impl Training {
 fn the_tutorial_hears_an_equip_and_an_unequip_with_their_slot() {
     use Move::{EquipMain, OutsiderEquipMain, OutsiderUnequipWorn, TwoHanderOverShield, UnequipFromChest, UnequipWorn};
     const LISTED: Option<u64> = Some(LIST_LOCATION_SLOT);
-    let cases = [
-        Training::new("an equip into the slot waited for", Some(0), EquipMain, RUNS),
-        Training::new("an equip into another slot", Some(1), EquipMain, DOES_NOT_RUN),
-        Training::new("an equip outside the party", None, OutsiderEquipMain, DOES_NOT_RUN),
-        Training::new("an unequip of the slot waited for", Some(0), UnequipWorn, RUNS),
-        Training::new("an unequip outside the party", None, OutsiderUnequipWorn, DOES_NOT_RUN),
-        Training::new("a chest item is slot 255", LISTED, UnequipFromChest, RUNS),
-        Training::new("a chest item, not main hand", Some(0), UnequipFromChest, DOES_NOT_RUN),
-        Training::new("a two-hander's off hand", Some(1), TwoHanderOverShield, RUNS),
+    let cases: [(&str, Option<u64>, Move, bool); 8] = [
+        ("an equip into the slot waited for", Some(0), EquipMain, RUNS),
+        ("an equip into another slot", Some(1), EquipMain, DOES_NOT_RUN),
+        ("an equip outside the party", None, OutsiderEquipMain, DOES_NOT_RUN),
+        ("an unequip of the slot waited for", Some(0), UnequipWorn, RUNS),
+        ("an unequip outside the party", None, OutsiderUnequipWorn, DOES_NOT_RUN),
+        ("a chest item is slot 255", LISTED, UnequipFromChest, RUNS),
+        ("a chest item, not main hand", Some(0), UnequipFromChest, DOES_NOT_RUN),
+        ("a two-hander's off hand", Some(1), TwoHanderOverShield, RUNS),
     ];
-    for r in cases {
-        let kind = r.mover.event();
+    for (case, waits, mover, heard) in cases {
+        let kind = mover.event();
         let mut b = Bench::new();
-        let c = if r.mover.by_hero() { b.w.hero() } else { b.stranger() };
+        let c = if mover.by_hero() { b.w.hero() } else { b.stranger() };
         let sword = b.loose("sword");
         let chest =
             b.w.add(ObjectType::Placeable, "chest", "chest", b.area, crate::math::Vec3::ZERO);
-        match r.mover {
+        match mover {
             EquipMain | OutsiderEquipMain => {
-                b.training(kind, r.waits);
-                assert!(b.equip(c, sword, MAIN, ACTIVE), "{}", r.case);
+                b.training(kind, waits);
+                assert!(b.equip(c, sword, MAIN, ACTIVE), "{case}");
             }
             UnequipWorn | OutsiderUnequipWorn => {
-                assert!(b.equip(c, sword, MAIN, ACTIVE), "{}", r.case);
-                b.training(kind, r.waits);
-                assert!(b.unequip(c, sword), "{}", r.case);
+                assert!(b.equip(c, sword, MAIN, ACTIVE), "{case}");
+                b.training(kind, waits);
+                assert!(b.unequip(c, sword), "{case}");
             }
             UnequipFromChest => {
                 let held = b.create("sword", chest, 1);
-                b.training(kind, r.waits);
-                assert!(b.unequip(c, held), "{}", r.case);
+                b.training(kind, waits);
+                assert!(b.unequip(c, held), "{case}");
             }
             TwoHanderOverShield => {
                 let shield = b.loose("shield");
                 assert!(b.equip(c, shield, OFF_HAND, ACTIVE));
-                b.training(kind, r.waits);
+                b.training(kind, waits);
                 let great = b.loose("greatsword");
-                assert!(b.equip(c, great, MAIN, ACTIVE), "{}", r.case);
+                assert!(b.equip(c, great, MAIN, ACTIVE), "{case}");
             }
         }
-        assert_eq!(b.tutorial_heard().is_some(), r.heard, "{}", r.case);
+        assert_eq!(b.tutorial_heard().is_some(), heard, "{case}");
     }
 }
 

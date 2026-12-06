@@ -190,27 +190,12 @@ fn a_creature_outside_the_party_is_told_nothing() {
 const PLAIN_ITEMS: bool = false;
 const PLOT_ITEMS: bool = true;
 
-/// One row of the newly-acquired clear: whether the items are plot items.
-struct Listed {
-    case: &'static str,
-    plot: bool,
-}
-
-impl Listed {
-    const fn new(case: &'static str, plot: bool) -> Self {
-        Self { case, plot }
-    }
-}
-
 /// When the screen clears an item's newly-acquired mark, the inventory shall immediately clear the mark of every item of
 /// its stacking group in its list, other groups and the other list keeping theirs. [`ClearNewlyAcquiredFlag` 0x00731B70
 /// at 0x00731BF5, 0x00731C4D, 0x00731C9B, 0x00731CF5]
 #[test]
 fn clearing_newly_acquired_clears_the_items_group_in_its_own_list() {
-    for Listed { case, plot } in [
-        Listed::new("the backpack", PLAIN_ITEMS),
-        Listed::new("the plot items", PLOT_ITEMS),
-    ] {
+    for (case, plot) in [("the backpack", PLAIN_ITEMS), ("the plot items", PLOT_ITEMS)] {
         let mut g = Bench::new();
         let party = g.w.party();
         let make = |g: &mut Bench, resref: &str, plot: bool, group: f32| {

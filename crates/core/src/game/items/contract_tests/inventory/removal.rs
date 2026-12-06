@@ -505,33 +505,13 @@ fn remove_item_leaves_what_is_no_item_and_made_ammunition() {
     assert_eq!((held(&g, chest), g.stack(arrows)), (vec![arrows], 5));
 }
 
-/// One row of RemoveItemsByTag on a creature holding three swords and a shield: the tag, the count (none for the
-/// two-argument form), and how many swords go.
-struct ByTag {
-    case: &'static str,
-    tag: &'static str,
-    count: Option<i32>,
-    destroyed: usize,
-}
-
-impl ByTag {
-    const fn new(case: &'static str, tag: &'static str, count: Option<i32>, destroyed: usize) -> Self {
-        Self {
-            case,
-            tag,
-            count,
-            destroyed,
-        }
-    }
-}
-
-const BY_TAG: [ByTag; 6] = [
-    ByTag::new("no count is all", "sword", None, 3),
-    ByTag::new("-1 is all", "sword", Some(-1), 3),
-    ByTag::new("a count of two", "sword", Some(2), 2),
-    ByTag::new("another negative count", "sword", Some(-2), 0),
-    ByTag::new("a tag of another case", "SWORD", Some(-1), 0),
-    ByTag::new("another tag", "bolts", Some(-1), 0),
+const BY_TAG: [(&str, &str, Option<i32>, usize); 6] = [
+    ("no count is all", "sword", None, 3),
+    ("-1 is all", "sword", Some(-1), 3),
+    ("a count of two", "sword", Some(2), 2),
+    ("another negative count", "sword", Some(-2), 0),
+    ("a tag of another case", "SWORD", Some(-1), 0),
+    ("another tag", "bolts", Some(-1), 0),
 ];
 
 /// When RemoveItemsByTag is run on a creature, the item script commands shall immediately destroy up to the count of the
@@ -539,13 +519,7 @@ const BY_TAG: [ByTag; 6] = [
 /// `ItemLocation::RemoveByTag` 0x00761B30 at 0x00761B9D, 0x00761BFD]
 #[test]
 fn remove_items_by_tag_destroys_up_to_the_count_of_the_exact_tag() {
-    for ByTag {
-        case,
-        tag,
-        count,
-        destroyed,
-    } in BY_TAG
-    {
+    for (case, tag, count, destroyed) in BY_TAG {
         let mut g = Bench::new();
         let c = g.stranger();
         let swords: Vec<u32> = (0..3).map(|_| g.create("sword", c, 1)).collect();
@@ -602,41 +576,16 @@ fn remove_items_by_tag_asks_the_equipment_only_for_what_the_backpack_lacks() {
     assert_eq!(worn_destroyed, 1, "the equipment is asked for 2 - 1");
 }
 
-/// One row of the walk: the count, and whether the backpack's sword and the plot sword are destroyed.
-struct Walk {
-    case: &'static str,
-    count: i32,
-    plain_gone: bool,
-    plot_gone: bool,
-}
-
-impl Walk {
-    const fn new(case: &'static str, count: i32, plain_gone: bool, plot_gone: bool) -> Self {
-        Self {
-            case,
-            count,
-            plain_gone,
-            plot_gone,
-        }
-    }
-}
-
-const WALKS: [Walk; 2] = [
-    Walk::new("-1 takes both lists", -1, GONE, GONE),
-    Walk::new("a count the backpack fills", 1, GONE, KEPT),
+const WALKS: [(&str, i32, bool, bool); 2] = [
+    ("-1 takes both lists", -1, GONE, GONE),
+    ("a count the backpack fills", 1, GONE, KEPT),
 ];
 
 /// When RemoveItemsByTag is run on a creature, the inventory shall immediately take the matches of its backpack, then
 /// those of its plot items, never its money. [`Inventory::RemoveByTag` 0x00740430 at 0x00740477, 0x007404BB, 0x007404C0]
 #[test]
 fn remove_items_by_tag_walks_the_backpack_then_the_plot_items_and_never_the_money() {
-    for Walk {
-        case,
-        count,
-        plain_gone,
-        plot_gone,
-    } in WALKS
-    {
+    for (case, count, plain_gone, plot_gone) in WALKS {
         let mut g = Bench::new();
         let c = g.stranger();
         let plain = g.create("sword", c, 1);
@@ -768,29 +717,15 @@ fn an_item_not_destroyable_is_taken_out_and_kept() {
 const PACKED: bool = true;
 const NOT_PACKED: bool = false;
 
-/// One row of the interface's drop: the case, the slot the item is worn in (if it is) and whether it is in the pack
-/// first.
-struct Held {
-    case: &'static str,
-    slot: Option<i32>,
-    packed: bool,
-}
-
-impl Held {
-    const fn new(case: &'static str, slot: Option<i32>, packed: bool) -> Self {
-        Self { case, slot, packed }
-    }
-}
-
 /// When the interface drops an item, the inventory shall immediately take it out of its pack or slot and delete it, and
 /// answer done; an id that is no item is refused. [`CCCreature::HandleMessage_DropItemMessage` 0x006A72E0 at 0x006A732A,
 /// 0x006A735B, 0x006A738F]
 #[test]
 fn a_dropped_item_is_deleted_wherever_it_is() {
-    for Held { case, slot, packed } in [
-        Held::new("in the pack", None, PACKED),
-        Held::new("worn", Some(MAIN), NOT_PACKED),
-        Held::new("held by no one", None, NOT_PACKED),
+    for (case, slot, packed) in [
+        ("in the pack", None, PACKED),
+        ("worn", Some(MAIN), NOT_PACKED),
+        ("held by no one", None, NOT_PACKED),
     ] {
         let mut g = Bench::new();
         let hero = g.w.hero();
