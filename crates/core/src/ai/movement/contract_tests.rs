@@ -16,8 +16,9 @@
 //!
 //! A sentence's subject is one of these, the module that holds the rule as the exe names it:
 //!
-//! - the movement controller: `MovementController` (ai/movement.rs, ai/movement/movement_controller.rs, frame_step.rs,
-//!   frame_update.rs, undrawn_step.rs): its state, speed, path following, turn, stop, move target and one update;
+//! - the movement controller: `MovementController` (ai/movement.rs, ai/movement/movement_controller.rs, speed.rs,
+//!   path_follow.rs, frame_step.rs, frame_update.rs, undrawn_step.rs): its state, speed, path following, turn, stop,
+//!   move target and one update;
 //! - the creature's movement: `CCCreature`'s movement methods (ai/movement/controller.rs, world/placement.rs,
 //!   world/objects/scene.rs: `UpdateController` 0x006B6880, `SnapToGround` 0x006B1790, `ReleaseAnimController`
 //!   0x00A630C0, `PlaceObstacle` 0x006A3BC0 and the stamp it places);
@@ -39,7 +40,7 @@
 //!   root_motion.rs, transition.rs, anim_controller.rs) is animation's, for its rollout.
 //! - The capsule's size, `CreatePhysicsController` and the overlap test (world/placement.rs's other tests), and the
 //!   capsule's interaction count and collision (`ApplyControllerInteraction` 0x0069EB60 to
-//!   `AdjustControllerInteractionCount` 0x006A0E30, ai/movement.rs) are physics and collision's.
+//!   `AdjustControllerInteractionCount` 0x006A0E30, ai/movement/controller.rs) are physics and collision's.
 //! - The move target's combat side (`IsWithinCombatApproachRange` 0x006A8380 and the strike point it aims at,
 //!   ai/strafe.rs) is combat's; the strafe weights there are animation's.
 //! - The commands' walks (game/carry_out: `MoveToLocation`, the approaches as the commands run them) are the commands'

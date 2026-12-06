@@ -113,7 +113,7 @@ pub enum ClipEventKind {
     AttackerAttach,
     /// 35: the creature's controller stops meeting others (`DisableControllerCollision` 0x006A0DF0). Not handed out
     /// here: a death's play and a flight time it from the clip's file (the flight as the exe's own sub-action does,
-    /// `CSSubActionHandler::Fly` 0x007A2B60) and call `ai/movement.rs` `disable_controller_collision`.
+    /// `CSSubActionHandler::Fly` 0x007A2B60) and call `ai/movement/controller.rs` `disable_controller_collision`.
     ControllerOff,
     /// 36: the creature's controller meets others again.
     ControllerOn,
