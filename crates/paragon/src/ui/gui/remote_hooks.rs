@@ -5,7 +5,7 @@ use crate::ui::gui::Messages;
 use crate::ui::gui::movies::Movies;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
-use paragon_gui::player::ExternalValue;
+use paragon_gui::player::{ExternalValue, Gui};
 
 /// What the remote control gives the movies in place of a person at the window (paragon/gui).
 #[derive(Resource, Default)]
@@ -37,12 +37,12 @@ impl GuiInput {
         self.real_at = None;
     }
 
-    /// A test's pointer move, press, release or wheel notch.
     /// A test's typing: the text, as keys.
     pub fn type_text(&mut self, text: &str) {
         self.events.push(RemoteEvent::Text(text.to_owned()));
     }
 
+    /// A test's pointer move, press, release or wheel notch.
     pub fn push(&mut self, action: &str, x: f64, y: f64, button: u8, amount: f32) -> Result<(), String> {
         self.point(x, y);
         match action {
@@ -96,51 +96,41 @@ pub fn send(world: &mut World, text: &str) {
     world.resource::<Messages>().0.lock().unwrap().push(text.to_owned());
 }
 
-/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
-/// target paths; for a test to see the pointer is where it thinks.
-/// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
-#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
-pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
+/// `call` on the player of the movie named `movie`, none where it is not played.
+fn with_movie<R>(world: &mut World, movie: &str, call: impl FnOnce(&mut Gui) -> R) -> Option<R> {
     let mut movies = world.non_send_mut::<Movies>();
     movies
         .0
         .iter_mut()
         .find(|m| m.name == movie)
         .and_then(|m| m.gui.as_mut())
-        .map_or_else(
-            || "(no such movie)".to_owned(),
-            |gui| format!("{:?}", gui.get_variable(path)),
-        )
+        .map(call)
 }
+
+/// A variable of a movie, read by its path in the movie (`_root.ButtonContainer_mc._visible`), for a test.
+#[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
+pub fn variable(world: &mut World, movie: &str, path: &str) -> String {
+    with_movie(world, movie, |gui| format!("{:?}", gui.get_variable(path))).unwrap_or_else(|| NO_MOVIE.to_owned())
+}
+
+/// What [`variable`] and [`invoke`] answer for a movie not played.
+const NO_MOVIE: &str = "(no such movie)";
 
 /// A method of an object in a movie called, for a test (the remote control's `gui` action `invoke`).
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn invoke(world: &mut World, movie: &str, object: &str, method: &str, args: &[ExternalValue]) -> String {
-    let mut movies = world.non_send_mut::<Movies>();
-    movies
-        .0
-        .iter_mut()
-        .find(|m| m.name == movie)
-        .and_then(|m| m.gui.as_mut())
-        .map_or_else(
-            || "(no such movie)".to_owned(),
-            |gui| format!("{:?}", gui.invoke(object, method, args)),
-        )
+    with_movie(world, movie, |gui| format!("{:?}", gui.invoke(object, method, args)))
+        .unwrap_or_else(|| NO_MOVIE.to_owned())
 }
 
 /// A variable of a movie set by its path, for a test (the remote control's `gui` action `set`): a number, a bool or a string.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalValue) -> bool {
-    let mut movies = world.non_send_mut::<Movies>();
-    movies
-        .0
-        .iter_mut()
-        .find(|m| m.name == movie)
-        .and_then(|m| m.gui.as_mut())
-        .map(|gui| gui.set_variable(path, value))
-        .is_some()
+    with_movie(world, movie, |gui| gui.set_variable(path, value)).is_some()
 }
 
+/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
+/// target paths; for a test to see the pointer is where it thinks.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
     let mut movies = world.non_send_mut::<Movies>();

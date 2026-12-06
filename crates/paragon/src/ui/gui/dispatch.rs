@@ -24,9 +24,6 @@ pub(crate) struct Cx<'a> {
     pub(crate) chargen: &'a mut CharGenState,
 }
 
-/// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
-/// sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages (`actions`). What needs the
-/// Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is queued.
 /// The external drag's messages, as `DragonAgeGUISystem` registers them: `StartDraggingMessage` to its handler 0x0060F3D0
 /// (`RegisterHandler_StartDraggingMessage` 0x0060F9A0) and `StopDraggingMessage` to 0x0060F5E0. `GUI.Dragging` is set or
 /// cleared; the movies' side (Tooltips told, the front movie recorded and told) is done in the movie loop, where the pointer
@@ -35,6 +32,9 @@ pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
     tree.lock().drag_message(message)
 }
 
+/// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
+/// sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages (`actions`). What needs the
+/// Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     let Cx {
         tree,
@@ -103,9 +103,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     {
         // The loot panel's Take All: everything the container holds into the selected creature's backpack.
         let to = tree
-            .0
             .lock()
-            .unwrap()
             .selected_char
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {
@@ -118,9 +116,7 @@ pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
         .and_then(|n| n.trim().parse::<u32>().ok())
     {
         let to = tree
-            .0
             .lock()
-            .unwrap()
             .selected_char
             .unwrap_or_else(|| paragon_core::game::party::selection::controlled(world.party_state()));
         let loot = crate::scripting::with_world_functions(world, install, cache, Some(talks), |f| {

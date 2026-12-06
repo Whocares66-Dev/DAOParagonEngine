@@ -48,12 +48,12 @@ use daolib_sys::{HeadPreset, Index, Morph, MorphConfig};
 use paragon_core::gui::panels::appearance::*;
 
 /// The config's lists bound to a race and gender, as core's rules take them ([`Lists`]).
-pub fn lists<'a>(config: &'a MorphConfig, rg: u8) -> impl Fn(&str) -> &'a [String] + 'a {
+pub(crate) fn lists<'a>(config: &'a MorphConfig, rg: u8) -> impl Fn(&str) -> &'a [String] + 'a {
     move |kind| config.list(kind, rg)
 }
 
 /// A composed preset as core's rules read it: its parts, tints, FaceM1's textures and vectors and HairM1's vectors.
-pub fn preset_head(m: &Morph) -> PresetHead<'_> {
+pub(crate) fn preset_head(m: &Morph) -> PresetHead<'_> {
     let node = |name: &str| {
         m.parameters
             .iter()
@@ -72,25 +72,25 @@ pub fn preset_head(m: &Morph) -> PresetHead<'_> {
 
 /// What the head is made from: the race and gender, the preset's file, the sliders as built (their read-back values) and
 /// the ones the movie has moved since, with their new values.
-pub struct HeadOf<'a> {
-    pub config: &'a MorphConfig,
-    pub race: i32,
-    pub gender: i32,
-    pub background: i32,
-    pub preset: &'a [u8],
+pub(crate) struct HeadOf<'a> {
+    pub(crate) config: &'a MorphConfig,
+    pub(crate) race: i32,
+    pub(crate) gender: i32,
+    pub(crate) background: i32,
+    pub(crate) preset: &'a [u8],
     /// What the preset's load adds to the recipe ([`loaded_edits`]).
-    pub loaded: &'a [Edit],
-    pub sliders: &'a [Slider],
-    pub moved: &'a [(u8, f32)],
+    pub(crate) loaded: &'a [Edit],
+    pub(crate) sliders: &'a [Slider],
+    pub(crate) moved: &'a [(u8, f32)],
 }
 
 /// Whether the head has a beard (core's [`bearded`] over the head's sliders).
-pub fn head_bearded(head: &HeadOf) -> bool {
+pub(crate) fn head_bearded(head: &HeadOf) -> bool {
     bearded(head.sliders, head.moved)
 }
 
 /// An edit of core's (the editor's reset and a preset's load, [`loaded_edits`]) made on a parsed preset.
-pub fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
+pub(crate) fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
     match edit {
         Edit::Part(slot, name) => p.set_part(*slot, name),
         Edit::Tint(slot, name) => p.set_tint(*slot, name),
@@ -103,7 +103,7 @@ pub fn apply_edit(edit: &Edit, p: &mut HeadPreset) {
 /// 0x00809F50) leave in the recipe beyond the file: the reset's edits, read against what the file alone composes, then the
 /// load's race rule applied last: a Dalish elf and a dwarf commoner wear the first tattoo (`SetTattoo(1.0)`, 0x008039B0,
 /// core's [`set_tattoo`] from the reset's value with the reset's intensity).
-pub fn loaded_edits(
+pub(crate) fn loaded_edits(
     install: &Index,
     preset: &[u8],
     race: i32,
@@ -157,7 +157,7 @@ fn slider_target(p: &mut HeadPreset, name: &str, weight: f32) {
 
 /// The head the editor makes (CommandCreateMorph's copy of it, 0x00809980), composed by core, and the same head as the
 /// morph file the engine keeps in the hero and its saves.
-pub fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
+pub(crate) fn compose(install: &Index, head: &HeadOf) -> Result<(Morph, Vec<u8>), String> {
     let rg = race_gender(head.race, head.gender);
     let male = head.gender == 1;
     let config = head.config;

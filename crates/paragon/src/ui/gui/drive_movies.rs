@@ -407,9 +407,7 @@ fn drive_movies(
     // The full-screen scenes closed since the last frame (`CloseScene` 0x00606650 → `GUISystem::CloseScreen` 0x00523FF0):
     // each movie is told below; a scene whose movie is not played has nothing to tell.
     let closed: Vec<&'static str> = tree
-        .0
         .lock()
-        .unwrap()
         .full_screens
         .take_closed()
         .iter()
@@ -764,13 +762,7 @@ fn drive_movies(
             // The conversation movie is told when a line's voice ends (`Conversation.OnNPCLineFinished`, the engine's call from
             // the dialogue mode): with subtitles at 0 it shows a voiced line's text, if replies are to come, 5 s after.
             if movie.name == paragon_core::gui::views::CONVERSATION_MOVIE {
-                let over = tree
-                    .0
-                    .lock()
-                    .unwrap()
-                    .conversation
-                    .as_ref()
-                    .is_some_and(|c| c.voice_over);
+                let over = tree.lock().conversation.as_ref().is_some_and(|c| c.voice_over);
                 // Each frame the voice is finished, as the exe calls it (0x0068DDD0 -> 0x0068CC60); the movie's own `m_bDoCallback`
                 // lets the first call do its work (Conversation.as's OnNPCLineFinished).
                 if over
@@ -947,9 +939,7 @@ fn drive_movies(
                         }
                         if id == 1 && taken.0 {
                             talk_asked = tree
-                                .0
                                 .lock()
-                                .unwrap()
                                 .written
                                 .get("GameModeExplore.GUITargetedPlayer")
                                 .and_then(|v| v.trim().parse::<u32>().ok())
@@ -957,9 +947,7 @@ fn drive_movies(
                         }
                         if id == 0 && taken.0 {
                             portrait_clicked = tree
-                                .0
                                 .lock()
-                                .unwrap()
                                 .written
                                 .get("GameModeExplore.GUITargetedPlayer")
                                 .and_then(|v| v.trim().parse::<u32>().ok())
@@ -1089,9 +1077,7 @@ fn drive_movies(
             paragon_core::input::cursor::interface_default(pointer_over.over, capture, topmost, t.drag.active, kept);
     }
     pointer_over.targeted_player = tree
-        .0
         .lock()
-        .unwrap()
         .written
         .get("GameModeExplore.GUITargetedPlayer")
         .and_then(|v| v.trim().parse::<i64>().ok())
