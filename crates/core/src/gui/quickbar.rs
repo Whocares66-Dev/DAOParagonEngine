@@ -842,6 +842,7 @@ pub fn save_quickbars_state(world: &World, id: u32) -> Option<SavedQuickbarState
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::abilities::gate::{REASON_MELEE, REASON_NO_ITEM};
     use crate::game::commands::CommandData;
     use crate::game::commands::USE_ABILITY;
     use crate::game::items::ItemData;
@@ -1993,18 +1994,12 @@ mod tests {
             ],
         );
         refresh_step(&mut w, hero);
-        assert_eq!(
-            marks(&w, hero, (1, 0)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
+        assert_eq!(marks(&w, hero, (1, 0)), (REASON_NO_ITEM, true));
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "bar 0 is not asked");
         // At the bar's last position the reasons are published, a changed record refreshing all (all = 1).
         w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
-        assert_eq!(
-            marks(&w, hero, (1, 1)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
+        assert_eq!(marks(&w, hero, (1, 1)), (REASON_NO_ITEM, true));
         assert_eq!(marks(&w, hero, (0, 0)), (7, true), "nor when all are");
     }
 
@@ -2022,11 +2017,7 @@ mod tests {
         );
         w.interface_mut().quickbar_cursor.insert(hero, 1);
         refresh_step(&mut w, hero);
-        assert_eq!(
-            marks(&w, hero, (0, 7)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true),
-            "the second record"
-        );
+        assert_eq!(marks(&w, hero, (0, 7)), (REASON_NO_ITEM, true), "the second record");
         assert_eq!(marks(&w, hero, (0, 3)), (-1, false));
         assert_eq!(marks(&w, hero, (0, 9)), (-1, false));
     }
@@ -2043,21 +2034,12 @@ mod tests {
         let (mut w, hero) = refresh_bar(0, &slots);
         w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
-        assert_eq!(
-            marks(&w, hero, (0, 0)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
-        assert_eq!(
-            marks(&w, hero, (0, 1)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
-        assert_eq!(
-            marks(&w, hero, (0, 2)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, false)
-        );
+        assert_eq!(marks(&w, hero, (0, 0)), (REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 1)), (REASON_NO_ITEM, true));
+        assert_eq!(marks(&w, hero, (0, 2)), (REASON_NO_ITEM, false));
         // No record changed by the cursor's ask: the publish asks no other.
         let mut slots = slots;
-        slots[2].1.reason = crate::game::abilities::gate::REASON_NO_ITEM;
+        slots[2].1.reason = REASON_NO_ITEM;
         let (mut w, hero) = refresh_bar(0, &slots);
         w.interface_mut().quickbar_cursor.insert(hero, 2);
         refresh_step(&mut w, hero);
@@ -2089,10 +2071,7 @@ mod tests {
         for _ in 0..4 {
             refresh_step(&mut w, hero);
         }
-        assert_eq!(
-            marks(&w, hero, (0, 0)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
+        assert_eq!(marks(&w, hero, (0, 0)), (REASON_NO_ITEM, true));
         assert_eq!(marks(&w, hero, (0, 1)), (-1, true), "ability 0");
         assert_eq!(marks(&w, hero, (0, 2)), (-1, true), "on cooldown");
         assert_eq!(marks(&w, hero, (0, 3)), (-1, true), "usable");
@@ -2134,10 +2113,7 @@ mod tests {
             );
         }
         refresh_step(&mut w, hero);
-        assert_eq!(
-            marks(&w, hero, (0, 0)),
-            (crate::game::abilities::gate::REASON_MELEE, true)
-        );
+        assert_eq!(marks(&w, hero, (0, 0)), (REASON_MELEE, true));
     }
 
     /// 0x0071D269..0x0071D272: the mark is whether the new reason differs from the one kept before, so a record asked
@@ -2147,10 +2123,7 @@ mod tests {
         let (mut w, hero) = refresh_bar(
             0,
             &[
-                (
-                    (0, 0),
-                    kept(POTION, "p", crate::game::abilities::gate::REASON_NO_ITEM, true),
-                ),
+                ((0, 0), kept(POTION, "p", REASON_NO_ITEM, true)),
                 ((0, 1), kept(POTION, "p", -1, false)),
                 ((0, 2), kept(SPELL, "", -1, true)),
                 ((0, 3), kept(SPELL, "", -1, false)),
@@ -2159,16 +2132,8 @@ mod tests {
         for _ in 0..3 {
             refresh_step(&mut w, hero);
         }
-        assert_eq!(
-            marks(&w, hero, (0, 0)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, false),
-            "the same reason"
-        );
-        assert_eq!(
-            marks(&w, hero, (0, 1)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true),
-            "-1 to no item"
-        );
+        assert_eq!(marks(&w, hero, (0, 0)), (REASON_NO_ITEM, false), "the same reason");
+        assert_eq!(marks(&w, hero, (0, 1)), (REASON_NO_ITEM, true), "-1 to no item");
         assert_eq!(marks(&w, hero, (0, 2)), (-1, false), "-1 again");
     }
 
@@ -2195,16 +2160,8 @@ mod tests {
         );
         refresh_step(&mut w, hero);
         refresh_step(&mut w, hero);
-        assert_ne!(
-            marks(&w, hero, (0, 0)).0,
-            crate::game::abilities::gate::REASON_NO_ITEM,
-            "a source for p"
-        );
-        assert_eq!(
-            marks(&w, hero, (0, 1)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true),
-            "none for q"
-        );
+        assert_ne!(marks(&w, hero, (0, 0)).0, REASON_NO_ITEM, "a source for p");
+        assert_eq!(marks(&w, hero, (0, 1)), (REASON_NO_ITEM, true), "none for q");
     }
 
     /// The hero controlled, with an empty bar, and another creature `c` beside it with a bar holding `slots` (dirty, as
@@ -2262,10 +2219,7 @@ mod tests {
         assert_eq!(marks(&w, c, (0, 0)), (-1, false));
         select(&mut w, c);
         assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&1));
-        assert_eq!(
-            marks(&w, c, (0, 0)),
-            (crate::game::abilities::gate::REASON_NO_ITEM, true)
-        );
+        assert_eq!(marks(&w, c, (0, 0)), (REASON_NO_ITEM, true));
         assert_eq!(marks(&w, c, (0, 1)), (-1, false), "one record a step");
     }
 
@@ -2291,11 +2245,7 @@ mod tests {
         ]);
         select(&mut w, c);
         assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&1));
-        assert_eq!(
-            marks(&w, c, (0, 0)).0,
-            crate::game::abilities::gate::REASON_NO_ITEM,
-            "an instance with no source"
-        );
+        assert_eq!(marks(&w, c, (0, 0)).0, REASON_NO_ITEM, "an instance with no source");
         assert!(!w.interface().quickbars[&c].dirty);
         select(&mut w, c);
         assert_eq!(w.interface().quickbar_cursor.get(&c), Some(&2));
@@ -2993,10 +2943,12 @@ mod saved_tests {
         assert!(bar.dirty);
     }
 
-    /// `LoadQuickbars` 0x0062C3D0 (0x0062C5B9, `JGE`): the current bar is taken where below 5, a signed test, so a
-    /// negative one is taken too; 5 and above leave the bar shown as it was, 0 for a new creature.
+    /// `LoadQuickbars` 0x0062C3D0 sets the bar shown, the lock and the auto level-up: the current bar is taken where below 5
+    /// (0x0062C5B9, `JGE`, a signed test, so a negative one is taken too; 5 and above leave the bar shown as it was, 0 for
+    /// a new creature); the lock is set from its byte (0x0062C602) and the auto level-up kept as read, signed (0x0062C64E),
+    /// 0, 1 and 2 alike.
     #[test]
-    fn load_quickbars_0x0062c3d0_takes_a_current_bar_below_5() {
+    fn load_quickbars_0x0062c3d0_sets_the_current_bar_the_lock_and_the_auto_level_up() {
         let mut world = World::default();
         let hero = world.hero();
         let current = |world: &mut World, n| {
@@ -3007,14 +2959,6 @@ mod saved_tests {
         assert_eq!(current(&mut world, QUICKBARS), 0);
         assert_eq!(current(&mut world, 7), 0);
         assert_eq!(current(&mut world, -1), -1);
-    }
-
-    /// `LoadQuickbars` 0x0062C3D0: the lock is set from its byte (0x0062C602) and the auto level-up kept as read, signed
-    /// (0x0062C64E), 0, 1 and 2 alike.
-    #[test]
-    fn load_quickbars_0x0062c3d0_sets_the_lock_and_the_auto_level_up() {
-        let mut world = World::default();
-        let hero = world.hero();
         for (locked, auto) in [(true, 2), (false, 1), (true, 0)] {
             load_quickbars(&mut world, hero, &[], 0, locked, auto);
             assert_eq!(world.interface().quickbars[&hero].locked, locked);
