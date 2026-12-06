@@ -304,6 +304,22 @@ mod tests {
         }
     }
 
+    /// `RealignOrientation` (0x007D0850): with the offset asked for, +0x15F or +0x160 passes it without the test (0x007D092A,
+    /// 0x007D0933), even for an offset the same as the one held.
+    #[test]
+    fn realign_orientation_0x007d0850_skip_or_passed_last_time_skips_the_test() {
+        let mut skip = Realign {
+            skip_test: true,
+            ..asking()
+        };
+        assert!(skip.realign_orientation(FIXTURE_SAME), "+0x15F set");
+        let mut kept = Realign {
+            passed: true,
+            ..asking()
+        };
+        assert!(kept.realign_orientation(FIXTURE_SAME), "+0x160 set");
+    }
+
     /// `RealignOrientation` (0x007D0850): the offset is dropped only where the limit's cosine is below the dot (`TEST
     /// AH,5` and `JP` at 0x007D0988): a dot equal to the cosine is passed, the next float above it is not, and a NaN
     /// dot is passed (unordered).
