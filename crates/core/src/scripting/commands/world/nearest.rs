@@ -399,7 +399,7 @@ mod tests {
         let (mut w, area, me, [_, mid, far]) = nearest_scene();
         let p = w.add(ObjectType::Placeable, "p", "", area, Vec3::new(0.5, 0.0, 0.0));
         w.standing_mut(p).unwrap().allegiance.group = 4;
-        w.set_hostile(0, 4, true);
+        w.set_group_hostility(0, 4, 1);
         let args = [O(me), I(1), I(-1), I(5), I(0), I(0), I(0)];
         assert_eq!(
             nearest_ids(call(&mut w, me, GET_NEAREST_OBJECT_BY_HOSTILITY, &args)),
@@ -433,7 +433,7 @@ mod tests {
     #[test]
     fn get_nearest_objects_defaults_any_group_and_hostility_off() {
         let (mut w, _, me, [near, mid, far]) = nearest_scene();
-        w.set_hostile(0, 4, true);
+        w.set_group_hostility(0, 4, 1);
         let creature = ObjectType::Creature.bit();
         let got = call(
             &mut w,

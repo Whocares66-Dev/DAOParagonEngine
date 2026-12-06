@@ -333,12 +333,14 @@ struct Saved {
     rows: &'static [(i32, &'static [i32])],
 }
 
-/// When a game is saved, the creature shall immediately write a row for groups 0, 1 and 2 and for each group a script
-/// filed as the higher of a pair, each listing in ascending order the lower groups it is hostile to.
-/// [GroupHostility::Save 0x0064C260; HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized
-/// 0x0064B6E3-0x0064B6F4, element i 0x0064B718, an empty row 0x0064B6FD; FindGroupIndex 0x0064B5B0's sorted row]
+/// When a game is saved, the creature shall immediately write every row its table holds, each whole and listing its groups
+/// in ascending order: a new game's rows of groups 0, 1 and 2, each group a script filed as the higher of a pair, and
+/// after a load the loaded rows alone, a group a row lists above its own kept. [GroupHostility::Save 0x0064C260;
+/// HostilityRow::Save 0x0064B690: the group 0x0064B6A4, the list sized 0x0064B6E3-0x0064B6F4, element i 0x0064B718, an
+/// empty row 0x0064B6FD; GroupHostility::Load 0x0064C310: ClearHostility 0x0064BE80 lets group 0's row go too;
+/// HostilityRow::Load 0x0064BD20 adds every element by AddHostileGroup 0x0064BC00]
 #[test]
-fn a_save_holds_a_row_for_groups_0_to_2_and_each_group_filed() {
+fn a_save_holds_every_row_of_the_table_whole() {
     #[rustfmt::skip]
     let cases = [
         Saved { case: "a new game", given: nothing, rows: &[(0, &[]), (1, &[0]), (2, &[1])] },
@@ -346,9 +348,10 @@ fn a_save_holds_a_row_for_groups_0_to_2_and_each_group_filed() {
         Saved { case: "a group of 250", given: |w| _ = set_hostility(w, 0, 250, 1), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (250, &[0])] },
         Saved { case: "lower groups in ascending order, set in another", given: |w| { set_hostility(w, 30, 12, 1); set_hostility(w, 4, 30, 1); set_hostility(w, 30, 7, 1); }, rows: &[(0, &[]), (1, &[0]), (2, &[1]), (30, &[4, 7, 12])] },
         Saved { case: "a group set to 2, not hostile, its row empty", given: |w| _ = set_hostility(w, 9, 3, 2), rows: &[(0, &[]), (1, &[0]), (2, &[1]), (9, &[])] },
-        Saved { case: "a cleared table and a new set", given: |w| { set_hostility(w, 18, 4, 1); load(w, &[]); set_hostility(w, 12, 6, 1); }, rows: &[(0, &[]), (1, &[]), (2, &[]), (12, &[6])] },
-        Saved { case: "a load's row holding nothing kept", given: |w| load(w, &[(9, &[]), (14, &[4])]), rows: &[(0, &[]), (1, &[]), (2, &[]), (9, &[]), (14, &[4])] },
-        Saved { case: "a load with no rows", given: |w| { set_hostility(w, 18, 4, 1); load(w, &[]); }, rows: &[(0, &[]), (1, &[]), (2, &[])] },
+        Saved { case: "a cleared table and a new set", given: |w| { set_hostility(w, 18, 4, 1); load(w, &[]); set_hostility(w, 12, 6, 1); }, rows: &[(12, &[6])] },
+        Saved { case: "a load's row holding nothing kept", given: |w| load(w, &[(9, &[]), (14, &[4])]), rows: &[(9, &[]), (14, &[4])] },
+        Saved { case: "a load with no rows", given: |w| { set_hostility(w, 18, 4, 1); load(w, &[]); }, rows: &[] },
+        Saved { case: "a loaded row listing a higher group, unordered", given: |w| load(w, &[(5, &[9, 2, 9])]), rows: &[(5, &[2, 9])] },
     ];
     for case in cases {
         let (mut w, _) = world();

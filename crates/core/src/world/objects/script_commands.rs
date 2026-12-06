@@ -1395,7 +1395,7 @@ mod deactivate_hostiles_tests {
     fn deactivate_hostiles_0x0068f6b0_reads_the_cached_hostility_not_the_matrix() {
         let (mut w, area) = scene();
         let friend = grouped(&mut w, area, 2);
-        w.set_hostile(0, 2, true);
+        w.set_group_hostility(0, 2, 1);
         assert!(!w.creature_data(friend).hostility.is_hostile);
         super::deactivate_hostiles(&mut crate::scripting::delivery::functions(&mut w).game);
         assert!(active(&w, friend));

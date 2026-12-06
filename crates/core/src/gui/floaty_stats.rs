@@ -429,14 +429,14 @@ mod tests {
         let mut world = World::default();
         let id = creature(&mut world);
         world.standing_mut(id).unwrap().allegiance.group = 5;
-        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, true);
+        world.set_group_hostility(crate::game::party::membership::PARTY_GROUP, 5, 1);
         assert!(crate::game::combat::hostile_to_group(
             &world,
             crate::game::party::membership::PARTY_GROUP,
             id
         ));
         assert_eq!(stats_floaty_numbers(&world, id, false, false).flags, STATS_NAME);
-        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 5, false);
+        world.set_group_hostility(crate::game::party::membership::PARTY_GROUP, 5, 0);
         world.creature_data_mut(id).hostility.is_hostile = true;
         assert_eq!(
             stats_floaty_numbers(&world, id, false, false).flags,

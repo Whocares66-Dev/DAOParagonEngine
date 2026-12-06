@@ -52,15 +52,14 @@ impl Functions<'_> {
 
     // SetGroupHostility 0x0065B9A0: handler (DAOLib dev/script_commands)
     pub(crate) fn set_group_hostility(&mut self, m: &mut Machine) -> Result<(), String> {
-        // SetGroupHostility (0x0064C060, reaction.md): nothing for a group with itself or where the value
-        // is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any
-        // other value (2 included, which no hostility equals) not, and perception is refreshed, in the
-        // controlled creature's area alone (perception.rs).
+        // SetGroupHostility (0x0064C060, reaction.md, `World::set_group_hostility`): nothing for a group with itself or
+        // where the value is the hostility held (0 or 1, compared as the raw int); else 1 makes them hostile and any other
+        // value (2 included, which no hostility equals) not, and perception is refreshed, in the controlled creature's area
+        // alone (perception.rs).
         let a = m.pop_int()?;
         let b = m.pop_int()?;
         let value = m.pop_int()?;
-        if a != b && i32::from(self.game.world.hostile(a, b)) != value {
-            self.game.world.set_hostile(a, b, value == 1);
+        if self.game.world.set_group_hostility(a, b, value) {
             perception::group_hostility_changed(self.game.world, a, b);
         }
         Ok(())
@@ -158,7 +157,7 @@ mod tests {
         use crate::scripting::machine::{Machine, Op, Script};
         let mut w = World::default();
         let c = w.add(ObjectType::Creature, "c", "c", w.module(), Vec3::ZERO);
-        let before = w.groups_set();
+        let before = w.saved_hostility_rows();
         for args in [
             [Value::Float(3.0), I(6), I(1)],
             [I(3), Value::Float(6.0), I(1)],
@@ -179,7 +178,7 @@ mod tests {
                     .is_err()
             );
             assert!(!w.hostile(3, 6));
-            assert_eq!(w.groups_set(), before);
+            assert_eq!(w.saved_hostility_rows(), before);
         }
     }
 

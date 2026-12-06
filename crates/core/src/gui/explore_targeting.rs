@@ -1229,7 +1229,7 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_a_creature_not_flagged_hostile_needs_the_friendly_bit() {
         let (mut w, hero, other) = with_controlled();
-        w.set_hostile(0, 1, true);
+        w.set_group_hostility(0, 1, 1);
         assert!(crate::game::combat::hostile_to(&w, hero, other));
         set_hostile_byte(&mut w, other, false);
         assert!(valid_target(&w, other, TARGET_FRIENDLY));
@@ -1252,7 +1252,7 @@ mod tests {
     #[test]
     fn valid_target_0x0070d550_a_hostile_stranger_needs_the_hostile_bit() {
         let (mut w, hero, other) = with_controlled();
-        w.set_hostile(0, 1, false);
+        w.set_group_hostility(0, 1, 0);
         assert!(!crate::game::combat::hostile_to(&w, hero, other));
         set_hostile_byte(&mut w, other, true);
         assert!(valid_target(&w, other, TARGET_HOSTILE));

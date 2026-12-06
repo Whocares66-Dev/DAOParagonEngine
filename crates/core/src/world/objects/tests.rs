@@ -862,7 +862,7 @@ fn read_fields_0x006c06f0_the_templates_group_caches_the_creatures_hostility() {
         let mut world = World::default();
         let area = area_with(&mut world);
         // The demon's template is of group 3.
-        world.set_hostile(crate::game::party::membership::PARTY_GROUP, 3, hostile);
+        world.set_group_hostility(crate::game::party::membership::PARTY_GROUP, 3, i32::from(hostile));
         let demon = create(&mut world, area, "bhm600cr_demon.utc", "", 1);
         world.creature_data(demon).hostility.is_hostile
     };
@@ -1940,7 +1940,7 @@ fn dialogue_mode_deactivates_those_grouped_hostile_and_reactivates_exactly_them(
     let far_area = world.add(ObjectType::Area, "far", "far", world.module(), Vec3::ZERO);
     let afar = creature(&mut world, "afar", 3);
     world.put_in_area(afar, far_area);
-    world.set_hostile(0, 3, true);
+    world.set_group_hostility(0, 3, 1);
     crate::game::combat::perception::group_hostility_changed(&mut world, 0, 3);
     world.set_dead_for_test(dead, true);
     crate::game::party::membership::set_follower_state(&mut world, ally, 1);

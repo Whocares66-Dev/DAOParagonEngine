@@ -56,7 +56,7 @@ pub(super) fn spawn(In(params): In<Option<Value>>, world: &mut World) -> BrpResu
     if let Some(h) = param(&params, "hostile").and_then(Value::as_array) {
         let n = |i: usize| h.get(i).and_then(Value::as_i64).unwrap_or(0) as i32;
         let on = h.get(2).and_then(Value::as_bool).unwrap_or(true);
-        rules::rules_mut(world).set_hostile(n(0), n(1), on);
+        rules::rules_mut(world).set_group_hostility(n(0), n(1), i32::from(on));
     }
     if let Some(g) = group {
         let script = rules::rules_mut(world);

@@ -151,7 +151,7 @@ mod is_object_hostile_tests {
         let b = creature(&mut w, area, 6, Vec3::ZERO);
         assert_eq!(hostile(&mut w, a, b), [Value::Int(0)]);
         assert_eq!(hostile(&mut w, b, a), [Value::Int(0)]);
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         assert_eq!(hostile(&mut w, a, b), [Value::Int(1)]);
         assert_eq!(hostile(&mut w, b, a), [Value::Int(1)]);
     }
@@ -178,7 +178,7 @@ mod is_object_hostile_tests {
     #[test]
     fn is_object_hostile_0x0065ba20_is_0_for_anything_not_a_creature() {
         let (mut w, area) = world();
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.standing_mut(p).unwrap().allegiance.group = 6;
@@ -194,7 +194,7 @@ mod is_object_hostile_tests {
     #[test]
     fn is_object_hostile_0x0065ba20_lets_an_override_decide_between_groups() {
         let (mut w, area) = world();
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
         let friend = creature(&mut w, area, 7, Vec3::ZERO);
@@ -233,7 +233,7 @@ mod is_object_hostile_tests {
     #[test]
     fn is_object_hostile_0x0065ba20_pops_two_objects_and_pushes_an_int() {
         let (mut w, area) = world();
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
         let stack = over(&mut w, vec![Value::Object(a), Value::Object(b)]).unwrap();

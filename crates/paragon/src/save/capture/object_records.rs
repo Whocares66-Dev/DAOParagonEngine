@@ -985,8 +985,8 @@ mod tests {
         if let Some(h) = world.placeable_mut(bag) {
             h.container.is_body_bag = 1;
         }
-        world.set_hostile(18, 0, true);
-        world.set_hostile(18, 4, true);
+        world.set_group_hostility(18, 0, 1);
+        world.set_group_hostility(18, 4, 1);
 
         let creature = creature_of(&world, corpse, false, &|_, _| None).unwrap();
         assert_eq!((creature.body_bag_id, creature.time_since_death), (Some(bag), 45_000));

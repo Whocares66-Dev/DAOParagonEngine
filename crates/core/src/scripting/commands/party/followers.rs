@@ -1422,7 +1422,7 @@ mod tests {
         let mut w = World::default();
         let hero = w.hero();
         let alistair = w.add(ObjectType::Creature, "gen00fl_alistair", "", w.module(), Vec3::ZERO);
-        w.set_hostile(0, 4, true);
+        w.set_group_hostility(0, 4, 1);
         call(&mut w, hero, SET_FOLLOWER_STATE, &[O(alistair), I(AVAILABLE)]);
         call(&mut w, hero, SET_GROUP_ID, &[O(alistair), I(2)]);
         assert!(!w.hostile(crate::game::combat::perception::group(&w, alistair), 4));

@@ -194,7 +194,7 @@ mod tests {
     fn unload_module_0x005d6a50_forgets_the_groups_hostility() {
         let mut w = World::default();
         assert!(!w.hostile(5, 6));
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         assert!(w.hostile(5, 6));
         w.unload_module(World::default());
         assert!(!w.hostile(5, 6));
@@ -253,10 +253,10 @@ mod tests {
     fn unload_module_0x005d6a50_keeps_the_next_module_as_made() {
         let mut w = World::default();
         w.tick(500.0);
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let mut made = World::default();
         made.tick(12.0);
-        made.set_hostile(7, 8, true);
+        made.set_group_hostility(7, 8, 1);
         made.interface_mut().gui_highlights[2] = Some(3);
         let to = made.module();
         made.queue_to(to, waiting(1003));

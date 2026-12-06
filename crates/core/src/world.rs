@@ -87,8 +87,8 @@ pub struct WorldState {
     listeners: Vec<(u32, u32, i32)>,
     /// How deep plot scripts are asking one another (world/plots/flags.rs).
     pub(crate) plot_depth: u32,
-    /// Groups set hostile to one another, either way round.
-    hostile: HashMap<(i32, i32), bool>,
+    /// The group table: which groups are hostile to which (world/creature/group_hostility.rs).
+    hostility: crate::world::creature::group_hostility::GroupHostility,
     /// The areas' walk grids (`Pathfinding::World`'s `AreaGridMap`): read and written where each rule acts
     /// ([`crate::ai::pathfinding::area_grids`]).
     pub(crate) walk_grids: crate::ai::pathfinding::area_grids::AreaGrids,
@@ -197,7 +197,7 @@ impl Default for WorldState {
             visible_order: Vec::new(),
             clip_events: Default::default(),
             loading_mode: Default::default(),
-            hostile: HashMap::new(),
+            hostility: Default::default(),
             walk_grids: Default::default(),
             effect_events: Default::default(),
             property_definitions: crate::world::properties::definitions::without_tables(),

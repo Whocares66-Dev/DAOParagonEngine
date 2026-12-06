@@ -661,10 +661,10 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.standing(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_hostile(hero_group, hero_group + 1, true);
+        w.set_group_hostility(hero_group, hero_group + 1, 1);
         recache(&mut w);
         let host = host();
-        w.set_hostile(hero_group, hero_group + 1, false);
+        w.set_group_hostility(hero_group, hero_group + 1, 0);
         for _ in 0..2 {
             assert_eq!(
                 get_primary_action_kind(&w, &host, foe),
@@ -684,7 +684,7 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.standing(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_hostile(hero_group, hero_group + 1, true);
+        w.set_group_hostility(hero_group, hero_group + 1, 1);
         recache(&mut w);
         let friend = creature(&mut w, "friend", hero_group);
         let host = Host { talkers: vec![friend] };
@@ -782,7 +782,7 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.standing(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_hostile(hero_group, hero_group + 1, true);
+        w.set_group_hostility(hero_group, hero_group + 1, 1);
         recache(&mut w);
         w.creature_data_mut(foe).concealment.stealth_mode = 1;
         assert_eq!(get_primary_action_kind(&w, &host(), foe), KIND_NONE);
@@ -856,7 +856,7 @@ mod tests {
         let (mut w, hero) = party_of_one();
         let hero_group = w.standing(hero).unwrap().allegiance.group;
         let foe = creature(&mut w, "foe", hero_group + 1);
-        w.set_hostile(hero_group, hero_group + 1, true);
+        w.set_group_hostility(hero_group, hero_group + 1, 1);
         recache(&mut w);
         let friend = creature(&mut w, "friend", hero_group);
         assert_eq!(hostile_target_of_creature(&w, hero), None);
@@ -885,7 +885,7 @@ mod tests {
         crate::game::party::selection::set_selection_list(&mut w, &[hero, second], true);
         let foe = creature(&mut w, "foe", hero_group + 1);
         let other = creature(&mut w, "other", hero_group + 1);
-        w.set_hostile(hero_group, hero_group + 1, true);
+        w.set_group_hostility(hero_group, hero_group + 1, 1);
         recache(&mut w);
         assert_eq!(crate::game::party::selection::controlled(w.party_state()), hero);
         (w, hero, second, foe, other)
@@ -1488,7 +1488,7 @@ mod explore_mode_tests {
         let group = w.standing(w.hero()).unwrap().allegiance.group;
         let c = creature(w, area, group + 1, Vec3::new(3.0, 0.0, 0.0));
         w.set_dead_for_test(c, false);
-        w.set_hostile(group, group + 1, true);
+        w.set_group_hostility(group, group + 1, 1);
         crate::game::combat::perception::cache_hostility(w, c);
         c
     }
@@ -1936,7 +1936,7 @@ mod explore_mode_tests {
         let enemy = foe(&mut w, area);
         let group = w.standing(hero).unwrap().allegiance.group;
         w.orders_mut(hero).unwrap().commands.push_back(on(ATTACK, enemy));
-        w.set_hostile(group, group + 1, false);
+        w.set_group_hostility(group, group + 1, 0);
         assert_eq!(
             hostile_target_of_creature(&w, hero),
             Some(enemy),

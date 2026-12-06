@@ -186,7 +186,7 @@ fn get_creatures_in_melee_ring_keeps_only_the_hostile_with_a_flag_of_1() {
     const FOE: i32 = 6;
     const OTHER: i32 = 7;
     let mut world = World::default();
-    world.set_hostile(OWN, FOE, true);
+    world.set_group_hostility(OWN, FOE, 1);
     let owner = grouped(&mut world, ALWAYS, OWN, Vec3::ZERO);
     let on = |p: usize| at_bearing(Vec3::ZERO, middle(p), radius(HUMAN_SPACE));
     // Two that are not hostile in a row: a removal does not step past the next body.

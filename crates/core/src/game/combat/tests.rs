@@ -2319,7 +2319,7 @@ fn creature_of_group_5(w: &mut World) -> u32 {
 fn a_missing_creature_is_hostile_to_no_group() {
     let mut w = World::default();
     let c = creature(&mut w);
-    w.set_hostile(0, 1, true);
+    w.set_group_hostility(0, 1, 1);
     assert!(!crate::game::combat::hostile_to_group(&w, 1, c + 1000));
     assert!(!crate::game::combat::hostile_to_group(&w, 0, c + 1000));
 }
@@ -2348,8 +2348,8 @@ fn a_creature_is_never_hostile_to_its_own_group_even_overridden() {
 fn a_creature_takes_the_matrix_for_a_group_above_or_below_its_own() {
     let mut w = World::default();
     let c = creature_of_group_5(&mut w);
-    w.set_hostile(3, 5, true);
-    w.set_hostile(5, 9, true);
+    w.set_group_hostility(3, 5, 1);
+    w.set_group_hostility(5, 9, 1);
     assert!(
         crate::game::combat::hostile_to_group(&w, 3, c),
         "a lower group: row 5 lists 3"
@@ -2358,7 +2358,7 @@ fn a_creature_takes_the_matrix_for_a_group_above_or_below_its_own() {
         crate::game::combat::hostile_to_group(&w, 9, c),
         "a higher group: row 9 lists 5"
     );
-    w.set_hostile(9, 5, false);
+    w.set_group_hostility(9, 5, 0);
     assert!(!crate::game::combat::hostile_to_group(&w, 9, c));
     assert!(crate::game::combat::hostile_to_group(&w, 3, c));
 }
@@ -2384,7 +2384,7 @@ fn a_pair_the_matrix_lacks_is_not_hostile() {
 fn a_reaction_override_replaces_the_matrix_either_way() {
     let mut w = World::default();
     let c = creature_of_group_5(&mut w);
-    w.set_hostile(3, 5, true);
+    w.set_group_hostility(3, 5, 1);
     call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(0)]);
     assert!(
         !crate::game::combat::hostile_to_group(&w, 3, c),
@@ -2407,7 +2407,7 @@ fn a_reaction_override_replaces_the_matrix_either_way() {
 fn only_an_override_of_one_is_hostile() {
     let mut w = World::default();
     let c = creature_of_group_5(&mut w);
-    w.set_hostile(3, 5, true);
+    w.set_group_hostility(3, 5, 1);
     for v in [2, -1, 256] {
         call(&mut w, c, SET_REACTION_OVERRIDE, &[O(c), I(v)]);
         assert!(!crate::game::combat::hostile_to_group(&w, 3, c), "override {v}");
@@ -2460,7 +2460,7 @@ fn is_creature_hostile_an_override_of_zero_beats_hostile_groups() {
     let mut w = World::default();
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 4);
-    w.set_hostile(3, 4, true);
+    w.set_group_hostility(3, 4, 1);
     assert!(crate::game::combat::hostile_to(&w, a, b));
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(0)]);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
@@ -2479,7 +2479,7 @@ fn is_creature_hostile_never_within_one_group_even_overridden() {
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(1)]);
     call(&mut w, a, SET_REACTION_OVERRIDE, &[O(b), I(1)]);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
-    w.set_hostile(3, 3, true);
+    w.set_group_hostility(3, 3, 1);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
 }
 
@@ -2491,10 +2491,10 @@ fn is_creature_hostile_without_override_takes_the_groups_hostility_either_order(
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 9);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
-    w.set_hostile(9, 3, true);
+    w.set_group_hostility(9, 3, 1);
     assert!(crate::game::combat::hostile_to(&w, a, b));
     assert!(crate::game::combat::hostile_to(&w, b, a));
-    w.set_hostile(3, 9, false);
+    w.set_group_hostility(3, 9, 0);
     assert!(!crate::game::combat::hostile_to(&w, a, b));
     assert!(!crate::game::combat::hostile_to(&w, b, a));
 }
@@ -2506,7 +2506,7 @@ fn is_creature_hostile_only_an_override_of_one_counts() {
     let mut w = World::default();
     let a = creature_in_group(&mut w, 3);
     let b = creature_in_group(&mut w, 4);
-    w.set_hostile(3, 4, true);
+    w.set_group_hostility(3, 4, 1);
     for v in [2, -1, 256] {
         call(&mut w, a, SET_REACTION_OVERRIDE, &[O(a), I(v)]);
         assert!(!crate::game::combat::hostile_to(&w, a, b), "override {v}");
@@ -4283,7 +4283,7 @@ mod for_script_is_object_hostile_tests {
     #[test]
     fn for_script_is_object_hostile_0x0064bb40_is_false_unless_both_are_creatures() {
         let (mut w, area) = world();
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let p = w.add(ObjectType::Placeable, "p", "p", area, Vec3::ZERO);
         w.standing_mut(p).unwrap().allegiance.group = 6;
@@ -4315,7 +4315,7 @@ mod for_script_is_object_hostile_tests {
     #[test]
     fn for_script_is_object_hostile_0x0064bb40_lets_either_override_decide_between_groups() {
         let (mut w, area) = world();
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
         let friend = creature(&mut w, area, 7, Vec3::ZERO);
@@ -4337,14 +4337,14 @@ mod for_script_is_object_hostile_tests {
         let a = creature(&mut w, area, 5, Vec3::ZERO);
         let b = creature(&mut w, area, 6, Vec3::ZERO);
         assert!(!hostile_to(&w, a, b));
-        w.set_hostile(5, 6, true);
+        w.set_group_hostility(5, 6, 1);
         assert!(hostile_to(&w, a, b));
         set_override(&mut w, b, 0);
         assert!(!hostile_to(&w, a, b));
         let hero = w.hero();
         call(&mut w, hero, RESET_REACTION, &[Value::Object(b)]);
         assert!(hostile_to(&w, a, b), "the table again once the override is reset");
-        w.set_hostile(6, 5, false);
+        w.set_group_hostility(6, 5, 0);
         assert!(
             !hostile_to(&w, a, b),
             "the pair is one entry whichever group is named first"
@@ -4356,7 +4356,7 @@ mod for_script_is_object_hostile_tests {
     #[test]
     fn for_script_is_object_hostile_0x0064bb40_answers_the_same_either_way_round() {
         let (mut w, area) = world();
-        w.set_hostile(3, 9, true);
+        w.set_group_hostility(3, 9, 1);
         let a = creature(&mut w, area, 9, Vec3::ZERO);
         let b = creature(&mut w, area, 3, Vec3::ZERO);
         let c = creature(&mut w, area, 4, Vec3::ZERO);
