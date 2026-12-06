@@ -10,8 +10,6 @@ const PATCH_SIDE: i32 = 10;
 const PATCH_AT: Vec2 = Vec2::new(2.0, 2.0);
 /// A place far below the grid's base: every patch cell over level cell (0, 0).
 const PATCH_BELOW: Vec2 = Vec2::new(-5.0, -5.0);
-/// A stamping placeable.
-const PATCH_OWNER: u32 = 1;
 /// A level byte's high four bits: both counters set, kept by every write of a kind.
 const HIGH: u8 = 0xC0;
 
@@ -69,7 +67,7 @@ fn a_stamped_patch_writes_its_kinds_on_the_cells_under_it_below_kind_8() {
     for row in rows {
         let mut g = level(row.before);
         let (columns, rows, cells) = row.patch;
-        g.stamp(PATCH_OWNER, &patch_of(columns, rows, cells.to_vec()), row.at, Vec2::Y);
+        g.stamp(&patch_of(columns, rows, cells.to_vec()), row.at, Vec2::Y);
         assert_eq!(
             g.bytes[(row.cell.0 * PATCH_SIDE + row.cell.1) as usize],
             row.byte,
@@ -100,7 +98,7 @@ fn a_stamped_patch_is_turned_from_plus_y_to_the_facing() {
     ];
     for row in rows {
         let mut g = level(&[]);
-        g.stamp(PATCH_OWNER, &patch_of(2, 1, vec![2, 3]), PATCH_AT, row.facing);
+        g.stamp(&patch_of(2, 1, vec![2, 3]), PATCH_AT, row.facing);
         assert_eq!(
             [g.kind(row.first.0, row.first.1), g.kind(row.second.0, row.second.1)],
             [2, 3],
@@ -118,7 +116,7 @@ fn a_stamped_patch_is_turned_from_plus_y_to_the_facing() {
 #[test]
 fn a_lifted_patch_opens_its_doors_and_walls_to_kind_1() {
     let mut g = level(&[HIGH | DOOR, HIGH | WALL, HIGH | STANDING, OUTSIDE, HIGH | 15]);
-    g.unstamp(PATCH_OWNER, &patch_of(5, 1, vec![WALL; 5]), PATCH_AT, Vec2::Y);
+    g.unstamp(&patch_of(5, 1, vec![WALL; 5]), PATCH_AT, Vec2::Y);
     assert!(g.same_bytes(&level(&[
         HIGH | OPENED,
         HIGH | OPENED,
@@ -134,8 +132,8 @@ fn a_lifted_patch_opens_its_doors_and_walls_to_kind_1() {
 fn a_grid_of_no_cells_takes_no_patch() {
     let patch = patch_of(1, 1, vec![WALL]);
     let mut g = make(Vec::new(), 0);
-    g.stamp(PATCH_OWNER, &patch, Vec2::ZERO, Vec2::Y);
-    g.unstamp(PATCH_OWNER, &patch, Vec2::ZERO, Vec2::Y);
+    g.stamp(&patch, Vec2::ZERO, Vec2::Y);
+    g.unstamp(&patch, Vec2::ZERO, Vec2::Y);
     assert!(g.same_bytes(&make(Vec::new(), 0)));
 }
 
@@ -151,7 +149,7 @@ fn a_patch_changes_what_every_question_answers_at_once() {
     };
     let at = centre(&g, 5, 4) - Vec2::new(0.25, 0.25);
     let (a, b) = (centre(&g, 5, 1), centre(&g, 5, 8));
-    g.stamp(1, &door, at, Vec2::Y);
+    g.stamp(&door, at, Vec2::Y);
     let (r, c) = g.point_cell(at + Vec2::new(0.25, 0.25));
     assert_eq!(g.kind(r, c), DOOR, "the patch's kind on the cell");
     assert!(!g.is_free(centre(&g, r, c), 0.5), "the end test sees it");
@@ -161,12 +159,12 @@ fn a_patch_changes_what_every_question_answers_at_once() {
         9.0,
         "the cell search pays for it"
     );
-    g.unstamp(1, &door, at, Vec2::Y);
+    g.unstamp(&door, at, Vec2::Y);
     assert_eq!(g.kind(r, c), OPENED, "lifted: kind 1");
     assert!(g.direct(a, b, Mover::default()), "and walked straight");
     let mut walled = open();
     walled.set_kind(r, c, OUTSIDE);
-    walled.stamp(1, &door, at, Vec2::Y);
+    walled.stamp(&door, at, Vec2::Y);
     assert_eq!(walled.kind(r, c), OUTSIDE, "no patch kind on the outside");
 }
 

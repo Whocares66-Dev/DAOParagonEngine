@@ -380,6 +380,7 @@ mod tests {
         };
         let area = crate::world::area::Area::read(&install, "pre410ar_tower_level_1").expect("area");
         let mut grid = crate::movement::walkgrid::read(&install.read("ost001d.arl").expect("arl")).expect("grid");
+        let bare = grid.clone();
         let mut stairs = None;
         let mut doors = Vec::new();
         for (id, p) in area.placeables.iter().enumerate() {
@@ -392,7 +393,7 @@ mod tests {
             let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
             let facing = Vec2::new(-z.sin(), z.cos());
             if let Some(patch) = patches.get(p.state as usize) {
-                grid.stamp(id as u32, patch, Vec2::new(p.at.x, p.at.y).core(), facing.core());
+                grid.stamp(patch, Vec2::new(p.at.x, p.at.y).core(), facing.core());
             }
             if p.tag == "pre410ip_to_tower2" {
                 stairs = Some((p.clone(), appearance, z));
@@ -434,10 +435,27 @@ mod tests {
         let (r, c) = grid.cell_of(barred);
         // The first shut door on the way (ambush_door_02, then the first floor's own at (34, -19.7)).
         assert!(
-            grid.stamper(r, c).is_some_and(|d| doors.contains(&d)),
-            "{:?}",
-            grid.stamper(r, c)
+            doors
+                .iter()
+                .any(|&d| shuts(&install, &area.placeables[d as usize], &bare, (r, c))),
+            "{barred:?}"
         );
+    }
+
+    /// Whether the area's placeable `p`, its patch in the state the area gives it stamped alone on `bare` where the area
+    /// places it, shuts the cell `(r, c)` (kind 7 or more where the bare grid has it open): the door that bars a walk
+    /// there. The grid keeps kinds alone (`StampPatch` 0x00A46CC0 notes no owner), so the stamp is made again to ask.
+    fn shuts(install: &daolib_sys::Index, p: &crate::world::area::Placed, bare: &WalkGrid, (r, c): (i32, i32)) -> bool {
+        let Some(patch) = crate::world::area::placeable_appearance(install, &p.template)
+            .and_then(|appearance| grid_patches_of(install, appearance))
+            .and_then(|patches| patches.get(p.state as usize).cloned())
+        else {
+            return false;
+        };
+        let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
+        let mut alone = bare.clone();
+        alone.stamp(&patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
+        bare.kind(r, c) < 7 && alone.kind(r, c) >= 7
     }
 
     /// An area's walk grid with every placeable stamped as at the area's load (the survey below).
@@ -446,7 +464,7 @@ mod tests {
         let area = crate::world::area::Area::read(&install, area_name).expect("area");
         let mut grid = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
             .expect("grid");
-        for (id, p) in area.placeables.iter().enumerate() {
+        for p in &area.placeables {
             let Some(appearance) = crate::world::area::placeable_appearance(&install, &p.template) else {
                 continue;
             };
@@ -463,12 +481,7 @@ mod tests {
                 })
                 .unwrap_or(p.state);
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(state as usize).cloned()) {
-                grid.stamp(
-                    id as u32,
-                    &patch,
-                    p.at.truncate().core(),
-                    Vec2::new(-z.sin(), z.cos()).core(),
-                );
+                grid.stamp(&patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
             }
         }
         // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does (#130),
@@ -515,11 +528,12 @@ mod tests {
         let grid = stamped_grid("pre430ar_tower_level_3").expect("grid");
         let ground = crate::movement::ground::Ground::read(&install, &area.layout);
         let from = Vec2::new(7.9, -7.9);
-        let (index, p) = area
+        let bare = crate::movement::walkgrid::read(&install.read(&format!("{}.arl", area.layout)).expect("arl"))
+            .expect("grid");
+        let p = area
             .placeables
             .iter()
-            .enumerate()
-            .find(|(_, p)| (p.at.x + 20.4).abs() < 0.1 && (p.at.y - 35.3).abs() < 0.1)
+            .find(|p| (p.at.x + 20.4).abs() < 0.1 && (p.at.y - 35.3).abs() < 0.1)
             .expect("the door");
         let appearance = crate::world::area::placeable_appearance(&install, &p.template).expect("appearance");
         let (_, _, z) = p.turn.to_euler(EulerRot::XYZ);
@@ -554,7 +568,7 @@ mod tests {
             .and_then(|r| r.barred)
             .expect("the near spot is barred");
         let (r, c) = grid.cell_of(bar);
-        assert_eq!(grid.stamper(r, c), Some(index as u32), "the door itself bars it");
+        assert!(shuts(&install, p, &bare, (r, c)), "the door itself bars it");
         let route = grid
             .find_route(from.core(), far.core(), Mover::default())
             .expect("a route to the far side");
@@ -857,11 +871,6 @@ mod tests {
         crate::movement::walk::shown_grid_in(app.world()).expect("the area's grid")
     }
 
-    /// Whether a placeable's patch has written a shut or wall cell of the grid.
-    fn stamped_by(grid: &WalkGrid, id: u32) -> bool {
-        (0..grid.rows).any(|r| (0..grid.columns).any(|c| grid.stamper(r, c) == Some(id)))
-    }
-
     /// Whether a placeable's patch has changed a cell's kind within 2 m of it, against the bare grid.
     fn stamped_near(app: &App, grid: &WalkGrid, bare: &WalkGrid, id: u32) -> bool {
         /// How far about the placeable its patch's cells are sought, in cells (2 m of half-metre cells).
@@ -916,7 +925,7 @@ mod tests {
             let grid = grid(&app);
             for (tag, from, to, y) in doors {
                 let id = ids[tag];
-                assert!(stamped_by(grid, id), "{pass}: {tag}");
+                assert!(stamped_near(&app, grid, &bare, id), "{pass}: {tag}");
                 let door = rules::rules(app.world()).place(id).expect("door").position.x;
                 assert!(holds(grid, door, from, to, y), "{pass}: {tag} lets the walker through");
             }
@@ -940,7 +949,7 @@ mod tests {
         let Some((mut app, bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
             return;
         };
-        let (id, at) = {
+        let at = {
             let world = rules::rules(app.world());
             let door = world
                 .ids()
@@ -951,8 +960,15 @@ mod tests {
                         && Vec2::new(place.position.x, place.position.y).distance(Vec2::new(-19.2, -12.0)) < 0.5
                 })
                 .expect("the door");
-            (door.0.id, Vec2::new(door.1.position.x, door.1.position.y))
+            Vec2::new(door.1.position.x, door.1.position.y)
         };
+        let install = app.world().resource::<crate::world::level::Install>().0.clone();
+        let area = crate::world::area::Area::read(&install, "bhm700ar_tower_basement").expect("area");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.template == "genip_door_tev_lrg" && Vec2::new(p.at.x, p.at.y).distance(at) < 0.5)
+            .expect("the door as the area places it");
         let (from, to) = (Vec2::new(-19.2, -14.5), Vec2::new(-19.2, -9.5));
         assert!(
             bare.find_route(from.core(), to.core(), Mover::default())
@@ -971,7 +987,7 @@ mod tests {
                 .barred
                 .unwrap_or_else(|| panic!("{pass}: the doorway walked through"));
             let (r, c) = grid.cell_of(barred);
-            assert_eq!(grid.stamper(r, c), Some(id), "{pass}");
+            assert!(shuts(&install, door, &bare, (r, c)), "{pass}");
             assert!(barred.distance(at.core()) < 2.0, "{pass}: {barred:?}");
         }
     }
@@ -1008,7 +1024,7 @@ mod tests {
             world.place_mut(id).expect("object").set_facing(z.to_degrees());
             world.placeable_mut(id).expect("placeable").load(p.state);
             if let Some(patch) = grid_patches_of(&install, appearance).and_then(|v| v.get(p.state as usize).cloned()) {
-                grid.stamp(id, &patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
+                grid.stamp(&patch, p.at.truncate().core(), Vec2::new(-z.sin(), z.cos()).core());
             }
             // The shapes a sight ray can meet: the placeables that block sight (doors and base type 8).
             if let Some(ground) = &ground
@@ -1178,7 +1194,14 @@ mod tests {
             .find_route(from.core(), Vec2::new(158.0, -97.0).core(), Mover::default())
             .expect("an answer");
         let (r, c) = grid.cell_of(out.barred.expect("the entrance door bars it"));
-        assert_eq!(grid.stamper(r, c), Some(ids["orz230ip_jarvia_ent_door"]));
+        let install = app.world().resource::<crate::world::level::Install>().0.clone();
+        let area = crate::world::area::Area::read(&install, "orz230ar_gangsters_hideout").expect("area");
+        let door = area
+            .placeables
+            .iter()
+            .find(|p| p.tag == "orz230ip_jarvia_ent_door")
+            .expect("the entrance door");
+        assert!(shuts(&install, door, &bare, (r, c)));
     }
 }
 
@@ -1304,7 +1327,6 @@ mod open_doorway_tests {
             .and_then(|p| p.get(1).cloned())
             .expect("the Open patch");
         grid.stamp(
-            1,
             &patch,
             placed.at.truncate().core(),
             Vec2::new(-facing.sin(), facing.cos()).core(),

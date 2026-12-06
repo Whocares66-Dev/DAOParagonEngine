@@ -99,8 +99,8 @@ impl World {
             return;
         };
         match write {
-            PatchWrite::Stamp => grid.stamp(placeable, &patch, at, facing),
-            PatchWrite::Lift => grid.unstamp(placeable, &patch, at, facing),
+            PatchWrite::Stamp => grid.stamp(&patch, at, facing),
+            PatchWrite::Lift => grid.unstamp(&patch, at, facing),
         }
         self.walk_grids.changed();
     }

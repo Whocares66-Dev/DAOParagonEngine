@@ -89,7 +89,6 @@ pub(crate) fn make(bytes: Vec<u8>, side: i32) -> WalkGrid {
         height_unit: 0.0,
         clearance: 0.0,
         levels: Arc::new(Vec::new()),
-        stampers: HashMap::new(),
         areas_of_effect: HashMap::new(),
         creatures: crate::ai::pathfinding::stamps::Creatures::default(),
         clock: Clock::default(),

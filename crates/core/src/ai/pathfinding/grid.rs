@@ -87,8 +87,6 @@ pub struct WalkGrid {
     pub clearance: f32,
     /// The pathfinder's coarse levels, for matching the engine's searches.
     pub levels: Arc<Vec<GridLevel>>,
-    /// The placeable whose patch last wrote each cell it stamped (a state's kind 7 or 8).
-    pub(super) stampers: HashMap<(i32, i32), u32>,
     /// The cells each area of effect at a location counted into the placeable counter, by its object, as (row, column):
     /// the area of effect's own vector of cells (+0x4E0, pushed at 0x007E6390 as row << 16 | column), kept with the cells
     /// it counted so a grid read again starts with none ([`Self::mark_area_of_effect`]).
@@ -117,7 +115,6 @@ impl WalkGrid {
             height_unit: grid.height_unit,
             clearance: grid.clearance,
             levels: Arc::new(grid.levels),
-            stampers: HashMap::new(),
             areas_of_effect: HashMap::new(),
             creatures: crate::ai::pathfinding::stamps::Creatures::default(),
             clock: Clock::default(),
