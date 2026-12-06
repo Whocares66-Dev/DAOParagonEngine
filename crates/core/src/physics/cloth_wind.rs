@@ -112,10 +112,6 @@ struct Channel {
 }
 
 impl Channel {
-    fn set(&mut self, value: f32) {
-        self.target = value;
-    }
-
     /// `ClothWindChannel::Advance` (0x00586270): the current value goes `(dt * response) * (target - current)` nearer
     /// (one rounding to a float, 0x00586291-0x0058629E), dt cut to 0.05 s only when greater (a NaN dt stays,
     /// 0x0058627C). With a limit (any but 0; a NaN limit counts, 0x005862B0), a step strictly larger than the last
@@ -146,7 +142,7 @@ impl Channel {
 
 /// A cloth's wind (`GraphicsStructures::ClothWind`, 0x005867C0 and 0x00586850): a base wind taken from the level once,
 /// and a train of gusts and calms over it, smoothed by four channels (strength and the direction's three).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct GustTrain {
     block: ClothWindBlock,
     /// Seconds to the next sample of the level (+0x5C): 0 at the start, so the first update samples.
@@ -173,15 +169,7 @@ impl GustTrain {
     pub fn new(block: ClothWindBlock) -> Self {
         Self {
             block,
-            sample_in: 0.0,
-            direction: Vec3::ZERO,
-            base_strength: 0.0,
-            extra: 0.0,
-            left: 0.0,
-            in_gust: false,
-            offset: Vec3::ZERO,
-            strength: Channel::default(),
-            axes: [Channel::default(); 3],
+            ..Self::default()
         }
     }
 
@@ -198,8 +186,13 @@ impl GustTrain {
         let world = Vec3::from_array(self.block.world_direction);
         self.direction = (self.offset + world).normalized();
         self.base_strength = self.block.world_strength * self.block.strength;
-        for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
-            channel.set(value);
+        self.aim(self.direction);
+    }
+
+    /// `direction`'s x, y and z made the three direction channels' targets.
+    fn aim(&mut self, direction: Vec3) {
+        for (channel, value) in self.axes.iter_mut().zip(direction.to_array()) {
+            channel.target = value;
         }
     }
 
@@ -220,9 +213,7 @@ impl GustTrain {
             if self.in_gust {
                 // A calm: no extra strength, the base direction again.
                 self.extra = 0.0;
-                for (channel, value) in self.axes.iter_mut().zip(self.direction.to_array()) {
-                    channel.set(value);
-                }
+                self.aim(self.direction);
                 self.offset = Vec3::ZERO;
                 self.left = random.random_float_in_range(self.block.gust_interval);
                 self.in_gust = false;
@@ -237,14 +228,11 @@ impl GustTrain {
                 let unit = Vec3::new(r3 * ratio_x, r2 * ratio_y, r1 * ratio_z).normalized();
                 self.offset = unit * self.block.gust_direction_change;
                 // The base direction plus the offset, normalised likewise (0x00586A32-0x00586A4A).
-                let turned = (self.offset + self.direction).normalized();
-                for (channel, value) in self.axes.iter_mut().zip(turned.to_array()) {
-                    channel.set(value);
-                }
+                self.aim((self.offset + self.direction).normalized());
                 self.in_gust = true;
             }
         }
-        self.strength.set(self.extra + self.base_strength);
+        self.strength.target = self.extra + self.base_strength;
         let (response, limit) = (self.block.response, self.block.response_limit);
         self.strength.advance(dt, response, limit);
         for channel in &mut self.axes {

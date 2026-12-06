@@ -24,6 +24,16 @@ const SEGMENT_PLACE_MAX: f64 = 1.0;
 /// The surface sampler's last box face: its jump table's bound (`CMP ECX, 0x5` at 0x0081D3D0), so six faces.
 const BOX_LAST_FACE: u32 = 5;
 
+/// A draw as the unit floats the samplers scale a radius by: `r * 1/32767` rounded to a float.
+fn unit_draw(r: u32) -> f32 {
+    (f64::from(r) * crate::random::UNIT_SCALE) as f32
+}
+
+/// A draw as the boxes' signed floats: `r * 2/32767 - 1` rounded to a float.
+fn signed_draw(r: u32) -> f32 {
+    (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32
+}
+
 /// `Physics::GetRandomPointInShape` (0x0081CE60): a point inside a shape, in world space. `draw` gives the next 15 bits of
 /// the generator (MSVC's `rand`): the exe draws the box from its own `s_randomSeed` (0x00C398A0) and the sphere and capsule
 /// from `RandomUnitFloat`'s (0x0053DEF0, 0x00C31994); `direction` is a vertex of the geodesic sphere
@@ -42,29 +52,24 @@ pub fn get_random_point_in_shape(
     mut draw: impl FnMut() -> u32,
     direction: impl FnOnce() -> Vec3,
 ) -> Vec3 {
-    let unit = |r: u32| (f64::from(r) * crate::random::UNIT_SCALE) as f32;
     match *shape {
         WorldShape::Box { centre, half, .. } => {
             let (first, second, third) = (draw(), draw(), draw());
-            let signed = |r: u32| (f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32;
             let place = |s: f32, half: f32, centre: f32| (f64::from(s) * f64::from(half) + f64::from(centre)) as f32;
             Vec3::new(
-                place(signed(third), half.x, centre.x),
-                place(signed(second), half.y, centre.y),
-                place(signed(first), half.z, centre.z),
+                place(signed_draw(third), half.x, centre.x),
+                place(signed_draw(second), half.y, centre.y),
+                place(signed_draw(first), half.z, centre.z),
             )
         }
         WorldShape::Capsule { p0, p1, radius } => {
-            let u = unit(draw());
-            let h = unit(draw()) * radius;
-            let w = 1.0 - u;
-            let d = direction();
-            p0 * u + p1 * w + d * h
+            let u = unit_draw(draw());
+            let h = unit_draw(draw()) * radius;
+            p0 * u + p1 * (1.0 - u) + direction() * h
         }
         WorldShape::Sphere { centre, radius } => {
-            let h = unit(draw()) * radius;
-            let d = direction();
-            centre + d * h
+            let h = unit_draw(draw()) * radius;
+            centre + direction() * h
         }
         WorldShape::Other => Vec3::ZERO,
     }
@@ -104,10 +109,8 @@ pub fn get_random_point_and_normal_in_shape(
     match *shape {
         WorldShape::Box { centre, half, axes } => {
             let first = draw();
-            let signed =
-                |r: u32| f64::from((f64::from(r) * crate::random::SIGNED_UNIT_SCALE - BOX_SIGNED_SHIFT) as f32);
-            let s = signed(draw());
-            let t = signed(draw());
+            let s = f64::from(signed_draw(draw()));
+            let t = f64::from(signed_draw(draw()));
             // The remainder by the jump table's case count (the multiply by 0xAAAAAAAB at 0x0081D3B1); each axis has two
             // faces, the minus one first.
             let face = first % (BOX_LAST_FACE + 1);
@@ -125,9 +128,8 @@ pub fn get_random_point_and_normal_in_shape(
         }
         WorldShape::Capsule { p0: a, p1: b, radius } => {
             let segment = float_length(b - a); // the SUBPS at 0x0081D666
-            let unit = |r: u32| (f64::from(r) * crate::random::UNIT_SCALE) as f32;
-            let u = unit(draw());
-            let h = unit(draw()) * radius;
+            let u = unit_draw(draw());
+            let h = unit_draw(draw()) * radius;
             let w = 1.0 - u;
             let d = direction(); // CALL 0x00A3C9E0 at 0x0081D767
             let x = (a * u + b * w) + d * h;
@@ -203,7 +205,7 @@ pub fn shape_groups_mask(own: u32, written: Option<u32>) -> u32 {
 /// `Physics::MakeTriggerBoxShapeDesc` (0x0081C9B0, 0x0081CAE8-0x0081CB07): a box's trigger twin is the box at the box's
 /// own local pose with each of its three half extents grown by `margin`, and no more.
 pub fn trigger_twin_half_extents(half: Vec3, margin: f32) -> Vec3 {
-    Vec3::new(half.x + margin, half.y + margin, half.z + margin)
+    half + Vec3::new(margin, margin, margin)
 }
 
 #[cfg(test)]
