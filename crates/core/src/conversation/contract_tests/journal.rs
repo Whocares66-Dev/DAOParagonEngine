@@ -16,9 +16,9 @@ fn two_records() -> Journal {
     journal
 }
 
-/// `Journal::AddConversationLine` (0x006F25E0) and `AddPlayerConversationLine` (0x006F26B0): with no record (the list at
-/// +0x188 empty, 0x006F2614/0x006F2622, 0x006F26F2/0x006F2700) nothing is added and no record is made; otherwise the line
-/// goes to the end of the first record (0x006F267C, 0x006F2697; 0x006F27B1, push_back 0x006F27CC), the newest
+/// `Journal::AddConversationLine` (0x006F25E0) and `AddPlayerConversationLine` (0x006F26B0): with no record (the list
+/// at +0x188 empty, 0x006F2614/0x006F2622, 0x006F26F2/0x006F2700) nothing is added and no record is made; otherwise the
+/// line goes to the end of the first record (0x006F267C, 0x006F2697; 0x006F27B1, push_back 0x006F27CC), the newest
 /// (`BeginConversationRecord` 0x006F4A40 puts it at the front), the older untouched, so a record keeps NPC lines and
 /// replies in the order said.
 #[test]
@@ -35,10 +35,10 @@ fn a_line_goes_to_the_end_of_the_newest_record() {
 }
 
 /// `Journal::AddConversationLine` (0x006F25E0): the line keeps the speaker's name strref and the line's as given, its
-/// Player flag 0 (`ConversationLine::ConversationLine` 0x006ECFE0, 0x006ED059). `AddPlayerConversationLine` (0x006F26B0)'s
-/// is `ConversationLine(line)` (0x006ED1C0): the line strref as given, Speaker 0 (0x006ED1F8) and Player 1 (0x006ED23D);
-/// the controlled creature's name it copies (0x006F271D-0x006F2760) never reaches the line (the constructor at 0x006F2785
-/// takes the line strref alone), whatever speakers the NPC lines around it name.
+/// Player flag 0 (`ConversationLine::ConversationLine` 0x006ECFE0, 0x006ED059). `AddPlayerConversationLine`
+/// (0x006F26B0)'s is `ConversationLine(line)` (0x006ED1C0): the line strref as given, Speaker 0 (0x006ED1F8) and Player
+/// 1 (0x006ED23D); the controlled creature's name it copies (0x006F271D-0x006F2760) never reaches the line (the
+/// constructor at 0x006F2785 takes the line strref alone), whatever speakers the NPC lines around it name.
 #[test]
 fn a_line_keeps_its_strrefs_and_a_reply_is_speaker_0_with_the_player_flag() {
     let mut journal = Journal::default();
@@ -64,8 +64,8 @@ fn begin_conversation_record_puts_an_empty_record_first() {
 }
 
 /// `Journal::Journal` (0x006F6350) stores the conversations' cap 0x19 at +0x1E8 (0x006F6577). `BeginConversationRecord`
-/// (0x006F4A40): past the cap (`JBE` at 0x006F4AD9) the last record, the oldest, is dropped until the cap is held, so the
-/// newest 25 stay; at the cap after the insert none is dropped (the `JBE` taken).
+/// (0x006F4A40): past the cap (`JBE` at 0x006F4AD9) the last record, the oldest, is dropped until the cap is held, so
+/// the newest 25 stay; at the cap after the insert none is dropped (the `JBE` taken).
 #[test]
 fn begin_conversation_record_drops_the_oldest_past_the_cap() {
     assert_eq!(JOURNAL_CONVERSATIONS, 25);
@@ -87,10 +87,10 @@ fn begin_conversation_record_drops_the_oldest_past_the_cap() {
     }
 }
 
-/// `Journal::ReadFromSave` (0x006F7290) replays the conversation records from the oldest, each after its record is begun
-/// (`BeginConversationRecord` 0x006F4A40), skipping one with no lines (0x006F803D), a reply by `AddPlayerConversationLine`
-/// and any other line by `AddConversationLine` (0x006F80B7): the journal ends with the save's records, newest first, as
-/// saved, and a save of more than the cap keeps the newest 25.
+/// `Journal::ReadFromSave` (0x006F7290) replays the conversation records from the oldest, each after its record is
+/// begun (`BeginConversationRecord` 0x006F4A40), skipping one with no lines (0x006F803D), a reply by
+/// `AddPlayerConversationLine` and any other line by `AddConversationLine` (0x006F80B7): the journal ends with the
+/// save's records, newest first, as saved, and a save of more than the cap keeps the newest 25.
 #[test]
 fn read_from_save_replays_the_saved_records() {
     /// Fixture: a speaker's name strref.

@@ -381,8 +381,8 @@ fn bark_lines() -> ConversationFile {
     )
 }
 
-/// A world with an area, the conversation's owner and the creatures tagged `a` (inactive) and `b` (active), for a line's
-/// switches: (world, area, owner, a, b).
+/// A world with an area, the conversation's owner and the creatures tagged `a` (inactive) and `b` (active), for a
+/// line's switches: (world, area, owner, a, b).
 fn switch_world() -> (World, u32, u32, u32, u32) {
     let mut world = World::default();
     let area = world.add(ObjectType::Area, "area", "area", world.module(), Vec3::ZERO);

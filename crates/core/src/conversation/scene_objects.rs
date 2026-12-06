@@ -95,9 +95,10 @@ pub struct ReleaseShown {
 /// (0x007F285C).
 ///
 /// A placeable (0x007F2B2E..0x007F2B57) has its `ObjectTimer` set to now (0x007F2B50) and is snapped to the state it
-/// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0, [`crate::scripting::commands::Functions::snap_to_current_state`]); it
-/// answers none. Left to the host: its animation's slot 0x68 and its model put at its place and facing
-/// (0x007F2A71..0x007F2A8A), which act on the drawn model.
+/// holds (`CCPlaceable::SnapToCurrentState` 0x0074FBC0,
+/// [`crate::scripting::commands::Functions::snap_to_current_state`]); it answers none. Left to the host: its
+/// animation's slot 0x68 and its model put at its place and facing (0x007F2A71..0x007F2A8A), which act on the drawn
+/// model.
 ///
 /// A creature, as far as the world holds it (the look-at, the light subset and the appearance's rebuild at 0x007F2881 are
 /// the host's; a creature with no `AnimBase`, 0x007F2871, would skip the placing and the

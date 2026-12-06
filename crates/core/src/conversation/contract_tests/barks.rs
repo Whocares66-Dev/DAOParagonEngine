@@ -385,9 +385,9 @@ fn a_bark_with_nothing_below_its_line_ends() {
 /// When a bark ends, the bark manager shall immediately clear the look-at of its owner, then of its conversation's other
 /// party, each only where it is a creature. [EndEntry 0x006FF020: 0x006FF105, 0x006FF10D, 0x006FF126, 0x006FF12E]
 ///
-/// When a bark ends, the bark manager shall immediately clear the conversation look-at of its owner and its other party,
-/// each only where its id names a creature. [EndEntry 0x006FF020: 0x006FF10D, 0x006FF12E; CClientExoApp::GetCreatureById
-/// 0x005D58C0: 0x005D58E3, 0x005D58EA, 0x005D58EC..0x005D58FC]
+/// When a bark ends, the bark manager shall immediately clear the conversation look-at of its owner and its other
+/// party, each only where its id names a creature. [EndEntry 0x006FF020: 0x006FF10D, 0x006FF12E;
+/// CClientExoApp::GetCreatureById 0x005D58C0: 0x005D58E3, 0x005D58EA, 0x005D58EC..0x005D58FC]
 #[test]
 fn an_ended_bark_clears_the_look_at_of_its_owner_and_other_party() {
     let (mut world, speaker, listener, sign) = bark_pair_world();
@@ -645,8 +645,8 @@ fn a_loaded_bark_starts_again_at_the_first_line_of_its_text() {
     s.bark_events();
     s.barks(0.0, &|_| None);
     assert_eq!(s.bark_events().0, [12]);
-    // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same rule.
-    // A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
+    // The start found in a list of texts: asking's `a_start_at_a_text_takes_the_first_line_of_that_text`, the same
+    // rule. A player's line of the text is the start line as an NPC's would be: only the text is compared (0x007F22B7).
     let lines = [npc(4, &[1]), reply(9, &[2]), npc(9, &[])];
     assert_eq!(
         start_line_of_text(lines.iter().map(|l| l.as_ref().map(|l| l.text)), 9),

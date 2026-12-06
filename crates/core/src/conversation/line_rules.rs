@@ -103,9 +103,9 @@ pub struct Spoken {
     pub passed: u32,
 }
 
-/// The first of `candidates` of the kind wanted (a reply with `player`, else an NPC line) that is available (`FirstAvailable`
-/// 0x007F1100 over a children list; `FirstAvailableStart` 0x007F14D0 over the starting list). The conditions are run in the
-/// list's order up to the first that holds.
+/// The first of `candidates` of the kind wanted (a reply with `player`, else an NPC line) that is available
+/// (`FirstAvailable` 0x007F1100 over a children list; `FirstAvailableStart` 0x007F14D0 over the starting list). The
+/// conditions are run in the list's order up to the first that holds.
 pub fn first_available(
     world: &mut World,
     scripts: &mut dyn Scripts,

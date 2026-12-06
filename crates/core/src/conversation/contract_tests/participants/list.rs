@@ -89,8 +89,8 @@ fn apply(list: &mut Participants, op: Op) -> Answer {
 }
 
 /// A list's case: the calls made before (`setup`), the call under test and what it answered, then the records left, in
-/// list order, each its id with `b` where bound and `m` where marked (the marked read last, by a removal of the marked):
-/// "1b 2bm 3" lists 1, 2 and 3, binds 1 and 2 and marks 2.
+/// list order, each its id with `b` where bound and `m` where marked (the marked read last, by a removal of the
+/// marked): "1b 2bm 3" lists 1, 2 and 3, binds 1 and 2 and marks 2.
 struct Case {
     name: &'static str,
     setup: &'static [Op],
