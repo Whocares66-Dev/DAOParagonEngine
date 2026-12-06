@@ -1,9 +1,9 @@
 //! The log as JSON lines (#86). With PARAGON_LOG_JSON=<file>, every event the log keeps (the ones Bevy's formatter
 //! writes to stderr, after LogPlugin's filter) is also written to that file as one line of JSON, whole however long:
-//! `time` (UTC, RFC 3339), `level` (ERROR, WARN, INFO, DEBUG, TRACE), `target`, `message`, and `fields` with the event's
-//! other fields when it has any. An event of the `log` crate (wgpu's, naga's), which LogPlugin's bridge turns into an
-//! event of target `log`, keeps its own target. The remote control's `paragon/log` reads the file back, filtered
-//! ([`query`]).
+//! `time` (UTC, RFC 3339), `level` (ERROR, WARN, INFO, DEBUG, TRACE), `target`, `message`, and `fields` with the
+//! event's other fields when it has any. An event of the `log` crate (wgpu's, naga's), which LogPlugin's bridge turns
+//! into an event of target `log`, keeps its own target. The remote control's `paragon/log` reads the file back,
+//! filtered ([`query`]).
 
 use bevy::log::BoxedLayer;
 use bevy::log::tracing::field::{Field, Visit};
@@ -139,8 +139,8 @@ pub struct Query {
     pub limit: usize,
 }
 
-/// The lines found, and the line to ask from next: past every line read, or, once `limit` were found, the line after the
-/// last one matched against the query.
+/// The lines found, and the line to ask from next: past every line read, or, once `limit` were found, the line after
+/// the last one matched against the query.
 #[cfg(any(feature = "remote", test))]
 pub struct Found {
     pub lines: Vec<Value>,

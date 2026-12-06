@@ -1,7 +1,7 @@
-//! The world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90): one exclusive
-//! system, [`world_frame`], that walks core's frame ([`paragon_core::frame::FrameRun`], its order declared once in
-//! [`paragon_core::frame::FRAME`]) and runs each part only the app can run ([`paragon_core::frame::HostPart`]) as a
-//! schedule of its own, holding nothing of the game between: core's steps run over the game the app lends each
+//! The world's frame (`CClientExoApp::FrameUpdate` 0x005D7560 into `GameModeController::Update` 0x00641F90): one
+//! exclusive system, [`world_frame`], that walks core's frame ([`paragon_core::frame::FrameRun`], its order declared
+//! once in [`paragon_core::frame::FRAME`]) and runs each part only the app can run ([`paragon_core::frame::HostPart`])
+//! as a schedule of its own, holding nothing of the game between: core's steps run over the game the app lends each
 //! [`paragon_core::frame::FrameRun::next`]. The host's parts, in the frame's order:
 //! - the switch the head made published as the game mode's state (crate::modes), its hooks run; then [`FrameSwitched`],
 //!   what the switch's Leave and Enter asked of the bodies: the party after a conversation
@@ -11,12 +11,12 @@
 //! - [`ClientProjectiles`], the projectiles' flight over the level's rays, the client pass's last call;
 //! - a creature's update's three, at its turn: [`CreatureTwitch`], the idle twitch, at whichever of its two places the
 //!   update's ambient flag picks; [`CreatureStatue`], the statue block's host part (the approach timer, and the party's
-//!   update for the controlled creature, movement/follow.rs); [`CreatureStep`], the host's command step (the combat trees a
-//!   state change asks for, the place a script set, the abilities, the cast filed, the clips a PlayAnimation needs, the
-//!   command carried out, and a 32 begun).
+//!   update for the controlled creature, movement/follow.rs); [`CreatureStep`], the host's command step (the combat
+//!   trees a state change asks for, the place a script set, the abilities, the cast filed, the clips a PlayAnimation
+//!   needs, the command carried out, and a 32 begun).
 //!
-//! The creature parts' systems act on [`PassCreature`], the creature whose turn it is. The mode's update the app holds (the
-//! camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
+//! The creature parts' systems act on [`PassCreature`], the creature whose turn it is. The mode's update the app holds
+//! (the camera, the steering, the dialogue's update, the loading mode's routine) follows the system in `Update`
 //! (`crate::frame::ModeUpdateSet`), as the mode's slot +0x20 follows World_Update.
 
 use super::{ScriptTrace, log_slice, rules, trace_ran};
@@ -26,9 +26,9 @@ use bevy::prelude::*;
 use paragon_core::frame::{CreatureHost, FrameRun, HostPart};
 use paragon_core::scripting::events::Dispatched;
 
-/// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what of its
-/// update runs, which the systems of its schedules take as decided and do not test again. A step that acts on another
-/// creature (an interaction's partner) finds its entity by id ([`super::ObjectDrawings`]).
+/// The creature whose turn it is in the world pass, its entity (none for a creature with no body), and its turn: what
+/// of its update runs, which the systems of its schedules take as decided and do not test again. A step that acts on
+/// another creature (an interaction's partner) finds its entity by id ([`super::ObjectDrawings`]).
 #[derive(Resource, Default, Debug)]
 pub(crate) struct PassCreature {
     pub id: u32,
@@ -48,8 +48,9 @@ pub(crate) struct ClientPass;
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ClientProjectiles;
 
-/// The idle twitch of a creature's turn (`UpdateIdleTwitch` 0x006AB6E0), run at one of its two places: after the ambient
-/// branch (0x006BE6D2) where the update's ambient flag is set, at the statue block's end (0x006BE884) where it is clear.
+/// The idle twitch of a creature's turn (`UpdateIdleTwitch` 0x006AB6E0), run at one of its two places: after the
+/// ambient branch (0x006BE6D2) where the update's ambient flag is set, at the statue block's end (0x006BE884) where it
+/// is clear.
 #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct CreatureTwitch;
 
@@ -68,7 +69,8 @@ pub(crate) fn schedule(label: impl ScheduleLabel) -> Schedule {
     schedule
 }
 
-/// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the schedule's name.
+/// One of a creature's schedules run, its time kept for the slice's profile (`PARAGON_SLICE_PROFILE`) under the
+/// schedule's name.
 fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl ScheduleLabel) {
     let timed = rules::has_rules(world)
         .then(|| rules::rules(world).slice().time_part(id, part))
@@ -77,12 +79,12 @@ fn run_timed(world: &mut World, id: u32, part: &'static str, label: impl Schedul
     drop(timed);
 }
 
-/// The frame's head (the clock advanced, the switch, the gate) over the app's world, which is the rules' world: the frame
-/// clock as `FrameUpdate` reads it, the step the last `FrameStep` left (the time played's clock); the host's orders, what
-/// the app's systems ordered of the rules since the last head (the options, the test switches), made the world's before
-/// any rule of the frame reads them; then the switch, with the modes' parts out of the world for core's call
-/// (conversation/mode_host.rs). A pause the switch's enters and leaves make is the world's, which the clock follows at the
-/// next frame's head ([`crate::frame::follow_pause`]).
+/// The frame's head (the clock advanced, the switch, the gate) over the app's world, which is the rules' world: the
+/// frame clock as `FrameUpdate` reads it, the step the last `FrameStep` left (the time played's clock); the host's
+/// orders, what the app's systems ordered of the rules since the last head (the options, the test switches), made the
+/// world's before any rule of the frame reads them; then the switch, with the modes' parts out of the world for core's
+/// call (conversation/mode_host.rs). A pause the switch's enters and leaves make is the world's, which the clock
+/// follows at the next frame's head ([`crate::frame::follow_pause`]).
 fn begin(world: &mut World) -> FrameRun {
     let frame = world.resource::<Time<crate::frame::Frame>>().elapsed_secs_f64();
     let (elapsed, seconds) = {
@@ -118,8 +120,8 @@ struct Host<'a> {
 }
 
 impl CreatureHost for Host<'_> {
-    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has no
-    // collision.
+    // The perceiver's room sees the newcomer's (ground.rs `views`, asked of every newcomer); clear where the level has
+    // no collision.
     fn views(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         self.ground.is_none_or(|g| g.views(world, a, b))
     }
@@ -128,10 +130,10 @@ impl CreatureHost for Host<'_> {
         self.ground
             .map_or(paragon_core::world::rooms::RoomMask::ALL, |g| g.rooms_seen(world, id))
     }
-    // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0, at
-    // 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was perceived, and
-    // the party tried and failed to reach it for ever). A level with no shapes of its own has the scene of its placeables
-    // alone, which the ray alone is cast through; its rooms are not walked, as before.
+    // Line of sight is the eye-to-eye ray (0x0067C530) through the level's collision, after the room walk (0x00687EC0,
+    // at 0x006B88C8) through the doors registered in the hero's area (#213: a sentinel behind a closed door was
+    // perceived, and the party tried and failed to reach it for ever). A level with no shapes of its own has the scene
+    // of its placeables alone, which the ray alone is cast through; its rooms are not walked, as before.
     fn sees(&self, world: &paragon_core::world::World, a: u32, b: u32) -> bool {
         match self.ground {
             Some(g) => {
@@ -172,7 +174,8 @@ fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     };
     let mut done = Dispatched::default();
     let part = rules::with_game(world, |f| run.next(f, &host, &mut done)).flatten();
-    // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones are.
+    // A death the update finished is DEATH (4) delivered by the host, not through the queue: traced as the queued ones
+    // are.
     let rules = rules::rules(world);
     let now = rules.clock().now;
     let finished: Vec<(u32, String)> = dying
@@ -193,8 +196,8 @@ fn next(world: &mut World, run: &mut FrameRun) -> Option<HostPart> {
     part
 }
 
-/// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is, its entity the
-/// drawing its id finds now (`objects::drawing_in`).
+/// A host part run as its schedule: a creature's with [`PassCreature`] made the creature whose turn it is, its entity
+/// the drawing its id finds now (`objects::drawing_in`).
 fn host_part(world: &mut World, part: HostPart) {
     let turn = match part {
         HostPart::Switched => return world.run_schedule(FrameSwitched),
@@ -215,8 +218,8 @@ fn host_part(world: &mut World, part: HostPart) {
     }
 }
 
-/// The world's frame, walked: the head (the clock, the switch, the gate), then core's steps and the app's parts in core's
-/// order until the frame is over (the module's head).
+/// The world's frame, walked: the head (the clock, the switch, the gate), then core's steps and the app's parts in
+/// core's order until the frame is over (the module's head).
 pub(crate) fn world_frame(world: &mut World, core: &mut SystemState<Core>) {
     if !world.contains_resource::<crate::world::level::Install>() || !rules::has_rules(world) {
         return;
@@ -253,8 +256,8 @@ mod tests {
     struct Marked;
 
     /// When a creature's host part queues a change to the app's world (a command step's root motion, its controller let
-    /// go), the change shall be made before the part hands back to core's walk of the frame, so that core's next step and
-    /// every later part of the frame see it.
+    /// go), the change shall be made before the part hands back to core's walk of the frame, so that core's next step
+    /// and every later part of the frame see it.
     #[test]
     fn a_host_parts_commands_are_applied_before_the_next_core_step() {
         let mut app = App::new();

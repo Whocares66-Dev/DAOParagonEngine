@@ -6,10 +6,11 @@
 //! The game's own format is not written (DAOLib's core has the GFF4 Editor, which changes a file
 //! it has; building a save from nothing is the writer asked of lib-agent in dev/PARAGON_SAVES.md).
 //! What is kept: the creatures', placeables' and triggers' commands (the one under way and the queue), the party's
-//! tactics, the event queue's events and the clocks (the world timer, the time played). What is not kept yet: the journal and
-//! plot actions (copied from the save loaded, if there was one), a command's sub-actions, the items' properties, an
-//! effect's engine data beyond what the script world holds. An area's sound objects and audio regions are the audio host's (`AudioNow`). A store is kept as the
-//! engine keeps it (#154): its money, marks, buy lists and stock, not its variables nor its items' trade state.
+//! tactics, the event queue's events and the clocks (the world timer, the time played). What is not kept yet: the
+//! journal and plot actions (copied from the save loaded, if there was one), a command's sub-actions, the items'
+//! properties, an effect's engine data beyond what the script world holds. An area's sound objects and audio regions
+//! are the audio host's (`AudioNow`). A store is kept as the engine keeps it (#154): its money, marks, buy lists and
+//! stock, not its variables nor its items' trade state.
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
@@ -50,7 +51,8 @@ pub fn write(save: &Save, path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let json = serde_json::to_vec(save).map_err(|e| e.to_string())?;
-    // Read back before it is let near the file, flushed, then renamed over: a failed or interrupted write leaves the old.
+    // Read back before it is let near the file, flushed, then renamed over: a failed or interrupted write leaves the
+    // old.
     serde_json::from_slice::<Save>(&json).map_err(|e| format!("the written save does not read back: {e}"))?;
     let tmp = path.with_extension("json.tmp");
     {

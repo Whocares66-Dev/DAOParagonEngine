@@ -39,9 +39,9 @@ fn two_users_of_the_world_one_writing_with_no_order_between_them_are_found() {
     assert!(unordered_world_writers(readers.world_mut(), Update).is_empty());
 }
 
-/// While a system that calls core over the whole world (exclusive, so listed by Bevy with no component) and another that
-/// uses the script world have no order between them, the order check shall name the pair, as it names two writers; an
-/// exclusive system and one that uses nothing of the script world make no pair.
+/// While a system that calls core over the whole world (exclusive, so listed by Bevy with no component) and another
+/// that uses the script world have no order between them, the order check shall name the pair, as it names two writers;
+/// an exclusive system and one that uses nothing of the script world make no pair.
 #[test]
 fn an_exclusive_user_of_the_world_and_another_user_with_no_order_between_them_are_found() {
     let mut with_reader = app();
@@ -169,8 +169,8 @@ fn game_app() -> App {
 #[test]
 fn every_frame_schedule_of_the_game_initializes() {
     let mut app = game_app();
-    // Each schedule taken out alone (`schedule_scope`), so that a system's initialization that adds a schedule of its own
-    // finds the schedules' resource in place.
+    // Each schedule taken out alone (`schedule_scope`), so that a system's initialization that adds a schedule of its
+    // own finds the schedules' resource in place.
     let labels: Vec<_> = app
         .world()
         .resource::<bevy::ecs::schedule::Schedules>()

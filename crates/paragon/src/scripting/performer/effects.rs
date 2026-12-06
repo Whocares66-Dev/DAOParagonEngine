@@ -40,19 +40,20 @@ fn pose_clip(
     PoseClip::new(ability_impacts(install, tree, row), length, repeat, now)
 }
 
-/// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field 4008,
-/// 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
+/// A pose's clip with a gob track moves its holder (`RootMotion::Update` 0x00A65ED0 runs for a clip holding one, field
+/// 4008, 0x00A38F20): the root motion from the holder's place and facing now, lerped to the placement's target by
 /// `ApplyAnimationPlacement` (0x007A3370, from `PlayClipTimed` 0x007A4D50: the end time `max(101, ftol(percentage x the
-/// clip's ms))`, [`paragon_core::game::sync::end_ms`]) and its output stepped by the movement controller, so walls stop it
-/// (creature/root_motion.rs). A clip with none (the loops) moves nobody: the play lets go of the clip the record held.
-/// The root motion starts at the holder's place and facing as the clip is played (`AnimBase::PlayAnimationById` 0x00A5E670 hands
-/// `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both scales (+0x34, +0x38) to 1.0
-/// and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves
-/// the place alone. `seconds` is the clip's step length (`clip_step_seconds`). Byte +0x6A (an update with no clip) is cleared when
-/// an effect is applied (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
-/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own start,
-/// which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed play then
-/// writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
+/// clip's ms))`, [`paragon_core::game::sync::end_ms`]) and its output stepped by the movement controller, so walls stop
+/// it (creature/root_motion.rs). A clip with none (the loops) moves nobody: the play lets go of the clip the record
+/// held. The root motion starts at the holder's place and facing as the clip is played (`AnimBase::PlayAnimationById`
+/// 0x00A5E670 hands `RootMotion::Start` 0x00A65BD0 the object's current position and orientation); Start sets both
+/// scales (+0x34, +0x38) to 1.0 and the rate (+0x30) to the play call's speed, 1.0 for an effect's clip
+/// (`PlayClipTimed`'s call); `RootMotion::Reset` (0x00A65CF0) leaves the place alone. `seconds` is the clip's step
+/// length (`clip_step_seconds`). Byte +0x6A (an update with no clip) is cleared when an effect is applied
+/// (`SEffectsHolder_OnSyncEffectApplied` 0x006B9237) and set only by `StartRootMotionLunge` (0x006A3C86) and
+/// `DisableControllerCollision` (0x006A0DFB), a swing's lunge and a death's controller-off, not by an effect's own
+/// start, which leaves it with the targets and the end time (`RootMotion::Start` 0x00A65BD0 writes neither); a placed
+/// play then writes the placement's (`ApplyAnimationPlacement` 0x007A3370).
 pub(in crate::scripting) fn start_motion(
     entity: Entity,
     install: &daolib_sys::Index,
@@ -81,7 +82,8 @@ pub(in crate::scripting) fn start_motion(
                 orientation,
                 1.0,
             );
-            // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation` 0x00A606B0).
+            // The clip held is the row's (its +0xC), which a stop of the clip by name tests (`AnimBase::StopAnimation`
+            // 0x00A606B0).
             if held {
                 record.name_row(row);
             }
@@ -92,11 +94,11 @@ pub(in crate::scripting) fn start_motion(
     }
 }
 
-/// The length `PlayClipTimed` (0x007A4D50) times an effect's one-shot by: `AnimationStepLength` of its row (0x006957A0),
-/// the clip and what its `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), the
-/// placement's end time (`ApplyAnimationPlacement` 0x007A3370) and the step's duration. `lengths` are the chain's clip lengths
-/// (`paragon_core::game::performing::death_chain_lengths`); `killer` the killer's rows the world gives the creature
-/// (`paragon_core::game::effects::death::killer_rows`).
+/// The length `PlayClipTimed` (0x007A4D50) times an effect's one-shot by: `AnimationStepLength` of its row
+/// (0x006957A0), the clip and what its `TransitionTo`s lead on to up to the first loop (core's
+/// `animation_step_length`), the placement's end time (`ApplyAnimationPlacement` 0x007A3370) and the step's duration.
+/// `lengths` are the chain's clip lengths (`paragon_core::game::performing::death_chain_lengths`); `killer` the
+/// killer's rows the world gives the creature (`paragon_core::game::effects::death::killer_rows`).
 pub(in crate::scripting) fn clip_step_seconds(
     install: &daolib_sys::Index,
     data: &InstallData,
@@ -180,7 +182,8 @@ use paragon_core::game::effects::animation::top_effect;
 use paragon_core::game::effects::animation::{EFFECT_KNOCKDOWN, TYPE_PARALYZE};
 
 /// The fade into an effect's pose as it begins: a knockdown's fall at 3.0 (seen in play, Eluvian's animation.played:
-/// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not done).
+/// 148 at blend 3.0), the rest at the commands' 2.5 (a stun's dazed loop was seen at -2.0, a fifth of its step: not
+/// done).
 fn start_blend(kind: i32) -> Duration {
     if kind == EFFECT_KNOCKDOWN {
         TRANSITION_BLEND
@@ -190,20 +193,21 @@ fn start_blend(kind: i32) -> Duration {
 }
 use paragon_core::game::performing::PAUSE_ROW;
 
-/// The effects' poses (lib-agent-2, cbt-kd, sub-action 51), read each tick from the creature's effects and its execute-effect
-/// command. Each tick the creature shows the animation of its top-priority effect: a loop (stun, spell sleep: dazed) or a one-shot whose
-/// TransitionTo follows (a knockdown: talent_chargereaction 148, 1.37 s, then the loop 151 while the effect stands); paralysis shows no
-/// clip, the animation paused where it is and resumed at removal. When the effect is gone the engine plays TransitionTo of the clip shown
-/// (and once more if that is a loop), the pause where there is none: a knockdown 151 to the getup 152 (2.13 s), a stun or a slip to
-/// the pause, crossfaded over a fifth of its length. While the pose lasts the creature's commands wait (their host state is dropped, so a
-/// move or an attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows nothing.
-/// The exe's calls it follows: the release of the lent tree by `ApplyAnimationTree` kind 2 (0x006B93B1), whose replay plays at
-/// blend -2.0 (0x006B5C70); a one-shot's timing by `AnimationStepLength` (0x007A4D5F) in `PlayClipTimed`, which the effect's
-/// sub-action reaches from `PlayEffectOneShotPlaced` (0x007A72E8).
+/// The effects' poses (lib-agent-2, cbt-kd, sub-action 51), read each tick from the creature's effects and its
+/// execute-effect command. Each tick the creature shows the animation of its top-priority effect: a loop (stun, spell
+/// sleep: dazed) or a one-shot whose TransitionTo follows (a knockdown: talent_chargereaction 148, 1.37 s, then the
+/// loop 151 while the effect stands); paralysis shows no clip, the animation paused where it is and resumed at removal.
+/// When the effect is gone the engine plays TransitionTo of the clip shown (and once more if that is a loop), the pause
+/// where there is none: a knockdown 151 to the getup 152 (2.13 s), a stun or a slip to the pause, crossfaded over a
+/// fifth of its length. While the pose lasts the creature's commands wait (their host state is dropped, so a move or an
+/// attack begins again after it); the effects' rules are not touched. A creature whose trees lack the row shows
+/// nothing. The exe's calls it follows: the release of the lent tree by `ApplyAnimationTree` kind 2 (0x006B93B1), whose
+/// replay plays at blend -2.0 (0x006B5C70); a one-shot's timing by `AnimationStepLength` (0x007A4D5F) in
+/// `PlayClipTimed`, which the effect's sub-action reaches from `PlayEffectOneShotPlaced` (0x007A72E8).
 ///
-/// Exclusive: the effects, the plays and the 32's begin and end are core's over the whole world. Each creature in turn, its
-/// body fetched afresh around each of the rules' calls, in the order the exe makes them; the root motions queued on the
-/// system's own commands, the trace's lines written after.
+/// Exclusive: the effects, the plays and the 32's begin and end are core's over the whole world. Each creature in turn,
+/// its body fetched afresh around each of the rules' calls, in the order the exe makes them; the root motions queued on
+/// the system's own commands, the trace's lines written after.
 pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemState<Poses>) {
     use paragon_core::world::game::Data;
     let Some(install) = crate::world::level::Install::of(world) else {
@@ -224,8 +228,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         let Ok(mut p) = poses.get_mut(world) else {
             return;
         };
-        // What the sync effects' removals told, read whole: a holder with no figure has nothing to show, and its part is
-        // dropped. Every frame, nearly always none.
+        // What the sync effects' removals told, read whole: a holder with no figure has nothing to show, and its part
+        // is dropped. Every frame, nearly always none.
         let removed = p.removed.read().cloned().collect();
         let creatures = p
             .creatures
@@ -248,10 +252,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
         let looping = |row: i32| paragon_core::animation::body_animation_loops(&data, Some(&trees), row);
         // What its sync effects' removals left to do (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, core's
         // `sync_pair::release`), whatever the pose is doing, in order: the lent tree taken off
-        // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else the
-        // pause (kind 2's tail, 0x006B5C3F to 0x006B5C77), and the look-at's part clips begun again (0x006B5CD8); then the
-        // pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is core's `animation::play::play` at speed 1.0 and the
-        // blend code -2.0, a fade over a fifth of the clip's length.
+        // (`ApplyAnimationTree` kind 2 at 0x006B93BF), a clip playing from it played again, its row if it loops, else
+        // the pause (kind 2's tail, 0x006B5C3F to 0x006B5C77), and the look-at's part clips begun again (0x006B5CD8);
+        // then the pause (`Play(1, 1.0, -2.0, 1)` at 0x006B944C). Each play is core's `animation::play::play` at speed
+        // 1.0 and the blend code -2.0, a fade over a fifth of the clip's length.
         for done in removed.iter().filter(|r| r.holder == object) {
             let mut again = Vec::new();
             if let Some(name) = &done.tree {
@@ -315,8 +319,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 let Some((node, length)) = loaded else {
                     continue;
                 };
-                // Slot 0xB0 (0x006B5C70, 0x006B944C) is `CCObject::Play` (0x0069B3D0) beneath `CCCreature::Play`: the fade from
-                // the blend code, the pause's speed moved, the look-at resumed.
+                // Slot 0xB0 (0x006B5C70, 0x006B944C) is `CCObject::Play` (0x0069B3D0) beneath `CCCreature::Play`: the
+                // fade from the blend code, the pause's speed moved, the look-at resumed.
                 let step_ms = (length * paragon_core::ai::ai_slice::MS_PER_SECOND) as i32;
                 let Some(played) = paragon_core::animation::play::play(
                     rules::rules_mut(world),
@@ -358,8 +362,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             }
         }
         // The update's own 32 for a standing effect and the death's hold are the creature's update's
-        // (`paragon_core::game::effects::animation::pending_effect`, in the world pass), and a 32 in front is begun by its step
-        // ([`begin_effect_command`]).
+        // (`paragon_core::game::effects::animation::pending_effect`, in the world pass), and a 32 in front is begun by
+        // its step ([`begin_effect_command`]).
         let executing = executing_effect(rules::rules(world), object);
         let posed = {
             let Ok(mut p) = poses.get_mut(world) else {
@@ -393,11 +397,11 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             }
             continue;
         }
-        // The pose is the 32's sub-action: with no 32 under way (an effect over a static command of another kind, or the
-        // 32 ended under it: SetActive(FALSE)'s ClearAllCommands(1, 1)) nothing shows the effect. The 32's end
-        // (`Commands::ExecuteEffectEnd` 0x00747250, core's `command_completed`) resumes a paralysed creature's animation, the
-        // creature's part of it in core; the clips here. The update queues a new 32 while the effect stands, whose first tick
-        // takes the effect as new and shows it again.
+        // The pose is the 32's sub-action: with no 32 under way (an effect over a static command of another kind, or
+        // the 32 ended under it: SetActive(FALSE)'s ClearAllCommands(1, 1)) nothing shows the effect. The 32's end
+        // (`Commands::ExecuteEffectEnd` 0x00747250, core's `command_completed`) resumes a paralysed creature's
+        // animation, the creature's part of it in core; the clips here. The update queues a new 32 while the effect
+        // stands, whose first tick takes the effect as new and shows it again.
         if !executing {
             let Ok(mut p) = poses.get_mut(world) else {
                 return;
@@ -493,8 +497,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             (Some((kind, ..)), Some((shown, _, _, None))) if kind == shown => {}
             // An effect tops that is not shown: its start.
             (Some((kind, animation, ability, partner, creator)), shown) => {
-                // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's flag 0
-                // is 0 (0x007AACFD).
+                // The row sub-action 51 starts with: through SkipToStateLoop from the row shown now where the effect's
+                // flag 0 is 0 (0x007AACFD).
                 let animation = paragon_core::game::effects::animation::effect_start_row(
                     rules::rules(world),
                     object,
@@ -518,10 +522,10 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         paragon_core::world::creature::setters::set_animation_paused(w, object, false); // 0x0069F590
                     }
                     // The cast record (#262). Every command's end resets it (`Commands::EndShared` 0x00746900, `World::
-                    // end_shared_creature`), the command under way's that the 32 clears among them, so a pose begun from
-                    // none finds it reset; a pose that replaces another is the same 32 going on, the counter kept. Then
-                    // sub-action 51 fills it from the effect shown (`CCCreature::FillCastRecordFromEffect` 0x006A3B90 at
-                    // 0x007AB171; not for the native paralysis, whose branch shows no clip).
+                    // end_shared_creature`), the command under way's that the 32 clears among them, so a pose begun
+                    // from none finds it reset; a pose that replaces another is the same 32 going on, the counter kept.
+                    // Then sub-action 51 fills it from the effect shown (`CCCreature::FillCastRecordFromEffect`
+                    // 0x006A3B90 at 0x007AB171; not for the native paralysis, whose branch shows no clip).
                     if kind != TYPE_PARALYZE {
                         paragon_core::game::combat::ability::effect_shown(w, object, ability, partner);
                     }
@@ -536,12 +540,13 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     performer.pose = None;
                     // The effect's creator, another creature, lends its override tree: sub-action 51 (`ExecuteEffect`
                     // 0x007AAC10, a creature other than the holder, once per effect: the effect's flag 1) and
-                    // `CCCreature::vfunction29` 0x006B9170 answer the name with `GetSyncTreeName` (0x006A51C0: the appearance
-                    // record's OverrideTree 0xD56E6E09 at +0x60 of the cache entry `AppearanceCache::AppearanceEntry`
-                    // 0x007483E0) and `ApplyAnimationTree` (0x006B5B30) kind 1 loads it into this creature's trees at position
-                    // 0. Only a tree lent by the apply whose flag 1 no sub-action took is released by the effect's removal
-                    // (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, above); one the sub-action took stays lent until
-                    // another pose lends another.
+                    // `CCCreature::vfunction29` 0x006B9170 answer the name with `GetSyncTreeName` (0x006A51C0: the
+                    // appearance record's OverrideTree 0xD56E6E09 at +0x60 of the cache entry
+                    // `AppearanceCache::AppearanceEntry` 0x007483E0) and `ApplyAnimationTree` (0x006B5B30) kind 1 loads
+                    // it into this creature's trees at position
+                    // 0. Only a tree lent by the apply whose flag 1 no sub-action took is released by the effect's
+                    //    removal (`SEffectsHolder_OnSyncEffectRemoved` 0x006B9330, above); one the sub-action took
+                    //    stays lent until another pose lends another.
                     let lent = (creator != object)
                         .then(|| {
                             p.bodies
@@ -556,8 +561,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         performer.borrowed = lent;
                     }
                 }
-                // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal gives
-                // back only the rest; not the paralysis's branch, which reaches none of them.
+                // What the sub-action takes of the apply's flags (0x007AB169, 0x007AB252, 0x007AB2C7), so the removal
+                // gives back only the rest; not the paralysis's branch, which reaches none of them.
                 if kind != TYPE_PARALYZE {
                     paragon_core::game::effects::sync_pair::taken_over_by_its_command(
                         rules::rules_mut(world),
@@ -566,7 +571,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         looping(animation),
                     );
                 }
-                // The killer's rows the one-shot's step adds (`AnimationStepLength` 0x006957A0), as the world has them now.
+                // The killer's rows the one-shot's step adds (`AnimationStepLength` 0x006957A0), as the world has them
+                // now.
                 let killer = paragon_core::game::effects::death::killer_rows(rules::rules(world), object);
                 // The commands wait and go on after the pose; the clip of the effect and its step.
                 let shown_clip = 'shown: {
@@ -623,8 +629,9 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                 };
                 match shown_clip {
                     None => {
-                        // SetAnimationPaused also disables the look-at (`LookAt::Disable` 0x006C9E60 from 0x0069F590): its mode
-                        // goes to returning, and the creature's look-at byte (+0x76C, SetLookAtEnabled's) is left as it was.
+                        // SetAnimationPaused also disables the look-at (`LookAt::Disable` 0x006C9E60 from 0x0069F590):
+                        // its mode goes to returning, and the creature's look-at byte (+0x76C, SetLookAtEnabled's) is
+                        // left as it was.
                         paragon_core::world::creature::setters::set_animation_paused(
                             rules::rules_mut(world),
                             object,
@@ -647,15 +654,16 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     Some(None) => {}
                     Some(Some((node, length, step_seconds))) => {
                         let repeat = looping(animation);
-                        // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290, its
-                        // effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): its partner's facing
-                        // is the root motion's target yaw (0x00695750), and its place is the root-motion object's target
-                        // (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which the update 0x00A65ED0 (from CCCreature
-                        // 0x006A3150) lerps to over `ApplyAnimationPlacement`'s end time for a clip holding a gob track (field
-                        // 4008, 0x00A38F20): the knockdown's fall has one, so the victim is pushed (a Glyph of Repulsion's 3 m,
-                        // the clip's 2.65 m more) through the movement controller, as a creature is moved, where a wall stops
-                        // it (#402; #298's "no knockdown clip has one" missed the entry clip). Shown as sub-action 51 shows it:
-                        // a sync effect binds its holder to its partner (0x007AB181-0x007AB186), and the placement's record
+                        // A one-shot's holder is placed by its partner as the clip begins (sub-action 51's 0x007A7290,
+                        // its effect's int 3 and flag 0 both 0; DAOLib dev/ANIMATION.md, "Sync abilities"): its
+                        // partner's facing is the root motion's target yaw (0x00695750), and its place is the
+                        // root-motion object's target (0x00695720: AnimBase+0x80, +0x50, with its flag +0x68), which
+                        // the update 0x00A65ED0 (from CCCreature 0x006A3150) lerps to over `ApplyAnimationPlacement`'s
+                        // end time for a clip holding a gob track (field 4008, 0x00A38F20): the knockdown's fall has
+                        // one, so the victim is pushed (a Glyph of Repulsion's 3 m, the clip's 2.65 m more) through the
+                        // movement controller, as a creature is moved, where a wall stops it (#402; #298's "no
+                        // knockdown clip has one" missed the entry clip). Shown as sub-action 51 shows it: a sync
+                        // effect binds its holder to its partner (0x007AB181-0x007AB186), and the placement's record
                         // side (0x007A6DA0) is made.
                         let placed_play = {
                             let w = rules::rules_mut(world);
@@ -673,15 +681,15 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                                         paragon_core::game::sync::play_effect_one_shot_placed(w, &data, object, e)
                                     })
                             };
-                            // The apply's clear of the root motion's flags (0x006B9229..0x006B9237) came before this play
-                            // (0x006B9251): one not yet carried out is not to reach the new placement.
+                            // The apply's clear of the root motion's flags (0x006B9229..0x006B9237) came before this
+                            // play (0x006B9251): one not yet carried out is not to reach the new placement.
                             w.root_motion_replaced(object);
                             placed_play
                         };
                         let placed = placed_play.and_then(|p| p.placement);
-                        // A clip played placed (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when its
-                        // record's share is 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the share
-                        // decides, not the effect's kind, nor whether the record placed its holder.
+                        // A clip played placed (`PlayClipTimed` 0x007A4D50, at 0x007A4D83) is played at blend 3.0 when
+                        // its record's share is 0.01 or more and at -1.0, no fade in, below it (a grab's 0.001): the
+                        // share decides, not the effect's kind, nor whether the record placed its holder.
                         let blend = match placed_play {
                             Some(p) if p.fades => TRANSITION_BLEND,
                             Some(_) => Duration::ZERO,
@@ -702,12 +710,13 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                         if repeat {
                             play.repeat();
                         }
-                        // The partner's facing is not turned to at once: `SetRootMotionTargetYaw` (0x00695750, called from
-                        // the sub-action 0x007A7290) only stores it as the root motion's target yaw with its ease flag
-                        // (AnimBase +0xE0 and +0xE9, at 0x00695763); it does not call `MovementController::SetDesiredFacing`
-                        // (0x00A638B0). `RootMotion::Update` (0x00A65ED0) eases the creature's yaw to it over the clip's end
-                        // time. That is `start_motion`'s `placed` below (the lerp's yaw), which runs for a clip holding a gob
-                        // track, as the update does; a clip without one never turns the creature.
+                        // The partner's facing is not turned to at once: `SetRootMotionTargetYaw` (0x00695750, called
+                        // from the sub-action 0x007A7290) only stores it as the root motion's target yaw with its ease
+                        // flag (AnimBase +0xE0 and +0xE9, at 0x00695763); it does not call
+                        // `MovementController::SetDesiredFacing` (0x00A638B0). `RootMotion::Update` (0x00A65ED0) eases
+                        // the creature's yaw to it over the clip's end time. That is `start_motion`'s `placed` below
+                        // (the lerp's yaw), which runs for a clip holding a gob track, as the update does; a clip
+                        // without one never turns the creature.
                         p.commands.queue(start_motion(
                             entity,
                             &install,
@@ -730,14 +739,16 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
                     }
                 }
             }
-            // The effect is gone while a one-shot's step plays: the step plays out first (sub-action 51 plays the knockdown's
-            // fall, 148, for its whole 1,367 ms however short the script's RandomFloat made the effect; DAOLib 9d2d229,
-            // ANIMATION.md "The knockdown's own duration is the script's"), the creature held meanwhile.
+            // The effect is gone while a one-shot's step plays: the step plays out first (sub-action 51 plays the
+            // knockdown's fall, 148, for its whole 1,367 ms however short the script's RandomFloat made the effect;
+            // DAOLib 9d2d229, ANIMATION.md "The knockdown's own duration is the script's"), the creature held
+            // meanwhile.
             (None, Some((kind, _, Some(end), None))) if kind != TYPE_PARALYZE && now < end => {}
             // The effect is gone: the paralysis resumes; a clip's TransitionTo, once more past a loop, plays out.
             (None, Some((kind, row, _, None))) => {
                 if kind == TYPE_PARALYZE {
-                    // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick (`end_execute_effect`).
+                    // Slot 0x4C(0), the animation resumed (0x007AB62D); the 32 ends on the next tick
+                    // (`end_execute_effect`).
                     {
                         let Ok(mut p) = poses.get_mut(world) else {
                             return;
@@ -890,8 +901,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
             continue 'creatures;
         }
         // Sub-action 51 answers 1 with no effect left to show and its end clip played (0x007AB5D8-0x007AB7F0: no type
-        // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left, ends
-        // in success at the next step (StepCommands' head, `end_finished_command`).
+        // shown, or 0x007A5E80's step out, or a loop's end crossfaded at once); the command, with no sub-action left,
+        // ends in success at the next step (StepCommands' head, `end_finished_command`).
         let shows = shows_an_effect(rules::rules(world), object); // 0x007AACB7
         let posed = {
             let Ok(mut p) = poses.get_mut(world) else {
@@ -935,8 +946,8 @@ pub(in crate::scripting) fn effect_poses(world: &mut World, poses: &mut SystemSt
     }
 }
 
-/// The ability impacts the creature's pose has passed raised ([`raise_pose_impacts`]): the pose taken from its performer
-/// for the rule over the whole world, and put back. False where the creature's body is no longer the pass's.
+/// The ability impacts the creature's pose has passed raised ([`raise_pose_impacts`]): the pose taken from its
+/// performer for the rule over the whole world, and put back. False where the creature's body is no longer the pass's.
 fn raise_impacts(
     world: &mut World,
     poses: &mut SystemState<Poses>,
@@ -967,8 +978,8 @@ fn raise_impacts(
     true
 }
 
-/// What [`effect_poses`] shows the poses with: the root motions' commands, the graphs and clips, the bodies, the creators'
-/// trees, the index of the objects' bodies and the look-ats.
+/// What [`effect_poses`] shows the poses with: the root motions' commands, the graphs and clips, the bodies, the
+/// creators' trees, the index of the objects' bodies and the look-ats.
 #[derive(SystemParam)]
 pub(in crate::scripting) struct Poses<'w, 's> {
     commands: Commands<'w, 's>,
@@ -1010,7 +1021,8 @@ pub(in crate::scripting) struct Poses<'w, 's> {
 use paragon_core::game::effects::animation::shows_an_effect;
 
 /// The step's start of a 32 for the creature whose turn it is (`CCObject::StepCommands` 0x0073D320 beginning the next
-/// command), where `carry_out` has not begun it. Exclusive, at the creature's turn in the world pass: the begin is core's.
+/// command), where `carry_out` has not begun it. Exclusive, at the creature's turn in the world pass: the begin is
+/// core's.
 pub(in crate::scripting) fn begin_effect_command(world: &mut World) {
     let Some(id) = world
         .get_resource::<crate::scripting::world_pass::PassCreature>()
@@ -1030,8 +1042,8 @@ pub(in crate::scripting) fn begin_effect_command(world: &mut World) {
 }
 
 /// The 32 under way has its sub-action 51 done (it answers 1): the command ends in success at the creature's next step
-/// (`paragon_core::game::effects::animation::end_execute_effect`; `Commands::ExecuteEffectEnd` 0x00747250), its trace's line
-/// kept.
+/// (`paragon_core::game::effects::animation::end_execute_effect`; `Commands::ExecuteEffectEnd` 0x00747250), its trace's
+/// line kept.
 fn end_execute_effect(
     world: &mut paragon_core::world::World,
     tables: &dyn paragon_core::world::game::Data,

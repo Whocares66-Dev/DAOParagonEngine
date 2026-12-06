@@ -39,13 +39,14 @@ pub(super) struct RoomsLights<'a> {
     pub(super) light_vis: HashMap<i32, Vec<i32>>,
 }
 
-/// The ambient light's place: an ambient light is scored by its colour alone (`ObjectNodeAmbientLight::Score` 0x0053D040).
+/// The ambient light's place: an ambient light is scored by its colour alone (`ObjectNodeAmbientLight::Score`
+/// 0x0053D040).
 const AMBIENT_PLACE: paragon_core::math::Vec3 = paragon_core::math::Vec3::ZERO;
 
 impl SceneLights {
-    /// The manager of a level at the graphics `detail`, its layout's sun and subsets, and the rooms' lights joined as the
-    /// rooms' layout models enter the scene (`AddLights` 0x00464E30): the lamps, then the figure lamps, then the probes
-    /// and the ambient lights (the lamps' waves drawn in that order).
+    /// The manager of a level at the graphics `detail`, its layout's sun and subsets, and the rooms' lights joined as
+    /// the rooms' layout models enter the scene (`AddLights` 0x00464E30): the lamps, then the figure lamps, then the
+    /// probes and the ambient lights (the lamps' waves drawn in that order).
     pub(super) fn new(detail: i32, layout: SceneLayout, subsets: Vec<Vec<i32>>, rooms: RoomsLights<'_>) -> Self {
         let mut manager = LightManager::new(detail);
         manager.set_layout(layout, RoomLights::new(rooms.light_vis.into_iter().collect()), subsets);
@@ -226,8 +227,8 @@ impl LevelLights {
         (all, from)
     }
 
-    /// What lights a figure at a place (the game's space) as it is first drawn: the figure lamps and the probe its first
-    /// choice gives it there in its room, their indices from `fills_from` in the loader's lamps; the ambient.
+    /// What lights a figure at a place (the game's space) as it is first drawn: the figure lamps and the probe its
+    /// first choice gives it there in its room, their indices from `fills_from` in the loader's lamps; the ambient.
     pub(super) fn for_figure(&self, at: Vec3, ambient: Vec3, fills_from: usize) -> ObjectLighting {
         let room = crate::movement::ground::walk_scene().map(|g| g.room_at(at.to_array()));
         let (fills, probe) = self.scene.figure_choice(at, room);
@@ -240,8 +241,8 @@ impl LevelLights {
     }
 
     /// What lights an object of that centre and radius (the game's space): the lamps and the probe its first choice
-    /// gives it in its room, and the ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of its
-    /// place raised by its height; the callers give a metre above the place.
+    /// gives it in its room, and the ambient. A game object's room is `CCObject::UpdateRoom` (0x00695D70): `RoomAt` of
+    /// its place raised by its height; the callers give a metre above the place.
     pub(super) fn for_object(&self, centre: Vec3, radius: f32, ambient: Vec3) -> ObjectLighting {
         let room = crate::movement::ground::walk_scene().map(|g| g.room_at(centre.to_array()));
         let LevelChoice { lamps, probe, .. } = self.scene.level_choice(LevelBody {
@@ -271,14 +272,14 @@ pub(crate) struct LevelLamp {
     /// Whether the blueprint is static: a static lamp competes for the static places, any other for the dynamic ones.
     pub(crate) is_static: bool,
     pub(crate) room: Option<i32>,
-    /// The blueprint's IntensityVariation, period and period delta (bp+0x148, +0x14C, +0x150): it flickers only when the
-    /// variation is above 0.
+    /// The blueprint's IntensityVariation, period and period delta (bp+0x148, +0x14C, +0x150): it flickers only when
+    /// the variation is above 0.
     pub(crate) flicker: Flicker,
 }
 
 impl LevelLamp {
-    /// A layout's lamp placed at `at` (the level's space) by the room `room`: the blueprint's colour, radius (bp+0x140),
-    /// Version (bp+0x15D), staticness and flicker values (bp+0x148, +0x14C, +0x150), as
+    /// A layout's lamp placed at `at` (the level's space) by the room `room`: the blueprint's colour, radius
+    /// (bp+0x140), Version (bp+0x15D), staticness and flicker values (bp+0x148, +0x14C, +0x150), as
     /// `ObjectNodePointLightBlueprint::Instantiate` (0x0055FAC0) copies them to its node (0x0055FB0C-0x0055FB47).
     pub(crate) fn of(lamp: &daolib_sys::Lamp, at: Vec3, room: Option<i32>) -> Self {
         Self {
@@ -348,8 +349,8 @@ pub(super) struct LevelBody {
 }
 
 /// The scene's layout as the light manager reads it: a terrain level's sun (direction, `EnvAreaSunlightColor` on the
-/// level, `EnvAreaSunlightColorChar` on figures, a copy of the first where the file lacks it, and whether a figure's share
-/// follows its subset), or a room level.
+/// level, `EnvAreaSunlightColorChar` on figures, a copy of the first where the file lacks it, and whether a figure's
+/// share follows its subset), or a room level.
 pub(super) fn scene_layout(layout: &LevelLayout) -> SceneLayout {
     if !layout.chunked {
         return SceneLayout::Rooms;
@@ -365,7 +366,8 @@ pub(super) fn scene_layout(layout: &LevelLayout) -> SceneLayout {
     })
 }
 
-/// The layout's light subsets (`LvlLightSubsetList`, field 3800) as the manager reads them: light ids, -1 the sun's way in.
+/// The layout's light subsets (`LvlLightSubsetList`, field 3800) as the manager reads them: light ids, -1 the sun's way
+/// in.
 pub(super) fn light_subsets(layout: &LevelLayout) -> Vec<Vec<i32>> {
     let id = |entry: &u32| i32::from_ne_bytes(entry.to_ne_bytes());
     layout
@@ -442,15 +444,16 @@ pub(super) fn area_look(layout: &LevelLayout) -> AreaLook {
     area_look_live(layout, &[])
 }
 
-/// [`area_look`] with a script's sets written over the layout's atmosphere (`SetAtmosphere` 0x00664A10, `SetAtmosphereRGB`
-/// 0x00664D60: core's `rendering::atmosphere::live_value`), as the area's live block is what its sky, clouds and fog are
-/// drawn from. The sun on the level's meshes and on figures is the light manager's, from the layout's sunlight fields,
-/// which no script id writes; the water's own fog intensity and cap are floats the fog's do not reach after the load.
+/// [`area_look`] with a script's sets written over the layout's atmosphere (`SetAtmosphere` 0x00664A10,
+/// `SetAtmosphereRGB` 0x00664D60: core's `rendering::atmosphere::live_value`), as the area's live block is what its
+/// sky, clouds and fog are drawn from. The sun on the level's meshes and on figures is the light manager's, from the
+/// layout's sunlight fields, which no script id writes; the water's own fog intensity and cap are floats the fog's do
+/// not reach after the load.
 pub(crate) fn area_look_live(layout: &LevelLayout, sets: &[(i32, [f32; 3])]) -> AreaLook {
     let live = |name: &str| paragon_core::rendering::atmosphere::live_value(name, layout.atmosphere(name), sets);
     // The sun as the light manager gives it (`GetSun` 0x004625D0): a terrain level's direction as stored, its colour on
-    // level meshes and on figures, black or not. A room level's is black on both, whatever its .arl stores, so it is none
-    // here; its way, the shadows', is render/lights.rs's.
+    // level meshes and on figures, black or not. A room level's is black on both, whatever its .arl stores, so it is
+    // none here; its way, the shadows', is render/lights.rs's.
     let (sun, sun_char) = match scene_layout(layout) {
         terrain @ SceneLayout::Terrain(_) => {
             let got = sun_of(&terrain, STRAIGHT_DOWN);
@@ -555,10 +558,10 @@ mod live_atmosphere_tests {
     /// SetAtmosphere's id of the fog's intensity (block +0x0C, 0x00664A10's case 24).
     const FOG_INTENSITY_ID: i32 = 24;
 
-    /// While a script has set the area's fog intensity, the area's fog shall be drawn at the script's intensity with the
-    /// layout's colour and cap, and the water's own fog, a float of its own the load filled, shall keep the layout's.
-    /// [SETATMOSPHERE 0x00664A10 case 24 writes the live block's +0x0C; the area's load 0x005D00B0 copies the fog's
-    /// intensity to the water's (+0x1C) only then, where the layout lacks AtmoFogWaterIntensity]
+    /// While a script has set the area's fog intensity, the area's fog shall be drawn at the script's intensity with
+    /// the layout's colour and cap, and the water's own fog, a float of its own the load filled, shall keep the
+    /// layout's. [SETATMOSPHERE 0x00664A10 case 24 writes the live block's +0x0C; the area's load 0x005D00B0 copies the
+    /// fog's intensity to the water's (+0x1C) only then, where the layout lacks AtmoFogWaterIntensity]
     #[test]
     fn a_scripts_fog_intensity_is_the_areas_fog_and_not_the_waters() {
         let layout = LevelLayout {

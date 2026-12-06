@@ -1,27 +1,30 @@
-//! The body overlay (anim_base row 99, `mh_o.arms.ani` of the humanoid overlay tree: the arms held a little off the body, the
-//! bust's weight on a woman in armour) played at the weight the creature's rules give it. The rules and the request list are
-//! core's (`paragon_core::animation::body_overlay`: `AnimWeightRequests::SetRequest` 0x007F4D10 and `Apply` 0x007F4A50,
-//! `SetBodyOverlayWeightSlot0` 0x006A6D90, `...Slot1` 0x006A6F60); this is the app's side of them.
+//! The body overlay (anim_base row 99, `mh_o.arms.ani` of the humanoid overlay tree: the arms held a little off the
+//! body, the bust's weight on a woman in armour) played at the weight the creature's rules give it. The rules and the
+//! request list are core's (`paragon_core::animation::body_overlay`: `AnimWeightRequests::SetRequest` 0x007F4D10 and
+//! `Apply` 0x007F4A50, `SetBodyOverlayWeightSlot0` 0x006A6D90, `...Slot1` 0x006A6F60); this is the app's side of them.
 //!
-//! - **Who asks**: `CCCreature::BuildModel` (0x006BDC70: slot 0 at blend 0.05, 0x00B0F26C; slot 1, whose blend is ignored for
-//!   -1), `ApplyWieldModelTrees` (0x006B78D0: slot 0, 0.05) and `SetCombatTrees` (0x006A7F30: both, 3.0). Here the two slots are
-//!   worked out each frame from the creature as it is, and asked when what they come to changes (a chest item put on or taken
-//!   off, a gender or appearance made over): at 0.05 (slot 1 at -1, the animation's own). A change of the combat trees
-//!   (`SetCombatTrees`, which puts the movement controller in the combat speed both slots give 0 under) asks again at 3.0
-//!   (core's `COMBAT_TREES_BLEND`), so the overlay fades
+//! - **Who asks**: `CCCreature::BuildModel` (0x006BDC70: slot 0 at blend 0.05, 0x00B0F26C; slot 1, whose blend is
+//!   ignored for -1), `ApplyWieldModelTrees` (0x006B78D0: slot 0, 0.05) and `SetCombatTrees` (0x006A7F30: both, 3.0).
+//!   Here the two slots are worked out each frame from the creature as it is, and asked when what they come to changes
+//!   (a chest item put on or taken off, a gender or appearance made over): at 0.05 (slot 1 at -1, the animation's own).
+//!   A change of the combat trees (`SetCombatTrees`, which puts the movement controller in the combat speed both slots
+//!   give 0 under) asks again at 3.0 (core's `COMBAT_TREES_BLEND`), so the overlay fades
 //!   out as combat begins and back as it ends.
-//! - **What the rules read**: the appearance's row is 3 (human, the `+0x58` of the appearance record), the gender (1 male, 2
-//!   female), the chest slot's (4) item's base item (`+0x464`), the base item's `WieldModelOverlay` (bitm_base, table 6, column
-//!   0x543CC507) and the global floats of table 105, rows 0x13 (default 0.1) and 0x14 (default 0.2), column 0x3FC13DE1.
-//! - **The clip**: the node `AnimWeightRequests`' constructor gives the animation, id 99 (0x007F4CE0, called with 0x63 at
-//!   0x00A60CE5), an override clip, so it goes on at its weight as the flinch and the equip overlays do (`set_override`). The
-//!   exe adds it at the first apply; here it is made when the weight first rises above 0 (a clip of weight 0 changes nothing).
+//! - **What the rules read**: the appearance's row is 3 (human, the `+0x58` of the appearance record), the gender (1
+//!   male, 2 female), the chest slot's (4) item's base item (`+0x464`), the base item's `WieldModelOverlay` (bitm_base,
+//!   table 6, column 0x543CC507) and the global floats of table 105, rows 0x13 (default 0.1) and 0x14 (default 0.2),
+//!   column 0x3FC13DE1.
+//! - **The clip**: the node `AnimWeightRequests`' constructor gives the animation, id 99 (0x007F4CE0, called with 0x63
+//!   at 0x00A60CE5), an override clip, so it goes on at its weight as the flinch and the equip overlays do
+//!   (`set_override`). The exe adds it at the first apply; here it is made when the weight first rises above 0 (a clip
+//!   of weight 0 changes nothing).
 //!
 //! An equip of an item with EquippableSlots bit 0x10 asks slot 0 again at 0.05 whether or not the weights changed
 //! (`ApplyWieldModelTrees` 0x006B78D0, core's `wield_overlay_ask`); the rest of the asks are the per-frame change's.
 //!
-//! Unread (#169): the weight of a clip just added, rising from 0 over its blend (the add's weight argument). Not wired: `Actor::Bind`
-//! (0x007E3CD6) setting slot 1 to global 0x17 for a race 1000 actor in a cutscene (slot 1's request here is the creature's).
+//! Unread (#169): the weight of a clip just added, rising from 0 over its blend (the add's weight argument). Not wired:
+//! `Actor::Bind` (0x007E3CD6) setting slot 1 to global 0x17 for a race 1000 actor in a cutscene (slot 1's request here
+//! is the creature's).
 
 use super::install_data::InstallData;
 use super::objects::Draws;
@@ -92,9 +95,9 @@ pub(super) struct OverlayBodies<'w, 's> {
     ids: Query<'w, 's, &'static ObjectId>,
 }
 
-/// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it. Exclusive:
-/// the asks the equips left are taken from the rules (each creature's flag cleared where it is set), and each creature's
-/// look read, before the bodies are written; the rules read nothing of the bodies.
+/// Works out each creature's slots, asks when they change, and makes the overlay clip; [`step_weight`] weighs it.
+/// Exclusive: the asks the equips left are taken from the rules (each creature's flag cleared where it is set), and
+/// each creature's look read, before the bodies are written; the rules read nothing of the bodies.
 pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>) {
     if !rules::has_rules(world) {
         return;
@@ -181,10 +184,10 @@ pub(super) fn overlay(world: &mut World, bodies: &mut SystemState<OverlayBodies>
     }
 }
 
-/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the overlay's entry: its tween stepped every frame by the creature's
-/// frame delta, the animation clock's game step (none while the game is paused, slowed with the time scale; movement/walk.rs
-/// `step_move_weights` says why a world creature's is that), with the animation's update, and the clip weighed at what it
-/// comes to.
+/// `ModelAnimationTree::UpdateWeights` (0x00814340) of the overlay's entry: its tween stepped every frame by the
+/// creature's frame delta, the animation clock's game step (none while the game is paused, slowed with the time scale;
+/// movement/walk.rs `step_move_weights` says why a world creature's is that), with the animation's update, and the clip
+/// weighed at what it comes to.
 pub(super) fn step_weight(
     step: Res<Time<crate::frame::Animation>>,
     mut creatures: Query<(&mut BodyOverlay, &mut ClipSet)>,

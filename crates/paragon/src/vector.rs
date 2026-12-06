@@ -1,8 +1,8 @@
-//! Core's vectors and Bevy's. The rules (paragon-core) have their own `Vec2`, `Vec3` and `Quat`, which hold only the exe's
-//! operations; Bevy has glam's. This is the one place the two meet: app code that calls a rule converts here, with
-//! [`ToCore::core`] on glam's value going in and [`ToGlam::glam`] on core's coming out. The components are the same floats
-//! in the same order (the game's space on both sides: `coords` turns a point between the game's space and Bevy's), so
-//! nothing is computed and nothing is lost.
+//! Core's vectors and Bevy's. The rules (paragon-core) have their own `Vec2`, `Vec3` and `Quat`, which hold only the
+//! exe's operations; Bevy has glam's. This is the one place the two meet: app code that calls a rule converts here,
+//! with [`ToCore::core`] on glam's value going in and [`ToGlam::glam`] on core's coming out. The components are the
+//! same floats in the same order (the game's space on both sides: `coords` turns a point between the game's space and
+//! Bevy's), so nothing is computed and nothing is lost.
 
 use bevy::math::{Quat, Vec2, Vec3};
 use paragon_core::math as rules;
@@ -128,15 +128,15 @@ impl<T: ToGlam, const N: usize> ToGlam for [T; N] {
     }
 }
 
-/// Bevy's rotation of a creature whose orientation vector (the object's +0x130, the movement controller's) is `orientation`:
-/// about z by its bearing, `Vector3::ToAngle` (0x004EE570), as the model's turn takes it (slot +0x80, 0x00A5CBE0). The one
-/// place the walker's orientation becomes a `Transform`'s.
+/// Bevy's rotation of a creature whose orientation vector (the object's +0x130, the movement controller's) is
+/// `orientation`: about z by its bearing, `Vector3::ToAngle` (0x004EE570), as the model's turn takes it (slot +0x80,
+/// 0x00A5CBE0). The one place the walker's orientation becomes a `Transform`'s.
 pub fn yaw_rotation(orientation: rules::Vec3) -> Quat {
     Quat::from_rotation_z(rules::angle::degrees_to_radians(orientation.to_angle()))
 }
 
-/// The orientation vector of a `Transform`'s turn about z: `Vector3::FromAngle` (0x004EAE30) of its bearing, on the ground
-/// and unit, as `CCObject::SetFacing` (0x00699EB0) writes one.
+/// The orientation vector of a `Transform`'s turn about z: `Vector3::FromAngle` (0x004EAE30) of its bearing, on the
+/// ground and unit, as `CCObject::SetFacing` (0x00699EB0) writes one.
 pub fn orientation_of(rotation: Quat) -> rules::Vec3 {
     rules::Vec3::from_angle(rotation.to_euler(bevy::math::EulerRot::ZYX).0.to_degrees())
 }

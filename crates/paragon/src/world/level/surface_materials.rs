@@ -13,7 +13,8 @@ use bevy::prelude::*;
 use daolib_sys::LightmapPart;
 use paragon_core::rendering::material_instance::StaticVariant;
 
-/// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its colour.
+/// An area's sun as a material's uniforms: the direction the light travels, in Bevy's space and normalised, and its
+/// colour.
 pub(super) fn sun_uniforms(sun: Option<(Vec3, Vec3)>) -> Option<(Vec4, Vec4)> {
     sun.map(|(direction, colour)| {
         (
@@ -34,8 +35,8 @@ pub(super) fn fog_uniforms(fog: Option<(Vec3, f32, f32)>) -> Option<(Vec4, Vec4)
 }
 
 impl Loader<'_> {
-    /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's texture
-    /// variant ([`variant_told`]); one not told keeps the empty variant its instantiation bound (0x0057D23E).
+    /// The lightmap of a room model's mesh node (core's `choose_lightmap`). `told`: the node was told the model's
+    /// texture variant ([`variant_told`]); one not told keeps the empty variant its instantiation bound (0x0057D23E).
     pub(super) fn room_lightmap(
         &mut self,
         placed: &daolib_sys::Placed,
@@ -136,8 +137,8 @@ impl Loader<'_> {
             Some(part) => (part.atlas.to_ascii_lowercase(), part.offset_scale),
             None => (String::new(), [0.0, 0.0, 1.0, 1.0]),
         };
-        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`: some
-        // mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
+        // g_vLightParams[4] is the area's ambient only for an object flagged 0x10000 (`ObjectLighting::owner_prop`:
+        // some mesh of its model uses prop.mat), whatever the mesh's own shader; 0 on every other Static1 draw of the
         // unmodified game (elgara-agent's tower and Redcliffe captures: a level's meshes carry no such flag), their
         // lightmap and the lamps being all their light. Eluvian's frame_capture of Redcliffe's castle gate
         // (plc_portcullis_01, prop.mat): g_vLightParams[4] = (0.16, 0.2, 0.16), the level's commonest ambient.
@@ -320,9 +321,10 @@ impl Loader<'_> {
         let mut params = crate::render::material::terrain::DaoTerrainParams {
             lightmap_offset_scale: Vec4::from_array(place),
             // No ambient light: the ambient (g_vLightParams[4], Terrain1.vsh's c4 added to mml_vTintAddValue) is chosen
-            // only for an object whose owner's flags hold 0x10000 (ChooseLightsOf 0x004654E0 passes it to ChooseForLevel
-            // 0x00464310, which chooses the ambient group only then), and every terrain draw of the unmodified game has
-            // it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29, 0.18) on its props alone).
+            // only for an object whose owner's flags hold 0x10000 (ChooseLightsOf 0x004654E0 passes it to
+            // ChooseForLevel 0x00464310, which chooses the ambient group only then), and every terrain draw of the
+            // unmodified game has it 0 (the Fade's, frame_capture 2026-10-23, #206: the room layouts' (0.24, 0.29,
+            // 0.18) on its props alone).
             ambient: tint_add.truncate().extend(1.0),
             // Terrain2.vsh's v1 is c4 + mml_vTintAddValue, added after the lightmap (c4 is 0, below).
             specular: {
@@ -363,8 +365,8 @@ impl Loader<'_> {
         handle
     }
 
-    /// The distant scenery (Vista3.psh, `shaders/dao_vista.wesl`): the object's diffuse picture and the part's lightmap,
-    /// the area's sun and fog, Vista3.vsh's ambient from the object's tint.
+    /// The distant scenery (Vista3.psh, `shaders/dao_vista.wesl`): the object's diffuse picture and the part's
+    /// lightmap, the area's sun and fog, Vista3.vsh's ambient from the object's tint.
     fn vista_material(
         &mut self,
         key: &str,
@@ -398,10 +400,10 @@ impl Loader<'_> {
         let parameter = |name: &str| object.parameters.get(name).map(String::as_str);
         let tint_add = parameter("mml_vtintaddvalue").and_then(vector).unwrap_or(Vec4::ZERO);
         let mut params = crate::render::material::terrain::DaoVistaParams {
-            // g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw: the ambient group is chosen only for an object whose
-            // owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which `CreateMaterialInstance`
-            // sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat: RenderClass "Opaque, Vista");
-            // not captured for a vista.
+            // g_vLightParams[4] is 0 as on every Static1 and Terrain1 draw: the ambient group is chosen only for an
+            // object whose owner's flags hold 0x10000 (`ChooseLightsOf` 0x004654E0, the test at 0x00465533), which
+            // `CreateMaterialInstance` sets for the prop category alone, and a vista's category sets 0x800 (Vista.mat:
+            // RenderClass "Opaque, Vista"); not captured for a vista.
             ambient: tint_add.truncate().extend(1.0),
             opacity: Vec4::new(
                 parameter("mml_fopacitymultiplier")
@@ -482,8 +484,8 @@ impl Loader<'_> {
         if let Some(found) = self.cache.skies.get(key) {
             return found.clone();
         }
-        // Sky.sta: smpCelestialBody is TEXADD_BORDER, border colour 0 (transparent black), so nothing of the disc lies past
-        // its picture (main.rs asks the device for wgpu's border addressing).
+        // Sky.sta: smpCelestialBody is TEXADD_BORDER, border colour 0 (transparent black), so nothing of the disc lies
+        // past its picture (main.rs asks the device for wgpu's border addressing).
         let disc = object
             .texture("celestialbody")
             .and_then(|name| self.object_image(object, "celestialbody", name))

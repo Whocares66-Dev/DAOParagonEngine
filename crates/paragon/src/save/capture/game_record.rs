@@ -37,8 +37,8 @@ pub fn capture(
 
 /// The game as it is, written as a save: the area the party is in from the script world, every other area the
 /// save tree holds (those left, those of the save loaded) as the tree has it. `base` is the save it was loaded
-/// from. `save_kind` is the proxy's kind of the save and `data` the install's tables (a post-campaign save's entry is the
-/// table's: `paragon_core::world::transition::module_write_to_save_entry`).
+/// from. `save_kind` is the proxy's kind of the save and `data` the install's tables (a post-campaign save's entry is
+/// the table's: `paragon_core::world::transition::module_write_to_save_entry`).
 pub fn capture_of_kind(
     world: &World,
     base: Option<&Save>,
@@ -50,8 +50,9 @@ pub fn capture_of_kind(
 ) -> Result<Save, String> {
     let hero = world.hero();
     let h = world.place(hero).ok_or("no hero")?;
-    // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry. None is not a save in play (a world
-    // of no area list): the hero's area, the base's list and the place of the creature led, as before this port.
+    // `CCModule::WriteToSave` (0x005FEC00): the list, the area and the creature of the entry. None is not a save in
+    // play (a world of no area list): the hero's area, the base's list and the place of the creature led, as before
+    // this port.
     let entry = paragon_core::world::transition::module_write_to_save_entry(
         world,
         save_kind,
@@ -111,8 +112,8 @@ pub fn capture_of_kind(
         },
         // The controlled character's place, not the hero's: an original save (Brecilian Forest, the
         // hero leading and Morrigan selected, SavegameSelectedCharacter 26306) keeps hers here, 0.8 m
-        // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the player's
-        // controlled creature, its position +0x120 and orientation +0x130) as the entry place.
+        // from the hero's own record: `CCModule::WriteToSave` (0x005FEC00) writes the controlled creature's place (the
+        // player's controlled creature, its position +0x120 and orientation +0x130) as the entry place.
         entry_position: lead.position.to_array(),
         entry_orientation: {
             let t = Quat::from_rotation_z(lead.facing().to_radians()) * Vec3::Y;
@@ -122,8 +123,8 @@ pub fn capture_of_kind(
         journal_active: journal_lists[0].iter().map(quest_of).collect(),
         journal_completed: journal_lists[1].iter().map(quest_of).collect(),
         journal_bare: journal_lists[2].iter().map(quest_of).collect(),
-        // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave` 0x006ED770 writes
-        // each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
+        // Every group of the journal's PlotGroups, in its order (the GROU list, 0x408D: `Journal::WriteToSave`
+        // 0x006ED770 writes each of +0xA0, the loop at 0x006EE182 to 0x006EE23B, an unset Priority as its 0xFFFF).
         journal_groups: world
             .plots()
             .journal
@@ -142,8 +143,9 @@ pub fn capture_of_kind(
         plot_actions_set: Some(world.plots().actions.set),
         plot_destinations: world.plots().journal.destinations.clone(),
         journal_marked: world.plots().journal.active_quest.clone(),
-        // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA EAX,[ESI+0x1a4] / PUSH
-        // 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the marked resref (0x407E, 0x006EE2B6).
+        // The journal's story text (+0x1A4), written as 0x407F by `Journal::WriteToSave` (0x006ED770: `LEA
+        // EAX,[ESI+0x1a4] / PUSH 0x407f / CALL 0x00630810` at 0x006EE249-0x006EE257), the current one, before the
+        // marked resref (0x407E, 0x006EE2B6).
         journal_story_text: (world.plots().journal.story_text != u32::MAX).then_some(world.plots().journal.story_text),
         journal_conversations: world.plots().journal.conversations.clone(),
         // The barks are the dialogue's (`capture_any` fills them).
@@ -201,7 +203,8 @@ pub fn capture_of_kind(
             })
             .collect(),
         new_items: written.new_items,
-        // Every plot the manager holds, touched or not, save-only ones included (`PlotManager::WriteToSave` 0x0075CE00).
+        // Every plot the manager holds, touched or not, save-only ones included (`PlotManager::WriteToSave`
+        // 0x0075CE00).
         plots: world
             .plots()
             .manager
@@ -229,8 +232,9 @@ pub fn capture_of_kind(
         world.play_time() as i32,
         next,
     );
-    // The id pool list, all three pools (`WorldDatabase::WriteToSave` 0x004D5AD0): a load puts each back. The `.das` writer
-    // (native `save_write.inc`) does not take it from the model: it keeps its original's list and raises pool 0's last id.
+    // The id pool list, all three pools (`WorldDatabase::WriteToSave` 0x004D5AD0): a load puts each back. The `.das`
+    // writer (native `save_write.inc`) does not take it from the model: it keeps its original's list and raises pool
+    // 0's last id.
     save.id_pools = world.world_database_write_to_save().to_vec();
     save.world_timer = world.world_timer();
     save.next_effect_id = paragon_core::game::effects::effect_counter(world);
@@ -255,9 +259,10 @@ pub fn capture_of_kind(
     Ok(save)
 }
 
-/// An object that has not moved keeps the pose the file stored. The script world holds a facing in degrees and a position
-/// as `f32`, from which the quaternion and the vector are made again, a few units in the last place off the file's: within
-/// [`POSE_EPSILON`] the stored bits are written back, so a save with no play gives back what it read (#373).
+/// An object that has not moved keeps the pose the file stored. The script world holds a facing in degrees and a
+/// position as `f32`, from which the quaternion and the vector are made again, a few units in the last place off the
+/// file's: within [`POSE_EPSILON`] the stored bits are written back, so a save with no play gives back what it read
+/// (#373).
 const POSE_EPSILON: f32 = 1e-4;
 
 /// `value` given back the file's `before` where it is within [`POSE_EPSILON`] of it.
@@ -273,13 +278,13 @@ fn near(a: &[f32], b: &[f32]) -> bool {
 
 fn keep_pose(position: &mut [f32; 3], orientation: &mut [f32; 4], before: ([f32; 3], [f32; 4])) {
     keep_near(position, before.0);
-    // The quaternion is the exe's own rule (`Place::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and a
-    // placeable's roll included: only its rounding is put back.
+    // The quaternion is the exe's own rule (`Place::saved_rotation`, `CCObject::SaveToStruct` 0x00697EE0), its tilt and
+    // a placeable's roll included: only its rounding is put back.
     keep_near(orientation, before.1);
 }
 
-/// The vectors of a command's data (a move's target, a turn's direction) are made again from the script world's place and
-/// facing, a unit in the last place off the file's: within [`POSE_EPSILON`] the stored ones stay.
+/// The vectors of a command's data (a move's target, a turn's direction) are made again from the script world's place
+/// and facing, a unit in the last place off the file's: within [`POSE_EPSILON`] the stored ones stay.
 fn keep_vectors(data: &mut DataArrays, before: &DataArrays) {
     if data.vectors.len() == before.vectors.len() && data.vectors.iter().zip(&before.vectors).all(|(a, b)| near(a, b)) {
         data.vectors.clone_from(&before.vectors);
@@ -295,9 +300,10 @@ fn command_values(
     ),
     (b_current, b_queue, b_subs): (&Option<SavedCommand>, &[SavedCommand], &Option<Vec<SavedSubaction>>),
 ) {
-    // A command the world still holds as the file's restores to is written as the file has it: the data arrays of a command
-    // are re-made in one shape per kind (`saved_from_command`), which a file's of another shape (a play-animation of 6 ints,
-    // a floats array of 4) does not have. It is the file's when both translate to the same command.
+    // A command the world still holds as the file's restores to is written as the file has it: the data arrays of a
+    // command are re-made in one shape per kind (`saved_from_command`), which a file's of another shape (a
+    // play-animation of 6 ints, a floats array of 4) does not have. It is the file's when both translate to the same
+    // command.
     let keep = |c: &mut SavedCommand, b: &SavedCommand| {
         if c.kind == b.kind {
             keep_vectors(&mut c.data, &b.data);
@@ -335,13 +341,13 @@ fn keep_creature(c: &mut SavedCreature, b: &SavedCreature) {
 
 fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
     // An event due at the same moment, to the millisecond or so of the clocks' rounding, keeps the file's day and time.
-    // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file has
-    // that is still overdue keeps the file's moment.
+    // An event already due when the file was saved keeps its own moment (`World::load`, 0x0064AAD0), and one the file
+    // has that is still overdue keeps the file's moment.
     let moment = |e: &SavedEvent| i64::from(e.day) * paragon_core::world::state::timer::DAY_MS + i64::from(e.time);
     let clock = |t: (i32, i32)| i64::from(t.0) * paragon_core::world::state::timer::DAY_MS + i64::from(t.1);
     let (was, now) = (clock(base.world_timer), clock(save.world_timer));
-    // The script's own target is the entry's where the file had none, and the caller the script's creator (`World::load`):
-    // an event that is the file's still is written as the file has it, with its none and its caller.
+    // The script's own target is the entry's where the file had none, and the caller the script's creator
+    // (`World::load`): an event that is the file's still is written as the file has it, with its none and its caller.
     let script = |e: &SavedEvent| {
         e.script.clone().map(|mut s| {
             if s.target == u32::MAX {
@@ -407,7 +413,8 @@ fn keep_stored_poses(save: &mut Save, base: &Save, tree: &savegame::SaveTree) {
 
 /// The events waiting in the world's queue as the save keeps them: [`World::write_event_queue`]
 /// (`AIMaster::WriteEventQueue` 0x0064A9D0) put in the save's records, a script event's seven lists whole
-/// (`CScriptEvent::WriteToSave` 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60): its vectors its locations' positions.
+/// (`CScriptEvent::WriteToSave` 0x0069BF70, `CDataArrays::WriteToSave` 0x00A5AA60): its vectors its locations'
+/// positions.
 pub(crate) fn events_of(world: &World) -> Vec<SavedEvent> {
     world
         .write_event_queue()
@@ -527,7 +534,8 @@ mod tests {
         assert_eq!(through_json(&again, "test").hero, again.hero);
     }
 
-    /// A world with a hero in an area, its world timer set to (`day`, `ms`) at `now` 10 and then run to `now` 10 + `run`.
+    /// A world with a hero in an area, its world timer set to (`day`, `ms`) at `now` 10 and then run to `now` 10 +
+    /// `run`.
     fn timer_world(day: i32, ms: i32, run: f64) -> World {
         let mut world = World::default();
         world.clock_mut().now = 10.0;
@@ -560,8 +568,8 @@ mod tests {
         assert_eq!(saved_timer(&timer_world(7, 0, 3.0 * 7_200.0)).0, 10);
     }
 
-    /// `WorldTimer::Save` (0x00A35FD0) writes the milliseconds into the day `WorldTime` reads at the save (16702), below a
-    /// day.
+    /// `WorldTimer::Save` (0x00A35FD0) writes the milliseconds into the day `WorldTime` reads at the save (16702),
+    /// below a day.
     #[test]
     fn save_0x00a35fd0_writes_the_timers_milliseconds_into_the_day() {
         let day_ms = paragon_core::world::state::timer::DAY_MS as i32;
@@ -570,8 +578,8 @@ mod tests {
         assert_eq!(saved_timer(&timer_world(450_280, 0, 0.0)).1, 0);
     }
 
-    /// `WorldTimer::Save` (0x00A35FD0) writes what `WorldTime` reads, so a held (frozen) timer saves the reading it was frozen
-    /// at, however long the world has been held.
+    /// `WorldTimer::Save` (0x00A35FD0) writes what `WorldTime` reads, so a held (frozen) timer saves the reading it was
+    /// frozen at, however long the world has been held.
     #[test]
     fn save_0x00a35fd0_writes_a_frozen_timers_kept_reading() {
         let mut world = timer_world(450_280, 1_000, 2.0);
@@ -580,8 +588,8 @@ mod tests {
         assert_eq!(saved_timer(&world), (450_280, 3_000));
     }
 
-    /// The pair `WorldTimer::Save` (0x00A35FD0) writes is what `WorldTimer::Load` (0x00A36010) sets: a world loaded from it at
-    /// any clock saves the same pair, and goes on from it.
+    /// The pair `WorldTimer::Save` (0x00A35FD0) writes is what `WorldTimer::Load` (0x00A36010) sets: a world loaded
+    /// from it at any clock saves the same pair, and goes on from it.
     #[test]
     fn save_0x00a35fd0_writes_the_pair_a_load_goes_on_from() {
         let saved = saved_timer(&timer_world(450_280, 5_610_030, 2.0));
@@ -594,8 +602,8 @@ mod tests {
         assert_eq!(saved_timer(&loaded), (450_280, 5_617_030));
     }
 
-    /// A world whose party is in the loaded area `tst100ar`, of the list `al_tst` with `tst200ar` (not loaded), captured over
-    /// `tree`: the areas the save holds.
+    /// A world whose party is in the loaded area `tst100ar`, of the list `al_tst` with `tst200ar` (not loaded),
+    /// captured over `tree`: the areas the save holds.
     fn captured_areas(tree: &savegame::SaveTree) -> Vec<SavedArea> {
         let mut world = World::default();
         let area = world.add(
@@ -616,8 +624,8 @@ mod tests {
             .areas
     }
 
-    /// A struct the tree held for an area, told from a fresh one by its count of areas of effect (a fresh one of an empty
-    /// area has none).
+    /// A struct the tree held for an area, told from a fresh one by its count of areas of effect (a fresh one of an
+    /// empty area has none).
     fn stale(tag: &str) -> SavedArea {
         SavedArea {
             tag: tag.into(),
@@ -627,8 +635,8 @@ mod tests {
     }
 
     /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save already holds has its old struct removed
-    /// (`RemoveListElement` on a name match, 0x006FB6FF and 0x006FB784) and one fresh struct of its name added (0x006FB985):
-    /// the save holds that name once, the struct written now.
+    /// (`RemoveListElement` on a name match, 0x006FB6FF and 0x006FB784) and one fresh struct of its name added
+    /// (0x006FB985): the save holds that name once, the struct written now.
     #[test]
     fn prepare_save_structs_0x006fb3a0_replaces_a_loaded_areas_old_struct() {
         let mut tree = savegame::SaveTree::default();
@@ -642,8 +650,8 @@ mod tests {
         assert_eq!(of_name[0].aoes, 0);
     }
 
-    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save does not hold yet gets a struct of its own (the
-    /// list grown at 0x006FB817, the name set at 0x006FB985).
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): a loaded area the save does not hold yet gets a struct of its own
+    /// (the list grown at 0x006FB817, the name set at 0x006FB985).
     #[test]
     fn prepare_save_structs_0x006fb3a0_adds_a_struct_for_a_loaded_area_new_to_the_save() {
         let areas = captured_areas(&savegame::SaveTree::default());
@@ -653,8 +661,9 @@ mod tests {
         );
     }
 
-    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): only the names of loaded areas are matched for removal (pushed where
-    /// `GetAreaById` answers an area, 0x006FB4D6), so an area the save holds that is not loaded keeps its struct as it was.
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): only the names of loaded areas are matched for removal (pushed
+    /// where `GetAreaById` answers an area, 0x006FB4D6), so an area the save holds that is not loaded keeps its struct
+    /// as it was.
     #[test]
     fn prepare_save_structs_0x006fb3a0_keeps_an_unloaded_areas_struct() {
         let mut tree = savegame::SaveTree::default();
@@ -669,16 +678,16 @@ mod tests {
         assert_eq!(kept[0].aoes, 7);
     }
 
-    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an entry of the list whose area is not loaded (`GetAreaById` null,
-    /// 0x006FB4D6 and 0x006FB8A1) adds no struct.
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an entry of the list whose area is not loaded (`GetAreaById`
+    /// null, 0x006FB4D6 and 0x006FB8A1) adds no struct.
     #[test]
     fn prepare_save_structs_0x006fb3a0_adds_nothing_for_an_unloaded_entry() {
         let areas = captured_areas(&savegame::SaveTree::default());
         assert!(!areas.iter().any(|a| a.tag.eq_ignore_ascii_case("tst200ar")));
     }
 
-    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an area is matched by its name as a whole (`operator==` on the struct's
-    /// field 1, 0x006FB6F1), so a struct of another area whose name only begins the same is kept.
+    /// `CSAreaList::PrepareSaveStructs` (0x006FB3A0): an area is matched by its name as a whole (`operator==` on the
+    /// struct's field 1, 0x006FB6F1), so a struct of another area whose name only begins the same is kept.
     #[test]
     fn prepare_save_structs_0x006fb3a0_matches_the_whole_name() {
         let mut tree = savegame::SaveTree::default();
@@ -688,7 +697,8 @@ mod tests {
         assert!(areas.iter().any(|a| a.tag == "tst100ar_b" && a.aoes == 7));
     }
 
-    /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as saved.
+    /// A world with one area of the party's and one placeable in it, `plc_x` tagged `door`, captured: the placeable as
+    /// saved.
     fn captured_placeable(set: impl Fn(&mut paragon_core::world::state::object::Object)) -> SavedPlaceable {
         captured_placed(|world, door| set(world.get_mut(door).unwrap()))
     }
@@ -724,7 +734,8 @@ mod tests {
     }
 
     /// `CCObject::SaveToStruct` (0x00697EE0): the immortal byte (+0x2C0, field 0x3F5C at 0x0069805A) and the plot byte
-    /// (+0x2C4, field 0x3F7A at 0x00698085) are written each as it stands, and the resref (+0x1CC) as field 3 (0x006980CF).
+    /// (+0x2C4, field 0x3F7A at 0x00698085) are written each as it stands, and the resref (+0x1CC) as field 3
+    /// (0x006980CF).
     #[test]
     fn save_to_struct_0x00697ee0_writes_the_immortal_and_plot_bytes_and_the_resref() {
         let plain = captured_placeable(|_| {});
@@ -824,8 +835,8 @@ mod tests {
         let first = captured(&world);
         assert_eq!(first.world_timer, (450_280, 5_620_030));
         assert_eq!(first.seconds_played, 4_251);
-        // The move under way is saved under way with its list (`CCObject::SaveToStruct` 0x00697EE0 writes the action queue
-        // whole), the queue behind it.
+        // The move under way is saved under way with its list (`CCObject::SaveToStruct` 0x00697EE0 writes the action
+        // queue whole), the queue behind it.
         assert_eq!(first.hero.commands.len(), 2, "the queue behind the move");
         assert!(first.hero.current_command.is_some());
         assert!(first.hero.current_subactions.as_ref().is_some_and(|l| !l.is_empty()));
@@ -879,10 +890,10 @@ mod tests {
         assert_eq!(second.hero.tactics, first.hero.tactics);
         assert_eq!(second.events.len(), 1);
         assert_eq!(second.events[0].script, first.events[0].script);
-        // Due 3.5 s after the first capture; 5 s on in the second world it is overdue and not yet delivered, and keeps its
-        // own due time: `AIMaster::WriteEventQueue` (0x0064A9D0) writes each node's day (+4) and milliseconds (+8) as they
-        // stand (`CAIEvent::WriteBaseToSave` 0x0079BE40, fields 0x40F7 and 0x40F8 at 0x0079BE44 and 0x0079BE61), and
-        // `AIMaster::Load` (0x0064AAD0) queues what it reads with that time unchanged.
+        // Due 3.5 s after the first capture; 5 s on in the second world it is overdue and not yet delivered, and keeps
+        // its own due time: `AIMaster::WriteEventQueue` (0x0064A9D0) writes each node's day (+4) and milliseconds (+8)
+        // as they stand (`CAIEvent::WriteBaseToSave` 0x0079BE40, fields 0x40F7 and 0x40F8 at 0x0079BE44 and
+        // 0x0079BE61), and `AIMaster::Load` (0x0064AAD0) queues what it reads with that time unchanged.
         assert_eq!(
             (second.events[0].day, second.events[0].time),
             (first.events[0].day, first.events[0].time)
@@ -1005,8 +1016,8 @@ mod tests {
         events_of(world).into_iter().map(|e| (e.id, e.kind)).collect()
     }
 
-    /// `CAIEvent::GetSaveStructType` (0x0079BDF0): type 10, the script event, takes the script template, ESCR (0x0079BE09),
-    /// whether queued by a script or as a plain event of that type.
+    /// `CAIEvent::GetSaveStructType` (0x0079BDF0): type 10, the script event, takes the script template, ESCR
+    /// (0x0079BE09), whether queued by a script or as a plain event of that type.
     #[test]
     fn a_type_10_event_is_saved_as_escr() {
         let mut world = World::default();
@@ -1016,8 +1027,8 @@ mod tests {
         assert_eq!(saved_kinds(&world), [escr.clone(), escr]);
     }
 
-    /// Every other type takes the base template, EBAS (0x0079BE0F): one in the jump table's range (11, a destroy) and ones
-    /// below and above it (3, 30: the JA at 0x0079BDF9).
+    /// Every other type takes the base template, EBAS (0x0079BE0F): one in the jump table's range (11, a destroy) and
+    /// ones below and above it (3, 30: the JA at 0x0079BDF9).
     #[test]
     fn every_other_event_type_is_saved_as_ebas() {
         let mut world = World::default();
@@ -1153,7 +1164,8 @@ mod tests {
         area_in(&captured(&world), PARTY_AREA).stores[0].clone()
     }
 
-    /// 0x007EB546 / 0x007EB566: the markdown (+0x464) is written to 16150 and the markup (+0x454) to 16151, each its own.
+    /// 0x007EB546 / 0x007EB566: the markdown (+0x464) is written to 16150 and the markup (+0x454) to 16151, each its
+    /// own.
     #[test]
     fn store_save_to_struct_0x007eb510_writes_markdown_and_markup_apart() {
         let s = captured_store(
@@ -1167,7 +1179,8 @@ mod tests {
         assert_eq!((s.markdown, s.markup), (Some(40), Some(130)));
     }
 
-    /// 0x007EB581 / 0x007EB59C: the gold (+0x474) to 16152 and the most it pays (+0x478) to 16153, as they stand: -1 too.
+    /// 0x007EB581 / 0x007EB59C: the gold (+0x474) to 16152 and the most it pays (+0x478) to 16153, as they stand: -1
+    /// too.
     #[test]
     fn store_save_to_struct_0x007eb510_writes_gold_and_max_buy_price_as_they_stand() {
         let s = captured_store(
@@ -1190,8 +1203,8 @@ mod tests {
         assert_eq!((s.gold, s.max_buy_price), (Some(-1), Some(75)));
     }
 
-    /// 0x007EB5A1 to 0x007EB632: WillNotBuy (16154) is the list resized to its count and each row set at its index: whole,
-    /// in its order; empty, empty.
+    /// 0x007EB5A1 to 0x007EB632: WillNotBuy (16154) is the list resized to its count and each row set at its index:
+    /// whole, in its order; empty, empty.
     #[test]
     fn store_save_to_struct_0x007eb510_writes_will_not_buy_whole_in_order() {
         let s = captured_store(
@@ -1223,7 +1236,8 @@ mod tests {
     }
 
     /// 0x007EB6DF: the repository's own save (`ListItemLocation::SaveItemList` 0x007CA810) writes MaxItems (16226,
-    /// 0x007CA840) after the stock: -1 for a store's (`Store::ReadFields` 0x007EBDD0), a script's limit where it set one.
+    /// 0x007CA840) after the stock: -1 for a store's (`Store::ReadFields` 0x007EBDD0), a script's limit where it set
+    /// one.
     #[test]
     fn store_save_to_struct_0x007eb510_writes_the_repositorys_max_items() {
         let s = captured_store(StoreFields::default(), None);
@@ -1233,8 +1247,8 @@ mod tests {
     }
 
     /// An area of effect goes into the save and comes back (#322): its fields as 0x007E4C70 writes them, captured,
-    /// written and read; restored under its id as its load reads it (no first heartbeat, no effect linked); the creature
-    /// standing in it, whose membership no save keeps, is listed again by its next crossing with ENTER.
+    /// written and read; restored under its id as its load reads it (no first heartbeat, no effect linked); the
+    /// creature standing in it, whose membership no save keeps, is listed again by its next crossing with ENTER.
     #[test]
     fn an_area_of_effect_round_trips() {
         let (mut world, area) = party_area();
@@ -1290,8 +1304,8 @@ mod tests {
         assert_eq!(&saved, s);
 
         let (mut again, area2) = party_area();
-        /// The install's persistent.gda (table 96, aoe.rs's `TABLE_PERSISTENT`) as far as the load reads it: row 10's Label,
-        /// the floor plate's tag (seen in the running game, aoe.rs's `AoeData::shaped`).
+        /// The install's persistent.gda (table 96, aoe.rs's `TABLE_PERSISTENT`) as far as the load reads it: row 10's
+        /// Label, the floor plate's tag (seen in the running game, aoe.rs's `AoeData::shaped`).
         struct Persistent;
         impl paragon_core::world::game::Data for Persistent {
             fn m2da_int(&self, _: i32, _: &str, _: i32, _: &str) -> Option<i32> {
@@ -1445,10 +1459,10 @@ mod tests {
         );
     }
 
-    /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0 writes) go
-    /// into a save of Paragon's own and come back: the quick bar's lock and expansion, the backpack's sort, the auto level-up
-    /// default, a member's own auto level-up (2, forced, is not a bool), the stored items and which items are newly
-    /// acquired. Save, JSON, load, save: the same.
+    /// The party's settings a vanilla save keeps (`CCParty::Load` 0x00637D50 reads what `WriteToSave` 0x006343A0
+    /// writes) go into a save of Paragon's own and come back: the quick bar's lock and expansion, the backpack's sort,
+    /// the auto level-up default, a member's own auto level-up (2, forced, is not a bool), the stored items and which
+    /// items are newly acquired. Save, JSON, load, save: the same.
     #[test]
     fn the_partys_settings_round_trip() {
         let item = |id: u32, resref: &str| SavedItem {
@@ -1522,8 +1536,8 @@ mod tests {
         assert_eq!(captured(&world).party.selected, ids[0]);
     }
 
-    /// With none ever controlled (a party a load has just made) the saved selection is -1 (0x0063462D), never the hero in
-    /// its place.
+    /// With none ever controlled (a party a load has just made) the saved selection is -1 (0x0063462D), never the hero
+    /// in its place.
     #[test]
     fn no_controlled_creature_saves_an_invalid_selection() {
         let (mut world, _) = party_world(&[("sten", 1)]);
@@ -1705,8 +1719,8 @@ mod tests {
         assert_eq!(captured(&world).campaign.journal_conversations, records);
     }
 
-    /// The plot destinations (0x4081, `Journal::WriteToSave` 0x006EDD56 to 0x006EDEE6): each tag of the journal's map in the
-    /// map's order (0x4082), with its GUIDs in theirs (0x4083).
+    /// The plot destinations (0x4081, `Journal::WriteToSave` 0x006EDD56 to 0x006EDEE6): each tag of the journal's map
+    /// in the map's order (0x4082), with its GUIDs in theirs (0x4083).
     #[test]
     fn the_plot_destinations_are_saved_in_the_maps_order_with_their_guids() {
         let (mut world, _) = party_world(&[]);
@@ -1738,9 +1752,9 @@ mod tests {
     /// Fixture: how long after the world's time the door's destroy is due (milliseconds).
     const DESTROY_AFTER_MS: i32 = 1_500;
 
-    /// A pending destroy (`DestroyObject`'s plain event 0xB) is in the save's event queue and comes back: on its object, or,
-    /// for an object placed only after the load (an area's, under its saved id), on that object once it is added, and it
-    /// stays in a save made before then.
+    /// A pending destroy (`DestroyObject`'s plain event 0xB) is in the save's event queue and comes back: on its
+    /// object, or, for an object placed only after the load (an area's, under its saved id), on that object once it is
+    /// added, and it stays in a save made before then.
     #[test]
     fn a_pending_destroy_survives_a_save() {
         let mut world = World::default();
@@ -1835,7 +1849,8 @@ mod tests {
     }
 
     /// A script event (type 10) is written with its data (`CAIEvent::WriteToSave` 0x0079BF10: case 10 jumps to
-    /// `WriteToSaveWithData` 0x0079BED0): its script record carries the event's kind, creator, target, script and arrays.
+    /// `WriteToSaveWithData` 0x0079BED0): its script record carries the event's kind, creator, target, script and
+    /// arrays.
     #[test]
     fn write_to_save_0x0079bf10_a_script_event_is_written_with_its_data() {
         let mut w = event_world();
@@ -1856,8 +1871,8 @@ mod tests {
         assert_eq!(s.data.strings, vec!["s".to_owned()]);
     }
 
-    /// An engine event 24 (0x18) takes the same case as 10 (0x0079BF22 -> 0x0079BF2E): written with its data, its floats
-    /// and objects included.
+    /// An engine event 24 (0x18) takes the same case as 10 (0x0079BF22 -> 0x0079BF2E): written with its data, its
+    /// floats and objects included.
     #[test]
     fn write_to_save_0x0079bf10_event_24_is_written_with_its_data() {
         let mut w = event_world();
@@ -1890,8 +1905,8 @@ mod tests {
         assert!(written.iter().all(|e| e.script.is_none()), "base fields only");
     }
 
-    /// Event 24 is written under its own id (the type at +0x14 is not changed before the write), not as a script event's 10,
-    /// beside a script event that keeps 10.
+    /// Event 24 is written under its own id (the type at +0x14 is not changed before the write), not as a script
+    /// event's 10, beside a script event that keeps 10.
     #[test]
     fn write_to_save_0x0079bf10_event_24_keeps_its_own_id() {
         let mut w = event_world();
@@ -1903,10 +1918,10 @@ mod tests {
         assert_eq!(ids, vec![SCRIPT_EVENT, LOCATION_EVENT]);
     }
 
-    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued plain event, whatever its type, in the list's order: those of a
-    /// loaded save that this world does not run are written again by the next save with their caller, target and due moment,
-    /// among a script event. One of a type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for was deleted on load
-    /// (0x0064ABBF), so the next save does not write it.
+    /// `AIMaster::WriteEventQueue` (0x0064A9D0) writes every queued plain event, whatever its type, in the list's
+    /// order: those of a loaded save that this world does not run are written again by the next save with their caller,
+    /// target and due moment, among a script event. One of a type `CAIEvent::ReadFromSave` (0x0079C0C0) has no case for
+    /// was deleted on load (0x0064ABBF), so the next save does not write it.
     #[test]
     fn plain_events_of_every_type_survive_a_save() {
         const TIMER: (i32, i32) = (450_280, 5_610_030);
@@ -1915,7 +1930,8 @@ mod tests {
         const SECOND_MS: i32 = 1000;
         const SCRIPT_KIND: i32 = 7;
         const SCRIPT_EVENT: i32 = 10;
-        // The ids a save of the original keeps (6, 7, 12, 13, 27), the item's use (0x10), and one ReadFromSave has no case for.
+        // The ids a save of the original keeps (6, 7, 12, 13, 27), the item's use (0x10), and one ReadFromSave has no
+        // case for.
         const IDS: [i32; 4] = [6, 0x10, 27, 99];
         const UNUSED_ID: u32 = 70;
         let fixture = |now: f64| {
@@ -1968,7 +1984,8 @@ mod tests {
         );
         save.events = loaded.clone();
         let mut again = fixture(LATER);
-        // The load puts the world timer to the save's first (`World::set_clocks`), then reads the queue (`World::load`).
+        // The load puts the world timer to the save's first (`World::set_clocks`), then reads the queue
+        // (`World::load`).
         again.set_clocks(save.world_timer.0, save.world_timer.1, 10.0);
         savegame::world_restore::restore_events(&mut again, &save);
         let kept = captured(&again);

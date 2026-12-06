@@ -30,8 +30,8 @@ pub(super) struct Cache {
     pub(super) chunks: HashMap<(String, String), Option<(Handle<Mesh>, Vec3, Vec3)>>,
     pub(super) objects: HashMap<String, Option<Arc<MaterialObject>>>,
     pub(super) standard: HashMap<String, Handle<StandardMaterial>>,
-    /// By material object, lightmap atlas, ambient and probe cube: the material of every part drawn so; its lightmap place,
-    /// lamps and probe's irradiance are the part's own row (`StaticInstance`).
+    /// By material object, lightmap atlas, ambient and probe cube: the material of every part drawn so; its lightmap
+    /// place, lamps and probe's irradiance are the part's own row (`StaticInstance`).
     pub(super) statics: HashMap<StaticKey, Handle<DaoStatic>>,
     pub(super) terrains: HashMap<String, Handle<crate::render::material::terrain::DaoTerrain>>,
     pub(super) skies: HashMap<String, Handle<crate::render::material::sky::DaoSky>>,
@@ -41,9 +41,11 @@ pub(super) struct Cache {
     pub(super) waters: HashMap<String, Handle<crate::render::material::water::DaoWater>>,
     pub(super) flows: HashMap<String, Handle<crate::render::material::water::DaoFlowingWater>>,
     pub(super) lavas: HashMap<String, Handle<crate::render::material::water::DaoLava>>,
-    /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made from.
+    /// A skinned chunk's mesh with its weights as Char2.vsh takes them (`Loader::two_bone`), by the mesh it is made
+    /// from.
     pub(super) two_bone: HashMap<AssetId<Mesh>, Handle<Mesh>>,
-    /// A mesh with its second UV set made the model-space x and y of its vertices (`Loader::gore_coordinates`), by the mesh it is made from.
+    /// A mesh with its second UV set made the model-space x and y of its vertices (`Loader::gore_coordinates`), by the
+    /// mesh it is made from.
     pub(super) gore_coordinates: HashMap<AssetId<Mesh>, Handle<Mesh>>,
     /// Chunks drawn without a skin, their joints taken off (`Loader::unskinned`).
     pub(super) unskinned: HashMap<AssetId<Mesh>, Handle<Mesh>>,
@@ -52,8 +54,8 @@ pub(super) struct Cache {
     /// How many material objects of the level each of the game's pixel shaders draws.
     pub(super) pixel_shaders: HashMap<String, usize>,
     pub(super) missing: Vec<String>,
-    /// A face's, hair's or eye's bake (its picture as stored) by what it is baked from and its look: the figures of an area
-    /// that share a head and its colours share their bakes (issue #93).
+    /// A face's, hair's or eye's bake (its picture as stored) by what it is baked from and its look: the figures of an
+    /// area that share a head and its colours share their bakes (issue #93).
     pub(super) bakes: HashMap<String, Handle<Image>>,
     /// The creatures' files made ready on the pool ahead of their drawing ([`Loader::prepare_creatures`]).
     pub(super) prepared: Prepared,
@@ -94,7 +96,8 @@ pub(super) struct Loader<'a> {
     pub(super) meshes: &'a mut Assets<Mesh>,
     pub(super) standard: &'a mut Assets<StandardMaterial>,
     pub(super) statics: &'a mut Assets<DaoStatic>,
-    /// The static meshes' rows ([`crate::render::material::static_mesh::StaticInstance`]), a row given to each mesh drawn so.
+    /// The static meshes' rows ([`crate::render::material::static_mesh::StaticInstance`]), a row given to each mesh
+    /// drawn so.
     pub(super) instances: &'a mut StaticInstances,
     pub(super) terrains: &'a mut Assets<crate::render::material::terrain::DaoTerrain>,
     pub(super) skies: &'a mut Assets<crate::render::material::sky::DaoSky>,
@@ -172,8 +175,8 @@ impl Loader<'_> {
     /// The Object a model and the parts merged into it make (`ObjectBlueprint::Instantiate` 0x00568590): its box, the
     /// first model's widened by each other's in order (core's `ObjectBounds::instantiate`), and the flags its meshes'
     /// materials give it: 0x100 (`ObjectNodeMesh::CreateMaterialInstance` 0x0055A050, at 0x0055A281), which only a
-    /// mesh of a character's material sets and so every Object whose meshes are lit as a figure's has, and 0x10000 where
-    /// any of its meshes' material is a prop's ([`Loader::owner_prop`]). None for no model.
+    /// mesh of a character's material sets and so every Object whose meshes are lit as a figure's has, and 0x10000
+    /// where any of its meshes' material is a prop's ([`Loader::owner_prop`]). None for no model.
     pub(super) fn object_bounds(&mut self, models: &[String]) -> Option<ObjectBounds> {
         let (first, parts) = models.split_first()?;
         let blueprint = self.model_box(first);

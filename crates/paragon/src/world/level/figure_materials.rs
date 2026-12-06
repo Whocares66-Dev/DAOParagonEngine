@@ -39,9 +39,10 @@ impl Loader<'_> {
             defaults.black.clone()
         };
         let mut params = self.character_params(object, lighting);
-        // Cloth.mat (Cloth1.psh) and Weapon.mat (Weapon1.psh): the heraldry map (smpHeraldry, Default_Black) in the noise
-        // slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default = "Default_Black",
-        // as Cloth.mat's is (materials.erf); the default is applied as `MaterialObject::ApplyParamDefaults` 0x005028C0 gives.
+        // Cloth.mat (Cloth1.psh) and Weapon.mat (Weapon1.psh): the heraldry map (smpHeraldry, Default_Black) in the
+        // noise slot, which only hair reads besides. Weapon.mat's (SM3 Weapon1.psh pass) is `mml_tHeraldryMap` Default
+        // = "Default_Black", as Cloth.mat's is (materials.erf); the default is applied as
+        // `MaterialObject::ApplyParamDefaults` 0x005028C0 gives.
         let mut noise = self.defaults.black.clone();
         if (params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT)
             || object.pixel_shader == "weapon1.psh")
@@ -50,7 +51,8 @@ impl Loader<'_> {
         {
             noise = map;
         }
-        // Cloth.mat's tint array as the object gives it, else the definition's default (the opacities 0, the colours 1).
+        // Cloth.mat's tint array as the object gives it, else the definition's default (the opacities 0, the colours
+        // 1).
         if params.variant.x == f32::from(paragon_core::rendering::material_instance::CLOTH_VARIANT) {
             let given = object.parameters.get("mml_vtintmaskcolours").and_then(|v| {
                 let values: Vec<f32> = v.split_whitespace().filter_map(|n| n.parse().ok()).collect();
@@ -295,8 +297,8 @@ impl Loader<'_> {
             },
             _ => return None,
         };
-        // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader (the shader works
-        // in the game's gamma space).
+        // Baked once for the figures alike (issue #93), on the pool, as stored for the character shader (the shader
+        // works in the game's gamma space).
         let key = format!("{kind:?} {look:?}");
         let stored = match self.cache.bakes.get(&key) {
             Some(made) => {
@@ -412,9 +414,10 @@ impl Loader<'_> {
                     .or_else(|| object.texture(slot).map(str::to_owned))
             };
             // A slot the .mao leaves empty takes HairAlpha.mat's Default_Missing, flat grey (an L3 hair names
-            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); the engine falls back to the material's default for a texture the
-            // .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter` 0x00502955, then
-            // `SetTextureParameterByName` 0x0050297C with the declared default's name; run by `ApplyMaterialDefaults` 0x00502BB0).
+            // neither; DAOLib dev/CHARACTERS.md, 9dfe1ce); the engine falls back to the material's default for a
+            // texture the .mao lacks (`MaterialObject::ApplyParamDefaults` 0x005028C0: `HasTextureParameter`
+            // 0x00502955, then `SetTextureParameterByName` 0x0050297C with the declared default's name; run by
+            // `ApplyMaterialDefaults` 0x00502BB0).
             decal = own("mml_tpackedtexture")
                 .and_then(|t| self.object_image(&object, "mml_tpackedtexture", &t))
                 .unwrap_or_else(|| self.defaults.missing.clone());
@@ -449,9 +452,9 @@ impl Loader<'_> {
 
     /// For a hair card's material (Hair0.psh, drawn first as HairAlpha.mat's pass 1, the depth of its solid core), the
     /// materials of its passes 2 to 4, each the same shader and values under its own state (HairAlphaPass2.sta: colour
-    /// where the depth is equal, no write; Pass3: the back faces blended, no write; Pass4: the front faces blended, depth
-    /// written), drawn in that order: pass 2 after the opaque phase (`after_opaque`), and the sort key one metre a pass.
-    /// A child entity draws each (the caller).
+    /// where the depth is equal, no write; Pass3: the back faces blended, no write; Pass4: the front faces blended,
+    /// depth written), drawn in that order: pass 2 after the opaque phase (`after_opaque`), and the sort key one metre
+    /// a pass. A child entity draws each (the caller).
     pub(super) fn hair_passes(
         &mut self,
         core: &Handle<crate::render::material::character::DaoCharacter>,

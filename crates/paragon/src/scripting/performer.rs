@@ -22,11 +22,11 @@ pub(crate) mod weapons;
 
 pub(super) mod effects;
 
-/// A creature's clips by animation row, as its animation set finds them (`paragon_core::game::performing::ClipCache`, which holds the
-/// trees' order, `CCCreature::SetCombatTrees` 0x006A7F30): each row's clip is its graph node and seconds. The exe's other half
-/// of the call is the movement controller's combat-speed flag (`SetCombatSpeed`, the
-/// controller's +0xF9, `Performer::in_combat`). A row loaded for one order is not the other's; a row the figure was built
-/// with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
+/// A creature's clips by animation row, as its animation set finds them (`paragon_core::game::performing::ClipCache`,
+/// which holds the trees' order, `CCCreature::SetCombatTrees` 0x006A7F30): each row's clip is its graph node and
+/// seconds. The exe's other half of the call is the movement controller's combat-speed flag (`SetCombatSpeed`, the
+/// controller's +0xF9, `Performer::in_combat`). A row loaded for one order is not the other's; a row the figure was
+/// built with (its idle, walk, draw and swings, chosen by their trees when it was made) is the same in both.
 pub type ClipCache = paragon_core::game::performing::ClipCache<AnimationNodeIndex>;
 
 /// A creature's animations for its commands: its pause, and each animation it has a clip for
@@ -36,8 +36,8 @@ pub struct Performer {
     pub pause: AnimationNodeIndex,
     pub clips: ClipCache,
     /// The override tree of an effect's creator, loaded into this creature's trees while the effect shows
-    /// (`CCCreature::vfunction29` 0x006B9170 through `0x006B5B30`(1, name, 0)), and its clips by row: a row the tree has is
-    /// played from it, not from the creature's own trees (`load_row`).
+    /// (`CCCreature::vfunction29` 0x006B9170 through `0x006B5B30`(1, name, 0)), and its clips by row: a row the tree
+    /// has is played from it, not from the creature's own trees (`load_row`).
     borrowed: Option<String>,
     borrowed_clips: HashMap<i32, (AnimationNodeIndex, f32)>,
     /// Its walk cycle and the rate it plays at (its walking speed over the cycle's).
@@ -45,7 +45,8 @@ pub struct Performer {
     /// Its command as it is carried out: what the sub-actions keep between its updates (core's `Carrying`, which
     /// `paragon_core::game::carry_out::step_commands` runs).
     pub carrying: paragon_core::game::carry_out::Carrying,
-    /// Which hands' weapons the figure hangs drawn, (main, off): the combat block's bytes as `hang_weapons` last put them.
+    /// Which hands' weapons the figure hangs drawn, (main, off): the combat block's bytes as `hang_weapons` last put
+    /// them.
     pub(super) hung: (bool, bool),
     /// #34: its run cycle and the rate it plays at (its running speed over the cycle's), for a
     /// move that runs (the follow's always, a click's as the party's toggle says).
@@ -58,8 +59,8 @@ pub struct Performer {
     pub exploring: Option<Stance>,
     pub fighting: Option<Stance>,
     /// The stance the engine's last call of 0x006A7F30 asked for (its combat trees, the movement controller's +0xF9 and
-    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`), applied
-    /// by `stance` to the clip cache's combat trees (`ClipCache::set_combat_trees`, `in_combat()`).
+    /// Game_CbtSpeed on, or the exploring ones): set where the engine calls it (`stance`, `sheathing`, `move_weapons`),
+    /// applied by `stance` to the clip cache's combat trees (`ClipCache::set_combat_trees`, `in_combat()`).
     pub(super) stance_wanted: bool,
     /// Whether `stance_wanted` has been given its first value (the creature's load, 0x006BDC70 calling 0x006A7F30 with
     /// the combat state, or 0x006A8580(1, 0) with WeaponsDrawn).
@@ -72,16 +73,17 @@ pub struct Performer {
     /// The clip of its draw or sheathing under way: when it began, its row, and how many of the row's
     /// events have fired (`move_weapons`).
     pub(super) drawing: Option<(f32, i32, usize)>,
-    /// Its cast clips' events by row (`cast_events`: 7, 9, 10). Then whether it fights with two weapons (a DW style: each
-    /// hand's swing has its own rows).
+    /// Its cast clips' events by row (`cast_events`: 7, 9, 10). Then whether it fights with two weapons (a DW style:
+    /// each hand's swing has its own rows).
     pub cast_events: HashMap<i32, [Option<f32>; 3]>,
     pub dual_wield: bool,
     /// The override layer playing over what it does (a hit's flinch, anim_base 103): its node, when it
     /// began and its length (`additive_animations`).
     flinch: Option<(AnimationNodeIndex, f32, f32)>,
-    /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or override by
-    /// their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the additive layer, an
-    /// override clip at its share of the pose on the override layer, and any other as a ratio of the normal tree's.
+    /// The graph's layers (creature/anim.rs `Layers`), where it has them, and which of its clips are additive or
+    /// override by their own flags (core's `Sampling`, 0x008149D0): an additive clip is played with its weight on the
+    /// additive layer, an override clip at its share of the pose on the override layer, and any other as a ratio of the
+    /// normal tree's.
     pub layers: Option<crate::creature::anim::Layers>,
     pub kinds: crate::creature::anim::ClipKinds,
     /// The upper body's equip or unequip (anim_combat 108, 109) while the legs move: the same kind of layer.
@@ -89,13 +91,13 @@ pub struct Performer {
     /// A swing of its own missed at this target and reached its reaction event: the target's evade is asked
     /// (`evade`).
     pub(super) evade_for: Option<u32>,
-    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in for
-    /// a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
+    /// How it wields as its model was built (table 102's WeaponWield: 1 one weapon, 2 two, 3 two-handed): the stand-in
+    /// for a creature whose weapons the script world does not hold (spawned from a template, not equipped there).
     pub wield: i32,
     /// The pose of an effect it stands under (`performer::effects::effect_poses`).
     pub(super) pose: Option<Pose>,
-    /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given the
-    /// trees its held abilities ask for (`mode_trees::apply_mode_trees`, `ReapplyAnimationTrees` 0x0071C990).
+    /// Its trees' list built anew (a new figure, or one of another appearance: [`Self::refigure`]) and not yet given
+    /// the trees its held abilities ask for (`mode_trees::apply_mode_trees`, `ReapplyAnimationTrees` 0x0071C990).
     pub(super) trees_built: bool,
 }
 
@@ -150,13 +152,13 @@ impl Performer {
         }
     }
 
-    /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances and
-    /// their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
-    /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back to the pause) are dropped with it.
-    /// The new figure's appearance row is the controller's as `MovementController::SetAppearanceType` (0x00A63D10, from
-    /// `CCCreature::BuildModel` 0x006BDC70) keeps it: answers whether it differs from the last built (a shape taken), for
-    /// which the caller stops the controller hard ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a
-    /// cut's clothes) walks on.
+    /// A figure drawn again (the hero's shape changed, `level::redraw_hero`): the new figure's clips, cycles, stances
+    /// and their events taken, everything the creature is doing kept (its commands' state, its pose, its draw), which
+    /// names animations by row. The clips playing on the old graph (the flinch, the upper body's, a stop handing back
+    /// to the pause) are dropped with it. The new figure's appearance row is the controller's as
+    /// `MovementController::SetAppearanceType` (0x00A63D10, from `CCCreature::BuildModel` 0x006BDC70) keeps it: answers
+    /// whether it differs from the last built (a shape taken), for which the caller stops the controller hard
+    /// ([`stop_controller_hard`]); a figure of the same row (other weapons in hand, a cut's clothes) walks on.
     pub fn refigure(
         &mut self,
         figure: Performer,
@@ -207,8 +209,8 @@ impl Performer {
         };
     }
 
-    /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree), else
-    /// its own.
+    /// The clip of a row and its seconds: the one fetched from a tree lent to the creature (a deathblow's sync tree),
+    /// else its own.
     pub(super) fn clip(&self, row: i32) -> Option<(AnimationNodeIndex, f32)> {
         self.borrowed_clips.get(&row).or_else(|| self.clips.get(&row)).copied()
     }
@@ -263,15 +265,15 @@ pub(super) const BLEND: Duration = Duration::from_millis(400);
 
 /// A clip's TransitionTo when it is done (the animation set's Done handler, 0x00696C50): blend 3.0, 1/3 s. Seen in play
 /// (Eluvian's animation.played): Aim 249 -> Aim Loop 242, Fire 243 -> Withdraw 248 -> Pause 1, Cast Direct 246 -> Cast
-/// Direct end 290 -> Pause, the knockdown's 148 -> 151 -> 152 -> Pause, every one at 3.0 where the commands' own plays are
-/// at 2.5.
+/// Direct end 290 -> Pause, the knockdown's 148 -> 151 -> 152 -> Pause, every one at 3.0 where the commands' own plays
+/// are at 2.5.
 pub(super) const TRANSITION_BLEND: Duration = Duration::from_nanos(333_333_333);
 
-/// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C), for its
-/// cycles and the pause it goes back to. The controller sets it entering idle from the modes 2, 4, 8 and 0x10 (the byte table at
-/// 0x00A6B700, read in the exe: 0 at those, 1 at the others; 0x00A6B6C0), entering a start from 1, 4, 8 and 0x10 (the table at
-/// 0x00A6B750; 0x00A6B710), and entering motion from 1, 4 and 8 (`OnEnterMotionMode` 0x00A6A830: the compares at 0x00A6A865 to
-/// 0x00A6A872 and the float's store at 0x00A6A87A); a play
+/// The movement tree's blend (rate 4.0, 0.25 s: animmove, MovementAnimController's [+0x50] = the float at 0x00ADEF1C),
+/// for its cycles and the pause it goes back to. The controller sets it entering idle from the modes 2, 4, 8 and 0x10
+/// (the byte table at 0x00A6B700, read in the exe: 0 at those, 1 at the others; 0x00A6B6C0), entering a start from 1,
+/// 4, 8 and 0x10 (the table at 0x00A6B750; 0x00A6B710), and entering motion from 1, 4 and 8 (`OnEnterMotionMode`
+/// 0x00A6A830: the compares at 0x00A6A865 to 0x00A6A872 and the float's store at 0x00A6A87A); a play
 /// through the pause from the tree's own weights is not a mode change.
 pub(crate) const MOVE_BLEND: Duration = Duration::from_millis(250);
 
@@ -280,8 +282,8 @@ mod move_blend_tests {
     use super::*;
 
     /// `OnEnterIdleMode` (0x00A6B6C0, 0x00A6B6DD..0x00A6B6E3) stores 4.0 (0x00ADEF1C) as the blend (+0x50) before
-    /// `ClearTransition` (0x00A6A2D7 reads it) and `EnterIdle` fade the held clip and the tree over it: a quarter second,
-    /// the same rate the tree's node weights move at.
+    /// `ClearTransition` (0x00A6A2D7 reads it) and `EnterIdle` fade the held clip and the tree over it: a quarter
+    /// second, the same rate the tree's node weights move at.
     #[test]
     fn on_enter_idle_mode_0x00a6b6c0_blends_over_the_trees_rate() {
         let rate = paragon_core::ai::movement::WEIGHT_RATE;
@@ -294,8 +296,8 @@ mod run_tests {
     use super::*;
     use crate::scripting::performer::tests_support::figure_of_row;
 
-    /// `MovementController::SetAppearanceType` (0x00A63D10, 0x00A63D18): a figure built again of the same appearance row (other
-    /// weapons in hand, a cut's clothes) asks no hard stop; the walk goes on.
+    /// `MovementController::SetAppearanceType` (0x00A63D10, 0x00A63D18): a figure built again of the same appearance
+    /// row (other weapons in hand, a cut's clothes) asks no hard stop; the walk goes on.
     #[test]
     fn the_same_appearance_row_asks_no_stop() {
         let mut performer = figure_of_row(1);
@@ -322,8 +324,8 @@ mod run_tests {
         );
     }
 
-    /// 0x00A63D47: a new row loads the new appearance (`LoadAppearance` 0x00A6B2B0): the performer takes the new figure's walk,
-    /// run and pause.
+    /// 0x00A63D47: a new row loads the new appearance (`LoadAppearance` 0x00A6B2B0): the performer takes the new
+    /// figure's walk, run and pause.
     #[test]
     fn a_new_appearance_row_takes_the_new_figures_cycles() {
         let mut performer = figure_of_row(1);

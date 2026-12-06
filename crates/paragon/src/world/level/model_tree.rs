@@ -31,17 +31,18 @@ pub(super) struct Assembly {
     /// A head without a morph: a head part's mesh the setup wrote no colours on keeps its material's own
     /// `mml_vTintMaskColours` (`Loader::object_tint`), as no call of 0x006BFCD0 sets them on it.
     pub(super) morphless_head: bool,
-    /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from the
-    /// head's tint block 6: its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006; white where the
-    /// slot is empty; core's `apply_tattoo_tint_parameters`). `None` for a head without a morph.
+    /// The face's tattoo colours, `mml_vTattooParameters`' vectors 1 to 4 (ApplyTattooTintParameters 0x006AB170 from
+    /// the head's tint block 6: its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006;
+    /// white where the slot is empty; core's `apply_tattoo_tint_parameters`). `None` for a head without a morph.
     pub(super) tattoo_colours: Option<[[f32; 4]; 4]>,
     /// The facial hair colour by mesh node name in lower case (ApplyFacialHairColor 0x006A0FA0 at 0x006BDAF3 and
-    /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2, white where
-    /// the slot names no file; core's `apply_facial_hair_color`).
+    /// 0x006BDB7C: FaceM1's from the head's tint file of slot 10, HairM1's from slot 11, each file's tint vector 2,
+    /// white where the slot names no file; core's `apply_facial_hair_color`).
     pub(super) facial_hair: HashMap<String, Vec3>,
     /// The items' own tints by the model they colour, in lower case (character.rs).
     pub(super) item_tints: HashMap<String, [Vec4; 10]>,
-    /// The appearance slot an item's tint block is, by model, where it names one mesh (ApplyMaterialOverrides 0x00A5DEC0).
+    /// The appearance slot an item's tint block is, by model, where it names one mesh (ApplyMaterialOverrides
+    /// 0x00A5DEC0).
     pub(super) item_slots: HashMap<String, usize>,
     /// A weapon's heraldry texture, mml_tHeraldryMap on its materials (ApplyHeraldry 0x006A1290 -> 0x00A675D0).
     pub(super) heraldry: Option<String>,
@@ -50,10 +51,10 @@ pub(super) struct Assembly {
     /// `skin_tints` row's skin over it; core's `HeadPartsSetup::parts_skin`, the builder 0x006BFCD0, 0x007494D0 ->
     /// 0x007488F0; DAOLib dev/CHARACTERS.md). None for a model of another kind, and where neither row names a file.
     pub(super) skin: Option<[Vec4; 10]>,
-    /// The head morph's skin (its first tint), which takes the alpha slot of the chest's, gloves' and boots' nodes alone
-    /// ([`takes_morph_skin`]; 0x006B7400 -> 0x006AB2A0): the bare arms and hands. Given to every part, it painted a
-    /// one-model body drawn by LerpedTint (Ch1, whose Default_Black mask has alpha 1) and the weapons the skin's colour
-    /// whole: Duncan's armour white (#329).
+    /// The head morph's skin (its first tint), which takes the alpha slot of the chest's, gloves' and boots' nodes
+    /// alone ([`takes_morph_skin`]; 0x006B7400 -> 0x006AB2A0): the bare arms and hands. Given to every part, it painted
+    /// a one-model body drawn by LerpedTint (Ch1, whose Default_Black mask has alpha 1) and the weapons the skin's
+    /// colour whole: Duncan's armour white (#329).
     pub(super) morph_skin: Option<[Vec4; 10]>,
     /// The skeleton's nodes' rest places in the model, by name in lower case.
     pub(super) rest: HashMap<String, Mat4>,
@@ -250,8 +251,8 @@ pub(super) fn spawn_model_tree(
         let Some((mut handle, _, _)) = loader.chunk(&mesh_file, &mesh.chunk, false) else {
             continue;
         };
-        // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure is
-        // spawned anew, not unmorphed): its own parameters on the node's material instance (`apply_material_params`
+        // The morph put on the mesh node (`apply_morph`, ObjectNodeMesh::ApplyMorph 0x0055B540, in its mode 0: a figure
+        // is spawned anew, not unmorphed): its own parameters on the node's material instance (`apply_material_params`
         // 0x005696E0), and its places for the node where it has them, where they fit its chunk.
         let mut own = MorphNodeParameters::new();
         let takes_vertices = paragon_core::rendering::material_instance::apply_morph(
@@ -277,17 +278,18 @@ pub(super) fn spawn_model_tree(
             handle = loader.meshes.add(morphed);
         }
         // Char2.vsh (the Ch2 family, Character.mat's L2 and L3 semantics) skins by the first two of a vertex's four
-        // bones only, their weights over their own sum (char2.vsh.asm lines 47-60: `mad r0.xyz, v3.x, r2, r1` over v3.y's bone,
-        // then `rcp` of v3.x + v3.y); Char1.vsh takes all four.
+        // bones only, their weights over their own sum (char2.vsh.asm lines 47-60: `mad r0.xyz, v3.x, r2, r1` over
+        // v3.y's bone, then `rcp` of v3.x + v3.y); Char1.vsh takes all four.
         if mesh.bones_used.is_empty() {
             handle = loader.unskinned(&handle);
         }
         if !mesh.bones_used.is_empty() && loader.skins_two_bones(&mesh.material) {
             handle = loader.two_bone(&handle);
         }
-        // A skinned mesh's bounds by its bones as they are posed (DynamicSkinnedMeshBounds, below), not its rest's: with
-        // the rest's, a figure lying down (a corpse, the hero abed in a cut) lost its head to the frustum's culling, the
-        // head's box standing 1.6 m over the creature's place while the clip had laid it on the floor (#224).
+        // A skinned mesh's bounds by its bones as they are posed (DynamicSkinnedMeshBounds, below), not its rest's:
+        // with the rest's, a figure lying down (a corpse, the hero abed in a cut) lost its head to the frustum's
+        // culling, the head's box standing 1.6 m over the creature's place while the clip had laid it on the floor
+        // (#224).
         if !mesh.bones_used.is_empty()
             && loader
                 .meshes
@@ -445,8 +447,8 @@ pub(super) fn spawn_model_tree(
             }
             _ => Vec::new(),
         };
-        // The families that read the gore map by the model-space places (`creature/gore.rs`): the body's, not the hair's, eyes'
-        // or face's (a face reads it by the UV alone).
+        // The families that read the gore map by the model-space places (`creature/gore.rs`): the body's, not the
+        // hair's, eyes' or face's (a face reads it by the UV alone).
         if let Vanilla::Character(h) = &materials.vanilla
             && loader
                 .characters
@@ -610,11 +612,12 @@ pub(super) fn lod_masks(
         .collect()
 }
 
-/// What `CAppearance::SetupHeadParts` (0x006BFCD0, core's `setup_head_parts`) sets on the material instance `own` of the
-/// mesh node `node`: the tint mask of a call that names the node (`AnimBase::SetTintMask` 0x00A5D210, `mml_tTintMask`) and
-/// the colours of each call whose name stands for it (core's `tint_mask_colour_nodes`, 0x00A5D070; `mml_vTintMaskColours`
-/// whole, `AnimBase::SetTintMaskColors` 0x00A604A0), a later call's over an earlier's. `has_node` is whether the model has a
-/// node of that name. The answer is the mask set, if any, and whether colours were.
+/// What `CAppearance::SetupHeadParts` (0x006BFCD0, core's `setup_head_parts`) sets on the material instance `own` of
+/// the mesh node `node`: the tint mask of a call that names the node (`AnimBase::SetTintMask` 0x00A5D210,
+/// `mml_tTintMask`) and the colours of each call whose name stands for it (core's `tint_mask_colour_nodes`, 0x00A5D070;
+/// `mml_vTintMaskColours` whole, `AnimBase::SetTintMaskColors` 0x00A604A0), a later call's over an earlier's.
+/// `has_node` is whether the model has a node of that name. The answer is the mask set, if any, and whether colours
+/// were.
 fn setup_head_parts_on_node(
     setup: &paragon_core::animation::character::HeadPartsSetup,
     node: &str,
@@ -660,13 +663,14 @@ fn is_head_part_node(node: &str, has_node: impl Fn(&str) -> bool) -> bool {
     })
 }
 
-/// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an item
-/// that names its block so; an item with none (a weapon's tint) is the whole part's.
+/// Whether an item's tint block tints the mesh node `node`: a block names one mesh. `slot` is the appearance slot of an
+/// item that names its block so; an item with none (a weapon's tint) is the whole part's.
 fn tint_block_names(slot: Option<usize>, nodes: &[daolib_sys::Node], node: &str) -> bool {
     let Some(slot) = slot else { return true };
     let has = |n: &str| nodes.iter().any(|x| x.name.eq_ignore_ascii_case(n));
-    // ApplyMaterialOverrides 0x00A5DEC0 looks the block's name up among the part's nodes (`<chest>` is the first of ArmorM1,
-    // RobeM1 and ClothesM1 the model has, the loop 0x00A5DF39..0x00A5DF5E) and tints that node alone, none where it finds none.
+    // ApplyMaterialOverrides 0x00A5DEC0 looks the block's name up among the part's nodes (`<chest>` is the first of
+    // ArmorM1, RobeM1 and ClothesM1 the model has, the loop 0x00A5DF39..0x00A5DF5E) and tints that node alone, none
+    // where it finds none.
     let named = paragon_core::animation::character::tinted_node(slot, has); // 0x00A5DEC0
     named.is_some_and(|n| n.eq_ignore_ascii_case(node))
 }

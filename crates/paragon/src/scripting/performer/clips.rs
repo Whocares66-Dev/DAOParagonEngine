@@ -22,7 +22,8 @@ pub(in crate::scripting) const TABLE_APPEARANCE_ROWS: i32 = 2;
 /// one in the template is; Paragon once loaded the template's pattern's clips with the creature and
 /// so played none of the other.
 ///
-/// Exclusive, at the creature's turn in the world pass: the rows are read from core's world, then loaded on the figures.
+/// Exclusive, at the creature's turn in the world pass: the rows are read from core's world, then loaded on the
+/// figures.
 pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemState<FetchFigures>) {
     let Some(install) = crate::world::level::Install::of(world) else {
         return;
@@ -42,12 +43,12 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
         .and_then(|e| world.get::<Draws>(e))
         .and_then(|d| world.get::<paragon_core::game::commands::queue::Orders>(d.0));
     let rules = rules::rules(world);
-    // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject` 0x007A6EA0),
-    // whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its entity found by
-    // its id.
+    // An interaction's creature partner plays its clip of the other side in the actor's step (`InteractWithObject`
+    // 0x007A6EA0), whether or not it has a command of its own: this step, the actor's, readies the partner's rows, its
+    // entity found by its id.
     let partner = paragon_core::game::commands::interact::partner_rows(rules, pass_id, &data); // CALL 0x007A7206
-    // The rows the turn's command asks for: an interaction's clips, or a PlayAnimation's and an ability's first rows, each
-    // with the chain after it.
+    // The rows the turn's command asks for: an interaction's clips, or a PlayAnimation's and an ability's first rows,
+    // each with the chain after it.
     let wanted = turn_orders.and_then(|o| {
         if o.sub_actions.plays_animation() {
             return None;
@@ -103,8 +104,8 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
     };
     match wanted {
         Wanted::Interact(rows) => {
-            // An interaction's clips: its table's cells for this creature's side (sub-action 53, 0x007A4BC0), each made as
-            // the row is, with no chain after it.
+            // An interaction's clips: its table's cells for this creature's side (sub-action 53, 0x007A4BC0), each made
+            // as the row is, with no chain after it.
             for row in rows {
                 if !performer.clips.contains_key(&row) {
                     load_row(
@@ -121,8 +122,9 @@ pub(in crate::scripting) fn fetch_clips(world: &mut World, figures: &mut SystemS
             }
         }
         Wanted::Starts(starts) => {
-            // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among them,
-            // which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and Assault).
+            // A PlayAnimation's row; an ability's conjure and cast rows (its CastAnim, the talents' `sw_tal_*` among
+            // them, which the creature's load does not preload: #304's hurlocks stood still through Shield Bash and
+            // Assault).
             for mut row in starts {
                 // The chain of rows, a loop's exit and a one-shot's next, as far as the exe's sub-action goes (two).
                 for _ in 0..3 {
@@ -173,12 +175,13 @@ pub(in crate::scripting) struct FetchFigures<'w, 's> {
 }
 
 /// The file a row's clip is read from, and whether it is the effect creator's override tree's: the creator's tree is
-/// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's tree list:
-/// `AnimBase::MoveTreeToPosition` 0x00A60810 called at 0x006B5CB4; the humanoid's own trees have no clip for the monster's grab
-/// rows, which the override tree holds), then the creature's own trees in the list's order (`HasAnimation` 0x00694E70 and
-/// `AnimBase::GetNodeById` 0x00A5E390 take the first tree from index 0 that has the row, as `own_cast_clip`'s).
-/// `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event of this id in whole
-/// milliseconds, none where the clip has none or no events file (`paragon_core::animation::event_time_ms`).
+/// searched first (the tree is loaded with `ApplyAnimationTree` kind 1, which moves it to position 0 of the creature's
+/// tree list: `AnimBase::MoveTreeToPosition` 0x00A60810 called at 0x006B5CB4; the humanoid's own trees have no clip for
+/// the monster's grab rows, which the override tree holds), then the creature's own trees in the list's order
+/// (`HasAnimation` 0x00694E70 and `AnimBase::GetNodeById` 0x00A5E390 take the first tree from index 0 that has the row,
+/// as `own_cast_clip`'s). `AnimBase::ClipEventsEntry::GetEventTimeMs` (0x00A38780) of the clip `file`: the first event
+/// of this id in whole milliseconds, none where the clip has none or no events file
+/// (`paragon_core::animation::event_time_ms`).
 pub(crate) fn clip_event_ms(install: &daolib_sys::Index, file: &str, id: u32) -> Option<i32> {
     let stem = file.strip_suffix(".ani").unwrap_or(file);
     let events = install
@@ -204,9 +207,9 @@ pub(crate) fn row_file(
     tree_file(install, tree, performer.clips.trees(), row).map(|file| (file, Tree::Own))
 }
 
-/// The file a row's clip is read from in a list of trees: the first tree of the list that has the row (the animation set's
-/// search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where the creature's
-/// trees lack the row (`CCObject::Play` 0x0069B3D0).
+/// The file a row's clip is read from in a list of trees: the first tree of the list that has the row (the animation
+/// set's search, 0x00A5E390 over each tree from index 0), else core's lookup, which takes the row's `Replacement` where
+/// the creature's trees lack the row (`CCObject::Play` 0x0069B3D0).
 pub(crate) fn tree_file(
     install: &daolib_sys::Index,
     tree: &crate::world::level::ClipTree,
@@ -216,8 +219,8 @@ pub(crate) fn tree_file(
     tree_clip(install, trees, row).or_else(|| install.anim_clip(tree.appearance, tree.gender, row))
 }
 
-/// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation` 0x00694E70, the
-/// test over each tree from index 0).
+/// The file of a row's clip in the first tree of the list that has the row, with no Replacement (`HasAnimation`
+/// 0x00694E70, the test over each tree from index 0).
 pub(crate) fn tree_clip(
     install: &daolib_sys::Index,
     trees: &paragon_core::animation::trees::TreeSet,

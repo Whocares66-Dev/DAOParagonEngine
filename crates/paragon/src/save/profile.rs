@@ -1,24 +1,24 @@
-//! Paragon's own profile: the achievements and their counts the player has (the original's `Settings\Profile.dap`, which
-//! Paragon reads and never writes).
+//! Paragon's own profile: the achievements and their counts the player has (the original's `Settings\Profile.dap`,
+//! which Paragon reads and never writes).
 //!
-//! The engine writes the profile at its start, its end, a login and a logout, and at the last step of every save (the loading
-//! mode's state 0xB, `GameModeLoading::Worker` 0x006C6520 → `OnlineFeatures::LoadOrCreateProfile` 0x0048A030, which also
-//! carries the achievement records' New flag, count and date and, in a blob, the awards the online service holds). Paragon
-//! does the same at the same points (a save's last step, and the end), but into a file of its own beside its saves
-//! (`Profile.json`, [`profile_file`]): the player's original profile is never written, and the blob's encoding (the online
-//! SDK's offline awards, DAOLib dev/SAVES.md "Achievements and the profile") is not Paragon's to produce. A start reads the
-//! original first (`scripting::seed_achievements`) and then this file, which has everything the original gave and what play
-//! added since, so it replaces what the original gave. The New flag and the date are not kept: only the community
-//! achievements panel reads them (`GUIAchievementInfo::Init` 0x00622A00, the online services the ledger leaves out), nor is
-//! the account name (`default`).
+//! The engine writes the profile at its start, its end, a login and a logout, and at the last step of every save (the
+//! loading mode's state 0xB, `GameModeLoading::Worker` 0x006C6520 → `OnlineFeatures::LoadOrCreateProfile` 0x0048A030,
+//! which also carries the achievement records' New flag, count and date and, in a blob, the awards the online service
+//! holds). Paragon does the same at the same points (a save's last step, and the end), but into a file of its own
+//! beside its saves (`Profile.json`, [`profile_file`]): the player's original profile is never written, and the blob's
+//! encoding (the online SDK's offline awards, DAOLib dev/SAVES.md "Achievements and the profile") is not Paragon's to
+//! produce. A start reads the original first (`scripting::seed_achievements`) and then this file, which has everything
+//! the original gave and what play added since, so it replaces what the original gave. The New flag and the date are
+//! not kept: only the community achievements panel reads them (`GUIAchievementInfo::Init` 0x00622A00, the online
+//! services the ledger leaves out), nor is the account name (`default`).
 
 use bevy::prelude::*;
 use paragon_core::gui::Interface;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// The achievements the player has, as the script world's sets hold them (core's `Interface`), sorted so the file is the same
-/// for the same state.
+/// The achievements the player has, as the script world's sets hold them (core's `Interface`), sorted so the file is
+/// the same for the same state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct OwnProfile {
     /// The names unlocked (the Achievements table's `AchievementID`; `UnlockAchievement`, `HasAchievement`).
@@ -39,8 +39,9 @@ impl OwnProfile {
         Self { names, ids, counts }
     }
 
-    /// Gives the script world what the profile holds: the sets are the profile's, not added to it, so an achievement the
-    /// original's profile gave and this one does not have is not kept (this file was written from a world that began with them).
+    /// Gives the script world what the profile holds: the sets are the profile's, not added to it, so an achievement
+    /// the original's profile gave and this one does not have is not kept (this file was written from a world that
+    /// began with them).
     pub fn apply(&self, ui: &mut Interface) {
         ui.set_achievements(&self.names, &self.ids, &self.counts);
     }
@@ -108,8 +109,8 @@ mod tests {
         dir
     }
 
-    /// What the player earned comes back on the next start (0x0048A030 writes, 0x00481D30 reads), and what the file does not
-    /// hold replaces what the original's profile gave rather than joining it.
+    /// What the player earned comes back on the next start (0x0048A030 writes, 0x00481D30 reads), and what the file
+    /// does not hold replaces what the original's profile gave rather than joining it.
     #[test]
     fn achievements_earned_are_back_after_a_restart() {
         let dir = temp("round");
@@ -135,8 +136,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The profile holds the whole state (0x0048A663 SaveProfile on the root): every name, every id and every count, and the
-    /// same state makes the same file whatever order it was earned in.
+    /// The profile holds the whole state (0x0048A663 SaveProfile on the root): every name, every id and every count,
+    /// and the same state makes the same file whatever order it was earned in.
     #[test]
     fn the_profile_holds_the_whole_state_in_one_order() {
         let dir = temp("whole");
@@ -165,7 +166,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// No profile yet: one is made holding the state (0x0048A0F2 the open fails, 0x0048A4A4 CREATE_ALWAYS), folders and all.
+    /// No profile yet: one is made holding the state (0x0048A0F2 the open fails, 0x0048A4A4 CREATE_ALWAYS), folders and
+    /// all.
     #[test]
     fn a_missing_profile_is_created() {
         let dir = temp("create");
@@ -179,8 +181,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A profile there is replaced by the state, not joined with it (0x0048A551: the root rewritten, the whole file written
-    /// at 0x0048A709): what the state no longer has is gone from the file.
+    /// A profile there is replaced by the state, not joined with it (0x0048A551: the root rewritten, the whole file
+    /// written at 0x0048A709): what the state no longer has is gone from the file.
     #[test]
     fn an_existing_profile_is_replaced_not_merged() {
         let dir = temp("replace");
@@ -201,8 +203,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A missing or unreadable file is no profile (the original's seeds the world), and never an error that stops a start;
-    /// a file with fewer keys (an older Paragon's) reads with the rest empty.
+    /// A missing or unreadable file is no profile (the original's seeds the world), and never an error that stops a
+    /// start; a file with fewer keys (an older Paragon's) reads with the rest empty.
     #[test]
     fn a_missing_or_damaged_profile_is_none_and_a_short_one_reads() {
         let dir = temp("damaged");

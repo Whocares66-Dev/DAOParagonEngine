@@ -15,8 +15,9 @@ use paragon_formats::template::Template;
 #[derive(Clone, Debug)]
 pub struct Placed {
     pub template: String,
-    /// Its Importance (a creature's: 1 is one the harder difficulties add, `paragon_core::world::area_index::CreatureSelection`); none for an
-    /// object restored from a save without one, and for the other kinds.
+    /// Its Importance (a creature's: 1 is one the harder difficulties add,
+    /// `paragon_core::world::area_index::CreatureSelection`); none for an object restored from a save without one, and
+    /// for the other kinds.
     pub importance: Option<i32>,
     /// Its own tag (the template's name where it has none).
     pub tag: String,
@@ -39,8 +40,9 @@ pub struct Placed {
     pub rooms: (i32, i32),
     /// A waypoint's map note as the area places it (HasMapNote and the rest); none for the others.
     pub map_note: Option<daolib_sys::MapNote>,
-    /// A creature's or placeable's own fields which the engine takes over its template's (a creature's by `instance_state`,
-    /// a placeable's by its class's reader over paragon-data's `InstanceFields`; #275); all none for the other kinds and for one restored from a save (whose values are the save's).
+    /// A creature's or placeable's own fields which the engine takes over its template's (a creature's by
+    /// `instance_state`, a placeable's by its class's reader over paragon-data's `InstanceFields`; #275); all none for
+    /// the other kinds and for one restored from a save (whose values are the save's).
     pub fields: daolib_sys::InstanceFields,
     /// Its reaction override, last hostile actor and event listeners (`World::read_instance_reactions`); empty for an
     /// object restored from a save.
@@ -91,8 +93,8 @@ impl Placed {
         instance_state_of(&self.fields, kind)
     }
 
-    /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed byte
-    /// set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
+    /// Its own VarTable set over a template's variables: ints, floats, strings and resources, each with its changed
+    /// byte set as the instance's field reader stores them (`ScriptVariableTable::ReadFromGff3` 0x00704240).
     pub fn set_vars(&self, locals: &mut paragon_core::world::state::script_variables::Locals) {
         use paragon_core::world::area::INSTANCE_VARS_CHANGED;
         paragon_core::world::area::set_vars(locals, &self.vars, &self.floats, &self.texts, INSTANCE_VARS_CHANGED);
@@ -128,12 +130,14 @@ pub struct Area {
     pub saved_id: Option<u32>,
     /// What the save tree kept of the area object itself: its variables and effects.
     pub saved_state: Option<(Vec<daolib_sys::save::Var>, Vec<daolib_sys::save::SavedEffect>)>,
-    /// The rooms the save tree's struct says the party had seen (SavegameAreaRoomsViewed), for the area object as it is made.
+    /// The rooms the save tree's struct says the party had seen (SavegameAreaRoomsViewed), for the area object as it is
+    /// made.
     pub saved_rooms_seen: Vec<i32>,
     /// The areas of effect the save tree kept (savegame.rs `restore_aoe`).
     pub saved_aoes: Vec<daolib_sys::save::SavedAoe>,
-    /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's `CreatureSelection`): what
-    /// the save writes as `AreaMinImportance` (`CCArea::WriteToSave` 0x00683C80, 0x00684092). None before they are.
+    /// The area's minimum creature importance (`CCArea` +0x23C) once its creatures are chosen (core's
+    /// `CreatureSelection`): what the save writes as `AreaMinImportance` (`CCArea::WriteToSave` 0x00683C80,
+    /// 0x00684092). None before they are.
     pub min_importance: Option<i32>,
     /// Its `Name` LocString's strref (the member at +0x158 of `CCArea`, DAOLib dev/GUI.md): what GetName answers.
     pub name_strref: Option<u32>,
@@ -146,11 +150,13 @@ pub struct Area {
 pub struct Trigger {
     pub placed: Placed,
     pub kind: i32,
-    /// Its class (16112, `CCTrigger::Create` 0x0067A690): 0 to 5, as a save keeps it; the .are's by its kind (`trigger_type_of`).
+    /// Its class (16112, `CCTrigger::Create` 0x0067A690): 0 to 5, as a save keeps it; the .are's by its kind
+    /// (`trigger_type_of`).
     pub class: i32,
     pub script: String,
     pub outline: Vec<Vec2>,
-    /// Its points as the file and a save keep them: x, y and z of each, less its place (the .are's Geometry, a save's 16101).
+    /// Its points as the file and a save keep them: x, y and z of each, less its place (the .are's Geometry, a save's
+    /// 16101).
     pub geometry: Vec<[f32; 3]>,
     /// A reverb or sounds region's preset (kinds 3 and 4), a sounds region's sounds (kind 4) and a
     /// music region's states (kind 5; the kinds core's Area.h calls 3, 4 and 5).
@@ -161,22 +167,22 @@ pub struct Trigger {
     pub saved_music: Option<daolib_sys::save::SavedMusic>,
 }
 
-/// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their loads
-/// made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id. Nothing changes
-/// them after the load. The audio of the regions and the sound objects' fields are the audio host's for the area shown and
-/// the area's load's for the others, the sound objects' ids and Active flags their objects' in the script world (capture.rs
-/// `AudioNow`). `areas` are the area objects they are of.
+/// What the areas of the list in memory place that their triggers' objects in the script world do not hold, as their
+/// loads made it, for a save to keep (capture.rs `area_of`): each trigger's class and points, by the trigger's id.
+/// Nothing changes them after the load. The audio of the regions and the sound objects' fields are the audio host's for
+/// the area shown and the area's load's for the others, the sound objects' ids and Active flags their objects' in the
+/// script world (capture.rs `AudioNow`). `areas` are the area objects they are of.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct Fixtures {
     pub areas: std::collections::HashSet<u32>,
     pub triggers: std::collections::HashMap<u32, TriggerShape>,
 }
 
-/// The areas of the list in memory (`CSAreaList`, module +0x2CC), by area object: each as its load read it (its file, with
-/// what the save tree kept laid over) and the outlines of its script triggers by their objects (the rooms seen in it are the
-/// area's own, core's `World::rooms_ever_seen`). Every area of the list is built at the list's load (`CSAreaList::LoadAreas` 0x006FABB0) and kept until
-/// the list is dropped (`CSAreaList::~CSAreaList` 0x006FBEE0), so an area entered again within the list is shown from its
-/// objects as they are, not built again.
+/// The areas of the list in memory (`CSAreaList`, module +0x2CC), by area object: each as its load read it (its file,
+/// with what the save tree kept laid over) and the outlines of its script triggers by their objects (the rooms seen in
+/// it are the area's own, core's `World::rooms_ever_seen`). Every area of the list is built at the list's load
+/// (`CSAreaList::LoadAreas` 0x006FABB0) and kept until the list is dropped (`CSAreaList::~CSAreaList` 0x006FBEE0), so
+/// an area entered again within the list is shown from its objects as they are, not built again.
 #[derive(Resource, Default)]
 pub struct KeptAreas(pub std::collections::HashMap<u32, KeptArea>);
 
@@ -233,10 +239,10 @@ impl From<&daolib_sys::AreaObject> for Placed {
     }
 }
 
-/// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag read
-/// to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's ReadFields at 0x006C0745, a placeable's at
-/// 0x007503C9), so an instance with none keeps the tag its template's load gave. A
-/// template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
+/// An instance as the area places it, its tag over the template's: `CCObject::ReadFields` (0x0069AAD0) assigns the Tag
+/// read to +0xB8 only where it is not empty (`JZ` at 0x0069AD0B skips the assignment; called from a creature's
+/// ReadFields at 0x006C0745, a placeable's at 0x007503C9), so an instance with none keeps the tag its template's load
+/// gave. A template without a Tag is left to [`paragon_core::world::area::names`] (the resref).
 fn placed_over_template(install: &Index, o: &daolib_sys::AreaObject, extension: &str) -> Placed {
     let mut placed = Placed::from(o);
     if o.tag.is_empty() && !o.template.is_empty() {
@@ -407,8 +413,8 @@ mod tests {
         );
     }
 
-    /// An area's own VarTable reaches Paragon whole (#158): the camp says it is a camp and that its party picker is enabled, which
-    /// sp_module_ppicker_closed and world_maps_h read; the tower's AREA_ID is among its variables too.
+    /// An area's own VarTable reaches Paragon whole (#158): the camp says it is a camp and that its party picker is
+    /// enabled, which sp_module_ppicker_closed and world_maps_h read; the tower's AREA_ID is among its variables too.
     #[test]
     fn an_areas_own_variables_are_read() {
         let Some(install) = crate::test_support::install() else {
@@ -453,9 +459,9 @@ mod tests {
         );
     }
 
-    /// An instance's field replaces its template's, and one it lacks leaves the template's: the instance's fields by name
-    /// ([`paragon_data::fields::InstanceFields`]) read by the placeable's class (0x00750370 reads each with the current value
-    /// as its default, 0x00A37050; #275).
+    /// An instance's field replaces its template's, and one it lacks leaves the template's: the instance's fields by
+    /// name ([`paragon_data::fields::InstanceFields`]) read by the placeable's class (0x00750370 reads each with the
+    /// current value as its default, 0x00A37050; #275).
     #[test]
     fn an_instances_fields_over_its_templates() {
         use paragon_core::world::state::object::ObjectType;
@@ -520,8 +526,8 @@ mod tests {
     }
 
     /// The Circle tower's second floor's Metal Door is locked past picking in the .are (PickLock 10000) and 1 in its
-    /// .utp; Redcliffe's Harrith cannot be selected (IsSelectable 0, 1 in his template) and Hannah's TreasureCategory is 1
-    /// (13 in hers) (#275).
+    /// .utp; Redcliffe's Harrith cannot be selected (IsSelectable 0, 1 in his template) and Hannah's TreasureCategory
+    /// is 1 (13 in hers) (#275).
     #[test]
     fn the_areas_own_fields_over_the_templates() {
         let Some(install) = crate::test_support::install() else {

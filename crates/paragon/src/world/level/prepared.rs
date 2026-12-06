@@ -34,8 +34,8 @@ struct PreparedCreature {
 }
 
 /// What `spawn_creature` reads and builds for a creature (`file` its template or model, `look` its looks): its parts as
-/// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files and
-/// chunks. The levels of detail are made whether or not the drawing takes them (`lod_drawable` asks the materials).
+/// it assembles them, and the models it spawns (each part, its levels of detail and its weapons) with their mesh files
+/// and chunks. The levels of detail are made whether or not the drawing takes them (`lod_drawable` asks the materials).
 fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>) -> PreparedCreature {
     let _phase = daolib_sys::profile::phase("prepare creature");
     let parts = match look {
@@ -104,8 +104,8 @@ fn prepare_creature(install: &Index, file: &str, look: Option<&daolib_sys::Look>
 }
 
 impl Loader<'_> {
-    /// The creatures about to be drawn (each its template or model and its looks, as `spawn_creature` is given them) made
-    /// ready on the pool, one piece of work a creature not asked for already.
+    /// The creatures about to be drawn (each its template or model and its looks, as `spawn_creature` is given them)
+    /// made ready on the pool, one piece of work a creature not asked for already.
     pub(super) fn prepare_creatures(
         &mut self,
         creatures: impl IntoIterator<Item = (String, Option<daolib_sys::Look>)>,

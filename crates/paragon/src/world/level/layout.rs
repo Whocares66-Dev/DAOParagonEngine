@@ -22,8 +22,8 @@ use std::time::Instant;
 
 /// Which nodes of a placed room model, one bool a node in list order, are told its `EnvModelInstanceID` as their
 /// texture variant. `ApplyLightmapsOrTextureVariant` (0x00573380) gives the id to the model's new object only when the
-/// model has no atlas records and the id is not empty (0x005733A6); the object, whose variant is empty until then, tells
-/// its mesh nodes (`Object::SetTextureVariant` 0x005459E0, `set_texture_variant`).
+/// model has no atlas records and the id is not empty (0x005733A6); the object, whose variant is empty until then,
+/// tells its mesh nodes (`Object::SetTextureVariant` 0x005459E0, `set_texture_variant`).
 pub(super) fn variant_told(placed: &daolib_sys::Placed, nodes: &[daolib_sys::Node]) -> Vec<bool> {
     let mut told = vec![false; nodes.len()];
     if placed.parts.is_empty() && !placed.instance_id.is_empty() {
@@ -299,11 +299,11 @@ pub fn spawn_level(
         && shadow_rooms.values().any(|s| s.enabled)
         && std::env::var_os("PARAGON_NO_SUN_SHADOWS").is_none()
     {
-        // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts them
-        // starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at 0x00464CF8..0x00464D00 and
-        // handed out by `GetShadowDirection` 0x00462290; `ShadowMaps::Update` 0x00453900 falls back to (0, 0, -1) too, 0x004539A7).
-        // The maps' own gates are that Update's: a camera (0x0045392D) and bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935,
-        // 0x0045393D; the options' `Quality`, shadow.rs).
+        // A room level has no sun, and its shadows follow a room's dynamic shadow (`steer_sun`): the sun that casts
+        // them starts straight down (LightManagerDefault's +0xC0..+0xC8, written -UnitZ by its constructor at
+        // 0x00464CF8..0x00464D00 and handed out by `GetShadowDirection` 0x00462290; `ShadowMaps::Update` 0x00453900
+        // falls back to (0, 0, -1) too, 0x004539A7). The maps' own gates are that Update's: a camera (0x0045392D) and
+        // bits 1 and 2 of the flags at 0x00C1E7E4 (0x00453935, 0x0045393D; the options' `Quality`, shadow.rs).
         commands.spawn((crate::render::shadow::vanilla_sun(Vec3::NEG_Z), ChildOf(world)));
     }
     let (mut placed_count, mut drawn, mut ported) = (0usize, 0usize, 0usize);
@@ -364,9 +364,10 @@ pub fn spawn_level(
                     ChildOf(room_entity),
                 ))
                 .id();
-            // For a scale other than 1 the game's world bounding sphere (core's `get_world_bounding_sphere`, 0x00545540)
-            // takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale again, so its centre
-            // is scaled twice and its radius once (an exe fault, read only by culling); Bevy's culling is its own.
+            // For a scale other than 1 the game's world bounding sphere (core's `get_world_bounding_sphere`,
+            // 0x00545540) takes the stored box, already scaled by SetUniformScale (0x00545330), through the scale
+            // again, so its centre is scaled twice and its radius once (an exe fault, read only by culling); Bevy's
+            // culling is its own.
             let placed_matrix = room_matrix
                 * Mat4::from_scale_rotation_translation(
                     Vec3::splat(placed.scale),
@@ -474,8 +475,8 @@ pub fn spawn_level(
                     let centre = matrix.transform_point3((low + high) * 0.5);
                     let radius = (high - low).length() * 0.5;
                     // The lamps and the probe in the chunk's room: a room's mesh is of the room whose .rml placed it
-                    // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room, 0x005D2A24:
-                    // `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
+                    // (`CRoom::TakeInObjects` 0x005D2970 gives each model object of its placements the room,
+                    // 0x005D2A24: `Object::SetRoom`, whose nodes keep the room's id), as its layout's lamps are.
                     let LevelChoice { lamps, probe, ambient } = scene.level_choice(LevelBody {
                         centre,
                         radius,
@@ -485,15 +486,15 @@ pub fn spawn_level(
                     });
                     let lighting = ObjectLighting {
                         lamps,
-                        // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What a draw
-                        // takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node of the prop
-                        // class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4] is 0 for a model
-                        // with no prop.mat mesh whatever its shaders (Prop1 and PropAlpha1 of a room's own lamp under
-                        // DistortionMaskDiffuse.mat included: its class is Distortion_Diffuse). Seen in play: the hut's
-                        // hanging lamp's bowl (PropAlpha1, prp_icicle) matches the game's to 3 of 255 with no ambient, and
-                        // was neutral grey and twice as bright with the room's (#260). The group is the level's whole
-                        // ambient list scored by `ObjectNodeAmbientLight::Score` (0x0053D040: no room, distance or size
-                        // test), capacity 1 (`ApplyQuality`, 0x00462210): the scene's choice.
+                        // A room model's mesh is a level draw: ChooseForLevel (0x00464310, DAOLib dev/EFFECTS.md "What
+                        // a draw takes") fills the ambient group only for an owner flagged 0x10000, which a mesh node
+                        // of the prop class gives its Object (0x0055A050: `Loader::owner_prop`), so g_vLightParams[4]
+                        // is 0 for a model with no prop.mat mesh whatever its shaders (Prop1 and PropAlpha1 of a room's
+                        // own lamp under DistortionMaskDiffuse.mat included: its class is Distortion_Diffuse). Seen in
+                        // play: the hut's hanging lamp's bowl (PropAlpha1, prp_icicle) matches the game's to 3 of 255
+                        // with no ambient, and was neutral grey and twice as bright with the room's (#260). The group
+                        // is the level's whole ambient list scored by `ObjectNodeAmbientLight::Score` (0x0053D040: no
+                        // room, distance or size test), capacity 1 (`ApplyQuality`, 0x00462210): the scene's choice.
                         ambient: if owner_prop {
                             override_ambient.unwrap_or(ambient)
                         } else {
@@ -514,11 +515,12 @@ pub fn spawn_level(
                     if matches!(materials.vanilla, Vanilla::Static(_)) {
                         ported += 1;
                     }
-                    // A distortion material's second pass is a second draw of the mesh. dadefaultsub.sub.xml (subqueuefiles.erf)
-                    // orders them: "Distortion_Diffuse" draws class distortion_diffuse `render pass 1` (the mask) after
-                    // staticgeomend and before the distortion composite, and TransparentGeometry draws its `render pass 0`
-                    // (the blended surface) after it, so the surface lies over the distorted frame: the distortion child
-                    // here (the transmissive phase) comes before the blended surface (the transparent phase), as the game's.
+                    // A distortion material's second pass is a second draw of the mesh. dadefaultsub.sub.xml
+                    // (subqueuefiles.erf) orders them: "Distortion_Diffuse" draws class distortion_diffuse `render pass
+                    // 1` (the mask) after staticgeomend and before the distortion composite, and TransparentGeometry
+                    // draws its `render pass 0` (the blended surface) after it, so the surface lies over the distorted
+                    // frame: the distortion child here (the transmissive phase) comes before the blended surface (the
+                    // transparent phase), as the game's.
                     let distortion = loader.distortion_over(&mesh.material);
                     if spawned {
                         entity.insert((Mesh3d(handle.clone()), materials));

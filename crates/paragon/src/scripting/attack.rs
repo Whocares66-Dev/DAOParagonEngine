@@ -1,12 +1,13 @@
 //! The attack command's host (DAOLib dev/COMBAT.md, "The attack command"). The command's rule is core's
-//! (`paragon_core::game::swing::carry_out`: the steps of the approach, the preparation, the turn and the blow, run by the
-//! creature's command step); what it asks of the attacker's body and of the scene is answered here, over the carriers'
-//! shared host (abilities.rs's `Host`), built by the command step's host (commands.rs, `CommandHost::attacking`): the swing's clip picked from table 104 and played, the root motions a lunge and a side turn
-//! attack ask for, the arrow heard as it leaves. A shot's arrow is its own world object from its load (core's
+//! (`paragon_core::game::swing::carry_out`: the steps of the approach, the preparation, the turn and the blow, run by
+//! the creature's command step); what it asks of the attacker's body and of the scene is answered here, over the
+//! carriers' shared host (abilities.rs's `Host`), built by the command step's host (commands.rs,
+//! `CommandHost::attacking`): the swing's clip picked from table 104 and played, the root motions a lunge and a side
+//! turn attack ask for, the arrow heard as it leaves. A shot's arrow is its own world object from its load (core's
 //! `game::effects::projectiles`), flown with every other projectile (abilities.rs's `abilities_frame`) and drawn by
-//! render/arrows.rs. A swing whose clip file cannot be opened has no
-//! event 1 to land at, so its impact comes at `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's animation
-//! event 1, which every shipped swing clip has).
+//! render/arrows.rs. A swing whose clip file cannot be opened has no event 1 to land at, so its impact comes at
+//! `IMPACT_AT` of the swing (swing.rs; the engine's is the clip's animation event 1, which every shipped swing clip
+//! has).
 
 use super::abilities::Host;
 use super::performer::{BLEND, Performer};
@@ -17,12 +18,13 @@ use paragon_core::game::swing::carry_out::AttackHost;
 use paragon_core::world::World;
 use std::time::Duration;
 
-/// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the side
-/// turn attacks'.
+/// The rows a creature is given clips for, for its swings: those the table's hit, miss and backstab rows play, and the
+/// side turn attacks'.
 pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
     static ROWS: std::sync::OnceLock<Vec<i32>> = std::sync::OnceLock::new();
     ROWS.get_or_init(|| {
-        // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own events.
+        // And the side turn attacks' (`AttackPendingTurn` 0x007A3440: 179 and 180), which are swings with their own
+        // events.
         let mut rows = paragon_core::game::combat::attack::swing_row::swing_animations(
             &super::install_data::InstallData::new(install, None),
         );
@@ -34,11 +36,12 @@ pub fn swings(install: &daolib_sys::Index) -> &'static [i32] {
     })
 }
 
-/// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action 15),
-/// a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the ray
-/// `paragon_core::game::combat::attack::line_of_sight::attack_sight_ray` gives (to a creature its eye to eye, mask 0x24; to a placeable its strike point, mask 4 or
-/// 0x24 for an area transition), cast over the level's collision with the target ignored. None (an object gone, or the user
-/// in no area) is not seen; clear where the level has no collision.
+/// Whether a use sees its target (`Combat::LineOfSight`, 0x0067C750), shared by a ranged attack's approach (sub-action
+/// 15), a projectile ability's (the same sub-action, its flag 7), their shot and aim steps and a placeable's use: the
+/// ray `paragon_core::game::combat::attack::line_of_sight::attack_sight_ray` gives (to a creature its eye to eye, mask
+/// 0x24; to a placeable its strike point, mask 4 or 0x24 for an area transition), cast over the level's collision with
+/// the target ignored. None (an object gone, or the user in no area) is not seen; clear where the level has no
+/// collision.
 pub(super) fn shot_sight(
     ground: Option<&crate::movement::ground::Ground>,
     ray: Option<paragon_core::game::combat::attack::line_of_sight::SightRay>,
@@ -77,8 +80,8 @@ impl MotionAsk {
     }
 }
 
-/// What an attack's own questions need of the frame beside the carriers' host: where its arrows are heard, and where its
-/// root motions are asked.
+/// What an attack's own questions need of the frame beside the carriers' host: where its arrows are heard, and where
+/// its root motions are asked.
 pub(super) struct Shown<'a> {
     pub(super) shots: &'a mut Vec<crate::audio::creature_sound::ProjectileSound>,
     pub(super) motions: &'a mut Vec<MotionAsk>,

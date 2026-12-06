@@ -23,8 +23,8 @@ fn restore_map_settings(world: &mut World, save: &Save) {
     world.interface_mut().legend_visible = save.map_legend;
 }
 
-/// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702 set);
-/// a save with none leaves the world's default.
+/// The corpse decay's total time as the save kept it (SavegameCreatureTimeBeforeDecay, ms; what script command 702
+/// set); a save with none leaves the world's default.
 fn restore_decay(world: &mut World, save: &Save) {
     if let Some(ms) = save.campaign.creature_time_before_decay {
         world.deaths_mut().decay.total_ms = f64::from(ms);
@@ -35,15 +35,15 @@ fn restore_decay(world: &mut World, save: &Save) {
 /// 0x006C76F0): the module made (step 7) over the new game's world (the module's script and variables, the area lists);
 /// the save's counters (step 5); the module's saved state (step 8: its variables, the journal, the world map, the plot
 /// actions, the groups' hostility); the party made under its saved id (step 0xA); the hero (step 0xB); the party's read
-/// (step 0x10: the lines seen, the pool, the leader, the plots, the inventory, the settings); and what later steps apply
-/// held for them (the saved events, step 0x12; the selection, step 0x15). Scripts run where the exe runs them (a restored
-/// creature's EQUIP), so the hero's see the plots as step 0xB has them: not yet read.
+/// (step 0x10: the lines seen, the pool, the leader, the plots, the inventory, the settings); and what later steps
+/// apply held for them (the saved events, step 0x12; the selection, step 0x15). Scripts run where the exe runs them (a
+/// restored creature's EQUIP), so the hero's see the plots as step 0xB has them: not yet read.
 ///
 /// `now` is the host's clock (the scripts' `WorldClock::now`, the app's elapsed seconds), set before anything
 /// is restored: what the save keeps as time left (effects, the queue's events) comes due from it, not
 /// from 0, which a load into a running game would put in the past. `frame_clock` is the frame clock's total where the
-/// app runs one (`EclipseGame` +0xB4), which the load's sample of the time played is taken on (`CCPlayer::LoadFromSave`);
-/// none before the app's first frame. `talks` reads the journal's texts.
+/// app runs one (`EclipseGame` +0xB4), which the load's sample of the time played is taken on
+/// (`CCPlayer::LoadFromSave`); none before the app's first frame. `talks` reads the journal's texts.
 pub fn world_from_save(
     game: &std::path::Path,
     install: &daolib_sys::Index,
@@ -100,14 +100,14 @@ fn module_made(game: &std::path::Path, install: &daolib_sys::Index, save: &Save,
     world
 }
 
-/// Step 5, the file parsed: the world timer (`WorldTimer::Load` 0x00A36010) with the time played (which the hero's read,
-/// step 0xB, takes from the same save; nothing reads it between), the id pools, the effect counter and the version
-/// struct's cheat flag.
+/// Step 5, the file parsed: the world timer (`WorldTimer::Load` 0x00A36010) with the time played (which the hero's
+/// read, step 0xB, takes from the same save; nothing reads it between), the id pools, the effect counter and the
+/// version struct's cheat flag.
 fn read_counters(world: &mut World, save: &Save) {
     world.set_clocks(save.world_timer.0, save.world_timer.1, f64::from(save.seconds_played));
-    // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00, the
-    // pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from before
-    // it was kept) has only pool 0's last id.
+    // Each pool the save holds is put back into the pool its number picks (`WorldDatabase::ReadFromSave` 0x004D5D00,
+    // the pool 0, 1 or 2 chosen at 0x004D5D88, 0x004D5D91 and 0x004D5DA0). A save without the list (a Paragon save from
+    // before it was kept) has only pool 0's last id.
     if save.id_pools.is_empty() {
         world.number_from(save.last_object_id + 1); // IdPool::Load, CALL 0x004D5DA8
     }
@@ -131,9 +131,9 @@ fn read_module_state(
     if let Some(m) = world.script_state_mut(module) {
         set_vars(&mut m.locals, &save.campaign.vars);
     }
-    // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its Updated
-    // false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read only where
-    // `HasField(0x409C)`); the read tests no plot's flags.
+    // The journal, and the plot actions' states and counts. Every saved quest is filed as the save lists it, its
+    // Updated false where the save lacks the field (`Journal::ReadFromSave` 0x006F7290: `bool updated = false`, read
+    // only where `HasField(0x409C)`); the read tests no plot's flags.
     let entry = |q: &daolib_sys::save::SavedQuest| paragon_core::world::plots::journal::JournalEntry {
         resref: q.resref.clone(),
         parent: q.parent.clone(),
@@ -145,9 +145,9 @@ fn read_module_state(
         area: q.area.clone().unwrap_or_default(),
         offer_id: q.offer_id.clone().unwrap_or_default(),
     };
-    // The journal as the save keeps it, replayed through the journal's own rules (`Journal::ReadFromSave` 0x006F7290, which
-    // `CCModule::ReadFromSave` calls at 0x005FFAD4), then the plot manager's load (`CCParty::Load` at 0x006C817E, a later step
-    // of `GameModeLoading::UpdateGameLoad` 0x006C76F0): the saved flags, and the codex unlocked from them.
+    // The journal as the save keeps it, replayed through the journal's own rules (`Journal::ReadFromSave` 0x006F7290,
+    // which `CCModule::ReadFromSave` calls at 0x005FFAD4), then the plot manager's load (`CCParty::Load` at 0x006C817E,
+    // a later step of `GameModeLoading::UpdateGameLoad` 0x006C76F0): the saved flags, and the codex unlocked from them.
     let journal = paragon_core::world::plots::saves::SavedJournal {
         groups: save
             .campaign
@@ -182,8 +182,9 @@ fn read_module_state(
     // takes ArmyControl's constructor default instead (enabled, 0x006FD5C2).
     let set = save.campaign.plot_actions_set;
     // The plot actions' load (`ArmyControl::ReadFromSave` 0x006FDCF0) over the action list the control was made with
-    // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds the
-    // shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as present.
+    // (`LoadArmyInfosFromGda` 0x006FDA30), so a saved action the list lacks is passed by and SetPlotActionSet builds
+    // the shown list at once. DAOLib's record carries Updated as a byte with no word of its presence: it is read as
+    // present.
     let data = crate::scripting::install_data::InstallData::new(install, Some(talks));
     world.plots_mut().actions.load_army_infos_from_gda(&data);
     world.plots_mut().actions.army_control_read_from_save(
@@ -191,24 +192,24 @@ fn read_module_state(
         set.is_none() || save.campaign.plot_actions_enabled,
         set.unwrap_or(0),
     ); // CALL 0x005FF8B0 -> 0x006FDCF0
-    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the save
-    // has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows. Left:
-    // the record gives an absent list and an empty one alike (an empty vector), so the table is made of the saved rows
-    // in both cases; every save of the game's own writer has the list.
+    // Which groups are hostile to which (`GroupHostility::Load` 0x0064C310). The exe clears the table only where the
+    // save has the list (`GetStructListField` 0x4042 gives a block), a save without it keeping the module's own rows.
+    // Left: the record gives an absent list and an empty one alike (an empty vector), so the table is made of the saved
+    // rows in both cases; every save of the game's own writer has the list.
     world.restore_hostility(&save.campaign.groups);
 }
 
-/// Step 0xA: the party object made under its saved id (`CreateParty`), empty: each creature the load reads joins it by its
-/// saved state, the hero first.
+/// Step 0xA: the party object made under its saved id (`CreateParty`), empty: each creature the load reads joins it by
+/// its saved state, the hero first.
 fn make_party(world: &mut World, save: &Save) {
     let party = world.party();
     world.rekey(party, save.party.id);
     paragon_core::game::party::membership::empty_for_load(world);
 }
 
-/// Step 0xB, `CCPlayer::LoadFromSavegame` (0x0069DBB0): the hero under its saved id, its head, its saved creature over it
-/// (with the scripts: its equipment delivers EQUIP at once to its script, 0x00797D10 -> 0x006C16E0, and player_core's
-/// handler puts a worn item set's bonus on it, #422), and the map settings.
+/// Step 0xB, `CCPlayer::LoadFromSavegame` (0x0069DBB0): the hero under its saved id, its head, its saved creature over
+/// it (with the scripts: its equipment delivers EQUIP at once to its script, 0x00797D10 -> 0x006C16E0, and
+/// player_core's handler puts a worn item set's bonus on it, #422), and the map settings.
 fn read_hero(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -226,9 +227,9 @@ fn read_hero(
     restore_map_settings(world, save);
 }
 
-/// Step 0x10, `CCParty::Load` (0x00637D50): the lines seen, the pool's creatures, the leader with the selection kept aside,
-/// the plots (with the codex unlocked from them), the inventory and the quick bars, the approvals, the party's settings and
-/// names.
+/// Step 0x10, `CCParty::Load` (0x00637D50): the lines seen, the pool's creatures, the leader with the selection kept
+/// aside, the plots (with the codex unlocked from them), the inventory and the quick bars, the approvals, the party's
+/// settings and names.
 fn read_party(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -296,9 +297,10 @@ fn read_party(
             apply_creature(f, id, m);
             barred.push((id, m));
         }
-        // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world lacks
-        // is no change, the field's default being the current leader, 0x00637ED3). The selection (`controlledIdAcrossLoad`,
-        // +0x208, -1 where the save has none) is kept aside until the party is placed (core's `save::game_load`).
+        // The leader, as the party's read sets it (`ForScript_SetPartyLeader` called at 0x00637EDD; a leader the world
+        // lacks is no change, the field's default being the current leader, 0x00637ED3). The selection
+        // (`controlledIdAcrossLoad`, +0x208, -1 where the save has none) is kept aside until the party is placed
+        // (core's `save::game_load`).
         let leader = if f.game.world.get(save.party.leader).is_some() {
             save.party.leader
         } else {
@@ -315,7 +317,8 @@ fn read_party(
         for (id, c) in barred {
             restore_quickbars(f.game.world, id, c);
         }
-        // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one copy.
+        // The approvals (PRTY's APRV list), after the pool is placed: the follower's state in the world is the one
+        // copy.
         let approvals: Vec<paragon_core::game::party::approval::ApprovalRecord> = save
             .party
             .approval
@@ -328,14 +331,14 @@ fn read_party(
             .collect();
         paragon_core::game::party::approval::restore_approval(f.game.world, &approvals);
         restore_party_settings(f.game.world, &save.party);
-        // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the dog's by
-        // its background.
+        // The party's names (`CCParty::Load` sets the hero through `SetHero` 0x00630240): the hero's first name, the
+        // dog's by its background.
         paragon_core::game::party::names::set_hero(f.game.world, f.game.tables(), hero);
-        // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's own
-        // path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
+        // The party's tracking is not saved (party +0x414/+0x428/+0x42C): a load recomputes it through the restore's
+        // own path. Each creature's restore (0x006BE980) calls SetFollowerState at 0x006BEAA1, and states 1 and 7 reach
         // 0x00637560, whose call at 0x006377AD recomputes; each ability is then re-added by AddAbility (0x0071EAC0),
-        // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on, f437faf). Paragon restores members
-        // and abilities directly, so the one refresh comes here, after both.
+        // whose call at 0x0071EB7F recomputes (DAOLib dev/COMBAT.md, "When 0x00631F30 runs", COMBAT.md:114 on,
+        // f437faf). Paragon restores members and abilities directly, so the one refresh comes here, after both.
         paragon_core::game::combat::perception::refresh_survival(f.game.world, f.game.tables());
         // Before the window's log is up (a load at start): said on the console.
         for line in f.game.take_printed().into_iter() {
@@ -348,8 +351,8 @@ fn read_party(
 fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     // The hero's follower state as saved (SavegamePartyMembers 16203, as any creature's: each creature's restore
     // calls SetFollowerState at 0x006BEAA1): UNAVAILABLE keeps it out of the active party, as Fort Drakon's rescue
-    // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState` (0x006A8AC0)
-    // then joins ACTIVE.
+    // and the Fade leave it (#240). A save without one leaves it outside the pool, which its `RestoreState`
+    // (0x006A8AC0) then joins ACTIVE.
     let state = match h.follower_state {
         0 => paragon_core::game::party::membership::ACTIVE,
         saved => saved,
@@ -357,8 +360,9 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     paragon_core::game::party::membership::set_follower_state(f.game.world, hero, state);
     // Its active flag as saved, as any object's (`apply_creature`; the common object read 0x00698ED0, CCObject slot
     // 34, reads `SavegameObjectActive` 16201 for every kind, the hero's CRP1 too: DAOLib dev/SAVES.md): a hero the
-    // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was saved
-    // ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`, 0x006BEA6D).
+    // area put out of play, the city gates' reserve standing in for it (#297), stays out after a load, unless it was
+    // saved ACTIVE or LOCKED_ACTIVE, which the creature's read puts back in play (`load_from_struct_active`,
+    // 0x006BEA6D).
     apply_creature(f, hero, h);
     if let Some(o) = f.game.world.script_state_mut(hero) {
         o.script = if h.event_script.is_empty() {
@@ -369,8 +373,8 @@ fn restore_hero(f: &mut Functions<'_>, hero: u32, h: &SavedCreature) {
     }
 }
 
-/// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`: the
-/// backpack, the plot items, the purse and the recipes.
+/// The party's inventory (`Inventory::Load` 0x00740790, the inventory's slot 0x70), handed to core's `inventory_load`:
+/// the backpack, the plot items, the purse and the recipes.
 fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save::SavedParty) {
     let backpack: Vec<_> = saved.backpack.iter().map(item_of).collect();
     let plot_items: Vec<_> = saved.plot_items.iter().map(item_of).collect();
@@ -390,9 +394,9 @@ fn restore_inventory(f: &mut Functions<'_>, party: u32, saved: &daolib_sys::save
 }
 
 /// A saved hero put in creation's place (`CCPlayer::CreateHeroFromChargen` 0x0069DF10, core's
-/// `create_hero_from_chargen`): its template (the record's resref, `CreateHero` 0x0069D910) and its record laid over a new
-/// hero, and for the whole import the save's party (`CCParty::LoadFromSave` 0x0062F320: the plot manager, its unread codex
-/// list with it, and the inventory). Answers whether the hero was put in place.
+/// `create_hero_from_chargen`): its template (the record's resref, `CreateHero` 0x0069D910) and its record laid over a
+/// new hero, and for the whole import the save's party (`CCParty::LoadFromSave` 0x0062F320: the plot manager, its
+/// unread codex list with it, and the inventory). Answers whether the hero was put in place.
 #[cfg(feature = "gui")]
 pub fn import_hero(
     world: &mut World,
@@ -401,8 +405,8 @@ pub fn import_hero(
     save: &Save,
     appearance_only: bool,
 ) -> bool {
-    // A save read has the hero's record (`paragon_data::savegame` refuses one without SavegamePlayerCharChar); its party
-    // list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
+    // A save read has the hero's record (`paragon_data::savegame` refuses one without SavegamePlayerCharChar); its
+    // party list (16003, `GetPartyListStruct` 0x00642F60) it may lack.
     let saved = paragon_core::game_modes::chargen::cc_player::SavedHero {
         has_hero: true,
         has_party: save.has_party,
@@ -461,10 +465,10 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     if let Some(v) = p.run_in_drive_mode {
         world.party_state_mut().run = v;
     }
-    // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField` and
-    // not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else the
-    // party keeps what it has. The record carries neither field's presence, so both are assigned: the same result, since
-    // a load reads into a party just made, whose values are the 0 an absent field gives here.
+    // `CCParty::Load` (0x00637D50) sets the quickbar's expand value only where the save has the field set (`HasField`
+    // and not `IsFieldUnset` of 0x3FB6) and the backpack's sort mode only where its field is not unset (0x3FAB), else
+    // the party keeps what it has. The record carries neither field's presence, so both are assigned: the same result,
+    // since a load reads into a party just made, whose values are the 0 an absent field gives here.
     world.party_state_mut().quickbar_expand = p.quickbar_expand;
     world.party_state_mut().backpack_sort = p.backpack_sort;
     for s in &p.stored_items {
@@ -482,8 +486,8 @@ pub(crate) fn restore_party_settings(world: &mut World, p: &daolib_sys::save::Sa
     }
 }
 
-/// The races table (`CRules::GetInt(5, race, 0x052BEA01)`, 0x0074A910), whose Appearance column `LoadFromStruct` derives a loaded
-/// creature's original type from.
+/// The races table (`CRules::GetInt(5, race, 0x052BEA01)`, 0x0074A910), whose Appearance column `LoadFromStruct`
+/// derives a loaded creature's original type from.
 pub(super) const RACES_TABLE: i32 = 5;
 
 /// The AI master's queue as the save keeps it (SavegameEventQueue), as core's [`World::load`] (`AIMaster::Load`
@@ -492,17 +496,19 @@ pub(super) const RACES_TABLE: i32 = 5;
 /// comes due with its target still absent, as the engine's ProcessEvent drops it (0x0064A9B5;
 /// DAOLib dev/LOAD_EVENTS.md).
 ///
-/// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27 are the ones seen, read by 0x0079BF60 from its five fields, whatever
-/// the id) is an engine event with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent` 0x0064A8C0, slot 0xC8):
-/// [`paragon_core::world::World::restore_plain_event`] says what each comes to (27 the creature's handler takes to the net layer at
-/// 0x006A25D6 and nothing more; the placeable's handler 0x0074D030 and the item's
-/// 0x00753B10 pass 6, 7, 12 and 13 by too, the item's using one of its stack up on 16 ([`paragon_core::world::World::stack_uses_due`]); the area's 0x0067F180 and the module's 0x005FF850 run a script only for an
-/// event with data).
+/// A plain entry (`EBAS`: ids 6, 7, 11, 12, 13, 16 and 27 are the ones seen, read by 0x0079BF60 from its five fields,
+/// whatever the id) is an engine event with no data, delivered to its target's `EventHandler` (`AIMaster::ProcessEvent`
+/// 0x0064A8C0, slot 0xC8): [`paragon_core::world::World::restore_plain_event`] says what each comes to (27 the
+/// creature's handler takes to the net layer at 0x006A25D6 and nothing more; the placeable's handler 0x0074D030 and the
+/// item's 0x00753B10 pass 6, 7, 12 and 13 by too, the item's using one of its stack up on 16
+/// ([`paragon_core::world::World::stack_uses_due`]); the area's 0x0067F180 and the module's 0x005FF850 run a script
+/// only for an event with data).
 ///
-/// A script event's record (`SCE1`) comes with id 10 or 24 (0x0079C0C0). Id 10 is the script event, queued again for its
-/// target; id 24 is the creature handler's own (0x006A25C0 at 0x006A2633), which places the creature of its data's object 0
-/// (its SetLocation slot called at 0x006A26AF)
-/// at its floats 0 to 2 in the receiver's area and runs no script ([`paragon_core::world::World::restore_location_event`]).
+/// A script event's record (`SCE1`) comes with id 10 or 24 (0x0079C0C0). Id 10 is the script event, queued again for
+/// its target; id 24 is the creature handler's own (0x006A25C0 at 0x006A2633), which places the creature of its data's
+/// object 0 (its SetLocation slot called at 0x006A26AF)
+/// at its floats 0 to 2 in the receiver's area and runs no script
+/// ([`paragon_core::world::World::restore_location_event`]).
 pub fn saved_events(save: &Save) -> Vec<paragon_core::world::state::ai_master::ReadEvent> {
     save.events
         .iter()
@@ -543,10 +549,10 @@ mod tests {
     use daolib_sys::save::{DataArrays, SavedEvent, SavedScriptEvent};
     use paragon_core::game::party::stored_items::StoredItem;
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the original derived from
-    /// the races table's Appearance column at the appearance's +0x54 (0x0074A8FC, 0x0074A910), the creature's race as the save
-    /// set it before (`CCCreature::SetRacialType` 0x006A7D50 stores it there), the type itself where that is 0; a saved original
-    /// of 0 is ignored (the `JZ` at 0x0074A965).
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save with the appearance type and no original type has the
+    /// original derived from the races table's Appearance column at the appearance's +0x54 (0x0074A8FC, 0x0074A910),
+    /// the creature's race as the save set it before (`CCCreature::SetRacialType` 0x006A7D50 stores it there), the type
+    /// itself where that is 0; a saved original of 0 is ignored (the `JZ` at 0x0074A965).
     #[test]
     fn the_original_appearance_is_derived_from_the_race_when_the_save_has_none() {
         /// Fixture: the race the save names.
@@ -652,8 +658,8 @@ mod tests {
             floats: vec![1.013],
             ..Default::default()
         };
-        // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only, and a
-        // plain event of any other id is now kept, not dropped.)
+        // (An ESCR entry always has its script: `CAIEvent::GetSaveStructType` 0x0079BDF0 answers ESCR for type 10 only,
+        // and a plain event of any other id is now kept, not dropped.)
         let mut world = restored(vec![saved_event(
             10,
             2_002_500,
@@ -669,8 +675,8 @@ mod tests {
         assert_eq!(due.script.as_deref(), Some("gen00pt_test"));
     }
 
-    /// An engine event 24 is loaded into the world's one queue (`AIMaster::Load` 0x0064AAD0) and written back with its id and
-    /// data in queue order (`CAIEvent::WriteToSave` 0x0079BF10), beside the script events and as one list.
+    /// An engine event 24 is loaded into the world's one queue (`AIMaster::Load` 0x0064AAD0) and written back with its
+    /// id and data in queue order (`CAIEvent::WriteToSave` 0x0079BF10), beside the script events and as one list.
     #[test]
     fn an_engine_event_24_is_written_back_in_queue_order_with_its_data() {
         let payload = |kind, floats: Vec<f32>, objects: Vec<u32>| {
@@ -699,10 +705,10 @@ mod tests {
         );
     }
 
-    /// When a save's queued script event is loaded and the game saved, the save shall immediately hold the event's lists
-    /// as they were read, each in its order. [CScriptEvent::ReadFromSave 0x0069CDC0; CScriptEvent::WriteToSave 0x0069BF70
-    /// writing its base with CDataArrays::WriteToSave 0x00A5AA60; CDataArrays has no quaternion setter, so that list is
-    /// empty]
+    /// When a save's queued script event is loaded and the game saved, the save shall immediately hold the event's
+    /// lists as they were read, each in its order. [CScriptEvent::ReadFromSave 0x0069CDC0; CScriptEvent::WriteToSave
+    /// 0x0069BF70 writing its base with CDataArrays::WriteToSave 0x00A5AA60; CDataArrays has no quaternion setter, so
+    /// that list is empty]
     #[test]
     fn a_saved_events_lists_are_written_back_as_read() {
         let lists = DataArrays {
@@ -720,8 +726,8 @@ mod tests {
         assert_eq!(written[0].script.as_ref().expect("its data").data, lists);
     }
 
-    /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load and
-    /// goes into the next save, and a save written before the field existed (no key in its JSON) had none.
+    /// A cheat used stays used (SetCheatUsedFlag 0x00643570, VERS 16007): the flag a save carries comes back on a load
+    /// and goes into the next save, and a save written before the field existed (no key in its JSON) had none.
     #[test]
     fn the_cheat_flag_survives_a_save_and_a_load() {
         let mut save = empty_save();
@@ -755,9 +761,9 @@ mod tests {
     }
 
     /// The game load's steps in order (`GameModeLoading::UpdateGameLoad` 0x006C76F0): the hero is read at step 0xB, its
-    /// equipment's EQUIP delivered at once to its script there (`OnItemEquipped` 0x006C16E0), and the party's plots only
-    /// at step 0x10 (`CCParty::Load` 0x00637D50, the plot manager's load at 0x006C817E). A hero whose script reads a plot
-    /// flag at its EQUIP finds it unset, though the save sets it and the loaded game has it set.
+    /// equipment's EQUIP delivered at once to its script there (`OnItemEquipped` 0x006C16E0), and the party's plots
+    /// only at step 0x10 (`CCParty::Load` 0x00637D50, the plot manager's load at 0x006C817E). A hero whose script reads
+    /// a plot flag at its EQUIP finds it unset, though the save sets it and the loaded game has it set.
     #[test]
     fn the_heros_equip_runs_before_the_partys_plots_are_read() {
         use paragon_core::scripting::commands::names::{
@@ -821,8 +827,8 @@ mod tests {
         ops.extend(body);
         ops.push(Op::Retn);
         let mut cache = crate::scripting::ScriptCache::holding(Script::assemble(SCRIPT, ops));
-        // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the test's,
-        // and a party whose plot manager holds the plot with the flag set.
+        // The smallest save that shows the order: a hero wearing a chest piece (inventory slot 4), its script the
+        // test's, and a party whose plot manager holds the plot with the flag set.
         let chest = daolib_sys::save::SavedItem {
             template: "chest".into(),
             position: [4.0, 0.0, 0.0],
@@ -865,8 +871,8 @@ mod tests {
         );
     }
 
-    /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only where the save
-    /// has the field: an absent one leaves the party's value, a present one (even false) sets it.
+    /// `CCParty::Load` (0x00637D50) applies AutoLevelDefault, QuickbarLocked, HoldPositions and RunInDriveMode only
+    /// where the save has the field: an absent one leaves the party's value, a present one (even false) sets it.
     #[test]
     fn party_load_applies_a_flag_only_where_the_save_has_it() {
         let mut world = World::default();
@@ -887,8 +893,8 @@ mod tests {
         assert!(world.party_state().auto_level_default, "present and true sets it");
     }
 
-    /// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags present and false
-    /// clear what the party had.
+    /// 0x006380CD-0x006380FD: RunInDriveMode present sets the party's run flag either way; the other three flags
+    /// present and false clear what the party had.
     #[test]
     fn ccparty_load_0x00637d50_a_present_run_flag_sets_the_party_either_way() {
         let mut world = World::default();
@@ -931,8 +937,8 @@ mod tests {
         }
     }
 
-    /// 0x006383F6-0x0063847E: each stored-item record goes into the map under its item (`operator[]`), a record of an item already
-    /// there replacing its owner, slot and weapon set; the others stay.
+    /// 0x006383F6-0x0063847E: each stored-item record goes into the map under its item (`operator[]`), a record of an
+    /// item already there replacing its owner, slot and weapon set; the others stay.
     #[test]
     fn ccparty_load_0x00637d50_a_stored_item_record_is_put_or_replaced() {
         let mut world = World::default();
@@ -974,8 +980,8 @@ mod tests {
         );
     }
 
-    /// 0x006384D0-0x0063851C: each id of the newly-acquired list that `GetItemById` finds is marked NewlyAcquired; an id with no
-    /// item, or one of an object that is no item, is passed over, and an item not listed keeps its mark off.
+    /// 0x006384D0-0x0063851C: each id of the newly-acquired list that `GetItemById` finds is marked NewlyAcquired; an
+    /// id with no item, or one of an object that is no item, is passed over, and an item not listed keeps its mark off.
     #[test]
     fn ccparty_load_0x00637d50_marks_the_listed_items_newly_acquired() {
         use paragon_core::game::items::{ItemData, ItemTemplate};

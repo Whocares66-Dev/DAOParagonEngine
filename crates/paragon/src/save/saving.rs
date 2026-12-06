@@ -1,23 +1,25 @@
-//! A save as the engine makes it (#222): asked of the proxy, then written by the loading mode under the Saving scene. The
-//! order is core's (`paragon_core::save::ask`, `paragon_core::save::worker`); this file holds what needs the app: the
-//! module's PRESAVE run through the install's scripts, the game's clock paused and unpaused, the frame's picture, the files
-//! written, and the saving screen's movie.
+//! A save as the engine makes it (#222): asked of the proxy, then written by the loading mode under the Saving scene.
+//! The order is core's (`paragon_core::save::ask`, `paragon_core::save::worker`); this file holds what needs the app:
+//! the module's PRESAVE run through the install's scripts, the game's clock paused and unpaused, the frame's picture,
+//! the files written, and the saving screen's movie.
 //!
 //! In order, each frame of [`run`]:
-//! 1. a save asked for ([`ask`]: the proxy's answer, then `BeginSave`'s PRESAVE run at once, then core's `World::ask_save`)
-//!    waits as a mode request until the controller's update takes it (a script's cutscene holds it back);
-//! 2. the loading mode takes it or drops it (its `AcceptData`, in the controller's take); taken, the clock is paused and the frame's picture
-//!    asked for, the world without the interface (`crate::ui::picture`: the engine's deferred screenshot with the
-//!    hide-the-interface flag, `RequestScreenshot` 0x00527F90 at 0x006C6BC0): the world is paused from then, so the frame is
-//!    the one the engine's step 10 takes;
+//! 1. a save asked for ([`ask`]: the proxy's answer, then `BeginSave`'s PRESAVE run at once, then core's
+//!    `World::ask_save`) waits as a mode request until the controller's update takes it (a script's cutscene holds it
+//!    back);
+//! 2. the loading mode takes it or drops it (its `AcceptData`, in the controller's take); taken, the clock is paused
+//!    and the frame's picture asked for, the world without the interface (`crate::ui::picture`: the engine's deferred
+//!    screenshot with the hide-the-interface flag, `RequestScreenshot` 0x00527F90 at 0x006C6BC0): the world is paused
+//!    from then, so the frame is the one the engine's step 10 takes;
 //! 3. the Saving scene shown from the next frame, and the wait counted (`SaveWorker::update`);
 //! 4. the save written whole in one frame (the worker's steps 2 to 10: [`write`]), the profile with it (step 0xB);
 //! 5. unpaused, the mode finished (`SaveWorker::finish`), and the scene's hide plays its Outro.
 //!
-//! The Saving scene (`savescreen.gfx`, the loading mode's screen 0x24, shown by the mode's enter 0x006C5950 and hidden by its
-//! leave 0x006C5A00): a half-alpha black and the "Saving" text fade in over frames 2 to 10, frame 12 sends
-//! `SaveLoad.SaveKeyFrame` and stops, the Outro is frames 13 to 31, after which the movie closes itself. The HUD stays up
-//! under it. The quicksave key is allowed in GameModeExplore alone and barred in TrainingTutorialMode (`input/modes.rs`).
+//! The Saving scene (`savescreen.gfx`, the loading mode's screen 0x24, shown by the mode's enter 0x006C5950 and hidden
+//! by its leave 0x006C5A00): a half-alpha black and the "Saving" text fade in over frames 2 to 10, frame 12 sends
+//! `SaveLoad.SaveKeyFrame` and stops, the Outro is frames 13 to 31, after which the movie closes itself. The HUD stays
+//! up under it. The quicksave key is allowed in GameModeExplore alone and barred in TrainingTutorialMode
+//! (`input/modes.rs`).
 
 use crate::scripting::rules;
 use bevy::prelude::*;
@@ -81,10 +83,10 @@ impl Plugin for SavingPlugin {
     }
 }
 
-/// A `SaveGameMessage` of `kind` and `slot` sent to the proxy (core's `save::ask::ask_for_save`, 0x006D1C60), `proxy_slot`
-/// the proxy's next slot of the kind and `description` what the save screen wrote; `file` names the save's file for the
-/// slot given. A refusal is silent, as the game's. Begun, the handler's tail (`Tree::save_game_begun`): the description
-/// emptied and the proxy's mode 0. Whether it was asked for.
+/// A `SaveGameMessage` of `kind` and `slot` sent to the proxy (core's `save::ask::ask_for_save`, 0x006D1C60),
+/// `proxy_slot` the proxy's next slot of the kind and `description` what the save screen wrote; `file` names the save's
+/// file for the slot given. A refusal is silent, as the game's. Begun, the handler's tail (`Tree::save_game_begun`):
+/// the description emptied and the proxy's mode 0. Whether it was asked for.
 pub fn ask(
     world: &mut World,
     kind: i32,
@@ -113,11 +115,11 @@ pub fn ask(
     true
 }
 
-/// [`ask`] past the proxy's answer, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in a
-/// state the game never offers. It is `CClientExoApp::BeginSave` (0x005D7FC0): the module told (`RaiseModulePresave`, the
-/// CALL at 0x005D8004), then the loading mode asked for with the save's request, which [`run`] takes as the controller
-/// would. The clock `BeginSave` puts in the save record's first eight bytes is read back by nothing (`SaveGame::Write`
-/// 0x00646280 and `WriteMetadata` 0x00648110 read the record from +0x10 on), so it is not kept.
+/// [`ask`] past the proxy's answer, for the remote control's tests (`paragon/save` with `ignore_save_gate`): a save in
+/// a state the game never offers. It is `CClientExoApp::BeginSave` (0x005D7FC0): the module told (`RaiseModulePresave`,
+/// the CALL at 0x005D8004), then the loading mode asked for with the save's request, which [`run`] takes as the
+/// controller would. The clock `BeginSave` puts in the save record's first eight bytes is read back by nothing
+/// (`SaveGame::Write` 0x00646280 and `WriteMetadata` 0x00648110 read the record from +0x10 on), so it is not kept.
 pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     let mut saving = world.resource_mut::<Saving>();
     if saving.busy() {
@@ -132,8 +134,8 @@ pub fn ask_ignoring_gate(world: &mut World, what: SaveAsk) -> bool {
     true
 }
 
-/// `BeginSave`'s PRESAVE (core's `save::ask::raise_module_presave`), run on the module's script through the install, with
-/// no talk tables; nothing without an install.
+/// `BeginSave`'s PRESAVE (core's `save::ask::raise_module_presave`), run on the module's script through the install,
+/// with no talk tables; nothing without an install.
 fn raise_module_presave(world: &mut World) {
     rules::with_scripts(world, |w, install, cache, _| {
         crate::scripting::with_world_functions(w, install, cache, None, |f| {
@@ -176,8 +178,8 @@ pub fn run(world: &mut World) {
 }
 
 /// The save asked for, once the controller's update has taken its request (`TakeRequest` 0x00640C60 asking the loading
-/// mode's `AcceptData` 0x006C6D90): taken, the loading mode holds its worker, and the clock is paused and the picture asked
-/// for; dropped, no request and no worker remain.
+/// mode's `AcceptData` 0x006C6D90): taken, the loading mode holds its worker, and the clock is paused and the picture
+/// asked for; dropped, no request and no worker remain.
 fn take(world: &mut World) {
     let Some(what) = world.resource::<Saving>().asked.clone() else {
         return;
@@ -208,14 +210,14 @@ fn take(world: &mut World) {
 }
 
 /// Whether saves go in Paragon's JSON format, which they do unless `PARAGON_SAVE_FORMAT=das`. The `.das` writer
-/// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's own
-/// saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
+/// ([`savewrite::save_own`](crate::save::savewrite::save_own): the original's format with its `.das.met`, in Paragon's
+/// own saves folder) is off until a `.das` save, reloaded in Paragon, loses nothing against the JSON writer.
 pub(crate) fn json_format() -> bool {
     !std::env::var("PARAGON_SAVE_FORMAT").is_ok_and(|f| f.eq_ignore_ascii_case("das"))
 }
 
-/// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its sidecar and its picture; then step 0xB's profile
-/// (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
+/// The worker's steps 2 to 10: the game written (`SaveGame::Write`), its sidecar and its picture; then step 0xB's
+/// profile (`OnlineFeatures::LoadOrCreateProfile` 0x0048A030).
 fn write(world: &mut World, run: &Run) {
     if json_format() {
         write_json(world, run);
@@ -225,8 +227,8 @@ fn write(world: &mut World, run: &Run) {
     crate::save::profile::write(rules::rules(world).interface());
 }
 
-/// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds` in
-/// the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
+/// A save of the original's format in Paragon's own folder, with the picture the screens show beside it (`screen.dds`
+/// in the slot's folder, where the engine's is: `SaveLoadProxy::ScreenshotPath` 0x006CB7A0).
 fn write_das(world: &mut World, run: &Run) {
     let asked = run.asked.clone();
     match crate::save::savewrite::save_own(world, &run.file, asked.description.trim(), asked.kind.number()) {
@@ -348,8 +350,8 @@ mod tests {
         assert!(!world.resource::<Saving>().busy());
     }
 
-    /// `BeginSave` only files the request (0x005D8004 before 0x005D8056): no loading mode and no pause inside the call; the
-    /// controller's take enters the loading mode with the save's kind and pauses, for every kind of save alike.
+    /// `BeginSave` only files the request (0x005D8004 before 0x005D8056): no loading mode and no pause inside the call;
+    /// the controller's take enters the loading mode with the save's kind and pauses, for every kind of save alike.
     #[test]
     fn the_take_enters_the_loading_mode_with_a_save_request() {
         for kind in [

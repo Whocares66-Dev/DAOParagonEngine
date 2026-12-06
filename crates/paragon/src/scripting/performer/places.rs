@@ -12,13 +12,14 @@ use paragon_core::world::state::movement_controller::Placed;
 use paragon_core::world::state::object::place::Place;
 use paragon_core::world::state::object::{Object, ObjectType};
 
-/// Each drawing put where the rules have its object, as they move it (#532, plan-boundary step B6): at its place, turned
-/// to the yaw of its orientation vector, read from `Changed<Place>`, so an object nobody moved leaves its drawing alone.
-/// One way: nothing drawn is read back into the rules. The position is the rules' (+0x120, written by the movement
-/// controller's update, `CCCreature::UpdateMovement` 0x006BB890, and by every rule that places), and the drawing is the
-/// model's (`CCObject::OnPositionChanged` and `OnOrientationChanged` 0x006955C0 hand the model the place and the yaw of
-/// +0x130). A creature a cut is playing keeps the place the cut gives its model (0x007CF450 sets the model's, not the
-/// object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), unless a script places it ([`teleport_drawings`]).
+/// Each drawing put where the rules have its object, as they move it (#532, plan-boundary step B6): at its place,
+/// turned to the yaw of its orientation vector, read from `Changed<Place>`, so an object nobody moved leaves its
+/// drawing alone. One way: nothing drawn is read back into the rules. The position is the rules' (+0x120, written by
+/// the movement controller's update, `CCCreature::UpdateMovement` 0x006BB890, and by every rule that places), and the
+/// drawing is the model's (`CCObject::OnPositionChanged` and `OnOrientationChanged` 0x006955C0 hand the model the place
+/// and the yaw of +0x130). A creature a cut is playing keeps the place the cut gives its model (0x007CF450 sets the
+/// model's, not the object's +0x120; DAOLib dev/CUTSCENES.md, "The actors"), unless a script places it
+/// ([`teleport_drawings`]).
 ///
 /// Run where the rules' places are written by the movement, so that a reader of a drawing finds it where its object
 /// stands in the frame: in the client pass after the movement controller and the root motion (the tilt and the look-at
@@ -60,11 +61,12 @@ pub(in crate::scripting) fn teleport_drawings(
     }
 }
 
-/// A drawing of an object of kind `kind` put at `place`, written only where it moves: a creature's turned to the bearing of
-/// its orientation vector, as the walk draws it (its tilt is its body's, creature/tilt.rs); any other's given that yaw and
-/// keeping its own pitch and roll, as the model takes the yaw of +0x130 alone (`AnimBase::SetFacingFromDirection`
-/// 0x00A5CBE0 with its elevation flag off, from `CCObject::OnOrientationChanged` 0x006955C0). That the yaw is turned about
-/// the world's z, its pitch and roll kept as the model holds them, is inferred (#169).
+/// A drawing of an object of kind `kind` put at `place`, written only where it moves: a creature's turned to the
+/// bearing of its orientation vector, as the walk draws it (its tilt is its body's, creature/tilt.rs); any other's
+/// given that yaw and keeping its own pitch and roll, as the model takes the yaw of +0x130 alone
+/// (`AnimBase::SetFacingFromDirection` 0x00A5CBE0 with its elevation flag off, from `CCObject::OnOrientationChanged`
+/// 0x006955C0). That the yaw is turned about the world's z, its pitch and roll kept as the model holds them, is
+/// inferred (#169).
 fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
     let translation = place.position.glam();
     if at.translation != translation {
@@ -84,16 +86,16 @@ fn draw_at(mut at: Mut<Transform>, place: &Place, kind: ObjectType) {
     }
 }
 
-/// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the rules
-/// read of a model (the crust nodes, the head, Prop01, the root node) with its turn. The places are not among them: the
-/// rules' own, each drawing made from its object's ([`draw_places`]).
+/// What the models' poses hand the rules each frame: each creature's movement controller's state, and the nodes the
+/// rules read of a model (the crust nodes, the head, Prop01, the root node) with its turn. The places are not among
+/// them: the rules' own, each drawing made from its object's ([`draw_places`]).
 ///
 /// Exclusive: the poses are written into core's world (the app writing rules data, plan-b2c's class b'). The bodies and
 /// their models' nodes are read first, then the world written.
 ///
-/// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation` 0x0055DDF0,
-/// last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date first
-/// (`heads`, [`crate::transforms::world_transform`]): this runs in `Update`, before the frame's propagation.
+/// The crust nodes, Prop01 and the root node are read as the graphics last updated them (`GetWorldTranslation`
+/// 0x0055DDF0, last frame's propagation); the head as `CCCreature::GetHeight` (0x006A1A30) reads it, brought up to date
+/// first (`heads`, [`crate::transforms::world_transform`]): this runs in `Update`, before the frame's propagation.
 pub(in crate::scripting) fn places_to_world(
     world: &mut World,
     places: &mut SystemState<Places>,
@@ -118,8 +120,8 @@ pub(in crate::scripting) fn places_to_world(
         let to_level = roots
             .single()
             .map_or(bevy::math::Affine3A::IDENTITY, |r| r.affine().inverse());
-        // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node of
-        // every model each frame (#333).
+        // The nodes read below, each given to the object whose model holds it: from the nodes up, not down every node
+        // of every model each frame (#333).
         let mut nodes: HashMap<Entity, ModelPlaces> = HashMap::default();
         let owner = |node: Entity| {
             std::iter::successors(Some(node), |e| parents.get(*e).ok().map(ChildOf::parent))
@@ -167,8 +169,8 @@ pub(in crate::scripting) fn places_to_world(
         (bodies, nodes, to_level)
     };
     // Each head's place in the level, its transforms brought up to date (`GetHeight` 0x006A1A30 calls
-    // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its head
-    // where it stands, not at the origin or a frame behind its body.
+    // `EnsureTransformsUpdated` before `GetWorldTranslation`): a model drawn or a creature moved this frame gives its
+    // head where it stands, not at the origin or a frame behind its body.
     if let Ok(transforms) = heads.get(world) {
         for places in nodes.values_mut() {
             places.head = places
@@ -180,7 +182,8 @@ pub(in crate::scripting) fn places_to_world(
     let w = rules::rules_mut(world);
     for (entity, id, at, walker) in bodies {
         let Some(_) = w.get(id) else { continue };
-        // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's call.
+        // Its movement controller's state (+0xB20), which the enter and the leave of combat read inside a script's
+        // call.
         if let Some(c) = w.creature_mut(id) {
             c.movement_state = walker.unwrap_or(0);
         }
@@ -191,8 +194,9 @@ pub(in crate::scripting) fn places_to_world(
             root,
             ..
         } = nodes.remove(&entity).unwrap_or_default();
-        // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile aims
-        // at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint` 0x0074D580).
+        // What the model's pose hands the rules, for every object it poses (a placeable's crust hooks too: a projectile
+        // aims at them, `GetTargetHookNode` 0x007E6F00, and a strike lands on hook 1, `CCPlaceable::GetStrikePoint`
+        // 0x0074D580).
         let Some(m) = w.model_state_mut(id) else { continue };
         let c = &mut m.posed;
         c.root_node = root.map(|(at, turn)| (at.core(), turn.core()));
@@ -201,7 +205,8 @@ pub(in crate::scripting) fn places_to_world(
         // a hook by its id).
         crust.sort_by_key(|(id, ..)| *id);
         c.crust_nodes = crust.iter().map(|(id, at, _)| (*id, at.core())).collect();
-        // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement` 0x006CA450).
+        // Their world rotations and the model's own, which the look-at's eye placement reads (`GetModelEyePlacement`
+        // 0x006CA450).
         c.crust_turns = crust.iter().map(|(_, _, turn)| turn.core()).collect();
         c.model_turn = Some(at.rotation.core());
         // Its node `head`'s height above the model's own z (the attack's sight ends, 0x0067C750 via slot 0x1B0).
@@ -259,9 +264,9 @@ struct ModelPlaces {
 pub(crate) enum NamedNode {
     Head,
     Prop01,
-    /// The node `SyncAlign::UpdateRecord` (0x007C17C0) finds by the name "root" (`Object::FindRootNodeByName`, string 0x00B21F50).
-    /// The lookup is case-insensitive and goes down the children: `ObjectNode::FindNodeByName` (0x0055E280) compares with
-    /// `EqualsNoCase`, from `FindRootNodeByName` (0x005426E0).
+    /// The node `SyncAlign::UpdateRecord` (0x007C17C0) finds by the name "root" (`Object::FindRootNodeByName`, string
+    /// 0x00B21F50). The lookup is case-insensitive and goes down the children: `ObjectNode::FindNodeByName`
+    /// (0x0055E280) compares with `EqualsNoCase`, from `FindRootNodeByName` (0x005426E0).
     Root,
 }
 
@@ -315,8 +320,8 @@ mod acting_places {
     }
 
     /// A creature a cut plays keeps its own place in the script world while the cut moves its drawing (0x007CF450: the
-    /// cut sets the model's place, not the object's +0x120); one a script places has its drawing put there all the same;
-    /// and the drawing of one no cut plays stands where its place is, not its place where its drawing is (#218).
+    /// cut sets the model's place, not the object's +0x120); one a script places has its drawing put there all the
+    /// same; and the drawing of one no cut plays stands where its place is, not its place where its drawing is (#218).
     #[test]
     fn an_acting_creature_keeps_its_own_place() {
         let mut app = drawn_places();
@@ -348,9 +353,9 @@ mod acting_places {
     }
 
     /// When a creature's movement moves it in a frame's client pass (`CCCreature::UpdateMovement` 0x006BB890 writes its
-    /// +0x120 and +0x130 at once, before `World_Update`), its drawing shall stand at its new place and face its new facing
-    /// for the client pass's readers after the movement (the tilt, the look-at: `UpdateBodyTilt` and `UpdateLookAt` follow
-    /// it in `AIUpdate` 0x006BD4D0), in that frame.
+    /// +0x120 and +0x130 at once, before `World_Update`), its drawing shall stand at its new place and face its new
+    /// facing for the client pass's readers after the movement (the tilt, the look-at: `UpdateBodyTilt` and
+    /// `UpdateLookAt` follow it in `AIUpdate` 0x006BD4D0), in that frame.
     #[test]
     fn a_creature_walked_one_frame_is_drawn_at_its_rules_place_in_that_frame() {
         use crate::creature::root_motion::{RootMotionPlugin, RootMotionSet};
@@ -442,9 +447,9 @@ mod acting_places {
     }
 
     /// When a script places a creature in a frame (`SetPosition` writes the object's place at once, 0x006B5EF0) before
-    /// the creature's turn, the creature's command step of that frame shall begin from the script's place: the step reads
-    /// the creature's place from the rules (`CommandHost::here`, scripting/commands.rs), and its drawing is put there
-    /// before the step (#417: a pooled creature taken from its parking found no path from it).
+    /// the creature's turn, the creature's command step of that frame shall begin from the script's place: the step
+    /// reads the creature's place from the rules (`CommandHost::here`, scripting/commands.rs), and its drawing is put
+    /// there before the step (#417: a pooled creature taken from its parking found no path from it).
     #[test]
     fn a_creature_placed_by_a_script_begins_its_command_from_that_place_in_the_same_frame() {
         use crate::scripting::world_pass::{CreatureStep, PassCreature, schedule};
@@ -545,9 +550,10 @@ mod acting_places {
         );
     }
 
-    /// `CCCreature::GetHeight` (0x006A1A30) brings the head node up to date before it reads it (`EnsureTransformsUpdated`,
-    /// then `GetWorldTranslation`), so a creature whose model is drawn this frame, its nodes not yet propagated, gives the
-    /// script world its head's height over its model, not the height of the origin under it.
+    /// `CCCreature::GetHeight` (0x006A1A30) brings the head node up to date before it reads it
+    /// (`EnsureTransformsUpdated`, then `GetWorldTranslation`), so a creature whose model is drawn this frame, its
+    /// nodes not yet propagated, gives the script world its head's height over its model, not the height of the origin
+    /// under it.
     #[test]
     fn the_head_of_a_model_drawn_this_frame_gives_its_height() {
         // Fixture: the head node's height over the model's place, metres.

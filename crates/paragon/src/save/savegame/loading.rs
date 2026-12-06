@@ -1,5 +1,5 @@
-//! A saved game loaded into the running game: the load asked for, then its routine in the loading mode (the game started
-//! over from the save, its area built); the game started over for the start menu; the areas a list swap leaves.
+//! A saved game loaded into the running game: the load asked for, then its routine in the loading mode (the game
+//! started over from the save, its area built); the game started over for the start menu; the areas a list swap leaves.
 
 use crate::save::savegame::area_overlay::overlay_area;
 use crate::save::savegame::saved_objects::hero_turn;
@@ -21,8 +21,8 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
 /// The module's teardown (`CClientExoApp::UnloadModule` 0x005D6A50, in the load's UnloadModule phase) is core's
 /// `World::unload_module`, given the script world made again from the save: the AI events, the group hostility and the
 /// GUI's highlights are the old world's and go with it, the random streams and the achievements go on. The app's
-/// `SaveGame` (+0x14C), which the unload keeps while a saved game is loading (the loading data's byte +0x68, 0x005D6AE0),
-/// is the [`LoadedGame`] below; the start-over, which unloads with no save loading, removes it.
+/// `SaveGame` (+0x14C), which the unload keeps while a saved game is loading (the loading data's byte +0x68,
+/// 0x005D6AE0), is the [`LoadedGame`] below; the start-over, which unloads with no save loading, removes it.
 /// [`load_game`] with the save already opened (`SaveGame::LoadFromSlot` first, then the module's load, whose
 /// failure `LoadGameFromSlot` 0x005DA500 tells from the save's own): `CClientExoApp::LoadModule` (0x005D95C0), which
 /// tests the save's module and asks for the loading mode with a saved game's request (`SetGameMode(9, 1, data)` at
@@ -31,10 +31,10 @@ pub fn load_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Stri
 pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> Result<String, String> {
     let (name, save) = (loaded.name.as_str(), &loaded.save);
     let game = world.resource::<crate::world::level::GameDir>().0.clone();
-    // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing module
-    // box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and loads
-    // nothing; the world shown stays. Paragon's own saves made with no base save name no campaign (capture.rs) and are of
-    // the module Paragon plays.
+    // `LoadModule` (0x005D95C0) with the save's campaign: a module whose file cannot be opened asks for the missing
+    // module box, named from the save's add-ins (`SaveGame::LoadAddInNames` 0x00647280 in the options' language), and
+    // loads nothing; the world shown stays. Paragon's own saves made with no base save name no campaign (capture.rs)
+    // and are of the module Paragon plays.
     let module = &save.campaign.resource;
     if !module.is_empty() && !crate::scripting::module_file_opens(&game, module) {
         let add_ins = paragon_core::gui::load_slot::load_add_in_names(
@@ -58,10 +58,10 @@ pub fn load_opened(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
 pub struct PendingLoad(pub Option<LoadedGame>);
 
 /// The saved game's load (`GameModeLoading::UpdateGameLoad` 0x006C76F0, kind 2), in the loading mode the controller
-/// entered for the request: what is shown let go, the world made again from the save with the controller and the loading
-/// mode kept (step 3's `UnloadModule` at 0x006C78CB, steps 5 to 0x10), and its area built as the first was (its level,
-/// walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot be made
-/// fails to the front end (`FailLoad` 0x006C5A60).
+/// entered for the request: what is shown let go, the world made again from the save with the controller and the
+/// loading mode kept (step 3's `UnloadModule` at 0x006C78CB, steps 5 to 0x10), and its area built as the first was (its
+/// level, walk grid, objects and the hero: steps 0x11 to 0x17, which end in the area's load steps). A load that cannot
+/// be made fails to the front end (`FailLoad` 0x006C5A60).
 pub fn load_routine(world: &mut bevy::ecs::world::World) {
     let kind = rules::rules(world).interface().loading_kind;
     if kind == paragon_core::gui::mode_effects::LoadKind::NewGame as i32 {
@@ -89,11 +89,11 @@ pub fn load_routine(world: &mut bevy::ecs::world::World) {
 }
 
 /// A new game's module load (`UpdateGameLoad` 0x006C76F0 for kind 8, the save's steps passed by), from the start menu's
-/// New Game, whose stage (char_stage, the module's first area) the start-over already built with nothing told to it: the
-/// play time reset (step 1, `ResetPlayTime` at 0x006C7892), the module's load events, MODULE_START among them (step 8,
-/// `CCModule::Load` 0x00605430), the hero's ENTER to the module (step 0xB, `CCPlayer::LoadFromSavegame` 0x0069DBB0), the
-/// party placed in the area (step 0x15, `PlaceParty` 0x006C73C0), then the area's load steps asked for (step 0x17), which
-/// end the load. A hero not made fails the load (`FailLoad(0x23)`).
+/// New Game, whose stage (char_stage, the module's first area) the start-over already built with nothing told to it:
+/// the play time reset (step 1, `ResetPlayTime` at 0x006C7892), the module's load events, MODULE_START among them (step
+/// 8, `CCModule::Load` 0x00605430), the hero's ENTER to the module (step 0xB, `CCPlayer::LoadFromSavegame` 0x0069DBB0),
+/// the party placed in the area (step 0x15, `PlaceParty` 0x006C73C0), then the area's load steps asked for (step 0x17),
+/// which end the load. A hero not made fails the load (`FailLoad(0x23)`).
 fn new_game_routine(world: &mut bevy::ecs::world::World) {
     use crate::world::level::module_events::{ModuleLoaded, send_module_events};
     let area = world.resource::<crate::world::level::ShownArea>().0;
@@ -154,8 +154,8 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     }
     // The conversations asked and waiting go with the world (#245: Jowan's wake-up, asked in the mage origin's tower
     // behind its opening cutscene, was taken in Flemeth's hut once the save was loaded, its owner's id another object's
-    // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode was
-    // entered (`GameModeController::SwitchMode` 0x00641D30), so a line's cut is all that can remain.
+    // there); the conversation and the cut that were playing were left by their modes' leaves before the loading mode
+    // was entered (`GameModeController::SwitchMode` 0x00641D30), so a line's cut is all that can remain.
     crate::conversation::dialogue::open_conversation::let_go_requests(world);
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("load: the line's cut: {e}");
@@ -174,8 +174,8 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let script = loaded.world(&game, &install, &talks, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
     rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
-    // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
-    // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
+    // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is
+    // written by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
@@ -232,9 +232,9 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
 }
 
 /// Back to the start menu (the Escape menu's Quit, `ExitToStartMenuMessage`; creation's own exit): the game let go as a
-/// load lets it go, the script world made again as a new game's (the campaign's, the hero default_player's), and the stage
-/// the menu and creation are over built again, its module's events held until New Game (the engine unloads the module and
-/// goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
+/// load lets it go, the script world made again as a new game's (the campaign's, the hero default_player's), and the
+/// stage the menu and creation are over built again, its module's events held until New Game (the engine unloads the
+/// module and goes to the pregame mode, which shows the start menu; DAOLib dev/GUI.md).
 #[cfg(feature = "gui")]
 pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     use crate::world::level::{
@@ -264,12 +264,12 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
         }
     }
     let fresh = crate::scripting::world_of_campaign(&game, &install);
-    // A new game goes on with the process's random streams and the profile's achievements: the unload carries them over.
-    // CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
+    // A new game goes on with the process's random streams and the profile's achievements: the unload carries them
+    // over. CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
     rules::unload_module(world, fresh);
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
-    // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
-    // face, #301).
+    // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old
+    // hero's face, #301).
     crate::creature::character::embed_morph(Vec::new());
     world.insert_resource(crate::world::level::ShownArea::default());
     world.insert_resource(ModuleLoaded {
@@ -317,10 +317,10 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
 }
 
 /// Areas written into the save tree and let go, as a swap to another list does to every area of the list it leaves
-/// (`UpdateAreaListSwap` 0x006C8800: step 3 `CSAreaList::PrepareSaveStructs`, step 4 `WriteNextAreaToSave` one area a frame,
-/// each `CCArea::WriteToSave` 0x00683C80; then step 5 `CCModule::DropAreaList`, whose `CSAreaList::~CSAreaList` 0x006FBEE0
-/// destroys each area with its contents: core's `drop_area_list`). The area shown gives its audio from the audio host, another
-/// area of the list its load's audio; the rooms seen are each area's own. Answers the tags written.
+/// (`UpdateAreaListSwap` 0x006C8800: step 3 `CSAreaList::PrepareSaveStructs`, step 4 `WriteNextAreaToSave` one area a
+/// frame, each `CCArea::WriteToSave` 0x00683C80; then step 5 `CCModule::DropAreaList`, whose `CSAreaList::~CSAreaList`
+/// 0x006FBEE0 destroys each area with its contents: core's `drop_area_list`). The area shown gives its audio from the
+/// audio host, another area of the list its load's audio; the rooms seen are each area's own. Answers the tags written.
 pub fn leave_areas(world: &mut bevy::ecs::world::World, areas: &[u32]) -> Vec<String> {
     // The shown area's audio is taken while the areas kept still name its sound objects.
     let shown = world.get_resource::<crate::world::level::ShownArea>().and_then(|s| s.0);
@@ -418,8 +418,8 @@ mod tests {
         assert!(world.get_resource::<SaveTree>().is_some());
     }
 
-    /// An area's store is let go when the area is left: it is saved once and made again from that one on each return, not
-    /// kept beside it (stores doubled with each visit).
+    /// An area's store is let go when the area is left: it is saved once and made again from that one on each return,
+    /// not kept beside it (stores doubled with each visit).
     #[test]
     fn a_store_does_not_double_when_an_area_is_left_again() {
         let mut bevy_world = bevy::ecs::world::World::new();
@@ -462,8 +462,8 @@ mod tests {
     const NO_SUCH_AREA: &str = "paragon_no_such_area";
 
     /// When a saved game's load is refused because its entry area cannot be read (`GameModeLoading::UpdateGameLoad`
-    /// 0x006C76F0 failing, `FailLoad` 0x006C5A60), the world shall be the one the load found: the same objects under the
-    /// same ids, the same hero, the level shown still standing; only the failure is recorded.
+    /// 0x006C76F0 failing, `FailLoad` 0x006C5A60), the world shall be the one the load found: the same objects under
+    /// the same ids, the same hero, the level shown still standing; only the failure is recorded.
     #[test]
     fn a_refused_load_leaves_the_world_it_found() {
         let Some(install) = crate::test_support::install() else {

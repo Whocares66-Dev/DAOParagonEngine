@@ -24,11 +24,11 @@ use paragon_data::tables::Tables;
 pub struct Player;
 
 /// A creature walking the level: its movement controller's state (core's
-/// [`MovementController`](paragon_core::ai::movement::movement_controller::MovementController): its path and where it is along
-/// it, its speeds, its orientation vector, its state, the transition clip it holds) and the handles of its clips in its
-/// animation graph: its walk cycle, its pause (animation 1 from its trees, looped while it stands), its run cycle (#34:
-/// anim_base row 70, runf), its run's lean clips left and right (anim_base rows 66 runleanl and 65 runleanr, where its trees
-/// have both) and the combat movement tree's strafe leaves.
+/// [`MovementController`](paragon_core::ai::movement::movement_controller::MovementController): its path and where it
+/// is along it, its speeds, its orientation vector, its state, the transition clip it holds) and the handles of its
+/// clips in its animation graph: its walk cycle, its pause (animation 1 from its trees, looped while it stands), its
+/// run cycle (#34: anim_base row 70, runf), its run's lean clips left and right (anim_base rows 66 runleanl and 65
+/// runleanr, where its trees have both) and the combat movement tree's strafe leaves.
 #[derive(Component, Default)]
 pub struct Walker {
     pub controller: paragon_core::ai::movement::movement_controller::MovementController<AnimationNodeIndex>,
@@ -54,8 +54,8 @@ impl std::ops::DerefMut for Walker {
 }
 
 /// The six leaves of the combat movement tree (`walkf`, `walkfl`, `walkfr`, `walkb`, `walkbl`, `walkbr`), apr_base's
-/// `Game_CbtStrFSpeed` (the speed with a move target, `GetSpeed` 0x00A63120) and `Anim_CbtStrFSpeed` (the speed the leaves were
-/// authored at, `UpdatePlayRate` 0x00A6B5D0: the rate is the speed over it).
+/// `Game_CbtStrFSpeed` (the speed with a move target, `GetSpeed` 0x00A63120) and `Anim_CbtStrFSpeed` (the speed the
+/// leaves were authored at, `UpdatePlayRate` 0x00A6B5D0: the rate is the speed over it).
 #[derive(Clone, Copy, Debug)]
 pub struct StrafeClips {
     pub nodes: [AnimationNodeIndex; 6],
@@ -64,8 +64,8 @@ pub struct StrafeClips {
 }
 
 impl Walker {
-    /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its path, its
-    /// facing, its speed now); a transition clip of the old graph's is dropped.
+    /// A figure drawn again (`redraw_hero`): the new figure's cycles and their speeds, the walk under way kept (its
+    /// path, its facing, its speed now); a transition clip of the old graph's is dropped.
     pub(super) fn refigure(&mut self, figure: Walker) {
         self.walk = figure.walk;
         self.pause = figure.pause;
@@ -123,9 +123,10 @@ impl HeroClips<'_, '_> {
 
 /// The walked creature's (the hero's) player, graph and what its clips are made by: its ClipRest and, as any placed
 /// creature's (`animate_creature`: apr_base's row, 1 when none), its ClipTree. The systems that load a row of its trees
-/// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `appear_clips`, and performer/effects.rs's `effect_poses`) take only creatures
-/// that have one: without it the hero's CommandDeathBlow was never carried out, begun again each frame with the hero
-/// immortal the while (IsImmortal answers true in a deathblow) and its target never killed (#223: Vaughan at 3.41 HP).
+/// when asked (scripting/performer.rs's `deathblow`, `fetch_clips`, `play_rows`, `appear_clips`, and
+/// performer/effects.rs's `effect_poses`) take only creatures that have one: without it the hero's CommandDeathBlow was
+/// never carried out, begun again each frame with the hero immortal the while (IsImmortal answers true in a deathblow)
+/// and its target never killed (#223: Vaughan at 3.41 HP).
 fn walker_clips(
     graph: Handle<AnimationGraph>,
     rest: &bevy::platform::collections::HashMap<String, Vec3>,
@@ -149,8 +150,8 @@ fn walker_clips(
 /// nearest the grid's middle, with PARAGON_WALK's clip as its walk cycle (mov.walkf.ani, the
 /// humanoid walk, unless said; the ogre's own are in enciphered add-in archives).
 pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
-    // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its looks
-    // and its model's level.
+    // What the rules give the drawing, read first: the walk grid of the area shown and the start on it, the hero, its
+    // looks and its model's level.
     let Some(w) = rules::has_rules(world).then(|| rules::rules(world)) else {
         return;
     };
@@ -184,7 +185,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
     }
     let hero = w.hero();
     let current_look = crate::creature::character::hero_look(w);
-    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's level.
+    // `BuildModel` ends with `SetupMovementPath` (0x006BE2C7): a figure drawn again gives its controller the model's
+    // level.
     let model_lod =
         paragon_core::rendering::model_node::lod_of_band(paragon_core::rendering::lod_band::band(w, hero)) as i32;
     // Where a hero drawn anew is put and how it faces, for the rules' place once it is drawn.
@@ -276,7 +278,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             Some(walker),
         );
         let mut state = Walker::default();
-        // Turned as the waypoint it arrives at is, as a creature an area places is (not one drawn again: it keeps its turn).
+        // Turned as the waypoint it arrives at is, as a creature an area places is (not one drawn again: it keeps its
+        // turn).
         if let Some(turn) = turn.filter(|_| redraw.is_none()) {
             state.orientation = crate::vector::orientation_of(turn);
             commands
@@ -328,9 +331,10 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             state.pause = Some(maker.node(f, clip));
             animated = true;
         } else if built.appearance.is_some() && !built.models.is_empty() {
-            // A hero whose trees have no pause plays its other rows all the same, its pause a row it lacks (`anim::creature_graph`,
-            // `CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's AnimBase). The figure a level draws for the
-            // hero before the scripts make it has no appearance and so no trees: it is drawn again once they do (#129).
+            // A hero whose trees have no pause plays its other rows all the same, its pause a row it lacks
+            // (`anim::creature_graph`, `CCCreature::AnimationStepLength` 0x006957A0 tests only for the model's
+            // AnimBase). The figure a level draws for the hero before the scripts make it has no appearance and so no
+            // trees: it is drawn again once they do (#129).
             state.pause = Some(layers.missing_row(&mut maker.graph));
             animated = true;
         }
@@ -362,8 +366,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             {
                 // An ability's clip is the creature's own, not core's fallback to the pause (see animate_creature).
                 let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file.as_deref());
-                // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
-                // 0x006A56B0), kept for each arrangement it differs in.
+                // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30,
+                // `UpdateWeaponTrees` 0x006A56B0), kept for each arrangement it differs in.
                 for set in &built.arrangements[1..] {
                     let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file.as_deref());
                     if other != file
@@ -382,8 +386,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                 }
             }
         }
-        // Its draw and its sheathing from the tree of its weapon style, with their events; and the upper body's equip and
-        // unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
+        // Its draw and its sheathing from the tree of its weapon style, with their events; and the upper body's equip
+        // and unequip (108, 109) of its weapon set's overlay tree, for a draw on the move.
         let mut draw_events = HashMap::default();
         for row in paragon_core::game::performing::DRAWS
             .into_iter()
@@ -410,7 +414,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         // Its combat stance from its combat trees: their pause and run (anim_base rows 1 and 70).
         let mut combat_node = |id: i32| -> Option<AnimationNodeIndex> {
             let appearance = built.appearance?;
-            // The pause is the weapons' drawn, the combat trees on; the run is the movement controller's own combat tree's.
+            // The pause is the weapons' drawn, the combat trees on; the run is the movement controller's own combat
+            // tree's.
             let file = (id == 1)
                 .then(|| tree_in(fighting, id))
                 .flatten()
@@ -420,8 +425,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         let combat_pause = combat_node(1);
         let combat_run = combat_node(70);
         // #34: its run cycle, its trees' runf (anim_base row 70), for the moves that run; and the run's lean clips
-        // (anim_base 66 runleanl, 65 runleanr), where its trees have both, with their marks, as every creature's leans are
-        // made (drawing.rs `animate_creature`).
+        // (anim_base 66 runleanl, 65 runleanr), where its trees have both, with their marks, as every creature's leans
+        // are made (drawing.rs `animate_creature`).
         let mut row_node = |row: i32| -> Option<AnimationNodeIndex> {
             let file = built
                 .appearance
@@ -432,8 +437,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             state.run = Some(run);
         }
         state.run_lean = row_node(66).zip(row_node(65));
-        // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0): the
-        // template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
+        // The appearance's movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0):
+        // the template's, else PARAGON_APPEARANCE's, else 1, the humanoids'.
         let appearance: i32 = built
             .appearance
             .or_else(|| std::env::var("PARAGON_APPEARANCE").ok().and_then(|s| s.parse().ok()))
@@ -444,7 +449,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
             built.gender,
             &crate::creature::trees::has_resource(&install.0),
         );
-        // The combat movement tree's strafe leaves (the tree as `LoadAppearance` names it, by node name) and its strafe speeds.
+        // The combat movement tree's strafe leaves (the tree as `LoadAppearance` names it, by node name) and its strafe
+        // speeds.
         state.strafe = {
             let tree = moves.combat_move_tree_file();
             // The speed with a move target is `GetSpeed`'s own read (0x00A63120), not `LoadAppearance`'s.
@@ -547,8 +553,8 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
                     shape_changed = kept.refigure(performer, |set, row| {
                         crate::scripting::performer::clips::tree_file(&install.0, &ctree, set, row)
                     });
-                    // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would start a
-                    // clip on it, and the figure stood in its rest pose until the next command's clip.
+                    // The new figure's player starts in its pause: the kept Performer is not new, so nothing else would
+                    // start a clip on it, and the figure stood in its rest pose until the next command's clip.
                     let mut player = AnimationPlayer::default();
                     let mut transitions = crate::creature::clipset::ClipSet::of_install(&install.0);
                     // The new figure's body begins its rows (`AnimBase::AnimBase` 0x00A60B50), with the trees the kept
@@ -622,16 +628,16 @@ pub fn spawn_character(world: &mut World, params: &mut SystemState<HeroDraw>) {
         );
     }
     params.apply(world);
-    // The hero's place is the rules', which its drawing follows from now on (scripting/performer/places.rs `draw_places`):
-    // a hero drawn anew is put there where it was drawn and facing as its walker does (the start's place, a load's, an
-    // arrival's), as the transition puts it (`put_hero`). One drawn again stands where it is.
+    // The hero's place is the rules', which its drawing follows from now on (scripting/performer/places.rs
+    // `draw_places`): a hero drawn anew is put there where it was drawn and facing as its walker does (the start's
+    // place, a load's, an arrival's), as the transition puts it (`put_hero`). One drawn again stands where it is.
     if let Some((at, orientation)) = started {
         paragon_core::world::transition::put_hero(rules::rules_mut(world), at.core(), orientation.to_angle());
     }
 }
 
-/// What the hero's drawing reads and makes: the install's files and the level's light, the asset stores, where it stands
-/// when drawn again and what it is doing then.
+/// What the hero's drawing reads and makes: the install's files and the level's light, the asset stores, where it
+/// stands when drawn again and what it is doing then.
 #[derive(SystemParam)]
 pub struct HeroDraw<'w, 's> {
     commands: Commands<'w, 's>,
@@ -664,9 +670,9 @@ mod walker_clips_tests {
     use super::{ClipRest, ClipTree, walker_clips};
     use bevy::prelude::*;
 
-    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting/performer.rs's `deathblow` among
-    /// them: AnimationGraphHandle, ClipRest and ClipTree), so its deathblow is carried out; its ClipTree is its appearance's,
-    /// 1 when it has none, as `animate_creature` gives a placed creature's.
+    /// #223: the walked hero carries what the row-loading systems ask of a creature (scripting/performer.rs's
+    /// `deathblow` among them: AnimationGraphHandle, ClipRest and ClipTree), so its deathblow is carried out; its
+    /// ClipTree is its appearance's, 1 when it has none, as `animate_creature` gives a placed creature's.
     #[test]
     fn the_walked_hero_has_the_clip_tree_its_deathblow_needs() {
         let mut world = World::new();

@@ -137,7 +137,8 @@ fn saved_row(r: &TacticRowRecord) -> SavedTacticEntry {
     }
 }
 
-/// A creature's saved tactics put back (`CCCreature::LoadFromStruct` 0x006BE980 makes the object where the save has one).
+/// A creature's saved tactics put back (`CCCreature::LoadFromStruct` 0x006BE980 makes the object where the save has
+/// one).
 pub fn restore_tactics(world: &mut World, object: u32, saved: &SavedTactics) {
     let record = TacticsRecord {
         party_ai: saved.enabled,
@@ -178,9 +179,9 @@ mod tests {
     use super::*;
 
     /// The shim's record and core's are the same arrays under two names: one made the other and back is itself, its
-    /// When a save's command is loaded and saved again, the save shall immediately hold its block's quaternion list as the
-    /// record held it: `Command::Read` (0x00744DF0) reads the block whole and `Command::Write` (0x007439C0) writes it whole
-    /// (`CDataArrays::WriteToSave` 0x00A5AA60 at 0x007439C0's call, its list 0x4107).
+    /// When a save's command is loaded and saved again, the save shall immediately hold its block's quaternion list as
+    /// the record held it: `Command::Read` (0x00744DF0) reads the block whole and `Command::Write` (0x007439C0) writes
+    /// it whole (`CDataArrays::WriteToSave` 0x00A5AA60 at 0x007439C0's call, its list 0x4107).
     #[test]
     fn a_commands_quaternions_go_through_a_load_and_a_save_as_held() {
         let original = SavedCommand {
@@ -195,8 +196,9 @@ mod tests {
     }
 
     /// When a save's sub-action is loaded and saved again, the save shall immediately hold its flags as the record held
-    /// them, each the flag's word: `CDataArrays::ReadFromSave` (0x00A5BAD0) reads each byte of the list 0x4103 into a word
-    /// and `CDataArrays::WriteToSave` (0x00A5AA60) writes each word's low byte back (`SubAction::Write` 0x00743C70).
+    /// them, each the flag's word: `CDataArrays::ReadFromSave` (0x00A5BAD0) reads each byte of the list 0x4103 into a
+    /// word and `CDataArrays::WriteToSave` (0x00A5AA60) writes each word's low byte back (`SubAction::Write`
+    /// 0x00743C70).
     #[test]
     fn a_sub_actions_flags_go_through_a_load_and_a_save_as_held() {
         let saved = SavedSubaction {
@@ -233,8 +235,8 @@ mod tests {
     }
 
     /// `SubAction::Write` (0x00743C70) writes the sub-action's own fields as held: type 0x415B, core byte 0x415C,
-    /// interruptible byte 0x415D, TimeIndex 0x415E, LastTimeIndex 0x415F, Length 0x4160, delay 0x4161, and its data under
-    /// 0x4162.
+    /// interruptible byte 0x415D, TimeIndex 0x415E, LastTimeIndex 0x415F, Length 0x4160, delay 0x4161, and its data
+    /// under 0x4162.
     #[test]
     fn subaction_write_0x00743c70_writes_the_records_fields_as_held() {
         let sub = Subaction {
@@ -293,8 +295,8 @@ mod tests {
         );
     }
 
-    /// A save's tactics table read onto a creature and written back is the same table, each follower word as stored (0, a
-    /// member's id, 0xFFFFFFFF), the AI switch, the preset and the custom slots included; a creature the save gives a
+    /// A save's tactics table read onto a creature and written back is the same table, each follower word as stored (0,
+    /// a member's id, 0xFFFFFFFF), the AI switch, the preset and the custom slots included; a creature the save gives a
     /// table to has tactics even outside the pool (`EnsurePartyTactics` 0x006A9030 at 0x006BECBF).
     #[test]
     fn a_saved_tactics_table_comes_back_as_it_was_read() {

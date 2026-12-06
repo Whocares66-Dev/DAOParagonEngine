@@ -38,8 +38,8 @@ pub(super) struct Drawing<'l, 'a, 'w, 's> {
     pub(super) made_clips: Vec<(Handle<AnimationClip>, crate::world::pool::Waiting<AnimationClip>)>,
 }
 
-/// The clips made on the pool put into the assets when the drawing that asked for them ends, so that a load that returns
-/// has them all, as when they were made where they were asked for.
+/// The clips made on the pool put into the assets when the drawing that asked for them ends, so that a load that
+/// returns has them all, as when they were made where they were asked for.
 impl Drop for Drawing<'_, '_, '_, '_> {
     fn drop(&mut self) {
         let _phase = daolib_sys::profile::phase("waiting for the pool's clips");
@@ -94,14 +94,14 @@ impl Drawing<'_, '_, '_, '_> {
     ///
     /// Left: the model's light subset. `CCPlaceable::AddToScene` (0x0074F7A0, 0x0074F86C to 0x0074F8EA) hands the model
     /// (its slot 0x38, `AnimBase::SetFlaggedMeshValue` 0x00A61920) the light subset of the walk grid's cell under the
-    /// placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's `WalkGrid::light_subset`; -1 with no area
-    /// or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500) writes into each mesh where the model's
-    /// Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is the light
-    /// manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel` 0x00464310 for
-    /// such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf` 0x00462470) and the
-    /// subset given to the static lights' choice. A placeable here is lit once, as it is drawn (`lighting_at`, through
-    /// [`level_choice`]), by a material that holds the whole sun for every object drawn with it: the state's eased share
-    /// of the sun is not kept, so the index that would shade it is not either.
+    /// placeable's place (`Pathfinding::World::GetCellData` 0x00A46870, core's `WalkGrid::light_subset`; -1 with no
+    /// area or no pathfinding world), which `AnimBase::SetMeshes28` (0x00A61500) writes into each mesh where the
+    /// model's Object is flagged 0x10000 (`ObjectLighting::owner_prop`) or the mesh itself 0x4000. Its only reader is
+    /// the light manager's choice for a drawn mesh, each frame (`LightSubsetOf` 0x004622C0, from `ChooseForLevel`
+    /// 0x00464310 for such an Object and from `ChooseForMoving` 0x00464560): the share of the sun (`SetSunOf`
+    /// 0x00462470) and the subset given to the static lights' choice. A placeable here is lit once, as it is drawn
+    /// (`lighting_at`, through [`level_choice`]), by a material that holds the whole sun for every object drawn with
+    /// it: the state's eased share of the sun is not kept, so the index that would shade it is not either.
     pub(super) fn draw_placeable_as(&mut self, placed: &crate::world::area::Placed, model: &str) -> (Entity, usize) {
         let model = model.to_owned();
         let entity = self.place(format!("placeable {}", placed.template), placed);
@@ -175,12 +175,13 @@ impl Drawing<'_, '_, '_, '_> {
         if built.models.is_empty() || built.appearance.is_none() {
             return;
         }
-        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::ClipKey), in the area's
-        // cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
-        // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved now.
+        // Each clip as Bevy's once, with its length, for the creatures it is made the same for (anim::ClipKey), in the
+        // area's cache, which the rows a creature fetches later take theirs from too (`creature::anim::figure_clip`).
+        // Made on the pool (a pure function of the clip, the rest and the clip's events file), under a handle reserved
+        // now.
         let shared = self.loader.shared.clone();
-        // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the additive
-        // and override layers' (creature::anim::Layers).
+        // The clips that are not the normal tree's by their own flags (AnimationIsAdditive, AnimationIsOverride): the
+        // additive and override layers' (creature::anim::Layers).
         let mut sampled: HashMap<AssetId<AnimationClip>, Sampling> = HashMap::default();
         let mut make = |name: String| -> Option<(Handle<AnimationClip>, f32)> {
             let clip = paragon_data::animation_clips::read_clip(install, &name).ok()?;
@@ -215,9 +216,10 @@ impl Drawing<'_, '_, '_, '_> {
             sampled.insert(made.0.id(), sampling);
             Some(made)
         };
-        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one. A
-        // creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0 tests
-        // only for the model's AnimBase), so one without a pause still has all its other rows (`anim::creature_graph`).
+        // Each animation's clip from the creature's trees (core's anb::ClipOf): 1 the pause, where its trees have one.
+        // A creature with a model plays its rows whatever its trees hold (`CCCreature::AnimationStepLength` 0x006957A0
+        // tests only for the model's AnimBase), so one without a pause still has all its other rows
+        // (`anim::creature_graph`).
         let appearance = built.appearance.unwrap_or(1);
         // Its movement trees and speeds (apr_base, `MovementAnimController::LoadAppearance` 0x00A6B2B0).
         let moves = paragon_core::ai::movement::load_appearance(
@@ -235,10 +237,11 @@ impl Drawing<'_, '_, '_, '_> {
         // Its combat stance: its combat trees' pause and run (anim_base rows 1 and 70), where they
         // differ from exploring's.
         let combat_of = |id: i32| install.anim_clip_combat(appearance, built.gender, id);
-        // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of the list
-        // that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb, Staff.anb and
-        // the rest, with anim_combat's rows: the ready pause, swings and casts) come before the creature's own CombatModelTree
-        // (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0), whatever the combat trees.
+        // The clip of a row in the creature's animation set as its list holds it (`creature::trees`): the first tree of
+        // the list that has the row, else core's lookup (the row's Replacement). The weapons' trees (OW.anb, WS.anb,
+        // Staff.anb and the rest, with anim_combat's rows: the ready pause, swings and casts) come before the
+        // creature's own CombatModelTree (the unarmed one) once the weapons are drawn (`UpdateWeaponTrees` 0x006A56B0),
+        // whatever the combat trees.
         let ctree = ClipTree {
             appearance,
             gender: built.gender,
@@ -283,8 +286,8 @@ impl Drawing<'_, '_, '_, '_> {
             // none (the rat's and the stone golem's have no cast), and the engine plays nothing then, so no
             // impact comes (the use ends at once, cost paid: seen in Eluvian, a mage in mouse form).
             let file = paragon_core::game::performing::own_clip(id, file_in(base, id), pause_file_name.as_deref());
-            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30, `UpdateWeaponTrees`
-            // 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
+            // A row several trees have is another clip as the list is moved (`SetCombatTrees` 0x006A7F30,
+            // `UpdateWeaponTrees` 0x006A56B0: a dual wielder's die), kept for each arrangement it differs in.
             for set in &built.arrangements[1..] {
                 let other = paragon_core::game::performing::own_clip(id, file_in(set, id), pause_file_name.as_deref());
                 if other != file
@@ -359,8 +362,8 @@ impl Drawing<'_, '_, '_, '_> {
             }
             _ => None,
         };
-        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's `_fem`
-        // tree where the install has it; by node name), for the moves it makes facing its target in combat
+        // The combat movement tree's strafe leaves (apr_base's CombatMoveTree as `LoadAppearance` names it, a female's
+        // `_fem` tree where the install has it; by node name), for the moves it makes facing its target in combat
         // (movement/walk.rs; `paragon_core::ai::strafe`).
         let strafe_at: Option<[usize; 6]> = 'strafe: {
             let Some(tree) = moves.combat_move_tree_file() else {
@@ -430,7 +433,8 @@ impl Drawing<'_, '_, '_, '_> {
             )
             .repeat()
             .seek_to(start.max(0.0));
-        // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the others.
+        // Its clips by animation for the commands it is given: its pause (row 1) where its trees have one, and the
+        // others.
         let clips_by_id = pause_length
             .map(|length| (1, (pause_node, length)))
             .into_iter()
@@ -440,9 +444,10 @@ impl Drawing<'_, '_, '_, '_> {
                     .map(|(&id, (&node, &length))| (id, (node, length))),
             )
             .collect();
-        // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at Game_WalkSpeed,
-        // its cycle covering Anim_WalkSpeed.
-        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed itself.
+        // Its speeds (apr_base, as MovementAnimController::LoadAppearance 0x00A6B2B0 read them): it walks at
+        // Game_WalkSpeed, its cycle covering Anim_WalkSpeed.
+        // The speed with a move target is not `LoadAppearance`'s: `GetSpeed` (0x00A63120) reads Game_CbtStrFSpeed
+        // itself.
         let speed_of = |column: &str| {
             built
                 .appearance
@@ -455,8 +460,8 @@ impl Drawing<'_, '_, '_, '_> {
         let run_clip_speed = moves.anim_run_speed;
         let mut performer = crate::scripting::performer::Performer::new(pause_node, HashMap::default());
         performer.clips.follow(base, |_, _| None);
-        // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that differ come
-        // after, for theirs.
+        // A row the figure was built with is its clip in each arrangement that finds the same file; the rows that
+        // differ come after, for theirs.
         let clips_by_id: HashMap<i32, (AnimationNodeIndex, f32)> = clips_by_id;
         for (&row, &clip) in &clips_by_id {
             for &stamp in &stamps {
@@ -556,10 +561,10 @@ impl Drawing<'_, '_, '_, '_> {
     }
 }
 
-/// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads it
-/// as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none): apr_base's
-/// CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is drawn and met
-/// (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
+/// A body bag's model once its corpse has decayed (`InitBodyBagFromCreature` 0x007526F0 names it, 0x0074CB80, and loads
+/// it as the bag stops being a body bag, `SetIsBodyBag(0)` at 0x0075276D; a body bag still, +0x600, has none):
+/// apr_base's CorpseModel of the appearance cached on it (+0x668), or PLC_BonePile_01_0 where it is empty. The bag is
+/// drawn and met (ground.rs `placeable_shapes`: the model's `.phy`, plc_corpsehmn_01_0's Items box) by it.
 pub fn corpse_model_of(
     install: &daolib_sys::Index,
     placeable: Option<&paragon_core::world::objects::placeable::Placeable>,
@@ -579,8 +584,8 @@ pub fn corpse_model_of(
 }
 
 /// The creatures and placeables the scripts made in the area shown after its load (CreateObject,
-/// a body bag): each drawn where the script world has it, with its clips, once. Exclusive: what to draw is read from the
-/// rules first, then drawn, then each placeable's model made ready (`OnModelReady`) is a rule over the whole world.
+/// a body bag): each drawn where the script world has it, with its clips, once. Exclusive: what to draw is read from
+/// the rules first, then drawn, then each placeable's model made ready (`OnModelReady`) is a rule over the whole world.
 pub fn draw_made(
     world: &mut World,
     // Each object drawn once whether or not it came out (a party member of an add-in whose files cannot be read has
@@ -809,8 +814,8 @@ pub struct MadeDraw<'w, 's> {
 }
 
 /// A model drawn whole under its entity once it is added, lit as an object at `at` (the game's space): an arrow's
-/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (render/vfx/start.rs's ModelEffect: its emitters and lights)
-/// does not draw.
+/// (arrows.rs, prj_base's ModelName), whose mesh an effect's model (render/vfx/start.rs's ModelEffect: its emitters and
+/// lights) does not draw.
 #[derive(Component, Clone, Debug)]
 pub struct DrawModel {
     pub model: String,

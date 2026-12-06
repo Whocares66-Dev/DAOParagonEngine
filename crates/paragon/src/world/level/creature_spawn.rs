@@ -12,9 +12,10 @@ use paragon_core::animation::character::tint_slot;
 use paragon_core::world::area::{height_from_apr_base, size_from_apr_base};
 use paragon_data::tables::Tables;
 
-/// A creature's size as its appearance object keeps it (CAppearance +0x68): `paragon_core::world::area::size_from_apr_base`
-/// (0x00748A40) of its apr_base row (the columns by their names' hashes: CRC-32 of the UTF-16 names), its height the one its
-/// sizing stored where `height` gives it (core's `appearance::height`), else the row's at `gender`.
+/// A creature's size as its appearance object keeps it (CAppearance +0x68):
+/// `paragon_core::world::area::size_from_apr_base` (0x00748A40) of its apr_base row (the columns by their names'
+/// hashes: CRC-32 of the UTF-16 names), its height the one its sizing stored where `height` gives it (core's
+/// `appearance::height`), else the row's at `gender`.
 pub fn appearance_size(install: &Index, appearance: i32, gender: i32, height: Option<f32>) -> f32 {
     let number = |column: &str| {
         install
@@ -55,17 +56,18 @@ pub(super) struct Creature {
     pub(super) drawn: usize,
     /// Its skeleton's rest translations as posed (the face's the head's), for its clips.
     pub(super) rest: bevy::platform::collections::HashMap<String, Vec3>,
-    /// Its animation scale (apr_base's ModelScaleX/Y/Z, core's `animation::character::model_scale`; `Vec3::ONE` where the
-    /// row gives none or its head was not built): what its clips' translation keys are multiplied by (`anim::bevy_clip_scaled`).
+    /// Its animation scale (apr_base's ModelScaleX/Y/Z, core's `animation::character::model_scale`; `Vec3::ONE` where
+    /// the row gives none or its head was not built): what its clips' translation keys are multiplied by
+    /// (`anim::bevy_clip_scaled`).
     pub(super) animation_scale: Vec3,
-    /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads (`paragon_core::game_modes::staging::EYE_NODES`), by name in
-    /// lower case.
+    /// The model-space bind places of the nodes `CCCreature::EyesLocal` reads
+    /// (`paragon_core::game_modes::staging::EYE_NODES`), by name in lower case.
     pub(super) bind: bevy::platform::collections::HashMap<String, Vec3>,
     /// The weapon set record its weapons make (`CCCombatData` +0x1C, `weapon_record`).
     pub(super) record: paragon_core::game::combat::combat_data::WeaponSet,
     /// The trees of its animation set as its model is built (`paragon_core::animation::trees::built_trees`), then the
-    /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure are made for
-    /// each.
+    /// arrangements a draw, a sheathe and the combat trees put the list in (`arrangements`): the clips of the figure
+    /// are made for each.
     pub(super) arrangements: Vec<paragon_core::animation::trees::TreeSet>,
     /// The bones its look-at turns (lookat.rs), by name in lower case.
     pub(super) look_bones: HashMap<String, Entity>,
@@ -87,9 +89,9 @@ pub struct Wielded {
 pub const MAIN_HAND_SLOT: i32 = 3;
 
 impl Wielded {
-    /// Of a (main hand, off hand) pair, this weapon's: by its appearance slot, slot 3 the main hand's and slot 4 the off
-    /// hand's (0x007D1225, 0x007D1239), whatever hand its drawn node is in (a bow in slot 3 is held in the left): `AttachSlot`
-    /// hands `AttachWeaponToNode` the slot (PUSH EDX at 0x007CFE5E, CALL 0x007CFE5F), not a hand.
+    /// Of a (main hand, off hand) pair, this weapon's: by its appearance slot, slot 3 the main hand's and slot 4 the
+    /// off hand's (0x007D1225, 0x007D1239), whatever hand its drawn node is in (a bow in slot 3 is held in the left):
+    /// `AttachSlot` hands `AttachWeaponToNode` the slot (PUSH EDX at 0x007CFE5E, CALL 0x007CFE5F), not a hand.
     pub fn of_hands(&self, (main, off): (bool, bool)) -> bool {
         if self.slot == MAIN_HAND_SLOT { main } else { off }
     }
@@ -108,10 +110,10 @@ fn base_item_of(install: &Index, equipment: &[daolib_sys::LookItem], slot: i32) 
 }
 
 /// The weapon set record a figure's equipment makes, the creature's own rule (core's `WeaponSet::of_hands`,
-/// `RefreshWeaponStyleTrees` 0x006B8D40): the figure is built from its look, whose items no creature of the rules may hold
-/// yet, so the record is worked from the look's main and off hand (their templates' base items) rather than read from a
-/// creature's combat data. None for a figure with no appearance row or one that is no combat humanoid, the record a
-/// creature is made with.
+/// `RefreshWeaponStyleTrees` 0x006B8D40): the figure is built from its look, whose items no creature of the rules may
+/// hold yet, so the record is worked from the look's main and off hand (their templates' base items) rather than read
+/// from a creature's combat data. None for a figure with no appearance row or one that is no combat humanoid, the
+/// record a creature is made with.
 fn weapon_record(
     install: &Index,
     appearance: Option<i32>,
@@ -132,9 +134,10 @@ fn weapon_record(
         .unwrap_or(paragon_core::game::combat::combat_data::WeaponSet::None)
 }
 
-/// The trees of a creature's animation set as `BuildModel` builds it (`paragon_core::animation::trees::built_trees`), for its
-/// appearance, gender and equipment, its weapons sheathed and the combat trees off, and the four arrangements the list takes
-/// from there: the first is the built list, then the combat trees on and off with the weapons drawn and sheathed.
+/// The trees of a creature's animation set as `BuildModel` builds it (`paragon_core::animation::trees::built_trees`),
+/// for its appearance, gender and equipment, its weapons sheathed and the combat trees off, and the four arrangements
+/// the list takes from there: the first is the built list, then the combat trees on and off with the weapons drawn and
+/// sheathed.
 fn built_arrangements(
     install: &Index,
     appearance: Option<i32>,
@@ -217,7 +220,8 @@ pub struct ClipTree {
 }
 
 /// The model-space bind places of a creature's eye nodes and head, by name in lower case (the blueprint's matrices that
-/// `CCCreature::EyesLocal` 0x006A1BF0 reads through the node's slot 0x24, `GetBindMatrices` 0x0055DD70), from the nodes' rest.
+/// `CCCreature::EyesLocal` 0x006A1BF0 reads through the node's slot 0x24, `GetBindMatrices` 0x0055DD70), from the
+/// nodes' rest.
 #[derive(Component, Clone, Default)]
 pub struct EyeBind(pub bevy::platform::collections::HashMap<String, Vec3>);
 
@@ -227,9 +231,10 @@ pub struct EyeBind(pub bevy::platform::collections::HashMap<String, Vec3>);
 #[derive(Component, Clone)]
 pub struct ClipRest(pub bevy::platform::collections::HashMap<String, Vec3>, pub Vec3);
 
-/// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it, where
-/// that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in her
-/// disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 -> 0x00748DA0).
+/// The looks a creature is drawn from where they are not its template's alone: its appearance as the scripts set it,
+/// where that is not its template's (a shape taken), else its template in what it wears now (a loaded game's: Anora in
+/// her disguise; a scaled item's material): the appearance's slots are its items' whoever it is (0x006C16E0 ->
+/// 0x00748DA0).
 pub fn creature_look(install: &Index, world: &paragon_core::world::World, id: u32) -> Option<daolib_sys::Look> {
     // Its appearance as the scripts set it, where that is not its template's (a shape
     // taken): drawn from it alone.
@@ -297,7 +302,8 @@ pub(super) fn spawn_creature(
     let mut models = vec![file.to_owned()];
     // How many of the models are the body's; the head's parts follow.
     let mut body = usize::MAX;
-    // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder has none.
+    // The names its holder draws nothing for at a level (the head's eyes and lashes at 2 and 3); a weapon's own holder
+    // has none.
     let mut lod_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
     let no_undrawn = paragon_core::rendering::model_node::LodUndrawn::default();
     // Or, given its looks as the scripts left them, from those.
@@ -395,9 +401,10 @@ pub(super) fn spawn_creature(
                             assembly.tints.insert(lower, tint);
                         }
                     }
-                    // A tint slot not named leaves its block at the constructor's defaults (`TintBlock::TintBlock` 0x00748280: an empty
-                    // name, (0,0,0,0) at +0x1C and +0x2C, (1,1,1,1) in the eight from +0x3C to +0xAC; DAOLib dev/CHARACTERS.md, "A tint
-                    // block's defaults", lib-agent-3 2026-11-06), so the tattoo's four colours are white where its slot is empty.
+                    // A tint slot not named leaves its block at the constructor's defaults (`TintBlock::TintBlock`
+                    // 0x00748280: an empty name, (0,0,0,0) at +0x1C and +0x2C, (1,1,1,1) in the eight from +0x3C to
+                    // +0xAC; DAOLib dev/CHARACTERS.md, "A tint block's defaults", lib-agent-3 2026-11-06), so the
+                    // tattoo's four colours are white where its slot is empty.
                     let slot_tint = |slot: usize| {
                         head.tints.get(slot).filter(|t| !t.is_empty()).and_then(|name| {
                             install
@@ -406,16 +413,18 @@ pub(super) fn spawn_creature(
                                 .ok()
                         })
                     };
-                    // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06, DAOLib dev/CHARACTERS.md,
-                    // "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the file's labels 14000, 14001, 14002 and 14006
-                    // (`TintFile::Load` 0x00749600), go into elements 1 to 4 of `mml_vTattooParameters`.
+                    // The tattoo's tint block is block 6 itself (`ApplyTattooTintParameters` 0x006AB170 at 0x006BDB06,
+                    // DAOLib dev/CHARACTERS.md, "The tattoo's block"): its +0x4C, +0x5C, +0x6C and +0x3C, the file's
+                    // labels 14000, 14001, 14002 and 14006 (`TintFile::Load` 0x00749600), go into elements 1 to 4 of
+                    // `mml_vTattooParameters`.
                     let white = paragon_core::animation::character::TINT_BLOCK_DEFAULT_COLOUR;
                     assembly.tattoo_colours = Some(slot_tint(6).map_or([white; 4], |t| {
                         paragon_core::animation::character::TATTOO_TINT_LABELS
                             .map(|label| convert::tint_label(&t, label).map_or(white, |v| v.to_array()))
                     }));
-                    // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's label
-                    // 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's own.
+                    // Each facial-hair mesh's colour (`ApplyFacialHairColor` 0x006A0FA0): its block's +0x4C, the file's
+                    // label 14000 (the tint's vector 2 here), white where the slot names no file; set over the morph's
+                    // own.
                     for (node, slot) in paragon_core::animation::character::FACIAL_HAIR_SLOTS {
                         let colour = paragon_core::animation::character::apply_facial_hair_color(
                             slot_tint(slot).map(|t| t[2].to_array()),
@@ -450,11 +459,11 @@ pub(super) fn spawn_creature(
     // transform stays its place and facing.
     //
     // The appearance's ModelScaleX/Y/Z (apr_base) are the figure's animation scale, not a scale of this node or of any
-    // other: CAppearance::ApplyModelScale 0x006A13C0 stores them on the model (Object::SetAnimationScaleVector 0x0054F7C0)
-    // and the clips' translation keys are multiplied by them as they are sampled (core's `clip_translation_scale`). The
-    // meshes, hook nodes, weapons and effects under the body are as their files have them. SetupHeadParts calls it only
-    // where it reaches its tail (0x006BFCD0, core's `HeadPartsSetup::built`): the model kinds h and p, and s and w with a
-    // `mesh1` node.
+    // other: CAppearance::ApplyModelScale 0x006A13C0 stores them on the model (Object::SetAnimationScaleVector
+    // 0x0054F7C0) and the clips' translation keys are multiplied by them as they are sampled (core's
+    // `clip_translation_scale`). The meshes, hook nodes, weapons and effects under the body are as their files have
+    // them. SetupHeadParts calls it only where it reaches its tail (0x006BFCD0, core's `HeadPartsSetup::built`): the
+    // model kinds h and p, and s and w with a `mesh1` node.
     let animation_scale = appearance
         .filter(|_| head_built)
         .and_then(|row| {
@@ -583,7 +592,8 @@ pub(super) fn spawn_creature(
     let chest_base = base_of(CHEST);
     for weapon in &weapons {
         // The push off the body on a node (`weapon_offset`): the node's row of weaponparts is its base item's Wear or
-        // Wield cell of its hand, as AttachWeaponPart's callers read it (DAOLib dev/CHARACTERS.md, "Where a weapon hangs").
+        // Wield cell of its hand, as AttachWeaponPart's callers read it (DAOLib dev/CHARACTERS.md, "Where a weapon
+        // hangs").
         let weapon_base = base_of(weapon.slot - MAIN_HAND_SLOT);
         let offset = |table: i32, row: Option<i32>| cell(table, row, "WeaponOffset");
         let push_on = |column: &str| {

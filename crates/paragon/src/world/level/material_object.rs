@@ -28,19 +28,21 @@ pub(super) struct MaterialObject {
     /// Its pass's render state's file, in lower case ("eyelashpnch.sta").
     state: String,
     /// Whether its definition's second pass is DistortionGeom.vsh with DistortionGeom.psh (DistortionMaskDiffuse.mat's
-    /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see [`Loader::distortion_over`]).
+    /// Prop and Static semantics: "Pass 1", DistortionMask.sta), drawn over the first (see
+    /// [`Loader::distortion_over`]).
     distortion_pass: bool,
-    /// Its semantic's categories, its RenderClass parsed (`MaterialSemantic::SetCategories` 0x004F6D60). 0 with no pass:
-    /// the exe's semantic keeps its categories where no technique of it loads; the shim gives the class only with a
-    /// pass, so an object whose semantic has no loading technique flags nothing here (not checked against the install).
+    /// Its semantic's categories, its RenderClass parsed (`MaterialSemantic::SetCategories` 0x004F6D60). 0 with no
+    /// pass: the exe's semantic keeps its categories where no technique of it loads; the shim gives the class only with
+    /// a pass, so an object whose semantic has no loading technique flags nothing here (not checked against the
+    /// install).
     categories: u64,
     /// Whether its definition has a "PSSM" semantic, in any case (`MaterialObjectRef::FindSemantic` 0x004F27B0,
     /// `Material::FindSemanticByName` 0x00503140).
     pssm: bool,
     /// Its pass's render state (`render::state::draw`): the pipeline settings and the alpha test.
     pub(super) draw: crate::render::state::Draw,
-    /// For a hair card (HairAlpha.mat's Default semantic, whose first pass is Hair0_Pass1.psh), the states of its passes 2
-    /// to 4 (HairAlphaPass2.sta, HairAlphaPass3.sta, HairAlphaPass4.sta): the card is drawn once under each.
+    /// For a hair card (HairAlpha.mat's Default semantic, whose first pass is Hair0_Pass1.psh), the states of its
+    /// passes 2 to 4 (HairAlphaPass2.sta, HairAlphaPass3.sta, HairAlphaPass4.sta): the card is drawn once under each.
     later_passes: Vec<crate::render::state::Draw>,
     /// Whether the engine draws it: its definition has a semantic and a valid technique for it
     /// (`SelectTechnique`, DAOLib #298). One with none draws nothing.
@@ -50,8 +52,9 @@ pub(super) struct MaterialObject {
     pub(super) texture_requests: Vec<TextureRequest>,
     textures: HashMap<String, String>,
     pub(super) parameters: HashMap<String, String>,
-    /// The sampler its pass gives each texture its pixel shader samples, by the parameter's name in lower case (the shim's
-    /// `TextureSampler`: the unit `MaterialPass::ResolveParameters` 0x00505150 binds it to, set by the pass's state).
+    /// The sampler its pass gives each texture its pixel shader samples, by the parameter's name in lower case (the
+    /// shim's `TextureSampler`: the unit `MaterialPass::ResolveParameters` 0x00505150 binds it to, set by the pass's
+    /// state).
     samplers: HashMap<String, Sampler>,
 }
 
@@ -100,8 +103,8 @@ impl MaterialObject {
     }
 
     /// Whether the character shader writes the diffuse's alpha times the opacity: a Ch1Alph or Ch2Alph pixel shader, or
-    /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque). Whether it
-    /// is blended is the state's (`draw`).
+    /// Cloth1.psh under DAMshNorm2S.sta (Cloth.mat's Blend semantic; its Default's DAMshOpqe2S.sta is opaque). Whether
+    /// it is blended is the state's (`draw`).
     pub(super) fn writes_decal_alpha(&self) -> bool {
         paragon_core::rendering::material_instance::writes_decal_alpha(&self.pixel_shader)
             || (self.pixel_shader == "cloth1.psh" && self.state.starts_with("damshnorm"))
@@ -154,8 +157,8 @@ impl Loader<'_> {
         })
     }
 
-    /// The material object of `key` (a .mao's name in lower case, without ".mao"): core's `get_object` 0x004F78E0, which
-    /// takes the game's Default_Miss01.mao (MISSING_OBJECT) for one that does not load.
+    /// The material object of `key` (a .mao's name in lower case, without ".mao"): core's `get_object` 0x004F78E0,
+    /// which takes the game's Default_Miss01.mao (MISSING_OBJECT) for one that does not load.
     pub(super) fn object(&mut self, key: &str) -> Option<Arc<MaterialObject>> {
         let _phase = daolib_sys::profile::phase("material object");
         paragon_core::rendering::material_instance::get_object(self, &format!("{key}.mao"))
@@ -197,17 +200,17 @@ impl Loader<'_> {
                 let install = self.install;
                 let exists = |resource: &str| install.has(resource);
                 let loads: Option<&dyn Fn(&str) -> bool> = Some(&exists);
-                // `ApplyMaterialDefaults` 0x00502BB0 also clears the flag when `ApplyParamDefaults` 0x005028C0 returns false
-                // for a chosen pass, which it does for one case only: a Vector4f parameter of Size over 1 (`GetType` 3,
-                // 0x0050F0B0) the object lacks and whose `IsLoaded` (0x004ECF60, the byte at +4) is clear. That byte is
-                // set by `MaterialArtVector4f::SetDefault` 0x0050F540 as its first statement, and `CreateArt` calls it
-                // for every parameter, with the empty text where the .mat has no Default, so no parsed material has the
-                // case: an array with no Default is zeros, and nothing here can fail.
+                // `ApplyMaterialDefaults` 0x00502BB0 also clears the flag when `ApplyParamDefaults` 0x005028C0 returns
+                // false for a chosen pass, which it does for one case only: a Vector4f parameter of Size over 1
+                // (`GetType` 3, 0x0050F0B0) the object lacks and whose `IsLoaded` (0x004ECF60, the byte at +4) is
+                // clear. That byte is set by `MaterialArtVector4f::SetDefault` 0x0050F540 as its first statement, and
+                // `CreateArt` calls it for every parameter, with the empty text where the .mat has no Default, so no
+                // parsed material has the case: an array with no Default is zeros, and nothing here can fail.
                 // The material's validity (`Material::Validate` 0x00503240: a valid semantic, any) decides whether the
                 // instance keeps this object: `SetMaterialObject` 0x004F49B0 takes the default material object when the
-                // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a material
-                // with no valid semantic. The object's own semantic is not tested there: one that is not valid beside
-                // another that is keeps the material and draws nothing (no technique: `pass` is an error).
+                // object's `IsValid` (0x004FE920) is clear, which `ApplyMaterialDefaults` 0x00502BB0 does for a
+                // material with no valid semantic. The object's own semantic is not tested there: one that is not valid
+                // beside another that is keeps the material and draws nothing (no technique: `pass` is an error).
                 let material_valid = self.definitions.valid(&mao.material(), loads);
                 let pass = self
                     .definitions
@@ -308,10 +311,10 @@ impl Loader<'_> {
                     pssm,
                     draw,
                     later_passes,
-                    // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces once,
-                    // and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any other:
-                    // where the archive lacks Default_Missing.mat too its material does not load and the semantic is null,
-                    // which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
+                    // The default object is bound whether or not it is valid (`SetMaterialObject` 0x004F49B0 replaces
+                    // once, and `GetObject` 0x004F78E0 does not look further), so it draws by its own semantic like any
+                    // other: where the archive lacks Default_Missing.mat too its material does not load and the
+                    // semantic is null, which `MaterialObjectInstance::Render` 0x004F5840 does not draw (0x004F58FD).
                     drawn: paragon_core::rendering::material_instance::instance_draws(pass.is_some()),
                     texture_requests,
                     textures: mao
@@ -405,8 +408,8 @@ impl Loader<'_> {
         self.object(&key).is_none_or(|o| o.drawn)
     }
 
-    /// The distortion pass of a material object whose definition draws one after its surface (DistortionMaskDiffuse.mat:
-    /// the surface with Pass 0, then DistortionGeom over it with Pass 1), if it has one.
+    /// The distortion pass of a material object whose definition draws one after its surface
+    /// (DistortionMaskDiffuse.mat: the surface with Pass 0, then DistortionGeom over it with Pass 1), if it has one.
     pub(super) fn distortion_over(
         &mut self,
         name: &str,
@@ -417,8 +420,8 @@ impl Loader<'_> {
         object.distortion_pass.then(|| self.distortion_material(&key, &object))
     }
 
-    /// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over DefaultState.sta,
-    /// or Direct3D's defaults where the install has no such file.
+    /// The pipeline settings of a material object's pass state (`render::state::draw`): its `.sta` over
+    /// DefaultState.sta, or Direct3D's defaults where the install has no such file.
     fn pass_state(&mut self, file: &str) -> crate::render::state::Draw {
         let state = self.definitions.state(file).unwrap_or_else(|| {
             self.cache.missing.push(format!("{file}: no render state file"));
@@ -509,12 +512,12 @@ mod texture_sampler_tests {
     }
 
     /// DAMshOpqe1S.sta's smpFresnelMask (point, no mip filter, CLAMP) on the texture its pixel shader binds to it: the
-    /// texture takes that sampler by its parameter's name, and a texture the shader does not sample (no unit) has none, so
-    /// the object gives it DefaultState.sta's.
+    /// texture takes that sampler by its parameter's name, and a texture the shader does not sample (no unit) has none,
+    /// so the object gives it DefaultState.sta's.
     #[test]
     fn a_texture_takes_the_sampler_its_pass_gives_its_unit() {
-        // By sta::SamplerType (0 ADDRESSU, 1 ADDRESSV, 3 MAGFILTER, 4 MINFILTER, 5 MIPFILTER) the sta::SamplerValue codes
-        // (2 TEXADD_CLAMP, 6 TEXFILT_POINT, 5 TEXFILT_NONE) DAMshOpqe1S.sta gives smpFresnelMask.
+        // By sta::SamplerType (0 ADDRESSU, 1 ADDRESSV, 3 MAGFILTER, 4 MINFILTER, 5 MIPFILTER) the sta::SamplerValue
+        // codes (2 TEXADD_CLAMP, 6 TEXFILT_POINT, 5 TEXFILT_NONE) DAMshOpqe1S.sta gives smpFresnelMask.
         let mut states = [None; SAMPLER_STATE_COUNT];
         for (at, value) in [(0, 2), (1, 2), (3, 6), (4, 6), (5, 5)] {
             states[at] = Some(value);

@@ -1,7 +1,7 @@
 //! Each creature's current command carried out on its entity, step by step (`carry_out`, over core's
-//! `paragon_core::game::carry_out::step_commands`, whose rule it is: moves, turns, waits, a conversation begun, a placeable used, a
-//! command a load put back resumed, a deathblow begun); and the creature's combat or exploring stance and its being drawn
-//! as active.
+//! `paragon_core::game::carry_out::step_commands`, whose rule it is: moves, turns, waits, a conversation begun, a
+//! placeable used, a command a load put back resumed, a deathblow begun); and the creature's combat or exploring stance
+//! and its being drawn as active.
 
 use super::attack::Body;
 use super::install_data::InstallData;
@@ -26,8 +26,8 @@ use paragon_core::world::state::object_table::ObjectId;
 
 /// The movement paths the rules cleared (told [`PathCleared`]: `MovementPath::Clear` 0x00A62F30, which
 /// `CCCreature::RemoveFromArea` 0x006B6E60 runs on a creature's `Movement` at 0x006B6E93): the walker's path and search
-/// dropped where it stands, no stop asked (`Walker::clear_path`). A creature with no walker here (not drawn) has no path to
-/// clear.
+/// dropped where it stands, no stop asked (`Walker::clear_path`). A creature with no walker here (not drawn) has no
+/// path to clear.
 pub(super) fn clear_paths(
     mut cleared: MessageReader<PathCleared>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
@@ -44,9 +44,9 @@ pub(super) fn clear_paths(
     }
 }
 
-/// The movement controllers the rules stopped hard (told [`HardStopped`]: `MovementController::HardStop` 0x00A63AF0, which
-/// `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once, no stop
-/// clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
+/// The movement controllers the rules stopped hard (told [`HardStopped`]: `MovementController::HardStop` 0x00A63AF0,
+/// which `GameModeLoading::PlaceParty` 0x006C73C0 runs on each creature of the party pool at 0x006C74C9): idle at once,
+/// no stop clip (`performer::hard_stop`). A creature with no walker here (not drawn) has no controller to stop.
 pub(super) fn hard_stops(
     mut commands: Commands,
     mut stopped: MessageReader<HardStopped>,
@@ -65,9 +65,9 @@ pub(super) fn hard_stops(
 }
 
 /// The movement paths the rules set up (told [`MovementPathSetUp`]: `CCCreature::SetupMovementPath` 0x006A2A40, from
-/// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5), the last told where a
-/// creature was set up more than once. A creature with no walker here has no movement controller to set up (`Movement`
-/// null, 0x006A2A4E).
+/// `CCCreature::SetLocation` 0x006B6BC0): the walker takes the model level read then (0x006A2AB5), the last told where
+/// a creature was set up more than once. A creature with no walker here has no movement controller to set up
+/// (`Movement` null, 0x006A2A4E).
 pub(super) fn setup_movement_paths(
     mut set_up: MessageReader<MovementPathSetUp>,
     mut creatures: Query<(&Draws, &mut crate::world::level::Walker)>,
@@ -110,8 +110,9 @@ pub(super) fn stance(world: &mut World) {
     let install = crate::world::level::Install::of(world);
     let now = creature_clock(rules::rules(world));
     let replay = with_body(world, entity, |world, performer, player, transitions, rows, walker| {
-        // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat` 0x006ABBF0,
-        // decided and queued inside the script's call by core's `combat_state`), taken at the creature's turn.
+        // What changes of the combat state asked of this body (`CCCreature::EnterCombat` 0x006ABA40, `LeaveCombat`
+        // 0x006ABBF0, decided and queued inside the script's call by core's `combat_state`), taken at the creature's
+        // turn.
         let mut asked = Vec::new();
         rules::rules_mut(world).combat_body.retain(|&(c, change)| {
             if c == object {
@@ -121,8 +122,8 @@ pub(super) fn stance(world: &mut World) {
         });
         let w = rules::rules(world);
         let o = w.creature(object)?;
-        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle, played
-        // as combat ended with the death, cut after 36 ms to 80 ms (#139).
+        // The dead change no stance: their clips are `die`'s (Die, then Dead), which a pause of the exploring idle,
+        // played as combat ended with the death, cut after 36 ms to 80 ms (#139).
         if w.creature_dead(object) {
             return None;
         }
@@ -159,9 +160,10 @@ pub(super) fn stance(world: &mut World) {
         } else {
             performer.exploring
         }?;
-        // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order changes: the
-        // exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is, and not otherwise.
-        // The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it walks, which no tree holds.
+        // The animation playing (AnimBase +0x13C) and the file its row comes from, before and after the trees' order
+        // changes: the exe replays it where the tree it is found in changed (0x006A82DA), whatever the animation is,
+        // and not otherwise. The recorded row (`GetPlayingAnimation` 0x006956B8): the movement controller's 0 while it
+        // walks, which no tree holds.
         let current = Some(rows.current()); // SetCombatTrees reads +0x13C at 0x006A80FF
         let file_of = |performer: &Performer, row: i32| {
             install
@@ -171,8 +173,9 @@ pub(super) fn stance(world: &mut World) {
                 .map(|(file, _)| file)
         };
         let before = current.and_then(|row| file_of(&*performer, row));
-        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance whose
-        // ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not reached).
+        // `SetCombatTrees` (0x006A7F30): the list's moves with the creature's modes, and the combat flag. An appearance
+        // whose ModelTree or CombatModelTree is empty has its trees left alone and nothing replayed (0x006A82DA is not
+        // reached).
         let mut trees_touched = false;
         if let (Some(i), Some(tree)) = (install.as_deref(), clip_tree.as_ref()) {
             let data = InstallData::new(i, None);
@@ -187,8 +190,8 @@ pub(super) fn stance(world: &mut World) {
         }
         performer.clips.set_combat_flag(fighting);
         let after = current.and_then(|row| file_of(&*performer, row));
-        // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any other: its
-        // clip is that of the first tree of the list that has it.
+        // The root tree name of the animation playing, before and after (0x006A82DA), for the pause row as for any
+        // other: its clip is that of the first tree of the list that has it.
         let replay = current.filter(|_| {
             trees_touched && paragon_core::game::performing::combat_trees_replay(before.as_deref(), after.as_deref()) // SetWeaponState's call of SetCombatTrees, 0x007A5020
         });
@@ -211,7 +214,8 @@ pub(super) fn stance(world: &mut World) {
                 let blend =
                     std::time::Duration::from_secs_f32(1.0 / paragon_core::game::performing::COMBAT_TREES_REPLAY_BLEND);
                 transitions.play(rows, player, PAUSE_ROW, to.pause, blend).repeat();
-                // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair (0x006AA820).
+                // The replay is `CCCreature::Play(anim, 1.0, 2.5, 1)` (0x006A8301), which lets go of the pair
+                // (0x006AA820).
                 paragon_core::animation::sync_align::after_play(rules::rules_mut(world), object, PAUSE_ROW, true);
                 None
             }
@@ -314,8 +318,9 @@ pub(crate) fn active_wanted(
             let object = draws
                 .and_then(|d| d.id(world))
                 .unwrap_or(paragon_core::scripting::value::OBJECT_INVALID);
-            // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as the pass does,
-            // once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its room, it is not drawn; its scripts and AI run on.
+            // Out of the scene (the band pass's show distance, or a deactivation, `SetActive` 0x00698CD0 hiding it as
+            // the pass does, once its fade is over: `paragon_core::world::objects::scene::drawn`), or hidden by its
+            // room, it is not drawn; its scripts and AI run on.
             let wanted = if paragon_core::world::objects::scene::drawn(rules, object)
                 && paragon_core::world::creature::room_visibility::shown_in_its_room(rules, &rooms, object)
                 && !cut_hidden
@@ -330,18 +335,18 @@ pub(crate) fn active_wanted(
         .collect()
 }
 
-/// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures' updates:
-/// the living's movement tick, the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's `UpdateMovement`
-/// 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`. The tick is the head of
-/// `UpdateMovement` (0x006BB8C6-0x006BB909), so it runs before the walk (movement/walk.rs), the controller's update
-/// after it (0x006BB9CA): a walk the tick drops is not stepped that frame.
+/// The parts of `carry_out` that are not the creature's update, for every creature each frame before the creatures'
+/// updates: the living's movement tick, the client pass's (`ClientAIMaster::Update` 0x0064A2D0, slot 0x160's
+/// `UpdateMovement` 0x006BB890), which `GameModeController::Update` (0x00641F90) runs before `World_Update`. The tick
+/// is the head of `UpdateMovement` (0x006BB8C6-0x006BB909), so it runs before the walk (movement/walk.rs), the
+/// controller's update after it (0x006BB9CA): a walk the tick drops is not stepped that frame.
 pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientFrame>) {
     if !rules::has_rules(world) {
         return;
     }
     let now = creature_clock(rules::rules(world));
-    // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave` 0x006910D0's loop over
-    // +0x2F4), before the creature's movement tick below counts it.
+    // The walkers the dialogue mode's leave let go have their wait's timer set to 0 (`GameModeDialog::Leave`
+    // 0x006910D0's loop over +0x2F4), before the creature's movement tick below counts it.
     let released = rules::rules_mut(world).take_released_walkers();
     let held = rules::rules(world).client_update_held();
     // sf-creatures: the dead do nothing (their death is `die`'s): read of the rules before the bodies are taken.
@@ -377,11 +382,11 @@ pub(crate) fn carry_out_frame(world: &mut World, frame: &mut SystemState<ClientF
         if dead.contains(&object) {
             continue;
         }
-        // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in the
-        // update's whole milliseconds (`ftol(dt x 1000)` at 0x006BB8B0, which truncates; the dt is the throttle's,
-        // `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update of every listed
-        // object, so a conversation's participant (`Frozen`), whom `CCCreature::Update` skips, goes on counting; only a held
-        // world, a pause or a mode that does not run the world stops it.
+        // The creature's movement tick (`CCCreature::UpdateMovement` 0x006BB890, `Carrying::movement_tick`), counted in
+        // the update's whole milliseconds (`ftol(dt x 1000)` at 0x006BB8B0, which truncates; the dt is the throttle's,
+        // `ThrottleUpdate` 0x006A5200: all the time since the last passing frame). Slot 0x160 is the client update of
+        // every listed object, so a conversation's participant (`Frozen`), whom `CCCreature::Update` skips, goes on
+        // counting; only a held world, a pause or a mode that does not run the world stops it.
         let tick_dt = (!held)
             .then(|| crate::creature::update_gate::UpdateGate::dt(gate, time.delta_secs()))
             .flatten();
@@ -424,11 +429,12 @@ pub(crate) struct ClientFrame<'w, 's> {
 }
 
 /// The current command of the creature whose turn it is in the world pass ([`super::world_pass::PassCreature`]) carried
-/// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`, the last call
-/// of `CCCreature::Update`), after the step's head has ended a finished success (`paragon_core::scripting::events::end_finished_command`, in the
-/// turn). The step's rule is core's; this gives it the creature's components ([`CommandBody`]), an attack's and a use's
-/// questions of the body answered within it. Then the projectiles the uses launched are made, the root motions the attacks
-/// asked for are put on their creatures, and the clips the interactions asked for on their partners.
+/// out: its update's command step (`CCObject::StepCommands` 0x0073D320, `paragon_core::game::carry_out::step_commands`,
+/// the last call of `CCCreature::Update`), after the step's head has ended a finished success
+/// (`paragon_core::scripting::events::end_finished_command`, in the turn). The step's rule is core's; this gives it the
+/// creature's components ([`CommandBody`]), an attack's and a use's questions of the body answered within it. Then the
+/// projectiles the uses launched are made, the root motions the attacks asked for are put on their creatures, and the
+/// clips the interactions asked for on their partners.
 pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     if !rules::has_rules(world) || !world.contains_resource::<crate::world::level::Install>() {
         return;
@@ -448,12 +454,14 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
     let mut shots = Vec::new();
     let mut motions = Vec::new();
     let mut launched = Vec::new();
-    // What the step queues of the app's world while the rules have the whole world (a clip's root motion, the controller let
-    // go), applied once the turn's body is put back, with the partners' clips after it, as the system's commands were.
+    // What the step queues of the app's world while the rules have the whole world (a clip's root motion, the
+    // controller let go), applied once the turn's body is put back, with the partners' clips after it, as the system's
+    // commands were.
     let mut queue = CommandQueue::default();
-    // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's appearance and
-    // its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read here, before the turn's
-    // own are held. The command at the queue's head is the one the step starts: no script runs between here and the start.
+    // A deathblow about to start reads its target's figure (`Commands::DeathblowStart` 0x00745E10: the target's
+    // appearance and its playing animation, `GetPlayingAnimation` 0x006956B0), another creature's components: read
+    // here, before the turn's own are held. The command at the queue's head is the one the step starts: no script runs
+    // between here and the start.
     let blow = rules::rules(world)
         .orders(pass_id)
         .and_then(|o| o.commands.front())
@@ -503,9 +511,9 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                         trace,
                     } = clips;
                     rules::with_scripts(world, |rules, install, cache, talks| {
-                        // The creature as the rules have it: its step reads its place and facing there (`here`, `forward`),
-                        // and its controller turns from its orientation vector as the rules last left it (a script's facing
-                        // set before its turn, #417).
+                        // The creature as the rules have it: its step reads its place and facing there (`here`,
+                        // `forward`), and its controller turns from its orientation vector as the rules last left it (a
+                        // script's facing set before its turn, #417).
                         let began_facing = rules.place(object).map(|place| {
                             at.translation = place.position.glam();
                             at.rotation = crate::vector::yaw_rotation(place.orientation);
@@ -563,9 +571,9 @@ pub(crate) fn carry_out(world: &mut World, frame: &mut SystemState<StepFrame>) {
                             };
                             step_commands(&mut cx, &mut host);
                         });
-                        // A turn the step made of its controller's orientation vector is the creature's (`CCObject::SetOrientation`
-                        // 0x00694CE0); its place is the rules' already (a jump's `SetPositionBase`). The drawing follows both
-                        // (performer/places.rs `draw_places`).
+                        // A turn the step made of its controller's orientation vector is the creature's
+                        // (`CCObject::SetOrientation` 0x00694CE0); its place is the rules' already (a jump's
+                        // `SetPositionBase`). The drawing follows both (performer/places.rs `draw_places`).
                         if began_facing.is_some_and(|began| began != host.walker.orientation) {
                             rules.move_place(object, None, Some(host.walker.orientation));
                         }
@@ -688,8 +696,8 @@ pub(crate) struct StepFrame<'w, 's> {
     ids: Query<'w, 's, &'static ObjectId>,
 }
 
-/// The figure's rest pose held apart from the app's world beside its body ([`with_body`]), where it has one: what a clip
-/// fetched within the step is made for.
+/// The figure's rest pose held apart from the app's world beside its body ([`with_body`]), where it has one: what a
+/// clip fetched within the step is made for.
 fn with_rest<T>(
     world: &mut World,
     entity: Entity,
@@ -704,7 +712,8 @@ fn with_rest<T>(
     rules::body_scope_or(world, entity, placeholder, |world, rest| call(world, Some(&*rest)))
 }
 
-/// What a clip made within the step is put in, and the trace its lines go to, held apart from the app's world for the step.
+/// What a clip made within the step is put in, and the trace its lines go to, held apart from the app's world for the
+/// step.
 struct ClipsHeld<'a> {
     graphs: &'a mut Assets<AnimationGraph>,
     assets: &'a mut Assets<AnimationClip>,
@@ -741,16 +750,16 @@ fn with_clips<T>(world: &mut World, call: impl FnOnce(&mut World, ClipsHeld<'_>)
 }
 
 /// What a creature's command step asks of its body and the level ([`CommandHost`]): its components for the frame, the
-/// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the drawing,
-/// and asks the level's searches and rays.
+/// install's files and the physics scene. The rule is core's; this plays the clips, places the root motion and the
+/// drawing, and asks the level's searches and rays.
 struct CommandBody<'a> {
     performer: &'a mut Performer,
     player: &'a mut AnimationPlayer,
     transitions: &'a mut ClipSet,
     /// The rows its plays record (core's `PlayingRows`, held out of its object with the clip set).
     rows: &'a mut PlayingRows,
-    /// The creature's place and the bearing of its orientation vector, the rules' as its step began: what its step reads of
-    /// where it stands and faces.
+    /// The creature's place and the bearing of its orientation vector, the rules' as its step began: what its step
+    /// reads of where it stands and faces.
     at: &'a mut Transform,
     walker: &'a mut crate::world::level::Walker,
     /// What the step queues of the app's world, applied once the rules let it go.
@@ -763,8 +772,9 @@ struct CommandBody<'a> {
     trace: &'a mut ScriptTrace,
     /// PARAGON_SCRIPT_TRACE: the trace's lines logged too.
     log: bool,
-    /// What a clip not fetched with the creature's is made with ([`CommandHost::fetch_clips`]): the animation graphs, the
-    /// maker of a file's clip for the figure's rest and scale, and the figure's own graph, where it has one and a rest pose.
+    /// What a clip not fetched with the creature's is made with ([`CommandHost::fetch_clips`]): the animation graphs,
+    /// the maker of a file's clip for the figure's rest and scale, and the figure's own graph, where it has one and a
+    /// rest pose.
     graphs: &'a mut Assets<AnimationGraph>,
     make_clip: &'a mut dyn FnMut(&str, &daolib_sys::Clip) -> Handle<AnimationClip>,
     figure: Option<&'a AnimationGraphHandle>,
@@ -779,8 +789,8 @@ struct CommandBody<'a> {
     launched: &'a mut Vec<(u32, paragon_core::game::cast::use_ability::Launched)>,
 }
 
-/// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds them,
-/// `own` what one carrier's own questions need beside, handed to `run`.
+/// The carriers' shared host (abilities.rs's `Host`) over a creature's components as the command step's host holds
+/// them, `own` what one carrier's own questions need beside, handed to `run`.
 macro_rules! carrier_host {
     ($body:ident, $now:expr, $ms:expr, $own:expr, $run:expr) => {{
         let own = $own;
@@ -808,7 +818,8 @@ macro_rules! carrier_host {
     }};
 }
 
-/// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it plays.
+/// A deathblow's target as its figure shows it when the attacker's turn begins: its apr_base row and the animation it
+/// plays.
 #[derive(Clone, Copy)]
 struct TargetFigure {
     object: u32,
@@ -1012,7 +1023,8 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
     }
 
     fn fetch_clips(&mut self, row: i32) {
-        /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths` walks.
+        /// The most rows of a chain made ready: a clip and what it hands on to, as far as core's `death_chain_lengths`
+        /// walks.
         const CHAIN_ROWS: usize = 6;
         let (Some(graph), Some(tree)) = (self.figure, self.clip_tree) else {
             return;
@@ -1147,9 +1159,9 @@ impl CommandHost<AnimationNodeIndex> for CommandBody<'_> {
 }
 
 /// A flight clip's events as `CSSubActionHandler::Fly` (0x007A2B60) reads them: the creature's node for the row
-/// (`AnimBase::FindNodeByAnimationId`), none where it has none; its first event 0x23 (collision off) and 0x24 (impact) in
-/// milliseconds, -1 for none (`AnimBase::ClipEventsEntry::GetEventTimeMs` 0x00A38780, CALLs at 0x007A2F7A and 0x007A2F9D), and
-/// its length (`CCCreature::AnimationLength`).
+/// (`AnimBase::FindNodeByAnimationId`), none where it has none; its first event 0x23 (collision off) and 0x24 (impact)
+/// in milliseconds, -1 for none (`AnimBase::ClipEventsEntry::GetEventTimeMs` 0x00A38780, CALLs at 0x007A2F7A and
+/// 0x007A2F9D), and its length (`CCCreature::AnimationLength`).
 fn fly_clip(
     install: &daolib_sys::Index,
     clip_tree: Option<&crate::world::level::ClipTree>,
@@ -1202,7 +1214,8 @@ pub(super) fn test_move(
 use paragon_core::game::performing::is_animation_active;
 
 /// The sub-actions a save takes of an object's command under way where the list alone does not say them: an
-/// ExecuteEffect's pose, made of the effect shown (`executing_effect_subactions`); every other command's are its list's.
+/// ExecuteEffect's pose, made of the effect shown (`executing_effect_subactions`); every other command's are its
+/// list's.
 pub(crate) fn live_of(
     world: &bevy::ecs::world::World,
 ) -> impl Fn(u32, &CommandData) -> Option<Vec<paragon_core::game::commands::Subaction>> + '_ {
@@ -1230,8 +1243,9 @@ mod tests {
     /// Fixture: the node of a run cycle its walker holds, which no default walker has.
     const RUN: usize = 7;
 
-    /// When a creature's command step runs at its turn, its body (its performer, player, clip set, walker and drawing) shall
-    /// be left on its drawing as the step left it, and no part of it shall read as added to a system after the step.
+    /// When a creature's command step runs at its turn, its body (its performer, player, clip set, walker and drawing)
+    /// shall be left on its drawing as the step left it, and no part of it shall read as added to a system after the
+    /// step.
     #[test]
     fn a_command_step_leaves_the_creatures_body_in_place_and_not_added() {
         let Some(install) = crate::test_support::install() else {
@@ -1301,10 +1315,10 @@ mod tests {
         );
     }
 
-    /// When the rules clear a creature's movement path, stop its movement controller hard and set its path up in a frame
-    /// (`MovementPath::Clear` 0x00A62F30, `MovementController::HardStop` 0x00A63AF0, `CCCreature::SetupMovementPath`
-    /// 0x006A2A40, each told to the host), its walker shall have each done in that frame's update, with the model level of
-    /// the last set-up told.
+    /// When the rules clear a creature's movement path, stop its movement controller hard and set its path up in a
+    /// frame (`MovementPath::Clear` 0x00A62F30, `MovementController::HardStop` 0x00A63AF0,
+    /// `CCCreature::SetupMovementPath` 0x006A2A40, each told to the host), its walker shall have each done in that
+    /// frame's update, with the model level of the last set-up told.
     #[test]
     fn the_walkers_orders_are_carried_out_in_the_frame_they_are_told() {
         /// Fixture: the model levels of two set-ups told in one frame.

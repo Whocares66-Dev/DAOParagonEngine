@@ -33,8 +33,8 @@ fn plot_files(install: &daolib_sys::Index) -> &'static [PlotFile] {
     })
 }
 
-/// A new world's journal and plots (`Functions::load_plot_resources`): the codex's sections, every plot entered with its
-/// file's flags, the codex articles and the quest headings.
+/// A new world's journal and plots (`Functions::load_plot_resources`): the codex's sections, every plot entered with
+/// its file's flags, the codex articles and the quest headings.
 pub(crate) fn enter_plots(world: &mut paragon_core::world::World, install: &daolib_sys::Index) {
     let files = plot_files(install);
     super::install_data::with_install_data(world, install, |f| f.load_plot_resources(files.iter().cloned()));

@@ -1,18 +1,19 @@
-//! The seam between the app and the rules' world (#532, plan-b2c steps S1 and SW): every way a system or a helper of the
-//! app reaches core's world, named once. The rules' world is the app's own Bevy world: `World::install` put its object
-//! table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the whole
-//! app world:
+//! The seam between the app and the rules' world (#532, plan-b2c steps S1 and SW): every way a system or a helper of
+//! the app reaches core's world, named once. The rules' world is the app's own Bevy world: `World::install` put its
+//! object table and state there (the script plugin's build), each object an entity, and core's `World` is a cast of the
+//! whole app world:
 //!
 //! - [`State`], the rules' state (`Res<WorldState>`) read by a system that touches no object (no system of the app
-//!   writes it alone: what one writes is a resource that has left it); the world's clock is a resource of its own (`Res<WorldClock>`), which a system that needs
-//!   only the time, the pause or the hold takes alone, and so are the concerns that have left the state (the plots, the
-//!   party, the conversation's state, the deaths, the tracking: `Res<Plots>`, `Res<PartyData>`, ...).
+//!   writes it alone: what one writes is a resource that has left it); the world's clock is a resource of its own
+//!   (`Res<WorldClock>`), which a system that needs only the time, the pause or the hold takes alone, and so are the
+//!   concerns that have left the state (the plots, the party, the conversation's state, the deaths, the tracking:
+//!   `Res<Plots>`, `Res<PartyData>`, ...).
 //! - [`Rules`], the read view a system that reads objects by id takes: the state, the party, the object table and the
 //!   objects.
 //! - [`rules`] and [`rules_mut`], core's world in an exclusive system or a `&World` reader (core's `World::from_ecs`),
 //!   and [`has_rules`], whether there is one.
-//! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
-//!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
+//! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them:
+//!   the install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
 //! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's, and [`unload_module`],
 //!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
@@ -145,13 +146,13 @@ pub(crate) fn has_rules(world: &World) -> bool {
 
 /// The components through which a system has access to the rules' world, for the frame's order check
 /// (`frame::unordered_world_writers`): the state, the clock, the concerns that have left the state (the plots, the
-/// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller, the
-/// input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board, the
-/// random streams, the layout's point, the cuts asked), the object table, the objects and the components that have left
-/// them (the effects, the place, the activity, the orders,
-/// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action progress,
-/// the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the declared
-/// variables, a creature's throttle store); none before the rules' world is registered.
+/// party, the conversation's state, the deaths, the tracking, the interface, the world map, the game mode controller,
+/// the input, the frame effects, the save marks, the module's lists, the AI slice, the swing rows, the Chanter's board,
+/// the random streams, the layout's point, the cuts asked), the object table, the objects and the components that have
+/// left them (the effects, the place, the activity, the orders,
+/// the script state, the model state, the holdings, the standing, the abilities, the properties, the sub-action
+/// progress, the loaded shots, the movement records, a walked trigger's outline, the animation and scene records, the
+/// declared variables, a creature's throttle store); none before the rules' world is registered.
 pub(crate) fn rules_components(world: &World) -> Vec<bevy::ecs::component::ComponentId> {
     [
         world.component_id::<WorldState>(),
@@ -240,8 +241,8 @@ pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
     replaced(app);
 }
 
-/// Core's `World::unload_module` (0x005D6A50) over the app's rules' world: `made` the next module's world, in place of the
-/// one the app held (a load, a new game), the process's own kept.
+/// Core's `World::unload_module` (0x005D6A50) over the app's rules' world: `made` the next module's world, in place of
+/// the one the app held (a load, a new game), the process's own kept.
 pub(crate) fn unload_module(app: &mut World, made: paragon_core::world::World) {
     rules_mut(app).unload_module(made);
     replaced(app);
@@ -294,10 +295,10 @@ pub(crate) fn with_game<T>(
     })
 }
 
-/// `call` over a game of the rules' world with the game's tables and no scripts, for an exclusive system calling a rule that
-/// reads them inside the call (an object's activation or show applies its effects again, `CCObject::SetActive` 0x00698CD0,
-/// `SetVisible` 0x0069A950): the install's tables where the app has the install, else those of the machine installed in
-/// the rules' world (none in a test's app).
+/// `call` over a game of the rules' world with the game's tables and no scripts, for an exclusive system calling a rule
+/// that reads them inside the call (an object's activation or show applies its effects again, `CCObject::SetActive`
+/// 0x00698CD0, `SetVisible` 0x0069A950): the install's tables where the app has the install, else those of the machine
+/// installed in the rules' world (none in a test's app).
 pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_core::game::Game<'_>) -> T) -> T {
     match crate::world::level::Install::of(world) {
         Some(install) => super::install_data::with_install_data(rules_mut(world), &install, |f| call(&mut f.game)),
@@ -307,8 +308,8 @@ pub(crate) fn with_tables<T>(world: &mut World, call: impl FnOnce(&mut paragon_c
 
 /// One component of `entity` held by `call` across a core call that needs the whole world: taken out in place (the
 /// component's default left, change detection bypassed, so no archetype moves and nothing reads as added), handed to
-/// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity (a
-/// creature destroyed by its own step), the component is dropped. None where the entity has none.
+/// `call` with the world, and put back after, marked changed as a `Mut` written is. Where `call` despawned the entity
+/// (a creature destroyed by its own step), the component is dropped. None where the entity has none.
 pub(crate) fn body_scope<C, T>(
     world: &mut World,
     entity: Entity,
@@ -320,8 +321,8 @@ where
     body_scope_or(world, entity, C::default(), call)
 }
 
-/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call (a creature's
-/// performer, held while the command step or the steering's drive changes its weapons).
+/// [`body_scope`] for a component with no default of its own: `placeholder` left in its place for the call (a
+/// creature's performer, held while the command step or the steering's drive changes its weapons).
 pub(crate) fn body_scope_or<C, T>(
     world: &mut World,
     entity: Entity,
@@ -340,10 +341,10 @@ where
 }
 
 /// One component of each of `entities` held by `call` across a core call that needs the whole world, as [`body_scope`]
-/// holds one entity's: each taken out in place (its default left, change detection bypassed) and handed to `call` in the
-/// order of `entities`, none for an entity that has none; put back after without marking it changed, the call's writes
-/// being the host's own bookkeeping (the stamps' stops, the walk's frame). Where `call` despawned an entity, its component
-/// is dropped.
+/// holds one entity's: each taken out in place (its default left, change detection bypassed) and handed to `call` in
+/// the order of `entities`, none for an entity that has none; put back after without marking it changed, the call's
+/// writes being the host's own bookkeeping (the stamps' stops, the walk's frame). Where `call` despawned an entity, its
+/// component is dropped.
 pub(crate) fn bodies_scope<C, T>(
     world: &mut World,
     entities: &[Entity],
@@ -396,8 +397,8 @@ mod tests {
     #[derive(Resource, Default)]
     struct Walked(Vec<u32>);
 
-    /// When objects were made under ids out of order (a save's), the rules' view shall walk their ids ascending, the order
-    /// every pass over the objects takes, whatever order they were made in.
+    /// When objects were made under ids out of order (a save's), the rules' view shall walk their ids ascending, the
+    /// order every pass over the objects takes, whatever order they were made in.
     #[test]
     fn the_rules_view_walks_the_objects_in_ascending_id() {
         /// Fixture: ids a save gave, in the order its objects are read.
@@ -430,8 +431,8 @@ mod tests {
     const HELD: u32 = 3;
 
     /// When a creature's step destroys the creature's drawing while the step holds one of its parts, the call shall end
-    /// with its answer, and the part shall be dropped with the drawing: nothing put back on an entity that is gone, nothing
-    /// spawned in its place.
+    /// with its answer, and the part shall be dropped with the drawing: nothing put back on an entity that is gone,
+    /// nothing spawned in its place.
     #[test]
     fn a_creature_destroyed_by_its_own_step_drops_its_scoped_body() {
         let mut world = World::new();
@@ -449,8 +450,8 @@ mod tests {
     /// Fixture: the time the call sets.
     const SET_AT: f64 = 5.0;
 
-    /// A script call made through the seam shall change the app's own rules' world, with the install's tables, whether or
-    /// not the talk tables are loaded, and leave the talk tables in the world after; with no install none is made.
+    /// A script call made through the seam shall change the app's own rules' world, with the install's tables, whether
+    /// or not the talk tables are loaded, and leave the talk tables in the world after; with no install none is made.
     #[test]
     fn with_game_calls_on_the_apps_rules_with_or_without_the_talk_tables() {
         let mut app = App::new();

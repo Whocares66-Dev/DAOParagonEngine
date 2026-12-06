@@ -9,45 +9,49 @@ use daolib_sys::save::{SavedEffect, SavedTrigger, SavedWaypoint, Var};
 use paragon_core::world::area::template_name;
 use paragon_core::world::state::object::ObjectType;
 
-/// The area the save was made in, read from the install and made the area the save left. With a saved struct the engine's load
-/// takes each list from the save, none from the .are (`CCArea::ReadFromSave` 0x006882C0: waypoints `ReadWaypointList`
-/// 0x0067DE40, placeables `ReadPlaceableList` 0x00683380, triggers `ReadTriggerList` 0x00687AC0, creatures, sounds
-/// `ReadSoundList` 0x0067DA40, stores `ReadStoreList` 0x0067AC00, areas of effect `ReadAreaEffectList` 0x0067E0D0): an object the scripts
-/// destroyed is not made again, a one-shot trigger among them. The .are's own lists are read only when the area has no struct
-/// (`Save::area` gives none for one whose ObjectID is -1, `CCArea::Load` 0x0068B1B0).
+/// The area the save was made in, read from the install and made the area the save left. With a saved struct the
+/// engine's load takes each list from the save, none from the .are (`CCArea::ReadFromSave` 0x006882C0: waypoints
+/// `ReadWaypointList` 0x0067DE40, placeables `ReadPlaceableList` 0x00683380, triggers `ReadTriggerList` 0x00687AC0,
+/// creatures, sounds `ReadSoundList` 0x0067DA40, stores `ReadStoreList` 0x0067AC00, areas of effect
+/// `ReadAreaEffectList` 0x0067E0D0): an object the scripts destroyed is not made again, a one-shot trigger among them.
+/// The .are's own lists are read only when the area has no struct (`Save::area` gives none for one whose ObjectID is
+/// -1, `CCArea::Load` 0x0068B1B0).
 ///
-/// The creatures are chosen as `CCArea::ReadCreatureList` (0x00683820) does, by core's `CreatureSelection` of the save's
-/// AreaMinImportance (16020) and the graphics detail `detail` (VideoOptions.GraphicsDetailLevel, #438): the save's creatures
-/// it keeps, and the file's creatures it adds (those of importance 1 a save made at 0 lacks, when the detail now adds them).
+/// The creatures are chosen as `CCArea::ReadCreatureList` (0x00683820) does, by core's `CreatureSelection` of the
+/// save's AreaMinImportance (16020) and the graphics detail `detail` (VideoOptions.GraphicsDetailLevel, #438): the
+/// save's creatures it keeps, and the file's creatures it adds (those of importance 1 a save made at 0 lacks, when the
+/// detail now adds them).
 ///
 /// A saved creature's or placeable's tag is the save's, and where the save wrote "" its template's resref as saved
-/// (`CCObject::LoadFromStruct` 0x00698ED0: 0x00699366 `JNZ` past 0x00699377, which copies field 3 TemplateResRef over the
-/// empty 16222, then `SetTag` 0x00696590 at 0x0069939D; core's `area_rules::names`). Never a tag of the .are's: a wolf saved
-/// without one is `pre200cr_wolf`, not the `pre200cr_wolf_t11` the file's first wolf has (#438).
+/// (`CCObject::LoadFromStruct` 0x00698ED0: 0x00699366 `JNZ` past 0x00699377, which copies field 3 TemplateResRef over
+/// the empty 16222, then `SetTag` 0x00696590 at 0x0069939D; core's `area_rules::names`). Never a tag of the .are's: a
+/// wolf saved without one is `pre200cr_wolf`, not the `pre200cr_wolf_t11` the file's first wolf has (#438).
 ///
-/// A save of Paragon's from before its lists were whole (`SavedArea::whole` false) kept the file's triggers alone, and from
-/// adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with their audio
-/// laid over, so that one destroyed is not made again here either (`older_triggers`); its sound objects where it has some.
+/// A save of Paragon's from before its lists were whole (`SavedArea::whole` false) kept the file's triggers alone, and
+/// from adf4a692 its sound objects and its regions' audio: the file's triggers are kept where the save kept them, with
+/// their audio laid over, so that one destroyed is not made again here either (`older_triggers`); its sound objects
+/// where it has some.
 pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail: i32) {
     let sel = paragon_core::world::area_index::CreatureSelection::of(detail, Some(saved.min_creature_importance));
     area.saved_id = Some(saved.id);
     area.min_importance = Some(sel.area_min);
-    // The rooms it had seen (SavegameAreaRoomsViewed), given to the area object as it is made (`CCArea::Load` 0x0068B1B0).
+    // The rooms it had seen (SavegameAreaRoomsViewed), given to the area object as it is made (`CCArea::Load`
+    // 0x0068B1B0).
     area.saved_rooms_seen = saved
         .rooms_viewed
         .iter()
         .filter_map(|&r| i32::try_from(r).ok())
         .collect();
     area.saved_state = Some((saved.vars.clone(), saved.effects.clone()));
-    // The areas of effect (`CCArea::ReadAreaEffectList` 0x0067E0D0): the save's, an original's too. With a struct the reader
-    // takes its list (0x0067E12C `CMP dword ptr [ECX],EBP; JZ 0x0067e22a` passes, 0x0067E157 `JZ 0x0067e22a` passes on the
-    // field) and leaves at 0x0067E225 `JMP 0x0067e31d`, never reaching the .are's AreaEffectList.
+    // The areas of effect (`CCArea::ReadAreaEffectList` 0x0067E0D0): the save's, an original's too. With a struct the
+    // reader takes its list (0x0067E12C `CMP dword ptr [ECX],EBP; JZ 0x0067e22a` passes, 0x0067E157 `JZ 0x0067e22a`
+    // passes on the field) and leaves at 0x0067E225 `JMP 0x0067e31d`, never reaching the .are's AreaEffectList.
     area.saved_aoes = saved.aoe_objects.clone();
-    // The sound list (CCArea's sound-list load 0x0067DA40, DAOLib dev/AUDIO.md Q5): an area with a saved struct takes its sound
-    // objects from the save alone, each made by CCSoundObject::LoadFromSaveStruct 0x007C2BE0, which keeps Active as saved
-    // (the `.are`'s load goes through SetActive). A save of Paragon's from before they were kept has none: the file's stay.
-    // A whole save's list is taken as it is, an empty one too: with a struct and its field 0x0067DAC7 `JZ 0x0067db8c` passes
-    // and 0x0067DB87 `JMP 0x0067dc81` skips the .are's SoundList.
+    // The sound list (CCArea's sound-list load 0x0067DA40, DAOLib dev/AUDIO.md Q5): an area with a saved struct takes
+    // its sound objects from the save alone, each made by CCSoundObject::LoadFromSaveStruct 0x007C2BE0, which keeps
+    // Active as saved (the `.are`'s load goes through SetActive). A save of Paragon's from before they were kept has
+    // none: the file's stay. A whole save's list is taken as it is, an empty one too: with a struct and its field
+    // 0x0067DAC7 `JZ 0x0067db8c` passes and 0x0067DB87 `JMP 0x0067dc81` skips the .are's SoundList.
     if saved.whole || !saved.sound_objects.is_empty() {
         area.sounds = saved.sound_objects.iter().map(|s| area_sound(s, None)).collect();
     }
@@ -64,9 +68,9 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             floats: Vec::new(),
             texts: Vec::new(),
             importance: Some(c.importance),
-            // A saved creature is made by `CCCreature::Load` with no .are instance (`CCArea::ReadCreatureList` 0x00683820,
-            // its save list's loop), and its save struct has no WeaponsDrawn (`LoadFromStruct` 0x006BE980), so combat data
-            // +0xA is its template's, which no shipped template sets: false.
+            // A saved creature is made by `CCCreature::Load` with no .are instance (`CCArea::ReadCreatureList`
+            // 0x00683820, its save list's loop), and its save struct has no WeaponsDrawn (`LoadFromStruct` 0x006BE980),
+            // so combat data +0xA is its template's, which no shipped template sets: false.
             weapons_drawn: false,
             state: 0,
             rooms: (-1, -1),
@@ -97,8 +101,8 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
                 area.placeables.iter().map(|f| (f.at.truncate().core(), f.rooms)),
             ),
             map_note: None,
-            // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it, 0x006993D5),
-            // over its template's as the area's instances are.
+            // Its InteractRadius as saved (`CCObject::LoadFromStruct` 0x00698ED0 reads 0x3F86 where the record has it,
+            // 0x006993D5), over its template's as the area's instances are.
             fields: daolib_sys::InstanceFields {
                 interact_radius: p.interaction_radius,
                 ..Default::default()
@@ -112,8 +116,8 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
     area.placeables = placeables;
     // The stores as saved (the area's load takes the save's list, 0x0067AC00), each built from its template and then
     // given what the save kept; a tag the save wrote "" is the template's resref. A save has no Active for a store: the
-    // file's store of that template gives it. A save of Paragon's from before #154 kept a count, read as none: the file's
-    // stay, as their templates have them.
+    // file's store of that template gives it. A save of Paragon's from before #154 kept a count, read as none: the
+    // file's stay, as their templates have them.
     if saved.whole || !saved.stores.is_empty() {
         area.stores = saved
             .stores
@@ -144,20 +148,20 @@ pub fn overlay_area(area: &mut Area, saved: &daolib_sys::save::SavedArea, detail
             })
             .collect();
     }
-    // The triggers (0x00687AC0): the save's alone. 0x00687AE7 `CMP dword ptr [ESI],EBP` / 0x00687B10 `JZ 0x00687d1a` goes to
-    // the .are's TriggerList only with no struct; with one, each trigger of the field 16012 is made by its class (16112,
-    // `PUSH 0x3ef0` at 0x00687C26) and the branch leaves at 0x00687D15 `JMP 0x00687e98`, so a trigger the save lacks is not
-    // made: no fallback, an empty list too. Its outline is the saved points plus its place (`CCTrigger::LoadFromStruct`
-    // 0x0079A7E0).
+    // The triggers (0x00687AC0): the save's alone. 0x00687AE7 `CMP dword ptr [ESI],EBP` / 0x00687B10 `JZ 0x00687d1a`
+    // goes to the .are's TriggerList only with no struct; with one, each trigger of the field 16012 is made by its
+    // class (16112, `PUSH 0x3ef0` at 0x00687C26) and the branch leaves at 0x00687D15 `JMP 0x00687e98`, so a trigger the
+    // save lacks is not made: no fallback, an empty list too. Its outline is the saved points plus its place
+    // (`CCTrigger::LoadFromStruct` 0x0079A7E0).
     area.triggers = if saved.whole {
         saved.triggers.iter().map(saved_trigger).collect()
     } else {
         older_triggers(&area.triggers, &saved.triggers)
     };
     // The waypoints (0x0067DE40): the save's, each with its map note (`CCWayPoint::Load` 0x007C4520). 0x0067DE9C `JZ
-    // 0x0067df9a` (no struct) and 0x0067DEC7 `JZ 0x0067df9a` (no field 16015) are the only ways to the .are's WaypointList;
-    // the save's branch ends at 0x0067DF95 `JMP 0x0067e0aa`. Paragon's saves have kept every waypoint of the area since their
-    // first (b7af59b8, capture.rs `area_of`).
+    // 0x0067df9a` (no struct) and 0x0067DEC7 `JZ 0x0067df9a` (no field 16015) are the only ways to the .are's
+    // WaypointList; the save's branch ends at 0x0067DF95 `JMP 0x0067e0aa`. Paragon's saves have kept every waypoint of
+    // the area since their first (b7af59b8, capture.rs `area_of`).
     area.waypoints = saved.waypoints.iter().map(saved_waypoint).collect();
 }
 
@@ -184,9 +188,9 @@ fn placed_of(template: String, tag: String, at: [f32; 3], turn: [f32; 4], active
     }
 }
 
-/// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's), its
-/// outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's preset,
-/// sounds and music.
+/// A trigger as a whole save keeps it: its kind by its class, its template and tag (a tag saved "" is the template's),
+/// its outline (each saved point, x, y and z, plus its place: `CCTrigger::LoadFromStruct` 0x0079A7E0) and its region's
+/// preset, sounds and music.
 fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
     let (template, tag) = paragon_core::world::area::names(&s.template, &s.tag);
     let [x, y, _] = s.position;
@@ -210,10 +214,11 @@ fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
         geometry,
         reverb: s.reverb.clone().unwrap_or_default(),
         // A sounds region's objects, each put at the region (`CCTriggerAudioVolume::LoadSoundListFromSave` 0x0079A620).
-        // Only the sounds region's load reads the list (`CCTriggerAudioVolume::LoadFromStruct` 0x0079AB40: CALL 0x0079A620
-        // at 0x0079AB56, its one caller, after the reverb region's fields, CALL 0x0079A9D0 at 0x0079AB4E): a struct of
-        // another class makes no sound objects. With no struct the exe loads nothing and returns 0 (`JZ 0x0079ab65` at
-        // 0x0079AB4B); a whole save makes a trigger only from a struct it holds, so there is none to refuse here.
+        // Only the sounds region's load reads the list (`CCTriggerAudioVolume::LoadFromStruct` 0x0079AB40: CALL
+        // 0x0079A620 at 0x0079AB56, its one caller, after the reverb region's fields, CALL 0x0079A9D0 at 0x0079AB4E): a
+        // struct of another class makes no sound objects. With no struct the exe loads nothing and returns 0 (`JZ
+        // 0x0079ab65` at 0x0079AB4B); a whole save makes a trigger only from a struct it holds, so there is none to
+        // refuse here.
         sounds: if kind == paragon_core::world::area::SOUNDS_REGION {
             s.sounds.iter().map(|x| area_sound(x, Some(s.position))).collect()
         } else {
@@ -224,13 +229,13 @@ fn saved_trigger(s: &SavedTrigger) -> crate::world::area::Trigger {
     }
 }
 
-/// The triggers of a save of Paragon's from before its lists were whole: it kept the template triggers and music regions (every
-/// trigger its script world had, each as the object made from the file's, with the file's template and place, a trigger never
-/// moving) and, from adf4a692 on, the reverb and sounds regions' records the audio host held. Each file trigger the save kept
-/// (the first saved one at its place of its template or tag, taken once) is kept with what it kept, its audio as `overlay_audio_trigger`
-/// lays it; a file template trigger or music region the save does not keep was destroyed and is not made; a reverb or sounds
-/// region the save does not keep is the file's (the saves before adf4a692 kept none). The save makes no trigger the file lacks:
-/// its records are of the file's triggers.
+/// The triggers of a save of Paragon's from before its lists were whole: it kept the template triggers and music
+/// regions (every trigger its script world had, each as the object made from the file's, with the file's template and
+/// place, a trigger never moving) and, from adf4a692 on, the reverb and sounds regions' records the audio host held.
+/// Each file trigger the save kept (the first saved one at its place of its template or tag, taken once) is kept with
+/// what it kept, its audio as `overlay_audio_trigger` lays it; a file template trigger or music region the save does
+/// not keep was destroyed and is not made; a reverb or sounds region the save does not keep is the file's (the saves
+/// before adf4a692 kept none). The save makes no trigger the file lacks: its records are of the file's triggers.
 fn older_triggers(file: &[crate::world::area::Trigger], saved: &[SavedTrigger]) -> Vec<crate::world::area::Trigger> {
     use paragon_core::world::area as area_rules;
     let mut taken = vec![false; saved.len()];
@@ -259,8 +264,8 @@ fn older_triggers(file: &[crate::world::area::Trigger], saved: &[SavedTrigger]) 
     out
 }
 
-/// A waypoint as the save keeps it: WPT1 has no TemplateResRef (its writer 0x007C3C30 writes the base's ObjectID, Position,
-/// Orientation, Active and Tag alone), so a restored one has no resref.
+/// A waypoint as the save keeps it: WPT1 has no TemplateResRef (its writer 0x007C3C30 writes the base's ObjectID,
+/// Position, Orientation, Active and Tag alone), so a restored one has no resref.
 fn saved_waypoint(s: &SavedWaypoint) -> Placed {
     let (template, tag) = (String::new(), s.tag.clone());
     Placed {
@@ -302,9 +307,10 @@ fn area_sound(s: &daolib_sys::save::SavedSound, at: Option<[f32; 3]>) -> daolib_
 }
 
 /// A trigger the save holds laid over the area's own for what the audio kinds keep: a reverb or sounds region's preset
-/// (`CCTriggerAudioReverb::LoadFromStruct` 0x0079A9D0), a sounds region's objects (`CCTriggerAudioVolume::LoadFromStruct`
-/// 0x0079AB40, which loads the reverb's fields and then the sound list), a music region's states and delays
-/// (`CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0). A field the saved trigger lacks leaves the file's.
+/// (`CCTriggerAudioReverb::LoadFromStruct` 0x0079A9D0), a sounds region's objects
+/// (`CCTriggerAudioVolume::LoadFromStruct` 0x0079AB40, which loads the reverb's fields and then the sound list), a
+/// music region's states and delays (`CCTriggerAudioMusicVolume::LoadFromStruct` 0x0079AAA0). A field the saved trigger
+/// lacks leaves the file's.
 fn overlay_audio_trigger(t: &mut crate::world::area::Trigger, s: &SavedTrigger) {
     if matches!(t.kind, 3 | 4)
         && let Some(r) = &s.reverb
@@ -354,10 +360,10 @@ pub fn aoe_of(
 
 /// An area of effect put back in `area` under its saved id, as its load (0x007E5060, the GFF4 part from 0x007E52C0)
 /// reads it: the object's own fields (its place, turn, event script 16221 and tag), then its own fields as saved, which
-/// core's `game::combat::aoe::read_fields` takes (its shape set again, its first heartbeat not to run, its tag its row's Label again).
-/// No effect linked (+0x49C stays the constructor's -1, not saved); no owner (+0x118 is read only by the older format's
-/// `LinkedToObject`). Nothing keeps who stood inside: the load's placement lists the creatures inside again while the
-/// area is marked built from the tree, so none is sent ENTER (core's `save::game_load`).
+/// core's `game::combat::aoe::read_fields` takes (its shape set again, its first heartbeat not to run, its tag its
+/// row's Label again). No effect linked (+0x49C stays the constructor's -1, not saved); no owner (+0x118 is read only
+/// by the older format's `LinkedToObject`). Nothing keeps who stood inside: the load's placement lists the creatures
+/// inside again while the area is marked built from the tree, so none is sent ENTER (core's `save::game_load`).
 pub fn restore_aoe(
     functions: &mut paragon_core::scripting::commands::Functions<'_>,
     area: u32,
@@ -469,8 +475,8 @@ mod tests {
         assert_eq!((s.event_script.as_str(), s.tag.as_str()), ("plate", "t"));
     }
 
-    /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes each of the area of effect's own fields as it stands, one
-    /// row a field (the struct's field, the write and the object's offset).
+    /// `CCAreaOfEffectObject::SaveToStruct` (0x007E4C70) writes each of the area of effect's own fields as it stands,
+    /// one row a field (the struct's field, the write and the object's offset).
     #[test]
     fn save_to_struct_0x007e4c70_writes_each_field_as_it_stands() {
         type Row = (&'static str, fn(&mut AoeData), fn(&SavedAoe) -> bool);
@@ -488,7 +494,7 @@ mod tests {
             ("16604: the shape byte R", |a| a.shape = b'R', |s| s.shape == b'R'),
             ("16604: the shape byte 0", |a| a.shape = 0, |s| s.shape == 0),
             (
-                "16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C,                  +0x470), each its own and unchanged",
+                "16605-16607 (`SetFloat` at 0x007E4CBA, 0x007E4CCD, 0x007E4CE0): radius, width and length (+0x468, +0x46C, +0x470), each its own and unchanged",
                 |a| (a.radius, a.width, a.length) = (0.25, 1.5, 2.75),
                 |s| (s.radius, s.width, s.length) == (0.25, 1.5, 2.75),
             ),
@@ -557,8 +563,9 @@ mod tests {
         assert_eq!(one, other);
     }
 
-    /// The party-wide properties are the hero's record alone (SavegameHeroicPartyStatList 16352): Lyna/Slot_10's property 2001
-    /// (index 1) reads 1589 from any creature in the game; read from the save and written back. Skipped without the save.
+    /// The party-wide properties are the hero's record alone (SavegameHeroicPartyStatList 16352): Lyna/Slot_10's
+    /// property 2001 (index 1) reads 1589 from any creature in the game; read from the save and written back. Skipped
+    /// without the save.
     #[test]
     fn the_party_wide_properties_come_from_the_heroes_record() {
         let Some(path) = find_save("Lyna/Slot_10") else {
@@ -670,9 +677,9 @@ mod tests {
         triggers.iter().map(|t| t.placed.tag.as_str()).collect()
     }
 
-    /// A one-shot trigger that destroyed itself before the save is not made again by its load (#433): the area's triggers
-    /// are the save's alone (`CCArea::ReadTriggerList` 0x00687AC0: with a struct, 0x00687B10 `JZ 0x00687d1a` is not taken,
-    /// and the save's branch leaves at 0x00687D15 `JMP 0x00687e98`, the .are's TriggerList unread).
+    /// A one-shot trigger that destroyed itself before the save is not made again by its load (#433): the area's
+    /// triggers are the save's alone (`CCArea::ReadTriggerList` 0x00687AC0: with a struct, 0x00687B10 `JZ 0x00687d1a`
+    /// is not taken, and the save's branch leaves at 0x00687D15 `JMP 0x00687e98`, the .are's TriggerList unread).
     #[test]
     fn a_trigger_destroyed_before_the_save_stays_destroyed() {
         let mut area = file_area();
@@ -686,10 +693,10 @@ mod tests {
         assert!(area.triggers[0].placed.saved.is_some());
     }
 
-    /// A saved area's creatures are the save's, keyed as the exe keys them (#438): a save made at importance 1, loaded at
-    /// the default graphics detail, keeps its detail creatures (`CCArea::ReadCreatureList` 0x00683820), and one saved
-    /// without a tag takes its TemplateResRef (`CCObject::LoadFromStruct` 0x00698ED0 at 0x00699377), never the tag of
-    /// the file's creature of that template.
+    /// A saved area's creatures are the save's, keyed as the exe keys them (#438): a save made at importance 1, loaded
+    /// at the default graphics detail, keeps its detail creatures (`CCArea::ReadCreatureList` 0x00683820), and one
+    /// saved without a tag takes its TemplateResRef (`CCObject::LoadFromStruct` 0x00698ED0 at 0x00699377), never the
+    /// tag of the file's creature of that template.
     #[test]
     fn a_saved_areas_creatures_are_the_saves_tagged_by_their_template() {
         let mut area = Area {
@@ -735,8 +742,8 @@ mod tests {
     }
 
     /// The waypoints are the save's, where it left them (`CCArea::ReadWaypointList` 0x0067DE40: the save's branch past
-    /// 0x0067DE9C and 0x0067DEC7 `JZ 0x0067df9a`, ending 0x0067DF95 `JMP 0x0067e0aa`): one the save lacks is gone, one it
-    /// moved is where it moved it.
+    /// 0x0067DE9C and 0x0067DEC7 `JZ 0x0067df9a`, ending 0x0067DF95 `JMP 0x0067e0aa`): one the save lacks is gone, one
+    /// it moved is where it moved it.
     #[test]
     fn the_waypoints_are_the_saves() {
         let mut area = file_area();
@@ -806,8 +813,8 @@ mod tests {
                 ("store_c", Vec3::ZERO, true)
             ]
         );
-        // A stores field present but empty still takes the save's branch (the field's BlockRef is not null at 0x0067AC87,
-        // the count 0 leaves at 0x0067AC9E `JBE 0x0067ae2c`): the area has no store, none of the .are's.
+        // A stores field present but empty still takes the save's branch (the field's BlockRef is not null at
+        // 0x0067AC87, the count 0 leaves at 0x0067AC9E `JBE 0x0067ae2c`): the area has no store, none of the .are's.
         let mut area = area_with_file_stores();
         let empty = SavedArea {
             whole: true,
@@ -817,8 +824,8 @@ mod tests {
         assert!(area.stores.is_empty());
     }
 
-    /// 0x0067AC00: a save struct without the stores field (0x0067AC87 `JZ 0x0067ad3e`; a save of Paragon's from before its
-    /// lists were whole, which kept a count) reads the .are's StoreList: the file's stores stay, in their order.
+    /// 0x0067AC00: a save struct without the stores field (0x0067AC87 `JZ 0x0067ad3e`; a save of Paragon's from before
+    /// its lists were whole, which kept a count) reads the .are's StoreList: the file's stores stay, in their order.
     #[test]
     fn read_store_list_0x0067ac00_a_struct_without_the_field_reads_the_are_list() {
         let mut area = area_with_file_stores();
@@ -836,10 +843,10 @@ mod tests {
     }
 
     /// A saved region comes back as its class makes it (16112, `PUSH 0x3ef0` at 0x00687C26 into `CCTrigger::Create`
-    /// 0x0067A690's cases 3 to 5): a music region with its states and delays, a sounds region with its preset and sounds, each
-    /// outline its saved points laid at its place (`CCTrigger::LoadFromStruct` 0x0079A7E0); and the area's sound objects are
-    /// the save's (`CCArea::ReadSoundList` 0x0067DA40, 0x0067DAC7 `JZ 0x0067db8c` passing on the field and 0x0067DB87 `JMP
-    /// 0x0067dc81` past the .are's).
+    /// 0x0067A690's cases 3 to 5): a music region with its states and delays, a sounds region with its preset and
+    /// sounds, each outline its saved points laid at its place (`CCTrigger::LoadFromStruct` 0x0079A7E0); and the area's
+    /// sound objects are the save's (`CCArea::ReadSoundList` 0x0067DA40, 0x0067DAC7 `JZ 0x0067db8c` passing on the
+    /// field and 0x0067DB87 `JMP 0x0067dc81` past the .are's).
     #[test]
     fn a_saved_region_keeps_its_kind_and_shape() {
         let mut area = file_area();
@@ -897,9 +904,9 @@ mod tests {
         area.triggers.remove(0)
     }
 
-    /// `CCTriggerAudioReverb::LoadFromStruct` (0x0079A9D0) loads the plain trigger's struct first (`CCTrigger::LoadFromStruct`
-    /// 0x0079A7E0, CALL at 0x0079AA01): a saved reverb region takes its tag, place, orientation, Active flag and points from
-    /// the save.
+    /// `CCTriggerAudioReverb::LoadFromStruct` (0x0079A9D0) loads the plain trigger's struct first
+    /// (`CCTrigger::LoadFromStruct` 0x0079A7E0, CALL at 0x0079AA01): a saved reverb region takes its tag, place,
+    /// orientation, Active flag and points from the save.
     #[test]
     fn a_saved_reverb_region_takes_a_triggers_fields_from_its_struct() {
         let t = reverb_region_loaded(SavedTrigger {
@@ -929,16 +936,16 @@ mod tests {
         assert_eq!(t.reverb, "cave");
     }
 
-    /// A struct without 16108 leaves the preset empty, not the file's: GetStringById's default is L"" (0x00ADEF14, pushed at
-    /// 0x0079AA06).
+    /// A struct without 16108 leaves the preset empty, not the file's: GetStringById's default is L"" (0x00ADEF14,
+    /// pushed at 0x0079AA06).
     #[test]
     fn a_saved_reverb_region_without_a_preset_has_none() {
         let t = reverb_region_loaded(saved_trigger_of("reverb_hall", [0.0, 0.0, 0.0]));
         assert_eq!(t.reverb, "");
     }
 
-    /// The file's sounds region (`reverb_hall` at the origin, preset "file_preset", one sound "file_region_sound") and a
-    /// whole save holding `region` in its place.
+    /// The file's sounds region (`reverb_hall` at the origin, preset "file_preset", one sound "file_region_sound") and
+    /// a whole save holding `region` in its place.
     fn sounds_region_loaded(region: SavedTrigger) -> crate::world::area::Trigger {
         use paragon_core::world::area::SOUNDS_REGION;
         let mut area = file_area();
@@ -1032,8 +1039,8 @@ mod tests {
     }
 
     /// Only the sounds region's load reads the sound list: 0x0079AB40 is the one caller of 0x0079A620 (CALL at
-    /// 0x0079AB56). A reverb region's struct loads through 0x0079A9D0 alone, which reads the preset (16108) and no 16111:
-    /// it makes no sound objects, whatever list the struct holds, and still takes its preset.
+    /// 0x0079AB56). A reverb region's struct loads through 0x0079A9D0 alone, which reads the preset (16108) and no
+    /// 16111: it makes no sound objects, whatever list the struct holds, and still takes its preset.
     #[test]
     fn a_saved_reverb_region_loads_no_sound_list() {
         use paragon_core::world::area::REVERB_REGION;
@@ -1055,8 +1062,9 @@ mod tests {
         assert!(t.sounds.is_empty());
     }
 
-    /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or sounds
-    /// region: the file's regions stand in, and a file trigger the save does not keep (destroyed) is not made again.
+    /// A save of Paragon's from before its lists were whole kept every trigger its script world had but no reverb or
+    /// sounds region: the file's regions stand in, and a file trigger the save does not keep (destroyed) is not made
+    /// again.
     #[test]
     fn an_older_save_of_paragons_keeps_the_file_regions_and_not_a_destroyed_trigger() {
         let mut area = file_area();
@@ -1096,9 +1104,10 @@ mod tests {
         }
     }
 
-    /// Every entry of a sounds region's saved list (16111) becomes one of its sounds, in the saved order: the loop makes
-    /// one object for each (0x0079A694 to 0x0079A73D), and none is dropped, since `CCSoundObject::LoadFromSaveStruct`
-    /// 0x007C2BE0 always answers nonzero (0x007C2C28 `OR EBP,1`), so the delete at 0x0079A72C never runs.
+    /// Every entry of a sounds region's saved list (16111) becomes one of its sounds, in the saved order: the loop
+    /// makes one object for each (0x0079A694 to 0x0079A73D), and none is dropped, since
+    /// `CCSoundObject::LoadFromSaveStruct` 0x007C2BE0 always answers nonzero (0x007C2C28 `OR EBP,1`), so the delete at
+    /// 0x0079A72C never runs.
     #[test]
     fn a_sounds_region_has_each_saved_sound_in_order() {
         let area = area_with_sounds_region([0.0; 3], vec![sound_named("a"), sound_named("b"), sound_named("c")]);
@@ -1157,8 +1166,8 @@ mod tests {
         assert_eq!((s.priority, s.occludable), (7, true));
     }
 
-    /// A sounds region saved with an empty list has no sounds: the list is resized to its count, 0 (0x0079A67D), and the
-    /// loop is skipped (0x0079A686 `JBE`); the file's region's sounds do not stand in.
+    /// A sounds region saved with an empty list has no sounds: the list is resized to its count, 0 (0x0079A67D), and
+    /// the loop is skipped (0x0079A686 `JBE`); the file's region's sounds do not stand in.
     #[test]
     fn a_sounds_region_saved_with_no_sounds_has_none() {
         let area = area_with_sounds_region([0.0; 3], Vec::new());
@@ -1191,8 +1200,8 @@ mod tests {
         assert_eq!(at, [[1.0, 2.0, 3.0], [-4.0, 5.5, 0.25]]);
     }
 
-    /// A saved sound object's orientation is its four saved floats, w as saved (0x420A-0x420D at +0x130..+0x13C, 0x007C2D1E
-    /// to 0x007C2D6F): nothing normalises or rebuilds it.
+    /// A saved sound object's orientation is its four saved floats, w as saved (0x420A-0x420D at +0x130..+0x13C,
+    /// 0x007C2D1E to 0x007C2D6F): nothing normalises or rebuilds it.
     #[test]
     fn a_saved_sound_objects_orientation_is_its_four_saved_floats() {
         let sound = SavedSound {
@@ -1203,8 +1212,8 @@ mod tests {
         assert_eq!(area.sounds[0].turn, [0.1, 0.2, 0.3, 0.4]);
     }
 
-    /// A saved sound object's Active is the saved flag (0x4205 as a bool, 0x007C2C73 to 0x007C2C84), not reset by the load:
-    /// one switched off stays off, one on stays on.
+    /// A saved sound object's Active is the saved flag (0x4205 as a bool, 0x007C2C73 to 0x007C2C84), not reset by the
+    /// load: one switched off stays off, one on stays on.
     #[test]
     fn a_saved_sound_objects_active_is_as_saved() {
         let active = |a| SavedSound {
@@ -1253,9 +1262,9 @@ mod tests {
         assert_eq!((s.priority, s.occludable), (3, true));
     }
 
-    /// The four optional fields (MaxDistanceMult, ConeInside, ConeOutside, ConeVolume: 0x4212-0x4215) are read from the save
-    /// with no check of whether it holds them (0x007C2DF1 to 0x007C2E47), so all four count as present (bits 0 to 3), zeros
-    /// too.
+    /// The four optional fields (MaxDistanceMult, ConeInside, ConeOutside, ConeVolume: 0x4212-0x4215) are read from the
+    /// save with no check of whether it holds them (0x007C2DF1 to 0x007C2E47), so all four count as present (bits 0 to
+    /// 3), zeros too.
     #[test]
     fn a_saved_sound_objects_cone_fields_are_always_taken() {
         let sound = SavedSound {
@@ -1282,16 +1291,17 @@ mod tests {
         assert_eq!(events, ["a", "b", "c"]);
     }
 
-    /// An area with a saved struct takes its sound objects from the save alone, an empty list too (`CCArea::ReadSoundList`
-    /// 0x0067DA40: 0x0067DAC7 passes on the field and 0x0067DB87 jumps past the .are's SoundList): the file's do not stand in.
+    /// An area with a saved struct takes its sound objects from the save alone, an empty list too
+    /// (`CCArea::ReadSoundList` 0x0067DA40: 0x0067DAC7 passes on the field and 0x0067DB87 jumps past the .are's
+    /// SoundList): the file's do not stand in.
     #[test]
     fn a_whole_save_with_no_sound_objects_has_none() {
         let area = area_with_saved_sounds(Vec::new());
         assert!(area.sounds.is_empty());
     }
 
-    /// What a save keeps of a trigger its object does not hold comes back from its own save: the class and the points survive
-    /// a capture and a load (capture.rs `area_of`, `overlay_area`; 16112 and 16101).
+    /// What a save keeps of a trigger its object does not hold comes back from its own save: the class and the points
+    /// survive a capture and a load (capture.rs `area_of`, `overlay_area`; 16112 and 16101).
     #[test]
     fn a_regions_shape_survives_a_save_of_paragons() {
         let mut world = paragon_core::world::World::default();
@@ -1346,7 +1356,8 @@ mod tests {
     }
 
     /// `EffectList::ReadFromSave` (0x00A64B10): each element of the save's list (0x40EF) is one effect on the holder's
-    /// list, in the save's order (index 0 up to the count, 0x00A64B80..0x00A64BFC; `AddEffect` 0x00A64900 pushes it last).
+    /// list, in the save's order (index 0 up to the count, 0x00A64B80..0x00A64BFC; `AddEffect` 0x00A64900 pushes it
+    /// last).
     #[test]
     fn effect_list_read_from_save_lists_every_saved_effect_in_order() {
         let (world, area) = read_effect_list(&[3, 1, 2], &[1, 1, 1]);
@@ -1395,8 +1406,8 @@ mod tests {
         );
     }
 
-    /// The top after the read is the one `AddEffect` (0x00A64900) leaves adding each in order: the highest priority above
-    /// 0, the latest of equals (`JG` at 0x00A6493A: a new effect takes the top at a priority no lower).
+    /// The top after the read is the one `AddEffect` (0x00A64900) leaves adding each in order: the highest priority
+    /// above 0, the latest of equals (`JG` at 0x00A6493A: a new effect takes the top at a priority no lower).
     #[test]
     fn effect_list_read_from_save_leaves_the_latest_highest_priority_on_top() {
         let (world, area) = read_effect_list(&[1, 2, 3, 4], &[5, 9, 9, 3]);

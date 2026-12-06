@@ -28,11 +28,11 @@ pub fn weapon_events(install: &daolib_sys::Index, file: &str) -> Vec<(f32, i32)>
 }
 
 /// A Sheathing command's sub-action 48 (int 0 of 0 sheathes, 1 draws, any other toggles), its wait out
-/// (`paragon_core`'s step, `Commands::SheathingStart` 0x007429F0), as the engine runs it: done at once if the weapons are already as
-/// asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
+/// (`paragon_core`'s step, `Commands::SheathingStart` 0x007429F0), as the engine runs it: done at once if the weapons
+/// are already as asked; else the draw or sheathing clip of its weapon style plays, the row 100 or 101 and, while
 /// the combat state is set, 177 or 178, its weapons moving at the clip's events (`move_weapons`) and
-/// the step's length the clip's (sub-action 48's, on the command's list). A creature with no such clip changes at once, and plays its unarmed
-/// row 110 or 111 where it has one (`paragon_core::game::performing::draw_or_sheathe_step`).
+/// the step's length the clip's (sub-action 48's, on the command's list). A creature with no such clip changes at once,
+/// and plays its unarmed row 110 or 111 where it has one (`paragon_core::game::performing::draw_or_sheathe_step`).
 pub(in crate::scripting) fn sheathing(
     world: &mut paragon_core::world::World,
     performer: &mut Performer,
@@ -54,7 +54,8 @@ pub(in crate::scripting) fn sheathing(
         return None; // RET 0x007A298A
     }
     let drawn = paragon_core::game::performing::sheathing_drawn(command, was);
-    // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has weight.
+    // Done at once with the weapons as asked, or while the other half's overlay (108 for a draw, 109 for a sheathe) has
+    // weight.
     let overlay = performer.upper.and(performer.drawing.map(|d| d.1));
     if paragon_core::game::performing::stance_already(drawn, was, overlay) {
         return None; // RET 0x007A298A
@@ -73,8 +74,8 @@ pub(in crate::scripting) fn sheathing(
     )
 }
 
-/// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon style
-/// begun, its length answered; none for a creature with no such clip.
+/// Sub-action 48's change of stance (0x007A26E0): the drawn state set, and the draw or sheathing clip of its weapon
+/// style begun, its length answered; none for a creature with no such clip.
 pub(in crate::scripting) fn play_stance(
     world: &mut paragon_core::world::World,
     performer: &mut Performer,
@@ -86,7 +87,8 @@ pub(in crate::scripting) fn play_stance(
     combat_state: paragon_core::game::combat::combat_data::CombatState,
     now: f32,
 ) -> Option<f32> {
-    // `HasAnimation` (0x00694E70, 0x007A2893 and 0x007A2944): the clip cache holds a clip for each row the creature has.
+    // `HasAnimation` (0x00694E70, 0x007A2893 and 0x007A2944): the clip cache holds a clip for each row the creature
+    // has.
     let step = paragon_core::game::performing::draw_or_sheathe_step(drawn, combat_state, |row| {
         performer.clips.contains_key(&row)
     });
@@ -101,15 +103,17 @@ pub(in crate::scripting) fn play_stance(
         }
         let (node, seconds) = performer.clips.get(&row).copied()?;
         transitions.play(rows, player, row, node, BLEND);
-        // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and the unarmed row's):
-        // its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7, 0x00694FE0), the clip's last fifth left
-        // to the animation's own end. Vanilla's quick draw (1.133 s clip) ends its command 0.93 s in, Eluvian 2026-11-04.
+        // The step's own sub-action 37 has its flag 3 set (0x007A26E0, `CDataArrays::SetFlag(3, 1)` on the row's and
+        // the unarmed row's): its duration is `L - L * 20 / 100` in integer milliseconds (0x007A44AE..0x007A44C7,
+        // 0x00694FE0), the clip's last fifth left to the animation's own end. Vanilla's quick draw (1.133 s clip) ends
+        // its command 0.93 s in, Eluvian 2026-11-04.
         Some((paragon_core::game::performing::stance_step(seconds), row))
     };
     match step {
         paragon_core::game::performing::StanceStep::Clip(row) => {
             let (seconds, _) = play(performer, player, transitions, rows, row)?;
-            // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by them.
+            // The hands follow the clip's events (`move_weapons`): each raises its own byte, and the figure hangs by
+            // them.
             performer.drawing = Some((now, row, 0));
             Some(seconds)
         }
@@ -131,12 +135,13 @@ pub(in crate::scripting) fn play_stance(
     }
 }
 
-/// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as `Drive` (0x007A8C20) calls it on its first run: a
-/// `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where the movement
-/// controller's combat flag (`CCCreature` +0xB29, +0xF9 of the controller at +0xA30: `stance_wanted`) already is, nothing where the
-/// creature has a weapon set (`CCCombatData` +0x1C, not `s_weaponSetNone`, -1), else the combat trees follow (`SetCombatTrees`
-/// 0x006A7F30). With them not as asked, the overlay: row 108 or 109 on the upper body at a 3.0 blend, no command, the
-/// weapons moving at its events; with no such clip the combat trees change at once.
+/// `CSSubActionHandler::SetWeaponState` (0x007A4F90) with its overlay set, as `Drive` (0x007A8C20) calls it on its
+/// first run: a `mode` of 0 does nothing, 2 sheathes, any other draws. With the weapons already as asked: nothing where
+/// the movement controller's combat flag (`CCCreature` +0xB29, +0xF9 of the controller at +0xA30: `stance_wanted`)
+/// already is, nothing where the creature has a weapon set (`CCCombatData` +0x1C, not `s_weaponSetNone`, -1), else the
+/// combat trees follow (`SetCombatTrees` 0x006A7F30). With them not as asked, the overlay: row 108 or 109 on the upper
+/// body at a 3.0 blend, no command, the weapons moving at its events; with no such clip the combat trees change at
+/// once.
 pub(crate) fn set_weapon_state(
     world: &mut paragon_core::world::World,
     performer: &mut Performer,
@@ -153,9 +158,9 @@ pub(crate) fn set_weapon_state(
         return;
     };
     if o.combat.weapons_drawn() != wanted {
-        // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played over the legs
-        // unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by `overlay_path_trees` (0x007A5002,
-        // 0x007A502E, 0x007A5036). A declined overlay changes nothing.
+        // The overlay path: the clip of row 108 or 109 where the creature has one (`HasAnimation`, 0x007A5002), played
+        // over the legs unless `PlayOverlayAnimation` declines (`play_overlay`); the combat trees by
+        // `overlay_path_trees` (0x007A5002, 0x007A502E, 0x007A5036). A declined overlay changes nothing.
         let in_combat = o.combat.is_in_combat();
         let has_clip = performer
             .clips
@@ -176,10 +181,11 @@ pub(crate) fn set_weapon_state(
     }
 }
 
-/// The events of a draw or sheathing clip under way, raised as the clip reaches them (`CCCreature::OnEquipAnimationEvent`
-/// 0x006AAC00 -> `HandleEquipAnimationEvent` 0x006A64B0): each sets its own hand's drawn byte (`paragon_core::world::creature::drawn_weapons::equip_animation_event`;
-/// the left hand's EquipL comes before the right's EquipR in a sword and shield's draw, the right's UnequipR first in its
-/// sheathe), and `hang_weapons` hangs the models by the bytes.
+/// The events of a draw or sheathing clip under way, raised as the clip reaches them
+/// (`CCCreature::OnEquipAnimationEvent` 0x006AAC00 -> `HandleEquipAnimationEvent` 0x006A64B0): each sets its own hand's
+/// drawn byte (`paragon_core::world::creature::drawn_weapons::equip_animation_event`; the left hand's EquipL comes
+/// before the right's EquipR in a sword and shield's draw, the right's UnequipR first in its sheathe), and
+/// `hang_weapons` hangs the models by the bytes.
 ///
 /// Exclusive: the bytes are core's. The clips' progress is read and kept first, then the events reached raised on the
 /// objects, then the stance a finished overlay ends.
@@ -194,8 +200,8 @@ pub(in crate::scripting) fn move_weapons(
         return;
     }
     let now = creature_clock(rules::rules(world));
-    // Each draw or sheathing under way: its creature's entity and object, the events its clip reached in this frame, and
-    // its row where the clip is over.
+    // Each draw or sheathing under way: its creature's entity and object, the events its clip reached in this frame,
+    // and its row where the clip is over.
     let mut reached = Vec::new();
     {
         let Ok((mut creatures, ids)) = creatures.get_mut(world) else {
@@ -232,8 +238,8 @@ pub(in crate::scripting) fn move_weapons(
                 paragon_core::world::creature::drawn_weapons::equip_animation_event(c, id);
             }
         }
-        // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the combat
-        // trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
+        // The moving draw's or sheathe's overlay over: `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0) turns the
+        // combat trees off for the sheathe's 109 alone, out of combat with the weapons sheathed.
         if let Some(row) = over {
             let (state, unsheathed) = w.creature(object).map_or(
                 (paragon_core::game::combat::combat_data::CombatState::Out, false),
@@ -254,11 +260,12 @@ pub(in crate::scripting) fn move_weapons(
     }
 }
 
-/// A creature's weapon models hung by its hands' drawn bytes (`CCCombatData` +0x08 and +0x09): each model on its drawn node when its
-/// hand's byte is set, else on its sheathed one (`HandleEquipAnimationEvent`'s `AttachWeaponPart` 0x006A1350, which every change of a byte
-/// but the no-clip sheathing's goes with). The bytes change at the events of a draw or sheathing clip (`move_weapons`), at
-/// an equip (`refresh_wielded_weapons`) and at the creature's load, so a figure built or redrawn is hung by them too. A cut
-/// that acts the creature hangs them itself (cutscene.rs `drive_weapons`) and by the bytes when it lets go.
+/// A creature's weapon models hung by its hands' drawn bytes (`CCCombatData` +0x08 and +0x09): each model on its drawn
+/// node when its hand's byte is set, else on its sheathed one (`HandleEquipAnimationEvent`'s `AttachWeaponPart`
+/// 0x006A1350, which every change of a byte but the no-clip sheathing's goes with). The bytes change at the events of a
+/// draw or sheathing clip (`move_weapons`), at an equip (`refresh_wielded_weapons`) and at the creature's load, so a
+/// figure built or redrawn is hung by them too. A cut that acts the creature hangs them itself (cutscene.rs
+/// `drive_weapons`) and by the bytes when it lets go.
 pub(in crate::scripting) fn hang_weapons(
     rules: rules::Rules,
     mut commands: Commands,
@@ -359,8 +366,8 @@ mod figure_tests {
         shield
     }
 
-    /// Combat with weapons drawn, and the creature changes shape in it and back (the Fade's mouse wields nothing, 6855be8):
-    /// its stance moves the holders of the figure it has, and none of an old one.
+    /// Combat with weapons drawn, and the creature changes shape in it and back (the Fade's mouse wields nothing,
+    /// 6855be8): its stance moves the holders of the figure it has, and none of an old one.
     #[test]
     fn a_stance_runs_through_shape_changes_in_combat() {
         let (mut app, entity, id) = creature_app((stance, hang_weapons).chain(), true);
@@ -389,10 +396,10 @@ mod figure_tests {
         assert!(dangling(app.world_mut()).is_empty());
     }
 
-    /// A draw on the move out of combat (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108): the overlay clip
-    /// plays and `SetCombatTrees(1)` follows (0x007A502E, 0x007A5036), so the walker takes the combat set's speed, and it holds
-    /// it through the events that draw the weapons and the frames after: nothing of the stance's writers gives the exploring
-    /// set back while the creature is out of combat with its weapons drawn.
+    /// A draw on the move out of combat (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108): the
+    /// overlay clip plays and `SetCombatTrees(1)` follows (0x007A502E, 0x007A5036), so the walker takes the combat
+    /// set's speed, and it holds it through the events that draw the weapons and the frames after: nothing of the
+    /// stance's writers gives the exploring set back while the creature is out of combat with its weapons drawn.
     #[test]
     fn a_draw_on_the_move_holds_the_combat_set() {
         let (mut app, entity, id) = creature_app((stance, hang_weapons, apply_mode_trees).chain(), true);
@@ -433,8 +440,9 @@ mod figure_tests {
         draw_on_the_move(&mut app, entity, id);
         app.update();
         assert_eq!(speed(&app), 4.66, "the draw switches to the combat set");
-        // EquipR and EquipL raise the hands' bytes 0.2 s in, and `UpdateWeaponTrees` (0x006A56B0) moves the trees (the host's
-        // `apply_mode_trees`); the frames after, and the clip's end, take nothing back: it writes no combat flag.
+        // EquipR and EquipL raise the hands' bytes 0.2 s in, and `UpdateWeaponTrees` (0x006A56B0) moves the trees (the
+        // host's `apply_mode_trees`); the frames after, and the clip's end, take nothing back: it writes no combat
+        // flag.
         {
             let w = rules::rules_mut(app.world_mut());
             for event in [3, 4] {
@@ -447,11 +455,11 @@ mod figure_tests {
         assert_eq!(speed(&app), 4.66, "the combat set holds with the weapons drawn");
     }
 
-    /// #444: a draw on the move (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108, whose EquipR is at 0.2 s and BlendStart at 0.23)
-    /// sets the main hand's drawn byte at that event and nothing takes it back through the clip's end and after: the byte is
-    /// written by `UpdateWeaponTrees` (0x006A56B0, at the events 3 to 6, `RefreshWieldedWeapons` and `BuildModel`) and by
-    /// `DrawOrSheathe`'s clipless change (0x007A28E8) alone (the three callers of `SetWeaponsDrawn` 0x007C33D0), and a draw
-    /// on the move is neither's again.
+    /// #444: a draw on the move (`SetWeaponState` 0x007A4F90 with its overlay set, a staff's row 108, whose EquipR is
+    /// at 0.2 s and BlendStart at 0.23) sets the main hand's drawn byte at that event and nothing takes it back through
+    /// the clip's end and after: the byte is written by `UpdateWeaponTrees` (0x006A56B0, at the events 3 to 6,
+    /// `RefreshWieldedWeapons` and `BuildModel`) and by `DrawOrSheathe`'s clipless change (0x007A28E8) alone (the three
+    /// callers of `SetWeaponsDrawn` 0x007C33D0), and a draw on the move is neither's again.
     #[test]
     fn a_draw_on_the_move_keeps_the_main_hand_drawn_through_the_clips_end() {
         for combat in [0, 1] {
@@ -497,8 +505,8 @@ mod figure_tests {
         }
     }
 
-    /// A weapon's draw clip under way (its events at 0 and 0.5 s of a 1 s clip) when the shape changes: the events that come
-    /// after find the new figure's list, or none.
+    /// A weapon's draw clip under way (its events at 0 and 0.5 s of a 1 s clip) when the shape changes: the events that
+    /// come after find the new figure's list, or none.
     #[test]
     fn a_draw_under_way_goes_on_through_a_shape_change() {
         let (mut app, entity, _) = creature_app((move_weapons, hang_weapons).chain(), false);
@@ -526,9 +534,9 @@ mod figure_tests {
         assert!(app.world().get::<Weapons>(drawn.figure).is_none());
     }
 
-    /// A sword and shield's draw (the clip's EquipL at 0.30 s, EquipR at 0.63 s): the shield is on its drawn node while the sword is
-    /// still on its back, and the creature counts as drawn for the scripts only once the second event is in
-    /// (`WeaponsDrawn` 0x007C34C0 for the WS record).
+    /// A sword and shield's draw (the clip's EquipL at 0.30 s, EquipR at 0.63 s): the shield is on its drawn node while
+    /// the sword is still on its back, and the creature counts as drawn for the scripts only once the second event is
+    /// in (`WeaponsDrawn` 0x007C34C0 for the WS record).
     #[test]
     fn a_sword_and_shield_draw_hangs_the_shield_first_and_counts_after_the_sword() {
         let (mut app, entity, id) = creature_app((move_weapons, hang_weapons).chain(), false);
@@ -572,8 +580,9 @@ mod figure_tests {
         creature_app(hang_weapons, false)
     }
 
-    /// `AttachWeaponPart` (0x006A1350) attaches nothing for a creature with no wielding figure (its guards at 0x006A1357,
-    /// 0x006A135B and 0x006A1366): what hangs on the figure's nodes stays where it is, whatever the hands' bytes.
+    /// `AttachWeaponPart` (0x006A1350) attaches nothing for a creature with no wielding figure (its guards at
+    /// 0x006A1357, 0x006A135B and 0x006A1366): what hangs on the figure's nodes stays where it is, whatever the hands'
+    /// bytes.
     #[test]
     fn hang_weapons_attaches_nothing_on_a_figure_that_wields_nothing() {
         let (mut app, entity, id) = hanging();
@@ -591,8 +600,8 @@ mod figure_tests {
         app.update();
     }
 
-    /// `AttachWeaponPart` (0x006A1350) attaches the slot's weapon to the node its caller names (0x006A13A7): on its drawn
-    /// node when its hand's byte is set, on its sheathed one when it is cleared.
+    /// `AttachWeaponPart` (0x006A1350) attaches the slot's weapon to the node its caller names (0x006A13A7): on its
+    /// drawn node when its hand's byte is set, on its sheathed one when it is cleared.
     #[test]
     fn hang_weapons_hangs_a_weapon_on_the_node_its_hands_byte_names() {
         let (mut app, entity, id) = hanging();
@@ -635,8 +644,8 @@ mod figure_tests {
     }
 
     /// `AttachWeaponPart` (0x006A1350) forwards what the push is made from (the appearance's +0x58 and +0x50 and the
-    /// base items of slot 0 and of the slot, 0x006A1370 to 0x006A139E), so the weapon is attached at its node's push: the
-    /// drawn node's when drawn, the sheathed node's when sheathed.
+    /// base items of slot 0 and of the slot, 0x006A1370 to 0x006A139E), so the weapon is attached at its node's push:
+    /// the drawn node's when drawn, the sheathed node's when sheathed.
     #[test]
     fn hang_weapons_attaches_a_weapon_at_its_nodes_push() {
         let (mut app, entity, id) = hanging();

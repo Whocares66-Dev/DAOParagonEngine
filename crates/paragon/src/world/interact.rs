@@ -42,21 +42,21 @@ struct ReportState {
 
 /// The physics scene's trigger report (`CPhysicsTriggerReport::OnTrigger` 0x007E96B0), both its branches from one
 /// capsule: each creature of the controlled creature's area that has a controller, its capsule at
-/// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic actor,
-/// the shape PhysX reports for), against each placeable's own boxes (the first branch: a trap on enter, a still door's
-/// put-back on stay) and against the trigger twins of the placeables whose `placeable_types` row has a non-zero
-/// EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes` 0x00820120
-/// with 0.2; the second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over the
-/// placeable's shapes (`Ground::box_overlaps`). The edges and the rules on them are paragon_core's (`traps::TriggerReport`,
-/// `traps::on_trigger`).
+/// `REPORT_CAPSULE_SCALE` of the controller's radius and height about the same centre (the controller's kinematic
+/// actor, the shape PhysX reports for), against each placeable's own boxes (the first branch: a trap on enter, a still
+/// door's put-back on stay) and against the trigger twins of the placeables whose `placeable_types` row has a non-zero
+/// EnableCollisionEvent (`CCPlaceable::AddToScene` 0x0074F7A0 makes them, `PhysicsActor::CreateTriggerShapes`
+/// 0x00820120 with 0.2; the second branch: EVENT_TYPE_PLACEABLE_COLLISION, 77). Both under the mask last written over
+/// the placeable's shapes (`Ground::box_overlaps`). The edges and the rules on them are paragon_core's
+/// (`traps::TriggerReport`, `traps::on_trigger`).
 ///
 /// The report is made on the frames the physics scene takes a substep (`PhysicsStep`, the scene's fixed 1/30 s step,
 /// `PhysicsScene::Simulate` 0x0082CCC0), none while the world's clocks stand, the scene being paused then
 /// (`SetWorldClocksStopped` 0x005D5540): an overlap test at the substep stands for PhysX's reports (INFERRED). The
 /// events are delivered at the next drain, `AIMaster::Update` coming before the physics step in the world pass, so this
-/// runs after the world's frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets, and the vector the trap
-/// event carries (the placeable actor's velocity, zero for one not being moved: zero is given always). Exclusive: the
-/// trap's events and the snap are rules over the whole world.
+/// runs after the world's frame. Left: a placeable's spheres, capsules and meshes, which the first branch also meets,
+/// and the vector the trap event carries (the placeable actor's velocity, zero for one not being moved: zero is given
+/// always). Exclusive: the trap's events and the snap are rules over the whole world.
 fn trigger_report(world: &mut World, mut state: Local<ReportState>) {
     use paragon_core::game::traps::{self, PlaceableShape};
     use paragon_core::world::placement;
@@ -178,7 +178,8 @@ pub fn use_object(
 use paragon_core::world::interact::interactive;
 
 /// A placeable's action `n` (0 the primary, 1 the secondary) in its present state: core's rule
-/// (`paragon_core::world::objects::placeable::placeable_action`, `CCPlaceable::GetAction` 0x0074C720) over the install's tables.
+/// (`paragon_core::world::objects::placeable::placeable_action`, `CCPlaceable::GetAction` 0x0074C720) over the
+/// install's tables.
 pub fn placeable_action_of(
     world: &paragon_core::world::World,
     install: &daolib_sys::Index,

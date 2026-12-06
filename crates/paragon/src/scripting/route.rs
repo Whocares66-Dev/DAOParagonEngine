@@ -1,7 +1,7 @@
-//! The area a walker's path is searched in, as the engine's RequestPath finds it on the walk grid. The mover, the call, the
-//! goal's choice and the sub-actions' own state are paragon-core's (`paragon_core::ai::move_update`, `paragon_core::game::carry_out`);
-//! this is the area they ask ([`Area`]): the physics scene, the camera's focus and the safe-spot search (the tables are the
-//! game's, handed beside it).
+//! The area a walker's path is searched in, as the engine's RequestPath finds it on the walk grid. The mover, the call,
+//! the goal's choice and the sub-actions' own state are paragon-core's (`paragon_core::ai::move_update`,
+//! `paragon_core::game::carry_out`); this is the area they ask ([`Area`]): the physics scene, the camera's focus and
+//! the safe-spot search (the tables are the game's, handed beside it).
 
 use crate::vector::ToGlam;
 
@@ -37,8 +37,8 @@ impl Area {
     }
 }
 
-/// The safe-spot search a plain approach's goal asks (GetSafeLocation 0x0073E370 with reachable 0, or NearestFree 0x0073E7F0
-/// toward a direction): the level's ([`crate::movement::walk::safe_location::safe_spot`]).
+/// The safe-spot search a plain approach's goal asks (GetSafeLocation 0x0073E370 with reachable 0, or NearestFree
+/// 0x0073E7F0 toward a direction): the level's ([`crate::movement::walk::safe_location::safe_spot`]).
 fn safe_spot(
     grid: &paragon_core::ai::pathfinding::grid::WalkGrid,
     at: paragon_core::math::Vec3,

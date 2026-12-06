@@ -3,8 +3,8 @@
 //! area's objects as left, each under the id the save gave it.
 //!
 //! The reading is paragon-formats' (`paragon_data::savegame`), into Paragon's model of a save (daolib-sys's
-//! `save::Save`), which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md, dev/SAVES.md):
-//! the area is built from its saved struct rather than its template, the objects restored from
+//! `save::Save`), which its own saves share (capture.rs). What a load does is the engine's (DAOLib dev/LOAD_EVENTS.md,
+//! dev/SAVES.md): the area is built from its saved struct rather than its template, the objects restored from
 //! save data send no SPAWN, and the area's load events are the save's (AREALOADSAVE_SPECIAL 41,
 //! PRELOADEXIT 42, POSTLOADEXIT 43), the game in mode 9 (Loading) until the last has run.
 //!
@@ -15,9 +15,9 @@
 //! tree has none. A save written later holds every area of the tree (capture.rs).
 //!
 //! The creatures', placeables' and triggers' commands and the party's tactics are restored as a saved game's load does
-//! (savecommand.rs; not when an area comes back from the tree), the event queue's script events and the clocks (the world
-//! timer, the time played) too. Not restored: the queue's engine events (no consumer), a command's sub-actions, a heroic
-//! list and an item's properties are kept as saved, not interpreted.
+//! (savecommand.rs; not when an area comes back from the tree), the event queue's script events and the clocks (the
+//! world timer, the time played) too. Not restored: the queue's engine events (no consumer), a command's sub-actions, a
+//! heroic list and an item's properties are kept as saved, not interpreted.
 
 use bevy::prelude::*;
 use daolib_sys::save::{Save, SavedArea, SavedCreature, SavedPlaceable, SavedStore, SavedTrigger, SavedWaypoint};
@@ -46,10 +46,11 @@ impl SaveTree {
         }
     }
 
-    /// The struct the tree holds for an area, as last written, and the one to build it from when the party enters it. An area
-    /// left in this game was written with both command lists empty, as the engine's kept, unsaved area has them (DAOLib
-    /// dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_areas`), so its creatures do not resume commands from the
-    /// time the party left; the commands are restored only on a saved game's load (the common object read, 0x00698ED0).
+    /// The struct the tree holds for an area, as last written, and the one to build it from when the party enters it.
+    /// An area left in this game was written with both command lists empty, as the engine's kept, unsaved area has them
+    /// (DAOLib dev/SAVES.md, SAVE_WRITER.md section A rows 14 and 15; `leave_areas`), so its creatures do not resume
+    /// commands from the time the party left; the commands are restored only on a saved game's load (the common object
+    /// read, 0x00698ED0).
     pub fn area(&self, tag: &str) -> Option<SavedArea> {
         let key = tag.to_ascii_lowercase();
         self.written
@@ -121,8 +122,8 @@ pub struct LoadedGame {
 }
 
 impl LoadedGame {
-    /// The world made again from the save ([`world_restore::world_from_save`]), its story so far the save's: the tree the
-    /// game holds after a load is the file's (`SaveGame::ParseData` 0x006488A0), so its records go on from those.
+    /// The world made again from the save ([`world_restore::world_from_save`]), its story so far the save's: the tree
+    /// the game holds after a load is the file's (`SaveGame::ParseData` 0x006488A0), so its records go on from those.
     pub fn world(
         &self,
         game: &std::path::Path,
@@ -156,11 +157,11 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
     }
     let path = daolib_sys::save::find_save(name).ok_or_else(|| format!("no save {name} in the profile"))?;
     let started = std::time::Instant::now();
-    // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then taken only
-    // where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal is a file that
-    // cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your file may have been
-    // corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes: a save of the
-    // player's original profile is out of it, and its profile is left as it is.
+    // `SaveGame::Read` (0x00645650, `paragon_core::gui::panels::saves::save_game_read`): the file read whole, then
+    // taken only where it is a PC GFF V4.0 (0x00645728) of a supported version and build (0x0064573B); either refusal
+    // is a file that cannot be opened (`LoadGameFromSlot` 0x005DA500 shows strref 374423, "Unable to open file. Your
+    // file may have been corrupted."). The `PLAYERS` folder is Paragon's own characters folder, the only one it writes:
+    // a save of the player's original profile is out of it, and its profile is left as it is.
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let players = format!("{}\\", daolib_sys::save::own_characters_dir().display());
     let mut parsed = None;
@@ -187,8 +188,8 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
     if let Some((from, to)) = read.picture {
         let _ = std::fs::copy(from, to);
     }
-    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is empty
-    // (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
+    // `LoadGameFromSlot` (0x005DA500 at 0x005DA5D6) takes a save for unreadable where its campaign resource's name is
+    // empty (`SaveGame::GetCampaignResource`): what a read that failed leaves, and what a save naming none has.
     if save.campaign.resource.is_empty() {
         return Err(format!("save {name}: it names no campaign"));
     }
@@ -210,8 +211,8 @@ pub fn open(name: &str) -> Result<LoadedGame, String> {
 mod tests {
     use super::*;
 
-    /// An area left in this game is written without its commands, as the engine's kept area has none (SAVES.md); a store of it
-    /// is let go with the rest, or it would be made again beside the saved one on each return.
+    /// An area left in this game is written without its commands, as the engine's kept area has none (SAVES.md); a
+    /// store of it is let go with the rest, or it would be made again beside the saved one on each return.
     #[test]
     fn an_area_left_returns_without_its_commands() {
         let command = daolib_sys::save::SavedCommand {

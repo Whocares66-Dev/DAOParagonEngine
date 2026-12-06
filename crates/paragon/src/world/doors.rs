@@ -47,8 +47,8 @@ struct Shown {
 }
 
 /// A placeable's clip for an animation, as Bevy's against its nodes' rest; with `sounds`, its PlaceableSound events (a
-/// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen` does, so
-/// only the change sounds; inferred).
+/// transition's: the state's idle loops, and a door's `open` idle names ClosedToOpened at 0 s as its `closetoopen`
+/// does, so only the change sounds; inferred).
 fn clip_of(
     install: &daolib_sys::Index,
     tree: &str,
@@ -70,10 +70,10 @@ fn clip_of(
     Some(made)
 }
 
-/// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play calls
-/// of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end of a
-/// transition is told back (`OnAnimEventAnimationDone` 0x0074D200). Exclusive: the end told back is a rule over the whole
-/// world, run after the looks are played.
+/// Each drawn placeable plays what its state machine asks (`paragon_core::world::objects::placeable::Look`, the play
+/// calls of `ForScript_SetPlaceableState` 0x0074F9D0): a transition then the state's idle, or the idle at once. The end
+/// of a transition is told back (`OnAnimEventAnimationDone` 0x0074D200). Exclusive: the end told back is a rule over
+/// the whole world, run after the looks are played.
 fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     let Ok(Looks {
         mut commands,
@@ -87,7 +87,8 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     else {
         return;
     };
-    // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for each.
+    // The placeables whose animation ended this frame: `CCPlaceable::OnAnimEventAnimationDone` (0x0074D200) runs for
+    // each.
     let mut ended: Vec<u32> = Vec::new();
     for (entity, drawn, rest, shown, player) in &mut placeables {
         let (Some(o), Some(appearance)) = (rules.drawn(drawn), rules.drawn_model_state(drawn).map(|m| m.appearance))
@@ -151,13 +152,15 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
             (_, Some(i)) => _ = player.play(i).repeat(),
             _ => {}
         }
-        // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the state's
-        // own animation's end events, which this host does not raise), so the change itself is taken as its end.
+        // A state with no transition clip has none to end (INFERRED, #169: the exe reaches the done handler through the
+        // state's own animation's end events, which this host does not raise), so the change itself is taken as its
+        // end.
         if from.is_some() && transition.is_none() {
             ended.push(object);
         }
-        // A state change made before the placeable was first drawn plays no transition here, so its transition byte (+0x6CC) is
-        // cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from being picked.
+        // A state change made before the placeable was first drawn plays no transition here, so its transition byte
+        // (+0x6CC) is cleared as the animation's end would (0x0074D200) rather than left to keep the placeable from
+        // being picked.
         if first && placeable.transition_playing() {
             ended.push(object);
         }
@@ -181,8 +184,8 @@ fn placeable_looks(world: &mut World, looks: &mut SystemState<Looks>) {
     }
 }
 
-/// What the placeables' looks read and play: the install's clips, the objects' asks, the drawn placeables and the kinds'
-/// state controllers read so far.
+/// What the placeables' looks read and play: the install's clips, the objects' asks, the drawn placeables and the
+/// kinds' state controllers read so far.
 #[derive(SystemParam)]
 struct Looks<'w, 's> {
     commands: Commands<'w, 's>,
@@ -224,8 +227,8 @@ pub fn use_spot(
     probe: &paragon_core::world::placement::SafeProbe,
 ) -> Option<Vec2> {
     let (target_place, target_model) = (world.place(target)?, world.model_state(target)?);
-    // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has the
-    // field), else the constructor's 0.
+    // Its InteractRadius (`GetInteractionRadius` 0x006953D0, +0x3CC): the .are instance's where it has one (no .utp has
+    // the field), else the constructor's 0.
     let interact = target_place.interaction_radius;
     let data = crate::scripting::install_data::InstallData::new(install, None);
     let door = paragon_core::world::objects::door::is_door(world, Some(&data), target);
@@ -239,10 +242,12 @@ pub fn use_spot(
     };
     let facing = facing_direction(target_place.facing());
     let state = world.placeable(target).map_or(0, |p| p.state());
-    // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the spot's
-    // ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)` (`eye`, the head
-    // node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6, `paragon_core::game::combat::attack::line_of_sight::head_height`) to the placeable's slot 29 point
-    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition (`paragon_core::game::combat::attack::line_of_sight::sight_ray_from`).
+    // Combat::LineOfSight (0x0067C750) from a spot to the placeable, the spot given as its start (0x0074F240 with the
+    // spot's ground height, `GetGridHeightAt`; the walk grid's cell height): raised by the user's `GetHeight(1)`
+    // (`eye`, the head node's height, 1.75 with none: 0x006A1A30, 0x006A1AF6,
+    // `paragon_core::game::combat::attack::line_of_sight::head_height`) to the placeable's slot 29 point
+    // (`CCPlaceable::GetStrikePoint` 0x0074D580), mask 4 or 0x24 for an area transition
+    // (`paragon_core::game::combat::attack::line_of_sight::sight_ray_from`).
     let sees = |p: paragon_core::math::Vec2| {
         let Some(ground) = ground else { return true };
         let (row, column) = grid.cell_of(p);
@@ -278,8 +283,8 @@ pub fn use_spot(
 }
 
 /// The doors written again as a conversation or a cutscene begins or ends (`GameModeController::ShowRoofsForScene`
-/// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game mode's
-/// being a conversation or a cutscene. Exclusive: the doors' write is a rule over the whole world.
+/// 0x006403F0, which the two modes' entry and leaving call): core's `show_doors_for_scene` at each edge of the game
+/// mode's being a conversation or a cutscene. Exclusive: the doors' write is a rule over the whole world.
 pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>) {
     if !rules::has_rules(world) {
         return;
@@ -299,10 +304,10 @@ pub(crate) fn show_doors_for_scene(world: &mut World, mut in_scene: Local<bool>)
     });
 }
 
-/// Each drawn placeable's alpha read from the rules ([`fade_placeables`] gives it to the meshes): the scene's fade times the
-/// object's one fade scale, which the door's open alpha and the alpha effects both write. The model's alpha, `UpdateFade`
-/// 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision` (0x0074E850) writes
-/// through slot 0x5C.
+/// Each drawn placeable's alpha read from the rules ([`fade_placeables`] gives it to the meshes): the scene's fade
+/// times the object's one fade scale, which the door's open alpha and the alpha effects both write. The model's alpha,
+/// `UpdateFade` 0x00695A90 times the fade scale `SetFadeScale` (0x00699F60) keeps, which `UpdateDoorCollision`
+/// (0x0074E850) writes through slot 0x5C.
 pub(crate) fn placeable_alphas(
     world: &World,
     placeables: Query<(Entity, &Draws), With<PlaceableRest>>,
@@ -365,9 +370,9 @@ mod tests {
     const FRAME: f32 = 1.0 / 30.0;
     const RUN_STEP: f32 = 0.2;
 
-    /// A placeable's patches where its appearance is ever put on the walk grid: a door, or a model whose physics object's
-    /// groups mask leaves bit 0 (Items) clear (`ApplyWalkPatch` 0x0074DBA0's test of the mask `AddToScene` 0x0074F7A0
-    /// takes).
+    /// A placeable's patches where its appearance is ever put on the walk grid: a door, or a model whose physics
+    /// object's groups mask leaves bit 0 (Items) clear (`ApplyWalkPatch` 0x0074DBA0's test of the mask `AddToScene`
+    /// 0x0074F7A0 takes).
     fn grid_patches_of(
         install: &daolib_sys::Index,
         appearance: i32,
@@ -390,8 +395,8 @@ mod tests {
         (z, Vec2::new(-z.sin(), z.cos()))
     }
 
-    /// The area's placeable `p`'s patch in `state` stamped on `grid` where the area places it; false where its appearance
-    /// is never put on the grid or has no patch for the state.
+    /// The area's placeable `p`'s patch in `state` stamped on `grid` where the area places it; false where its
+    /// appearance is never put on the grid or has no patch for the state.
     fn stamp_placed(install: &daolib_sys::Index, grid: &mut WalkGrid, p: &Placed, state: i32) -> bool {
         let Some(patch) = crate::world::area::placeable_appearance(install, &p.template)
             .and_then(|appearance| grid_patches_of(install, appearance))
@@ -444,9 +449,9 @@ mod tests {
         )
     }
 
-    /// The hero's controller run over `ground` from `feet` along `path`, a run's frame at a time for at most `frames`, a
-    /// waypoint passed only on it (walk.rs's ARRIVED), so one the controller holds short of is walked toward again, frame
-    /// after frame: where the walk ends.
+    /// The hero's controller run over `ground` from `feet` along `path`, a run's frame at a time for at most `frames`,
+    /// a waypoint passed only on it (walk.rs's ARRIVED), so one the controller holds short of is walked toward again,
+    /// frame after frame: where the walk ends.
     fn run_along(ground: &Ground, mut feet: [f32; 3], path: &[Vec2], slide: &mut Slide, frames: usize) -> Vec2 {
         let mut next = 0;
         for _ in 0..frames {
@@ -470,9 +475,9 @@ mod tests {
     }
 
     /// Issue #80: Ishal's first floor with every placeable stamped as at the area's load. The doors on the way
-    /// (ambush_door_02 at (29, -7), the one at (34, -19.7)) are shut (kind 7), the way from the chest room to the stairs
-    /// goes through them: RequestPath answers 6 (a barred route naming the door) and the use of the stairs walks to its
-    /// melee-ring spot, which is free ground.
+    /// (ambush_door_02 at (29, -7), the one at (34, -19.7)) are shut (kind 7), the way from the chest room to the
+    /// stairs goes through them: RequestPath answers 6 (a barred route naming the door) and the use of the stairs walks
+    /// to its melee-ring spot, which is free ground.
     #[test]
     fn the_shut_door_bars_the_way_to_the_stairs_and_the_stairs_have_a_spot() {
         let Some(install) = crate::test_support::install() else {
@@ -509,9 +514,10 @@ mod tests {
         );
     }
 
-    /// Whether the area's placeable `p`, its patch in the state the area gives it stamped alone on `bare` where the area
-    /// places it, shuts the cell `(r, c)` (kind 7 or more where the bare grid has it open): the door that bars a walk
-    /// there. The grid keeps kinds alone (`StampPatch` 0x00A46CC0 notes no owner), so the stamp is made again to ask.
+    /// Whether the area's placeable `p`, its patch in the state the area gives it stamped alone on `bare` where the
+    /// area places it, shuts the cell `(r, c)` (kind 7 or more where the bare grid has it open): the door that bars a
+    /// walk there. The grid keeps kinds alone (`StampPatch` 0x00A46CC0 notes no owner), so the stamp is made again to
+    /// ask.
     fn shuts(install: &daolib_sys::Index, p: &Placed, bare: &WalkGrid, (r, c): (i32, i32)) -> bool {
         let mut alone = bare.clone();
         stamp_placed(install, &mut alone, p, p.state) && bare.kind(r, c) < 7 && alone.kind(r, c) >= 7
@@ -536,8 +542,8 @@ mod tests {
                 .unwrap_or(p.state);
             stamp_placed(&install, &mut grid, p, state);
         }
-        // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does (#130),
-        // for the vanilla samples that were taken with creatures about.
+        // `PARAGON_SURVEY_CREATURES=1`: the area's creatures standing where it places them, stamped as the engine does
+        // (#130), for the vanilla samples that were taken with creatures about.
         if std::env::var_os("PARAGON_SURVEY_CREATURES").is_some() {
             let data = crate::scripting::install_data::InstallData::new(&install, None);
             for (id, c) in area.creatures.iter().enumerate().filter(|(_, c)| c.active) {
@@ -567,10 +573,10 @@ mod tests {
     }
 
     /// Issue #98: Ishal's third floor, the hero arriving at (7.9, -7.9) in a part whose one way on is the shut door at
-    /// (-20.4, 35.3), a diagonal door the straight line from the hero meets along its length. The line puts the first spot
-    /// beyond the door's end, on the side the hero cannot reach without crossing the door, so the walk to it is barred by
-    /// the door itself (answer 6 naming it); ApproachMelee's second ask (`retry`, 0x0074F240's 5th argument) takes the
-    /// far side's spot, which the hero reaches.
+    /// (-20.4, 35.3), a diagonal door the straight line from the hero meets along its length. The line puts the first
+    /// spot beyond the door's end, on the side the hero cannot reach without crossing the door, so the walk to it is
+    /// barred by the door itself (answer 6 naming it); ApproachMelee's second ask (`retry`, 0x0074F240's 5th argument)
+    /// takes the far side's spot, which the hero reaches.
     #[test]
     fn a_door_that_bars_the_walk_to_its_near_spot_is_used_from_its_far_side() {
         let Some(install) = crate::test_support::install() else {
@@ -607,14 +613,16 @@ mod tests {
 
     /// Issue #96 survey of the engine's searches against ours, `PARAGON_SURVEY=<area>` with the rest of the switches in
     /// the test (`cargo test -p paragon path_survey -- --ignored --nocapture`): `PARAGON_SURVEY_DUMP=<json>` writes
-    /// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells, `PARAGON_SURVEY_STRIDE`
-    /// cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the search's cells, not the smoothed path (the engine's passes, walksmooth.rs);
-    /// `PARAGON_SURVEY_SIZE` gives the walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
-    /// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of
-    /// `to`, `from`, `result`, `length`, `reached`) and prints each beside this search's route.
-    /// `PARAGON_RING_DUMP=<area>,<out.json>,x0,y0,x1,y1`: the walk grid's kinds over a window (the area's placeables stamped as
-    /// [`stamped_grid`] does), for rebuilding a melee ring offline at a recorded fight's positions (#213): the cell size, the
-    /// base, and each cell's (row, column, middle, kind) whose middle is in the window.
+    /// sample goals for Eluvian's `geometry` with `walk` to be asked (over the grid's free cells,
+    /// `PARAGON_SURVEY_STRIDE` cells apart, from `PARAGON_SURVEY_FROM="x,y"`); `PARAGON_SURVEY_RAW` measures the
+    /// search's cells, not the smoothed path (the engine's passes, walksmooth.rs); `PARAGON_SURVEY_SIZE` gives the
+    /// walker's personal space, `PARAGON_SURVEY_MAP="x0,y0,x1,y1"` prints the kinds of a window and
+    /// `PARAGON_SURVEY_POINTS` the points of each walk that differs; `PARAGON_SURVEY_ALL` also runs the first level
+    /// alone and the flat search; `PARAGON_SURVEY_IN=<json>` reads what the engine answered (rows of `to`, `from`,
+    /// `result`, `length`, `reached`) and prints each beside this search's route.
+    /// `PARAGON_RING_DUMP=<area>,<out.json>,x0,y0,x1,y1`: the walk grid's kinds over a window (the area's placeables
+    /// stamped as [`stamped_grid`] does), for rebuilding a melee ring offline at a recorded fight's positions (#213):
+    /// the cell size, the base, and each cell's (row, column, middle, kind) whose middle is in the window.
     #[test]
     #[ignore = "reads the install and writes"]
     fn ring_grid_dump() {
@@ -642,10 +650,10 @@ mod tests {
         println!("{} cells", cells.len());
     }
 
-    /// #266: Redcliffe castle's dungeon is two parts, no walkable cell between y 12 and 41. A move from Jowan's cells toward
-    /// the courtyard door finds no route, and RequestPath's last fallback, WalkLine (0x00685920) through the level's shapes,
-    /// meets the walls between: no path (answer 5). With no shapes the line is clear, as the engine's is with no physics
-    /// world (0x006851D0), and the two points are the path.
+    /// #266: Redcliffe castle's dungeon is two parts, no walkable cell between y 12 and 41. A move from Jowan's cells
+    /// toward the courtyard door finds no route, and RequestPath's last fallback, WalkLine (0x00685920) through the
+    /// level's shapes, meets the walls between: no path (answer 5). With no shapes the line is clear, as the engine's
+    /// is with no physics world (0x006851D0), and the two points are the path.
     #[test]
     fn the_last_fallback_line_is_stopped_by_the_dungeon_walls() {
         let Some(grid) = stamped_grid("arl210ar_castle_dungeon") else {
@@ -844,9 +852,9 @@ mod tests {
     }
 
     /// An area's placeables in a script world, in an area whose walk grid is the bare grid of its layout, each with its
-    /// appearance (its template's), state, activity and facing as the area places them, its model entered into the scene
-    /// (`OnModelReady` 0x00751FB0 with `AddToScene` 0x0074F7A0: its collision mask taken and its patch stamped). Returns the
-    /// app, the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
+    /// appearance (its template's), state, activity and facing as the area places them, its model entered into the
+    /// scene (`OnModelReady` 0x00751FB0 with `AddToScene` 0x0074F7A0: its collision mask taken and its patch stamped).
+    /// Returns the app, the bare grid and the placeables' ids by tag (the last of a tag); none without the install.
     fn area_on_grid(name: &str) -> Option<(App, WalkGrid, HashMap<String, u32>)> {
         let install = crate::test_support::install()?;
         let area = Area::read(&install, name).expect("area");
@@ -900,8 +908,8 @@ mod tests {
             .any(|r| (column - REACH..=column + REACH).any(|c| grid.kind(r, c) != bare.kind(r, c)))
     }
 
-    /// The grid read again as `walk::read_grid` reads it on an area returned to or a save loaded into the area shown: a new
-    /// grid handed to the world for the area, the same objects in the same states and places in it, which stamp it.
+    /// The grid read again as `walk::read_grid` reads it on an area returned to or a save loaded into the area shown: a
+    /// new grid handed to the world for the area, the same objects in the same states and places in it, which stamp it.
     fn read_again(app: &mut App, bare: &WalkGrid) {
         let install = app.world().resource::<crate::world::level::Install>().0.clone();
         let area = app.world().resource::<crate::world::level::ShownArea>().0;
@@ -913,9 +921,10 @@ mod tests {
     /// The two grids a stamp must hold on: the area's, then the grid read again ([`read_again`]).
     const PASSES: [&str; 2] = ["the area's grid", "the grid read again"];
 
-    /// Issue #248: the Gauntlet's three locked doors (state 1, Closed_Locked, whose patch is kind 8: the Guardian's door,
-    /// the riddle door and the doppelganger's) hold a walker on the side it comes from, on the area's grid and again on a
-    /// grid read again; on the bare grid it walks through. The hero's walk to the Urn ends at the first door.
+    /// Issue #248: the Gauntlet's three locked doors (state 1, Closed_Locked, whose patch is kind 8: the Guardian's
+    /// door, the riddle door and the doppelganger's) hold a walker on the side it comes from, on the area's grid and
+    /// again on a grid read again; on the bare grid it walks through. The hero's walk to the Urn ends at the first
+    /// door.
     #[test]
     fn the_gauntlets_locked_doors_hold_on_a_grid_read_again() {
         let Some((mut app, bare, ids)) = area_on_grid("urn230ar_the_gauntlet") else {
@@ -963,9 +972,10 @@ mod tests {
         }
     }
 
-    /// Issue #213: the Circle tower's basement, its shut door 0x4315d (genip_door_tev_lrg, appearance 94, rooms 1291/1278,
-    /// at (-19.2, -12.0)) stamped with its closed patch (kind 7) on the area's grid and on a grid read again; a walk through
-    /// the doorway answers 6 with the door's cell named (PATH_ACTION_REQUIRED, DAOLib dev/PATHFINDING.md:160, :236).
+    /// Issue #213: the Circle tower's basement, its shut door 0x4315d (genip_door_tev_lrg, appearance 94, rooms
+    /// 1291/1278, at (-19.2, -12.0)) stamped with its closed patch (kind 7) on the area's grid and on a grid read
+    /// again; a walk through the doorway answers 6 with the door's cell named (PATH_ACTION_REQUIRED, DAOLib
+    /// dev/PATHFINDING.md:160, :236).
     #[test]
     fn the_basement_door_bars_the_way_on_a_grid_read_again() {
         let Some((mut app, bare, _)) = area_on_grid("bhm700ar_tower_basement") else {
@@ -1071,9 +1081,9 @@ mod tests {
         Some((grid, door_place.position.glam(), spot))
     }
 
-    /// The ring as 0x0074F240 makes it for that door: the line from the user enters the rectangle at its west end, where the
-    /// pushed spot (the door's extra of 2.5 m) is inside the wall, not free; so the near side's spot is taken, 1.3 m from
-    /// the rectangle's centre along the facing, free and seen.
+    /// The ring as 0x0074F240 makes it for that door: the line from the user enters the rectangle at its west end,
+    /// where the pushed spot (the door's extra of 2.5 m) is inside the wall, not free; so the near side's spot is
+    /// taken, 1.3 m from the rectangle's centre along the facing, free and seen.
     #[test]
     fn the_tower_door_ring_tries_the_line_spot_then_the_near_side() {
         let Some((grid, door, spot)) = tower_door_spot() else {
@@ -1103,14 +1113,15 @@ mod tests {
         assert!(end.distance(door.truncate().core()) < 2.0, "{end:?} {door:?}");
     }
 
-    /// #268 again (the level 2 stairs, `cir210ip_to_level_3` at (5.2, -16.4, 2.5)): the landing's cells are on the grid (the
-    /// stair strip climbs to 2.5 m from the southern hall), and the hall the hero arrives in reaches them only round through
-    /// room 3297. That way is closed by the two blood mage barriers (`cir210ip_blood_mage_barrier`, team 134, active), the
-    /// other by the Metal Door (`genip_door_tev_lrg_r`, Closed_Locked, its patch a strip of kind 8): DAOLib dev/PLACEABLES.md,
-    /// "the Circle tower's level 2", where a move from the hall to the stairs fails in vanilla too until the blood mages'
-    /// TEAM_DESTROYED makes the barriers inactive (`UT_TeamAppears(134, FALSE, ...)`, `cir210ar_tower_level_2.nss`:111-130),
-    /// which takes their patches out (`CCPlaceable::SetActive` 0x0074F200). So the walk from the hall ends short with the
-    /// barriers up and reaches the landing once they are down.
+    /// #268 again (the level 2 stairs, `cir210ip_to_level_3` at (5.2, -16.4, 2.5)): the landing's cells are on the grid
+    /// (the stair strip climbs to 2.5 m from the southern hall), and the hall the hero arrives in reaches them only
+    /// round through room 3297. That way is closed by the two blood mage barriers (`cir210ip_blood_mage_barrier`, team
+    /// 134, active), the other by the Metal Door (`genip_door_tev_lrg_r`, Closed_Locked, its patch a strip of kind 8):
+    /// DAOLib dev/PLACEABLES.md, "the Circle tower's level 2", where a move from the hall to the stairs fails in
+    /// vanilla too until the blood mages' TEAM_DESTROYED makes the barriers inactive (`UT_TeamAppears(134, FALSE,
+    /// ...)`, `cir210ar_tower_level_2.nss`:111-130), which takes their patches out (`CCPlaceable::SetActive`
+    /// 0x0074F200). So the walk from the hall ends short with the barriers up and reaches the landing once they are
+    /// down.
     #[test]
     fn the_level_2_landing_is_reached_from_the_hall_once_the_barriers_drop() {
         let Some((mut app, _, _)) = area_on_grid("cir210ar_tower_level_2") else {
@@ -1146,8 +1157,8 @@ mod tests {
         assert!(reached.z > 2.0, "the landing is 2.5 m up: {reached:?}");
     }
 
-    /// #281: the install's tripwires (45, 490) and oil barrel (111) stamp, as a door (90) does; a dwarf's corpse (183) and
-    /// a coin bag (139), whose shapes have the Items flag, do not, though each has a `.pwk`.
+    /// #281: the install's tripwires (45, 490) and oil barrel (111) stamp, as a door (90) does; a dwarf's corpse (183)
+    /// and a coin bag (139), whose shapes have the Items flag, do not, though each has a `.pwk`.
     #[test]
     fn tripwires_stamp_and_corpses_do_not() {
         let Some(install) = crate::test_support::install() else {
@@ -1166,8 +1177,8 @@ mod tests {
     }
 
     /// #281: Jarvia's inner room in the Carta hideout, its tripwires and their barrels stamped as the area places them:
-    /// the way from the room (172, -97) to her locked door (197, -85) is open up to the door, past the wires, and the way
-    /// back west ends at the shut entrance door (answer 6 naming it).
+    /// the way from the room (172, -97) to her locked door (197, -85) is open up to the door, past the wires, and the
+    /// way back west ends at the shut entrance door (answer 6 naming it).
     #[test]
     fn jarvias_tripwires_leave_the_room_open() {
         let Some((app, bare, ids)) = area_on_grid("orz230ar_gangsters_hideout") else {
@@ -1202,13 +1213,13 @@ mod tests {
         ));
     }
 
-    /// Issue #284: Haven chantry's bricked doorway (urn110ip_doorway_bricked, appearance 50, at (-7.76, 6.43), facing -90:
-    /// plc_bdoor01_0.phy's one box, 2.8 m wide and 0.32 thick under PLC_BDoor01_M). The hero's walk to its use spot, along
-    /// the path the run gave it (the alcove's mouth at (-9.75, 6.57), then (-9.42, 6.46), (-9.09, 6.36), the spot at (-8.76,
-    /// 6.25)), through the level's shapes and the doorway's. Turned by its facing, the box stands across the alcove's back
-    /// and the walk reaches the spot; put in at facing 0 (its shapes added before the object had its facing, which
-    /// level.rs now sets as the object is made), the box lies along the alcove and holds the hero at its mouth, at
-    /// (-9.457, 6.464): the stand seen in play, which ended the use with "stood too long".
+    /// Issue #284: Haven chantry's bricked doorway (urn110ip_doorway_bricked, appearance 50, at (-7.76, 6.43), facing
+    /// -90: plc_bdoor01_0.phy's one box, 2.8 m wide and 0.32 thick under PLC_BDoor01_M). The hero's walk to its use
+    /// spot, along the path the run gave it (the alcove's mouth at (-9.75, 6.57), then (-9.42, 6.46), (-9.09, 6.36),
+    /// the spot at (-8.76, 6.25)), through the level's shapes and the doorway's. Turned by its facing, the box stands
+    /// across the alcove's back and the walk reaches the spot; put in at facing 0 (its shapes added before the object
+    /// had its facing, which level.rs now sets as the object is made), the box lies along the alcove and holds the hero
+    /// at its mouth, at (-9.457, 6.464): the stand seen in play, which ended the use with "stood too long".
     #[test]
     fn the_doorways_box_turned_by_its_facing_leaves_the_way_to_its_spot() {
         let Some(install) = crate::test_support::install() else {
@@ -1246,11 +1257,11 @@ mod tests {
     }
 
     /// Issue #284: Haven chantry's bricked doorway opened (state 1). Its Open idle (plc_bdoor01_0.mvd.ani) holds the
-    /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so. The
-    /// wall's box is kinematic (its cobj's MMHNodeCollisionObjType 1) and follows the node (#288, ground.rs
+    /// wall's node, PLC_BDoor01_M, 2.85 m along the placeable's x, as its Open walk patch is the closed one moved so.
+    /// The wall's box is kinematic (its cobj's MMHNodeCollisionObjType 1) and follows the node (#288, ground.rs
     /// `kinematic_shapes`): with the node put there, the hero's controller walks the grid's route from the nave through
-    /// the doorway into Genitivi's room, to (-4.5, 12.5). With the node at rest, where the closed wall stands, it is held
-    /// in the doorway.
+    /// the doorway into Genitivi's room, to (-4.5, 12.5). With the node at rest, where the closed wall stands, it is
+    /// held in the doorway.
     #[test]
     fn the_opened_doorways_wall_slides_aside_and_the_hero_walks_through() {
         let Some(install) = crate::test_support::install() else {
@@ -1324,9 +1335,9 @@ mod tests {
         );
     }
 
-    /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300, 180) and
-    /// to the chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes and the
-    /// placeables', the waypoints passed as the path follower passes them ([`crate::movement::walk::follow`],
+    /// Issue #291: Haven's village (urn100ar_cultists_village): from the arrival at (334, 135), the routes to (300,
+    /// 180) and to the chantry door (urn100ip_to_chantry) walked by the hero's controller through the level's shapes
+    /// and the placeables', the waypoints passed as the path follower passes them ([`crate::movement::walk::follow`],
     /// AdvanceAlongPath 0x00A63F40). Both walks reach their route's end.
     #[test]
     fn the_hero_walks_from_havens_arrival_to_the_chantry() {

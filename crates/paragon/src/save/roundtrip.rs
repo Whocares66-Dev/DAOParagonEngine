@@ -2,12 +2,12 @@
 //! restored the way a load restores it (`world_from_save`, the area's objects put back from the file), captured again,
 //! and the two models compared field by field. A field the reader drops or the capture rewrites shows as a difference.
 //!
-//! What this cannot cover is the host's own area load (the `.are`, Bevy's systems placing the objects): the objects here
-//! are made straight from the saved structs, so a creature the file keeps and the area does not place is not tested.
-//! The whole of it, including that, is the script over a running game's `paragon/save` (`tools/savediff.py`).
+//! What this cannot cover is the host's own area load (the `.are`, Bevy's systems placing the objects): the objects
+//! here are made straight from the saved structs, so a creature the file keeps and the area does not place is not
+//! tested. The whole of it, including that, is the script over a running game's `paragon/save` (`tools/savediff.py`).
 //!
-//! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS), PARAGON_GAME the
-//! install; skipped where either is missing. Nothing of a game is in the repository.
+//! PARAGON_TEST_SAVE names the save (`<character>/<slot>`, found as the game finds them: PARAGON_DOCUMENTS),
+//! PARAGON_GAME the install; skipped where either is missing. Nothing of a game is in the repository.
 
 use crate::save::capture::game_record::capture;
 use crate::save::savegame;
@@ -17,8 +17,8 @@ use paragon_core::world::state::object::ObjectType;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// The fields at which two models differ, by path with the list indexes taken out, counted. A list of objects with an id
-/// (or a tag, a name, a resref) is matched by it: a reordering is not a difference.
+/// The fields at which two models differ, by path with the list indexes taken out, counted. A list of objects with an
+/// id (or a tag, a name, a resref) is matched by it: a reordering is not a difference.
 pub(crate) fn model_diff(
     a: &serde_json::Value,
     b: &serde_json::Value,
@@ -96,8 +96,8 @@ pub(crate) fn model_diff(
     }
 }
 
-/// The objects of a saved area made in the script world under their ids and restored from their structs, as the area load
-/// makes them from the `.are` and lays the save over them (`apply_saved`, `restore_aoe`, `apply_area_state`).
+/// The objects of a saved area made in the script world under their ids and restored from their structs, as the area
+/// load makes them from the `.are` and lays the save over them (`apply_saved`, `restore_aoe`, `apply_area_state`).
 fn put_area(world: &mut World, saved: &SavedArea, install: &daolib_sys::Index) -> u32 {
     let area = world.add_as(
         Some(saved.id),
@@ -255,8 +255,8 @@ fn captured(name: &str) -> Option<(Save, Vec<u8>, World)> {
     Some((again, original, world))
 }
 
-/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`): DAOLib's typed writer, then
-/// each placeable's own struct by its class, then the world's story so far.
+/// The capture written over `base` as a save's write writes it (savewrite.rs's `write_slot`): DAOLib's typed writer,
+/// then each placeable's own struct by its class, then the world's story so far.
 fn written(again: &Save, world: &World, base: &[u8]) -> Vec<u8> {
     let typed = again.write_original(base).expect("written");
     let placed = paragon_data::fields::write_placeables(&typed.bytes, world).expect("the placeables written");
@@ -306,7 +306,8 @@ fn a_save_restored_and_captured_is_the_save() {
         let written = written(&again, &world, &original);
         keep("paragon.das", &written);
         eprintln!("{name}");
-        // The story so far a load read (`SaveGame::ParseData` 0x006488A0 keeps the file's tree) is what the save writes.
+        // The story so far a load read (`SaveGame::ParseData` 0x006488A0 keeps the file's tree) is what the save
+        // writes.
         let story = |bytes: &[u8]| paragon_data::savegame::parse_with_story(bytes).expect("reads").1;
         if story(&written) != story(&original) {
             wrong.push(format!("{name}: the story so far"));
@@ -362,8 +363,8 @@ fn a_das_reloads_with_what_the_json_keeps() {
         ".areas[].creatures[].commands",
         ".areas[].creatures[].current_command",
     ];
-    // Left out: an area's `aoes`, the count of its AOE objects, which the file derives; and `current_subactions`, none in the
-    // JSON where the file has an empty list, which both say as no command under way.
+    // Left out: an area's `aoes`, the count of its AOE objects, which the file derives; and `current_subactions`, none
+    // in the JSON where the file has an empty list, which both say as no command under way.
     let mut lost = Vec::new();
     for name in names() {
         let Some((again, _, world)) = captured(&name) else {
@@ -384,13 +385,14 @@ fn a_das_reloads_with_what_the_json_keeps() {
     assert!(lost.is_empty(), "the .das loses what the JSON keeps: {lost:#?}");
 }
 
-/// What a capture is known to give differently from the file, by path prefix, with the reason (each a gap, listed on #373).
+/// What a capture is known to give differently from the file, by path prefix, with the reason (each a gap, listed on
+/// #373).
 const KNOWN: &[&str] = &[
-    // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by its area
-    // in the data, `World::read_world_map_from_save`).
+    // A map whose player pin names an area no pin of the game's data has is saved with none (the pin is looked up by
+    // its area in the data, `World::read_world_map_from_save`).
     ".campaign.world_map_maps[].player",
-    // A write adds the current module to the hero's list (GetModuleListWithCurrent 0x0062A3B0), as every save of the engine
-    // does: a file that lacks it gains it.
+    // A write adds the current module to the hero's list (GetModuleListWithCurrent 0x0062A3B0), as every save of the
+    // engine does: a file that lacks it gains it.
     ".hero.module_names",
 ];
 

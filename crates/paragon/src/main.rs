@@ -60,8 +60,8 @@ fn load_report(mut frames: Local<u32>, time: Res<Time<Real>>, images: Res<Assets
 {}",
             daolib_sys::profile::take_report()
         );
-        // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake shared
-        // with another figure's counted as often as it was asked for (world::level::REUSED_BAKES).
+        // What the load made, as one number: every picture's size, format and bytes, in no order; a figure's bake
+        // shared with another figure's counted as often as it was asked for (world::level::REUSED_BAKES).
         let reused: Vec<&Image> = std::mem::take(&mut *world::level::pictures::REUSED_BAKES.lock().unwrap())
             .into_iter()
             .filter_map(|id| images.get(id))
@@ -139,10 +139,10 @@ fn stage_marks(app: &mut App) {
     mark(app, Last, "after Last");
 }
 
-/// PARAGON_LOAD's load, or a new game's module load, taken by the controller before the area is built (`GameModeController::Update` 0x00641F90, the
-/// switch at its head), so the area is built in the loading mode with the from-a-save mark set, as a load from the game's
-/// own screens builds it. With no load asked for, nothing waits and nothing changes. The switch is published as the frame's
-/// head publishes its own ([`modes::publish_switch`]).
+/// PARAGON_LOAD's load, or a new game's module load, taken by the controller before the area is built
+/// (`GameModeController::Update` 0x00641F90, the switch at its head), so the area is built in the loading mode with the
+/// from-a-save mark set, as a load from the game's own screens builds it. With no load asked for, nothing waits and
+/// nothing changes. The switch is published as the frame's head publishes its own ([`modes::publish_switch`]).
 fn take_the_load(world: &mut World) {
     if !scripting::rules::rules(world)
         .game_mode_controller()
@@ -169,10 +169,10 @@ impl Plugin for GpuDiagnostics {
 }
 
 fn main() -> AppExit {
-    // The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does Paragon, run with no
-    // level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME, PARAGON_GUI). With the start menu
-    // or character creation among the interface's movies and no level named, the stage they are played over: char_stage,
-    // the area the game's creation screen is behind (gui_stage.rs).
+    // The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does Paragon, run with
+    // no level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME, PARAGON_GUI). With the
+    // start menu or character creation among the interface's movies and no level named, the stage they are played over:
+    // char_stage, the area the game's creation screen is behind (gui_stage.rs).
     let shortcut = std::env::args().nth(1).is_some()
         || std::env::var_os("PARAGON_LOAD").is_some()
         || std::env::var_os("PARAGON_NEW_GAME").is_some();
@@ -223,15 +223,16 @@ fn main() -> AppExit {
     // The player's Documents\BioWare\Dragon Age (PARAGON_DOCUMENTS names another), as the game reads it: its
     // AddIns.xml (which add-ins are enabled) and its override folder. None where it isn't there.
     let documents = daolib_sys::profile_folder().filter(|d| d.is_dir());
-    // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any picture:
-    // it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality 0x00459060),
-    // given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics 0x0040E4F0).
+    // The texture quality option (VideoOptions.TexturePack, the client options' +0x4A0) before the index and any
+    // picture: it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality
+    // 0x00459060), given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics
+    // 0x0040E4F0).
     let mut options = ui::options::load();
     daolib_sys::set_texture_quality(options.texture_quality());
-    // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the voice's
-    // (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them against the
-    // install before any file is read, and saves them (with the subtitles it may turn on) where they changed. The campaign
-    // stays "Single Player" (core's default) until a module says otherwise.
+    // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the
+    // voice's (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them
+    // against the install before any file is read, and saves them (with the subtitles it may turn on) where they
+    // changed. The campaign stays "Single Player" (core's default) until a module says otherwise.
     let settled = daolib_sys::settled_languages(
         &game,
         options.locale(),
@@ -334,9 +335,10 @@ fn main() -> AppExit {
         }
         None => {
             let mut world = scripting::world_of_campaign(&game, &index);
-            // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for it
-            // and the start menu does not hold the module back: the controller takes it before the area is built
-            // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's are.
+            // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
+            // it and the start menu does not hold the module back: the controller takes it before the area is built
+            // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
+            // are.
             if area.is_some() && !start_menu {
                 world.ask_new_game();
             }
@@ -345,8 +347,8 @@ fn main() -> AppExit {
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
     *script_world.random_mut() = paragon_core::random::Randoms::from_entropy();
-    // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with the
-    // controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
+    // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with
+    // the controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
     script_world.interface_mut().movie.disabled = options.disable_movies();
     if daolib_sys::profile::enabled() {
         eprintln!(
@@ -357,11 +359,12 @@ fn main() -> AppExit {
     let mut app = App::new();
     app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
     // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
-    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already there.
+    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already
+    // there.
     app.insert_resource(frame::world_clock());
-    // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and the
-    // CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes, Ruffle's, are
-    // not among them).
+    // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and
+    // the CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes,
+    // Ruffle's, are not among them).
     if std::env::var_os("PARAGON_FPS").is_some() || std::env::var_os("PARAGON_GPU").is_some() {
         app.add_plugins((
             bevy::diagnostic::FrameTimeDiagnosticsPlugin::default(),
@@ -373,7 +376,8 @@ fn main() -> AppExit {
             .build()
             // audio_device.rs plays in its place and survives the output going (#221).
             .disable::<bevy::audio::AudioPlugin>()
-            // The game's devices are the keyboard and the mouse (`RawInputWin32::Poll` 0x008804F0): no gamepad is polled.
+            // The game's devices are the keyboard and the mouse (`RawInputWin32::Poll` 0x008804F0): no gamepad is
+            // polled.
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::log::LogPlugin {
                 // Bevy warns once that a 3D camera's request for the sRGB compositing space resolves to linear;
@@ -533,8 +537,8 @@ fn main() -> AppExit {
         app.insert_resource(save::savegame::SaveTree::of(l.save.clone()));
         app.insert_resource(l);
     } else if start_menu {
-        // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's explore
-        // camera follows the hero creation makes.
+        // No module is loaded under the start menu: New Game's LoadModule sends its events (gui.rs), and the game's
+        // explore camera follows the hero creation makes.
         app.insert_resource(world::level::module_events::ModuleLoaded {
             held: true,
             ..default()
@@ -561,8 +565,8 @@ fn main() -> AppExit {
             .split(',')
             .flat_map(|m| match m.trim() {
                 "hud" => [
-                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers, barks'
-                    // lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
+                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers,
+                    // barks' lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
                     "floatylayer",
                     "quickbar",
                     "portraits",
@@ -574,8 +578,8 @@ fn main() -> AppExit {
                     "inventory",
                     "characterrecord",
                     "levelup",
-                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages) and
-                    // its front (0x3C, layer 4).
+                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages)
+                    // and its front (0x3C, layer 4).
                     "bookback",
                     "bookfront",
                     "tooltips",
@@ -643,23 +647,24 @@ fn main() -> AppExit {
 /// `MakeWindow` (0x00413B10) creates the window with, is not what the title bar is left showing.
 const MAIN_WINDOW_TITLE: &str = "Dragon Age";
 
-/// `Eclipse::PlatformWin32::CreateMainWindow` (0x00416760): the main window, its client area `size` (the client options'
-/// ResolutionWidth +0x420 by ResolutionHeight +0x430, the width given first, 0x00416814-0x00416824; `window_size`) and
-/// its title [`MAIN_WINDOW_TITLE`]. `vsync` is the game's PresentationInterval (`Options::vsync`): Fifo waits for the
-/// refresh, as DEFAULT does; IMMEDIATE is Bevy's AutoNoVsync.
+/// `Eclipse::PlatformWin32::CreateMainWindow` (0x00416760): the main window, its client area `size` (the client
+/// options' ResolutionWidth +0x420 by ResolutionHeight +0x430, the width given first, 0x00416814-0x00416824;
+/// `window_size`) and its title [`MAIN_WINDOW_TITLE`]. `vsync` is the game's PresentationInterval (`Options::vsync`):
+/// Fifo waits for the refresh, as DEFAULT does; IMMEDIATE is Bevy's AutoNoVsync.
 ///
 /// The window `MakeWindow` (0x00413B10) makes: the style 0x80CA0000 (pushed at 0x00413BA1), WS_POPUP, WS_CAPTION,
-/// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise, which
-/// cannot be resized or maximised; placed at the centre of the desktop's client rectangle. Bevy's `Centered` places it
-/// first, by its client area and never past the desktop's corner; [`make_window_position`] then gives it the exe's
-/// place, by its whole rectangle, once winit has made it and its frame is known. The window is always made windowed, as
-/// `MakeWindow` makes it; FullScreen takes it to exclusive full screen with the device, [`start_device_window`].
+/// WS_SYSMENU and WS_MINIMIZEBOX, with no WS_THICKFRAME and no WS_MAXIMIZEBOX: a title bar with close and minimise,
+/// which cannot be resized or maximised; placed at the centre of the desktop's client rectangle. Bevy's `Centered`
+/// places it first, by its client area and never past the desktop's corner; [`make_window_position`] then gives it the
+/// exe's place, by its whole rectangle, once winit has made it and its frame is known. The window is always made
+/// windowed, as `MakeWindow` makes it; FullScreen takes it to exclusive full screen with the device,
+/// [`start_device_window`].
 ///
 /// Left to Bevy and winit, which make the window: the Win32 class registered once (+0x5C, 0x00416794-0x004167FC), the
 /// handle and the size kept on the platform (+0x48, +0x50, +0x54), and the false returned when the class or the window
 /// cannot be made (0x004167F5). The options' +0x410 byte copied to the platform's +0x5F (0x00416854) is
-/// [`Platform::full_screen`]. The cursors the exe loads next (`LoadCursors` 0x004158C0, at 0x004168B5) are input/cursor.rs's Startup
-/// system, which needs no window handle.
+/// [`Platform::full_screen`]. The cursors the exe loads next (`LoadCursors` 0x004158C0, at 0x004168B5) are
+/// input/cursor.rs's Startup system, which needs no window handle.
 pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
     Window {
         title: MAIN_WINDOW_TITLE.into(),
@@ -679,8 +684,8 @@ pub fn create_main_window(size: UVec2, vsync: bool) -> Window {
     }
 }
 
-/// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]), set
-/// once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
+/// `MakeWindow` (0x00413B10)'s place for the primary window ([`paragon_core::app::platform::make_window_position`]),
+/// set once winit has made the window: its outer size (the client and the frame and title bar winit gave it, as
 /// `AdjustWindowRectEx` gives the exe's) centred on the primary monitor, the desktop window's client rectangle. Bevy's
 /// `Centered` centres the client area alone and stops at the monitor's corner, so a window of the desktop's size had
 /// its frame on the screen's left edge and its last columns off the right, where the screen's edge pan (`ReadInput`
@@ -710,18 +715,19 @@ fn make_window_position(
     window.position = bevy::window::WindowPosition::At(IVec2::new(x, y));
 }
 
-/// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is: `IGraphicsInternal::StartRenderer`
-/// (0x00529C70) asks `AcquireGraphicsDriver` (0x00865860) for one at the window's size (the options' resolution, or the
-/// command line's at +0x210 and +0x214 in its place, 0x0040E5B7 to 0x0040E5CF: `window_size`'s PARAGON_SIZE),
-/// windowed unless FullScreen (+0x410, the option [`paragon_core::app::platform::Platform::full_screen`] holds), on the
-/// default adapter, the primary display. Core's `device_window` with the start's `WindowedSize::Kept` says which window
-/// that is ([`set_device_window`]): with FullScreen set, exclusive full screen at the display's mode nearest the size
-/// (#575). It waits for winit to have listed the displays, as the device waits for the window. It is the window's own,
-/// made whether or not the game's interface plays (it was the options screen's, which only the `gui` feature builds).
+/// The device `EclipseGame::InitializeGraphics` (0x0040E4F0) makes once the window is:
+/// `IGraphicsInternal::StartRenderer` (0x00529C70) asks `AcquireGraphicsDriver` (0x00865860) for one at the window's
+/// size (the options' resolution, or the command line's at +0x210 and +0x214 in its place, 0x0040E5B7 to 0x0040E5CF:
+/// `window_size`'s PARAGON_SIZE), windowed unless FullScreen (+0x410, the option
+/// [`paragon_core::app::platform::Platform::full_screen`] holds), on the default adapter, the primary display. Core's
+/// `device_window` with the start's `WindowedSize::Kept` says which window that is ([`set_device_window`]): with
+/// FullScreen set, exclusive full screen at the display's mode nearest the size (#575). It waits for winit to have
+/// listed the displays, as the device waits for the window. It is the window's own, made whether or not the game's
+/// interface plays (it was the options screen's, which only the `gui` feature builds).
 ///
 /// Left to winit, which makes the full-screen window as Direct3D 9's exclusive swap chain does (the display switched to
-/// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style `ApplyWindowStyle`
-/// (0x00869BD0) sets, WS_POPUP | WS_VISIBLE | WS_SYSMENU (0x90080000).
+/// the mode, `ChangeDisplaySettingsExW`, and the window over the whole display): the full-screen style
+/// `ApplyWindowStyle` (0x00869BD0) sets, WS_POPUP | WS_VISIBLE | WS_SYSMENU (0x90080000).
 fn start_device_window(
     mut started: Local<bool>,
     platform: Res<Platform>,
@@ -764,9 +770,9 @@ pub(crate) fn listed_modes(monitor: &bevy::window::Monitor) -> Vec<paragon_core:
 }
 
 /// The window core's `device_window` answered `asked` with, given to the primary window: windowed at the back buffer's
-/// size in pixels, or Bevy's exclusive full screen (`WindowMode::Fullscreen`) on the primary display at the listed mode,
-/// which winit finds among the display's modes by its size, depth and rate. None (the display lists no mode of the
-/// format) leaves the window as it is.
+/// size in pixels, or Bevy's exclusive full screen (`WindowMode::Fullscreen`) on the primary display at the listed
+/// mode, which winit finds among the display's modes by its size, depth and rate. None (the display lists no mode of
+/// the format) leaves the window as it is.
 pub(crate) fn set_device_window(
     window: &mut Window,
     device: Option<paragon_core::app::platform::DeviceWindow>,
@@ -826,16 +832,16 @@ fn exclusive_mode(mode: &bevy::window::WindowMode) -> Option<paragon_core::gui::
 
 /// The Direct3D 9 runtime's part of an exclusive device across the app's focus (core's `ExclusiveDevice`, #576), which
 /// winit's exclusive full screen does not do: the primary window's focus lost with the device exclusive, the display is
-/// given back the desktop's mode (Bevy's `WindowMode::Windowed`, winit's `ChangeDisplaySettingsExW(NULL)`) and the window
-/// minimised; the focus regained with the device lost, the window is shown again (un-minimised, where the user's
+/// given back the desktop's mode (Bevy's `WindowMode::Windowed`, winit's `ChangeDisplaySettingsExW(NULL)`) and the
+/// window minimised; the focus regained with the device lost, the window is shown again (un-minimised, where the user's
 /// alt-tab or taskbar click has not already restored it) and made exclusive at the mode it was lost at, as
 /// `ResetDevice` (0x0086B030) resets it with the creation parameters kept and `ApplyWindowStyle` (0x00869BD0) shows it.
 /// Bevy's focus is winit's, from WM_SETFOCUS and WM_KILLFOCUS, for the one window the app has, which WM_ACTIVATEAPP's
 /// change of the active app comes with.
 ///
 /// Left to Bevy: the device's resources lost and restored around the reset (`ResetDevice`'s resetables, the textures
-/// reloaded by `RecoverDevice` 0x00459400): wgpu's surface is reconfigured for the window's new size and nothing else is
-/// lost.
+/// reloaded by `RecoverDevice` 0x00459400): wgpu's surface is reconfigured for the window's new size and nothing else
+/// is lost.
 fn on_activate_app(
     mut focused: MessageReader<bevy::window::WindowFocused>,
     mut device: Local<paragon_core::app::platform::ExclusiveDevice>,
@@ -887,9 +893,10 @@ fn grab_mode(clip: CursorClip) -> CursorGrabMode {
     }
 }
 
-/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part ([`paragon_core::app::platform::Platform::on_window_message`]) for the
-/// primary window's messages as Bevy reports them: a move or a resize, and a focus change, which winit has from WM_ACTIVATE
-/// then WM_SETFOCUS or WM_KILLFOCUS. A hold let go is the orbit's ([`camera::release_cursor`]).
+/// `Eclipse::PlatformWin32::OnWindowMessage` (0x00414970), the cursor's part
+/// ([`paragon_core::app::platform::Platform::on_window_message`]) for the primary window's messages as Bevy reports
+/// them: a move or a resize, and a focus change, which winit has from WM_ACTIVATE then WM_SETFOCUS or WM_KILLFOCUS. A
+/// hold let go is the orbit's ([`camera::release_cursor`]).
 fn on_window_message(
     (mut moved, mut resized, mut focused): (
         MessageReader<bevy::window::WindowMoved>,
@@ -937,12 +944,13 @@ fn on_window_message(
     }
 }
 
-/// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip ([`paragon_core::app::platform::Platform::pump_cursor`])
-/// given to the primary window. The rest is Bevy's and winit's, which run before the frame's schedule: the typed
-/// characters cleared (`RawInputWin32::ClearTypedInput` 0x0087EE60: Bevy's keyboard messages are the frame's), the
-/// thread's messages peeked, translated and dispatched until none is left (false returned), and WM_QUIT (0x12) asking the
-/// worker threads to stop (`ThreadManager::RequestShutdown` 0x004BC3A0) and handing its wParam back as the exit code
-/// (true returned): winit's loop exit, Bevy's `AppExit`.
+/// `Eclipse::PlatformWin32::PumpMessages` (0x004147B0), the frame's first act: the cursor's clip
+/// ([`paragon_core::app::platform::Platform::pump_cursor`]) given to the primary window. The rest is Bevy's and
+/// winit's, which run before the frame's schedule: the typed characters cleared (`RawInputWin32::ClearTypedInput`
+/// 0x0087EE60: Bevy's keyboard messages are the frame's), the thread's messages peeked, translated and dispatched until
+/// none is left (false returned), and WM_QUIT (0x12) asking the worker threads to stop
+/// (`ThreadManager::RequestShutdown` 0x004BC3A0) and handing its wParam back as the exit code (true returned): winit's
+/// loop exit, Bevy's `AppExit`.
 fn pump_messages(
     mut platform: ResMut<Platform>,
     camera: Option<Res<camera::GameCamera>>,
@@ -959,11 +967,12 @@ fn pump_messages(
     }
 }
 
-/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution (paragon_core::gui::panels::options::Options::resolution, 0x00416760). The
-/// interface is drawn unscaled against the window (NoScale) from 1024 by 768 up, and scaled down below that as the
-/// engine's view is (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080
-/// (the HUD and the inventory), so a window of another size than the game's shows it larger or smaller only as a
-/// picture of another size does.
+/// PARAGON_SIZE="w,h", else the game's: DragonAge.ini's resolution
+/// (paragon_core::gui::panels::options::Options::resolution, 0x00416760). The interface is drawn unscaled against the
+/// window (NoScale) from 1024 by 768 up, and scaled down below that as the engine's view is
+/// (paragon_gui::player::view_scale); measured the same as the game's at 1280 by 800 and 1920 by 1080 (the HUD and the
+/// inventory), so a window of another size than the game's shows it larger or smaller only as a picture of another size
+/// does.
 fn window_size() -> UVec2 {
     std::env::var("PARAGON_SIZE")
         .ok()
@@ -1058,8 +1067,8 @@ mod tests {
         Platform(paragon_core::app::platform::Platform { full_screen, clipped })
     }
 
-    /// +0x5F is `VideoOptions.FullScreen` (client options +0x410, copied by `CreateMainWindow` at 0x00416854); the option's
-    /// start value is 1, so a file without it is full screen.
+    /// +0x5F is `VideoOptions.FullScreen` (client options +0x410, copied by `CreateMainWindow` at 0x00416854); the
+    /// option's start value is 1, so a file without it is full screen.
     #[test]
     fn full_screen_is_the_fullscreen_option_and_defaults_on() {
         let read = |text: &str| {
@@ -1073,8 +1082,9 @@ mod tests {
         assert_eq!(read("[VideoOptions]\nResolutionWidth=800\n"), platform(true, false));
     }
 
-    /// The system: the primary window's focus lost (WM_ACTIVATE inactive then WM_KILLFOCUS) ends the orbit's hold through
-    /// ReleaseCursor (0x00414700: the cursor shown) and frees the cursor; a focus gained on full screen confines it.
+    /// The system: the primary window's focus lost (WM_ACTIVATE inactive then WM_KILLFOCUS) ends the orbit's hold
+    /// through ReleaseCursor (0x00414700: the cursor shown) and frees the cursor; a focus gained on full screen
+    /// confines it.
     #[test]
     fn a_focus_loss_ends_the_orbits_hold_and_shows_the_cursor() {
         let mut app = App::new();
@@ -1126,8 +1136,8 @@ mod tests {
         assert_eq!((w.resolution.width(), w.resolution.height()), (700.0, 1000.0));
     }
 
-    /// MakeWindow (0x00413B10) gives CreateWindowExW the style 0x80CA0000 (0x00413BA1): no WS_THICKFRAME (0x40000) and no
-    /// WS_MAXIMIZEBOX (0x10000), so the window cannot be resized or maximised; close and minimise stay; centred.
+    /// MakeWindow (0x00413B10) gives CreateWindowExW the style 0x80CA0000 (0x00413BA1): no WS_THICKFRAME (0x40000) and
+    /// no WS_MAXIMIZEBOX (0x10000), so the window cannot be resized or maximised; close and minimise stay; centred.
     #[test]
     fn make_window_0x00413b10_cannot_be_resized_or_maximised() {
         let w = create_main_window(UVec2::new(1600, 900), true);

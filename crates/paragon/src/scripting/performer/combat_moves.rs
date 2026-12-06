@@ -12,9 +12,9 @@ use paragon_core::animation::play::AdditivePlay;
 use paragon_core::game::performing::EVADE_V1;
 use paragon_core::world::state::object_table::ObjectId;
 
-/// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only where the
-/// weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no weight yet
-/// (0x00696B99; the other row's clip does not matter). Whether the clip was played.
+/// `CCObject::PlayOverlayAnimation` (0x00696B50) of the draw or sheathe row at a 3.0 blend, not forced: played only
+/// where the weapons are not as asked, the creature has the clip, an override or additive one, and its own layer has no
+/// weight yet (0x00696B99; the other row's clip does not matter). Whether the clip was played.
 pub(in crate::scripting) fn play_overlay_animation(
     world: &paragon_core::world::World,
     performer: &mut Performer,
@@ -43,7 +43,8 @@ pub(in crate::scripting) fn play_overlay_animation(
 /// The animations the scripts asked a creature to play over what it does (`PlayAdditiveAnimation`,
 /// lib-agent-2 anim2-hits: the hit reaction, row 103, an override clip that keys only the body and
 /// face bones it moves): played once on a node of its own (the transitions leave it be), weighed in
-/// and out over the base clips. The asks are the rules' [`AdditivePlay`]s, read in the frame they are told, in their order.
+/// and out over the base clips. The asks are the rules' [`AdditivePlay`]s, read in the frame they are told, in their
+/// order.
 ///
 /// Exclusive: each creature's combat state and drawn weapons are read in core's world (the unequip's end asks them),
 /// before the clips are played; nothing here changes either.
@@ -113,8 +114,8 @@ pub(in crate::scripting) fn additive_animations(
                 continue;
             }
             if let Some(&(node, length)) = performer.clips.get(&row) {
-                // CCObject::PlayOverlayAnimation (0x00696B50): an override or additive clip, and, unforced, one whose weight
-                // is 0 (a clip not playing has none).
+                // CCObject::PlayOverlayAnimation (0x00696B50): an override or additive clip, and, unforced, one whose
+                // weight is 0 (a clip not playing has none).
                 let weighted = player.animation(node).is_some_and(|a| a.weight() != 0.0);
                 if !paragon_core::game::performing::play_overlay_animation(performer.kinds.of(node), force, weighted) {
                     continue;
@@ -136,10 +137,10 @@ pub(in crate::scripting) fn additive_animations(
             };
             let t = now - began;
             if t >= length {
-                // The layer's clip is done: an override row is State 1 or 2, whose Done is `CCObject::FadeOutFinishedAnimation`
-                // (0x00694E90): its weight 0 at once, then the clip stopped on the base (`AnimBase::StopAnimationById`
-                // 0x00A5D2E0, slot +0x60 at 0x00694ECB, whose `StopAnimation` 0x00A606B0 lets the clip's sounds go at
-                // 0x00A6072A).
+                // The layer's clip is done: an override row is State 1 or 2, whose Done is
+                // `CCObject::FadeOutFinishedAnimation` (0x00694E90): its weight 0 at once, then the clip stopped on the
+                // base (`AnimBase::StopAnimationById` 0x00A5D2E0, slot +0x60 at 0x00694ECB, whose `StopAnimation`
+                // 0x00A606B0 lets the clip's sounds go at 0x00A6072A).
                 if let Some(active) = player.animation_mut(node) {
                     let mut tween = paragon_core::animation::clip_set::WeightTween::at(active.weight());
                     paragon_core::game::performing::fade_out_finished_animation(&mut tween);
@@ -151,9 +152,9 @@ pub(in crate::scripting) fn additive_animations(
                     performer.flinch = None;
                 } else {
                     performer.upper = None;
-                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): the unequip row 109
-                    // alone, out of combat with the weapons not drawn, takes the combat trees away (SetCombatTrees(0)); the
-                    // draw's 108 ending leaves them on.
+                    // The override row's end is `CCCreature::FadeOutFinishedAnimation` (0x006AA8F0): the unequip row
+                    // 109 alone, out of combat with the weapons not drawn, takes the combat trees away
+                    // (SetCombatTrees(0)); the draw's 108 ending leaves them on.
                     let unequip = performer
                         .clips
                         .get(&paragon_core::game::performing::UNEQUIP_ROW)
@@ -171,13 +172,14 @@ pub(in crate::scripting) fn additive_animations(
                     }
                 }
             } else {
-                // The weight rises over the blend it was played at, and holds to the clip's end: an override row is State 1
-                // or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0, `SetImmediate`)
-                // and the clip stopped, so there is no fall (the clip stopping above).
-                // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out (`CCObject::OnAnimEventBlendStart`
-                // 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or additive clip); a normal clip's is its Done,
-                // which hands on only the current clip, so a layer goes on. The flinch's layer gets no BlendStart here (the app loads no `.evt` for its
-                // row: left, in the rule's doc).
+                // The weight rises over the blend it was played at, and holds to the clip's end: an override row is
+                // State 1 or 2, whose Done is `FadeOutFinishedAnimation` (0x00694E90): weight 0 at once (blend -1.0,
+                // `SetImmediate`) and the clip stopped, so there is no fall (the clip stopping above).
+                // The equip overlay's BlendStart (event 11 of its `.evt`) fades it out
+                // (`CCObject::OnAnimEventBlendStart` 0x00696BD0: weight 1e-6 at a 3.0 blend, for an override or
+                // additive clip); a normal clip's is its Done, which hands on only the current clip, so a layer goes
+                // on. The flinch's layer gets no BlendStart here (the app loads no `.evt` for its row: left, in the
+                // rule's doc).
                 let fades = paragon_core::animation::clip_end::blend_start(performer.kinds.of(node))
                     == paragon_core::animation::clip_end::BlendStart::Fade;
                 let blend_start = (slot != 0 && fades)
@@ -197,8 +199,8 @@ pub(in crate::scripting) fn additive_animations(
                         active.set_weight(weight.max(f32::MIN_POSITIVE));
                     }
                 } else {
-                    // An override clip (`mh_o.rct_odmg_v1`, the equip overlays) at its share of the pose; one with neither
-                    // flag in the normal tree's ratio (0x008149D0).
+                    // An override clip (`mh_o.rct_odmg_v1`, the equip overlays) at its share of the pose; one with
+                    // neither flag in the normal tree's ratio (0x008149D0).
                     set.set_override(node, weight);
                 }
             }
@@ -207,14 +209,15 @@ pub(in crate::scripting) fn additive_animations(
     // What was asked of a creature without clips for it is let go.
 }
 
-/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its event 2 with
-/// the blow a miss (the event's own hand's record: the "Left" event the off hand's, so a dual wielder's hit and miss can be
-/// evaded on the miss). The rule is `paragon_core::game::performing::play_miss_evade_reaction`; here the target's evade clip (row
-/// 181, its tree's own), its attack under way and its draw are handed to it. The evade queued in front with override 2
-/// (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue (its own swing cancelled, -2).
+/// The target's evade on a miss (lib-agent-2, anim2hit 3 and cbt-ev, 0x006AAE20): the attacker's swing clip reached its
+/// event 2 with the blow a miss (the event's own hand's record: the "Left" event the off hand's, so a dual wielder's
+/// hit and miss can be evaded on the miss). The rule is `paragon_core::game::performing::play_miss_evade_reaction`;
+/// here the target's evade clip (row 181, its tree's own), its attack under way and its draw are handed to it. The
+/// evade queued in front with override 2 (`0x0073D150`: `ClearAllCommands(1, 0)` first) clears the target's whole queue
+/// (its own swing cancelled, -2).
 ///
-/// Exclusive: the evade is core's over the whole world. The target's small generator (its performer's) is lent to the rule
-/// and kept after it.
+/// Exclusive: the evade is core's over the whole world. The target's small generator (its performer's) is lent to the
+/// rule and kept after it.
 pub(in crate::scripting) fn evade(
     world: &mut World,
     bodies: &mut SystemState<(
@@ -259,7 +262,8 @@ pub(in crate::scripting) fn evade(
             let Ok((_, performer)) = creatures.get_mut(entity) else {
                 continue;
             };
-            // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its pause.
+            // The clip must be the tree's own: a creature without an evade node (wolf, ogre) resolves row 181 to its
+            // pause.
             let has_clip = performer.clips.get(&EVADE_V1).is_some_and(|c| c.0 != performer.pause);
             (entity, has_clip, performer.rng)
         };
@@ -281,13 +285,14 @@ pub(in crate::scripting) fn evade(
     }
 }
 
-/// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the movement
-/// controller to idle, its tree weights zeroed and leaf clips stopped: 0x00A6BE10) and `SetCombatTrees(0)` (0x006A7F30, the
-/// combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the emitters at +0x870, the call at
-/// 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5: [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6
-/// are the cut's weapons (`ActionDrawWeapon`). Not done: the physics controller's destruction.
-/// Run right after the cutscenes' binds (`load`, `follow_dialogue` in conversation/cutscene.rs), so a creature bound in a
-/// frame is stopped in that frame, before the cut's first update, as the exe's bind stops it inside the call.
+/// What `Conversation::BindLookAt` (0x007F2460) does to a creature a cut binds besides the look-at: `HardStop` (the
+/// movement controller to idle, its tree weights zeroed and leaf clips stopped: 0x00A6BE10) and `SetCombatTrees(0)`
+/// (0x006A7F30, the combat trees off), and `StopAllSounds` (0x0069E590: `SoundEmitter::StopAllInstances` on the
+/// emitters at +0x870, the call at 0x0069E599, and +0x8D0, the tail jump at 0x0069E5A5:
+/// [`crate::audio::creature_sound::StopAllSounds`]). The equip events 5 and 6 are the cut's weapons
+/// (`ActionDrawWeapon`). Not done: the physics controller's destruction. Run right after the cutscenes' binds (`load`,
+/// `follow_dialogue` in conversation/cutscene.rs), so a creature bound in a frame is stopped in that frame, before the
+/// cut's first update, as the exe's bind stops it inside the call.
 pub(crate) fn bound_to_cut(
     mut commands: Commands,
     mut stops: MessageWriter<crate::audio::creature_sound::StopAllSounds>,
@@ -297,7 +302,8 @@ pub(crate) fn bound_to_cut(
     >,
 ) {
     for (entity, mut performer, mut walker) in &mut bound {
-        // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail jump, 0x0069E5A5).
+        // `StopAllSounds` (0x0069E590): the emitter at +0x870 (the call at 0x0069E599), the one at +0x8D0 (the tail
+        // jump, 0x0069E5A5).
         stops.write(crate::audio::creature_sound::StopAllSounds(entity));
         performer.stance_wanted = false;
         hard_stop(&mut commands, entity, &mut walker);
@@ -312,9 +318,9 @@ mod figure_tests {
 
     use super::*;
 
-    /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90, called at
-    /// 0x006AA92A) for every row: the equip overlay that has run out is stopped and its layer let go, whether or not its end
-    /// took the combat trees off (the draw's 108, the sheathe's 109 in combat and out).
+    /// `CCCreature::FadeOutFinishedAnimation` 0x006AA8F0 ends with `CCObject::FadeOutFinishedAnimation` (0x00694E90,
+    /// called at 0x006AA92A) for every row: the equip overlay that has run out is stopped and its layer let go, whether
+    /// or not its end took the combat trees off (the draw's 108, the sheathe's 109 in combat and out).
     #[test]
     fn fade_out_finished_animation_stops_every_finished_overlay() {
         use paragon_core::game::performing::UNEQUIP_ROW;

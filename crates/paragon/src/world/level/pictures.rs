@@ -14,9 +14,9 @@ use paragon_core::rendering::texture_manager::{
     MISSING_TEXTURE, TextureLoad, texture_cache_name, texture_manager_load,
 };
 
-/// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture as
-/// many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before the
-/// bakes were shared.
+/// PARAGON_PROFILE: each bake reused, as often as it was (issue #93). The load's picture hash counts a reused picture
+/// as many times as it is asked for, so that it stays the hash of the pictures the figures are drawn with, as before
+/// the bakes were shared.
 pub static REUSED_BAKES: std::sync::Mutex<Vec<AssetId<Image>>> = std::sync::Mutex::new(Vec::new());
 
 /// What a figure's face or hair is baked from: the files of its textures.
@@ -67,8 +67,8 @@ fn baked(install: &Index, kind: Bake, look: &convert::FaceLook) -> Result<Image,
     .map_err(|e| e.to_string())
 }
 
-/// Pictures being made on the task pool: their handles, reserved in `Assets<Image>`, and the work, which gives a picture
-/// for each (issue #93).
+/// Pictures being made on the task pool: their handles, reserved in `Assets<Image>`, and the work, which gives a
+/// picture for each (issue #93).
 pub(super) struct Pending {
     pub(super) handles: Vec<Handle<Image>>,
     pub(super) task: Work,
@@ -180,14 +180,14 @@ impl Loader<'_> {
     /// TextureManager::Load (GOG 0x00845D80, ID 22934) answers a name it does not find (0x008461AE-0x008461FB: it
     /// loads again under "default_missing", the global 0x00C39DA0; DAOLib dev/GUI.md); a material object instance
     /// takes its textures through it (the call at 0x004F5D30). dirtrocks.mao names ter_dirtrock_*.dds, which no
-    /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a picture
-    /// no pass of the game's samples ([`Self::object_image`] takes a pass's).
+    /// source of the install has: the game draws them so, a flat grey. Read with DefaultState.sta's sampler, for a
+    /// picture no pass of the game's samples ([`Self::object_image`] takes a pass's).
     fn image(&mut self, name: &str, srgb: bool) -> Option<Handle<Image>> {
         self.image_sampled(name, srgb, Sampler::LINEAR_WRAP)
     }
 
-    /// The texture `name` a material object binds to its parameter `slot`, as stored, with the sampler its pass gives that
-    /// parameter ([`MaterialObject::sampler`]).
+    /// The texture `name` a material object binds to its parameter `slot`, as stored, with the sampler its pass gives
+    /// that parameter ([`MaterialObject::sampler`]).
     pub(super) fn object_image(&mut self, object: &MaterialObject, slot: &str, name: &str) -> Option<Handle<Image>> {
         self.image_sampled(name, false, object.sampler(slot))
     }
@@ -259,8 +259,8 @@ impl Loader<'_> {
         .pop()
     }
 
-    /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler its
-    /// pass gives that parameter ([`Self::object_image`]); DefaultState.sta's where the object does not load.
+    /// A texture `name` bound to a material object's (`material`, a .mao's name) parameter `slot`, under the sampler
+    /// its pass gives that parameter ([`Self::object_image`]); DefaultState.sta's where the object does not load.
     pub(super) fn material_texture(&mut self, material: &str, slot: &str, name: &str) -> Option<Handle<Image>> {
         let lower = material.to_ascii_lowercase();
         let key = lower.strip_suffix(".mao").unwrap_or(&lower).to_owned();
@@ -279,8 +279,8 @@ impl Loader<'_> {
         file
     }
 
-    /// `smpGore`: gore_default.dds, the volume the blood is read from (`creature/gore.rs`), as stored; the white volume where
-    /// the install has none.
+    /// `smpGore`: gore_default.dds, the volume the blood is read from (`creature/gore.rs`), as stored; the white volume
+    /// where the install has none.
     pub(super) fn gore_map(&mut self) -> Handle<Image> {
         // The volume holds its own sampler (`read_volume`: smpGore's states), whatever the key's.
         self.image_or_none("gore_default", false, Sampler::LINEAR_WRAP)
@@ -380,10 +380,11 @@ fn read_image_sampled(install: &Index, file: &str, srgb: bool, sampler: Sampler)
     .map_err(|e| e.to_string())
 }
 
-/// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as `gore_default.dds` is
-/// (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no 8-bit luminance; none of the
-/// install's other volumes is read. Its sampler, smpGore, is named in the states of every material that has it (49 of the
-/// install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag and mip, wrap in U and V, clamp in W.
+/// A volume texture (a DDS with the volume cap, `DDSCAPS2_VOLUME`) of one 8-bit channel with no mips, as
+/// `gore_default.dds` is (512 x 512 x 4, L8): the slices one after the other, read as stored. Bevy's DDS reading has no
+/// 8-bit luminance; none of the install's other volumes is read. Its sampler, smpGore, is named in the states of every
+/// material that has it (49 of the install's states.erf `.sta`s, e.g. Weapon.sta, Character.sta): linear in min, mag
+/// and mip, wrap in U and V, clamp in W.
 fn read_volume(bytes: &[u8]) -> Option<Image> {
     let word = |at: usize| {
         bytes
@@ -457,8 +458,8 @@ mod set_max_anisotropy_tests {
     use super::{Sampler, picture_sampler};
     use bevy::image::{ImageAddressMode, ImageSampler};
 
-    /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1 of
-    /// the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
+    /// D3DGraphicsDriver::SetMaxAnisotropy (slot 94, 0x0086B510) has no caller, so the driver's +0x10C stays at the 1
+    /// of the constructor (0x0086BAD5) and every sampler is reset to it (0x0086FD5E): a picture's sampler has a maximum
     /// anisotropy of 1, however it is addressed. D3DGraphicsDriver::GetMaxAnisotropy (slot 95, 0x0086B520) gives that
     /// +0x10C as it stands, unclamped, so the 1 is the one value every sampler carries.
     #[test]

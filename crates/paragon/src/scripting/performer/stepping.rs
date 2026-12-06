@@ -12,9 +12,10 @@ use bevy::prelude::*;
 use paragon_core::game::performing::row_transition;
 use std::time::Duration;
 
-/// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object <id>
-/// <tag> row <row>, <length> s"), the line Eluvian's animation.played (Eluvian #165) gives of the game, so the two timelines
-/// of a fight can be diffed. One observer, so no play call is touched: the clip found back by the Performer's row table.
+/// PARAGON_ANIM_TRACE: each creature's main clip as it changes, by its anim_base row, in the log ("anim <t> s: object
+/// <id> <tag> row <row>, <length> s"), the line Eluvian's animation.played (Eluvian #165) gives of the game, so the two
+/// timelines of a fight can be diffed. One observer, so no play call is touched: the clip found back by the Performer's
+/// row table.
 pub(in crate::scripting) fn trace_clips(
     time: Res<Time>,
     rules: rules::Rules,
@@ -54,9 +55,9 @@ pub(in crate::scripting) fn trace_clips(
     }
 }
 
-/// `CCCreature::AnimationStepLength` (0x006957A0) of a creature's row in seconds: the row's clip and what its `TransitionTo`s
-/// lead on to up to the first loop (core's `animation_step_length`), over the creature's own nodes. A row its trees lack but
-/// which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
+/// `CCCreature::AnimationStepLength` (0x006957A0) of a creature's row in seconds: the row's clip and what its
+/// `TransitionTo`s lead on to up to the first loop (core's `animation_step_length`), over the creature's own nodes. A
+/// row its trees lack but which has an AnimName is -1 s (0x00A5F7FB, core's `get_node_length_by_id`), not 0.
 pub(in crate::scripting) fn step_seconds(
     install: &daolib_sys::Index,
     talks: Option<&crate::conversation::dialogue::talks::Talks>,
@@ -87,7 +88,8 @@ pub(in crate::scripting) fn step_seconds(
     paragon_core::ai::movement::ms_seconds(paragon_core::animation::animation_step_length(
         &paragon_core::animation::StepRows {
             length_ms: &node,
-            // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is no node.
+            // `FindNodeByAnimationId` (0x00A5E500) over the creature's trees: a row loaded through its Replacement is
+            // no node.
             has_node: &|r| tree_clip(install, clips.trees(), r).is_some(),
             loops: &looping,
             transition_to: &next,
@@ -99,10 +101,10 @@ pub(in crate::scripting) fn step_seconds(
 }
 
 /// The seconds of the clip of a creature's own node for a row, none where its trees have no such node: what times a
-/// PlayAnimation's step (core's `step_animation`). The clip played may be a Replacement's (core's lookup, for the picture),
-/// but the step is timed by the creature's own node (0x00A5F7A0 takes no Replacement): one its trees lack has the length
-/// -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is untimed and the command ends at its next step, as
-/// vanilla's arcane horror's taunt 149 (talent_threaten, which its trees lack) ends in 0.05 s (#213).
+/// PlayAnimation's step (core's `step_animation`). The clip played may be a Replacement's (core's lookup, for the
+/// picture), but the step is timed by the creature's own node (0x00A5F7A0 takes no Replacement): one its trees lack has
+/// the length -1 s (`ModelAnimationTree::GetClipLength` 0x00813E60), so the step is untimed and the command ends at its
+/// next step, as vanilla's arcane horror's taunt 149 (talent_threaten, which its trees lack) ends in 0.05 s (#213).
 pub(in crate::scripting) fn own_clip_seconds(
     install: &daolib_sys::Index,
     performer: &Performer,
@@ -116,10 +118,10 @@ pub(in crate::scripting) fn own_clip_seconds(
     performer.clips.get(&row).filter(|_| own).map(|&(_, seconds)| seconds)
 }
 
-/// `CCCreature::Play` (0x006AA7E0) of a row a command's step asks for, where the creature has its clip: at the blend as the
-/// play call makes it (`paragon_core::game::commands::animation::Blend`: the fade's time, the exit clip's a fifth of its
-/// length), looping or once (a one-shot holds its last pose until the step ends). The play asks 0x006A7F30 for the combat
-/// trees with the enter rows 100 and 110 (on) and the exit rows 101 and 111 (off).
+/// `CCCreature::Play` (0x006AA7E0) of a row a command's step asks for, where the creature has its clip: at the blend as
+/// the play call makes it (`paragon_core::game::commands::animation::Blend`: the fade's time, the exit clip's a fifth
+/// of its length), looping or once (a one-shot holds its last pose until the step ends). The play asks 0x006A7F30 for
+/// the combat trees with the enter rows 100 and 110 (on) and the exit rows 101 and 111 (off).
 pub(in crate::scripting) fn play_row(
     performer: &mut Performer,
     transitions: &mut ClipSet,
@@ -141,10 +143,10 @@ pub(in crate::scripting) fn play_row(
     }
 }
 
-/// What a command's end leaves of its clip, as the exe does: nothing is stopped (`Commands::PlayAnimationEnd` 0x00746E80 plays
-/// nothing; `CCObject::OnAnimEventAnimationDone` 0x00696C50 returns at once for a looping clip). A looping clip goes on playing; a
-/// one-shot runs to its end and hands on to its TransitionTo, the first loop, the pause where there is none (the Done event's
-/// handler, 3.0 blend).
+/// What a command's end leaves of its clip, as the exe does: nothing is stopped (`Commands::PlayAnimationEnd`
+/// 0x00746E80 plays nothing; `CCObject::OnAnimEventAnimationDone` 0x00696C50 returns at once for a looping clip). A
+/// looping clip goes on playing; a one-shot runs to its end and hands on to its TransitionTo, the first loop, the pause
+/// where there is none (the Done event's handler, 3.0 blend).
 pub(crate) fn let_clip_run_out(
     performer: &Performer,
     transitions: &mut ClipSet,

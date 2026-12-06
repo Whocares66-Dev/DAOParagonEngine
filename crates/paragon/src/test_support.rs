@@ -1,8 +1,8 @@
 //! What the tests that read the player's install share (#405). Building the install's index and reading a level's
 //! collision cost seconds each, so the tests that need them take one per process, not one apiece.
 //!
-//! Everything here is read-only for the tests that use it: a test that adds shapes to a level, or otherwise changes what
-//! it was given, reads its own level with `Ground::read`.
+//! Everything here is read-only for the tests that use it: a test that adds shapes to a level, or otherwise changes
+//! what it was given, reads its own level with `Ground::read`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -4,13 +4,14 @@
 //! creature at the waypoint, and its load events (ENTER, AREALOAD_PRELOADEXIT and POSTLOADEXIT;
 //! the module's own are sent only with the first area).
 //!
-//! Within the list in memory the area left is kept as it is and the area entered shown from its objects (every area of a
-//! list is built at the list's load, `CSAreaList::LoadAreas` 0x006FABB0). A swap to another list writes every area of the
-//! list left into the save tree and lets their objects go (savegame::leave_areas); the area entered is built from the tree's
-//! struct under the same ids, or from its templates the first time (savegame.rs), and the rest of its list with it. The game
-//! builds it in mode 9 (Loading): the transition is a request for that mode (`World::ask_area_transition`), taken by the
-//! controller's update once the current mode gives way to it (a conversation's or a cutscene's end), and carried out by
-//! the mode's update ([`update_loading_mode`]); the area's load steps end it.
+//! Within the list in memory the area left is kept as it is and the area entered shown from its objects (every area of
+//! a list is built at the list's load, `CSAreaList::LoadAreas` 0x006FABB0). A swap to another list writes every area of
+//! the list left into the save tree and lets their objects go (savegame::leave_areas); the area entered is built from
+//! the tree's struct under the same ids, or from its templates the first time (savegame.rs), and the rest of its list
+//! with it. The game builds it in mode 9 (Loading): the transition is a request for that mode
+//! (`World::ask_area_transition`), taken by the controller's update once the current mode gives way to it (a
+//! conversation's or a cutscene's end), and carried out by the mode's update ([`update_loading_mode`]); the area's load
+//! steps end it.
 
 use crate::scripting::rules;
 use crate::vector::{ToCore, ToGlam};
@@ -51,10 +52,10 @@ impl Plugin for TransitionPlugin {
 }
 
 /// The loading mode's update (`GameModeLoading::Update` 0x006C9680): the routine core names for the load's kind
-/// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's ([`change_area`]),
-/// a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
-/// `World::update_loading_mode`). A save's worker is saving.rs's. Run in the loading mode alone (its run condition); the
-/// routine is none once the load is finished.
+/// (`World::loading_routine`) carried out where it needs the install and the scene: an area transition's
+/// ([`change_area`]), a saved game's load (`savegame::loading::load_routine`), the end of the area's load steps (core's
+/// `World::update_loading_mode`). A save's worker is saving.rs's. Run in the loading mode alone (its run condition);
+/// the routine is none once the load is finished.
 pub(crate) fn update_loading_mode(world: &mut World) {
     use paragon_core::game_modes::game_mode_loading::LoadRoutine;
     let routine = rules::rules(world).loading_routine();
@@ -66,15 +67,15 @@ pub(crate) fn update_loading_mode(world: &mut World) {
     }
 }
 
-/// The area transition's routine (`UpdateAreaTransition` 0x006C7380), in the loading mode the controller entered for the
-/// request: the arrival read (`ReadArrivalPoint` 0x006C7080: none for the area the party is in, which ends the load),
-/// then the light loading or the list swap, the party placed, the area's load steps begun.
+/// The area transition's routine (`UpdateAreaTransition` 0x006C7380), in the loading mode the controller entered for
+/// the request: the arrival read (`ReadArrivalPoint` 0x006C7080: none for the area the party is in, which ends the
+/// load), then the light loading or the list swap, the party placed, the area's load steps begun.
 fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     let (tag, waypoint) = (tag.to_owned(), waypoint.to_owned());
-    // A transition to the area the party is already in sets no load: `ReadArrivalPoint` finds the target's id equal to the
-    // controlled creature's area (0x006C7236) and answers false, so the kind becomes 1, which ends the load. Nothing is
-    // saved, unloaded or loaded, the waypoint isn't read and the arrival isn't reached (DAOLib dev/LOAD_EVENTS.md:202;
-    // issue #140). Scripts move within an area with UT_LocalJump and UT_TeamJump instead.
+    // A transition to the area the party is already in sets no load: `ReadArrivalPoint` finds the target's id equal to
+    // the controlled creature's area (0x006C7236) and answers false, so the kind becomes 1, which ends the load.
+    // Nothing is saved, unloaded or loaded, the waypoint isn't read and the arrival isn't reached (DAOLib
+    // dev/LOAD_EVENTS.md:202; issue #140). Scripts move within an area with UT_LocalJump and UT_TeamJump instead.
     let current = paragon_core::world::transition::is_current_area(
         world.resource::<AreaToShow>().0.as_ref().map(|a| a.tag.as_str()),
         &tag,
@@ -114,16 +115,16 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     };
     info!("area transition to {tag} at {waypoint}: level {}", area.layout);
     // A conversation's line cut let go now, its actors put back and unfrozen before the party is placed in the area
-    // entered: let go a frame later, its release would put the party back at its places in the area left (#63: Ostagar's
-    // gate to the Wilds, the gate guard's line).
+    // entered: let go a frame later, its release would put the party back at its places in the area left (#63:
+    // Ostagar's gate to the Wilds, the gate guard's line).
     if let Err(e) = world.run_system_cached(crate::conversation::cutscene::loading::let_go_line) {
         warn!("area transition: the line's cut: {e}");
     }
     // The area left is written into the save tree and its objects let go (the engine's 0x00683C80); the area
     // entered is built from the tree's struct for it, under the ids it had, when there is one (0x0068B1B0), else
     // from its templates.
-    // The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another list
-    // is swapped in (state 4; 0x006C7080).
+    // The screen the engine shows: LightLoading when the area is in the list in memory (state 5), Loading when another
+    // list is swapped in (state 4; 0x006C7080).
     let same_list = {
         let w = rules::rules(world);
         paragon_core::world::transition::same_list(w.current_list(), w.list_of(&tag).as_deref())
@@ -141,12 +142,12 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     // The remote control answers while the load holds the main thread (#207).
     #[cfg(feature = "remote")]
     let gate = crate::remote::status::LoadGate::open(world);
-    // The party is taken out of its area, which tells the area EVENT_TYPE_EXIT for the controlled creature (0x0068B050):
-    // by the swap of another list's first step (0x006C8800 state 1, 0x006C8720), and within the list by the arrival
-    // (0x006C8420 step 0xD, 0x006C73C0), whose add to the new area (slot 0xF8, CCObject::SetLocation 0x00696F90) first
-    // takes each creature out of its old one (slot 0xFC, 0x006B6E60, 0x00697060), before the new area's ENTER
-    // (CCArea::AddObject 0x0068BF90; spawn_area's). Delivered here, before the area is written and let go: the camp's
-    // script clears the party-at-camp flag on it (#292).
+    // The party is taken out of its area, which tells the area EVENT_TYPE_EXIT for the controlled creature
+    // (0x0068B050): by the swap of another list's first step (0x006C8800 state 1, 0x006C8720), and within the list by
+    // the arrival (0x006C8420 step 0xD, 0x006C73C0), whose add to the new area (slot 0xF8, CCObject::SetLocation
+    // 0x00696F90) first takes each creature out of its old one (slot 0xFC, 0x006B6E60, 0x00697060), before the new
+    // area's ENTER (CCArea::AddObject 0x0068BF90; spawn_area's). Delivered here, before the area is written and let go:
+    // the camp's script clears the party-at-camp flag on it (#292).
     if let Err(e) = world.run_system_cached(crate::scripting::exit_area) {
         warn!("area transition: the controlled creature's exit: {e}");
     }
@@ -154,15 +155,16 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
     if !same_list {
         rules::rules_mut(world).update_area_list_swap_begin();
     }
-    // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its objects and
-    // the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
+    // Within the list in memory nothing is written or let go (the light loading, state 5): the area left keeps its
+    // objects and the rooms seen in it. A swap writes and lets go every area of the list (state 4's steps 3 to 5).
     let gone = paragon_core::world::transition::areas_to_let_go(rules::rules(world), &tag);
     if !gone.is_empty() {
         crate::save::savegame::loading::leave_areas(world, &gone);
     }
-    // The area is built in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground (0x006B5F76);
-    // the area's load steps end it (core's `World::update_loading_mode`). The kind's routine (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets
-    // the light loading's kind or the list swap's.
+    // The area is built in mode 9 (Loading), the mode in which a placed creature is not snapped to the ground
+    // (0x006B5F76); the area's load steps end it (core's `World::update_loading_mode`). The kind's routine
+    // (`UpdateAreaTransition` 0x006C7380): the arrival found above, `ReadArrivalPoint` (0x006C7080) sets the light
+    // loading's kind or the list swap's.
     let failed = rules::rules_mut(world).update_area_transition(&tag, |w| {
         w.set_load_kind(paragon_core::world::transition::arrival_load_kind(same_list) as i32);
         true
@@ -172,8 +174,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         return;
     }
     // The light loading's first step resets the world it leaves (`ResetWorldForLoad` 0x006C5E40, core's
-    // `reset_world_for_load`): the area's own effects removed, every projectile cleared and every bark ended with its end
-    // action. The area's sounds and visual effects go with its root below. The list swap has no such step.
+    // `reset_world_for_load`): the area's own effects removed, every projectile cleared and every bark ended with its
+    // end action. The area's sounds and visual effects go with its root below. The list swap has no such step.
     if same_list {
         rules::rules_mut(world)
             .with_installed_tables(|f| paragon_core::game_modes::game_mode_loading::reset_world_for_load(&mut f.game));
@@ -188,7 +190,8 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         })
     };
     if let Some(kept) = kept {
-        // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it its own.
+        // An area of the list in memory: shown as its load read it, its objects as they are, the rooms seen in it its
+        // own.
         area = kept;
         info!("area {} entered as the list in memory keeps it", area.tag);
     } else if let Some(saved) = world.resource::<crate::save::savegame::SaveTree>().area(&area.tag) {
@@ -238,9 +241,10 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         .map_err(|e| e.to_string());
     run(world, "area", r);
     // The arrival waypoint, found by its tag in the module's tag index now that the area's objects are in it
-    // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y (0x006C7080,
-    // 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib dev/LOAD_EVENTS.md, "An arrival at an
-    // empty or unknown waypoint"; #72). The party is then placed about it as about a waypoint (0x006C73C0).
+    // (`GetWaypointIdByTag` 0x005FF890). An empty tag, or one no waypoint has: the point is the origin, facing +y
+    // (0x006C7080, 0x006C7288 .. 0x006C7320: the request's tag empty or GetWayPointById null; DAOLib
+    // dev/LOAD_EVENTS.md, "An arrival at an empty or unknown waypoint"; #72). The party is then placed about it as
+    // about a waypoint (0x006C73C0).
     let found = paragon_core::world::transition::find_waypoint(rules::rules(world), &waypoint)
         .map(|(at, turn)| (at.glam(), turn.glam()));
     if found.is_none() {
@@ -264,8 +268,9 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
             at.rotation.to_euler(EulerRot::ZYX).0.to_degrees(),
         );
     }
-    // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's arrival formation,
-    // PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid and the ground.
+    // The party's other members come along, placed by `paragon_core::world::transition::place_party` (the engine's
+    // arrival formation, PlaceParty 0x006C73C0); the nearest safe place about each slot is found here, on the walk grid
+    // and the ground.
     let grid = crate::movement::walk::shown_grid_in(world).cloned();
     let install = crate::world::level::Install::of(world);
     let ground = crate::movement::ground::Ground::walk_of(world).cloned();
@@ -281,9 +286,9 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
         };
         played = paragon_core::world::transition::place_party(script, arrival, |script, member, spot| {
             let grid = grid.as_ref()?;
-            // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0): within
-            // 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing), reachable
-            // 1, snap 1, no creature check, a least radius of 0; over the area's scene.
+            // `GetSafeLocation` about the slot as the arrival asks it (`GameModeLoading`, PlaceParty 0x006C73C0):
+            // within 20 m, the member's movement path (IsLocationSafe's radius and ray, its own controller passing),
+            // reachable 1, snap 1, no creature check, a least radius of 0; over the area's scene.
             let data = install
                 .as_deref()
                 .map(|i| crate::scripting::install_data::InstallData::new(i, None));
@@ -305,20 +310,21 @@ fn change_area(world: &mut World, tag: &str, waypoint: &str) {
                 | paragon_core::world::placement::SafeSearch::Nothing => None,
             }
         });
-        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps 0xD and
-        // 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
+        // `UpdateLightLoading` sets the loading mode's LOD gate right after `PlaceParty` (0x006C8650); the swap's steps
+        // 0xD and 0xE set none and unpause the game (`UpdateAreaListSwap` 0x006C8800).
         if same_list {
             script.set_loading_lod();
         } else {
             script.update_area_list_swap_end();
         }
     }
-    // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty 0x006C7511).
+    // The pool's members in the party play the pause row (`CCCreature::Play(1, 1.0, 0x00AFF63C, 1)`, PlaceParty
+    // 0x006C7511).
     for object in played {
         world.write_message(crate::scripting::performer::play_rows::PlayRow { object, row: 1 });
     }
-    // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which the
-    // camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.
+    // The camera behind and above where the party arrives, looking the way the waypoint faces: the free camera's, which
+    // the camera rig (camera/rig.rs) leaves alone; the explore camera's pose covers it from the next frame.
     {
         let (at, turn) = start;
         let facing = turn * Vec3::Y;

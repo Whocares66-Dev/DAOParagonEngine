@@ -35,19 +35,20 @@ pub fn redraw_changed(
     }
 }
 
-/// The inventory byte of the cut a creature is drawn for (`CreatureData::cut_worn`); absent for one drawn in everything.
+/// The inventory byte of the cut a creature is drawn for (`CreatureData::cut_worn`); absent for one drawn in
+/// everything.
 #[derive(Component)]
 pub struct DrawnWorn(Option<i32>);
 
-/// The items in a creature's weapon hands (slots 0 and 1 of its active set) as its figure was drawn: its animation set, swing
-/// events and draw clips are the weapon style's tree's (`ChooseWeaponSetRecord` 0x007C3500 from `RefreshWeaponStyleTrees`
-/// 0x006B8D40), so a creature whose hands hold others than these is drawn again (`redraw_worn`), as `OnItemEquipped` rebuilds
-/// the model and the trees (0x006C16E0).
+/// The items in a creature's weapon hands (slots 0 and 1 of its active set) as its figure was drawn: its animation set,
+/// swing events and draw clips are the weapon style's tree's (`ChooseWeaponSetRecord` 0x007C3500 from
+/// `RefreshWeaponStyleTrees` 0x006B8D40), so a creature whose hands hold others than these is drawn again
+/// (`redraw_worn`), as `OnItemEquipped` rebuilds the model and the trees (0x006C16E0).
 #[derive(Component, PartialEq, Eq)]
 pub struct DrawnHands(Vec<(i32, u32)>);
 
-/// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures` dresses
-/// it, in these looks.
+/// A creature to be drawn again where it stands (`redraw_worn`), its entity kept, as a cut holds it: `draw_figures`
+/// dresses it, in these looks.
 #[derive(Component)]
 pub struct Redress(pub(super) daolib_sys::Look);
 
@@ -94,7 +95,8 @@ pub fn redraw_worn(
                 .filter_map(|slot| worn.equipped.get(&slot).map(|&item| (slot, item)))
                 .collect(),
         );
-        // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an equip.
+        // The first look at a creature takes the hands it was drawn with; a change after that is a weapon switch or an
+        // equip.
         let rearmed = match hands {
             Some(drawn) => *drawn != held,
             None => {
@@ -109,7 +111,8 @@ pub fn redraw_worn(
         if rearmed {
             commands.entity(entity).insert(held);
         }
-        // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not touched.
+        // Its template in what it has equipped, whatever way it is drawn; a shape taken (no template's looks) is not
+        // touched.
         let Some(mut look) = template_look(&install.0, &o.resref, worn_items(world, o.id)) else {
             continue;
         };
@@ -133,9 +136,9 @@ pub fn redraw_worn(
     }
 }
 
-/// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old ones take the new
-/// figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and its new player starts in the
-/// pause it should be in.
+/// A creature drawn again with a performer and walker already made for the new figure (`animate_creature`): the old
+/// ones take the new figure's clips and cycles (`refigure`), keeping its commands, its walk and its combat stance, and
+/// its new player starts in the pause it should be in.
 pub(super) fn keep_through_redress(
     world: &mut World,
     entity: Entity,
@@ -188,8 +191,8 @@ pub(super) fn keep_through_redress(
             walker.run_clip_speed = to.run_clip_speed;
         }
     }
-    // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0); a cut's
-    // clothes or other weapons keep the row, and the walk goes on.
+    // A new appearance row stops the movement controller hard (`SetAppearanceType` 0x00A63D10 → `HardStop` 0x00A63AF0);
+    // a cut's clothes or other weapons keep the row, and the walk goes on.
     if shape_changed {
         if let Ok((_, mut walker)) =
             e.get_components_mut::<(&mut crate::scripting::performer::Performer, &mut Walker)>()
@@ -233,8 +236,8 @@ pub(super) fn keep_through_redress(
 /// it has equipped.
 pub fn redraw_hero(world: &mut World) {
     // A hero made again (`ResetForCharGen` 0x0069E120 deletes the hero and makes a new creature) is the one walked: the
-    // walked entity is made its drawing. So is one whose hero has another entity under the same id (a world moved in keeps
-    // the ids, not the entities, and the old entity's despawn took the drawing's `Draws` off).
+    // walked entity is made its drawing. So is one whose hero has another entity under the same id (a world moved in
+    // keeps the ids, not the entities, and the old entity's despawn took the drawing's `Draws` off).
     let hero = rules::rules(world).hero();
     let object = world
         .get_resource::<paragon_core::world::state::object_table::Objects>()
@@ -257,10 +260,11 @@ pub fn redraw_hero(world: &mut World) {
         return;
     }
     info!("the hero's looks change: drawn again");
-    // Only the figure goes (figure.rs): its meshes and skeleton, what is bound to its bones and every component that names
-    // them, which are the figure's own, and the animation that played on it. The creature's entity stays with everything it
-    // is doing (its commands' components, its walk, its pose: they name animations by row), and spawn_character dresses it
-    // again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the form).
+    // Only the figure goes (figure.rs): its meshes and skeleton, what is bound to its bones and every component that
+    // names them, which are the figure's own, and the animation that played on it. The creature's entity stays with
+    // everything it is doing (its commands' components, its walk, its pose: they name animations by row), and
+    // spawn_character dresses it again (#129's follow-up: a shape taken mid-cast restarted the cast and undid the
+    // form).
     crate::creature::figure::take_away(world, entity);
     world.insert_resource(Redraw(entity));
     if let Err(e) = world.run_system_cached(spawn_character) {
@@ -451,7 +455,8 @@ mod hero_made_again_tests {
     use bevy::prelude::*;
 
     /// The hero deleted and a new creature made the hero in its place, as character creation's reset does
-    /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to change.
+    /// (`ResetForCharGen` 0x0069E120; `CCPlayer::CreateHero` 0x0069D910), its template laid over with nothing to
+    /// change.
     fn make_the_hero_again(world: &mut World) {
         let w = rules::rules_mut(world);
         let old = w.hero();
@@ -459,8 +464,9 @@ mod hero_made_again_tests {
         paragon_core::game::party::player::create_hero(w, |_, _| true);
     }
 
-    /// When the hero is destroyed and made again in a frame, the drawing that walked the old hero shall walk the new one at
-    /// that frame's end: the same entity, drawing the new hero, found by the new hero's id and by the old one's no longer.
+    /// When the hero is destroyed and made again in a frame, the drawing that walked the old hero shall walk the new
+    /// one at that frame's end: the same entity, drawing the new hero, found by the new hero's id and by the old one's
+    /// no longer.
     #[test]
     fn the_hero_made_again_is_walked_by_the_same_drawing() {
         let mut app = App::new();

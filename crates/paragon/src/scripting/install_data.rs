@@ -1,7 +1,7 @@
 //! The data the game's rules ask of their host (core's `paragon_core::world::game::Data`), as the running game answers
-//! it. The install's files are paragon-data's reading (`paragon_data::install_data::InstallData`: the data tables, the talk
-//! tables, the templates); [`InstallData`] here wraps that reader and adds what only the app holds: the level being
-//! played (sight, the ground's height, the walk grid's free spots and safe locations), the
+//! it. The install's files are paragon-data's reading (`paragon_data::install_data::InstallData`: the data tables, the
+//! talk tables, the templates); [`InstallData`] here wraps that reader and adds what only the app holds: the level
+//! being played (sight, the ground's height, the walk grid's free spots and safe locations), the
 //! player's DragonAge.ini (ui/options.rs) and a projectile model's box, composed with Bevy's matrices.
 //!
 //! In the file's order: `InstallData`; the calls that give a rule the data with no script running (a save's restore, a
@@ -38,7 +38,8 @@ pub fn with_install_data<T>(
     answer
 }
 
-/// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's state controllers.
+/// A dead creature's lootable body bag ([`paragon_core::game::items::loot::lootable_body_bag`]) with the install's
+/// state controllers.
 pub(crate) fn lootable_body_bag(world: &World, install: &daolib_sys::Index, creature: u32) -> Option<u32> {
     let data = InstallData::new(install, None);
     paragon_core::game::items::loot::lootable_body_bag(world, &data, creature)
@@ -265,7 +266,8 @@ impl paragon_core::world::game::Data for InstallData<'_> {
     }
 
     fn free_formation_spot(&self, spot: CoreVec3, toward: CoreVec3) -> Option<CoreVec3> {
-        // `SlotLocation`'s cleanup as the follow makes it: `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4) then `NearestFree`.
+        // `SlotLocation`'s cleanup as the follow makes it: `IsFree` (`CircleClear`, CALL 0x00A46FC0 at 0x00A62AD4) then
+        // `NearestFree`.
         crate::movement::walk::current().and_then(|grid| crate::movement::follow::free_toward(&grid, spot, toward)) // CALL 0x0073E7F0 at 0x00760703
     }
 
@@ -383,31 +385,33 @@ impl paragon_core::world::game::Data for InstallData<'_> {
 }
 
 /// A projectile model's length, what `CProjectile::LoadModel` (0x007E7390) keeps at +0x46C: the distance between two
-/// corners of the model's bounding box that differ along Y (`Object::GetWorldBoundingBoxCorners`, 0x00543010, the object's
-/// slot 0xB0: corner 0 the box's most, corner 1 its x most, y least, z most), so the box's extent along Y, the axis a
-/// projectile flies along, at the object's scale of 1. The box is `Object::ComputeBoundsFromMeshNodes` (0x00549140, cached
-/// by `Object::GetBounds` 0x00549B80): the union over the mesh nodes of each chunk's stored box (`MeshChunk::GetBounds`
-/// 0x0057E640, the file's, not the vertices') moved by the node's place (the translation of its composed transform,
-/// the object's own taken off; not its rotation or scale), and of a model with no mesh node that has a box, zero (the
-/// out-parameters' initial 0). `bounds_of` gives a chunk's box by its name. The corners read the object's cached box
-/// (+0x13C min, +0x14C max) without computing it (`GetWorldBoundingBoxCorners` 0x00543010); the cache holds the constructor's
-/// empty box (0x0054FB5F) until `GetBounds` (0x00549B80, its only writer, 0x00549C0C) runs, and its only caller is the shadow
-/// casters' cull (`CShadowCasterCuller::TestObject` 0x00A24E57, slot 0x14 of the object's second vtable). INFERRED (#169): that the cache is filled when
-/// `LoadModel` reads it (the arrow's measured stop depth, 0.68 to 0.46 m, says it is: a model copied from one the cull has
-/// measured would carry its box) and the object's orientation at
-/// that moment is the identity (a projectile is placed before it turns).
+/// corners of the model's bounding box that differ along Y (`Object::GetWorldBoundingBoxCorners`, 0x00543010, the
+/// object's slot 0xB0: corner 0 the box's most, corner 1 its x most, y least, z most), so the box's extent along Y, the
+/// axis a projectile flies along, at the object's scale of 1. The box is `Object::ComputeBoundsFromMeshNodes`
+/// (0x00549140, cached by `Object::GetBounds` 0x00549B80): the union over the mesh nodes of each chunk's stored box
+/// (`MeshChunk::GetBounds` 0x0057E640, the file's, not the vertices') moved by the node's place (the translation of its
+/// composed transform, the object's own taken off; not its rotation or scale), and of a model with no mesh node that
+/// has a box, zero (the out-parameters' initial 0). `bounds_of` gives a chunk's box by its name. The corners read the
+/// object's cached box (+0x13C min, +0x14C max) without computing it (`GetWorldBoundingBoxCorners` 0x00543010); the
+/// cache holds the constructor's empty box (0x0054FB5F) until `GetBounds` (0x00549B80, its only writer, 0x00549C0C)
+/// runs, and its only caller is the shadow casters' cull (`CShadowCasterCuller::TestObject` 0x00A24E57, slot 0x14 of
+/// the object's second vtable). INFERRED (#169): that the cache is filled when `LoadModel` reads it (the arrow's
+/// measured stop depth, 0.68 to 0.46 m, says it is: a model copied from one the cull has measured would carry its box)
+/// and the object's orientation at that moment is the identity (a projectile is placed before it turns).
 fn model_length(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
     model_extent(nodes, bounds_of, LENGTH_AXIS)
 }
 
-/// A projectile model's width, what `CProjectile::LoadModel` keeps at +0x470 (0x007E7633): the distance between corner 1 and
-/// corner 2 of the same box (`GetWorldBoundingBoxCorners` 0x00543010: corner 1 the box's x most, y least, z most, corner 2 its
-/// x least, y least, z most), the box's extent along X, across the flight. See [`model_length`] for the box.
+/// A projectile model's width, what `CProjectile::LoadModel` keeps at +0x470 (0x007E7633): the distance between corner
+/// 1 and corner 2 of the same box (`GetWorldBoundingBoxCorners` 0x00543010: corner 1 the box's x most, y least, z most,
+/// corner 2 its x least, y least, z most), the box's extent along X, across the flight. See [`model_length`] for the
+/// box.
 fn model_width(nodes: &[daolib_sys::Node], bounds_of: impl Fn(&str) -> Option<([f32; 3], [f32; 3])>) -> f32 {
     model_extent(nodes, bounds_of, WIDTH_AXIS)
 }
 
-/// The axes of `LoadModel`'s two box differences: the length's corners (0 and 1) differ in y, the width's (1 and 2) in x.
+/// The axes of `LoadModel`'s two box differences: the length's corners (0 and 1) differ in y, the width's (1 and 2) in
+/// x.
 const LENGTH_AXIS: usize = 1;
 const WIDTH_AXIS: usize = 0;
 
@@ -470,9 +474,10 @@ mod model_length_tests {
         }
     }
 
-    /// An arrow embeds by a part of what `LoadModel` keeps as its length (`ComputeStuckPosition` 0x007E6A80), the box of
-    /// its chunks along the way it flies (Y): the chunk's stored box, wherever its vertices lie in it, and a mesh node
-    /// moved off its parent's origin moves its box. A node that draws nothing adds nothing; a model with no box is 0.
+    /// An arrow embeds by a part of what `LoadModel` keeps as its length (`ComputeStuckPosition` 0x007E6A80), the box
+    /// of its chunks along the way it flies (Y): the chunk's stored box, wherever its vertices lie in it, and a mesh
+    /// node moved off its parent's origin moves its box. A node that draws nothing adds nothing; a model with no box is
+    /// 0.
     #[test]
     fn a_projectiles_length_is_its_boxs_extent_along_y() {
         let shaft = ([-0.02, -0.5, -0.02], [0.02, 0.4, 0.02]);
@@ -504,9 +509,9 @@ mod model_length_tests {
     /// Fixture: the tolerance of the sums compared, m.
     const EPSILON: f32 = 1e-6;
 
-    /// `LoadModel` (0x007E7390) keeps the distance of corners 1 and 2 of the same box at +0x470 (0x007E7633): corner 1 the
-    /// box's x most, corner 2 its x least, both y least and z most (`GetWorldBoundingBoxCorners` 0x00543010), so its extent
-    /// along X, moved by a node's place as the length is.
+    /// `LoadModel` (0x007E7390) keeps the distance of corners 1 and 2 of the same box at +0x470 (0x007E7633): corner 1
+    /// the box's x most, corner 2 its x least, both y least and z most (`GetWorldBoundingBoxCorners` 0x00543010), so
+    /// its extent along X, moved by a node's place as the length is.
     #[test]
     fn a_projectiles_width_is_its_boxs_extent_along_x() {
         let (shaft, fin) = (SHAFT, FIN);
@@ -517,7 +522,8 @@ mod model_length_tests {
         };
         let one = [node(None, [0.0; 3], Some("shaft"))];
         assert!((model_width(&one, boxes) - (SHAFT.1[0] - SHAFT.0[0])).abs() < EPSILON);
-        // A fin out along x from the shaft's node: the union, from the shaft's low edge to the fin's high edge moved out.
+        // A fin out along x from the shaft's node: the union, from the shaft's low edge to the fin's high edge moved
+        // out.
         let two = [
             node(None, [0.0; 3], Some("shaft")),
             node(Some(0), [FIN_OUT, 0.0, 0.0], Some("fin")),
@@ -531,10 +537,10 @@ mod model_length_tests {
 mod death_loot_tests {
     use super::InstallData;
 
-    /// The install's own values the fight rules read (skipped where there is no install): the difficulty table's bonuses
-    /// for the party (Normal +5 attack and defence, applied to CREATURE_RANK_PLAYER alone: core_difficulty_h), and the clips
-    /// the engine's animation lengths give (DAOLib COMBAT.md, "An instant effect with an animation becomes temporary"; PARTY.md,
-    /// "Activating with an animation queues a Wait").
+    /// The install's own values the fight rules read (skipped where there is no install): the difficulty table's
+    /// bonuses for the party (Normal +5 attack and defence, applied to CREATURE_RANK_PLAYER alone: core_difficulty_h),
+    /// and the clips the engine's animation lengths give (DAOLib COMBAT.md, "An instant effect with an animation
+    /// becomes temporary"; PARTY.md, "Activating with an animation queues a Wait").
     #[test]
     fn the_installs_difficulty_and_animation_lengths() {
         use paragon_core::world::game::Data as _;
@@ -544,12 +550,14 @@ mod death_loot_tests {
         let data = InstallData::new(&index, None);
         assert_eq!(data.m2da_float(211, "DefenseBonus", 1, ""), Some(5.0));
         assert_eq!(data.m2da_float(211, "AttackBonus", 1, ""), Some(5.0));
-        // The Harrowing's demon (apr_base 27) appears over 4.1667 s (row 648); a male human's knockdown clip is 1.367 s.
+        // The Harrowing's demon (apr_base 27) appears over 4.1667 s (row 648); a male human's knockdown clip is 1.367
+        // s.
         let appear = data.animation_length(27, 1, 648).expect("the demon's appear clip");
         assert!((appear - 4.1667).abs() < 0.01, "{appear}");
         let fall = data.animation_length(1, 1, 148).expect("a human's knockdown clip");
         assert!((fall - 1.367).abs() < 0.01, "{fall}");
-        // The Harrowing's rage demon is knocked down for 1.166 s in the original (Eluvian, ability 90019): its own tree's clip.
+        // The Harrowing's rage demon is knocked down for 1.166 s in the original (Eluvian, ability 90019): its own
+        // tree's clip.
         let demon_fall = data.animation_length(27, 1, 148).expect("the demon's knockdown clip");
         assert!((demon_fall - 7.0 / 6.0).abs() < 0.01, "{demon_fall}");
         // The Harrowing bear's Rage (CastAnim 2023): its cast impact is the clip's event (1.25 s in Eluvian).
@@ -559,8 +567,8 @@ mod death_loot_tests {
         assert!((impact - 1.25).abs() < 0.1, "{impact}");
     }
 
-    /// The arrow's embedding in vanilla was measured at 0.6845 m (roll 0) to 0.4584 m (roll 99): 0.75 and 0.5 of a model
-    /// length of 0.9126 m, the box of its chunks along Y (`LoadModel` 0x007E7390). The value is the point.
+    /// The arrow's embedding in vanilla was measured at 0.6845 m (roll 0) to 0.4584 m (roll 99): 0.75 and 0.5 of a
+    /// model length of 0.9126 m, the box of its chunks along Y (`LoadModel` 0x007E7390). The value is the point.
     #[test]
     fn the_arrows_length_is_what_vanilla_embeds_it_by() {
         use paragon_core::world::game::Data as _;

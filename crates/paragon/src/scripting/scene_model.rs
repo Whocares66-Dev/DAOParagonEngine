@@ -1,12 +1,12 @@
-//! An object's model as the scene has it (paragon_core's `Scene`, the band pass's show and hide, LodManager 0x006184E0),
-//! a creature's and a placeable's alike: its clips do not run while it is out of the scene (`CCObject::SetVisible`
-//! 0x0069A950 takes the model out, and the animations of the scene's objects are the ones advanced, so the events of its
-//! clips, a placeable's sound among them, are not raised), its model fades over the half second before it goes
-//! (`CCObject::UpdateFade` 0x00695A90 gives `ApplyFade` 0x00695060 the alpha, which the model takes as its opacity,
-//! `AnimBase::ApplyModelOpacity` 0x00A61280: mml_fOpacityMultiplier on the character materials, blended, as a corpse's
-//! fade is drawn; a placeable's, which also has a door's open alpha, is `world/doors.rs`'s `fade_placeables`), and it is not
-//! drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here decides whether it is in the scene: that is
-//! the script world's, read each frame.
+//! An object's model as the scene has it (paragon_core's `Scene`, the band pass's show and hide, LodManager
+//! 0x006184E0), a creature's and a placeable's alike: its clips do not run while it is out of the scene
+//! (`CCObject::SetVisible` 0x0069A950 takes the model out, and the animations of the scene's objects are the ones
+//! advanced, so the events of its clips, a placeable's sound among them, are not raised), its model fades over the half
+//! second before it goes (`CCObject::UpdateFade` 0x00695A90 gives `ApplyFade` 0x00695060 the alpha, which the model
+//! takes as its opacity, `AnimBase::ApplyModelOpacity` 0x00A61280: mml_fOpacityMultiplier on the character materials,
+//! blended, as a corpse's fade is drawn; a placeable's, which also has a door's open alpha, is `world/doors.rs`'s
+//! `fade_placeables`), and it is not drawn at nothing (`show_active`, commands.rs, reads `in_scene`). Nothing here
+//! decides whether it is in the scene: that is the script world's, read each frame.
 
 use super::objects::{Drawing, Draws};
 use super::rules;
@@ -29,8 +29,8 @@ pub(crate) struct SceneFaded(f32);
 pub(crate) struct SceneHeld(HashSet<AnimationNodeIndex>);
 
 /// Pauses a player's running clips, noting each: a clip does not advance out of the scene, and a paused one raises no
-/// event (Bevy's `animate_targets` skips a paused animation's events), where seeking it back each frame would raise again
-/// those between the held time and the frame's step.
+/// event (Bevy's `animate_targets` skips a paused animation's events), where seeking it back each frame would raise
+/// again those between the held time and the frame's step.
 fn hold(player: &mut AnimationPlayer, held: &mut HashSet<AnimationNodeIndex>) {
     held.retain(|node| player.is_playing_animation(*node));
     for (node, active) in player.playing_animations_mut() {
@@ -50,8 +50,9 @@ fn release(player: &mut AnimationPlayer, held: &HashSet<AnimationNodeIndex>) {
     }
 }
 
-/// What the scene has of each drawn object now ([`scene_states`]): whether it is in the scene, and the alpha its model is
-/// drawn at where its materials are the scene's (none for an object gone or a corpse fading, whose fade is `fade_corpses`').
+/// What the scene has of each drawn object now ([`scene_states`]): whether it is in the scene, and the alpha its model
+/// is drawn at where its materials are the scene's (none for an object gone or a corpse fading, whose fade is
+/// `fade_corpses`').
 pub(super) struct SceneState {
     entity: Entity,
     in_scene: bool,
@@ -155,10 +156,10 @@ pub(super) fn scene_model(
 mod tests {
     use super::*;
 
-    /// A clip does not advance, and raises no event, while its object is out of the scene (`CCObject::DispatchAnimationEvents`
-    /// 0x0069A600 and the scene manager's group: only the scene's objects' animations are advanced; a placeable's door sound
-    /// is such an event, `CCPlaceable::OnAnimationEvent` 0x0074C360), including one begun out of it; the object back, they run
-    /// on from where they stood.
+    /// A clip does not advance, and raises no event, while its object is out of the scene
+    /// (`CCObject::DispatchAnimationEvents` 0x0069A600 and the scene manager's group: only the scene's objects'
+    /// animations are advanced; a placeable's door sound is such an event, `CCPlaceable::OnAnimationEvent` 0x0074C360),
+    /// including one begun out of it; the object back, they run on from where they stood.
     #[test]
     fn a_clip_stands_still_while_its_object_is_out_of_the_scene_and_runs_on_when_it_is_back() {
         let node = AnimationNodeIndex::new(1);

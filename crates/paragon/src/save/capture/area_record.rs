@@ -9,10 +9,10 @@ use daolib_sys::save::{SavedArea, SavedTrigger, SavedWaypoint};
 use paragon_core::world::World;
 use paragon_core::world::state::object::ObjectType;
 
-/// The area object's saved struct: what the script world holds in it, and from `fixtures` what its load made that the script
-/// world does not hold (the triggers' classes and points). The struct holds every list of the area (`whole`), as the engine's
-/// writer 0x00683C80 writes it, when `fixtures` are this area's, the audio host's fields laid over by [`AudioNow`]; else the
-/// triggers go without their shapes and the earlier struct's audio is carried ([`keep_audio`]).
+/// The area object's saved struct: what the script world holds in it, and from `fixtures` what its load made that the
+/// script world does not hold (the triggers' classes and points). The struct holds every list of the area (`whole`), as
+/// the engine's writer 0x00683C80 writes it, when `fixtures` are this area's, the audio host's fields laid over by
+/// [`AudioNow`]; else the triggers go without their shapes and the earlier struct's audio is carried ([`keep_audio`]).
 pub(crate) fn area_of(
     world: &World,
     area: u32,
@@ -45,8 +45,9 @@ pub(crate) fn area_of(
             .collect(),
         ..SavedArea::default()
     };
-    // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80 walks it
-    // from the first, 0x00683EAD), so each saved list is in the order the area's load puts its objects back in.
+    // The area's object-id array in its own order (`CCArea` +0x694, the list kept sorted by x: `WriteToSave` 0x00683C80
+    // walks it from the first, 0x00683EAD), so each saved list is in the order the area's load puts its objects back
+    // in.
     for id in world.objects_by_x(area) {
         let (Some(o), Some(place)) = (world.get(id), world.place(id)) else {
             continue;
@@ -112,8 +113,8 @@ mod tests {
     use crate::save::test_support::bare_area;
     use crate::vector::ToCore;
 
-    /// `CCArea::WriteToSave` (0x00683C80) writes the area's +0x23C as AreaMinImportance (0x00684092), and its lists in the order of
-    /// the area's object-id array (0x00683EAD), which is kept sorted by x.
+    /// `CCArea::WriteToSave` (0x00683C80) writes the area's +0x23C as AreaMinImportance (0x00684092), and its lists in
+    /// the order of the area's object-id array (0x00683EAD), which is kept sorted by x.
     #[test]
     fn ccarea_write_to_save_writes_the_minimum_importance_and_the_lists_in_the_areas_order() {
         /// Fixture: a minimum importance.
@@ -157,8 +158,8 @@ mod tests {
     /// The script's FOLLOWER_STATE_AVAILABLE: a follower in the pool, not in the active party.
     const FOLLOWER_AVAILABLE: i32 = 2;
 
-    /// 0x00683F0D, 0x00683F14: a creature of the party pool is not written with the area, even one standing in it out of the
-    /// active party; a non-party follower is.
+    /// 0x00683F0D, 0x00683F14: a creature of the party pool is not written with the area, even one standing in it out
+    /// of the active party; a non-party follower is.
     #[test]
     fn ccarea_write_to_save_0x00683f14_leaves_the_party_pool_out_and_keeps_a_non_party_follower() {
         let (mut world, area) = bare_area();
@@ -179,8 +180,8 @@ mod tests {
         );
     }
 
-    /// 0x00683F4B-0x006845BE: each object goes in its class's list, a placeable, a trigger and a waypoint each in their own,
-    /// and an object of another area in none.
+    /// 0x00683F4B-0x006845BE: each object goes in its class's list, a placeable, a trigger and a waypoint each in their
+    /// own, and an object of another area in none.
     #[test]
     fn ccarea_write_to_save_0x00683f4b_sorts_each_object_into_its_classs_list() {
         let (mut world, area) = bare_area();
@@ -206,8 +207,8 @@ mod tests {
     /// The trigger's class: an audio region's (3, the reverb region).
     const REVERB_REGION: i32 = 3;
 
-    /// 0x00684201, 0x0068420B: a trigger's struct is of its class, so with the area's own load at hand it keeps its class and
-    /// its points.
+    /// 0x00684201, 0x0068420B: a trigger's struct is of its class, so with the area's own load at hand it keeps its
+    /// class and its points.
     #[test]
     fn ccarea_write_to_save_0x00684201_a_trigger_keeps_its_class() {
         let (mut world, area) = bare_area();

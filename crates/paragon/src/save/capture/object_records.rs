@@ -65,15 +65,16 @@ impl LoopingNow {
     }
 }
 
-/// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had one.
+/// The corpse decay's total time to keep (field 16499, `Decays::saved_total`): kept where the save it came from had
+/// one.
 pub(super) fn decay_total(world: &World, base: Option<&Save>) -> Option<i32> {
     let had = base.is_some_and(|b| b.campaign.creature_time_before_decay.is_some());
     world.deaths().decay.saved_total(had)
 }
 
-/// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`). Called
-/// as the exe does: `CCObject::SaveToStruct` for an object (0x006980E8), `CCArea::WriteToSave` for an area (0x00683D6A),
-/// `CCModule::WriteToSave` for the module (0x005FEF26).
+/// An object's variables as `ScriptVariableTable::WriteToSave` (0x00705A70) writes them (`Locals::write_to_save`).
+/// Called as the exe does: `CCObject::SaveToStruct` for an object (0x006980E8), `CCArea::WriteToSave` for an area
+/// (0x00683D6A), `CCModule::WriteToSave` for the module (0x005FEF26).
 pub(super) fn script_variable_table_write_to_save(l: &Locals) -> Vec<Var> {
     l.write_to_save()
         .into_iter()
@@ -94,7 +95,8 @@ pub(in crate::save) fn effects_of(effects: &paragon_core::game::effects::EffectL
     paragon_data::saved_effects::saved_effects(effects)
 }
 
-/// A journal entry as `Journal::write_to_save` gives it (0x006ED770): Updated and the offer only where its list writes them.
+/// A journal entry as `Journal::write_to_save` gives it (0x006ED770): Updated and the offer only where its list writes
+/// them.
 pub(super) fn quest_of(w: &paragon_core::world::plots::journal::JournalWritten<'_>) -> SavedQuest {
     let e = w.entry;
     SavedQuest {
@@ -145,8 +147,8 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
         // The item's effect record (+0x158): the base writer 0x00697EE0 writes SavegameEffectList (16623) from the
         // holder's slot 2 as a creature's (DAOLib dev/SAVE_WRITER.md; #318).
         effects: effects_of(world.effects(id)?),
-        // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020 writes
-        // them for every item.
+        // ItemPropertyVFXID (1018), one per property, and the property shown (16233, 16234): the writer 0x00754020
+        // writes them for every item.
         property_vfx: paragon_core::game::items::saved::saved_property_vfx(
             &i.property_vfx.effects,
             i.props.properties.len(),
@@ -158,12 +160,12 @@ fn item_of(world: &World, id: u32, position: [f32; 3]) -> Option<SavedItem> {
     })
 }
 
-/// A container's or backpack's items, each at Position (index, StackingGroupID, 0): the list writer (0x00761D10) writes the
-/// index and the item's +0x600 over each Position (DAOLib dev/SAVES.md), the index being the writer's own (the item's place
-/// in the list); only the equipment's override (0x00797490) writes a place ({0, 0, x, y}). The Position and the location a
-/// list's item has are the index and the group, rounded (`ListItemLocation::PositionToLocation` 0x007CA6C0,
-/// `LocationToPosition` 0x007CA730); an equipment's the slot and the weapon set (`SlotItemLocation::PositionToLocation`
-/// 0x00797420).
+/// A container's or backpack's items, each at Position (index, StackingGroupID, 0): the list writer (0x00761D10) writes
+/// the index and the item's +0x600 over each Position (DAOLib dev/SAVES.md), the index being the writer's own (the
+/// item's place in the list); only the equipment's override (0x00797490) writes a place ({0, 0, x, y}). The Position
+/// and the location a list's item has are the index and the group, rounded (`ListItemLocation::PositionToLocation`
+/// 0x007CA6C0, `LocationToPosition` 0x007CA730); an equipment's the slot and the weapon set
+/// (`SlotItemLocation::PositionToLocation` 0x00797420).
 pub(super) fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
     ids.iter()
         .enumerate()
@@ -171,7 +173,8 @@ pub(super) fn items_of(world: &World, ids: &[u32]) -> Vec<SavedItem> {
             let group = world.item(*id)?.props.stacking_group;
             // The writer (0x00761D10) sets each element's Position from the item's location in this list
             // (the item's location found, then the location's slot 0x64 at 0x00761E83):
-            // the item's index, then the group. A made item (+0x5D0, skipped at 0x00761DBD) is no item here; `item_of` drops it.
+            // the item's index, then the group. A made item (+0x5D0, skipped at 0x00761DBD) is no item here; `item_of`
+            // drops it.
             item_of(world, *id, [index as f32, group, 0.0])
         })
         .collect()
@@ -236,7 +239,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
     // The bar shown, the lock and the auto level-up, the writer 0x0062B1E0's, with party data only.
     let quickbar = paragon_core::gui::quickbar::save_quickbars_state(world, id);
     // The properties as `CCCreatureStats::SaveToStruct` 0x0071BA40 writes them (its passives taken off for its weapon
-    // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from them.
+    // condition and put on for none), then the three lists `CreatureProperties::WriteToSave` 0x00797000 fills from
+    // them.
     let own_properties = world.properties(id)?;
     let written = world.with_tables(|data| {
         paragon_core::game::abilities::passives::saved_properties(
@@ -269,7 +273,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         // 0x4060 (0x006B2F23).
         importance: c.profile.importance,
         no_perm_death: c.profile.no_permanent_death,
-        // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead creatures").
+        // The corpse's clock (+0xC88, ms) and its body bag (+0x790), kept as the engine saves them (SAVES.md "Dead
+        // creatures").
         time_since_death: c.decay.dead_ms as i32,
         // `CCCreature::SaveToStruct` writes both fields for every creature (0x006B2F23 and the clock's beside it).
         no_perm_death_absent: false,
@@ -289,7 +294,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         follower_follow: paragon_core::game::party::follower_info::for_script_get_follow_party_leader(world, id),
         roam_radius: c.roam_radius,
         roam_center: c.roam.as_ref().map_or([0.0; 3], |r| r.position.to_array()),
-        // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool keeps it.
+        // The pool reference (+0xB60): the name (0x405E) is the resource's, with its extension, as the exe's CreatePool
+        // keeps it.
         pool_name: c.pool.as_ref().map(|p| p.name.clone()).unwrap_or_default(),
         pool_available: c.pool.as_ref().map(|p| p.available),
         has_stats: !own_properties.is_empty(),
@@ -321,8 +327,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
             decapitated: c.decapitated,
             // 0x00748FD2: `GetSlotHeraldry(0..6)` into a list resized to 7.
             heraldry: c.slot_looks.saved_heraldry().iter().map(|&h| i32::from(h)).collect(),
-            // 0x00748FD5 to 0x00749003: the head-morph name (+0x1C8), not written where it is "Head_Morph"; the record's
-            // "" is the field as the save's making left it.
+            // 0x00748FD5 to 0x00749003: the head-morph name (+0x1C8), not written where it is "Head_Morph"; the
+            // record's "" is the field as the save's making left it.
             morph_name: paragon_core::animation::character::saved_morph_name(&c.morph_name)
                 .unwrap_or_default()
                 .to_owned(),
@@ -343,8 +349,8 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
         },
         // SavegamePlayerSoundSet (16951): the creature's set (+0x96C).
         sound_set: paragon_core::world::creature::set_sound_set::sound_set(world, id).to_owned(),
-        // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank (`SaveSchema::AddCreatureCommonFields`
-        // 0x006B7A30).
+        // SavegameCreatureClassRankList (16464): the class list (+0x544) in its order, class and rank
+        // (`SaveSchema::AddCreatureCommonFields` 0x006B7A30).
         class_ranks: world.creature(id).map_or_else(Vec::new, |o| o.class_ranks.clone()),
         commands,
         current_command,
@@ -359,8 +365,9 @@ pub(super) fn creature_of(world: &World, id: u32, hero: bool, live: Live<'_>) ->
 }
 
 pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, live: Live<'_>) -> SavedPlaceable {
-    // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where none
-    // is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's `write_placeables`).
+    // The model of the JSON writer and of DAOLib's typed writer, from the placeable's records (the constructor's where
+    // none is held): a `.das`'s struct is then written over by the placeable's class (paragon-data's
+    // `write_placeables`).
     let h = world.placeable(id).cloned().unwrap_or_default();
     let standing = world.standing(id).cloned().unwrap_or_default();
     let (commands, current_command, current_subactions) = crate::save::savecommand::commands_of(world, id, live);
@@ -386,25 +393,27 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
         team: standing.allegiance.team,
         pick_lock: h.lock.pick_lock,
         // SavegameObjectTrapDetected (16259), the byte at +0x5EC (DAOLib dev/SAVE_WRITER.md): kept as a flag, the
-        // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer keeps its
-        // low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
+        // script's value (SetTrapDetected's, an int stored whole at +0x5EC, 0x0074FBD0) being any nonzero; the writer
+        // keeps its low byte (0x0074D7D8 `MOV AL, byte ptr [EDI + 0x5ec]`), which scripts' 0 and 1 fill alike.
         trap_detected: world.placeable(id).is_some_and(|p| p.trap_detected() as u8 != 0),
-        // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md), written
-        // wherever the struct's template has them (`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at
-        // 0x0074D7FA and 0x0074D81D), whatever value the placeable holds: 0 for one no template or save gave a trap.
+        // SavegameObjectDCDetectCheck / DCDisarmCheck (16260, 16261: +0x644, +0x648; DAOLib dev/SAVE_WRITER.md),
+        // written wherever the struct's template has them (`CCPlaceable::SaveToStruct` 0x0074D600: `HasField`
+        // 0x004D9F90 at 0x0074D7FA and 0x0074D81D), whatever value the placeable holds: 0 for one no template or save
+        // gave a trap.
         detect_check: Some(h.trap.checks.detection),
         disarm_check: Some(h.trap.checks.disarm),
-        // Its name's strref (16255, `CCObject::SaveToStruct` 0x00697EE0 writes the name whole), which the load reads back.
+        // Its name's strref (16255, `CCObject::SaveToStruct` 0x00697EE0 writes the name whole), which the load reads
+        // back.
         name_strref: o.name.strref.map(|s| s as u32),
-        // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link; LootableObjectId
-        // (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
+        // IsBodyBag (0x40D9) is the flag `SetIsBodyBag` stores (+0x600, `!= 0`, 0x0074D600), whatever the link;
+        // LootableObjectId (0x40DA, +0x664) is the corpse the bag holds the loot of, -1 with none.
         body_bag: h.container.is_body_bag != 0,
         lootable_object: h.container.lootable_object,
         lootable_appearance: Some(h.container.body_bag_appearance)
             .filter(|&a| a != 0)
             .and_then(|a| u16::try_from(a).ok()),
-        // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat 0x3F86 at
-        // 0x0074D7C3).
+        // The object's +0x3CC, written wherever the struct has the field (`HasField` tested at 0x0074D7B3, SetFloat
+        // 0x3F86 at 0x0074D7C3).
         interaction_radius: Some(place.interaction_radius),
         effects: world.effects(id).map(effects_of).unwrap_or_default(),
         vars: world
@@ -418,10 +427,10 @@ pub(super) fn placeable_of(world: &World, id: u32, o: &Object, place: &Place, li
     }
 }
 
-/// A store as the engine writes it (STO1, `Store::SaveToStruct` 0x007EB510) and reads it (`Store::LoadFromStruct` 0x007EB7F0): its
-/// markdown (16150, +0x464), markup (16151, +0x454), gold (16152, +0x474) and most it pays (16153, +0x478), its buy lists in
-/// their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems (16156). Its variables are not
-/// saved (the struct has none), nor its items' trade state (item +0x5C0).
+/// A store as the engine writes it (STO1, `Store::SaveToStruct` 0x007EB510) and reads it (`Store::LoadFromStruct`
+/// 0x007EB7F0): its markdown (16150, +0x464), markup (16151, +0x454), gold (16152, +0x474) and most it pays (16153,
+/// +0x478), its buy lists in their order (16154 +0x480, 16155 +0x490), and its stock with the repository's MaxItems
+/// (16156). Its variables are not saved (the struct has none), nor its items' trade state (item +0x5C0).
 pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> SavedStore {
     let d = world
         .store(id)
@@ -441,8 +450,8 @@ pub(super) fn store_of(world: &World, id: u32, o: &Object, place: &Place) -> Sav
         will_not_buy: rows(&d.will_not_buy),
         will_only_buy: rows(&d.will_only_buy),
         items: items_of(world, world.holdings(id).map_or(&[][..], |h| &h.inventory[..])),
-        // The repository's own save (+0x444's slot 0x10 at 0x007EB6DF, `ListItemLocation::SaveItemList` 0x007CA810) writes
-        // its MaxItems (16226, 0x007CA840) after the list: a store's -1 unless a script set it.
+        // The repository's own save (+0x444's slot 0x10 at 0x007EB6DF, `ListItemLocation::SaveItemList` 0x007CA810)
+        // writes its MaxItems (16226, 0x007CA840) after the list: a store's -1 unless a script set it.
         max_items: Some(world.max_slots(id)),
     }
 }
@@ -460,10 +469,10 @@ mod tests {
     use paragon_core::scripting::delivery::functions;
     use paragon_core::world::state::object::ObjectType;
 
-    /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only the five
-    /// types of `GetSaveLabelForType` (0x007024A0), bucket by bucket (int, float, string, object, resource): a variable never
-    /// set stays out, and a player or item-property variable is not written at all, however it was set. Written into an
-    /// original's format and read back, a creature's list is exactly those.
+    /// `ScriptVariableTable::WriteToSave` (0x00705A70) writes a variable only when its changed byte is set, and only
+    /// the five types of `GetSaveLabelForType` (0x007024A0), bucket by bucket (int, float, string, object, resource): a
+    /// variable never set stays out, and a player or item-property variable is not written at all, however it was set.
+    /// Written into an original's format and read back, a creature's list is exactly those.
     #[test]
     fn only_changed_variables_of_the_five_types_are_written() {
         use paragon_core::scripting::value::Value;
@@ -621,8 +630,8 @@ mod tests {
         assert_eq!(area.creatures[0].looping_animation, Some(SITTING), "an area's creature");
     }
 
-    /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's restore has
-    /// cleared them.
+    /// A follower's locked flag, sub-state and follow flag come back from its record, after the follower state's
+    /// restore has cleared them.
     #[test]
     fn a_followers_locked_substate_and_follow_flags_come_back() {
         let (mut world, area) = party_area();
@@ -660,8 +669,8 @@ mod tests {
             .appearance
     }
 
-    /// `CAppearance::SaveToStruct` (0x00748E90) writes each field of a creature's appearance, one row a field and a state
-    /// of it (the struct's field, the write's address, the appearance's offset).
+    /// `CAppearance::SaveToStruct` (0x00748E90) writes each field of a creature's appearance, one row a field and a
+    /// state of it (the struct's field, the write's address, the appearance's offset).
     #[test]
     fn appearance_save_to_struct_0x00748e90_writes_each_field() {
         type Row = (&'static str, fn(&mut World, u32), fn(&SavedAppearance) -> bool);
@@ -672,7 +681,7 @@ mod tests {
                 |s| s.kind == Some(27),
             ),
             (
-                "the original type (0x3FC7) is the appearance's original row (+0x5A, 0x00748ED5): the one kept when the type                  was changed",
+                "the original type (0x3FC7) is the appearance's original row (+0x5A, 0x00748ED5): the one kept when the type was changed",
                 |w, c| {
                     w.model_state_mut(c).unwrap().appearance = 40;
                     w.creature_mut(c).unwrap().original_appearance = Some(27);
@@ -712,7 +721,7 @@ mod tests {
             ),
             ("the decapitated byte (0x3FC5): unset", |_, _| (), |s| !s.decapitated),
             (
-                "the heraldry list (0x3FC6) is resized to 7 (0x00748F99) and element `i` is slot `i`'s `GetSlotHeraldry` byte                  (0x00748FA6 to 0x00748FD2), a slot nothing wrote holding 0xFF",
+                "the heraldry list (0x3FC6) is resized to 7 (0x00748F99) and element `i` is slot `i`'s `GetSlotHeraldry` byte (0x00748FA6 to 0x00748FD2), a slot nothing wrote holding 0xFF",
                 |w, c| {
                     let looks = &mut w.creature_mut(c).unwrap().slot_looks;
                     looks.set_slot_heraldry(0, 9);
@@ -721,7 +730,7 @@ mod tests {
                 |s| s.heraldry == [9, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 4],
             ),
             (
-                "the head-morph name (0x3FC8) is the appearance's (+0x1C8, 0x00749003) where it is not exactly                  \"Head_Morph\": an empty one",
+                "the head-morph name (0x3FC8) is the appearance's (+0x1C8, 0x00749003) where it is not exactly \"Head_Morph\": an empty one",
                 |w, c| w.creature_mut(c).unwrap().morph_name = String::new(),
                 |s| s.morph_name.is_empty(),
             ),
@@ -741,7 +750,7 @@ mod tests {
                 |s| s.morph_name == "head_morph",
             ),
             (
-                "a head-morph name of exactly \"Head_Morph\" is not written (0x00748FF2 to 0x00748FF9), so the field is the                  empty one the save was made with",
+                "a head-morph name of exactly \"Head_Morph\" is not written (0x00748FF2 to 0x00748FF9), so the field is the empty one the save was made with",
                 |w, c| {
                     w.creature_mut(c).unwrap().morph_name =
                         paragon_core::animation::character::UNSAVED_MORPH_NAME.to_owned()
@@ -773,8 +782,8 @@ mod tests {
         assert_eq!(saved.equipment[0].position[0], 0.0);
     }
 
-    /// A creature with an item in `slot` of the active set (the creature's `weapon_set` `active`) and one in `stowed_slot` of
-    /// the other set; the saved equipment by item id.
+    /// A creature with an item in `slot` of the active set (the creature's `weapon_set` `active`) and one in
+    /// `stowed_slot` of the other set; the saved equipment by item id.
     fn saved_equipment(active: i32, slot: i32, stowed_slot: i32) -> (u32, u32, Vec<SavedItem>) {
         let mut world = World::default();
         let c = world.add(ObjectType::Creature, "c", "c", u32::MAX, paragon_core::math::Vec3::ZERO);
@@ -805,8 +814,8 @@ mod tests {
         assert_eq!(position_of(&equipment, stowed)[0], 9.0);
     }
 
-    /// 0x007974B3, 0x007974BF: its Position y is its own weapon set: the stowed set's item is saved with that set, not the
-    /// active one.
+    /// 0x007974B3, 0x007974BF: its Position y is its own weapon set: the stowed set's item is saved with that set, not
+    /// the active one.
     #[test]
     fn location_to_position_0x007974bf_y_is_the_items_own_weapon_set() {
         for active in [0, 1] {
@@ -840,8 +849,9 @@ mod tests {
         assert_eq!(back(stowed), (7, 0));
     }
 
-    /// A container's or backpack's list is written with each item's Position x its place in the list (`ItemLocation::SaveItemList`
-    /// 0x00761D10 at 0x00761E83), so a diff of the save against the engine's shows the same places.
+    /// A container's or backpack's list is written with each item's Position x its place in the list
+    /// (`ItemLocation::SaveItemList` 0x00761D10 at 0x00761E83), so a diff of the save against the engine's shows the
+    /// same places.
     #[test]
     fn a_backpacks_items_are_saved_at_their_index_in_the_list() {
         let mut world = World::default();
@@ -875,8 +885,8 @@ mod tests {
             .collect()
     }
 
-    /// `ItemLocation::SaveItemList` (0x00761D10): the location's items in its order, each once (the loop 0x00761D86 on),
-    /// whatever their ids' order.
+    /// `ItemLocation::SaveItemList` (0x00761D10): the location's items in its order, each once (the loop 0x00761D86
+    /// on), whatever their ids' order.
     #[test]
     fn a_lists_items_are_saved_in_the_locations_order() {
         let mut world = World::default();
@@ -895,8 +905,8 @@ mod tests {
         assert_eq!(saved, [ids[0], ids[2]]);
     }
 
-    /// The Position x is the item's place in the location (0x007612E0, then 0x007CA730 at 0x00761E83), a made item before it
-    /// counted: the item after a made one is at 2, not 1.
+    /// The Position x is the item's place in the location (0x007612E0, then 0x007CA730 at 0x00761E83), a made item
+    /// before it counted: the item after a made one is at 2, not 1.
     #[test]
     fn the_position_index_counts_the_made_items_before_it() {
         let mut world = World::default();
@@ -928,8 +938,8 @@ mod tests {
         })
     }
 
-    /// `saved` applied as a load applies it to the placeable `tag` added under `id` to a world of its own, after `before`
-    /// has set it as its template would: (world, placeable).
+    /// `saved` applied as a load applies it to the placeable `tag` added under `id` to a world of its own, after
+    /// `before` has set it as its template would: (world, placeable).
     fn loaded_placeable(
         id: u32,
         tag: &str,
@@ -1024,8 +1034,8 @@ mod tests {
         assert!(!hostile_to(0).contains(&18) && groups.iter().all(|(g, _)| *g != 4));
     }
 
-    /// A bag whose corpse has decayed keeps the corpse's appearance (+0x668, LootableCreatureAppearanceType) through a save:
-    /// what names the model it is drawn and met by once loaded.
+    /// A bag whose corpse has decayed keeps the corpse's appearance (+0x668, LootableCreatureAppearanceType) through a
+    /// save: what names the model it is drawn and met by once loaded.
     #[test]
     fn a_decayed_bag_keeps_its_corpse_appearance() {
         /// Fixture: the appearance the decayed bag keeps.
@@ -1067,8 +1077,8 @@ mod tests {
         item_of(&world, id, [0.0; 3]).expect("item")
     }
 
-    /// `CCItem::SaveToStruct` (0x00754020): the object's own record comes first (CCObject::SaveToStruct 0x00697EE0, called at
-    /// 0x0075406C), so an item's changed script variable is in its record.
+    /// `CCItem::SaveToStruct` (0x00754020): the object's own record comes first (CCObject::SaveToStruct 0x00697EE0,
+    /// called at 0x0075406C), so an item's changed script variable is in its record.
     #[test]
     fn save_to_struct_0x00754020_writes_the_objects_own_record() {
         let mut world = World::default();
@@ -1091,9 +1101,9 @@ mod tests {
         assert_eq!(saved.vars.iter().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["SET"]);
     }
 
-    /// `CCItem::SaveToStruct` (0x00754020): ItemProperties, their powers, their effect ids and their visual ids are each
-    /// written with one entry per property (all four resized to the property count, 0x0075431B to 0x0075433E), in the list's
-    /// order (the loop 0x00754360 to 0x00754436); a property with no visual writes -1.
+    /// `CCItem::SaveToStruct` (0x00754020): ItemProperties, their powers, their effect ids and their visual ids are
+    /// each written with one entry per property (all four resized to the property count, 0x0075431B to 0x0075433E), in
+    /// the list's order (the loop 0x00754360 to 0x00754436); a property with no visual writes -1.
     #[test]
     fn save_to_struct_0x00754020_writes_the_property_lists_one_entry_per_property() {
         let saved = item_written(|d| d.property_vfx.effects = vec![5]);
@@ -1103,8 +1113,8 @@ mod tests {
         assert_eq!(saved.property_vfx, [5, -1, -1]);
     }
 
-    /// `CCItem::SaveToStruct` (0x00754020): the shown on-hit property (+0x6D8) and its power (+0x6DC) are written as 16233
-    /// (0x0075445E) and 16234 (0x00754481).
+    /// `CCItem::SaveToStruct` (0x00754020): the shown on-hit property (+0x6D8) and its power (+0x6DC) are written as
+    /// 16233 (0x0075445E) and 16234 (0x00754481).
     #[test]
     fn save_to_struct_0x00754020_writes_the_shown_on_hit_visual_and_its_power() {
         let saved = item_written(|d| {
@@ -1114,8 +1124,8 @@ mod tests {
         assert_eq!((saved.current_vfx, saved.current_vfx_power), (Some(11), Some(2)));
     }
 
-    /// `CCItem::SaveToStruct` (0x00754020): the heraldry field 16237 is the byte at +0x46C (MOV CL,byte ptr [EBP+0x46C] at
-    /// 0x007545A6, SetUInt8 at 0x007545BC): a heraldry past a byte writes its low byte.
+    /// `CCItem::SaveToStruct` (0x00754020): the heraldry field 16237 is the byte at +0x46C (MOV CL,byte ptr [EBP+0x46C]
+    /// at 0x007545A6, SetUInt8 at 0x007545BC): a heraldry past a byte writes its low byte.
     #[test]
     fn save_to_struct_0x00754020_writes_the_heraldry_low_byte() {
         assert_eq!(item_written(|d| d.heraldry = 0x1_07).heraldry, Some(7));
@@ -1144,7 +1154,8 @@ mod tests {
         id
     }
 
-    /// 0x006B249F: with no struct nothing is written; Paragon's like is a creature that is not there, which gets no record.
+    /// 0x006B249F: with no struct nothing is written; Paragon's like is a creature that is not there, which gets no
+    /// record.
     #[test]
     fn save_to_struct_0x006b2470_writes_nothing_for_no_creature() {
         let world = World::default();
@@ -1165,8 +1176,8 @@ mod tests {
         );
     }
 
-    /// `CCCreature::SaveToStruct` (0x006B2470) writes each of a creature's own fields as it stands, one row a field and a
-    /// state of it (the write's address, the creature's offset).
+    /// `CCCreature::SaveToStruct` (0x006B2470) writes each of a creature's own fields as it stands, one row a field and
+    /// a state of it (the write's address, the creature's offset).
     #[test]
     fn save_to_struct_0x006b2470_writes_each_field_as_it_stands() {
         type Row = (&'static str, fn(&mut World, u32), fn(&SavedCreature) -> bool);
@@ -1303,9 +1314,9 @@ mod tests {
         assert!(member.backpack.is_empty());
     }
 
-    /// When a placeable is saved, the save shall write its trap's two checks whether or not anything gave it a trap, 0 for
-    /// one nothing gave. [`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at 0x0074D7FA and 0x0074D81D, the
-    /// SetInt32 of +0x644 at 0x0074D811 and of +0x648 at 0x0074D834]
+    /// When a placeable is saved, the save shall write its trap's two checks whether or not anything gave it a trap, 0
+    /// for one nothing gave. [`CCPlaceable::SaveToStruct` 0x0074D600: `HasField` 0x004D9F90 at 0x0074D7FA and
+    /// 0x0074D81D, the SetInt32 of +0x644 at 0x0074D811 and of +0x648 at 0x0074D834]
     #[test]
     fn a_placeable_with_no_trap_still_writes_its_traps_checks() {
         let (mut world, chest) = placeable_world("chest");

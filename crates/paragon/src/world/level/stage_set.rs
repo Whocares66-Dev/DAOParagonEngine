@@ -14,9 +14,9 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use daolib_sys::{LevelLayout, Room};
 
-/// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in Bevy's
-/// space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the stage's scene
-/// is drawn with while it is current (`CCArea::SetSceneActive` 0x0067C3B0): its layout's frame effects
+/// A level drawn as a set beside the area (the party picker's stage, gui_picker_stage.rs): the figures' lights in
+/// Bevy's space (position, reach, colour) and the layout's ambient, for the figures the set is lit by; and what the
+/// stage's scene is drawn with while it is current (`CCArea::SetSceneActive` 0x0067C3B0): its layout's frame effects
 /// (EnvAreaFrameBufEffectList, which `SetCurrentFrameEffects` 0x0067B1B0 makes the frame's) and its atmosphere's fog
 /// (colour, intensity, cap), the scene's own.
 #[cfg(feature = "gui")]
@@ -28,11 +28,11 @@ pub(crate) struct StageSet {
     pub(crate) fog: Option<(Vec3, f32, f32)>,
 }
 
-/// A level's rooms, models and lamps spawned as a child of `root`, `offset` (the game's frame) from where the level's own
-/// origin would be, for a stage that is a place of its own in the world: what `spawn_level` does for the rooms, made with
-/// this level's own look (its layout's sun, none in a room level, and its fog, as the stage's scene has them), without the
-/// area's globals (ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps alone.
-/// A one-shot system: `commands.run_system_cached_with(spawn_stage_set, (root, level, offset))`.
+/// A level's rooms, models and lamps spawned as a child of `root`, `offset` (the game's frame) from where the level's
+/// own origin would be, for a stage that is a place of its own in the world: what `spawn_level` does for the rooms,
+/// made with this level's own look (its layout's sun, none in a room level, and its fog, as the stage's scene has
+/// them), without the area's globals (ambient, sky, trees, bounds and the probes' volume), lit by this level's lamps
+/// alone. A one-shot system: `commands.run_system_cached_with(spawn_stage_set, (root, level, offset))`.
 #[cfg(feature = "gui")]
 pub(crate) fn spawn_stage_set(
     In((root, level, offset)): In<(Entity, String, Vec3)>,
@@ -65,7 +65,8 @@ pub(crate) fn spawn_stage_set(
         .and_then(|b| LevelLayout::parse(&b))
         .map_err(|e| warn!("{level}.arl: {e}"))
         .ok();
-    // The stage's scene draws with its own atmosphere, not the area played's: the set's materials are made with its look.
+    // The stage's scene draws with its own atmosphere, not the area played's: the set's materials are made with its
+    // look.
     let look = layout.as_ref().map(area_look).unwrap_or_default();
     let mut loader = Loader {
         install: &install.0,

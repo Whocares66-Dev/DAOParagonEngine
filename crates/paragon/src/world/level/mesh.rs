@@ -8,10 +8,11 @@ use bevy::prelude::*;
 use daolib_sys::Usage;
 
 impl Loader<'_> {
-    /// A figure's mesh with its second UV set made its vertices' model-space x and y, once per mesh: what the Ch1, Ch2 and
-    /// Cloth shaders read the gore map's mirroring by (`v0.xy`, the position stream's own, passed on in TEXCOORD7.yz by Char1.vsh,
-    /// Char2.vsh and Cloth1.vsh: `mov o10.yz, v0.xxyw`), where Bevy's fragment stage has the places in the world only. The
-    /// second set of a figure's mesh is the lightmap's coordinates, which no figure's material reads (`creature/gore.rs`).
+    /// A figure's mesh with its second UV set made its vertices' model-space x and y, once per mesh: what the Ch1, Ch2
+    /// and Cloth shaders read the gore map's mirroring by (`v0.xy`, the position stream's own, passed on in
+    /// TEXCOORD7.yz by Char1.vsh, Char2.vsh and Cloth1.vsh: `mov o10.yz, v0.xxyw`), where Bevy's fragment stage has the
+    /// places in the world only. The second set of a figure's mesh is the lightmap's coordinates, which no figure's
+    /// material reads (`creature/gore.rs`).
     pub(super) fn gore_coordinates(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
         if let Some(made) = self.cache.gore_coordinates.get(&mesh.id()) {
             return made.clone();
@@ -57,11 +58,11 @@ impl Loader<'_> {
     }
 
     /// A chunk drawn without a skin (a room's model, a model node with no bones used) without its joints. Bevy chooses
-    /// the skinned pipeline by the mesh's vertex layout (`is_skinned`: JOINT_INDEX and JOINT_WEIGHT) but the skinned bind
-    /// group by the entity's skin (`SkinUniforms`), so a skinned chunk drawn with no SkinnedMesh failed wgpu's validation
-    /// once it came into view (#229; four such chunks in bdc110ar_berahts_shop). Drawn so, its vertices are at their rest,
-    /// as the node's. INFERRED (#169): the game draws such a chunk at its rest too; how it draws a level model's skinned
-    /// mesh is not read.
+    /// the skinned pipeline by the mesh's vertex layout (`is_skinned`: JOINT_INDEX and JOINT_WEIGHT) but the skinned
+    /// bind group by the entity's skin (`SkinUniforms`), so a skinned chunk drawn with no SkinnedMesh failed wgpu's
+    /// validation once it came into view (#229; four such chunks in bdc110ar_berahts_shop). Drawn so, its vertices are
+    /// at their rest, as the node's. INFERRED (#169): the game draws such a chunk at its rest too; how it draws a level
+    /// model's skinned mesh is not read.
     pub(super) fn unskinned(&mut self, mesh: &Handle<Mesh>) -> Handle<Mesh> {
         if let Some(made) = self.cache.unskinned.get(&mesh.id()) {
             return made.clone();

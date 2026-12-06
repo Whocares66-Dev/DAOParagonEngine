@@ -4,9 +4,9 @@ use bevy::prelude::*;
 use daolib_sys::save::{SavedArea, SavedMusic, SavedSound, SavedTrigger};
 
 /// An area's audio carried from its earlier struct (`before`): what the script world does not hold whole, since a sound
-/// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region is a
-/// script object, and takes its states and its kind from the earlier trigger of its id). The shown area's is then laid
-/// over from the host and the area's sound objects in the script world ([`AudioNow`]).
+/// object's fields (its event, volume, cones) and the reverb and sounds regions' are the audio host's (a music region
+/// is a script object, and takes its states and its kind from the earlier trigger of its id). The shown area's is then
+/// laid over from the host and the area's sound objects in the script world ([`AudioNow`]).
 pub(crate) fn keep_audio(saved: &mut SavedArea, before: &SavedArea) {
     saved.sound_objects.clone_from(&before.sound_objects);
     saved.sounds = saved.sound_objects.len();
@@ -65,9 +65,9 @@ struct AudioTrigger {
 }
 
 /// The audio of the area shown, as the host holds it now: the sound objects with the Active flag a script left
-/// (`ActivateSoundByTag`, core's `SoundObjectState::set_active`), the reverb and sounds regions' presets and sounds, the
-/// music regions' states (`SetMusicVolumeStateByTag`). What the writers 0x007C2970, 0x0079A450, 0x0079A600 (its sound list
-/// 0x00799B90) and 0x00799FA0 write of them.
+/// (`ActivateSoundByTag`, core's `SoundObjectState::set_active`), the reverb and sounds regions' presets and sounds,
+/// the music regions' states (`SetMusicVolumeStateByTag`). What the writers 0x007C2970, 0x0079A450, 0x0079A600 (its
+/// sound list 0x00799B90) and 0x00799FA0 write of them.
 pub(crate) struct AudioNow {
     tag: String,
     /// The area was made without a save's struct, so a trigger the save lacks is the file's own and may be added.
@@ -79,9 +79,9 @@ pub(crate) struct AudioNow {
     triggers: Vec<AudioTrigger>,
 }
 
-/// The area's own sound objects as the save writes them (0x007C2970), each over its object in the script world (`objects`,
-/// the area's load's, in the list's order), which is what the scripts' sound commands change: its id and its Active flag
-/// (core's `Sound::active`). One with no such object is written as the list holds it.
+/// The area's own sound objects as the save writes them (0x007C2970), each over its object in the script world
+/// (`objects`, the area's load's, in the list's order), which is what the scripts' sound commands change: its id and
+/// its Active flag (core's `Sound::active`). One with no such object is written as the list holds it.
 fn own_sounds_of(
     script: Option<&paragon_core::world::World>,
     list: &[daolib_sys::AreaSound],
@@ -102,8 +102,8 @@ fn own_sounds_of(
 }
 
 impl AudioNow {
-    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states) and its
-    /// own sound objects as the script world holds them (`objects`, `KeptArea::sounds`).
+    /// An area's audio, with what the ambience and the music host hold of it (`music`, the music regions' states) and
+    /// its own sound objects as the script world holds them (`objects`, `KeptArea::sounds`).
     fn of_area(
         world: &bevy::ecs::world::World,
         shown: &crate::world::area::Area,
@@ -178,8 +178,8 @@ impl AudioNow {
         }
     }
 
-    /// The audio of the area shown, if one is: what the area's writer (`CCArea::WriteToSave` 0x00683C80) asks of each sound
-    /// object and audio region through its slot 21.
+    /// The audio of the area shown, if one is: what the area's writer (`CCArea::WriteToSave` 0x00683C80) asks of each
+    /// sound object and audio region through its slot 21.
     pub(crate) fn of(world: &bevy::ecs::world::World) -> Option<Self> {
         let shown = world.get_resource::<crate::world::level::AreaToShow>()?.0.as_ref()?;
         let music = world
@@ -277,9 +277,10 @@ mod tests {
         saved
     }
 
-    /// The audio host's state reaches a saved area and comes back on the area made from the save: a region's preset, its
-    /// sounds and a music region's states (the loads 0x0079A9D0, 0x0079AB40, 0x0079AAA0), and an area's sound objects
-    /// replace the file's when the save holds them (0x007C2BE0). A save of Paragon's from before them reads as it did.
+    /// The audio host's state reaches a saved area and comes back on the area made from the save: a region's preset,
+    /// its sounds and a music region's states (the loads 0x0079A9D0, 0x0079AB40, 0x0079AAA0), and an area's sound
+    /// objects replace the file's when the save holds them (0x007C2BE0). A save of Paragon's from before them reads as
+    /// it did.
     #[test]
     fn the_audio_regions_come_back_from_a_saved_area() {
         // The script world holds the music region as a trigger, with an id.
@@ -316,10 +317,10 @@ mod tests {
         assert!(!again.sounds[0].active, "the object a script switched off stays off");
     }
 
-    /// The area's own sound object is written as its object in the script world stands: the writer 0x007C2970 writes the
-    /// object's Active as a script's `ActivateSoundByTag` left it (`CCArea::ActivateSoundByTag` 0x0067C230 over the area's
-    /// list) and its id, the one it was read with (`CCArea::ReadSoundList` 0x0067DA40), for the area shown and for one the
-    /// list keeps in memory alike; the fields the save also holds are the audio host's.
+    /// The area's own sound object is written as its object in the script world stands: the writer 0x007C2970 writes
+    /// the object's Active as a script's `ActivateSoundByTag` left it (`CCArea::ActivateSoundByTag` 0x0067C230 over the
+    /// area's list) and its id, the one it was read with (`CCArea::ReadSoundList` 0x0067DA40), for the area shown and
+    /// for one the list keeps in memory alike; the fields the save also holds are the audio host's.
     #[test]
     fn an_areas_sound_object_is_saved_as_its_object_in_the_script_world_stands() {
         const READ_ID: u32 = 0x7F00_0020;
@@ -388,9 +389,9 @@ mod tests {
             .expect("the sounds region is saved")
     }
 
-    /// `CCTriggerAudioVolume::WriteSoundListToSave` (0x00799B90) resizes the 16111 list to the region's sound count (+0x53C,
-    /// 0x00799BB0) and fills entry i with the region's i-th sound object (+0x538, 0x00799BEE; the entry by the same index,
-    /// 0x00799BD0): one entry for each sound, in the region's order.
+    /// `CCTriggerAudioVolume::WriteSoundListToSave` (0x00799B90) resizes the 16111 list to the region's sound count
+    /// (+0x53C, 0x00799BB0) and fills entry i with the region's i-th sound object (+0x538, 0x00799BEE; the entry by the
+    /// same index, 0x00799BD0): one entry for each sound, in the region's order.
     #[test]
     fn a_sounds_regions_list_holds_each_of_its_sounds_in_its_order() {
         let sound = |tag: &str| daolib_sys::AreaSound {
@@ -403,8 +404,9 @@ mod tests {
         assert_eq!(tags, ["first", "second", "third"]);
     }
 
-    /// Each entry is the sound object as its own writer writes it (slot +0x54 on the object `GetSoundObjectById` returns,
-    /// 0x00799C15, `CCSoundObject`'s 0x007C2970): every field it holds, its Active flag as it was left among them.
+    /// Each entry is the sound object as its own writer writes it (slot +0x54 on the object `GetSoundObjectById`
+    /// returns, 0x00799C15, `CCSoundObject`'s 0x007C2970): every field it holds, its Active flag as it was left among
+    /// them.
     #[test]
     fn each_entry_is_its_sound_object_written_whole() {
         let s = daolib_sys::AreaSound {
@@ -450,8 +452,8 @@ mod tests {
         );
     }
 
-    /// `audio_area` with its sounds region made a reverb region (kind 3, `CCTriggerAudioReverb`) of preset `reverb`, and the
-    /// area's structs as the audio host lays itself over `saved`.
+    /// `audio_area` with its sounds region made a reverb region (kind 3, `CCTriggerAudioReverb`) of preset `reverb`,
+    /// and the area's structs as the audio host lays itself over `saved`.
     fn saved_reverb_region(reverb: &str, saved: Vec<SavedTrigger>) -> Vec<SavedTrigger> {
         let mut area = audio_area();
         let t = &mut area.triggers[0];
@@ -469,9 +471,10 @@ mod tests {
         laid_over(area, saved).triggers
     }
 
-    /// `CCTriggerAudioReverb::SaveToStruct` (0x0079A450) writes the plain trigger's struct first (`CCTrigger::SaveToStruct`
-    /// 0x00799E10, 0x0079A459) and then the preset (16108, 0x0079A46C): a reverb region the audio host alone holds is saved
-    /// with a trigger's fields, its tag, place, orientation, Active flag and points, and its preset.
+    /// `CCTriggerAudioReverb::SaveToStruct` (0x0079A450) writes the plain trigger's struct first
+    /// (`CCTrigger::SaveToStruct` 0x00799E10, 0x0079A459) and then the preset (16108, 0x0079A46C): a reverb region the
+    /// audio host alone holds is saved with a trigger's fields, its tag, place, orientation, Active flag and points,
+    /// and its preset.
     #[test]
     fn a_reverb_region_saves_a_triggers_fields_and_its_preset() {
         let triggers = saved_reverb_region("cave", Vec::new());
@@ -512,8 +515,8 @@ mod tests {
         assert_eq!(t.reverb.as_deref(), Some("hall"));
     }
 
-    /// A sounds region's writer (`CCTriggerAudioVolume::SaveToStruct` 0x0079A600) calls the reverb region's first, so its
-    /// struct carries the preset (16108) as well as its sound list (16111).
+    /// A sounds region's writer (`CCTriggerAudioVolume::SaveToStruct` 0x0079A600) calls the reverb region's first, so
+    /// its struct carries the preset (16108) as well as its sound list (16111).
     #[test]
     fn a_sounds_region_carries_its_reverb_preset() {
         let region = saved_sounds_region(vec![daolib_sys::AreaSound {
@@ -524,9 +527,9 @@ mod tests {
         assert_eq!(region.sounds.len(), 1);
     }
 
-    /// `CCTriggerAudioVolume::SaveToStruct` (0x0079A600) writes the reverb region's struct first (0x0079A450 at 0x0079A609):
-    /// a sounds region the audio host alone holds is saved with a trigger's fields, its tag, place, orientation and Active
-    /// flag, and its preset (16108).
+    /// `CCTriggerAudioVolume::SaveToStruct` (0x0079A600) writes the reverb region's struct first (0x0079A450 at
+    /// 0x0079A609): a sounds region the audio host alone holds is saved with a trigger's fields, its tag, place,
+    /// orientation and Active flag, and its preset (16108).
     #[test]
     fn a_sounds_region_saves_a_triggers_fields_and_its_preset() {
         let region = saved_sounds_region(Vec::new());
@@ -538,9 +541,9 @@ mod tests {
         assert_eq!(region.reverb.as_deref(), Some("cave"));
     }
 
-    /// The preset and then the sound list (0x00799B90 at 0x0079A611) are written into the one struct (blockRef, EDI, passed
-    /// to both): a sounds region the script world saved keeps its trigger fields, and the same struct gains the preset and
-    /// the sounds, with no second struct made for it.
+    /// The preset and then the sound list (0x00799B90 at 0x0079A611) are written into the one struct (blockRef, EDI,
+    /// passed to both): a sounds region the script world saved keeps its trigger fields, and the same struct gains the
+    /// preset and the sounds, with no second struct made for it.
     #[test]
     fn a_sounds_regions_trigger_fields_preset_and_sounds_share_one_struct() {
         let mut area = audio_area();

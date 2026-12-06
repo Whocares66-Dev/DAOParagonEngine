@@ -102,8 +102,9 @@ pub fn draw_figures(
         d.animate_creature(entity, &placed, &built);
         info!("cutscene figure {}: {} meshes", figure.template, built.drawn);
     }
-    // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds, where it
-    // stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release leave it.
+    // A creature a cut's actor dressed otherwise (`redraw_worn`), its figure drawn again on the entity the cut holds,
+    // where it stands. Its walker and pause are made anew: it is frozen with no commands, as the bind and the release
+    // leave it.
     for (entity, redress, at, object) in &redressed {
         let Some(o) = rules.as_ref().and_then(|r| r.drawn(object)) else {
             continue;
@@ -126,7 +127,8 @@ pub fn draw_figures(
             reactions: Default::default(),
             saved: None,
         };
-        // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its drawn state.
+        // What it is doing goes through its new figure (as the hero's does, `refigure`): its commands, its walk, its
+        // drawn state.
         let kept = doing.get_mut(entity).ok().map(|(mut p, mut w)| {
             (
                 std::mem::replace(
@@ -144,8 +146,8 @@ pub fn draw_figures(
                 .queue(move |world: &mut World| keep_through_redress(world, entity, performer, walker));
         }
     }
-    // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It has no
-    // look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
+    // The character creation stage's paperdoll: the hero's looks as the scripts have them, standing in its pause. It
+    // has no look-at (the paperdoll's own update never runs one, lib-agent-2's reading of 0x007B4BB0).
     for (entity, mut paper) in &mut paperdolls {
         if paper.drawn {
             continue;
@@ -185,13 +187,13 @@ pub fn draw_figures(
     }
 }
 
-/// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by `draw_figures`
-/// from the looks it is given, a creature of its own and not the hero's model.
+/// The figure of character creation's paperdoll (GUIPaperdoll's `PaperCreature`, tag "paperdoll"): drawn by
+/// `draw_figures` from the looks it is given, a creature of its own and not the hero's model.
 #[derive(Component, Clone)]
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]
 pub struct Paperdoll {
-    /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game shows
-    /// a human man in the first page).
+    /// The hero's looks; none before a race is chosen, when the figure is the default player's template (as the game
+    /// shows a human man in the first page).
     pub look: Option<daolib_sys::Look>,
     /// Its appearance and gender (the template's, for no look).
     pub appearance: i32,
@@ -213,9 +215,10 @@ pub struct Sitter {
     /// The portrait probe's reflection cube, its only probe (whose irradiance is zero).
     pub cube: String,
     pub drawn: bool,
-    /// Whether its owner plays clips on it and runs its look-at (`GameModePartyPicker::CreateStageClone` 0x007662A0: the
-    /// clone's animation base and its look-at, enabled): its bones are clip targets of a player on its own entity, which
-    /// is given its [`ClipTree`], and its figure its look-at (`LookAt::enabled_by_owner`). The portrait's sitter has neither.
+    /// Whether its owner plays clips on it and runs its look-at (`GameModePartyPicker::CreateStageClone` 0x007662A0:
+    /// the clone's animation base and its look-at, enabled): its bones are clip targets of a player on its own entity,
+    /// which is given its [`ClipTree`], and its figure its look-at (`LookAt::enabled_by_owner`). The portrait's sitter
+    /// has neither.
     pub posed: bool,
 }
 

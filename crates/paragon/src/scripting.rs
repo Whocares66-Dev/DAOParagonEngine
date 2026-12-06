@@ -54,14 +54,14 @@ use performer::{
 };
 use std::sync::Arc;
 
-/// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads `default_player`,
-/// or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose `CCCreature::Load` reads
-/// the whole template), as a new game's hero has them, creation's reset makes them again and an import lays them under the
-/// saved hero. False where the template cannot be read.
+/// The hero's template's script, variables, sound set and looks (`CCPlayer::CreateHero` 0x0069D910 loads
+/// `default_player`, or the resref of the record it is given, through `LoadCreatureFromTemplate` 0x0069D790, whose
+/// `CCCreature::Load` reads the whole template), as a new game's hero has them, creation's reset makes them again and
+/// an import lays them under the saved hero. False where the template cannot be read.
 ///
-/// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its template's
-/// appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276: with none, it was
-/// drawn as a bare model with no performer, and its commands never began).
+/// A world with no creation and no save (a level or an area started directly) keeps the hero this makes: with its
+/// template's appearance it is drawn as itself, with its trees and the pause its commands are carried out from (#276:
+/// with none, it was drawn as a bare model with no performer, and its commands never began).
 pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero: u32, template: &str) -> bool {
     let Some(t) = paragon_data::templates::template_script(install, &format!("{template}.utc")) else {
         return false;
@@ -74,9 +74,9 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
     let Some(_) = world.get(hero) else {
         return false;
     };
-    // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of `CCCreature::ReadFields`
-    // 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name (default_player's LocName), which character
-    // creation's SetName and a save's name replace.
+    // CCObject's part of the template's read (`CCObject::ReadFields` 0x0069AAD0, the first call of
+    // `CCCreature::ReadFields` 0x006C06F0): GroupId, TeamId, Plot, Immortal, IsDestroyable and the name
+    // (default_player's LocName), which character creation's SetName and a save's name replace.
     paragon_data::fields::with_template_fields(install, &format!("{template}.utc"), &mut |s| {
         paragon_core::world::state::object::saved::read_fields(world, hero, s)
     });
@@ -95,8 +95,8 @@ pub fn hero_template_script(world: &mut World, install: &daolib_sys::Index, hero
 }
 
 /// A creature template's looks laid over a creature, as `CCCreature::Load` reads them from the template that
-/// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its race. A
-/// save's record laid over after replaces them; creation's choices change them through the scripts.
+/// `CCPlayer::LoadCreatureFromTemplate` (0x0069D790) opens: its `Appearance Data`'s appearance and gender, and its
+/// race. A save's record laid over after replaces them; creation's choices change them through the scripts.
 pub fn lay_template_looks(world: &mut World, install: &daolib_sys::Index, creature: u32, template: &str) {
     let Ok(bytes) = install.read(&format!("{template}.utc")) else {
         return;
@@ -140,19 +140,19 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
         .and_then(|b| paragon_formats::campaign::Campaign::parse(&b).map_err(|e| e.to_string()));
     match campaign {
         Ok(campaign) => {
-            // The module's name (module +0x230, `CCModule::ForScript_GetName`): the constructor's argument (CCModule 0x00604410
-            // assigns it at 0x006046DA), the load request's module name (its one caller, 0x006C7AB6), which the start menu's
-            // New Game gives as `LoadModule single player` (GuiFSCommand::LoadModule compares it with u"single player",
-            // 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]: character creation's
-            // backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `== "single player"`). The
-            // list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
+            // The module's name (module +0x230, `CCModule::ForScript_GetName`): the constructor's argument (CCModule
+            // 0x00604410 assigns it at 0x006046DA), the load request's module name (its one caller, 0x006C7AB6), which
+            // the start menu's New Game gives as `LoadModule single player` (GuiFSCommand::LoadModule compares it with
+            // u"single player", 0x0051B97D). That the request carries LoadModule's argument unchanged is inferred [I]:
+            // character creation's backgrounds box, which vanilla shows, needs this name with its case (CharGen.as: `==
+            // "single player"`). The list scripts' runner compares it without case (0x006FBC58 → 0x004C0350).
             world.module_lists_mut().module_name = SINGLE_PLAYER_MODULE.into();
             let module = world.module();
             if let Some(m) = world.script_state_mut(module) {
                 m.script = campaign.script.clone();
             }
-            // The module's variables (`LoadCampaignCif` 0x00604E30): the enabled add-ins' files that extend the campaign,
-            // then its own.
+            // The module's variables (`LoadCampaignCif` 0x00604E30): the enabled add-ins' files that extend the
+            // campaign, then its own.
             let records = paragon_data::add_ins::records(install, game, |_| None).unwrap_or_default();
             let add_ins = paragon_data::campaign::add_in_variables(install, &records, SINGLE_PLAYER_MODULE);
             paragon_core::world::campaign::declare_module_variables(
@@ -165,9 +165,10 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
             // pre04al_kings_camp_night: the night camp and charge_betrayal_ostagar).
             let lists = campaign.areas.len();
             world.set_packages(campaign.packages.clone());
-            // Each list's entries as `CSAreaList::ReadAreas` (0x006FBFF0) reads them from its file, in the file's order, which
-            // the list's load builds its areas in, each with the Area_ID `CSAreaList::LoadAreas` (0x006FABB0) makes the area
-            // under; an entry is named by the tag the tree gives its area. A list with no file keeps the tree's areas of it.
+            // Each list's entries as `CSAreaList::ReadAreas` (0x006FBFF0) reads them from its file, in the file's
+            // order, which the list's load builds its areas in, each with the Area_ID `CSAreaList::LoadAreas`
+            // (0x006FABB0) makes the area under; an entry is named by the tag the tree gives its area. A list with no
+            // file keeps the tree's areas of it.
             let tag_of = |resref: &str| {
                 campaign
                     .areas
@@ -204,8 +205,9 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
                     .into_iter()
                     .filter(|(name, _)| !name.is_empty())
             }));
-            // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the first things
-            // sp_module_start does); they are made in the same order each time, so their ids are the same in a saved game.
+            // The world's maps and their pins, objects of the module from the start (SetWorldMapPrimary is among the
+            // first things sp_module_start does); they are made in the same order each time, so their ids are the same
+            // in a saved game.
             match paragon_data::world_maps::read_world_maps(install) {
                 Ok(files) => {
                     for (name, why) in &files.unreadable {
@@ -233,8 +235,8 @@ pub fn world_of_campaign(game: &std::path::Path, install: &daolib_sys::Index) ->
     world
 }
 
-/// An area list's file's Area_List (`<list>.lst`, GFF V3.2: the `CResLST` a `CSAreaList` is, 0x006FA260), its elements in
-/// order, each its Area_Name and its Area_ID where it has them (`CSAreaList::ReadAreas` 0x006FBFF0 reads the two at
+/// An area list's file's Area_List (`<list>.lst`, GFF V3.2: the `CResLST` a `CSAreaList` is, 0x006FA260), its elements
+/// in order, each its Area_Name and its Area_ID where it has them (`CSAreaList::ReadAreas` 0x006FBFF0 reads the two at
 /// 0x006FC130 and 0x006FC0F8; `transition::read_areas` makes the entries). None for a list with no file.
 fn area_list_elements(install: &daolib_sys::Index, list: &str) -> Option<Vec<(Option<String>, Option<u32>)>> {
     let bytes = install.read(&format!("{list}.lst")).ok()?;
@@ -258,15 +260,15 @@ fn area_list_elements(install: &daolib_sys::Index, list: &str) -> Option<Vec<(Op
 /// The single player campaign's module name: the one module Paragon's module load makes ([`world_of_campaign`]).
 pub const SINGLE_PLAYER_MODULE: &str = "single player";
 
-/// The single player campaign's file, `modules/single player/singleplayer.cif` (the module's own `.cif`, its name with the
-/// space taken out).
+/// The single player campaign's file, `modules/single player/singleplayer.cif` (the module's own `.cif`, its name with
+/// the space taken out).
 fn single_player_cif(game: &std::path::Path) -> std::path::PathBuf {
     let folder = game.join("modules").join(SINGLE_PLAYER_MODULE);
     folder.join("singleplayer.cif")
 }
 
-/// Whether `LoadModule` (0x005D95C0) opens a file for `module`, a save's campaign (the jumps to its missing module box at
-/// 0x005D9A5F and 0x005D9A69 not taken): the module's file, found by `Resources::BuildModulePath` (replaced by the
+/// Whether `LoadModule` (0x005D95C0) opens a file for `module`, a save's campaign (the jumps to its missing module box
+/// at 0x005D9A5F and 0x005D9A69 not taken): the module's file, found by `Resources::BuildModulePath` (replaced by the
 /// install's index, as the ledger notes). Paragon's module load is the single player campaign's alone
 /// ([`world_of_campaign`]), so that campaign's file is the one a module can open, and another module, an add-in's
 /// campaign, has none. The name is compared without case, as a file's name is found on Windows.
@@ -277,15 +279,15 @@ pub fn module_file_opens(game: &std::path::Path, module: &str) -> bool {
 /// The Achievements table (m2da_base 268): `ID` is the row, `AchievementID` the name the profile keeps.
 const TABLE_ACHIEVEMENTS: i32 = 268;
 
-/// The achievements unlocked at the start, from the player's profile (`Settings\Profile.dap`, core's profile::Read, DAOLib #310
-/// and dev/SAVES.md "Achievements and the profile"), the one place the sets are filled from it: the names, which
-/// `HasAchievement` (gui.rs) and the by-name commands answer from, and the ids of the Achievements table whose
-/// `AchievementID` is among them, which `GetHasAchievementByID` (603, 0x00651CF0: a byte of the profile's record, false for
-/// anything it lacks) answers from. No profile leaves both empty, as the engine's is. The original's profile is only read;
-/// what is unlocked in play is written to Paragon's own (`save::profile`, the engine's `LoadOrCreateProfile` 0x0048A030 at
-/// a save's last step and the end), and that file, when there is one, is what the world starts from: it holds what the
-/// original gave and what play added since. Which account the engine asks for (`LoadProfile` 0x00481D30) was not read
-/// [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
+/// The achievements unlocked at the start, from the player's profile (`Settings\Profile.dap`, core's profile::Read,
+/// DAOLib #310 and dev/SAVES.md "Achievements and the profile"), the one place the sets are filled from it: the names,
+/// which `HasAchievement` (gui.rs) and the by-name commands answer from, and the ids of the Achievements table whose
+/// `AchievementID` is among them, which `GetHasAchievementByID` (603, 0x00651CF0: a byte of the profile's record, false
+/// for anything it lacks) answers from. No profile leaves both empty, as the engine's is. The original's profile is
+/// only read; what is unlocked in play is written to Paragon's own (`save::profile`, the engine's `LoadOrCreateProfile`
+/// 0x0048A030 at a save's last step and the end), and that file, when there is one, is what the world starts from: it
+/// holds what the original gave and what play added since. Which account the engine asks for (`LoadProfile` 0x00481D30)
+/// was not read [I]: the one `lastUsed` names, else the first, as 0x00480440 falls back.
 fn seed_achievements(world: &mut World, install: &daolib_sys::Index) {
     let own = crate::save::profile::profile_file();
     if let Some(profile) = crate::save::profile::OwnProfile::read(&own) {
@@ -331,12 +333,13 @@ fn log_notes(world: &mut bevy::ecs::world::World) {
     }
 }
 
-/// The client options the scripts read, ordered to the rules (core's `HostOrders`, made the world's at the frame's head): the
-/// graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0), AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties (+0xF8) and
-/// PlotAssist (+0xA8) of `ClientOptions` (0x00C32938), each read by its getter at the call, so as the Options screen has them
-/// now and not as an OK last kept them (core's `Options::script_read`): given each frame from the interface's options, which
-/// hold the screen's changes (a new world after a load has its own start values until the next head); before those are
-/// loaded, the player's DragonAge.ini with Paragon's kept changes over it (options.rs), read once.
+/// The client options the scripts read, ordered to the rules (core's `HostOrders`, made the world's at the frame's
+/// head): the graphics detail (`GetGraphicsDetailLevel`, 0x00654CE0), AutoPauseCombat (+0xB8), ShowSpecialMoveFloaties
+/// (+0xF8) and PlotAssist (+0xA8) of `ClientOptions` (0x00C32938), each read by its getter at the call, so as the
+/// Options screen has them now and not as an OK last kept them (core's `Options::script_read`): given each frame from
+/// the interface's options, which hold the screen's changes (a new world after a load has its own start values until
+/// the next head); before those are loaded, the player's DragonAge.ini with Paragon's kept changes over it
+/// (options.rs), read once.
 #[cfg(feature = "gui")]
 fn client_options(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
@@ -474,8 +477,8 @@ pub(crate) fn run_now_in(
     caller: u32,
 ) -> Result<Option<i32>, String> {
     use paragon_core::scripting::events::Scripts as _;
-    // `RunScript` (0x00A31E70) hands the name to `LoadScript` as it is (the call at 0x00A31EE7, which adds ".ncs" itself), so a
-    // name given with its extension finds no script and the run answers 0.
+    // `RunScript` (0x00A31E70) hands the name to `LoadScript` as it is (the call at 0x00A31EE7, which adds ".ncs"
+    // itself), so a name given with its extension finds no script and the run answers 0.
     let mut scripts = InstallScripts {
         install,
         cache: &cache.0,
@@ -520,10 +523,10 @@ pub fn event_now(
     event_now_with(world, install, cache, talks, target, event, None)
 }
 
-/// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of the
-/// object's own where the event has one: `RunEventScript` 0x00698960, DAOLib dev/script_commands/events.md; no row of
-/// engineevents.gda names a script for the numbers the scripts' own events have). Over a bare world, as the aim's target event
-/// is run through the seam (scripting/rules.rs).
+/// [`event_now`] for an event with its own script (the wstring at the event's +0x2C, which the engine runs in place of
+/// the object's own where the event has one: `RunEventScript` 0x00698960, DAOLib dev/script_commands/events.md; no row
+/// of engineevents.gda names a script for the numbers the scripts' own events have). Over a bare world, as the aim's
+/// target event is run through the seam (scripting/rules.rs).
 pub fn event_now_with(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -557,9 +560,10 @@ pub fn event_now_with(
     Ok(log)
 }
 
-/// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal check run
-/// at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE event delivered,
-/// before this returns. What the scripts print is logged. The remote control's orders are its only caller.
+/// The player's order to use an ability queued as `QueuePlayerCommand` does (0x0073D060), with QueueCommand's modal
+/// check run at once inside it (0x0073CEF3): a mode of the ability's condition group is switched off, its DEACTIVATE
+/// event delivered, before this returns. What the scripts print is logged. The remote control's orders are its only
+/// caller.
 #[cfg(feature = "remote")]
 pub(crate) fn queue_player_order(
     world: &mut World,
@@ -609,19 +613,20 @@ pub(crate) fn with_world_functions<T>(
     answer
 }
 
-/// The creatures' own clock, in seconds: the world's (`WorldClock::now`), which stands while the world is held (a script's cutscene).
-/// A command's sub-actions advance by the creature's Update dt, its `ObjectTimer` (+0x2B8) refreshed once per Update
-/// (0x006FA1D0 at 0x006BE58D): the world-clock milliseconds since that creature's last Update (DAOLib dev/TURN_BASED.md, "How
-/// often a creature's command runs"). In a cut the world timer holds and no creature is updated (0x005D5540(1); the AIMaster
-/// pass 0x0064B010 not run: dev/CUTSCENES.md, "What 0x005D5540 does and what a cut holds"), so a command's waits, its clip
-/// ends, the approach's timeout and the stall counter stand, and go on after the cut from where they stood. Every Performer
-/// timer is on this one clock; the animation players play on the frame's.
+/// The creatures' own clock, in seconds: the world's (`WorldClock::now`), which stands while the world is held (a
+/// script's cutscene). A command's sub-actions advance by the creature's Update dt, its `ObjectTimer` (+0x2B8)
+/// refreshed once per Update (0x006FA1D0 at 0x006BE58D): the world-clock milliseconds since that creature's last Update
+/// (DAOLib dev/TURN_BASED.md, "How often a creature's command runs"). In a cut the world timer holds and no creature is
+/// updated (0x005D5540(1); the AIMaster pass 0x0064B010 not run: dev/CUTSCENES.md, "What 0x005D5540 does and what a cut
+/// holds"), so a command's waits, its clip ends, the approach's timeout and the stall counter stand, and go on after
+/// the cut from where they stood. Every Performer timer is on this one clock; the animation players play on the
+/// frame's.
 pub(crate) fn creature_clock(world: &World) -> f32 {
     world.clock().now as f32
 }
 
-/// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set, as a
-/// system with an input or an output is no set of its own.
+/// [`show_active`] with the reading of the rules it is piped from (`active_wanted`): a piped system is named by a set,
+/// as a system with an input or an output is no set of its own.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ShowActiveSet;
 
@@ -650,8 +655,8 @@ impl Plugin for ScriptPlugin {
             .add_message::<PlayRow>()
             .add_message::<performer::play_rows::PlayRowNow>()
             .add_message::<performer::play_rows::ReplayRow>()
-            // The rows the rules tell the bodies to play at once, which `play_rows` reads with the app's own, the appear
-            // clips and what a sync effect's removal left the body to do.
+            // The rows the rules tell the bodies to play at once, which `play_rows` reads with the app's own, the
+            // appear clips and what a sync effect's removal left the body to do.
             .add_message::<paragon_core::animation::play::PausePlay>()
             .add_message::<paragon_core::animation::play::IdlePlay>()
             .add_message::<paragon_core::game::effects::suspend::EffectAnimationReplay>()
@@ -667,7 +672,8 @@ impl Plugin for ScriptPlugin {
             // (`teleport_drawings`).
             .add_message::<paragon_core::world::state::movement_controller::Placed>()
             .add_message::<crate::render::vfx::PlaceTeleport>()
-            // A statue's change, a script's additive animation and a release from a scene, each read where it was taken.
+            // A statue's change, a script's additive animation and a release from a scene, each read where it was
+            // taken.
             .add_message::<paragon_core::world::creature::setters::StatueChange>()
             .add_message::<paragon_core::animation::play::AdditivePlay>()
             .add_message::<paragon_core::conversation::scene_objects::ReleasePlay>()
@@ -722,7 +728,8 @@ impl Plugin for ScriptPlugin {
                     freeze_statues.after(play_rows),
                 ),
             )
-            // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the physics let go.
+            // What the script world asked of the host: the modes' blend trees, a simulated death's hooks and the
+            // physics let go.
             .add_systems(
                 Update,
                 (
@@ -734,19 +741,19 @@ impl Plugin for ScriptPlugin {
                 Update,
                 (controller_off, clear_paths, hard_stops, setup_movement_paths).after(die),
             )
-            // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30
-            // at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the state turns would
-            // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's approach, #375).
-            // A creature's turn: the twitch at its place (the ambient branch's or the statue block's), the host's part of
-            // the statue block (the party's update, movement/follow.rs), and its command step, each acting on the creature
-            // whose turn it is. Its combat trees switch before its step begins (`SetCombatState`'s enter calls
-            // `SetCombatTrees` 0x006A7F30 at once, 0x006ABA40): a move that begins in the frame the state turns would
-            // otherwise start under the exploring trees, with a start clip that sets the speed at once (a hurlock's
-            // approach, #375).
-            // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade` before
-            // its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; and last the projectiles' flight
-            // (`CProjectileManager::Update` 0x00679D20). The blocked tick, the head of slot 0x160's `UpdateMovement`
-            // (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
+            // The combat trees switch where the combat state changes (`SetCombatState`'s enter calls `SetCombatTrees`
+            // 0x006A7F30 at once, 0x006ABA40), before this frame's commands begin: a move that begins in the frame the
+            // state turns would otherwise start under the exploring trees, with a start clip that sets the speed at
+            // once (a hurlock's approach, #375). A creature's turn: the twitch at its place (the ambient branch's or
+            // the statue block's), the host's part of the statue block (the party's update, movement/follow.rs), and
+            // its command step, each acting on the creature whose turn it is. Its combat trees switch before its step
+            // begins (`SetCombatState`'s enter calls `SetCombatTrees` 0x006A7F30 at once, 0x006ABA40): a move that
+            // begins in the frame the state turns would otherwise start under the exploring trees, with a start clip
+            // that sets the speed at once (a hurlock's approach, #375).
+            // The client pass's parts the app holds (`ClientAIMaster::Update` 0x0064A2D0): each object's `UpdateFade`
+            // before its slot 0x160 (0x0064A44C), so the list the gate reads is this frame's; and last the projectiles'
+            // flight (`CProjectileManager::Update` 0x00679D20). The blocked tick, the head of slot 0x160's
+            // `UpdateMovement` (`carry_out_frame`), is the walk plugin's, chained before the walk (movement/walk.rs).
             .add_systems(
                 world_pass::ClientPass,
                 scene_fades.before(crate::creature::update_gate::UpdateGateSet),
@@ -778,8 +785,8 @@ impl Plugin for ScriptPlugin {
                     active_wanted.pipe(show_active).in_set(ShowActiveSet),
                     // The pause's speed is drawn as the pause becomes the main clip (0x0069B478), the animation's.
                     // A draw's or a sheathing's clip events are handed out at the head of the client pass
-                    // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before any
-                    // creature's update of the frame.
+                    // (`CCObject::DispatchAnimationEvents` 0x0069A600 to `OnEquipAnimationEvent` 0x006AAC00), before
+                    // any creature's update of the frame.
                     move_weapons.before(world_pass::world_frame),
                     // The requests the pass queued are run in its frame (`CCObject::UpdateMovement` 0x00697C90).
                     animation_requests
@@ -795,9 +802,9 @@ impl Plugin for ScriptPlugin {
                         .before(crate::frame::ModeUpdateSet),
                     trace_clips.run_if(|| std::env::var_os("PARAGON_ANIM_TRACE").is_some()),
                     corpse_fades.pipe(fade_corpses),
-                    // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are read
-                    // first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060) after the
-                    // camera's update.
+                    // FrameUpdate's tail (0x005D7560), after the mode's update, whose clip events (the game speed) are
+                    // read first: the scale of the frame, before `FrameStep`; and `LodManager::Update` (0x00619060)
+                    // after the camera's update.
                     game_time_scale
                         .after(crate::frame::ModeUpdateSet)
                         .before(crate::frame::FrameStepSet),
@@ -809,8 +816,8 @@ impl Plugin for ScriptPlugin {
                     tutorial_option,
                 ),
             )
-            // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a load's
-            // routine makes the next area's.
+            // A destroyed object's drawing goes at the end of the frame of its destroy, before a transition's or a
+            // load's routine makes the next area's.
             .add_systems(
                 Last,
                 objects::despawn_gone.before(crate::world::transition::update_loading_mode),
@@ -822,8 +829,8 @@ impl Plugin for ScriptPlugin {
                     .in_set(crate::frame::FrameStepSet)
                     .after(crate::frame::frame_step),
             )
-            // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip set
-            // weighs its clips.
+            // The overlay's weight stepped with the animation's update (`UpdateWeights` 0x00814340), before the clip
+            // set weighs its clips.
             .add_systems(
                 PostUpdate,
                 body_overlay::step_weight.before(crate::creature::clipset::advance),
@@ -832,10 +839,11 @@ impl Plugin for ScriptPlugin {
 }
 
 /// The game's time scale (`CClientExoApp::FrameUpdate` 0x005D7560): its fade advances by the frame clock's step as
-/// `FrameUpdate` reads it (0x005D759B, before `FrameStep` updates the clock), none while the world timer's own step is 0 (the
-/// test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540, which the game's pause and a cutscene's
-/// hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the animation manager takes
-/// the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from 1.0 (core's `time_scale`).
+/// `FrameUpdate` reads it (0x005D759B, before `FrameStep` updates the clock), none while the world timer's own step is
+/// 0 (the test after `UpdateSound`: the timer frozen by `SetWorldClocksStopped` 0x005D5540, which the game's pause and
+/// a cutscene's hold both reach), and a value of 0 or more is the game clock's speed (the world timer's +0x54; the
+/// animation manager takes the value as its scale, [`step_animation`]). Only a deathblow's slow motion moves it from
+/// 1.0 (core's `time_scale`).
 fn game_time_scale(
     mut interface: ResMut<paragon_core::gui::Interface>,
     clock: Res<paragon_core::world::state::timer::WorldClock>,
@@ -848,8 +856,8 @@ fn game_time_scale(
 }
 
 /// `FrameStep`'s update of the animation manager (0x004025C0 calls `AnimationManager::Update` 0x0080E280 once the frame
-/// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's byte is
-/// set (core's `WorldClock::animation_pause`).
+/// clock is updated): the frame clock's new step, scaled by the fade's value of the frame, none while the manager's
+/// byte is set (core's `WorldClock::animation_pause`).
 fn step_animation(
     interface: Res<paragon_core::gui::Interface>,
     world_clock: Res<paragon_core::world::state::timer::WorldClock>,
@@ -864,9 +872,9 @@ fn step_animation(
     );
 }
 
-/// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) ordered to the
-/// tutorials' control (core's `HostOrders`, made the world's at the frame's head); on until the options are loaded, as the
-/// game starts. Without the interface (PARAGON_GUI=off) there is no tree, and the option stays on.
+/// The client option `ShowTutorials` (DragonAge.ini [GameOptions], gui_options.rs's `apply` loads the options) ordered
+/// to the tutorials' control (core's `HostOrders`, made the world's at the frame's head); on until the options are
+/// loaded, as the game starts. Without the interface (PARAGON_GUI=off) there is no tree, and the option stays on.
 #[cfg(feature = "gui")]
 fn tutorial_option(
     tree: Option<Res<crate::ui::gui::SharedTree>>,
@@ -878,9 +886,9 @@ fn tutorial_option(
     let mut t = tree.0.lock().unwrap();
     if t.options.loaded() {
         orders.set_show_tutorials(t.options.number("GameOptions.ShowTutorials") != 0.0);
-        // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode and saves,
-        // 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read once and ordered
-        // to the world, then written when the world's word moves.
+        // The training modes seen (ClientOptions +0x1C8, which `SetTrainingMode` 0x00692E90 adds to on leaving a mode
+        // and saves, 0x00692F1A..0x00692F6C): kept in Paragon's own options file, never the game's DragonAge.ini. Read
+        // once and ordered to the world, then written when the world's word moves.
         const SEEN: &str = "GameOptions.CompletedTraining";
         let stored = t
             .options
@@ -968,9 +976,9 @@ fn load_script(install: &daolib_sys::Index, name: &str) -> Result<paragon_core::
     Ok(paragon_core::scripting::machine::Script::new(name, code))
 }
 
-/// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area is
-/// written (`paragon_core::scripting::events::controlled_exits_area`: 0x0068B050, reached from the area-list swap's first step and from a
-/// transition within the list's arrival alike). Exclusive: the event runs on the whole world.
+/// The party leaves its area: the controlled creature's EXIT to the area it is in, delivered at once, before the area
+/// is written (`paragon_core::scripting::events::controlled_exits_area`: 0x0068B050, reached from the area-list swap's
+/// first step and from a transition within the list's arrival alike). Exclusive: the event runs on the whole world.
 pub(crate) fn exit_area(world: &mut bevy::ecs::world::World) {
     let Some(done) = rules::with_scripts(world, |rules, install, cache, talks| {
         let mut scripts = InstallScripts {
@@ -1014,9 +1022,9 @@ pub(crate) fn trace_ran(
     }
 }
 
-/// One pass of the time slice as PARAGON_SLICE_PROFILE logs it (target `slice`): a line per level that lists anybody (how
-/// many it reached of how many, the microseconds its creatures took against the budget left it), then a line per listed
-/// creature (what its update took, and the named parts of that update: the route search and its grid copy).
+/// One pass of the time slice as PARAGON_SLICE_PROFILE logs it (target `slice`): a line per level that lists anybody
+/// (how many it reached of how many, the microseconds its creatures took against the budget left it), then a line per
+/// listed creature (what its update took, and the named parts of that update: the route search and its grid copy).
 pub(crate) fn log_slice(report: &paragon_core::ai::ai_slice::FrameReport, at: f32) {
     for (level, l) in report.levels.iter().enumerate().rev().filter(|(_, l)| l.listed > 0) {
         info!(
@@ -1048,9 +1056,9 @@ pub(crate) fn log_slice(report: &paragon_core::ai::ai_slice::FrameReport, at: f3
 mod module_file_tests {
     use super::{SINGLE_PLAYER_MODULE, module_file_opens, single_player_cif};
 
-    /// `LoadModule` (0x005D95C0, the jumps at 0x005D9A5F and 0x005D9A69): a save's module opens where its campaign file is
-    /// there, the single player campaign's, its name in any case; without the file it does not, and an add-in's campaign
-    /// (Leliana's Song's uid) never does, Paragon's module load being the single player campaign's alone.
+    /// `LoadModule` (0x005D95C0, the jumps at 0x005D9A5F and 0x005D9A69): a save's module opens where its campaign file
+    /// is there, the single player campaign's, its name in any case; without the file it does not, and an add-in's
+    /// campaign (Leliana's Song's uid) never does, Paragon's module load being the single player campaign's alone.
     #[test]
     fn a_saves_module_opens_only_where_its_campaign_file_is() {
         let game = std::env::temp_dir().join(format!("paragon-module-test-{}", std::process::id()));
@@ -1073,9 +1081,10 @@ mod module_file_tests {
 mod clock_tests {
     use super::creature_clock;
 
-    /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world (the
-    /// creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update, dev/CUTSCENES.md):
-    /// a wait due 2 s after it began, 1 s before a 5 s cut, is still 1 s off after it, not done at once.
+    /// A creature's command timers run on the world's clock, which stands while a script's cutscene holds the world
+    /// (the creature's Update dt is world time, DAOLib dev/TURN_BASED.md; a cut holds the world timer and every Update,
+    /// dev/CUTSCENES.md): a wait due 2 s after it began, 1 s before a 5 s cut, is still 1 s off after it, not done at
+    /// once.
     #[test]
     fn a_commands_wait_stands_through_a_cutscene() {
         let mut world = paragon_core::world::World::default();
@@ -1109,9 +1118,10 @@ mod hero_template_tests {
     const DEFAULT_PLAYER_RACE: i32 = 3;
 
     /// `CCPlayer::CreateHero` (0x0069D910) lays default_player's whole template over the new hero
-    /// (`LoadCreatureFromTemplate` 0x0069D790, `CCCreature::Load`): with no creation and no save after it (a level or an
-    /// area started directly) the hero has the template's looks, so it is drawn as itself, with its trees and a performer
-    /// for its commands (#276: its appearance was left 0, it was drawn as a bare model, and its commands never began).
+    /// (`LoadCreatureFromTemplate` 0x0069D790, `CCCreature::Load`): with no creation and no save after it (a level or
+    /// an area started directly) the hero has the template's looks, so it is drawn as itself, with its trees and a
+    /// performer for its commands (#276: its appearance was left 0, it was drawn as a bare model, and its commands
+    /// never began).
     #[test]
     fn the_hero_made_has_default_players_looks() {
         let Some(install) = crate::test_support::install() else {

@@ -1,13 +1,14 @@
 //! A creature's death played, as ExecuteEffect's sub-action 51 (0x007AAC10) plays its death effect. The death
-//! effect (paragon-core's effects.rs) puts it in `Deaths::dying`; here what it was doing is dropped and the effect's animation
-//! (+0x34, `paragon_core::game::effects::death::death_shown`: anim_base's Die 250 for an ordinary death, a deathblow's React) is played, then the
-//! loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death is finished (EVENT_TYPE_DEATH on its script)
-//! when the animation's step ends, by `play_death`. An unsync death plays `(anim, 1.0, 2.5, 0)`, its timer the clip's
-//! length (0x007AB1D4-0x007AB24C); a sync death (a deathblow's) goes through 0x007A7290 to 0x007A4D50, which plays the React
-//! at blend 3.0 (its record's +0x24 is 1.0) and sets the timer to the React's AnimationStepLength (read 2026-10-23). The
-//! exe's sub-action then plays Dead (3) held each tick (DAOLib dev/COMBAT.md); that the creature enters it by its clip's
-//! TransitionTo once the clip ends is the registered one below. With no clip the step's time is 0 and DEATH follows at the next tick. A creature
-//! raised again (its health above 0 again: IsDead is derived from health) stands.
+//! effect (paragon-core's effects.rs) puts it in `Deaths::dying`; here what it was doing is dropped and the effect's
+//! animation (+0x34, `paragon_core::game::effects::death::death_shown`: anim_base's Die 250 for an ordinary death, a
+//! deathblow's React) is played, then the loop it goes on to (the row's TransitionTo: Die's is Dead, 3) held; the death
+//! is finished (EVENT_TYPE_DEATH on its script) when the animation's step ends, by `play_death`. An unsync death plays
+//! `(anim, 1.0, 2.5, 0)`, its timer the clip's length (0x007AB1D4-0x007AB24C); a sync death (a deathblow's) goes
+//! through 0x007A7290 to 0x007A4D50, which plays the React at blend 3.0 (its record's +0x24 is 1.0) and sets the timer
+//! to the React's AnimationStepLength (read 2026-10-23). The exe's sub-action then plays Dead (3) held each tick
+//! (DAOLib dev/COMBAT.md); that the creature enters it by its clip's TransitionTo once the clip ends is the registered
+//! one below. With no clip the step's time is 0 and DEATH follows at the next tick. A creature raised again (its health
+//! above 0 again: IsDead is derived from health) stands.
 //!
 //! A decaying corpse's fade (`fade_corpses`) is here too.
 
@@ -25,8 +26,8 @@ use paragon_core::world::state::object::Object;
 use paragon_core::world::state::object::model_state::ModelState;
 use paragon_core::world::state::object_table::ObjectId;
 
-/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which the
-/// fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
+/// A figure's mesh while its corpse fades (`fade_corpses`): its material made its own, and the pass's own state, which
+/// the fade's end gives back (`MaterialStateOverride::End` 0x004F3200).
 #[derive(Component)]
 pub(crate) struct Fading(crate::render::state::Draw);
 
@@ -115,20 +116,23 @@ pub(crate) fn fade_part(
 
 use paragon_core::game::performing::{DEAD, DIE};
 
-/// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip set's
-/// Done rule (`ClipSet::then`, 0x00696C50).
+/// A creature whose death is being played or played out. The death's clip hands to the loop it goes on to by the clip
+/// set's Done rule (`ClipSet::then`, 0x00696C50).
 #[derive(Component)]
 pub(crate) struct Dying;
 
-/// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, dispatched by the JMP at 0x006C0C3E, handler 0x006C0CC6).
+/// The animation event that turns the controller off (`CCCreature::OnAnimationEvent` 0x006C0BF0, case 0x23, dispatched
+/// by the JMP at 0x006C0C3E, handler 0x006C0CC6).
 const CONTROLLER_OFF_EVENT: u32 = 0x23;
 
-/// The time at which a death clip's animation event 0x23 turns its creature's controller off (`CCCreature::OnAnimationEvent`
-/// 0x006C0BF0's case 0x23, `paragon_core::ai::movement::disable_controller_collision`), on the world's creature clock.
+/// The time at which a death clip's animation event 0x23 turns its creature's controller off
+/// (`CCCreature::OnAnimationEvent` 0x006C0BF0's case 0x23, `paragon_core::ai::movement::disable_controller_collision`),
+/// on the world's creature clock.
 #[derive(Component, Clone, Copy)]
 pub(crate) struct ControllerOffAt(pub f32);
 
-/// The death clips' event 0x23 reached: the creature's controller is turned off (0x006A0DF0), and it is placed plainly from then.
+/// The death clips' event 0x23 reached: the creature's controller is turned off (0x006A0DF0), and it is placed plainly
+/// from then.
 pub(super) fn controller_off(
     world: &mut World,
     due: &mut SystemState<(Commands, Query<(Entity, &Draws, &ControllerOffAt)>, Query<&ObjectId>)>,
@@ -197,14 +201,14 @@ pub(super) fn death_restarted(
 /// SimulateDeath applied to a creature with no death on top (a [`DeathNotice`] told, 0x007A0E30, marked by
 /// [`death_noticed`]) runs the holder's slot 0x78, `SEffectsHolder_OnDeath` 0x006B3620: its look-at back to
 /// neutral and its movement controller hard-stopped (`MovementController::HardStop` 0x00A63AF0, [`hard_stop`]); its
-/// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life and
-/// position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the movement
-/// side).
+/// `LiftObstacle` and `RefreshTriggerMembership` are not done here (the stamps and triggers follow a creature's life
+/// and position, not this event: a playing-dead creature keeps its stamp, which the exe's hook lifts: left to the
+/// movement side).
 ///
-/// A creature's DEATH with a decay behaviour other than 2 (`DestroyPhysicsController`, core's `PhysicsReleased` told) has
-/// no observer here: the creature's collision body is its walker's, which the other walkers take as an obstacle and which
-/// lives in walk.rs's controller (a corpse is dropped as an obstacle there by `creature_dead`, not by this release). A
-/// change that makes the release exact is inside that controller.
+/// A creature's DEATH with a decay behaviour other than 2 (`DestroyPhysicsController`, core's `PhysicsReleased` told)
+/// has no observer here: the creature's collision body is its walker's, which the other walkers take as an obstacle and
+/// which lives in walk.rs's controller (a corpse is dropped as an obstacle there by `creature_dead`, not by this
+/// release). A change that makes the release exact is inside that controller.
 pub(super) fn death_hooks(
     mut commands: Commands,
     marked: Query<Entity, With<DeathNoticed>>,
@@ -259,8 +263,8 @@ pub(super) struct DeathBodies<'w, 's> {
 }
 
 /// Exclusive: each creature's death is decided by the rules over the whole world (core's `death_step`, the sync death's
-/// record, `play_death`) between its body's reads and writes, the rules' part of each creature made where its reads are in,
-/// in the order of the creatures and of the rules' calls within each.
+/// record, `play_death`) between its body's reads and writes, the rules' part of each creature made where its reads are
+/// in, in the order of the creatures and of the rules' calls within each.
 pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
     if !rules::has_rules(world) {
         return;
@@ -317,9 +321,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                 }
             }
             // The death's clip played out: the clip set's Done rule hands it to the loop.
-            // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played looping at
-            // the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the rule asks. A looping
-            // Dead asked for again is not started again (the clip set's play).
+            // Each later tick of the death (core `execute_effect_holds_dead`, 0x007AB33D..0x007AB3B8): Dead played
+            // looping at the blend code -2.0, a fifth of its own length (a looping row's step, 0x006957A0), where the
+            // rule asks. A looping Dead asked for again is not started again (the clip set's play).
             (true, true) if !restarted.contains(&object) => {
                 let Some(playing) = bodies.get_mut(world).ok().and_then(|b| {
                     b.creatures
@@ -378,9 +382,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                 }
             }
             (_, true) => {
-                // A death in a start clip must not become a stop clip over the corpse: the creature's death notice hard-stops
-                // its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls `MovementController::HardStop` 0x00A63AF0,
-                // state 0 at once).
+                // A death in a start clip must not become a stop clip over the corpse: the creature's death notice
+                // hard-stops its movement controller (`SEffectsHolder_OnDeath` 0x006B3620 calls
+                // `MovementController::HardStop` 0x00A63AF0, state 0 at once).
                 let current = {
                     let Ok(DeathBodies {
                         mut commands,
@@ -400,22 +404,24 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         None => continue,
                     }
                 };
-                // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row through SkipToStateLoop from the
-                // creature's current row, and how it plays; a creature dead with no death effect (its health set to 0
-                // alone) plays Die.
+                // Sub-action 51's first tick (`paragon_core::game::effects::death::death_step`): the death's row
+                // through SkipToStateLoop from the creature's current row, and how it plays; a creature dead with no
+                // death effect (its health set to 0 alone) plays Die.
                 let (row, play) =
                     paragon_core::game::effects::death::death_step(rules::rules_mut(world), &data, object, current)
                         .unwrap_or((DIE, DeathPlay::Once));
                 let sync = play == DeathPlay::Sync;
                 let killer = paragon_core::game::effects::death::killer_rows(rules::rules(world), object);
-                // A sync death is placed by its partner (`PlayEffectOneShotPlaced` 0x007A7290: `SyncEffectPlacement` 0x007A6DA0 fills the
-                // record, `PlayClipTimed` 0x007A4D50 plays the clip with it through `ApplyAnimationPlacement` 0x007A3370): the
-                // killer's grab puts the victim where the ability's sync row says, and the clip's share of the lerp decides
-                // its blend (3.0 from 0.01, else -1.0, 0x007A4D83), as for any placed clip.
-                // (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls `SyncEffectPlacement` at 0x007A72CE
-                // and `PlayClipTimed` at 0x007A72E8, which calls `ApplyAnimationPlacement` at 0x007A4D6D.)
+                // A sync death is placed by its partner (`PlayEffectOneShotPlaced` 0x007A7290: `SyncEffectPlacement`
+                // 0x007A6DA0 fills the record, `PlayClipTimed` 0x007A4D50 plays the clip with it through
+                // `ApplyAnimationPlacement` 0x007A3370): the killer's grab puts the victim where the ability's sync row
+                // says, and the clip's share of the lerp decides its blend (3.0 from 0.01, else -1.0, 0x007A4D83), as
+                // for any placed clip. (`ExecuteEffect` calls `PlayEffectOneShotPlaced` at 0x007AB1C7, which calls
+                // `SyncEffectPlacement` at 0x007A72CE and `PlayClipTimed` at 0x007A72E8, which calls
+                // `ApplyAnimationPlacement` at 0x007A4D6D.)
                 if sync {
-                    // The holder bound to its partner (0x007AB181-0x007AB186) and the record's side of the placement (0x007A6DA0).
+                    // The holder bound to its partner (0x007AB181-0x007AB186) and the record's side of the placement
+                    // (0x007A6DA0).
                     paragon_core::game::sync::sync_death_shown(rules::rules_mut(world), &data, object); // CALL 0x007A7290 at 0x007AB1C7
                 }
                 let placed = sync
@@ -463,9 +469,9 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         Some(c) => (row, Some(c)),
                         None => (DIE, clip_of(&mut performer, DIE)),
                     };
-                    // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at 0x007AB1D4), its
-                    // chain of lengths to the first loop, or a clip with the event 0x1F or 0x20 (a sync death's) its length with
-                    // the killer's row's added.
+                    // The death's time: AnimationStepLength of the row (0x006957A0, the sub-action's timer at
+                    // 0x007AB1D4), its chain of lengths to the first loop, or a clip with the event 0x1F or 0x20 (a
+                    // sync death's) its length with the killer's row's added.
                     let lengths = paragon_core::game::performing::death_chain_lengths(&data, shown, |r| {
                         clip_of(&mut performer, r).map(|c| c.1)
                     });
@@ -491,7 +497,8 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         .flatten();
                     let step_seconds =
                         std::time::Duration::from_millis(u64::try_from(step_ms).unwrap_or(0)).as_secs_f32();
-                    // The blend codes -2.0 and -3.0 fade over a share of the step (`Animation::BlendLength` 0x00694FE0).
+                    // The blend codes -2.0 and -3.0 fade over a share of the step (`Animation::BlendLength`
+                    // 0x00694FE0).
                     let code = |blend: f32| {
                         let ms = paragon_core::game::performing::blend_length(step_ms, blend);
                         std::time::Duration::from_millis(u64::try_from(ms).unwrap_or(0))
@@ -519,17 +526,18 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         0.0
                     } else if let Some((node, _)) = clip {
                         transitions.play(&mut recorded, &mut player, shown, node, blend);
-                        // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is none.
-                        // Done's own (`CCObject::OnAnimEventAnimationDone` 0x00696C50): the state it tests is the clip's tree
-                        // node's (`AnimBase::GetAnimationState` 0x00A5E8A0: 1 additive, 2 override), not the table's State column, so
-                        // a death clip of the normal tree is not faded out; being the playing animation it plays the next one
-                        // (`Play(GetNextAnimation(), 1.0, 3.0, 0)` at its end: +0x140, the row's TransitionTo, which
-                        // `SetCurrentAnimation` 0x00A5FCC0 files through `SetNextAnimationIfNotLooping` 0x00A5F480) at the blend 3.0,
-                        // 1/3 s. The ExecuteEffect sub-action's dead loop is a separate rule, for a creature whose current animation is
-                        // a loop of a State other than 1 (0x007AB368) or is not 3 while the creature is not visible (0x007AB398), as
-                        // (3, 1.0, -2.0, loop). Not exact: a death row with no TransitionTo leaves +0x140 as it was in the exe (Done
-                        // plays the animation before the death, then the sub-action's tick plays Dead at -2.0), where this hands on
-                        // to Dead at 3.0.
+                        // The death's clip on to its TransitionTo and the first loop, the dead loop (3) where there is
+                        // none. Done's own (`CCObject::OnAnimEventAnimationDone` 0x00696C50): the state it tests is the
+                        // clip's tree node's (`AnimBase::GetAnimationState` 0x00A5E8A0: 1 additive, 2 override), not
+                        // the table's State column, so a death clip of the normal tree is not faded out; being the
+                        // playing animation it plays the next one (`Play(GetNextAnimation(), 1.0, 3.0, 0)` at its end:
+                        // +0x140, the row's TransitionTo, which `SetCurrentAnimation` 0x00A5FCC0 files through
+                        // `SetNextAnimationIfNotLooping` 0x00A5F480) at the blend 3.0, 1/3 s. The ExecuteEffect
+                        // sub-action's dead loop is a separate rule, for a creature whose current animation is a loop
+                        // of a State other than 1 (0x007AB368) or is not 3 while the creature is not visible
+                        // (0x007AB398), as (3, 1.0, -2.0, loop). Not exact: a death row with no TransitionTo leaves
+                        // +0x140 as it was in the exe (Done plays the animation before the death, then the sub-action's
+                        // tick plays Dead at -2.0), where this hands on to Dead at 3.0.
                         let ended_in_loop = transitions.follow(
                             shown,
                             pause,
@@ -546,17 +554,19 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                         );
                         step_seconds
                     } else {
-                        // No clip of the row and none of Die: `AnimationStepLength` (0x006957A0) is 0 for a creature with no animation
-                        // base and sums no node lengths where there is no node, so the step's timer (`+0xC + length`, 0x007AB24A) is
-                        // already out and DEATH is raised on the next tick (0x007AB417), not after paragon-core's DEATH_DELAY.
+                        // No clip of the row and none of Die: `AnimationStepLength` (0x006957A0) is 0 for a creature
+                        // with no animation base and sums no node lengths where there is no node, so the step's timer
+                        // (`+0xC + length`, 0x007AB24A) is already out and DEATH is raised on the next tick
+                        // (0x007AB417), not after paragon-core's DEATH_DELAY.
                         if let Some((dead, _)) = clip_of(&mut performer, DEAD) {
                             transitions.play(&mut recorded, &mut player, DEAD, dead, BLEND).repeat();
                         }
                         step_seconds
                     };
-                    // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by its root
-                    // motion through the controller (#402): lerped to the placement of a sync death (`ApplyAnimationPlacement`
-                    // 0x007A3370), with none for the others, which `Play` (slot 0xB0, 0x007AB1E5) plays unplaced.
+                    // A death clip with a gob track moves the dying creature (the deathblow's `sw_dblow_die_v1`), by
+                    // its root motion through the controller (#402): lerped to the placement of a sync death
+                    // (`ApplyAnimationPlacement` 0x007A3370), with none for the others, which `Play` (slot 0xB0,
+                    // 0x007AB1E5) plays unplaced.
                     if play != DeathPlay::Held
                         && let (Some((_, _, tree)), Some((_, length))) = (figure, clip)
                     {
@@ -572,7 +582,8 @@ pub(super) fn die(world: &mut World, bodies: &mut SystemState<DeathBodies>) {
                             placed,
                         ));
                     }
-                    // The clip's event 0x23 (35) turns the controller off when the clip reaches it (`OnAnimationEvent` 0x006C0BF0).
+                    // The clip's event 0x23 (35) turns the controller off when the clip reaches it (`OnAnimationEvent`
+                    // 0x006C0BF0).
                     if let Some(ms) = controller_off_ms {
                         commands
                             .entity(entity)
@@ -686,8 +697,8 @@ mod tests {
         (m.params.misc.x, m.state)
     }
 
-    /// `ApplyModelOpacity` 0x00A61280 below 1: the multiplier is the opacity itself (0x004F43C0), not times the material's
-    /// own, blended under mode 4; the material shared with others is untouched.
+    /// `ApplyModelOpacity` 0x00A61280 below 1: the multiplier is the opacity itself (0x004F43C0), not times the
+    /// material's own, blended under mode 4; the material shared with others is untouched.
     #[test]
     fn a_corpse_part_below_one_is_drawn_at_the_opacity_blended() {
         let mut world = world();
@@ -726,7 +737,8 @@ mod tests {
         assert_eq!(drawn(&world, part), (0.01, pass().faded(FadeMode::Model)));
     }
 
-    /// 1 or more ends it (End 0x004F3200): multiplier 1 and the pass's own state, unblended, whether faded before or not.
+    /// 1 or more ends it (End 0x004F3200): multiplier 1 and the pass's own state, unblended, whether faded before or
+    /// not.
     #[test]
     fn a_corpse_part_at_one_is_drawn_unblended_at_one() {
         let mut world = world();

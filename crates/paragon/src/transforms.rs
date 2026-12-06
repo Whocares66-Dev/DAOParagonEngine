@@ -1,26 +1,26 @@
 //! A drawn node's world transform as the exe reads it: brought up to date first, or as last updated.
 //!
-//! The exe keeps each node's world matrix and brings it up to date lazily: `Object::UpdateTransforms` (0x00548ED0) remakes
-//! an object's matrices when its place or a dependency changed, called each frame by the scene's update and on demand by
-//! the reads that come first to it, `ObjectNode::EnsureTransformsUpdated` (0x0055DB50), `UpdateAndGetWorldTranslation`
-//! (0x0055DE20), `UpdateAndGetWorldRotation` (0x0055DB10), `GetWorldMatrix` (0x0055DFB0), and the game's own that call
-//! the first, `CCCreature::HeadTransform` (0x006A1EF0) and `CCCreature::GetHeight` (0x006A1A30). Other reads take the
-//! matrix as the last update left it: `GetWorldTranslation` (0x0055DDF0), `GetWorldRotation` (0x0055DAE0), an object's
-//! `GetPlace` (0x0054F6F0).
+//! The exe keeps each node's world matrix and brings it up to date lazily: `Object::UpdateTransforms` (0x00548ED0)
+//! remakes an object's matrices when its place or a dependency changed, called each frame by the scene's update and on
+//! demand by the reads that come first to it, `ObjectNode::EnsureTransformsUpdated` (0x0055DB50),
+//! `UpdateAndGetWorldTranslation` (0x0055DE20), `UpdateAndGetWorldRotation` (0x0055DB10), `GetWorldMatrix`
+//! (0x0055DFB0), and the game's own that call the first, `CCCreature::HeadTransform` (0x006A1EF0) and
+//! `CCCreature::GetHeight` (0x006A1A30). Other reads take the matrix as the last update left it: `GetWorldTranslation`
+//! (0x0055DDF0), `GetWorldRotation` (0x0055DAE0), an object's `GetPlace` (0x0054F6F0).
 //!
-//! Bevy makes `GlobalTransform` once a frame, in PostUpdate's `TransformSystems::Propagate`. Read before it, a node gives
-//! last frame's place, which is the exe's "as last updated" for a node drawn before; but a node spawned or reparented
-//! since has never been propagated and gives the origin (#520: the creation stage's camera on the floor). A read the exe
-//! makes up to date is [`world_transform`] here, made from the local transforms of the node and its ancestors (Bevy's
-//! [`TransformHelper`]); a system that has no need to run before the propagation runs after it and reads the
-//! `GlobalTransform`; a read the exe makes as last updated keeps the `GlobalTransform`.
+//! Bevy makes `GlobalTransform` once a frame, in PostUpdate's `TransformSystems::Propagate`. Read before it, a node
+//! gives last frame's place, which is the exe's "as last updated" for a node drawn before; but a node spawned or
+//! reparented since has never been propagated and gives the origin (#520: the creation stage's camera on the floor). A
+//! read the exe makes up to date is [`world_transform`] here, made from the local transforms of the node and its
+//! ancestors (Bevy's [`TransformHelper`]); a system that has no need to run before the propagation runs after it and
+//! reads the `GlobalTransform`; a read the exe makes as last updated keeps the `GlobalTransform`.
 
 use bevy::prelude::*;
 use bevy::transform::helper::TransformHelper;
 
 /// The world transform of `node`, brought up to date as the exe's up-to-date reads bring it (the module's head): made
-/// from the `Transform`s of the node and its ancestors as they stand now, whether or not the frame's propagation has run
-/// since they were spawned, reparented or moved. None where the node or an ancestor has no `Transform`.
+/// from the `Transform`s of the node and its ancestors as they stand now, whether or not the frame's propagation has
+/// run since they were spawned, reparented or moved. None where the node or an ancestor has no `Transform`.
 pub(crate) fn world_transform(transforms: &TransformHelper, node: Entity) -> Option<GlobalTransform> {
     transforms.compute_global_transform(node).ok()
 }
@@ -61,8 +61,8 @@ mod tests {
     use bevy::ecs::system::SystemState;
     use std::f32::consts::FRAC_PI_2;
 
-    /// Fixture: where the figure stands in the game's frame, and the head node's height over the figure's place, metres,
-    /// as two nodes give it (the morph's face is at 1.5 to 1.8 m).
+    /// Fixture: where the figure stands in the game's frame, and the head node's height over the figure's place,
+    /// metres, as two nodes give it (the morph's face is at 1.5 to 1.8 m).
     const MARK: Vec3 = Vec3::new(12.0, -7.0, 3.0);
     const NECK: f32 = 1.5;
     const HEAD_OVER_NECK: f32 = 0.2;
@@ -115,8 +115,9 @@ mod tests {
         assert!(head_transform(figure, &children, &names, &transforms).is_none());
     }
 
-    /// The up-to-date read follows a move made since the last propagation (`UpdateTransforms` 0x00548ED0 remakes a moved
-    /// object's matrices before the read), where the propagated `GlobalTransform` still holds the place before the move.
+    /// The up-to-date read follows a move made since the last propagation (`UpdateTransforms` 0x00548ED0 remakes a
+    /// moved object's matrices before the read), where the propagated `GlobalTransform` still holds the place before
+    /// the move.
     #[test]
     fn a_node_moved_since_the_propagation_is_read_where_it_now_stands() {
         let mut app = App::new();

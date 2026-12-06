@@ -60,12 +60,13 @@ pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedI
         indestructible: i.indestructible,
         stealable: i.stealable,
         plot: i.plot,
-        // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is there
-        // in every item a save holds; the shim's 0 for an absent one would be a material of 0 all the same.
+        // The save's schema declares SavegameItemMaterialType for every item (`CCItem::SaveSchema`), so the field is
+        // there in every item a save holds; the shim's 0 for an absent one would be a material of 0 all the same.
         material: Some(i.material),
         ability: i.ability,
         value: i.cost,
-        // The shim gives the field as 0 where the save lacks it, so a 0 is taken as absent (no presence flag crosses it).
+        // The shim gives the field as 0 where the save lacks it, so a 0 is taken as absent (no presence flag crosses
+        // it).
         base_cost: (i.base_cost != 0).then_some(i.base_cost),
         subitems: i.subitems.clone(),
         locals: locals_of(&i.vars),
@@ -87,8 +88,8 @@ pub(super) fn item_of(i: &SavedItem) -> paragon_core::game::items::saved::SavedI
     }
 }
 
-/// A party member's quick bars as the stats' load puts them (`paragon_core::gui::quickbar::load_quickbars`, 0x0062C3D0). A creature saved
-/// without the party's data (no CPS1) has none.
+/// A party member's quick bars as the stats' load puts them (`paragon_core::gui::quickbar::load_quickbars`,
+/// 0x0062C3D0). A creature saved without the party's data (no CPS1) has none.
 pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
     if !c.has_quickbar {
         return;
@@ -117,14 +118,16 @@ pub(crate) fn restore_quickbars(world: &mut World, id: u32, c: &SavedCreature) {
 /// A creature's saved state put on its object in the script world: where it is, its states, its
 /// variables, abilities, properties, effects and what it wears and carries. No event is raised
 /// (the engine's restore of a saved object sends none: the events queued meanwhile are dropped).
-/// A pool member's backpack is the party's, restored with the party. The stats' load is `CCCreatureStats::LoadFromStruct`'s call of
-/// `CreatureProperties::Load` (CALL 0x0071EDE2), which is handed the flag `+0x7D4 == 1` (`CMP` and `SETZ` at 0x0071EDD0).
+/// A pool member's backpack is the party's, restored with the party. The stats' load is
+/// `CCCreatureStats::LoadFromStruct`'s call of `CreatureProperties::Load` (CALL 0x0071EDE2), which is handed the flag
+/// `+0x7D4 == 1` (`CMP` and `SETZ` at 0x0071EDD0).
 ///
-/// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry them:
-/// the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the treasure group
-/// (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238); the template's
-/// stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list. The heartbeat interval (0x405B)
-/// is read only outside a saved game's load (the load-mode bytes at 0x006BF4D3 and 0x006BF4DC).
+/// Left of `CCCreature::LoadFromStruct` (0x006BE980), for DAOLib's creature record (`dl_sv_creature`) does not carry
+/// them: the ghost and statue bytes (0x4053, 0x4056), CanChangeEquipment (0x404F), ShowAsAllyOnMap (0x4055), the
+/// treasure group (0x3F7E), the minimized skill and talent headers (0x4057, 0x4058) and the default sound set (0x4238);
+/// the template's stand. The importance (0x3F87, +0xCF8) is kept by the spawn, from the area's saved list. The
+/// heartbeat interval (0x405B) is read only outside a saved game's load (the load-mode bytes at 0x006BF4D3 and
+/// 0x006BF4DC).
 pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // Every field of the record is named here, so one added to it cannot be forgotten: it will not compile until it is
     // restored below or listed with its reason.
@@ -202,8 +205,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     let queued = f.game.world.queue_len();
     // An area's pooled creature rejoins its area's pool, in the order the area's creatures are restored (the exe's
     // SetLocation 0x006B6E0B adds it as it enters). The party's own pool is another thing.
-    // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has one,
-    // sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
+    // LoadFromStruct 0x006BF5E0..: the name (0x405E) ensures the reference, and the byte (0x405F), where the save has
+    // one, sets it (its constructor leaves it available); then SetLocation adds it to its area's pool.
     if !pool_name.is_empty()
         && !paragon_core::game::party::membership::pool(f.game.world).contains(&id)
         && let Some(area) = f.game.world.place(id).map(|o| o.area)
@@ -215,12 +218,14 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         f.game.world.add_pooled_object(area, id);
     }
     // SavegameCreatureClassRankList (16464): each class and rank (16465, 16466) handed to `ForScript_SetClassRank`
-    // (0x006B6120) in the list's order, over the template's list (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEEA6 to 0x006BEF54).
+    // (0x006B6120) in the list's order, over the template's list (`CCCreature::LoadFromStruct` 0x006BE980, 0x006BEEA6
+    // to 0x006BEF54).
     for &(class, rank) in class_ranks {
         paragon_core::world::creature::setters::set_class_rank(f.game.world, id, class, rank); // CALL 0x006BEF48
     }
-    // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from CCCreature::LoadFromStruct
-    // 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the exe refuses it.
+    // The saved non-party byte (0x3F97) goes through AddNonPartyFollower (0x006342E0, called from
+    // CCCreature::LoadFromStruct 0x006BE980 at 0x006BEB09), after the follower state: a pool member is refused, as the
+    // exe refuses it.
     if *non_party {
         paragon_core::game::party::membership::add_non_party_follower(&mut f.game, id); // CALL 0x006BEB09 in 0x006BE980
     }
@@ -264,8 +269,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     f.game.world.set_gore(id, c.appearance.gore); // CALL 0x0074A9D1
     if f.game.world.get(id).is_some() {
-        // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only where
-        // the save's struct has the field (`HasField` and not `IsFieldUnset`, CCCreature.cpp:13541), else the
+        // SavegameCreatureNoPermDeath (0x4060, +0xBD8, the store at 0x006BF699), which the decay reads: stored only
+        // where the save's struct has the field (`HasField` and not `IsFieldUnset`, CCCreature.cpp:13541), else the
         // template's stands.
         if !c.no_perm_death_absent {
             f.game.world.set_object_field(
@@ -274,11 +279,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
                 paragon_core::world::state::record::Value::Int(c.no_perm_death.into()),
             );
         }
-        // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back after
-        // `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
-        // They go through `ForScript_SetFollowerSubState`, `ForScript_SetFollowerLocked` and `ForScript_SetFollowPartyLeader`
-        // (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL 0x00632A20 at 0x006BEC89), after this borrow.
-        // The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath), which the decay tick goes on adding to.
+        // The follower's locked flag, sub-state and follow flag (SavegameFollowerLocked, -SubState, -Follow), put back
+        // after `set_follower_state` has cleared them (its renewed entry): scripts read them (commands 146 and 400).
+        // They go through `ForScript_SetFollowerSubState`, `ForScript_SetFollowerLocked` and
+        // `ForScript_SetFollowPartyLeader` (CALL 0x00632880 at 0x006BEC1B, CALL 0x00632950 at 0x006BEC55, CALL
+        // 0x00632A20 at 0x006BEC89), after this borrow. The corpse's bag (+0x790) and clock (+0xC88, TimeSinceDeath),
+        // which the decay tick goes on adding to.
         if let Some(cd) = f.game.world.creature_mut(id) {
             if let Some(bag) = c.body_bag_id {
                 cd.corpse.body_bag = Some(bag);
@@ -295,12 +301,12 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
             }
         }
         if let Some(kind) = c.appearance.kind {
-            // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races table (table 5)
-            // at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL 0x0074A8F7..0x0074A931). A saved original
-            // type (below) replaces it. +0x54 is the creature's race: `CCCreature::SetRacialType` (0x006A7D50) writes the stats'
-            // race and `SetUnk54` together, every writer of the race goes through it (the template's Race, the save's 0x404C
-            // above, SetCreatureRace), and the save's race is set before the appearance is loaded (CCCreature.cpp:13432-13436
-            // before :13485).
+            // 0x0074A8FC: with the type read, the original type is the Appearance column (0x052BEA01) of the races
+            // table (table 5) at the appearance's +0x54, else 0 means the type itself (`SetOriginalType`, CALL
+            // 0x0074A8F7..0x0074A931). A saved original type (below) replaces it. +0x54 is the creature's race:
+            // `CCCreature::SetRacialType` (0x006A7D50) writes the stats' race and `SetUnk54` together, every writer of
+            // the race goes through it (the template's Race, the save's 0x404C above, SetCreatureRace), and the save's
+            // race is set before the appearance is loaded (CCCreature.cpp:13432-13436 before :13485).
             let race = f.game.world.creature(id).map_or(0, |cd| cd.identity.race);
             let from_race = data
                 .and_then(|d| d.m2da_int(RACES_TABLE, "Appearance", race, ""))
@@ -311,8 +317,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         }
         // SavegameAppearanceOriginalType (16327), the appearance's +0x5A (the writer 0x00748E90, DAOLib
         // dev/SAVE_WRITER.md section H; read back by 0x0074A890 with the type): what SetAppearanceType(-1) goes back
-        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load. A saved 0
-        // is not stored (`JZ` at 0x0074A965).
+        // to, so a creature saved shapechanged turns back into itself when the shape's effect is removed after a load.
+        // A saved 0 is not stored (`JZ` at 0x0074A965).
         if let Some(original) = c.appearance.original.filter(|&t| t != 0)
             && let Some(cd) = f.game.world.creature_mut(id)
         {
@@ -326,8 +332,9 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         if let Some(cd) = f.game.world.creature_mut(id) {
             // `CAppearance::LoadFromStruct` (0x0074A890): the decapitated byte (0x3FC5).
             cd.decapitated = c.appearance.decapitated;
-            // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the appearance's,
-            // through `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test at 0x0074AAC8).
+            // `CAppearance::LoadFromStruct` (0x0074A890): a head-morph name the save holds (0x3FC8) is the
+            // appearance's, through `SetMorphName` (0x0074AAF6); an empty one leaves the name it has (the length test
+            // at 0x0074AAC8).
             if !c.appearance.morph_name.is_empty() {
                 cd.morph_name = paragon_core::animation::character::set_morph_name(&c.appearance.morph_name).to_owned();
             }
@@ -354,20 +361,22 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
         *listed = c.effects.iter().map(effect_of).collect();
         paragon_core::game::effects::visuals::make_loaded(listed);
     }
-    // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's restored state
-    // gave it a follower-map entry.
+    // SavegameFollowerSubState (0x3F98) through `ForScript_SetFollowerSubState`: kept only where the creature's
+    // restored state gave it a follower-map entry.
     paragon_core::game::party::follower_info::for_script_set_follower_sub_state(f.game.world, id, c.follower_substate); // CALL 0x00632880 at 0x006BEC1B
-    // SavegameFollowerLocked (0x3F99), its byte made a bool (`SETNZ` at 0x006BEC47), through `ForScript_SetFollowerLocked`.
+    // SavegameFollowerLocked (0x3F99), its byte made a bool (`SETNZ` at 0x006BEC47), through
+    // `ForScript_SetFollowerLocked`.
     paragon_core::game::party::follower_info::for_script_set_follower_locked(f.game.world, id, c.follower_locked); // CALL 0x00632950 at 0x006BEC55
     // SavegameFollowerFollow, its byte made a bool (`SETNZ` at 0x006BEC7B), through `ForScript_SetFollowPartyLeader`.
     paragon_core::game::party::follower_info::for_script_set_follow_party_leader(f.game.world, id, c.follower_follow); // CALL 0x00632A20 at 0x006BEC89
-    // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has the
-    // field or not: one saved uncontrollable is deselected as a script's call leaves it.
+    // SavegameCreatureControllable (0x404A) through `ForScript_SetControllable` (0x006A5F40), read whether the save has
+    // the field or not: one saved uncontrollable is deselected as a script's call leaves it.
     paragon_core::game::party::selection::for_script_set_controllable(f.game.world, id, *controllable); // CALL 0x006BEEA1
     // The stats' abilities and modes (`CCCreatureStats::LoadFromStruct` 0x0071EDC0): the save's load fills the list
-    // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's call
-    // at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects restored
-    // with the creature do not run their apply script again, so without it a follower's mode is switched on a second time.
+    // IsModalAbilityActive reads (SavegameCreatureModalAbilityList, through 0x0071DA90(id, 1, 1), quiet: the caller's
+    // call at 0x0071DC47 still queues the mode's blend tree, its value 0; DAOLib dev/ABILITIES.md): the upkeep effects
+    // restored with the creature do not run their apply script again, so without it a follower's mode is switched on a
+    // second time.
     paragon_core::game::abilities::lists::load_from_struct(
         &mut f.game,
         id,
@@ -383,10 +392,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     if !c.sound_set.is_empty() {
         paragon_core::world::creature::set_sound_set::set_sound_set(f.game.world, id, &c.sound_set, false);
     }
-    // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `world::properties::load`): the own (0x3FDE),
-    // the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its follower state has
-    // built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats keeps its template's own
-    // ones (core's `stats` none: the template's Combatant flag).
+    // The three property lists through `CreatureProperties::Load` (0x00795E30, core's `world::properties::load`): the
+    // own (0x3FDE), the heroic (0x3FDF) and the party-wide (0x3FE0), which it reads for the hero only, after its
+    // follower state has built the set (DAOLib dev/PROPERTIES.md, dev/SAVES.md). A creature whose save has no stats
+    // keeps its template's own ones (core's `stats` none: the template's Combatant flag).
     let elements = |stats: &[daolib_sys::save::Stat]| -> Vec<paragon_core::world::properties::property::SavedProperty> {
         stats
             .iter()
@@ -412,13 +421,15 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     // below put those on for the hands (#303).
     if c.has_stats {
         paragon_core::game::abilities::passives::properties_loaded(f.game.world, id);
-        // The level-up flag (+0xB84) from the points the stats brought, as the restore's UpdateCanLevelUp does (0x006BE980).
+        // The level-up flag (+0xB84) from the points the stats brought, as the restore's UpdateCanLevelUp does
+        // (0x006BE980).
         paragon_core::world::properties::update_can_level_up(f.game.world, id);
     }
     // A death on top and health above 0: dead through the death, as the load's `SetCurrentHealth(0, 1)` makes it.
     paragon_core::world::creature::life::die_if_saved_dead(&mut f.game, id); // 0x006BEBA9
     for item in &c.equipment {
-        // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y truncated to the slot and the weapon set.
+        // `SlotItemLocation::PositionToLocation` (0x00797420): the Position's x and y truncated to the slot and the
+        // weapon set.
         let (slot, set) = paragon_core::game::items::saved::position_to_location(
             Vec2::new(item.position[0], item.position[1]).core(),
         ); // 0x00797420
@@ -428,8 +439,8 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
     }
     // Made ammunition is never saved: the equipment's adds make it again.
     paragon_core::game::items::make_ammo(&mut f.game, id);
-    // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the saved
-    // heraldry list (0x3FC6) over what the equips wrote.
+    // `CAppearance::LoadFromStruct` (0x0074A890, reached at 0x006BF007 after the equipment's load at 0x006BEF69): the
+    // saved heraldry list (0x3FC6) over what the equips wrote.
     if let Some(cd) = f.game.world.creature_mut(id) {
         let heraldry: Vec<u8> = c.appearance.heraldry.iter().map(|&h| h as u8).collect(); // GetListElementByte: one byte
         cd.slot_looks.load_from_struct(&heraldry);
@@ -458,10 +469,10 @@ pub fn apply_creature(f: &mut Functions<'_>, id: u32, c: &SavedCreature) {
 }
 
 /// A placeable's saved struct over the object its template and its instance made: its class's load
-/// (`CCPlaceable::LoadFromStruct` 0x0074FE30, core's `placeable::saved::load_from_struct`) over the struct the record was
-/// read from where it was read from an original's file, else over the record by label ([`PlaceableRecord`]: Paragon's own
-/// saves and the areas left in this game); its lists (effects, variables, commands, items) from the record, at their places
-/// ([`PlaceableLists`]).
+/// (`CCPlaceable::LoadFromStruct` 0x0074FE30, core's `placeable::saved::load_from_struct`) over the struct the record
+/// was read from where it was read from an original's file, else over the record by label ([`PlaceableRecord`]:
+/// Paragon's own saves and the areas left in this game); its lists (effects, variables, commands, items) from the
+/// record, at their places ([`PlaceableLists`]).
 pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     use paragon_core::world::objects::placeable::saved::load_from_struct;
     let queued = f.game.world.queue_len();
@@ -477,9 +488,9 @@ pub fn apply_placeable(f: &mut Functions<'_>, id: u32, p: &SavedPlaceable) {
     f.game.world.truncate_queue(queued);
 }
 
-/// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what the model (paragon-data's
-/// read of a save) and Paragon's JSON keep of each field. A field the record keeps as absent (none) is absent here, as a
-/// struct without it.
+/// A placeable's record of Paragon's own model as the PLC1 struct it stands for, by label: what the model
+/// (paragon-data's read of a save) and Paragon's JSON keep of each field. A field the record keeps as absent (none) is
+/// absent here, as a struct without it.
 pub struct PlaceableRecord<'a>(pub &'a SavedPlaceable);
 
 impl paragon_core::world::state::record::Source for PlaceableRecord<'_> {
@@ -560,10 +571,10 @@ impl paragon_core::world::state::object::saved::LoadLists for PlaceableLists<'_>
         );
     }
 
-    /// MaxItems (16226) read before the list with the current limit as its default and set whatever it reads, 0 and below
-    /// (unlimited) included (`ListItemLocation::LoadItemList` 0x007CA990, slot 0x54 at 0x007CA9C6, no test before it); then
-    /// each item, whose add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at 0x00762589), whose
-    /// `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given.
+    /// MaxItems (16226) read before the list with the current limit as its default and set whatever it reads, 0 and
+    /// below (unlimited) included (`ListItemLocation::LoadItemList` 0x007CA990, slot 0x54 at 0x007CA9C6, no test before
+    /// it); then each item, whose add tells the placeable (`ItemLocation::Add` 0x00762240, the owner told at
+    /// 0x00762589), whose `OnItemAdded` (0x0074BE00) makes it interactive: the marker its class shows is given.
     fn items(&mut self, game: &mut paragon_core::game::Game<'_>, id: u32) {
         if let Some(slots) = self.0.max_items {
             game.world.set_max_slots(id, slots); // CALL 0x007CA9C6
@@ -635,9 +646,10 @@ pub fn apply_saved(f: &mut Functions<'_>, id: u32, saved: &SavedObject) {
             }
             if let Some(o) = f.game.world.script_state_mut(id) {
                 set_vars(&mut o.locals, &t.vars);
-                // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0 reads
-                // 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP + 0x48],0x0; JZ
-                // 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the script it has, +0x26C, is left).
+                // Its event script, where the save kept one: the common read `CCObject::LoadFromStruct` 0x00698ED0
+                // reads 16221 (0x3f5d) and sets it over the template's only past 0x00699177 `CMP dword ptr [ESP +
+                // 0x48],0x0; JZ 0x006991b0` (an empty one is left) and 0x0069919B `JZ 0x006991b0` (one equal to the
+                // script it has, +0x26C, is left).
                 if !t.event_script.is_empty() {
                     o.script = t.event_script.clone();
                 }
@@ -713,8 +725,8 @@ mod tests {
         }
     }
 
-    /// A saved waypoint made and loaded as the area's load does it: `add_waypoint`, its note set, then its record applied
-    /// (`CCWayPoint::Load` 0x007C4520 from `CCArea::ReadWaypointList` 0x0067DE40).
+    /// A saved waypoint made and loaded as the area's load does it: `add_waypoint`, its note set, then its record
+    /// applied (`CCWayPoint::Load` 0x007C4520 from `CCArea::ReadWaypointList` 0x0067DE40).
     fn waypoint_loaded(saved: SavedWaypoint) -> (World, u32) {
         let mut world = World::default();
         let module = world.module();
@@ -742,8 +754,8 @@ mod tests {
         }
     }
 
-    /// `CCWayPoint::Load` (0x007C4520): HasMapNote (0x4146) set, the note's enabled byte (0x4147), its type (0x4149) and its
-    /// text (0x414A) are the waypoint's.
+    /// `CCWayPoint::Load` (0x007C4520): HasMapNote (0x4146) set, the note's enabled byte (0x4147), its type (0x4149)
+    /// and its text (0x414A) are the waypoint's.
     #[test]
     fn load_0x007c4520_a_saved_map_note_is_the_waypoints() {
         let (world, id) = waypoint_loaded(SavedWaypoint {
@@ -788,8 +800,8 @@ mod tests {
         );
     }
 
-    /// SaveToStruct (0x007C3C30) writes +0x440, +0x444, +0x448 and the text, Load reads them back: a note a script disabled
-    /// comes back disabled after a save and a load.
+    /// SaveToStruct (0x007C3C30) writes +0x440, +0x444, +0x448 and the text, Load reads them back: a note a script
+    /// disabled comes back disabled after a save and a load.
     #[test]
     fn load_0x007c4520_a_note_comes_back_as_it_was_left() {
         let (mut world, id) = waypoint_loaded(SavedWaypoint {
@@ -852,8 +864,8 @@ mod tests {
         world.object_field(id, key).and_then(|v| v.word())
     }
 
-    /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)` (0x0074FF15),
-    /// so the bag is flagged and hidden at once.
+    /// `CCPlaceable::LoadFromStruct` (0x0074FE30): a set body-bag flag (0x40D9) goes through `SetIsBodyBag(1)`
+    /// (0x0074FF15), so the bag is flagged and hidden at once.
     #[test]
     fn load_from_struct_0x0074fe30_a_saved_body_bag_is_flagged_and_hidden() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -865,8 +877,8 @@ mod tests {
         assert_eq!(scene::scene_alpha(&world, id), 0.0);
     }
 
-    /// 0x0074FF0F `MOVZX EDX, AL` then the call with no test: a clear flag goes through `SetIsBodyBag(0)` too, the flag 0 and
-    /// the placeable shown at once, a bag hidden before the load included.
+    /// 0x0074FF0F `MOVZX EDX, AL` then the call with no test: a clear flag goes through `SetIsBodyBag(0)` too, the flag
+    /// 0 and the placeable shown at once, a bag hidden before the load included.
     #[test]
     fn load_from_struct_0x0074fe30_a_clear_body_bag_flag_shows_the_placeable() {
         let (world, id) = placeable_loaded_over(
@@ -883,8 +895,8 @@ mod tests {
         assert_eq!(scene::scene_alpha(&world, id), 1.0);
     }
 
-    /// 0x0074FE62: the saved state (0x3EE4) is stored as the current state (+0x658), not set through SetPlaceableState: no
-    /// transition is begun.
+    /// 0x0074FE62: the saved state (0x3EE4) is stored as the current state (+0x658), not set through SetPlaceableState:
+    /// no transition is begun.
     #[test]
     fn load_from_struct_0x0074fe30_the_state_is_stored_without_a_transition() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -896,7 +908,8 @@ mod tests {
         assert!(!placeable.transition_playing());
     }
 
-    /// SetMaxHealth (slot 0x12C) with 0x3F7C and SetCurrentHealth (slot 0x124) with 0x3F7B: the saved maximum and health.
+    /// SetMaxHealth (slot 0x12C) with 0x3F7C and SetCurrentHealth (slot 0x124) with 0x3F7B: the saved maximum and
+    /// health.
     #[test]
     fn load_from_struct_0x0074fe30_the_saved_health_and_maximum_come_back() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -908,8 +921,8 @@ mod tests {
         assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(50));
     }
 
-    /// SetObjectInteractive with 0x3EE6 (0x0074FEEB) comes after SetCurrentHealth: a saved health of 0 on an empty placeable
-    /// does not leave it not interactive where the save says it is useable, and a not-useable one stays so.
+    /// SetObjectInteractive with 0x3EE6 (0x0074FEEB) comes after SetCurrentHealth: a saved health of 0 on an empty
+    /// placeable does not leave it not interactive where the save says it is useable, and a not-useable one stays so.
     #[test]
     fn load_from_struct_0x0074fe30_interactive_is_the_saved_useable_after_the_health() {
         for useable in [true, false] {
@@ -926,8 +939,8 @@ mod tests {
         }
     }
 
-    /// The interactive byte (+0x42C) is taken before the item list's load (0x0075008B) and put back after it (0x007500AD):
-    /// a placeable saved as not usable stays so though its items are added.
+    /// The interactive byte (+0x42C) is taken before the item list's load (0x0075008B) and put back after it
+    /// (0x007500AD): a placeable saved as not usable stays so though its items are added.
     #[test]
     fn load_from_struct_0x0074fe30_the_items_leave_the_interactive_flag_as_saved() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -943,7 +956,8 @@ mod tests {
         assert_eq!(state_of(&world, id, "interaction.interactive"), Some(0));
     }
 
-    /// 0x0074FF30: the lootable object (0x40DA, +0x664) is read whatever the body-bag flag: a placeable not flagged keeps it.
+    /// 0x0074FF30: the lootable object (0x40DA, +0x664) is read whatever the body-bag flag: a placeable not flagged
+    /// keeps it.
     #[test]
     fn load_from_struct_0x0074fe30_the_lootable_object_is_kept_without_the_flag() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1007,8 +1021,8 @@ mod tests {
         assert_eq!(world.placeable(id).unwrap().trap_detected(), 1);
     }
 
-    /// HasField at 0x00750048 and 0x0075006D: the trap's detection (0x3F84) and disarm (0x3F85) difficulties are replaced
-    /// only where the record has them; otherwise the template's stay.
+    /// HasField at 0x00750048 and 0x0075006D: the trap's detection (0x3F84) and disarm (0x3F85) difficulties are
+    /// replaced only where the record has them; otherwise the template's stay.
     #[test]
     fn load_from_struct_0x0074fe30_trap_difficulties_only_where_saved() {
         let (world, id) = placeable_loaded_over(
@@ -1047,9 +1061,9 @@ mod tests {
         assert_eq!(world.holdings(id).unwrap().inventory, vec![500, 501]);
     }
 
-    /// 0x0074FE50: a record loaded sets the first-entry flag (+0x6D0) to 1, so the placeable's entry into its area sends no
-    /// SPAWN (the area's loader marks it, `World::mark_spawned`); with no record (0x0074FE3B, the flag 0 at 0x007500BF) the
-    /// first entry sends one.
+    /// 0x0074FE50: a record loaded sets the first-entry flag (+0x6D0) to 1, so the placeable's entry into its area
+    /// sends no SPAWN (the area's loader marks it, `World::mark_spawned`); with no record (0x0074FE3B, the flag 0 at
+    /// 0x007500BF) the first entry sends one.
     #[test]
     fn load_from_struct_0x0074fe30_a_loaded_placeable_sends_no_spawn_and_a_fresh_one_does() {
         let (mut world, id) = placeable_loaded(SavedPlaceable::default());
@@ -1064,8 +1078,8 @@ mod tests {
         assert_eq!(world.queue_len(), queued + 1, "no record: its SPAWN");
     }
 
-    /// SetMaxHealth (slot 0x12C, 0x00750F70) leaves the current health, and SetCurrentHealth (0x0074E8E0) stores the saved one
-    /// with no clamp: a saved health above the saved maximum is kept.
+    /// SetMaxHealth (slot 0x12C, 0x00750F70) leaves the current health, and SetCurrentHealth (0x0074E8E0) stores the
+    /// saved one with no clamp: a saved health above the saved maximum is kept.
     #[test]
     fn load_from_struct_0x0074fe30_the_saved_health_is_not_clamped_to_the_maximum() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1078,9 +1092,9 @@ mod tests {
         assert_eq!(state_of(&world, id, "placeable.durability.max_health"), Some(10));
     }
 
-    /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has its shapes take Items alone; a
-    /// type that stays keeps them; a saved health above 0 keeps them for either type. (Its walk patch at the same health is
-    /// `ApplyWalkPatch`'s, asked in core's `world/objects/walk_patch.rs`.)
+    /// SetCurrentHealth (slot 0x124, 0x0074E8E0) with a saved 0: a type removed when dead has its shapes take Items
+    /// alone; a type that stays keeps them; a saved health above 0 keeps them for either type. (Its walk patch at the
+    /// same health is `ApplyWalkPatch`'s, asked in core's `world/objects/walk_patch.rs`.)
     #[test]
     fn load_from_struct_0x0074fe30_a_saved_dead_placeable_of_a_removed_type_has_no_collision() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1143,8 +1157,8 @@ mod tests {
         assert_eq!(state_of(&world, id, "placeable.container.lootable_object"), Some(9));
     }
 
-    /// 0x0075003B stores the byte as +0x5EC with no `ForScript_SetTrapDetected` (0x0074FBD0): a trap saved undetected is
-    /// undetected after the load though the template's was detected.
+    /// 0x0075003B stores the byte as +0x5EC with no `ForScript_SetTrapDetected` (0x0074FBD0): a trap saved undetected
+    /// is undetected after the load though the template's was detected.
     #[test]
     fn load_from_struct_0x0074fe30_a_saved_undetected_trap_is_undetected() {
         let (world, id) = placeable_loaded_over(
@@ -1159,8 +1173,8 @@ mod tests {
         assert_eq!(world.placeable(id).unwrap().trap_detected(), 0);
     }
 
-    /// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden and
-    /// still usable.
+    /// SetIsBodyBag (0x0074FF15) after SetObjectInteractive (0x0074FEEB): a body bag saved usable is flagged, hidden
+    /// and still usable.
     #[test]
     fn load_from_struct_0x0074fe30_a_usable_body_bag_stays_usable() {
         let (world, id) = placeable_loaded(SavedPlaceable {
@@ -1172,8 +1186,8 @@ mod tests {
         assert_eq!(state_of(&world, id, "interaction.interactive"), Some(1));
     }
 
-    /// When a saved placeable is loaded, its interaction radius shall be the struct's where the struct has the field, and
-    /// the one it had where it has none. [CCObject::LoadFromStruct 0x00698ED0: HasField 0x3F86, GetFloat]
+    /// When a saved placeable is loaded, its interaction radius shall be the struct's where the struct has the field,
+    /// and the one it had where it has none. [CCObject::LoadFromStruct 0x00698ED0: HasField 0x3F86, GetFloat]
     #[test]
     fn a_loaded_placeables_interaction_radius_is_the_saves() {
         for (saved, after) in [(Some(2.5), 2.5), (None, 1.0)] {
@@ -1190,9 +1204,9 @@ mod tests {
         }
     }
 
-    /// When a saved placeable is loaded not useable, the load shall make it not interactive and take away the interactive
-    /// marker it held. [CCPlaceable::LoadFromStruct 0x0074FE30: SetObjectInteractive 0x0069BA70 at 0x0074FEEB;
-    /// RemoveInnateType2Effects 0x0069B830]
+    /// When a saved placeable is loaded not useable, the load shall make it not interactive and take away the
+    /// interactive marker it held. [CCPlaceable::LoadFromStruct 0x0074FE30: SetObjectInteractive 0x0069BA70 at
+    /// 0x0074FEEB; RemoveInnateType2Effects 0x0069B830]
     #[test]
     fn a_placeable_loaded_not_useable_loses_its_marker() {
         /// The saved marker: an innate effect of the marker's type (2).
@@ -1214,8 +1228,8 @@ mod tests {
         );
     }
 
-    /// When a saved placeable is loaded, its body bag's appearance shall be the struct's where the struct has the field, 0
-    /// included. [CCPlaceable::LoadFromStruct 0x0074FE30: HasField 0x3F81 at 0x0074FFB1, stored at 0x0074FFCD]
+    /// When a saved placeable is loaded, its body bag's appearance shall be the struct's where the struct has the
+    /// field, 0 included. [CCPlaceable::LoadFromStruct 0x0074FE30: HasField 0x3F81 at 0x0074FFB1, stored at 0x0074FFCD]
     #[test]
     fn a_loaded_placeables_body_bag_appearance_of_0_is_stored() {
         let (world, id) = placeable_loaded_over(
@@ -1306,8 +1320,8 @@ mod tests {
         assert!(membership::is_non_party_follower(&world, id));
     }
 
-    /// 0x006BEEF3 to 0x006BEF54: each saved class and rank goes through SetClassRank in the list's order, so a later 0 takes
-    /// out the class an earlier entry gave.
+    /// 0x006BEEF3 to 0x006BEF54: each saved class and rank goes through SetClassRank in the list's order, so a later 0
+    /// takes out the class an earlier entry gave.
     #[test]
     fn load_from_struct_0x006be980_class_ranks_go_through_set_class_rank_in_order() {
         let (world, id) = creature_loaded(SavedCreature {
@@ -1317,7 +1331,8 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().class_ranks, [(2, 4)]);
     }
 
-    /// 0x006BF60E and 0x006BF644: a saved pool name makes the creature's pool reference, and the saved available byte sets it.
+    /// 0x006BF60E and 0x006BF644: a saved pool name makes the creature's pool reference, and the saved available byte
+    /// sets it.
     #[test]
     fn load_from_struct_0x006be980_a_pool_name_makes_the_reference_and_its_byte_sets_it() {
         let (world, id) = creature_loaded(SavedCreature {
@@ -1342,8 +1357,8 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().decay.dead_ms, 1500.0);
     }
 
-    /// 0x006BF0A9: SavegamePlayerSoundSet goes through SetSoundSet without the default flag: the set is the saved one, and the
-    /// default stays the template's.
+    /// 0x006BF0A9: SavegamePlayerSoundSet goes through SetSoundSet without the default flag: the set is the saved one,
+    /// and the default stays the template's.
     #[test]
     fn load_from_struct_0x006be980_the_saved_sound_set_is_set_without_the_default() {
         let (world, id) = creature_loaded_over(
@@ -1359,8 +1374,8 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().voice.default_sound_set, "template_set");
     }
 
-    /// 0x006BEB97 then 0x006BEB9E: the saved stats are loaded, then UpdateCanLevelUp runs over them: saved attribute points
-    /// (property 34) leave the creature able to level up.
+    /// 0x006BEB97 then 0x006BEB9E: the saved stats are loaded, then UpdateCanLevelUp runs over them: saved attribute
+    /// points (property 34) leave the creature able to level up.
     #[test]
     fn load_from_struct_0x006be980_the_stats_load_then_update_can_level_up() {
         let (world, id) = creature_loaded(SavedCreature {
@@ -1410,9 +1425,9 @@ mod tests {
         assert!(world.creature_dead(id));
     }
 
-    /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the follower's, a
-    /// creature its restored follower state (0x006BEAA1) put in the pool, whose follower-map entry ForScript_SetFollowerSubState
-    /// (0x00632880) writes.
+    /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: the saved sub-state, locked flag and follow-leader flag are the
+    /// follower's, a creature its restored follower state (0x006BEAA1) put in the pool, whose follower-map entry
+    /// ForScript_SetFollowerSubState (0x00632880) writes.
     #[test]
     fn load_from_struct_0x006be980_the_follower_sub_state_locked_and_follow_come_back() {
         let (world, id) = creature_loaded_over(
@@ -1431,8 +1446,9 @@ mod tests {
     }
 
     /// 0x006BEC1B, 0x006BEC55 and 0x006BEC89: a creature outside the pool has no follower-map entry, so
-    /// ForScript_SetFollowerSubState (0x00632880), ForScript_SetFollowerLocked (0x00632950) and ForScript_SetFollowPartyLeader
-    /// (0x00632A20) keep none of its saved sub-state, locked flag and follow flag (0x006328C3, 0x00632993, 0x00632A63).
+    /// ForScript_SetFollowerSubState (0x00632880), ForScript_SetFollowerLocked (0x00632950) and
+    /// ForScript_SetFollowPartyLeader (0x00632A20) keep none of its saved sub-state, locked flag and follow flag
+    /// (0x006328C3, 0x00632993, 0x00632A63).
     #[test]
     fn load_from_struct_0x006be980_a_creature_outside_the_pool_keeps_no_sub_state() {
         let (world, id) = creature_loaded(SavedCreature {
@@ -1444,8 +1460,9 @@ mod tests {
         assert_eq!(follower_info::record(&world, id), None);
     }
 
-    /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored as
-    /// saved, and the selected creature saved uncontrollable is deselected, control going to a living controllable member.
+    /// 0x006BEEA1: the saved Controllable byte goes through ForScript_SetControllable (0x006A5F40): the flag is stored
+    /// as saved, and the selected creature saved uncontrollable is deselected, control going to a living controllable
+    /// member.
     #[test]
     fn load_from_struct_0x006be980_controllable_goes_through_set_controllable() {
         let (mut world, id, area) = creature_in_area();
@@ -1549,8 +1566,8 @@ mod tests {
         (world, id)
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): with the type in the save and no races table to read, the original type is
-    /// the type itself (`GetInt` leaves 0, `JNZ` at 0x0074A925 not taken).
+    /// `CAppearance::LoadFromStruct` (0x0074A890): with the type in the save and no races table to read, the original
+    /// type is the type itself (`GetInt` leaves 0, `JNZ` at 0x0074A925 not taken).
     #[test]
     fn load_from_struct_0x0074a890_original_is_the_type_where_the_race_gives_0() {
         let (world, id) = appearance_loaded(&SavedCreature {
@@ -1564,7 +1581,8 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().original_appearance, Some(9));
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): the gender goes through `SetGender` (0x0074A99A): 1 to 3 kept, any other 1.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the gender goes through `SetGender` (0x0074A99A): 1 to 3 kept, any
+    /// other 1.
     #[test]
     fn load_from_struct_0x0074a890_gender_goes_through_set_gender() {
         for (saved_gender, kept) in [(1, 1), (2, 2), (3, 3), (0, 1), (4, 1)] {
@@ -1583,8 +1601,9 @@ mod tests {
         }
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved type is sized (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7) before
-    /// the saved gender is set (0x0074A99A), so the appearance keeps the height of the gender the creature had before the load.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved type is sized (`SizeFromAprBase` 0x00748A40 at 0x0074A8F7)
+    /// before the saved gender is set (0x0074A99A), so the appearance keeps the height of the gender the creature had
+    /// before the load.
     #[test]
     fn load_from_struct_0x0074a890_sizes_before_the_gender() {
         /// Fixture: an apr_base row of the elves' heights.
@@ -1627,15 +1646,16 @@ mod tests {
         );
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the gender leaves the creature's as it was (`HasField`,
-    /// 0x0074A97D).
+    /// `CAppearance::LoadFromStruct` (0x0074A890): a save without the gender leaves the creature's as it was
+    /// (`HasField`, 0x0074A97D).
     #[test]
     fn load_from_struct_0x0074a890_no_gender_leaves_it() {
         let (world, id) = appearance_loaded(&SavedCreature::default());
         assert_eq!(world.creature(id).unwrap().identity.gender, 0);
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): the gore goes through `SetGore` (0x0074A9D1): kept within 0 and 1, NaN 1.
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the gore goes through `SetGore` (0x0074A9D1): kept within 0 and 1,
+    /// NaN 1.
     #[test]
     fn load_from_struct_0x0074a890_gore_goes_through_set_gore() {
         for (saved_gore, kept) in [(0.5, 0.5), (2.0, 1.0), (-1.0, 0.0), (f32::NAN, 1.0)] {
@@ -1681,8 +1701,8 @@ mod tests {
         }
     }
 
-    /// The empty name `CAppearance::SaveToStruct` (0x00748E90) leaves for a head named "Head_Morph", or writes for a head
-    /// with no name, changes nothing at the load (`LoadFromStruct` 0x0074A890, the length test at 0x0074AAC8): the
+    /// The empty name `CAppearance::SaveToStruct` (0x00748E90) leaves for a head named "Head_Morph", or writes for a
+    /// head with no name, changes nothing at the load (`LoadFromStruct` 0x0074A890, the length test at 0x0074AAC8): the
     /// creature keeps the name its template gave it.
     #[test]
     fn appearance_save_to_struct_0x00748e90_an_empty_saved_name_leaves_the_templates() {
@@ -1693,8 +1713,8 @@ mod tests {
         assert_eq!(world.creature(id).unwrap().morph_name, "dm_template");
     }
 
-    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved heraldry list gives each of the seven slots its byte, slot `i`
-    /// element `i` (0x0074AA50 to 0x0074AA74).
+    /// `CAppearance::LoadFromStruct` (0x0074A890): the saved heraldry list gives each of the seven slots its byte, slot
+    /// `i` element `i` (0x0074AA50 to 0x0074AA74).
     #[test]
     fn load_from_struct_0x0074a890_restores_the_heraldry_list() {
         let (world, id) = appearance_loaded(&SavedCreature {
@@ -1710,8 +1730,9 @@ mod tests {
         );
     }
 
-    /// The creature's load reaches `CAppearance::LoadFromStruct` (0x006BF007) after its equipment (0x006BEF69): the saved
-    /// heraldry list wins over the byte the chest's equip wrote in its appearance slot (inventory slot 4, appearance slot 0).
+    /// The creature's load reaches `CAppearance::LoadFromStruct` (0x006BF007) after its equipment (0x006BEF69): the
+    /// saved heraldry list wins over the byte the chest's equip wrote in its appearance slot (inventory slot 4,
+    /// appearance slot 0).
     #[test]
     fn load_from_struct_0x0074a890_heraldry_list_comes_after_the_equips() {
         let chest = SavedItem {
@@ -1744,9 +1765,9 @@ mod tests {
     }
 
     /// The quick bars come back as the stats' load puts them (0x0062C3D0, #196): each list its bar, each slot at its
-    /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item, greyed
-    /// with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a creature saved
-    /// without the party's data has none.
+    /// number, the bar shown and the lock; an item slot whose item is not held is kept with its copies and no item,
+    /// greyed with 244342 (DAOLib dev/GUI.md, "The quickbar: ... a slot's item"), and written back with them; a
+    /// creature saved without the party's data has none.
     #[test]
     fn the_quick_bars_come_back_by_bar_and_number() {
         let mut world = World::default();
@@ -1817,8 +1838,8 @@ mod tests {
 
     /// #303: a dual-wielding hero restored from a save takes Dual-Weapon Finesse's attack and defense +5 back from its
     /// restored weapons, as the equipment loader's on-equip does in the game (`restore_passives`). Over the player's
-    /// `PARAGON_LOAD_TEST=<character>/<slot>` with `PARAGON_ADDINS` (Lyna/Slot_10: the game's own reading after the load,
-    /// attack 90.5 and defense 89, in `PARAGON_LOAD_TEST_EXPECT="90.5,89"`).
+    /// `PARAGON_LOAD_TEST=<character>/<slot>` with `PARAGON_ADDINS` (Lyna/Slot_10: the game's own reading after the
+    /// load, attack 90.5 and defense 89, in `PARAGON_LOAD_TEST_EXPECT="90.5,89"`).
     #[test]
     #[ignore = "reads the install and the player's save"]
     fn a_saved_dual_wielder_has_its_conditional_passives() {
@@ -1828,8 +1849,8 @@ mod tests {
         let path = daolib_sys::save::find_save(&name).expect("no such save");
         let save = paragon_data::savegame::open(&path).expect("save");
         let game = std::path::PathBuf::from(crate::GOG_INSTALL);
-        // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the hero's
-        // weapons are an add-in's.
+        // The add-ins' plain copies (PARAGON_ADDINS) and the player's AddIns.xml, as main.rs builds the index: the
+        // hero's weapons are an add-in's.
         let copies = std::env::var_os("PARAGON_ADDINS").map(std::path::PathBuf::from);
         let documents = daolib_sys::documents_folder().map(|d| d.join("BioWare").join("Dragon Age"));
         let cache = std::env::temp_dir().join("paragon-index");
@@ -1866,34 +1887,34 @@ mod tests {
     #[test]
     fn read_from_save_each_field_is_the_saves() {
         let e = effect_of(&saved_effect());
-        // The id is the save's (0x40E5 into +0x20, 0x00A6574F), not one drawn anew, and the type the save's (0x40E6 into
-        // +0x24, 0x00A6575C).
+        // The id is the save's (0x40E5 into +0x20, 0x00A6574F), not one drawn anew, and the type the save's (0x40E6
+        // into +0x24, 0x00A6575C).
         assert_eq!((e.id, e.kind), (41, 1014));
         assert_eq!(effect_of(&saved_effect()).id, 41, "a second read draws no new id");
         // The duration type (0x40E7 into +0x28, 0x00A65775) and the duration (0x40E8 into +0x2C, 0x00A657A0) are the
         // save's: +0x2C is stored as read, so the duration is not fitted to a visual again.
         assert_eq!((e.duration_type, e.duration_ms), (DURATION_TEMPORARY, 12_000));
         assert_eq!(e.visual, Visual::None, "no visual, so no fit, until its list is filled");
-        // The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the duration
-        // type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
+        // The saved time (0x40EA into +0x30, 0x00A657AA) is the effect's elapsed time, read as it is whatever the
+        // duration type: 5 seconds into 12 is 5,000 ms elapsed, and the load starts no effect's time again.
         assert_eq!(e.elapsed_ms, 5000);
         let lasting = SavedEffect {
             duration_type: DURATION_INNATE,
             ..saved_effect()
         };
         assert_eq!(effect_of(&lasting).elapsed_ms, 5000);
-        // The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the save's,
-        // each in its own field.
+        // The animation (0x40EB into +0x34, 0x00A657C9) and the priority (0x40EC into +0x38, 0x00A657E9) are the
+        // save's, each in its own field.
         assert_eq!((e.animation, e.priority), (148, 981));
-        // The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into +0x44,
-        // 0x00A65828) are the save's.
+        // The creator (0x40ED through `SetCreator` 0x00A65250 into +0x40, 0x00A65804) and the ability (0x40EE into
+        // +0x44, 0x00A65828) are the save's.
         assert_eq!((e.creator, e.ability), (77, 10_001));
         // The flags word is the save's (0x40F3 into +0x3C, 0x00A6587B).
         assert_eq!(e.flags, 0x30);
     }
 
-    /// The script data comes from struct 0x4100 into the effect's own arrays (0x00A659A4) and the engine data from struct
-    /// 0x40F0 into the second arrays at +0x54 (0x00A658E6): the two are kept apart, each array as saved.
+    /// The script data comes from struct 0x4100 into the effect's own arrays (0x00A659A4) and the engine data from
+    /// struct 0x40F0 into the second arrays at +0x54 (0x00A658E6): the two are kept apart, each array as saved.
     #[test]
     fn read_from_save_the_script_data_and_the_engine_data_are_kept_apart() {
         use paragon_core::math::Vec3;
@@ -1942,9 +1963,10 @@ mod tests {
         assert_eq!(e.engine.flags(), saved_effect().engine.bools);
     }
 
-    /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54): `CDataArrays::ReadFromSave`
-    /// fills the list `GetFlag` (0x00A5A280) reads, so after a load a rule sees the flag the save holds. A visual effect saved
-    /// with its held flag (flag 5) is still held to `IsHeldOrNonVisualEffect` (0x0079F380).
+    /// The engine set's flags are one list (`CDataArrays` +0xC of the effect's second set at +0x54):
+    /// `CDataArrays::ReadFromSave` fills the list `GetFlag` (0x00A5A280) reads, so after a load a rule sees the flag
+    /// the save holds. A visual effect saved with its held flag (flag 5) is still held to `IsHeldOrNonVisualEffect`
+    /// (0x0079F380).
     #[test]
     fn read_from_save_a_saved_engine_flag_is_the_one_the_rules_read() {
         use paragon_core::game::effects::{HELD_MARK, TYPE_VISUAL_EFFECT};
@@ -1967,8 +1989,9 @@ mod tests {
         assert!(!effect_of(&unheld).keeps_its_duration());
     }
 
-    /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools, and
-    /// `SetFlag` 0x00A5B890 writes +0xC): a flag a rule sets after a load is in the next save, beside the flags loaded.
+    /// The same list is the one a save writes (`CDataArrays::WriteToSave` 0x00A5AA60 writes +0xC as the set's bools,
+    /// and `SetFlag` 0x00A5B890 writes +0xC): a flag a rule sets after a load is in the next save, beside the flags
+    /// loaded.
     #[test]
     fn write_to_save_a_flag_set_after_a_load_is_in_the_next_save() {
         const FLAG: usize = 3;

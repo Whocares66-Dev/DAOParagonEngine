@@ -8,9 +8,9 @@
 //! equal to the template is saved as "" and an object is saved active only if it is not deactivating. Made ammunition
 //! (ItemData.made) is not in the model capture.rs builds, so it is not written.
 //!
-//! What the typed writer does not carry is written over its bytes in Rust (paragon-data): the placeables' structs by their
-//! class, the creatures' looping animations, and the story so far (16008), Paragon's own writer of a part of the `.das`
-//! (paragon-formats' `save::story`), the first step of moving the save's writing off the shim.
+//! What the typed writer does not carry is written over its bytes in Rust (paragon-data): the placeables' structs by
+//! their class, the creatures' looping animations, and the story so far (16008), Paragon's own writer of a part of the
+//! `.das` (paragon-formats' `save::story`), the first step of moving the save's writing off the shim.
 
 #![cfg_attr(not(feature = "remote"), allow(dead_code))]
 
@@ -42,8 +42,8 @@ fn creature_quirks(c: &mut SavedCreature, deactivating: &dyn Fn(u32) -> bool) {
 /// the model's (the capture's `LoopingNow`, #571).
 ///
 /// Left of `CCObject::SaveToStruct` (0x00697EE0):
-/// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not, and
-///   a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
+/// - The event script's set byte (+0x288, 0x006980ED): the script is written whether set over the template's or not,
+///   and a load leaves one equal to the script the object has (`CCObject::LoadFromStruct` 0x0069919B).
 /// - The branch that writes no commands and a blank action queue (0x006982F7 to 0x0069834D), taken where the loading
 ///   state's task (+0x70, which `GameModeLoadingState::Begin` 0x006C50B0 zeroes) is 0: a save's objects are written by
 ///   `GameModeLoading::Worker` (0x006C6520) under its tasks 2 to 5, never 0.
@@ -87,7 +87,8 @@ pub(crate) fn with_areas(save: &mut Save) {
     }
 }
 
-/// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its folders' names).
+/// The next free manual slot of a character's saves folder ([`paragon_core::gui::panels::saves::next_slot`] over its
+/// folders' names).
 fn next_slot(saves: &Path) -> String {
     paragon_core::gui::panels::saves::next_slot(
         std::fs::read_dir(saves)
@@ -115,7 +116,8 @@ pub struct Target<'a> {
     /// The characters folder to write into, `<character>/Saves/<slot>` under it (Paragon's own,
     /// `daolib_sys::save::own_characters_dir`); none: the base's profile, else the first characters folder.
     pub characters: Option<&'a Path>,
-    /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the oldest).
+    /// A slot that exists is written over (only with `characters`: a save over its own slot, an autosave over the
+    /// oldest).
     pub replace: bool,
     /// The game's hero folder name, which a write into `characters` needs (the character folder of the save it was
     /// loaded from, or the unused one [`paragon_core::gui::panels::saves::create_slot_folder`] gave a new game:
@@ -132,8 +134,9 @@ pub struct Target<'a> {
 #[derive(bevy::prelude::Resource, Default)]
 pub struct HeroFolder(pub Option<String>);
 
-/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a name is taken where
-/// `<characters>\<name>` is there (the search at 0x00645BAD) with a `Saves` folder (0x00645C27) or a `*.gff` (0x00645C8D).
+/// `SaveGame::MakeNewHeroFolderName` 0x00645A60 ([`paragon_core::gui::panels::saves::make_new_hero_folder_name`]): a
+/// name is taken where `<characters>\<name>` is there (the search at 0x00645BAD) with a `Saves` folder (0x00645C27) or
+/// a `*.gff` (0x00645C8D).
 pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
     let taken = |name: &str| {
         let folder = characters.join(name);
@@ -148,13 +151,13 @@ pub fn make_new_hero_folder_name(characters: &Path, hero_name: &str) -> String {
     paragon_core::gui::panels::saves::make_new_hero_folder_name(hero_name, taken)
 }
 
-/// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder` 0x006460E0
-/// makes it, with its parents, and never over one that exists). With a `base` (`<character>/<slot>`, as
-/// `daolib_sys::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does not
-/// hold rides along; with none, over core's blank save and blank metadata (`savegame::Blank`, `SaveMeta::Blank`). The
-/// folder is `<character>/Saves/<slot>` under the target's characters folder, else under the base's, else under the first
-/// of the profile's. `slot` names it (a new name unless the target replaces), else the next `Slot_<n>`; `name` is the
-/// save's own name that the load screen shows; `meta` is what the load list shows of it.
+/// Writes `save` as a saved game of the original into a slot folder (made here as `SaveGame::CreateSlotFolder`
+/// 0x006460E0 makes it, with its parents, and never over one that exists). With a `base` (`<character>/<slot>`, as
+/// `daolib_sys::save::find_save` names one) it is laid over that save's file and metadata, so that what the model does
+/// not hold rides along; with none, over core's blank save and blank metadata (`savegame::Blank`, `SaveMeta::Blank`).
+/// The folder is `<character>/Saves/<slot>` under the target's characters folder, else under the base's, else under the
+/// first of the profile's. `slot` names it (a new name unless the target replaces), else the next `Slot_<n>`; `name` is
+/// the save's own name that the load screen shows; `meta` is what the load list shows of it.
 pub fn write_slot(
     mut save: Save,
     base: Option<&str>,
@@ -221,25 +224,25 @@ pub fn write_slot(
         written.bytes = paragon_data::fields::write_placeables(&written.bytes, world)?;
     }
     written.bytes = paragon_data::fields::write_looping_animations(&written.bytes, &save)?;
-    // The story so far (16008), the world's, which DAOLib's typed writer does not carry: the base's lists where they read
-    // as the world's (a load keeps the file's tree, `SaveGame::ParseData` 0x006488A0, and the game only appends to them),
-    // else written anew (paragon-data's `write_story_so_far`).
+    // The story so far (16008), the world's, which DAOLib's typed writer does not carry: the base's lists where they
+    // read as the world's (a load keeps the file's tree, `SaveGame::ParseData` 0x006488A0, and the game only appends to
+    // them), else written anew (paragon-data's `write_story_so_far`).
     if let Some(world) = target.objects {
         written.bytes = paragon_data::savegame::write_story_so_far(&written.bytes, &world.interface().story_so_far)?;
     }
-    // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile` (0x00648050)
-    // first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
+    // The metadata, made fresh for every save as `WriteMetadata` (0x00648110) makes it, its `CreateMetaFile`
+    // (0x00648050) first: core's blank metadata with this one's fields set, nothing of the base's `.das.met` taken.
     meta.seconds_played = save.seconds_played;
     meta.name = name.to_owned();
     let met = meta.write(None).map_err(|e| e.to_string())?;
     // Read back before anything is touched: the bytes core wrote must be a save core reads, with the hero, the pool and
     // the areas that were given, and the metadata one it reads.
     verify(&save, &written.bytes, &met)?;
-    // This stands for the exe's delete of the slot folder before the write (`GameModeLoading::Worker` 0x006C6520, state 9: 0x006C6A61;
-    // a failure ends the save, 0x006C6A86): the old folder, stale files and all, goes whole at the swap.
+    // This stands for the exe's delete of the slot folder before the write (`GameModeLoading::Worker` 0x006C6520, state
+    // 9: 0x006C6A61; a failure ends the save, 0x006C6A86): the old folder, stale files and all, goes whole at the swap.
     // The slot is built beside the old one, in `<slot>.new`, and swapped in by renames, so that a failed or interrupted
-    // write leaves the slot as it was (a replaced one is set aside as `<slot>.old` until the new one is in place). Only a
-    // slot asked for is ever touched, and a replaced one only inside the target's own characters folder.
+    // write leaves the slot as it was (a replaced one is set aside as `<slot>.old` until the new one is in place). Only
+    // a slot asked for is ever touched, and a replaced one only inside the target's own characters folder.
     std::fs::create_dir_all(&saves).map_err(|e| format!("{}: {e}", saves.display()))?;
     let staging = saves.join(format!("{slot}.new"));
     let old = saves.join(format!("{slot}.old"));
@@ -272,8 +275,8 @@ pub fn write_slot(
         if let Some(wrote) = &wrote {
             let _ = std::fs::copy(&wrote.picture.0, &wrote.picture.1);
         }
-        // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a save
-        // of Paragon's own writes its own).
+        // The picture of the slot and the character's, from a base of the profile's, which the load screen shows (a
+        // save of Paragon's own writes its own).
         if let (Some(base_folder), None) = (base_folder, target.characters) {
             for e in std::fs::read_dir(base_folder)
                 .map_err(|e| e.to_string())?
@@ -326,8 +329,8 @@ fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What a written save must be before it is let near the disk: bytes the save's reader (paragon-data's `savegame`) reads
-/// back as a save with the same hero template, the same pool and every area given, and metadata it reads.
+/// What a written save must be before it is let near the disk: bytes the save's reader (paragon-data's `savegame`)
+/// reads back as a save with the same hero template, the same pool and every area given, and metadata it reads.
 fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
     let back = paragon_data::savegame::parse(bytes).map_err(|e| format!("the written save fails to read back: {e}"))?;
     if !back.hero.template.eq_ignore_ascii_case(&expected.hero.template) {
@@ -347,17 +350,18 @@ fn verify(expected: &Save, bytes: &[u8], met: &[u8]) -> Result<(), String> {
 
 use paragon_core::gui::panels::saves::{hero_folder, save_file_stem, slot_folder_of};
 
-/// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name, the
-/// class by property 27, the level by 15 (`GetLevel` 0x00630460, its total truncated), the race and gender of the hero,
-/// the background by 37; `ui/saves.rs`
+/// What the load list shows of the running game (the engine's `.das.met`, 0x00648110: the character, the area's name,
+/// the class by property 27, the level by 15 (`GetLevel` 0x00630460, its total truncated), the race and gender of the
+/// hero, the background by 37; `ui/saves.rs`
 /// `write_meta` keeps the same for Paragon's own).
 ///
-/// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the player gave it,
-/// else its string id's text, empty where it has neither. The module list and the override list are the hero's own with the
-/// module being played added (`GetModuleListWithCurrent` called at 0x00648225, `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::gui::panels::saves`]).
-/// The story (0x407F) is the text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), which
-/// `Journal::SetStoryText` (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's
-/// `journal.story_text`, empty where no story was set.
+/// The hero's name is the text of its name LocString (+0xD4; `GetText`, called at 0x006481A4): the name a script or the
+/// player gave it, else its string id's text, empty where it has neither. The module list and the override list are the
+/// hero's own with the module being played added (`GetModuleListWithCurrent` called at 0x00648225,
+/// `GetModuleOverrideListWithCurrent` at 0x00648267; [`paragon_core::gui::panels::saves`]). The story (0x407F) is the
+/// text of the journal's LocString at +0x1A4 (`GetText`, called at 0x00648330), which `Journal::SetStoryText`
+/// (0x006EAF40, from `PlotManager::SetFlag`) sets to a plot flag's story string: core's `journal.story_text`, empty
+/// where no story was set.
 fn meta_of(world: &World, save: &Save) -> Meta {
     let w = crate::scripting::rules::rules(world);
     let h = w.hero();
@@ -373,8 +377,8 @@ fn meta_of(world: &World, save: &Save) -> Meta {
         })
         .unwrap_or_default();
     let (modules, module_overrides) = module_lists(world, save);
-    // The area the player's controlled creature is in (`GetControlledCreatureAreaId` 0x0069D320, then `GetAreaById`): the
-    // text of its name LocString, empty with no area (the local `LocString` left as made).
+    // The area the player's controlled creature is in (`GetControlledCreatureAreaId` 0x0069D320, then `GetAreaById`):
+    // the text of its name LocString, empty with no area (the local `LocString` left as made).
     let area = w
         .get(paragon_core::game::party::player::controlled_area(w))
         .filter(|a| a.kind == paragon_core::world::state::object::ObjectType::Area)
@@ -407,11 +411,12 @@ fn meta_of(world: &World, save: &Save) -> Meta {
     }
 }
 
-/// The metadata's ModuleList (0x41A9) and ModuleOverrides (0x41AA) of the game being saved: the hero's lists in `save` with the
-/// module being played added ([`paragon_core::gui::panels::saves::get_module_list_with_current`], the override list with the module's tag,
-/// `module_override_tag`). Neither is written where no module is being played (0x006481F9, 0x00648206): both empty, which
-/// leaves the file's. The separator the engine stores back into the hero's list changes neither answer, so the lists are
-/// read from the hero's stored ones as captured, before [`with_current_module`] writes the creatures' own.
+/// The metadata's ModuleList (0x41A9) and ModuleOverrides (0x41AA) of the game being saved: the hero's lists in `save`
+/// with the module being played added ([`paragon_core::gui::panels::saves::get_module_list_with_current`], the override
+/// list with the module's tag, `module_override_tag`). Neither is written where no module is being played (0x006481F9,
+/// 0x00648206): both empty, which leaves the file's. The separator the engine stores back into the hero's list changes
+/// neither answer, so the lists are read from the hero's stored ones as captured, before [`with_current_module`] writes
+/// the creatures' own.
 fn module_lists(world: &World, save: &Save) -> (String, String) {
     let Some((module, tag)) = current_module(world) else {
         return Default::default();
@@ -424,8 +429,8 @@ fn module_lists(world: &World, save: &Save) -> (String, String) {
     )
 }
 
-/// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where no
-/// module is.
+/// The module being played and its override tag ([`paragon_core::gui::panels::saves::module_override_tag`]); none where
+/// no module is.
 fn current_module(world: &World) -> Option<(String, String)> {
     let module = crate::scripting::rules::rules(world).module_lists().module_name.clone();
     if module.is_empty() {
@@ -441,9 +446,10 @@ fn current_module(world: &World) -> Option<(String, String)> {
     Some((module, tag))
 }
 
-/// The lists `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes for a creature with party data (its quick bars written,
-/// `SaveToStruct` 0x0071BCC7): [`paragon_core::gui::panels::saves::save_quickbars_module_lists`]. The metadata's lists
-/// ([`module_lists`]) are read from the stored ones before this. Nothing where no module is being played.
+/// The lists `CreatureAbilities::SaveQuickbars` (0x0062B1E0) writes for a creature with party data (its quick bars
+/// written, `SaveToStruct` 0x0071BCC7): [`paragon_core::gui::panels::saves::save_quickbars_module_lists`]. The
+/// metadata's lists ([`module_lists`]) are read from the stored ones before this. Nothing where no module is being
+/// played.
 fn with_current_module(world: &World, save: &mut Save) {
     let Some((module, tag)) = current_module(world) else {
         return;
@@ -460,8 +466,8 @@ fn with_current_module(world: &World, save: &mut Save) {
     }
 }
 
-/// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a save
-/// of the original, or `blank`) over core's blank save.
+/// The running game written as a save of the original: over `base`, else (`base` none, and the game not loaded from a
+/// save of the original, or `blank`) over core's blank save.
 pub fn save_original(
     world: &mut World,
     base: Option<&str>,
@@ -496,8 +502,9 @@ pub fn save_original(
     )
 }
 
-/// The game a save is laid over: the one it was loaded from where that is a save of the original's format (the profile's, or
-/// one of Paragon's own written so), so that what the model does not hold rides along from it; else none, and the blank.
+/// The game a save is laid over: the one it was loaded from where that is a save of the original's format (the
+/// profile's, or one of Paragon's own written so), so that what the model does not hold rides along from it; else none,
+/// and the blank.
 fn loaded_base(world: &World) -> Option<String> {
     world
         .get_resource::<crate::save::savegame::LoadedGame>()
@@ -506,10 +513,11 @@ fn loaded_base(world: &World) -> Option<String> {
         .filter(|n| find_save(n).is_some())
 }
 
-/// The running game saved as Paragon's own save of the original's format, into [`daolib_sys::save::own_characters_dir`]:
-/// the engine's slot folder for the stem `file` ([`slot_folder_of`]: `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written
-/// over if it is there, with its `.das.met`. Laid over the `.das` the game was loaded from if it was one of that format;
-/// else over core's blank. `save_kind`: the proxy's kind of the save, whatever the mode (`capture_saving`).
+/// The running game saved as Paragon's own save of the original's format, into
+/// [`daolib_sys::save::own_characters_dir`]: the engine's slot folder for the stem `file` ([`slot_folder_of`]:
+/// `Slot_<n>`, `AutoSave_<n>`, `QuickSave_<n>`), written over if it is there, with its `.das.met`. Laid over the `.das`
+/// the game was loaded from if it was one of that format; else over core's blank. `save_kind`: the proxy's kind of the
+/// save, whatever the mode (`capture_saving`).
 pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Result<Made, String> {
     let slot = slot_folder_of(file).ok_or_else(|| format!("{file}: not a slot's name"))?;
     world.init_resource::<HeroFolder>();
@@ -528,8 +536,8 @@ pub fn save_own(world: &mut World, file: &str, name: &str, save_kind: i32) -> Re
             .then(|| name.split_once(['/', '\\']).map(|(c, _)| c.to_owned()))
             .flatten()
     });
-    // `SaveGame::CreateSlotFolder` 0x006460E0: a game with no hero folder is given an unused one, which it keeps whatever
-    // the write answers (the name is the `SaveGame`'s before the folder is made).
+    // `SaveGame::CreateSlotFolder` 0x006460E0: a game with no hero folder is given an unused one, which it keeps
+    // whatever the write answers (the name is the `SaveGame`'s before the folder is made).
     let hero_name = meta.character.clone();
     let made = paragon_core::gui::panels::saves::create_slot_folder(
         &mut known,
@@ -640,8 +648,8 @@ mod tests {
         assert_eq!(back.area_tags, vec!["bhn100ar_castle_cousland".to_owned()]);
     }
 
-    /// The cheat byte of the version struct (16007, SetCheatUsedFlag 0x00643570) is written into the original's format and
-    /// read back; a save written without it reads without (a save of the original that never had a cheat used).
+    /// The cheat byte of the version struct (16007, SetCheatUsedFlag 0x00643570) is written into the original's format
+    /// and read back; a save written without it reads without (a save of the original that never had a cheat used).
     #[test]
     fn the_cheat_flag_is_written_into_the_saved_game_and_read_back() {
         let mut save = hero_save();
@@ -652,13 +660,14 @@ mod tests {
         let cheated = save.write_original(&blank).expect("written");
         let back = paragon_data::savegame::parse(&cheated.bytes).expect("reads");
         assert!(back.cheat_used);
-        // Written again over the file that has it, the model read from it still has it: a load then a save keeps the flag.
+        // Written again over the file that has it, the model read from it still has it: a load then a save keeps the
+        // flag.
         let again = back.write_original(&cheated.bytes).expect("written");
         assert!(paragon_data::savegame::parse(&again.bytes).expect("reads").cheat_used);
     }
 
-    /// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at 0x0069DC81
-    /// and 0x0069DCB1) are written into the original's format and read back as the player left them.
+    /// The player's map zoom and legend (PLYR's 16295 and 16296, which `LoadFromSavegame` 0x0069DBB0 reads at
+    /// 0x0069DC81 and 0x0069DCB1) are written into the original's format and read back as the player left them.
     #[test]
     fn the_players_map_settings_are_written_into_the_saved_game_and_read_back() {
         let mut save = hero_save();
@@ -668,9 +677,10 @@ mod tests {
         assert_eq!((back.map_zoom, back.map_legend), (0.25, true));
     }
 
-    /// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds nothing
-    /// vanilla would not have. Core sets the field only where the file's VERS has it (`Writer::Set` finds the label in the
-    /// shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is left without.
+    /// A save written with no cheat used, read and written again over itself, is the same bytes: the cheat byte adds
+    /// nothing vanilla would not have. Core sets the field only where the file's VERS has it (`Writer::Set` finds the
+    /// label in the shape first, as `ForScript_SetCheatUsedFlag` 0x00643570 asks `HasField`), so a file without it is
+    /// left without.
     #[test]
     fn a_save_without_a_cheat_used_is_rewritten_byte_for_byte() {
         let (first, back) = over_blank(&hero_save());
@@ -699,8 +709,8 @@ mod tests {
         save
     }
 
-    /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it was,
-    /// a replacing one swaps it, and no staging folder is left either way.
+    /// A slot is built beside the old one and swapped in: a second write to it is refused and leaves the first as it
+    /// was, a replacing one swaps it, and no staging folder is left either way.
     #[test]
     fn a_slot_is_swapped_in_and_one_that_exists_is_not_touched() {
         let dir = std::env::temp_dir().join(format!("paragon-write-{}", std::process::id()));
@@ -740,8 +750,8 @@ mod tests {
         write_with(characters, name, Meta::default(), true, Some("TestHero"))
     }
 
-    /// `write_slot` of [`hero_save`] into `characters`, slot `Slot_1`, with `meta` for the character "Test Hero", replacing
-    /// a slot there where `replace` is set, into the hero folder `hero_folder`.
+    /// `write_slot` of [`hero_save`] into `characters`, slot `Slot_1`, with `meta` for the character "Test Hero",
+    /// replacing a slot there where `replace` is set, into the hero folder `hero_folder`.
     fn write_with(
         characters: &Path,
         name: &str,
@@ -763,7 +773,8 @@ mod tests {
     }
 
     /// `SaveGame::CreateSlotFolder` 0x006460E0 names the hero folder (0x0064612D) before the slot's folder is made
-    /// (0x0064616A): a write into a characters folder names none itself, and one given no name is refused with nothing made.
+    /// (0x0064616A): a write into a characters folder names none itself, and one given no name is refused with nothing
+    /// made.
     #[test]
     fn create_slot_folder_0x006460e0_a_write_into_a_characters_folder_names_no_hero_folder() {
         let dir = scratch("unnamed");
@@ -772,8 +783,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `SaveGame::Write` (0x00646280): where the slot folder cannot be made (`CreateSlotFolder` false, 0x0064634F) nothing
-    /// is written: no `.das`, no `.met`, no picture.
+    /// `SaveGame::Write` (0x00646280): where the slot folder cannot be made (`CreateSlotFolder` false, 0x0064634F)
+    /// nothing is written: no `.das`, no `.met`, no picture.
     #[test]
     fn save_game_write_0x00646280_writes_nothing_where_the_slot_folder_cannot_be_made() {
         let dir = scratch("nofolder");
@@ -802,8 +813,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `WriteMetadata` (0x00648110) makes the metadata fresh (`CreateMetaFile` 0x00648050) and sets the level and the area
-    /// from the game alone: the `.met` holds the level and area name the game gave, the save's own stats not asked.
+    /// `WriteMetadata` (0x00648110) makes the metadata fresh (`CreateMetaFile` 0x00648050) and sets the level and the
+    /// area from the game alone: the `.met` holds the level and area name the game gave, the save's own stats not
+    /// asked.
     #[test]
     fn write_metadata_0x00648110_writes_the_games_level_and_area_into_a_fresh_file() {
         let dir = scratch("meta");
@@ -848,8 +860,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 0x0064660C: the picture's copy is not looked at: a hero with no picture leaves the save written, the slot holding
-    /// the `.das` and `.met` alone.
+    /// 0x0064660C: the picture's copy is not looked at: a hero with no picture leaves the save written, the slot
+    /// holding the `.das` and `.met` alone.
     #[test]
     fn save_game_write_0x00646280_keeps_the_save_where_the_hero_has_no_picture() {
         let dir = scratch("nopicture");
@@ -865,9 +877,9 @@ mod tests {
     }
 
     /// 0x00646460 and 0x00646622: the save is marked last played only once it is written. `save_own` marks it after
-    /// `write_slot` answers a slot (`remember_played` after the `?`), so a write that answers an error, with nothing on the
-    /// disk, marks nothing; one that answers a slot answers the character and slot of the `.das` it wrote, which the mark
-    /// names.
+    /// `write_slot` answers a slot (`remember_played` after the `?`), so a write that answers an error, with nothing on
+    /// the disk, marks nothing; one that answers a slot answers the character and slot of the `.das` it wrote, which
+    /// the mark names.
     #[test]
     fn save_game_write_0x00646280_answers_the_slot_it_marks_played_only_once_written() {
         let dir = scratch("played");
@@ -887,8 +899,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not there, or has no `Saves` and no
-    /// `.gff`; else 1, 2, ... follow the cleaned name.
+    /// `SaveGame::MakeNewHeroFolderName` 0x00645A60: a name is free where its folder is not there, or has no `Saves`
+    /// and no `.gff`; else 1, 2, ... follow the cleaned name.
     #[test]
     fn make_new_hero_folder_name_counts_up_past_a_character_that_has_saves() {
         let dir = std::env::temp_dir().join(format!("paragon-hero-{}", std::process::id()));
@@ -971,9 +983,10 @@ mod tests {
         save
     }
 
-    /// A sound object's Active flag a script changed, a region's reverb preset and sound list and a music region's states
-    /// and delays survive a `.das` written and read again (SND1 writer 0x007C2970, TRAR 0x0079A450, TRAV 0x0079A600, TRAM
-    /// 0x00799FA0): a rewrite with nothing changed is the same bytes, and a changed Active and reverb reach the file.
+    /// A sound object's Active flag a script changed, a region's reverb preset and sound list and a music region's
+    /// states and delays survive a `.das` written and read again (SND1 writer 0x007C2970, TRAR 0x0079A450, TRAV
+    /// 0x0079A600, TRAM 0x00799FA0): a rewrite with nothing changed is the same bytes, and a changed Active and reverb
+    /// reach the file.
     #[test]
     fn a_sound_objects_active_flag_and_the_audio_regions_survive_a_das() {
         let (first, back) = over_blank(&audio_save());
@@ -1024,8 +1037,8 @@ mod tests {
         assert_eq!(area.sound_objects.len(), 2, "no sound was made or lost by the change");
     }
 
-    /// The one sound object `s` of an area, as a `.das` written over a blank and read again holds it (the SND1 struct the
-    /// writer 0x007C2970 fills).
+    /// The one sound object `s` of an area, as a `.das` written over a blank and read again holds it (the SND1 struct
+    /// the writer 0x007C2970 fills).
     fn sound_back(s: SavedSound) -> SavedSound {
         let mut save = hero_save();
         save.areas.push(SavedArea {

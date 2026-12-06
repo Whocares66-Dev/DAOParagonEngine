@@ -1,6 +1,6 @@
 //! A character made as the character creation screen makes one (DAOLib dev/CHARGEN.md): each of the screen's choices an
-//! event run at once on the module, the hero object 0; and `PARAGON_NEW_GAME`'s new game, the hero made so and its intro
-//! played.
+//! event run at once on the module, the hero object 0; and `PARAGON_NEW_GAME`'s new game, the hero made so and its
+//! intro played.
 
 use super::{ScriptCache, event_now, rules};
 use bevy::prelude::*;
@@ -8,8 +8,8 @@ use paragon_core::game_modes::chargen::gui_char_gen_base::{CharGenEnd, CharGenEn
 use paragon_core::game_modes::chargen::{CHOICES, Chargen};
 use paragon_core::world::World;
 
-/// The character `c` ([`Chargen`]: what the choices are and the events they make) made on the script world: each choice's
-/// event run, then the creation finished.
+/// The character `c` ([`Chargen`]: what the choices are and the events they make) made on the script world: each
+/// choice's event run, then the creation finished.
 pub fn make_character(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -26,8 +26,8 @@ pub fn make_character(
     Ok(log)
 }
 
-/// One of the creation screen's events run at once on the module: the engine raises each as the screen's message arrives,
-/// and sys_chargen applies it to the hero, from which the paperdoll is made again (DAOLib dev/CHARGEN.md).
+/// One of the creation screen's events run at once on the module: the engine raises each as the screen's message
+/// arrives, and sys_chargen applies it to the hero, from which the paperdoll is made again (DAOLib dev/CHARGEN.md).
 pub fn chargen_event(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -41,8 +41,8 @@ pub fn chargen_event(
     chargen_event_on(world, install, cache, talks, hero, kind, ints, strings)
 }
 
-/// The same for the creature the screen works on: the hero in creation, the creature levelling up in the level-up screen
-/// (the engine's events carry the message's creature as object 0).
+/// The same for the creature the screen works on: the hero in creation, the creature levelling up in the level-up
+/// screen (the engine's events carry the message's creature as object 0).
 pub fn chargen_event_on(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -63,8 +63,8 @@ pub fn chargen_event_on(
     event_now(world, install, cache, talks, module, e).map_err(|e| format!("event {kind}: {e}"))
 }
 
-/// The rest of a character's making, after its choices of gender, race, class and background (which the screen has run as
-/// they were made, or `make_character` does first): the voice, the attributes, the abilities, the name and the end.
+/// The rest of a character's making, after its choices of gender, race, class and background (which the screen has run
+/// as they were made, or `make_character` does first): the voice, the attributes, the abilities, the name and the end.
 pub fn finish_character(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -98,8 +98,8 @@ pub fn finish_character(
     Ok(log)
 }
 
-/// Creation's end (`CharGenEnd` in mode 0, 0x007FCA90, [`char_gen_end`]), and with its CHARGEN_END the hero joined to the
-/// party. `host` as [`char_gen_end`]'s.
+/// Creation's end (`CharGenEnd` in mode 0, 0x007FCA90, [`char_gen_end`]), and with its CHARGEN_END the hero joined to
+/// the party. `host` as [`char_gen_end`]'s.
 pub fn end_character(
     world: &mut World,
     install: &daolib_sys::Index,
@@ -112,8 +112,9 @@ pub fn end_character(
     let after_event = |world: &mut World| {
         // The hero's join to the empty active party, its leader and selection. The exe makes it as the hero is made
         // (`RestoreState` 0x006A8AC0's SetFollowerState(hero, 1) after `CreateHero` 0x0069D910's template load), not at
-        // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's alone (its
-        // one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the join is made already.
+        // creation's end: `CreateHeroFromChargen` 0x0069DF10, whose 0x0069E015 this was taken from, is an import's
+        // alone (its one caller `ImportHeroFromSave`, 0x006D19E4). Where creation's figure was dressed (stage.rs) the
+        // join is made already.
         paragon_core::game::party::membership::join_new_game(world);
         // The party's hero set (`CCParty::SetHero` 0x00630240): its first name, and the dog's by the hero's background.
         let data = super::install_data::InstallData::new(install, talks);
@@ -124,16 +125,16 @@ pub fn end_character(
 }
 
 /// `GUICharGenBase::HandleMessage_CharGenEndMessage` (0x007FCA90) on the script world: the steps of
-/// [`paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message`] run in order, `after_event` right after the CHARGEN_END
-/// event. `paperdoll` is whether the creation screen is up with its paperdoll. The event and the drain are run here; every
-/// other step is given to `host` at its turn, which has the screen's: the loading mode creation's end asks for (the front
-/// end left for the game; the area loaded is the one the drained events ask for, `MODULE_CHARGEN_DONE`'s
-/// Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the `CharGenCreature` token (the tree's) and the
-/// paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0, which the creation screen's host has the
-/// portraits' studio write, ui/portrait.rs) and the hero's stats file after them (`WriteHeroStatsXml` 0x007B8ED0,
-/// ui/portrait.rs's `write_hero_stats_xml`). The story so far is recorded here, on the world
-/// (`RecordStorySoFarLevelUp` 0x00646740, [`paragon_core::world::World::record_story_so_far_level_up`]). Not ported, so
-/// nothing a host does: the online telemetry (the online service's). An event whose script fails
+/// [`paragon_core::game_modes::chargen::gui_char_gen_base::handle_message_char_gen_end_message`] run in order,
+/// `after_event` right after the CHARGEN_END event. `paperdoll` is whether the creation screen is up with its
+/// paperdoll. The event and the drain are run here; every other step is given to `host` at its turn, which has the
+/// screen's: the loading mode creation's end asks for (the front end left for the game; the area loaded is the one the
+/// drained events ask for, `MODULE_CHARGEN_DONE`'s Campaign_ChargenDone, world/transition.rs `begin_loading(7)`), the
+/// `CharGenCreature` token (the tree's) and the paperdoll's pictures of the hero (`UpdateCharacterPortrait` 0x007B2AF0,
+/// which the creation screen's host has the portraits' studio write, ui/portrait.rs) and the hero's stats file after
+/// them (`WriteHeroStatsXml` 0x007B8ED0, ui/portrait.rs's `write_hero_stats_xml`). The story so far is recorded here,
+/// on the world (`RecordStorySoFarLevelUp` 0x00646740, [`paragon_core::world::World::record_story_so_far_level_up`]).
+/// Not ported, so nothing a host does: the online telemetry (the online service's). An event whose script fails
 /// is the error answered, after the steps that follow it (the exe has no such stop; `after_event` alone is skipped).
 pub fn char_gen_end(
     world: &mut World,
@@ -242,11 +243,12 @@ pub(super) fn new_game(world: &mut bevy::ecs::world::World, mut done: Local<bool
     }
 }
 
-/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter found a
-/// member to send it to: the active party is walked in its order, each member tested when its turn comes (core's
-/// `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's `handle_message_auto_level_up_message`,
-/// 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at once, before the next member is tested.
-/// Exclusive: each member's event runs on the whole world before the next is tested.
+/// The party's auto level-up on entering explore (`GameModeExplore::AutoLevelUpParty` 0x0070D760), where the enter
+/// found a member to send it to: the active party is walked in its order, each member tested when its turn comes
+/// (core's `auto_level_up_next`) and sent `AutoLevelUpMessage`, whose handler (core's
+/// `handle_message_auto_level_up_message`, 0x007FCF60) delivers CHARGEN_AUTOLEVEL on the module for the creature at
+/// once, before the next member is tested. Exclusive: each member's event runs on the whole world before the next is
+/// tested.
 pub fn auto_level_party(world: &mut bevy::ecs::world::World) {
     if !rules::has_rules(world) || rules::rules(world).interface().auto_level_requests.is_empty() {
         return;
@@ -338,8 +340,8 @@ mod chargen_tests {
         let w = world;
         let hero = w.hero();
         let o = w.get(hero).unwrap();
-        // Made ammunition (+0x5D0) is not the template's: listed with no resref, so the comparisons leave it out (it carries
-        // its DefaultResource template's own, MakeAmmunition 0x006A0750).
+        // Made ammunition (+0x5D0) is not the template's: listed with no resref, so the comparisons leave it out (it
+        // carries its DefaultResource template's own, MakeAmmunition 0x006A0750).
         let resref = |i: u32| {
             w.get(i)
                 .filter(|_| !w.item(i).is_some_and(|d| d.made))
@@ -397,16 +399,16 @@ mod chargen_tests {
         }
     }
 
-    /// What the game makes of each origin's hero (Eluvian's `chargen`, the choices below, read once the area has begun):
-    /// the attributes, health and mana the class and race give and the player's points added, no point left, the abilities
-    /// with the background's and the race's, the items the origin's row gives (the poultices one stack), the one plot flag
-    /// of the background, the creature's tactics and where the origin begins. The abilities are all four of the hero's
-    /// lists, the item abilities included, as Eluvian's `abilities` lists them: a carried item's ability is in the type-4
-    /// list (`Backpack::AddItem` 0x00761940 -> `CCParty::OnItemAdded` 0x006313A0 -> `AddItemAbilityToMembers` 0x0062FA70 ->
-    /// `AddAbility` 0x0071EAC0), seen in vanilla on a loaded game's hero (2026-11-10), whose `items` list holds the
-    /// poultices' 200010 beside its other carried consumables. So each origin's expected abilities are its talents,
-    /// spells and skills below and the ability of each item its backpack holds (the template's AbilityID; 200000 and -1
-    /// are none).
+    /// What the game makes of each origin's hero (Eluvian's `chargen`, the choices below, read once the area has
+    /// begun): the attributes, health and mana the class and race give and the player's points added, no point left,
+    /// the abilities with the background's and the race's, the items the origin's row gives (the poultices one stack),
+    /// the one plot flag of the background, the creature's tactics and where the origin begins. The abilities are all
+    /// four of the hero's lists, the item abilities included, as Eluvian's `abilities` lists them: a carried item's
+    /// ability is in the type-4 list (`Backpack::AddItem` 0x00761940 -> `CCParty::OnItemAdded` 0x006313A0 ->
+    /// `AddItemAbilityToMembers` 0x0062FA70 -> `AddAbility` 0x0071EAC0), seen in vanilla on a loaded game's hero
+    /// (2026-11-10), whose `items` list holds the poultices' 200010 beside its other carried consumables. So each
+    /// origin's expected abilities are its talents, spells and skills below and the ability of each item its backpack
+    /// holds (the template's AbilityID; 200000 and -1 are none).
     #[test]
     fn each_origin_makes_the_games_hero() {
         let poultices = || vec![("gen_im_qck_health_101".to_owned(), 3)];

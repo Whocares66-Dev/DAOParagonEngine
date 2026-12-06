@@ -27,18 +27,20 @@ pub(super) fn tree_has(install: &daolib_sys::Index, tree: &str, row: i32) -> boo
 /// the pause, by a [`PlayRow`] (the playing row is `GetPlayingAnimation` 0x006956B0, AnimBase +0x13C, read at the head
 /// of kind 2: the body's `PlayingRows`).
 ///
-/// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150), whose
-/// tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a direct one, and an
-/// ability's, is applied at once. A creature with no figure has nothing to show and its orders are dropped.
+/// A mode's change through the queue is a PlayAnimation command of the creature's own (`queue_blend_tree`, 0x0073D150),
+/// whose tree order is carried out as it starts or ends (`paragon_core::game::performing::animation_tree_order`); a
+/// direct one, and an ability's, is applied at once. A creature with no figure has nothing to show and its orders are
+/// dropped.
 ///
-/// A figure whose trees' list was built anew since the last run (a creature's first drawing, its drawing again for a new
-/// appearance, the hero's figure of another appearance: `Performer::trees_built`) is asked, after its waiting orders, each
-/// tree its held abilities ask for (core's `reapply_animation_trees`, `ReapplyAnimationTrees` 0x0071C990, which
-/// `BuildModel` 0x006BDC70 calls once a rebuilt model has its appearance's trees): the orders the abilities gave were
-/// taken by the figure it replaces.
+/// A figure whose trees' list was built anew since the last run (a creature's first drawing, its drawing again for a
+/// new appearance, the hero's figure of another appearance: `Performer::trees_built`) is asked, after its waiting
+/// orders, each tree its held abilities ask for (core's `reapply_animation_trees`, `ReapplyAnimationTrees` 0x0071C990,
+/// which `BuildModel` 0x006BDC70 calls once a rebuilt model has its appearance's trees): the orders the abilities gave
+/// were taken by the figure it replaces.
 ///
 /// After each of `ApplyAnimationTree`'s orders with a name the figure's look-at begins its part clips again
-/// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and begin none.
+/// (`LookAt::StartPartClips` 0x006C9EF0, CALL at 0x006B5CD8); `UpdateWeaponTrees`' moves are not that function's and
+/// begin none.
 ///
 /// Exclusive: the orders are taken from core's world, then carried out on the figures; the blend trees of the creatures
 /// with no figure dropped (`drop_undrawn_blend_trees`) in between, which no figure's work reads.
@@ -48,7 +50,8 @@ pub(in crate::scripting) fn apply_mode_trees(world: &mut World, trees: &mut Syst
         return;
     }
     let install = crate::world::level::Install::of(world);
-    // Each creature drawn, in the order the figures are walked, and whether its trees' list was built anew (the mark taken).
+    // Each creature drawn, in the order the figures are walked, and whether its trees' list was built anew (the mark
+    // taken).
     let (creatures, fresh): (Vec<(Entity, u32)>, Vec<bool>) = {
         let Ok(mut t) = trees.get_mut(world) else {
             return;
@@ -215,10 +218,11 @@ fn apply_tree(
 }
 
 /// A creature made active with an animation (SetObjectActive's nAnimation: the wisps' 1, the rage demon's 648 by
-/// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with an
-/// instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the creature for
-/// 80 % of the clip, and a Wait plays nothing over it. The clips are the [`AppearClip`](paragon_core::animation::play::AppearClip)s
-/// the rules told; of two for one creature the later is played.
+/// WR_SetObjectActive where apr_base BHasAppearAnim says so) plays its clip at once, as the engine's slot 44 does with
+/// an instant blend (0x006618B0; DAOLib PARTY.md:16). The script world has queued the static Wait that holds the
+/// creature for 80 % of the clip, and a Wait plays nothing over it. The clips are the
+/// [`AppearClip`](paragon_core::animation::play::AppearClip)s the rules told; of two for one creature the later is
+/// played.
 pub(in crate::scripting) fn appear_clips(
     install: Res<crate::world::level::Install>,
     mut told: MessageReader<paragon_core::animation::play::AppearClip>,

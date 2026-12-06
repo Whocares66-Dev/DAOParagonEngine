@@ -12,10 +12,10 @@ pub struct ModuleLoaded {
     pub held: bool,
 }
 
-/// The module's load, as `CCModule::Load` (0x00605430) raises it: MODULE_LOAD (20) and, for a new game, MODULE_START (19),
-/// queued to the module ([`paragon_core::world::area::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at once on the
-/// module's script, as `RunEventScripts` (0x005FEB00) does it; a stage area it left empty takes the defaults
-/// ([`paragon_core::world::area::default_char_stage_names`]).
+/// The module's load, as `CCModule::Load` (0x00605430) raises it: MODULE_LOAD (20) and, for a new game, MODULE_START
+/// (19), queued to the module ([`paragon_core::world::area::send_module_events`]), then MODULE_GETCHARSTAGE (63) run at
+/// once on the module's script, as `RunEventScripts` (0x005FEB00) does it; a stage area it left empty takes the
+/// defaults ([`paragon_core::world::area::default_char_stage_names`]).
 pub fn send_module_events(
     world: &mut paragon_core::world::World,
     from_save: bool,

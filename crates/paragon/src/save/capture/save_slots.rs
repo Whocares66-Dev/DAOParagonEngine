@@ -11,8 +11,9 @@ use paragon_core::gui::panels::saves::{autosave_name, post_campaign_name};
 use std::path::PathBuf;
 
 /// The running game as a save (the model), with the save it was loaded from if there was one.
-/// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's `save::ask::save_allowed`: the
-/// handler 0x006D1C60 gates the message, and the write runs later in the loading mode, whose flag is off).
+/// Whether a save may be taken is not asked here but where it is asked for (`saving::ask`, core's
+/// `save::ask::save_allowed`: the handler 0x006D1C60 gates the message, and the write runs later in the loading mode,
+/// whose flag is off).
 pub fn capture_game(world: &bevy::ecs::world::World) -> Result<(Save, Option<std::sync::Arc<Save>>), String> {
     capture_any(world, paragon_core::save::ask::SaveKind::Manual.number())
 }
@@ -41,8 +42,8 @@ pub fn capture_any(
         save_kind,
         data.as_ref().map(|d| d as &dyn paragon_core::world::game::Data),
     )?;
-    // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in memory are
-    // their loads', and those of other lists the tree's).
+    // The sound objects and audio regions, which the audio host holds (the shown area's; the others of the list in
+    // memory are their loads', and those of other lists the tree's).
     if let Some(audio) = AudioNow::of(world) {
         save.areas.iter_mut().for_each(|a| audio.apply(a));
     }
@@ -62,12 +63,12 @@ pub fn capture_any(
     Ok((save, base))
 }
 
-/// The running game as the loading mode's worker saves it (`GameModeLoading::Worker` 0x006C6520): [`capture_any`], with the
-/// hero's record at the place and turn the worker's state 5 writes it with
-/// (`paragon_core::world::transition::game_mode_loading_worker_hero_place`: a post-campaign save's are the table's). The state's
-/// move of the hero there and back is made first: it leaves the world as it was but for the events it queues, which the
-/// engine's later state 7 writes too, and what the states before it write (the module's entry, the areas, the party) is
-/// of the hero where it stands, as it does again by then.
+/// The running game as the loading mode's worker saves it (`GameModeLoading::Worker` 0x006C6520): [`capture_any`], with
+/// the hero's record at the place and turn the worker's state 5 writes it with
+/// (`paragon_core::world::transition::game_mode_loading_worker_hero_place`: a post-campaign save's are the table's).
+/// The state's move of the hero there and back is made first: it leaves the world as it was but for the events it
+/// queues, which the engine's later state 7 writes too, and what the states before it write (the module's entry, the
+/// areas, the party) is of the hero where it stands, as it does again by then.
 pub fn capture_saving(
     world: &mut bevy::ecs::world::World,
     save_kind: i32,
@@ -81,8 +82,8 @@ pub fn capture_saving(
     Ok((save, base))
 }
 
-/// The worker's state 5 over the app's rules' world, with the install's tables and no talk tables; none without an install
-/// (no table).
+/// The worker's state 5 over the app's rules' world, with the install's tables and no talk tables; none without an
+/// install (no table).
 fn worker_hero_place(world: &mut bevy::ecs::world::World, save_kind: i32) -> Option<([f32; 3], [f32; 4])> {
     rules::with_scripts(world, |w, install, cache, _| {
         crate::scripting::with_world_functions(w, install, cache, None, |f| {
@@ -102,8 +103,8 @@ pub fn save_game(world: &mut bevy::ecs::world::World, name: &str) -> Result<Path
     write_named(&save, name)
 }
 
-/// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]); its
-/// path.
+/// The running game saved under `name` as a save of the proxy's kind `save_kind`, whatever the mode ([`capture_any`]);
+/// its path.
 pub fn save_game_any(world: &mut bevy::ecs::world::World, name: &str, save_kind: i32) -> Result<PathBuf, String> {
     let (save, _) = capture_saving(world, save_kind)?;
     write_named(&save, name)
@@ -116,8 +117,8 @@ fn write_named(save: &Save, name: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-/// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does (`HandleMessage_SaveGameMessage`
-/// 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
+/// SaveGamePostCampaign's request (script command 832, kind 3), answered as the proxy does
+/// (`HandleMessage_SaveGameMessage` 0x006D1C60, whose BeginSave call is 0x006D1E0C): the save at slot 1, no name
 /// ([`autosave`] is the kind 1's). The save itself is the loading mode's, under the Saving scene (saving.rs).
 pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
     let asked = rules::has_rules(world)
@@ -132,7 +133,8 @@ pub fn post_campaign_save(world: &mut bevy::ecs::world::World) {
             .unwrap_or_default()
     };
     if world.get_resource::<crate::save::saving::Saving>().is_some() {
-        // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one slot.
+        // SaveGameMessage slot -1, kind 3 (`case 3` of 0x006D1C60); the proxy's +0x9C as its listing leaves it, the one
+        // slot.
         crate::save::saving::ask(
             world,
             paragon_core::save::ask::SaveKind::PostCampaign.number(),
@@ -155,14 +157,14 @@ pub fn autosave_slot(character: &str, file: impl Fn(&str) -> PathBuf) -> u32 {
     })
 }
 
-/// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on, the
-/// engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no name. The
-/// mode controller's check (0x006CB740) is made as the script asks (`paragon_core::interface::may_autosave`: refused
-/// only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first free of
-/// four, else its oldest ([`autosave_slot`]), chosen as the message is handled, loaded with `paragon:<name>`. The option
-/// is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene (saving.rs);
-/// beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's autosave has none,
-/// so the list shows `Auto-save (<n>) - <area>`) and the picture.
+/// DoAutoSave's request (script command 513, DAOLib dev/script_commands/players.md): with the options' `AutoSave` on,
+/// the engine sends the save proxy a SaveGameMessage of slot -1 (the proxy chooses) and kind 1, an autosave with no
+/// name. The mode controller's check (0x006CB740) is made as the script asks (`paragon_core::interface::may_autosave`:
+/// refused only around loading), and the proxy's +0x5C (GM_DEAD's) does not gate it. The slot is the character's first
+/// free of four, else its oldest ([`autosave_slot`]), chosen as the message is handled, loaded with `paragon:<name>`.
+/// The option is read from the game's ini when asked for. The save itself is the loading mode's, under the Saving scene
+/// (saving.rs); beside it go the sidecar the load list reads (`gui_saves::write_meta`, with no name: the engine's
+/// autosave has none, so the list shows `Auto-save (<n>) - <area>`) and the picture.
 pub fn autosave(world: &mut bevy::ecs::world::World) {
     let asked = rules::has_rules(world) && paragon_core::gui::interface_queues::take_autosave(rules::rules_mut(world));
     if !asked || crate::ui::options::load().number("GameOptions.AutoSave") == 0.0 {
@@ -203,10 +205,11 @@ pub fn autosave(world: &mut bevy::ecs::world::World) {
     }
 }
 
-/// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions, set on
-/// every save and every load, 0x00646622, 0x00645799, through `SetLastPlayedGame` 0x006CB8D0; DAOLib SAVES.md:247), whatever asked for it (a screen, a script, the
-/// remote control). The game's ini is never written, so Paragon's is a file of its own beside its saves (a test's
-/// PARAGON_SAVES keeps its own), holding a load name (`<character>/<slot>`, or `paragon:<name>`).
+/// Where the last game saved or loaded is kept: the engine's client option LastPlayedGame (DragonAge.ini's GameOptions,
+/// set on every save and every load, 0x00646622, 0x00645799, through `SetLastPlayedGame` 0x006CB8D0; DAOLib
+/// SAVES.md:247), whatever asked for it (a screen, a script, the remote control). The game's ini is never written, so
+/// Paragon's is a file of its own beside its saves (a test's PARAGON_SAVES keeps its own), holding a load name
+/// (`<character>/<slot>`, or `paragon:<name>`).
 pub fn last_played_file() -> PathBuf {
     saves_dir().join("last_played")
 }
@@ -221,8 +224,9 @@ pub fn remember_played(load: &str) {
 
 /// `CClientOptions::SetLastPlayedGame` (0x006CB8D0): `load` becomes the last played game kept in `file`
 /// ([`last_played_file`]), whole and in place of the one before it (the option's own setter, slot +0x54 of the
-/// `ClientOptions`' +0x1A0, the CALL at 0x006CB8EF), and is on disk as the call returns (`SaveToDragonAgeIni` 0x005E6280
-/// at 0x006CB8F3): the file's folder is made where it is not there yet. An error where the file is not written.
+/// `ClientOptions`' +0x1A0, the CALL at 0x006CB8EF), and is on disk as the call returns (`SaveToDragonAgeIni`
+/// 0x005E6280 at 0x006CB8F3): the file's folder is made where it is not there yet. An error where the file is not
+/// written.
 ///
 /// Not followed: the value is Paragon's load name (`<character>/<slot>`, `own:` or `paragon:`), not the exe's
 /// savegame.das path: its one reader, the resume lookup (`ui::saves::last_played`), takes the load name first and the
@@ -235,8 +239,8 @@ pub fn remember_played(load: &str) {
 ///   (0x005E62B2). Paragon never writes the game's ini, and the video choices are pending only while the options screen
 ///   is open, where no save or load runs.
 /// - `CopyToSaved(true)` (0x005E4880 at 0x006CB8FC), the live options copied into the saved set: outside the options
-///   screen the two are already equal (`paragon_core::gui::panels::options::Options::commit`, `revert`), and the last played
-///   is read from the file, not from the saved set.
+///   screen the two are already equal (`paragon_core::gui::panels::options::Options::commit`, `revert`), and the last
+///   played is read from the file, not from the saved set.
 pub fn set_last_played_game(file: &std::path::Path, load: &str) -> std::io::Result<()> {
     if let Some(dir) = file.parent() {
         let _ = std::fs::create_dir_all(dir);
@@ -256,8 +260,8 @@ mod tests {
         dir
     }
 
-    /// `CClientOptions::SetLastPlayedGame` (0x006CB8D0) hands the value to the option's setter as it is (0x006CB8EF): what
-    /// is kept is the string given, whole.
+    /// `CClientOptions::SetLastPlayedGame` (0x006CB8D0) hands the value to the option's setter as it is (0x006CB8EF):
+    /// what is kept is the string given, whole.
     #[test]
     fn set_last_played_game_0x006cb8d0_keeps_the_value_given_whole() {
         let dir = last_played_test_dir("whole");

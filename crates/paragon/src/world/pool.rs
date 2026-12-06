@@ -1,7 +1,7 @@
-//! Threads of the load's own, for the pictures an area is made of (issue #93): the files read, decoded, converted and baked
-//! while the main thread goes on with the models and the figures. Bevy's task pools are not used: a system that waits
-//! for its work on the compute pool's thread, with that pool's one thread (a small machine), would wait for ever, and the
-//! async pool's four threads are too few for what a camp asks.
+//! Threads of the load's own, for the pictures an area is made of (issue #93): the files read, decoded, converted and
+//! baked while the main thread goes on with the models and the figures. Bevy's task pools are not used: a system that
+//! waits for its work on the compute pool's thread, with that pool's one thread (a small machine), would wait for ever,
+//! and the async pool's four threads are too few for what a camp asks.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};

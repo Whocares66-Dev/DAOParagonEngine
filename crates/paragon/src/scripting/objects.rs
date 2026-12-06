@@ -6,10 +6,11 @@
 //!
 //! A drawing is its own entity, under the level's root (the game's Z-up turn, CLAUDE.md), not the object's: the root is
 //! despawned at an area change and a load (world/transition.rs `change_area`, save/savegame/loading.rs) and takes its
-//! drawings with it, while the objects it drew outlive it (the hero first). So the relationship is not linked: an object's
-//! despawn leaves its drawings, and the drawings' despawn leaves the object. An object has one drawing: an area's level and
-//! the hero's walked entity are despawned before the next area's are made, a creature drawn again is despawned before it
-//! is drawn (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity (`redraw_hero`).
+//! drawings with it, while the objects it drew outlive it (the hero first). So the relationship is not linked: an
+//! object's despawn leaves its drawings, and the drawings' despawn leaves the object. An object has one drawing: an
+//! area's level and the hero's walked entity are despawned before the next area's are made, a creature drawn again is
+//! despawned before it is drawn (`redraw_changed`, `draw_made`'s body bag), and the hero redrawn keeps its entity
+//! (`redraw_hero`).
 
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -17,8 +18,8 @@ use paragon_core::world::state::object_table::ObjectId;
 use paragon_core::world::state::object_table::Objects as Table;
 
 /// The object's entity a drawing draws (core's object table finds it by the object's id). Bevy keeps the other side,
-/// [`Drawings`] on the object's entity, so that a drawing reaches its object's components and an object its drawings with
-/// no id looked up. Not linked: see the module's head.
+/// [`Drawings`] on the object's entity, so that a drawing reaches its object's components and an object its drawings
+/// with no id looked up. Not linked: see the module's head.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 #[relationship(relationship_target = Drawings)]
 pub struct Draws(pub Entity);
@@ -76,8 +77,8 @@ pub(crate) fn drawn_id(world: &World, drawing: Entity) -> Option<u32> {
     world.get::<Draws>(drawing)?.id(world)
 }
 
-/// The drawings of an object ([`Draws`]'s target, on the object's entity), in the order they came to draw it: the last is
-/// the newest, the one found.
+/// The drawings of an object ([`Draws`]'s target, on the object's entity), in the order they came to draw it: the last
+/// is the newest, the one found.
 #[derive(Component, Debug, PartialEq, Eq)]
 #[relationship_target(relationship = Draws)]
 pub struct Drawings(Vec<Entity>);
@@ -125,7 +126,8 @@ fn newest(drawings: &Drawings) -> Option<Entity> {
 }
 
 /// The drawings as a system finds them by an object's id: through core's object table to the object's entity and its
-/// [`Drawings`], or the drawing an object despawned this frame left ([`Gone`]). A world with no rules has no object drawn.
+/// [`Drawings`], or the drawing an object despawned this frame left ([`Gone`]). A world with no rules has no object
+/// drawn.
 #[derive(SystemParam)]
 pub struct ObjectDrawings<'w, 's> {
     table: Option<Res<'w, Table>>,
@@ -183,13 +185,13 @@ pub(crate) fn mark_gone(
     }
 }
 
-/// The drawings of objects despawned this frame ([`Gone`]) let go at its end, every system of the frame having seen them
-/// (the visual effects' stops find the destroyed owner's drawing) and none of a later frame seeing them. The drawings
-/// learn which from the despawn itself ([`mark_gone`]), the rules' one telling of an object destroyed.
+/// The drawings of objects despawned this frame ([`Gone`]) let go at its end, every system of the frame having seen
+/// them (the visual effects' stops find the destroyed owner's drawing) and none of a later frame seeing them. The
+/// drawings learn which from the despawn itself ([`mark_gone`]), the rules' one telling of an object destroyed.
 ///
-/// The hero's walked entity ([`crate::world::level::hero::Player`]) is not let go, only unmarked: a hero destroyed is made
-/// again at once (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one made),
-/// and the walked entity draws the new one (`redraw_hero` makes it the new hero's drawing).
+/// The hero's walked entity ([`crate::world::level::hero::Player`]) is not let go, only unmarked: a hero destroyed is
+/// made again at once (`ResetForCharGen` 0x0069E120, `CreateHeroFromChargen` 0x0069DF10: the old deleted and a new one
+/// made), and the walked entity draws the new one (`redraw_hero` makes it the new hero's drawing).
 pub(crate) fn despawn_gone(
     mut commands: Commands,
     gone: Query<(Entity, Has<crate::world::level::hero::Player>), With<Gone>>,
@@ -262,9 +264,9 @@ mod tests {
         assert_eq!(found(&mut app, id), Some(second));
     }
 
-    /// When a drawing is made the drawing of another object (the hero's walked entity drawing the hero made again), the new
-    /// object's id shall find it and the old one's none; when it is made the drawing of an id with no object, neither
-    /// shall, and it shall draw no entity.
+    /// When a drawing is made the drawing of another object (the hero's walked entity drawing the hero made again), the
+    /// new object's id shall find it and the old one's none; when it is made the drawing of an id with no object,
+    /// neither shall, and it shall draw no entity.
     #[test]
     fn a_drawing_that_draws_another_object_is_found_by_the_new_id_only() {
         let mut app = app();
@@ -319,9 +321,10 @@ mod tests {
     #[derive(Resource, Default)]
     struct Found(Vec<Option<Entity>>);
 
-    /// When an object is destroyed in a frame, every system of that frame after the destroy shall still find its drawing by
-    /// the object's id, and no system of the next frame shall: the visual effects' stops look the destroyed owner up so
-    /// (render/vfx/start.rs `start_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject` 0x0069A440).
+    /// When an object is destroyed in a frame, every system of that frame after the destroy shall still find its
+    /// drawing by the object's id, and no system of the next frame shall: the visual effects' stops look the destroyed
+    /// owner up so (render/vfx/start.rs `start_effects`; `RemoveEffectsOfObject` 0x0079EC20, called by `~CCObject`
+    /// 0x0069A440).
     #[test]
     fn a_destroyed_owners_drawing_is_found_by_its_id_through_the_frame_of_the_destroy() {
         let mut app = app();
@@ -418,9 +421,9 @@ mod tests {
     #[derive(Resource, Default)]
     struct PlaceablesRead(Vec<Option<i32>>);
 
-    /// When the rules change a placeable's own fields in a frame, a system after them in that frame shall read the change
-    /// through the object's drawing (its `Draws`, to the placeable part on the object's entity), with no lookup by the
-    /// object's id; and a drawing of an object of another kind shall find no placeable part there.
+    /// When the rules change a placeable's own fields in a frame, a system after them in that frame shall read the
+    /// change through the object's drawing (its `Draws`, to the placeable part on the object's entity), with no lookup
+    /// by the object's id; and a drawing of an object of another kind shall find no placeable part there.
     #[test]
     fn a_drawing_reads_its_placeables_part_in_the_frame_it_changes() {
         /// Fixture: the health the rules give the placeable.
