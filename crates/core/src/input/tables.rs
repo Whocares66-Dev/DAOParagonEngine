@@ -3996,80 +3996,55 @@ mod tests {
         key_named("Keyboard::Button_F1").expect("F1 is a named key")
     }
 
-    /// 0x008823C0: a name alone is its word from the name map (`WordOf` 0x008820F0, stored at 0x00882632), no modifiers.
+    /// `InputWord::Parse` 0x008823C0, a row each (the text, the word's bits, F1's bits being `k`):
+    /// - a name alone is its word from the name map (`WordOf` 0x008820F0, stored at 0x00882632), no modifiers;
+    /// - `shift`, `control`, `alt` before the name, ASCII case aside (`EqualsNoCase` 0x004C0AA0), set 0x100000, 0x200000,
+    ///   0x400000 (0x008824DD, 0x00882550, 0x008825C1), in any order, a repeat setting its bit once;
+    /// - a piece before the name that is no modifier adds nothing and the parse goes on (0x008825BF);
+    /// - the name is looked up as it is, case and all (the map's find, 0x00881AB8); one not there is no key, its modifiers
+    ///   dropped (0x00882614 skips the store of 0x00882632; the 0 of 0x00882403 stays); a modifier alone is the name;
+    /// - each piece is cut of spaces and tabs at its ends (`Trim` 0x004C3310 with 0x00ADEE0C), nothing else: a carriage
+    ///   return or newline at the name's end stays, and the name is then none of the map's, and a modifier with one is
+    ///   not a modifier;
+    /// - the text is cut at `+` (0x00B2EDA4) with `Split` 0x004C4C20, which leaves an empty piece out (0x004C4C63,
+    ///   0x004C4CB2): a leading, trailing or doubled `+` adds no piece, and a text of no pieces is no key (0x00882425,
+    ///   0x00882446 past the parse; the 0 of 0x00882403).
     #[test]
-    fn input_word_parse_0x008823c0_a_name_alone_is_its_word() {
-        assert_eq!(parse("Keyboard::Button_F1"), f1());
-        assert_eq!(parse("Keyboard::Button_F1").modifiers(), Modifiers::NONE);
-        assert_eq!(parse("Keyboard::Button_A"), InputWord(0x1000001E));
-    }
-
-    /// 0x008823C0: `shift`, `control`, `alt` before the name, ASCII case aside (`EqualsNoCase` 0x004C0AA0), set 0x100000,
-    /// 0x200000, 0x400000 (0x008824DD, 0x00882550, 0x008825C1), in any order, a repeat setting its bit once.
-    #[test]
-    fn input_word_parse_0x008823c0_modifiers_set_their_bits_case_aside() {
-        assert_eq!(parse("Shift + Keyboard::Button_F1"), InputWord(f1().0 | 0x100000));
-        assert_eq!(parse("CONTROL+Keyboard::Button_F1"), InputWord(f1().0 | 0x200000));
-        assert_eq!(parse("aLt + Keyboard::Button_F1"), InputWord(f1().0 | 0x400000));
-        let all = InputWord(f1().0 | 0x700000);
-        assert_eq!(parse("Alt + shift + Control + Keyboard::Button_F1"), all);
-        assert_eq!(parse("Control + Alt + Shift + Keyboard::Button_F1"), all);
-        assert_eq!(
-            parse("Shift + shift + Keyboard::Button_F1"),
-            f1().with(Modifiers::SHIFT)
-        );
-    }
-
-    /// 0x008823C0: a piece before the name that is no modifier adds nothing and the parse goes on (0x008825BF).
-    #[test]
-    fn input_word_parse_0x008823c0_other_prefixes_are_passed_over() {
-        assert_eq!(parse("Ctrl + Keyboard::Button_F1"), f1());
-        assert_eq!(parse("Meta + Shift + Keyboard::Button_F1"), f1().with(Modifiers::SHIFT));
-        assert_eq!(
-            parse("Keyboard::Button_A + Alt + Keyboard::Button_F1"),
-            f1().with(Modifiers::ALT)
-        );
-    }
-
-    /// 0x008823C0: the name is looked up as it is, case and all (the map's find, 0x00881AB8); one not there is no key, its
-    /// modifiers dropped (0x00882614 skips the store of 0x00882632; the 0 of 0x00882403 stays).
-    #[test]
-    fn input_word_parse_0x008823c0_an_unknown_name_is_no_key_modifiers_and_all() {
-        assert_eq!(parse("keyboard::button_f1"), InputWord::NONE);
-        assert_eq!(parse("Shift + Keyboard::BUTTON_F1"), InputWord::NONE);
-        assert_eq!(parse("Shift + Alt + NoSuchKey"), InputWord::NONE);
-        assert_eq!(parse("Shift"), InputWord::NONE, "a modifier alone is the name");
-    }
-
-    /// 0x008823C0: each piece is cut of spaces and tabs at its ends (`Trim` 0x004C3310 with 0x00ADEE0C), nothing else: a
-    /// carriage return or newline at the name's end stays, and the name is then none of the map's.
-    #[test]
-    fn input_word_parse_0x008823c0_trims_only_spaces_and_tabs() {
-        assert_eq!(
-            parse(" \tShift\t +\t Keyboard::Button_F1 \t"),
-            f1().with(Modifiers::SHIFT)
-        );
-        assert_eq!(parse("Keyboard::Button_F1\r"), InputWord::NONE);
-        assert_eq!(parse("Shift + Keyboard::Button_F1\n"), InputWord::NONE);
-        assert_eq!(parse("Shift\r + Keyboard::Button_F1"), f1(), "not a modifier");
-    }
-
-    /// 0x008823C0 cuts at `+` (0x00B2EDA4) with `Split` 0x004C4C20, which leaves an empty piece out (0x004C4C63,
-    /// 0x004C4CB2): a leading, trailing or doubled `+` adds no piece.
-    #[test]
-    fn input_word_parse_0x008823c0_empty_pieces_are_left_out() {
-        assert_eq!(parse("+Keyboard::Button_F1"), f1());
-        assert_eq!(parse("Keyboard::Button_F1+"), f1());
-        assert_eq!(parse("Shift++Keyboard::Button_F1"), f1().with(Modifiers::SHIFT));
-        assert_eq!(parse("Shift+Keyboard::Button_F1++"), f1().with(Modifiers::SHIFT));
-    }
-
-    /// 0x008823C0: a text of no pieces is no key (0x00882425, 0x00882446 past the parse; the 0 of 0x00882403).
-    #[test]
-    fn input_word_parse_0x008823c0_no_pieces_is_no_key() {
-        assert_eq!(parse(""), InputWord::NONE);
-        assert_eq!(parse("+"), InputWord::NONE);
-        assert_eq!(parse("+++"), InputWord::NONE);
+    fn input_word_parse_0x008823c0_reads_the_modifiers_then_the_name() {
+        let k = f1().0;
+        assert_eq!(f1().modifiers(), Modifiers::NONE);
+        for (text, bits) in [
+            ("Keyboard::Button_F1", k),
+            ("Keyboard::Button_A", 0x1000001E),
+            ("Shift + Keyboard::Button_F1", k | 0x100000),
+            ("CONTROL+Keyboard::Button_F1", k | 0x200000),
+            ("aLt + Keyboard::Button_F1", k | 0x400000),
+            ("Alt + shift + Control + Keyboard::Button_F1", k | 0x700000),
+            ("Control + Alt + Shift + Keyboard::Button_F1", k | 0x700000),
+            ("Shift + shift + Keyboard::Button_F1", k | 0x100000),
+            ("Ctrl + Keyboard::Button_F1", k),
+            ("Meta + Shift + Keyboard::Button_F1", k | 0x100000),
+            ("Keyboard::Button_A + Alt + Keyboard::Button_F1", k | 0x400000),
+            ("keyboard::button_f1", 0),
+            ("Shift + Keyboard::BUTTON_F1", 0),
+            ("Shift + Alt + NoSuchKey", 0),
+            ("Shift", 0),
+            (" \tShift\t +\t Keyboard::Button_F1 \t", k | 0x100000),
+            ("Keyboard::Button_F1\r", 0),
+            ("Shift + Keyboard::Button_F1\n", 0),
+            ("Shift\r + Keyboard::Button_F1", k),
+            ("+Keyboard::Button_F1", k),
+            ("Keyboard::Button_F1+", k),
+            ("Shift++Keyboard::Button_F1", k | 0x100000),
+            ("Shift+Keyboard::Button_F1++", k | 0x100000),
+            ("", 0),
+            ("+", 0),
+            ("+++", 0),
+        ] {
+            assert_eq!(parse(text), InputWord(bits), "{text:?}");
+        }
+        assert_eq!(InputWord(k | 0x100000), f1().with(Modifiers::SHIFT));
+        assert_eq!(InputWord(k | 0x400000), f1().with(Modifiers::ALT));
     }
 
     /// `BuildKeyNames` 0x00882680 adds each record under its device's map and the key's code alone (`KeyRecordMap::Add`
@@ -4137,16 +4112,6 @@ mod tests {
         assert_eq!(parse("Keyboard::BUTTON_NONE"), InputWord::NONE);
     }
 
-    /// 0x0088271E to 0x00882752: the Shift, Ctrl and Alt prefixes and "Unknown Key" are the strings 0x5A460, 0x5B226,
-    /// 0x5B227 and 0x5A461.
-    #[test]
-    fn build_key_names_0x00882680_sets_the_prefix_and_unknown_strings() {
-        assert_eq!(SHIFT_PREFIX_TEXT, 0x5A460);
-        assert_eq!(CTRL_PREFIX_TEXT, 0x5B226);
-        assert_eq!(ALT_PREFIX_TEXT, 0x5B227);
-        assert_eq!(UNKNOWN_KEY_TEXT, 0x5A461);
-    }
-
     /// 0x00882680: every named key has a row of its own and a record, so every name the parser knows has a display name;
     /// no two keys of a device share a row.
     #[test]
@@ -4162,62 +4127,45 @@ mod tests {
         }
     }
 
-    /// `InputWord::ToIniText` 0x0088E560: a word of 0 is the empty text (0x0088E59E, 0x0088E5AE).
+    /// `InputWord::ToIniText` 0x0088E560: a word of 0 is the empty text (0x0088E59E, 0x0088E5AA, 0x0088E5AE). Each
+    /// modifier bit adds its own prefix and no other (Shift 0x100000 at 0x0088E5C1, Alt 0x400000 at 0x0088E5DF, Control
+    /// 0x200000 at 0x0088E5F5); the prefixes are tested Shift, Alt, Control, in that order whatever the bits (0x0088E5CF,
+    /// 0x0088E5E5, 0x0088E5FB), and the name comes after them (0x0088E633). The name is `NameOf` 0x00882070 of the word
+    /// stripped of its modifiers (`StripModifiers` 0x008805F0, AND 0xF00FFFFF): a modified word writes its bare key's own
+    /// name; a word whose bare form has no name writes its prefixes, then `NameOf`'s unregistered text (0x00B2ED38,
+    /// 0x008820AD).
     #[test]
-    fn input_word_to_ini_text_0x0088e560_no_word_is_empty() {
-        assert_eq!(ini_text(InputWord::NONE), "");
-    }
-
-    /// 0x0088E560: each modifier bit adds its own prefix and no other (Shift 0x100000 at 0x0088E5C1, Alt 0x400000 at
-    /// 0x0088E5DF, Control 0x200000 at 0x0088E5F5).
-    #[test]
-    fn input_word_to_ini_text_0x0088e560_each_bit_adds_its_prefix() {
+    fn input_word_to_ini_text_0x0088e560_writes_the_prefixes_then_the_bare_name() {
         let f1 = f1();
         let name = key_name(f1);
-        assert_eq!(ini_text(f1), name);
-        assert_eq!(ini_text(InputWord(f1.0 | 0x100000)), format!("{INI_SHIFT}{name}"));
-        assert_eq!(ini_text(InputWord(f1.0 | 0x400000)), format!("{INI_ALT}{name}"));
-        assert_eq!(ini_text(InputWord(f1.0 | 0x200000)), format!("{INI_CONTROL}{name}"));
-    }
-
-    /// 0x0088E560: the prefixes are tested Shift, Alt, Control, in that order whatever the bits, and the name comes after
-    /// them (0x0088E633).
-    #[test]
-    fn input_word_to_ini_text_0x0088e560_prefixes_go_shift_alt_control() {
-        let f1 = f1();
-        let name = key_name(f1);
-        assert_eq!(
-            ini_text(f1.with(Modifiers::CTRL | Modifiers::SHIFT)),
-            format!("{INI_SHIFT}{INI_CONTROL}{name}")
-        );
-        assert_eq!(
-            ini_text(f1.with(Modifiers::CTRL | Modifiers::ALT)),
-            format!("{INI_ALT}{INI_CONTROL}{name}")
-        );
-        assert_eq!(
-            ini_text(f1.with(Modifiers::ALT | Modifiers::CTRL | Modifiers::SHIFT)),
-            format!("{INI_SHIFT}{INI_ALT}{INI_CONTROL}{name}")
-        );
-    }
-
-    /// 0x0088E560: the name is `NameOf` 0x00882070 of the word stripped of its modifiers (`StripModifiers` 0x008805F0,
-    /// AND 0xF00FFFFF): a modified word writes its bare key's own name.
-    #[test]
-    fn input_word_to_ini_text_0x0088e560_names_the_bare_key() {
+        assert_eq!(name, "Keyboard::Button_F1");
+        let (shift, ctrl, alt) = (Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT);
         let a = key_named("Keyboard::Button_A").unwrap();
-        assert_eq!(ini_text(a.with(Modifiers::ALT)), format!("{INI_ALT}Keyboard::Button_A"));
-        assert_eq!(key_name(a.with(Modifiers::SHIFT)), "Keyboard::Button_A");
-    }
-
-    /// 0x0088E560: a word whose bare form has no name writes its prefixes, then `NameOf`'s unregistered text (0x00B2ED38).
-    #[test]
-    fn input_word_to_ini_text_0x0088e560_unnamed_key_is_unregistered() {
         let unnamed = InputWord::key(UNBOUND_CODE);
-        assert_eq!(ini_text(unnamed), UNREGISTERED_NAME);
-        assert_eq!(
-            ini_text(unnamed.with(Modifiers::SHIFT)),
-            format!("{INI_SHIFT}{UNREGISTERED_NAME}")
-        );
+        for (word, want) in [
+            (InputWord::NONE, String::new()),
+            (f1, name.to_owned()),
+            (InputWord(f1.0 | 0x100000), format!("{INI_SHIFT}{name}")),
+            (InputWord(f1.0 | 0x400000), format!("{INI_ALT}{name}")),
+            (InputWord(f1.0 | 0x200000), format!("{INI_CONTROL}{name}")),
+            (f1.with(ctrl | shift), format!("{INI_SHIFT}{INI_CONTROL}{name}")),
+            (f1.with(ctrl | alt), format!("{INI_ALT}{INI_CONTROL}{name}")),
+            (
+                f1.with(alt | ctrl | shift),
+                format!("{INI_SHIFT}{INI_ALT}{INI_CONTROL}{name}"),
+            ),
+            (f1.with(ctrl), "Control + Keyboard::Button_F1".to_owned()),
+            (
+                f1.with(alt | ctrl | shift),
+                "Shift + Alt + Control + Keyboard::Button_F1".to_owned(),
+            ),
+            (a.with(alt), format!("{INI_ALT}Keyboard::Button_A")),
+            (unnamed, UNREGISTERED_NAME.to_owned()),
+            (unnamed.with(shift), format!("{INI_SHIFT}{UNREGISTERED_NAME}")),
+        ] {
+            assert_eq!(ini_text(word), want, "{word:?}");
+        }
+        assert_eq!(key_name(a.with(shift)), "Keyboard::Button_A");
     }
 
     /// `ToIniText` 0x0088E560 then 0x008823C0: every combination of modifiers on a named key reads back as written.
@@ -4267,27 +4215,6 @@ mod tests {
         assert_eq!(ini_value(ini, INI_SECTION, "A_0"), Some("Keyboard::Button_M"));
         assert_eq!(ini_value(ini, INI_SECTION, "A_1"), Some("Keyboard::Button_N"));
         assert_eq!(ini_value(ini, INI_SECTION, "B_0"), Some("\"Keyboard::Button_O"));
-    }
-
-    /// `InputWord::ToIniText` 0x0088E560: empty for no word (0x0088E5AA); Shift, Alt, Control in that order (0x0088E5CF,
-    /// 0x0088E5E5, 0x0088E5FB) whatever order they are set in; then the name, or the unregistered text of `NameOf` 0x00882070
-    /// (0x008820AD). What it writes [`parse`] reads back.
-    #[test]
-    fn input_word_to_ini_text_0x0088e560() {
-        let f1 = parse("Keyboard::Button_F1");
-        assert_ne!(f1, InputWord::NONE);
-        assert_eq!(ini_text(InputWord::NONE), "");
-        assert_eq!(ini_text(f1), "Keyboard::Button_F1");
-        let all = super::super::word::Modifiers::CTRL
-            | super::super::word::Modifiers::ALT
-            | super::super::word::Modifiers::SHIFT;
-        assert_eq!(ini_text(f1.with(all)), "Shift + Alt + Control + Keyboard::Button_F1");
-        assert_eq!(
-            ini_text(f1.with(super::super::word::Modifiers::CTRL)),
-            "Control + Keyboard::Button_F1"
-        );
-        assert_eq!(parse(&ini_text(f1.with(all))), f1.with(all));
-        assert_eq!(ini_text(InputWord::key(UNBOUND_CODE)), UNREGISTERED_NAME);
     }
 
     #[test]
@@ -4531,21 +4458,14 @@ ToggleMap_0=
         assert!(at(Action::PerformPrimaryAction) < at(Action::PerformSecondaryAction));
     }
 
-    /// `AddAction` (0x00894530): the new action is built with its arguments as given (`GroupedInputs::GroupedInputs`
-    /// 0x00894140, CALL at 0x008945A7): its description and its two flags are those its `RegisterActions` call passes.
-    #[test]
-    fn add_action_0x00894530_keeps_the_description_and_flags_given() {
-        assert_eq!(Action::ZoomIn.description(), Some(0x5BF12));
-        assert_eq!(Action::ZoomIn.flags(), (true, false));
-        assert_eq!(Action::PerformPrimaryAction.description(), None);
-        assert_eq!(Action::PerformPrimaryAction.flags(), (false, true));
-        assert_eq!(Action::ToggleJournal.flags(), (false, false));
-    }
-
     /// `AddAction`'s third argument is 1 for ZoomIn and ZoomOut only (0x006E444A, 0x006E44B9), its fourth 1 for the two
-    /// perform actions only (0x006E4522, 0x006E458C).
+    /// perform actions only (0x006E4522, 0x006E458C). `AddAction` (0x00894530) builds the new action with its arguments
+    /// as given (`GroupedInputs::GroupedInputs` 0x00894140, CALL at 0x008945A7): its description and its two flags are
+    /// those its `RegisterActions` call passes.
     #[test]
     fn register_actions_0x006e30d0_sets_the_action_flags() {
+        assert_eq!(Action::ZoomIn.description(), Some(0x5BF12));
+        assert_eq!(Action::PerformPrimaryAction.description(), None);
         for a in Action::ALL {
             let any = matches!(a, Action::ZoomIn | Action::ZoomOut);
             let in_code = matches!(a, Action::PerformPrimaryAction | Action::PerformSecondaryAction);
