@@ -571,11 +571,6 @@ fn frame(w: &mut World, data: Option<&dyn Data>) -> Vec<String> {
 
 // What a requirement reads.
 
-/// The object of the id, as the world holds it (a read the helpers below have no name for).
-fn object_of(w: &World, o: u32) -> &crate::world::state::object::Object {
-    w.get(o).unwrap()
-}
-
 /// The holder's effect list, valid and invalid.
 fn list_of(w: &World, o: u32) -> &super::EffectList {
     w.effects(o).unwrap()
@@ -589,16 +584,6 @@ fn area_of(w: &World, o: u32) -> u32 {
 /// The object's position.
 fn position_of(w: &World, o: u32) -> Vec3 {
     w.place(o).unwrap().position
-}
-
-/// The object's class.
-fn kind_of(w: &World, o: u32) -> ObjectType {
-    object_of(w, o).kind
-}
-
-/// Whether the object is active.
-fn active_of(w: &World, o: u32) -> bool {
-    w.activity(o).unwrap().active
 }
 
 /// The object's fade, the product its alpha effects give.
@@ -625,11 +610,6 @@ fn current_of(w: &World, o: u32) -> &Option<crate::game::commands::CommandData> 
 /// The object's queued commands, in order.
 fn commands_of(w: &World, o: u32) -> &std::collections::VecDeque<crate::game::commands::CommandData> {
     &w.orders(o).unwrap().commands
-}
-
-/// The object's records, each by its name.
-fn state_of(w: &World, o: u32) -> Vec<(&'static str, crate::world::state::record::Value)> {
-    w.object_records(o).unwrap()
 }
 
 /// The holder's list as it stands: each effect's type and whether it is invalid.

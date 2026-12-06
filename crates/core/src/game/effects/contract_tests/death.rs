@@ -109,17 +109,9 @@ impl Data for DecayRows {
     }
 }
 
-struct Recorder(std::collections::HashMap<String, Arc<Script>>);
-
-impl Scripts for Recorder {
-    fn load(&mut self, name: &str) -> Option<Arc<Script>> {
-        self.0.get(name).cloned()
-    }
-}
-
 /// "recorder": keeps its event's type as the local int "kind" and its creator as the local object "creator" on
 /// OBJECT_SELF (GetCurrentEvent, GetEventType, GetEventCreator, SetLocalInt, SetLocalObject).
-fn recorder() -> Recorder {
+fn recorder() -> Table {
     let mut ops = Vec::new();
     for (get, name, store) in [
         (GET_EVENT_TYPE, "kind", SET_LOCAL_INT),
@@ -138,7 +130,7 @@ fn recorder() -> Recorder {
         });
     }
     ops.push(Op::Retn);
-    Recorder([("recorder".to_owned(), Arc::new(Script::assemble("recorder", ops)))].into())
+    Table([("recorder".to_owned(), Arc::new(Script::assemble("recorder", ops)))].into())
 }
 
 /// An event the recorder kept on its object: its type and creator.
@@ -287,28 +279,18 @@ fn standing_in_a_trigger() -> (World, u32, u32) {
 
 /// The creature's health written to 0 by its stats' writer, which tells it (the health handler's death).
 fn kill(w: &mut World, c: u32) {
-    rule(w, None, |f| {
-        crate::world::creature::life::set_property(
-            &mut f.game,
-            c,
-            crate::game::combat::HEALTH,
-            crate::game::combat::CURRENT,
-            0.0,
-        )
-    });
+    set_health(w, c, 0.0);
 }
 
 /// The creature's health written above 0 by its stats' writer (the health handler's revive).
 fn revive(w: &mut World, c: u32) {
-    rule(w, None, |f| {
-        crate::world::creature::life::set_property(
-            &mut f.game,
-            c,
-            crate::game::combat::HEALTH,
-            crate::game::combat::CURRENT,
-            10.0,
-        )
-    });
+    set_health(w, c, 10.0);
+}
+
+/// The creature's health written to `value` by its stats' writer, which tells it.
+fn set_health(w: &mut World, c: u32, value: f32) {
+    use crate::game::combat::{CURRENT, HEALTH};
+    rule(w, None, |f| crate::world::creature::life::set_property(&mut f.game, c, HEALTH, CURRENT, value));
 }
 
 /// The kinds of the events queued for `to`, in order.
@@ -1808,7 +1790,7 @@ fn an_inactive_creature_made_to_play_dead_enters_its_trigger_regions() {
     spawn_dead(&mut w, c);
     assert_eq!(w.creature_data(c).regions, [trigger]);
     assert_eq!(kinds_for(&mut w, trigger), [ENTER]);
-    assert!(!active_of(&w, c));
+    assert!(!w.activity(c).unwrap().active);
 }
 
 /// When CREATURE_SPAWN_DEAD is read, the creature shall immediately put back its active and deactivating bytes as they

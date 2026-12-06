@@ -47,14 +47,32 @@ fn near_turn(a: Quat, b: Quat) -> bool {
     a.to_array().iter().zip(b.to_array()).all(|(x, y)| (x - y).abs() < 1e-5)
 }
 
+/// A projectile of `row` added in `area` at `source` as `AddProjectile` adds it, `set` giving it the rest: its id.
+fn added_projectile(w: &mut World, row: i32, area: u32, source: Vec3, set: impl FnOnce(&mut Projectile)) -> u32 {
+    rule(w, None, |f| {
+        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, row, area, source, set)
+    })
+    .0
+}
+
+/// `FireProjectile` of `row` from the origin toward `point` by `by`, with no target, no crust and no wide angle: its id.
+fn fire_at(f: &mut Functions<'_>, row: i32, point: Vec3, by: u32) -> u32 {
+    crate::game::effects::projectiles::fire_projectile(
+        f.game.world,
+        f.game.tables,
+        row,
+        Vec3::ZERO,
+        point,
+        OBJECT_INVALID,
+        0,
+        false,
+        by,
+    )
+}
+
 /// A quarter turn about z.
 fn quarter() -> Quat {
     Quat::from_rotation_z(FRAC_PI_2)
-}
-
-/// The projectile `id`'s record, while it is an object.
-fn projectile(w: &World, id: u32) -> Option<&Projectile> {
-    w.projectile(id)
 }
 
 /// The events due, each with its receiver, its due time and the event, the queue emptied.
@@ -181,17 +199,14 @@ fn sweep_world(flight: Flight, owned: bool) -> (World, u32, u32, u32) {
     } else {
         OBJECT_INVALID
     };
-    let id = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, 3, area, Vec3::ZERO, |p| {
-            p.flight = Some(flight);
-            p.point = at;
-            p.target = target;
-            p.event_target = receiver;
-            p.owner = owner;
-            p.phase = Phase::Flying;
-        })
-    })
-    .0;
+    let id = added_projectile(&mut w, 3, area, Vec3::ZERO, |p| {
+        p.flight = Some(flight);
+        p.point = at;
+        p.target = target;
+        p.event_target = receiver;
+        p.owner = owner;
+        p.phase = Phase::Flying;
+    });
     (w, id, receiver, target)
 }
 
@@ -207,15 +222,12 @@ fn aimed_world(point: Vec3, speed: f32, width: f32) -> (World, u32, u32) {
         top: speed,
         ..sweeping(false, true, width)
     };
-    let id = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, 3, area, Vec3::ZERO, |p| {
-            p.flight = Some(flight);
-            p.point = point;
-            p.event_target = receiver;
-            p.phase = Phase::Flying;
-        })
-    })
-    .0;
+    let id = added_projectile(&mut w, 3, area, Vec3::ZERO, |p| {
+        p.flight = Some(flight);
+        p.point = point;
+        p.event_target = receiver;
+        p.phase = Phase::Flying;
+    });
     (w, id, receiver)
 }
 
@@ -249,26 +261,16 @@ fn impacting(base_item: i32) -> (World, u32, u32, u32) {
     let mut w = World::default();
     let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
     let receiver = w.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
-    let id = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(
-            f.game.world,
-            f.game.tables,
-            3,
-            area,
-            Vec3::new(1.0, 2.0, 3.0),
-            |p| {
-                p.event_target = receiver;
-                p.base_item = base_item;
-            },
-        )
-    })
-    .0;
+    let id = added_projectile(&mut w, 3, area, Vec3::new(1.0, 2.0, 3.0), |p| {
+        p.event_target = receiver;
+        p.base_item = base_item;
+    });
     (w, id, receiver, area)
 }
 
 /// The projectile's arrival where it is, as its flight's end runs it (`Arrive` 0x007E90B0): the events it raised.
 fn land(w: &mut World, id: u32) -> Vec<(u32, i64, EventData)> {
-    let p = projectile(w, id).cloned().unwrap();
+    let p = w.projectile(id).cloned().unwrap();
     rule(w, None, |f| {
         crate::game::effects::projectiles::arrive(&mut f.game, &mut NoLevel, id, p)
     });
@@ -453,7 +455,10 @@ fn a_projectile_of_type_0_is_none() {
     ] {
         assert_eq!(id, OBJECT_INVALID, "{case}");
     }
-    let none = w.ids().into_iter().all(|id| kind_of(&w, id) != ObjectType::Projectile);
+    let none = w
+        .ids()
+        .into_iter()
+        .all(|id| w.get(id).unwrap().kind != ObjectType::Projectile);
     assert!(none, "no projectile made");
 }
 
@@ -551,32 +556,12 @@ fn a_scripts_projectile_flies_from_its_making() {
 fn a_made_projectile_has_its_makers_row_source_and_writes() {
     let mut w = World::default();
     let source = Vec3::new(1.0, 2.0, 3.0);
-    let bare = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(
-            f.game.world,
-            f.game.tables,
-            7,
-            OBJECT_INVALID,
-            source,
-            |_| {},
-        )
-    })
-    .0;
-    let written = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(
-            f.game.world,
-            f.game.tables,
-            3,
-            OBJECT_INVALID,
-            Vec3::ZERO,
-            |p| {
-                p.owner = 9;
-                p.crust = 2;
-            },
-        )
-    })
-    .0;
-    let p = projectile(&w, bare).unwrap();
+    let bare = added_projectile(&mut w, 7, OBJECT_INVALID, source, |_| {});
+    let written = added_projectile(&mut w, 3, OBJECT_INVALID, Vec3::ZERO, |p| {
+        p.owner = 9;
+        p.crust = 2;
+    });
+    let p = w.projectile(bare).unwrap();
     assert_eq!(
         (position_of(&w, bare), p.kind),
         (source, 7),
@@ -588,7 +573,7 @@ fn a_made_projectile_has_its_makers_row_source_and_writes() {
         (OBJECT_INVALID, OBJECT_INVALID, OBJECT_INVALID, 0),
         "the constructor's"
     );
-    let p = projectile(&w, written).unwrap();
+    let p = w.projectile(written).unwrap();
     assert_eq!(
         (p.owner, p.crust, p.target),
         (9, 2, OBJECT_INVALID),
@@ -644,17 +629,7 @@ fn a_projectile_is_in_the_area_given_or_the_controlled_creatures() {
         let id = match maker {
             Maker::Given(area) => {
                 let area = area.map_or(OBJECT_INVALID, |i| areas[i]);
-                rule(&mut w, None, |f| {
-                    crate::game::effects::projectiles::add_projectile(
-                        f.game.world,
-                        f.game.tables,
-                        5,
-                        area,
-                        Vec3::ZERO,
-                        |_| {},
-                    )
-                })
-                .0
+                added_projectile(&mut w, 5, area, Vec3::ZERO, |_| {})
             }
             Maker::Script => fired(&mut w, me, fire_projectile_ops(7, Vec3::ZERO, ONES, 0, 0, me)).0,
             Maker::Homing => fired(&mut w, me, fire_homing_ops(7, Vec3::ZERO, them, 0, me)).0,
@@ -670,28 +645,8 @@ fn a_projectile_is_on_no_areas_object_list() {
     let (mut w, [_, b]) = start_world(Some(1));
     let hero = w.hero();
     let chest = w.add(ObjectType::Placeable, "chest", "chest", b, Vec3::new(1.0, 0.0, 0.0));
-    let given = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(
-            f.game.world,
-            f.game.tables,
-            5,
-            b,
-            Vec3::new(0.5, 0.0, 0.0),
-            |_| {},
-        )
-    })
-    .0;
-    let taken = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(
-            f.game.world,
-            f.game.tables,
-            5,
-            OBJECT_INVALID,
-            Vec3::new(2.0, 0.0, 0.0),
-            |_| {},
-        )
-    })
-    .0;
+    let given = added_projectile(&mut w, 5, b, Vec3::new(0.5, 0.0, 0.0), |_| {});
+    let taken = added_projectile(&mut w, 5, OBJECT_INVALID, Vec3::new(2.0, 0.0, 0.0), |_| {});
     assert_eq!((area_of(&w, given), area_of(&w, taken)), (b, b));
     assert_eq!(w.objects_by_x(b), [hero, chest]);
 }
@@ -702,7 +657,7 @@ fn a_projectile_is_on_no_areas_object_list() {
 fn a_loaded_model_gives_the_flight_its_length_and_width() {
     let mut w = World::default();
     let id = fire_model_row(&mut w, MEASURED_ROW);
-    let p = projectile(&w, id).unwrap();
+    let p = w.projectile(id).unwrap();
     assert!(p.in_flight());
     let flight = p.flight.as_ref().unwrap();
     assert_eq!((flight.length, flight.width), (0.9, 0.2));
@@ -715,7 +670,7 @@ fn a_projectile_whose_model_fails_is_not_flying() {
     let mut w = World::default();
     let broken = fire_model_row(&mut w, BROKEN_ROW);
     let good = fire_model_row(&mut w, MEASURED_ROW);
-    let p = projectile(&w, broken).unwrap();
+    let p = w.projectile(broken).unwrap();
     assert!(!p.in_flight());
     assert!(drawn_projectile(&w, broken, None).is_none());
     let flight = p.flight.as_ref().unwrap();
@@ -731,19 +686,7 @@ fn a_projectile_whose_model_fails_is_not_flying() {
 /// CProjectileManager::Update 0x00679D20]
 #[test]
 fn a_projectile_whose_model_fails_goes_at_the_first_update_with_game_time() {
-    let (mut w, broken, _) = fired_by_placeable(|f, me| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            BROKEN_ROW,
-            Vec3::ZERO,
-            Vec3::new(0.0, 1.0, 0.0),
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    });
+    let (mut w, broken, _) = fired_by_placeable(|f, me| fire_at(f, BROKEN_ROW, Vec3::new(0.0, 1.0, 0.0), me));
     // The host's frames: the first of no game time, the second paused, the third with time.
     let mut step = 0;
     let trace = Trace::run(
@@ -784,30 +727,9 @@ fn a_flying_projectile_is_drawn_in_its_area_or_in_none() {
     let other = w.add(ObjectType::Area, "b", "b", w.module(), Vec3::ZERO);
     let me = w.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let to = Vec3::new(0.0, 1.0, 0.0);
-    let scripts = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            ROW,
-            Vec3::ZERO,
-            to,
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    })
-    .0;
-    let placeables = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, ROW, area, Vec3::ZERO, |p| {
-            p.phase = Phase::Flying
-        })
-    })
-    .0;
-    let held = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, ROW, area, Vec3::ZERO, |_| {})
-    })
-    .0;
+    let scripts = rule(&mut w, None, |f| fire_at(f, ROW, to, me)).0;
+    let placeables = added_projectile(&mut w, ROW, area, Vec3::ZERO, |p| p.phase = Phase::Flying);
+    let held = added_projectile(&mut w, ROW, area, Vec3::ZERO, |_| {});
     struct Case {
         case: &'static str,
         id: u32,
@@ -839,7 +761,7 @@ fn a_held_projectile_is_not_flown() {
     for _ in 0..3 {
         clear_frame(&mut w);
     }
-    let p = projectile(&w, id).unwrap();
+    let p = w.projectile(id).unwrap();
     assert!(!p.flying.launched() && p.phase == Phase::Held);
     assert_eq!((p.flying.at, position_of(&w, id)), (Vec3::ZERO, Vec3::ZERO));
     assert!(impacts(&mut w).is_empty());
@@ -880,7 +802,7 @@ fn a_projectile_flown_over_1000_m_ends_with_no_impact() {
         clear_frame(&mut w);
         assert_eq!(w.get(id).is_none(), gone, "{case}");
         if !gone {
-            let at = projectile(&w, id).unwrap().flying.at;
+            let at = w.projectile(id).unwrap().flying.at;
             assert!(near(at, Vec3::new(1.0, 0.0, 0.0)), "{case}: a whole step, {at:?}");
         }
         assert_eq!(
@@ -913,15 +835,12 @@ fn a_placeables_projectile_leaves_from_its_crust_hook_2() {
         posed.crust_nodes = vec![(1, HOOK_1), (2, HOOK_2)];
         posed.crust_turns = vec![Quat::IDENTITY, quarter()];
     }
-    let id = rule(&mut w, None, |f| {
-        crate::game::effects::projectiles::add_projectile(f.game.world, f.game.tables, 7, area, Vec3::ZERO, |p| {
-            p.owner = ballista;
-        })
-    })
-    .0;
+    let id = added_projectile(&mut w, 7, area, Vec3::ZERO, |p| {
+        p.owner = ballista;
+    });
     assert_eq!(caster_hold_node(&w, ballista, 2), Some((HOOK_2, quarter())));
     rule(&mut w, None, |f| launch_projectile(&mut f.game, id));
-    let p = projectile(&w, id).unwrap();
+    let p = w.projectile(id).unwrap();
     assert_eq!(
         p.flying,
         Flying::released_from(HOOK_2, quarter(), 0.0),
@@ -1009,7 +928,7 @@ fn a_shots_on_hit_events_go_to_the_receiver_once() {
             .count()
     };
     assert_eq!(sent(&mut w), 1, "the sweep's impact sends them");
-    assert!(projectile(&w, id).unwrap().on_hit.is_empty(), "and the list is emptied");
+    assert!(w.projectile(id).unwrap().on_hit.is_empty(), "and the list is emptied");
 }
 
 /// When a script fires a straight projectile 20 m at 10 m/s, the projectile manager shall raise its ATTACK_IMPACT (29)
@@ -1024,20 +943,7 @@ fn a_scripts_projectile_lands_when_its_flight_reaches_the_point() {
         |w| due(w).into_iter().map(|(to, _, e)| (to, e.kind, e.creator)).collect(),
         |w| {
             let to = Vec3::new(0.0, 20.0, 0.0);
-            p = rule(w, Some(&Projectiles), |f| {
-                crate::game::effects::projectiles::fire_projectile(
-                    f.game.world,
-                    f.game.tables,
-                    3,
-                    Vec3::ZERO,
-                    to,
-                    OBJECT_INVALID,
-                    0,
-                    false,
-                    me,
-                )
-            })
-            .0;
+            p = rule(w, Some(&Projectiles), |f| fire_at(f, 3, to, me)).0;
         },
         42,
         |w| clear_frame_of(w, FRAME),
@@ -1070,19 +976,7 @@ fn a_homing_projectile_lands_on_its_target() {
 fn a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch() {
     // (case, prj_base row: 5 at 40 m/s, 6 at 10 m/s with 10.2 m of range, lands)
     for (case, row, lands) in [("reaches its point", 5, true), ("too slow for its point", 6, false)] {
-        let (mut w, shot, _) = fired_by_placeable(|f, me| {
-            crate::game::effects::projectiles::fire_projectile(
-                f.game.world,
-                f.game.tables,
-                row,
-                Vec3::ZERO,
-                Vec3::new(0.0, 20.0, 0.0),
-                OBJECT_INVALID,
-                0,
-                false,
-                me,
-            )
-        });
+        let (mut w, shot, _) = fired_by_placeable(|f, me| fire_at(f, row, Vec3::new(0.0, 20.0, 0.0), me));
         frames_to(&mut w, if lands { 10.0 } else { FRAME });
         let found = due(&mut w);
         assert!(w.get(shot).is_none(), "{case}: gone");
@@ -1109,19 +1003,7 @@ fn a_ballistic_projectile_lands_on_its_point_or_is_removed_at_its_launch() {
 /// ATTACK_IMPACT, from itself. [SetProjectileImpactEvent; CProjectile::RaiseImpact 0x007E89F0, 0x007E71C0]
 #[test]
 fn a_projectiles_own_impact_event_is_raised_in_place_of_the_attack_impact() {
-    let (mut w, p, me) = fired_by_placeable(|f, me| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            3,
-            Vec3::ZERO,
-            Vec3::new(0.0, 20.0, 0.0),
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    });
+    let (mut w, p, me) = fired_by_placeable(|f, me| fire_at(f, 3, Vec3::new(0.0, 20.0, 0.0), me));
     let custom = cmd(&mut w, None, me, EVENT_COMMAND, &[I(1234)]).0;
     cmd(
         &mut w,
@@ -1194,19 +1076,7 @@ fn no_impact_is_raised_without_an_event_target() {
     clear_frame(&mut w);
     struck_frame(&mut w, &[40]);
     assert!(due(&mut w).is_empty(), "a sweep");
-    let (mut w, _, _) = fired_by_placeable(|f, _| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            3,
-            Vec3::ZERO,
-            Vec3::new(0.0, 20.0, 0.0),
-            OBJECT_INVALID,
-            0,
-            false,
-            OBJECT_INVALID,
-        )
-    });
+    let (mut w, _, _) = fired_by_placeable(|f, _| fire_at(f, 3, Vec3::new(0.0, 20.0, 0.0), OBJECT_INVALID));
     frames_to(&mut w, 10.0);
     assert!(due(&mut w).is_empty(), "a script's fired with none");
 }
@@ -1318,19 +1188,7 @@ fn the_impacts_place_is_where_the_projectile_is() {
 fn the_impacts_direction_is_the_flights_heading() {
     let along_x = script_location(swept(&[40]).3.remove(0).2, 1);
     let turning = script_location(turning_strike().2, 1);
-    let (mut w, _, _) = fired_by_placeable(|f, me| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            3,
-            Vec3::ZERO,
-            Vec3::new(0.0, 20.0, 0.0),
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    });
+    let (mut w, _, _) = fired_by_placeable(|f, me| fire_at(f, 3, Vec3::new(0.0, 20.0, 0.0), me));
     frames_to(&mut w, 5.0);
     let landing = script_location(due(&mut w).remove(0).2, 1);
     struct Case {
@@ -1370,7 +1228,7 @@ fn a_row_without_static_collisions_asks_no_static_ray() {
         &mut |_, _, _| panic!("no static ray"),
         &mut |_, _, _, _| panic!("no object ray"),
     );
-    assert!(projectile(&w, id).unwrap().in_flight());
+    assert!(w.projectile(id).unwrap().in_flight());
     assert!(near(position_of(&w, id), Vec3::new(1.0, 0.0, 0.0)));
 }
 
@@ -1403,7 +1261,7 @@ fn a_wall_ends_the_flight_at_the_hit_point() {
 #[test]
 fn an_object_in_the_way_ends_the_flight_unless_it_is_the_target_or_caster() {
     let (w, id, _, target) = sweep_world(sweeping(true, true, 0.0), true);
-    let caster = projectile(&w, id).unwrap().owner;
+    let caster = w.projectile(id).unwrap().owner;
     struct Case {
         case: &'static str,
         hit: u32,
@@ -1424,11 +1282,7 @@ fn an_object_in_the_way_ends_the_flight_unless_it_is_the_target_or_caster() {
             swept += 1;
             Vec::new()
         });
-        assert_eq!(
-            projectile(&w, id).is_some_and(Projectile::in_flight),
-            flies_on,
-            "{case}"
-        );
+        assert_eq!(w.projectile(id).is_some_and(Projectile::in_flight), flies_on, "{case}");
         if flies_on {
             assert_eq!(swept, 1, "{case}: the object sweep runs that step");
         }
@@ -1440,19 +1294,7 @@ fn an_object_in_the_way_ends_the_flight_unless_it_is_the_target_or_caster() {
 #[test]
 fn a_stop_draws_the_c_runtimes_rand_once() {
     // Row 5 is swept (StaticCollisions).
-    let (mut w, p, _) = fired_by_placeable(|f, me| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            5,
-            Vec3::ZERO,
-            Vec3::new(0.0, 20.0, 0.0),
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    });
+    let (mut w, p, _) = fired_by_placeable(|f, me| fire_at(f, 5, Vec3::new(0.0, 20.0, 0.0), me));
     let before = *w.random();
     // The launch, then a step through clear air.
     for _ in 0..2 {
@@ -1481,7 +1323,7 @@ fn a_row_without_dynamic_collisions_strikes_nothing_on_its_way() {
     frame_with(&mut w, 0.1, &mut |_, _, _| None, &mut |_, _, _, _| {
         panic!("no object ray")
     });
-    assert!(projectile(&w, id).unwrap().hits.is_empty());
+    assert!(w.projectile(id).unwrap().hits.is_empty());
     assert!(impacts(&mut w).is_empty());
 }
 
@@ -1578,7 +1420,7 @@ fn the_objects_found_are_struck_once_in_order() {
     );
     // Those struck before, the target and the caster left out.
     let (mut w, id, receiver, target) = sweep_world(sweeping(false, true, 0.0), true);
-    let caster = projectile(&w, id).unwrap().owner;
+    let caster = w.projectile(id).unwrap().owner;
     w.projectile_mut(id).unwrap().hits = vec![902];
     launch(&mut w);
     struck_frame(&mut w, &[901, 902, target, caster, 903]);
@@ -1592,7 +1434,7 @@ fn the_objects_found_are_struck_once_in_order() {
     launch(&mut w);
     struck_frame(&mut w, &[31]);
     struck_frame(&mut w, &[31, 32]);
-    assert_eq!(projectile(&w, id).unwrap().hits, [31, 32]);
+    assert_eq!(w.projectile(id).unwrap().hits, [31, 32]);
     let over = impacts(&mut w);
     assert_eq!(
         over,
@@ -1610,7 +1452,7 @@ fn no_object_left_raises_no_impact() {
     struck_frame(&mut w, &[]);
     struck_frame(&mut w, &[target]);
     assert!(impacts(&mut w).is_empty());
-    assert!(projectile(&w, id).unwrap().hits.is_empty());
+    assert!(w.projectile(id).unwrap().hits.is_empty());
 }
 
 /// When a step's object rays strike objects, the projectile shall fly its whole step on. [SweepCollision 0x007E8C10:
@@ -1620,7 +1462,7 @@ fn objects_struck_do_not_stop_the_flight() {
     let (mut w, id, _, _) = sweep_world(sweeping(false, true, 0.0), false);
     launch(&mut w);
     struck_frame(&mut w, &[31, 32]);
-    assert!(projectile(&w, id).unwrap().in_flight());
+    assert!(w.projectile(id).unwrap().in_flight());
     assert!(near(position_of(&w, id), Vec3::new(1.0, 0.0, 0.0)));
 }
 
@@ -2114,20 +1956,7 @@ fn fire_model_row(world: &mut World, row: i32) -> u32 {
     let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
     let me = world.add(ObjectType::Placeable, "catapult", "c", area, Vec3::ZERO);
     let to = Vec3::new(0.0, 1.0, 0.0);
-    rule(world, Some(&ModelRows), |f| {
-        crate::game::effects::projectiles::fire_projectile(
-            f.game.world,
-            f.game.tables,
-            row,
-            Vec3::ZERO,
-            to,
-            OBJECT_INVALID,
-            0,
-            false,
-            me,
-        )
-    })
-    .0
+    rule(world, Some(&ModelRows), |f| fire_at(f, row, to, me)).0
 }
 
 /// A world with two areas and the hero controlled, in the area `hero_in` indexes (in none for `None`).

@@ -408,29 +408,20 @@ fn a_new_effect_reads_its_types_row_only_for_a_scripted_type() {
 /// 0x00A653B0: NEG/SBB/NEG at 0x00A653BC; `GetEffectsTableInt` 0x00A65260: 0x00A6526A, 0x00A6527B, 0x00A65294]
 #[test]
 fn an_effect_type_is_hostile_when_its_row_says_so() {
+    const EFFECTS: i32 = crate::game::effects::TABLE_EFFECTS;
     /// effects.gda's BConsiderHostile: 1, -1, 2 and 0 at rows 1058 to 1060 and 1012, row 1061 without the cell; another
     /// table holds a 1 at row 1012.
-    struct HostileRows;
-    impl Data for HostileRows {
-        fn m2da_int(&self, table: i32, column: &str, row: i32, _: &str) -> Option<i32> {
-            const EFFECTS: i32 = crate::game::effects::TABLE_EFFECTS;
-            match (table, column, row) {
-                (EFFECTS, "BConsiderHostile", 1058) => Some(1),
-                (EFFECTS, "BConsiderHostile", 1059) => Some(-1),
-                (EFFECTS, "BConsiderHostile", 1060) => Some(2),
-                (EFFECTS, "BConsiderHostile", 1012) => Some(0),
-                (EFFECTS, "Other", 1061) => Some(1),
-                (_, "BConsiderHostile", 1012) => Some(1),
-                _ => None,
-            }
-        }
-        fn m2da_float(&self, _: i32, _: &str, _: i32, _: &str) -> Option<f32> {
-            None
-        }
-        fn m2da_string(&self, _: i32, _: &str, _: i32, _: &str) -> Option<String> {
-            None
-        }
-    }
+    const HOSTILE: Tables = Tables {
+        ints: &[
+            (EFFECTS, "BConsiderHostile", 1058, 1),
+            (EFFECTS, "BConsiderHostile", 1059, -1),
+            (EFFECTS, "BConsiderHostile", 1060, 2),
+            (EFFECTS, "BConsiderHostile", 1012, 0),
+            (EFFECTS, "Other", 1061, 1),
+            (ANY, "BConsiderHostile", 1012, 1),
+        ],
+        ..Tables::NONE
+    };
     struct Case {
         case: &'static str,
         data: Option<&'static dyn Data>,
@@ -439,12 +430,12 @@ fn an_effect_type_is_hostile_when_its_row_says_so() {
     }
     #[rustfmt::skip]
     let cases: [Case; 8] = [
-        Case { case: "a 1 is hostile", data: Some(&HostileRows), kind: 1058, answer: true },
-        Case { case: "a -1 is hostile", data: Some(&HostileRows), kind: 1059, answer: true },
-        Case { case: "a 2 is hostile", data: Some(&HostileRows), kind: 1060, answer: true },
-        Case { case: "a 0 is not, whatever another table holds", data: Some(&HostileRows), kind: 1012, answer: false },
-        Case { case: "a row without the cell is not", data: Some(&HostileRows), kind: 1061, answer: false },
-        Case { case: "a type with no row is not", data: Some(&HostileRows), kind: 77, answer: false },
+        Case { case: "a 1 is hostile", data: Some(&HOSTILE), kind: 1058, answer: true },
+        Case { case: "a -1 is hostile", data: Some(&HOSTILE), kind: 1059, answer: true },
+        Case { case: "a 2 is hostile", data: Some(&HOSTILE), kind: 1060, answer: true },
+        Case { case: "a 0 is not, whatever another table holds", data: Some(&HOSTILE), kind: 1012, answer: false },
+        Case { case: "a row without the cell is not", data: Some(&HOSTILE), kind: 1061, answer: false },
+        Case { case: "a type with no row is not", data: Some(&HOSTILE), kind: 77, answer: false },
         Case { case: "no table: a hostile row is not", data: None, kind: 1058, answer: false },
         Case { case: "no table: any type is not", data: None, kind: 1012, answer: false },
     ];
