@@ -91,9 +91,9 @@ fn an_achievement_unlocked_by_id_is_had_by_name_and_the_other_way() {
 /// name, no row 8; so the records run from 0 to 9, 8 the default one (no name) and none past 9. `UnlockedAt` is empty (1).
 fn achievement_rows() -> crate::test_support::TableRows {
     crate::test_support::TableRows::default()
-        .text(super::script_commands::ACHIEVEMENTS, "AchievementID", 7, "ACH_A")
-        .text(super::script_commands::ACHIEVEMENTS, "AchievementID", 9, "")
-        .ids(super::script_commands::ACHIEVEMENTS, &[7, 9])
+        .text(crate::gui::script_commands::ACHIEVEMENTS, "AchievementID", 7, "ACH_A")
+        .text(crate::gui::script_commands::ACHIEVEMENTS, "AchievementID", 9, "")
+        .ids(crate::gui::script_commands::ACHIEVEMENTS, &[7, 9])
 }
 
 /// Runs one command with its arguments over the achievements table above; the stack it leaves.
@@ -362,7 +362,7 @@ fn unlock_notifications_reach_the_hosts_alerts() {
             other => panic!("{other:?}"),
         })
         .collect();
-    use super::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
+    use crate::gui::panels::approval::{ALERT_AREA_UNLOCKED, ALERT_SPEC_UNLOCKED};
     assert_eq!(
         got,
         [
@@ -397,7 +397,7 @@ fn show_area_unlocked(world: &mut World, pushed: Vec<Op>, args: u8) -> Result<Ve
 /// Whether the one alert queued is the area-unlocked notification of `text` and `icon`.
 fn one_area_alert(world: &World, text: &str, icon: &str) -> bool {
     use crate::gui::AlertRequest::UberNotification;
-    let kind = super::panels::approval::ALERT_AREA_UNLOCKED;
+    let kind = crate::gui::panels::approval::ALERT_AREA_UNLOCKED;
     matches!(
         world.told::<crate::gui::AlertRequest>().as_slice(),
         [UberNotification { kind: k, text: t, icon: i }] if *k == kind && t == text && i == icon
@@ -527,7 +527,7 @@ fn show_spec_unlocked_notification_pushes_nothing() {
         vec![int(7), int(3), action(SHOW_SPEC_UNLOCKED_NOTIFICATION, 1), Op::Retn],
     );
     assert_eq!(stack, [Value::Int(7)]);
-    let kind = super::panels::approval::ALERT_SPEC_UNLOCKED;
+    let kind = crate::gui::panels::approval::ALERT_SPEC_UNLOCKED;
     assert!(
         matches!(
             world.told::<crate::gui::AlertRequest>().as_slice(),
@@ -579,7 +579,7 @@ fn offline_increment(world: &mut World, table: &crate::test_support::TableRows, 
 /// A table of 401 rows, one more than the initialiser reads: each row's id its index, but the last row's as given, and
 /// each row's name "ACH_" and its index.
 fn one_row_too_many(last_id: i32) -> crate::test_support::TableRows {
-    let rows = super::script_commands::MAX_ACHIEVEMENTS;
+    let rows = crate::gui::script_commands::MAX_ACHIEVEMENTS;
     offline_table(
         (0..=rows)
             .map(|i| (if i == rows { last_id } else { i }, format!("ACH_{i}"), Some(1)))
@@ -605,7 +605,7 @@ fn offline_achievements_without_a_table_have_no_record() {
 /// them gives no record, so neither its id nor its name unlocks anything, while the last row read does.
 #[test]
 fn offline_achievements_read_the_first_400_rows_only() {
-    let rows = super::script_commands::MAX_ACHIEVEMENTS;
+    let rows = crate::gui::script_commands::MAX_ACHIEVEMENTS;
     let table = one_row_too_many(rows);
     let mut world = World::default();
     offline_achievement_command(&mut world, &table, UNLOCK_ACHIEVEMENT_BY_ID, vec![int(rows)]);
@@ -692,7 +692,7 @@ fn offline_achievements_take_unlocked_at_as_the_target() {
 /// below -1 does not unlock, and one that reaches -1 unlocks and is held at -1.
 #[test]
 fn offline_achievements_take_a_negative_unlocked_at_as_a_target_of_minus_one() {
-    let none = super::script_commands::NO_ACHIEVEMENT_TARGET;
+    let none = crate::gui::script_commands::NO_ACHIEVEMENT_TARGET;
     let table = offline_rows(&[(2, "ACH_B", Some(-7))]);
     let mut world = World::default();
     assert_eq!(
@@ -754,7 +754,7 @@ fn increment_achievement_count_by_id_adds_pins_at_the_target_and_unlocks_once() 
 /// (`FIRST_ACHIEVEMENT_TARGET`): one increment of 1 reaches it, and the count is held there.
 #[test]
 fn increment_achievement_count_by_id_takes_a_target_of_1_without_unlocked_at() {
-    let first = super::script_commands::FIRST_ACHIEVEMENT_TARGET;
+    let first = crate::gui::script_commands::FIRST_ACHIEVEMENT_TARGET;
     let table = offline_rows(&[(2, "ACH_B", None), (6, "ACH_F", Some(9))]);
     let mut world = World::default();
     assert_eq!(offline_increment(&mut world, &table, 2, first), [Value::Int(1)]);
