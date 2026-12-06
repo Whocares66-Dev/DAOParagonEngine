@@ -791,7 +791,7 @@ impl<'a> ListItemLocation<'a> {
     /// The list of `to` that `item` goes to: in an `Inventory` the location of the item's kind (`Inventory::FindLocationFor`
     /// 0x0073F710), a repository's only list otherwise.
     pub(crate) fn of(records: ItemRecords<'a>, to: u32, item: u32) -> Self {
-        let kind = |e: u32| records.item(e).map(InventoryList::of);
+        let kind = |e: u32| records.world.item(e).map(InventoryList::of);
         let apart = records.world.is_inventory(to);
         let want = kind(item);
         let entries = records
@@ -818,7 +818,7 @@ impl<'a> ListItemLocation<'a> {
     /// is asked of every entry just the same.
     pub(crate) fn find_location_for(&self, item: u32) -> ListPlace {
         let r = self.records;
-        let group = |e: u32| r.item(e).map_or(0.0, |i| i.props.stacking_group);
+        let group = |e: u32| r.world.item(e).map_or(0.0, |i| i.props.stacking_group);
         let stacks = r.stacks(item);
         for &e in &self.entries {
             if stacks {
@@ -976,7 +976,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
     }
     // The move's answer is the add's (`TryAddItem`'s record copied at 0x00762B06): not done where `Add` (0x00762240)
     // refused the rest of an item merged in part, which is then in no holder.
-    !game.world.item(item).is_some_and(|i| i.owner == OBJECT_INVALID)
+    game.world.item(item).is_none_or(|i| i.owner != OBJECT_INVALID)
 }
 
 /// An item added again to the list of `pack` it had left, put where the place found before it left says: at the index
@@ -984,7 +984,7 @@ fn move_item_to(game: &mut Game<'_>, item: u32, to: u32) -> bool {
 /// [`move_item_to`] asked for, whose index and group were the item's own). Nothing where a stack took some of it (its
 /// stack is no longer `stack`) or it is not in the list.
 fn put_back(world: &mut World, pack: u32, item: u32, at: usize, stack: i32, group: f32) {
-    if !world.item(item).is_some_and(|i| i.stack == stack) {
+    if world.item(item).is_none_or(|i| i.stack != stack) {
         return;
     }
     let Some(o) = world.holdings_mut(pack) else { return };

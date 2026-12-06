@@ -18,7 +18,7 @@
 //! Whether two items are alike is [`ItemRecords::can_merge_with`] (`CCItem::CanMergeWith` 0x00755A70); whether one may go
 //! onto the other is [`ItemRecords::can_stack`] (`CCItem::CanStack` 0x00755CB0).
 
-use super::{ItemData, ItemProps, NO_MERGE};
+use super::{ItemProps, NO_MERGE};
 use crate::game::Game;
 use crate::game::items::inventory;
 use crate::tables::bitm_base;
@@ -33,19 +33,16 @@ pub(crate) struct ItemRecords<'a> {
 }
 
 impl ItemRecords<'_> {
-    pub(super) fn item(&self, id: u32) -> Option<&ItemData> {
-        self.world.item(id)
-    }
-
     /// bitm_base's StackSize of an item's base item; 0 where it has none.
     pub(crate) fn max_stack(&self, item: u32) -> i32 {
-        self.item(item)
+        self.world
+            .item(item)
             .map_or(0, |i| bitm_base::stack_size(self.data, i.base_item))
     }
 
     /// Whether an item stacks (`IsStackable` 0x00753C60): not the engine's made ammunition, and its StackSize above 1.
     pub(crate) fn stacks(&self, item: u32) -> bool {
-        self.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
+        self.world.item(item).is_some_and(|i| !i.made) && self.max_stack(item) > 1
     }
 
     /// Whether `arriving` may go onto `stack` (`CCItem::CanStack` 0x00755CB0, `this` the arriving item): both stack, the stack
@@ -54,7 +51,7 @@ impl ItemRecords<'_> {
     pub(crate) fn can_stack(&self, arriving: u32, stack: u32) -> bool {
         self.stacks(stack)
             && self.stacks(arriving)
-            && self.item(stack).is_some_and(|s| s.stack < self.max_stack(stack))
+            && self.world.item(stack).is_some_and(|s| s.stack < self.max_stack(stack))
             && self.can_merge_with(arriving, stack)
     }
 
@@ -62,9 +59,9 @@ impl ItemRecords<'_> {
     /// ability, the store mark, damaged, indestructible, irremovable, and the property lists alike ([`same_properties`]).
     pub(crate) fn can_merge_with(&self, item: u32, other: u32) -> bool {
         let (Some(a), Some(ao), Some(b), Some(bo)) = (
-            self.item(item),
+            self.world.item(item),
             self.world.get(item),
-            self.item(other),
+            self.world.item(other),
             self.world.get(other),
         ) else {
             return false;
@@ -128,12 +125,12 @@ impl Removal {
     }
 }
 
-/// bitm_base's StackSize of an item's base item; 0 where it has none.
+/// [`ItemRecords::max_stack`] over this world and its tables.
 pub(crate) fn max_stack(world: &World, tables: &dyn Data, item: u32) -> i32 {
     records(world, tables).max_stack(item)
 }
 
-/// Whether an item stacks (`IsStackable` 0x00753C60).
+/// [`ItemRecords::stacks`] over this world and its tables.
 pub(crate) fn stacks(world: &World, tables: &dyn Data, item: u32) -> bool {
     records(world, tables).stacks(item)
 }

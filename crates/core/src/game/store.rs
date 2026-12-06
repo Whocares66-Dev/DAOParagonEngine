@@ -254,10 +254,10 @@ impl Store {
     /// where that has a row, WillOnlyBuy then not looked at; else in WillOnlyBuy where that has a row; and the price within
     /// its money and within the most it pays for one sale.
     pub fn will_buy(&self, base_item: i32, price: i32) -> bool {
-        let kind = if !self.will_not_buy.is_empty() {
-            !self.will_not_buy.contains(&base_item)
-        } else {
+        let kind = if self.will_not_buy.is_empty() {
             self.will_only_buy.is_empty() || self.will_only_buy.contains(&base_item)
+        } else {
+            !self.will_not_buy.contains(&base_item)
         };
         kind && self.money.covers(price) && self.max_buy_price.covers(price)
     }
