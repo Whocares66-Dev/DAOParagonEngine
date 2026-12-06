@@ -136,28 +136,8 @@ pub fn capture_of_kind(
                 open_in_completed: g.open_in_completed,
             })
             .collect(),
-        plot_actions: {
-            let mut ids: Vec<i32> = world
-                .plots()
-                .actions
-                .states
-                .keys()
-                .chain(world.plots().actions.counts.keys())
-                .copied()
-                .collect();
-            ids.sort_unstable();
-            ids.dedup();
-            ids.into_iter()
-                .map(|id| {
-                    [
-                        id,
-                        world.plots().actions.states.get(&id).copied().unwrap_or(0),
-                        world.plots().actions.counts.get(&id).copied().unwrap_or(-1),
-                        i32::from(world.plots().actions.updated.contains(&id)),
-                    ]
-                })
-                .collect()
-        },
+        // Every action of the list in its order (`ArmyControl::WriteToSave` 0x006FCAE0).
+        plot_actions: world.plots().actions.saved_army_infos(),
         plot_actions_enabled: world.plots().actions.enabled,
         plot_actions_set: Some(world.plots().actions.set),
         plot_destinations: world.plots().journal.destinations.clone(),

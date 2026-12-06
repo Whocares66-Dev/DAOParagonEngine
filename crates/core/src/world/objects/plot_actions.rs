@@ -179,13 +179,33 @@ impl PlotActions {
         }
     }
 
+    /// The actions as `ArmyControl::WriteToSave` (0x006FCAE0) writes them to the list 0x41CB: every action of the list, in
+    /// its order (the loop over +0x58 from 0x006FCB2F), each as `ArmyInfo::WriteToSave` (0x006FC680) lays it down,
+    /// `[id, state, count, updated]` (0x41CC to 0x41CF): an action no script has touched too, with the constructor's state
+    /// 0, count [`ARMY_INFO_DEFAULT_COUNT`] and no Updated (`ArmyInfo::ArmyInfo` 0x006FCBD0).
+    pub fn saved_army_infos(&self) -> Vec<[i32; 4]> {
+        self.table
+            .iter()
+            .map(|&(id, _)| {
+                [
+                    id,
+                    self.states.get(&id).copied().unwrap_or(0),
+                    self.counts.get(&id).copied().unwrap_or(ARMY_INFO_DEFAULT_COUNT),
+                    i32::from(self.updated.contains(&id)),
+                ]
+            })
+            .collect()
+    }
+
     /// `ArmyControl::ReadFromSave` (0x006FDCF0): the control as the save's struct gives it, over the action list
     /// [`Self::load_army_infos_from_gda`] made. Each saved action `[id, state, count, updated]` (the list 0x41CB, its id
     /// 0x41CC) is read into the action of that id ([`Self::read_from_save`], CALL 0x006FDD94) where the list has one
     /// ([`Self::find_army_info_by_id`], 0x006FCA50 through its thunk at 0x006FDD84, null skipped at 0x006FDD8B); one the list lacks is passed by. Then
     /// Enabled is the saved byte (0x41C9, `SETNZ` at 0x006FDDC0 into +0x94 at 0x006FDDD6), and SetPlotActionSet is
     /// called with the saved set (0x41CA, CALL 0x006FDDE7, [`Self::set_set`]), which builds the shown list from the
-    /// states just read.
+    /// states just read. Both words were written as 16 bits (`SetUInt16` in `WriteToSave` 0x006FCAE0) and are read as a
+    /// byte (`GetUInt8`, the set's `movzx eax, al` at 0x006FDDE1): a set above 255 comes back as its low byte, which no
+    /// shipped set is.
     pub fn army_control_read_from_save(&mut self, actions: &[[i32; 4]], enabled: bool, set: i32) {
         for &[id, state, count, updated] in actions {
             if self.find_army_info_by_id(id).is_some() {
@@ -193,7 +213,7 @@ impl PlotActions {
             }
         }
         self.enabled = enabled;
-        self.set_set(set);
+        self.set_set(i32::from(set as u8));
     }
 
     /// SetPlotActionState (ForScript_SetPlotActionState 0x006FD150): the state is stored; from 0 or 2 to 1 the action is
@@ -2042,6 +2062,29 @@ mod tests {
         a.army_control_read_from_save(&[[1, 1, 0, 0]], true, 0);
         assert_eq!(a.set, 0);
         assert!(a.shown.is_empty());
+    }
+
+    /// 0x006FDDE1: the saved set is read as a byte (`GetUInt8`, `movzx eax, al`), so a set above 255 comes back as its low
+    /// byte.
+    #[test]
+    fn army_control_read_from_save_0x006fdcf0_reads_the_set_as_a_byte() {
+        let mut a = with_states(&[(1, 1)]);
+        a.army_control_read_from_save(&[], true, 0x101);
+        assert_eq!(a.set, 1);
+        assert_eq!(a.shown, [1, 0, 0, 0, 0]);
+    }
+
+    /// When a game is saved, the plot actions control shall write every action of its list in the list's order, one no
+    /// script has touched with the constructor's state 0, count -1 and no Updated. [ArmyControl::WriteToSave 0x006FCAE0:
+    /// the list 0x41CB sized to +0x58's count, element i its ArmyInfo; ArmyInfo::WriteToSave 0x006FC680; ArmyInfo::ArmyInfo
+    /// 0x006FCBD0]
+    #[test]
+    fn write_to_save_0x006fcae0_writes_every_action_in_the_lists_order() {
+        let mut a = PlotActions::default();
+        a.load_table([(7, 1), (2, 1), (5, 2)]);
+        a.set_state(2, 1);
+        a.set_plot_action_count(5, 4);
+        assert_eq!(a.saved_army_infos(), [[7, 0, -1, 0], [2, 1, -1, 1], [5, 0, 4, 0]]);
     }
 
     /// 0x006FD0F0: the saved state is stored as it is, 0 included.

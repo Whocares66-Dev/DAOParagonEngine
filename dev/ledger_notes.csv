@@ -8680,10 +8680,10 @@ gog,decision,note
 0x006fc650,not-needed,ArmyInfo::scalar deleting destructor'adjustor{28}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fc660,not-needed,ArmyInfo::scalar deleting destructor'adjustor{32}': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fc670,not-needed,ArmyInfo::scalar deleting destructor'adjustor{8}': scalar deleting destructor or adjustor thunk; Rust's Drop.
-0x006fc680,replaced,"ArmyInfo::WriteToSave: writes one plot action's state, count, updated flag into a save; the capture (save/capture.rs plot_actions) holds them and DAOLib's writer lays them down."
+0x006fc680,replaced,"ArmyInfo::WriteToSave: writes one plot action's id, state, count and updated flag into a save, an untouched one with the constructor's values (core's PlotActions::saved_army_infos); the capture (save/capture/game_record.rs plot_actions) holds them and DAOLib's writer lays them down."
 0x006fc730,not-needed,ArmyControl::RegisterHandler_UsePlotActionMessage: registers a message handler in the class's dispatch table; the message is a Bevy event or a direct call.
 0x006fcad0,replaced,"ArmyControl::FindArmyInfoById: the plot actions are keyed by action id in PlotActions (world/objects/plot_actions.rs: states, counts, cooldowns, updated)."
-0x006fcae0,replaced,"ArmyControl::WriteToSave: writes the plot action list, enabled flag and set into a save; the capture (save/capture.rs plot_actions, plot_actions_enabled, plot_actions_set) holds them and DAOLib's writer lays them down."
+0x006fcae0,replaced,"ArmyControl::WriteToSave: writes every plot action of the list in its order (core's PlotActions::saved_army_infos), the enabled flag and the set into a save; the capture (save/capture/game_record.rs plot_actions, plot_actions_enabled, plot_actions_set) holds them and DAOLib's writer lays them down."
 0x006fcbd0,not-needed,ArmyInfo::ArmyInfo: constructor; a Rust struct's default (the defaults it holds are carried by the code that makes the object).
 0x006fcf10,not-needed,ArmyInfo::scalar deleting destructor': scalar deleting destructor or adjustor thunk; Rust's Drop.
 0x006fcf30,not-needed,ArmyControl::RegisterMessageHandlers: registers the class's message handlers; Bevy events replace the dispatch table.
