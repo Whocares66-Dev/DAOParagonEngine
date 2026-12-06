@@ -20,9 +20,9 @@
 //!   engine plays it");
 //! - the sound is Bink's own through DirectSound, at full volume and outside the music (OnMovie ducks nothing, mode 10
 //!   leaves the music alone); no subtitles; each frame cleared to black with one aspect-fit, centred quad (`MoviePlayerInternal::OpenMovie`
-//!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, never covering: the cover flag
-//!   (+0x44) is cleared by the constructor 0x00468D00 and set only by `SetCropToFill` 0x004682D0, which nothing in the exe
-//!   is seen to call, so it is not kept). `Update` 0x004685A0's pacing (BinkWait, frames
+//!   0x00469120: the movie's aspect against the back buffer's, bars on the side that is longer, never covering: the
+//!   cover flag (+0x44) is cleared by the constructor 0x00468D00 and set only by `SetCropToFill` 0x004682D0, which
+//!   nothing in the exe is seen to call, so it is not kept). `Update` 0x004685A0's pacing (BinkWait, frames
 //!   skipped while behind, the end clearing the playing flag) is the clock above; a cut's movie, its time the player's external
 //!   clock, jumps to a key frame once a key interval behind it (`paragon_core::video::movie_player::update`), picture and sound. A looping movie (+0x46)
 //!   is never opened: both `Play` callers (`GameModeMovie::StartMovie` 0x006DBEF0 at 0x006DBFB5, the cut's movie action at

@@ -470,8 +470,8 @@ pub fn world_map_view(
     }
 }
 
-/// A creature's name as the party's screens show it (`.ObjectID.Name`): the scripts' (SetName), else its template's (.utc
-/// LocName, a string reference), else its tag.
+/// A creature's name as the party's screens show it (`.ObjectID.Name`): the scripts' (SetName), else its template's
+/// (.utc LocName, a string reference), else its tag.
 pub(crate) fn creature_name(
     install: &daolib_sys::Index,
     talks: &Talks,

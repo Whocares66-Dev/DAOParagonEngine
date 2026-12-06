@@ -823,8 +823,8 @@ mod tests {
         );
     }
 
-    /// A world with the animation clock and the effect meshes' `materials`, and an effect of `made` spawned and drawn on an
-    /// owner in it (`held`: its life made again, placed held or not). Answers the world and the effect's entity.
+    /// A world with the animation clock and the effect meshes' `materials`, and an effect of `made` spawned and drawn
+    /// on an owner in it (`held`: its life made again, placed held or not). Answers the world and the effect's entity.
     fn spawned(made: EffectAsset, materials: Assets<DaoVfxMesh>, held: Option<bool>) -> (World, Entity) {
         let mut ecs = World::new();
         ecs.insert_resource(Time::<crate::frame::Animation>::default());

@@ -43,8 +43,8 @@ pub fn refresh(interface: Res<paragon_core::gui::Interface>, tree: Res<SharedTre
     }
 }
 
-/// `Tutorials.ConsumeTutorial <0 | 1>`: the head or the whole list, as the engine's handler (0x00693630), in the game mode
-/// of now (core's `World::consume_tutorial`, its unpause included); the tree's copy follows on the next refresh.
+/// `Tutorials.ConsumeTutorial <0 | 1>`: the head or the whole list, as the engine's handler (0x00693630), in the game
+/// mode of now (core's `World::consume_tutorial`, its unpause included); the tree's copy follows on the next refresh.
 pub fn consume(world: &mut paragon_core::world::World, mode: i32) {
     world.consume_tutorial(paragon_core::gui::tutorials::Consume::of(mode));
 }

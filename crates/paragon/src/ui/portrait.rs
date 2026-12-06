@@ -138,16 +138,16 @@ pub(crate) fn figure_meshes(
     (all, settled)
 }
 
-/// A target a figure's camera draws into, read back or copied from: the game's shaders write gamma values, stored as they
-/// are, so an 8-bit target that is not sRGB.
+/// A target a figure's camera draws into, read back or copied from: the game's shaders write gamma values, stored as
+/// they are, so an 8-bit target that is not sRGB.
 pub(crate) fn gamma_target(images: &mut Assets<Image>, width: u32, height: u32) -> Handle<Image> {
     let mut image = Image::new_target_texture(width, height, TextureFormat::Rgba8Unorm, None);
     image.texture_descriptor.usage |= TextureUsages::COPY_SRC;
     images.add(image)
 }
 
-/// A figure's camera into its [`gamma_target`] `image`, `fov` degrees of view: no tone map and no dither, the gamma values
-/// stored as the shaders write them.
+/// A figure's camera into its [`gamma_target`] `image`, `fov` degrees of view: no tone map and no dither, the gamma
+/// values stored as the shaders write them.
 pub(crate) fn figure_camera(image: &Handle<Image>, fov: f32, near: f32, far: f32) -> impl Bundle {
     (
         Camera3d::default(),

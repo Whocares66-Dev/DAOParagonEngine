@@ -32,9 +32,10 @@ pub(crate) fn drag_message(message: &str, tree: &SharedTree) -> bool {
     tree.lock().drag_message(message)
 }
 
-/// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as the movie
-/// sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages (`actions`). What needs the
-/// Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is queued.
+/// A message a movie sent (`<path>.<name> <arguments>`) answered by the handler that has it, True where one did. Run as
+/// the movie sends it (a hook, [`Lend`]) or, for one sent where nothing was lent, with the frame's messages
+/// (`actions`). What needs the Bevy side (the paperdoll's stage, the aim, the dialogue's input) is not here and is
+/// queued.
 pub(super) fn dispatch(cx: &mut Cx, message: &str) -> bool {
     let Cx {
         tree,

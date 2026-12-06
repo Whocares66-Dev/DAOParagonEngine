@@ -372,8 +372,8 @@ fn party_hero(world: &paragon_core::world::World) -> paragon_core::gui::views::P
     }
 }
 
-/// The hero `ChooseHero` takes where a game is played: the party and its hero object exist (0x006CBFD9, 0x006CBFF2), and
-/// then its folder name is chosen over the list's first.
+/// The hero `ChooseHero` takes where a game is played: the party and its hero object exist (0x006CBFD9, 0x006CBFF2),
+/// and then its folder name is chosen over the list's first.
 fn playing_hero(
     t: &paragon_core::gui::tree::Tree,
     world: &paragon_core::world::World,
@@ -1086,7 +1086,8 @@ mod tests {
     }
 
     /// `CanOpenForRead` 0x006CB910: a file that is there opens for reading (the handle is not -1, 0x006CB931).
-    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted after.
+    /// The handle is closed before the return (~FileAccess at 0x006CB93D): the file can be written over and deleted
+    /// after.
     #[test]
     fn a_file_that_is_there_can_be_opened_for_read_and_is_left_free() {
         let (dir, file) = scratch("there", true);

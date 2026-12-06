@@ -366,8 +366,8 @@ mod tests {
     /// Fixture: the record's zenith in degrees.
     const RECORD_ZENITH: f32 = 30.0;
 
-    /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it over the
-    /// area's own fog; none clears the flag and the area's fog shows again.
+    /// `Graphics::SetFogOverride` 0x005389B0: a record sets the override flag (0x005389BE) and the atmosphere shows it
+    /// over the area's own fog; none clears the flag and the area's fog shows again.
     #[test]
     fn set_fog_override_puts_its_record_over_the_areas_fog() {
         let area = Some((Vec3::X, AREA_INTENSITY, AREA_CAP));

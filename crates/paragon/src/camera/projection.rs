@@ -24,9 +24,9 @@ use paragon_core::camera::{AREA_NEAR, NDC_HALF};
 use paragon_core::rendering::scene_camera::plane;
 
 /// The area camera's far plane (`SceneCamera` creation, 0x0040AE60: the float at 0x00ADEEAC through
-/// `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear` 0x00465750,
-/// `GetFar` 0x00465760 and `SceneCamera::GetFar` 0x005377C0). The near plane is core's, which the explore camera's
-/// on-screen test reads too.
+/// `SceneCamera::SetNearFar` 0x00537780 and `ICameraInternal::SetNearFar` 0x00465670, read back by `GetNear`
+/// 0x00465750, `GetFar` 0x00465760 and `SceneCamera::GetFar` 0x005377C0). The near plane is core's, which the explore
+/// camera's on-screen test reads too.
 pub const AREA_FAR: f32 = 4000.0;
 
 /// The scene camera's near and far planes now: the area's ([`AREA_NEAR`], [`AREA_FAR`]) until the fly camera mode is entered, its own
@@ -201,10 +201,10 @@ pub(crate) fn is_object_on_screen(
 mod tests {
     use super::*;
 
-    /// Fixture: the game's projection matrix (`BuildProjection` 0x00A25AD0, `PerspectiveFovRH` 0x004D3A60, column vectors:
-    /// `clip = M * (x, y, z, 1)`) for a vertical angle `fov` (radians), the viewport's `aspect`, the pixel-aspect
-    /// `factor` (which multiplies the aspect alone, 0x00A25AF7) and the planes: right-handed, looking down -Z, depth 0 at
-    /// the near plane and 1 at the far one, the rest of the matrix zeros.
+    /// Fixture: the game's projection matrix (`BuildProjection` 0x00A25AD0, `PerspectiveFovRH` 0x004D3A60, column
+    /// vectors: `clip = M * (x, y, z, 1)`) for a vertical angle `fov` (radians), the viewport's `aspect`, the
+    /// pixel-aspect `factor` (which multiplies the aspect alone, 0x00A25AF7) and the planes: right-handed, looking down
+    /// -Z, depth 0 at the near plane and 1 at the far one, the rest of the matrix zeros.
     fn game_projection(fov: f32, aspect: f32, factor: f32, near: f32, far: f32) -> Mat4 {
         let cot = 1.0 / (fov / 2.0).tan();
         Mat4::from_cols(
@@ -257,9 +257,9 @@ mod tests {
 
     /// `FrameUpdate` (0x005D774C): while the explore camera orbits, the scene camera's float is 1 less the rig's eased zoom
     /// (+0x24, 0 tactical to 1 close), in explore and in combat: 1 in the tactical view, 0 in the close one.
-    /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between the
-    /// ends as well, with no rounding or clamp; each set replaces the last, whether larger or smaller, and nothing of an
-    /// earlier value is kept.
+    /// `ICameraInternal::SetFloat138` (0x00465690): the camera's float +0x138 takes the value given exactly, between
+    /// the ends as well, with no rounding or clamp; each set replaces the last, whether larger or smaller, and nothing
+    /// of an earlier value is kept.
     #[test]
     fn the_orbiting_camera_is_given_one_less_its_zoom() {
         use paragon_core::gui::GameMode;
@@ -719,19 +719,21 @@ mod tests {
             (0.5, 300.0),
             (300.0, 0.5),
             (0.0, 0.0),
-            // 0x00465670 (FLD [ESP+4], FSTP [ECX+0x130]): the near plane is the first argument as given, unclamped, even
-            // 0 or one past the far plane; `GetNear` (0x00465750, FLD [ECX+0x130]) reads back the one stored, unreplaced.
+            // 0x00465670 (FLD [ESP+4], FSTP [ECX+0x130]): the near plane is the first argument as given, unclamped,
+            // even 0 or one past the far plane; `GetNear` (0x00465750, FLD [ECX+0x130]) reads back the one stored,
+            // unreplaced.
             (0.25, 4000.0),
             (0.0, 4000.0),
             (5000.0, 4000.0),
-            // 0x00465670 (FLD [ESP+8], FSTP [ECX+0x134]): the far plane is the second argument as given, unclamped, even
-            // 0 or one nearer than the near plane.
+            // 0x00465670 (FLD [ESP+8], FSTP [ECX+0x134]): the far plane is the second argument as given, unclamped,
+            // even 0 or one nearer than the near plane.
             (1.0, 100.0),
             (1.0, 0.0),
             (1.0, 0.1),
             // `SceneCamera::GetFar` (0x005377C0), forwarding to `ICameraInternal::GetFar` (0x00465760), gives back the
             // stored far plane as it is, no clamp and no default: exactly the one set, a zero included, and the scene
-            // camera's projection is given it (the area's before any set: `set_near_far_marks_the_projection_to_be_rebuilt`).
+            // camera's projection is given it (the area's before any set:
+            // `set_near_far_marks_the_projection_to_be_rebuilt`).
             (AREA_NEAR, 250.0),
             (AREA_NEAR, 12345.5),
             (AREA_NEAR, 0.0),

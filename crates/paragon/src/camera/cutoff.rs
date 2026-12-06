@@ -351,7 +351,8 @@ mod tests {
             // The camera's z less the focus's (0x0076F6F4, lane 2 at 0x0076F6FB) greater than the cutoff height (+0xA0)
             // answers true (C0 alone, 0x0076F70E).
             (focus + Vec3::Z * (CUTOFF_DEFAULT + 0.5), focus, true),
-            // Less than the height over the focus (C0 clear, the JP to 0x0076F717): false, and so for a camera under it.
+            // Less than the height over the focus (C0 clear, the JP to 0x0076F717): false, and so for a camera under
+            // it.
             (focus + Vec3::Z * (CUTOFF_DEFAULT - 0.5), focus, false),
             (focus - Vec3::Z, focus, false),
             // The comparison is strict: exactly the height over the focus (C3 alone, the JP taken) is not above.

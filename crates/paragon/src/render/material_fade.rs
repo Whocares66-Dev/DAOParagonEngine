@@ -225,7 +225,8 @@ mod tests {
         })
     }
 
-    /// A world of one mesh whose material's own mml_fOpacityMultiplier is `opacity`: the world, the material and the mesh.
+    /// A world of one mesh whose material's own mml_fOpacityMultiplier is `opacity`: the world, the material and the
+    /// mesh.
     fn one_mesh(opacity: f32) -> (World, Handle<DaoStatic>, Entity) {
         let mut world = world();
         let material = material(&mut world, opacity);

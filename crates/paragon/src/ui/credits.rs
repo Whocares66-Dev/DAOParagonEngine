@@ -275,16 +275,16 @@ mod tests {
         }
     }
 
-    /// `MusicController::StartCreditsMusic` 0x005BBA20 by its two flags, each row named by the rule it holds to. The start
-    /// writes no flag (it takes them by value): the end (0x005BBB00) is what clears +0x94.
+    /// `MusicController::StartCreditsMusic` 0x005BBA20 by its two flags, each row named by the rule it holds to. The
+    /// start writes no flag (it takes them by value): the end (0x005BBB00) is what clears +0x94.
     #[test]
     fn start_credits_music_0x005bba20() {
         let at_once = |name| (None, Some((name, false, 0.0)));
         for (rule, end_credits, chargen, wanted) in [
             // With the end-of-game flag (+0x94, tested at 0x005BBA46) the theme `music/_EndOfGameCredits` is set
-            // (`SetTheme`, 0x005BBA6E) and no track is asked for. The theme is set whether or not a theme plays: the null
-            // test of +0x58 (0x005BBA79) is on the other branch alone, and a theme command does not go through the track
-            // gate.
+            // (`SetTheme`, 0x005BBA6E) and no track is asked for. The theme is set whether or not a theme plays: the
+            // null test of +0x58 (0x005BBA79) is on the other branch alone, and a theme command does not go through the
+            // track gate.
             (
                 "end-of-game credits set their theme",
                 true,
@@ -332,11 +332,11 @@ mod tests {
                 false,
                 (Some(END_CREDITS_THEME), None),
             ),
-            // EndCreditsMusic without +0x94: SetTrack(`main`, 0, 0), at once and with no hand-back; no theme is set, and
-            // the flag stays clear.
+            // EndCreditsMusic without +0x94: SetTrack(`main`, 0, 0), at once and with no hand-back; no theme is set,
+            // and the flag stays clear.
             ("without the flag: main at once without hand-back", false, false, main),
-            // EndCreditsMusic reads only +0x94: the chargen flag (+0x95, which the credits' start reads) changes nothing
-            // at the end and is left as it is.
+            // EndCreditsMusic reads only +0x94: the chargen flag (+0x95, which the credits' start reads) changes
+            // nothing at the end and is left as it is.
             ("the chargen flag is ignored", false, true, main),
         ] {
             let mut t = paragon_core::gui::tree::Tree {

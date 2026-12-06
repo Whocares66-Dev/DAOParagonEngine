@@ -190,8 +190,8 @@ mod tests {
         refresh(items, filter, &[], sort, false).iter().map(|i| i.id).collect()
     }
 
-    /// The message's keys, in order, and the category, filter and backpack list (sorted ids) they leave; each row named by
-    /// the rule it holds to.
+    /// The message's keys, in order, and the category, filter and backpack list (sorted ids) they leave; each row named
+    /// by the rule it holds to.
     #[test]
     fn set_item_list_filter_0x00729a00() {
         let rows: [(&str, &[i32], ItemFilter, &[u32]); 4] = [
@@ -206,7 +206,8 @@ mod tests {
                 ItemFilter::Weapons,
                 &[1, 3],
             ),
-            // SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed again.
+            // SetFilterByKey's lookup (0x004DFE40) inserts a null filter for an unknown key: every item is listed
+            // again.
             ("an unknown key lists everything", &[2, 42], ItemFilter::All, &[1, 2, 3]),
             // The filter is set, not combined: the last tab chosen is the one shown.
             ("a key replaces the earlier key", &[1, 2], ItemFilter::Armour, &[2]),
@@ -289,8 +290,8 @@ mod tests {
         assert_eq!((w.party_state().backpack_sort, t.sort), (-1, -1));
     }
 
-    /// The tree after the item split's message, from a popup layer up or not; the message is handled (0x0060B9B0: AL = 1
-    /// on every path).
+    /// The tree after the item split's message, from a popup layer up or not; the message is handled (0x0060B9B0: AL =
+    /// 1 on every path).
     fn split(popup: bool) -> Tree {
         let mut t = Tree {
             popup,

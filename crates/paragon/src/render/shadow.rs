@@ -613,8 +613,8 @@ mod tests {
     fn stop_partition_gives_each_map_its_partitions_matrix() {
         let body = sun_shadow_taps_body();
         for (case, read) in [
-            // 0x00452D93 to 0x00452DA3: c12 to c15 are the near partition's receivers' matrix (+0x80), so the near map is
-            // read at the near cascade's place, in the sun's first layer.
+            // 0x00452D93 to 0x00452DA3: c12 to c15 are the near partition's receivers' matrix (+0x80), so the near map
+            // is read at the near cascade's place, in the sun's first layer.
             (
                 "the near map at cascade 0",
                 "near_shadow(base, map_place(0u, world), single)",

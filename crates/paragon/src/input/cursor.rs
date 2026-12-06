@@ -56,8 +56,8 @@ use paragon_core::input::cursor::{Early, Idle, ModeCursor, Picked, early, explor
 use paragon_core::input::cursor::{STANDARD, set_cursor};
 use std::collections::HashMap;
 
-/// The names `LoadCursors` (0x004158C0) loads, in its order and as the exe spells them (the strings at 0x00AE0744, pushed
-/// at 0x004158ED, down to 0x00AE0238, at 0x00416707; each with its ".cur", which the map's names leave off).
+/// The names `LoadCursors` (0x004158C0) loads, in its order and as the exe spells them (the strings at 0x00AE0744,
+/// pushed at 0x004158ED, down to 0x00AE0238, at 0x00416707; each with its ".cur", which the map's names leave off).
 const NAMES: [&str; 69] = [
     "area_transition",
     "area_transition_pressed",

@@ -129,8 +129,8 @@ pub fn set_variable(world: &mut World, movie: &str, path: &str, value: ExternalV
     with_movie(world, movie, |gui| gui.set_variable(path, value)).is_some()
 }
 
-/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse), as
-/// target paths; for a test to see the pointer is where it thinks.
+/// What each movie's `Mouse.getTopMostEntity` answers at the pointer: (movie, any clip, a clip that takes the mouse),
+/// as target paths; for a test to see the pointer is where it thinks.
 #[cfg_attr(not(feature = "remote"), allow(dead_code))] // the remote control's (remote.rs)
 pub fn probe(world: &mut World) -> Vec<(String, String, String)> {
     let mut movies = world.non_send_mut::<Movies>();

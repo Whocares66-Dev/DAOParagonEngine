@@ -163,8 +163,8 @@ fn picker_table(install: &daolib_sys::Index, name: &str) -> Option<(i32, Vec<i32
     Some((worksheet, ids, tags))
 }
 
-/// The cell of the picker table's row at `index` as the int the table's getter (slot +0x48) writes: none for a cell that
-/// is no number, a read that writes nothing.
+/// The cell of the picker table's row at `index` as the int the table's getter (slot +0x48) writes: none for a cell
+/// that is no number, a read that writes nothing.
 fn int_cell(install: &daolib_sys::Index, worksheet: i32, ids: &[i32], index: usize, column: u32) -> Option<i32> {
     let cell = install
         .worksheet_cell_hashed(worksheet, *ids.get(index)?, column)

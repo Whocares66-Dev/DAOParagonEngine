@@ -93,8 +93,8 @@ pub struct Orbit {
 }
 
 /// The ground under a click that acted on no object, for the party's group move (walk.rs `click_route`): the point the
-/// cursor's pick met, in the game's axes. `UpdateCursor` (0x0070F270) keeps the pick's ground record (explore +0xD0) and
-/// the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80; DAOLib dev/GUI.md).
+/// cursor's pick met, in the game's axes. `UpdateCursor` (0x0070F270) keeps the pick's ground record (explore +0xD0)
+/// and the move goes to it (`MoveCharacterToLocationMessage` 0x0070C9A0 → `MoveTo` 0x0070BE80; DAOLib dev/GUI.md).
 #[derive(Resource, Default)]
 pub struct GroundClick(pub Option<Vec3>);
 
@@ -580,7 +580,8 @@ impl PickScene<'_, '_> {
     }
 }
 
-/// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has them.
+/// A creature's body capsules in the world's space (creature/body_shapes.rs `BodyShapes`), none until its figure has
+/// them.
 fn body_capsules(
     figures: &Query<&crate::creature::figure::HasFigure>,
     shapes: &Query<&crate::creature::body_shapes::BodyShapes>,
@@ -1168,14 +1169,14 @@ mod tests {
     fn can_move_to_0x0070c840_takes_a_safe_spot_with_its_byte_and_a_mover() {
         let (grid, free, blocked, probe) = can_move_to_fixture();
         let rows = [
-            // 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the spot
-            // is free.
+            // 0x0070C859 -> 0x0070C8ED: a ground record with its walkable byte (+0x18) clear is refused, though the
+            // spot is free.
             (false, true, free, false),
-            // 0x0070C89F -> 0x0070C8ED: with no controlled creature the ground is refused, though the byte is set and the
-            // spot free.
+            // 0x0070C89F -> 0x0070C8ED: with no controlled creature the ground is refused, though the byte is set and
+            // the spot free.
             (true, false, free, false),
-            // 0x0070C8D5, 0x0070C8E3: IsLocationSafe answering 0 refuses: a spot on a blocked cell fails IsFree though the
-            // record's byte is set and the mover exists.
+            // 0x0070C8D5, 0x0070C8E3: IsLocationSafe answering 0 refuses: a spot on a blocked cell fails IsFree though
+            // the record's byte is set and the mover exists.
             (true, true, blocked, false),
             // 0x0070C8E6: the byte set, a mover, and a free spot with a clear ray answer 1.
             (true, true, free, true),
@@ -1335,8 +1336,9 @@ mod tests {
     }
 
     /// `CCCreature::CreateCoarseSelectionActor` (0x006A1730): MakeCapsuleBody's first float is the appearance's PerSpace
-    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height. Its second float is GetHeight(0), the
-    /// appearance's Height (+0x64, 0x006A1A6B): the cylinder between the hemispheres' centres is Height long, upright.
+    /// (+0x60, 0x006A1803): the capsule's radius is PerSpace, whatever the height. Its second float is GetHeight(0),
+    /// the appearance's Height (+0x64, 0x006A1A6B): the cylinder between the hemispheres' centres is Height long,
+    /// upright.
     #[test]
     fn create_coarse_selection_actor_0x006a1730_the_radius_is_per_space_and_the_cylinder_the_height() {
         for (ps, h) in [(0.35, 1.75), (0.85, 2.0), (0.5, 0.5)] {
@@ -1357,8 +1359,8 @@ mod tests {
         assert_eq!(SELECTION & BODY_GROUP, 0);
     }
 
-    /// A creature `friend` at the origin, drawn and shown, met by a ray through it at the height of 1 with the body capsules
-    /// given: the friend and what met it.
+    /// A creature `friend` at the origin, drawn and shown, met by a ray through it at the height of 1 with the body
+    /// capsules given: the friend and what met it.
     fn friend_met(bodies: Vec<(Vec3, Vec3, f32)>) -> (u32, Vec<(u32, f32, bool)>) {
         let (mut w, _, area) = with_hero();
         let friend = w.add(ObjectType::Creature, "friend", "friend", area, Vec3::ZERO.core());
@@ -1379,8 +1381,9 @@ mod tests {
         (friend, met)
     }
 
-    /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a hit
-    /// on it that creature, and a ray meeting the capsule alone (no body shapes) meets the creature, as a selection hit.
+    /// It carries the creature's id (SetActorObjectId at 0x006A196B): with its group, ClassifyHit (0x00648B70) makes a
+    /// hit on it that creature, and a ray meeting the capsule alone (no body shapes) meets the creature, as a selection
+    /// hit.
     #[test]
     fn create_coarse_selection_actor_0x006a1730_a_hit_on_it_is_the_creature() {
         use paragon_core::input::pick::{Met, SELECTION, classify};

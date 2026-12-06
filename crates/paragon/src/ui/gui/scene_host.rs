@@ -487,8 +487,8 @@ mod tests {
         tree
     }
 
-    /// The app that runs the GUI mode's enter and leave (`screen_pause`, GameModeGUI's enter 0x007187D0) over `tree`, then
-    /// the head of the world's frame as `world_pass::world_frame` makes it: the controller's update.
+    /// The app that runs the GUI mode's enter and leave (`screen_pause`, GameModeGUI's enter 0x007187D0) over `tree`,
+    /// then the head of the world's frame as `world_pass::world_frame` makes it: the controller's update.
     fn gui_mode_app(tree: &SharedTree) -> App {
         fn frame_head(world: &mut World) {
             rules::rules_mut(world).update_game_mode(&mut NoHost);

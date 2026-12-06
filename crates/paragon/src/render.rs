@@ -34,7 +34,8 @@ pub(crate) fn stored_image(picture: &daolib_sys::Picture) -> Image {
     crate::convert::with_mips(picture, TextureFormat::Rgba8Unorm, |_| {})
 }
 
-/// The texture [`stored_image`] makes of the bytes read of `file`; none, said once, where they cannot be read or decoded.
+/// The texture [`stored_image`] makes of the bytes read of `file`; none, said once, where they cannot be read or
+/// decoded.
 pub(crate) fn stored_texture(
     file: &str,
     read: daolib_sys::Result<Vec<u8>>,

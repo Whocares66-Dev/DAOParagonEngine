@@ -30,9 +30,10 @@
 //!
 //! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
 //! - Done by the screen's own system when it shows: Skills and
-//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: core's gui/panels/abilities.rs), the inventory's lists and paperdoll (0x00731280), the record's paperdoll at its show
-//!   and its close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and
-//!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
+//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: core's gui/panels/abilities.rs), the inventory's lists and paperdoll
+//!   (0x00731280), the record's paperdoll at its show and its close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's
+//!   close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and close
+//!   (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
 //! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
 //!   ui/stage.rs), CustomLoading's close (0x007281D0, no movie in the install), and the online screens' hooks (Screenshots,
 //!   ContentManager, PurchaseConfirm, the scoreboard, AchievementUnlocked, CommunityFeatures, Login): no online side.

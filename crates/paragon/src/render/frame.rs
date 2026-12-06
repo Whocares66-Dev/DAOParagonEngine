@@ -813,25 +813,25 @@ mod tests {
                 &["cc_lothering.dds"],
                 "cc_lothering.dds",
             ),
-            // TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does not
-            // find, and that, not the default curve, fills the area's slot (GetColorCurveTextureRef 0x004560D0 takes the
-            // default only empty).
+            // TextureManager::Load 0x00845D80 loads `default_missing` (0x00C39DA0, at 0x008461CA) for a name it does
+            // not find, and that, not the default curve, fills the area's slot (GetColorCurveTextureRef 0x004560D0
+            // takes the default only empty).
             (
                 "an area's the install lacks",
                 "cc_lothering",
                 &["default_missing.dds", "da_defaultcc.dds"],
                 "default_missing.dds",
             ),
-            // Startup 0x00458B10: the default curve is da_defaultcc (0x00AE74EC at 0x00458CDA), loaded under its own name
-            // by Load 0x00458D04 where the install has it.
+            // Startup 0x00458B10: the default curve is da_defaultcc (0x00AE74EC at 0x00458CDA), loaded under its own
+            // name by Load 0x00458D04 where the install has it.
             (
                 "the default",
                 DEFAULT_COLOR_CURVE,
                 &["da_defaultcc.dds"],
                 "da_defaultcc.dds",
             ),
-            // Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the default
-            // slot 0x00C1EB20 is never left empty.
+            // Load 0x00845D80 answers a missing da_defaultcc with default_missing (0x00C39DA0, at 0x008461CA): the
+            // default slot 0x00C1EB20 is never left empty.
             (
                 "a missing default",
                 DEFAULT_COLOR_CURVE,
@@ -848,8 +848,9 @@ mod tests {
     /// A curve's texture is drawn at the picture's own size, whatever it is.
     #[test]
     fn set_area_color_curve_0x00458990_and_startup_0x00458b10_take_a_curve_whatever_its_size() {
-        // Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide is
-        // drawn at its own size. Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's size.
+        // Nothing between Load (0x004589C1) and the store (0x004589DB) checks the texture's size: a curve not 256 wide
+        // is drawn at its own size. Nothing between Load 0x00458D04 and the store 0x00458D14 checks the default curve's
+        // size.
         for (width, height) in [(4, 1), (2, 2)] {
             let picture = daolib_sys::Picture {
                 width,
