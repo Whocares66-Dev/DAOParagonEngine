@@ -20,8 +20,8 @@
 //! - when the appearance changes: every mode but the ability of the creature's shapechange effect
 //!   (`CCCreature::SetAppearance` 0x006C1591).
 //!
-//! The player's order on a mode that is on queues no command and asks the switch-off at once ([`order_modal_off`],
-//! `Orders::UseAbility` 0x007F6690).
+//! The player's order on a mode that is on queues no command and asks the switch-off at once (`Orders::UseAbility`
+//! 0x007F6690, [`crate::gui::explore_actions::use_ability`]).
 
 use crate::game::Game;
 use crate::game::commands;
@@ -361,26 +361,6 @@ pub fn queue_player_command_now(
     f.game.tables = Some(data);
     let queued = queue::queue_player_command(&mut f.game, object, command, false);
     (queued, f.game.take_printed())
-}
-
-/// `Orders::UseAbility` (0x007F6690)'s branch for an ability the creature has switched on as a mode (stats +0x7C4's
-/// modal list): the order queues no command and goes to `0x006B9970`, the switch-off, at once. The host's quickbar
-/// order asks this first; true when the ability was a mode switched on, and the switch-off has run.
-pub fn order_modal_off(
-    world: &mut World,
-    scripts: &mut dyn crate::scripting::events::Scripts,
-    data: &dyn Data,
-    creature: u32,
-    ability: i32,
-) -> (bool, Vec<String>) {
-    if !world.creature(creature).is_some_and(|o| o.modal.contains(&ability)) {
-        return (false, Vec::new());
-    }
-    let mut f = delivery::functions(world);
-    f.game.scripts = Some(scripts);
-    f.game.tables = Some(data);
-    switch_modal_off(&mut f.game, creature, ability);
-    (true, f.game.take_printed())
 }
 
 #[cfg(test)]

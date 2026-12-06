@@ -340,9 +340,14 @@ pub(super) fn item_instance(w: &mut World, c: u32, ability: i32, tag: &str, item
 /// The player's order of `ability` for `c` (`Orders::UseAbility` 0x007F6690) while the ability is listed as a mode: the
 /// switch-off asked at once and no command queued; false where the ability is not listed (the order queues its use).
 pub(super) fn order_mode_off(w: &mut World, rows: &TableRows, scripts: &mut Scripts, c: u32, ability: i32) -> bool {
-    let (asked, log) = crate::game::combat::modal::order_modal_off(w, scripts, rows, c, ability);
+    use crate::gui::explore_actions::{AbilityOrder, use_ability};
+    let mut f = crate::scripting::delivery::functions(w);
+    f.game.scripts = Some(scripts);
+    f.game.tables = Some(rows);
+    let order = use_ability(&mut f, ability, c, OBJECT_INVALID, OBJECT_INVALID, None);
+    let log = f.game.take_printed();
     assert!(log.is_empty(), "{log:?}");
-    asked
+    order == AbilityOrder::ModeOff
 }
 
 /// The player's order queueing `command` on `c` (`CCObject::QueueCommand` 0x0073CD10 inside the order).
