@@ -126,14 +126,8 @@ impl VisualEffect {
     /// of what stops an effect begin.
     pub(crate) fn bare(phases: [Option<PhaseClip>; 4], owner: Entity) -> Self {
         let asset = Arc::new(EffectAsset {
-            row: Default::default(),
-            tint: None,
-            effect: Default::default(),
-            emitters: Vec::new(),
             phases,
-            materials: Vec::new(),
-            splat_materials: Vec::new(),
-            meshes: Vec::new(),
+            ..Default::default()
         });
         let mut life = life_of(&asset, false);
         while life.phase() < Phase::Duration {
@@ -668,7 +662,6 @@ pub(crate) fn follow_owners(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use daolib_sys::{Effect, EffectRow};
 
     const CAST: Phase = Phase::Cast;
     const IMPACT: Phase = Phase::Impact;
@@ -707,14 +700,8 @@ mod tests {
 
     fn asset(phases: [Option<PhaseClip>; 4]) -> EffectAsset {
         EffectAsset {
-            row: EffectRow::default(),
-            tint: None,
-            effect: Effect::default(),
-            emitters: Vec::new(),
             phases,
-            materials: Vec::new(),
-            splat_materials: Vec::new(),
-            meshes: Vec::new(),
+            ..Default::default()
         }
     }
 

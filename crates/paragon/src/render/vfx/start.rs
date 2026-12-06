@@ -1781,32 +1781,13 @@ mod tests {
             affect_domain: 1,
             use_variation_tint: false,
         };
-        let effect = daolib_sys::Effect {
-            items: vec![EffectItem {
-                name: "lamp".into(),
-                kind: "nplt".into(),
-                light: Some(light),
-                ..Default::default()
-            }],
+        let lamp = EffectItem {
+            name: "lamp".into(),
+            kind: "nplt".into(),
+            light: Some(light),
             ..Default::default()
         };
-        let asset = Arc::new(EffectAsset {
-            row: daolib_sys::EffectRow::default(),
-            tint: None,
-            emitters: crate::render::vfx::emitter::blueprints(&effect),
-            effect,
-            phases: Default::default(),
-            materials: Vec::new(),
-            splat_materials: Vec::new(),
-            meshes: Vec::new(),
-        });
-        let mut ecs = World::new();
-        let owner = ecs.spawn_empty().id();
-        let level_root = ecs.spawn_empty().id();
-        let mut meshes = Assets::<Mesh>::default();
-        let mut queue = bevy::ecs::world::CommandQueue::default();
-        let mut commands = Commands::new(&mut queue, &ecs);
-        let made = spawn_effect(&mut commands, &mut meshes, asset, owner, &[], level_root, None, 1.0);
+        let (_, made, _, _) = attach(vec![lamp], false, &[]);
         assert_eq!(made.lights.len(), 1);
         let sim = &made.lights[0];
         assert_eq!(sim.colour, [0.9, 0.6, 0.3, 1.0]);
@@ -2081,13 +2062,9 @@ mod tests {
         };
         let asset = Arc::new(EffectAsset {
             row,
-            tint: None,
             emitters: crate::render::vfx::emitter::blueprints(&effect),
             effect,
-            phases: Default::default(),
-            materials: Vec::new(),
-            splat_materials: Vec::new(),
-            meshes: Vec::new(),
+            ..Default::default()
         });
         let mut ecs = World::new();
         let owner = ecs.spawn_empty().id();

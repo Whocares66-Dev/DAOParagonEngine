@@ -16,6 +16,7 @@ use paragon_core::animation::controllers::Channel;
 use paragon_core::rendering::visual_effect::clip::PhaseClip;
 
 /// An effect read once: its row, its model's parts, its phases' clips, each emitter's material.
+#[cfg_attr(test, derive(Default))]
 pub struct EffectAsset {
     pub(crate) row: EffectRow,
     /// Its row's Tint, on its nodes with UseVariationTint (0x00546700).

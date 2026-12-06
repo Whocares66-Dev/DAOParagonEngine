@@ -546,8 +546,6 @@ mod tests {
     fn two_sprites(object: Entity, nodes: Vec<Entity>) -> VisualEffect {
         let emitter = Emitter::default();
         let asset = crate::render::vfx::asset::EffectAsset {
-            row: daolib_sys::EffectRow::default(),
-            tint: None,
             emitters: vec![Some(emitter.clone()), Some(emitter.clone())],
             effect: daolib_sys::Effect {
                 items: vec![
@@ -562,10 +560,7 @@ mod tests {
                 ],
                 ..Default::default()
             },
-            phases: [None, None, None, None],
-            materials: Vec::new(),
-            splat_materials: Vec::new(),
-            meshes: Vec::new(),
+            ..Default::default()
         };
         let first = EmitterSim::bare(0, &emitter);
         let second = EmitterSim::bare(1, &emitter);
