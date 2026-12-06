@@ -45,8 +45,11 @@
 //! - `ForScript_RemoveCommandByIndex` 0x0073CA90: scripting/commands/creature_commands/command_queue.rs 535.
 //! - `SetCurrentCommand` 0x0073CB20: Object.previous set by the command's end (commands/queue.rs).
 
+use crate::math::Vec3;
 use crate::world::World;
 use crate::world::game::Data;
+use crate::world::state::object::place::Place;
+use crate::world::state::object::{Object, ObjectType};
 
 pub mod create;
 pub mod door;
@@ -84,10 +87,8 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
         return 0.0;
     };
     match o.kind {
-        crate::world::state::object::ObjectType::Creature => {
-            crate::world::creature::appearance::height(world, data, id)
-        }
-        crate::world::state::object::ObjectType::Placeable if has_model => {
+        ObjectType::Creature => crate::world::creature::appearance::height(world, data, id),
+        ObjectType::Placeable if has_model => {
             // 0x0074CCC6 `PUSH 0x5d`: placeable_types.
             let table = crate::tables::placeable_types::height(data, model.appearance);
             placeables::model_top_height(table, None, place.position.z)
@@ -105,12 +106,9 @@ pub fn get_height(world: &World, data: &dyn Data, id: u32, has_model: bool) -> f
 /// Left: the fourth float of the copy (+0x12C, the position vector's padding), which no caller reads, Paragon's position
 /// being three floats; and the re-ask of `ApproachMelee` after a barred path (0x007AA81E, the 5th argument 1), which only a
 /// target that is the walker's path blocker gets, and that is a placeable (`CCCreature::PathBlocker` 0x006A7E10).
-pub fn melee_ring_spot(
-    target: &crate::world::state::object::Object,
-    place: &crate::world::state::object::place::Place,
-) -> Option<crate::math::Vec3> {
+pub fn melee_ring_spot(target: &Object, place: &Place) -> Option<Vec3> {
     match target.kind {
-        crate::world::state::object::ObjectType::Creature | crate::world::state::object::ObjectType::Placeable => None,
+        ObjectType::Creature | ObjectType::Placeable => None,
         _ => Some(place.position),
     }
 }
