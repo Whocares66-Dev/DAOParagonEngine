@@ -34,7 +34,7 @@ pub const MMI_UPPER_RIGHT: u32 = 0xC43;
 
 /// How many characters of the area's resref name the map's picture of a level without a `_mmi.gff` (`CCArea::Load`
 /// 0x0068B1B0: the 6 pushed to `ECString::Left` at 0x0068BA42).
-pub const MINIMAP_RESREF_CHARS: usize = 6;
+const MINIMAP_RESREF_CHARS: usize = 6;
 
 /// The fields of a level's `<layout>_mmi.gff` as they were read: the floats of each, empty where the field is absent.
 #[derive(Clone, Copy, Debug, Default)]
@@ -226,7 +226,7 @@ pub fn rebuild_plot_destinations(
 }
 
 /// The minimap's rim radius (the float 0x00B03724, passed for the Minimap scene by 0x00610D50; the full map passes 0).
-pub const MINIMAP_RADIUS: f32 = 73.0;
+const MINIMAP_RADIUS: f32 = 73.0;
 
 impl AreaMap {
     /// `GUI::WorldToMapPosition` (0x0060CA10): a place in the controlled creature's area as the movies lay it out, in the map
@@ -410,7 +410,7 @@ pub fn update_map_icon_position(
 
 /// The minimap's batch is built at most every 1/15 s (the float `0.06666667` at 0x00B01EEC, which `UpdateSharedMapCreatures`
 /// compares the accumulated time with at 0x00610E87); the full map's at each call, which is its show.
-pub const MINIMAP_PERIOD: f32 = 0.066_666_67;
+const MINIMAP_PERIOD: f32 = 0.066_666_67;
 
 /// The time `GUIMap::OnShow` (0x0072F410) passes `UpdateSharedMapCreatures` when the full map is shown (the float -1.0 at
 /// 0x00AE2E00): the accumulator it leaves is negative, so the icons are drawn at the creatures' own places and do not move.
@@ -611,7 +611,7 @@ pub struct Built {
 }
 
 /// The flag added to an element [`clamp_to_map_radius`] leaves inside the rim (`ADD dword ptr [EAX], 0x10` at 0x00611234).
-pub const MINIMAP_INSIDE: i32 = 0x10;
+const MINIMAP_INSIDE: i32 = 0x10;
 
 /// `DragonAgeGUISystem::UpdateSharedMapCreatures` (0x00610D50), the batch of one map scene, the Minimap (0x2A) or the full
 /// map (0xF): element 0 is the camera (id 0, the pivot's place on the map, the way it looks, flags 0), then each listed
@@ -673,12 +673,6 @@ pub fn update_shared_map_creatures(
     b
 }
 
-/// [`message_with`] for a caller with no scripts in hand: the world map's events to the module are delivered by the
-/// world's own script machine.
-pub fn message(message: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
-    message_with(message, t, &mut crate::scripting::delivery::functions(world), log)
-}
-
 /// The map movies' messages: the world map's ([`super::world_map::message_with`]) and the minimap's scale. True where it
 /// was one; what the host's log is told goes to `log`.
 pub fn message_with(message: &str, t: &mut Tree, f: &mut Functions<'_>, log: &mut Vec<String>) -> bool {
@@ -703,21 +697,20 @@ mod minimap_scale_tests {
     use super::*;
     use crate::gui::tree::Tree;
 
-    /// 0x0067A374-0x0067A379: the message's float becomes the area's minimap scale (+0x574), replacing the last one.
+    /// The message sent through the world's own script machine.
+    fn message(text: &str, t: &mut Tree, world: &mut World, log: &mut Vec<String>) -> bool {
+        message_with(text, t, &mut crate::scripting::delivery::functions(world), log)
+    }
+
+    /// 0x0067A374-0x0067A379: the message's float becomes the area's minimap scale (+0x574), replacing the last one, and
+    /// (`MOV AL,1` at 0x0067A377) the message is always reported as handled.
     #[test]
     fn the_scale_message_stores_its_float_replacing_the_last() {
         let (mut t, mut w, mut log) = (Tree::default(), World::default(), Vec::new());
-        message("Area.OnMinimapScaleChanged 2.5", &mut t, &mut w, &mut log);
+        assert!(message("Area.OnMinimapScaleChanged 2.5", &mut t, &mut w, &mut log));
         assert_eq!(t.minimap_scale, 2.5);
-        message("Area.OnMinimapScaleChanged 0.75", &mut t, &mut w, &mut log);
+        assert!(message("Area.OnMinimapScaleChanged 0.75", &mut t, &mut w, &mut log));
         assert_eq!(t.minimap_scale, 0.75);
-    }
-
-    /// MOV AL,1 at 0x0067A377: the message is always reported as handled.
-    #[test]
-    fn the_scale_message_is_handled() {
-        let (mut t, mut w, mut log) = (Tree::default(), World::default(), Vec::new());
-        assert!(message("Area.OnMinimapScaleChanged 3", &mut t, &mut w, &mut log));
     }
 
     /// The stored scale multiplies a creature's distance from the centre before the minimap's rim test: 50 map pixels is
@@ -847,16 +840,6 @@ mod batch_clock_tests {
         assert_eq!(sent, [false, false, false, true, false, false, false, true]);
     }
 
-    /// Any scene but the minimap goes on at every call, and its send zeroes the sum the minimap gathers toward its own.
-    #[test]
-    fn full_map_sends_every_call_and_zeroes_the_shared_sum() {
-        let mut since = 0.0;
-        assert!(shared_map_batch_due(&mut since, 0.05, true).is_none());
-        assert!(shared_map_batch_due(&mut since, FRAME, false).is_some());
-        assert_eq!(since, 0.0);
-        assert!(shared_map_batch_due(&mut since, 0.05, true).is_none());
-    }
-
     /// The sum is the GUI system's, not the movie's: a minimap made again after a load (its own clock back at zero after
     /// minutes of play) is sent the batch within 1/15 s, as the first one was. With the send's time taken against the new
     /// movie's clock, it waited as long as the old movie had run, the disc black meanwhile.
@@ -879,14 +862,20 @@ mod creature_list_tests {
     use crate::world::World;
     use crate::world::state::object::ObjectType;
 
+    /// A world with an area and its hero, the controlled creature.
+    fn world() -> (World, u32, u32) {
+        let mut w = World::default();
+        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
+        let hero = w.hero();
+        (w, area, hero)
+    }
+
     /// The maps list what the party perceives, not what is merely hostile and near: a hostile no member has perceived
     /// (asleep out of sight) shows no dot, the same one once perceived does, and the controlled creature is last
     /// (`CCParty::UpdateHostileIndicators` 0x00633E10).
     #[test]
     fn a_hostile_is_listed_only_once_a_member_perceives_it() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
         assert_eq!(map_creatures(&w, &[hero], hero), [hero]);
@@ -899,9 +888,7 @@ mod creature_list_tests {
     #[test]
     fn each_member_is_followed_by_what_it_perceives_and_an_ally_flag_lists_a_friend() {
         use crate::scripting::value::Value;
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         let friend = w.add(ObjectType::Creature, "g", "g", area, Vec3::new(10.0, 0.0, 0.0));
@@ -921,9 +908,7 @@ mod creature_list_tests {
     /// the controlled creature (0x00634076), once each.
     #[test]
     fn a_creature_the_party_tracks_is_listed_without_being_perceived() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let far = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(40.0, 0.0, 0.0));
         let near = w.add(ObjectType::Creature, "n", "n", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(near).unwrap().allegiance.group = 1;
@@ -936,9 +921,7 @@ mod creature_list_tests {
     /// though the perception pass left it out (DefaultSet Begin/Next 0x00634094..0x0063411D).
     #[test]
     fn the_tracked_set_is_listed_in_ascending_id_order() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let low = w.add(ObjectType::Creature, "l", "l", area, Vec3::new(10.0, 0.0, 0.0));
         let high = w.add(ObjectType::Creature, "h", "h", area, Vec3::new(20.0, 0.0, 0.0));
         assert!(low < high);
@@ -951,9 +934,7 @@ mod creature_list_tests {
     /// The controlled creature is not listed in its party place; it comes last, after the other members (0x00633EFC).
     #[test]
     fn the_controlled_member_is_listed_last_not_in_party_order() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let c = w.add(ObjectType::Creature, "c", "c", area, Vec3::ZERO);
         assert_eq!(map_creatures(&w, &[hero, b, c], hero), [b, c, hero]);
@@ -963,9 +944,7 @@ mod creature_list_tests {
     /// A member the world has no creature for is skipped (GetCreatureById null, 0x00633EED); the rest are listed.
     #[test]
     fn a_member_with_no_creature_is_skipped() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let ghost = 0x7777;
         assert!(w.get(ghost).is_none());
@@ -975,9 +954,7 @@ mod creature_list_tests {
     /// A hostile two members perceive is listed once, after the first member that perceives it (VectorIndexOf 0x00633FFA).
     #[test]
     fn a_hostile_two_members_perceive_is_listed_once() {
-        let mut w = World::default();
-        let area = w.add(ObjectType::Area, "a", "a", w.module(), Vec3::ZERO);
-        let hero = w.hero();
+        let (mut w, area, hero) = world();
         let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::ZERO);
         let foe = w.add(ObjectType::Creature, "f", "f", area, Vec3::new(10.0, 0.0, 0.0));
         w.standing_mut(foe).unwrap().allegiance.group = 1;
@@ -1086,24 +1063,21 @@ mod framing_tests {
             assert!(diff.min(360.0 - diff) < 1e-2, "{yaw}: {got} {want}");
         }
     }
-
-    /// The rim's arrow heading is worked out on the map's pixels, where y runs down the picture: a creature below the pivot on
-    /// the picture (south) points down, 180 degrees, and one to the right 90.
-    #[test]
-    fn the_rims_heading_is_taken_in_the_pictures_pixels() {
-        assert!((clamp_to_map_radius((0.0, 200.0), (0.0, 0.0), 1.0, 73.0).0.2 - 180.0).abs() < 1e-3);
-        assert!((clamp_to_map_radius((200.0, 0.0), (0.0, 0.0), 1.0, 73.0).0.2 - 90.0).abs() < 1e-3);
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::destination_tip;
-    use super::plot_pin_area;
-    use super::{MAP_ICON_PAUSED_SPEED, MAP_ICON_SNAP_DISTANCE, update_map_icon_position};
+    use super::{
+        AreaMap, MAP_ICON_PAUSED_SPEED, MAP_ICON_SNAP_DISTANCE, MAP_ON_SHOW_DT, MINIMAP_INSIDE, MINIMAP_PERIOD,
+        MINIMAP_RADIUS, clamp_to_map_radius, destination_tip, plot_pin_area, rebuild_plot_destinations,
+        shared_map_batch_due, update_map_icon_position, update_map_note_list, update_shared_map_creatures,
+    };
+    use crate::math::Vec3;
     use crate::scripting::value::OBJECT_INVALID;
     use crate::world::World;
     use crate::world::plots::plot::PlotData;
+    use crate::world::state::object::ObjectType;
+    use std::collections::HashMap;
 
     /// 0x006A948B-0x006A9494 and 0x006A95B3: a negative or NaN dt answers the real place and leaves the stored one as it was.
     #[test]
@@ -1138,32 +1112,25 @@ mod tests {
         assert_eq!(shown, Some((MAP_ICON_SNAP_DISTANCE, 0.5)));
     }
 
-    /// FCOM, TEST AH,5 at 0x006A9504: only 10 < d snaps. At exactly 10 m the icon moves by the speed rule: unpaused,
-    /// 10/10*5 + 5 = 10 m/s, a tenth of the way in 0.1 s.
+    /// The icon's speed in m/s, its step the share `speed * dt / distance` of the way:
+    /// - FCOM, TEST AH,5 at 0x006A9504: only 10 < d snaps. At exactly 10 m the icon moves by the speed rule: unpaused,
+    ///   10/10*5 + 5 = 10 m/s, a tenth of the way in 0.1 s.
+    /// - 0x006A9533: paused, the icon moves at 10 m/s whatever the distance: 4 m in 0.1 s is a quarter of the way.
+    /// - 0x006A9535-0x006A9547: unpaused, 4 m away the speed is 4/10*5 + 5 = 7 m/s: 0.7 m in 0.1 s; at 2 m, 6 m/s: 0.6 m.
     #[test]
-    fn an_icon_exactly_ten_metres_away_does_not_snap() {
-        let mut shown = Some((0.0, 0.0));
-        let (x, y) = update_map_icon_position(&mut shown, (MAP_ICON_SNAP_DISTANCE, 0.0), 0.1, false);
-        assert!((x - 1.0).abs() < 1e-5 && y == 0.0);
-        assert_eq!(shown, Some((x, y)));
+    fn the_icons_speed_is_ten_paused_else_half_the_distance_over_ten_plus_five() {
+        for (case, paused, distance, step) in [
+            ("exactly ten metres does not snap", false, MAP_ICON_SNAP_DISTANCE, 1.0),
+            ("paused", true, 4.0, 1.0),
+            ("unpaused, 4 m", false, 4.0, 0.7),
+            ("unpaused, 2 m", false, 2.0, 0.6),
+        ] {
+            let mut shown = Some((0.0, 0.0));
+            let (x, y) = update_map_icon_position(&mut shown, (distance, 0.0), 0.1, paused);
+            assert!((x - step).abs() < 1e-5 && y == 0.0, "{case}: {x}");
+            assert_eq!(shown, Some((x, y)), "{case}");
+        }
     }
-
-    /// 0x006A9533: paused, the icon moves at 10 m/s whatever the distance: 4 m in 0.1 s is a quarter of the way.
-    #[test]
-    fn a_paused_icon_moves_at_ten_metres_a_second() {
-        let mut shown = Some((0.0, 0.0));
-        let (x, _) = update_map_icon_position(&mut shown, (4.0, 0.0), 0.1, true);
-        assert!((x - 1.0).abs() < 1e-5);
-    }
-
-    /// 0x006A9535-0x006A9547: unpaused, 4 m away the speed is 4/10*5 + 5 = 7 m/s: 0.7 m in 0.1 s.
-    #[test]
-    fn an_unpaused_icon_moves_at_half_the_distance_over_ten_plus_five() {
-        let mut shown = Some((0.0, 0.0));
-        let (x, _) = update_map_icon_position(&mut shown, (4.0, 0.0), 0.1, false);
-        assert!((x - 0.7).abs() < 1e-5);
-    }
-
     /// 0x006A9565-0x006A9581: the share is at most 1, so a long wait lands on the real place exactly, not past it.
     #[test]
     fn a_step_that_would_overshoot_lands_on_the_real_place() {
@@ -1298,10 +1265,6 @@ mod tests {
         assert!(!destination_tip(&guids(&["quest"]), "", &root, &text).1);
     }
 
-    use super::rebuild_plot_destinations;
-    use crate::math::Vec3;
-    use crate::world::state::object::ObjectType;
-
     /// A world whose hero (the controlled creature) stands in an area, and the journal's active plot "quest".
     fn plot_world() -> (World, u32) {
         let mut w = World::default();
@@ -1313,8 +1276,6 @@ mod tests {
         (w, area)
     }
 
-    use super::update_map_note_list;
-
     /// A waypoint in an area with its HasMapNote (+0x440) and MapNoteEnabled (+0x444) flags.
     fn waypoint(w: &mut World, area: u32, has: i32, enabled: i32) -> u32 {
         let id = w.add(ObjectType::Waypoint, "wp", "wp", area, Vec3::ZERO);
@@ -1323,30 +1284,21 @@ mod tests {
         id
     }
 
-    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is listed.
+    /// 0x007C4374-0x007C439F, then the push at 0x007C43CB: a noted, enabled waypoint in the controlled creature's area is
+    /// listed; no map note (JZ at 0x007C437C) is no listing, whatever the enabled flag says, and a disabled note (JZ at
+    /// 0x007C4385) is not listed.
     #[test]
     fn update_map_note_list_lists_an_enabled_note_in_the_controlled_area() {
         let (mut w, area) = plot_world();
-        let wp = waypoint(&mut w, area, 1, 1);
-        assert!(update_map_note_list(&w, wp));
+        for (case, has, enabled, listed) in [
+            ("noted, enabled", 1, 1, true),
+            ("no note", 0, 1, false),
+            ("disabled", 1, 0, false),
+        ] {
+            let wp = waypoint(&mut w, area, has, enabled);
+            assert_eq!(update_map_note_list(&w, wp), listed, "{case}");
+        }
     }
-
-    /// JZ at 0x007C437C: no map note is no listing, whatever the enabled flag says.
-    #[test]
-    fn update_map_note_list_drops_a_waypoint_with_no_note() {
-        let (mut w, area) = plot_world();
-        let wp = waypoint(&mut w, area, 0, 1);
-        assert!(!update_map_note_list(&w, wp));
-    }
-
-    /// JZ at 0x007C4385: a disabled note is not listed.
-    #[test]
-    fn update_map_note_list_drops_a_disabled_note() {
-        let (mut w, area) = plot_world();
-        let wp = waypoint(&mut w, area, 1, 0);
-        assert!(!update_map_note_list(&w, wp));
-    }
-
     /// JNZ at 0x007C439F: a note in another area than the controlled creature's is not listed.
     #[test]
     fn update_map_note_list_drops_a_note_in_another_area() {
@@ -1521,11 +1473,6 @@ mod tests {
         w.plots_mut().journal.destinations.clear();
         assert!(rebuild(&w, true).is_empty());
     }
-    use super::{
-        AreaMap, MAP_ON_SHOW_DT, MINIMAP_INSIDE, MINIMAP_PERIOD, MINIMAP_RADIUS, clamp_to_map_radius,
-        shared_map_batch_due, update_shared_map_creatures,
-    };
-    use std::collections::HashMap;
 
     /// A 400 by 400 map, one world unit a pixel: x as it is, y from the top (400) down.
     fn batch_map() -> AreaMap {
@@ -1689,20 +1636,6 @@ mod tests {
         );
     }
 
-    /// `GUIMap::OnShow` (0x0072F410, 0x0072F457-0x0072F47C): the full map's list is the party's listed creatures with the
-    /// controlled creature's id appended last, whichever member is controlled.
-    #[test]
-    fn gui_map_on_show_0x0072f410_the_controlled_creature_is_listed_last() {
-        let (mut w, hero, foe) = batch_world();
-        let area = w.place(hero).unwrap().area;
-        let b = w.add(ObjectType::Creature, "b", "b", area, Vec3::new(210.0, 200.0, 0.0));
-        let list = super::map_creatures(&w, &[hero, b], b);
-        assert_eq!(list.last(), Some(&b));
-        assert_eq!(list.iter().filter(|&&c| c == b).count(), 1);
-        assert!(list.contains(&hero) && list.contains(&foe));
-        assert_eq!(super::map_creatures(&w, &[hero, b], hero).last(), Some(&hero));
-    }
-
     /// 0x0072F49C-0x0072F4AF: the show builds the full map's batch with -1.0 (0x00AE2E00). The full map is always due, so
     /// whatever the minimap had gathered is spent and the sum ends at 0; the step is negative, so each icon is at its
     /// creature's own place, inside (no rim on the full map), and its followed place is left as it was.
@@ -1753,20 +1686,6 @@ mod tests {
         assert_eq!(b.flags.len(), b.ids.len());
         assert_eq!(b.positions.len(), 3 * b.ids.len());
         assert_eq!(&b.positions[6..8], &[200.0, 200.0]);
-    }
-}
-
-#[cfg(test)]
-mod gui_host_tests {
-
-    /// `CCCreature::UpdateMapIconPosition` 0x006A9480 at 0x006A9535: unpaused, the icon's speed is d/10 * 5 + 5 (the FMUL
-    /// at 0x006A9545 is `DC C9`, ST1 = ST1 * ST0), 6 m/s at 2 m.
-    #[test]
-    fn update_map_icon_position_0x006a9480_unpaused_speed_is_half_the_distance_plus_five() {
-        let mut shown = Some((0.0, 0.0));
-        let (x, _) = crate::gui::panels::map::update_map_icon_position(&mut shown, (2.0, 0.0), 0.1, false);
-        // t = speed * dt / d = 6 * 0.1 / 2.
-        assert!((x - 0.6).abs() < 1e-4);
     }
 }
 

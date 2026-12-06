@@ -3,6 +3,7 @@
 
 use crate::math::Quat;
 use crate::random::Randoms;
+use std::collections::HashMap;
 
 /// A cell's side in metres (the double at 0xB1B7C0).
 const CELL: f64 = 6.0;
@@ -10,7 +11,7 @@ const CELL: f64 = 6.0;
 /// (loaded at 0x007C977C).
 const CELL_ROUND: f64 = 0.5;
 /// The mask's side in pixels (`GUIMap`'s builder, 0x0072F5D0).
-pub const MASK: usize = 256;
+const MASK: usize = 256;
 /// The brush quad's half side in its own units (`GUI::GUIMap::CreateMaskResources` 0x0072F5D0: the floats -0.5 at 0x00AE7100
 /// and 0.5 at 0x00AE7104, from 0x0072F7B4). Its four vertices, a strip, are (x, y) = (-1/2, -1/2), (1/2, -1/2), (-1/2, 1/2),
 /// (1/2, 1/2) with z 0, white, and texture (u, v) = (x + 1/2, y + 1/2): the brush's first row (v = 0) along the quad's -y
@@ -20,7 +21,7 @@ const QUAD_HALF: f64 = 0.5;
 const CLIP_SCALE: f64 = 2.0;
 /// The minimap's radius, 36 m (the global 0xC38DF0), and the distance from an explored cell within which an object shows on the
 /// full map: 0.95 of it (0xC38DF4, 0x007C9A50).
-pub const RADIUS: f32 = 36.0;
+const RADIUS: f32 = 36.0;
 pub const SEEN: f32 = RADIUS * 0.95;
 /// The double 2.0 at 0x00AE7108 `ExploredAreaMap::RequestMaskRepaint` (0x007C9D70) doubles the brush scale by, twice (loaded
 /// at 0x007C9DA1).
@@ -202,7 +203,7 @@ impl Grid {
     /// `ExploredAreaMap::UpdateMapNoteVisible` (0x007C9BF0): an object's `MapNoteVisible`, which is true exactly when an
     /// explored cell is near its place (`!NoExploredCellNear` of its x and y, +0x120, at 0x007C9C0A-0x007C9C1A). An id that
     /// names no object gives none (`GetObjectById` 0x005D5BE0 null, the JZ at 0x007C9C08).
-    pub fn update_map_note_visible(&self, world: &crate::world::World, id: u32) -> Option<bool> {
+    fn update_map_note_visible(&self, world: &crate::world::World, id: u32) -> Option<bool> {
         let o = world.place(id)?;
         Some(!self.no_explored_cell_near(o.position.x, o.position.y))
     }
@@ -220,8 +221,8 @@ impl Grid {
         givers: &[u32],
         destinations: &[u32],
         plot_assist: i32,
-    ) -> std::collections::HashMap<u32, bool> {
-        let mut visible = std::collections::HashMap::new();
+    ) -> HashMap<u32, bool> {
+        let mut visible = HashMap::new();
         for &id in notes.iter().chain(givers) {
             if let Some(v) = self.update_map_note_visible(world, id) {
                 visible.insert(id, v);
@@ -393,7 +394,7 @@ const STAMP_TURN_DEGREES: u32 = 360;
 /// The angle of a stamp in whole degrees (0x0072F040): the process's CRT stream reseeded with the raw bits of the float
 /// `x * 10 + y` (`srand` at 0x0072F08B, [`Randoms::crt_srand`]), then `rand() % 360` (`rand` at 0x0072F099): the stream
 /// is left after that one draw, where the next caller of `rand` takes it up.
-pub fn stamp_angle(x: f32, y: f32, random: &mut Randoms) -> u32 {
+fn stamp_angle(x: f32, y: f32, random: &mut Randoms) -> u32 {
     let seed = ((f64::from(x) * 10.0 + f64::from(y)) as f32).to_bits(); // 0x0072F077..0x0072F086
     random.crt_srand(seed); // 0x0072F08B
     random.crt_rand() % STAMP_TURN_DEGREES // 0x0072F099, 0x0072F0A4
@@ -403,7 +404,7 @@ pub fn stamp_angle(x: f32, y: f32, random: &mut Randoms) -> u32 {
 /// [`stamp_angle`] as the yaw in degrees (the remainder loaded as an int and stored as a float, 0x0072F0AB), pitch and roll
 /// zero: counter-clockwise about +z in clip space, y up. `FromQuaternionTranslationScale` (0x004D3E30) puts it in the brush
 /// quad's matrix as rotation times scale, the scale (s, s, 0) from `GUIMap+0xC4`, then the place as the translation.
-pub fn stamp_turn(x: f32, y: f32, random: &mut Randoms) -> Quat {
+fn stamp_turn(x: f32, y: f32, random: &mut Randoms) -> Quat {
     Quat::from_yaw_pitch_roll(stamp_angle(x, y, random) as f32, 0.0, 0.0)
 }
 
@@ -423,7 +424,7 @@ const MATRIX_TWO: f64 = 2.0;
 /// and the render context +0xE4 that holds the matrix at +0x80) is [`Grid::mask`]'s raster, and the test of the flag at
 /// `GUIMap+0xC0` (0x0072F04C, nothing drawn outside `BeginMaskRender` to `EndMaskRender`) has no case here: `Grid::mask` is
 /// that whole span.
-pub fn stamp_brush(pos: [f32; 2], scale: f32, random: &mut Randoms) -> [[f32; 3]; 2] {
+fn stamp_brush(pos: [f32; 2], scale: f32, random: &mut Randoms) -> [[f32; 3]; 2] {
     let Quat { x, y, z, w } = stamp_turn(pos[0], pos[1], random);
     let scale = f64::from(scale);
     let [xx, yy, zz, ww] = [x * x, y * y, z * z, w * w].map(f64::from);
@@ -479,21 +480,6 @@ mod tests {
         let g = forest();
         assert_eq!((g.w, g.h), (44, 36));
         assert_eq!(g.bytes().len(), 44 * 36 / 8 + 1);
-    }
-
-    #[test]
-    fn a_cell_is_marked_once_as_it_changes() {
-        let mut g = forest();
-        assert!(g.mark_position(100.0, 100.0));
-        // The same cell again: nothing, whatever the bits.
-        assert!(!g.mark_position(100.5, 100.5));
-        assert!(g.mark_position(110.0, 100.0));
-        // Back to the first: the bit is already set.
-        assert!(!g.mark_position(100.0, 100.0));
-        assert_eq!(g.bytes().iter().map(|b| b.count_ones()).sum::<u32>(), 2);
-        // The top and right edges are outside the grid.
-        assert!(!g.mark_position(255.8165, 249.1079));
-        assert!(!g.mark_position(1000.0, 1000.0));
     }
 
     /// 0x007C9D3C then 0x007C9D60: the place's cell by WorldToCell is the one bit set.
@@ -561,7 +547,8 @@ mod tests {
         assert_eq!(g.count(), 1);
     }
 
-    /// 0x007C9589-0x007C959B: a fresh grid's last cell is (-1, -1), which no place reaches, so the cell (0, 0) is marked first.
+    /// 0x007C9589-0x007C959B: a fresh grid's last cell is (-1, -1) (`MapExploredGrid::Init` 0x007C9594, 0x007C959B), which no
+    /// place reaches, so the cell (0, 0) is marked first, at any rectangle.
     #[test]
     fn the_first_place_is_marked_even_at_cell_0() {
         let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
@@ -574,30 +561,6 @@ mod tests {
         h.set_all(false);
         assert!(!h.mark_position(0.0, 0.0));
         assert_eq!(h.count(), 0);
-    }
-
-    #[test]
-    fn a_save_is_taken_only_at_its_size_and_linked_ones_are_or_ed() {
-        let mut g = forest();
-        let mut other = forest();
-        other.mark_position(50.0, 60.0);
-        assert!(!g.load(&[1, 2, 3]));
-        assert!(g.load(other.bytes()));
-        assert!(g.is_set(g.cell(50.0, 60.0)));
-        let mut third = forest();
-        third.mark_position(200.0, 200.0);
-        assert!(g.merge(third.bytes()));
-        assert!(g.is_set(g.cell(50.0, 60.0)) && g.is_set(g.cell(200.0, 200.0)));
-        assert!(!g.merge(&[0]));
-    }
-
-    #[test]
-    fn an_object_shows_within_34_m_of_an_explored_cell() {
-        let mut g = forest();
-        g.mark_position(100.0, 100.0);
-        assert!(!g.no_explored_cell_near(100.0, 100.0));
-        assert!(!g.no_explored_cell_near(120.0, 100.0));
-        assert!(g.no_explored_cell_near(160.0, 100.0));
     }
 
     #[test]
@@ -666,11 +629,11 @@ mod tests {
         let mut g = Grid::new(0.0, 0.0, 1800.0, 1800.0);
         assert!(g.mark_position(900.0, 900.0));
         g.set_all(true);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         assert!(mask.chunks(4).all(|p| p[3] == 255));
         g.set_all(false);
         assert!(
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
                 .iter()
                 .all(|b| *b == 0)
         );
@@ -679,11 +642,11 @@ mod tests {
     #[test]
     fn the_stamp_angle_is_the_crts() {
         // srand(0): the generator's first draw is 38, the CRT's known value after srand(0) (seed 0x269EC3 >> 16 = 38).
-        assert_eq!(stamp_angle(0.0, 0.0, &mut crate::random::Randoms::default()), 38);
+        assert_eq!(stamp_angle(0.0, 0.0, &mut Randoms::default()), 38);
         // Whole degrees, 0 to 359, wherever the place.
         for i in -20..=20 {
             for j in -20..=20 {
-                assert!(stamp_angle(i as f32 / 20.0, j as f32 / 20.0, &mut crate::random::Randoms::default()) < 360);
+                assert!(stamp_angle(i as f32 / 20.0, j as f32 / 20.0, &mut Randoms::default()) < 360);
             }
         }
     }
@@ -728,36 +691,36 @@ mod tests {
     fn the_seed_is_the_bits_of_x_times_10_plus_y() {
         // 0.25 * 10 - 0.5 = 2.0, bits 0x40000000: 0x40269EC3 >> 16 & 0x7FFF = 0x4026 = 16422, % 360 = 222; srand(2) would
         // draw 45.
-        assert_eq!(stamp_angle(0.25, -0.5, &mut crate::random::Randoms::default()), 222);
+        assert_eq!(stamp_angle(0.25, -0.5, &mut Randoms::default()), 222);
         // 0.1 * 10 = 1.0, bits 0x3F800000: 0x41A69EC3 >> 16 = 16806, % 360 = 246; srand(1) would draw 41.
-        assert_eq!(stamp_angle(0.1, 0.0, &mut crate::random::Randoms::default()), 246);
+        assert_eq!(stamp_angle(0.1, 0.0, &mut Randoms::default()), 246);
     }
 
     /// The seed is set on every call: a place's angle is always its own, and places whose x * 10 + y are the same float share it.
     #[test]
     fn a_place_always_gets_the_same_angle() {
         assert_eq!(
-            stamp_angle(0.3, 0.7, &mut crate::random::Randoms::default()),
-            stamp_angle(0.3, 0.7, &mut crate::random::Randoms::default())
+            stamp_angle(0.3, 0.7, &mut Randoms::default()),
+            stamp_angle(0.3, 0.7, &mut Randoms::default())
         );
         assert_eq!(
-            stamp_angle(0.1, 0.0, &mut crate::random::Randoms::default()),
-            stamp_angle(0.0, 1.0, &mut crate::random::Randoms::default())
+            stamp_angle(0.1, 0.0, &mut Randoms::default()),
+            stamp_angle(0.0, 1.0, &mut Randoms::default())
         );
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
         g.mark_position(30.0, 120.0);
         assert_eq!(
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default()),
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default()),
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
         );
     }
 
     /// 0x004EE200 called with (angle, 0, 0): a yaw about +z, degrees turned to radians by the exe's factor, no pitch or roll.
     #[test]
     fn the_turn_is_a_yaw_of_the_angle_in_the_exes_degrees() {
-        let a = stamp_angle(0.25, -0.5, &mut crate::random::Randoms::default());
-        let turn = stamp_turn(0.25, -0.5, &mut crate::random::Randoms::default());
+        let a = stamp_angle(0.25, -0.5, &mut Randoms::default());
+        let turn = stamp_turn(0.25, -0.5, &mut Randoms::default());
         assert_eq!(turn, Quat::from_yaw_pitch_roll(a as f32, 0.0, 0.0));
         assert_eq!(
             turn,
@@ -777,12 +740,9 @@ mod tests {
     fn the_brush_matrix_turns_counter_clockwise_by_the_stamp_angle() {
         // The place (0, 0) turns by 38 degrees, the place (1, 0) (seed bits of 10.0, 0x41200000: the draw 15558) by 78.
         for (place, degrees) in [([0.0, 0.0], 38.0_f32), ([1.0, 0.0], 78.0)] {
-            assert_eq!(
-                stamp_angle(place[0], place[1], &mut crate::random::Randoms::default()) as f32,
-                degrees
-            );
+            assert_eq!(stamp_angle(place[0], place[1], &mut Randoms::default()) as f32, degrees);
             let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(degrees)).sin_cos();
-            let [[m00, m01, _], [m10, m11, _]] = stamp_brush(place, 1.0, &mut crate::random::Randoms::default());
+            let [[m00, m01, _], [m10, m11, _]] = stamp_brush(place, 1.0, &mut Randoms::default());
             assert!(close(m00, cos) && close(m01, -sin), "{m00} {m01}");
             assert!(close(m10, sin) && close(m11, cos), "{m10} {m11}");
         }
@@ -791,8 +751,8 @@ mod tests {
     /// 0x0072F05A and 0x0072F067: the one float at GUIMap+0xC4 scales x and y alike, so each axis of the quad is that long.
     #[test]
     fn the_brush_matrix_is_scaled_alike_on_both_axes() {
-        let one = stamp_brush([0.25, -0.5], 1.0, &mut crate::random::Randoms::default());
-        let third = stamp_brush([0.25, -0.5], 0.3, &mut crate::random::Randoms::default());
+        let one = stamp_brush([0.25, -0.5], 1.0, &mut Randoms::default());
+        let third = stamp_brush([0.25, -0.5], 0.3, &mut Randoms::default());
         for row in 0..2 {
             for col in 0..2 {
                 assert!(close(third[row][col], f64::from(one[row][col]) * f64::from(0.3_f32)));
@@ -807,10 +767,10 @@ mod tests {
     /// 0x0072F0C7: the place is the matrix's translation as it was given, whatever the scale and the turn.
     #[test]
     fn the_brush_matrix_is_centred_on_its_place() {
-        let [[_, _, tx], [_, _, ty]] = stamp_brush([0.25, -0.5], 0.3, &mut crate::random::Randoms::default());
+        let [[_, _, tx], [_, _, ty]] = stamp_brush([0.25, -0.5], 0.3, &mut Randoms::default());
         assert_eq!((tx, ty), (0.25, -0.5));
         let place = [-1.0 / 3.0, 0.7];
-        let [[_, _, tx], [_, _, ty]] = stamp_brush(place, 2.0, &mut crate::random::Randoms::default());
+        let [[_, _, tx], [_, _, ty]] = stamp_brush(place, 2.0, &mut Randoms::default());
         assert_eq!([tx, ty], place);
     }
 
@@ -822,10 +782,10 @@ mod tests {
         // (0, 0), pixel (128, 128), and its angle is 38.
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
-        assert_eq!(stamp_angle(0.0, 0.0, &mut crate::random::Randoms::default()), 38);
+        assert_eq!(stamp_angle(0.0, 0.0, &mut Randoms::default()), 38);
         // Opaque only in the brush's two rightmost columns of 8.
         let brush: Vec<u8> = (0..64).map(|i| if i % 8 >= 6 { 255 } else { 0 }).collect();
-        let mask = g.mask(&brush, 8, 8, &mut crate::random::Randoms::default());
+        let mask = g.mask(&brush, 8, 8, &mut Randoms::default());
         let a = f64::from(crate::math::angle::degrees_to_radians(38.0));
         let at = |angle: f64| {
             let (x, y) = (128.0 + 0.4 * 128.0 * angle.cos(), 128.0 - 0.4 * 128.0 * angle.sin());
@@ -844,7 +804,7 @@ mod tests {
         // 180 by 90 m: the quad is 128 pixels on a side for both axes; its area stays 128 * 128 whatever its turn.
         let mut g = Grid::new(0.0, 0.0, 180.0, 90.0);
         g.mark_position(90.0, 45.0);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         let lit: Vec<(f64, f64)> = (0..MASK * MASK)
             .filter(|i| mask[i * 4 + 3] == 255)
             .map(|i| ((i % MASK) as f64, (i / MASK) as f64))
@@ -890,7 +850,7 @@ mod tests {
         let mut g = Grid::new(0.0, 0.0, 1800.0, 1800.0);
         assert!(g.mark_position(900.0, 1500.0));
         assert!(g.cell_to_clip((150, 250)).1 > g.cell_to_clip((150, 249)).1);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         assert_eq!(mask[(42 * MASK + 128) * 4 + 3], 255);
         assert_eq!(mask[(213 * MASK + 128) * 4 + 3], 0);
     }
@@ -1246,24 +1206,24 @@ mod tests {
     fn stamped(brush: &[u8], w: usize, h: usize, (qx, qy): (f64, f64)) -> u8 {
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
-        let mask = g.mask(brush, w, h, &mut crate::random::Randoms::default());
-        let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(stamp_angle(
-            0.0,
-            0.0,
-            &mut crate::random::Randoms::default(),
-        ) as f32))
+        let mask = g.mask(brush, w, h, &mut Randoms::default());
+        let (sin, cos) = f64::from(crate::math::angle::degrees_to_radians(
+            stamp_angle(0.0, 0.0, &mut Randoms::default()) as f32,
+        ))
         .sin_cos();
         let (ox, oy) = (128.0 * (qx * cos - qy * sin), 128.0 * (qx * sin + qy * cos));
         let (x, y) = ((128.0 + ox).round() as usize, (128.0 - oy).round() as usize);
         mask[(y * MASK + x) * 4 + 3]
     }
 
-    /// 0x0072F6E6-0x0072F710: the target is 256 by 256 and cleared as it is made.
+    /// 0x0072F6E6-0x0072F710: the target is 256 by 256 and cleared as it is made; `BeginMaskRender` (0x0072F110) with clear true
+    /// (0x007C9C80) clears it to (0, 0, 0, 0) (0x0072F168-0x0072F18E) before any stamp, so a map with nothing explored has an all
+    /// zero mask whatever the brush.
     #[test]
     fn the_mask_is_256_square_and_starts_clear() {
         assert_eq!(MASK, 256);
         let g = Grid::new(0.0, 0.0, 180.0, 180.0);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         assert_eq!(mask.len(), 256 * 256 * 4);
         assert!(mask.iter().all(|b| *b == 0));
     }
@@ -1323,11 +1283,7 @@ mod tests {
     fn nothing_is_stamped_without_a_brush() {
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
-        assert!(
-            g.mask(&[], 0, 0, &mut crate::random::Randoms::default())
-                .iter()
-                .all(|b| *b == 0)
-        );
+        assert!(g.mask(&[], 0, 0, &mut Randoms::default()).iter().all(|b| *b == 0));
     }
 
     /// Each set cell is drawn once, overlapping stamps keeping the larger alpha: two half-alpha stamps that overlap stay half.
@@ -1336,7 +1292,7 @@ mod tests {
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         g.mark_position(90.0, 90.0);
         g.mark_position(96.0, 90.0);
-        let mask = g.mask(&[128; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[128; 16], 4, 4, &mut Randoms::default());
         assert!(mask.chunks(4).all(|p| p[3] == 0 || p[3] == 128));
         assert_eq!(mask[(128 * MASK + 130) * 4 + 3], 128);
     }
@@ -1356,7 +1312,7 @@ mod tests {
         // 360 m wide: 60 by 60 cells, the quad 64 pixels on a side. (180, 180) is the cell (30, 30), pixel (128, 128).
         let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
         assert!(g.mark_position(180.0, 180.0));
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         let lit = lit(&mask);
         assert!(!lit.is_empty());
         let reach = 64.0 * std::f64::consts::SQRT_2 / 2.0 + 1.0;
@@ -1378,7 +1334,7 @@ mod tests {
                 * BRUSH_DOUBLE
                 * BRUSH_SPREAD
                 * (MASK as f64 / CLIP_SCALE);
-            let area = lit(&g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())).len() as f64;
+            let area = lit(&g.mask(&[255; 16], 4, 4, &mut Randoms::default())).len() as f64;
             assert!(
                 (area - side * side).abs() < side * side * 0.03,
                 "{width}: {area} against {}",
@@ -1396,7 +1352,7 @@ mod tests {
             let mut g = Grid::new(left, bottom, right, top);
             assert!(g.mark_position((left + right) / 2.0, (bottom + top) / 2.0));
             assert_eq!(g.cell_to_clip((30, g.h as i64 / 2)), (0.0, 0.0));
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
         };
         let short = stamp(0.0, 0.0, 360.0, 180.0);
         assert!(short.chunks(4).any(|p| p[3] != 0));
@@ -1406,7 +1362,7 @@ mod tests {
         let narrow = {
             let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
             assert!(g.mark_position(90.0, 90.0));
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
         };
         let lit = |m: &[u8]| m.chunks(4).filter(|p| p[3] != 0).count();
         assert!(lit(&narrow) > 3 * lit(&short));
@@ -1426,9 +1382,9 @@ mod tests {
         assert!(both.mark_position(0.0, 0.0));
         let (low, high) = ((254 * MASK + 2) * 4 + 3, (MASK + 254) * 4 + 3);
         let (first, last, both) = (
-            first.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default()),
-            last.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default()),
-            both.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default()),
+            first.mask(&[255; 16], 4, 4, &mut Randoms::default()),
+            last.mask(&[255; 16], 4, 4, &mut Randoms::default()),
+            both.mask(&[255; 16], 4, 4, &mut Randoms::default()),
         );
         assert_eq!((first[low], first[high]), (255, 0));
         assert_eq!((last[low], last[high]), (0, 255));
@@ -1444,27 +1400,17 @@ mod tests {
         let one = |x: f32| {
             let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
             assert!(g.mark_position(x, 90.0));
-            g.mask(&brush, 8, 8, &mut crate::random::Randoms::default())
+            g.mask(&brush, 8, 8, &mut Randoms::default())
         };
         let (a, b) = (one(90.0), one(96.0));
         let mut g = Grid::new(0.0, 0.0, 180.0, 180.0);
         assert!(g.mark_position(96.0, 90.0));
         assert!(g.mark_position(90.0, 90.0));
-        let both = g.mask(&brush, 8, 8, &mut crate::random::Randoms::default());
+        let both = g.mask(&brush, 8, 8, &mut Randoms::default());
         assert!(a.iter().zip(&b).any(|(x, y)| *x != 0 && *y != 0 && x != y));
         for i in 0..MASK * MASK {
             assert_eq!(both[i * 4 + 3], a[i * 4 + 3].max(b[i * 4 + 3]), "pixel {i}");
         }
-    }
-
-    /// `BeginMaskRender` (0x0072F110) with clear true, as the refresh passes (0x007C9C80): the target is cleared to colour
-    /// (0, 0, 0, 0) (0x0072F168-0x0072F18E) before any stamp, so with nothing explored every byte of the mask is zero.
-    #[test]
-    fn begin_mask_render_0x0072f110_clears_the_mask_to_zero() {
-        let g = Grid::new(0.0, 0.0, 180.0, 180.0);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
-        assert_eq!(mask.len(), MASK * MASK * 4);
-        assert!(mask.iter().all(|b| *b == 0));
     }
 
     /// `BeginMaskRender` (0x0072F110) sets the viewport made by 0x0072F5D0, (0, 0, 256, 256) (0x0072F1A1): clip -1 to 1 spans
@@ -1475,7 +1421,7 @@ mod tests {
         let at = |x: f32| {
             let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
             assert!(g.mark_position(x, x));
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
         };
         let (middle, quarter) = (at(180.0), at(270.0));
         assert_eq!(middle[(128 * MASK + 128) * 4 + 3], 255);
@@ -1491,9 +1437,9 @@ mod tests {
         let brush: Vec<u8> = (0..64).map(|i| (i * 4) as u8).collect();
         let mut g = Grid::new(0.0, 0.0, 360.0, 360.0);
         assert!(g.mark_position(180.0, 180.0));
-        let before = g.mask(&brush, 8, 8, &mut crate::random::Randoms::default());
+        let before = g.mask(&brush, 8, 8, &mut Randoms::default());
         assert!(g.mark_position(270.0, 270.0));
-        let after = g.mask(&brush, 8, 8, &mut crate::random::Randoms::default());
+        let after = g.mask(&brush, 8, 8, &mut Randoms::default());
         for i in 0..MASK * MASK {
             assert!(after[i * 4 + 3] >= before[i * 4 + 3], "pixel {i}");
         }
@@ -1505,12 +1451,12 @@ mod tests {
     fn the_mask_is_clear_where_nothing_was_explored_and_filled_at_a_cell() {
         let mut g = forest();
         assert!(
-            g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default())
+            g.mask(&[255; 16], 4, 4, &mut Randoms::default())
                 .iter()
                 .all(|b| *b == 0)
         );
         g.mark_position(100.0, 100.0);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
+        let mask = g.mask(&[255; 16], 4, 4, &mut Randoms::default());
         assert!(mask.chunks(4).any(|p| p[3] == 255));
         assert!(mask.chunks(4).all(|p| p[0] == 0 && p[1] == 0 && p[2] == 0));
         // The corner of the world, far from the one cell, stays clear.
@@ -1533,18 +1479,13 @@ mod tests {
         (w, note, g)
     }
 
-    /// 0x007C9C1A: `SETZ` on `NoExploredCellNear`, so an object near an explored cell's corner is visible.
+    /// 0x007C9C1A: `SETZ` on `NoExploredCellNear`, so an object near an explored cell's corner is visible and, with none near, the
+    /// flag written is false, not left as it was.
     #[test]
-    fn an_object_near_an_explored_cell_is_visible() {
-        // 34 m right of the corner, within SEEN.
+    fn an_object_is_visible_exactly_when_an_explored_cell_is_near() {
+        // 34 m right of the corner, within SEEN; 34.5 m, past it.
         let (w, note, g) = noted(Vec3::new(64.0, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(true));
-    }
-
-    /// 0x007C9C1A: with no explored cell near, the flag written is false, not left as it was.
-    #[test]
-    fn an_object_with_no_explored_cell_near_is_not_visible() {
-        // 34.5 m right of the corner, past SEEN.
         let (w, note, g) = noted(Vec3::new(64.5, 12.0, 0.0));
         assert_eq!(g.update_map_note_visible(&w, note), Some(false));
         // A grid with nothing explored has no cell near anything.
@@ -1552,7 +1493,6 @@ mod tests {
         let empty = Grid::new(0.0, 0.0, 60.0, 30.0);
         assert_eq!(empty.update_map_note_visible(&w, note), Some(false));
     }
-
     /// 0x007C9C0A: the place tested is the object's own (+0x120), as it is now.
     #[test]
     fn an_object_is_tested_where_it_stands() {
@@ -1595,24 +1535,22 @@ mod tests {
         (w, near, far, g)
     }
 
-    /// 0x007C9E57-0x007C9E94: each map note takes `UpdateMapNoteVisible`, near visible and far fogged.
+    /// 0x007C9E57-0x007C9E94 and 0x007C9EC0-0x007C9ED5: each map note and each plot giver takes `UpdateMapNoteVisible`, near visible
+    /// and far fogged, whatever the PlotAssist option.
     #[test]
-    fn map_notes_take_the_explored_test() {
+    fn map_notes_and_plot_givers_take_the_explored_test() {
         let (w, near, far, g) = near_and_far();
-        let v = g.update_map_note_visibility(&w, &[near, far], &[], &[], 0);
-        assert_eq!(v.get(&near), Some(&true));
-        assert_eq!(v.get(&far), Some(&false));
+        for (case, v) in [
+            ("notes", g.update_map_note_visibility(&w, &[near, far], &[], &[], 0)),
+            (
+                "givers",
+                g.update_map_note_visibility(&w, &[], &[near, far], &[], PLOT_ASSIST_DESTINATIONS_SHOWN + 1),
+            ),
+        ] {
+            assert_eq!(v.get(&near), Some(&true), "{case}");
+            assert_eq!(v.get(&far), Some(&false), "{case}");
+        }
     }
-
-    /// 0x007C9EC0-0x007C9ED5: each plot giver takes `UpdateMapNoteVisible` too, whatever the PlotAssist option.
-    #[test]
-    fn plot_givers_take_the_explored_test() {
-        let (w, near, far, g) = near_and_far();
-        let v = g.update_map_note_visibility(&w, &[], &[near, far], &[], PLOT_ASSIST_DESTINATIONS_SHOWN + 1);
-        assert_eq!(v.get(&near), Some(&true));
-        assert_eq!(v.get(&far), Some(&false));
-    }
-
     /// 0x007C9EE8 `SETG` on 1, then 0x007C9F2C: at the option 1 or below a plot destination takes the test.
     #[test]
     fn plot_destinations_take_the_test_at_plot_assist_one_or_below() {
@@ -1750,19 +1688,6 @@ mod tests {
         assert!(!g.any());
     }
 
-    /// `MapExploredGrid::SetBits` (0x007C9620): bytes of any other count, fewer, more or none, leave the grid as it was (the
-    /// JNZ at 0x007C9627 past the copy).
-    #[test]
-    fn set_bits_0x007c9620_another_size_changes_nothing() {
-        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-        assert!(g.mark_position(6.0, 6.0));
-        let before = g.bytes().to_vec();
-        for wrong in [&[][..], &[0xFF; 6][..], &[0xFF; 8][..]] {
-            assert!(!g.load(wrong));
-            assert_eq!(g.bytes(), &before[..], "{} bytes", wrong.len());
-        }
-    }
-
     /// `MapExploredGrid::OrBits` (0x007C9640): bytes as many as the grid's own (+0x14, 0x007C9648) are OR-ed in byte by byte at
     /// the same index (0x007C9660-0x007C9670): a cell explored in either is explored after.
     #[test]
@@ -1789,31 +1714,23 @@ mod tests {
         assert!(g.is_set((1, 1)));
     }
 
-    /// `MapExploredGrid::OrBits` (0x007C9640): bytes of any other count, fewer, more or none, leave the grid as it was (the JNZ
-    /// at 0x007C964B).
+    /// `MapExploredGrid::SetBits` (0x007C9620, the JNZ at 0x007C9627 past the copy) and `OrBits` (0x007C9640, the JNZ at
+    /// 0x007C964B): bytes of any other count, fewer, more or none, leave the grid as it was.
     #[test]
-    fn or_bits_0x007c9640_another_size_changes_nothing() {
-        let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
-        assert!(g.mark_position(6.0, 6.0));
-        let before = g.bytes().to_vec();
-        for wrong in [&[][..], &[0xFF; 6][..], &[0xFF; 8][..]] {
-            assert!(!g.merge(wrong));
-            assert_eq!(g.bytes(), &before[..], "{} bytes", wrong.len());
+    fn set_bits_and_or_bits_of_another_size_change_nothing() {
+        for (case, take) in [
+            ("SetBits", Grid::load as fn(&mut Grid, &[u8]) -> bool),
+            ("OrBits", Grid::merge),
+        ] {
+            let mut g = Grid::new(0.0, 0.0, 60.0, 30.0);
+            assert!(g.mark_position(6.0, 6.0));
+            let before = g.bytes().to_vec();
+            for wrong in [&[][..], &[0xFF; 6][..], &[0xFF; 8][..]] {
+                assert!(!take(&mut g, wrong), "{case}");
+                assert_eq!(g.bytes(), &before[..], "{case}: {} bytes", wrong.len());
+            }
         }
     }
-
-    /// `MapExploredGrid::Init` (0x007C9580) sets the last cell marked to (-1, -1) (0x007C9594, 0x007C959B), no cell of the
-    /// grid: the first place marked always sets its cell, even the cell (0, 0).
-    #[test]
-    fn map_explored_grid_init_0x007c9580_has_no_last_cell_marked() {
-        let mut g = Grid::new(100.0, 200.0, 160.0, 230.0);
-        assert!(g.mark_position(101.0, 201.0));
-        assert!(g.is_set((0, 0)));
-        assert_eq!(g.count(), 1);
-        // Marking it again is the last cell: no change.
-        assert!(!g.mark_position(101.0, 201.0));
-    }
-
     /// `MapExploredGrid::Init` (0x007C9580) is called with (left, top, right, bottom) (`CCArea::Load` 0x0068BB48) and keeps
     /// left at +0, bottom at +4, right at +8 and top at +0xC (0x007C9587-0x007C95A5): the minimum is (left, bottom), so the
     /// cell (0, 0) has its corner at (left, bottom), clip (-1, -1), and the cell (W, H) at (right, top).
@@ -1825,15 +1742,5 @@ mod tests {
         assert_eq!(g.cell_to_clip((0, 0)), (-1.0, -1.0));
         assert_eq!(g.cell_to_world((10, 5)), (160.0, 230.0));
         assert_eq!(g.cell_to_clip((10, 5)), (1.0, 1.0));
-    }
-
-    /// The render and refresh operations 0x007C9890 registers with the graphics device (slot +0xE8, 0x007C991F and 0x007C9933)
-    /// stamp each set cell: a new map has none, so its mask is the cleared 256 by 256, whatever the brush.
-    #[test]
-    fn a_new_explored_maps_mask_is_clear() {
-        let g = Grid::new(0.0, 0.0, 180.0, 180.0);
-        let mask = g.mask(&[255; 16], 4, 4, &mut crate::random::Randoms::default());
-        assert_eq!(mask.len(), MASK * MASK * 4);
-        assert!(mask.iter().all(|b| *b == 0));
     }
 }
