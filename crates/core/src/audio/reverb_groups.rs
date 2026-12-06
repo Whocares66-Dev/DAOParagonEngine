@@ -250,8 +250,7 @@ mod tests {
     // group 1's old one, fading, so no two groups hold one preset.
     #[test]
     fn the_listeners_preset_never_sits_on_two_groups() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("b", -1.0));
         assert_eq!((g.name(1), g.name(2)), ("b", "a"));
         // The old name not configured: the others are refilled from the configured names.
@@ -346,11 +345,17 @@ mod tests {
         names.iter().map(|n| n.to_string()).collect()
     }
 
+    /// The groups with the presets `a`, `b`, `c` configured.
+    fn abc() -> ReverbGroups {
+        let mut g = ReverbGroups::default();
+        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        g
+    }
+
     // CContentRenderer_FMOD::SetReverbPresets 0x005C37F0: name i goes on group i + 1.
     #[test]
     fn set_reverb_presets_puts_each_name_on_its_group() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let g = abc();
         assert_eq!(names(&g), ("a", "b", "c"));
         assert_eq!(g.name(0), "");
     }
@@ -371,8 +376,7 @@ mod tests {
     // the group holding the new name takes it.
     #[test]
     fn set_reverb_presets_configures_the_names_set_reverb_reads() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         assert!(g.set_reverb("b", -1.0));
         assert_eq!(names(&g), ("b", "a", "c"));
     }
@@ -409,8 +413,7 @@ mod tests {
     // A later call replaces every slot: the old configured "a" is gone, so SetReverb refills from the new names.
     #[test]
     fn set_reverb_presets_replaces_every_slot() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         g.set_reverb_presets(&list(&["d"]));
         assert_eq!(names(&g), ("d", "", ""));
         g.set_reverb_channel_group_preset(1, "a", 0.0);
@@ -422,8 +425,7 @@ mod tests {
     // CContentRenderer_FMOD::SetReverb 0x005C35F0: group 1 takes the name with the caller's time, and true comes back.
     #[test]
     fn set_reverb_gives_group_one_the_name_with_the_callers_time() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("z", -1.0));
         assert_eq!(g.name(1), "z");
         assert!(fading(&mut g).contains(&1));
@@ -432,8 +434,7 @@ mod tests {
     // Neither group 2 nor 3 holds the name: they keep their presets.
     #[test]
     fn set_reverb_leaves_groups_two_and_three_when_neither_holds_the_name() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("z", 0.0));
         assert_eq!(names(&g), ("z", "b", "c"));
     }
@@ -441,8 +442,7 @@ mod tests {
     // Group 2 is looked at before group 3: with both holding the name, only group 2 takes the old one.
     #[test]
     fn set_reverb_deals_with_group_two_before_group_three() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         g.set_reverb_channel_group_preset(2, "x", 0.0);
         g.set_reverb_channel_group_preset(3, "x", 0.0);
         assert!(g.set_reverb("x", 0.0));
@@ -452,8 +452,7 @@ mod tests {
     // The old name read before group 1 is set, and configured: the group that held the name takes it, faded to (-1).
     #[test]
     fn set_reverb_swaps_a_configured_old_name_onto_the_group_holding_the_name_with_a_fade() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("c", 0.0));
         assert_eq!(names(&g), ("c", "b", "a"));
         assert!(fading(&mut g).contains(&3));
@@ -463,8 +462,7 @@ mod tests {
     // caller's time.
     #[test]
     fn set_reverb_refills_from_the_configured_names_when_the_old_one_is_not_configured() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("z", 0.0));
         assert!(g.set_reverb("b", -1.0));
         assert_eq!(names(&g), ("b", "a", "c"));
@@ -475,8 +473,7 @@ mod tests {
     // The refill stops once group 3 is set: with no configured name equal to the name, the third is never used.
     #[test]
     fn set_reverb_refills_no_further_than_group_three() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         g.set_reverb_channel_group_preset(1, "y", 0.0);
         g.set_reverb_channel_group_preset(2, "x", 0.0);
         assert!(g.set_reverb("x", 0.0));
@@ -487,8 +484,7 @@ mod tests {
     // The names compare exactly: "B" is not "b", so group 2 holding "b" is not touched.
     #[test]
     fn set_reverb_compares_names_exactly() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let mut g = abc();
         assert!(g.set_reverb("B", 0.0));
         assert_eq!(names(&g), ("B", "b", "c"));
     }
@@ -497,8 +493,7 @@ mod tests {
     // 0x005B77C3): an area's cut (time 0) sends group 1's preset at once, a trigger's enter or leave (-1) fades to it.
     #[test]
     fn sound_manager_set_reverb_preset_gives_group_one_the_name_with_the_callers_time() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         g.set_reverb("hall", 0.0);
         assert_eq!(g.name(1), "hall");
         assert_eq!(g.last_set(1).apply, Some(ReverbApply::Now));
@@ -513,8 +508,7 @@ mod tests {
     // It returns the renderer's bool (0x005B77C5, 0x005B7836): true, group 1 being always set, whatever the name.
     #[test]
     fn sound_manager_set_reverb_preset_returns_true_when_group_one_is_set() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         assert!(g.set_reverb("hall", 0.0));
         assert!(g.set_reverb("", -1.0));
         assert!(g.set_reverb("b", -1.0));
@@ -524,8 +518,7 @@ mod tests {
     // with no preset of its own follows group 1, now holding the new name, and one whose preset a group holds stays there.
     #[test]
     fn sound_manager_set_reverb_preset_resends_every_event_by_the_new_groups() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         g.set_reverb("hall", 0.0);
         assert_eq!(reverb_send("x/amb/wind", "", false, &g), ReverbSend::Instance(0));
         assert_eq!(reverb_send("x/amb/drip", "hall", false, &g), ReverbSend::Instance(0));
@@ -543,8 +536,7 @@ mod tests {
     // configured old "a", so an event of "c" moves to instance 0 and one of "a" to instance 2.
     #[test]
     fn sound_manager_set_reverb_preset_moves_events_with_the_swapped_names() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         assert_eq!(reverb_send("x/amb/drip", "a", false, &g), ReverbSend::Instance(0));
         assert_eq!(reverb_send("x/amb/drip", "c", false, &g), ReverbSend::Instance(2));
         assert!(g.set_reverb("c", 0.0));
@@ -558,8 +550,7 @@ mod tests {
     // or a refill of groups 2 and 3 included.
     #[test]
     fn sound_manager_set_reverb_preset_keeps_the_name_group_one_holds() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         for name in ["c", "z", "b", "", "a"] {
             assert!(g.set_reverb(name, -1.0));
             assert_eq!(g.name(1), name);
@@ -570,8 +561,7 @@ mod tests {
     // group 0 and those past the last are refused and nothing changes.
     #[test]
     fn set_reverb_channel_group_preset_refuses_group_nought_and_groups_past_the_last() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         g.set_reverb_channel_group_preset(2, "y", -1.0);
         g.update_fade(REVERB_BLEND_S / 2.0);
         let before = g.clone();
@@ -821,8 +811,7 @@ mod tests {
     // SetReverb 0x005C35F0 over it: the listener's cut (0) and the swap's fade (-1) each reach their own group as given.
     #[test]
     fn set_reverb_channel_group_preset_under_set_reverb_cuts_group_one_and_fades_the_swap() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&list(&["a", "b", "c"]));
+        let mut g = abc();
         assert!(g.set_reverb("c", 0.0));
         assert_eq!(g.last_set(1).apply, Some(ReverbApply::Now));
         assert_eq!(g.last_set(3).apply, Some(ReverbApply::Fade));
@@ -946,18 +935,11 @@ mod tests {
     // reverb: its own preset's group, else the listener's.
     #[test]
     fn an_event_sends_to_exactly_one_reverb_unless_authored_or_dry() {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
+        let g = abc();
         assert_eq!(reverb_send("audio_cat/x", "", false, &g), ReverbSend::Authored);
         assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
         assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
         assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
-    }
-
-    fn three_presets() -> ReverbGroups {
-        let mut g = ReverbGroups::default();
-        g.set_reverb_presets(&["a".into(), "b".into(), "c".into()]);
-        g
     }
 
     /// `SetEventReverbInstance` 0x005BE6A0: a negative instance mutes the event on every instance (0x005BE6C3, flags 0xF7,
@@ -965,7 +947,7 @@ mod tests {
     /// own preset a group holds.
     #[test]
     fn set_event_reverb_instance_negative_mutes_every_instance() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(reverb_send("amb/x", "", true, &g), ReverbSend::Dry);
         assert_eq!(reverb_send("amb/x", "b", true, &g), ReverbSend::Dry);
     }
@@ -974,7 +956,7 @@ mod tests {
     /// holding the event's preset, less one (0x005C1B7A).
     #[test]
     fn set_event_reverb_instance_sends_to_the_one_instance_of_the_presets_group() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(reverb_send("amb/x", "a", false, &g), ReverbSend::Instance(0));
         assert_eq!(reverb_send("amb/x", "b", false, &g), ReverbSend::Instance(1));
         assert_eq!(reverb_send("amb/x", "c", false, &g), ReverbSend::Instance(2));
@@ -983,7 +965,7 @@ mod tests {
     /// No preset of the event's own (+0x84 is 0, 0x005C1B5F): group 1 (0x005C1B5A), instance 0, whatever group 1 holds.
     #[test]
     fn set_event_reverb_instance_without_a_preset_sends_to_instance_nought() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(reverb_send("amb/x", "", false, &g), ReverbSend::Instance(0));
         assert_eq!(
             reverb_send("amb/x", "", false, &ReverbGroups::default()),
@@ -995,7 +977,7 @@ mod tests {
     /// compared exactly, so another case is not found.
     #[test]
     fn set_event_reverb_instance_with_a_preset_no_group_holds_sends_to_instance_nought() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(reverb_send("amb/x", "nowhere", false, &g), ReverbSend::Instance(0));
         assert_eq!(reverb_send("amb/x", "C", false, &g), ReverbSend::Instance(0));
     }
@@ -1004,7 +986,7 @@ mod tests {
     /// group through the dry byte (+0xCC): dry, whatever their preset.
     #[test]
     fn set_event_reverb_instance_music_and_dry_groups_are_dry() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(
             reverb_send("x/theme/y", "c", reverb_dry("x/theme/y", true), &g),
             ReverbSend::Dry
@@ -1026,7 +1008,7 @@ mod tests {
     /// the authored sends are kept even where the dry byte (+0xCC) is set or a group holds the event's preset.
     #[test]
     fn apply_reverb_instance_keeps_an_audio_cat_events_sends_over_dry_and_preset() {
-        let g = three_presets();
+        let g = abc();
         for (preset, dry) in [("", false), ("", true), ("b", false), ("b", true), ("nowhere", false)] {
             assert_eq!(
                 reverb_send("audio_categories/ducking/OnDeath", preset, dry, &g),
@@ -1039,7 +1021,7 @@ mod tests {
     /// The test is `ECString::Find(L"audio_cat", 0)` (0x005C1B89): a case-sensitive search anywhere in the path.
     #[test]
     fn apply_reverb_instance_finds_audio_cat_anywhere_and_in_its_own_case_only() {
-        let g = three_presets();
+        let g = abc();
         assert_eq!(reverb_send("x/audio_cat/y", "", false, &g), ReverbSend::Authored);
         assert_eq!(reverb_send("my_audio_cats/y", "", false, &g), ReverbSend::Authored);
         assert_eq!(reverb_send("AUDIO_CAT/x", "", false, &g), ReverbSend::Instance(0));

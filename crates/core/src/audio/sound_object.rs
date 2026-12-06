@@ -218,10 +218,8 @@ mod tests {
     #[test]
     fn the_in_world_setter_leaves_active_so_the_tick_starts_the_object_again() {
         let mut s = SoundObjectState {
-            active: true,
             playing: true,
-            in_world: true,
-            has_instance: true,
+            ..startable()
         };
         s.set_in_world(false);
         assert!(s.active);
@@ -417,10 +415,8 @@ mod tests {
     #[test]
     fn stop_sound_object_0x007c1ff0_leaves_active_so_the_tick_restarts_an_active_object() {
         let mut s = SoundObjectState {
-            active: true,
             playing: true,
-            in_world: true,
-            has_instance: true,
+            ..startable()
         };
         s.stop_sound_object();
         assert!(s.active);
@@ -500,10 +496,8 @@ mod tests {
     #[test]
     fn set_active_0x007c2190_going_off_stops_the_object() {
         let mut s = SoundObjectState {
-            active: true,
             playing: true,
-            in_world: true,
-            has_instance: true,
+            ..startable()
         };
         assert_eq!(s.set_active(false), Some(ActiveOrder::Stop));
         assert!(!s.active && !s.playing);
