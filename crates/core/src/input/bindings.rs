@@ -1200,6 +1200,21 @@ mod tests {
         buttons: Vec<u16>,
     }
 
+    impl Held {
+        fn keys(keys: impl IntoIterator<Item = u16>) -> Self {
+            Self {
+                keys: keys.into_iter().collect(),
+                ..Self::default()
+            }
+        }
+        fn buttons(buttons: impl IntoIterator<Item = u16>) -> Self {
+            Self {
+                buttons: buttons.into_iter().collect(),
+                ..Self::default()
+            }
+        }
+    }
+
     impl Pressed for Held {
         fn key_down(&self, scancode: u16) -> bool {
             self.keys.contains(&scancode)
@@ -1229,10 +1244,7 @@ mod tests {
     fn add_binding_0x008937d0_binds_the_word_exactly_as_given() {
         let mut bindings = Bindings::default();
         bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x11).with(Modifiers::SHIFT));
-        let held = Held {
-            keys: vec![0x11],
-            ..Held::default()
-        };
+        let held = Held::keys([0x11]);
         assert!(down_with(&bindings, &held, Modifiers::SHIFT, NumberedInput::FlyCamYaw));
         for m in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
             assert!(!down_with(&bindings, &held, m, NumberedInput::FlyCamYaw));
@@ -1251,10 +1263,7 @@ mod tests {
     fn add_binding_0x008937d0_binds_a_single_key() {
         let mut bindings = Bindings::default();
         bindings.add_binding(NumberedInput::FlyCamPitch, InputWord::mouse(mouse::LEFT));
-        let held = Held {
-            buttons: vec![mouse::LEFT],
-            ..Held::default()
-        };
+        let held = Held::buttons([mouse::LEFT]);
         let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
         assert_eq!(frame.down, vec![NumberedInput::FlyCamPitch]);
         assert!(frame.pairs.is_empty());
@@ -1269,16 +1278,10 @@ mod tests {
         bindings.add_binding(NumberedInput::FlyCamYaw, InputWord::key(0x12));
         bindings.add_binding(NumberedInput::FlyCamPitch, InputWord::key(0x12));
         for key in [0x11, 0x12] {
-            let held = Held {
-                keys: vec![key],
-                ..Held::default()
-            };
+            let held = Held::keys([key]);
             assert!(down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamYaw));
         }
-        let held = Held {
-            keys: vec![0x12],
-            ..Held::default()
-        };
+        let held = Held::keys([0x12]);
         assert!(down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamPitch));
     }
 
@@ -1292,10 +1295,7 @@ mod tests {
             InputWord::key(0x11).with(Modifiers::CTRL),
             InputWord::key(0x12).with(Modifiers::CTRL),
         );
-        let held = Held {
-            keys: vec![0x11, 0x12],
-            ..Held::default()
-        };
+        let held = Held::keys([0x11, 0x12]);
         assert!(down_with(&bindings, &held, Modifiers::CTRL, NumberedInput::FlyCamYaw));
         for m in [Modifiers::NONE, Modifiers::SHIFT, Modifiers::CTRL | Modifiers::ALT] {
             assert!(!down_with(&bindings, &held, m, NumberedInput::FlyCamYaw), "{m:?}");
@@ -1318,10 +1318,7 @@ mod tests {
             (vec![mouse::RIGHT], false),
             (vec![], false),
         ] {
-            let held = Held {
-                buttons: buttons.clone(),
-                ..Held::default()
-            };
+            let held = Held::buttons(buttons.clone());
             assert_eq!(
                 down_with(&bindings, &held, Modifiers::NONE, NumberedInput::FlyCamPitch),
                 want,
@@ -1341,14 +1338,8 @@ mod tests {
             InputWord::mouse(mouse::LEFT),
             InputWord::mouse(mouse::RIGHT),
         );
-        let key = Held {
-            keys: vec![0x11],
-            ..Held::default()
-        };
-        let chord = Held {
-            buttons: vec![mouse::LEFT, mouse::RIGHT],
-            ..Held::default()
-        };
+        let key = Held::keys([0x11]);
+        let chord = Held::buttons([mouse::LEFT, mouse::RIGHT]);
         assert!(down_with(&bindings, &key, Modifiers::NONE, NumberedInput::FlyCamYaw));
         assert!(down_with(&bindings, &chord, Modifiers::NONE, NumberedInput::FlyCamYaw));
     }
@@ -1396,41 +1387,22 @@ mod tests {
         );
     }
 
-    /// `QueryMouseState` 0x0087E0E0: the code 0x14 answers the frame's x movement as an int (+0x14, 0x0087E110,
-    /// `FUN_00897430`), whatever modifiers are held or on the word.
+    /// `QueryMouseState` 0x0087E0E0: the code 0x14 answers the frame's x movement and 0x15 its y as an int (+0x14 at
+    /// 0x0087E110, +0x18 at 0x0087E122, `FUN_00897430`), whatever modifiers are held or on the word.
     #[test]
-    fn query_mouse_state_answers_move_x_with_the_x_movement() {
+    fn query_mouse_state_answers_the_movement_codes_with_the_movement() {
         let held = Held::default();
         for modifiers in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
             let moving = Devices {
                 motion: (3, -2),
                 ..devices(&held, modifiers)
             };
-            assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(3)));
-            assert_eq!(
-                moving.state(InputWord::mouse(mouse::MOVE_X).with(Modifiers::CTRL)),
-                Some(Answer::Int(3))
-            );
-            assert_eq!(moving.value(InputWord::mouse(mouse::MOVE_X)), 3);
-        }
-    }
-
-    /// `QueryMouseState` 0x0087E0E0: the code 0x15 answers the frame's y movement as an int (+0x18, 0x0087E122,
-    /// `FUN_00897430`), whatever modifiers are held or on the word.
-    #[test]
-    fn query_mouse_state_answers_move_y_with_the_y_movement() {
-        let held = Held::default();
-        for modifiers in [Modifiers::NONE, Modifiers::ALT, Modifiers::SHIFT | Modifiers::CTRL] {
-            let moving = Devices {
-                motion: (3, -2),
-                ..devices(&held, modifiers)
-            };
-            assert_eq!(moving.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(-2)));
-            assert_eq!(
-                moving.state(InputWord::mouse(mouse::MOVE_Y).with(Modifiers::SHIFT)),
-                Some(Answer::Int(-2))
-            );
-            assert_eq!(moving.value(InputWord::mouse(mouse::MOVE_Y)), -2);
+            for (code, value) in [(mouse::MOVE_X, 3), (mouse::MOVE_Y, -2)] {
+                let word = InputWord::mouse(code);
+                assert_eq!(moving.state(word), Some(Answer::Int(value)));
+                assert_eq!(moving.state(word.with(Modifiers::CTRL)), Some(Answer::Int(value)));
+                assert_eq!(moving.value(word), value);
+            }
         }
     }
 
@@ -1438,22 +1410,18 @@ mod tests {
     /// button down (bytes +0x188 to +0x18F) and the word's modifiers the held ones; an up button false, not none.
     #[test]
     fn query_mouse_state_answers_each_button_down_under_the_held_modifiers() {
+        let shift_ctrl = Modifiers::SHIFT | Modifiers::CTRL;
         for code in 0x0C..=0x13u16 {
-            let held = Held {
-                buttons: vec![code],
-                ..Held::default()
-            };
+            let held = Held::buttons([code]);
             let word = InputWord::mouse(code);
             assert_eq!(
                 devices(&held, Modifiers::NONE).state(word),
                 Some(Answer::Bool(true)),
                 "{code:#x}"
             );
-            let shift_ctrl = Modifiers::SHIFT | Modifiers::CTRL;
             assert_eq!(
                 devices(&held, shift_ctrl).state(word.with(shift_ctrl)),
-                Some(Answer::Bool(true)),
-                "{code:#x} under Shift+Ctrl"
+                Some(Answer::Bool(true))
             );
             let none = Held::default();
             assert_eq!(
@@ -1464,56 +1432,44 @@ mod tests {
             assert_eq!(devices(&none, Modifiers::NONE).value(word), 0);
         }
         // Only the asked button counts: another one down leaves it false.
-        let held = Held {
-            buttons: vec![mouse::MIDDLE],
-            ..Held::default()
-        };
+        let held = Held::buttons([mouse::MIDDLE]);
         assert_eq!(
             devices(&held, Modifiers::NONE).state(InputWord::mouse(mouse::LEFT)),
             Some(Answer::Bool(false))
         );
     }
 
-    /// `QueryMouseState` 0x0087E0E0: a button down under other modifiers than the word's (more, fewer or different)
-    /// answers false (the compares at 0x0087E165, 0x0087E1B1 and on).
+    /// A button or key down under other modifiers than the word's (more, fewer, different or a superset) answers false,
+    /// not none: `QueryMouseState` 0x0087E0E0 by the compares at 0x0087E165, 0x0087E1B1 and on, and
+    /// `IsKeyDownWithModifiers` 0x0087E080 writing the bool whatever the compare gives (0x0087E0C8).
     #[test]
-    fn query_mouse_state_answers_false_for_a_button_down_under_other_modifiers() {
-        let held = Held {
-            buttons: vec![mouse::LEFT],
-            ..Held::default()
-        };
-        let left = InputWord::mouse(mouse::LEFT);
-        let shift_left = left.with(Modifiers::SHIFT);
-        assert_eq!(
-            devices(&held, Modifiers::SHIFT).state(left),
-            Some(Answer::Bool(false)),
-            "more held"
-        );
-        assert_eq!(
-            devices(&held, Modifiers::NONE).state(shift_left),
-            Some(Answer::Bool(false)),
-            "fewer held"
-        );
-        assert_eq!(
-            devices(&held, Modifiers::CTRL).state(shift_left),
-            Some(Answer::Bool(false)),
-            "others held"
-        );
-        assert_eq!(
-            devices(&held, Modifiers::SHIFT | Modifiers::ALT).state(shift_left),
-            Some(Answer::Bool(false)),
-            "a superset held"
-        );
+    fn a_button_or_key_down_under_other_modifiers_answers_false() {
+        let (shift, ctrl, alt) = (Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT);
+        for (held, word) in [
+            (Held::buttons([mouse::LEFT]), InputWord::mouse(mouse::LEFT)),
+            (Held::keys([J]), InputWord::key(J)),
+        ] {
+            for (case, modifiers, on_word) in [
+                ("more held", shift, Modifiers::NONE),
+                ("fewer held", Modifiers::NONE, shift),
+                ("others held", ctrl, shift),
+                ("a superset held", shift | alt, shift),
+                ("a superset held", shift | ctrl, shift),
+            ] {
+                assert_eq!(
+                    devices(&held, modifiers).state(word.with(on_word)),
+                    Some(Answer::Bool(false)),
+                    "{case} {word:?}"
+                );
+            }
+        }
     }
 
     /// `QueryMouseState` 0x0087E0E0: a mouse code past the buttons and the movement, the wheel's among them, gets no
     /// answer (the fall-through to 0x0087E2EE writes nothing), so it reads 0 and is not down.
     #[test]
     fn query_mouse_state_leaves_other_codes_unanswered() {
-        let held = Held {
-            buttons: (0..=0x20).collect(),
-            ..Held::default()
-        };
+        let held = Held::buttons(0..=0x20);
         let devices = Devices {
             motion: (3, -2),
             ..devices(&held, Modifiers::NONE)
@@ -1526,64 +1482,28 @@ mod tests {
     }
 
     /// `IsKeyDownWithModifiers` 0x0087E080: a key with a code that is up gives no answer at all (the return at
-    /// 0x0087E0AD skips the bool's write), whatever the modifiers; as an int it reads 0 and it is not down.
+    /// 0x0087E0AD skips the bool's write), whatever the modifiers; as an int it reads 0 and it is not down. A key down
+    /// answers true when the word's modifiers are exactly the held ones (the compare at 0x0087E0B6). `GetInputState`
+    /// 0x0087E350 sends a keyboard word (0x1 nibble) there with its modifiers and code whole.
     #[test]
-    fn is_key_down_with_modifiers_0x0087e080_leaves_an_up_key_unanswered() {
-        let held = Held::default();
+    fn is_key_down_with_modifiers_0x0087e080_answers_a_down_key_under_its_modifiers_and_an_up_one_not_at_all() {
+        let (up, down) = (Held::default(), Held::keys([J]));
         let j = InputWord::key(J);
-        assert_eq!(devices(&held, Modifiers::NONE).state(j), None);
-        assert_eq!(devices(&held, Modifiers::SHIFT).state(j.with(Modifiers::SHIFT)), None);
-        assert_eq!(devices(&held, Modifiers::NONE).value(j), 0);
-    }
-
-    /// `IsKeyDownWithModifiers` 0x0087E080: a key down answers true when the word's modifiers are exactly the held ones
-    /// (the compare at 0x0087E0B6).
-    #[test]
-    fn is_key_down_with_modifiers_0x0087e080_answers_true_for_a_down_key_under_its_modifiers() {
-        let held = Held {
-            keys: vec![J],
-            ..Held::default()
-        };
-        let j = InputWord::key(J);
-        assert_eq!(devices(&held, Modifiers::NONE).state(j), Some(Answer::Bool(true)));
         let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        let shift_j = j.with(Modifiers::SHIFT);
+        assert_eq!(devices(&up, Modifiers::NONE).state(j), None);
+        assert_eq!(devices(&up, Modifiers::SHIFT).state(shift_j), None);
+        assert_eq!(devices(&up, Modifiers::NONE).value(j), 0);
+        assert_eq!(devices(&down, Modifiers::NONE).state(j), Some(Answer::Bool(true)));
         assert_eq!(
-            devices(&held, ctrl_alt).state(j.with(ctrl_alt)),
+            devices(&down, ctrl_alt).state(j.with(ctrl_alt)),
             Some(Answer::Bool(true))
         );
-        assert_eq!(devices(&held, Modifiers::NONE).value(j), 1);
-    }
-
-    /// `IsKeyDownWithModifiers` 0x0087E080: a key down under other modifiers than the word's (more, fewer or different)
-    /// answers false, not none: the bool is written whatever the compare gives (0x0087E0C8).
-    #[test]
-    fn is_key_down_with_modifiers_0x0087e080_answers_false_for_a_down_key_under_other_modifiers() {
-        let held = Held {
-            keys: vec![J],
-            ..Held::default()
-        };
-        let j = InputWord::key(J);
-        let shift_j = j.with(Modifiers::SHIFT);
         assert_eq!(
-            devices(&held, Modifiers::SHIFT).state(j),
-            Some(Answer::Bool(false)),
-            "more held"
+            devices(&down, Modifiers::SHIFT).state(shift_j),
+            Some(Answer::Bool(true))
         );
-        assert_eq!(
-            devices(&held, Modifiers::NONE).state(shift_j),
-            Some(Answer::Bool(false)),
-            "fewer held"
-        );
-        assert_eq!(
-            devices(&held, Modifiers::CTRL).state(shift_j),
-            Some(Answer::Bool(false)),
-            "others held"
-        );
-        assert_eq!(
-            devices(&held, Modifiers::SHIFT | Modifiers::CTRL).state(shift_j),
-            Some(Answer::Bool(false)),
-            "a superset held"
-        );
+        assert_eq!(devices(&down, Modifiers::NONE).value(j), 1);
     }
 
     /// `IsKeyDownWithModifiers` 0x0087E080: a word of code 0, modifiers alone, skips the key test (0x0087E0A1) and answers
@@ -1592,15 +1512,20 @@ mod tests {
     fn is_key_down_with_modifiers_0x0087e080_answers_a_modifiers_word_by_the_held_ones() {
         let held = Held::default();
         let shift = InputWord::key(0).with(Modifiers::SHIFT);
-        assert_eq!(devices(&held, Modifiers::SHIFT).state(shift), Some(Answer::Bool(true)));
-        assert_eq!(devices(&held, Modifiers::NONE).state(shift), Some(Answer::Bool(false)));
-        assert_eq!(
-            devices(&held, Modifiers::SHIFT | Modifiers::ALT).state(shift),
-            Some(Answer::Bool(false))
-        );
         let bare = InputWord::key(0);
-        assert_eq!(devices(&held, Modifiers::NONE).state(bare), Some(Answer::Bool(true)));
-        assert_eq!(devices(&held, Modifiers::CTRL).state(bare), Some(Answer::Bool(false)));
+        for (word, modifiers, want) in [
+            (shift, Modifiers::SHIFT, true),
+            (shift, Modifiers::NONE, false),
+            (shift, Modifiers::SHIFT | Modifiers::ALT, false),
+            (bare, Modifiers::NONE, true),
+            (bare, Modifiers::CTRL, false),
+        ] {
+            assert_eq!(
+                devices(&held, modifiers).state(word),
+                Some(Answer::Bool(want)),
+                "{word:?} {modifiers:?}"
+            );
+        }
     }
 
     /// `QueryMouseState` 0x0087E0E0 #2: `SwapMouseButtons` swaps the codes 0x0C and 0x0D, and no other.
@@ -1615,55 +1540,37 @@ mod tests {
         }
     }
 
-    /// `GetInputState` 0x0087E350: a keyboard word (0x1 nibble) goes to `IsKeyDownWithModifiers` 0x0087E080 with its
-    /// modifiers and code whole: a down key a bool, an up key with a code no answer.
+    /// `GetInputState` 0x0087E350: only the top nibble picks the device (0x0087E356). A mouse word (0x2) goes to
+    /// `QueryMouseState` 0x0087E0E0: the movement ints, a button a bool. An axis word (0x3) goes to `QueryAxisState`
+    /// 0x0087DE70: the codes 0 and 1 the cursor's x and y, no answer past them, so `Input::AxisPair` 0x00892670 reads
+    /// the first binding's two keys as those ints. So code 0 is the modifiers alone to the keyboard, the cursor's x to
+    /// the axes and nothing to the mouse, and code 0x14 is the x movement to the mouse alone.
     #[test]
-    fn get_input_state_sends_a_keyboard_word_to_the_key_query() {
-        let held = Held {
-            keys: vec![J],
-            ..Held::default()
-        };
-        let shift_j = InputWord::key(J).with(Modifiers::SHIFT);
-        assert_eq!(
-            devices(&held, Modifiers::SHIFT).state(shift_j),
-            Some(Answer::Bool(true))
-        );
-        assert_eq!(
-            devices(&held, Modifiers::NONE).state(shift_j),
-            Some(Answer::Bool(false))
-        );
-        assert_eq!(devices(&Held::default(), Modifiers::SHIFT).state(shift_j), None);
-    }
-
-    /// `GetInputState` 0x0087E350: a mouse word (0x2 nibble) goes to `QueryMouseState` 0x0087E0E0: the movement ints,
-    /// a button a bool.
-    #[test]
-    fn get_input_state_sends_a_mouse_word_to_the_mouse_query() {
-        let held = Held {
-            buttons: vec![mouse::RIGHT],
-            ..Held::default()
-        };
+    fn get_input_state_picks_the_device_by_the_top_nibble_alone() {
+        let held = Held::buttons([mouse::RIGHT]);
         let devices = Devices {
             motion: (7, 9),
-            ..devices(&held, Modifiers::NONE)
-        };
-        assert_eq!(devices.state(InputWord::mouse(mouse::MOVE_X)), Some(Answer::Int(7)));
-        assert_eq!(devices.state(InputWord::mouse(mouse::MOVE_Y)), Some(Answer::Int(9)));
-        assert_eq!(devices.state(InputWord::mouse(mouse::RIGHT)), Some(Answer::Bool(true)));
-        assert_eq!(devices.state(InputWord::mouse(mouse::LEFT)), Some(Answer::Bool(false)));
-    }
-
-    /// `GetInputState` 0x0087E350: an axis word (0x3 nibble) goes to `QueryAxisState` 0x0087DE70: the codes 0 and 1
-    /// the cursor's x and y.
-    #[test]
-    fn get_input_state_sends_an_axis_word_to_the_axis_query() {
-        let held = Held::default();
-        let devices = Devices {
             cursor: (12, 34),
             ..devices(&held, Modifiers::NONE)
         };
-        assert_eq!(devices.state(InputWord(0x3000_0000)), Some(Answer::Int(12)));
-        assert_eq!(devices.state(InputWord(0x3000_0001)), Some(Answer::Int(34)));
+        for (word, answer) in [
+            (InputWord::mouse(mouse::MOVE_X), Some(Answer::Int(7))),
+            (InputWord::mouse(mouse::MOVE_Y), Some(Answer::Int(9))),
+            (InputWord::mouse(mouse::RIGHT), Some(Answer::Bool(true))),
+            (InputWord::mouse(mouse::LEFT), Some(Answer::Bool(false))),
+            (InputWord(0x3000_0000), Some(Answer::Int(12))),
+            (InputWord(0x3000_0001), Some(Answer::Int(34))),
+            (InputWord(0x3000_0002), None),
+            (InputWord(0x1000_0000), Some(Answer::Bool(true))),
+            (InputWord(0x2000_0000), None),
+            (InputWord(0x2000_0014), Some(Answer::Int(7))),
+            (InputWord(0x3000_0014), None),
+        ] {
+            assert_eq!(devices.state(word), answer, "{:#x}", word.0);
+        }
+        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
+        assert_eq!((devices.value(x), devices.value(y)), (12, 34));
+        assert_eq!(devices.value(InputWord(0x3000_0002)), 0);
     }
 
     /// `GetInputState` 0x0087E350: any other nibble, a numbered input's (0x4), the empty word's or one no device has,
@@ -1692,92 +1599,35 @@ mod tests {
         }
     }
 
-    /// `GetInputState` 0x0087E350: only the top nibble picks the device (0x0087E356), so code 0 is the modifiers alone
-    /// to the keyboard, the cursor's x to the axes and nothing to the mouse.
+    /// `OnWindowMessage` 0x00414970 writes the device's point: on WM_MOUSEMOVE with the cursor not held
+    /// (0x00414F3D-0x00414F58) the client point, lParam's two signed words; with it held (+0x5E, 0x00414F16-0x00414F3A)
+    /// -1 on both, whatever the client point (the hold over, the point is the client's again: `ReleaseCursor` 0x00414700
+    /// gives back +0x94, +0x98); on WM_MOUSELEAVE (0x00414FBE-0x00414FE3) -1 on both, held or not. Every caller gets the
+    /// one raw input device (`Input::DeviceStates::GetRawInputDevice` 0x004145A0, its slot in the list, 0x004145E1), so
+    /// the point written (0x00414F58, 0x00414FE3) is what the axes answer (`QueryAxisState` 0x0087DE70), always an int:
+    /// -1 on both with the cursor held or gone, not 0.
     #[test]
-    fn get_input_state_picks_the_device_by_the_top_nibble_alone() {
-        let held = Held::default();
-        let devices = Devices {
-            motion: (7, 9),
-            cursor: (12, 34),
-            ..devices(&held, Modifiers::NONE)
-        };
-        assert_eq!(devices.state(InputWord(0x1000_0000)), Some(Answer::Bool(true)));
-        assert_eq!(devices.state(InputWord(0x2000_0000)), None);
-        assert_eq!(devices.state(InputWord(0x3000_0000)), Some(Answer::Int(12)));
-        // Code 0x14 is the x movement to the mouse alone.
-        assert_eq!(devices.state(InputWord(0x2000_0014)), Some(Answer::Int(7)));
-        assert_eq!(devices.state(InputWord(0x3000_0014)), None);
-    }
-
-    /// `Input::AxisPair` 0x00892670: the first binding's two keys as ints.
-    #[test]
-    fn input_axis_pair_answers_the_first_bindings_two_keys() {
-        let held = Held::default();
-        let devices = Devices {
-            cursor: (640, 360),
-            ..devices(&held, Modifiers::NONE)
-        };
-        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
-        assert_eq!((devices.value(x), devices.value(y)), (640, 360));
-        // No device answers an axis code past the cursor's two: 0.
-        assert_eq!(devices.value(InputWord(0x3000_0002)), 0);
-    }
-
-    /// `OnWindowMessage` 0x00414970, WM_MOUSEMOVE with the cursor not held (0x00414F3D-0x00414F58): the device takes the
-    /// client point, lParam's two signed words.
-    #[test]
-    fn a_mouse_move_gives_the_device_the_client_point() {
-        assert_eq!(held_cursor_point(false, Some((640, 360))), (640, 360));
-        assert_eq!(held_cursor_point(false, Some((0, 0))), (0, 0));
-    }
-
-    /// `OnWindowMessage` 0x00414970, WM_MOUSEMOVE with the cursor held (+0x5E, 0x00414F16-0x00414F3A): the device takes
-    /// -1 on both, whatever the client point.
-    #[test]
-    fn a_mouse_move_while_the_cursor_is_held_gives_the_device_minus_one() {
-        assert_eq!(held_cursor_point(true, Some((640, 360))), NO_CURSOR_POINT);
+    fn the_window_gives_the_device_the_client_point_or_minus_one() {
         assert_eq!(NO_CURSOR_POINT, (-1, -1));
-        // The hold over, the point is the client's again (`ReleaseCursor` 0x00414700 gives back +0x94, +0x98).
-        assert_eq!(held_cursor_point(false, Some((640, 360))), (640, 360));
-    }
-
-    /// `OnWindowMessage` 0x00414970, WM_MOUSELEAVE (0x00414FBE-0x00414FE3): the device takes -1 on both, held or not.
-    #[test]
-    fn the_cursor_leaving_the_client_area_gives_the_device_minus_one() {
-        assert_eq!(held_cursor_point(false, None), NO_CURSOR_POINT);
-        assert_eq!(held_cursor_point(true, None), NO_CURSOR_POINT);
-    }
-
-    /// The point `OnWindowMessage` writes (0x00414F58, 0x00414FE3) is what the axes answer (`QueryAxisState`
-    /// 0x0087DE70), always an int: -1 on both with the cursor held or gone, not 0.
-    #[test]
-    fn the_cursor_axes_answer_minus_one_for_a_held_or_absent_cursor() {
         let held = Held::default();
         let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
-        for (cursor_held, at) in [(true, Some((640, 360))), (false, None)] {
+        for (cursor_held, at, point) in [
+            (false, Some((640, 360)), (640, 360)),
+            (false, Some((0, 0)), (0, 0)),
+            (false, Some((12, 34)), (12, 34)),
+            (true, Some((640, 360)), NO_CURSOR_POINT),
+            (false, None, NO_CURSOR_POINT),
+            (true, None, NO_CURSOR_POINT),
+        ] {
+            assert_eq!(held_cursor_point(cursor_held, at), point);
             let devices = Devices {
                 cursor: held_cursor_point(cursor_held, at),
                 ..devices(&held, Modifiers::NONE)
             };
-            assert_eq!(devices.state(x), Some(Answer::Int(-1)));
-            assert_eq!(devices.state(y), Some(Answer::Int(-1)));
-            assert_eq!((devices.value(x), devices.value(y)), (-1, -1));
+            assert_eq!(devices.state(x), Some(Answer::Int(point.0)));
+            assert_eq!(devices.state(y), Some(Answer::Int(point.1)));
+            assert_eq!((devices.value(x), devices.value(y)), point);
         }
-    }
-
-    /// `Input::DeviceStates::GetRawInputDevice` 0x004145A0: every caller gets the one raw input device (its slot in the
-    /// list, 0x004145E1), so the client point `OnWindowMessage` writes to it is the point the axes answer.
-    #[test]
-    fn get_raw_input_device_the_point_the_window_writes_is_the_one_the_axes_answer() {
-        let held = Held::default();
-        let (x, y) = (InputWord(0x3000_0000), InputWord(0x3000_0001));
-        let devices = Devices {
-            cursor: held_cursor_point(false, Some((12, 34))),
-            ..devices(&held, Modifiers::NONE)
-        };
-        assert_eq!(devices.state(x), Some(Answer::Int(12)));
-        assert_eq!(devices.state(y), Some(Answer::Int(34)));
     }
 
     /// `ResetKeys` 0x006EA9F0 clears every key (0x006EAA36) and sets the defaults (0x006EAA3B): with no keymap rows each
@@ -3320,10 +3170,7 @@ mod tests {
 
     /// Fixture: whether `input` is down with `keys` held and no modifiers.
     fn input_down(bindings: &Bindings, keys: Vec<u16>, input: NumberedInput) -> bool {
-        let held = Held {
-            keys,
-            ..Held::default()
-        };
+        let held = Held::keys(keys);
         down_with(bindings, &held, Modifiers::NONE, input)
     }
 
@@ -3408,10 +3255,7 @@ mod tests {
     #[test]
     fn is_down_0x00892340_a_barred_input_is_not_down_though_held() {
         let bindings = camera_right(None);
-        let held = Held {
-            keys: vec![0x20],
-            ..Held::default()
-        };
+        let held = Held::keys([0x20]);
         let devices = devices(&held, Modifiers::NONE);
         assert!(
             bindings
@@ -3429,10 +3273,7 @@ mod tests {
     fn is_down_0x00892340_any_binding_down_is_enough() {
         let bindings = camera_right(Some(InputWord::key(0x21)));
         for key in [0x20, 0x21] {
-            let held = Held {
-                keys: vec![key],
-                ..Held::default()
-            };
+            let held = Held::keys([key]);
             let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
             assert!(frame.down.contains(&NumberedInput::MoveCameraRight), "key {key:#x}");
         }
@@ -3443,10 +3284,7 @@ mod tests {
     #[test]
     fn is_down_0x00892340_a_single_key_needs_its_key_with_exactly_its_modifiers() {
         let bindings = camera_right(Some(InputWord::key(0x20).with(Modifiers::SHIFT)));
-        let held = Held {
-            keys: vec![0x20],
-            ..Held::default()
-        };
+        let held = Held::keys([0x20]);
         let down = |modifiers| {
             bindings
                 .read(&devices(&held, modifiers), |_| true)
@@ -3463,10 +3301,7 @@ mod tests {
     #[test]
     fn is_down_0x00892340_a_binding_with_no_key_is_not_down() {
         let bindings = Bindings::build(&ActionKeys::default());
-        let held = Held {
-            keys: vec![0x20],
-            ..Held::default()
-        };
+        let held = Held::keys([0x20]);
         let frame = bindings.read(&devices(&held, Modifiers::NONE), |_| true);
         assert!(
             !frame.down.contains(&NumberedInput::MoveCameraRight),
@@ -3481,10 +3316,7 @@ mod tests {
     fn is_down_0x00892340_a_chord_needs_both_keys() {
         let bindings = Bindings::build(&ActionKeys::default());
         let down = |buttons: Vec<u16>, modifiers| {
-            let held = Held {
-                buttons,
-                ..Held::default()
-            };
+            let held = Held::buttons(buttons);
             bindings
                 .read(&devices(&held, modifiers), |_| true)
                 .down
@@ -3521,16 +3353,31 @@ mod tests {
     const FIRST_KEY: u16 = 0x1E;
     /// Fixture: another scancode.
     const SECOND_KEY: u16 = 0x30;
-    /// `EmitKeyReleases` 0x0087F210 at 0x0087F242 with `EmitKeyPresses` 0x0087F2A0: every release under the old modifiers comes
-    /// before any press under the new: R(k1) R(k2) P(k1) P(k2).
+
+    /// The events with this trigger `EmitKeyReleases` 0x0087F210 and `EmitKeyPresses` 0x0087F2A0 queue for these keys
+    /// down, through their caller's pair, the releases under `old` and the presses under `new`.
+    fn emitted(down: &[u16], old: Modifiers, new: Modifiers, trigger: Trigger) -> Vec<Event> {
+        modifier_change_events(&emit_key_releases(down.iter().copied()), old, new)
+            .into_iter()
+            .filter(|e| e.trigger == trigger)
+            .collect()
+    }
+
+    fn codes(events: &[Event]) -> Vec<u16> {
+        events.iter().map(|e| e.word.code()).collect()
+    }
+
+    /// `PollKeyboard` 0x0087FCF0 runs `EmitKeyReleases` 0x0087F210 (at 0x0087F242) then `EmitKeyPresses` 0x0087F2A0
+    /// straight after, over the same key state, both walking the scancodes up: every release under the old modifiers
+    /// comes before any press under the new, R(k1) R(k2) P(k1) P(k2), and the n-th press is the n-th release's key with
+    /// only the trigger and the modifiers changed.
     #[test]
-    fn emit_key_releases_0x0087f210_queues_all_releases_before_the_presses() {
+    fn emit_key_releases_0x0087f210_queue_before_the_presses_key_for_key() {
         let (k1, k2) = (InputWord::key(FIRST_KEY), InputWord::key(SECOND_KEY));
         let held = emit_key_releases([SECOND_KEY, FIRST_KEY]);
-        let events = modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT);
         let at = |word: InputWord, trigger| Event { word, trigger };
         assert_eq!(
-            events,
+            modifier_change_events(&held, Modifiers::NONE, Modifiers::SHIFT),
             vec![
                 at(k1.with(Modifiers::NONE), Trigger::Release),
                 at(k2.with(Modifiers::NONE), Trigger::Release),
@@ -3538,181 +3385,85 @@ mod tests {
                 at(k2.with(Modifiers::SHIFT), Trigger::Press),
             ]
         );
-    }
-
-    /// The releases `EmitKeyReleases` 0x0087F210 queues under these old modifiers, through its caller's pair.
-    fn releases(down: &[u16], old: Modifiers) -> Vec<Event> {
-        modifier_change_events(&emit_key_releases(down.iter().copied()), old, Modifiers::NONE)
-            .into_iter()
-            .filter(|e| e.trigger == Trigger::Release)
-            .collect()
-    }
-
-    /// `EmitKeyReleases` 0x0087F210: a held key's release is the keyboard word of its scancode with the old modifiers
-    /// ORed in (`MakeKeyboard` 0x00880570), state 0x10000 (0x0087F24F).
-    #[test]
-    fn emit_key_releases_0x0087f210_releases_a_held_key_under_the_old_modifiers() {
-        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
-        let events = releases(&[FIRST_KEY], ctrl_alt);
-        assert_eq!(
-            events,
-            vec![Event {
-                word: InputWord::key(FIRST_KEY).with(ctrl_alt),
-                trigger: Trigger::Release,
-            }]
-        );
-        assert_eq!(events[0].word.0, 0x1000_0000 | 0x0060_0000 | u32::from(FIRST_KEY));
-        assert_eq!(events[0].word.device(), Some(Device::Keyboard));
-    }
-
-    /// `EmitKeyReleases` 0x0087F210: the pass walks the scancodes from 0 up (0x0087F286), so the releases come in
-    /// scancode order, whatever order the keys are handed in.
-    #[test]
-    fn emit_key_releases_0x0087f210_walks_the_scancodes_upward() {
-        let words = emit_key_releases([0xD1, 0x02, SECOND_KEY, 0x9C, FIRST_KEY]);
-        assert_eq!(
-            words,
-            [0x02, FIRST_KEY, SECOND_KEY, 0x9C, 0xD1].map(InputWord::key).to_vec()
-        );
-        let codes: Vec<u16> = releases(&[0xD1, SECOND_KEY, 0x02], Modifiers::NONE)
-            .iter()
-            .map(|e| e.word.code())
-            .collect();
-        assert_eq!(codes, vec![0x02, SECOND_KEY, 0xD1]);
-    }
-
-    /// `EmitKeyReleases` 0x0087F210: the six modifier keys are skipped even while down (`IsModifierScancode`
-    /// 0x0087DF60, 0x0087F230): Shift 0x36/0x2A, Alt 0xB8/0x38, Ctrl 0x9D/0x1D.
-    #[test]
-    fn emit_key_releases_0x0087f210_skips_the_modifier_keys() {
-        assert_eq!(MODIFIER_SCANCODES, [0x36, 0x2A, 0xB8, 0x38, 0x9D, 0x1D]);
-        assert!(emit_key_releases(MODIFIER_SCANCODES).is_empty());
-        let mut down = MODIFIER_SCANCODES.to_vec();
-        down.push(FIRST_KEY);
-        assert_eq!(emit_key_releases(down), vec![InputWord::key(FIRST_KEY)]);
-        // Their neighbours are plain keys.
-        assert_eq!(emit_key_releases([0x1C, 0x1E, 0x29, 0x2B, 0x37, 0x39]).len(), 6);
-    }
-
-    /// `EmitKeyReleases` 0x0087F210: a key up queues nothing (0x0087F240); none down, or modifiers alone, no event.
-    #[test]
-    fn emit_key_releases_0x0087f210_queues_nothing_for_no_key_down() {
-        assert!(emit_key_releases([]).is_empty());
-        assert!(releases(&[], Modifiers::SHIFT).is_empty());
-        assert!(modifier_change_events(&emit_key_releases([0x2A, 0x1D]), Modifiers::NONE, Modifiers::SHIFT).is_empty());
-    }
-
-    /// `EmitKeyReleases` 0x0087F210: the pass visits each scancode once, so a key down is released once however often
-    /// it is handed in.
-    #[test]
-    fn emit_key_releases_0x0087f210_releases_each_key_once() {
-        let events = releases(&[FIRST_KEY, SECOND_KEY, FIRST_KEY, FIRST_KEY], Modifiers::SHIFT);
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[0].word, InputWord::key(FIRST_KEY).with(Modifiers::SHIFT));
-        assert_eq!(events[1].word, InputWord::key(SECOND_KEY).with(Modifiers::SHIFT));
-    }
-
-    /// `PollKeyboard` 0x0087FCF0 runs `EmitKeyReleases` 0x0087F210 then `EmitKeyPresses` 0x0087F2A0, both walking the
-    /// scancodes up: the presses repeat the releases' keys in the same order, under the new modifiers.
-    #[test]
-    fn emit_key_releases_0x0087f210_and_the_presses_walk_the_same_keys() {
-        let held = emit_key_releases([0xC8, SECOND_KEY, 0x2A, FIRST_KEY]);
-        let events = modifier_change_events(&held, Modifiers::SHIFT, Modifiers::NONE);
-        let (released, pressed) = events.split_at(3);
-        assert!(
-            released
-                .iter()
-                .all(|e| e.trigger == Trigger::Release && e.word.modifiers() == Modifiers::SHIFT)
-        );
-        assert!(
-            pressed
-                .iter()
-                .all(|e| e.trigger == Trigger::Press && e.word.modifiers() == Modifiers::NONE)
-        );
-        let codes = |events: &[Event]| events.iter().map(|e| e.word.code()).collect::<Vec<_>>();
-        assert_eq!(codes(released), vec![FIRST_KEY, SECOND_KEY, 0xC8]);
-        assert_eq!(codes(pressed), codes(released));
-    }
-
-    /// The presses `EmitKeyPresses` 0x0087F2A0 queues under these new modifiers, through its caller's pair.
-    fn presses(down: &[u16], new: Modifiers) -> Vec<Event> {
-        modifier_change_events(&emit_key_releases(down.iter().copied()), Modifiers::NONE, new)
-            .into_iter()
-            .filter(|e| e.trigger == Trigger::Press)
-            .collect()
-    }
-
-    /// `EmitKeyPresses` 0x0087F2A0: a held key's press is the keyboard word of its scancode with the new modifiers
-    /// ORed in (`MakeKeyboard` 0x00880570), state 0x20000 (0x0087F2DF).
-    #[test]
-    fn emit_key_presses_0x0087f2a0_presses_a_held_key_under_the_new_modifiers() {
-        let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
-        let events = presses(&[FIRST_KEY], shift_alt);
-        assert_eq!(
-            events,
-            vec![Event {
-                word: InputWord::key(FIRST_KEY).with(shift_alt),
-                trigger: Trigger::Press,
-            }]
-        );
-        assert_eq!(events[0].word.0, 0x1000_0000 | 0x0050_0000 | u32::from(FIRST_KEY));
-    }
-
-    /// `EmitKeyPresses` 0x0087F2A0: the pass walks the scancodes from 0 up (0x0087F316), so the presses come in
-    /// scancode order, whatever order the keys are handed in.
-    #[test]
-    fn emit_key_presses_0x0087f2a0_walks_the_scancodes_upward() {
-        let codes: Vec<u16> = presses(&[0xD1, SECOND_KEY, 0x02, 0x9C, FIRST_KEY], Modifiers::CTRL)
-            .iter()
-            .map(|e| e.word.code())
-            .collect();
-        assert_eq!(codes, vec![0x02, FIRST_KEY, SECOND_KEY, 0x9C, 0xD1]);
-    }
-
-    /// `EmitKeyPresses` 0x0087F2A0: the six modifier keys are not pressed by the pass even while down
-    /// (`IsModifierScancode` 0x0087DF60, 0x0087F2C0).
-    #[test]
-    fn emit_key_presses_0x0087f2a0_skips_the_modifier_keys() {
-        assert!(presses(&MODIFIER_SCANCODES, Modifiers::SHIFT).is_empty());
-        let mut down = MODIFIER_SCANCODES.to_vec();
-        down.push(SECOND_KEY);
-        let events = presses(&down, Modifiers::SHIFT);
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].word, InputWord::key(SECOND_KEY).with(Modifiers::SHIFT));
-    }
-
-    /// `EmitKeyPresses` 0x0087F2A0: a key up queues nothing (0x0087F2D0); none down, no press.
-    #[test]
-    fn emit_key_presses_0x0087f2a0_queues_nothing_for_no_key_down() {
-        assert!(presses(&[], Modifiers::ALT).is_empty());
-        assert!(presses(&[0x38, 0xB8], Modifiers::ALT).is_empty());
-    }
-
-    /// `EmitKeyPresses` 0x0087F2A0: the pass visits each scancode once, so a key down is pressed once.
-    #[test]
-    fn emit_key_presses_0x0087f2a0_presses_each_key_once() {
-        let events = presses(&[SECOND_KEY, SECOND_KEY, FIRST_KEY, SECOND_KEY], Modifiers::NONE);
-        assert_eq!(
-            events.iter().map(|e| e.word).collect::<Vec<_>>(),
-            vec![InputWord::key(FIRST_KEY), InputWord::key(SECOND_KEY)]
-        );
-    }
-
-    /// `PollKeyboard` 0x0087FCF0 calls `EmitKeyPresses` 0x0087F2A0 straight after `EmitKeyReleases` 0x0087F210 over the
-    /// same key state: every press follows every release, and the n-th press is the n-th release's key with only the
-    /// trigger and the modifiers changed.
-    #[test]
-    fn emit_key_presses_0x0087f2a0_follow_the_releases_key_for_key() {
         let held = emit_key_releases([0xC8, FIRST_KEY, 0x1D, SECOND_KEY]);
         let events = modifier_change_events(&held, Modifiers::CTRL, Modifiers::CTRL | Modifiers::SHIFT);
         assert_eq!(events.len(), 6);
         let (released, pressed) = events.split_at(3);
         assert!(released.iter().all(|e| e.trigger == Trigger::Release));
         assert!(pressed.iter().all(|e| e.trigger == Trigger::Press));
+        assert_eq!(codes(released), vec![FIRST_KEY, SECOND_KEY, 0xC8]);
         for (r, p) in released.iter().zip(pressed) {
             assert_eq!(p.word, r.word.with(Modifiers::CTRL | Modifiers::SHIFT));
             assert_eq!(r.word, p.word.with(Modifiers::CTRL));
         }
+    }
+
+    /// A held key's release (`EmitKeyReleases` 0x0087F210, state 0x10000 at 0x0087F24F) is the keyboard word of its
+    /// scancode with the old modifiers ORed in, and its press (`EmitKeyPresses` 0x0087F2A0, state 0x20000 at
+    /// 0x0087F2DF) the word with the new ones (`MakeKeyboard` 0x00880570).
+    #[test]
+    fn emit_key_releases_0x0087f210_and_presses_take_the_old_and_new_modifiers() {
+        let ctrl_alt = Modifiers::CTRL | Modifiers::ALT;
+        let shift_alt = Modifiers::SHIFT | Modifiers::ALT;
+        let released = emitted(&[FIRST_KEY], ctrl_alt, shift_alt, Trigger::Release);
+        let word = InputWord::key(FIRST_KEY).with(ctrl_alt);
+        assert_eq!(
+            released,
+            vec![Event {
+                word,
+                trigger: Trigger::Release
+            }]
+        );
+        assert_eq!(released[0].word.0, 0x1000_0000 | 0x0060_0000 | u32::from(FIRST_KEY));
+        assert_eq!(released[0].word.device(), Some(Device::Keyboard));
+        let pressed = emitted(&[FIRST_KEY], ctrl_alt, shift_alt, Trigger::Press);
+        let word = InputWord::key(FIRST_KEY).with(shift_alt);
+        assert_eq!(
+            pressed,
+            vec![Event {
+                word,
+                trigger: Trigger::Press
+            }]
+        );
+        assert_eq!(pressed[0].word.0, 0x1000_0000 | 0x0050_0000 | u32::from(FIRST_KEY));
+    }
+
+    /// Both passes walk the scancodes from 0 up (0x0087F286, 0x0087F316) and visit each once, so the releases and the
+    /// presses come in scancode order, a key once, whatever order and however often the keys are handed in.
+    #[test]
+    fn emit_key_releases_0x0087f210_and_presses_walk_the_scancodes_upward_once() {
+        let words = emit_key_releases([0xD1, 0x02, SECOND_KEY, 0x9C, FIRST_KEY]);
+        assert_eq!(
+            words,
+            [0x02, FIRST_KEY, SECOND_KEY, 0x9C, 0xD1].map(InputWord::key).to_vec()
+        );
+        let down = [0xD1, SECOND_KEY, 0x02, FIRST_KEY, SECOND_KEY, FIRST_KEY];
+        for trigger in [Trigger::Release, Trigger::Press] {
+            let events = emitted(&down, Modifiers::SHIFT, Modifiers::CTRL, trigger);
+            assert_eq!(codes(&events), vec![0x02, FIRST_KEY, SECOND_KEY, 0xD1], "{trigger:?}");
+        }
+    }
+
+    /// Both passes skip the six modifier keys even while down (`IsModifierScancode` 0x0087DF60, at 0x0087F230 and
+    /// 0x0087F2C0): Shift 0x36/0x2A, Alt 0xB8/0x38, Ctrl 0x9D/0x1D; a key up queues nothing (0x0087F240, 0x0087F2D0),
+    /// so none down, or modifiers alone, is no event.
+    #[test]
+    fn emit_key_releases_0x0087f210_and_presses_skip_the_modifier_keys() {
+        assert_eq!(MODIFIER_SCANCODES, [0x36, 0x2A, 0xB8, 0x38, 0x9D, 0x1D]);
+        assert!(emit_key_releases(MODIFIER_SCANCODES).is_empty());
+        assert!(emit_key_releases([]).is_empty());
+        let mut down = MODIFIER_SCANCODES.to_vec();
+        down.push(FIRST_KEY);
+        assert_eq!(emit_key_releases(down.iter().copied()), vec![InputWord::key(FIRST_KEY)]);
+        for trigger in [Trigger::Release, Trigger::Press] {
+            assert_eq!(
+                codes(&emitted(&down, Modifiers::ALT, Modifiers::SHIFT, trigger)),
+                vec![FIRST_KEY]
+            );
+            assert!(emitted(&[], Modifiers::SHIFT, Modifiers::ALT, trigger).is_empty());
+        }
+        // Their neighbours are plain keys.
+        assert_eq!(emit_key_releases([0x1C, 0x1E, 0x29, 0x2B, 0x37, 0x39]).len(), 6);
     }
 
     /// The mouse's held buttons as `EmitMouseButtonReleases` 0x0087F330 reads them: the eight codes from 0x0C, in
@@ -3723,66 +3474,21 @@ mod tests {
             .collect()
     }
 
-    /// `EmitMouseButtonReleases` 0x0087F330 #1: a held button's release is the mouse word of its code with the old
-    /// modifiers (state 0x10000, `MakeMouse` 0x00880590 ORing the code with them).
+    /// `EmitMouseButtonReleases` 0x0087F330: a held button's release is the mouse word of its code with the old
+    /// modifiers (state 0x10000, `MakeMouse` 0x00880590 ORing the code with them); a button not held queues nothing.
+    /// Then `EmitMouseButtonPresses` 0x0087F5E0 (ReadMouse 0x0088005C, 0x00880069): every button's release under the
+    /// old modifiers precedes any press under the new.
     #[test]
-    fn emit_mouse_button_releases_releases_a_held_button_under_the_old_modifiers() {
-        let events = modifier_change_events(&[InputWord::mouse(mouse::LEFT)], Modifiers::CTRL, Modifiers::NONE);
-        let release = events[0];
+    fn emit_mouse_button_releases_precede_the_presses_under_the_old_modifiers() {
+        assert!(modifier_change_events(&[], Modifiers::NONE, Modifiers::SHIFT).is_empty());
+        let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
+        let release = modifier_change_events(&[left], Modifiers::CTRL, Modifiers::NONE)[0];
         assert_eq!(release.trigger, Trigger::Release);
         assert_eq!(release.word.device(), Some(Device::Mouse));
-        assert_eq!(release.word.code(), mouse::LEFT);
-        assert_eq!(release.word.modifiers(), Modifiers::CTRL);
-        assert_eq!(release.word, InputWord::mouse(mouse::LEFT).with(Modifiers::CTRL));
-    }
-
-    /// `EmitMouseButtonReleases` 0x0087F330 #2: a button not held queues nothing; none held, no event.
-    #[test]
-    fn emit_mouse_button_releases_queues_nothing_with_no_button_held() {
-        assert!(modifier_change_events(&[], Modifiers::NONE, Modifiers::SHIFT).is_empty());
-        let events = modifier_change_events(&[InputWord::mouse(mouse::MIDDLE)], Modifiers::NONE, Modifiers::SHIFT);
-        let releases: Vec<_> = events.iter().filter(|e| e.trigger == Trigger::Release).collect();
-        assert_eq!(releases.len(), 1);
-        assert_eq!(releases[0].word.code(), mouse::MIDDLE);
-    }
-
-    /// `EmitMouseButtonReleases` 0x0087F330 #3: the releases go out in button order, codes 0x0C to 0x13.
-    #[test]
-    fn emit_mouse_button_releases_goes_in_button_order_from_0x0c_to_0x13() {
-        let events = modifier_change_events(&held_buttons(false), Modifiers::SHIFT, Modifiers::NONE);
-        let codes: Vec<u16> = events
-            .iter()
-            .filter(|e| e.trigger == Trigger::Release)
-            .map(|e| e.word.code())
-            .collect();
-        assert_eq!(codes, vec![0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13]);
-    }
-
-    /// `EmitMouseButtonReleases` 0x0087F330 #4: under `SwapMouseButtons` button 0 releases 0x0D and button 1 0x0C
-    /// (`0x0C + option`, `0x0D - option`); the other six keep their codes.
-    #[test]
-    fn emit_mouse_button_releases_swaps_only_the_first_two_under_the_option() {
-        let events = modifier_change_events(&held_buttons(true), Modifiers::SHIFT, Modifiers::NONE);
-        let codes: Vec<u16> = events
-            .iter()
-            .filter(|e| e.trigger == Trigger::Release)
-            .map(|e| e.word.code())
-            .collect();
-        assert_eq!(codes, vec![0x0D, 0x0C, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13]);
-        for code in mouse::MIDDLE..=LAST_MOUSE_BUTTON {
-            assert_eq!(swapped_mouse_code(code, true), code);
-        }
-    }
-
-    /// `EmitMouseButtonReleases` 0x0087F330 then `EmitMouseButtonPresses` 0x0087F5E0 (ReadMouse 0x0088005C, 0x00880069):
-    /// every button's release under the old modifiers precedes any press under the new.
-    #[test]
-    fn emit_mouse_button_releases_precede_the_presses() {
-        let (left, right) = (InputWord::mouse(mouse::LEFT), InputWord::mouse(mouse::RIGHT));
-        let events = modifier_change_events(&[left, right], Modifiers::NONE, Modifiers::ALT);
+        assert_eq!(release.word, left.with(Modifiers::CTRL));
         let at = |word: InputWord, trigger| Event { word, trigger };
         assert_eq!(
-            events,
+            modifier_change_events(&[left, right], Modifiers::NONE, Modifiers::ALT),
             vec![
                 at(left.with(Modifiers::NONE), Trigger::Release),
                 at(right.with(Modifiers::NONE), Trigger::Release),
@@ -3790,6 +3496,23 @@ mod tests {
                 at(right.with(Modifiers::ALT), Trigger::Press),
             ]
         );
+    }
+
+    /// `EmitMouseButtonReleases` 0x0087F330: the releases go out in button order, codes 0x0C to 0x13; under
+    /// `SwapMouseButtons` button 0 releases 0x0D and button 1 0x0C (`0x0C + option`, `0x0D - option`), the other six
+    /// keeping their codes.
+    #[test]
+    fn emit_mouse_button_releases_go_in_button_order_the_first_two_swapped_under_the_option() {
+        for (swapped, first_two) in [(false, [0x0C, 0x0D]), (true, [0x0D, 0x0C])] {
+            let events = modifier_change_events(&held_buttons(swapped), Modifiers::SHIFT, Modifiers::NONE);
+            let released: Vec<Event> = events.into_iter().filter(|e| e.trigger == Trigger::Release).collect();
+            let mut want = first_two.to_vec();
+            want.extend(0x0E..=0x13);
+            assert_eq!(codes(&released), want, "swapped {swapped}");
+        }
+        for code in mouse::MIDDLE..=LAST_MOUSE_BUTTON {
+            assert_eq!(swapped_mouse_code(code, true), code);
+        }
     }
 
     /// The eight modifier combinations, each by its bits (`MakeKeyboard` / `MakeMouse` ORs 0, 0x100000, 0x400000,
@@ -3846,14 +3569,8 @@ mod tests {
     #[test]
     fn bind_with_modifier_variants_0x00892850_any_modifier_binds_are_down_whatever_is_held() {
         let bindings = Bindings::build(&ActionKeys::default());
-        let key = Held {
-            keys: vec![0x1E],
-            ..Held::default()
-        };
-        let button = Held {
-            buttons: vec![mouse::MIDDLE],
-            ..Held::default()
-        };
+        let key = Held::keys([0x1E]);
+        let button = Held::buttons([mouse::MIDDLE]);
         for m in Modifiers::every() {
             let down = bindings.read(&devices(&key, m), |_| true).down;
             assert!(down.contains(&NumberedInput::FlyCamMoveLeft), "{m:?}");
@@ -3870,10 +3587,7 @@ mod tests {
     #[test]
     fn bind_with_modifier_variants_0x00892850_an_exact_bind_needs_its_own_modifiers() {
         let bindings = Bindings::build(&ActionKeys::default());
-        let key = Held {
-            keys: vec![0xC7],
-            ..Held::default()
-        };
+        let key = Held::keys([0xC7]);
         for m in Modifiers::every() {
             let down = bindings.read(&devices(&key, m), |_| true).down;
             assert_eq!(
@@ -3941,10 +3655,7 @@ mod tests {
                 (vec![mouse::RIGHT], false),
                 (vec![], false),
             ] {
-                let held = Held {
-                    buttons: buttons.clone(),
-                    ..Held::default()
-                };
+                let held = Held::buttons(buttons.clone());
                 let down = bindings.read(&devices(&held, m), |_| true).down;
                 assert_eq!(
                     down.contains(&NumberedInput::LookAndRunForward),
@@ -3963,10 +3674,7 @@ mod tests {
         assert_eq!(first, (InputWord(0x2000_000C), InputWord(0x2000_000D)));
         let bindings = Bindings::build(&ActionKeys::default());
         let pair = |buttons: Vec<u16>, m| {
-            let held = Held {
-                buttons,
-                ..Held::default()
-            };
+            let held = Held::buttons(buttons);
             bindings
                 .read(&devices(&held, m), |_| true)
                 .pairs
@@ -3985,14 +3693,8 @@ mod tests {
     #[test]
     fn bind_with_modifier_variants_0x00892850_appends_beside_the_inputs_other_bindings() {
         let bindings = Bindings::build(&ActionKeys::default());
-        let key = Held {
-            keys: vec![0x11],
-            ..Held::default()
-        };
-        let chord = Held {
-            buttons: vec![mouse::LEFT, mouse::RIGHT],
-            ..Held::default()
-        };
+        let key = Held::keys([0x11]);
+        let chord = Held::buttons([mouse::LEFT, mouse::RIGHT]);
         for m in [Modifiers::NONE, Modifiers::SHIFT | Modifiers::ALT] {
             assert!(
                 bindings
