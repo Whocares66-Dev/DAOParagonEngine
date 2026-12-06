@@ -903,11 +903,6 @@ impl Aim {
         self.dirty = true;
     }
 
-    /// `CCCreature::SetLookAtOffset` (0x0069EAC0), the creature's call of [`Self::set_neutral_offset`].
-    pub fn set_look_at_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
-        self.set_neutral_offset(yaw_degrees, pitch_degrees);
-    }
-
     /// Whether the aim has a target (+0x130).
     pub fn is_aimed(&self) -> bool {
         self.target.is_some()
@@ -1800,51 +1795,12 @@ mod tests {
             mode: Mode::Automatic,
             ..Aim::default()
         };
-        aim.set_look_at_offset(30.0, 10.0);
+        aim.set_neutral_offset(30.0, 10.0);
         let (yaw, pitch) = yaw_pitch(aim.recompute_target_rotation());
         assert!((yaw - 30f32.to_radians()).abs() < 1e-4 && (pitch - 10f32.to_radians()).abs() < 1e-4);
         aim.set_target_position(Some(Vec3::new(0.0, 5.0, 0.0)));
         let ahead = aim.recompute_target_rotation();
         assert!(yaw_pitch(ahead).0.abs() < 0.2, "the target replaces the offset");
-    }
-
-    /// `SetLookAtOffset` (0x0069EAC0) passes yaw then pitch on to `SetNeutralOffset` (0x006C9FE0) in the order given, which
-    /// makes the neutral of them in degrees with no roll (`FromYawPitchRoll(yaw, pitch, 0)`, 0x006CA003).
-    #[test]
-    fn set_look_at_offset_0x0069eac0_is_the_yaw_then_the_pitch_in_degrees() {
-        let mut aim = Aim {
-            mode: Mode::Automatic,
-            ..Aim::default()
-        };
-        aim.set_look_at_offset(40.0, -15.0);
-        let neutral = aim.recompute_target_rotation();
-        assert_eq!(neutral, Quat::from_yaw_pitch_roll(40.0, -15.0, 0.0));
-        assert_ne!(neutral, Quat::from_yaw_pitch_roll(-15.0, 40.0, 0.0), "not swapped");
-        let (yaw, pitch) = yaw_pitch(neutral);
-        assert!((yaw - 40f32.to_radians()).abs() < 1e-4, "{yaw}");
-        assert!((pitch + 15f32.to_radians()).abs() < 1e-4, "{pitch}");
-    }
-
-    /// `SetLookAtOffset` (0x0069EAC0) marks the aim to be rebuilt (`SetNeutralOffset` 0x006C9FE0 sets +0x144 at 0x006CA02E), so
-    /// an aim already rebuilt takes the new neutral at its next rebuild rather than keeping the old one.
-    #[test]
-    fn set_look_at_offset_0x0069eac0_marks_the_aim_to_be_rebuilt() {
-        let mut aim = Aim {
-            mode: Mode::Automatic,
-            ..Aim::default()
-        };
-        aim.set_look_at_offset(10.0, 0.0);
-        assert_eq!(
-            aim.recompute_target_rotation(),
-            Quat::from_yaw_pitch_roll(10.0, 0.0, 0.0)
-        );
-        assert!(!aim.is_dirty());
-        aim.set_look_at_offset(-20.0, 5.0);
-        assert!(aim.is_dirty());
-        assert_eq!(
-            aim.recompute_target_rotation(),
-            Quat::from_yaw_pitch_roll(-20.0, 5.0, 0.0)
-        );
     }
 
     /// `LookAt::SetNeutralOffset` (0x006C9FE0): the neutral is `FromYawPitchRoll(yaw, pitch, 0)` (0x006CA003) of the arguments in

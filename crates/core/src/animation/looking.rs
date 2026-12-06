@@ -255,9 +255,10 @@ impl LookAt {
         [self.conversation, self.cursor, self.glance.target]
     }
 
-    /// `CCCreature::SetLookAtOffset` (0x0069EAC0): the neutral as a yaw and a pitch in degrees.
+    /// `CCCreature::SetLookAtOffset` (0x0069EAC0): the yaw and the pitch, in degrees, handed in that order to its look-at's
+    /// `SetNeutralOffset` (0x006C9FE0, [`Aim::set_neutral_offset`]).
     pub fn set_look_at_offset(&mut self, yaw_degrees: f32, pitch_degrees: f32) {
-        self.aim.set_look_at_offset(yaw_degrees, pitch_degrees);
+        self.aim.set_neutral_offset(yaw_degrees, pitch_degrees);
     }
 
     /// `SetLookAtTarget(id, 2)`: the cursor's write of slot 2 for the creature `own` (itself is stored as none,
