@@ -13,7 +13,8 @@
 //!   and [`has_rules`], whether there is one.
 //! - [`with_scripts`] and [`with_game`], the one maker of a script call's parts and of core's `Functions` over them: the
 //!   install, the scripts read so far ([`ScriptCache`]) and the talk tables, scoped out of the world for the call.
-//! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's.
+//! - [`rules_into`], a world made beside (a test's, the campaign's at the start) made the app's, and [`unload_module`],
+//!   the next module's world in place of the one held (a load, a new game); each counted in [`RulesReplaced`].
 //! - [`body_scope`] (and [`body_scope_or`] for a component with no default), one of a creature's components held across
 //!   a core call that needs the whole world; [`bodies_scope`], one component of many creatures.
 //!
@@ -259,6 +260,26 @@ pub(crate) fn rules_mut(world: &mut World) -> &mut paragon_core::world::World {
 /// moved in, the app's own entities and resources kept.
 pub(crate) fn rules_into(app: &mut World, world: paragon_core::world::World) {
     world.move_into(app);
+    replaced(app);
+}
+
+/// Core's `World::unload_module` (0x005D6A50) over the app's rules' world: `made` the next module's world, in place of the
+/// one the app held (a load, a new game), the process's own kept.
+pub(crate) fn unload_module(app: &mut World, made: paragon_core::world::World) {
+    rules_mut(app).unload_module(made);
+    replaced(app);
+}
+
+/// How many times the app's rules' world has been replaced ([`rules_into`], [`unload_module`]), wrapping: a reader that
+/// keeps what the rules told past a frame (the effects' orders waiting for a level drawn, `take_effect_orders`) lets it
+/// go when this changes, as the replace let the old world's untaken messages go (core's `told::replace`).
+#[derive(Resource, Default, Debug)]
+pub(crate) struct RulesReplaced(pub(crate) u32);
+
+/// [`RulesReplaced`] counted (put in where the app has none yet).
+fn replaced(app: &mut World) {
+    let mut count = app.get_resource_or_init::<RulesReplaced>();
+    count.0 = count.0.wrapping_add(1);
 }
 
 /// `call` given core's world with the parts a script call is made with: the install, the scripts read so far and the

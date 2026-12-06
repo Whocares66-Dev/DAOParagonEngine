@@ -384,12 +384,18 @@ pub(crate) struct EffectOrders {
 
 /// What the rules told the effects' pictures since the last frame ([`VisualOrder`]), read for [`start_effects`]: read
 /// every frame, so that none is read twice or let go unread, nearly always nothing. None while no level is drawn: what
-/// is told then waits for the frame that draws one, as the orders wait in the rules' world for the host.
+/// is told then waits for the frame that draws one, as the orders wait in the rules' world for the host, and goes with
+/// that world where it is replaced first (a load, a new game: [`rules::RulesReplaced`]), as its untaken messages do.
 pub(crate) fn take_effect_orders(
     mut told: MessageReader<VisualOrder>,
     mut waiting: Local<Vec<VisualOrder>>,
+    replaced: Res<rules::RulesReplaced>,
     roots: Query<Entity, With<LevelRoot>>,
 ) -> Option<EffectOrders> {
+    // Cleared before this frame's read: what is read now was told by the world that replaced it.
+    if replaced.is_changed() {
+        waiting.clear();
+    }
     waiting.extend(told.read().cloned());
     if roots.single().is_err() {
         return None;
@@ -1578,6 +1584,51 @@ mod tests {
         let w = rules::rules_mut(app.world_mut());
         for order in orders {
             w.tell(order);
+        }
+    }
+
+    /// The effects to make that [`take_effect_orders`] handed out in each frame, none for a frame it handed out nothing.
+    #[derive(Resource, Default)]
+    struct Taken(Vec<Option<Vec<(u32, i32, i32)>>>);
+
+    /// When the rules' world is replaced (by a world moved in, or by a module's unload: a load, a new game) while no level
+    /// is drawn, the orders to the effects' pictures the replaced world told and the host has not yet taken shall be let
+    /// go with it: the first frame with a level drawn shall take only what the new world told. [`ClientExoApp::UnloadModule`
+    /// 0x005D6A50 lets the old module's objects go, and with them the effects they held]
+    #[test]
+    fn orders_told_by_a_replaced_rules_world_are_let_go_with_it() {
+        use paragon_core::game::effects::visuals::Order;
+        let show = |holder| {
+            VisualOrder::Visual(Order::Show {
+                holder,
+                id: PICTURE_ID,
+                row: PICTURE_ROW,
+            })
+        };
+        let by_move: fn(&mut World) = |w| rules::rules_into(w, paragon_core::world::World::default());
+        let by_unload: fn(&mut World) = |w| rules::unload_module(w, paragon_core::world::World::default());
+        for (case, replace) in [("moved in", by_move), ("unloaded", by_unload)] {
+            let mut app = App::new();
+            rules::rules_into(app.world_mut(), paragon_core::world::World::default());
+            let record = |In(orders): In<Option<EffectOrders>>, mut taken: ResMut<Taken>| {
+                taken.0.push(orders.map(|o| o.applied));
+            };
+            app.add_message::<VisualOrder>()
+                .init_resource::<Taken>()
+                .add_systems(Update, take_effect_orders.pipe(record));
+            const OLD: u32 = 7;
+            const NEW: u32 = 8;
+            tell(&mut app, [show(OLD)]);
+            app.update();
+            replace(app.world_mut());
+            tell(&mut app, [show(NEW)]);
+            app.world_mut().spawn(LevelRoot);
+            app.update();
+            assert_eq!(
+                app.world().resource::<Taken>().0,
+                [None, Some(vec![(NEW, PICTURE_ID, PICTURE_ROW)])],
+                "{case}"
+            );
         }
     }
 

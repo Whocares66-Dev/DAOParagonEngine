@@ -69,6 +69,7 @@ impl Plugin for VfxPlugin {
         app.init_resource::<EffectLibrary>()
             .init_resource::<Lcg>()
             .init_resource::<start::MoveMarkers>()
+            .init_resource::<crate::scripting::rules::RulesReplaced>()
             .add_message::<PlaceTeleport>()
             .add_message::<paragon_core::game::effects::visuals::VisualOrder>()
             .add_observer(ring_located)

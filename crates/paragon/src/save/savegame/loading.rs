@@ -177,7 +177,7 @@ fn start_from_save(world: &mut bevy::ecs::world::World, loaded: LoadedGame) -> R
     let talks = world.resource::<crate::conversation::dialogue::talks::Talks>().clone();
     let script = world_from_save(&game, &install, &talks, &save, now, Some(frame_clock));
     // The random streams and the achievements are the process's, not the save's: the unload carries them over.
-    rules::rules_mut(world).unload_module(script); // CALL 0x005D6A50 at 0x006C78CB
+    rules::unload_module(world, script); // CALL 0x005D6A50 at 0x006C78CB
     // The HUD's selection is not the save's, and a load does not clear it: the engine's target (`g_selectedTarget`) is written
     // by `GameModeExplore::SelectTarget` 0x0070D030 alone, so it lives on across a load and is looked up afresh
     // (`GetObjectById`), as `drop_stale_selection` (hud.rs) does.
@@ -270,7 +270,7 @@ pub fn start_over(world: &mut bevy::ecs::world::World) -> Result<(), String> {
     let fresh = crate::scripting::world_of_campaign(&game, &install);
     // A new game goes on with the process's random streams and the profile's achievements: the unload carries them over.
     // CALL 0x005D6A50 at 0x0064CB9F (the pregame mode's enter) and 0x006C5B2D (a failed load).
-    rules::rules_mut(world).unload_module(fresh);
+    rules::unload_module(world, fresh);
     // The old hero's head goes with it: the morph a loaded save held and the one creation made belong to the hero the
     // teardown lets go, not to the new game's default_player (else creation's paperdoll after New Game wore the old hero's
     // face, #301).
