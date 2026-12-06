@@ -18,17 +18,17 @@
 //! throttle is always on.
 
 /// `CCCreature::ThrottleUpdate::s_throttleUpdates` (0x00C021C0): 1 in `.data`, its one reference the read at 0x006A5261.
-pub const THROTTLE_UPDATES: bool = true;
+const THROTTLE_UPDATES: bool = true;
 
 /// The accumulator's wake-up value: `SetVisible(true)`, `SetShownInRoom(true)` and `SetStealthEnabled` store -1.0, so the next
 /// frame's update runs at once with its own dt.
 const WAKE: f32 = -1.0;
 
 /// The apr_base row of the Wisp (`Cn_WISPa`), whose creature has +0xCFC set whatever its model shows.
-pub const WISP_ROW: i32 = 14;
+const WISP_ROW: i32 = 14;
 
 /// The gap a creature of the model's level of detail waits between updates (0x006A5200: 0x00B0F290, 0x00B0F294, 0x00B0F28C).
-pub fn gap_secs(lod: i32) -> f32 {
+fn gap_secs(lod: i32) -> f32 {
     match lod {
         0 => 0.1,
         2 => 0.2,
@@ -43,8 +43,8 @@ pub fn byte_0xcfc_set(has_model: bool, flag_0x20: bool, apr_base: i32, ring_flag
     has_model && (flag_0x20 || apr_base == WISP_ROW || ring_flag)
 }
 
-/// A creature's `+0xD00`: the time since its last passing update.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A creature's `+0xD00`: the time since its last passing update, the constructor's 0 at first.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UpdateThrottle {
     accumulated: f32,
 }
@@ -68,33 +68,22 @@ pub fn store(world: &mut crate::world::World, creature: u32, wake: bool) {
     world.insert_part(creature, ThrottleStore { wake });
 }
 
-impl Default for UpdateThrottle {
-    /// The constructor's 0.
-    fn default() -> Self {
-        Self { accumulated: 0.0 }
-    }
-}
-
 impl UpdateThrottle {
     /// `SetVisible(true)`, `SetShownInRoom(true)` or `SetStealthEnabled`: the next frame runs at once with its own dt.
     pub fn wake(&mut self) {
         self.accumulated = WAKE;
     }
 
-    /// `CCCreature::SetVisible` (0x006AA890) on a change of the visible byte: the accumulator is stored as the wake-up value on a
-    /// show (`FLD` 0x006AA8B4) and as 0.0 on a hide (`FLDZ` 0x006AA8AA, the time gathered so far dropped), at 0x006AA8BC.
-    pub fn set_visible(&mut self, shown: bool) {
-        self.accumulated = if shown { WAKE } else { 0.0 };
-    }
-
-    /// The rules' last store into the accumulator taken in ([`ThrottleStore`]): the wake-up value, or a hide's 0.0.
+    /// The rules' last store into the accumulator taken in ([`ThrottleStore`]): as `CCCreature::SetVisible` (0x006AA890)
+    /// on a change of the visible byte stores it at 0x006AA8BC, the wake-up value on a show (`FLD` 0x006AA8B4) and 0.0 on a
+    /// hide (`FLDZ` 0x006AA8AA, the time gathered so far dropped).
     pub fn take_store(&mut self, store: ThrottleStore) {
-        self.set_visible(store.wake);
+        self.accumulated = if store.wake { WAKE } else { 0.0 };
     }
 
     /// One frame of `ThrottleUpdate` for a frame of `dt` seconds: the time the update runs with, or `None` when it is throttled.
     /// `flagged` is +0xCFC, `in_party` the creature's party byte (+0x504), `lod` `GetModelLodLevel`'s answer.
-    pub fn gate(&mut self, dt: f32, flagged: bool, in_party: bool, lod: i32) -> Option<f32> {
+    fn gate(&mut self, dt: f32, flagged: bool, in_party: bool, lod: i32) -> Option<f32> {
         // 0x006A5200 tests the accumulator as not (0 < a) and not (a == 0): below zero, or not a number.
         if self.accumulated < 0.0 || self.accumulated.is_nan() {
             self.accumulated = dt;
@@ -200,7 +189,7 @@ mod tests {
     #[test]
     fn set_visible_0x006aa890_wakes_on_a_show_and_drops_the_time_on_a_hide() {
         let mut t = UpdateThrottle::default();
-        t.set_visible(true);
+        t.take_store(ThrottleStore { wake: true });
         assert_eq!(t, UpdateThrottle { accumulated: WAKE });
         assert_eq!(t.gate(0.02, false, false, 3), Some(0.02));
         assert_eq!(
@@ -208,7 +197,7 @@ mod tests {
             None,
             "0.3 s gathered, under the 0.5 s gap"
         );
-        t.set_visible(false);
+        t.take_store(ThrottleStore { wake: false });
         assert_eq!(t, UpdateThrottle { accumulated: 0.0 });
         assert_eq!(t.gate(0.3, false, false, 3), None, "from zero again: 0.3 s, not 0.6 s");
         assert_eq!(t.gate(0.2, false, false, 3), Some(0.5));

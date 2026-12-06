@@ -22,7 +22,7 @@ pub const MOVEMENT_INDICATOR: i32 = 30000;
 /// `CCCreature::GetMoveToLocationTarget` (0x006AD9A0): the place of the creature's last queued move to a location (command
 /// type 0x14), the queue walked from its newest back, else the command under way if it is one; true only where that command
 /// is the player's (flag 6, `FLAG_PLAYER`).
-pub fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
+fn get_move_to_location_target(world: &World, creature: u32) -> Option<Vec3> {
     let o = world.orders(creature)?;
     let command = o
         .commands
@@ -73,7 +73,7 @@ impl AreaSlots {
     }
 
     /// `CCCreature::ReleaseAreaSlot` (0x006A0D40): the creature's slot let go.
-    pub fn release_area_slot(&mut self, creature: u32) {
+    fn release_area_slot(&mut self, creature: u32) {
         self.held.remove(&creature);
     }
 
