@@ -316,61 +316,44 @@ fn set_highlighted(world: &mut crate::world::World, id: u32, on: bool) {
 mod tests {
     use super::*;
 
-    /// 0x0070F287-0x0070F29B: the answer is built anew each pick, so a pick that met nothing leaves nothing, and no
-    /// CanMoveTo is asked.
+    /// `UpdateCursor` 0x0070F270's answer over the pick's, a row each (the portrait's creature, the pick, CanMoveTo's
+    /// answer, the cursor's answer, whether CanMoveTo was asked):
+    /// - 0x0070F287-0x0070F29B: the answer is built anew each pick, so a pick that met nothing leaves nothing, and no
+    ///   CanMoveTo is asked.
+    /// - 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is not
+    ///   asked; with no portrait, the object the pick took is the cursor object (0x0070F2B7-0x0070F2C0), unasked too.
+    /// - 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is
+    ///   given the point and the record's own byte: a walkable record CanMoveTo refuses is not walkable.
     #[test]
-    fn update_cursor_0x0070f270_clears_what_the_last_pick_left() {
-        let mut asked = false;
-        assert_eq!(
-            update_cursor(None, Picked::Nothing, |_, _| {
-                asked = true;
-                true
-            }),
-            Picked::Nothing
-        );
-        assert!(!asked);
-    }
-
-    /// 0x0070F2A7-0x0070F2C0: a portrait's creature is the object over the pick's ground or object, and CanMoveTo is not
-    /// asked.
-    #[test]
-    fn update_cursor_0x0070f270_a_portraits_creature_stands_for_the_pick() {
-        let ground = Picked::Ground {
-            walkable: true,
-            at: [1.0, 2.0, 3.0],
-        };
-        let mut asked = false;
-        assert_eq!(
-            update_cursor(Some(9), ground, |_, _| {
-                asked = true;
-                true
-            }),
-            Picked::Object(9)
-        );
-        assert!(!asked);
-        assert_eq!(
-            update_cursor(Some(9), Picked::Object(7), |_, _| true),
-            Picked::Object(9)
-        );
-        assert_eq!(update_cursor(Some(9), Picked::Nothing, |_, _| true), Picked::Object(9));
-    }
-
-    /// 0x0070F2B7-0x0070F2C0: with no portrait, the object the pick took is the cursor object, and CanMoveTo is not asked.
-    #[test]
-    fn update_cursor_0x0070f270_takes_the_picks_object() {
-        let mut asked = false;
-        assert_eq!(
-            update_cursor(None, Picked::Object(7), |_, _| {
-                asked = true;
-                false
-            }),
-            Picked::Object(7)
-        );
-        assert!(!asked);
+    fn update_cursor_0x0070f270_answers_the_portrait_the_object_or_the_judged_ground() {
+        let at = [1.0, 2.0, 3.0];
+        let ground = |walkable| Picked::Ground { walkable, at };
+        for (portrait, picked, can_move, want, asked) in [
+            (None, Picked::Nothing, true, Picked::Nothing, false),
+            (Some(9), ground(true), true, Picked::Object(9), false),
+            (Some(9), Picked::Object(7), true, Picked::Object(9), false),
+            (Some(9), Picked::Nothing, true, Picked::Object(9), false),
+            (None, Picked::Object(7), false, Picked::Object(7), false),
+            (None, ground(true), false, ground(false), true),
+            (None, ground(true), true, ground(true), true),
+        ] {
+            let mut seen = None;
+            let got = update_cursor(portrait, picked, |p, byte| {
+                seen = Some((p, byte));
+                can_move
+            });
+            assert_eq!(got, want, "{portrait:?} {picked:?}");
+            assert_eq!(seen.is_some(), asked, "{portrait:?} {picked:?}");
+            if let Some(seen) = seen {
+                assert_eq!(seen, (at, true));
+            }
+        }
+        assert_eq!(update_cursor(None, ground(false), |_, byte| byte), ground(false));
     }
 
     /// 0x0070F2C0: the attribute's value is stored as the cursor object without being looked up: the rule is given no
-    /// world to ask, and any id the attribute holds that is neither 0 nor -1 comes out as it went in.
+    /// world to ask, and any id the attribute holds that is neither 0 nor -1 comes out as it went in. 0x0070F2A9,
+    /// 0x0070F2AE: an attribute at 0 or -1 is no portrait's creature, and the pick's record decides.
     #[test]
     fn update_cursor_0x0070f270_stores_the_attributes_id_unexamined() {
         let id = 0x7FFF_FFF0;
@@ -380,11 +363,6 @@ mod tests {
             update_cursor(portrait, Picked::Nothing, |_, _| false),
             Picked::Object(id)
         );
-    }
-
-    /// 0x0070F2A9, 0x0070F2AE: an attribute at 0 or -1 is no portrait's creature, and the pick's record decides.
-    #[test]
-    fn update_cursor_0x0070f270_an_attribute_of_0_or_minus_1_leaves_the_pick() {
         for value in [0, -1] {
             let portrait = crate::gui::system::targeted_player(value);
             assert_eq!(
@@ -409,28 +387,6 @@ mod tests {
         assert_eq!(picked, Picked::Object(7));
         assert_eq!(update_cursor(Some(9), picked, |_, _| false), Picked::Object(9));
         assert_eq!(last, Some(7));
-    }
-
-    /// 0x0070F2C8-0x0070F2DB: the pick's ground is kept at its point, its walkable byte CanMoveTo's answer, which is given the
-    /// point and the record's own byte: a walkable record CanMoveTo refuses is not walkable.
-    #[test]
-    fn update_cursor_0x0070f270_judges_the_ground_by_can_move_to() {
-        let at = [1.0, 2.0, 3.0];
-        let mut seen = None;
-        let judged = update_cursor(None, Picked::Ground { walkable: true, at }, |p, byte| {
-            seen = Some((p, byte));
-            false
-        });
-        assert_eq!(judged, Picked::Ground { walkable: false, at });
-        assert_eq!(seen, Some((at, true)));
-        assert_eq!(
-            update_cursor(None, Picked::Ground { walkable: false, at }, |_, byte| byte),
-            Picked::Ground { walkable: false, at }
-        );
-        assert_eq!(
-            update_cursor(None, Picked::Ground { walkable: true, at }, |_, _| true),
-            Picked::Ground { walkable: true, at }
-        );
     }
 
     /// Fixture ids: an object whose slot 0x194 answers true, one whose answers false, one passed over, a second taken
