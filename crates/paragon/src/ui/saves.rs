@@ -917,6 +917,16 @@ pub(crate) fn save_load_close(cx: &mut crate::ui::gui::dispatch::Cx) {
     cx.tree.0.lock().unwrap().saves.gui_save_load_close();
 }
 
+/// The inventory's show (`GUIInventory::OnShow` 0x00731280): its backpack view made anew, so unfiltered (core's
+/// `Tree::show_panel`); the views' entries are the tree's refresh.
+pub(crate) fn inventory_show(cx: &mut crate::ui::gui::dispatch::Cx) {
+    cx.tree
+        .0
+        .lock()
+        .unwrap()
+        .show_panel(cx.world, paragon_core::gui::full_screen::Screen::Inventory);
+}
+
 /// The inventory's close (GUIInventory::Close 0x007317B9-0x0073189E; #351's gui-28, reconciled): each active member whose
 /// main hand is empty and whose off hand holds anything but a shield gets it moved to the main hand. The loot panel is
 /// the same scene, so its close does it too. Then [`inventory_let_go`].

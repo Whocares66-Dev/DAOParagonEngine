@@ -146,8 +146,9 @@ fn crafting_shows_the_last_skill_and_a_shown_screen_only_changes_its_tab() {
     assert_eq!(t.crafting.skill, 7);
 }
 
-/// The scenes' shows: the store's views are made anew, with the constructor's filter, all items (`GUIStore::OnShow`
-/// 0x007296B0); the Chanter's board shows the journal's, as ShowChantersGUI built it (0x00662F40), and is let go with its
+/// The scenes' shows: the store's views and the inventory's backpack view are made anew, with the constructor's filter,
+/// all items (`GUIStore::OnShow` 0x007296B0, `GUIInventory::OnShow` 0x00731280, 0x007FAEB0), whichever screen chose the
+/// tab last; the Chanter's board shows the journal's, as ShowChantersGUI built it (0x00662F40), and is let go with its
 /// scene.
 #[test]
 fn a_panels_show_reads_what_its_command_made() {
@@ -157,6 +158,13 @@ fn a_panels_show_reads_what_its_command_made() {
     t.category = 2;
     t.show_panel(&w, Screen::Store);
     assert_eq!(t.category, crate::gui::panels::item_list::ALL_ITEMS_KEY);
+    t.category = 3;
+    t.show_panel(&w, Screen::Inventory);
+    assert_eq!(
+        t.category,
+        crate::gui::panels::item_list::ALL_ITEMS_KEY,
+        "the inventory's"
+    );
     call(&mut w, hero, SHOW_CHANTERS_GUI, &[I(3)]);
     assert_eq!(deliver(&mut t, &mut w), [Screen::Chanters]);
     t.show_panel(&w, Screen::Chanters);

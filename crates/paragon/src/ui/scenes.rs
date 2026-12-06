@@ -13,7 +13,8 @@
 //!   - Options: the show copies the live options into the backup and every close puts the backup back (`GUIOptions::OnShow`
 //!     0x0072EBE0, `Close` 0x0072EC00).
 //!   - The save and load screen: the close sets `SaveLoadProxy::SetMode(0)` (0x0072DFB0).
-//!   - The inventory: the close moves a lone off-hand item to the main hand (0x00731855-0x00731881).
+//!   - The inventory: the show makes its backpack view anew, unfiltered (0x00731280); the close moves a lone off-hand item to
+//!     the main hand (0x00731855-0x00731881).
 //!   - The journal: the close empties its notices and keeps the selection (0x00707CB0).
 //!   - The store: the show makes its views anew (0x007296B0); the close is `CloseStoreMessage` (0x00729820, 0x007EC8B0).
 //!   - The chanter's board: the show reads the journal's board, the close lets it go.
@@ -29,7 +30,7 @@
 //!
 //! The scenes the list above leaves out, each settled from the exe's own hook (dev/exe_ledger.csv has each row):
 //! - Done by the screen's own system when it shows: Skills and
-//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's show (0x00731280), the record's paperdoll at its show
+//!   SpellsTalents' show (0x0072FBB0, 0x0072FF10: ui/abilities.rs), the inventory's lists and paperdoll (0x00731280), the record's paperdoll at its show
 //!   and its close (0x0073C1D0, 0x0073BF30: ui/paperdoll.rs), Death's close, which empties the hint (0x0072E250: core's screens.rs, called by ui/death.rs), Bookback's show and
 //!   close (0x007169D0, 0x00717090: ui/gui.rs and core's views.rs).
 //! - Replaced or not needed (dev/ledger_notes.csv): StartMenu's close (0x0072E6C0, the movie's lifetime is the Ruffle host's), CharGen's show and close (0x007354D0, 0x007355D0:
@@ -53,6 +54,7 @@ pub(crate) fn on_show(screen: Screen) -> Option<Hook> {
         Screen::Options => Some(crate::ui::options_menu::show),
         Screen::PartyPicker => Some(crate::ui::party::scene::on_show),
         Screen::CharacterRecord => Some(crate::ui::gui::screen_messages::character_record_show),
+        Screen::Inventory => Some(crate::ui::saves::inventory_show),
         Screen::Store => Some(crate::ui::store::on_show),
         Screen::Chanters => Some(crate::ui::chanters::on_show),
         Screen::Crafting => Some(crate::ui::crafting::on_show),

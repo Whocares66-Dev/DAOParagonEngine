@@ -88,13 +88,13 @@ impl Tree {
         self.handle_message_set_full_screen_gui_message(Screen::Crafting.name(), world_map_status, mode)
     }
 
-    /// What a panel's scene does as it is shown, for the panels whose data the tree holds: the store's two views made
-    /// anew (`GUIStore::OnShow` 0x007296B0: each a new `FilteredGroupedItemView`, whose filter is the constructor's, all
-    /// items), the board read from the journal (`Journal.ChanterBoard`, which ShowChantersGUI built). Crafting's recipes
+    /// What a panel's scene does as it is shown, for the panels whose data the tree holds: the store's two views and the
+    /// inventory's backpack view made anew (`GUIStore::OnShow` 0x007296B0, `GUIInventory::OnShow` 0x00731280: each a new
+    /// `FilteredGroupedItemView`, whose filter is the constructor's, all items, 0x007FAEB0), the board read from the journal (`Journal.ChanterBoard`, which ShowChantersGUI built). Crafting's recipes
     /// need the install's templates: the host makes them ([`super::crafting::gui_crafting_on_show`]).
     pub fn show_panel(&mut self, world: &World, screen: Screen) {
         match screen {
-            Screen::Store => self.category = super::item_list::ALL_ITEMS_KEY,
+            Screen::Store | Screen::Inventory => self.category = super::item_list::ALL_ITEMS_KEY,
             Screen::Chanters => self.chanters.clone_from(world.chanter_board()),
             _ => {}
         }
