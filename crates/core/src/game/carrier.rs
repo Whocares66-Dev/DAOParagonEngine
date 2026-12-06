@@ -265,9 +265,18 @@ mod tests {
     use super::*;
     use crate::world::state::object::ObjectType;
 
-    fn creature(world: &mut World) -> u32 {
+    /// A world of one creature in an area, its movement disabled (`GetEffectsFlags` bit 2, tested at 0x007A52FA) or not.
+    fn at_rest(disabled: bool) -> (World, u32) {
+        let mut world = World::default();
         let area = world.add(ObjectType::Area, "a", "a", world.module(), Vec3::ZERO);
-        world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO)
+        let c = world.add(ObjectType::Creature, "c", "", area, Vec3::ZERO);
+        if disabled {
+            world.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
+                flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
+                ..crate::game::effects::EffectData::default()
+            });
+        }
+        (world, c)
     }
 
     /// 0x007A51F0: a way of no length (its three components' squares under 1e-6, 0x007A522A) is done with nothing asked
@@ -275,8 +284,7 @@ mod tests {
     /// (`Vector3::Normalized` 0x00451A30 of its level part, 0x007A524D).
     #[test]
     fn turn_toward_0x007a51f0_measures_the_ways_length_in_three_dimensions() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut host = Recorded::default();
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut turning = true;
@@ -297,8 +305,7 @@ mod tests {
     /// more and then lets the goal go (0x007A53FC). The world's object faces as the body does after each run.
     #[test]
     fn turn_toward_0x007a51f0_steps_the_controller_until_a_run_finds_it_within_a_degree() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
@@ -317,20 +324,11 @@ mod tests {
         assert_eq!(host.asked, ["turn_toward", "turn_toward", "turn_done"]);
     }
 
-    /// A creature whose effects disable its movement (`GetEffectsFlags` bit 2, tested at 0x007A52FA).
-    fn disabled(world: &mut World, c: u32) {
-        world.effects_mut(c).unwrap().push(crate::game::effects::EffectData {
-            flags: crate::game::combat::attack::turn_toward::FLAG_TURN_DISABLED,
-            ..crate::game::effects::EffectData::default()
-        });
-    }
-
     /// 0x007A5230..0x007A529C: the angle is the level part of the way's bearing (`Normalized` of (x, y, 0)) less the
     /// orientation's, wrapped: a way with a z along the facing is done; a way straight up is (1, 0, 0)'s bearing.
     #[test]
     fn turn_toward_0x007a51f0_measures_the_angle_on_the_ground() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
@@ -353,8 +351,7 @@ mod tests {
     /// nothing asked; one over it sets flag 0 and turns.
     #[test]
     fn turn_toward_0x007a51f0_first_run_is_done_within_a_degree_and_turns_over_it() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
@@ -374,9 +371,7 @@ mod tests {
     /// nothing asked of the controller.
     #[test]
     fn turn_toward_0x007a51f0_fails_disabled_over_a_degree_on_every_run() {
-        let mut world = World::default();
-        let c = creature(&mut world);
-        disabled(&mut world, c);
+        let (mut world, c) = at_rest(true);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         for mut turning in [false, true] {
@@ -392,8 +387,7 @@ mod tests {
     /// 0x007A5336..0x007A53E2: over a degree and free, each run gives the controller the way and steps it, and answers 0.
     #[test]
     fn turn_toward_0x007a51f0_steps_the_controller_on_each_turning_run() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
@@ -409,8 +403,7 @@ mod tests {
     /// 0x007A53E7..0x007A5403: a later run within a degree steps the controller once more, then lets its goal go, and answers 1.
     #[test]
     fn turn_toward_0x007a51f0_later_run_within_a_degree_steps_then_lets_go() {
-        let mut world = World::default();
-        let c = creature(&mut world);
+        let (mut world, c) = at_rest(false);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
@@ -425,9 +418,7 @@ mod tests {
     /// still steps, lets go and answers 1.
     #[test]
     fn turn_toward_0x007a51f0_within_a_degree_skips_the_disabled_test() {
-        let mut world = World::default();
-        let c = creature(&mut world);
-        disabled(&mut world, c);
+        let (mut world, c) = at_rest(true);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = true;
@@ -444,9 +435,7 @@ mod tests {
     /// creature whose movement is disabled too, with nothing asked of the controller and flag 0 left clear.
     #[test]
     fn turn_toward_0x007a51f0_a_way_of_no_length_is_done_before_the_effects() {
-        let mut world = World::default();
-        let c = creature(&mut world);
-        disabled(&mut world, c);
+        let (mut world, c) = at_rest(true);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded::default();
         let mut turning = false;
@@ -463,9 +452,7 @@ mod tests {
     /// 0x007A53F8 answers 0.
     #[test]
     fn turn_toward_0x007a51f0_an_angle_not_a_number_turns_on_without_asking_the_effects() {
-        let mut world = World::default();
-        let c = creature(&mut world);
-        disabled(&mut world, c);
+        let (mut world, c) = at_rest(true);
         let mut f = crate::scripting::delivery::functions(&mut world);
         let mut host = Recorded {
             orientation: Some(Vec3::new(f32::NAN, f32::NAN, 0.0)),
