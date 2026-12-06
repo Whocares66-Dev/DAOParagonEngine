@@ -580,80 +580,6 @@ mod tests {
         assert_eq!(line_of("179932_f.wav"), "179932_f");
     }
 
-    /// A face is held at its animation's end and a fade weighs 0 until it has begun, 1 - 0.5 d after, 0 from 2 s on (0x00851005 to
-    /// 0x0085102A).
-    #[test]
-    fn a_face_holds_its_last_pose_then_eases_to_rest() {
-        assert_eq!(face_time(1.5, 4.0), 1.5);
-        assert_eq!(face_time(-0.25, 4.0), -0.25, "the lead's time is before the animation");
-        assert_eq!(face_time(7.0, 4.0), 4.0);
-        assert_eq!(fade_weight(10.0, 10.0), 0.0, "d = 0: the weight is 0 (0x0085101B)");
-        assert_eq!(fade_weight(9.0, 10.0), 0.0, "a fade not begun");
-        assert_eq!(fade_weight(11.0, 10.0), 0.5);
-        assert_eq!(fade_weight(12.0, 10.0), 0.0, "d = 2.0 and over: 0 (0x0085102A)");
-        assert_eq!(fade_weight(13.0, 10.0), 0.0);
-    }
-
-    /// 0x00A0BAF0: the first tick takes the clock and the lead, so the local time begins at the animation's negative start and the
-    /// tick that first reaches 0 says not begun, once (0x00A0BDD2); the animation's end finishes it (0x00A0BD73).
-    #[test]
-    fn a_tick_starts_before_zero_by_the_lead_and_says_not_begun_once() {
-        let mut face = Instance::play(-0.25, 2.0);
-        assert!(face.is_playing());
-        assert_eq!(face.tick(10.0, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.25, "the lead is |start| (0x00A0BC97)");
-        assert_eq!(face.tick(10.125, -1.0), Tick::Running);
-        assert_eq!(face.local_time(), -0.125);
-        assert_eq!(face.tick(10.25, -1.0), Tick::NotStarted);
-        assert_eq!(face.local_time(), 0.0);
-        assert_eq!(face.tick(10.5, -1.0), Tick::Running, "told once");
-        assert_eq!(face.tick(12.25, -1.0), Tick::Finished, "local time 2.0 is the end");
-        assert!(!face.is_playing());
-        assert_eq!(face.tick(12.5, -1.0), Tick::Finished);
-    }
-
-    /// With no negative start the first tick is at local time 0 and says not begun at once; the lead is 0 (0x00A0BC91).
-    #[test]
-    fn an_animation_starting_at_zero_begins_on_the_first_tick() {
-        let mut face = Instance::play(0.0, 2.0);
-        assert_eq!(face.tick(5.0, -1.0), Tick::NotStarted);
-        assert_eq!(face.local_time(), 0.0);
-        let mut later = Instance::play(0.4, 2.0);
-        assert_eq!(later.tick(5.0, -1.0), Tick::NotStarted);
-    }
-
-    /// The sound's position, when it is 0 or more, is the local time and the clock is rebased to it (0x00A0BCC8); a later tick
-    /// without one (-1) goes on from that rebased clock.
-    #[test]
-    fn the_sounds_position_is_the_local_time_and_rebases_the_clock() {
-        let mut face = Instance::play(-0.25, 10.0);
-        assert_eq!(face.tick(1.0, -1.0), Tick::Running);
-        assert_eq!(face.tick(1.5, 0.75), Tick::NotStarted);
-        assert_eq!(face.local_time(), 0.75);
-        assert_eq!(face.tick(2.0, -1.0), Tick::Running);
-        assert!((face.local_time() - 1.25).abs() < 1e-6, "{}", face.local_time());
-        // A voice position of 0 counts (0x00A0BCC8: >= 0).
-        let mut zero = Instance::play(0.0, 1.0);
-        assert_eq!(zero.tick(3.0, 0.0), Tick::NotStarted);
-        assert_eq!(zero.local_time(), 0.0);
-    }
-
-    /// The face drives its voice's start, and a finished looping face restarts while a non-looping one holds (0x00850FB0).
-    #[test]
-    fn the_face_starts_the_voice_and_a_looping_face_restarts() {
-        assert!(step(Tick::NotStarted, true, false, true).voice_start);
-        assert!(!step(Tick::NotStarted, true, false, false).voice_start);
-        assert!(!step(Tick::Running, true, false, true).voice_start);
-        assert!(
-            !step(Tick::NotStarted, false, false, true).voice_start,
-            "a state read as 2 before the tick (0x00851184)"
-        );
-        assert!(step(Tick::Finished, true, true, true).restart);
-        assert!(!step(Tick::Finished, true, false, true).restart);
-        assert_eq!(clock_position(Some(1.0), false), Some(1.0));
-        assert_eq!(clock_position(Some(1.0), true), None);
-    }
-
     /// The three passes (0x0054BCC0): Neck's descendants at 0, the headBase met under it and below at 1, the mouthBase met
     /// under that and below at 2; a bone outside Neck is not bound; a face at level 1 moves only headBase's subtree's
     /// (BindBone 0x0084EA30, ApplyPose 0x0084F550).
@@ -1204,9 +1130,11 @@ mod tests {
         );
         assert_eq!(face.tick(12.25, -1.0), Tick::Finished);
         assert!(!face.is_playing());
+        assert_eq!(face.tick(12.5, -1.0), Tick::Finished);
     }
 
-    /// FxActorInstance::Tick 0x00A0BAF0: the sound's position, once it is 0 or more, is the local time (0x00A0BCC8).
+    /// FxActorInstance::Tick 0x00A0BAF0: the sound's position, once it is 0 or more, 0 counting, is the local time and the
+    /// clock is rebased to it (0x00A0BCC8); a later tick without one (-1) goes on from that rebased clock.
     #[test]
     fn fx_actor_instance_tick_0x00a0baf0_follows_the_sounds_position() {
         let mut face = Instance::play(-0.25, 10.0);
@@ -1215,6 +1143,9 @@ mod tests {
         assert_eq!(face.local_time(), 0.75);
         assert_eq!(face.tick(2.0, -1.0), Tick::Running);
         assert!((face.local_time() - 1.25).abs() < 1e-6);
+        let mut zero = Instance::play(0.0, 1.0);
+        assert_eq!(zero.tick(3.0, 0.0), Tick::NotStarted);
+        assert_eq!(zero.local_time(), 0.0);
     }
 
     /// FxActorInstance::Tick 0x00A0BAF0: with no negative start there is no lead (0x00A0BC91) and the first tick begins the voice.
@@ -1240,6 +1171,7 @@ mod tests {
     /// (0x00851005 to 0x0085102A); with no fade begun (-1.0) the weight is 0, and a stopped face with none puts nothing on.
     #[test]
     fn facial_animation_player_update_0x00850fb0_fades_over_two_seconds() {
+        assert_eq!(fade_weight(9.0, 10.0), 0.0, "a fade not begun");
         assert_eq!(fade_weight(10.0, 10.0), 0.0);
         assert_eq!(fade_weight(11.0, 10.0), 0.5);
         assert_eq!(fade_weight(12.0, 10.0), 0.0);
