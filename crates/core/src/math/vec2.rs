@@ -188,14 +188,51 @@ mod tests {
         assert_eq!(Vec3::new(1.0, 2.0, 3.0).xy(), Vec2::new(1.0, 2.0));
     }
 
-    /// 0x004EB340: circles meet when the distance is at most the radii's sum, touching included, and a NaN never meets.
+    /// `Geometry::WithinRadius2D` 0x004EB340. Circles closer than their radii's sum meet (C0 alone: the `JP` at
+    /// 0x004EB392 is not taken), and touching counts (C3 alone at `TEST AH, 0x41`, 0x004EB38F); further apart they do
+    /// not. The difference of the centres is rounded to a float (`SUBPS`, 0x004EB355) before it is squared: 1e8 less -3.5
+    /// is 1e8, so radii 1e8 and 2 meet although the exact distance is beyond their sum. An unordered compare takes the `JP`
+    /// to 0: a NaN anywhere does not meet. The radii's sum is squared (0x004EB389), so radii -1 and -1 reach 2. Each
+    /// difference is squared (0x004EB36D, 0x004EB371) and the radii added (0x004EB368): swapping the circles changes
+    /// nothing, and only the radii's sum counts, not how it is split.
     #[test]
     fn circles_meet_at_or_inside_the_sum_of_their_radii() {
-        let (a, b) = (Vec2::ZERO, Vec2::new(3.0, 4.0));
-        assert!(a.within_radius(2.0, b, 3.0), "touching");
-        assert!(a.within_radius(4.0, b, 3.0));
-        assert!(!a.within_radius(2.0, b, 2.5));
-        assert_eq!(a.within_radius(2.0, b, 3.0), b.within_radius(3.0, a, 2.0));
-        assert!(!Vec2::new(f32::NAN, 0.0).within_radius(1.0e9, b, 1.0e9));
+        let v = Vec2::new;
+        let nan = f32::NAN;
+        let rows: [(&str, Vec2, f32, Vec2, f32, bool); 16] = [
+            ("closer", Vec2::ZERO, 1.0, v(3.0, 0.0), 2.5, true),
+            ("closer, off the axes", v(1.0, -2.0), 0.5, v(1.5, -1.0), 1.0, true),
+            ("inside", Vec2::ZERO, 4.0, v(3.0, 4.0), 3.0, true),
+            ("touching", Vec2::ZERO, 0.5, v(3.0, 0.0), 2.5, true),
+            ("touching, 5 apart", v(1.0, 1.0), 2.0, v(4.0, 5.0), 3.0, true),
+            ("one point, no radii", v(2.0, -3.0), 0.0, v(2.0, -3.0), 0.0, true),
+            ("further apart", Vec2::ZERO, 0.4, v(3.0, 0.0), 2.5, false),
+            ("further apart, off the axes", v(1.0, 1.0), 2.0, v(4.0, 5.0), 2.9, false),
+            ("the difference a float's", v(1e8, 0.0), 1e8, v(-3.5, 0.0), 2.0, true),
+            ("a NaN centre", v(nan, 0.0), 1.0, Vec2::ZERO, 1.0, false),
+            ("a NaN in b's centre", Vec2::ZERO, 1.0, v(0.0, nan), 1.0, false),
+            ("a NaN radius", Vec2::ZERO, nan, Vec2::ZERO, 1.0, false),
+            ("a NaN radius for b", Vec2::ZERO, 1.0, Vec2::ZERO, nan, false),
+            (
+                "a NaN with radii past it",
+                v(nan, 0.0),
+                1.0e9,
+                v(3.0, 4.0),
+                1.0e9,
+                false,
+            ),
+            ("negative radii reach 2", Vec2::ZERO, -1.0, v(2.0, 0.0), -1.0, true),
+            ("negative radii, not 2.5", Vec2::ZERO, -1.0, v(2.5, 0.0), -1.0, false),
+        ];
+        for (case, a, ra, b, rb, meet) in rows {
+            assert_eq!(a.within_radius(ra, b, rb), meet, "{case}");
+            assert_eq!(b.within_radius(rb, a, ra), meet, "{case}, swapped");
+        }
+        for (ra, rb) in [(1.0, 4.0), (2.5, 2.5), (5.0, 0.0), (0.0, 5.0)] {
+            assert!(Vec2::ZERO.within_radius(ra, v(3.0, 4.0), rb), "{ra} + {rb}");
+            assert!(!Vec2::ZERO.within_radius(ra, v(3.0, 4.5), rb), "{ra} + {rb}");
+        }
+        let (a, b) = (v(1.25, -7.5), v(-4.0, 12.125));
+        assert!(!a.within_radius(3.0, b, 17.0) && a.within_radius(3.0, b, 18.0));
     }
 }

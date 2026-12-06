@@ -108,6 +108,15 @@ mod tests {
         assert_eq!(wrap_degrees(-1.0e-6, 0.0, 360.0).to_bits(), 360.0f32.to_bits());
     }
 
+    /// `Quaternion::FromYawPitchRoll` 0x004EE200: 90 degrees is 90 times the double at 0x00AF14C0 (0.01745328) radians,
+    /// rounded to a float, not pi / 2.
+    #[test]
+    fn degrees_turn_to_radians_by_the_exes_factor() {
+        assert_eq!(degrees_to_radians(90.0), (90.0_f64 * RADIANS_PER_DEGREE) as f32);
+        assert_ne!(degrees_to_radians(90.0), 90.0_f32.to_radians());
+        assert_eq!(degrees_to_radians(0.0), 0.0);
+    }
+
     /// An unordered compare skips the add loop (JNZ at 0x004EDD8B) and returns before the subtract loop (JNP at 0x004EDDBB).
     #[test]
     fn wrap_0x004edd70_answers_nan_as_nan() {
