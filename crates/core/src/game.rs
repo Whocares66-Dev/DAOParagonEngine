@@ -121,90 +121,15 @@
 //!
 //! # How a test gets a `Game`
 //!
-//! In one place, `crate::test_support`:
+//! As the app does, from the runner: `crate::scripting::delivery::functions(&mut w)`, its tables and scripts set to
+//! what the test gives (`f.game.tables = Some(&rows)`, `f.game.scripts = Some(&mut scripts)`) while they are options
+//! (conditions 2 and 5). `test_support::call` and `call_counted` build theirs inside, and a `Trace::run` step is a
+//! closure over `&mut World` that calls one of them. A test keeps its own `w` and reads it after the call.
 //!
-//! ```ignore
-//! /// The tables of a test that needs no row: every cell absent, every other answer the trait's own.
-//! pub(crate) const NO_TABLES: &Tables = &Tables::NONE;
-//! /// A game over a test's world, with no tables and no scripts: a script raised finds none and runs nothing.
-//! pub(crate) fn game(world: &mut World) -> Game<'_>;
-//! /// A game over a test's world with the tables and scripts the test gives.
-//! pub(crate) fn game_with<'g>(world: &'g mut World, tables: &'g dyn Data, scripts: &'g mut dyn Scripts) -> Game<'g>;
-//! ```
-//!
-//! `game` hands the `Game` a `NoScripts` (a type with no fields, so `Box::leak` of it allocates nothing) and
-//! `NO_TABLES`. An area's own set-up helpers (effects' `cmd`, `update`, `requested`) build theirs with `game_with`, and
-//! nowhere else does a test name `Game::new`. `game_with` comes with each area's join or wide pass; until then the
-//! foundation's line-for-line rewrite (part B) builds a test's `Game` with `game` and sets its fields, which stay
-//! settable from tests while the old tests live (`g.tables = &x`, `g.scripts = &mut s`, `g.printed`).
-//!
-//! `test_support::call(&mut w, caller, command, &args)`, `call_counted`, `world()`, `creature(..)` and `Trace::run`
-//! keep their signatures: `call` builds its `Game` inside, and a trace's step is a closure over `&mut World` that calls
-//! a helper. Under the overseer's rule of 2026-11-17, the wide pass rewrites by script how a test reaches a rule, and
-//! nothing else: no sentence, case row or assert line changes, and the overseer compares the tokens with the call forms
-//! normalised. The three shapes, from effects' requirement files as they are on `spec-effects` (the join that runs
-//! before the pilot gives effects one helper vocabulary; the shapes stay these three):
-//!
-//! *A script command, through the helper.* The helper's tables parameter loses its option; `None` becomes `NO_TABLES`
-//! and `Some(&x)` becomes `&x`, at each of the 264 call sites.
-//!
-//! ```ignore
-//! // before (contract_tests/life.rs:523)
-//! let log = apply_kind(&mut w, None, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-//! // after
-//! let log = apply_kind(&mut w, NO_TABLES, c, TYPE_DAMAGE, DURATION_PERMANENT, 0.0);
-//!
-//! // before, inside the helper (contract_tests.rs, `cmd_with`)
-//! let mut f = Functions::new(w);
-//! f.scripts = Some(scripts);
-//! f.data = data;
-//! machine.run(&script, &mut f).unwrap();
-//! (machine.stack().to_vec(), std::mem::take(&mut f.log))
-//! // after
-//! let mut game = game_with(w, tables, scripts);
-//! machine.run(&script, &mut Functions::new(&mut game)).unwrap();
-//! (machine.stack().to_vec(), game.take_printed())
-//! ```
-//!
-//! *A rule called directly.* The method call becomes the path call with the test's game; a test that set the tables or
-//! scripts on `f` names them in `game_with`.
-//!
-//! ```ignore
-//! // before (contract_tests/animation.rs:2059)
-//! Functions::new(&mut w).hold_effect(victim, half(5, TYPE_GRABBED, ogre, GRAB, victim));
-//! // after
-//! life::hold_effect(&mut game(&mut w), victim, half(5, TYPE_GRABBED, ogre, GRAB, victim));
-//!
-//! // before (contract_tests/animation.rs:536)
-//! let mut f = Functions::new(&mut w);
-//! f.data = Some(&clips);
-//! crate::game::effects::suspend::apply_all_effects(&mut f, c, Notify::Quiet);
-//! // after
-//! crate::game::effects::suspend::apply_all_effects(&mut game_with(&mut w, &clips, &mut NoScripts), c, Notify::Quiet);
-//! ```
-//!
-//! *An update.* The helper is the one that changes; its call sites change only as the first shape's do.
-//!
-//! ```ignore
-//! // before (contract_tests.rs, `update`; called as `update(&mut w, None, c)` at life.rs:1645)
-//! let mut scripts = table();
-//! let mut f = Functions::new(w);
-//! f.scripts = Some(&mut scripts);
-//! f.data = data;
-//! super::age::age_effects(&mut f, holder);
-//! std::mem::take(&mut f.log)
-//! // after (called as `update(&mut w, NO_TABLES, c)`)
-//! let mut scripts = table();
-//! let mut game = game_with(w, tables, &mut scripts);
-//! super::age::age_effects(&mut game, holder);
-//! game.take_printed()
-//! ```
-//!
-//! **What replaces `None`.** `NO_TABLES`, a table with no cell. To a rule it is an install whose tables lack the row,
+//! **What replaces `None`.** [`NoTables`], a table with no cell. To a rule it is an install whose tables lack the row,
 //! which the game can be in (a modded or missing row); `None` was a state the game cannot be in. A test whose answer
-//! changes under `NO_TABLES` was pinning the rule's no-tables branch. It is listed with what was done: the rows it
-//! needs given, or the test retired with the verdict that the game cannot be in that state. One example on
-//! `spec-effects` already says so in its message: animation.rs:2060, `"never too far: no tables"`.
+//! changes under it was pinning the rule's no-tables branch: the rows it needs are given, or the test is retired with
+//! the verdict that the game cannot be in that state.
 //!
 //! # The family's conditions, and the searches that check them
 //!
