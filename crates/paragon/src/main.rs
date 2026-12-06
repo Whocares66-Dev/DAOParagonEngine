@@ -169,46 +169,232 @@ impl Plugin for GpuDiagnostics {
 }
 
 fn main() -> AppExit {
-    // The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does Paragon, run with
-    // no level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME, PARAGON_GUI). With the
-    // start menu or character creation among the interface's movies and no level named, the stage they are played over:
-    // char_stage, the area the game's creation screen is behind (gui_stage.rs).
-    let shortcut = std::env::args().nth(1).is_some()
-        || std::env::var_os("PARAGON_LOAD").is_some()
-        || std::env::var_os("PARAGON_NEW_GAME").is_some();
-    let gui_named = std::env::var("PARAGON_GUI").ok();
-    let start_menu = cfg!(feature = "gui")
-        && match &gui_named {
-            Some(g) => g.split(',').any(|m| m.trim() == "startmenu2"),
-            None => !shortcut,
-        };
-    let front_end = start_menu
-        || gui_named
-            .as_deref()
-            .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
+    match build_app() {
+        Ok(mut app) => app.run(),
+        Err(e) => {
+            eprintln!("{e}");
+            AppExit::error()
+        }
+    }
+}
+
+/// The game's app: the start's files read (a save asked for, the install, the area, the materials, the talk tables,
+/// the script world), then the engine's plugins and the game's, the level's resources and the start's own, in that
+/// order. An error is what the start could not read.
+fn build_app() -> Result<App, String> {
+    let start = Start::from_env();
     // PARAGON_LOAD=<character>/<slot>: a saved game of the original, loaded at its area (issue #20).
     let loaded = match std::env::var("PARAGON_LOAD") {
-        Ok(name) => match save::savegame::open(&name) {
-            Ok(loaded) => Some(loaded),
-            Err(e) => {
-                eprintln!("PARAGON_LOAD: {e}");
-                return AppExit::error();
-            }
-        },
+        Ok(name) => Some(save::savegame::open(&name).map_err(|e| format!("PARAGON_LOAD: {e}"))?),
         Err(_) => None,
     };
     let level = loaded
         .as_ref()
         .map(|l| l.save.campaign.entry_area.clone())
         .or_else(|| std::env::args().nth(1))
-        .unwrap_or_else(|| if front_end { "char_stage" } else { "den000d" }.into());
+        .unwrap_or_else(|| if start.front_end { "char_stage" } else { "den000d" }.into());
     let game = std::env::var("PARAGON_GAME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| GOG_INSTALL.into());
-    // The archives' directories are kept between runs (core's install::Options::cache).
-    let cache = std::env::temp_dir().join("paragon-index");
     let began = std::time::Instant::now();
     let _ = PROCESS_START.set(began);
+    let mut options = ui::options::load();
+    let index = read_install(&game, &mut options)?;
+    let warm = warm_up(index.clone());
+    let (level, area) = read_area(&index, level, loaded.as_ref());
+    let materials = read_materials(&game)?;
+    let area_grade = area_grade(&index, area.as_ref());
+    // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
+    let talks = {
+        let _phase = daolib_sys::profile::phase("Talks::new");
+        conversation::dialogue::talks::Talks::new(index.clone())
+    };
+    let new_game = area.is_some() && !start.start_menu;
+    let script_world = script_world(&game, &index, &talks, loaded.as_ref(), new_game, &options);
+    if daolib_sys::profile::enabled() {
+        eprintln!(
+            "the app begun {:.2} s after the index began",
+            began.elapsed().as_secs_f32()
+        );
+    }
+    let mut app = App::new();
+    app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
+    // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
+    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already
+    // there.
+    app.insert_resource(frame::world_clock());
+    add_engine_plugins(&mut app);
+    add_game_plugins(&mut app, &game);
+    app.insert_resource(render::grade::AreaGradeSetting(area_grade))
+        .insert_resource(Install(index.clone()))
+        .insert_resource(input::ActionKeys::load(&index))
+        .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
+        .insert_resource(world::level::GameDir(game.clone()))
+        .insert_resource(MaterialDefinitions(Arc::new(materials)))
+        .insert_resource(LevelName(level))
+        .init_resource::<LevelBounds>()
+        .insert_resource(render::render_path::AreaLight {
+            ambient: world::level::lights::ambient_override(),
+        })
+        .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
+        .insert_resource(world::level::AreaToShow(area));
+    scripting::rules::rules_into(app.world_mut(), script_world);
+    // The game mode's state, in the mode the script world starts in.
+    app.add_plugins(modes::ModesPlugin)
+        .insert_resource(talks)
+        .insert_resource({
+            let _phase = daolib_sys::profile::phase("Voices::from_env");
+            audio::Voices::from_env(&game)
+        })
+        .add_systems(
+            Startup,
+            (
+                take_the_load,
+                world::level::layout::spawn_level,
+                world::level::area_contents::spawn_area,
+                spawn_camera,
+            )
+                .chain(),
+        );
+    insert_start(&mut app, loaded, start.start_menu);
+    #[cfg(feature = "gui")]
+    if let Some(movies) = start.gui_movies() {
+        app.add_plugins(ui::gui::GuiPlugin(movies));
+    }
+    app.add_systems(Update, load_report);
+    // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).
+    app.add_systems(
+        Last,
+        ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
+    );
+    if daolib_sys::profile::enabled() {
+        add_start_marks(&mut app);
+    }
+    app.add_systems(
+        Update,
+        screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
+    );
+    Ok(app)
+}
+
+/// How the game starts. The game starts at its start menu (GameModePregame shows StartMenu, DAOLib dev/GUI.md): so does
+/// Paragon, run with no level named and none of the developer's shortcuts (PARAGON_LOAD, PARAGON_NEW_GAME,
+/// PARAGON_GUI).
+struct Start {
+    /// PARAGON_GUI: the interface's movies named, where it is set.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    gui_named: Option<String>,
+    /// The game starts at its start menu.
+    start_menu: bool,
+    /// The start menu or character creation is among the interface's movies: with no level named, the stage they are
+    /// played over is char_stage, the area the game's creation screen is behind (gui_stage.rs).
+    front_end: bool,
+}
+
+impl Start {
+    fn from_env() -> Self {
+        let shortcut = std::env::args().nth(1).is_some()
+            || std::env::var_os("PARAGON_LOAD").is_some()
+            || std::env::var_os("PARAGON_NEW_GAME").is_some();
+        let gui_named = std::env::var("PARAGON_GUI").ok();
+        let start_menu = cfg!(feature = "gui")
+            && match &gui_named {
+                Some(g) => g.split(',').any(|m| m.trim() == "startmenu2"),
+                None => !shortcut,
+            };
+        let front_end = start_menu
+            || gui_named
+                .as_deref()
+                .is_some_and(|g| g.split(',').any(|m| m.trim() == "chargen"));
+        Self {
+            gui_named,
+            start_menu,
+            front_end,
+        }
+    }
+
+    /// The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
+    /// others, the start menu and creation before it when the game starts at the menu; none where PARAGON_GUI=off
+    /// leaves them out for Paragon's stand-ins.
+    #[cfg(feature = "gui")]
+    fn gui_movies(self) -> Option<Vec<String>> {
+        let movie = self.gui_named.unwrap_or_else(|| {
+            if self.start_menu {
+                "startmenu2,credits,chargen,hud"
+            } else {
+                "hud"
+            }
+            .to_owned()
+        });
+        if movie.trim() == "off" {
+            return None;
+        }
+        // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
+        let movies = movie
+            .split(',')
+            .flat_map(|m| match m.trim() {
+                "hud" => [
+                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers,
+                    // barks' lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
+                    "floatylayer",
+                    "quickbar",
+                    "portraits",
+                    "minimap",
+                    "navbar",
+                    "notifications",
+                    "conversation",
+                    "slideshow",
+                    "inventory",
+                    "characterrecord",
+                    "levelup",
+                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages)
+                    // and its front (0x3C, layer 4).
+                    "bookback",
+                    "bookfront",
+                    "tooltips",
+                    "load_town",
+                    "load_light",
+                    "mainmenu",
+                    "deathscreen",
+                    "saveload",
+                    "journal",
+                    "map",
+                    "worldmap",
+                    "optionsmenu",
+                    "store",
+                    "partypicker",
+                    "chanters",
+                    "tactics",
+                    "crafting",
+                    "itemupgrade",
+                    "fademap",
+                    // The cover the party picker's exit shows (scene 0x22, ui/party.rs).
+                    "load_fade",
+                    "abilities",
+                    "itemexamine",
+                    // The plot-action bar (the HUD scene ArmyControl, 0x1C; gui_army.rs, #282).
+                    "armycontrol",
+                    "popuplayer",
+                    // The Saving scene, layer 8 over the popups' 7 (GUI.md's scene table).
+                    "savescreen",
+                ]
+                .map(str::to_owned)
+                .to_vec(),
+                other => vec![other.to_owned()],
+            })
+            .collect();
+        Some(movies)
+    }
+}
+
+/// The install's index at `game`, read with what the player's options choose before any file is: the texture quality
+/// and the two languages, which are saved where they changed.
+fn read_install(
+    game: &std::path::Path,
+    options: &mut paragon_core::gui::panels::options::Options,
+) -> Result<Arc<Index>, String> {
+    // The archives' directories are kept between runs (core's install::Options::cache).
+    let cache = std::env::temp_dir().join("paragon-index");
     // The player's plain copies of the add-ins' archives core cannot read (DAOLib #211's archiveCopies):
     // PARAGON_ADDINS, else `%LOCALAPPDATA%\Paragonddins` where it exists. Laid out <uid>/<the archive's path,
     // full name>/<file>; made by the player outside Paragon, which only reads it.
@@ -227,87 +413,81 @@ fn main() -> AppExit {
     // picture: it chooses the textures folder (BuildTextureFolders 0x005FB800) and the mips dropped (SetTextureQuality
     // 0x00459060), given as read, unclamped (core's Options::texture_quality, EclipseGame::InitializeGraphics
     // 0x0040E4F0).
-    let mut options = ui::options::load();
     daolib_sys::set_texture_quality(options.texture_quality());
     // The two languages, the text's (Locale, the options' +0x118: the locale folders and the talk tables) and the
     // voice's (VOLanguage, +0x140: the voice folders), as `EclipseGame::SetUpFileAliases` (0x0040F000) settles them
     // against the install before any file is read, and saves them (with the subtitles it may turn on) where they
     // changed. The campaign stays "Single Player" (core's default) until a module says otherwise.
     let settled = daolib_sys::settled_languages(
-        &game,
+        game,
         options.locale(),
         options.vo_language(),
         &daolib_sys::setup_language(),
     );
     if options.settle_languages(&settled.locale, &settled.voice) {
-        ui::options::commit(&mut options);
+        ui::options::commit(options);
     }
     daolib_sys::set_language(&settled.locale);
     daolib_sys::set_voice(&settled.voice);
-    let index = match Index::build_with_copies(&game, documents.as_deref(), Some(&cache), addins.as_deref()) {
-        Ok(index) => Arc::new(index),
-        Err(e) => {
-            eprintln!("no install read at {}: {e}", game.display());
-            return AppExit::error();
-        }
-    };
+    Index::build_with_copies(game, documents.as_deref(), Some(&cache), addins.as_deref())
+        .map(Arc::new)
+        .map_err(|e| format!("no install read at {}: {e}", game.display()))
+}
 
-    // What the shim keeps once it is asked (the merged tables, the animation trees, the table files) is asked for
-    // beside the rest of the start, by drawing a creature of the core's that nothing is made of: the first creature of
-    // an area took the time otherwise (issue #93). The area waits for it (world::level::spawn_area).
-    let warm = {
-        let (index, game) = (index.clone(), game.clone());
-        std::thread::spawn(move || {
-            daolib_sys::profile::on_pool(|| {
-                let _phase = daolib_sys::profile::phase("warm-up");
-                let _ = creature::character::assemble(&index, "gen00fl_alistair");
-                let _ = index.anim_clip(1, 1, 1);
-                let _ = game;
-            })
+/// What the shim keeps once it is asked (the merged tables, the animation trees, the table files) is asked for beside
+/// the rest of the start, by drawing a creature of the core's that nothing is made of: the first creature of an area
+/// took the time otherwise (issue #93). The area waits for it (world::level::spawn_area).
+fn warm_up(index: Arc<Index>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        daolib_sys::profile::on_pool(|| {
+            let _phase = daolib_sys::profile::phase("warm-up");
+            let _ = creature::character::assemble(&index, "gen00fl_alistair");
+            let _ = index.anim_clip(1, 1, 1);
         })
-    };
-    // An area (`<name>.are`) is shown on its level, with what it places; any other name is a level.
-    let (level, area) = match world::area::Area::read(&index, &level) {
-        Ok(mut area) => {
-            // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
-            let detail = render::shadow::graphics_detail();
-            if let Some(saved) = loaded.as_ref().and_then(|l| l.save.area(&area.tag)) {
-                save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
-            } else {
-                area.select_creatures(detail);
-            }
-            info!(
-                "area {}: level {}, {} creatures, {} placeables, {} waypoints",
-                area.tag,
-                area.layout,
-                area.creatures.len(),
-                area.placeables.len(),
-                area.waypoints.len()
-            );
-            (area.layout.to_ascii_lowercase(), Some(area))
-        }
-        Err(_) => (level, None),
-    };
+    })
+}
 
-    let opened = Materials::open(&game);
-    let materials = match opened {
-        Ok(materials) => {
-            // The technique of each material is chosen by the graphics detail (SelectTechnique, DAOLib #298), clamped
-            // to 0 to 3 as the start-up's reader does (0x0040E4F0), as the shadow maps' size is (render/shadow.rs).
-            materials.set_detail(render::shadow::graphics_detail());
-            materials
-        }
-        Err(e) => {
-            eprintln!("no material definitions read at {}: {e}", game.display());
-            return AppExit::error();
-        }
+/// The level to show and its area: an area (`<name>.are`) is shown on its level, with what it places (a loaded game's
+/// as the save has it); any other name is a level, with no area.
+fn read_area(
+    index: &Index,
+    level: String,
+    loaded: Option<&save::savegame::LoadedGame>,
+) -> (String, Option<world::area::Area>) {
+    let Ok(mut area) = world::area::Area::read(index, &level) else {
+        return (level, None);
     };
+    // The creatures the graphics detail chooses (VideoOptions.GraphicsDetailLevel, ClientOptions +0x4F0; #438).
+    let detail = render::shadow::graphics_detail();
+    if let Some(saved) = loaded.and_then(|l| l.save.area(&area.tag)) {
+        save::savegame::area_overlay::overlay_area(&mut area, &saved, detail);
+    } else {
+        area.select_creatures(detail);
+    }
+    info!(
+        "area {}: level {}, {} creatures, {} placeables, {} waypoints",
+        area.tag,
+        area.layout,
+        area.creatures.len(),
+        area.placeables.len(),
+        area.waypoints.len()
+    );
+    (area.layout.to_ascii_lowercase(), Some(area))
+}
 
-    // The area's colour grade (the frame's last pass on the vanilla path): the area's own AREA_ID,
-    // or PARAGON_AREA_ID's for a level shown alone (lak303d, the mage origin's tower, is 54).
-    let area_grade = area
-        .as_ref()
-        .and_then(|a| a.area_id)
+/// The material definitions, each material's technique chosen by the graphics detail (SelectTechnique, DAOLib #298),
+/// clamped to 0 to 3 as the start-up's reader does (0x0040E4F0), as the shadow maps' size is (render/shadow.rs).
+fn read_materials(game: &std::path::Path) -> Result<Materials, String> {
+    let materials =
+        Materials::open(game).map_err(|e| format!("no material definitions read at {}: {e}", game.display()))?;
+    materials.set_detail(render::shadow::graphics_detail());
+    Ok(materials)
+}
+
+/// The area's colour grade (the frame's last pass on the vanilla path): the area's own AREA_ID, or PARAGON_AREA_ID's
+/// for a level shown alone (lak303d, the mage origin's tower, is 54).
+fn area_grade(index: &Index, area: Option<&world::area::Area>) -> Option<render::grade::AreaGrade> {
+    area.and_then(|a| a.area_id)
         .or_else(|| {
             std::env::var("PARAGON_AREA_ID")
                 .ok()
@@ -315,53 +495,53 @@ fn main() -> AppExit {
         })
         .and_then(|id| {
             let _phase = daolib_sys::profile::phase("render::grade::of_area");
-            render::grade::of_area(&index, id)
+            render::grade::of_area(index, id)
                 .map_err(|e| eprintln!("area {id}: no grade: {e}"))
                 .ok()
-        });
+        })
+}
 
-    // The talk tables before the world: a load reads the journal's texts (save::savegame::world_from_save).
-    let talks = {
-        let _phase = daolib_sys::profile::phase("Talks::new");
-        conversation::dialogue::talks::Talks::new(index.clone())
-    };
-    let mut script_world = match &loaded {
+/// The script world the game starts with: a loaded game's, its load asked for, or the campaign's, a new game's module
+/// load asked for where `new_game`; its `Random` seeded and the movie mode's no-movies byte set.
+fn script_world(
+    game: &std::path::Path,
+    index: &Index,
+    talks: &conversation::dialogue::talks::Talks,
+    loaded: Option<&save::savegame::LoadedGame>,
+    new_game: bool,
+    options: &paragon_core::gui::panels::options::Options,
+) -> paragon_core::world::World {
+    let mut world = match loaded {
         Some(l) => {
             // The saved game's load asked for (`LoadModule` 0x005D95C0), which the controller takes before the area is
             // built ([`take_the_load`]): the area's build is the load's routine, in the loading mode.
-            let mut world = l.world(&game, &index, &talks, 0.0, None);
+            let mut world = l.world(game, index, talks, 0.0, None);
             world.ask_game_load();
             world
         }
         None => {
-            let mut world = scripting::world_of_campaign(&game, &index);
+            let mut world = scripting::world_of_campaign(game, index);
             // A new game's module load asked for (`LoadModule` 0x005D95C0, a kind 8 request) where an area is built for
             // it and the start menu does not hold the module back: the controller takes it before the area is built
             // ([`take_the_load`]), so the module's start and the area's arrival are the loading mode's, as New Game's
             // are.
-            if area.is_some() && !start_menu {
+            if new_game {
                 world.ask_new_game();
             }
             world
         }
     };
     // The scripts' `Random` is seeded from entropy once, at launch (0x004E7510); every later world goes on from it.
-    *script_world.random_mut() = paragon_core::random::Randoms::from_entropy();
+    *world.random_mut() = paragon_core::random::Randoms::from_entropy();
     // The movie mode's no-movies byte, its constructor's copy of `[DebugOptions] DisableMovies` (0x006DC62D), made with
     // the controller's modes once the options are read (`GameModeController::Initialize` 0x00641870).
-    script_world.interface_mut().movie.disabled = options.disable_movies();
-    if daolib_sys::profile::enabled() {
-        eprintln!(
-            "the app begun {:.2} s after the index began",
-            began.elapsed().as_secs_f32()
-        );
-    }
-    let mut app = App::new();
-    app.set_error_handler(creature::figure::entity_gone_is_not_fatal);
-    // The world's clock steps at most 0.1 s a frame, as the engine's (EC::WorldTimer::Update 0x00A358F0): below 10 fps
-    // its world runs slow rather than leaping. Bevy's own cap is 0.25 s; TimePlugin keeps a Time<Virtual> already
-    // there.
-    app.insert_resource(frame::world_clock());
+    world.interface_mut().movie.disabled = options.disable_movies();
+    world
+}
+
+/// The engine's plugins and the window's: Bevy's (its audio and gamepads left out, the log, the renderer on Vulkan, the
+/// main window), the diagnostics asked for, Bevy's picking switched off, and the platform's systems over the window.
+fn add_engine_plugins(app: &mut App) {
     // PARAGON_FPS: the frame rate in the log, once a second; PARAGON_GPU: and each render pass's time on the GPU and
     // the CPU (Bevy's render diagnostics, which need the adapter's timestamp queries; the interface's own passes,
     // Ruffle's, are not among them).
@@ -424,104 +604,82 @@ fn main() -> AppExit {
     .insert_resource(bevy::ui::picking_backend::UiPickingSettings { require_markers: true })
     .insert_resource(Platform::from_options(&ui::options::load()))
     .add_systems(First, ((on_window_message, pump_messages).chain(), on_activate_app))
-    .add_systems(Update, (make_window_position, start_device_window).chain())
-    .add_plugins(render::distortion_mask::DistortionMaskPlugin)
-    .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
-    .add_plugins((
-        FreeCameraPlugin,
-        audio::audio_device::AudioDevicePlugin,
-        render::material::DaoMaterialPlugin,
-        render::render_path::RenderPathPlugin,
-        render::draw_order::DrawOrderPlugin,
-        render::frame::FramePlugin,
-        movement::walk::WalkPlugin,
-        scripting::ScriptPlugin,
-        creature::lookat::LookAtPlugin,
-        conversation::dialogue::DialoguePlugin,
-        world::transition::TransitionPlugin,
-        world::interact::InteractPlugin,
-        conversation::cutscene::CutscenePlugin,
-        movement::follow::FollowPlugin,
-        #[cfg(feature = "remote")]
-        remote::ParagonRemotePlugin,
-    ))
-    .add_plugins((
-        creature::model_lod::ModelLodPlugin,
-        creature::clip_events::ClipEventsPlugin,
-        creature::root_motion::RootMotionPlugin,
-        creature::gore::GorePlugin,
-        render::vignette::VignettePlugin,
-        render::pillarbox::PillarboxPlugin,
-        save::saving::SavingPlugin,
-    ))
-    .add_plugins(render::screenshot::ScreenshotPlugin)
-    .add_plugins((
-        ui::hud::HudPlugin,
-        render::frame_space::FrameSpacePlugin,
-        ui::video::VideoPlugin,
-        creature::face::FacePlugin,
-        ui::loadscreen::LoadScreenPlugin,
-        render::shadow::SunShadowPlugin,
-        creature::tilt::TiltPlugin,
-        render::sky::SkyPlugin,
-        world::doors::DoorsPlugin,
-        world::rooms::RoomsPlugin,
-        (
-            camera::GameCameraPlugin,
-            input::controls::ControlsPlugin,
-            input::InputPlugin,
-            input::cursor::CursorPlugin,
-            render::glow::GlowPlugin,
-            input::aim::AimPlugin,
-        ),
-        audio::SoundPlugin,
-        audio::gamesound::GameSoundPlugin(game.clone()),
-        render::vfx::VfxPlugin,
-        render::arrows::ArrowsPlugin,
-    ))
-    .add_plugins(render::display_gamma::DisplayGammaPlugin)
-    .add_plugins(frame::FrameOrderPlugin)
-    .add_plugins(creature::clipset::ClipSetPlugin)
-    .add_plugins(creature::pose_gate::PoseGatePlugin)
-    .add_plugins((
-        render::trails::TrailsPlugin,
-        render::cloth::ClothPlugin,
-        render::trees::TreesPlugin,
-        camera::CameraFadePlugin,
-        render::lights::SceneLightsPlugin,
-        world::room_anim::RoomAnimationPlugin,
-    ))
-    .insert_resource(render::grade::AreaGradeSetting(area_grade))
-    .insert_resource(Install(index.clone()))
-    .insert_resource(input::ActionKeys::load(&index))
-    .insert_resource(world::level::WarmUp(std::sync::Mutex::new(Some(warm))))
-    .insert_resource(world::level::GameDir(game.clone()))
-    .insert_resource(MaterialDefinitions(Arc::new(materials)))
-    .insert_resource(LevelName(level))
-    .init_resource::<LevelBounds>()
-    .insert_resource(render::render_path::AreaLight {
-        ambient: world::level::lights::ambient_override(),
-    })
-    .insert_resource(ClearColor(Color::srgb(0.35, 0.45, 0.6)))
-    .insert_resource(world::level::AreaToShow(area));
-    scripting::rules::rules_into(app.world_mut(), script_world);
-    // The game mode's state, in the mode the script world starts in.
-    app.add_plugins(modes::ModesPlugin)
-        .insert_resource(talks)
-        .insert_resource({
-            let _phase = daolib_sys::profile::phase("Voices::from_env");
-            audio::Voices::from_env(&game)
-        })
-        .add_systems(
-            Startup,
+    .add_systems(Update, (make_window_position, start_device_window).chain());
+}
+
+/// The game's plugins, in the order the frame's systems are added in.
+fn add_game_plugins(app: &mut App, game: &std::path::Path) {
+    app.add_plugins(render::distortion_mask::DistortionMaskPlugin)
+        .add_plugins(render::dynamic_mesh::DynamicMeshPlugin)
+        .add_plugins((
+            FreeCameraPlugin,
+            audio::audio_device::AudioDevicePlugin,
+            render::material::DaoMaterialPlugin,
+            render::render_path::RenderPathPlugin,
+            render::draw_order::DrawOrderPlugin,
+            render::frame::FramePlugin,
+            movement::walk::WalkPlugin,
+            scripting::ScriptPlugin,
+            creature::lookat::LookAtPlugin,
+            conversation::dialogue::DialoguePlugin,
+            world::transition::TransitionPlugin,
+            world::interact::InteractPlugin,
+            conversation::cutscene::CutscenePlugin,
+            movement::follow::FollowPlugin,
+            #[cfg(feature = "remote")]
+            remote::ParagonRemotePlugin,
+        ))
+        .add_plugins((
+            creature::model_lod::ModelLodPlugin,
+            creature::clip_events::ClipEventsPlugin,
+            creature::root_motion::RootMotionPlugin,
+            creature::gore::GorePlugin,
+            render::vignette::VignettePlugin,
+            render::pillarbox::PillarboxPlugin,
+            save::saving::SavingPlugin,
+        ))
+        .add_plugins(render::screenshot::ScreenshotPlugin)
+        .add_plugins((
+            ui::hud::HudPlugin,
+            render::frame_space::FrameSpacePlugin,
+            ui::video::VideoPlugin,
+            creature::face::FacePlugin,
+            ui::loadscreen::LoadScreenPlugin,
+            render::shadow::SunShadowPlugin,
+            creature::tilt::TiltPlugin,
+            render::sky::SkyPlugin,
+            world::doors::DoorsPlugin,
+            world::rooms::RoomsPlugin,
             (
-                take_the_load,
-                world::level::layout::spawn_level,
-                world::level::area_contents::spawn_area,
-                spawn_camera,
-            )
-                .chain(),
-        );
+                camera::GameCameraPlugin,
+                input::controls::ControlsPlugin,
+                input::InputPlugin,
+                input::cursor::CursorPlugin,
+                render::glow::GlowPlugin,
+                input::aim::AimPlugin,
+            ),
+            audio::SoundPlugin,
+            audio::gamesound::GameSoundPlugin(game.to_path_buf()),
+            render::vfx::VfxPlugin,
+            render::arrows::ArrowsPlugin,
+        ))
+        .add_plugins(render::display_gamma::DisplayGammaPlugin)
+        .add_plugins(frame::FrameOrderPlugin)
+        .add_plugins(creature::clipset::ClipSetPlugin)
+        .add_plugins(creature::pose_gate::PoseGatePlugin)
+        .add_plugins((
+            render::trails::TrailsPlugin,
+            render::cloth::ClothPlugin,
+            render::trees::TreesPlugin,
+            camera::CameraFadePlugin,
+            render::lights::SceneLightsPlugin,
+            world::room_anim::RoomAnimationPlugin,
+        ));
+}
+
+/// Where the game starts: a loaded game's hero where the save left it, facing as it did, its module's events and its
+/// save tree; or the start menu, with no module loaded, the game's camera on and the start-up movies before it.
+fn insert_start(app: &mut App, loaded: Option<save::savegame::LoadedGame>, start_menu: bool) {
     if let Some(l) = loaded {
         // The hero starts where the save left it, facing as it did.
         info!("loaded game {}", l.name);
@@ -547,99 +705,20 @@ fn main() -> AppExit {
         // The start-up movies ([Movies] 0 to 9 of DragonAge.ini unless DisableIntroMovies), before the menu.
         ui::video::start_up(app.world_mut());
     }
-    // The game's Flash movies over the frame (issue #19, Ruffle): its HUD's set ("hud") unless PARAGON_GUI names
-    // others, the start menu and creation before it when the game starts at the menu; PARAGON_GUI=off leaves them out
-    // for Paragon's stand-ins.
-    #[cfg(feature = "gui")]
-    if let movie = gui_named.unwrap_or_else(|| {
-        if start_menu {
-            "startmenu2,credits,chargen,hud"
-        } else {
-            "hud"
-        }
-        .to_owned()
-    }) && movie.trim() != "off"
-    {
-        // "hud" is the game's HUD: the quickbar, the portraits and the minimap.
-        let movies = movie
-            .split(',')
-            .flat_map(|m| match m.trim() {
-                "hud" => [
-                    // The floaty layer (scene 0x2F, layer 0, under the rest): names, health bars, damage numbers,
-                    // barks' lines, plot icons and the arrows at the edge (ui/floaty.rs, #356).
-                    "floatylayer",
-                    "quickbar",
-                    "portraits",
-                    "minimap",
-                    "navbar",
-                    "notifications",
-                    "conversation",
-                    "slideshow",
-                    "inventory",
-                    "characterrecord",
-                    "levelup",
-                    // The book the full-screen screens are read in: its backing (scene 0x3B, layer 2, under the pages)
-                    // and its front (0x3C, layer 4).
-                    "bookback",
-                    "bookfront",
-                    "tooltips",
-                    "load_town",
-                    "load_light",
-                    "mainmenu",
-                    "deathscreen",
-                    "saveload",
-                    "journal",
-                    "map",
-                    "worldmap",
-                    "optionsmenu",
-                    "store",
-                    "partypicker",
-                    "chanters",
-                    "tactics",
-                    "crafting",
-                    "itemupgrade",
-                    "fademap",
-                    // The cover the party picker's exit shows (scene 0x22, ui/party.rs).
-                    "load_fade",
-                    "abilities",
-                    "itemexamine",
-                    // The plot-action bar (the HUD scene ArmyControl, 0x1C; gui_army.rs, #282).
-                    "armycontrol",
-                    "popuplayer",
-                    // The Saving scene, layer 8 over the popups' 7 (GUI.md's scene table).
-                    "savescreen",
-                ]
-                .map(str::to_owned)
-                .to_vec(),
-                other => vec![other.to_owned()],
-            })
-            .collect();
-        app.add_plugins(ui::gui::GuiPlugin(movies));
-    }
-    app.add_systems(Update, load_report);
-    // The scripts' floaty requests, where no floaty layer takes them (ui/floaty.rs).
-    app.add_systems(
-        Last,
-        ui::drop_floaty_requests.run_if(not(resource_exists::<ui::FloatyLayerPlayed>)),
-    );
-    if daolib_sys::profile::enabled() {
-        stage_marks(&mut app);
-        // Where the start's time goes outside the phases: the app's plugins made, the renderer waited for, the start-up
-        // schedules run.
-        let at = || PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
-        app.add_systems(PreStartup, move || {
-            info!("start-up schedules begin {:.2} s after the index began", at())
-        });
-        app.add_systems(PostStartup, move || {
-            info!("start-up schedules end {:.2} s after the index began", at())
-        });
-        info!("the app's plugins built {:.2} s after the index began", at());
-    }
-    app.add_systems(
-        Update,
-        screenshot_and_quit.run_if(|| std::env::var_os("PARAGON_SCREENSHOT").is_some()),
-    )
-    .run()
+}
+
+/// PARAGON_PROFILE: the main schedules' marks ([`stage_marks`]) and where the start's time goes outside the phases: the
+/// app's plugins made, the renderer waited for, the start-up schedules run.
+fn add_start_marks(app: &mut App) {
+    stage_marks(app);
+    let at = || PROCESS_START.get().map_or(0.0, |s| s.elapsed().as_secs_f32());
+    app.add_systems(PreStartup, move || {
+        info!("start-up schedules begin {:.2} s after the index began", at())
+    });
+    app.add_systems(PostStartup, move || {
+        info!("start-up schedules end {:.2} s after the index began", at())
+    });
+    info!("the app's plugins built {:.2} s after the index began", at());
 }
 
 /// The main window's title, the string at 0x00AE0758: `Eclipse::PlatformWin32::CreateMainWindow` sets it with
