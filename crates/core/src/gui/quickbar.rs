@@ -407,11 +407,10 @@ fn refresh_quickslot_usable(f: &mut Functions<'_>, o: u32, at: Option<u32>) {
     let Some(keys) = f.game.world.interface().quickbars.get(&o).map(Quickbar::current_slots) else {
         return;
     };
-    for (_, key) in keys
-        .into_iter()
-        .enumerate()
-        .filter(|&(n, _)| at.is_none_or(|at| at as usize == n))
-    {
+    for (n, key) in keys.into_iter().enumerate() {
+        if at.is_some_and(|at| at as usize != n) {
+            continue;
+        }
         let Some((ability, tag)) = f.game.world.interface().quickbars[&o]
             .slots
             .get(&key)
