@@ -15,19 +15,24 @@ use crate::math::Quat;
 pub struct WeightTween {
     weight: f32,
     target: f32,
-    /// Units a second; zero when the weight is where it is going.
-    rate: f32,
     shape: Shape,
 }
 
-/// How a tween that is not a straight line goes (`WeightTween::Update` 0x008151F0's modes 2 and 3).
+/// How the weight goes (`WeightTween::Update` 0x008151F0's modes).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum Shape {
+    /// Mode 0: at rest.
     #[default]
-    Linear,
-    /// Mode 2, `SetEased` 0x00815190: from `start` to the target by the smoothstep `(3 - 2u) u u` of the way (`Update` 0x00815451, the
-    /// 3.0 at 0x00AF0C38), u the share of the time gone.
-    Eased { start: f32, elapsed: f32 },
+    Still,
+    /// Modes 1 (`SetLinear` 0x00815130) and 2 (`SetEased` 0x00815190): from `start` to the target, the share of the way u the
+    /// `elapsed` time times `per_second` (`blend / |target - start|`, which both setters store), a straight line, or in mode
+    /// 2 (`eased`) the smoothstep `(3 - 2u) u u` of the way (`Update` 0x00815451, the 3.0 at 0x00AF0C38).
+    Ramp {
+        start: f32,
+        elapsed: f32,
+        per_second: f32,
+        eased: bool,
+    },
     /// Mode 3, `SetCurve` 0x00815110: the weight follows a .tbi blend curve, a cubic Bezier of (time, weight) points, and the
     /// incoming clip's is one minus it.
     Curve {
@@ -42,7 +47,7 @@ enum Shape {
 pub const BLEND_IMMEDIATE: f32 = -1.0;
 
 /// The 3.0 of mode 2's smoothstep, the double at 0x00AF0C38 (`Update` 0x00815451).
-const SMOOTHSTEP_THREE: f32 = 3.0;
+const SMOOTHSTEP_THREE: f64 = 3.0;
 
 impl WeightTween {
     /// The weight a node has at its entry's making.
@@ -52,8 +57,7 @@ impl WeightTween {
         Self {
             weight,
             target: weight,
-            rate: 0.0,
-            shape: Shape::Linear,
+            shape: Shape::Still,
         }
     }
 
@@ -83,9 +87,19 @@ impl WeightTween {
             self.set_immediate(target);
             return;
         }
+        self.ramp(target, blend, false);
+    }
+
+    /// Modes 1 and 2 begun from the weight it has (`SetLinear` 0x00815150..0x00815184, `SetEased` 0x008151A4..0x008151DC): the
+    /// elapsed time zeroed, the start the weight now, the target kept, and `blend / |target - weight|` the share a second.
+    fn ramp(&mut self, target: f32, blend: f32, eased: bool) {
+        self.shape = Shape::Ramp {
+            start: self.weight,
+            elapsed: 0.0,
+            per_second: blend / (target - self.weight).abs(),
+            eased,
+        };
         self.target = target;
-        self.rate = blend;
-        self.shape = Shape::Linear;
     }
 
     /// `SetLinear` given the time a whole unit of weight takes, as the clip set's callers hold their blends: the rate is one
@@ -108,12 +122,7 @@ impl WeightTween {
         if self.weight == target {
             return;
         }
-        self.target = target;
-        self.rate = blend;
-        self.shape = Shape::Eased {
-            start: self.weight,
-            elapsed: 0.0,
-        };
+        self.ramp(target, blend, true);
     }
 
     /// `SetCurve` (0x00815110): the weight follows the blend curve's four (time, weight) points from now; the incoming clip's
@@ -124,23 +133,35 @@ impl WeightTween {
             incoming,
             elapsed: 0.0,
         };
-        self.rate = 0.0;
     }
 
     /// `Update`: the weight a frame on.
     pub fn update(&mut self, dt: f32) -> f32 {
         match &mut self.shape {
-            Shape::Eased { start, elapsed } if self.rate > 0.0 => {
+            Shape::Still => {}
+            Shape::Ramp {
+                start,
+                elapsed,
+                per_second,
+                eased,
+            } => {
                 *elapsed += dt;
-                let u = *elapsed * self.rate / (self.target - *start).abs();
+                let (start, u, eased) = (*start, *elapsed * *per_second, *eased);
+                // 0x00815435: a share of 1 or more is the target, at rest; 0x0081542A: one not above 0 leaves the weight (a
+                // NaN share goes on, its compares unordered).
                 if u >= 1.0 {
                     self.set_immediate(self.target);
-                } else if u > 0.0 {
-                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u before the weight is (1 - u) start + u end.
-                    let shaped = (SMOOTHSTEP_THREE - 2.0 * u) * u * u;
-                    self.weight = *start + (self.target - *start) * shaped;
+                } else if u > 0.0 || u.is_nan() {
+                    // 0x00815451: mode 2 replaces u by (3 - 2u) u u, worked in double and stored as a float.
+                    let u = if eased {
+                        let wide = f64::from(u);
+                        (wide * wide * (SMOOTHSTEP_THREE - 2.0 * wide)) as f32
+                    } else {
+                        u
+                    };
+                    // 0x0081546D: (1 - u) start + u target.
+                    self.weight = (1.0 - u) * start + self.target * u;
                 }
-                return self.weight;
             }
             Shape::Curve {
                 points,
@@ -164,16 +185,6 @@ impl WeightTween {
                         self.target = self.weight;
                     }
                 }
-                return self.weight;
-            }
-            _ => {}
-        }
-        if self.rate > 0.0 {
-            let step = self.rate * dt;
-            if (self.target - self.weight).abs() <= step {
-                self.set_immediate(self.target);
-            } else {
-                self.weight += step.copysign(self.target - self.weight);
             }
         }
         self.weight
